@@ -52,7 +52,7 @@ X25519 exchange and an
 every connection. It is written straight through from the
 [link protocol's "Pinned-key handshake" section](../../docs/for-humans/protocol/monitor-link/README.md#pinned-key-handshake),
 which is its only specification. The
-[hybrid link handshake ADR](../../docs/adr/NNNN-hybrid-link-handshake.md)
+[hybrid link handshake ADR, ADR 0015](../../docs/adr/0015-hybrid-link-handshake.md)
 records why.
 
 The code is written over `curve25519-dalek` 5.1.0 for X25519, `ml-kem` 0.3.7,

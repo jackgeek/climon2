@@ -139,7 +139,9 @@ impl Handshake {
         let mut handshake = Self {
             hash,
             chaining: hash,
-            cipher: Cipher::new([0; 32]),
+            // No key yet: the first `mix_key` sets one before any part is
+            // encrypted, so what stands here is never used.
+            cipher: Cipher::new(Default::default()),
         };
         handshake.mix_hash(prologue);
         handshake.mix_hash(relay);

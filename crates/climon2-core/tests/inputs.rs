@@ -160,32 +160,30 @@ fn exec_keep_and_detached_select_the_start_and_double_dash_keeps_them_literal() 
     }
 }
 
-/// #423: before the command, any flag that is not one of exec's options is
-/// a usage error (2), so the removed `--headless` and its short form `-h`
-/// are, with no alias. A lone `-` is a command, and after `--` or once the
-/// command is read, no argument is a flag.
+/// Before the command, any flag that is not one of exec's options is a
+/// usage error (2); `-h` is help, and only alone. A lone `-` is a command,
+/// and after `--` or once the command is read, no argument is a flag.
 #[test]
 fn exec_rejects_any_other_flag_before_the_command() {
     let parse = |args: &[&str]| CliArgs::parse(args.iter().map(OsString::from));
-    for exec_name in ["exec", "x"] {
+    for exec_name in ["exec", "e"] {
         for tail in [
-            &["--headless", "make"][..],
-            &["--headless"],
+            &["--unknown", "make"][..],
+            &["--unknown"],
             &["-h", "make"],
             &["--persist", "make"],
             &["--keep", "-h", "make"],
             &["-n", "--force", "--unknown", "make"],
-            &["-k", "make"],
-            &["-d", "make"],
+            &["-kz", "make"],
         ] {
             let args = [&[exec_name][..], tail].concat();
             assert_eq!(parse(&args).unwrap_err().exit_code(), 2, "{args:?}");
         }
         for (tail, command, rest) in [
             (&["-", "make"][..], "-", &["make"][..]),
-            (&["--", "--headless", "make"], "--headless", &["make"]),
+            (&["--", "--unknown", "make"], "--unknown", &["make"]),
             (&["--keep", "--", "-h"], "-h", &[]),
-            (&["make", "--headless", "-h"], "make", &["--headless", "-h"]),
+            (&["make", "--unknown", "-h"], "make", &["--unknown", "-h"]),
         ] {
             let args = [&[exec_name][..], tail].concat();
             let Ok(CliArgs::Exec {
@@ -254,7 +252,7 @@ fn issue74_monitor_and_m_start_the_monitor_and_mon_is_gone() {
     for bad in [
         &["monitor", "extra"][..],
         &["m", ""],
-        &["m", "--help"],
+        &["m", "--help", "list"],
         &["mon"],
     ] {
         assert_eq!(
@@ -645,10 +643,10 @@ fn issue133_home_takes_nothing_or_release() {
             &["release", "--force", "extra"],
             &["--force"],
             &["--force", "release"],
-            &["release", "-f"],
+            &["release", "-fj"],
             &["Release"],
             &[""],
-            &["--help"],
+            &["--help", "release"],
             &["show"],
         ] {
             assert_eq!(parse(bad).unwrap_err().exit_code(), 2, "{home} {bad:?}");
@@ -668,7 +666,7 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
     for tail in [
         &["exec", "make", "test"][..],
         &["exec", "--detached", "make"],
-        &["x", "--keep", "--", "--force"],
+        &["e", "--keep", "--", "--force"],
         &["attach", "01234567"],
         &["a", "ABCDE-F0"],
         &["kill", "01234567"],
@@ -715,14 +713,14 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
     };
     for (args, start) in [
         (&["exec", "--force", "--nested", "cmd"][..], Start::Ordinary),
-        (&["x", "-n", "--force", "cmd"], Start::Ordinary),
+        (&["e", "-n", "--force", "cmd"], Start::Ordinary),
         (&["exec", "--keep", "--force", "-n", "cmd"], Start::Kept),
         (
-            &["x", "--nested", "--detached", "--force", "--", "cmd"],
+            &["e", "--nested", "--detached", "--force", "--", "cmd"],
             Start::Detached,
         ),
         (
-            &["x", "--force", "--detached", "-n", "--keep", "cmd"],
+            &["e", "--force", "--detached", "-n", "--keep", "cmd"],
             Start::Detached,
         ),
     ] {
@@ -756,24 +754,20 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
     }
 }
 
-/// #29: help and version flags parse only when given alone. #287: help has
-/// only its long flag, so `-h` alone is a usage error (2).
+/// #29: help and version flags parse only when given alone; `-h` is
+/// `--help` and `-v` is `--version`.
 #[test]
 fn issue29_help_and_version_flags_take_no_arguments() {
-    assert_eq!(
-        CliArgs::parse([OsString::from("-h")])
-            .unwrap_err()
-            .exit_code(),
-        2
-    );
     for (flag, expected) in [
-        ("--help", CliArgs::Help),
+        ("--help", CliArgs::Help(None)),
+        ("-h", CliArgs::Help(None)),
         ("--version", CliArgs::Version),
-        ("-V", CliArgs::Version),
+        ("-v", CliArgs::Version),
     ] {
         assert_eq!(CliArgs::parse([OsString::from(flag)]).unwrap(), expected);
         assert!(CliArgs::parse([flag, "extra"].map(OsString::from)).is_err());
     }
+    assert!(CliArgs::parse([OsString::from("-V")]).is_err());
 }
 
 #[test]
@@ -914,7 +908,7 @@ fn issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow()
 
 /// #287: each command and its single-letter shortcut, as the spec lists them.
 const SHORTCUTS: [(&str, &str); 7] = [
-    ("exec", "x"),
+    ("exec", "e"),
     ("attach", "a"),
     ("kill", "k"),
     ("list", "l"),
@@ -940,7 +934,7 @@ fn shortcuts_parse_exactly_as_their_full_commands() {
         &["--keep"],
         &["--keep", "make", "--keep"],
         &["--keep", "--detached", "--", ""],
-        &["--headless", "make"],
+        &["--unknown", "make"],
         &["-h", "make"],
         &["--json"],
         &["--json", "--json"],
@@ -993,22 +987,16 @@ fn every_command_has_its_own_single_letter_shortcut() {
     for (full, shortcut) in &commands {
         assert_eq!(shortcut.chars().count(), 1, "{full}");
     }
-    // The usage line names exactly these commands, each beside its shortcut.
-    let named: Vec<_> = cli::USAGE
-        .trim_start_matches("usage: c2 ")
-        .split(" | ")
-        .map(|form| form.split(' ').next().unwrap())
+    // Help names exactly these commands, each beside its shortcut, in order.
+    let help = cli::help(None);
+    let named: Vec<_> = help
+        .lines()
+        .filter_map(|line| line.strip_prefix("  "))
+        .filter_map(|line| line.split_once(", "))
+        .filter(|(full, _)| !full.starts_with('-'))
+        .map(|(full, rest)| (full, rest.split(' ').next().unwrap()))
         .collect();
-    let expected: Vec<_> = SHORTCUTS
-        .iter()
-        .map(|(full, shortcut)| format!("{full}|{shortcut}"))
-        .collect();
-    assert_eq!(named, expected, "{}", cli::USAGE);
-    assert!(
-        cli::USAGE.contains("[--keep] [--detached] [--nested|-n]"),
-        "{}",
-        cli::USAGE
-    );
+    assert_eq!(named, SHORTCUTS, "{help}");
 }
 
 /// #139: `--nested`, or `-n`, starts a nested session deliberately. exec's
@@ -1027,7 +1015,7 @@ fn exec_nested_option_is_a_leading_option_beside_keep_and_detached() {
     };
     let (ordinary, kept, detached) = (Start::Ordinary, Start::Kept, Start::Detached);
     let (deliberate, warned) = (NestedStart::Deliberate, NestedStart::Warned);
-    for exec_name in ["exec", "x"] {
+    for exec_name in ["exec", "e"] {
         for (tail, expected) in [
             (
                 &["--nested", "cmd"][..],
@@ -1069,7 +1057,7 @@ fn exec_nested_option_is_a_leading_option_beside_keep_and_detached() {
             assert_eq!(parse(&args).unwrap_err().exit_code(), 2, "{args:?}");
         }
     }
-    assert!(cli::USAGE.contains("[--keep] [--detached] [--nested|-n] <command>"));
+    assert!(cli::help(Some("e")).contains("[-f] [-k] [-d] [-n] [--] <command>"));
 }
 
 /// #139: only a warned nested start shows anything: the warning, and for a

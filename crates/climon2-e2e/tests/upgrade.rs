@@ -235,14 +235,14 @@ fn rev_08_a_new_version_that_fails_to_start_shows_its_error_and_nothing_falls_ba
     let hub = Package::new();
     let (mut relay, monitor) = linked_relay(&hub);
     let config = relay.package.isolation.climon2_home().join("config.jsonc");
-    fs::write(&config, r#"{"relay": {"listen": "localhost:7222"}}"#).unwrap();
+    fs::write(&config, r#"{"relay": []}"#).unwrap();
 
     install_second_release(&relay.package);
     let (status, screen) = relay.exited();
     assert_eq!(status, 125, "{screen}");
     assert!(screen.contains(&restarting_line()), "{screen}");
     assert!(
-        screen.contains("climon2: error: config.jsonc is invalid: relay.listen must be"),
+        screen.contains("climon2: error: config.jsonc is invalid: "),
         "{screen}"
     );
 

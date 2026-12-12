@@ -77,6 +77,15 @@ for name in "${!latest[@]}"; do
     case $concl in failure|cancelled|timed_out|startup_failure) ;; *) continue ;; esac
     why=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" -q '.[].message' \
       | grep -m1 -iE 'not acquired by Runner|capacity|lost communication|shutdown signal|runner .* (lost|offline)')
+    log=""
+    if [ -z "$why" ] && [ "$concl" = failure ]; then
+      # The job's own log: `gh run view --log` has none until the whole run ends.
+      log=$(gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$job/logs" \
+        | sed -E $'s/^\xEF\xBB\xBF//; s/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?//; s/\x1b\\[[0-9;]*[A-Za-z]//g')
+      # A package mirror refusing apt (e.g. packages.microsoft.com 403) before any test ran.
+      grep -qE '\.\.\. FAILED$' <<< "$log" \
+        || why=$(grep -m1 -E '^E: Failed to fetch https?://[^ ]+ +(403|404|5[0-9][0-9])' <<< "$log" | cut -c1-160)
+    fi
     if [ -n "$why" ] || [ "$concl" = cancelled ]; then
       add "infra: $jname (run $run, job $job): ${why:-cancelled}"
       infra_runs+="$run "
@@ -84,7 +93,7 @@ for name in "${!latest[@]}"; do
     fi
     real=$((real+1))
     add "$jname (run $run, job $job): $concl"
-    log=$(gh run view "$run" --job "$job" --log | cut -f3- \
+    [ -n "$log" ] || log=$(gh run view "$run" --job "$job" --log | cut -f3- \
       | sed -E $'s/^\xEF\xBB\xBF//; s/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?//; s/\x1b\\[[0-9;]*[A-Za-z]//g')
     tests=$(grep -E '^test .* \.\.\. FAILED$' <<< "$log" | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u)
     for t in $tests; do

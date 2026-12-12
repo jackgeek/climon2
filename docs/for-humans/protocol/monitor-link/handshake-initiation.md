@@ -1,7 +1,7 @@
 # Handshake initiation
 
 **Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements it, amended by the
-[hybrid link handshake ADR](../../../adr/NNNN-hybrid-link-handshake.md); no released program speaks it yet.**
+[hybrid link handshake ADR, ADR 0015](../../../adr/0015-hybrid-link-handshake.md); no released program speaks it yet.**
 The [hub monitor](../../../../GLOSSARY.md#monitor-links) begins the
 pinned-key handshake on a link connection. It is the first message of the
 [Noise](../TERMS.md#noise) pattern `IK` with hybrid forward secrecy, which
@@ -67,5 +67,5 @@ private keys, the hub monitor's ephemeral private key and its 64-byte ML-KEM
 key seed.
 
 Owned by [#480](https://github.com/jackgeek/climon2/issues/480), the
-[hybrid link handshake ADR](../../../adr/NNNN-hybrid-link-handshake.md) and the
+[hybrid link handshake ADR, ADR 0015](../../../adr/0015-hybrid-link-handshake.md) and the
 threat model in [#192](https://github.com/jackgeek/climon2/issues/192).
