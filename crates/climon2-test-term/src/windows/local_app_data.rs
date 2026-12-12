@@ -121,6 +121,16 @@ pub fn local_app_data() -> LocalAppData {
     folder
 }
 
+/// Removes the test folders in `c2t` that [`local_app_data`] would sweep at
+/// `now` before making a new one, without making one: `cargo xtask
+/// clear-test-tmp` runs it (#978).
+pub fn sweep_local_app_data(now: SystemTime) {
+    let parent = parent();
+    if parent.exists() {
+        sweep(&parent, now);
+    }
+}
+
 /// A new test folder in `parent`, holding its lock.
 fn folder_in(parent: &Path) -> LocalAppData {
     let folder = tempfile::Builder::new()

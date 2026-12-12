@@ -6,41 +6,47 @@
 //! So on Unix each xtask run makes one directory in `/tmp` and names it in
 //! `CLIMON2_TEST_TMP` and `TMPDIR` for every process it starts: test
 //! programs put their temporary folders in it, and a test build of the
-//! product its runtime directories. The run removes it when it ends, however
-//! its tests ended. An xtask started inside a run keeps that run's directory.
-//! Windows keeps its own temporary folders: its tests make short folders of
-//! their own for socket paths (#422), and its temporary folders fill a disk,
-//! not memory.
+//! product its runtime directories. The run holds a lock in it while it runs,
+//! and removes it when it ends, however its tests ended. An xtask started
+//! inside a run keeps that run's directory. Windows keeps its own temporary
+//! folders: its tests make short folders of their own for socket paths
+//! (#422), and its temporary folders fill a disk, not memory.
 //!
-//! What a cancelled run leaves, and what runs before this one left, the CI
-//! quality jobs clear with `cargo xtask clear-test-tmp` before and after
-//! each gate run. It removes every such entry the account owns, so it is
-//! only for an account that runs nothing else, such as a CI runner's.
+//! What a cancelled run leaves, and what tests run outside a run leave, the
+//! CI quality jobs clear with `cargo xtask clear-test-tmp` ([`clear`]) before
+//! and after each gate run.
+mod clear;
+
+pub use clear::clear;
+
 use climon2_platform::runtime::TEST_TMP;
 use std::{
     env,
     ffi::OsString,
-    fs, io,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
 };
 
 /// What each run's directory is named with, then six random characters.
 const PREFIX: &str = "c2-";
+/// The file in a run's directory whose lock the run holds while it runs.
+const LOCK: &str = ".lock";
 
-/// The run's directory, removed when dropped; none where the run is inside
-/// another's or on Windows.
-pub(crate) struct RunDirectory(Option<PathBuf>);
+/// The run's directory and its held lock, removed when dropped; none where
+/// the run is inside another's or on Windows.
+pub(crate) struct RunDirectory(Option<(PathBuf, File)>);
 
 #[cfg(test)]
 impl RunDirectory {
     fn path(&self) -> Option<&Path> {
-        self.0.as_deref()
+        self.0.as_ref().map(|(path, _)| path.as_path())
     }
 }
 
 impl Drop for RunDirectory {
     fn drop(&mut self) {
-        if let Some(path) = &self.0
+        if let Some((path, _lock)) = &self.0
             && let Err(error) = remove(path)
         {
             eprintln!("xtask: cannot remove {}: {error}", path.display());
@@ -55,7 +61,7 @@ pub(crate) fn enter() -> io::Result<RunDirectory> {
         return Ok(RunDirectory(None));
     }
     let directory = made_in(Path::new("/tmp"), env::var_os(TEST_TMP))?;
-    if let Some(path) = &directory.0 {
+    if let Some((path, _)) = &directory.0 {
         // SAFETY: the xtask has started no thread yet, so none reads the
         // environment while it changes.
         unsafe {
@@ -66,8 +72,8 @@ pub(crate) fn enter() -> io::Result<RunDirectory> {
     Ok(directory)
 }
 
-/// A new private directory in `parent`, unless `inherited`, the run's
-/// directory a calling xtask named, says one exists.
+/// A new private directory in `parent`, its lock held, unless `inherited`,
+/// the run's directory a calling xtask named, says one exists.
 fn made_in(parent: &Path, inherited: Option<OsString>) -> io::Result<RunDirectory> {
     if inherited.is_some() {
         return Ok(RunDirectory(None));
@@ -80,7 +86,11 @@ fn made_in(parent: &Path, inherited: Option<OsString>) -> io::Result<RunDirector
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
     let directory = builder.tempdir_in(parent)?.keep();
-    Ok(RunDirectory(Some(directory)))
+    let lock = File::create(directory.join(LOCK))?;
+    if !clear::lock(&lock)? {
+        return Err(io::Error::other("a new run directory's lock is held"));
+    }
+    Ok(RunDirectory(Some((directory, lock))))
 }
 
 /// Removes `path` and all in it. A test may leave a folder it made read-only,
@@ -114,86 +124,6 @@ fn writable(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether `name`, an entry in a temporary folder, is one a test run makes
-/// there: a run's directory; a test build's runtime directory,
-/// `climon2-<uid>-<hash8>`; or a test's temporary folder, which `tempfile`
-/// names `.tmp` and six random characters unless the test gives a prefix
-/// (`kill-`, `client-` and `.rt` before #978). The mutation script's stage
-/// folders were `m<number>` in the temporary folder before #978.
-fn left_by_tests(name: &str) -> bool {
-    [PREFIX, ".tmp", "kill-", "client-", ".rt"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
-        || runtime_name(name)
-        || name
-            .strip_prefix('m')
-            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// Whether `name` is `climon2-<uid>-<hash8>`, a runtime directory's, and not
-/// `climon2-<uid>-pty`, the lock every PTY allocation of the account shares.
-fn runtime_name(name: &str) -> bool {
-    let Some((uid, hash)) = name
-        .strip_prefix("climon2-")
-        .and_then(|rest| rest.split_once('-'))
-    else {
-        return false;
-    };
-    !uid.is_empty()
-        && uid.bytes().all(|b| b.is_ascii_digit())
-        && hash.len() == 8
-        && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// Removes from each temporary folder this account's tests use every entry
-/// a test run made there and this account owns: `/tmp` and the system's
-/// temporary folder on Unix, the account's own temporary folder on Windows.
-pub fn clear() -> io::Result<()> {
-    let mut folders = vec![env::temp_dir()];
-    if cfg!(unix) && folders[0] != Path::new("/tmp") {
-        folders.push(PathBuf::from("/tmp"));
-    }
-    let mut removed = 0;
-    for folder in folders {
-        removed += clear_in(&folder)?;
-    }
-    eprintln!("Removed {removed} test entries.");
-    Ok(())
-}
-
-/// Removes every entry in `folder` that [`left_by_tests`] names and this
-/// account owns, and says how many it removed. One that cannot be removed is
-/// reported and kept.
-fn clear_in(folder: &Path) -> io::Result<usize> {
-    let mut removed = 0;
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
-        let path = entry.path();
-        if !entry.file_name().to_str().is_some_and(left_by_tests) || !owned(&path)? {
-            continue;
-        }
-        match remove(&path) {
-            Ok(()) => removed += 1,
-            Err(error) => eprintln!("xtask: cannot remove {}: {error}", path.display()),
-        }
-    }
-    Ok(removed)
-}
-
-/// Whether this account owns `path`. On Windows every entry in the account's
-/// own temporary folder is.
-#[cfg(unix)]
-fn owned(path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    // SAFETY: geteuid only reads the process's effective user ID.
-    Ok(fs::symlink_metadata(path)?.uid() == unsafe { libc::geteuid() })
-}
-
-#[cfg(windows)]
-fn owned(_path: &Path) -> io::Result<bool> {
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +152,15 @@ mod tests {
         drop(directory);
         assert!(!path.exists());
         assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_run_holds_its_directorys_lock_until_it_ends() {
+        let parent = tempfile::tempdir().unwrap();
+        let directory = made_in(parent.path(), None).unwrap();
+        let other = File::open(directory.path().unwrap().join(LOCK)).unwrap();
+        assert!(!clear::lock(&other).unwrap(), "the run's lock is free");
     }
 
     #[test]
@@ -278,69 +217,5 @@ mod tests {
             remove(&link).unwrap();
             assert!(kept.join("inside").exists());
         }
-    }
-
-    #[test]
-    fn what_test_runs_leave_is_named_and_nothing_else() {
-        for name in [
-            "c2-a1B2c3",
-            ".tmpAbC123",
-            "kill-x1y2z3",
-            "client-x1y2z3",
-            ".rtQ1w2e3",
-            "climon2-1001-0123abcd",
-            "climon2-0-deadbeef",
-            "m0",
-            "m17",
-        ] {
-            assert!(left_by_tests(name), "{name}");
-        }
-        for name in [
-            "climon2-1000-pty",
-            "climon2-1000-0123abc",
-            "climon2-1000-0123abcde",
-            "climon2-1000-0123ABCD",
-            "climon2--0123abcd",
-            "climon2-x-0123abcd",
-            "climon2-0123abcd",
-            "m",
-            "mx",
-            "m1x",
-            "claude-1000",
-            "systemd-private-1",
-            "tmux-1000",
-        ] {
-            assert!(!left_by_tests(name), "{name}");
-        }
-    }
-
-    #[test]
-    fn clearing_removes_only_the_accounts_test_entries() {
-        let folder = tempfile::tempdir().unwrap();
-        for directory in [
-            "c2-abcdef/m0/kill-x",
-            "climon2-1000-0123abcd",
-            "climon2-1000-pty",
-        ] {
-            fs::create_dir_all(folder.path().join(directory)).unwrap();
-        }
-        fs::write(folder.path().join(".tmpfile"), "").unwrap();
-        fs::write(folder.path().join("other"), "").unwrap();
-        assert_eq!(clear_in(folder.path()).unwrap(), 3);
-        let mut left: Vec<_> = fs::read_dir(folder.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["climon2-1000-pty", "other"]);
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn clearing_keeps_another_accounts_entries() {
-        // Root's own `/` stands in for an entry another account owns.
-        assert!(!owned(Path::new("/")).unwrap() || unsafe { libc::geteuid() } == 0);
-        let folder = tempfile::tempdir().unwrap();
-        assert!(owned(folder.path()).unwrap());
     }
 }

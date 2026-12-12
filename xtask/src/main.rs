@@ -88,9 +88,8 @@ elsewhere) before mutating, even with nothing to mutate;
 mutate skips it. Logs remain in target/flake-logs.
 Each command but clear-test-tmp runs, on Unix, with its own test directory in /tmp, named to
 its tests in CLIMON2_TEST_TMP and TMPDIR, and removes it when it ends, however its tests ended.
-clear-test-tmp removes every test directory and file this account has in /tmp and the
-temporary folder, a run's or a killed test's; only for an account that runs nothing else, such as
-a CI runner's.
+clear-test-tmp removes what test runs left in this account's temporary folders and is not in use:
+/tmp and $TMPDIR on Unix, %TEMP% and the stale %LOCALAPPDATA%\\c2t test folders on Windows.
 Cross-architecture execution of the same final archive is enforced in CI.";
 
 fn main() -> ExitCode {
