@@ -1080,26 +1080,32 @@ Prefix+x and the catchable SIGINT, SIGTERM and SIGHUP take one path
 
 Each kind of evidence is kept on its own and logged per instance, content
 free (`client shutdown evidence session=<id> leave=… detached=… closed=…
-failed=… workers=… released=… destroyed=… joined=…`): the daemon's answer
-to Leave and whether it detached an attachment, connection closure and the
-client outcome from the library's terminal evidence, worker cleanup from
-run's report, handle release, destroy and the owner thread's join. None
-stands in for another.
+failed=… ended_by_relay=… workers=… released=… destroyed=… joined=…`): the
+daemon's answer to Leave and whether it detached an attachment, connection
+closure and the client outcome from the library's terminal evidence,
+whether the relay ended a relay session's link on purpose, worker cleanup
+from run's report, handle release, destroy and the owner thread's join.
+None stands in for another.
 
 **Exit statuses.** The monitor never returns a session's own exit status.
 
 - **0** after prefix+x, and **128 + signal** (130, 143, 129) after a
   catchable signal, only when every current Leave is confirmed or not
   required, every instance is cleaned up and joined, and the host is
-  restored. A session's command failing, a client error resolved on its
-  row and an earlier loss whose instance is already cleaned up do not
-  fail it.
+  restored. A relay session whose link the relay ended on purpose (a cut,
+  a forget, or a new pairing that replaces this hub monitor) needs no
+  Leave confirmation, even when the monitor hears of it only after
+  shutdown has begun: it knows why the session is over (owner decision on
+  #947, 2026-12-12; "Driving remote sessions", below). A session's
+  command failing, a client error resolved on its row and an earlier loss
+  whose instance is already cleaned up do not fail it.
 - **125**, the climon2 error code, with one diagnostic after the host is
   restored: a render, host input or host output failure (which also takes
   this path), and a client whose connection may have been active when
   shutdown began but whose Leave was rejected, failed or lost, whose client
   failed, or that ended with no terminal evidence: `monitor shutdown
-  unconfirmed: session <id>: <what>`.
+  unconfirmed: session <id>: <what>`. A link that times out, is lost or
+  ends any other way still leaves its sessions' Leave unconfirmed.
 - **125 by fail-stop** when cleanup cannot be confirmed: an instance not
   cleaned up and joined by the deadline, one whose worker cleanup or
   destroy failed (now or earlier in the run), a release load or discovery
@@ -1381,7 +1387,13 @@ client is the client-instance interface's other adapter.
   unreturned run or unjoined thread, so a relay that withholds its answer
   delays the exit by the deadline at most and never makes it a fail-stop.
 - **Link loss.** When a link connection ends, every stream of it ends as a
-  lost connection that proves nothing of its Leave, and is not retried. A
+  lost connection that proves nothing of its Leave, and is not retried.
+  When the relay ended it on purpose, with a Close for a cut, a forget
+  (`not paired`) or a replacing pairing, the hub monitor knows why: each
+  stream's connection is closed, its client stopped rather than failed,
+  and its Leave, though unknown, needs no confirmation at exit (owner
+  decision on #947, 2026-12-12). Any other end, a Close or none, is a
+  loss that fails an exit already under way. A
   new link connection stops the supervisor retrying that relay's sessions;
   each one its fresh snapshot advertises starts again in the next
   generation, on stream 1 of the new connection.
@@ -2038,7 +2050,7 @@ library through its own interface.
 | Client supervisor (Fault), EXT-02 (Fault, #118): exit lasts until `deadlines.shutdown_ms` and no longer, apart from the 200 ms handover grace while the supervisor's report is late (#455), says whom it waits for, logs any client it could not confirm, and never destroys or claims an instance with unreleased handles; a refused release is loaded once and its sessions are Unavailable | `exit_is_bounded_and_never_destroys_an_instance_with_unreleased_handles`, `a_round_waits_no_further_than_the_shutdown_deadline`, `draining_stops_at_the_shutdown_deadline`, `a_flood_does_not_starve_the_shutdown_command`, `many_floods_still_let_the_exit_be_read_within_about_a_tick`, `a_flood_does_not_starve_a_busy_instance_after_it`, `an_idle_instance_is_drained_once_a_round`, `a_refused_release_is_loaded_once_and_its_sessions_are_unavailable` (`src/supervisor.rs`), `only_a_missing_report_is_waited_for_past_a_tick` (`src/monitor.rs`) |
 | EXT-01 (Monitor, Fault; #118): one shutdown asks passive, partially started, failing, stalled and unreleasable instances at once; each kind of evidence (Leave, client outcome, closure, worker cleanup, release, destroy, join) proven alone; a lost Leave fails the exit, unconfirmed cleanup fail-stops it, naming exactly what; an instance published only once shutdown has begun is asked before that round's poll, and a flooding instance starves no other (#462) | `shutdown_asks_every_instance_at_once_and_proves_each_kind_of_evidence_alone`, `an_instance_published_during_shutdown_is_asked_before_the_poll`, `a_flood_in_shutdown_does_not_starve_another_instance` (`src/supervisor.rs`) |
 | EXT-02 and LIB-06 (Fault, #118): a release load still running at the deadline is reported unfinished, never joined | `a_load_unfinished_at_the_deadline_is_reported_and_never_joined` (`src/supervisor.rs`) |
-| EXT-01, EXT-02, EXT-04 and LIB-06 (pure supplements, #118): the verdict over separate evidence (clean, failed, fail-stop) and its diagnostic; Leave codes; terminal evidence and run reports read each kind alone; an earlier failure leads the diagnostic; the exit screen's count | `confirmed_or_unneeded_leaves_with_complete_cleanup_are_clean`, `an_unconfirmed_current_leave_fails_the_exit_naming_it`, `unconfirmed_cleanup_or_unfinished_work_is_a_fail_stop_naming_each_piece` (`src/shutdown.rs`), `leave_codes_read_as_their_leave`, `terminal_evidence_proves_each_kind_of_departure_evidence_alone`, `only_a_successful_run_or_a_complete_report_confirms_worker_cleanup` (`../climon2-embed/src/instance.rs`), `a_shutdown_failure_follows_any_earlier_failure` (`../climon2-monitor-tui/src/lib.rs`), `the_exit_screen_counts_the_sessions_it_waits_for` (`../climon2-monitor-tui/src/screen/mod.rs`) |
+| EXT-01, EXT-02, EXT-04 and LIB-06 (pure supplements, #118): the verdict over separate evidence (clean, failed, fail-stop) and its diagnostic; Leave codes; terminal evidence and run reports read each kind alone; an earlier failure leads the diagnostic; the exit screen's count | `confirmed_or_unneeded_leaves_with_complete_cleanup_are_clean`, `an_unconfirmed_current_leave_fails_the_exit_naming_it`, `unconfirmed_cleanup_or_unfinished_work_is_a_fail_stop_naming_each_piece`, `a_link_the_relay_ended_excuses_only_its_unknown_leave` (`src/shutdown.rs`), `a_link_the_relay_ends_on_purpose_just_after_shutdown_begins_leaves_cleanly` (`src/relayed.rs`), `leave_codes_read_as_their_leave`, `terminal_evidence_proves_each_kind_of_departure_evidence_alone`, `only_a_successful_run_or_a_complete_report_confirms_worker_cleanup` (`../climon2-embed/src/instance.rs`), `a_shutdown_failure_follows_any_earlier_failure` (`../climon2-monitor-tui/src/lib.rs`), `the_exit_screen_counts_the_sessions_it_waits_for` (`../climon2-monitor-tui/src/screen/mod.rs`) |
 | EXT-01, EXT-03 (orderly exit) and EXT-04 (Monitor, #118): prefix+x leaves a passive and a controlling client on one path, each kind of evidence logged alone, the controlling Leave detaching; exit 0 with the host restored and cleared, nothing printed, though the command never exits 0 | `exit_leaves_every_client_and_records_each_kind_of_evidence_alone` (e2e) |
 | EXT-02 and LIB-06 (Monitor, Fault; #118): a Leave never answered stalls past the deadline; the exit screen counts the session; repeated prefix+x and signals neither restart the deadline nor reach the shell; the host is restored and cleared, then a fail-stop with 125 names what is unconfirmed, claiming no join | `a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated` (e2e) |
 | EXT-02 and LIB-06 (Fault; #118; hooked): worker cleanup past `cleanup_ms` and a busy destroy fail-stop without claiming them; a discovery pass that never ends fail-stops at the deadline; a host release that never ends exits 125 after `final_host_ms`, never described as restored | `unconfirmed_worker_cleanup_fail_stops_without_claiming_it`, `debug_hook_stalled_discovery_fail_stops_at_the_deadline`, `debug_hook_unfinished_host_restoration_fails_after_the_final_host_allowance` (e2e, hooked only) |
