@@ -554,6 +554,17 @@ mod tests {
         assert_eq!((unedged.edge, unedged.rows), (None, 5));
     }
 
+    /// ANN-02 (pure supplement): where the message takes the note line's
+    /// place, a focused note has no rows for a toast to keep clear, while
+    /// the name and colour keep theirs.
+    #[test]
+    fn ann_02_a_note_the_message_replaces_has_no_focused_rows() {
+        let said = layout(5, true, true, 3);
+        assert_eq!(said.focused(Part::Note), None);
+        assert_eq!(said.focused(Part::Name), Some(Rect::new(1, 1, 78, 1)));
+        assert_eq!(said.focused(Part::Colour), Some(Rect::new(1, 2, 78, 1)));
+    }
+
     /// ANN-10 (pure supplement): a 4-row host shows the status bar, only
     /// the field being edited, and the message line.
     #[test]

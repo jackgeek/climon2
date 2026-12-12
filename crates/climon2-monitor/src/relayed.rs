@@ -323,12 +323,27 @@ impl Relayed {
             return;
         }
         let length = client_length(&record);
-        match inert::record(record) {
+        self.received(state, key, (inert::record(record), length));
+    }
+
+    /// `record`, made inert, on `key`'s live stream; an Event uses the
+    /// credit `length`.
+    fn received(
+        self: &Arc<Self>,
+        state: MutexGuard<'_, State>,
+        key: (u64, u32),
+        (record, length): (RelayStream, u32),
+    ) {
+        match record {
             record @ (RelayStream::Opened(_) | RelayStream::Refused(_)) => {
                 self.answered(state, key, record);
             }
             RelayStream::Ended(ended) => self.ended(state, key, ended),
-            queued => self.queue(state, key, queued, length),
+            RelayStream::Event(event) => self.queue(state, key, Item::Event(event, length)),
+            RelayStream::RequestRefused(refused) => {
+                let why = refused_why(&refused.error);
+                self.queue(state, key, Item::Refused(refused.request_id, why));
+            }
         }
     }
 
@@ -390,22 +405,9 @@ impl Relayed {
         self.notifier.set(true);
     }
 
-    /// An Event `length` bytes long, or a Request refused, waits on
-    /// `key`'s stream to be drained.
-    fn queue(
-        &self,
-        mut state: MutexGuard<'_, State>,
-        key: (u64, u32),
-        record: RelayStream,
-        length: u32,
-    ) {
-        let item = match record {
-            RelayStream::Event(event) => Item::Event(event, length),
-            RelayStream::RequestRefused(refused) => {
-                Item::Refused(refused.request_id, refused_why(&refused.error))
-            }
-            other => unreachable!("{other:?} is not drained"),
-        };
+    /// `item`, an Event or a Request refused, waits on `key`'s stream to
+    /// be drained.
+    fn queue(&self, mut state: MutexGuard<'_, State>, key: (u64, u32), item: Item) {
         if !state.admitted(key, &item) {
             return;
         }

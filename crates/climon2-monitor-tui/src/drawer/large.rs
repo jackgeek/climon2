@@ -515,9 +515,9 @@ mod tests {
 
     /// DRW-03 (pure supplement, large layout): it opens on the selected
     /// session's row, or the first; Up, Down, PageUp and PageDown move the
-    /// highlight without wrapping and never switch; Tab does nothing;
-    /// Delete asks for the confirmation; Enter switches to the highlighted
-    /// row and Escape closes.
+    /// highlight without wrapping and never switch; Tab and a keypad key
+    /// do nothing; Delete asks for the confirmation; Enter switches to the
+    /// highlighted row and Escape closes.
     #[test]
     fn keys_move_the_highlight_and_enter_switches_and_escape_closes() {
         let rows = letters(7);
@@ -533,6 +533,7 @@ mod tests {
             (cursor(b'B'), 6),
             (bytes(b"\x1b[5~"), 3),
             (bytes(b"\t"), 3),
+            (Routed::Key(Key::Keypad(b'p')), 3),
         ];
         for (pressed, at) in moves {
             assert_eq!(large.input(&pressed, &rows, PLACE), Said::Nothing);
@@ -703,6 +704,36 @@ mod tests {
         typed(&mut large, "abcd", &rows);
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
         assert_eq!(lines(&buffer)[5], "│Search is limited to 4 …│");
+    }
+
+    /// DRW-02 (pure supplement, large layout): with one row inside its
+    /// border there is room for the search alone, and no line under it
+    /// breaks the border below.
+    #[test]
+    fn one_row_inside_shows_the_search_alone() {
+        let rows = letters(2);
+        let large = opened(&rows, None);
+        let place = Place {
+            area: Rect::new(0, 0, 20, 3),
+            bordered: true,
+        };
+        let (buffer, cursor) = drawn(&large, &rows, place, (None, None));
+        assert_eq!(
+            lines(&buffer),
+            [
+                format!("╭─ sessions {}╮", "─".repeat(7)),
+                format!("│{:18}│", ""),
+                format!("╰{}╯", "─".repeat(18)),
+            ]
+        );
+        assert_eq!(
+            cursor,
+            Some(HostCursor {
+                column: 2,
+                row: 1,
+                style: 0
+            })
+        );
     }
 
     /// DRW-02 (pure supplement, large layout, chrome off, 60 cells or

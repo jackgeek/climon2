@@ -193,6 +193,29 @@ mod tests {
         assert_eq!(toasts(&stopping.0), []);
     }
 
+    /// TST-04 (Monitor supplement): a toast showing when the host narrows
+    /// too far to hold it is erased and put back in the queue, to show
+    /// again in full later.
+    #[test]
+    fn tst_04_a_toast_the_host_has_no_room_for_goes_back_to_the_queue() {
+        let (_directory, home) = home(None);
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, INSTANT), runtime);
+        let interface = &mut stopping.0;
+        let hint = (Kind::Hint, "Press Ctrl+P for commands".to_owned());
+        let shown = |interface: &super::Interface| {
+            let toasts = interface.monitor.toasts();
+            toasts.shown().map(|toast| toast.label.clone())
+        };
+        written(interface);
+        assert_eq!(shown(interface), Some(hint.1.clone()));
+        let narrow = climon2_core::protocol::TerminalSize { cols: 8, rows: 12 };
+        interface.device.screen.resize(narrow);
+        written(interface);
+        assert_eq!(shown(interface), None);
+        assert_eq!(toasts(interface), [hint]);
+    }
+
     fn home_with(saved: &str) -> (tempfile::TempDir, std::path::PathBuf) {
         home(Some(saved))
     }

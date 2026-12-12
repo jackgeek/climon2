@@ -49,17 +49,26 @@ impl Interface {
             self.command(command);
             return;
         }
-        let Some((values, writable)) = self.editing() else {
-            return;
-        };
-        let step = match input {
-            Routed::Mouse(mouse) => self.editor_click(*mouse, &values, writable),
-            input => annotations::press(input).and_then(|press| {
-                let editor = self.device.editor.as_mut()?;
-                Some(editor.key(press, &values, writable))
-            }),
-        };
+        let step = (self.editing())
+            .and_then(|(values, writable)| self.editor_step(input, &values, writable));
         self.stepped(step.unwrap_or_default());
+    }
+
+    /// What the open editor makes of `input`, with its session's `values`:
+    /// a click focuses a field or chooses a swatch, and keys and pastes
+    /// edit.
+    fn editor_step(
+        &mut self,
+        input: &Routed,
+        values: &Annotations,
+        writable: bool,
+    ) -> Option<Step> {
+        if let Routed::Mouse(mouse) = input {
+            return self.editor_click(*mouse, values, writable);
+        }
+        let press = annotations::press(input)?;
+        let editor = self.device.editor.as_mut()?;
+        Some(editor.key(press, values, writable))
     }
 
     /// The editor's own command whose key `input` is: Revert field.

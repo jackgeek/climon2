@@ -160,13 +160,8 @@ impl Screen {
             fading,
             top,
         };
-        match self.covering.phase(scene.now) {
-            Phase::Done => self.at_rest(&drawing, place, (sliding, left), buffer),
-            phase => {
-                self.changed(&drawing, place, phase, buffer);
-                None
-            }
-        }
+        let phase = self.covering.phase(scene.now);
+        self.phased(&drawing, (place, phase), (sliding, left), buffer)
     }
 
     /// Which drawer `place` shows, and how wide: none while the session
@@ -213,20 +208,22 @@ impl Screen {
         cursor
     }
 
-    /// The drawer during a change to or from large, at `phase`.
-    fn changed(
+    /// The drawer at `phase` of a change to or from large, or at rest once
+    /// it is done; returns the large drawer's search cursor at rest.
+    fn phased(
         &mut self,
         drawing: &Drawing<'_, '_>,
-        place: Option<Place>,
-        phase: Phase,
+        (place, phase): (Option<Place>, Phase),
+        rest: (bool, u16),
         buffer: &mut Buffer,
-    ) {
+    ) -> Option<HostCursor> {
         match phase {
             Phase::Out(share) => self.fading_out(drawing, share, buffer),
             Phase::Moving(edge) => self.moving(drawing, (place, edge), buffer),
             Phase::In(share) => self.fading_in(drawing, place, share, buffer),
-            Phase::Done => {}
+            Phase::Done => return self.at_rest(drawing, place, rest, buffer),
         }
+        None
     }
 
     /// The old drawer where it was, its text faded `share` of the way out.
