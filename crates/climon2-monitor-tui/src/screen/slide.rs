@@ -169,7 +169,10 @@ impl super::Screen {
         let changing = self.covering.changing() || self.growing.changing();
         if changing && !self.overran {
             let took_ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
-            tracing::info!(took_ms, "frame overran; fades skipped until the change ends");
+            tracing::info!(
+                took_ms,
+                "frame overran; fades skipped until the change ends"
+            );
         }
         self.overran |= changing;
     }
