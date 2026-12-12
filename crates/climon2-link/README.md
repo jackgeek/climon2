@@ -52,7 +52,7 @@ X25519 exchange and an
 every connection. It is written straight through from the
 [link protocol's "Pinned-key handshake" section](../../docs/for-humans/protocol/monitor-link/README.md#pinned-key-handshake),
 which is its only specification. The
-[hybrid link handshake ADR, ADR 0015](../../docs/adr/0015-hybrid-link-handshake.md)
+[hybrid link handshake ADR, ADR 0016](../../docs/adr/0016-hybrid-link-handshake.md)
 records why.
 
 The code is written over `curve25519-dalek` 5.1.0 for X25519, `ml-kem` 0.3.7,
@@ -644,6 +644,8 @@ curve arithmetic made them take half a minute.
 | SEC-08: climon2's frozen vectors for the hybrid handshake, computed by an independent reference, and the frozen vector binding the opening exchange into the handshake | `src/noise.rs`: `sec_08_the_handshake_gives_the_module_level_frozen_vector`, `sec_08_both_ends_finish_with_the_vectors_handshake_hash`; `tests/handshake.rs`: `sec_08_a_link_connection_gives_climon2s_frozen_bytes`, `sec_08_a_bad_encapsulation_key_ends_the_connection_with_no_reply`, `sec_08_an_altered_ciphertext_fails_the_dial_on_the_payloads_tag`; `tests/ml_kem_acvp.rs`: the `sec_08_` tests, `ml-kem` against NIST's ML-KEM-768 cases; `crates/climon2-link-peers/tests/handshake_vectors.rs`: the `sec_08_` tests, the peers' handshake against the same vectors |
 | SEC-08, for pairing: the published CPace vectors and climon2's frozen key schedule and pairing connection | `src/pairing/cpace.rs` and `src/pairing/keys.rs`: the `sec_08_` tests; `tests/pairing_vectors.rs` |
 | REV-07: every protocol transcript of every published link revision, replayed to each end, which reproduces its recorded bytes exactly | `tests/transcripts.rs`: the `rev_07_` tests; `tests/handshake.rs` and `tests/pairing_vectors.rs`: the `rev_07_` tests, which check the transcripts hold the frozen vectors' bytes |
+| LIM-14, the Link-layer parts: every Hello ceiling and every Open stream's first credit is at least 16,384 bytes, room for the largest annotations record; a Hello or Open below it is a protocol violation, and a link at the least carries a record of 16,384 bytes | `tests/credit.rs`: `lim_14_an_open_stream_gives_at_least_16384_bytes_of_credit`; `tests/records.rs` and `tests/handshake.rs`: the ceiling tests at 16,383 and 16,384 |
+| HOS-06, the Link-layer part: the hub monitor may end one stream whose content breaks a rule, with Close stream, and the link carries on | `tests/violations.rs`: `hos_06_the_hub_monitor_may_end_a_stream_whose_content_breaks_a_rule` |
 | HOS-05: arbitrary bytes from a recorded seed, a bounded number of cases, to every decoder; none panics or holds more than its bound | `tests/decoders.rs`: the `hos_05_` tests; `src/pairing/mod.rs`: `hos_05_a_box_of_arbitrary_bytes_never_panics` |
 | ONE-04: the Link layer and every fixture in every platform's test job, Windows included | the Windows Test job's `cargo test --locked -p climon2-link` step in `.github/workflows/check.yml`, checked by `xtask/tests/workflows.rs`: `the_windows_test_job_runs_the_link_code`, which also runs `tests/content_fixtures.rs` over every content fixture; the step that runs `climon2-relay`'s tests replays every fixture's events through the relay's reader. |
 | HOME-03, the Link-layer part: Hello ends with 16 bytes of monitor instance behind no length, as the documented example; the relay states zeros, which the hub monitor ignores; a Hello without the field is a protocol violation | `tests/records.rs`: the `home_03_` tests; the handshake, refusal and link transcripts, recorded again with the field |

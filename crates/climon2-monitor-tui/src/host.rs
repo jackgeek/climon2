@@ -49,9 +49,11 @@ pub(crate) enum Event<'a> {
     Idle,
 }
 
-/// Field order is drop order: termios is restored before the signal handlers
-/// go, so a late signal cannot strand the host in raw mode.
+/// Field order is drop order: what the monitor turned on is undone first,
+/// then termios is restored before the signal handlers go, so a late
+/// signal cannot strand the host in raw mode.
 pub(crate) struct Host {
+    restore: Restore,
     _raw: RawModeGuard,
     signals: Signals,
     /// Host input, and stdout, neither of which blocks (#285).
@@ -67,19 +69,30 @@ pub(crate) struct Host {
 }
 
 impl Host {
-    /// Signals are caught before raw mode, and raw mode precedes any mode change.
-    pub(crate) fn enter() -> io::Result<(Self, TerminalSize)> {
+    /// Signals are caught before raw mode, and raw mode precedes any mode
+    /// change. The monitor's own `queries` go in the write that enters the
+    /// alternate screen (#854).
+    pub(crate) fn enter(queries: &[u8]) -> io::Result<(Self, TerminalSize)> {
         let input = terminal::input()?;
         let size = terminal::size(&input)?;
         let mut host = Self::owning(input, size)?;
-        host.finish(&mut Output::queued(ENTER))?;
+        let mut output = Output::queued(ENTER);
+        output.queue(queries);
+        host.finish(&mut output)?;
         Ok((host, size))
+    }
+
+    /// `bytes` undo what the monitor's answers turned on so far (#854): every
+    /// release sends them before it leaves the alternate screen.
+    pub(crate) fn restores(&mut self, bytes: Vec<u8>) {
+        self.restore.0 = bytes;
     }
 
     fn owning(terminal: File, size: TerminalSize) -> io::Result<Self> {
         let signals = Signals::client()?;
         let raw = RawModeGuard::new(&terminal)?;
         Ok(Self {
+            restore: Restore::default(),
             _raw: raw,
             signals,
             terminal: Bridged::new(terminal)?,
@@ -100,6 +113,7 @@ impl Host {
     pub(crate) fn release(mut self, mut output: Output) -> io::Result<()> {
         #[cfg(feature = "test-hooks")]
         climon2_monitor::hooks::stall("release");
+        output.queue(&std::mem::take(&mut self.restore.0));
         output.queue(&self.baseline);
         output.queue(LEAVE);
         self.finish(&mut output)
@@ -171,6 +185,20 @@ impl Host {
                 "the host terminal closed",
             )),
             bytes => Ok(bytes),
+        }
+    }
+}
+
+/// What undoes the kitty flag and Alt-sends-Escape the monitor turned on
+/// (#854). A host dropped unreleased, as a panic unwinds, still sends it,
+/// as well as it can: no one is left to report a failure to.
+#[derive(Default)]
+struct Restore(Vec<u8>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            let _ = write_host(&self.0);
         }
     }
 }

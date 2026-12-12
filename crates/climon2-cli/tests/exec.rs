@@ -211,20 +211,17 @@ fn invalid_exec_config_is_rejected_before_session_side_effects() {
     let layout = Layout::new();
     fs::create_dir_all(layout.home()).unwrap();
     for (config, expected) in [
+        ("scrollback.max_rows = 100001", "scrollback.max_rows"),
         (
-            r#"{"scrollback":{"max_rows":100001}}"#,
-            "scrollback.max_rows",
+            r#"monitor.limits.ui.fps = "x""#,
+            r#"monitor.limits.ui.fps: invalid type: string "x", expected u32"#,
         ),
         (
-            r#"{"monitor":{"bell":null}}"#,
-            "invalid type: null, expected a boolean",
-        ),
-        (
-            r#"{"monitor":{"limits":{"retry":{"initial_ms":30001}}}}"#,
+            "monitor.limits.retry.initial_ms = 30001",
             "monitor.limits.retry.initial_ms (30001) may not exceed",
         ),
     ] {
-        fs::write(layout.home().join("config.jsonc"), config).unwrap();
+        fs::write(layout.home().join("config.toml"), config).unwrap();
         let pid_path = layout.directory.path().join("command-pid");
         let mut command = layout.command();
         command.env("FIXTURE_PID_PATH", &pid_path);
@@ -1271,15 +1268,15 @@ fn assert_unconfirmed_within(
 #[test]
 fn a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon() {
     let layout = Layout::new();
-    let config = layout.home().join("config.jsonc");
+    let config = layout.home().join("config.toml");
     fs::create_dir_all(layout.home()).unwrap();
     fs::write(
         &config,
-        concat!(
-            r#"{"scrollback":{"max_rows":123},"client":{"escape_prefix":"Ctrl+B"},"#,
-            r#""monitor":{"limits":{"payload":{"assembly_records":2,"assembly_bytes":40},"#,
-            r#""deadlines":{"assembly_ms":1000}}}}"#
-        ),
+        "scrollback.max_rows = 123\n\
+         client.escape_prefix = \"Ctrl+B\"\n\
+         [monitor.limits]\n\
+         payload = { assembly_records = 2, assembly_bytes = 40 }\n\
+         deadlines.assembly_ms = 1000\n",
     )
     .unwrap();
     let hold = layout.directory.path().join("release-client");
@@ -1305,7 +1302,7 @@ fn a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon() {
         0,
         "client started before the hold was released"
     );
-    fs::write(&config, r#"{"scrollback":{"max_rows":"#).unwrap();
+    fs::write(&config, "scrollback.max_rows = ").unwrap();
     fs::write(&hold, b"").unwrap();
     terminal
         .wait_for_text("FIXTURE_READY", Duration::from_secs(8))

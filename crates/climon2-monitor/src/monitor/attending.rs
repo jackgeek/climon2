@@ -19,13 +19,15 @@ impl Monitor {
 
     /// The selected session while the monitor views it: its target takes
     /// input (controlling, ready, painted uncovered with room, not ended),
-    /// its view is live, its consumer's window has focus (assumed until it
-    /// reports otherwise) and no toast covers its canvas.
+    /// its view is live, it has the user's focus in its consumer
+    /// (`Presence::attended`), whose window has focus (assumed until it
+    /// reports otherwise), and no toast covers its canvas.
     pub(super) fn viewed(&self, consumer: &dyn Consumer) -> Option<&SessionAt> {
         let (id, terminal, _) = self.target(consumer)?;
         let live = terminal.view().is_some_and(|view| view.scrolled() == 0);
         let covered = self.obscured(id, consumer);
-        (live && consumer.focused() && !covered).then_some(id)
+        let attended = consumer.presence().attended() && consumer.focused();
+        (live && attended && !covered).then_some(id)
     }
 
     /// Whether the shown toast covers `id`'s canvas, as its consumer
@@ -69,7 +71,7 @@ impl Monitor {
         let terminal = id.and_then(|id| self.terminals.get(id));
         attention::Target {
             id,
-            covered: consumer.covered(),
+            covered: !consumer.presence().painted(),
             control: control(terminal),
             authority: terminal.and_then(Terminal::authority),
             viewing,

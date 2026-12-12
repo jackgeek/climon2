@@ -15,7 +15,7 @@ Use the [overview](../README.md), [domain glossary](../../../../GLOSSARY.md),
 and [technical terms](../TERMS.md) alongside each message page.
 
 An encoder and validator for the [framing](../TERMS.md#frame), the shared
-types and all eleven [request](../TERMS.md#request) and fifteen server
+types and all twelve [request](../TERMS.md#request) and sixteen server
 messages of this revision, including the binary [Input](request-input.md),
 [Display](event-display.md) and [Clipboard](event-clipboard.md) records, now exists in
 [`climon2-core`](../../../../crates/climon2-core/README.md). Its tests decode
@@ -54,7 +54,7 @@ with takeover,
 [leave policy](../../../../GLOSSARY.md#attachment-and-control), the
 [promotion](../../../../GLOSSARY.md#attachment-and-control) of passive registrations
 and the [canonical presentation](../../../../GLOSSARY.md#restoration-and-presentation)
-of monitor-mode connections. It serves all eleven requests, Break only on
+of monitor-mode connections. It serves all twelve requests, Break only on
 Windows ([#326](https://github.com/jackgeek/climon2/issues/326)). The
 [client library](../../../../GLOSSARY.md#sessions) speaks this revision for
 passive monitor connections ([#93](https://github.com/jackgeek/climon2/issues/93)),
@@ -63,7 +63,8 @@ for `status-v1` ([#95](https://github.com/jackgeek/climon2/issues/95)),
 with Command final, and for standalone Kill
 ([#96](https://github.com/jackgeek/climon2/issues/96)), and for
 `notification-v1` and `progress-v1`
-([#98](https://github.com/jackgeek/climon2/issues/98)), and the
+([#98](https://github.com/jackgeek/climon2/issues/98)), and for
+`annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850)), and the
 [client executable](../../../../GLOSSARY.md#sessions) drives that library for
 ordinary attach and kill ([#100](https://github.com/jackgeek/climon2/issues/100),
 [#101](https://github.com/jackgeek/climon2/issues/101); on Windows, kill
@@ -101,12 +102,6 @@ length counts the type byte and body, not itself. Hello is type `0x01` in
 both directions, its frame length is 1 to 1,048,576, and its body is a JSON
 object.
 
-Every daemon-client frame, hello and later, is a four-byte
-[big-endian](../TERMS.md#big-endian) length, a one-byte type and a body. The
-length counts the type byte and body, not itself. Hello is type `0x01` in
-both directions, its frame length is 1 to 1,048,576, and its body is a JSON
-object.
-
 The [post-hello page](post-hello.md) states what follows hello:
 daemon wire revision 1 only.
 
@@ -116,8 +111,10 @@ Every page inherits the shared wire rules on this page:
 portable framing, strict JSON/binary types, IDs, capabilities, ordering,
 acceptance/errors, bounded delivery and unresolved owners. Hello advertises
 support; first Open/Kill validates before effects without a separate exchange.
-There are eleven request types and fifteen server types, including Response.
-Requests use types `0x30` to `0x3a` and server messages `0x40` to `0x4e`.
+There are twelve request types and sixteen server types, including Response
+and the `annotations-v1` pair: Set annotations and Annotations changed
+([#607](https://github.com/jackgeek/climon2/issues/607)).
+Requests use types `0x30` to `0x3b` and server messages `0x40` to `0x4f`.
 Input, Display and Clipboard bodies are binary; every other body is a UTF-8
 JSON object. The hello reply advertises each direction's frame-length
 ceiling.
@@ -131,8 +128,10 @@ Ready, Acquire, Focus, standalone Kill, Set viewing and Acknowledge
 ([#326](https://github.com/jackgeek/climon2/issues/326)), Response, Initial metadata, Title changed, Status changed,
 Notification and Progress changed ([#98](https://github.com/jackgeek/climon2/issues/98)), the control and restoration
 records, Display, Geometry, Command final with the final status, Fatal
-error and Clipboard ([#476](https://github.com/jackgeek/climon2/issues/476));
-each page states what is implemented.
+error, Clipboard ([#476](https://github.com/jackgeek/climon2/issues/476)),
+and Set annotations and Annotations changed
+([#850](https://github.com/jackgeek/climon2/issues/850)); each page states
+what is implemented.
 
 | Code | Message | Direction | Purpose |
 |---|---|---|---|
@@ -147,6 +146,7 @@ each page states what is implemented.
 | `0x38` | [Kill](request-kill.md) | Client -> daemon | Standalone termination with daemon-cleanup confirmation. |
 | `0x39` | [Focus](request-focus.md) | Client -> daemon | Optional non-user core application focus (#63 amendment). |
 | `0x3a` | [Break](request-break.md) | Client -> daemon | Ctrl+Break for the command's console, Windows only (#326 amendment). |
+| `0x3b` | [Set annotations](request-set-annotations.md) | Client -> daemon | Change the session's name, colour or note (#607 amendment). |
 | `0x40` | [Response](response.md) | Daemon -> client | Correlated explicit outcome/result/error. |
 | `0x41` | [Initial metadata](event-initial-metadata.md) | Daemon -> client | Atomic current availability/state before gap-free changes. |
 | `0x42` | [Title changed](event-title-changed.md) | Daemon -> client | Inert [Unicode](../TERMS.md#unicode-and-utf-8) title. |
@@ -162,6 +162,7 @@ each page states what is implemented.
 | `0x4c` | [Command final](event-command-final.md) | Daemon -> client | Authoritative exit/signal and selected terminal status. |
 | `0x4d` | [Fatal error](event-fatal-error.md) | Daemon -> client | Best-effort connection failure diagnostic. |
 | `0x4e` | [Clipboard](event-clipboard.md) | Daemon -> client | One clipboard copy by value, or too large (#476 amendment). |
+| `0x4f` | [Annotations changed](event-annotations-changed.md) | Daemon -> client | Whole current annotations, right after Initial metadata and after each change (#607 amendment). |
 
 ## Transport and startup
 
@@ -246,6 +247,7 @@ the [glossary](../../../../GLOSSARY.md#protocol-and-plugin-concepts).
 | `Status` | `{"state":<enum>,"changed_at":<Utc>,"episode_id":<Counter or null>}`. |
 | `Progress` | `{"state":<enum>,"percent":<integer 0..100 or null>}`. |
 | `Available<T>` ([availability](../TERMS.md#availability)) | `{"available":<bool>,"value":<T or null>}`. Unavailable requires null. Available status/progress require a value; available title permits null (unset), empty string, or nonempty string. |
+| `Annotations` | `{"name":<string or null>,"color":<colour token or null>,"note":<string or null>}`, the session's [annotations](../../../../GLOSSARY.md#annotations); null is unset, never an empty string. Limits and tokens are in [Set annotations](request-set-annotations.md#values). |
 | `Error` | `{"code":<nonempty stable code>,"message":<diagnostic string>}`. Unknown codes remain explicit non-successes; never imply retry. Text is not terminal output. |
 
 `Status.state` is `idle`, `running`, `needs_attention`, `acknowledged`,
@@ -283,6 +285,7 @@ Session daemons keep that distinction
 | `focus-v1` | Optional non-user core [application Focus](request-focus.md), with truthful state/forwarding outcomes; #63 amendment. |
 | `break-v1` | Optional core [Break](request-break.md): Ctrl+Break for the command's console. Only Windows session daemons advertise it; #326 amendment. |
 | `clipboard-v1` | Optional [Clipboard](event-clipboard.md) copies reported by value; stands alone; #476 amendment. |
+| `annotations-v1` | Optional core session annotations: [Annotations changed](event-annotations-changed.md) right after Initial metadata and after each change, and [Set annotations](request-set-annotations.md) from any connection that selected it; depends on no other family. #607 amendment. |
 
 Core support is implicit in a revision-1 request; monitor support is implicit
 in monitor mode. Unknown optional requested families are not selected.
@@ -293,6 +296,9 @@ unsupported title is not a fabricated supported empty title.
 Missing `focus-v1` keeps a session usable with an explicit focus limitation.
 It is advertised in the existing optional hello capability array and selected
 by Open; no new frozen-hello field or plugin negotiation is introduced.
+`annotations-v1` is advertised and selected the same way. Without it, no
+Annotations changed follows Initial metadata, the Open's selected
+capabilities show annotations unavailable, and a client shows them read-only.
 
 ## Correlation and context
 
@@ -376,7 +382,10 @@ Delete's removal ([#117](https://github.com/jackgeek/climon2/issues/117)) and co
 
 Successful Open response precedes an atomic
 [Initial metadata](event-initial-metadata.md) capture/subscription, followed
-gap-free by changes. Interactive grant/
+gap-free by changes. With `annotations-v1` selected, an
+[Annotations changed](event-annotations-changed.md) carrying the current
+annotations follows Initial metadata directly, and the two form the
+initial barrier. Interactive grant/
 [restoration](../../../../GLOSSARY.md#restoration-and-presentation) follows that report.
 Metadata works while passive, background or revoked, independently of
 [readiness](../../../../GLOSSARY.md#protocol-and-plugin-concepts).
@@ -397,8 +406,11 @@ Ready requires complete [restoration](../../../../GLOSSARY.md#restoration-and-pr
 sent and applied by the client.
 Viewing true additionally requires readiness; false can clear viewing during
 restoration. Later immediate causal changes precede their correlated success
-response. Deferred resize acceptance does not pretend actual geometry has
-already been reported.
+response; a successful [Set annotations](request-set-annotations.md) sends
+its [Annotations changed](event-annotations-changed.md) before answering.
+Set annotations needs no attachment, control, authority IDs or readiness.
+Deferred resize
+acceptance does not pretend actual geometry has already been reported.
 
 Monitor-mode Display/restoration is always serialized at effective session
 geometry, including promotion/background grants, not host/requested geometry.

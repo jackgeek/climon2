@@ -181,9 +181,9 @@ hub sends 66 bytes
 relay sends 66 bytes
     00 40 e6 98 2e cf 89 df a7 e0 1d f5 71 1b 24 76
     71 04 75 43 dc 18 dc eb 6d ff 80 75 85 c9 6b 39
-    94 16 f2 6a 38 6a 40 49 de fe cf 49 b9 00 10 c8
-    79 d0 c4 b1 f1 d8 c1 0e cd ee 3a 17 2f 3e f3 e7
-    dd 2b
+    c4 16 f2 6a 38 6a 40 49 de fe cf 49 b9 00 10 c8
+    79 d0 79 06 51 c9 42 ca 64 67 a4 fe 2e 21 7a 22
+    64 7c
 at 1000 ms
 relay acts: advertise a session
 relay sends 118 bytes

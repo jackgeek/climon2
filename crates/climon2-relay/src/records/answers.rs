@@ -10,7 +10,7 @@ type AnswerReader = unsafe fn(&native::ResponseResult) -> Answer;
 
 /// Each result the client interface defines, by its result tag.
 // SAFETY (every reader): as for [`DATA`].
-const ANSWERS: [(u32, AnswerReader); 13] = [
+const ANSWERS: [(u32, AnswerReader); 14] = [
     (native::RESULT_NONE, |_| Answer::None),
     (native::OPENED, |result| unsafe {
         Answer::Opened(opened(&result.opened))
@@ -44,6 +44,9 @@ const ANSWERS: [(u32, AnswerReader); 13] = [
         Answer::KnownFinal(command(result.known_final))
     }),
     (native::BREAK_SENT, |_| Answer::BreakSent),
+    (native::ANNOTATIONS_RESULT, |result| unsafe {
+        Answer::Annotations(result.changed)
+    }),
 ];
 
 /// The answer `tag` selects, unless it is a tag the interface does not
@@ -225,6 +228,11 @@ mod tests {
                 native::BREAK_SENT,
                 native::ResponseResult { changed: 0 },
                 Answer::BreakSent,
+            ),
+            (
+                native::ANNOTATIONS_RESULT,
+                native::ResponseResult { changed: 1 },
+                Answer::Annotations(1),
             ),
         ];
         for (tag, result, answer) in cases {

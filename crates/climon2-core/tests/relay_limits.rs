@@ -15,10 +15,9 @@ struct Kind {
     max: u64,
 }
 
-const BYTES64: Kind = Kind {
-    min: 1,
-    max: u64::MAX,
-};
+/// Up to TOML's largest integer (#644).
+const BYTES64: Kind = Kind { min: 1, max: MAX64 };
+const MAX64: u64 = i64::MAX as u64;
 const COUNT32: Kind = Kind {
     min: 1,
     max: u32::MAX as u64,
@@ -164,13 +163,10 @@ fn effective(text: &str) -> Value {
     serde_json::from_str(&config.limits.to_string()).unwrap()
 }
 
-/// Why `text` is invalid, without the position serde adds.
+/// Why `text` is invalid.
 fn invalid(text: &str) -> String {
     match relay(text) {
-        Err(ConfigError::Invalid(detail)) => match detail.rsplit_once(" at line ") {
-            Some((detail, _)) => detail.to_owned(),
-            None => detail,
-        },
+        Err(ConfigError::Invalid(detail)) => detail,
         other => panic!("{text}: expected invalid, got {other:?}"),
     }
 }
@@ -194,13 +190,13 @@ fn set(root: &mut Value, path: &str, value: Value) {
     node.as_object_mut().unwrap().insert(leaf.to_owned(), value);
 }
 
-/// A configuration holding each value at its `relay.limits` path.
+/// A configuration holding each value at its `relay.limits` path, as TOML.
 fn limits(settings: &[(&str, Value)]) -> String {
     let mut root = json!({});
     for (path, value) in settings {
         set(&mut root, &format!("relay.limits.{path}"), value.clone());
     }
-    root.to_string()
+    toml::to_string(&root).unwrap()
 }
 
 fn literal(path: &str, literal: &str) -> String {
@@ -219,19 +215,19 @@ fn at(path: &str, value: u64) -> (&str, Value) {
     (path, json!(value))
 }
 
-/// LIM-08 (LM5-6): a missing file, section, object or field means the
+/// LIM-08 (LM5-6): a missing file, section, table or field means the
 /// documented default for every setting, the memory total 268435456 bytes.
 #[test]
 fn lim02_missing_objects_and_fields_mean_every_documented_default() {
     let groups: Vec<_> = GROUPS
         .iter()
-        .map(|group| format!("\"{group}\":{{}}"))
+        .map(|group| format!("[relay.limits.{group}]"))
         .collect();
     for text in [
-        "{}".to_owned(),
-        r#"{"relay":{}}"#.to_owned(),
-        r#"{"relay":{"limits":{}}}"#.to_owned(),
-        format!("{{\"relay\":{{\"limits\":{{{}}}}}}}", groups.join(",")),
+        String::new(),
+        "[relay]".to_owned(),
+        "[relay.limits]".to_owned(),
+        groups.join("\n"),
     ] {
         assert_eq!(effective(&text), defaults(), "{text}");
     }
@@ -251,7 +247,11 @@ fn lim02_every_setting_accepts_each_end_of_its_range() {
         "queues.progress_bytes",
         "transfer.drain_payload_bytes",
     ];
+    // TOML's largest integer leaves no room in the total for the rest of
+    // the library's share beside a queue at it.
     let ruled_high = [
+        "queues.request_bytes",
+        "queues.event_bytes",
         "queues.progress_bytes",
         "queues.progress_records",
         "transfer.chunk_bytes",
@@ -267,8 +267,8 @@ fn lim02_every_setting_accepts_each_end_of_its_range() {
                 continue;
             }
             let mut settings = vec![
-                at("memory.total_bytes", u64::MAX),
-                at("memory.queue_bytes_total", u64::MAX),
+                at("memory.total_bytes", MAX64),
+                at("memory.queue_bytes_total", MAX64),
             ];
             settings.retain(|(total, _)| *total != path);
             settings.push(at(path, value));
@@ -278,57 +278,69 @@ fn lim02_every_setting_accepts_each_end_of_its_range() {
 }
 
 /// LIM-08 (LM5): one past either end of every range is refused in the
-/// monitor's shape, naming the setting by its `relay.limits` path.
+/// monitor's shape, naming the setting by its `relay.limits` path; past
+/// TOML's largest integer the file is not TOML.
 #[test]
 fn lim02_one_past_every_range_is_refused_by_its_relay_name() {
     for (path, kind) in FIELDS {
+        let setting = format!("relay.limits.{path}");
         let range = format!(
-            "relay.limits.{path} must be an integer from {} to {}",
+            "{setting} must be an integer from {} to {}",
             kind.min, kind.max
         );
         let below = match kind.min {
-            0 => ("-1".to_owned(), "invalid value: integer `-1`".to_owned()),
+            0 => (
+                "-1".to_owned(),
+                format!("{setting}: invalid value: integer `-1`"),
+            ),
             min => ((min - 1).to_string(), range.clone()),
         };
         let above = match kind.max {
-            u64::MAX => ("18446744073709551616".to_owned(), "invalid type".to_owned()),
             max if max == u64::from(u32::MAX) => (
                 "4294967296".to_owned(),
-                "invalid value: integer `4294967296`".to_owned(),
+                format!("{setting}: invalid value: integer `4294967296`"),
             ),
             max => ((max + 1).to_string(), range),
         };
         for (value, expected) in [below, above] {
-            let detail = invalid(&literal(path, &value));
-            assert!(detail.starts_with(&expected), "{path} = {value}: {detail}");
+            match relay(&literal(path, &value)) {
+                Err(ConfigError::Invalid(detail)) => {
+                    assert!(detail.starts_with(&expected), "{path} = {value}: {detail}");
+                }
+                Err(ConfigError::Malformed(_)) if kind.max == MAX64 => {}
+                other => panic!("{path} = {value}: {other:?}"),
+            }
         }
     }
 }
 
-/// LIM-08 (LM5): null, wrong types and duplicate known fields are errors
-/// for every setting and every group.
+/// LIM-08 (LM5): wrong types are errors for every setting and every group,
+/// named by their path; a key given twice is not TOML (#644).
 #[test]
 fn lim02_null_wrong_types_and_duplicates_are_errors() {
     for (path, _) in FIELDS {
-        rejects(&literal(path, "null"), "invalid type: null");
         for wrong in ["\"1\"", "1.5", "true", "[]", "{}"] {
-            rejects(&literal(path, wrong), "invalid type");
+            rejects(
+                &literal(path, wrong),
+                &format!("relay.limits.{path}: invalid type"),
+            );
         }
         let (group, field) = path.split_once('.').unwrap();
-        rejects(
-            &format!(r#"{{"relay":{{"limits":{{"{group}":{{"{field}":1,"{field}":1}}}}}}}}"#),
-            &format!("duplicate field `{field}`"),
+        let text = format!("[relay.limits.{group}]\n{field} = 1\n{field} = 1");
+        assert!(
+            matches!(relay(&text), Err(ConfigError::Malformed(_))),
+            "{text}"
         );
     }
     for group in GROUPS {
-        for wrong in ["null", "1", "\"x\"", "[]"] {
-            rejects(&literal(group, wrong), "expected a JSON object");
+        for wrong in ["1", "\"x\"", "[]"] {
+            rejects(&literal(group, wrong), "expected a table");
         }
     }
-    for wrong in ["null", "1", "[]"] {
+    for wrong in ["1", "[]"] {
         rejects(
-            &format!(r#"{{"relay":{{"limits":{wrong}}}}}"#),
-            "expected a JSON object",
+            &format!("relay.limits = {wrong}"),
+            "relay.limits: invalid type",
         );
     }
 }
@@ -338,18 +350,15 @@ fn lim02_null_wrong_types_and_duplicates_are_errors() {
 /// is, whatever their value; so is an unknown field.
 #[test]
 fn lim02_fields_that_exist_only_for_the_monitor_are_ignored() {
-    let text = r#"{"relay": {"limits": {
-        "memory": {
-            "client_bytes": 0,
-            "history_bytes_per_session": "x",
-            "history_bytes_total": null
-        },
-        "history": {"max_rows": 1},
-        "retry": {"initial_ms": 0, "cap_ms": null, "jitter_percent": 99, "admission_ms": []},
-        "ui": {"fps": 0, "client_quantum_ms": 51, "search_bytes": null},
-        "future": {"x": null},
-        "deadlines": {"later_ms": -1}
-    }}}"#;
+    let text = r#"
+        [relay.limits]
+        memory = { client_bytes = 0, history_bytes_per_session = "x", history_bytes_total = [] }
+        history = { max_rows = 1 }
+        retry = { initial_ms = 0, cap_ms = "x", jitter_percent = 99, admission_ms = [] }
+        ui = { fps = 0, client_quantum_ms = 51, search_bytes = {} }
+        future = { x = 1 }
+        deadlines = { later_ms = -1 }
+    "#;
     assert_eq!(effective(text), defaults());
 }
 

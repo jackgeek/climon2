@@ -7,13 +7,14 @@
 //! [`Limits::assembly`], and checks that it holds one session's
 //! [`MandatoryAllocation`]; only `exec` passes the assembly limits on, to the
 //! daemon it starts.
-use super::{ConfigError, Range, object};
+use super::{ConfigError, Range, table};
 use serde::{Deserialize, Serialize};
 
-/// A positive budget or ceiling, held in a `u64`.
+/// A positive budget or ceiling, held in a `u64` but no larger than TOML's
+/// largest integer (#644).
 const POSITIVE_64: Range = Range {
     min: 1,
-    max: u64::MAX,
+    max: i64::MAX as u64,
 };
 /// A positive count or single-item byte ceiling, held in a `u32`.
 const POSITIVE_32: Range = Range {
@@ -332,27 +333,27 @@ impl Default for Ui {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct Groups {
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     memory: Memory,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     history: History,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     resources: Resources,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     queues: Queues,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     transfer: Transfer,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     payload: Payload,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     scheduling: Scheduling,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     discovery: Discovery,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     deadlines: Deadlines,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     retry: Retry,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     ui: Ui,
 }
 

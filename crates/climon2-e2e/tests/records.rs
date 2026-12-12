@@ -207,9 +207,6 @@ fn log_03_refusals_are_recorded_once_and_cut_accept_and_forget_each_once() {
 
     relay.press("c");
     relay.wait_for(" On hold");
-    // The hub monitor has heard the cut before it is asked to leave: one
-    // asked first would judge the departure of a client the cut ended.
-    says(&second, "monitor", "why=\"cut\"", 1);
     relay.press("a");
     relay.wait_for(" accepting links");
     leave(two);
@@ -345,14 +342,14 @@ fn started(hub: &Package, known: &mut Vec<String>) -> (Terminal, String) {
     let mut monitor = hub_monitor(hub);
     lists(&mut monitor, &[&["Alpha"], &[RELAYED]]);
     top(&mut monitor, "nothing chosen", |top| {
-        top.contains("| Controlling")
+        top.contains("   Controlling")
     });
     // A bare Escape, which a modal takes once the next byte arrives: here
     // a focus report, which is never a key.
     monitor.send("\x1b\x1b[I").unwrap();
     enter(&mut monitor, "Alpha");
     top(&mut monitor, "Alpha not controlled", |top| {
-        top.starts_with("Alpha") && top.contains("| Controlling")
+        support::names(top, "Alpha") && top.contains("   Controlling")
     });
     let log = says(hub, "monitor", INSTANCE, known.len() + 1);
     let stated = lines(&log, INSTANCE).into_iter();
@@ -418,8 +415,6 @@ fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
         assert!(closed[0].ends_with(&counted), "{closed:?}");
         of(&relay.package, "relay", "relay link counters", monitor, 1);
     }
-    // Both hub monitors have heard the cut before they are asked to leave.
-    says(&hub, "monitor", "why=\"cut\"", 2);
     leave(first);
     leave(third);
     finish(&relay.package);

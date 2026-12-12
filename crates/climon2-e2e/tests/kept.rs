@@ -184,7 +184,7 @@ fn installed_detached_creation_failures_keep_exec_statuses_and_diagnostics() {
     let package = Package::new();
     let unexecutable = package.isolation.home().join("not-executable");
     fs::write(&unexecutable, "not executable").unwrap();
-    let invalid = r#"{"scrollback":{"max_rows":100001}}"#;
+    let invalid = "scrollback.max_rows = 100001";
     for (command, config, status, diagnostic) in [
         (
             "certainly-no-such-climon2-command",
@@ -201,11 +201,7 @@ fn installed_detached_creation_failures_keep_exec_statuses_and_diagnostics() {
         ("/bin/bash", Some(invalid), 125, "scrollback.max_rows"),
     ] {
         if let Some(config) = config {
-            fs::write(
-                package.isolation.climon2_home().join("config.jsonc"),
-                config,
-            )
-            .unwrap();
+            fs::write(package.isolation.climon2_home().join("config.toml"), config).unwrap();
         }
         let output = scripted(&package, "c2", &["exec", "--detached", command]);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -231,19 +227,15 @@ fn installed_detached_exec_rejects_an_invalid_monitor_section_before_any_session
     let logs = package.isolation.climon2_home().join("logs");
     for (config, diagnostic) in [
         (
-            r#"{"monitor":{"bell":null}}"#,
-            "invalid type: null, expected a boolean",
+            r#"monitor.limits.ui.fps = "x""#,
+            r#"monitor.limits.ui.fps: invalid type: string "x", expected u32"#,
         ),
         (
-            r#"{"monitor":{"limits":{"retry":{"initial_ms":30001}}}}"#,
+            "monitor.limits.retry.initial_ms = 30001",
             "monitor.limits.retry.initial_ms (30001) may not exceed",
         ),
     ] {
-        fs::write(
-            package.isolation.climon2_home().join("config.jsonc"),
-            config,
-        )
-        .unwrap();
+        fs::write(package.isolation.climon2_home().join("config.toml"), config).unwrap();
         let output = scripted(&package, "c2", &detached_args("exit 0"));
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(125), "{config}: {stderr}");

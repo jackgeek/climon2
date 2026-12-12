@@ -19,7 +19,7 @@ use support::{
     wait_file,
 };
 
-const TAKE_CONTROL: &[u8] = b"\x14";
+const TAKE_CONTROL: &[u8] = b"t";
 const PLACEHOLDER: &str = "This session is being viewed elsewhere.";
 const NOTICE: &str = "[climon2: older session scrollback was discarded]";
 const ROWS: u16 = 30;
@@ -214,11 +214,7 @@ fn assert_client_logs(package: &Package, id: &str, count: usize) {
 
 fn configure(package: &Package, config: &str) {
     fs::create_dir_all(package.isolation.climon2_home()).unwrap();
-    fs::write(
-        package.isolation.climon2_home().join("config.jsonc"),
-        config,
-    )
-    .unwrap();
+    fs::write(package.isolation.climon2_home().join("config.toml"), config).unwrap();
 }
 
 #[test]
@@ -405,7 +401,7 @@ fn installed_alternate_screen_is_reattached_and_quitting_shows_normal_content() 
 }
 
 /// Section 6.1.3: an attach takes control and the previous client shows the
-/// placeholder; Ctrl+T takes control back; the non-controller's input is
+/// placeholder; T takes control back; the non-controller's input is
 /// discarded; the controller's size drives the session; a detach leaves the
 /// other client running; command exit reaches every attached client.
 #[test]
@@ -419,8 +415,7 @@ fn installed_clients_share_a_session_with_exactly_one_controller() {
     let mut b = climon2(&package, &["attach", &id], 40, 100);
     prompt(&mut b);
     a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
-    a.wait_for_text("Press Ctrl+T to take control", TIMEOUT)
-        .unwrap();
+    a.wait_for_text("Press T to take control", TIMEOUT).unwrap();
     prove_readiness(&mut b, "b");
     b.send("stty size\n").unwrap();
     b.wait_for_text("40 100", TIMEOUT).unwrap();
@@ -541,7 +536,7 @@ fn installed_invalid_config_is_refused_before_a_session_exists() {
         return;
     };
     let package = Package::new();
-    configure(&package, r#"{"client": {"take_control_key": "Ctrl+["}}"#);
+    configure(&package, r#"client.take_control_key = "Ctrl+[""#);
     let mut command = package.command("c2");
     command.arg("exec");
     command.arg(&bash);
@@ -563,8 +558,8 @@ fn installed_invalid_config_is_refused_before_a_session_exists() {
     package.assert_clean();
 }
 
-/// Section 6.1.7: a custom escape prefix detaches and a null takeover key
-/// hides the instruction and leaves Ctrl+T as ordinary input.
+/// Section 6.1.7: a custom escape prefix detaches and a custom takeover key
+/// is the one the instruction names, leaving T as ordinary input.
 #[test]
 fn installed_config_rebinds_the_client_keys() {
     let Some(bash) = controlled_bash() else {
@@ -573,7 +568,7 @@ fn installed_config_rebinds_the_client_keys() {
     let package = Package::new();
     configure(
         &package,
-        "{\n  // rebinding\n  \"client\": {\"escape_prefix\": \"Ctrl+A\", \"take_control_key\": null,},\n}\n",
+        "# rebinding\n[client]\nescape_prefix = \"Ctrl+A\"\ntake_control_key = \"Ctrl+G\"\n",
     );
     let mut a = exec_bash(&package, &bash);
     let id = session_id(&package);
@@ -584,7 +579,11 @@ fn installed_config_rebinds_the_client_keys() {
     a.send(TAKE_CONTROL).unwrap();
     b.send("echo B-CONTROLS-$((1+1))\n").unwrap();
     b.wait_for_text("B-CONTROLS-2", TIMEOUT).unwrap();
-    assert!(!a.screen().contains("Press"), "{}", a.screen());
+    assert!(
+        a.screen().contains("Press Ctrl+G to take control"),
+        "{}",
+        a.screen()
+    );
     assert!(a.screen().contains(PLACEHOLDER));
     b.wait_for_input_ready(TIMEOUT).unwrap();
     b.send(DETACH).unwrap();
@@ -636,7 +635,7 @@ fn installed_scrollback_max_rows_bounds_restored_history() {
     let package = Package::new();
     configure(
         &package,
-        r#"{"scrollback": {"max_rows": 5}, "monitor": {"limits": {"history": {"max_rows": 200}}}}"#,
+        "scrollback.max_rows = 5\nmonitor.limits.history.max_rows = 200\n",
     );
     let mut small = retention_session(&package, &bash);
     let on_screen: Vec<u32> = (40 - (u32::from(ROWS) - 2)..=40).collect();
@@ -654,7 +653,7 @@ fn installed_scrollback_max_rows_bounds_restored_history() {
 
     configure(
         &package,
-        r#"{"scrollback": {"max_rows": 0}, "monitor": {"limits": {"history": {"max_rows": 100000}}}}"#,
+        "scrollback.max_rows = 0\nmonitor.limits.history.max_rows = 100000\n",
     );
     let mut none = retention_session(&package, &bash);
     assert_eq!(numbered(&none, "row-"), on_screen, "{:?}", lines(&none));
@@ -1078,7 +1077,7 @@ fn installed_large_restoration_is_complete_and_ordered() {
         return;
     };
     let package = Package::new();
-    configure(&package, r#"{"scrollback": {"max_rows": 100000}}"#);
+    configure(&package, "scrollback.max_rows = 100000\n");
     let mut first = exec_bash(&package, &bash);
     prove_readiness(&mut first, "first");
     first
@@ -1211,5 +1210,60 @@ fn installed_tall_host_scrolls_the_session_rectangle() {
     terminal.send("q").unwrap();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
     drop(terminal);
+    package.assert_clean();
+}
+
+/// TRM-10 (Monitor, #854): ordinary attach asks no host anything and
+/// never pushes the kitty flag or sets Alt-sends-Escape, on a kitty host
+/// that reports the mode reset and on a legacy host; the take-control key
+/// works with legacy keys on each.
+#[test]
+fn ordinary_attach_sends_no_host_query_on_a_kitty_or_a_legacy_host() {
+    let Some(bash) = controlled_bash() else {
+        return;
+    };
+    let package = Package::new();
+    let kitty = Options {
+        kitty: true,
+        alt_sends_escape_reset: true,
+        colours: &[(8, [0x30; 3]), (257, [0; 3])],
+        ..Options::default()
+    };
+    let mut command = package.command("c2");
+    command.arg("exec");
+    command.arg(&bash);
+    command.args(["--noprofile", "--norc", "-i"]);
+    command.env("PS1", "INNER> ");
+    let mut a = Terminal::spawn_with(command, ROWS, COLS, kitty).unwrap();
+    prompt(&mut a);
+    let id = session_id(&package);
+    let mut b = climon2(&package, &["attach", &id], ROWS, COLS);
+    prompt(&mut b);
+    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.send(TAKE_CONTROL).unwrap();
+    b.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    prove_readiness(&mut a, "a");
+    b.send(TAKE_CONTROL).unwrap();
+    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    prove_readiness(&mut b, "b");
+    for (name, terminal) in [("kitty", &a), ("legacy", &b)] {
+        assert_eq!(terminal.host_requests(), Vec::<String>::new(), "{name}");
+        let received = terminal.received();
+        for asked in [
+            &b"\x1b[?u"[..],
+            b"\x1b[>1u",
+            b"\x1b[<u",
+            b"\x1b[?1036",
+            b"\x1b]4;",
+            b"\x1b]10;",
+            b"\x1b]11;",
+        ] {
+            assert!(!contains(&received, asked), "{name}: {asked:?}");
+        }
+    }
+    b.send("exit 0\n").unwrap();
+    assert_eq!(b.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(a.wait_exit(TIMEOUT).unwrap(), 0);
+    drop((a, b));
     package.assert_clean();
 }

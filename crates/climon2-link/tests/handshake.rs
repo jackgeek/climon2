@@ -490,7 +490,7 @@ fn a_relay_reached_to_pair_starts_no_handshake() {
 /// (SEL-08), cross the wire in the clear.
 fn run_with_releases(hub_release: &str, relay_release: &str) -> (String, String, Vec<String>) {
     let hub_hello = climon2_link::Hello::new(hub_release, "atlas", 1_048_576).unwrap();
-    let relay_hello = climon2_link::Hello::new(relay_release, "forge", 4_096).unwrap();
+    let relay_hello = climon2_link::Hello::new(relay_release, "forge", 16_384).unwrap();
     let hub = HubEnd::dialling(revision_1(), hub_key(), relay_key().public(), hub_hello);
     let relay = RelayEnd::new(revision_1(), uninvited()).linking(
         relay_key(),

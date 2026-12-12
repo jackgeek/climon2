@@ -3,7 +3,9 @@
 //! `c2 m` from `pwsh` in a qualified host. Every wait reads what it needs
 //! from the very screen it matched: a pseudoconsole may repaint between two
 //! reads.
-use super::{Home, Package, TIMEOUT, enter, wait};
+use super::{Home, Package, TIMEOUT, drawer, enter, wait};
+#[allow(unused_imports)]
+pub use climon2_test_term::dialog::LINKS;
 use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
 use std::{
     cell::RefCell,
@@ -15,11 +17,32 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// A hub monitor's terminal: wide enough that its status bar shows the
+/// control beside a remote session's machine and long command label
+/// (#855: a bar too narrow drops its items from the end), and that its
+/// large sessions drawer's list, left of the annotations (#858), shows
+/// those labels whole. The packaged suites' hub monitor is as wide.
 const ROWS: u16 = 30;
-const COLS: u16 = 120;
+const COLS: u16 = 300;
 
-/// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+/// The line a remote session prints once sized to a hub monitor's whole
+/// host but its status bar.
+pub fn hub_size() -> String {
+    format!("SIZE {} {COLS}", ROWS - 1)
+}
+
+/// The cells inside a framed hub monitor's links dialog, between the
+/// spaces that pad its border: the box is 80% of the host's width (#863).
+pub fn dialog_room() -> usize {
+    usize::from(COLS) * 4 / 5 - 4
+}
+
+/// The preference file a release writes once Don't show again is checked,
+/// with chrome off, or on for a framed hub monitor.
+const SUPPRESSED: [&str; 2] = [
+    "version = 1\nfirst_run_hint_shown = true\nchrome = false\n",
+    "version = 1\nfirst_run_hint_shown = true\n",
+];
 
 /// A local session program: it reports `working`, titles itself `$Name`,
 /// says `$Name READY`, and runs until `$Dir\finish` exists.
@@ -46,32 +69,52 @@ pub struct Hub {
     pub package: Package,
     pub home: Home,
     pwsh: PathBuf,
+    /// The `monitor` settings each monitor started here is given.
+    monitor: RefCell<serde_json::Value>,
 }
 
 impl Hub {
-    /// A hub monitor without its key introduction or key hints, its
-    /// `monitor` settings `monitor` adds; `None` where `pwsh` is missing
-    /// locally.
+    /// A hub monitor without its first-run toast, with chrome and key
+    /// hints off, its `monitor` settings `monitor` adds; `None` where
+    /// `pwsh` is missing locally.
     pub fn new(monitor: serde_json::Value) -> Option<Self> {
         Self::new_in(monitor, Home::new())
     }
 
     /// [`Hub::new`] in the home `home`.
-    pub fn new_in(mut monitor: serde_json::Value, home: Home) -> Option<Self> {
+    pub fn new_in(monitor: serde_json::Value, home: Home) -> Option<Self> {
         let pwsh = controlled_pwsh()?;
         let package = Package::new();
         fs::create_dir_all(home.home()).unwrap();
-        fs::write(home.home().join("monitor-preferences.json"), SUPPRESSED).unwrap();
-        monitor["show_key_hints"] = serde_json::Value::from(false);
-        let config = serde_json::json!({ "monitor": monitor });
-        fs::write(home.home().join("config.jsonc"), config.to_string()).unwrap();
         fs::create_dir_all(work(&home)).unwrap();
         fs::write(work(&home).join("local.ps1"), LOCAL).unwrap();
-        Some(Self {
+        let hub = Self {
             package,
             home,
             pwsh,
-        })
+            monitor: RefCell::new(monitor),
+        };
+        hub.configure(false);
+        Some(hub)
+    }
+
+    /// Gives each monitor started from now on the `monitor` settings
+    /// `monitor`, in place of those the hub was made with.
+    pub fn reconfigure(&self, monitor: serde_json::Value) {
+        *self.monitor.borrow_mut() = monitor;
+        self.configure(false);
+    }
+
+    /// Writes the home's preferences and `config.toml` for a monitor with
+    /// chrome and key hints on if `chrome`, and off otherwise: the links
+    /// dialog has its frame and key bar only with both on (#863).
+    fn configure(&self, chrome: bool) {
+        let home = self.home.home();
+        let preferences = SUPPRESSED[usize::from(chrome)];
+        fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
+        let tui = serde_json::json!({ "show_key_hints": chrome });
+        let config = serde_json::json!({ "monitor": *self.monitor.borrow(), "tui": tui });
+        fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     }
 
     /// `c2 <args>` in the hub's home, outside any session, with `stdin` on
@@ -161,9 +204,22 @@ impl Hub {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    /// `c2 m` from `pwsh` under `model`, with its selector open.
+    /// `c2 m` from `pwsh` under `model`, with chrome and key hints off and
+    /// its large sessions drawer open.
     pub fn monitor(&self, model: HostModel) -> Terminal {
         self.monitor_logging(model, None)
+    }
+
+    /// [`Hub::monitor`] with chrome and key hints on, so the links dialog
+    /// has its frame and key bar and a test can find them (#863).
+    pub fn framed(&self, model: HostModel) -> Terminal {
+        self.framed_with(model, &[])
+    }
+
+    /// [`Hub::framed`], with the environment `env` adds.
+    pub fn framed_with(&self, model: HostModel, env: &[(&str, &str)]) -> Terminal {
+        self.configure(true);
+        self.spawn(model, env)
     }
 
     /// [`Hub::monitor`], logging at `level` (`CLIMON2_LOG`) when one is
@@ -176,6 +232,13 @@ impl Hub {
     /// [`Hub::monitor`], with the environment `env` adds, such as a test
     /// hook the monitor reads.
     pub fn monitor_with(&self, model: HostModel, env: &[(&str, &str)]) -> Terminal {
+        self.configure(false);
+        self.spawn(model, env)
+    }
+
+    /// `c2 m` from `pwsh` under `model` as the home is configured, with
+    /// the environment `env` adds, once its large sessions drawer is open.
+    fn spawn(&self, model: HostModel, env: &[(&str, &str)]) -> Terminal {
         let mut shell = self.home.pwsh(&self.package, &self.pwsh, "OUTER");
         for (name, value) in env {
             shell.env(name, value);
@@ -189,16 +252,11 @@ impl Hub {
         wait(&mut terminal, &self.home, "OUTER> ");
         enter(&mut terminal, "c2 m; \"OUTER-STATUS=$LASTEXITCODE\"");
         // Keys typed before the monitor owns the console would reach the shell.
-        let opened = terminal.wait_for_screen(TIMEOUT, |screen| {
-            screen.lines().next().is_some_and(|row| {
-                row.starts_with("No session selected") || row.trim_end().ends_with("s: sessions")
-            })
-        });
+        let opened = terminal.wait_for_screen(TIMEOUT, owns_the_console);
         if let Err(error) = opened {
             panic!("{error}\nLOGS:\n{}", self.home.logs());
         }
-        terminal.send("\x1ds").unwrap();
-        wait(&mut terminal, &self.home, "╟");
+        drawer::open(&mut terminal);
         terminal
     }
 
@@ -228,54 +286,41 @@ impl Hub {
     }
 }
 
+/// Whether `screen` is a monitor's: its status bar, or with chrome on its
+/// status drawer's inside row, shows the key mode, which it always does
+/// (#855), and which no shell line here says.
+pub fn owns_the_console(screen: &str) -> bool {
+    let mode = |row: &str| row.contains("   Direct") || row.contains("   Prefixed");
+    screen.lines().take(2).any(mode)
+}
+
 /// Where the local session programs keep their files.
 fn work(home: &Home) -> PathBuf {
     home.0.path().join("work")
 }
 
-/// The selector's rows on `screen` once it is drawn whole, without the
-/// hub monitor's status strip.
+/// The large sessions drawer's rows on `screen` once it is drawn whole,
+/// without the hub monitor's status strip; none while it is closed or half
+/// drawn.
 pub fn rows(screen: &str) -> Option<Vec<String>> {
-    let lines = interior(screen)?;
-    Some(
-        lines
-            .into_iter()
-            .filter(|row| !row.is_empty() && !is_strip(row))
-            .collect(),
-    )
+    drawer::large(screen).map(|large| large.texts())
 }
 
-/// The status strip of a hub monitor's selector on `screen`, once it is
-/// drawn whole: the line that starts with a relay's state mark (#511).
+/// The status strip of a hub monitor's large drawer on `screen`, once it
+/// is drawn whole: its last line, which starts with a relay's state mark
+/// (#511).
 pub fn strip(screen: &str) -> Option<String> {
-    interior(screen)?.into_iter().find(|line| is_strip(line))
+    drawer::large(screen)?.strip
 }
 
-/// Whether a line inside the selector is its status strip.
-fn is_strip(line: &str) -> bool {
-    line.starts_with(['●', '○'])
-}
-
-/// What lies inside the selector's side borders on each line between its
-/// separator and its bottom border, once it is drawn whole.
-fn interior(screen: &str) -> Option<Vec<String>> {
-    let below = screen
-        .lines()
-        .skip_while(|line| !line.contains('╟'))
-        .skip(1);
-    let mut lines = Vec::new();
-    for line in below {
-        if line.contains('╚') {
-            return Some(lines);
-        }
-        let Some(start) = line.find('║') else {
-            continue;
-        };
-        let start = start + '║'.len_utf8();
-        let end = line[start..].rfind('║')? + start;
-        lines.push(line[start..end].trim_end().to_owned());
-    }
-    None
+/// Whether the status bar or drawer title `top` starts with the session
+/// label `label`, after the `machine: ` a remote session's label takes
+/// (#855).
+pub fn names(top: &str, label: &str) -> bool {
+    let remote = top
+        .split_once(": ")
+        .is_some_and(|(machine, rest)| !machine.contains(' ') && rest.starts_with(label));
+    top.starts_with(label) || remote
 }
 
 /// Whether `row` holds each of `texts`, in order.
@@ -290,7 +335,7 @@ fn holds(row: &str, texts: &[&str]) -> bool {
     })
 }
 
-/// Waits until the selector lists exactly one row with each of `wanted`'s
+/// Waits until the large drawer lists exactly one row with each of `wanted`'s
 /// texts, each row's texts in order, and no other row.
 pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
     let listed = |screen: &str| {
@@ -301,6 +346,12 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
                     .all(|texts| rows.iter().filter(|row| holds(row, texts)).count() == 1)
         })
     };
+    // The links dialog does not open over the large drawer (KEY-04, #851),
+    // so once it closes the drawer is opened again; over an open drawer or
+    // dialog prefix+g does nothing.
+    if rows(&terminal.screen()).is_none() {
+        terminal.send("\x1dg").unwrap();
+    }
     if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
         panic!(
             "wanted {wanted:?}, listed:\n{}\nLOGS:\n{}",
@@ -310,7 +361,7 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
     }
 }
 
-/// Waits until the selector's strip starts with `said`.
+/// Waits until the large drawer's strip starts with `said`.
 pub fn strip_says(terminal: &mut Terminal, said: &str) {
     let explained = |screen: &str| strip(screen).is_some_and(|strip| strip.starts_with(said));
     if terminal.wait_for_screen(TIMEOUT, explained).is_err() {
@@ -335,27 +386,15 @@ pub fn shows(terminal: &mut Terminal, text: &str) {
 
 /// The lines inside the box on `screen` whose top border starts with
 /// `title`, without its borders or the spaces that pad them; none while it
-/// is not drawn whole.
+/// is not drawn whole. The links dialog ([`LINKS`]) has a rounded border
+/// and its forms are inside it; the forget confirmation's is square.
 pub fn boxed(screen: &str, title: &str) -> Option<Vec<String>> {
-    let lines: Vec<Vec<char>> = screen.lines().map(|line| line.chars().collect()).collect();
-    let top = format!("┌{title}");
-    let (row, left) = screen.lines().enumerate().find_map(|(row, line)| {
-        let at = line.find(&top)?;
-        Some((row, line[..at].chars().count()))
-    })?;
-    let right = (left + 1..lines[row].len()).find(|column| lines[row][*column] == '┐')?;
-    let mut inside = Vec::new();
-    for line in &lines[row + 1..] {
-        match line.get(left) {
-            Some('└') => return Some(inside),
-            Some('│') if line.get(right) == Some(&'│') => {
-                let text: String = line[left + 1..right].iter().collect();
-                inside.push(text.trim().to_owned());
-            }
-            _ => return None,
-        }
-    }
-    None
+    climon2_test_term::dialog::boxed(screen, title)
+}
+
+/// Whether `screen` shows the links dialog's top border.
+pub fn dialog_shown(screen: &str) -> bool {
+    screen.contains("╭─ links ")
 }
 
 /// Waits until the box titled `title` holds a line starting with each of

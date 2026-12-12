@@ -12,9 +12,9 @@ use serde_json::Value;
 use std::ops::RangeInclusive;
 
 /// Request types, sent only by the client.
-pub(crate) const REQUEST_TYPES: RangeInclusive<u8> = 0x30..=0x3a;
+pub(crate) const REQUEST_TYPES: RangeInclusive<u8> = 0x30..=0x3b;
 /// Server types, sent only by the session daemon.
-pub(crate) const SERVER_TYPES: RangeInclusive<u8> = 0x40..=0x4e;
+pub(crate) const SERVER_TYPES: RangeInclusive<u8> = 0x40..=0x4f;
 
 /// Whether revision 1 defines frame type `code`, in either direction.
 pub fn defines(code: u8) -> bool {

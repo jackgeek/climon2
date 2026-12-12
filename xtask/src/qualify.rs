@@ -1092,43 +1092,105 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
     }
 
-    /// DOC-02 (Docs, traceability): the acceptance matrix is the complete
-    /// 76-scenario matrix with every layer named (CLP-01 to CLP-03 since
-    /// #476), followed by the Windows
-    /// scenarios (#330), WIN-01 to WIN-11 in the Contract layer and the
-    /// checklist, WINM-01 to WINM-20 in the Host manual layer, each for both
-    /// hosts but WINM-12, VS Code's alone, then the 90 monitor-link
-    /// scenarios Windows runs, at their Relay and Pair layers (#553; STO-09
-    /// since #787). Every scenario-to-test row in a
-    /// crate README names tests, and each WIN scenario is claimed; the
-    /// committed dispositions and manual records are valid against it.
+    /// The first cell of every row of `document` that has the matrix's
+    /// shape (four or five cells) and looks like a scenario ID: capitals,
+    /// a hyphen and a digit, read more loosely than [`sources::is_id`], so
+    /// a malformed ID (`KEY-1`, `Key-01`, `KEYS-001`) is listed here but not
+    /// read as a scenario.
+    fn listed(document: &str) -> Vec<String> {
+        document
+            .lines()
+            .filter_map(|line| {
+                let inner = line.strip_prefix('|')?.strip_suffix('|')?;
+                let cells: Vec<&str> = inner.split('|').map(str::trim).collect();
+                let id = cells[0].trim_matches('`');
+                let (prefix, number) = id.split_once('-')?;
+                let looks = prefix.starts_with(|c: char| c.is_ascii_uppercase())
+                    && prefix.bytes().all(|b| b.is_ascii_alphabetic())
+                    && number.starts_with(|c: char| c.is_ascii_digit());
+                ((4..=5).contains(&cells.len()) && looks).then(|| id.to_owned())
+            })
+            .collect()
+    }
+
+    fn ids(scenarios: &[Scenario]) -> Vec<String> {
+        scenarios
+            .iter()
+            .map(|scenario| scenario.id.clone())
+            .collect()
+    }
+
+    /// `prefix` and the numbers 01 to `count`, in order: `WIN-01`, `WIN-02`.
+    fn numbered(prefix: &str, count: usize) -> Vec<String> {
+        (1..=count).map(|n| format!("{prefix}-{n:02}")).collect()
+    }
+
+    /// DOC-02 (Docs, traceability): the matrix is the acceptance matrix's
+    /// scenarios on every platform, then the Windows scenarios (#330), then
+    /// the monitor-link scenarios Windows runs (#553), each group read from
+    /// its own document, so adding a scenario changes no count here (#619).
+    /// Every scenario row of the acceptance matrix and the Windows document
+    /// has a well-formed ID, and no ID is listed twice. The acceptance
+    /// matrix has no Windows ID; the Windows document has only WIN-01 to
+    /// WIN-n in the Contract layer and the checklist, WINM-01 to WINM-n in
+    /// the Host manual layer, each for both hosts but WINM-12, VS Code's
+    /// alone; the monitor-link scenarios are at their Relay and Pair
+    /// layers. Every scenario-to-test row in a crate README names tests,
+    /// and each WIN scenario is claimed; the committed dispositions and
+    /// manual records are valid against it.
     #[test]
     fn the_matrix_readmes_and_owner_records_are_consistent() {
+        let read = |document: &str| fs::read_to_string(root().join(document)).unwrap();
         let scenarios = matrix(root()).unwrap();
-        assert_eq!(scenarios.len(), 197);
-        let (shared, windows) = scenarios.split_at(76);
-        assert!(
-            shared
-                .iter()
-                .all(|scenario| scenario.platforms == Platform::ALL)
+        let windows_only = [Platform::WindowsX86_64];
+        let mut shared = Vec::new();
+        sources::scenarios(&read(MATRIX), &Platform::ALL, &mut shared).unwrap();
+        let mut windows = Vec::new();
+        sources::scenarios(&read(WINDOWS_MATRIX), &windows_only, &mut windows).unwrap();
+        let mut links = Vec::new();
+        sources::link_scenarios(&read(LINK_MATRIX), &windows_only, &mut links).unwrap();
+        assert_eq!(
+            scenarios,
+            [&shared[..], &windows[..], &links[..]].concat(),
+            "the matrix is its three documents in order"
         );
-        let cases: usize = shared.iter().map(|scenario| scenario.layers.len()).sum();
-        assert_eq!(cases, 181);
+        assert_eq!(ids(&shared), listed(&read(MATRIX)), "malformed ID");
+        assert_eq!(ids(&windows), listed(&read(WINDOWS_MATRIX)), "malformed ID");
+        assert!(shared.len() > 1 && !links.is_empty());
+        for scenario in &shared {
+            assert!(
+                !scenario.id.starts_with("WIN"),
+                "{} is in the acceptance matrix",
+                scenario.id
+            );
+            assert!(scenario.hosts.is_empty(), "{}", scenario.id);
+            let layers: BTreeSet<&str> = scenario.layers.iter().map(|layer| layer.name()).collect();
+            assert!(
+                !layers.is_empty() && layers.len() == scenario.layers.len(),
+                "{} names no layer or one twice",
+                scenario.id
+            );
+        }
         let hosts = ["Windows Terminal".to_owned(), "VS Code".to_owned()];
-        let (contracts, rest) = windows.split_at(11);
-        let (checklist, links) = rest.split_at(20);
-        for (index, scenario) in contracts.iter().enumerate() {
-            assert_eq!(scenario.platforms, [Platform::WindowsX86_64]);
-            let id = format!("WIN-{:02}", index + 1);
+        let (contracts, checklist): (Vec<Scenario>, Vec<Scenario>) = windows
+            .iter()
+            .cloned()
+            .partition(|scenario| scenario.id.starts_with("WIN-"));
+        assert_eq!(ids(&contracts), numbered("WIN", contracts.len()));
+        assert_eq!(ids(&checklist), numbered("WINM", checklist.len()));
+        assert!(!contracts.is_empty() && !checklist.is_empty());
+        for scenario in &contracts {
             assert_eq!(
-                (&scenario.id, &scenario.layers[..], &scenario.hosts[..]),
-                (&id, &[Layer::Contract][..], &hosts[..0])
+                (&scenario.layers[..], &scenario.hosts[..]),
+                (&[Layer::Contract][..], &hosts[..0]),
+                "{}",
+                scenario.id
             );
         }
         // #553: the monitor-link scenarios Windows runs, at their Relay and
         // Pair layers, the Windows forms in their scenarios' places.
-        for scenario in links {
-            assert_eq!(scenario.platforms, [Platform::WindowsX86_64]);
+        for scenario in &links {
+            assert!(!scenario.id.starts_with("WIN"), "{}", scenario.id);
             assert!(scenario.hosts.is_empty(), "{}", scenario.id);
             assert!(
                 !scenario.layers.is_empty()
@@ -1145,13 +1207,13 @@ mod tests {
             assert!(links.iter().any(|scenario| scenario.id == windows), "{id}");
             assert!(links.iter().all(|scenario| scenario.id != id), "{id}");
         }
-        for (index, scenario) in checklist.iter().enumerate() {
-            assert_eq!(scenario.platforms, [Platform::WindowsX86_64]);
-            let id = format!("WINM-{:02}", index + 1);
-            let hosts = [&hosts[..], &hosts[1..]][usize::from(id == "WINM-12")];
+        for scenario in &checklist {
+            let hosts = [&hosts[..], &hosts[1..]][usize::from(scenario.id == "WINM-12")];
             assert_eq!(
-                (&scenario.id, &scenario.layers[..], &scenario.hosts[..]),
-                (&id, &[Layer::HostManual][..], hosts)
+                (&scenario.layers[..], &scenario.hosts[..]),
+                (&[Layer::HostManual][..], hosts),
+                "{}",
+                scenario.id
             );
         }
         let claims = claims(root(), &scenarios).unwrap();
@@ -1173,7 +1235,7 @@ mod tests {
             })
             .collect();
         assert_eq!(unclaimed, UNCLAIMED_LINKS, "no claim");
-        for scenario in contracts {
+        for scenario in &contracts {
             let contract = claims.iter().any(|claim| {
                 claim.id == scenario.id
                     && claim.layers.contains(&Layer::Contract)

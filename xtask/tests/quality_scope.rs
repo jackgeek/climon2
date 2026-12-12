@@ -6,7 +6,9 @@
 //! feature branch runs every gate against main (owner decisions, 2026-11-27).
 //! A manual run on a Stack W ticket branch (`monitor-links/win-*`) runs the
 //! Linux gate and then, once it has passed, the Windows gate, both against
-//! the feature branch (owner decisions, 2026-11-28).
+//! the feature branch (owner decisions, 2026-11-28). The TUI redo feature's
+//! branches (`feature/monitor-ui-redo` and `monitor-ui-redo/*`, #845) are
+//! gated the same way, with no Windows exception (owner decision, 2026-12-11).
 #![cfg(unix)]
 
 use std::{fs, path::Path, process::Command};
@@ -36,7 +38,8 @@ fn commit(dir: &Path, name: &str) -> String {
 }
 
 /// A checkout whose `origin/main` is `main`, whose `origin/feature/monitor-links`
-/// is `feature`, one commit on, and whose `ticket` is one commit on from that.
+/// and `origin/feature/monitor-ui-redo` are `feature`, one commit on, and whose
+/// `ticket` is one commit on from that.
 struct Repo {
     dir: tempfile::TempDir,
     first: String,
@@ -58,6 +61,14 @@ fn repo() -> Repo {
         &[
             "update-ref",
             "refs/remotes/origin/feature/monitor-links",
+            "HEAD",
+        ],
+    );
+    git(
+        path,
+        &[
+            "update-ref",
+            "refs/remotes/origin/feature/monitor-ui-redo",
             "HEAD",
         ],
     );
@@ -118,6 +129,9 @@ fn a_push_to_the_features_branches_runs_no_gate() {
         (&repo.ticket, "monitor-links/489-link-crate"),
         (&repo.ticket, "monitor-links/win-544-windows-ci"),
         (&repo.feature, "feature/monitor-links"),
+        (&repo.ticket, "monitor-ui-redo/850-annotations"),
+        (&repo.ticket, "monitor-ui-redo/win-850-annotations"),
+        (&repo.feature, "feature/monitor-ui-redo"),
     ] {
         let (_, gates, _) = scope(&repo, head, "push", branch, &repo.main);
         assert_eq!(gates, "", "{branch}");
@@ -169,6 +183,32 @@ fn a_manual_run_on_the_feature_branch_runs_every_gate_against_main() {
 }
 
 #[test]
+fn a_manual_run_on_a_tui_redo_ticket_branch_runs_linux_against_its_feature_branch() {
+    let repo = repo();
+    for branch in [
+        "monitor-ui-redo/850-annotations",
+        // The TUI redo has no Stack W: a win- name gets no Windows gate.
+        "monitor-ui-redo/win-850-annotations",
+    ] {
+        let outcome = scope(&repo, &repo.ticket, "workflow_dispatch", branch, "");
+        assert_eq!(outcome, parallel(&repo.feature, "linux"), "{branch}");
+    }
+}
+
+#[test]
+fn a_manual_run_on_the_tui_redo_feature_branch_runs_every_gate_against_main() {
+    let repo = repo();
+    let outcome = scope(
+        &repo,
+        &repo.feature,
+        "workflow_dispatch",
+        "feature/monitor-ui-redo",
+        "",
+    );
+    assert_eq!(outcome, parallel(&repo.main, ALL));
+}
+
+#[test]
 fn any_other_branch_runs_every_gate_against_main() {
     let repo = repo();
     for event in ["push", "workflow_dispatch"] {
@@ -179,6 +219,8 @@ fn any_other_branch_runs_every_gate_against_main() {
             "x/monitor-links/1",
             "win-544",
             "x/monitor-links/win-544",
+            "feature/monitor-ui-redo-2",
+            "x/monitor-ui-redo/1",
         ] {
             let outcome = scope(&repo, &repo.ticket, event, branch, &repo.feature);
             assert_eq!(outcome, parallel(&repo.main, ALL), "{event} {branch}");

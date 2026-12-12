@@ -21,6 +21,7 @@ use climon2_link::{
     client::{self, Answer, Arguments, Data, Event as Record, Response},
     drive,
 };
+use climon2_monitor::SessionState;
 use climon2_monitor::{Consumer, Inputs, Monitor, System as Clock, Verdict, load, toast::Toast};
 use climon2_platform::{
     clock,
@@ -47,7 +48,7 @@ pub const WAIT: Duration = Duration::from_secs(20);
 pub const GENEROUS: Duration = Duration::from_secs(300);
 pub const LARGEST_RECORD: u32 = 1_048_576;
 /// The redial wait the monitors here are configured with.
-pub const CONFIG: &str = r#"{"monitor": {"limits": {"retry": {"initial_ms": 200}}}}"#;
+pub const CONFIG: &str = "monitor.limits.retry.initial_ms = 200";
 
 pub struct System;
 
@@ -133,6 +134,9 @@ pub enum Streams {
     /// Plays as [`Streams::PLAY`] does, but never answers Close stream
     /// with Stream ended: a relay that withholds a session's departure.
     Withhold,
+    /// Plays as [`Streams::PLAY`] does, selecting application focus
+    /// (`focus-v1`) too.
+    Focusing,
 }
 
 impl Streams {
@@ -457,6 +461,11 @@ fn answers(
     match (streams, &record.record) {
         (Streams::Withhold, HubStream::Close) => Vec::new(),
         (Streams::Withhold, _) => answers(Streams::PLAY, record, generations),
+        (Streams::Focusing, _) => {
+            let mut answered = answers(Streams::PLAY, record, generations);
+            answered.iter_mut().for_each(focusable);
+            answered
+        }
         (Streams::Refuse(cause), HubStream::Open(_)) => vec![RelayStream::Refused(StreamRefused {
             cause,
             error: client::Error {
@@ -491,6 +500,21 @@ fn answers(
             error: no_error(),
         })],
         _ => Vec::new(),
+    }
+}
+
+/// Selects `focus-v1` too, in an answer that opens a client.
+fn focusable(answer: &mut RelayStream) {
+    if let RelayStream::Event(Record {
+        data:
+            Data::Response(Response {
+                answer: Answer::Opened(opened),
+                ..
+            }),
+        ..
+    }) = answer
+    {
+        opened.selected.push("focus-v1".into());
     }
 }
 
@@ -626,6 +650,7 @@ fn played(request: &client::Request, generation: u64) -> Vec<Data> {
             }),
         )],
         Arguments::Leave(_) | Arguments::Break(_) => vec![accepted(request, Answer::None)],
+        Arguments::SetAnnotations(_) => vec![accepted(request, Answer::Annotations(1))],
     }
 }
 
@@ -802,12 +827,12 @@ pub fn leave(monitor: &mut Monitor) -> Verdict {
     monitor.left()
 }
 
-/// A consumer with room for 80 by 24 that covers nothing.
+/// A consumer with room for 80 by 24 that views the selected session.
 pub struct Fake;
 
 impl Consumer for Fake {
-    fn covered(&self) -> bool {
-        false
+    fn presence(&self) -> climon2_monitor::Presence {
+        climon2_monitor::Presence::Viewed
     }
 
     fn focused(&self) -> bool {
@@ -927,6 +952,7 @@ pub fn started_looking(
         dispatch: log.dispatch(Some(filter)).unwrap(),
         link_clock: clock,
         look_clock: looks,
+        toasts: climon2_monitor::toast::Timings::default(),
     })
     .unwrap()
 }
@@ -950,9 +976,48 @@ pub fn until_rows(monitor: &mut Monitor, rows: &[&str]) {
     }
 }
 
+/// A row as `status|machine|label`, once its status is checked against
+/// the state value it carries (#848).
 pub fn shown(row: climon2_monitor::View) -> String {
+    assert!(labels(row.state, &row.status), "{row:?}");
     let machine = row.machine.unwrap_or_else(|| "-".to_owned());
     format!("{}|{machine}|{}", row.status, row.label)
+}
+
+/// Whether `label` is one the state table
+/// (docs/for-humans/behaviour/session-status.md) gives `state`.
+pub fn labels(state: SessionState, label: &str) -> bool {
+    let numbered = |start: &str| {
+        let number = label
+            .strip_prefix(start)
+            .and_then(|rest| rest.strip_suffix(')'));
+        number.is_some_and(|number| number.parse::<u32>().is_ok())
+    };
+    let table = [
+        (SessionState::NeedsAttention, "Needs attention"),
+        (SessionState::Acknowledged, "Acknowledged"),
+        (SessionState::Running, "Running"),
+        (SessionState::Idle, "Idle"),
+        (SessionState::Succeeded, "Succeeded"),
+        (SessionState::Starting, "Starting"),
+        (SessionState::AwaitingResources, "Awaiting resources"),
+        (SessionState::Unavailable, "Unavailable"),
+        (SessionState::Disconnected, "Disconnected"),
+        (SessionState::LinkLost, "Link lost"),
+        (SessionState::OnHold, "On hold"),
+        (SessionState::Upgrade, "Upgrade"),
+        (SessionState::LinkDisconnected, "Disconnected"),
+        (SessionState::Dialling, "Dialling"),
+        (SessionState::Terminating, "Terminating"),
+        (SessionState::Removing, "Removing"),
+        (SessionState::RelayFull, "Relay full"),
+        (SessionState::PairAgain, "Pair again"),
+    ];
+    match state {
+        SessionState::FailedExit => numbered("Failed (exit "),
+        SessionState::FailedSignal => numbered("Failed (signal "),
+        _ => table.contains(&(state, label)),
+    }
 }
 
 /// Local session metadata that discovery cannot judge, so its row is

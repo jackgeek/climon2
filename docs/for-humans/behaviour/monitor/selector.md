@@ -1,5 +1,12 @@
 # Monitor selector and attention presentation
 
+> The redesigned interface replaces the selector with the
+> [sessions drawer](sessions-drawer.md), an agreed specification not yet
+> implemented, and its key introduction with the
+> [key bindings screen and command palette](keys.md), and its toast
+> placement and bell setting with [toasts](toasts.md). This page stays the
+> specification of what ships until then.
+
 **Agreed specification from [Shape the overlaid session selector](https://github.com/jackgeek/climon2/issues/60).**
 The [monitor](../../../../GLOSSARY.md#sessions) grew from the empty walking skeleton of
 [#74](https://github.com/jackgeek/climon2/issues/74), whose packaged tests show
@@ -72,7 +79,7 @@ recovery, exit and selector termination/removal, implemented by
 ## Key introduction and help
 
 On monitor startup, automatically open a modal key introduction only when
-`monitor.show_key_hints` is enabled and the user has not saved **Don't show
+`tui.show_key_hints` is enabled and the user has not saved **Don't show
 again**. Its initial content lists these actions using the actual configured
 prefix:
 
@@ -108,7 +115,7 @@ selected preference separately from the user's configuration, per climon2 home
 across monitor restarts and releases. Closing without checking it keeps automatic
 startup display enabled. Report save failures explicitly; never claim the choice
 was saved when it was not. Reopening the dialog shows the saved choice and lets
-the user reverse it. This preference does not change `monitor.show_key_hints`.
+the user reverse it. This preference does not change `tui.show_key_hints`.
 
 Prefix+? opens this dialog even when key hints are disabled or automatic display
 is suppressed. Repeating it while the dialog is open is a no-op.
@@ -125,72 +132,21 @@ rules apply.
 
 **Amended for monitor links** ([#474](https://github.com/jackgeek/climon2/issues/474#issuecomment-7228329441);
 implemented by [#512](https://github.com/jackgeek/climon2/issues/512)).
-Prefix+l opens the links dialog, a modal box titled `Links`, over a session or
-over the selector, with the same input rules as the key introduction; while it
-is open prefix+s does nothing, prefix+? opens help over it, and a jump closes
-it. Escape, or with Escape as the prefix the prefix twice, closes it, back to
-what it covered.
+The links dialog is specified in [links-dialog.md](links-dialog.md)
+([#838](https://github.com/jackgeek/climon2/issues/838)): its table and
+states, its detail strip, its forms, forgetting, the store notice and how
+every monitor of a home shares it. Today's monitor implements those rules
+with the look described here, which the redesign restyles.
 
-The dialog lists every relay the [hub monitor](../../../../GLOSSARY.md#monitor-links)
-remembers, one row each: its name, its state, the release its relay named on
-its last link in this run (`-` until then), the address the monitor dials, and
-the day in UTC it last linked. The states are `Linked`, `Link lost`, `On hold`,
-`Relay full`, `Upgrade` and `Disconnected`, as the selector's labels [above](#selector) map
-them, `Pair again` for a relay that no longer remembers this monitor, and
-`Dialling` while a dial is under way and until a dial says how it went. A
-relay marked as forgotten by its relay shows `Pair again` at once, in every
-monitor of the home. A monitor whose link to it is still up keeps listing that
-relay's sessions, usable over the link, until the relay closes it. Up and Down
-move the highlight. A
-detail strip under the table gives the highlighted relay's key fingerprint and
-pairing date and, while its link is down, the reason and what happens next, as
-the selector's status strip says them. A key bar under that lists what applies
-to the highlighted relay: `p` pairs (`p Pair again` for a relay showing
-`Pair again`), `d` disconnects while the relay is dialled, `r` reconnects it
-while it is disconnected or waiting to be dialled again, `e` edits it, Del
-forgets it, and Escape closes. Disconnect and reconnect act at once. With no
-relays the dialog says what a relay is and how to get a PIN: run `c2 relay` on
-the other machine and press `p` there.
-
-Pair asks for the address that reaches the relay and its PIN, which shows as
-one `•` per character typed and is never drawn. A PIN that is not 8 digits,
-hyphens and spaces ignored, or a missing address, is refused before anything
-is dialled. While it pairs the form says so; a failure names which of the
-three happened (unreachable, no invitation open, or the pairing failed) and
-the form stays filled to try again. A new relay is then named: the form shows
-the name it suggested and its key fingerprint, to compare with the relay's
-screen, in a name field that Enter keeps and typing changes. The relay is
-remembered under its suggested name meanwhile, with the first free suffix
-(`buildbox-2`) when another relay has that name, and Escape keeps that one.
-For a relay showing `Pair again`, pair reuses its address and name and asks
-only for the PIN.
-
-Edit changes the name and the address in one form, with no PIN; a changed
-address is dialled at once while the relay waits to be dialled again. A name
-another relay already has is refused, when naming and when editing, and the
-form asks for another. Forget asks first, `Forget <relay>?`, saying that its
-link closes now if one is up, that its sessions leave the list, and that
-linking with it again needs a new PIN, with `[ Cancel ]` focused before
-`[ Forget ]`; Tab, Left and Right move the focus, Enter acts on it and Escape
-cancels. A change the monitor refuses is said under the table, or in its form.
-Every name, address and release is shown as inert text.
-
-While the monitor cannot read the home's pairing store, the dialog and the
-status strip carry a notice that names the file and the error, `relay changes
-not followed: <error>`: at once for a store found damaged, and after five
-seconds of failed looks for one that cannot be opened or read. The first good
-look clears it. It is not a link state, and the last good reading stays in use
-meanwhile.
-
-Every monitor of a climon2 home has this dialog in full, with the state of
-its own links ([#709](https://github.com/jackgeek/climon2/issues/709)). A
-change made in another monitor's dialog, or by command, shows here within a
-second, and each monitor applies it to its own link. Changes made at the
-same moment are applied to the home's remembered relays in the order they
-arrive. The edit form writes only the fields its user changed, so a name
-changed elsewhere while the form was open stands. An edit, a disconnect or a reconnect of a
-relay forgotten meanwhile is refused with `this relay is no longer
-remembered`, and forgetting it again succeeds and says nothing.
+Prefix+l opens it, a modal box titled `Links`, over a session or over the
+selector, with the same input rules as the key introduction; while it is open
+prefix+s does nothing, prefix+? opens help over it, and a jump closes it.
+Escape, or with Escape as the prefix the prefix twice, closes it, back to
+what it covered. Its key bar lists `p` (pair, or `p Pair again`), `d`
+(disconnect), `r` (reconnect), `e` (edit), Del (forget) and Escape, each
+while it applies; these are keys of the dialog, not commands, and the
+[key introduction](#key-introduction-and-help) lists them. The pairing store
+notice shows in the dialog and in the selector's status strip.
 
 ## Selector
 
@@ -268,7 +224,7 @@ belong to the [links dialog](#links-dialog) and the `c2 monitor` commands
 suffix, current-session marker or buttons. A distinct highlight
 identifies the candidate, not a newly selected session.
 
-When `monitor.show_key_hints` is enabled, show a key-hint footer at the bottom
+When `tui.show_key_hints` is enabled, show a key-hint footer at the bottom
 inside the selector, below the session list. Keep it visible while the list
 scrolls or search has no matches. Show the available selector actions using
 their actual bindings; configured-prefix actions use the configured prefix.
@@ -361,7 +317,7 @@ There are no selector create/rename actions.
 
 ## Delete: terminate and remove
 
-The [lifecycle decision](lifecycle.md#selector-delete-terminate-and-remove)
+The [lifecycle decision](lifecycle.md#sessions-drawer-delete-terminate-and-remove)
 explicitly reopens the planning map's earlier selector killing/removal exclusion.
 [#117](https://github.com/jackgeek/climon2/issues/117) implements this section
 with these owner decisions: only forward Delete (`CSI 3 ~`) opens the
@@ -418,7 +374,7 @@ Its yellow border draws clockwise from the top-left across top/right/bottom/left
 the title appears after the border completes. Main content is just the session
 label. Width is at most 40% of host width, with one-line display-cell-safe
 ellipsis on overflow. Height is three rows including border, or four rows when
-`monitor.show_key_hints` adds a separate configured-prefix+j hint row.
+`tui.show_key_hints` adds a separate configured-prefix+j hint row.
 The hint describes dynamic newest attention, not the toast's fixed session.
 
 On disappearance, title and optional hint fade to the toast background,
@@ -448,7 +404,7 @@ active session (the selected one, or the selector's highlighted row while
 the selector is open), and `select it and press <prefix> then c` for another
 one. A copy too large to offer toasts `<label>: copy too large to offer
 (over 64 KiB)`, with the row `the previous copy is still available` when the
-session still holds one. `monitor.show_key_hints` false drops the key hints,
+session still holds one. `tui.show_key_hints` false drops the key hints,
 not that row. Prefix+c's `Sent to your terminal's clipboard` is a notice in
 the top row's error slot, like prefix+j's, not a toast. Every session's
 copies toast this way: there is no setting that lets a copy reach the
@@ -464,13 +420,14 @@ final operational/rendering/queue budgets are specified in
 Too-small screens remain explicit, retain clients/control/models and global
 commands, and never send invalid application geometry or buffer input.
 
-`monitor.bell` is boolean, default true. It controls one
+The saved `bell` preference (default true; see
+[the files the monitor saves](saved-files.md)) controls one
 [host bell](../../protocol/monitor-host/bell.md) when each toast's full title is
 first shown, once that frame has been written to the host, including initial
 and queued presentations, not every frame, resize, hint change, dismissal or
 coalesced request, and not for a toast dismissed before its title showed. Missing file/object/field uses the default.
 Read one [climon2-home](../../../../GLOSSARY.md#installation)
-[JSONC](../../protocol/TERMS.md#jsonc) snapshot before terminal setup; wrong types/null,
+[TOML](../../protocol/TERMS.md#toml) snapshot before terminal setup; wrong types/null,
 duplicate known fields or unreadable/malformed input fail explicitly.
 Unknown/unrelated settings are ignored. There is no live reload.
 Disabling bell changes neither visual toasts nor host program-status reports.

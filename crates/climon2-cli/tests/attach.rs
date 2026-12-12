@@ -315,7 +315,7 @@ fn kill_of_an_uninstalled_version_names_that_version_and_ignores_config() {
     let isolation = Isolation::new();
     let cli = installed_cli(&isolation);
     let home = home(&isolation);
-    fs::write(home.join("config.jsonc"), "{ malformed").unwrap();
+    fs::write(home.join("config.toml"), "{ malformed").unwrap();
     let session = FakeSession::start(&home, 10, current);
     let non_live = metadata(&home, 17);
     let path = home
@@ -342,10 +342,13 @@ fn attach_validates_only_the_client_configuration() {
     let isolation = Isolation::new();
     let cli = installed_cli(&isolation);
     let home = home(&isolation);
-    let config = home.join("config.jsonc");
+    let config = home.join("config.toml");
     fs::write(
         &config,
-        r#"{"scrollback":{"max_rows":100001},"monitor":{"bell":null,"limits":{"ui":{"fps":0}}}}"#,
+        "scrollback.max_rows = 100001\n\
+         [monitor.limits]\n\
+         retry.initial_ms = \"soon\"\n\
+         ui.fps = 0\n",
     )
     .unwrap();
     let session = FakeSession::start(&home, 11, current);
@@ -354,11 +357,11 @@ fn attach_validates_only_the_client_configuration() {
     assert!(screen.contains("which is not installed"), "{screen}");
     drop(session);
 
-    fs::write(&config, r#"{"client":{"escape_prefix":"Alt+x"}}"#).unwrap();
+    fs::write(&config, "client.escape_prefix = \"Alt+x\"\n").unwrap();
     let session = FakeSession::start(&home, 12, current);
     let (status, screen) = attach_in_terminal(&isolation, &cli, "12345678", None);
     assert_eq!(status, 125);
-    assert!(screen.contains("config.jsonc is invalid"), "{screen}");
+    assert!(screen.contains("config.toml is invalid"), "{screen}");
     assert!(!screen.contains("which is not installed"), "{screen}");
     drop(session);
     isolation.assert_clean();

@@ -39,6 +39,13 @@ Exact-release validation is separate and mandatory.
 Optional `focus-v1` selects dedicated non-user [Focus](request-focus.md);
 if absent, expose the limitation without blocking otherwise supported work.
 This #63 amendment adds no frozen-hello field or plugin negotiation.
+Optional `annotations-v1` selects
+[Set annotations](request-set-annotations.md) and
+[Annotations changed](event-annotations-changed.md), which then follows
+Initial metadata directly with the current annotations (#607 amendment).
+Without it the session's
+[annotations](../../../../GLOSSARY.md#annotations) are unavailable and
+read-only.
 
 Monitor mode registers an eligible
 [passive monitor connection](../../../../GLOSSARY.md#attachment-and-control),

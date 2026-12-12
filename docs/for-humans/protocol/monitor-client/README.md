@@ -49,7 +49,9 @@ The [monitor](../../../../GLOSSARY.md#sessions) loads the library and calls ever
 [Implemented behavior](#implemented-behavior) records the choices this page
 leaves open. The [C ABI](../TERMS.md#c-abi)
 [header](client-v1.h) is authoritative for declarations, numeric tags and field
-order. This page owns their semantics. The [examples](examples.c) compile but
+order of what the library implements, the `annotations-v1` family
+([#607](https://github.com/jackgeek/climon2/issues/607)) included.
+This page owns their semantics. The [examples](examples.c) compile but
 do not link to a shipped library. [Declaration checks](check.py) are not runtime
 compatibility evidence.
 
@@ -122,6 +124,7 @@ shutdown/handle release, notification and measurements are indexed in
 | [Acknowledge attention](request-acknowledge.md) | Monitor -> client -> daemon | Explicitly acknowledge current pending attention. |
 | [Application focus](request-focus.md) | Monitor -> client -> daemon | Optional non-user core focus state/forwarding report. |
 | [Break](request-break.md) | Caller -> client -> daemon | Optional core Ctrl+Break for the command's console, Windows only. |
+| [Set annotations](request-set-annotations.md) | Monitor -> client -> daemon | Optional core change of a session's name, colour or note from any connection. |
 | [Detach](request-detach.md) | Monitor -> client | Request deliberate detach. |
 | [Kill](request-kill.md) | Monitor -> client | Confirm command termination and daemon cleanup through a standalone role. |
 | [Extension request](request-extension.md) | Either endpoint, through client | Request negotiated plugin work regardless of control. |
@@ -135,6 +138,7 @@ shutdown/handle release, notification and measurements are indexed in
 | [Notification metadata](event-notification.md) | Daemon core -> client -> subscriber | Relay a recognized logical notification independently of control. |
 | [Progress metadata](event-progress.md) | Daemon core -> client -> subscriber | Relay progress information without implying attention or control. |
 | [Clipboard copy](event-clipboard.md) | Daemon core -> client -> subscriber | Relay a clipboard copy by value, never setting a clipboard (#476 amendment). |
+| [Annotations](event-annotations.md) | Daemon core -> client -> monitor | Supply a session's current name, colour and note and their changes regardless of control. |
 | [Session end](event-session-ended.md) | Client -> monitor | Report command/session completion. |
 | [Client outcome](event-outcome.md) | Client -> monitor, when possible | Report client completion or failure. |
 | [Diagnostic](event-diagnostic.md) | Client -> monitor | Explicit inert native/daemon/transport error metadata. |
@@ -144,7 +148,7 @@ shutdown/handle release, notification and measurements are indexed in
 |---|---|
 | [client-v1.h](client-v1.h) | The C header: authoritative declarations, numeric tags and field order. |
 | [examples.c](examples.c) | C examples of each call; they compile but do not link to a shipped library. |
-| [layout.c](layout.c) | Compile-time checks of the header's struct layouts. |
+| [layout.c](layout.c) | Compile-time checks of the header's struct layouts, and that the `annotations-v1` additions fit without changing them. |
 | [check.py](check.py) | CI check that the header and examples compile and every page is indexed here. |
 
 ## Representation and compatibility
@@ -202,6 +206,15 @@ nonzero named `reserved` fields reject explicitly. Validate only the active
 union member, not padding or inactive storage. Zero-initialized records are
 convenient construction, not permission to omit required active fields.
 There is no generic extension tag or unknown-field skipping.
+
+`CM1_BREAK` ([#326](https://github.com/jackgeek/climon2/issues/326)) was
+nevertheless added within revision 1, and the `annotations-v1`
+declarations ([#850](https://github.com/jackgeek/climon2/issues/850)) follow
+it: each takes the next unused tag of its list and adds
+only a union member that fits within the union's existing size, so no
+published struct grows, moves or changes meaning. Each is gated by a
+capability the library's description lists, so a library without it never
+delivers its records and rejects its request tag as unsupported.
 
 Future [plugin](../../../../GLOSSARY.md#protocol-and-plugin-concepts) declarations,
 name/revision negotiation and opaque relay require a separately specified
@@ -283,7 +296,9 @@ It returns all instance/communication/control handles or none; partial local
 setup is rolled back before returning failure.
 
 `cm1_settings` is the caller's fully resolved validated snapshot.
-Enabled keys are bytes 0..31; disabled keys require byte zero.
+An enabled escape key is a byte 0..31. An enabled take-control key is a
+byte 0..31 or a printable byte 33..126 (default 116, `t`, since
+[#851](https://github.com/jackgeek/climon2/issues/851)). A disabled key requires byte zero.
 Take-control cannot be 27; enabled escape and take-control cannot coincide.
 The library never interprets submitted Input as shortcuts; executable/monitor
 wrappers own routing. This snapshot does not permit the library to own the host.
@@ -435,7 +450,7 @@ Core capability support is `daemon-wire-v1`; monitor Open additionally requires
 The library intersects its support with daemon advertisements; unsupported
 required support rejects before effects, unknown optional support is not selected.
 After Open, acquisition/optional operations check the selected support, never
-release versions. Lack of title/status/progress/focus/break is explicit and does not
+release versions. Lack of title/status/progress/focus/break/annotations is explicit and does not
 fabricate supported empty/clear values.
 
 | Native tag / args | Exact fields and allowed state | Wire / success result |
@@ -451,6 +466,7 @@ fabricate supported empty/clear values.
 | `CM1_KILL` / `required` | This immutable session; standalone or alongside Open, through a separate hello-validated first-role connection. No takeover/role replacement; at most one pending Kill. | [Kill `0x38`](../daemon-client/request-kill.md); `CM1_TERMINATION` / `termination` with present result and complete daemon cleanup. |
 | `CM1_FOCUS` / `flag` | Current ready authority plus desired 0/1 state, selected focus or valid retained-controller focus-out; selected `focus-v1`. Never user Input or acknowledgement. | [Focus `0x39`](../daemon-client/request-focus.md); `CM1_FOCUS_RESULT` / `flag` changed/value and accepted_bytes 0 or 3. |
 | `CM1_BREAK` / `authority` | Current ready authority; selected `break-v1`, which only Windows session daemons advertise. Never user Input. | [Break `0x3a`](../daemon-client/request-break.md); `CM1_BREAK_SENT`, no active result member. |
+| `CM1_SET_ANNOTATIONS` / `set_annotations` | Field mask plus colour, name and note; selected `annotations-v1`. Any opened role, controlling or not; no authority. #607 amendment. | [Set annotations `0x3b`](../daemon-client/request-set-annotations.md); `CM1_ANNOTATIONS_RESULT` / `changed`. |
 
 Shutdown's internal Leave has no public request ID and is recorded separately
 in terminal evidence. If an explicit Leave is already executing, join that
@@ -496,6 +512,7 @@ public request ID except the correlated Response payload.
 | `CM1_FINAL` / `final` | Authoritative command and terminal status if selected, unavailable otherwise; [wire `0x4c`](../daemon-client/event-command-final.md). |
 | `CM1_DIAGNOSTIC` / `diagnostic` | Explicit origin/code/message; [wire fatal `0x4d`](../daemon-client/event-fatal-error.md) when deliverable, or content-free library diagnostic. A fatal failure also persists in terminal evidence. |
 | `CM1_CLIPBOARD` / `clipboard` | Kind copied with 1 to 65,536 exact bytes, or too large with none; `clipboard-v1`; [wire `0x4e`](../daemon-client/event-clipboard.md). #476 amendment. |
+| `CM1_ANNOTATIONS` / `annotations` | Whole current name, colour and note, `annotations-v1`; [wire `0x4f`](../daemon-client/event-annotations-changed.md), first right after `CM1_INITIAL_METADATA` (wire [`0x41`](../daemon-client/event-initial-metadata.md)), then after each change. #607 amendment. |
 
 Open success precedes exactly one Initial metadata barrier, then gap-free
 selected-family changes. Interactive grant/restoration follows metadata.
@@ -643,8 +660,9 @@ this section.
   relays: `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`
   ([#95](https://github.com/jackgeek/climon2/issues/95)), `notification-v1`,
   `progress-v1` ([#98](https://github.com/jackgeek/climon2/issues/98)),
-  `focus-v1`, `break-v1` ([#326](https://github.com/jackgeek/climon2/issues/326))
-  and `clipboard-v1` ([#476](https://github.com/jackgeek/climon2/issues/476)):
+  `focus-v1`, `break-v1` ([#326](https://github.com/jackgeek/climon2/issues/326)),
+  `clipboard-v1` ([#476](https://github.com/jackgeek/climon2/issues/476)) and
+  `annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850)):
   every revision-1 family. An optional `clipboard-v1` is requested only when
   `drain_payload_bytes` holds a 65,536-byte copy.
   A required family outside the description is `CM1_UNSUPPORTED_OPERATION`
@@ -653,7 +671,7 @@ this section.
   rule (on Unix, `PATH_MAX` bytes or more; on Windows, more than 32767 code
   units or an odd byte length), and a `filter` the current logger's grammar does not accept, with
   `CM1_INVALID_ARGUMENT` (`invalid_argument`).
-- **Admission.** `submit` checks the tag (`CM1_OPEN` to `CM1_BREAK`), reserved
+- **Admission.** `submit` checks the tag (`CM1_OPEN` to `CM1_SET_ANNOTATIONS`), reserved
   zero and a nonzero ID before the operation's arguments. A token list is null
   and zero or a pointer and a positive count; tokens are nonempty UTF-8, each
   named once across both lists. A request's footprint, `sizeof(cm1_request)`

@@ -147,7 +147,8 @@ mod tests {
             (lowest.records(), lowest.bytes(), lowest.lifetime_ms()),
             (1, 1, 1)
         );
-        assert!(Assembly::new(u32::MAX, u64::MAX, 3_600_000).is_some());
+        assert!(Assembly::new(u32::MAX, i64::MAX as u64, 3_600_000).is_some());
+        assert_eq!(Assembly::new(1, i64::MAX as u64 + 1, 1), None);
         for (records, bytes, lifetime_ms) in [(0, 1, 1), (1, 0, 1), (1, 1, 0), (1, 1, 3_600_001)] {
             assert_eq!(Assembly::new(records, bytes, lifetime_ms), None);
         }

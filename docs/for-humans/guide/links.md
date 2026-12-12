@@ -184,6 +184,35 @@ you were editing it, your change is refused with `this relay is no longer
 remembered`. The escape prefix then `?` lists every monitor key, the dialog's
 too.
 
+### In the redesigned monitor
+
+The redesigned monitor, specified but not yet built, keeps the dialog's
+table, forms and rules and changes how you reach and use them (see the
+[links dialog specification](../behaviour/monitor/links-dialog.md)):
+
+- The command "Monitor links", the escape prefix then `L`, opens it as a box
+  in the middle of the screen, drawn like the command palette. Each state is
+  in its own colour.
+- Pair, edit, disconnect, reconnect and forget are commands: "Pair relay",
+  "Edit relay", "Disconnect relay", "Reconnect relay" and "Forget relay". They
+  act on the highlighted relay, and only while the dialog is open. Inside it
+  their keys are `P`, `E`, `D`, `R` and Del, with no escape prefix, and the
+  key bar lists the ones that apply. You can also run them from the command
+  palette over the dialog.
+- The escape prefix then `?` opens the key bindings screen in place of
+  today's help, but not over the dialog. It lists these commands under
+  `Links dialog`, and you can change
+  their keys there or in [`tui.keys.bindings`](configuration.md#the-terminal-interface-tui).
+- A click on a relay's row highlights it. Other clicks do nothing.
+- While pairing runs, every key but exit is ignored.
+- Outside the dialog, the status drawer at the top shows one mark per relay,
+  `●` linked and `○` not, and the name of a relay whose link is down. Click
+  it to open the dialog. A remote session's label there starts with its
+  machine, as in `buildbox: build • cargo test`.
+- A toast tells you when a link goes down, when a relay needs pairing again,
+  and when the monitor cannot read its pairings. None appears when a link
+  comes back or a pairing succeeds.
+
 ### When the monitor cannot read its pairings
 
 Every monitor looks at the home's pairings four times a second, and again at
