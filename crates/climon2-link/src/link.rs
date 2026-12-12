@@ -6,7 +6,7 @@
 use crate::backlog::Backlog;
 use crate::keys::{KEY_SIZE, PublicKey, StaticKey};
 use crate::liveness::Liveness;
-use crate::noise::{self, Initiator, Transport};
+use crate::noise::{self, INITIATION_SIZE, Initiator, REPLY_SIZE, Transport};
 use crate::opening::{Opening, Transcript};
 use crate::record::{
     CLOSE, HELLO, HELLO_MOST, Hello, HubClose, MonitorInstance, Reason, RelayClose,
@@ -17,10 +17,6 @@ use crate::unit::{Allowed, CONTROL, Fault, Received, Units};
 use crate::{Input, Output, Randomness, Time};
 use std::time::Duration;
 
-/// The size of a handshake initiation behind its length.
-const INITIATION_SIZE: usize = 96;
-/// The size of a handshake reply behind its length.
-const REPLY_SIZE: usize = 48;
 /// How long a relay allows from accepting a connection to receiving the hub
 /// monitor's Hello, and a hub monitor from dialling to receiving the
 /// relay's Hello or Close.
@@ -255,7 +251,16 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
         if !bytes.is_empty() {
             self.liveness.sent(now);
         }
+        self.end_when_spent();
         bytes
+    }
+
+    /// The counter rule: an end that has sent its last unit ends the
+    /// connection. It can send no Close.
+    fn end_when_spent(&mut self) {
+        if self.units.spent() && !self.over() {
+            self.cut_off();
+        }
     }
 
     /// A keepalive, when the link is established and this end has sent
@@ -532,11 +537,11 @@ fn in_time<R: Run>(
     }
 }
 
-/// An ephemeral private key, drawn from the caller's randomness.
-fn ephemeral(randomness: &mut dyn Randomness) -> [u8; KEY_SIZE] {
-    let mut key = <[u8; KEY_SIZE]>::default();
-    randomness.fill(&mut key);
-    key
+/// One draw of `N` bytes from the caller's randomness: one `fill`.
+fn draw<const N: usize>(randomness: &mut dyn Randomness) -> [u8; N] {
+    let mut bytes = [u8::default(); N];
+    randomness.fill(&mut bytes);
+    bytes
 }
 
 /// What a hub monitor needs to link: its static key for this relay, the
@@ -615,16 +620,17 @@ impl HubRun {
     ) -> Output {
         let deadline = Time::since_start(dialled.elapsed().saturating_add(HELLO_WAIT));
         self.deadline = deadline;
-        let begun = Initiator::begin(
+        // The hub monitor's two draws, in this order: its X25519 ephemeral
+        // private key, then its ML-KEM key seed.
+        let ephemeral = draw::<KEY_SIZE>(randomness);
+        let seed = draw(randomness);
+        let (initiator, initiation) = Initiator::begin(
             transcript.as_bytes(),
             &self.own,
             &self.relay,
-            ephemeral(randomness),
-            &[],
+            ephemeral,
+            seed,
         );
-        let Some((initiator, initiation)) = begun else {
-            return self.fail();
-        };
         self.stage = HubStage::Replying(Box::new(initiator), Message(Vec::new()));
         Output {
             bytes: framed(&initiation),
@@ -672,7 +678,7 @@ impl HubRun {
 
     /// Completes the handshake with the relay's reply and sends Hello.
     fn finish(&mut self, initiator: Initiator, reply: &[u8], now: Time) -> Output {
-        let Some((_, transport)) = initiator.finish(reply) else {
+        let Some(transport) = initiator.finish(reply) else {
             return self.fail();
         };
         let mut conversation =
@@ -877,21 +883,27 @@ impl RelayRun {
     }
 
     /// Answers a whole handshake initiation: the reply to any message that
-    /// decrypts, whether or not its key is remembered.
+    /// decrypts and passes the key check, whether or not its key is
+    /// remembered.
     fn answer(
         &mut self,
         transcript: &Transcript,
         initiation: &[u8],
         randomness: &mut dyn Randomness,
     ) -> Output {
+        // The relay's two draws, in this order and before it reads the
+        // initiation: its X25519 ephemeral private key, then its
+        // encapsulation randomness. An initiation it rejects has used both.
+        let ephemeral = draw::<KEY_SIZE>(randomness);
+        let encapsulation = draw(randomness);
         let answered = noise::answer(
             transcript.as_bytes(),
             &self.identity,
-            ephemeral(randomness),
+            ephemeral,
+            encapsulation,
             initiation,
-            &[],
         );
-        let Some((_, answered)) = answered else {
+        let Some(answered) = answered else {
             return self.fail();
         };
         let role = Role::Relay {
@@ -961,5 +973,71 @@ impl Run for RelayRun {
         self.stage = RelayStage::Over;
         self.early = Link::Ended(Ended::Failed);
         silent_close()
+    }
+}
+
+/// The counter rule as a conversation keeps it: an end that has sent its
+/// last unit ends the connection, and sends no Close.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::noise::test_transports;
+
+    const NOW: Time = Time::since_start(Duration::from_secs(1));
+
+    fn hello() -> Hello {
+        Hello::new("1.0.0", "relay", 4096).expect("a valid Hello")
+    }
+
+    /// A hub monitor's conversation whose next unit has `counter`. Its own
+    /// Hello is queued.
+    fn hub_at(counter: u64) -> Conversation<HubClose, RelayClose> {
+        let (hub, _) = test_transports();
+        let key = PublicKey::from_bytes([7; KEY_SIZE]);
+        Conversation::new(hub.at_counter(counter), Role::Hub, hello(), key)
+    }
+
+    fn established(conversation: &mut Conversation<HubClose, RelayClose>) {
+        conversation.link = Link::Established(Peer {
+            key: conversation.key,
+            hello: hello(),
+        });
+    }
+
+    #[test]
+    fn an_end_with_counters_left_stays_as_it_is() {
+        let mut conversation = hub_at(u64::MAX - 2);
+        assert!(!conversation.flush(NOW).is_empty());
+        assert_eq!(conversation.link, Link::Pending);
+    }
+
+    #[test]
+    fn a_pending_end_that_sends_its_last_unit_fails() {
+        let mut conversation = hub_at(u64::MAX - 1);
+        assert!(!conversation.flush(NOW).is_empty());
+        assert_eq!(conversation.link, Link::Ended(Ended::Failed));
+        assert!(conversation.flush(NOW).is_empty());
+    }
+
+    #[test]
+    fn an_established_end_that_sends_its_last_unit_is_lost() {
+        let mut conversation = hub_at(u64::MAX - 1);
+        established(&mut conversation);
+        assert!(!conversation.flush(NOW).is_empty());
+        assert_eq!(conversation.link, Link::Ended(Ended::Lost));
+    }
+
+    #[test]
+    fn an_end_that_left_with_its_last_unit_keeps_its_reason() {
+        let mut conversation = hub_at(u64::MAX - 2);
+        established(&mut conversation);
+        conversation.flush(NOW);
+        conversation.leave(HubClose::Stopped);
+        assert!(!conversation.flush(NOW).is_empty());
+        assert!(conversation.units.spent());
+        assert_eq!(
+            conversation.link,
+            Link::Ended(Ended::Left(HubClose::Stopped))
+        );
     }
 }

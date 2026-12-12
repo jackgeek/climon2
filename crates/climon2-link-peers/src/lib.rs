@@ -8,7 +8,8 @@
 //!   bytes itself, exact or with one deliberate defect.
 //! - [`hub`]: a stand-in hub monitor that pairs with a relay and links.
 //! - [`handshake`]: the pinned-key handshake and the unit encryption,
-//!   written a second time over the primitive crates. Nothing uses it yet.
+//!   written a second time over the primitive crates, for the hostile
+//!   relay and the link crate's wire tests.
 //! - [`hostile`]: a hostile relay, a stand-in that lies as far as an
 //!   honest relay's records allow, or sends what the link code never would.
 //! - [`played`]: what a hostile relay says, and how it plays its
