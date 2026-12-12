@@ -60,8 +60,32 @@ beneath it are pinned only by `Cargo.lock`. Two known-answer tests catch any rep
 upgrade that changes the bytes (SEC-08): the published cacophony vector for
 `Noise_IK_25519_ChaChaPoly_SHA256` in `src/noise.rs`, and climon2's frozen
 vector of a whole link connection in `tests/handshake.rs`. An implementation
-of the pattern that shares no code with `snow`, `tests/vectors/noise_ik.py`,
-reproduces the cacophony vector and computed the frozen one.
+of the pattern that shared no code with `snow` computed the frozen one. That
+script is gone: `tests/vectors/handshake_reference.py` replaces it.
+
+The handshake is becoming a hybrid one,
+`Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256`, for which no published vector
+exists. Its outside authority is in place before the handshake code changes:
+
+- `tests/vectors/handshake_reference.py` is an independent reference in
+  standard-library Python, run as `python3 -I`. It shares no code with this
+  crate or with `ml-kem`. It first proves itself against the published
+  cacophony vector for `Noise_IK_25519_ChaChaPoly_SHA256`, with the two
+  ML-KEM steps switched off, and against all 80 of NIST's ACVP cases for
+  ML-KEM-768. It then computes climon2's frozen vectors.
+- `tests/vectors/handshake_vectors.txt` holds the four frozen vectors and
+  their inputs: the handshake alone, a whole link connection, an initiation
+  whose encapsulation key fails the FIPS 203 check, and a reply whose ML-KEM
+  ciphertext is altered. `python3 -I handshake_reference.py --write` rewrites
+  it. No Rust test reads it yet.
+- `tests/vectors/ml_kem_768_acvp.txt` is NIST's cases, vendored. Its header
+  names the upstream commit and the licence position.
+  `ml_kem_768_acvp_vendor.py` made it.
+- CI runs the reference on Linux. It fails if the cacophony vector or a NIST
+  case fails, or if the vector file is not what the script computes.
+- `tests/ml_kem_acvp.rs` holds the pinned `ml-kem` crate to the same NIST
+  cases, through the calls the handshake will make. `ml-kem` is a
+  dev-dependency until the handshake takes it.
 
 ## Public boundary
 
@@ -598,7 +622,7 @@ curve arithmetic made them take half a minute.
 | LIM-10, the Link-layer parts: credit counts the bytes of Event records and nothing else, the relay holds no Event past its credit, and advertisement never waits for it | `tests/credit.rs`: the `lim_10_` tests |
 | LIM-12, the Link-layer parts: a per-stream breach ends only that stream; an oversized unit, a record past the ceiling, an advertisement flood and too many unprocessed stream-0 records close the link with "protocol violation" | `tests/violations.rs`: the `lim_12_` tests |
 | LOSS-01: a keepalive after 5 seconds of sending nothing, a lost link after 15 seconds of receiving no unit, each unit resetting that time and unauthenticated bytes not, with the time supplied | `tests/liveness.rs`: the `loss_01_` tests |
-| SEC-08: the published Noise vector, and climon2's frozen vector binding the opening exchange into the handshake | `src/noise.rs`: `sec_08_the_published_noise_ik_vector_gives_its_bytes`; `tests/handshake.rs`: `sec_08_a_link_connection_gives_climon2s_frozen_bytes` |
+| SEC-08: the published Noise vector, and climon2's frozen vector binding the opening exchange into the handshake | `src/noise.rs`: `sec_08_the_published_noise_ik_vector_gives_its_bytes`; `tests/handshake.rs`: `sec_08_a_link_connection_gives_climon2s_frozen_bytes`; `tests/ml_kem_acvp.rs`: the `sec_08_` tests, `ml-kem` against NIST's ML-KEM-768 cases |
 | SEC-08, for pairing: the published CPace vectors and climon2's frozen key schedule and pairing connection | `src/pairing/cpace.rs` and `src/pairing/keys.rs`: the `sec_08_` tests; `tests/pairing_vectors.rs` |
 | REV-07: every protocol transcript of every published link revision, replayed to each end, which reproduces its recorded bytes exactly | `tests/transcripts.rs`: the `rev_07_` tests; `tests/handshake.rs` and `tests/pairing_vectors.rs`: the `rev_07_` tests, which check the transcripts hold the frozen vectors' bytes |
 | HOS-05: arbitrary bytes from a recorded seed, a bounded number of cases, to every decoder; none panics or holds more than its bound | `tests/decoders.rs`: the `hos_05_` tests; `src/pairing/mod.rs`: `hos_05_a_box_of_arbitrary_bytes_never_panics` |
