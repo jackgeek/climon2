@@ -505,8 +505,9 @@ impl Interface {
         };
         let drawing = Instant::now();
         draw(&mut device.screen, &self.output, &scene, titling)?;
-        if self.frames.overran(drawing, Instant::now()) {
-            self.device.screen.overran();
+        let drawn = Instant::now();
+        if self.frames.overran(drawing, drawn) {
+            self.device.screen.overran(drawn - drawing);
         }
         if self.device.screen.unplaced() {
             self.ask(library::Action::Look(library::Look::Toast(

@@ -595,7 +595,8 @@ mod tests {
     /// CHR-12 and #860's Measure case (pure supplement, #911): once a frame
     /// overran the frame interval, a change under way and any started
     /// before it ends skip their fades, cells simply covered; once nothing
-    /// changes, fades come back. With animations off every change is
+    /// changes, fades come back. A frame that overran with no change under
+    /// way skips nothing (#946). With animations off every change is
     /// immediate.
     #[test]
     fn an_overrun_skips_the_fades_and_animations_off_are_immediate() {
@@ -603,9 +604,12 @@ mod tests {
         let colours = replied();
         let (mut screen, mut drawer) = (screen(), drawer(false));
         shot(&mut screen, &drawer, (start, 0), &colours);
+        screen.overran(Duration::from_millis(40));
         drawer.enlarge(&rows(), None);
-        screen.overran();
         shot(&mut screen, &drawer, (start, 0), &colours);
+        let opening = shot(&mut screen, &drawer, (start, 25), &colours);
+        assert_ne!(opening.fg((30, 3)), Color::Reset, "no change was under way");
+        screen.overran(Duration::from_millis(40));
         let opening = shot(&mut screen, &drawer, (start, 75), &colours);
         assert_eq!(opening.edge(3), Some(19));
         assert_eq!(opening.fg((30, 3)), Color::Reset);
@@ -621,5 +625,35 @@ mod tests {
         let at_once = shot(&mut screen, &drawer, (start, 300), &colours);
         assert_eq!(at_once.edge(3), Some(39));
         assert_eq!(at_once.fg((50, 3)), Color::Reset);
+    }
+
+    /// #860's Measure case (#946): the monitor's log says when an overrun
+    /// starts skipping a change's fades, once per change, with how long
+    /// the frame took; an overrun with no change under way, or one after
+    /// the first, says nothing.
+    #[test]
+    fn the_first_overrun_of_a_change_is_logged() {
+        let directory = tempfile::tempdir().unwrap();
+        let log = climon2_platform::logging::LogFile::monitor(directory.path()).unwrap();
+        let dispatch = log.dispatch(Some("info")).unwrap();
+        let start = instant();
+        let colours = replied();
+        let (mut screen, mut drawer) = (screen(), drawer(false));
+        tracing::dispatcher::with_default(&dispatch, || {
+            shot(&mut screen, &drawer, (start, 0), &colours);
+            screen.overran(Duration::from_millis(40));
+            drawer.enlarge(&rows(), None);
+            shot(&mut screen, &drawer, (start, 0), &colours);
+            screen.overran(Duration::from_millis(41));
+            shot(&mut screen, &drawer, (start, 75), &colours);
+            screen.overran(Duration::from_millis(42));
+        });
+        let logged = std::fs::read_to_string(log.path()).unwrap();
+        let skipped: Vec<&str> = logged
+            .lines()
+            .filter(|line| line.contains("frame overran; fades skipped until the change ends"))
+            .collect();
+        assert_eq!(skipped.len(), 1, "{logged}");
+        assert!(skipped[0].contains("took_ms=41"), "{logged}");
     }
 }
