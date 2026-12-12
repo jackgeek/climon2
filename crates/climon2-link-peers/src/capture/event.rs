@@ -5,7 +5,7 @@
 
 use climon2_core::native;
 use climon2_link::client::{
-    Answer, AvailableProgress, AvailableStatus, Barrier, CommandResult, Data, Error, Event,
+    AnnotationText, Answer, AvailableProgress, AvailableStatus, Barrier, CommandResult, Data, Error, Event,
     Geometry, Metadata, Notification, OptionalCommand, OptionalText, Progress, Response, Status,
     Title,
 };
@@ -94,7 +94,22 @@ fn data(data: &Data) -> (u32, &'static str, Value) {
             "clipboard",
             json!({ "kind": copy.kind, "bytes": hex(&copy.bytes) }),
         ),
+        Data::Annotations(annotations) => (
+            native::ANNOTATIONS,
+            "annotations",
+            json!({
+                "color": annotations.color,
+                "name": annotation_text(&annotations.name),
+                "note": annotation_text(&annotations.note),
+            }),
+        ),
     }
+}
+
+/// An annotations value, its bytes in hex: they are carried as sent,
+/// UTF-8 or not (#862).
+fn annotation_text(text: &AnnotationText) -> Value {
+    json!({ "present": text.present, "value": hex(&text.value) })
 }
 
 fn error(error: &Error) -> Value {
@@ -231,5 +246,6 @@ fn answer(answer: &Answer) -> (u32, Value) {
         ),
         Answer::KnownFinal(result) => (native::KNOWN_FINAL, command(result)),
         Answer::BreakSent => (native::BREAK_SENT, Value::Null),
+        Answer::Annotations(changed) => (native::ANNOTATIONS_RESULT, json!({ "changed": changed })),
     }
 }

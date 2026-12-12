@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const SESSIONS_MOST: usize = 128;
 /// The least first credit an Open stream may give, in bytes: room for the
 /// largest annotations record with its framing (#862).
-const CREDIT_LEAST: u32 = 16_384;
+pub const CREDIT_LEAST: u32 = 16_384;
 /// The most credit one stream may hold, in bytes.
 const CREDIT_MOST: u64 = u32::MAX as u64;
 

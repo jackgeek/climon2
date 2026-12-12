@@ -1,0 +1,382 @@
+//! What the hub monitor checks itself of a remote session's records
+//! before it reads them (#862): an Annotations record comes only on a
+//! stream whose Open selected `annotations-v1`, only after Initial
+//! metadata, and holds only values within the annotations limits. One
+//! that breaks any of these is a stream violation, as a local client's
+//! `invalid_record` fails its connection; the value is never truncated.
+use climon2_core::wire::{Name, Note};
+use climon2_embed::instance::OPEN_ID;
+use climon2_link::client::{AnnotationText, Annotations, Answer, Data};
+
+/// The family whose records are checked here.
+const ANNOTATIONS: &str = "annotations-v1";
+/// The highest colour a record may state: `CM1_COLOR_BRIGHT_WHITE`.
+const COLOR_MOST: u32 = 14;
+
+/// What one stream has carried so far that its Annotations records
+/// depend on.
+#[derive(Debug, Default)]
+pub(super) struct Checked {
+    /// Monitor Open's answer selected `annotations-v1`.
+    selected: bool,
+    /// Initial metadata has arrived.
+    described: bool,
+}
+
+impl Checked {
+    /// Whether `data`, the next event on the stream, keeps the rules the
+    /// hub monitor checks; it is noted for the records after it.
+    pub(super) fn admits(&mut self, data: &Data) -> bool {
+        match data {
+            Data::Response(response) if response.request_id == OPEN_ID => {
+                self.selected = selects(&response.answer);
+            }
+            Data::InitialMetadata(_) => self.described = true,
+            Data::Annotations(values) => {
+                return self.selected && self.described && within_limits(values);
+            }
+            _ => {}
+        }
+        true
+    }
+}
+
+impl super::State {
+    /// Whether `item`, which arrived on `key`'s stream, may be drained. An
+    /// Event that breaks a rule the hub monitor checks itself ends the
+    /// stream as a stream violation instead: it is not drained, the stream
+    /// carries nothing more from the hub monitor, whose link code sends
+    /// Close stream, and the link thread is told to end it, once, while
+    /// its connection is the established one. A stream the hub monitor
+    /// has closed already needs no ending.
+    pub(super) fn admitted(&mut self, key: (u64, u32), item: &super::Item) -> bool {
+        let super::Item::Event(event, _) = item else {
+            return true;
+        };
+        let live = self.streams.get_mut(&key).expect("a live stream");
+        if live.checked.admits(&event.data) {
+            return true;
+        }
+        let open = !std::mem::replace(&mut live.closed, true);
+        if open && self.connection == Some(key.0) {
+            self.violations.push(key.1);
+        }
+        false
+    }
+}
+
+/// Whether monitor Open's `answer` selected `annotations-v1`.
+fn selects(answer: &Answer) -> bool {
+    let Answer::Opened(opened) = answer else {
+        return false;
+    };
+    opened.selected.iter().any(|token| token == ANNOTATIONS)
+}
+
+/// Whether `values` are within the annotations limits: a colour from 0 to
+/// 14, and a name and a note each absent with an empty value, or present
+/// and valid.
+fn within_limits(values: &Annotations) -> bool {
+    values.color <= COLOR_MOST
+        && text(&values.name, |name| Name::new(name).is_some())
+        && text(&values.note, |note| Note::new(note).is_some())
+}
+
+/// Whether `text` is absent with an empty value, or present with a value
+/// in UTF-8 that `valid` accepts.
+fn text(text: &AnnotationText, valid: impl Fn(String) -> bool) -> bool {
+    match text.present {
+        0 => text.value.is_empty(),
+        1 => String::from_utf8(text.value.clone()).is_ok_and(valid),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Opening, Relayed, Remote, Said};
+    use super::*;
+    use crate::registry::ClientEvent;
+    use climon2_core::{SessionId, native};
+    use climon2_embed::instance::{Drain, Instance, Stop};
+    use climon2_link::{HubRecord, RelayStream, StreamOpened, client::Event};
+    use std::sync::{Arc, Mutex};
+    use climon2_link::client::{
+        AvailableProgress, AvailableStatus, CommandResult, Error, Metadata, OptionalCommand,
+        OptionalText, Opened, Progress, Response, Status, Title,
+    };
+
+    fn opened(selected: &[&str]) -> Data {
+        response(
+            OPEN_ID,
+            Answer::Opened(Opened {
+                connection_id: [0; 16],
+                selected: selected.iter().map(|token| (*token).to_owned()).collect(),
+            }),
+        )
+    }
+
+    fn response(request_id: u64, answer: Answer) -> Data {
+        Data::Response(Response {
+            request_id,
+            outcome: 0,
+            error: Error {
+                origin: 0,
+                code: String::new(),
+                message: String::new(),
+            },
+            answer,
+        })
+    }
+
+    fn metadata() -> Data {
+        let status = Status {
+            state: 0,
+            episode_present: 0,
+            episode_id: 0,
+            changed_at: [0; 24],
+        };
+        Data::InitialMetadata(Metadata {
+            title: Title {
+                state: 0,
+                value: Vec::new(),
+            },
+            status: AvailableStatus {
+                available: 0,
+                status,
+            },
+            progress: AvailableProgress {
+                available: 0,
+                progress: Progress {
+                    state: 0,
+                    percent_present: 0,
+                    percent: 0,
+                },
+            },
+            command: OptionalCommand {
+                present: 0,
+                command: CommandResult {
+                    kind: 0,
+                    value: 0,
+                    signal_name: OptionalText {
+                        present: 0,
+                        value: String::new(),
+                    },
+                },
+            },
+        })
+    }
+
+    fn value(present: u32, value: &[u8]) -> AnnotationText {
+        AnnotationText {
+            present,
+            value: value.to_vec(),
+        }
+    }
+
+    fn absent() -> AnnotationText {
+        value(0, b"")
+    }
+
+    fn annotations(color: u32, name: AnnotationText, note: AnnotationText) -> Data {
+        Data::Annotations(Annotations { color, name, note })
+    }
+
+    /// A stream whose Open selected the family and whose Initial metadata
+    /// has arrived.
+    fn described() -> Checked {
+        let mut checked = Checked::default();
+        assert!(checked.admits(&opened(&["status-v1", ANNOTATIONS])));
+        assert!(checked.admits(&metadata()));
+        checked
+    }
+
+    /// HOS-06 (pure supplement; #862): values at their limits are taken,
+    /// unchanged: a name of 64 scalar values, a note of 4,096 bytes with
+    /// line feeds and tabs, every colour from none to 14, and each field
+    /// absent.
+    #[test]
+    fn hos_06_values_at_their_limits_are_admitted() {
+        let name = "é".repeat(64);
+        let note = format!("{}\n\t\"", "\"".repeat(4_093));
+        assert_eq!(note.len(), 4_096);
+        let mut checked = described();
+        for color in 0..=14 {
+            let record = annotations(color, value(1, name.as_bytes()), value(1, note.as_bytes()));
+            assert!(checked.admits(&record), "colour {color}");
+        }
+        assert!(checked.admits(&annotations(0, absent(), absent())));
+    }
+
+    /// HOS-06 (pure supplement; #862): each value outside the limits is
+    /// refused, never truncated: a name of 65 scalar values, an empty
+    /// name or note, a note of 4,097 bytes, a control character or escape
+    /// sequence in the name, one in the note other than line feed and tab,
+    /// a colour of 15, a present of 2, an absent value that is not empty,
+    /// and bytes that are not UTF-8.
+    #[test]
+    fn hos_06_values_outside_the_limits_are_refused() {
+        let note = "n".repeat(4_097);
+        let refused = [
+            ("a long name", annotations(0, value(1, "n".repeat(65).as_bytes()), absent())),
+            ("an empty name", annotations(0, value(1, b""), absent())),
+            ("an empty note", annotations(0, absent(), value(1, b""))),
+            ("a long note", annotations(0, absent(), value(1, note.as_bytes()))),
+            ("an escape in the name", annotations(0, value(1, b"a\x1b[2J"), absent())),
+            ("a tab in the name", annotations(0, value(1, b"a\tb"), absent())),
+            ("a C1 in the name", annotations(0, value(1, "a\u{9b}".as_bytes()), absent())),
+            ("an escape in the note", annotations(0, absent(), value(1, b"a\x1b]0;x\x07"))),
+            ("a return in the note", annotations(0, absent(), value(1, b"a\rb"))),
+            ("colour 15", annotations(15, absent(), absent())),
+            ("present 2", annotations(0, value(2, b"api"), absent())),
+            ("an absent name with a value", annotations(0, value(0, b"api"), absent())),
+            ("an absent note with a value", annotations(0, absent(), value(0, b"x"))),
+            ("a name not UTF-8", annotations(0, value(1, b"a\xff"), absent())),
+            ("a note not UTF-8", annotations(0, absent(), value(1, b"\xc3"))),
+        ];
+        for (what, record) in refused {
+            assert!(!described().admits(&record), "{what}");
+        }
+    }
+
+    /// HOS-06 (pure supplement; #862): an Annotations record before Initial
+    /// metadata, or on a stream whose Open did not select the family or
+    /// was not answered Opened, is refused; every other record is taken.
+    #[test]
+    fn hos_06_annotations_out_of_turn_are_refused() {
+        let valid = annotations(6, value(1, b"api"), absent());
+        let mut early = Checked::default();
+        assert!(early.admits(&opened(&[ANNOTATIONS])));
+        assert!(!early.admits(&valid), "before Initial metadata");
+
+        let mut unselected = Checked::default();
+        assert!(unselected.admits(&opened(&["status-v1"])));
+        assert!(unselected.admits(&metadata()));
+        assert!(!unselected.admits(&valid), "not selected");
+
+        let mut unopened = Checked::default();
+        assert!(unopened.admits(&metadata()));
+        assert!(!unopened.admits(&valid), "never opened");
+
+        let mut refused = Checked::default();
+        assert!(refused.admits(&response(OPEN_ID, Answer::None)));
+        assert!(refused.admits(&metadata()));
+        assert!(!refused.admits(&valid), "Open not answered Opened");
+
+        let mut other = described();
+        assert!(other.admits(&response(7, Answer::Annotations(1))));
+        assert!(other.admits(&valid), "another request's answer changes nothing");
+    }
+
+    /// What the reader makes of a record here: its tag.
+    fn tags(_: &SessionId, record: &native::Record) -> Vec<ClientEvent> {
+        vec![ClientEvent::Unavailable(record.tag.to_string())]
+    }
+
+    /// A relay linked on its first connection with stream 1 open and
+    /// answered, its client published and Stream opened's word drained.
+    fn streaming() -> (Arc<Relayed>, Remote, u64) {
+        let relayed = Arc::new(Relayed::new().unwrap());
+        let connection = relayed.linked();
+        let published = Arc::new(Mutex::new(None));
+        let kept = Arc::clone(&published);
+        let opening = Opening {
+            session: [9; 16],
+            generation: 3,
+            credit: 16_384,
+            kill_only: false,
+            read: tags,
+            tell: Arc::new(move |said| {
+                if let Said::Published(remote) = said {
+                    *kept.lock().unwrap() = Some(remote);
+                }
+            }),
+        };
+        relayed.open(opening).unwrap();
+        let opened = StreamOpened {
+            capabilities: vec![ANNOTATIONS.into()],
+            controlled: false,
+        };
+        relayed.heard(connection, 1, RelayStream::Opened(opened));
+        let remote = published.lock().unwrap().take().expect("published");
+        assert!(matches!(remote.drain(&id()), Drain::Events(_)));
+        relayed.outgoing();
+        (relayed, remote, connection)
+    }
+
+    fn id() -> SessionId {
+        SessionId::from_bytes([9; 16])
+    }
+
+    fn heard(relayed: &Arc<Relayed>, connection: u64, data: Data) {
+        let event = Event {
+            generation: 3,
+            data,
+        };
+        relayed.heard(connection, 1, RelayStream::Event(event));
+    }
+
+    /// The tags of everything drained until nothing is left.
+    fn drained(remote: &Remote) -> Vec<String> {
+        let mut tags = Vec::new();
+        while let Drain::Events(events) = remote.drain(&id()) {
+            for event in events {
+                let ClientEvent::Unavailable(tag) = event else {
+                    panic!("a tag");
+                };
+                tags.push(tag);
+            }
+        }
+        tags
+    }
+
+    /// HOS-06 and STR-08 (Monitor; #862): a valid Annotations record after
+    /// Open selected the family and Initial metadata is read and credited
+    /// back as any event is; a bad one ends only its stream as a stream
+    /// violation, once, on the established connection: it is not read, its
+    /// credit is not granted back, and no Close stream or request follows
+    /// from the hub monitor's side of the stream.
+    #[test]
+    fn hos_06_a_bad_annotations_record_ends_only_its_stream() {
+        let (relayed, remote, connection) = streaming();
+        heard(&relayed, connection, opened(&["status-v1", ANNOTATIONS]));
+        heard(&relayed, connection, metadata());
+        let valid = annotations(6, value(1, b"api"), absent());
+        heard(&relayed, connection, valid);
+        let read = [native::RESPONSE, native::INITIAL_METADATA, native::ANNOTATIONS];
+        assert_eq!(drained(&remote), read.map(|tag| tag.to_string()));
+        assert_eq!(relayed.outgoing().len(), 3, "three credits");
+        assert!(relayed.violations().is_empty());
+
+        heard(&relayed, connection, annotations(15, absent(), absent()));
+        heard(&relayed, connection, annotations(16, absent(), absent()));
+        assert_eq!(relayed.violations(), [1]);
+        assert!(relayed.violations().is_empty(), "told once");
+        assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));
+        remote.shutdown();
+        let change = climon2_core::wire::Change::new(None, Some(None), None).unwrap();
+        let annotate = climon2_embed::request::Request::Annotate(change);
+        assert!(remote.submit(9, &annotate).is_err());
+        assert_eq!(relayed.outgoing(), Vec::<HubRecord>::new());
+    }
+
+    /// HOS-06 (Monitor; #862): an Annotations record on a stream whose Open
+    /// did not select the family is a violation too, and one on a
+    /// connection that is no longer the established one is dropped without
+    /// telling the link thread, whose connection has gone.
+    #[test]
+    fn hos_06_annotations_unselected_or_on_an_old_connection() {
+        let (relayed, remote, connection) = streaming();
+        heard(&relayed, connection, opened(&["status-v1"]));
+        heard(&relayed, connection, metadata());
+        heard(&relayed, connection, annotations(1, absent(), absent()));
+        assert_eq!(relayed.violations(), [1]);
+        drop(remote);
+
+        let (relayed, _, connection) = streaming();
+        heard(&relayed, connection, opened(&[ANNOTATIONS]));
+        relayed.linked();
+        heard(&relayed, connection, annotations(1, absent(), absent()));
+        assert!(relayed.violations().is_empty());
+    }
+}

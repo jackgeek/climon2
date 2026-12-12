@@ -1,6 +1,12 @@
 //! Each request a session's client submits, as the Request that carries
 //! it across the link.
-use climon2_link::client::{Arguments, Authority, Flag, Geometry, Input, Request, Resize};
+use climon2_core::{
+    native,
+    wire::{Change, Color, Name, Note},
+};
+use climon2_link::client::{
+    Arguments, Authority, Flag, Geometry, Input, Request, Resize, SetAnnotations,
+};
 
 /// The request a session's client submits, as the Request that carries it
 /// across the link: input and a paste's part as input, and taking control
@@ -19,9 +25,27 @@ pub(crate) fn request(
                 bytes: bytes.clone(),
             })
         }
+        Asked::Annotate(change) => Arguments::SetAnnotations(set_annotations(change)),
         held => authorized(held),
     };
     Request { id, arguments }
+}
+
+/// Set annotations (#862): the fields `change` names, its colour's native
+/// number, and its name and note as bytes; a field cleared or not named
+/// travels as zero or empty.
+fn set_annotations(change: &Change) -> SetAnnotations {
+    let named = |bit: u32, named: bool| if named { bit } else { 0 };
+    let fields = named(native::ANNOTATION_NAME, change.name().is_some())
+        | named(native::ANNOTATION_COLOR, change.color().is_some())
+        | named(native::ANNOTATION_NOTE, change.note().is_some());
+    let bytes = |text: Option<&str>| text.unwrap_or_default().as_bytes().to_vec();
+    SetAnnotations {
+        fields,
+        color: change.color().flatten().map_or(native::COLOR_NONE, Color::number),
+        name: bytes(change.name().flatten().map(Name::as_str)),
+        note: bytes(change.note().flatten().map(Note::as_str)),
+    }
 }
 
 /// A request that carries its authority, alone, with a flag or with a
@@ -157,6 +181,43 @@ mod tests {
         ];
         for (asked, arguments) in cases {
             assert_eq!(request(9, &asked, 3), Request { id: 9, arguments });
+        }
+    }
+
+    /// STR-08 (pure supplement; #862): Set annotations crosses as its record
+    /// with the fields its change names, the colour's native number, a set
+    /// text as its bytes, and a field cleared or not named as zero or
+    /// empty, as the Request page's example lays out.
+    #[test]
+    fn set_annotations_crosses_as_its_record() {
+        let name = Name::new("api".to_owned());
+        let note = Note::new("a\nb".to_owned());
+        let set = Change::new(Some(name), Some(Some(Color::Cyan)), Some(note)).unwrap();
+        let cleared = Change::new(Some(None), Some(None), None).unwrap();
+        let cases = [
+            (
+                set,
+                SetAnnotations {
+                    fields: 7,
+                    color: 6,
+                    name: b"api".to_vec(),
+                    note: b"a\nb".to_vec(),
+                },
+            ),
+            (
+                cleared,
+                SetAnnotations {
+                    fields: 3,
+                    color: 0,
+                    name: Vec::new(),
+                    note: Vec::new(),
+                },
+            ),
+        ];
+        for (change, set) in cases {
+            let arguments = Arguments::SetAnnotations(set);
+            let asked = Asked::Annotate(change);
+            assert_eq!(request(12, &asked, 3), Request { id: 12, arguments });
         }
     }
 }

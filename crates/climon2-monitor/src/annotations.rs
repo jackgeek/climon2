@@ -55,7 +55,8 @@ impl Fields {
 /// "Read-only").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReadOnly {
-    /// Its daemon lacks `annotations-v1`, or its link does not carry it.
+    /// Its daemon lacks `annotations-v1`, so its connection did not select
+    /// it, locally or across a link (#862).
     Unsupported,
     Ended,
     NotConnected,

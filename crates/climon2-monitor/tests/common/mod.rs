@@ -650,6 +650,7 @@ fn played(request: &client::Request, generation: u64) -> Vec<Data> {
             }),
         )],
         Arguments::Leave(_) | Arguments::Break(_) => vec![accepted(request, Answer::None)],
+        Arguments::SetAnnotations(_) => vec![accepted(request, Answer::Annotations(1))],
     }
 }
 
