@@ -161,15 +161,19 @@ impl Search {
 /// The string the sessions drawer's search matches `row` against (the
 /// library's seam "Matching and the drawer search string", #838): its
 /// displayed status, a space, then for a remote session its machine and
-/// `: `, as its label in the status drawer has it, then its label. A local
-/// session's string names no machine.
+/// `: `, as its label in the status drawer has it, then its name and
+/// ` • ` when it has one (#861), then its label. A local session's string
+/// names no machine.
 pub fn text(row: &View) -> String {
     let machine = row.machine.as_deref().filter(|machine| *machine != LOCAL);
     let machine = machine.map(|machine| format!("{machine}: "));
+    let name = row.annotations.name.as_ref();
+    let name = name.map(|name| format!("{} \u{2022} ", name.as_str()));
     format!(
-        "{} {}{}",
+        "{} {}{}{}",
         row.status,
         machine.unwrap_or_default(),
+        name.unwrap_or_default(),
         row.label
     )
 }
@@ -275,6 +279,7 @@ mod tests {
             machine: None,
             label: label.to_owned(),
             since: SystemTime::UNIX_EPOCH,
+            annotations: crate::annotations::Annotations::default(),
         }
     }
 
@@ -384,6 +389,20 @@ mod tests {
             );
         }
         assert!(!searching("local").matches(&row("Running", "vim notes")));
+    }
+
+    /// SEL-04 and DRW-06 (pure supplement, #861): a named session's search
+    /// string has its name and ` • ` before its title, after any machine,
+    /// so its name finds it.
+    #[test]
+    fn drw_06_a_named_sessions_search_string_has_its_name() {
+        let mut named = row("Running", "vim notes");
+        named.annotations.name = crate::annotations::Name::new("api".to_owned());
+        assert_eq!(text(&named), "Running api \u{2022} vim notes");
+        named.machine = Some("buildbox".to_owned());
+        assert_eq!(text(&named), "Running buildbox: api \u{2022} vim notes");
+        assert!(searching("api vim").matches(&named));
+        assert!(!searching("api vim").matches(&row("Running", "vim notes")));
     }
 
     /// SEL-02 (pure supplement, editing): typed characters insert at the

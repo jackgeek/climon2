@@ -73,13 +73,18 @@ pub(crate) struct Lines {
 }
 
 /// What `toast` says: an attention or final outcome toast names its
-/// session after its `machine`, while that is remote, and `: `; every other
-/// toast says its own text.
-pub(crate) fn lines(toast: &Toast, machine: Option<&str>) -> Lines {
+/// session `name • label` while it has a `name` (#861), after its
+/// `machine`, while that is remote, and `: `; every other toast says its
+/// own text.
+pub(crate) fn lines(toast: &Toast, (machine, name): (Option<&str>, Option<&str>)) -> Lines {
     let news = matches!(toast.kind, Kind::Attention | Kind::Failed | Kind::Succeeded);
-    let first = match machine.filter(|_| news) {
-        Some(machine) => format!("{machine}: {}", toast.label),
+    let label = match name.filter(|_| news) {
+        Some(name) => format!("{name} \u{2022} {}", toast.label),
         None => toast.label.clone(),
+    };
+    let first = match machine.filter(|_| news) {
+        Some(machine) => format!("{machine}: {label}"),
+        None => label,
     };
     Lines {
         first,
@@ -608,21 +613,26 @@ mod tests {
     }
 
     /// TST-05 (pure supplement): a session's toast says its label, after
-    /// its machine and `: ` while remote; a copy or notice says its own
+    /// its name and ` • ` while named (#861), and after its machine and
+    /// `: ` while remote; a copy or notice says its own
     /// text whatever its session, with any second line.
     #[test]
     fn tst_05_a_remote_sessions_toast_names_its_machine() {
         let mut news = toast(Kind::Failed, "web • npm run dev");
         news.session = Some(id(1));
         assert_eq!(
-            lines(&news, Some("laptop")).first,
+            lines(&news, (Some("laptop"), None)).first,
             "laptop: web • npm run dev"
         );
-        assert_eq!(lines(&news, None).first, "web • npm run dev");
+        assert_eq!(lines(&news, (None, None)).first, "web • npm run dev");
+        assert_eq!(
+            lines(&news, (Some("laptop"), Some("api"))).first,
+            "laptop: api • web • npm run dev"
+        );
         let mut copy = toast(Kind::Copy, "a on yak: copy too large");
         copy.detail = Some("the previous copy is still available".to_owned());
         assert_eq!(
-            lines(&copy, Some("yak")),
+            lines(&copy, (Some("yak"), Some("api"))),
             Lines {
                 first: "a on yak: copy too large".to_owned(),
                 second: Some("the previous copy is still available".to_owned()),
@@ -690,7 +700,7 @@ mod tests {
             buffer.set_string(0, y, "x".repeat(20), Style::new());
         }
         let showing = showing(shown, elapsed, None, Timings::default());
-        let said = lines(shown, None);
+        let said = lines(shown, (None, None));
         let rect = Rect::new(12, 3, 8, 3);
         render(
             (&showing, &said),

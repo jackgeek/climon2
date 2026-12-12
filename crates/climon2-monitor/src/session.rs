@@ -24,6 +24,8 @@ pub struct Session<'a> {
     pub control: &'a str,
     pub error: Option<&'a str>,
     pub canvas: Canvas<'a>,
+    /// Its name, colour and note as its row has them (#861).
+    pub annotations: &'a crate::annotations::Annotations,
 }
 
 /// What the canvas below the top row shows of the selected session.
@@ -132,6 +134,7 @@ pub(crate) fn selected<'a>(
     let diagnostic = shown.condition.or(recovery);
     Session {
         id: &row.id,
+        annotations: &row.annotations,
         label: &row.label,
         status: &row.status,
         state: row.state,
@@ -412,6 +415,7 @@ mod tests {
             machine: None,
             label: "Lost".into(),
             since: std::time::SystemTime::UNIX_EPOCH,
+            annotations: Default::default(),
         };
         let error = |terminal: &Terminal, recovery| {
             let shown = Shown {

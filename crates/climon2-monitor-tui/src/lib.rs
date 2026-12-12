@@ -8,6 +8,7 @@
 //! decodes the host's input into the library's actions, paints what the
 //! library offers, and delivers the library's events to the host.
 
+mod annotations;
 mod attention;
 mod bindings;
 mod clipboard;
@@ -52,7 +53,7 @@ use climon2_platform::terminal;
 use delete::{Asking, Confirmation, Decision};
 use frames::Frames;
 use host::{Ending, Event, Host, Output};
-use interface::Interface;
+use interface::{EDITOR_HOST_ROWS, Interface};
 use mouse::{Area, Gestures, Mouse, Wheel};
 use preferences::Preferences;
 use router::{Begin, Key, Pasted, Routed, Router};
@@ -239,16 +240,22 @@ struct Device {
     colours: theme::Colours,
     /// `tui.theme.drawer.background`, the drawers' tint with chrome off.
     background: climon2_core::config::tui::Background,
-    /// The machine of each remote session, which its toasts name (#859).
-    machines: Vec<(library::SessionAt, String)>,
+    /// The machine of each remote session, which its toasts name (#859),
+    /// and the name of each named one (#861).
+    machines: Vec<(library::SessionAt, Option<String>, Option<String>)>,
+    /// The annotations editor, while it is open (#861).
+    editor: Option<annotations::Editor>,
 }
 
 impl Device {
     /// Where `toast` would sit now, saying what it says (#859).
     fn place(&self, toast: &Toast) -> Option<ratatui::layout::Rect> {
         let session = toast.session.as_ref();
-        let machine = self.machines.iter().find(|(id, _)| Some(id) == session);
-        let lines = toast::lines(toast, machine.map(|(_, machine)| machine.as_str()));
+        let found = self.machines.iter().find(|(id, ..)| Some(id) == session);
+        let (machine, name) = found.map_or((None, None), |(_, machine, name)| {
+            (machine.as_deref(), name.as_deref())
+        });
+        let lines = toast::lines(toast, (machine, name));
         self.screen.place(&lines)
     }
 
@@ -271,12 +278,15 @@ impl Device {
             drawer_focused,
             highlighted: self.drawer.highlight().filter(|_| drawer_focused).cloned(),
             relay: None,
+            too_small: self.screen.rows() < EDITOR_HOST_ROWS,
         }
     }
 
     /// The dialog open under any palette or confirmation, if any.
     fn dialog(&self) -> Option<Modal> {
-        if self.bindings.is_open() {
+        if self.editor.is_some() {
+            Some(Modal::AnnotationsEditor)
+        } else if self.bindings.is_open() {
             Some(Modal::KeyBindings)
         } else if self.links.is_open() {
             Some([Modal::LinksDialog, Modal::Pairing][usize::from(self.links.pairing())])
@@ -309,7 +319,7 @@ impl Device {
     /// the canvas.
     fn covered(&self) -> bool {
         let covering = (self.drawer.is_large(), &self.links, &self.bindings);
-        let open = self.palette.is_open() || self.deleting.is_some();
+        let open = self.palette.is_open() || self.deleting.is_some() || self.editor.is_some();
         open || screen::covered(covering)
     }
 
@@ -340,7 +350,10 @@ impl Device {
             library::Event::Removed { id, before, after } => {
                 self.drawer.dismissed(&id, &before, &after);
             }
-            library::Event::Attention(_) | library::Event::Bell | library::Event::Clipboard(_) => {}
+            library::Event::Attention(_)
+            | library::Event::Bell
+            | library::Event::Clipboard(_)
+            | library::Event::Annotations(..) => {}
         }
     }
 }
@@ -430,7 +443,9 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Link(library::Linking::Relay(_, library::Change::Disconnect))
     | library::Action::Link(library::Linking::Relay(_, library::Change::Reconnect))
     // Forget in the links dialog's confirmation.
-    | library::Action::Link(library::Linking::Relay(_, library::Change::Forget)) => {}
+    | library::Action::Link(library::Linking::Relay(_, library::Change::Forget))
+    // A field the annotations editor saves (#861).
+    | library::Action::Annotate(..) => {}
 };
 
 #[cfg(test)]

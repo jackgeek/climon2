@@ -2,11 +2,13 @@
 //! output to the host and draws its frames.
 use super::*;
 
+mod annotations;
 mod drawer;
 mod input;
 mod notices;
 mod relays;
 
+pub(crate) use annotations::EDITOR_HOST_ROWS;
 use input::asking;
 
 /// The terminal interface: the monitor it steps, what it shows, and the
@@ -91,6 +93,7 @@ impl Device {
             colours: theme::Colours::new(std::env::var_os("NO_COLOR").as_deref()),
             background,
             machines: Vec::new(),
+            editor: None,
         }
     }
 }
@@ -308,8 +311,17 @@ impl Interface {
         self.device.machines = rows
             .iter()
             .filter_map(|row| {
-                let machine = row.machine.as_deref()?;
-                (machine != library::LOCAL).then(|| (row.id.clone(), machine.to_owned()))
+                let machine = row
+                    .machine
+                    .as_deref()
+                    .filter(|machine| *machine != library::LOCAL);
+                let name = row
+                    .annotations
+                    .name
+                    .as_ref()
+                    .map(|name| name.as_str().to_owned());
+                let any = machine.is_some() || name.is_some();
+                any.then(|| (row.id.clone(), machine.map(str::to_owned), name))
             })
             .collect();
         self.device.drawer.update(&rows);
@@ -325,6 +337,7 @@ impl Interface {
         for event in events {
             self.delivered(event);
         }
+        self.unlisted();
     }
 
     fn delivered(&mut self, event: library::Event) {
@@ -332,6 +345,16 @@ impl Interface {
             library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
             library::Event::Bell => self.ring(),
             library::Event::Clipboard(text) => self.output.queue(&clipboard::write(&text)),
+            event => self.shown_event(event),
+        }
+    }
+
+    /// An event that changes what the interface shows: a save's answer or
+    /// another monitor's change goes to the annotations editor, anything
+    /// else to the device.
+    fn shown_event(&mut self, event: library::Event) {
+        match event {
+            library::Event::Annotations(id, annotated) => self.annotated(&id, annotated),
             event => self.device.delivered(event),
         }
     }
@@ -381,6 +404,7 @@ impl Interface {
             Event::Resize(size) => {
                 self.device.screen.resize(size);
                 self.ask(library::Action::Drive(Drive::Resize));
+                self.shrunk();
                 self.show().map(|()| None)
             }
             Event::Input(bytes) => self.input(bytes),
@@ -423,6 +447,7 @@ impl Interface {
         let rows = self.monitor.rows();
         let relays = self.monitor.relays();
         let slot = self.slot(now, &rows);
+        let edited = self.edited(&rows);
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip
@@ -442,6 +467,7 @@ impl Interface {
                 available: &available,
                 keys: &keys,
                 bell: device.preferences.choices().bell,
+                border: selected_colour(&rows, self.monitor.selected()),
             },
             bindings: &device.bindings,
             links: &device.links,
@@ -464,6 +490,16 @@ impl Interface {
             machine: machine(&rows, self.monitor.selected()),
             links_slot: screen::links(&relays, self.monitor.store_notice().is_some()),
             tint: device.colours.tint(device.background),
+            editing: device
+                .editor
+                .as_ref()
+                .zip(edited.as_ref())
+                .map(|(editor, edited)| screen::Editing {
+                    editor,
+                    values: &edited.0,
+                    message: edited.1.as_deref(),
+                    label: edited.2.clone(),
+                }),
         };
         draw(&mut device.screen, &self.output, &scene, titling)?;
         if self.device.screen.unplaced() {
@@ -552,6 +588,16 @@ fn slide_time(tui: &climon2_core::config::tui::TuiSettings) -> Duration {
 
 /// The machine of the selected session, `selected`, as `rows` show it,
 /// while it is remote: a local session's label names no machine.
+/// The selected session's colour as drawn, which the palette's and the
+/// links dialog's borders take (#861).
+fn selected_colour(
+    rows: &[View],
+    selected: Option<&library::SessionAt>,
+) -> Option<ratatui::style::Color> {
+    let row = rows.iter().find(|row| Some(&row.id) == selected)?;
+    row.annotations.color.map(crate::annotations::draw_colour)
+}
+
 fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Option<&'a str> {
     let row = rows.iter().find(|row| Some(&row.id) == selected)?;
     row.machine

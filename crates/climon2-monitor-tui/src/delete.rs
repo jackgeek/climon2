@@ -209,6 +209,7 @@ mod tests {
             machine: None,
             label: label.to_owned(),
             since: SystemTime::UNIX_EPOCH,
+            annotations: Default::default(),
         }
     }
 

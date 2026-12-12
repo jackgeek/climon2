@@ -13,6 +13,7 @@
 //! client library loader and the climon2 home as inputs.
 
 mod action;
+pub mod annotations;
 mod attention;
 mod cadence;
 mod clipboard;

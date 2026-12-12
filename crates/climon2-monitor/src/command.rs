@@ -63,7 +63,7 @@ pub enum ConsumerCommand {
     Rename,
     Colour,
     Note,
-    /// Reverts the annotations drawer's focused field.
+    /// Reverts the annotations editor's focused field.
     RevertField,
     /// Sends one prefix to the target session.
     SendPrefix,
@@ -89,7 +89,7 @@ pub enum ConsumerCommand {
 pub enum Scope {
     Everywhere,
     Placeholder,
-    AnnotationsDrawer,
+    AnnotationsEditor,
     LinksDialog,
 }
 
@@ -122,7 +122,7 @@ const fn entry(
 use Command::{Consumer as C, Library as L};
 use ConsumerCommand as K;
 use LibraryCommand as A;
-use Scope::{AnnotationsDrawer, Everywhere, LinksDialog, Placeholder};
+use Scope::{AnnotationsEditor, Everywhere, LinksDialog, Placeholder};
 
 /// The command table, in the palette's order (docs/tui/keyboard.md,
 /// "Commands and default keys"). A plain key is a prefix command; the
@@ -237,7 +237,7 @@ const TABLE: [Entry; 29] = [
         C(K::RevertField),
         "session.revert_field",
         "Revert field",
-        AnnotationsDrawer,
+        AnnotationsEditor,
         &["Ctrl+R"],
     ),
     entry(
@@ -364,6 +364,11 @@ impl Command {
         )
     }
 
+    /// Whether it opens the annotations editor.
+    fn opens_editor(self) -> bool {
+        matches!(self, C(K::Annotations | K::Rename | K::Colour | K::Note))
+    }
+
     /// Whether it acts while `modal` is open: exit and the jump always, and
     /// the element's own commands (keys.md, "Commands while a modal
     /// element is open"); while a pairing runs, only exit.
@@ -373,11 +378,11 @@ impl Command {
     }
 
     /// Whether this is one of `modal`'s own commands: Revert field in the
-    /// annotations drawer, the relay commands and the palette in the links
+    /// annotations editor, the relay commands and the palette in the links
     /// dialog.
     fn owned_by(self, modal: Modal) -> bool {
         match modal {
-            Modal::AnnotationsDrawer => self == C(K::RevertField),
+            Modal::AnnotationsEditor => self == C(K::RevertField),
             Modal::LinksDialog => self == C(K::Palette) || self.scope() == LinksDialog,
             _ => false,
         }
@@ -431,7 +436,7 @@ pub enum Modal {
     Palette,
     /// The sessions drawer, large.
     SessionsList,
-    AnnotationsDrawer,
+    AnnotationsEditor,
     KeyBindings,
     Confirmation,
     LinksDialog,
@@ -450,6 +455,9 @@ pub struct Context {
     /// The relay the links dialog highlights while it is open, which a
     /// relay command acts on (links-dialog.md, "Relay commands").
     pub relay: Option<HighlightedRelay>,
+    /// The host is too small for the annotations editor, under 5 rows
+    /// (annotations.md, "Opening").
+    pub too_small: bool,
 }
 
 /// The links dialog's highlighted relay: its key, and which link actions
@@ -467,7 +475,7 @@ pub enum Unavailable {
     NoSession,
     /// A modal element is open and the command does not act over it.
     Covered,
-    InAnnotationsDrawerOnly,
+    InAnnotationsEditorOnly,
     InLinksDialogOnly,
     /// The selected session does not show the placeholder.
     NoPlaceholder,
@@ -478,18 +486,22 @@ pub enum Unavailable {
     /// Reconnect relay, on a relay that is neither disconnected by its
     /// user nor waiting to be dialled again.
     NothingToReconnect,
+    /// A command that opens the annotations editor, on a host under 5
+    /// rows.
+    HostTooSmall,
 }
 
 /// Each reason's text, in [`Unavailable`]'s order.
-const REASONS: [&str; 8] = [
+const REASONS: [&str; 9] = [
     "No session selected",
     "Not while this is open",
-    "Only in the annotations drawer",
+    "Only in the annotations editor",
     "Open the links dialog first",
     "You already have control",
     "No relay highlighted",
     "The relay is not dialled",
     "The relay is already dialled",
+    "Host too small",
 ];
 
 impl fmt::Display for Unavailable {
@@ -529,7 +541,16 @@ pub(crate) fn availability(
     }
     within(command, context.modal)?;
     relayed(command, context.relay)?;
-    targeted(command, target(context, situation.selected), situation)
+    targeted(command, target(context, situation.selected), situation).and(sized(command, context))
+}
+
+/// Whether the host has room for what `command` opens: the annotations
+/// editor needs 5 rows.
+fn sized(command: Command, context: &Context) -> Result<(), Unavailable> {
+    failed(
+        context.too_small && command.opens_editor(),
+        Unavailable::HostTooSmall,
+    )
 }
 
 /// Whether a relay command applies to the highlighted `relay`: pair
@@ -572,10 +593,10 @@ fn failed(fails: bool, reason: Unavailable) -> Result<(), Unavailable> {
 /// open.
 fn within(command: Command, modal: Option<Modal>) -> Result<(), Unavailable> {
     match (command.scope(), modal) {
-        (AnnotationsDrawer, Some(Modal::AnnotationsDrawer))
+        (AnnotationsEditor, Some(Modal::AnnotationsEditor))
         | (LinksDialog, Some(Modal::LinksDialog))
         | (Everywhere | Placeholder, _) => Ok(()),
-        (AnnotationsDrawer, _) => Err(Unavailable::InAnnotationsDrawerOnly),
+        (AnnotationsEditor, _) => Err(Unavailable::InAnnotationsEditorOnly),
         (LinksDialog, _) => Err(Unavailable::InLinksDialogOnly),
     }
 }
@@ -621,7 +642,7 @@ mod tests {
         for modal in [
             Modal::Palette,
             Modal::SessionsList,
-            Modal::AnnotationsDrawer,
+            Modal::AnnotationsEditor,
             Modal::KeyBindings,
             Modal::Confirmation,
             Modal::LinksDialog,
@@ -629,7 +650,7 @@ mod tests {
         ] {
             for command in Command::all() {
                 let own = match modal {
-                    Modal::AnnotationsDrawer => command == C(K::RevertField),
+                    Modal::AnnotationsEditor => command == C(K::RevertField),
                     Modal::LinksDialog => {
                         command == C(K::Palette) || command.scope() == LinksDialog
                     }
@@ -683,7 +704,7 @@ mod tests {
         assert_eq!(target(&empty, Some(&selected)), None);
         for command in Command::all() {
             let none = check(command, &Context::default(), None);
-            if command.on_session() && command.scope() != AnnotationsDrawer {
+            if command.on_session() && command.scope() != AnnotationsEditor {
                 assert_eq!(none, Err(Unavailable::NoSession), "{}", command.id());
                 assert_eq!(none.unwrap_err().to_string(), "No session selected");
                 assert_eq!(check(command, &empty, Some(&selected)), none);
@@ -717,12 +738,12 @@ mod tests {
             );
         }
         let revert = check(C(K::RevertField), &outside, Some(&selected));
-        assert_eq!(revert, Err(Unavailable::InAnnotationsDrawerOnly));
+        assert_eq!(revert, Err(Unavailable::InAnnotationsEditorOnly));
         assert_eq!(
             revert.unwrap_err().to_string(),
-            "Only in the annotations drawer"
+            "Only in the annotations editor"
         );
-        let drawer = open(Modal::AnnotationsDrawer);
+        let drawer = open(Modal::AnnotationsEditor);
         assert_eq!(check(C(K::RevertField), &drawer, Some(&selected)), Ok(()));
         let take = L(A::TakeControl);
         let held = check(take, &outside, Some(&selected));
@@ -730,6 +751,29 @@ mod tests {
         assert_eq!(held.unwrap_err().to_string(), "You already have control");
         assert_eq!(check(take, &outside, Some(&at(9))), Ok(()));
         assert_eq!(Unavailable::Covered.to_string(), "Not while this is open");
+    }
+
+    /// ANN-01 (pure supplement): on a host under 5 rows the commands that
+    /// open the annotations editor are unavailable with `Host too small`,
+    /// after `No session selected`; every other command is as before.
+    #[test]
+    fn ann_01_the_editors_commands_need_five_rows() {
+        let small = Context {
+            too_small: true,
+            ..Context::default()
+        };
+        for command in Command::all() {
+            let large = check(command, &Context::default(), Some(&at(1)));
+            let refused = check(command, &small, Some(&at(1)));
+            if command.opens_editor() {
+                assert_eq!(large, Ok(()), "{}", command.id());
+                assert_eq!(refused, Err(Unavailable::HostTooSmall), "{}", command.id());
+                assert_eq!(check(command, &small, None), Err(Unavailable::NoSession));
+            } else {
+                assert_eq!(refused, large, "{}", command.id());
+            }
+        }
+        assert_eq!(Unavailable::HostTooSmall.to_string(), "Host too small");
     }
 
     /// LNK-03 (pure supplement): in the links dialog Pair relay applies

@@ -151,7 +151,7 @@ impl Keymap {
 
     /// The command whose key `key` is inside the element `scope` names,
     /// without the prefix: the take-control key on the placeholder, an
-    /// annotations drawer's or a links dialog's own command.
+    /// annotations editor's or a links dialog's own command.
     pub fn local(&self, scope: Scope, key: Key) -> Option<Command> {
         self.bound(scope, key)
     }
@@ -257,7 +257,7 @@ fn over(local: Command, global: Command) -> bool {
 /// The modal element a scope's keys act in, if it is one.
 fn modal(scope: Scope) -> Option<Modal> {
     match scope {
-        Scope::AnnotationsDrawer => Some(Modal::AnnotationsDrawer),
+        Scope::AnnotationsEditor => Some(Modal::AnnotationsEditor),
         Scope::LinksDialog => Some(Modal::LinksDialog),
         Scope::Everywhere | Scope::Placeholder => None,
     }

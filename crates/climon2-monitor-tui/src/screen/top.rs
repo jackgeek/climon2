@@ -31,8 +31,20 @@ pub(super) fn mode_name(mode: KeyMode) -> &'static str {
 
 /// The label the status drawer shows: a remote session's starts with its
 /// `machine` and `: ` (chrome.md, "The top border").
-pub(super) fn labelled(machine: Option<&str>, label: &str) -> String {
+pub(crate) fn labelled(machine: Option<&str>, label: &str) -> String {
     machine.map_or_else(|| label.to_owned(), |machine| format!("{machine}: {label}"))
+}
+
+/// A session's label with its name (#861; chrome.md, "The top border"):
+/// `name • title`, or the title alone for an unnamed session.
+pub(crate) fn named(
+    annotations: &climon2_monitor::annotations::Annotations,
+    label: &str,
+) -> String {
+    annotations.name.as_ref().map_or_else(
+        || label.to_owned(),
+        |name| format!("{} \u{2022} {label}", name.as_str()),
+    )
 }
 
 /// The control slot (chrome.md, "In each monitor state"): `History` while
@@ -63,6 +75,12 @@ fn control<'a>(session: &Session<'a>) -> &'a str {
 mod tests {
     use super::super::tests::{id, model};
     use super::*;
+    const EMPTY: climon2_monitor::annotations::Annotations =
+        climon2_monitor::annotations::Annotations {
+            name: None,
+            color: None,
+            note: None,
+        };
     use climon2_monitor::{Control, SessionState};
     use climon2_vt::Model;
 
@@ -70,6 +88,7 @@ mod tests {
         Session {
             id,
             label: "vim",
+            annotations: &EMPTY,
             status: "Running",
             state: SessionState::Running,
             control,
@@ -158,6 +177,7 @@ mod tests {
             let session = Session {
                 id: &id,
                 label: "",
+                annotations: &EMPTY,
                 status: "",
                 state: SessionState::Idle,
                 control: "Controlling",

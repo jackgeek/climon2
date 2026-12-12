@@ -9,11 +9,11 @@
 //! Pure.
 use super::{Large, Parts};
 use crate::{
-    drawer::{BRIGHT_BLACK, Look, Place, frame, marker},
+    drawer::{BRIGHT_BLACK, Look, Place, coloured, frame, marker},
     paint::HostCursor,
     theme,
 };
-use climon2_monitor::{View, truncate};
+use climon2_monitor::{View, annotations::Annotations, truncate};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -111,25 +111,36 @@ impl Large {
         };
         theme::restyle(buffer, label, look.theme.status(row.state));
         if selected {
-            marker(look.theme, line, buffer);
+            marker(look, line, buffer);
         }
     }
 
     /// The highlighted row's annotations, read-only, one cell in from the
-    /// divider: its name, or `Unnamed`, then its note, or `No note`.
-    /// Sessions have neither until annotations are built (#861).
+    /// divider (#861): its name in its colour and bold, or `Unnamed`, then
+    /// its note wrapped to the pane and cut with `…` at its last row, or
+    /// `No note`.
     fn pane(&self, look: &Look<'_>, pane: Rect, buffer: &mut Buffer) {
-        if self.highlighted(look.rows).is_none() {
+        let Some(id) = self.highlighted(look.rows) else {
             return;
-        }
+        };
+        let Some(row) = look.rows.iter().find(|row| row.id == id) else {
+            return;
+        };
         let inside = Rect {
             x: pane.x + 1,
             width: pane.width.saturating_sub(1),
             ..pane
         };
-        let italic = Style::new().add_modifier(Modifier::ITALIC);
-        for (line, text) in inside.rows().zip(["Unnamed", "No note"]) {
-            text_at(buffer, line, text, italic);
+        let mut lines = inside.rows();
+        if let Some(line) = lines.next() {
+            let (text, style) = name(look.theme, &row.annotations);
+            text_at(buffer, line, text, style);
+        }
+        let lines: Vec<Rect> = lines.collect();
+        let note = row.annotations.note.as_ref().map(|note| note.as_str());
+        let width = usize::from(inside.width);
+        for (line, (text, style)) in lines.iter().zip(noted(note, width, lines.len())) {
+            text_at(buffer, *line, &text, style);
         }
     }
 
@@ -207,6 +218,68 @@ fn padded(text: &str, cells: usize) -> String {
 
 /// `text` on the one-row `area`, ending in `…` when it does not fit, never
 /// splitting a wide character.
+/// `note`'s lines wrapped at `width` cells, at most `rows` of them, the
+/// last cut with `…` when more would follow.
+fn wrapped(note: &str, width: usize, rows: usize) -> Vec<String> {
+    let mut lines: Vec<String> = note
+        .split('\n')
+        .flat_map(|line| wrap(line, width))
+        .collect();
+    if lines.len() > rows && rows > 0 {
+        lines.truncate(rows);
+        let last = lines.pop().unwrap_or_default();
+        lines.push(cut(last, width));
+    }
+    lines.truncate(rows);
+    lines
+}
+
+/// `line` wrapped at `width` cells, never splitting a wide character.
+fn wrap(line: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for character in line.chars() {
+        let cells = unicode_width::UnicodeWidthChar::width(character).unwrap_or(0);
+        if current.width() + cells > width.max(1) {
+            lines.push(std::mem::take(&mut current));
+        }
+        current.push(character);
+    }
+    lines.push(current);
+    lines
+}
+
+/// `line` with `…` after it, cut to fit `width` cells.
+fn cut(mut line: String, width: usize) -> String {
+    while line.width() + 1 > width && line.pop().is_some() {}
+    format!("{line}…")
+}
+
+/// A pane's name line: the name in its colour and bold, or `Unnamed` in
+/// italic.
+fn name(theme: theme::Theme, annotations: &Annotations) -> (&str, Style) {
+    let named = annotations.name.as_ref().map(|name| {
+        let style = coloured(theme, annotations);
+        (name.as_str(), style.add_modifier(Modifier::BOLD))
+    });
+    named.unwrap_or(("Unnamed", Style::new().add_modifier(Modifier::ITALIC)))
+}
+
+/// A pane's note lines: the note wrapped into `rows` lines of `width`
+/// cells, or `No note` in italic.
+fn noted(note: Option<&str>, width: usize, rows: usize) -> Vec<(String, Style)> {
+    match note {
+        Some(note) => wrapped(note, width, rows)
+            .into_iter()
+            .map(|line| (line, Style::new()))
+            .collect(),
+        None => vec![(
+            "No note".to_owned(),
+            Style::new().add_modifier(Modifier::ITALIC),
+        )],
+    }
+}
+
 fn text_at(buffer: &mut Buffer, area: Rect, text: &str, style: Style) {
     if area.is_empty() {
         return;

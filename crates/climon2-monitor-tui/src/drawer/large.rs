@@ -426,6 +426,7 @@ mod tests {
                 machine: machine.map(str::to_owned),
                 label: (*label).to_owned(),
                 since: SystemTime::UNIX_EPOCH,
+                annotations: Default::default(),
             })
             .collect()
     }
@@ -752,5 +753,34 @@ mod tests {
         typed(&mut large, "zz", &rows);
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
         assert_eq!(lines(&buffer)[2], format!("{:29}│{:30}│", "", ""));
+    }
+
+    /// DRW-02 (pure supplement, #861): a named row's name shows in its
+    /// colour and bold, and its note is wrapped to the pane, its last row
+    /// cut with `…` when more follows.
+    #[test]
+    fn the_annotations_pane_shows_the_name_and_the_wrapped_note() {
+        use climon2_monitor::annotations::{Color, Name, Note};
+        let mut rows = rows(&[("Running", None, "Alpha")]);
+        rows[0].annotations.name = Name::new("api".to_owned());
+        rows[0].annotations.color = Some(Color::Cyan);
+        let note = format!("{}\nsecond\nthird", "x".repeat(40));
+        rows[0].annotations.note = Note::new(note);
+        let large = opened(&rows, Some(1));
+        let place = Place {
+            area: Rect::new(0, 0, 61, 5),
+            bordered: false,
+        };
+        let (buffer, _) = drawn(&large, &rows, place, (None, None));
+        let shown = lines(&buffer);
+        assert_eq!(shown[2], format!("{:29}│ {:29}│", " Running Alpha", "api"));
+        assert_eq!(shown[3], format!("{:29}│ {:29}│", "", "x".repeat(29)));
+        assert_eq!(
+            shown[4],
+            format!("{:29}│ {:29}│", "", format!("{}…", "x".repeat(11)))
+        );
+        let name = &buffer[(31, 2)];
+        assert_eq!(name.fg, ratatui::style::Color::Cyan);
+        assert!(name.modifier.contains(Modifier::BOLD));
     }
 }

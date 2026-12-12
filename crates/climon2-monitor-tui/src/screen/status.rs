@@ -32,6 +32,9 @@ pub(super) struct Status<'a> {
     /// `tui.status_bar.items`: what shows, in what order and how wide, or
     /// `None` for the default layout.
     pub(super) items: Option<&'a [StatusItem]>,
+    /// The session's colour, which paints the label and the drawer's
+    /// border (#861); bright black lines and a plain label without one.
+    pub(super) colour: Option<Color>,
 }
 
 /// How an item takes its row's cells.
@@ -206,6 +209,17 @@ fn styled(buffer: &mut Buffer, area: Rect, style: Style, alone: bool) {
 }
 
 impl Status<'_> {
+    /// The label, `width` wide, in the session's colour.
+    fn label(&self, width: Width, theme: Theme) -> Item {
+        let style = self
+            .colour
+            .map_or(Style::new(), |colour| Style::new().fg(theme.colour(colour)));
+        Item {
+            style,
+            ..Item::new(self.label.as_str(), width).spot(Spot::Label)
+        }
+    }
+
     /// The status slot, `width` wide: the status label in its state's
     /// style, or blank.
     fn status(&self, theme: Theme, width: Width) -> Item {
@@ -244,7 +258,7 @@ impl Status<'_> {
             ),
             (
                 StatusItemKind::Label,
-                Some(natural(&self.label).spot(Spot::Label)),
+                Some(self.label(Width::Natural, theme)),
             ),
             (
                 StatusItemKind::PaletteHint,
@@ -297,8 +311,7 @@ impl Status<'_> {
             let items = self.listed(listed, area.width, theme);
             return draw(buffer, area, &items, tint.is_none());
         }
-        let label = Item::new(self.label.as_str(), Width::Natural).spot(Spot::Label);
-        let mut items = vec![label];
+        let mut items = vec![self.label(Width::Natural, theme)];
         items.extend(self.slots(theme));
         let hint = self
             .hint
@@ -307,17 +320,18 @@ impl Status<'_> {
         draw(buffer, area, &items, tint.is_none())
     }
 
-    /// The three-row status drawer in `area`: a rounded border in bright
-    /// black with the label set into its top on the left and the hint on
-    /// the right, and the slots on the row inside. Returns where the parts
-    /// a click acts on were drawn.
+    /// The three-row status drawer in `area`: a rounded border in the
+    /// session's colour, or bright black without one, with the label set
+    /// into its top on the left and the hint on the right, and the slots
+    /// on the row inside. Returns where the parts a click acts on were
+    /// drawn.
     pub(super) fn drawer(
         &self,
         buffer: &mut Buffer,
         area: Rect,
         theme: Theme,
     ) -> Vec<(Spot, Rect)> {
-        let line = Style::new().fg(theme.colour(BRIGHT_BLACK));
+        let line = Style::new().fg(theme.colour(self.colour.unwrap_or(BRIGHT_BLACK)));
         let width = area.width;
         let inner = width.saturating_sub(2);
         let row = |left: &str, fill: &str, right: &str| {
@@ -395,7 +409,7 @@ impl Status<'_> {
                 area.y,
                 format!(" {text}{pad} "),
                 cells.into(),
-                Style::reset(),
+                Style::reset().patch(item.style),
             );
             spots.push((spot, Rect::new(x, area.y, cells, 1)));
         }
@@ -495,6 +509,7 @@ mod tests {
             links: None,
             hint: Some("Ctrl+P: commands"),
             items: None,
+            colour: None,
         }
     }
 

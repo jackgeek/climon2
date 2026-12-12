@@ -21,9 +21,15 @@ impl Screen {
         let slid = self.slid(scene.now);
         let session = self.slid_area(slid);
         let cursor = self.upper(scene, (&mut buffer, &mut underlines), session);
-        let search = self.sessions_drawer(scene, &mut buffer, slid);
+        let tinted = scene.tint.is_some();
+        let edited =
+            (scene.editing.as_ref()).and_then(|editing| self.editor_layout(editing, tinted));
+        let below_editor = edited.map_or(slid.0, |layout| slid.0.max(layout.rows));
+        let search = self.sessions_drawer(scene, &mut buffer, (below_editor, slid.1));
+        self.clear = Vec::new();
+        let editing = self.editor(scene, edited, &mut buffer);
         let theme = scene.theme;
-        let mut clear = Vec::new();
+        let mut clear = std::mem::take(&mut self.clear);
         if let Some(asking) = &scene.asking {
             clear.push(asking.render(below, theme, &mut buffer));
         }
@@ -32,6 +38,7 @@ impl Screen {
             theme,
             chrome: self.chrome.on,
             tint: scene.tint,
+            border: scene.palette_look.border,
         };
         let links = scene.links.render(look, below, &mut buffer);
         clear.extend(links.confirmation);
@@ -48,7 +55,7 @@ impl Screen {
             cursor: shown_cursor(
                 scene,
                 cursor.filter(|_| self.desire().is_some()),
-                query.or(links.cursor).or(search),
+                query.or(links.cursor).or(search).or(editing),
             ),
             keypad: modes.is_some_and(|modes| modes.application_keypad),
             tracking: modes.and_then(|modes| tracking(modes.mouse_reporting)),
@@ -146,6 +153,16 @@ impl Screen {
     /// machine for a remote one, its status, control and error; otherwise
     /// that none is selected. The key mode, the links and the hint always.
     fn shown<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
+        let status = self.selected_status(scene);
+        match &scene.editing {
+            Some(editing) => self.edited_status(editing, status),
+            None => status,
+        }
+    }
+
+    /// What the status drawer or bar shows of the selected session, its
+    /// label `name • title` in its colour (#861).
+    fn selected_status<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
         let status = Status {
             label: NO_SELECTION.to_owned(),
             mode: mode_name(scene.mode),
@@ -157,11 +174,16 @@ impl Screen {
         let Some(session) = &scene.session else {
             return status;
         };
+        let colour = session
+            .annotations
+            .color
+            .map(crate::annotations::draw_colour);
         Status {
-            label: labelled(scene.machine, session.label),
+            label: labelled(scene.machine, &named(session.annotations, session.label)),
             status: Some((session.status, session.state)),
             control: control_slot(session),
             error: error(scene.notice, session.error, scene.late),
+            colour,
             ..status
         }
     }
@@ -245,13 +267,17 @@ impl Screen {
         let showing = scene.toasts.showing(scene.now);
         self.unplaced = false;
         let showing = showing?;
-        let machine = showing.toast.session.as_ref().and_then(|id| {
-            let row = scene.rows.iter().find(|row| row.id == *id)?;
+        let row = (showing.toast.session.as_ref())
+            .and_then(|id| scene.rows.iter().find(|row| row.id == *id));
+        let machine = row.and_then(|row| {
             row.machine
                 .as_deref()
                 .filter(|machine| *machine != climon2_monitor::LOCAL)
         });
-        let lines = toast::lines(showing.toast, machine);
+        let name = row
+            .and_then(|row| row.annotations.name.as_ref())
+            .map(|name| name.as_str());
+        let lines = toast::lines(showing.toast, (machine, name));
         let rect = self.place(&lines);
         self.unplaced = rect.is_none();
         let colour = toast::border_colour(showing.toast.kind, scene.theme, &self.toast_colours);
@@ -266,13 +292,24 @@ impl Screen {
 /// sessions drawer is open, otherwise the selected session's while the
 /// host has room for it; none while the key bindings screen or the Delete
 /// confirmation covers them.
+/// Whether a modal element that shows its own cursor is open: the large
+/// sessions drawer, the palette, the links dialog or the annotations
+/// editor.
+fn takes_cursor(scene: &Scene<'_>) -> bool {
+    let open = [
+        scene.palette.is_open(),
+        scene.links.is_open(),
+        scene.editing.is_some(),
+    ];
+    scene.drawer.is_large() || open.contains(&true)
+}
+
 fn shown_cursor(
     scene: &Scene<'_>,
     session: Option<HostCursor>,
     search: Option<HostCursor>,
 ) -> Option<HostCursor> {
-    let modal = scene.drawer.is_large() || scene.palette.is_open() || scene.links.is_open();
-    let cursor = if modal {
+    let cursor = if takes_cursor(scene) {
         search
     } else {
         session.filter(|_| !scene.drawer.is_focused())
@@ -359,6 +396,12 @@ fn banner(text: &str, buffer: &mut Buffer, area: Rect) {
 pub(super) mod tests {
     use super::super::tests::{below, id, keymap, model};
     use super::*;
+    const EMPTY: climon2_monitor::annotations::Annotations =
+        climon2_monitor::annotations::Annotations {
+            name: None,
+            color: None,
+            note: None,
+        };
     use climon2_core::config::tui::Width;
     use climon2_core::keys::ControlKey;
     use climon2_monitor::{SessionState, diagnostic};
@@ -506,6 +549,7 @@ pub(super) mod tests {
         let session = Session {
             id: &id(),
             label: "Lost",
+            annotations: &EMPTY,
             status: "Disconnected",
             state: SessionState::Disconnected,
             control: "Not controlling",
@@ -532,6 +576,7 @@ pub(super) mod tests {
             machine: None,
             label: "Row".into(),
             since: std::time::SystemTime::UNIX_EPOCH,
+            annotations: Default::default(),
         };
         let progress = "Connecting to 2 sessions (1 ready)";
         assert_eq!(state(None, Some(progress), &[]), progress);
@@ -590,6 +635,7 @@ pub(super) mod tests {
                 available: &|_, _| Ok(()),
                 keys: &|_| Vec::new(),
                 bell: true,
+                border: None,
             },
             bindings: &bindings,
             links: &links,
@@ -609,6 +655,7 @@ pub(super) mod tests {
             session: Some(Session {
                 id: &id,
                 label: "Paint",
+                annotations: &EMPTY,
                 status: "Idle",
                 state: SessionState::Idle,
                 control: "Controlling",
@@ -620,6 +667,7 @@ pub(super) mod tests {
             machine: None,
             links_slot: None,
             tint: None,
+            editing: None,
         };
         let frame = screen.frame(&scene);
         (frame.keypad, frame.cursor)
@@ -678,6 +726,7 @@ pub(super) mod tests {
                 available: &|_, _| Ok(()),
                 keys: &|_| Vec::new(),
                 bell: true,
+                border: None,
             },
             links: &links,
             relays: &[],
@@ -696,6 +745,7 @@ pub(super) mod tests {
             session: Some(Session {
                 id: &id,
                 label: "Paint",
+                annotations: &EMPTY,
                 status: "Idle",
                 state: SessionState::Idle,
                 control: "Controlling",
@@ -707,6 +757,7 @@ pub(super) mod tests {
             machine: Some("laptop"),
             links_slot: Some("●".to_owned()),
             tint: None,
+            editing: None,
         };
         screen.frame(&scene)
     }

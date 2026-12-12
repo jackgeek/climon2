@@ -3,7 +3,7 @@
 //! highlighted row reversed but for its status label; a `▌` marking the
 //! selected session; a rounded border titled ` sessions ` with chrome on,
 //! the tint or an edge with it off. Pure.
-use super::{LINES, Place, SessionsDrawer};
+use super::{Place, SessionsDrawer, lines};
 use crate::{
     paint::HostCursor,
     theme::{self, Theme},
@@ -35,6 +35,15 @@ pub(crate) struct Look<'a> {
     pub(crate) strip: Option<&'a str>,
 }
 
+impl Look<'_> {
+    /// The selected session's colour, as drawn (#861).
+    pub(crate) fn colour(&self) -> Option<Color> {
+        let selected = self.selected?;
+        let row = self.rows.iter().find(|row| row.id == *selected)?;
+        row.annotations.color.map(crate::annotations::draw_colour)
+    }
+}
+
 impl SessionsDrawer {
     /// Draws the open drawer in `place`, small or large; returns the large
     /// drawer's search cursor.
@@ -63,20 +72,25 @@ impl SessionsDrawer {
         Clear.render(area, buffer);
         frame(look, place, buffer);
         let list = place.list();
-        let first = self.first(look.rows.len(), place);
-        let tops = (list.y..list.bottom()).step_by(usize::from(LINES));
-        for (y, row) in tops.zip(look.rows.iter().skip(first)) {
+        let first = self.first(look.rows, place);
+        let mut y = list.y;
+        for row in look.rows.iter().skip(first) {
+            if y >= list.bottom() {
+                break;
+            }
             let lines = Rect {
                 y,
-                height: LINES.min(list.bottom() - y),
+                height: lines(row).min(list.bottom() - y),
                 ..list
             };
             self.row(look, row, lines, buffer);
+            y += lines.height;
         }
     }
 
-    /// One row in `lines`: status, title and separator, reversed while
-    /// highlighted but for the status label, marked while selected.
+    /// One row in `lines`: status, any name in the session's colour, title
+    /// and separator, reversed while highlighted but for the status label,
+    /// marked while selected.
     fn row(&self, look: &Look<'_>, row: &View, lines: Rect, buffer: &mut Buffer) {
         let highlighted = self.highlight.as_ref() == Some(&row.id);
         let selected = look.selected == Some(&row.id);
@@ -93,24 +107,42 @@ impl SessionsDrawer {
         let title =
             Style::new().add_modifier([Modifier::empty(), Modifier::BOLD][usize::from(selected)]);
         let cells = usize::from(text.width);
-        if lines.height > 1 {
-            let shown = truncate(&row.label, cells);
-            buffer.set_stringn(text.x, text.y + 1, shown, cells, title);
-        }
-        if lines.height > 2 {
-            let separator = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
-            buffer.set_stringn(text.x, text.y + 2, "─".repeat(cells), cells, separator);
+        let name = row.annotations.name.as_ref().map(|name| {
+            let style = coloured(look.theme, &row.annotations);
+            (truncate(name.as_str(), cells).into_owned(), style)
+        });
+        let separator = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
+        let below = [
+            name,
+            Some((truncate(&row.label, cells).into_owned(), title)),
+            Some(("─".repeat(cells), separator)),
+        ];
+        let rows = (text.y + 1..lines.bottom()).zip(below.into_iter().flatten());
+        for (y, (shown, style)) in rows {
+            buffer.set_stringn(text.x, y, shown, cells, style);
         }
         if selected {
-            marker(look.theme, lines, buffer);
+            marker(look, lines, buffer);
         }
     }
 }
 
+/// The style of a session's name: its colour, or the default without one
+/// (#861).
+pub(super) fn coloured(
+    theme: Theme,
+    annotations: &climon2_monitor::annotations::Annotations,
+) -> Style {
+    let colour = annotations.color.map(crate::annotations::draw_colour);
+    colour.map_or(Style::new(), |colour| Style::new().fg(theme.colour(colour)))
+}
+
 /// The selected session's `▌` on each of its lines, in the drawer's first
-/// inner column, never reversed.
-pub(super) fn marker(theme: Theme, lines: Rect, buffer: &mut Buffer) {
-    let style = Style::new().fg(theme.colour(MARKER_COLOUR));
+/// inner column, never reversed: in the session's colour, magenta without
+/// one (#861).
+pub(super) fn marker(look: &Look<'_>, lines: Rect, buffer: &mut Buffer) {
+    let colour = look.colour().unwrap_or(MARKER_COLOUR);
+    let style = Style::new().fg(look.theme.colour(colour));
     for y in lines.y..lines.bottom() {
         let column = Rect::new(lines.x, y, 1, 1);
         theme::restyle(buffer, column, style);
@@ -146,12 +178,14 @@ fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
     theme::restyle(buffer, Rect { width, ..area }, style);
 }
 
-/// The drawer's frame in `place`: with chrome on, a rounded bright black
-/// border with ` sessions ` set into its top; with it off, the tint, or a
+/// The drawer's frame in `place`: with chrome on, a rounded border in the
+/// selected session's colour, bright black without one (#861), with
+/// ` sessions ` set into its top; with it off, the tint, or a
 /// bright black `│` edge against the session where there is none.
 pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
     let area = place.area;
-    let line = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
+    let border = look.colour().unwrap_or(BRIGHT_BLACK);
+    let line = Style::new().fg(look.theme.colour(border));
     if place.bordered {
         Block::bordered()
             .border_type(BorderType::Rounded)

@@ -4,6 +4,7 @@ use crate::request::{Authority, Paste, Request};
 use climon2_core::{
     SessionId,
     native::{self, Bytes, Call, Communication, Control, Drained},
+    wire::{Change, Color, Name, Note},
 };
 use climon2_platform::library::Functions;
 use std::mem::MaybeUninit;
@@ -350,7 +351,7 @@ impl<E> Local<E> {
 /// bytes.
 fn native_request(request_id: u64, request: &Request, generation: u64) -> native::Request {
     let (tag, args) = match *request {
-        Request::Acquire => (native::ACQUIRE, native::RequestArgs { generation }),
+        Request::Acquire | Request::Annotate(_) => unauthorized(request, generation),
         Request::Ready(held)
         | Request::Acknowledge(held)
         | Request::Focus(held, _)
@@ -386,6 +387,50 @@ fn native_request(request_id: u64, request: &Request, generation: u64) -> native
         request_id,
         args,
     }
+}
+
+/// A request that carries no authority: Acquire under the created
+/// `generation`, or Set annotations.
+fn unauthorized(request: &Request, generation: u64) -> (u32, native::RequestArgs) {
+    match request {
+        Request::Annotate(change) => annotate(change),
+        _ => (native::ACQUIRE, native::RequestArgs { generation }),
+    }
+}
+
+/// Set annotations of the fields `change` names, borrowing its text: a
+/// cleared field is null and zero, as is a field it does not name, and a
+/// cleared colour is `CM1_COLOR_NONE`.
+fn annotate(change: &Change) -> (u32, native::RequestArgs) {
+    let named = |bit: u32, named: bool| if named { bit } else { 0 };
+    let fields = named(native::ANNOTATION_NAME, change.name().is_some())
+        | named(native::ANNOTATION_COLOR, change.color().is_some())
+        | named(native::ANNOTATION_NOTE, change.note().is_some());
+    let text = |text: Option<&str>| {
+        text.map_or(
+            Bytes {
+                data: std::ptr::null(),
+                length: 0,
+            },
+            |text| Bytes {
+                data: text.as_ptr(),
+                length: text.len() as u64,
+            },
+        )
+    };
+    let set_annotations = native::SetAnnotations {
+        fields,
+        color: change
+            .color()
+            .flatten()
+            .map_or(native::COLOR_NONE, Color::number),
+        name: text(change.name().flatten().map(Name::as_str)),
+        note: text(change.note().flatten().map(Note::as_str)),
+    };
+    (
+        native::SET_ANNOTATIONS,
+        native::RequestArgs { set_annotations },
+    )
 }
 
 /// A Kill as `request_id`, with no required family.
@@ -593,6 +638,53 @@ mod tests {
             // SAFETY: the tag names the active member.
             assert_eq!(triple(unsafe { request.args.authority }), (4, 5, 6));
         }
+    }
+
+    /// ANN-03 and ANN-05 (pure supplement, the header's
+    /// `CM1_SET_ANNOTATIONS`; #861): Set annotations names only the fields
+    /// its change names, a set text pointing at its exact bytes, a cleared
+    /// one and one not named null and zero, and a cleared colour or one not
+    /// named `CM1_COLOR_NONE`.
+    #[test]
+    fn a_change_of_annotations_becomes_set_annotations() {
+        let name = Name::new("api".to_owned());
+        let change = Change::new(Some(name), Some(Some(Color::BrightWhite)), None).unwrap();
+        let annotate = Request::Annotate(change);
+        let request = native_request(7, &annotate, 1);
+        assert_eq!(
+            (request.tag, request.request_id),
+            (native::SET_ANNOTATIONS, 7)
+        );
+        // SAFETY: the tag names the active member.
+        let set = unsafe { request.args.set_annotations };
+        assert_eq!(
+            set.fields,
+            native::ANNOTATION_NAME | native::ANNOTATION_COLOR
+        );
+        assert_eq!(set.color, native::COLOR_BRIGHT_WHITE);
+        let Request::Annotate(change) = &annotate else {
+            unreachable!()
+        };
+        let named = change.name().flatten().unwrap().as_str();
+        assert_eq!((set.name.data, set.name.length), (named.as_ptr(), 3));
+        assert!(set.note.data.is_null());
+        assert_eq!(set.note.length, 0);
+        let cleared = Change::new(None, Some(None), Some(None)).unwrap();
+        let request = native_request(8, &Request::Annotate(cleared), 1);
+        // SAFETY: the tag names the active member.
+        let set = unsafe { request.args.set_annotations };
+        assert_eq!(
+            set.fields,
+            native::ANNOTATION_COLOR | native::ANNOTATION_NOTE
+        );
+        assert_eq!(set.color, native::COLOR_NONE);
+        assert!(set.name.data.is_null() && set.note.data.is_null());
+        assert_eq!((set.name.length, set.note.length), (0, 0));
+        let noted = Change::new(None, None, Some(Note::new("a\nb".to_owned()))).unwrap();
+        let request = native_request(9, &Request::Annotate(noted), 1);
+        // SAFETY: the tag names the active member.
+        let set = unsafe { request.args.set_annotations };
+        assert_eq!((set.fields, set.note.length), (native::ANNOTATION_NOTE, 3));
     }
 
     /// FOC-01 and INP-03 (pure supplement, the header's `CM1_FOCUS` and

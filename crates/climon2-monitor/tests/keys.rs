@@ -298,7 +298,7 @@ fn an_elements_own_keys_act_only_inside_it() {
         (Scope::LinksDialog, "p", "links.pair"),
         (Scope::LinksDialog, "D", "links.disconnect"),
         (Scope::LinksDialog, "Delete", "links.forget"),
-        (Scope::AnnotationsDrawer, "Ctrl+R", "session.revert_field"),
+        (Scope::AnnotationsEditor, "Ctrl+R", "session.revert_field"),
         (Scope::Placeholder, "t", "session.take_control"),
     ] {
         assert_eq!(
