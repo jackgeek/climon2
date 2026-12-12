@@ -51,7 +51,7 @@ tells integrators.
   to exact versions. Neither that code nor the crate that defends against a
   quantum computer has had a formal audit, and the way the two key exchanges
   are combined has no published security analysis (#192, item 12;
-  [hybrid link handshake ADR](../../../adr/NNNN-hybrid-link-handshake.md)).
+  [hybrid link handshake ADR, ADR 0015](../../../adr/0015-hybrid-link-handshake.md)).
 - **`links/` holds secrets.** It holds each end's private key and its
   remembered pairings in plain owner-only files, with no keychain or
   passphrase, so anyone who reads them can impersonate that end until the
