@@ -12,7 +12,14 @@
 mod support;
 
 use climon2_test_term::{Mouse, MouseButton, Terminal, give_up};
-use std::{fs, process::Stdio};
+use nix::{
+    sys::signal::{Signal, kill},
+    unistd::Pid,
+};
+use std::{
+    fs,
+    process::{Command, Stdio},
+};
 use support::{Package, scripted_to};
 
 const ROWS: u16 = 30;
@@ -398,4 +405,99 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
     });
     exited(terminal);
     finished(&package);
+}
+
+/// #929 (Monitor): with animations off, one read holding the `Ctrl+S`
+/// that closes the focused small drawer and a key, or a paste, after it
+/// gives the session that key or paste: the session's widening resize
+/// loses nothing typed in the same read.
+#[test]
+fn a_key_or_paste_read_with_the_ctrl_s_that_closes_the_drawer_reaches_the_session() {
+    let package = Package::new();
+    configure(&package, "");
+    let path = package.isolation.climon2_home().join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{config}[tui]\nanimations = false\n")).unwrap();
+    session(&package, "Alpha");
+    let mut terminal = monitor(&package);
+    sized(&package, &terminal, "Alpha", COLS);
+    receives(&package, "Alpha", "the focus-in", |got| {
+        got.ends_with(b"\x1b[I")
+    });
+    let monitor = monitor_pid(&package);
+    for (read, wanted) in [
+        (&b"\x13x"[..], &b"x"[..]),
+        (b"\x13\x1b[200~pasted\x1b[201~", b"pasted"),
+    ] {
+        terminal.send("\x13").unwrap();
+        shows(&terminal, "the drawer", drawer);
+        sized(&package, &terminal, "Alpha", COLS - SMALL);
+        // Keys during the narrowing's restoration reach no session
+        // (CTL-05): the status drawer says Controlling once it is ready.
+        let narrowed = format!("size {SESSION_ROWS} {}", COLS - SMALL);
+        shows(&terminal, "the narrowed session ready", |screen| {
+            let mut rows = screen.lines();
+            let controlling = rows.nth(1).is_some_and(|row| row.contains("Controlling"));
+            controlling && rows.nth(1).is_some_and(|row| row.contains(&narrowed))
+        });
+        let before = got(&package, "Alpha").len();
+        read_alone(&mut terminal, monitor, read);
+        sized(&package, &terminal, "Alpha", COLS);
+        // A key typed, until one arrives, once the session is wide again
+        // marks the end of what it got, so a loss fails at once.
+        give_up::wait_for("the mark", || {
+            let marked = got(&package, "Alpha")[before..].contains(&b'm');
+            marked.then_some(()).or_else(|| {
+                terminal.send("m").unwrap();
+                None
+            })
+        });
+        let got = got(&package, "Alpha")[before..].to_vec();
+        assert!(
+            got.windows(wanted.len()).any(|bytes| bytes == wanted),
+            "{:?}",
+            String::from_utf8_lossy(&got)
+        );
+    }
+    exited(terminal);
+    finished(&package);
+}
+
+/// The monitor's own process, the one `climon2-monitor` the package runs.
+fn monitor_pid(package: &Package) -> Pid {
+    let monitors: Vec<i32> = package
+        .isolation
+        .owned_pids()
+        .into_iter()
+        .filter(|pid| ps(*pid, "comm=").ends_with("climon2-monitor"))
+        .collect();
+    assert_eq!(monitors.len(), 1, "{monitors:?}");
+    Pid::from_raw(monitors[0])
+}
+
+/// What `ps` says of `pid` in `column`.
+fn ps(pid: i32, column: &str) -> String {
+    let output = Command::new("/bin/ps")
+        .args(["-o", column, "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+/// Has `monitor` read `bytes` in one read of their own: they all reach its
+/// terminal while it is stopped, then it resumes and reads every one before
+/// this returns.
+fn read_alone(terminal: &mut Terminal, monitor: Pid, bytes: &[u8]) {
+    kill(monitor, Signal::SIGSTOP).unwrap();
+    give_up::wait_for("the monitor to stop", || {
+        ps(monitor.as_raw(), "stat=").starts_with('T').then_some(())
+    });
+    terminal.send(bytes).unwrap();
+    let unread = |count: usize| {
+        let terminal = &*terminal;
+        move || (terminal.unread_input().unwrap() == count).then_some(())
+    };
+    give_up::wait_for("the bytes queued", unread(bytes.len()));
+    kill(monitor, Signal::SIGCONT).unwrap();
+    give_up::wait_for("the bytes read", unread(0));
 }

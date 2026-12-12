@@ -6,6 +6,7 @@ use screen::Spot;
 impl Interface {
     /// Routes one host read; a lone Escape that ends it then goes at once
     /// to a session taking input, while a modal waits for the next byte.
+    /// The sessions drawer's resize goes after everything typed (#929).
     pub(super) fn input(&mut self, bytes: &[u8]) -> io::Result<Option<Ending>> {
         let routed = self.router.read(bytes);
         let ending = self.route(routed)?;
@@ -13,6 +14,7 @@ impl Interface {
             let released = self.router.release();
             self.route(released.into_iter().collect())?;
         }
+        self.drawer_resized();
         self.context = self.context();
         Ok(ending)
     }

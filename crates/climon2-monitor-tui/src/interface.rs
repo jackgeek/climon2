@@ -42,6 +42,11 @@ pub(super) struct Interface {
     /// The relays and the store notice as the link toasts last heard them
     /// (LNK-08).
     watch: links::Watch,
+    /// Whether the small sessions drawer opened or closed during this
+    /// read: the session is resized once the read's keys and pastes are
+    /// submitted, so a key after the `Ctrl+S` that closes it reaches the
+    /// session before the restoration the resize brings (#929).
+    resize: bool,
 }
 
 /// The selected session, its presence, and the authority its control
@@ -183,6 +188,7 @@ impl Interface {
             asked,
             said: None,
             watch: links::Watch::default(),
+            resize: false,
         };
         let screen = &mut interface.device.screen;
         screen.toasts(toast_settings, toast_colours);
