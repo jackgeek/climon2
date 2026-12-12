@@ -21,7 +21,7 @@ pub enum Probe {
     GlobalAction,
     /// Prefix+l until a hub monitor's links dialog is painted (#946).
     LinksDialog,
-    /// An attention-bearing report until the host bell of its toast.
+    /// An attention-bearing report until its toast starts to show.
     Attention,
     /// Prefix+x until the monitor releases the host.
     ExitStart,
@@ -33,9 +33,9 @@ pub enum Probe {
     Arrival,
     /// Every daemon resumed from a stall until typed input echoes again.
     Recovery,
-    /// A toast's host bell until its text is shown (NOT-02).
+    /// A toast's first frame until its text is shown (NOT-02).
     ToastText,
-    /// A toast's host bell until its text is gone again (NOT-02).
+    /// A toast's first frame until its text is gone again (NOT-02).
     ToastGone,
     /// A heuristic session's title change until its attention toast is
     /// shown: the daemon's status sampler under load (STA-02).

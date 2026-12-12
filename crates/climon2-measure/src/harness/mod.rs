@@ -38,7 +38,7 @@ use crate::{
     sample,
 };
 use candidate::{Candidate, Session, User};
-use climon2_test_term::{HostSignal, Options, Terminal};
+use climon2_test_term::{Options, Terminal};
 use remote::Remote;
 use sampler::{Baseline, Streaks};
 use serde_json::{Value, json};
@@ -170,13 +170,6 @@ fn ready_for_input(terminal: &mut Terminal, tokens: &mut Tokens) -> io::Result<(
         "typed input never echoed:\n{}",
         terminal.screen()
     )))
-}
-
-fn bells(signals: &[HostSignal]) -> usize {
-    signals
-        .iter()
-        .filter(|signal| **signal == HostSignal::Bell)
-        .count()
 }
 
 /// Writes `line` to a workload's attention channel.

@@ -110,7 +110,7 @@ probe tokens are uppercase, so only the terminal's echo can show them.
 | Scenario | What happens in the window (once a second unless stated) |
 |---|---|
 | passive-idle | Nothing; only sampling. |
-| background-output | Input probe on `s001`; sessions list and Escape every 5 s; every 5 s the next unselected session that has not yet done so reports attention (bell, toast text shown, toast gone), then works again: a monitor toasts each attention episode once. |
+| background-output | Input probe on `s001`; sessions list and Escape every 5 s; every 5 s the next unselected session that has not yet done so reports attention (toast shown, its text shown, toast gone), then works again: a monitor toasts each attention episode once. |
 | cold-warm-loading | The client(s) start, until every session is connected, then exit (prefix+x) or detach, repeatedly; the first start is cold. |
 | restoration-switching | Select the next session through the large sessions drawer's search and a click on its row, until the status drawer's top border names it and its restored start line shows; sessions list and Escape every 5 s. |
 | selected-sustained-output | Sessions list and Escape; at the start a heuristic session `h001` arrives, titled, and falls silent, until its attention toast shows (STA-02). Typed input is not probed: its echo scrolls away between frames. |
@@ -247,8 +247,9 @@ per run. `report.json` keeps every latency sample.
   sessions list (prefix+g until the large drawer starts to slide in; its
   designed 150 ms slide is not latency), global action (Escape, until it
   starts to slide out), links dialog (prefix+l until it is drawn), attention
-  (until the toast's
-  host bell), exit start (prefix+x until the host leaves the alternate
+  (until the toast starts to show, its top-left corner drawn: the redesigned
+  toast rings its bell only after its 400 ms border draw, so the bell no
+  longer marks it), exit start (prefix+x until the host leaves the alternate
   screen), switch, readiness, arrival, recovery, toast text and toast gone
   (NOT-02), the status sampler (STA-02) and drawer changes (#860). Input,
   sessions list, global action, links dialog

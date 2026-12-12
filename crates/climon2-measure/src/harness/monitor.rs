@@ -5,7 +5,7 @@
 
 use super::candidate::Session;
 use super::{
-    Bench, Fleet, Measured, PREFIX, PROBE, Probes, SETUP, STORM, Tokens, ask, bells, connected,
+    Bench, Fleet, Measured, PREFIX, PROBE, Probes, SETUP, STORM, Tokens, ask, connected,
     disconnected,
     drawer::{select, sessions_list, switch},
     host, input, ready_for_input, remote,
@@ -28,6 +28,10 @@ use std::{
 const ALTERNATE_OFF: &[u8] = b"\x1b[?1049l";
 /// A STA-02 sampler probe's bound: ten quiet seconds and the sampling.
 const SAMPLER: Duration = Duration::from_secs(30);
+
+/// A toast's top-left corner, where its clockwise border draw starts: no
+/// drawer, hidden in these cases, nor any workload output has one.
+const TOAST_CORNER: char = '┌';
 
 /// Whether `screen` shows the toast of session `title`: toasts hold only
 /// the session's label (NOT-02, spec #845), after their border and a
@@ -243,31 +247,33 @@ pub(super) fn exit(terminal: &mut Terminal) -> Option<Duration> {
     released
 }
 
-/// An unselected session reports attention: until the host bell of its toast (attention
-/// presentation), until the toast's text shows and until it is gone
-/// (NOT-02); then it works again.
+/// An unselected session reports attention: until its toast starts to
+/// show, its border's top-left corner drawn (attention presentation), then
+/// from there until the toast's text shows and until it is gone (NOT-02);
+/// then it works again. The redesigned toast rings the host bell only once
+/// its whole title is written, after its 400 ms border draw (NOT-02, spec
+/// #845), so the bell no longer marks presentation.
 fn attention(terminal: &mut Terminal, session: &Session, probes: &mut Probes) -> io::Result<()> {
-    let before = bells(&terminal.host_signals());
     let start = Instant::now();
     ask(session, "attention")?;
-    let rang = terminal
-        .wait_for_host_signals(PROBE, |signals| bells(signals) > before)
+    let presented = terminal
+        .wait_for_screen(PROBE, |screen| screen.contains(TOAST_CORNER))
         .ok()
         .map(|()| start.elapsed());
-    probes.record(Probe::Attention, rang);
-    if rang.is_some() {
-        let bell = Instant::now();
+    probes.record(Probe::Attention, presented);
+    if presented.is_some() {
+        let first = Instant::now();
         let shown = terminal
             .wait_for_screen(PROBE, |screen| toasted(screen, &session.title))
             .ok()
-            .map(|()| bell.elapsed());
+            .map(|()| first.elapsed());
         probes.record(Probe::ToastText, shown);
         let gone = terminal
             .wait_for_screen(Duration::from_secs(10), |screen| {
                 !toasted(screen, &session.title)
             })
             .ok()
-            .map(|()| bell.elapsed());
+            .map(|()| first.elapsed());
         probes.record(Probe::ToastGone, gone);
     }
     ask(session, "working")

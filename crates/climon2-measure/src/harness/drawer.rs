@@ -24,6 +24,9 @@ const PAGE: Duration = Duration::from_millis(200);
 /// until it starts to leave, and the wait until it has gone.
 pub(super) fn sessions_list(terminal: &mut Terminal, probes: &mut Probes) {
     probes.record(Probe::SessionsList, open(terminal));
+    // Escape is timed from the drawer drawn whole, so that its leaving
+    // shows: during its slide in no frame shows it whole.
+    let _ = terminal.wait_for_screen(PROBE, |screen| large(screen).is_some());
     let start = Instant::now();
     let closing = host::escape(terminal).is_ok()
         && terminal
