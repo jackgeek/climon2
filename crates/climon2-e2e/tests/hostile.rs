@@ -512,11 +512,9 @@ fn hos_06_bad_annotations_end_only_their_own_stream() {
             .matches("relay broke the rules of a session stream")
             .count()
     };
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while logged(&hub) < cases - 1 {
-        assert!(std::time::Instant::now() < deadline, "{}", logs(&hub));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    climon2_test_term::give_up::wait_for("every bad stream logged", || {
+        (logged(&hub) >= cases - 1).then_some(())
+    });
     let screen = monitor.screen();
     assert!(!screen.contains("PWNED-NAME"), "{screen}");
     assert!(!screen.contains("unselected •"), "{screen}");
