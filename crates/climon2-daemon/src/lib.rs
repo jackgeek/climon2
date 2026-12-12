@@ -13,12 +13,14 @@ mod pty;
 mod session;
 mod startup;
 mod status;
+mod withheld;
 
 use climon2_platform::{
     daemon::{Readiness, ReadinessWriter},
     logging::{LogFile, Role},
 };
 use std::{ffi::OsString, io, time::Instant};
+pub use withheld::withhold;
 
 /// Run the private daemon invocation documented in this crate's README.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> u8 {

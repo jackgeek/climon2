@@ -19,6 +19,11 @@ its status is kept in full and logged as `command exited status=0x...`, and
 checks the binary's own answers; `climon2-cli`'s `tests/exec_windows.rs`
 runs it as `exec` does.
 
+The library's `withhold(family)` leaves one family out of every hello the
+process's daemon sends, so no Open selects it. The shipped daemon never
+calls it. Only the test-only second-release fixture does, withholding
+`annotations-v1` as a release from before that family would (#943, STR-10).
+
 ## CLI-to-daemon API
 
 ```text
