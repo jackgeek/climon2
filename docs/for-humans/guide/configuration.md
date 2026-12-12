@@ -441,7 +441,13 @@ No command may use the prefix, and two commands in this file may not share a
 key. A binding here takes its key from another command's default, and a
 default that is the prefix is dropped: with the prefix `Ctrl+P`, the palette
 keeps only prefix `P`. Keys you change in the monitor's key bindings screen
-win over this setting, and take their key from any command that had it.
+win over this setting, and take their key from any command that had it. The
+monitor saves them in `<climon2 home>/keybindings.toml`, which you may also
+edit: each command's keys are written as here, a key, a list of up to two
+keys, or `[]` for none, so `"links.open" = "Ctrl+L"` is the same as
+`"links.open" = ["Ctrl+L"]`. The
+[saved files specification](../behaviour/monitor/saved-files.md#the-saved-key-bindings-file)
+describes the file.
 
 **The take-control key.** `client.take_control_key` defaults to `t`, in
 the monitor and in `c2 attach`, which takes control only while the session is
@@ -513,6 +519,35 @@ the row, N a whole number from 1 to 100. An item with a width always takes
 exactly that space, padded or cut with `…`; without one it takes the width of
 what it shows. When the row is too narrow, items are dropped from the end of
 the list first.
+
+A long label, such as a remote session's name and title with its machine, can
+push the items after it off the bar. Give `label` a width to keep them on it:
+a longer label is cut with `…`. This list keeps the bar's usual order and
+gives the label at most 40% of the row:
+
+```toml
+[[tui.status_bar.items]]
+item = "label"
+width = "40%"
+
+[[tui.status_bar.items]]
+item = "status"
+
+[[tui.status_bar.items]]
+item = "control"
+
+[[tui.status_bar.items]]
+item = "key_mode"
+
+[[tui.status_bar.items]]
+item = "error"
+
+[[tui.status_bar.items]]
+item = "links"
+
+[[tui.status_bar.items]]
+item = "palette_hint"
+```
 
 Without the setting, the drawer and the bar look as the
 [chrome specification](../behaviour/monitor/chrome.md#choosing-the-items)
