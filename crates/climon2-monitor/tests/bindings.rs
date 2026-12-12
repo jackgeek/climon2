@@ -85,7 +85,8 @@ fn keys(texts: &[&str], source: Source) -> (Vec<String>, Source) {
 
 /// SET-04 and SET-08: a missing file saves nothing; a saved entry gives
 /// its command exactly its keys, taking them from a setting and a
-/// default; `[]` means none; unknown commands and fields are ignored.
+/// default; `[]` means none; a single key string is a one-key list;
+/// unknown commands and fields are ignored.
 #[test]
 fn saved_entries_replace_the_settings_and_the_defaults() {
     let home = home();
@@ -115,6 +116,14 @@ fn saved_entries_replace_the_settings_and_the_defaults() {
         shown(&bindings, "exit"),
         keys(&["Ctrl+O", "Q"], Source::Saved)
     );
+    // A single key string is a list of that one key.
+    home.write("version = 1\n[bindings]\n\"links.open\" = \"Ctrl+L\"\n");
+    let (bindings, problem) = home.load_with("Ctrl+]", &[]);
+    assert_eq!(problem, None);
+    assert_eq!(
+        shown(&bindings, "links.open"),
+        keys(&["Ctrl+L"], Source::Saved)
+    );
     assert_eq!(
         Source::Saved.name(),
         "saved",
@@ -130,16 +139,16 @@ fn set08_bad_entries_fall_back_with_one_notice() {
     let home = home();
     for (entry, problem) in [
         (
-            "\"exit\" = \"Ctrl+O\"",
-            "exit must be a list of up to two keys; using defaults for exit",
+            "\"exit\" = \"Ctrl+F1\"",
+            "exit: invalid key string \"Ctrl+F1\"; using defaults for exit",
         ),
         (
             "\"exit\" = [\"A\", \"B\", \"C\"]",
-            "exit must be a list of up to two keys; using defaults for exit",
+            "exit must be a key or a list of up to two keys; using defaults for exit",
         ),
         (
             "\"exit\" = [1]",
-            "exit must be a list of up to two keys; using defaults for exit",
+            "exit must be a key or a list of up to two keys; using defaults for exit",
         ),
         (
             "\"exit\" = [\"Ctrl+F1\"]",
