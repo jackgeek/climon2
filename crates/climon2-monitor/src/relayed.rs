@@ -13,6 +13,7 @@
 //! streams and drains them. Its one notifier is raised while any of its
 //! streams has something to drain, so a relay's streams cost the monitor
 //! no descriptor of their own (resolution #412, item 2).
+mod checked;
 mod inert;
 mod loss;
 mod record;
@@ -47,8 +48,6 @@ const LOST: &str = "the link to the relay ended";
 const UNANSWERED: &str = "the relay did not end the session's stream";
 /// Why a stream cannot open.
 const UNLINKED: &str = "the relay is not linked";
-/// Why Set annotations is refused for a relay session (#862).
-const UNCARRIED: &str = "links do not carry annotations yet";
 
 /// What a remote client's owner, its relay's link, tells the supervisor:
 /// as a local instance's owner thread does.
@@ -132,6 +131,9 @@ struct State {
     next: u32,
     /// Records for the link thread to send on this connection.
     outbox: VecDeque<HubRecord>,
+    /// The streams on this connection whose relay broke a rule the hub
+    /// monitor checks itself, for the link thread to end (#862).
+    violations: Vec<u32>,
     /// The length of each advertised session's Session record, by its ID.
     listings: BTreeMap<[u8; 16], usize>,
     streams: BTreeMap<(u64, u32), Stream>,
@@ -149,6 +151,8 @@ struct Stream {
     closed: bool,
     /// What there is to drain, in order.
     items: VecDeque<Item>,
+    /// What its records so far allow of its Annotations records (#862).
+    checked: checked::Checked,
     /// Whether it has ended, and whether its end has been drained.
     end: End,
 }
@@ -261,6 +265,7 @@ impl Relayed {
             opened: false,
             closed: false,
             items: VecDeque::new(),
+            checked: checked::Checked::default(),
             end: End::Running,
         };
         state.streams.insert((connection, number), stream);
@@ -276,6 +281,7 @@ impl Relayed {
         state.connection = Some(connection);
         state.next = 1;
         state.outbox.clear();
+        state.violations.clear();
         state.listings.clear();
         connection
     }
@@ -298,6 +304,13 @@ impl Relayed {
     /// What the link thread sends next on the established connection.
     pub(crate) fn outgoing(&self) -> Vec<HubRecord> {
         self.state().outbox.drain(..).collect()
+    }
+
+    /// The streams of the established connection whose relay broke a rule
+    /// the hub monitor checks itself, since the last call: the link
+    /// thread ends each as a stream violation (#862).
+    pub(crate) fn violations(&self) -> Vec<u32> {
+        std::mem::take(&mut self.state().violations)
     }
 
     /// The relay sent `record` on `stream` of `connection`. Its error
@@ -393,6 +406,9 @@ impl Relayed {
             }
             other => unreachable!("{other:?} is not drained"),
         };
+        if !state.admitted(key, &item) {
+            return;
+        }
         let live = state.streams.get_mut(&key).expect("a live stream");
         live.items.push_back(item);
         self.notifier.set(true);
@@ -430,8 +446,8 @@ impl Relayed {
 
 /// The first request a stream's client submits once it is opened:
 /// monitor Open, with the families a local monitor asks for (clipboard
-/// copies cross a link as ordinary records, #517), or a Kill-only
-/// client's Kill.
+/// copies and annotations cross a link as ordinary records, #517, #862),
+/// or a Kill-only client's Kill.
 fn first(kill_only: bool) -> client::Request {
     if kill_only {
         return client::Request {
@@ -598,12 +614,7 @@ impl Instance for Remote {
         });
     }
 
-    /// Links do not carry Set annotations yet (#862): a relay session's
-    /// annotations are read-only, and one asked for is refused.
     fn submit(&self, request_id: u64, request: &Request) -> Result<(), String> {
-        if matches!(request, Request::Annotate(_)) {
-            return Err(UNCARRIED.to_owned());
-        }
         self.send(record::request(request_id, request, self.generation))
     }
 
@@ -1050,6 +1061,7 @@ mod tests {
                     "progress-v1",
                     "focus-v1",
                     "clipboard-v1",
+                    "annotations-v1",
                 ]
                 .map(String::from)
                 .to_vec(),
@@ -1265,14 +1277,22 @@ mod tests {
         let remote = answered(&told);
         relayed.outgoing();
         remote.submit(5, &Request::Acquire).unwrap();
-        // Links do not carry Set annotations yet (#862): nothing is sent.
+        // Set annotations crosses as any request does (#862).
         let change = climon2_core::wire::Change::new(None, Some(None), None).unwrap();
-        let uncarried = Err(UNCARRIED.to_owned());
-        assert_eq!(remote.submit(9, &Request::Annotate(change)), uncarried);
+        remote.submit(9, &Request::Annotate(change)).unwrap();
         remote.kill(6).unwrap();
         let take = client::Request {
             id: 5,
             arguments: Arguments::TakeControl(3),
+        };
+        let annotate = client::Request {
+            id: 9,
+            arguments: Arguments::SetAnnotations(client::SetAnnotations {
+                fields: native::ANNOTATION_COLOR,
+                color: native::COLOR_NONE,
+                name: Vec::new(),
+                note: Vec::new(),
+            }),
         };
         let kill = client::Request {
             id: 6,
@@ -1282,6 +1302,7 @@ mod tests {
             relayed.outgoing(),
             [
                 record(1, HubStream::Request(take)),
+                record(1, HubStream::Request(annotate)),
                 record(1, HubStream::Request(kill))
             ]
         );

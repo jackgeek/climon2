@@ -32,5 +32,5 @@ fn every_name_it_gives_can_be_suggested() {
     let long = "名".repeat(40);
     let name = display_name(&long);
     assert!(Introduction::new([0; 32], &name).is_some());
-    assert!(Hello::new("1.0.0", &name, 4_096).is_some());
+    assert!(Hello::new("1.0.0", &name, 16_384).is_some());
 }

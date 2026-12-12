@@ -40,6 +40,7 @@ pub use opening::{Opened, Opening, Purpose, Revisions, Transcript};
 pub use pairing::{Introduction, Invitation, Invitations, PairingRun, Pin};
 pub use record::{Hello, HubClose, MonitorInstance, RelayClose};
 pub use relay::RelayEnd;
+pub use rules::CREDIT_LEAST;
 pub use stream::{
     Advertisement, Cause, EndReason, HubRecord, HubStream, OpenStream, RelayRecord, RelayStream,
     RequestRefused, Session, SessionId, StreamEnded, StreamOpened, StreamRefused,

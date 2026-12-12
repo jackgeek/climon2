@@ -1085,16 +1085,9 @@ mod tests {
     /// The monitor-link cases Windows records that no README claims: no
     /// test plays LIM-11 between packaged ends (its Windows tests use a
     /// stand-in, the Fault layer), and no test can deliver WLNK-04's
-    /// sign-out and shutdown events. #616's remote annotations scenarios
-    /// are agreed but not built, so nothing claims them yet.
-    const UNCLAIMED_LINKS: [&str; 6] = [
-        "STR-08 Pair",
-        "STR-09 Pair",
-        "STR-10 Pair",
-        "LIM-11 Pair",
-        "LOSS-10 Pair",
-        "WLNK-04 Relay",
-    ];
+    /// sign-out and shutdown events. STR-10 needs a session daemon without
+    /// `annotations-v1` behind the relay, which no package holds (#862).
+    const UNCLAIMED_LINKS: [&str; 3] = ["STR-10 Pair", "LIM-11 Pair", "WLNK-04 Relay"];
 
     fn root() -> &'static Path {
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()

@@ -371,6 +371,18 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
             "monitor.limits.queues.deliveries = 4294967296",
             "config.toml is invalid: monitor.limits.queues.deliveries: invalid value: integer `4294967296`, expected u32",
         ),
+        // LIM-14 (Monitor; #862): the least record ceiling and the least
+        // event queue are each 16,384, a link's least ceiling and first
+        // credit.
+        (
+            "monitor.limits.payload.wire_frame_bytes = 16383",
+            "config.toml is invalid: monitor.limits.payload.wire_frame_bytes (16383) must be at least 16384, the least record ceiling a link allows",
+        ),
+        (
+            "[monitor.limits]\nqueues.event_bytes = 16383\nqueues.progress_bytes = 8192\n\
+             transfer.chunk_bytes = 4096\npayload.metadata_record_bytes = 4096",
+            "config.toml is invalid: monitor.limits.queues.event_bytes (16383) must be at least 16384, the least first credit a link allows",
+        ),
         (
             "monitor.limits.ui.fps = 121",
             "config.toml is invalid: monitor.limits.ui.fps must be an integer from 1 to 120",

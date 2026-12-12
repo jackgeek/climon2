@@ -14,9 +14,9 @@ use std::time::Duration;
 use wire::{SECOND, StandIn, hub_end, hub_key, relay_end, relay_key, step};
 
 /// The Hello the relay stand-in of these tests sends: `2.5.1`, `forge`,
-/// 4,096 and, as every relay, a monitor instance of 16 zero bytes.
+/// 16,384 and, as every relay, a monitor instance of 16 zero bytes.
 const RELAY_HELLO: &[u8] =
-    b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\0\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    b"\x01\0\0\0\x052.5.1\0\0\0\x05forge\0\0\0\0\0\0\x40\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
 
 /// A relay that remembers the stand-in, dialled by it and linked.
 fn linked_relay() -> (RelayEnd, StandIn) {
@@ -286,47 +286,47 @@ fn relay_accepts_hello(hello: &[u8]) -> bool {
 
 /// The Hello page's limits: a release of 1 to 64 bytes, a name of at most
 /// 64, at most 64 capability tokens of at most 64 bytes, valid UTF-8 and a
-/// largest record of at least 4,096. Tokens are read and ignored.
+/// largest record of at least 16,384. Tokens are read and ignored.
 ///
 /// LIM-07 (Contract): Hello's one stated number is the largest record.
 #[test]
 fn a_hello_is_held_to_the_published_limits() {
     let byte_64: &[u8] = &[b'r'; 64];
     let accepted = [
-        hello_body(b"2", b"", &[], 4_096),
+        hello_body(b"2", b"", &[], 16_384),
         hello_body(byte_64, byte_64, &[byte_64], u32::MAX),
-        hello_body(b"2", b"", &[&b"t"[..]; 64], 4_096),
+        hello_body(b"2", b"", &[&b"t"[..]; 64], 16_384),
         hello_body(
             "é".as_bytes(),
             "ü".as_bytes(),
             &[&b"x"[..], &b""[..]],
-            4_096,
+            16_384,
         ),
     ];
     for hello in accepted {
         assert!(relay_accepts_hello(&hello), "{hello:02x?}");
     }
     let refused = [
-        ("no release", hello_body(b"", b"atlas", &[], 4_096)),
-        ("a long release", hello_body(&[b'r'; 65], b"", &[], 4_096)),
-        ("a long name", hello_body(b"2", &[b'n'; 65], &[], 4_096)),
-        ("65 tokens", hello_body(b"2", b"", &[&b"t"[..]; 65], 4_096)),
+        ("no release", hello_body(b"", b"atlas", &[], 16_384)),
+        ("a long release", hello_body(&[b'r'; 65], b"", &[], 16_384)),
+        ("a long name", hello_body(b"2", &[b'n'; 65], &[], 16_384)),
+        ("65 tokens", hello_body(b"2", b"", &[&b"t"[..]; 65], 16_384)),
         (
             "a long token",
-            hello_body(b"2", b"", &[&[b't'; 65][..]], 4_096),
+            hello_body(b"2", b"", &[&[b't'; 65][..]], 16_384),
         ),
-        ("a small ceiling", hello_body(b"2", b"", &[], 4_095)),
-        ("a release not UTF-8", hello_body(b"\xff", b"", &[], 4_096)),
-        ("a name not UTF-8", hello_body(b"2", b"\xc3", &[], 4_096)),
+        ("a small ceiling", hello_body(b"2", b"", &[], 16_383)),
+        ("a release not UTF-8", hello_body(b"\xff", b"", &[], 16_384)),
+        ("a name not UTF-8", hello_body(b"2", b"\xc3", &[], 16_384)),
         (
             "a token not UTF-8",
-            hello_body(b"2", b"", &[&b"\x80"[..]], 4_096),
+            hello_body(b"2", b"", &[&b"\x80"[..]], 16_384),
         ),
     ];
     for (what, hello) in refused {
         assert!(!relay_accepts_hello(&hello), "{what}");
     }
-    let whole = hello_body(b"2", b"atlas", &[&b"t"[..]], 4_096);
+    let whole = hello_body(b"2", b"atlas", &[&b"t"[..]], 16_384);
     for cut in 1..whole.len() {
         assert!(!relay_accepts_hello(&whole[..cut]), "cut to {cut} bytes");
     }
@@ -372,7 +372,7 @@ fn home_03_a_hello_ends_with_its_monitor_instance() {
     assert!(full.starts_with("8f3a510c") && full.len() == 32);
 
     for instance in [[0x00; 16], [0xff; 16]] {
-        let body = hello_body(b"2", b"", &[], 4_096);
+        let body = hello_body(b"2", b"", &[], 16_384);
         let hello = [&body[..body.len() - 16], &instance].concat();
         assert!(relay_accepts_hello(&hello), "{instance:02x?}");
     }
@@ -427,7 +427,7 @@ fn home_03_a_hello_without_its_monitor_instance_is_a_protocol_violation() {
 #[test]
 fn a_hello_longer_than_4096_bytes_is_a_protocol_violation() {
     let tokens = [&[b't'; 64][..]; 64];
-    let long = hello_body(b"2", b"", &tokens, 4_096);
+    let long = hello_body(b"2", b"", &tokens, 16_384);
     assert!(long.len() > 4_096);
     let mut hub = hub_end(hub_key(), relay_key().public());
     let mut stand_in = StandIn::answer(&mut hub, [0x22; 32]);
@@ -440,17 +440,17 @@ fn a_hello_longer_than_4096_bytes_is_a_protocol_violation() {
 /// what it was given.
 #[test]
 fn a_hello_is_made_only_within_the_limits() {
-    let made = Hello::new("2.4.0", "atlas", 4_096).expect("a valid Hello");
+    let made = Hello::new("2.4.0", "atlas", 16_384).expect("a valid Hello");
     assert_eq!(
         (made.release(), made.name(), made.largest_record()),
-        ("2.4.0", "atlas", 4_096)
+        ("2.4.0", "atlas", 16_384)
     );
     let long = "x".repeat(64);
-    assert!(Hello::new(&long, &long, 4_096).is_some());
-    assert!(Hello::new("", "atlas", 4_096).is_none());
-    assert!(Hello::new(&"x".repeat(65), "", 4_096).is_none());
-    assert!(Hello::new("2", &"x".repeat(65), 4_096).is_none());
-    assert!(Hello::new("2", "", 4_095).is_none());
+    assert!(Hello::new(&long, &long, 16_384).is_some());
+    assert!(Hello::new("", "atlas", 16_384).is_none());
+    assert!(Hello::new(&"x".repeat(65), "", 16_384).is_none());
+    assert!(Hello::new("2", &"x".repeat(65), 16_384).is_none());
+    assert!(Hello::new("2", "", 16_383).is_none());
 }
 
 /// The units of one record arrive in order and form it; units of other
@@ -507,7 +507,7 @@ fn a_unit_that_breaks_the_framing_is_a_protocol_violation() {
         [stand_in.unit(0, 1, b"\x10"), stand_in.unit(0, 0, b"")].concat()
     });
     relay_refuses("a record over the receiver's ceiling", |stand_in| {
-        stand_in.fragmented(1, &[0x41; 4_097])
+        stand_in.fragmented(1, &[0x41; 16_385])
     });
 }
 
@@ -522,11 +522,12 @@ fn a_unit_at_the_limits_is_accepted() {
         let head = wire::hex(&format!("42 00 00 00 00 00 00 00 09 {display}"));
         [&head[..], &(size as u32).to_be_bytes(), &vec![b'x'; size]].concat()
     };
-    let at_ceiling = input(4_096 - 37);
-    assert_eq!(at_ceiling.len(), 4_096);
+    let at_ceiling = input(16_384 - 37);
+    assert_eq!(at_ceiling.len(), 16_384);
     let bytes = [
-        stand_in.unit(1, 1, &at_ceiling[..4_000]),
-        stand_in.unit(1, 0, &at_ceiling[4_000..]),
+        stand_in.unit(1, 1, &at_ceiling[..8_000]),
+        stand_in.unit(1, 1, &at_ceiling[8_000..16_000]),
+        stand_in.unit(1, 0, &at_ceiling[16_000..]),
         stand_in.unit(0, 0, b""),
     ]
     .concat();
@@ -624,7 +625,7 @@ fn rev_04_unknown_capability_tokens_are_ignored() {
 
     let mut hub = hub_end(hub_key(), relay_key().public());
     let mut stand_in = StandIn::answer(&mut hub, [0x22; 32]);
-    let relay_hello = hello_body(b"2.5.1", b"forge", &tokens, 4_096);
+    let relay_hello = hello_body(b"2.5.1", b"forge", &tokens, 16_384);
     let bytes = stand_in.record(&relay_hello);
     let output = step(&mut hub, SECOND, Input::Bytes(&bytes));
     assert!(output.bytes.is_empty() && !output.close);

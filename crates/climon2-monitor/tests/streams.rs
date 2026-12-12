@@ -846,10 +846,11 @@ fn toasted(monitor: &mut Monitor) -> (String, Option<String>) {
     (shown.label.clone(), shown.detail.clone())
 }
 
-/// STR-02 (C11): a hub monitor asks for `clipboard-v1` over a link, as it
-/// does for a local session, so the relay's client reports copies.
+/// STR-02 (C11) and STR-08 (AN1): a hub monitor asks for `clipboard-v1`
+/// and `annotations-v1` over a link, as it does for a local session, so the
+/// relay's client reports copies and annotations.
 #[test]
-fn str_02_the_monitor_open_asks_for_the_clipboard_family() {
+fn str_02_the_monitor_open_asks_for_the_clipboard_and_annotations_families() {
     let Playing {
         _directory,
         mut monitor,
@@ -869,7 +870,8 @@ fn str_02_the_monitor_open_asks_for_the_clipboard_family() {
             "notification-v1",
             "progress-v1",
             "focus-v1",
-            "clipboard-v1"
+            "clipboard-v1",
+            "annotations-v1"
         ]
     );
     assert_eq!(leave(&mut monitor), Verdict::Clean);

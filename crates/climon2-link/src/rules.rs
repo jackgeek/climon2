@@ -9,6 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The most sessions a relay may have advertised at once.
 const SESSIONS_MOST: usize = 128;
+/// The least first credit an Open stream may give, in bytes: room for the
+/// largest annotations record with its framing (#862).
+pub const CREDIT_LEAST: u32 = 16_384;
 /// The most credit one stream may hold, in bytes.
 const CREDIT_MOST: u64 = u32::MAX as u64;
 
@@ -209,9 +212,10 @@ impl Rules {
         }
     }
 
-    /// Begins `stream` with `credit`, when it is the next number.
+    /// Begins `stream` with `credit`, when it is the next number and the
+    /// credit is at least the least an Open stream gives.
     fn open(&mut self, stream: u32, credit: u32) -> Verdict {
-        if Some(stream) != self.last.checked_add(1) {
+        if Some(stream) != self.last.checked_add(1) || credit < CREDIT_LEAST {
             return Verdict::Broken;
         }
         self.last = stream;

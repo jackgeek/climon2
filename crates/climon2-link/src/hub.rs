@@ -132,6 +132,18 @@ impl HubEnd {
             .unwrap_or_default()
     }
 
+    /// The hub monitor found that what the relay sent on the live session
+    /// stream `stream` breaks a rule only the hub monitor checks, such as
+    /// the annotations limits (#862): the stream ends as a stream
+    /// violation, exactly as when the relay breaks one of its order or
+    /// credit rules, and [`HubEnd::violations`] reports it once. Nothing
+    /// changes for a stream that is not live or was reported already.
+    pub fn violate(&mut self, stream: u32) {
+        if let Some(link) = self.link.as_mut() {
+            link.violate(stream);
+        }
+    }
+
     /// How far the opening exchange has got, and how it ended.
     pub fn opening(&self) -> &Opening {
         &self.opening

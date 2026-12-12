@@ -1,6 +1,6 @@
 # Request — `0x41` to `0x4c`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every request and its order; the hub monitor sends a remote session's requests with it and the relay submits each as it arrives (#503); no released program speaks it yet. Set annotations `0x4c` is added by [#616](https://github.com/jackgeek/climon2/issues/616) and is not implemented.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every request and its order; the hub monitor sends a remote session's requests with it and the relay submits each as it arrives (#503); no released program speaks it yet. Set annotations `0x4c` is added by [#616](https://github.com/jackgeek/climon2/issues/616); the hub monitor sends it and the relay submits it unchanged ([#862](https://github.com/jackgeek/climon2/issues/862)).**
 The [hub monitor](../../../../GLOSSARY.md#monitor-links) sends one client
 interface [request](../TERMS.md#request) on a
 [session stream](../../../../GLOSSARY.md#monitor-links). The
