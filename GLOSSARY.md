@@ -161,7 +161,7 @@ The grant that makes the newest successor an attachment and the controller when 
 _Avoid_: Automatic takeover, failover
 
 **Shown session**:
-A session a monitor presents to its user: the selected session of a monitor with a terminal interface, or a session at least one connected web view is showing. A menu over it does not stop it being shown, which distinguishes it from viewing.
+A session a monitor presents to its user: the selected session of a monitor with a terminal interface, or a session that one of a web monitor's web views holds. A menu over it does not stop it being shown, which distinguishes it from viewing.
 _Avoid_: Viewed session, active session, foreground session
 
 **Yield**:
@@ -378,6 +378,10 @@ _Avoid_: Web server, web daemon, web client
 **Web view**:
 The browser side of a web monitor, where the user sees and drives sessions.
 _Avoid_: Web client, frontend, web UI
+
+**Holding web view**:
+The one web view of a web monitor that presents a given session and drives it; every other web view that has the session selected shows a placeholder until it takes the session.
+_Avoid_: Controller, controlling web view, active web view
 
 ## Protocol and plugin concepts
 
