@@ -370,3 +370,49 @@ fn ann_08_an_ended_session_is_read_only() {
     exited(terminal);
     package.assert_clean();
 }
+
+/// CHR-12 (Monitor, #911): with a one-second slide, on a host that answers
+/// the colour queries, prefix+r slides the editor down over the session
+/// and the name typed while it slides goes to its name field; Escape,
+/// pressed while it may still slide, saves the name and slides the editor
+/// back up. The session is never resized and gets none of the keys. The
+/// frames in between, and the covered cells' fade, are proven by the
+/// monitor's pure tests.
+#[test]
+fn chr_12_the_editor_slides_over_the_session_and_keys_act_on_its_end_state() {
+    let package = Package::new();
+    configure(&package);
+    let path = package.isolation.climon2_home().join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        format!("{config}[tui.animation_ms]\ndrawer_slide = 1000\n"),
+    )
+    .unwrap();
+    session(&package, "editee");
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    let options = climon2_test_term::Options {
+        colours: &[(256, [200, 200, 200]), (257, [0, 0, 0])],
+        ..climon2_test_term::Options::default()
+    };
+    let mut terminal = Terminal::spawn_with(command, ROWS, COLS, options).unwrap();
+    started(&terminal, "editee");
+    let size = format!("{} {COLS}", ROWS - 3);
+    give_up::wait_for("the session sized by the monitor", || {
+        (sizes(&package, "editee").last() == Some(&size)).then_some(())
+    });
+    let before = sizes(&package, "editee").len();
+    terminal.send("\x1drapi").unwrap();
+    shows(&terminal, "the editor open on the name typed", |screen| {
+        labelled(screen, "annotations: editee") && row(screen, 2).starts_with("│ Name   api")
+    });
+    terminal.send(ESCAPE).unwrap();
+    shows(&terminal, "the editor closed", |screen| {
+        labelled(screen, "api • editee") && !screen.contains("Colour")
+    });
+    assert_eq!(sizes(&package, "editee").len(), before, "never resized");
+    assert!(got(&package, "editee").is_empty(), "nothing reached it");
+    exited(terminal);
+    finished(&package);
+}

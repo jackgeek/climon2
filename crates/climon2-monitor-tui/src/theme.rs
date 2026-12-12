@@ -4,7 +4,7 @@
 //! bright black unreadable against the background; and no colour at all in
 //! monochrome, when `NO_COLOR` is set and not empty, where bold and
 //! inverted still apply. Pure.
-use crate::palette::{Palette, Reply};
+use crate::palette::{Ground, Palette, Reply};
 use climon2_core::config::tui::{Background, Color as Setting};
 use climon2_monitor::SessionState;
 use ratatui::{
@@ -133,6 +133,35 @@ impl Colours {
             .faded(colour, share)
             .filter(|_| self.theme.colour);
         faded.map(|[r, g, b]| Color::Rgb(r, g, b))
+    }
+
+    /// Whether cells can fade: colours are drawn and the host reported
+    /// both default colours (docs/tui/drawers.md, "Animation"). Without
+    /// them nothing fades (#911).
+    pub(crate) fn fades(&self) -> bool {
+        self.theme.colour && self.palette.defaults()
+    }
+
+    /// Fades `cell`'s foreground and background `share` (0 to 1) of the
+    /// way to the background, while [`Colours::fades`]: a colour with no
+    /// RGB value known, and the default background, stay as they are.
+    pub(crate) fn fade(&self, cell: &mut ratatui::buffer::Cell, share: f64) {
+        if !self.fades() {
+            return;
+        }
+        let fg = self.blended(cell.fg, Ground::Fore, share);
+        let bg = self.blended(cell.bg, Ground::Back, share);
+        cell.set_fg(fg).set_bg(bg);
+    }
+
+    /// `colour` as `ground`, `share` of the way to the background, or as
+    /// it is without its RGB value or as the default background.
+    fn blended(&self, colour: Color, ground: Ground, share: f64) -> Color {
+        let background = colour == Color::Reset && ground == Ground::Back;
+        let rgb = self.palette.rgb(colour, ground).filter(|_| !background);
+        let blend = |[r, g, b]: crate::palette::Rgb| self.palette.faded(Color::Rgb(r, g, b), share);
+        rgb.and_then(blend)
+            .map_or(colour, |[r, g, b]| Color::Rgb(r, g, b))
     }
 
     /// The drawers' background with chrome off, as `background`, the
@@ -320,6 +349,53 @@ mod tests {
         for (setting, colour) in named {
             assert_eq!(converted(setting), colour);
         }
+    }
+
+    /// CHR-12 and DRW-11 (pure supplement, #911): a cell fades toward the
+    /// background, its foreground and its background, once the host has
+    /// reported both default colours: the default foreground as the host's
+    /// foreground, the default background left as it is, and a colour with
+    /// no RGB value known left too. Before the replies, and in monochrome,
+    /// nothing fades.
+    #[test]
+    fn a_cell_fades_toward_the_background_only_with_rgb_values() {
+        let cell = |fg, bg| {
+            let mut cell = ratatui::buffer::Cell::new("x");
+            cell.set_fg(fg).set_bg(bg);
+            cell
+        };
+        let replies = [
+            (Slot::Foreground, [200; 3]),
+            (Slot::Background, [0; 3]),
+            (Slot::Index(1), [200, 0, 0]),
+        ];
+        let mut colours = Colours::new(None);
+        let mut mono = Colours::new(Some(OsStr::new("1")));
+        let mut unknown = cell(Color::Reset, Color::Red);
+        colours.fade(&mut unknown, 0.5);
+        assert_eq!(unknown, cell(Color::Reset, Color::Red), "no replies yet");
+        assert!(!colours.fades());
+        for (slot, rgb) in replies {
+            colours.reply(Reply { slot, rgb });
+            mono.reply(Reply { slot, rgb });
+        }
+        assert!(colours.fades());
+        assert!(!mono.fades());
+        let mut faded = cell(Color::Reset, Color::Red);
+        colours.fade(&mut faded, 0.5);
+        assert_eq!(
+            faded,
+            cell(Color::Rgb(100, 100, 100), Color::Rgb(100, 0, 0))
+        );
+        let mut red = cell(Color::Indexed(1), Color::Reset);
+        colours.fade(&mut red, 1.0);
+        assert_eq!(red, cell(Color::Rgb(0, 0, 0), Color::Reset));
+        let mut kept = cell(Color::Indexed(200), Color::Green);
+        colours.fade(&mut kept, 0.5);
+        assert_eq!(kept, cell(Color::Indexed(200), Color::Green));
+        let mut mono_cell = cell(Color::Reset, Color::Red);
+        mono.fade(&mut mono_cell, 0.5);
+        assert_eq!(mono_cell, cell(Color::Reset, Color::Red));
     }
 
     /// CHR-10 (pure supplement): with `NO_COLOR` set and not empty no label

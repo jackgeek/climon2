@@ -358,7 +358,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     // The dialog opened with the large drawer closed (KEY-04, #851), so
     // closing it goes back to the local session, and it opens over that.
     close(&mut monitor);
-    let uncovered = |screen: &str| support::drawer::large(screen).is_none();
+    let uncovered = |screen: &str| !support::drawer::any(screen);
     monitor.wait_for_screen(TIMEOUT, uncovered).unwrap();
     open(&mut monitor);
     row(
@@ -367,7 +367,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     );
     close(&mut monitor);
     let screen = monitor.screen();
-    assert!(support::drawer::large(&screen).is_none(), "{screen}");
+    assert!(!support::drawer::any(&screen), "{screen}");
 
     leave(monitor);
     for stand_in in [held, newer, gone, forgot] {

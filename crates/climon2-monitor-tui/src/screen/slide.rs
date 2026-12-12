@@ -144,6 +144,29 @@ impl super::Screen {
         self.slide_time = duration;
     }
 
+    /// The drawer's text takes `out` to fade out and `into` to fade in
+    /// between small and large from now on: none with animations off
+    /// (#911).
+    pub(crate) fn text_fades(&mut self, out: Duration, into: Duration) {
+        self.text_fades = (out, into);
+    }
+
+    /// How long each step of a change of a covering drawer takes.
+    pub(super) fn times(&self) -> super::fade::Times {
+        let (out, into) = self.text_fades;
+        super::fade::Times {
+            out,
+            slide: self.slide_time,
+            into,
+        }
+    }
+
+    /// The last frame took longer than the frame interval: fades are
+    /// skipped until every change under way is over (#911).
+    pub(crate) fn overran(&mut self) {
+        self.overran = true;
+    }
+
     /// Each drawer heads for where the layout now puts it: sliding from
     /// `now` when it appears or leaves, otherwise at once. Without a
     /// moment, as after a host resize, every slide ends at once.
@@ -414,9 +437,10 @@ mod tests {
         assert_eq!(after, ((48, 7), "╭─ sessions╮top".to_owned(), false));
     }
 
-    /// DRW-11 (pure supplement, #858): the large drawer is not animated
-    /// yet, so opened while the small drawer still slides in it is drawn
-    /// whole at once, from the host's left edge across its own width.
+    /// DRW-11 (pure supplement, #858, #911): the large drawer opened
+    /// before any frame showed the small one is drawn whole at once, from
+    /// the host's left edge across its own width: a change starts only
+    /// from what a frame drew.
     #[test]
     fn the_large_drawer_opened_during_a_slide_is_drawn_whole() {
         let start = epoch();

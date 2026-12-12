@@ -19,8 +19,8 @@ mod draw;
 mod heights;
 mod large;
 
-pub(crate) use draw::Look;
 use draw::{BRIGHT_BLACK, coloured, frame, marker};
+pub(crate) use draw::{Look, empty};
 use heights::{fitting_back, lines};
 use large::{Large, Said};
 
@@ -75,7 +75,7 @@ pub(crate) struct Place {
 impl Place {
     /// The rows' area: inside the border with chrome on, otherwise all but
     /// the right edge.
-    fn list(self) -> Rect {
+    pub(crate) fn list(self) -> Rect {
         let area = self.area;
         if self.bordered {
             return area.inner(ratatui::layout::Margin::new(1, 1));
@@ -602,7 +602,7 @@ pub(super) mod tests {
     }
 
     /// `count` running rows titled a, b, c and so on.
-    pub(super) fn letters(count: u8) -> Vec<View> {
+    pub(crate) fn letters(count: u8) -> Vec<View> {
         let titles: Vec<String> = (b'a'..b'a' + count)
             .map(|letter| char::from(letter).to_string())
             .collect();

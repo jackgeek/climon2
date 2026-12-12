@@ -84,20 +84,46 @@ impl Palette {
     /// "Border colour"). None while either RGB value is unknown, when the
     /// fade is one step.
     pub(crate) fn faded(&self, colour: ratatui::style::Color, share: f64) -> Option<Rgb> {
-        let from = match colour {
-            ratatui::style::Color::Rgb(r, g, b) => Some([r, g, b]),
-            colour => {
-                let index = crate::paint::ANSI.iter().position(|ansi| *ansi == colour)?;
-                self.indexes[index]
-            }
-        };
-        let (from, to) = from.zip(self.background)?;
+        let (from, to) = self.rgb(colour, Ground::Fore).zip(self.background)?;
         let blend = |at: usize| {
             let (to, from) = (f64::from(to[at]), f64::from(from[at]));
             (from + (to - from) * share).round() as u8
         };
         Some([blend(0), blend(1), blend(2)])
     }
+
+    /// Whether both default colours are known, so any cell drawn in them or
+    /// in an RGB colour can fade (#911).
+    pub(crate) fn defaults(&self) -> bool {
+        self.foreground.is_some() && self.background.is_some()
+    }
+
+    /// The RGB value of `colour`, drawn as a cell's foreground or its
+    /// background, `ground`: the default colour is that ground's.
+    pub(crate) fn rgb(&self, colour: ratatui::style::Color, ground: Ground) -> Option<Rgb> {
+        use ratatui::style::Color;
+        match colour {
+            Color::Rgb(r, g, b) => Some([r, g, b]),
+            Color::Reset => [self.foreground, self.background][ground as usize],
+            colour => self.indexes.get(index(colour)?).copied().flatten(),
+        }
+    }
+}
+
+/// The palette index `colour` names: an indexed colour's, or a named ANSI
+/// colour's.
+fn index(colour: ratatui::style::Color) -> Option<usize> {
+    match colour {
+        ratatui::style::Color::Indexed(index) => Some(usize::from(index)),
+        colour => crate::paint::ANSI.iter().position(|ansi| *ansi == colour),
+    }
+}
+
+/// Which of a cell's colours a colour is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Ground {
+    Fore,
+    Back,
 }
 
 /// The colour a host reply's string gives: `body` is what follows `ESC ]`

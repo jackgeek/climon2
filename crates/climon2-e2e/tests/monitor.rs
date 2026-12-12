@@ -823,7 +823,7 @@ fn whole_frame_shows(terminal: &Terminal, what: &str, condition: impl Fn(&str) -
 /// Waits until a whole frame shows no large sessions drawer.
 fn drawer_closed(terminal: &Terminal) {
     whole_frame_shows(terminal, "no large drawer", |screen| {
-        support::drawer::large(screen).is_none()
+        !support::drawer::any(screen)
     });
 }
 
@@ -3771,7 +3771,12 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Taken");
     top_row_is(&mut terminal, &controlling);
-    assert_eq!(terminal.row(1).trim_end(), "CHANGED");
+    // The large drawer slides out over the canvas before it shows whole
+    // (#911).
+    let uncovered = |screen: &str| screen.lines().nth(1).map(str::trim_end) == Some("CHANGED");
+    if terminal.wait_for_screen(TIMEOUT, uncovered).is_err() {
+        panic!("the canvas stayed covered:\n{}", terminal.screen());
+    }
     assert_eq!(terminal.row(2).trim_end(), "");
     attach
         .wait_for_text("This session is being viewed elsewhere.", TIMEOUT)
@@ -4078,7 +4083,7 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     });
     read_alone(&mut terminal, monitor, b"\x1d?");
     whole_frame_shows(&terminal, "the key introduction alone", |screen| {
-        support::drawer::large(screen).is_none() && screen.contains("Exit the monitor")
+        !support::drawer::any(screen) && screen.contains("Exit the monitor")
     });
     for read in [&b"\x1b"[..], b"[A", b"\x1b[", b"B", b"\x1b\x1dg"] {
         read_alone(&mut terminal, monitor, read);
