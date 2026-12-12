@@ -213,7 +213,9 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
 
 /// SEL-04 at the Monitor layer: local sessions and the sessions of two
 /// relays share one list, with a machine column between status and title:
-/// `local`, or the relay's name. Search covers the machine.
+/// `local`, or the relay's name. Search covers a relay's name; a local
+/// row's search string names no machine, so `local` finds nothing (DRW-06)
+/// and the local session is found by its title.
 fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
     let Some(hub) = Hub::new(serde_json::json!({})) else {
         return;
@@ -236,7 +238,7 @@ fn sel_04_local_and_relayed_sessions_share_one_list(model: HostModel) {
     monitor.send("north").unwrap();
     lists(&mut monitor, &[&["north", "north-cmd"]]);
     monitor.send("\x7f".repeat(5)).unwrap();
-    monitor.send("local").unwrap();
+    monitor.send("Alpha").unwrap();
     lists(&mut monitor, &[&["local", "Alpha"]]);
 
     hub.leave(monitor);
