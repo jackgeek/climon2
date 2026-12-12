@@ -68,7 +68,8 @@ no bottom drawer.
   closes it as Escape does, saving the focused field, and a `Host too small`
   notice toast says why. A draft whose save failed is never lost this way:
   the editor stays open with it, the toast is held back while it is pending,
-  the too-small screen covers it under 4 rows, and it shows again with the
+  a 4-row host shows the status bar, the field being edited and the message
+  line, the too-small screen covers it under 4 rows, and it shows again with the
   draft when the host grows.
 - With chrome on, inside the status drawer's border, with only the title
   ` annotations: <label> `: the command-palette hint leaves the border while
