@@ -423,7 +423,7 @@ REPLY = bytes.fromhex('0100010100010000000000000000000000000000')
 HUB_HELLO = bytes.fromhex('0100000005322e342e300000000561746c61730000000000100000'
                           '8f3a510ce7449b20d618a37f05bec2d1')
 RELAY_HELLO = (b'\x01' + (5).to_bytes(4, 'big') + b'2.5.1' + (5).to_bytes(4, 'big')
-               + b'forge' + bytes(4) + (4096).to_bytes(4, 'big') + bytes(16))
+               + b'forge' + bytes(4) + (16384).to_bytes(4, 'big') + bytes(16))
 # The keys and the randomness of a whole connection. The static keys, the
 # ephemeral keys and the opening exchange are those of the vector frozen
 # before the handshake was hybrid.
@@ -539,7 +539,7 @@ NOTES = {
 # pages' examples. `hub_draw_1` and `hub_draw_2` are the hub monitor's two
 # draws in order, `relay_draw_1` and `relay_draw_2` the relay's. Each Hello
 # is one unit on stream 0: the hub monitor's is the Hello page's example, the
-# relay's is `2.5.1`, `forge`, 4,096 and a monitor instance of 16 zero bytes.
+# relay's is `2.5.1`, `forge`, 16,384 and a monitor instance of 16 zero bytes.
 """,
     'bad encapsulation key': """\
 # The connection above, except that the hub monitor sends this encapsulation

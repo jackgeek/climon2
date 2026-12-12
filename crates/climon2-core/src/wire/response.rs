@@ -111,6 +111,11 @@ pub enum Success {
     /// The session daemon started the break; it proves nothing about the
     /// command (#326).
     BreakSent {},
+    /// Set annotations stored its values; `changed` when a stored value
+    /// changed (#607).
+    Annotations {
+        changed: bool,
+    },
 }
 
 /// The result of Acquire and of Ready: whether the request changed control

@@ -361,7 +361,7 @@ fn rev_04_an_unknown_record_tag_ends_the_link() {
         (1, 0x26),
         (1, 0x27),
         (1, 0x40),
-        (1, 0x4c),
+        (1, 0x4d),
         (1, 0x7f),
         (1, 0x81),
     ];
@@ -390,7 +390,7 @@ fn rev_04_an_unknown_record_tag_ends_the_link() {
         (1, 0x27),
         (1, 0x41),
         (1, 0x80),
-        (1, 0x8f),
+        (1, 0x91),
         (1, 0xff),
     ];
     for (stream, tag) in to_hub {

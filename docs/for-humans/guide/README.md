@@ -24,5 +24,5 @@ introduces the rest of the vocabulary of links.
 | [monitor.md](monitor.md) | Using the monitor: switching sessions, attention, toasts and keys. |
 | [links.md](links.md) | Watching another machine's sessions: `c2 relay`, pairing with a PIN, the links dialog, `c2 monitor` verbs, lost links and what links do and do not protect. |
 | [commands.md](commands.md) | Every `c2` command: start, attach, detach, kill and list sessions. |
-| [configuration.md](configuration.md) | Every setting in `config.jsonc`, with defaults and allowed values. |
+| [configuration.md](configuration.md) | Every setting in `config.toml`, with defaults and allowed values. |
 | [terminals.md](terminals.md) | Supported terminals and shells, known limitations, and logs. |

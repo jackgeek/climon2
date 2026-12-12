@@ -270,15 +270,15 @@ fn rev_08_w_a_new_version_that_fails_to_start_shows_its_error_and_nothing_falls_
         let Some((mut relay, hub, monitor)) = linked_relay() else {
             return;
         };
-        let config = relay.home.home().join("config.jsonc");
-        fs::write(&config, r#"{"relay": []}"#).unwrap();
+        let config = relay.home.home().join("config.toml");
+        fs::write(&config, "relay = []").unwrap();
 
         make_current(&relay.package, SECOND);
         relay.exited(125);
         let screen = relay.screen();
         assert!(screen.contains(&restarting_line()), "{screen}");
         assert!(
-            screen.contains("climon2: error: config.jsonc is invalid: "),
+            screen.contains("climon2: error: config.toml is invalid: "),
             "{screen}"
         );
         assert!(relays_of(&relay, VERSION).is_empty(), "nothing fell back");
@@ -358,7 +358,7 @@ fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
         let gamma = ordinary(&relay, "Gamma");
         let mut attached = attach(&relay, &alpha);
         shows(&mut attached, "SIZE 24 80");
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         lists(
             &mut monitor,
             &[&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]],
@@ -366,7 +366,7 @@ fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
         support::hub::escape(&mut monitor);
         for title in ["Alpha", "Gamma"] {
             enter(&mut monitor, title);
-            shows(&mut monitor, "SIZE 29 120");
+            shows(&mut monitor, &support::hub::hub_size());
         }
         shows(&mut attached, VIEWED_ELSEWHERE);
 

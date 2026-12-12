@@ -1,5 +1,5 @@
 //! Spec #73 Configuration model: the monitor's one startup snapshot of
-//! `config.jsonc` (CFG-01 and INP-01, Contract layer), the `monitor` section
+//! `config.toml` (CFG-01 and INP-01, Contract layer), the `monitor` section
 //! `exec` validates too, and the configuration guide that documents it
 //! (CFG-01 Docs).
 //! Every expectation is written here from docs/for-humans/behaviour/monitor/operational-limits.md,
@@ -23,12 +23,15 @@ struct Kind {
     native: &'static str,
 }
 
-/// Byte budgets and ceilings held in `uint64_t`, positive.
+/// Byte budgets and ceilings held in `uint64_t`, positive, up to TOML's
+/// largest integer (#644).
 const BYTES64: Kind = Kind {
     min: 1,
-    max: u64::MAX,
+    max: i64::MAX as u64,
     native: "u64",
 };
+/// TOML's largest integer, the 64-bit budgets' limit (#644).
+const MAX64: u64 = i64::MAX as u64;
 /// Counts and single-item byte ceilings held in `uint32_t`, positive.
 const COUNT32: Kind = Kind {
     min: 1,
@@ -148,10 +151,8 @@ const GROUPS: [&str; 11] = [
 /// The agreed defaults, as the monitor reports its effective configuration.
 fn defaults() -> Value {
     json!({
-        "client": {"escape_prefix": "Ctrl+]", "take_control_key": "Ctrl+T"},
+        "client": {"escape_prefix": "Ctrl+]", "take_control_key": "T"},
         "monitor": {
-            "show_key_hints": true,
-            "bell": true,
             "limits": {
                 "memory": {
                     "total_bytes": 603_979_776,
@@ -237,6 +238,11 @@ fn monitor(text: &str) -> Result<MonitorConfig, ConfigError> {
     MonitorConfig::parse(text.as_bytes())
 }
 
+/// `value`, a table built in JSON for brevity, written as TOML.
+fn toml_text(value: &Value) -> String {
+    toml::to_string(value).unwrap()
+}
+
 /// The effective values the monitor reports in its diagnostics.
 fn reported(config: &MonitorConfig) -> Value {
     serde_json::from_str(&config.to_string()).unwrap()
@@ -297,48 +303,49 @@ fn defaults_with(settings: &[(&str, Value)]) -> Value {
 
 /// A configuration with `literal`, written verbatim, at one limits path.
 fn literal(path: &str, literal: &str) -> String {
-    limits(&[(path, json!("@"))])
-        .to_string()
-        .replace("\"@\"", literal)
+    toml_text(&limits(&[(path, json!("@"))])).replace("\"@\"", literal)
 }
 
-/// CFG-01 (Contract): a missing file, object or field means the documented
+/// CFG-01 (Contract): a missing file, table or field means the documented
 /// default for every setting, and the monitor reports each effective value.
 #[test]
 fn cfg01_missing_objects_and_fields_mean_every_documented_default() {
-    let empty_groups = format!(
-        "{{\"monitor\":{{\"limits\":{{{}}}}}}}",
-        GROUPS.map(|group| format!("\"{group}\":{{}}")).join(",")
-    );
+    let empty_groups = GROUPS
+        .map(|group| format!("[monitor.limits.{group}]"))
+        .join("\n");
     for text in [
-        "{}",
-        r#"{"client":{}}"#,
-        r#"{"monitor":{}}"#,
-        r#"{"monitor":{"limits":{}}}"#,
+        "",
+        "[client]",
+        "[monitor]",
+        "[monitor.limits]",
+        "[tui]",
         &empty_groups,
     ] {
         assert_eq!(effective(text), defaults(), "{text}");
     }
-    let config = monitor("{}").unwrap();
+    let config = monitor("").unwrap();
     assert_eq!(
         config.escape_prefix(),
         ControlKey::from_name("Ctrl+]").unwrap()
     );
-    assert!(config.settings().show_key_hints);
+    assert!(config.tui().show_key_hints);
 }
 
-/// CFG-01 (Contract): `show_key_hints` and `bell` are independent booleans,
-/// each defaulting to true, and the effective values report them.
+/// CFG-01 (Contract, amended by #619): `tui.show_key_hints` is a boolean
+/// defaulting to true; `monitor.show_key_hints` and `monitor.bell` are no
+/// longer read, whatever their value, and are not reported.
 #[test]
-fn cfg01_hints_and_bell_are_independent_booleans() {
-    for (hints, bell) in [(false, true), (true, false), (false, false), (true, true)] {
-        let text = json!({"monitor": {"show_key_hints": hints, "bell": bell}}).to_string();
+fn cfg01_hints_moved_to_tui_and_bell_is_not_read() {
+    for hints in [false, true] {
+        let config = monitor(&format!("tui.show_key_hints = {hints}")).unwrap();
+        assert_eq!(config.tui().show_key_hints, hints);
+        assert_eq!(reported(&config), defaults());
+    }
+    for old in ["false", "true", "\"no\"", "[]"] {
+        let text = format!("[monitor]\nbell = {old}\nshow_key_hints = {old}");
         let config = monitor(&text).unwrap();
-        assert_eq!(config.settings().show_key_hints, hints);
-        let mut expected = defaults();
-        set(&mut expected, "monitor.show_key_hints", json!(hints));
-        set(&mut expected, "monitor.bell", json!(bell));
-        assert_eq!(reported(&config), expected, "{text}");
+        assert!(config.tui().show_key_hints, "{text}");
+        assert_eq!(reported(&config), defaults(), "{text}");
     }
 }
 
@@ -366,15 +373,18 @@ fn cfg01_every_setting_accepts_the_lower_limit_of_its_range() {
 }
 
 /// CFG-01 (Contract): every setting accepts the upper limit of its range,
-/// the largest value of its native type for budgets and counts. The progress
-/// reserves stay below their allowances (see the reserve rule), and the bytes
-/// reserve leaves the largest chunk its ordinary capacity.
+/// TOML's largest integer for 64-bit budgets and the largest `u32` for
+/// counts. The client's queues share its budget with the library, so they
+/// take a quarter of it each; the progress reserves stay below their
+/// allowances (see the reserve rule), and the bytes reserve leaves the
+/// largest chunk its ordinary capacity.
 #[test]
 fn cfg01_every_setting_accepts_the_upper_limit_of_its_range() {
     let settings: Vec<_> = FIELDS
         .iter()
         .map(|(path, kind)| match *path {
-            "queues.progress_bytes" => (*path, json!(u64::MAX - u64::from(u32::MAX))),
+            "queues.request_bytes" | "queues.event_bytes" => (*path, json!(MAX64 / 4)),
+            "queues.progress_bytes" => (*path, json!(MAX64 / 4 - u64::from(u32::MAX))),
             "queues.progress_records" => (*path, json!(u32::MAX - 1)),
             _ => (*path, json!(kind.max)),
         })
@@ -384,133 +394,115 @@ fn cfg01_every_setting_accepts_the_upper_limit_of_its_range() {
 
 /// CFG-01 (Contract): one past either end of every range is an explicit
 /// error, including overflow of the native type. A value outside the range is
-/// refused in the one shape every range uses, which names the setting.
+/// refused in the one shape every range uses, which names the setting. TOML
+/// has no integer past 9223372036854775807, so one past the 64-bit budgets'
+/// limit is not TOML (#644).
 #[test]
 fn cfg01_one_past_every_range_is_rejected() {
     for (path, kind) in FIELDS {
+        let setting = format!("monitor.limits.{path}");
         let range = format!(
-            "monitor.limits.{path} must be an integer from {} to {}",
+            "{setting} must be an integer from {} to {}",
             kind.min, kind.max
         );
         let below = match kind.min {
             0 => (
                 String::from("-1"),
-                format!("invalid value: integer `-1`, expected {}", kind.native),
+                format!(
+                    "{setting}: invalid value: integer `-1`, expected {}",
+                    kind.native
+                ),
             ),
             min => ((min - 1).to_string(), range.clone()),
         };
         let above = match kind.native {
-            "u64" if kind.max == u64::MAX => (
-                String::from("18446744073709551616"),
-                String::from("invalid type: floating point `1.8446744073709552e+19`, expected u64"),
-            ),
             "u32" if kind.max == u64::from(u32::MAX) => (
                 String::from("4294967296"),
-                String::from("invalid value: integer `4294967296`, expected u32"),
+                format!("{setting}: invalid value: integer `4294967296`, expected u32"),
             ),
             _ => ((kind.max + 1).to_string(), range),
         };
         for (value, expected) in [below, above] {
-            let detail = invalid(&literal(path, &value));
-            assert!(detail.starts_with(&expected), "{path} = {value}: {detail}");
+            match monitor(&literal(path, &value)) {
+                Err(ConfigError::Invalid(detail)) => {
+                    assert_eq!(detail, expected, "{path} = {value}");
+                }
+                Err(ConfigError::Malformed(_)) if value == "9223372036854775808" => {}
+                other => panic!("{path} = {value}: {other:?}"),
+            }
         }
     }
 }
 
-/// CFG-01 (Contract): null is an error for every known setting except the
-/// take-control key, whatever its level.
+/// CFG-01 (Contract, #644): TOML has no null, so no setting can be turned
+/// off with one; the old spellings are wrong types.
 #[test]
-fn cfg01_null_is_an_error_for_every_known_setting() {
-    for (path, kind) in FIELDS {
-        rejects(
-            &limits(&[(path, Value::Null)]).to_string(),
-            &format!("invalid type: null, expected {}", kind.native),
-        );
-    }
-    for group in GROUPS {
-        rejects(
-            &limits(&[(group, Value::Null)]).to_string(),
-            "invalid type: null, expected a JSON object",
-        );
-    }
+fn cfg01_no_known_setting_takes_a_null() {
     for (text, expected) in [
-        (r#"{"monitor":null}"#, "expected a JSON object"),
-        (r#"{"monitor":{"limits":null}}"#, "expected a JSON object"),
         (
-            r#"{"monitor":{"show_key_hints":null}}"#,
-            "expected a boolean",
+            "client.escape_prefix = \"null\"",
+            "client.escape_prefix: invalid key string \"null\"",
         ),
-        (r#"{"monitor":{"bell":null}}"#, "expected a boolean"),
-        (r#"{"client":null}"#, "expected a JSON object"),
+        (
+            "client.take_control_key = false",
+            "client.take_control_key: invalid type: boolean `false`, expected a string",
+        ),
     ] {
-        rejects(text, &format!("invalid type: null, {expected}"));
+        assert_eq!(invalid(text), expected);
     }
 }
 
 /// CFG-01 (Contract): wrong types are errors for every known setting: only
-/// integers count, only booleans switch and only objects group.
+/// integers count and only tables group. Each names its setting's path.
 #[test]
 fn cfg01_wrong_types_are_errors() {
     for (path, _) in FIELDS {
         for wrong in ["\"1\"", "1.5", "1e3", "1.0", "true", "[]", "{}"] {
-            rejects(&literal(path, wrong), "invalid type");
+            let detail = invalid(&literal(path, wrong));
+            let expected = format!("monitor.limits.{path}: invalid type: ");
+            assert!(detail.starts_with(&expected), "{path} = {wrong}: {detail}");
         }
     }
     for group in GROUPS {
         for wrong in ["1", "\"x\"", "true", "[]", "[1,2]"] {
-            rejects(&literal(group, wrong), "expected a JSON object");
+            let detail = invalid(&literal(group, wrong));
+            let expected = format!("monitor.limits.{group}: invalid type: ");
+            assert!(detail.starts_with(&expected), "{group} = {wrong}: {detail}");
+            assert!(detail.ends_with("expected a table"), "{detail}");
         }
     }
     for wrong in ["1", "\"x\"", "[]", "true"] {
+        rejects(&format!("monitor = {wrong}"), "monitor: invalid type");
         rejects(
-            &format!(r#"{{"monitor":{wrong}}}"#),
-            "expected a JSON object",
+            &format!("monitor.limits = {wrong}"),
+            "monitor.limits: invalid type",
         );
-        rejects(
-            &format!(r#"{{"monitor":{{"limits":{wrong}}}}}"#),
-            "expected a JSON object",
-        );
-    }
-    for setting in ["show_key_hints", "bell"] {
-        for wrong in ["\"true\"", "1", "0", "[]", "{}"] {
-            rejects(
-                &format!(r#"{{"monitor":{{"{setting}":{wrong}}}}}"#),
-                "expected a boolean",
-            );
-        }
     }
 }
 
-/// CFG-01 (Contract): a known field given twice is an error at every level.
+/// CFG-01 (Contract, #644): a key given twice, known or not, is not TOML.
 #[test]
 fn cfg01_duplicate_known_fields_are_errors() {
     for (path, kind) in FIELDS {
         let (group, field) = path.split_once('.').unwrap();
         let value = kind.min;
-        rejects(
-            &format!(
-                r#"{{"monitor":{{"limits":{{"{group}":{{"{field}":{value},"{field}":{value}}}}}}}}}"#
-            ),
-            &format!("duplicate field `{field}`"),
+        let text = format!("[monitor.limits.{group}]\n{field} = {value}\n{field} = {value}");
+        assert!(
+            matches!(monitor(&text), Err(ConfigError::Malformed(_))),
+            "{text}"
         );
     }
-    for group in GROUPS {
-        rejects(
-            &format!(r#"{{"monitor":{{"limits":{{"{group}":{{}},"{group}":{{}}}}}}}}"#),
-            &format!("duplicate field `{group}`"),
-        );
-    }
-    for (text, field) in [
-        (r#"{"monitor":{},"monitor":{}}"#, "monitor"),
-        (r#"{"monitor":{"limits":{},"limits":{}}}"#, "limits"),
-        (
-            r#"{"monitor":{"show_key_hints":true,"show_key_hints":true}}"#,
-            "show_key_hints",
-        ),
-        (r#"{"monitor":{"bell":true,"bell":true}}"#, "bell"),
-        (r#"{"client":{},"client":{}}"#, "client"),
+    for text in [
+        "[monitor]\n[monitor]",
+        "[monitor.limits]\n[monitor.limits]",
+        "[tui]\nshow_key_hints = true\nshow_key_hints = true",
+        "[client]\n[client]",
+        "future = 1\nfuture = 2",
     ] {
-        rejects(text, &format!("duplicate field `{field}`"));
+        assert!(
+            matches!(monitor(text), Err(ConfigError::Malformed(_))),
+            "{text}"
+        );
     }
 }
 
@@ -519,31 +511,30 @@ fn cfg01_duplicate_known_fields_are_errors() {
 /// entirely.
 #[test]
 fn cfg01_unknown_and_unrelated_settings_are_ignored() {
-    let text = r#"{
-        "future": null, "future": [1, {"x": null}],
-        "scrollback": {"max_rows": "many"}, "scrollback": null,
-        "client": {"other": null, "other": 2},
-        "monitor": {
-            "future": null, "future": "x",
-            "limits": {
-                "future": {"memory": null},
-                "memory": {"future_bytes": -1, "future_bytes": "x"},
-                "deadlines": {"later_ms": null},
-                "ui": {"theme": [], "theme": {}}
-            }
-        }
-    }"#;
+    let text = r#"
+        future = [1, { x = "y" }]
+        scrollback = { max_rows = "many" }
+        [client]
+        other = 2
+        [monitor]
+        future = "x"
+        [monitor.limits]
+        future = { memory = 1 }
+        memory = { future_bytes = -1 }
+        deadlines = { later_ms = "x" }
+        ui = { theme = [] }
+    "#;
     assert_eq!(effective(text), defaults());
 }
 
 /// The detail of the cross-field rule that refuses `settings`.
 fn refused(settings: &[(&str, Value)]) -> String {
-    invalid(&limits(settings).to_string())
+    invalid(&toml_text(&limits(settings)))
 }
 
 fn accepted(settings: &[(&str, Value)]) {
     assert_eq!(
-        effective(&limits(settings).to_string()),
+        effective(&toml_text(&limits(settings))),
         defaults_with(settings),
         "{settings:?}"
     );
@@ -631,17 +622,13 @@ fn cfg01_other_monitor_byte_budgets_fit_the_total() {
     }
 }
 
-/// CFG-01 (Contract; owner decision on #115, 2026-11-16): the toast queue
-/// holds a fixed three toasts, so `ui.toast_records` and `ui.toast_bytes` are
-/// no longer settings: like any unknown field they are ignored, whatever
-/// their type or value, even past every budget, and the effective
-/// configuration does not report them.
+/// #115 (owner decision on toast limits): `ui.toast_records` and
+/// `ui.toast_bytes` are no longer settings: like any unknown field they are
+/// ignored, whatever their type or value, even past every budget, and the
+/// effective configuration does not report them.
 #[test]
 fn cfg01_the_removed_toast_limits_are_ignored() {
-    let text = r#"{"monitor": {"limits": {"ui": {
-        "toast_records": null, "toast_records": 0,
-        "toast_bytes": "many", "toast_bytes": 18446744073709551615
-    }}}}"#;
+    let text = "[monitor.limits.ui]\ntoast_records = \"many\"\ntoast_bytes = 9223372036854775807";
     assert_eq!(effective(text), defaults());
     let reported = monitor(text).unwrap().to_string();
     assert!(!reported.contains("toast"), "{reported}");
@@ -655,7 +642,7 @@ fn cfg01_the_removed_toast_limits_are_ignored() {
 fn cfg01_daemon_owned_assembly_limits_are_outside_the_total() {
     accepted(&[at("payload.assembly_bytes", TOTAL + 1)]);
     accepted(&[
-        at("payload.assembly_bytes", u64::MAX),
+        at("payload.assembly_bytes", MAX64),
         at("payload.assembly_records", u64::from(u32::MAX)),
     ]);
 }
@@ -700,40 +687,45 @@ fn lim01_the_client_library_share_fits_the_client_budget() {
         )
     );
     let overflowing = [
-        ("memory.total_bytes", json!(u64::MAX)),
-        ("memory.client_bytes", json!(u64::MAX - 1)),
-        ("memory.queue_bytes_total", json!(u64::MAX)),
-        ("queues.event_bytes", json!(u64::MAX - 1)),
+        ("memory.total_bytes", json!(MAX64)),
+        ("memory.client_bytes", json!(MAX64 - 1)),
+        ("memory.queue_bytes_total", json!(MAX64)),
+        ("queues.event_bytes", json!(MAX64 - 1)),
     ];
+    let share = MAX64 - 1 + 262_144 + 1_048_576 + 1_048_576 + 65_536;
     assert!(refused(&overflowing).contains(&format!(
-        "its 1048576-byte instance allocation) and its 65536-byte clipboard copy ({}) may not exceed monitor.limits.memory.client_bytes ({})",
-        u64::MAX,
-        u64::MAX - 1
+        "its 1048576-byte instance allocation) and its 65536-byte clipboard copy ({share}) may not exceed monitor.limits.memory.client_bytes ({})",
+        MAX64 - 1
     )));
 }
 
+/// The largest event allowance a client's budget at its limit holds beside
+/// the default request queue, wire frame, library instance and clipboard
+/// copy.
+const LARGEST_EVENTS: u64 = MAX64 - 262_144 - 1_048_576 - 1_048_576 - 65_536;
+
 /// CFG-01 (Contract): each progress reserve sits inside its event allowance
-/// and leaves room for ordinary work, up to the native maximum.
+/// and leaves room for ordinary work, up to the largest allowance.
 #[test]
 fn cfg01_progress_reserves_leave_room_in_their_event_allowances() {
     // The largest event allowance, with nothing else in its way: every budget
     // that contains it at its maximum, and the smallest chunk and record.
     let largest_allowance = [
-        ("memory.total_bytes", json!(u64::MAX)),
-        ("memory.client_bytes", json!(u64::MAX)),
-        ("memory.queue_bytes_total", json!(u64::MAX)),
+        ("memory.total_bytes", json!(MAX64)),
+        ("memory.client_bytes", json!(MAX64)),
+        ("memory.queue_bytes_total", json!(MAX64)),
         ("transfer.chunk_bytes", json!(1)),
         ("payload.metadata_record_bytes", json!(1)),
-        ("queues.event_bytes", json!(u64::MAX)),
+        ("queues.event_bytes", json!(LARGEST_EVENTS)),
     ];
     let mut room = largest_allowance.to_vec();
-    room.push(("queues.progress_bytes", json!(u64::MAX - 1)));
+    room.push(("queues.progress_bytes", json!(LARGEST_EVENTS - 1)));
     accepted(&room);
     let mut full = largest_allowance.to_vec();
-    full.push(("queues.progress_bytes", json!(u64::MAX)));
-    assert!(refused(&full).contains(
-        "monitor.limits.queues.progress_bytes (18446744073709551615) must be less than monitor.limits.queues.event_bytes (18446744073709551615)"
-    ));
+    full.push(("queues.progress_bytes", json!(LARGEST_EVENTS)));
+    assert!(refused(&full).contains(&format!(
+        "monitor.limits.queues.progress_bytes ({LARGEST_EVENTS}) must be less than monitor.limits.queues.event_bytes ({LARGEST_EVENTS})"
+    )));
     accepted(&[("queues.progress_records", json!(1023))]);
     assert!(
         refused(&[("queues.progress_records", json!(1024))]).contains(
@@ -852,7 +844,7 @@ const WITH_PARSER: u64 = MODEL_AND_PAGE + 2_097_152;
 
 /// Whether the limits holding `settings` hold [`LARGEST`].
 fn hold(settings: &[(&str, Value)]) -> Result<(), ConfigError> {
-    let text = limits(settings).to_string();
+    let text = toml_text(&limits(settings));
     monitor(&text).unwrap().settings().limits.hold(LARGEST)
 }
 
@@ -948,66 +940,69 @@ fn cfg01_the_history_budget_holds_the_largest_recent_page() {
     );
 }
 
-/// INP-01 (Contract): the monitor shares the client bindings and their rules,
-/// refuses a null escape prefix, the only way to reach its actions, and
-/// accepts a null take-control key.
+/// INP-01 (Contract, amended by #619 and #644): the monitor shares the
+/// client bindings and their rules; neither key can be turned off, and one
+/// left out takes its default.
 #[test]
-fn inp01_the_monitor_needs_an_escape_prefix_but_not_a_take_control_key() {
-    assert_eq!(
-        invalid(r#"{"client":{"escape_prefix":null}}"#),
-        "client.escape_prefix may not be null for c2 monitor"
-    );
-    let config = monitor(r#"{"client":{"take_control_key":null}}"#).unwrap();
-    let mut expected = defaults();
-    set(&mut expected, "client.take_control_key", Value::Null);
-    assert_eq!(reported(&config), expected);
+fn inp01_the_monitor_shares_the_client_keys_and_neither_can_be_turned_off() {
     let config =
-        monitor(r#"{"client":{"escape_prefix":"Ctrl+[","take_control_key":"Ctrl+\\"}}"#).unwrap();
+        monitor("[client]\nescape_prefix = \"Ctrl+[\"\ntake_control_key = \"Ctrl+\\\\\"").unwrap();
     assert_eq!(config.escape_prefix().byte(), 0x1B);
+    assert_eq!(config.take_control_key().byte(), 0x1C);
+    let mut expected = defaults();
     set(&mut expected, "client.escape_prefix", json!("Ctrl+["));
     set(&mut expected, "client.take_control_key", json!("Ctrl+\\"));
     assert_eq!(reported(&config), expected);
     for (text, expected) in [
         (
-            r#"{"client":{"take_control_key":"Ctrl+["}}"#,
-            "take_control_key may not be Ctrl+[",
+            "client.take_control_key = \"Ctrl+[\"",
+            "client: take_control_key may not be Ctrl+[",
         ),
         (
-            r#"{"client":{"escape_prefix":"Ctrl+T"}}"#,
-            "escape_prefix and take_control_key are the same key",
+            "client = { escape_prefix = \"Ctrl+T\", take_control_key = \"ctrl+t\" }",
+            "client: escape_prefix and take_control_key are the same key",
         ),
         (
-            r#"{"client":{"escape_prefix":"Alt+x"}}"#,
-            r#"invalid key string "Alt+x""#,
+            "client.escape_prefix = \"Alt+x\"",
+            "client.escape_prefix: invalid key string \"Alt+x\"",
+        ),
+        (
+            "client.escape_prefix = false",
+            "client.escape_prefix: invalid type: boolean `false`, expected a string",
         ),
     ] {
-        rejects(text, expected);
+        assert_eq!(invalid(text), expected, "{text}");
     }
 }
 
-/// CFG-01 (Contract): `exec` validates the whole file, now including the
-/// `monitor` section, while `attach` still validates only `client`; neither
-/// refuses the null escape prefix that only the monitor needs.
+/// CFG-01 (Contract): `exec` validates the whole file, the `monitor` and
+/// `tui` sections included, while `attach` still validates only `client`.
 #[test]
 fn cfg01_exec_validates_the_monitor_section_and_attach_ignores_it() {
     for (text, expected) in [
-        (r#"{"monitor":{"bell":null}}"#, "expected a boolean"),
-        (r#"{"monitor":[]}"#, "expected a JSON object"),
         (
-            r#"{"monitor":{"limits":{"history":{"max_rows":199}}}}"#,
+            "monitor = []",
+            "monitor: invalid type: sequence, expected a table",
+        ),
+        (
+            "monitor.limits.history.max_rows = 199",
             "monitor.limits.history.max_rows must be an integer from 200 to 100000",
         ),
         (
-            r#"{"monitor":{"limits":{"retry":{"initial_ms":30001}}}}"#,
+            "monitor.limits.retry.initial_ms = 30001",
             "monitor.limits.retry.initial_ms (30001) may not exceed monitor.limits.retry.cap_ms (30000)",
         ),
         (
-            r#"{"monitor":{"show_key_hints":true,"show_key_hints":false}}"#,
-            "duplicate field `show_key_hints`",
+            "tui.show_key_hints = 1",
+            "tui.show_key_hints must be true or false",
+        ),
+        (
+            "[[tui.status_bar.items]]\nitem = \"status\"\nwidth = 0",
+            "tui.status_bar.items[1].width must be 1 to 65535 cells or \"1%\" to \"100%\"",
         ),
     ] {
         match ExecConfig::parse(text.as_bytes()) {
-            Err(ConfigError::Invalid(detail)) => assert!(detail.contains(expected), "{detail}"),
+            Err(ConfigError::Invalid(detail)) => assert_eq!(detail, expected),
             other => panic!("{text}: {other:?}"),
         }
         assert_eq!(
@@ -1015,20 +1010,20 @@ fn cfg01_exec_validates_the_monitor_section_and_attach_ignores_it() {
             AttachConfig::default()
         );
     }
-    let valid = r#"{"client":{"escape_prefix":null},"monitor":{"show_key_hints":false,"limits":{"history":{"max_rows":200}}}}"#;
+    let valid = "[client]\nescape_prefix = \"Ctrl+B\"\n[tui]\nshow_key_hints = false\n[monitor.limits.history]\nmax_rows = 200";
     assert_eq!(
         ExecConfig::parse(valid.as_bytes())
             .unwrap()
             .client
             .escape_prefix(),
-        None
+        ControlKey::from_name("Ctrl+B")
     );
     assert_eq!(
         AttachConfig::parse(valid.as_bytes())
             .unwrap()
             .client
             .escape_prefix(),
-        None
+        ControlKey::from_name("Ctrl+B")
     );
 }
 
@@ -1041,54 +1036,44 @@ fn home(name: &str) -> HomeLayout {
 }
 
 /// CFG-01 (Contract): the monitor's snapshot comes from the one read of
-/// `config.jsonc` in the climon2 home: a missing file means every default,
-/// a later edit changes nothing already read, and malformed JSONC is an
+/// `config.toml` in the climon2 home: a missing file means every default,
+/// a later edit changes nothing already read, and malformed TOML is an
 /// explicit error.
 #[test]
 fn cfg01_the_snapshot_is_one_read_of_the_home_configuration() {
     let home = home("snapshot");
     let missing = ConfigSource::read(&home).unwrap();
     assert_eq!(reported(&missing.monitor().unwrap()), defaults());
-    fs::write(home.config(), r#"{"monitor":{"show_key_hints":false}}"#).unwrap();
+    fs::write(home.config(), "tui.show_key_hints = false").unwrap();
     let source = ConfigSource::read(&home).unwrap();
-    fs::write(home.config(), r#"{"monitor":{"show_key_hints":null}}"#).unwrap();
-    assert!(!source.monitor().unwrap().settings().show_key_hints);
-    fs::write(home.config(), "{\"monitor\":").unwrap();
+    fs::write(home.config(), "tui.show_key_hints = 1").unwrap();
+    assert!(!source.monitor().unwrap().tui().show_key_hints);
+    fs::write(home.config(), "[monitor").unwrap();
     match ConfigSource::read(&home).unwrap().monitor() {
-        Err(ConfigError::Malformed(detail)) => assert!(detail.contains("EOF"), "{detail}"),
+        Err(ConfigError::Malformed(detail)) => {
+            assert!(detail.ends_with("at line 1, column 9"), "{detail}");
+        }
         other => panic!("{other:?}"),
     }
     fs::remove_dir_all(home.root()).unwrap();
 }
 
-/// The configuration guide's documented configuration: its first JSONC block.
+/// The configuration guide's documented configuration: its first TOML block.
 fn documented_configuration() -> &'static str {
     let guide = include_str!("../../../docs/for-humans/guide/configuration.md");
-    let block = guide.split_once("```jsonc\n").unwrap().1;
+    let block = guide.split_once("```toml\n").unwrap().1;
     block.split_once("\n```").unwrap().0
 }
 
-/// The documented JSONC as plain JSON: its line comments and trailing commas
-/// removed. The guide's strings hold no `//`.
-fn plain(jsonc: &str) -> Value {
-    let code: Vec<_> = jsonc
-        .lines()
-        .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
-        .collect();
-    let code = code.join("\n");
-    let mut json = String::new();
-    for (index, character) in code.char_indices() {
-        let next = code[index + 1..].trim_start().chars().next();
-        if character != ',' || !matches!(next, Some('}' | ']')) {
-            json.push(character);
-        }
-    }
-    serde_json::from_str(&json).unwrap()
+/// The documented TOML as JSON, to compare with the reported values.
+fn plain(documented: &str) -> Value {
+    serde_json::to_value(documented.parse::<toml::Table>().unwrap()).unwrap()
 }
 
-/// CFG-01 (Docs): the configuration guide spells out every client and monitor setting with
-/// its default, as JSONC that both `exec` and the monitor accept, and keeps
-/// the Escape and Alt warning on the line above `escape_prefix`.
+/// CFG-01 (Docs): the configuration guide spells out every client and
+/// monitor setting with its default, as TOML that both `exec` and the
+/// monitor accept, and keeps the Escape and Alt warning on the line above
+/// `escape_prefix`.
 #[test]
 fn cfg01_the_guide_documents_every_default_and_the_escape_warning() {
     let documented = documented_configuration();
@@ -1103,11 +1088,11 @@ fn cfg01_the_guide_documents_every_default_and_the_escape_warning() {
     let lines: Vec<_> = documented.lines().map(str::trim).collect();
     let prefix = lines
         .iter()
-        .position(|line| line.starts_with("\"escape_prefix\""))
+        .position(|line| line.starts_with("escape_prefix"))
         .unwrap();
     assert_eq!(
         lines[prefix - 1],
-        "// Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts."
+        "# Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts."
     );
 }
 
@@ -1196,8 +1181,8 @@ fn the_monitor_reads_its_library_discovery_and_scheduling_limits() {
         ("memory.history_bytes_per_session", json!(20_000_000)),
         ("ui.client_quantum_ms", json!(3)),
         ("ui.background_quantum_ms", json!(9)),
-    ])
-    .to_string();
+    ]);
+    let text = toml_text(&text);
     let config = monitor(&text).unwrap();
     let limits = &config.settings().limits;
     assert_eq!(
@@ -1271,8 +1256,5 @@ fn the_monitor_reads_its_library_discovery_and_scheduling_limits() {
         ),
         (12, 3, 9)
     );
-    assert_eq!(
-        config.take_control_key(),
-        Some(ControlKey::from_name("Ctrl+T").unwrap())
-    );
+    assert_eq!(config.take_control_key().to_string(), "T");
 }

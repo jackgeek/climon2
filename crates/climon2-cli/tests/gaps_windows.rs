@@ -21,8 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT,
-    hub::{Hub, escape, in_box, lists},
+    TIMEOUT, drawer,
+    hub::{Hub, LINKS, escape, hub_size, in_box, lists, names},
     pair::{RELAYED, RelayHome, host_name, links_file, says, times},
     remote::*,
 };
@@ -82,18 +82,20 @@ impl Cutting {
     }
 }
 
-/// Selects the one row titled `title` in `terminal`'s selector, until its
-/// top row names it.
+/// Selects the one row titled `title` in `terminal`'s large sessions
+/// drawer, until its top row names it. An Enter the drawer did not act on
+/// is tried again from a freshly opened drawer, closed with Escape first.
 fn chosen(terminal: &mut Terminal, title: &str) {
+    let open = |screen: &str| drawer::large(screen).is_some();
     for _ in 0..5 {
-        if terminal.screen().contains('╟') {
+        if open(&terminal.screen()) {
             escape(terminal);
-            hides(terminal, "╟");
+            drawer::wait_closed(terminal);
         }
         enter(terminal, title);
         let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
             let top = screen.lines().next().unwrap_or_default();
-            top.starts_with(title) && !screen.contains('╟')
+            names(top, title) && !open(screen)
         });
         if settled.is_ok() {
             return;
@@ -186,7 +188,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         lists(&mut monitor, &rows());
         for title in ["Beta", "Alpha"] {
             chosen(&mut monitor, title);
-            shows(&mut monitor, "SIZE 29 120");
+            shows(&mut monitor, &hub_size());
         }
         controlled_until(&relay, &alpha, true);
         controlled_until(&relay, &beta, true);
@@ -257,7 +259,7 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
         let mut monitor = hub.monitor(MODEL);
         lists(&mut monitor, &rows());
         chosen(&mut monitor, "Alpha");
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         let mut local = attach(&relay, &alpha);
         shows(&mut local, "SIZE 24 80");
         shows(&mut monitor, PLACEHOLDER);
@@ -318,9 +320,11 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     });
 }
 
-/// The table row whose cells are `cells`, padded as the dialog pads them.
+/// The table row whose cells are `cells`, padded as the dialog pads them
+/// on a hub monitor's host 300 wide: the dialog takes 80% of it, and its
+/// ADDRESS column what the others leave.
 fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 16, 28, 11];
+    let widths = [20, 12, 14, 171, 11];
     let padded: Vec<_> = cells
         .iter()
         .zip(widths)
@@ -331,7 +335,7 @@ fn table_row(cells: &[&str]) -> String {
 
 /// Waits until the links dialog's table row reads `cells`.
 fn row(monitor: &mut Terminal, cells: &[&str]) {
-    in_box(monitor, " Links ", &[&table_row(cells)]);
+    in_box(monitor, LINKS, &[&table_row(cells)]);
 }
 
 /// LOSS-08 at the Monitor and Pair layers (#477, item 11): with a minute's
@@ -358,9 +362,13 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         });
         hub.pair(&held.address().to_string(), held.pin());
         hub.ran(&["monitor", "edit", "stand-in", "--name", "held"]);
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.framed(MODEL);
+        // The links dialog does not open over the large sessions drawer
+        // the monitor starts with (KEY-04, #851).
+        escape(&mut monitor);
+        drawer::wait_closed(&mut monitor);
         monitor.send("\x1dl").unwrap();
-        in_box(&mut monitor, " Links ", &["p Pair"]);
+        in_box(&mut monitor, LINKS, &["P Pair"]);
         let proxied = proxy.address().to_string();
         row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
         row(&mut monitor, &["held", "On hold"]);
@@ -379,14 +387,14 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         relay.start_again();
         in_box(
             &mut monitor,
-            " Links ",
+            LINKS,
             &["link lost; redialling, next attempt in "],
         );
         monitor.send("e\t").unwrap();
         in_box(
             &mut monitor,
-            " Edit the relay ",
-            &[&format!("Address  {proxied}")],
+            LINKS,
+            &["Edit the relay", &format!("Address {proxied}")],
         );
         monitor.send("\x7f".repeat(proxied.len())).unwrap();
         let address = relay.listen().to_string();

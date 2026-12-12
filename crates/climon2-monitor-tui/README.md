@@ -27,10 +27,13 @@ It holds what belongs to a terminal and to no other device: checking that
 stdin and stdout are terminals, entering and releasing the host, decoding the
 host's input (the client escape prefix, key bindings, SGR mouse reports,
 bracketed pastes and focus reports) into the library's actions, the
-selector's navigation, the key introduction and its preference file, the
+sessions drawers (`src/drawer.rs`, `src/drawer/large.rs`, #857, #858), the key introduction, the preferences file
+(`src/preferences.rs`: `monitor-preferences.toml`, written with `toml_edit` so
+a user's comments and unknown fields stay, #849), the
 links dialog's table, forms and keys (`src/links/`, #512), where a
 toast sits and what it covers, painting with Ratatui at most `ui.fps` frames
-a second, writing the host attention reports, the bell and each clipboard
+a second, writing the host attention reports, the bell (unless the saved
+`bell` preference is off) and each clipboard
 copy's OSC 52 write (`src/clipboard.rs`, #476), the exit status,
 and the fail-stop when the library's verdict demands it.
 

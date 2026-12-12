@@ -4,12 +4,14 @@
 # commit, so another pull request with the same head (into another base) can
 # leave a failing check that isn't this one's. For each failed job it prints
 # the failing tests and each panic with the lines after it. Infrastructure
-# failures (a cancelled job, a runner never acquired) are rerun, at most 3
-# times per head. Failing tests go in a ledger, $COORD_DIR/ci-failures.tsv
+# failures (a runner lost or never acquired, a package mirror refusing apt)
+# are rerun, at most 3 times per head. A cancelled job is left alone: someone
+# cancelled it on purpose, so it is reported, never rerun (owner decision,
+# 2026-12-12). Failing tests go in a ledger, $COORD_DIR/ci-failures.tsv
 # (date, pr, job, test, first panic line, job id), which says where each
 # failed before.
 # Usage: ci-failure.sh [--dry-run] <pr>     (--dry-run reruns and records nothing)
-# Exit: 0 green, 1 a real failure, 2 only infra failures and rerun,
+# Exit: 0 green, 1 a real failure or a cancelled job, 2 only infra failures and rerun,
 #       3 still running or a workflow its files start has no run yet, 4 only infra failures but this head's reruns are used up.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -66,7 +68,7 @@ if grep -qE '\.md$|^docs/for-humans/|^\.github/workflows/docs\.yml$' <<< "$files
 fi
 if [ -n "$missing" ]; then echo "#$pr: CI not started, no run of$missing for this head"; exit 3; fi
 
-pending=0 real=0 infra_runs=""
+pending=0 real=0 held=0 infra_runs=""
 digest=""
 add() { digest+="$*"$'\n'; }
 for name in "${!latest[@]}"; do
@@ -86,8 +88,13 @@ for name in "${!latest[@]}"; do
       grep -qE '\.\.\. FAILED$' <<< "$log" \
         || why=$(grep -m1 -E '^E: Failed to fetch https?://[^ ]+ +(403|404|5[0-9][0-9])' <<< "$log" | cut -c1-160)
     fi
-    if [ -n "$why" ] || [ "$concl" = cancelled ]; then
-      add "infra: $jname (run $run, job $job): ${why:-cancelled}"
+    if [ -z "$why" ] && [ "$concl" = cancelled ]; then
+      held=$((held+1))
+      add "cancelled, left alone: $jname (run $run, job $job)"
+      continue
+    fi
+    if [ -n "$why" ]; then
+      add "infra: $jname (run $run, job $job): $why"
       infra_runs+="$run "
       continue
     fi
@@ -122,6 +129,10 @@ if [ $real -gt 0 ]; then
   exit 1
 fi
 [ $pending -gt 0 ] && { summary "CI running, $pending job(s) left"; exit 3; }
+if [ $held -gt 0 ]; then
+  summary "$held cancelled job(s) left alone: rerun or delete the run by hand"
+  exit 1
+fi
 [ -z "$infra_runs" ] && { summary "CI green"; exit 0; }
 used=$(awk -F'\t' -v p="$pr" -v s="$sha" '$2==p && $3==s' "$reruns" | wc -l)
 if [ "$state" != OPEN ]; then summary "infra only; not rerun, the pull request is $state"; exit 2; fi

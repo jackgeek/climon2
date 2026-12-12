@@ -23,15 +23,17 @@ use std::{
 };
 
 /// Monitor Open's families: required, then requested as optional. A hub
-/// monitor asks for the same across a link (#503).
+/// monitor asks for the same across a link (#503), `annotations-v1`
+/// included (#861, #862).
 pub const REQUIRED: [&str; 2] = ["daemon-wire-v1", "monitor-v1"];
-pub const OPTIONAL: [&str; 6] = [
+pub const OPTIONAL: [&str; 7] = [
     "title-v1",
     "status-v1",
     "notification-v1",
     "progress-v1",
     "focus-v1",
     "clipboard-v1",
+    "annotations-v1",
 ];
 
 /// What an instance is for.
@@ -174,8 +176,9 @@ fn first<E>(client: &Local<E>, role: Role) -> Result<(), String> {
 }
 
 /// Submits monitor Open (request 1): `daemon-wire-v1` and `monitor-v1`
-/// required, the title, status, notification, progress, focus and
-/// clipboard families optional. Submit copies everything before it returns.
+/// required, the title, status, notification, progress, focus, clipboard
+/// and annotations families optional. Submit copies everything before it
+/// returns.
 fn submit_open<E>(client: &Local<E>) -> Result<(), String> {
     let tokens = |names: &[&str]| -> Vec<Bytes> {
         names.iter().map(|name| bytes(name.as_bytes())).collect()
@@ -213,7 +216,7 @@ pub struct Environment<'a> {
     pub runtime: &'a Path,
     /// The client escape prefix.
     pub escape: ControlKey,
-    pub take_control: Option<ControlKey>,
+    pub take_control: Option<climon2_core::keys::TakeControlKey>,
     pub limits: native::Limits,
     /// The library log's filter.
     pub filter: &'a str,

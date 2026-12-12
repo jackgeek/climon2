@@ -149,6 +149,13 @@ impl Terminal {
         }
     }
 
+    /// How many bytes sent to this terminal are still unread by the
+    /// programs on it, as the terminal device itself reports: a test
+    /// polls it with `give_up::wait_for`.
+    pub fn unread_input(&self) -> io::Result<usize> {
+        unread(&self.device()?)
+    }
+
     /// Waits until exactly `count` bytes sent to this terminal are still unread
     /// by the programs on it, as the terminal device itself reports.
     pub fn wait_for_unread_input(&self, count: usize, timeout: Duration) -> io::Result<()> {

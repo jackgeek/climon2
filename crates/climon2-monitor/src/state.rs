@@ -1,0 +1,187 @@
+//! The closed state value each row, the selected session and the links
+//! dialog's STATE column carry beside their label (#848; the redesign's
+//! "Status as data" seam, #618): one of `ST-01` to `ST-20` of
+//! docs/for-humans/behaviour/session-status.md. The library decides the
+//! state and keeps the label's text; a consumer's theme maps the state to
+//! a colour and style, and never parses a label.
+
+/// A state a label shows, by its ID in the state table.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum SessionState {
+    /// ST-01, `Needs attention`.
+    NeedsAttention,
+    /// ST-02, `Acknowledged`.
+    Acknowledged,
+    /// ST-03, `Running`.
+    Running,
+    /// ST-04, `Idle`.
+    Idle,
+    /// ST-05, `Failed (exit <code>)`.
+    FailedExit,
+    /// ST-06, `Failed (signal <number>)`.
+    FailedSignal,
+    /// ST-07, `Succeeded`.
+    Succeeded,
+    /// ST-08, `Starting`.
+    Starting,
+    /// ST-09, `Awaiting resources`.
+    AwaitingResources,
+    /// ST-10, `Unavailable`.
+    Unavailable,
+    /// ST-11, `Disconnected`: the session's own connection was lost.
+    Disconnected,
+    /// ST-12, `Link lost`.
+    LinkLost,
+    /// ST-13, `On hold`.
+    OnHold,
+    /// ST-14, `Upgrade`.
+    Upgrade,
+    /// ST-15, `Disconnected`: its relay is not dialled. Same text as
+    /// ST-11, another state.
+    LinkDisconnected,
+    /// ST-16, `Dialling`.
+    Dialling,
+    /// ST-17, `Terminating`.
+    Terminating,
+    /// ST-18, `Removing`.
+    Removing,
+    /// ST-19, `Relay full`.
+    RelayFull,
+    /// ST-20, `Pair again`: only a relay in the links dialog shows it.
+    PairAgain,
+}
+
+impl SessionState {
+    /// Every state, in ID order.
+    pub const ALL: [Self; 20] = [
+        Self::NeedsAttention,
+        Self::Acknowledged,
+        Self::Running,
+        Self::Idle,
+        Self::FailedExit,
+        Self::FailedSignal,
+        Self::Succeeded,
+        Self::Starting,
+        Self::AwaitingResources,
+        Self::Unavailable,
+        Self::Disconnected,
+        Self::LinkLost,
+        Self::OnHold,
+        Self::Upgrade,
+        Self::LinkDisconnected,
+        Self::Dialling,
+        Self::Terminating,
+        Self::Removing,
+        Self::RelayFull,
+        Self::PairAgain,
+    ];
+
+    /// Its ID in the state table: `ST-01` to `ST-20`.
+    pub fn id(self) -> String {
+        let number = Self::ALL.iter().position(|state| *state == self);
+        format!("ST-{:02}", number.expect("every state is listed") + 1)
+    }
+
+    /// The text of its label: for the two failed states, the text before
+    /// the exact code or signal number.
+    pub(crate) fn text(self) -> &'static str {
+        TEXTS[self as usize]
+    }
+}
+
+/// Each state's label, or its prefix for the failed states, in the order
+/// of their IDs.
+const TEXTS: [&str; 20] = [
+    "Needs attention",
+    "Acknowledged",
+    "Running",
+    "Idle",
+    "Failed (exit ",
+    "Failed (signal ",
+    "Succeeded",
+    "Starting",
+    "Awaiting resources",
+    "Unavailable",
+    "Disconnected",
+    "Link lost",
+    "On hold",
+    "Upgrade",
+    "Disconnected",
+    "Dialling",
+    "Terminating",
+    "Removing",
+    "Relay full",
+    "Pair again",
+];
+
+/// Whether `label` is a label the state table gives `state`, written from
+/// the table rather than from [`SessionState::text`], so a test that reads
+/// rows checks each label against its state.
+#[cfg(test)]
+pub(crate) fn labels(state: SessionState, label: &str) -> bool {
+    let numbered = |start: &str| {
+        let number = label
+            .strip_prefix(start)
+            .and_then(|rest| rest.strip_suffix(')'));
+        number.is_some_and(|number| number.parse::<u32>().is_ok())
+    };
+    match state {
+        SessionState::FailedExit => numbered("Failed (exit "),
+        SessionState::FailedSignal => numbered("Failed (signal "),
+        _ => TABLE.contains(&(state, label)),
+    }
+}
+
+/// Each state's label in the state table, but the failed ones.
+#[cfg(test)]
+const TABLE: [(SessionState, &str); 18] = [
+    (SessionState::NeedsAttention, "Needs attention"),
+    (SessionState::Acknowledged, "Acknowledged"),
+    (SessionState::Running, "Running"),
+    (SessionState::Idle, "Idle"),
+    (SessionState::Succeeded, "Succeeded"),
+    (SessionState::Starting, "Starting"),
+    (SessionState::AwaitingResources, "Awaiting resources"),
+    (SessionState::Unavailable, "Unavailable"),
+    (SessionState::Disconnected, "Disconnected"),
+    (SessionState::LinkLost, "Link lost"),
+    (SessionState::OnHold, "On hold"),
+    (SessionState::Upgrade, "Upgrade"),
+    (SessionState::LinkDisconnected, "Disconnected"),
+    (SessionState::Dialling, "Dialling"),
+    (SessionState::Terminating, "Terminating"),
+    (SessionState::Removing, "Removing"),
+    (SessionState::RelayFull, "Relay full"),
+    (SessionState::PairAgain, "Pair again"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::{SessionState, labels};
+
+    /// Every state's own text is a label the table gives it.
+    #[test]
+    fn each_states_text_is_its_label() {
+        for state in SessionState::ALL {
+            let text = state.text();
+            let label = match state {
+                SessionState::FailedExit | SessionState::FailedSignal => format!("{text}2)"),
+                _ => text.to_owned(),
+            };
+            assert!(labels(state, &label), "{state:?} {label:?}");
+        }
+        assert!(!labels(SessionState::Running, "Idle"));
+        assert!(!labels(SessionState::FailedExit, "Failed (exit x)"));
+        assert!(!labels(SessionState::FailedExit, "Failed (signal 9)"));
+        assert!(!labels(SessionState::FailedSignal, "Failed (signal 9"));
+    }
+
+    /// Every state has its own ID, in table order.
+    #[test]
+    fn each_state_has_its_id() {
+        let ids: Vec<_> = SessionState::ALL.iter().map(|state| state.id()).collect();
+        let wanted: Vec<_> = (1..=20).map(|number| format!("ST-{number:02}")).collect();
+        assert_eq!(ids, wanted);
+        assert_eq!(SessionState::PairAgain.id(), "ST-20");
+    }
+}

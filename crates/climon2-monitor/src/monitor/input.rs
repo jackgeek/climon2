@@ -9,7 +9,7 @@ impl Monitor {
     /// "Target changes"). A consumer's modal owns a paste it covers: one
     /// covered part-way is cut.
     pub(super) fn paste(&mut self, part: Part, consumer: &dyn Consumer) {
-        if consumer.covered() {
+        if !consumer.presence().painted() {
             return self.cut(None);
         }
         let taking = self.taking(consumer);

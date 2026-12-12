@@ -457,7 +457,13 @@ const HEADLESS: &[(&str, &[&str])] = &[
     ("climon2-embed", &["tracing"]),
     (
         "climon2-monitor",
-        &["fuzzy-matcher", "time", "tracing", "unicode-width"],
+        &[
+            "fuzzy-matcher",
+            "time",
+            "toml_edit",
+            "tracing",
+            "unicode-width",
+        ],
     ),
 ];
 

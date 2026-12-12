@@ -378,6 +378,8 @@ impl Terminal {
             | Request::Acknowledge(authority) => {
                 self.held.is_some_and(|held| held.authority == authority)
             }
+            // Its answer goes to the session's annotations, never here.
+            Request::Annotate(_) => false,
         }
     }
 

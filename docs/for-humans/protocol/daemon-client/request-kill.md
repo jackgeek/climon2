@@ -44,7 +44,7 @@ Revision/capability/state/resource/I/O/cleanup/internal failures use
 [explicit errors](README.md#errors-and-bounded-delivery).
 Loss is not proof of rejection or completion. No optional fields/defaults or
 unknown members; malformed records/IDs are fatal.
-The [agreed lifecycle](../../behaviour/monitor/lifecycle.md#selector-delete-terminate-and-remove)
+The [agreed lifecycle](../../behaviour/monitor/lifecycle.md#sessions-drawer-delete-terminate-and-remove)
 adds a default-Cancel selector modal pinned to immutable
 [session ID](../../../../GLOSSARY.md#protocol-and-plugin-concepts), not another wire
 Kill. Confirmed removal waits for authoritative termination, then local

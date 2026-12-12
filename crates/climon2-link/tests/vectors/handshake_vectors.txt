@@ -153,7 +153,7 @@ relay_unit_2
 # pages' examples. `hub_draw_1` and `hub_draw_2` are the hub monitor's two
 # draws in order, `relay_draw_1` and `relay_draw_2` the relay's. Each Hello
 # is one unit on stream 0: the hub monitor's is the Hello page's example, the
-# relay's is `2.5.1`, `forge`, 4,096 and a monitor instance of 16 zero bytes.
+# relay's is `2.5.1`, `forge`, 16,384 and a monitor instance of 16 zero bytes.
 [connection]
 hub_static
     1111111111111111111111111111111111111111111111111111111111111111
@@ -262,8 +262,8 @@ hub_hello
     e3a3
 relay_hello
     0040e6982ecf89dfa7e01df5711b247671047543dc18dceb6dff807585c96b39
-    9416f26a386a4049defecf49b90010c879d0c4b1f1d8c10ecdee3a172f3ef3e7
-    dd2b
+    c416f26a386a4049defecf49b90010c879d0790651c942ca6467a4fe2e217a22
+    647c
 
 # The connection above, except that the hub monitor sends this encapsulation
 # key: its own with the first coefficient set to 4095, above the modulus.

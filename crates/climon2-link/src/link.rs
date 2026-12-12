@@ -716,6 +716,12 @@ impl HubRun {
         }
     }
 
+    pub(crate) fn violate(&mut self, stream: u32) {
+        if let HubStage::Talking(conversation) = &mut self.stage {
+            conversation.violated(stream);
+        }
+    }
+
     pub(crate) fn quiet(&self) -> Option<Duration> {
         match &self.stage {
             HubStage::Talking(conversation) => conversation.quiet(),
@@ -986,7 +992,7 @@ mod tests {
     const NOW: Time = Time::since_start(Duration::from_secs(1));
 
     fn hello() -> Hello {
-        Hello::new("1.0.0", "relay", 4096).expect("a valid Hello")
+        Hello::new("1.0.0", "relay", 16_384).expect("a valid Hello")
     }
 
     /// A hub monitor's conversation whose next unit has `counter`. Its own

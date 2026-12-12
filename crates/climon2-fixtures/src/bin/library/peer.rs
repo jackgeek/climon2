@@ -15,10 +15,12 @@
 //!   `"hold"`;
 //! - `open` and `leave`: the actions after the library's Open, and after
 //!   each Leave; `leaves`, a list of action lists, overrides `leave` for the
-//!   first Leaves in turn; `input`, `resize`, `acquire`, `ready` and
+//!   first Leaves in turn, as `<kind>_each` does for any other request
+//!   kind; `input`, `resize`, `acquire`, `ready` and
 //!   `focus`: the actions after each of those requests (#94); `viewing` and
 //!   `acknowledge` after Set viewing and Acknowledge (#95); `break` after a
-//!   Break (#326); `kill`: the actions after a Kill (#96);
+//!   Break (#326); `set_annotations` after a Set annotations (#607);
+//!   `kill`: the actions after a Kill (#96);
 //! - `auxiliary`: a script of its own (its `hello` and actions) for a
 //!   second connection, accepted once the first one is and served beside
 //!   it, as a Kill on an opened instance needs (#96); the report has its
@@ -342,6 +344,7 @@ impl Serving {
                 0x38 => "kill",
                 0x39 => "focus",
                 0x3a => "break",
+                0x3b => "set_annotations",
                 _ => "other",
             };
             let body: Value = serde_json::from_slice(frame.body())
@@ -365,13 +368,15 @@ impl Serving {
     /// script lists one.
     fn actions(&self, kind: &str) -> Value {
         let received = self.received.lock().unwrap();
-        let leaves = received
+        let count = received
             .iter()
-            .filter(|frame| frame["kind"] == "leave")
+            .filter(|frame| frame["kind"] == kind)
             .count();
-        let own = (kind == "leave")
-            .then(|| self.script["leaves"].get(leaves.saturating_sub(1)).cloned())
-            .flatten();
+        let each = match kind {
+            "leave" => "leaves".to_owned(),
+            kind => format!("{kind}_each"),
+        };
+        let own = self.script[each].get(count.saturating_sub(1)).cloned();
         own.unwrap_or_else(|| self.script[kind].clone())
     }
 

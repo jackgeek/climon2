@@ -8,7 +8,7 @@ use super::{
 use climon2_core::{
     SessionId,
     diagnostics::Filter,
-    keys::{ClientSettings, ControlKey},
+    keys::{ClientSettings, ControlKey, TakeControlKey},
     native::{self, Bytes},
 };
 use climon2_platform::native_path;
@@ -190,19 +190,28 @@ unsafe fn optional_path(log: native::OptionalPath) -> Result<Option<PathBuf>, Fa
 
 fn settings(settings: native::Settings) -> Result<ClientSettings, Failure> {
     let invalid = invalid("settings must hold valid, distinct client keys");
-    let escape = key(settings.escape_enabled, settings.escape_byte).ok_or(invalid)?;
-    let take_control = key(settings.take_control_enabled, settings.take_control_byte);
+    let escape = key(
+        settings.escape_enabled,
+        settings.escape_byte,
+        ControlKey::from_byte,
+    );
+    let escape = escape.ok_or(invalid)?;
+    let take_control = key(
+        settings.take_control_enabled,
+        settings.take_control_byte,
+        TakeControlKey::from_byte,
+    );
     let take_control = take_control.ok_or(invalid)?;
     require(settings.reserved == 0, invalid)?;
     ClientSettings::new(escape, take_control).map_err(|_| invalid)
 }
 
-/// An enabled key's control byte; a disabled key's byte must be zero.
-/// `None` is an invalid key.
-fn key(enabled: u8, byte: u8) -> Option<Option<ControlKey>> {
+/// An enabled key's byte, as `read` reads one; a disabled key's byte must
+/// be zero. `None` is an invalid key.
+fn key<K>(enabled: u8, byte: u8, read: fn(u8) -> Option<K>) -> Option<Option<K>> {
     match enabled {
         0 => (byte == 0).then_some(None),
-        1 => ControlKey::from_byte(byte).map(Some),
+        1 => read(byte).map(Some),
         _ => None,
     }
 }

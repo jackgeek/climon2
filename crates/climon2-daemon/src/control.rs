@@ -523,6 +523,11 @@ impl Control {
         self.grants.sizes.session
     }
 
+    /// Whether the session's termination is committed.
+    pub fn terminating(&self) -> bool {
+        matches!(self.stage, Stage::Terminating(_))
+    }
+
     pub fn snapshot(&self) -> State {
         match &self.stage {
             Stage::Open(open) => open.snapshot(),

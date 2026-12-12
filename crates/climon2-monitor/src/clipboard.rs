@@ -56,16 +56,6 @@ fn bytes(bytes: native::Bytes) -> Vec<u8> {
     unsafe { std::slice::from_raw_parts(bytes.data, bytes.length as usize) }.to_vec()
 }
 
-/// Where a copy's session is when its report arrives.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Placement {
-    /// Selected and shown, with no session list over it.
-    OnScreen,
-    /// The session list's highlighted row.
-    Highlighted,
-    Elsewhere,
-}
-
 /// The toast a report raises: its first line, and the line under it, if
 /// any.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -75,42 +65,23 @@ pub(crate) struct Offered {
 }
 
 /// The monitor's clipboard: each session's held copy.
+#[derive(Default)]
 pub(crate) struct Clipboard {
     held: BTreeMap<SessionAt, Box<[u8]>>,
-    /// How the prefix reads in a hint (`Ctrl+]`).
-    prefix: String,
-    hints: bool,
 }
 
 impl Clipboard {
-    pub(crate) fn new(prefix: &str, hints: bool) -> Self {
-        Self {
-            held: BTreeMap::new(),
-            prefix: prefix.to_owned(),
-            hints,
-        }
-    }
-
-    /// `id`, labelled `label` and placed at `placement`, reported `copy`:
-    /// it holds a copy and says so, or says a too-large one cannot be
+    /// `id`, labelled `label`, reported `copy`: it holds a copy and says
+    /// so, with no key hint (#851), or says a too-large one cannot be
     /// offered. A remote session's copies are held like a local one's: its
     /// relay is never trusted with the user's clipboard (#517).
-    pub(crate) fn offer(
-        &mut self,
-        id: &SessionAt,
-        copy: Copy,
-        label: &str,
-        placement: Placement,
-    ) -> Offered {
+    pub(crate) fn offer(&mut self, id: &SessionAt, copy: Copy, label: &str) -> Offered {
         match copy {
             Copy::Text(text) => {
                 tracing::info!(session = %id, bytes = text.len(), "copy offered");
                 let label = format!("{label}: copied {}", size(text.len()));
                 self.held.insert(id.clone(), text);
-                Offered {
-                    label,
-                    hint: self.hints.then(|| self.sending(placement)),
-                }
+                Offered { label, hint: None }
             }
             Copy::TooLarge => {
                 tracing::info!(session = %id, "copy too large to offer");
@@ -119,15 +90,6 @@ impl Clipboard {
                     hint: self.held.contains_key(id).then(|| PREVIOUS.to_owned()),
                 }
             }
-        }
-    }
-
-    /// How to send a copy from a session at `placement`.
-    fn sending(&self, placement: Placement) -> String {
-        let prefix = &self.prefix;
-        match placement {
-            Placement::Elsewhere => format!("select it and press {prefix} then c"),
-            _ => format!("{prefix} then c sends it to your clipboard"),
         }
     }
 
@@ -183,8 +145,8 @@ mod tests {
         Copy::Text(bytes.into())
     }
 
-    fn offering(hints: bool) -> Clipboard {
-        Clipboard::new("Ctrl+]", hints)
+    fn offering() -> Clipboard {
+        Clipboard::default()
     }
 
     fn toast(label: &str, hint: Option<&str>) -> Offered {
@@ -198,9 +160,9 @@ mod tests {
     /// copied, every time; a session that holds none sends nothing.
     #[test]
     fn a_held_copy_is_sent_exactly_each_time() {
-        let mut clipboard = offering(true);
+        let mut clipboard = offering();
         assert_eq!(clipboard.send(&id(1)), None);
-        clipboard.offer(&id(1), text(b"Hello"), "a", Placement::OnScreen);
+        clipboard.offer(&id(1), text(b"Hello"), "a");
         assert_eq!(clipboard.send(&id(1)), sent(b"Hello"));
         assert_eq!(clipboard.send(&id(1)), sent(b"Hello"));
         assert_eq!(clipboard.send(&id(2)), None);
@@ -212,64 +174,54 @@ mod tests {
     /// report replaces nothing; a removed session's copy is gone.
     #[test]
     fn each_session_holds_its_last_copy_until_it_is_removed() {
-        let mut clipboard = offering(true);
-        let other = Placement::Elsewhere;
-        clipboard.offer(&id(1), text(b"\x00\xff"), "a", other);
-        clipboard.offer(&id(2), text(b"two"), "b", other);
-        clipboard.offer(&id(1), text(b"one"), "a", other);
-        clipboard.offer(&id(1), Copy::TooLarge, "a", other);
+        let mut clipboard = offering();
+        clipboard.offer(&id(1), text(b"\x00\xff"), "a");
+        clipboard.offer(&id(2), text(b"two"), "b");
+        clipboard.offer(&id(1), text(b"one"), "a");
+        clipboard.offer(&id(1), Copy::TooLarge, "a");
         assert_eq!(clipboard.send(&id(1)), sent(b"one"));
         assert_eq!(clipboard.send(&id(2)), sent(b"two"));
         clipboard.forget(&id(1));
         assert_eq!(clipboard.send(&id(1)), None);
         assert!(clipboard.send(&id(2)).is_some());
-        clipboard.offer(&id(3), Copy::TooLarge, "c", other);
+        clipboard.offer(&id(3), Copy::TooLarge, "c");
         assert_eq!(clipboard.send(&id(3)), None);
     }
 
     /// #476 items 5 and 7 (pure; owner decision, 2026-11-29, the toast
-    /// wording): a copy's toast names the session and the size, never the
-    /// text, and says how to send it: with prefix+c from the active
-    /// session, on screen or highlighted, or by selecting another one
-    /// first. A too-large report says so, and that the previous copy is
-    /// still available only when one is. With key hints off the key hints
-    /// go; the previous copy's note stays.
+    /// wording; #851: the copy toasts' key hints go): a copy's toast names
+    /// the session and the size, never the text. A too-large report says
+    /// so, and that the previous copy is still available only when one is.
     #[test]
     fn toasts_name_the_session_and_size_never_the_text() {
-        let mut clipboard = offering(true);
-        let sending = "Ctrl+] then c sends it to your clipboard";
+        let mut clipboard = offering();
         assert_eq!(
-            clipboard.offer(&id(1), text(b"secret"), "Copilot", Placement::OnScreen),
-            toast("Copilot: copied 6 B", Some(sending))
+            clipboard.offer(&id(1), text(b"secret"), "Copilot"),
+            toast("Copilot: copied 6 B", None)
         );
-        assert_eq!(
-            clipboard.offer(&id(4), text(b"secret"), "Copilot", Placement::Highlighted),
-            toast("Copilot: copied 6 B", Some(sending))
-        );
-        let selecting = "select it and press Ctrl+] then c";
         let large = vec![b'x'; 1_229];
         assert_eq!(
-            clipboard.offer(&id(2), text(&large), "Claude", Placement::Elsewhere),
-            toast("Claude: copied 1.2 KiB", Some(selecting))
+            clipboard.offer(&id(2), text(&large), "Claude"),
+            toast("Claude: copied 1.2 KiB", None)
         );
         let too_large = "Claude: copy too large to offer (over 64 KiB)";
         let previous = "the previous copy is still available";
         assert_eq!(
-            clipboard.offer(&id(2), Copy::TooLarge, "Claude", Placement::Elsewhere),
+            clipboard.offer(&id(2), Copy::TooLarge, "Claude"),
             toast(too_large, Some(previous))
         );
         assert_eq!(
-            clipboard.offer(&id(3), Copy::TooLarge, "Claude", Placement::OnScreen),
+            clipboard.offer(&id(3), Copy::TooLarge, "Claude"),
             toast(too_large, None)
         );
-        let mut quiet = offering(false);
+        let mut quiet = offering();
         let largest = vec![b'x'; 65_536];
         assert_eq!(
-            quiet.offer(&id(1), text(&largest), "a", Placement::OnScreen),
+            quiet.offer(&id(1), text(&largest), "a"),
             toast("a: copied 64 KiB", None)
         );
         assert_eq!(
-            quiet.offer(&id(1), Copy::TooLarge, "a", Placement::OnScreen),
+            quiet.offer(&id(1), Copy::TooLarge, "a"),
             toast("a: copy too large to offer (over 64 KiB)", Some(previous))
         );
     }
@@ -343,13 +295,10 @@ mod tests {
     fn a_remote_copy_is_held_and_offered_like_a_local_one() {
         let relay = climon2_link::PublicKey::from_bytes([1; 32]);
         let remote = SessionAt::remote(relay, id(1).id);
-        let mut clipboard = offering(true);
+        let mut clipboard = offering();
         assert_eq!(
-            clipboard.offer(&remote, text(b"Hi"), "a on yak", Placement::OnScreen),
-            toast(
-                "a on yak: copied 2 B",
-                Some("Ctrl+] then c sends it to your clipboard")
-            )
+            clipboard.offer(&remote, text(b"Hi"), "a on yak"),
+            toast("a on yak: copied 2 B", None)
         );
         assert_eq!(clipboard.send(&remote), sent(b"Hi"));
         assert_eq!(clipboard.send(&id(1)), None, "a local session is another");

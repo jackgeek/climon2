@@ -3,17 +3,37 @@
 //! keeps the rules that belong to no device. The set has no wildcard
 //! member and is not `non_exhaustive`, so a consumer that matches on it
 //! fails its build when a member is added.
-use crate::machine::SessionAt;
+use crate::{annotations::Change as Annotation, machine::SessionAt, toast::Kind};
 use climon2_link::{Pin, PublicKey};
 
 /// One action, by what it acts on: which row is chosen, what drives the
-/// selected session, or what the user looks at.
+/// selected session, what the user looks at, a relay's link, the toasts,
+/// or a session's annotations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Action {
     Choose(Choice),
     Drive(Drive),
     Look(Look),
     Link(Linking),
+    /// Saves the fields the change names of this session's annotations
+    /// (#861): any monitor may, controlling it or not. An
+    /// [`Event::Annotations`](crate::Event::Annotations) says what it came
+    /// to, at once when they cannot be set now.
+    Annotate(SessionAt, Annotation),
+}
+
+/// What its consumer asks of the toast queue (#859).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Toasting {
+    /// Dismisses the shown toast.
+    Dismiss,
+    /// A toast of this kind about no session, saying the text: a notice,
+    /// the first-run toast or `Bell on`. One the same as a toast queued or
+    /// shown is dropped.
+    Notice(Kind, String),
+    /// A layout change left the shown toast no room or no clear spot: it
+    /// is erased, and shows again in full later without a second bell.
+    Requeue,
 }
 
 /// Which row is chosen, or removed.
@@ -53,13 +73,13 @@ pub enum Drive {
 }
 
 /// What the user looks at.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Look {
     /// Scrolls the selected session's history by rows, back when
     /// positive.
     Scroll(isize),
-    /// Dismisses the shown toast.
-    Dismiss,
+    /// Asks the toast queue: a dismissal, a notice or a requeue.
+    Toast(Toasting),
     /// Acknowledges the selected session's attention once it is viewed.
     Acknowledge,
 }

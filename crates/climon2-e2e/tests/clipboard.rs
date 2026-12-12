@@ -2,10 +2,10 @@
 //! session's OSC 52 writes never reach a host by themselves. Direct attach
 //! (`c2 exec` and `c2 attach`) strips them and has no way to accept one,
 //! and the monitor toasts each copy and writes one to the host only on
-//! prefix+c. No setting lets a copy through: pass-through was removed. The
-//! host is the test terminal, which records each clipboard store it was
-//! asked for. Nothing here needs a test hook, so every test also runs
-//! against a release archive.
+//! the copy command (Ctrl+Y). No setting lets a copy through: pass-through
+//! was removed. The host is the test terminal, which records each clipboard
+//! store it was asked for. Nothing here needs a test hook, so every test also
+//! runs against a release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -107,8 +107,8 @@ const PATIENT: [&str; 5] = [
 fn configure(package: &Package, client: Value) {
     let home = package.isolation.climon2_home();
     fs::write(
-        home.join("monitor-preferences.json"),
-        "{\"version\":1,\"suppress_key_introduction\":true}\n",
+        home.join("monitor-preferences.toml"),
+        "version = 1\nfirst_run_hint_shown = true\nchrome = false\n",
     )
     .unwrap();
     let deadlines: serde_json::Map<String, Value> = PATIENT
@@ -116,7 +116,7 @@ fn configure(package: &Package, client: Value) {
         .map(|name| ((*name).to_owned(), json!(60_000)))
         .collect();
     let config = json!({ "client": client, "monitor": { "limits": { "deadlines": deadlines } } });
-    fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
+    fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
 }
 
 /// A kept session titled `title`, holding its status at Running with a
@@ -200,7 +200,7 @@ fn monitor_with_two(package: &Package) -> Terminal {
     let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
     copying(package, "Alpha");
     copying(package, "Beta");
-    terminal.send("\x1ds").unwrap();
+    terminal.send("\x1dg").unwrap();
     terminal
         .wait_for_screen(TIMEOUT, |screen| {
             let listed = |label| {
@@ -255,7 +255,7 @@ fn on_screen(terminal: &mut Terminal) -> (&'static str, &'static str) {
     terminal.send("\x1b\x1b[I").unwrap();
     let controlled = |screen: &str, label: &str| {
         let top = screen.lines().next().unwrap_or_default();
-        top.starts_with(label) && top.contains("Controlling") && !screen.contains('║')
+        top.starts_with(label) && top.contains("Controlling") && !support::drawer::any(screen)
     };
     terminal
         .wait_for_screen(TIMEOUT, |screen| {
@@ -269,69 +269,66 @@ fn on_screen(terminal: &mut Terminal) -> (&'static str, &'static str) {
     }
 }
 
-/// #476 acceptance (Monitor, against real daemons): a copy from a session
-/// that is not selected raises a toast naming the session and the size,
-/// never the text, and nothing reaches the host clipboard until prefix+c,
-/// which does nothing while the session on screen holds no copy. Prefix+c
-/// over the session list sends the highlighted session's copy, as one
-/// OSC 52 write the host stores, and says so. A newer copy replaces the
-/// session's own, another session's copy does not, a too-large report keeps
-/// the previous copy and says so, and pressing prefix+c twice copies twice;
-/// it copies over the key introduction and the Delete confirmation too, and
-/// Enter on the confirmation's focused Cancel then deletes nothing.
+/// CLP-01 (Monitor, against real daemons; #476, amended by #851): a copy
+/// from a session that is not selected raises a toast naming the session
+/// and the size, never the text, and nothing reaches the host clipboard
+/// until the copy command, `Ctrl+Y`, which does nothing while the session
+/// on screen holds no copy and nothing over the session list. Once the
+/// copying session is selected it sends its copy, as one OSC 52 write the
+/// host stores, and says so. A newer copy replaces the session's own,
+/// another session's copy does not, a too-large report keeps the previous
+/// copy and says so, and pressing `Ctrl+Y` twice copies twice; over the key
+/// bindings screen and the Delete confirmation it does nothing (KEY-04), and
+/// Enter on the confirmation's focused Cancel then deletes nothing. Each
+/// write that did nothing would have come before the next store.
 #[test]
-fn the_monitor_offers_each_copy_and_writes_one_only_on_prefix_c() {
+fn the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key() {
     let package = Package::new();
     configure(&package, json!({}));
     let mut terminal = monitor_with_two(&package);
     let (shown, other) = on_screen(&mut terminal);
     print(&package, other, &osc52(b"Hello"));
     let copied = format!("{other}: copied 5 B");
-    shows(
-        &mut terminal,
-        &[&copied, "select it and press Ctrl+] then c"],
-    );
-    terminal.send("\x1dc").unwrap();
-    terminal.send(format!("\x1ds{other}")).unwrap();
-    terminal.send("\x1dc").unwrap();
+    shows(&mut terminal, &[&copied]);
+    terminal.send("\x19").unwrap();
+    terminal.send(format!("\x1dg{other}")).unwrap();
+    terminal.send("\x19").unwrap();
+    chosen(&mut terminal, other);
+    terminal.send("\x19").unwrap();
     stores_are(&terminal, &["Hello"]);
     shows(&mut terminal, &["Sent to your terminal's clipboard"]);
-    chosen(&mut terminal, other);
     print(&package, shown, &osc52(b"World"));
     print(&package, other, &osc52(b"Newer"));
-    shows(
-        &mut terminal,
-        &[&copied, "Ctrl+] then c sends it to your clipboard"],
-    );
+    shows(&mut terminal, &[&copied]);
     print(&package, other, &osc52(&[b'x'; 65_537]));
     let too_large = format!("{other}: copy too large to offer (over 64 KiB)");
     shows(
         &mut terminal,
         &[&too_large, "the previous copy is still available"],
     );
-    terminal.send("\x1dc").unwrap();
-    terminal.send("\x1dc").unwrap();
+    terminal.send("\x19").unwrap();
+    terminal.send("\x19").unwrap();
     stores_are(&terminal, &["Hello", "Newer", "Newer"]);
     terminal.send("\x1d?").unwrap();
-    shows(&mut terminal, &["Continue (Enter)"]);
-    terminal.send("\x1dc").unwrap();
-    stores_are(&terminal, &["Hello", "Newer", "Newer", "Newer"]);
-    terminal.send("\r").unwrap();
-    terminal.send(format!("\x1ds{other}\x1b[3~")).unwrap();
+    shows(&mut terminal, &[" key bindings "]);
+    terminal.send("\x19").unwrap();
+    terminal.send("\x1b\x1b[I").unwrap();
+    terminal.send(format!("\x1dg{other}\x1b[3~")).unwrap();
     shows(&mut terminal, &["Delete session", "[ Cancel ]"]);
-    terminal.send("\x1dc").unwrap();
-    stores_are(&terminal, &["Hello", "Newer", "Newer", "Newer", "Newer"]);
+    terminal.send("\x19").unwrap();
     terminal.send("\r").unwrap();
     terminal
         .wait_for_screen(TIMEOUT, |screen| !screen.contains("Delete session"))
         .unwrap();
+    terminal.send("\x1b\x1b[I\x19").unwrap();
+    stores_are(&terminal, &["Hello", "Newer", "Newer", "Newer"]);
     let screen = terminal.screen();
     for text in ["Hello", "World", "Newer"] {
         assert!(!screen.contains(text), "{text} drawn:\n{screen}");
     }
     terminal.send("\x1dx").unwrap();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
-    assert_eq!(stores(&terminal).len(), 5);
+    assert_eq!(stores(&terminal).len(), 4);
     finish(&package);
     package.assert_clean();
 }
@@ -363,7 +360,8 @@ fn a_retired_passthrough_setting_leaves_direct_attach_stripping_copies() {
 /// #476 (owner decision, 2026-11-30: pass-through is removed): under a
 /// config file still holding `client.clipboard` `"passthrough"`, the
 /// session on screen's copy is held and toasted like any other, and reaches
-/// the host only on prefix+c; another session's copy is offered too.
+/// the host only on the copy command; another session's copy is offered
+/// too.
 #[test]
 fn a_retired_passthrough_setting_still_offers_the_session_on_screen() {
     let package = Package::new();
@@ -372,19 +370,13 @@ fn a_retired_passthrough_setting_still_offers_the_session_on_screen() {
     let (shown, other) = on_screen(&mut terminal);
     print(&package, shown, &osc52(b"Shown"));
     let copied = format!("{shown}: copied 5 B");
-    shows(
-        &mut terminal,
-        &[&copied, "Ctrl+] then c sends it to your clipboard"],
-    );
+    shows(&mut terminal, &[&copied]);
     assert_eq!(stores(&terminal), Vec::<String>::new());
-    terminal.send("\x1dc").unwrap();
+    terminal.send("\x19").unwrap();
     stores_are(&terminal, &["Shown"]);
     print(&package, other, &osc52(b"Hidden"));
     let copied = format!("{other}: copied 6 B");
-    shows(
-        &mut terminal,
-        &[&copied, "select it and press Ctrl+] then c"],
-    );
+    shows(&mut terminal, &[&copied]);
     assert_eq!(stores(&terminal), [stored("Shown")]);
     terminal.send("\x1dx").unwrap();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
