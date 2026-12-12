@@ -207,6 +207,9 @@ fn log_03_refusals_are_recorded_once_and_cut_accept_and_forget_each_once() {
 
     relay.press("c");
     relay.wait_for(" On hold");
+    // The hub monitor has heard the cut before it is asked to leave: one
+    // asked first would judge the departure of a client the cut ended.
+    says(&second, "monitor", "why=\"cut\"", 1);
     relay.press("a");
     relay.wait_for(" accepting links");
     leave(two);
@@ -415,6 +418,8 @@ fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
         assert!(closed[0].ends_with(&counted), "{closed:?}");
         of(&relay.package, "relay", "relay link counters", monitor, 1);
     }
+    // Both hub monitors have heard the cut before they are asked to leave.
+    says(&hub, "monitor", "why=\"cut\"", 2);
     leave(first);
     leave(third);
     finish(&relay.package);
