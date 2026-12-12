@@ -2094,7 +2094,7 @@ mod tests {
     fn adv_06_a_session_too_long_for_the_hub_monitor_is_not_advertised() {
         let relay = running();
         let (own, _) = relay.pair(relay.mint(), "laptop");
-        let long = "x".repeat(5000);
+        let long = "x".repeat(20_000);
         let first = vec![
             Heard::Found(live(1, "vim")),
             Heard::Passed { complete: false },
@@ -2104,7 +2104,7 @@ mod tests {
             Heard::Found(live(2, &long)),
             Heard::Found(live(3, "top")),
         ];
-        let advertised = relay.advertised_within(own, 4096, vec![(first, 2), (grown, 2)]);
+        let advertised = relay.advertised_within(own, 16_384, vec![(first, 2), (grown, 2)]);
         assert_eq!(session(&advertised[0]), id(1).bytes());
         assert_eq!(advertised[1], Advertisement::SnapshotComplete);
         assert_eq!(advertised[2], Advertisement::Withdrawn(id(1).bytes()));

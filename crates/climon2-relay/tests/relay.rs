@@ -735,8 +735,8 @@ fn lim_08_invalid_relay_limits_are_a_start_failure() {
             "relay.limits.deadlines.leave_ms: invalid type: string \"soon\", expected u32",
         ),
         (
-            "payload.wire_frame_bytes = 4095",
-            "relay.limits.payload.wire_frame_bytes (4095) must be at least 4096",
+            "payload.wire_frame_bytes = 16383",
+            "relay.limits.payload.wire_frame_bytes (16383) must be at least 16384",
         ),
     ] {
         let home = Isolation::new();
