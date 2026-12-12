@@ -47,14 +47,17 @@ impl SessionsDrawer {
         if let Some(large) = &self.large {
             return large.render(look, place, buffer);
         }
-        self.small(look, place, buffer);
+        if self.open {
+            self.drawn(look, place, buffer);
+        }
         None
     }
 
-    /// Draws the open small drawer in `place`.
-    fn small(&self, look: &Look<'_>, place: Place, buffer: &mut Buffer) {
+    /// Draws the small drawer in `place`, open or not: a closed drawer is
+    /// drawn as it slides out (#860).
+    pub(crate) fn drawn(&self, look: &Look<'_>, place: Place, buffer: &mut Buffer) {
         let area = place.area;
-        if !self.open || area.is_empty() {
+        if area.is_empty() {
             return;
         }
         Clear.render(area, buffer);

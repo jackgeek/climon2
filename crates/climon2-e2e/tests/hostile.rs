@@ -16,7 +16,7 @@ use support::{
     Package, TIMEOUT,
     hostile::{Heard, HostileRelay, Plan},
     kill_session,
-    pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, pair_piped, rename, rows},
+    pair::{RelayHome, framed_monitor_with, kept, leave, lists, pair, pair_piped, rename, rows},
     played::*,
     type_until,
 };
@@ -30,8 +30,8 @@ fn paired(hub: &Package, relay: &HostileRelay) -> String {
 }
 
 /// The packaged hub monitor, redialling a lost link soon.
-fn hub_monitor(hub: &Package) -> Terminal {
-    hub_monitor_with(
+fn framed_monitor(hub: &Package) -> Terminal {
+    framed_monitor_with(
         hub,
         serde_json::json!({"limits": {"retry": {"initial_ms": 200}}}),
     )
@@ -89,7 +89,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     );
     assert_eq!(controls(&reported), Vec::<char>::new(), "{reported:?}");
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(
         &mut monitor,
         &[
@@ -116,13 +116,13 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
     monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    let listed = "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELEAS…";
+    let listed = "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELE…";
     shows(&mut monitor, listed);
     monitor.send("\x1b[3~").unwrap();
     shows(&mut monitor, &format!("Forget {NAME_SHOWN}?"));
     // Each bare Escape is taken once a focus report follows it.
     monitor.send("\x1b\x1b[I\x1b\x1b[I").unwrap();
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !screen.contains("╭─ links ");
     monitor.wait_for_screen(TIMEOUT, closed).unwrap();
     assert_eq!(monitor.title(), None);
     assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
@@ -222,7 +222,7 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
     paired(&hub, &relay);
     rename(&hub, &["yak", "evil"]);
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
     lists(
@@ -288,7 +288,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     paired(&hub, &relay);
     rename(&hub, &["yak", "evil"]);
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     let all: [&[&str]; 4] = [
         &["Idle", "local", LOCAL_COMMAND],
         &["Idle", "yak", RELAYED],
@@ -351,7 +351,7 @@ fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
         "retry": {"initial_ms": 200},
         "deadlines": {"shutdown_ms": 2000}
     }});
-    let mut monitor = hub_monitor_with(&hub, limits);
+    let mut monitor = framed_monitor_with(&hub, limits);
     lists(&mut monitor, &[&["Needs attention", "evil", "withheld"]]);
 
     monitor.send("\x1dx").unwrap();
@@ -409,7 +409,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
         }],
     );
     paired(&hub, &relay);
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(&mut monitor, &[&["evil", "copier"]]);
     monitor.send("\x1b").unwrap();
     let toasted = |screen: &str| screen.contains("copier on evil: cop");

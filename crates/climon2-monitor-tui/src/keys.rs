@@ -26,19 +26,18 @@ pub(crate) fn offered(command: Command) -> bool {
         | ConsumerCommand::SendPrefix
         | ConsumerCommand::Chrome
         | ConsumerCommand::HideDrawers
-        | ConsumerCommand::Bell => true,
-        // The annotations drawer (#861), and the relay commands from the
-        // palette (#863).
-        ConsumerCommand::Annotations
-        | ConsumerCommand::Rename
-        | ConsumerCommand::Colour
-        | ConsumerCommand::Note
-        | ConsumerCommand::RevertField
+        | ConsumerCommand::Bell
         | ConsumerCommand::Pair
         | ConsumerCommand::Edit
         | ConsumerCommand::Disconnect
         | ConsumerCommand::Reconnect
-        | ConsumerCommand::Forget => false,
+        | ConsumerCommand::Forget => true,
+        // The annotations drawer (#861).
+        ConsumerCommand::Annotations
+        | ConsumerCommand::Rename
+        | ConsumerCommand::Colour
+        | ConsumerCommand::Note
+        | ConsumerCommand::RevertField => false,
     }
 }
 

@@ -441,12 +441,23 @@ pub enum Modal {
 
 /// What a consumer tells the library of itself when it asks about a
 /// command: the modal element open, if any, whether the sessions drawer has
-/// focus, and the row it highlights.
+/// focus, the row it highlights, and the links dialog's highlighted relay.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Context {
     pub modal: Option<Modal>,
     pub drawer_focused: bool,
     pub highlighted: Option<SessionAt>,
+    /// The relay the links dialog highlights while it is open, which a
+    /// relay command acts on (links-dialog.md, "Relay commands").
+    pub relay: Option<HighlightedRelay>,
+}
+
+/// The links dialog's highlighted relay: its key, and which link actions
+/// apply to it now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HighlightedRelay {
+    pub relay: crate::PublicKey,
+    pub offers: crate::Offers,
 }
 
 /// Why a command cannot run now.
@@ -460,15 +471,25 @@ pub enum Unavailable {
     InLinksDialogOnly,
     /// The selected session does not show the placeholder.
     NoPlaceholder,
+    /// A relay command that acts on a relay, with none highlighted.
+    NoRelay,
+    /// Disconnect relay, on a relay that is not dialled.
+    NotDialled,
+    /// Reconnect relay, on a relay that is neither disconnected by its
+    /// user nor waiting to be dialled again.
+    NothingToReconnect,
 }
 
 /// Each reason's text, in [`Unavailable`]'s order.
-const REASONS: [&str; 5] = [
+const REASONS: [&str; 8] = [
     "No session selected",
     "Not while this is open",
     "Only in the annotations drawer",
-    "Only in the links dialog",
+    "Open the links dialog first",
     "You already have control",
+    "No relay highlighted",
+    "The relay is not dialled",
+    "The relay is already dialled",
 ];
 
 impl fmt::Display for Unavailable {
@@ -507,7 +528,23 @@ pub(crate) fn availability(
         return Err(Unavailable::Covered);
     }
     within(command, context.modal)?;
+    relayed(command, context.relay)?;
     targeted(command, target(context, situation.selected), situation)
+}
+
+/// Whether a relay command applies to the highlighted `relay`: pair
+/// always, edit and forget to any relay, disconnect to one that is dialled
+/// and reconnect to one disconnected or waiting to be dialled again.
+fn relayed(command: Command, relay: Option<HighlightedRelay>) -> Result<(), Unavailable> {
+    let C(relayed @ (K::Edit | K::Forget | K::Disconnect | K::Reconnect)) = command else {
+        return Ok(());
+    };
+    let offers = relay.ok_or(Unavailable::NoRelay)?.offers;
+    match relayed {
+        K::Disconnect => failed(!offers.disconnect, Unavailable::NotDialled),
+        K::Reconnect => failed(!offers.reconnect, Unavailable::NothingToReconnect),
+        _ => Ok(()),
+    }
 }
 
 /// Whether `command` can act on `target`: a session command needs one,
@@ -605,7 +642,19 @@ mod tests {
                 } else {
                     Err(Unavailable::Covered)
                 };
-                let result = check(command, &open(modal), Some(&selected));
+                let every = crate::Offers {
+                    disconnect: true,
+                    reconnect: true,
+                    pair_again: false,
+                };
+                let context = Context {
+                    relay: Some(HighlightedRelay {
+                        relay: crate::PublicKey::from_bytes([1; 32]),
+                        offers: every,
+                    }),
+                    ..open(modal)
+                };
+                let result = check(command, &context, Some(&selected));
                 assert_eq!(result, expected, "{modal:?} {}", command.id());
             }
         }
@@ -662,8 +711,10 @@ mod tests {
         ] {
             let refused = check(command, &outside, Some(&selected));
             assert_eq!(refused, Err(Unavailable::InLinksDialogOnly));
-            assert_eq!(refused.unwrap_err().to_string(), "Only in the links dialog");
-            assert_eq!(check(command, &open(Modal::LinksDialog), None), Ok(()));
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                "Open the links dialog first"
+            );
         }
         let revert = check(C(K::RevertField), &outside, Some(&selected));
         assert_eq!(revert, Err(Unavailable::InAnnotationsDrawerOnly));
@@ -679,5 +730,63 @@ mod tests {
         assert_eq!(held.unwrap_err().to_string(), "You already have control");
         assert_eq!(check(take, &outside, Some(&at(9))), Ok(()));
         assert_eq!(Unavailable::Covered.to_string(), "Not while this is open");
+    }
+
+    /// LNK-03 (pure supplement): in the links dialog Pair relay applies
+    /// with or without a relay; Edit and Forget need one highlighted;
+    /// Disconnect needs it dialled and Reconnect needs it disconnected or
+    /// waiting, each otherwise unavailable with why.
+    #[test]
+    fn lnk_03_a_relay_command_that_does_not_apply_says_why() {
+        use crate::Offers;
+        let dialog = |offers: Option<Offers>| Context {
+            relay: offers.map(|offers| HighlightedRelay {
+                relay: crate::PublicKey::from_bytes([1; 32]),
+                offers,
+            }),
+            ..open(Modal::LinksDialog)
+        };
+        let dialled = Offers {
+            disconnect: true,
+            ..Offers::default()
+        };
+        let waiting = Offers {
+            reconnect: true,
+            ..Offers::default()
+        };
+        let reasons = |context: &Context| {
+            [K::Pair, K::Edit, K::Forget, K::Disconnect, K::Reconnect]
+                .map(|command| check(C(command), context, None).err())
+        };
+        let none = Some(Unavailable::NoRelay);
+        assert_eq!(reasons(&dialog(None)), [None, none, none, none, none]);
+        let not_dialled = Some(Unavailable::NotDialled);
+        let dialled_already = Some(Unavailable::NothingToReconnect);
+        assert_eq!(
+            reasons(&dialog(Some(dialled))),
+            [None, None, None, None, dialled_already]
+        );
+        assert_eq!(
+            reasons(&dialog(Some(waiting))),
+            [None, None, None, not_dialled, None]
+        );
+        assert_eq!(
+            reasons(&dialog(Some(Offers::default()))),
+            [None, None, None, not_dialled, dialled_already]
+        );
+        let texts = [
+            Unavailable::NoRelay,
+            Unavailable::NotDialled,
+            Unavailable::NothingToReconnect,
+        ]
+        .map(|reason| reason.to_string());
+        assert_eq!(
+            texts,
+            [
+                "No relay highlighted",
+                "The relay is not dialled",
+                "The relay is already dialled"
+            ]
+        );
     }
 }

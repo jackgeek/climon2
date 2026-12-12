@@ -28,8 +28,12 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 /// those labels whole.
 pub const HUB_ROWS: u16 = 30;
 pub const HUB_COLS: u16 = 300;
-/// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "version = 1\nfirst_run_hint_shown = true\nchrome = false\n";
+/// The preference file a release writes once Don't show again is checked,
+/// with chrome off, or on for a framed hub monitor.
+const SUPPRESSED: [&str; 2] = [
+    "version = 1\nfirst_run_hint_shown = true\nchrome = false\n",
+    "version = 1\nfirst_run_hint_shown = true\n",
+];
 
 /// Pairs `hub` with `relay`, as `c2 monitor pair` does.
 pub fn pair(hub: &Package, relay: &mut RelayHome) {
@@ -60,8 +64,9 @@ pub fn disconnect(hub: &Package, index: usize, disconnected: bool) {
     fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
 }
 
-/// The packaged hub monitor in a terminal of its own, without its key
-/// introduction or key hints, with its large sessions drawer open.
+/// The packaged hub monitor in a terminal of its own, without its
+/// first-run toast, with chrome and key hints off, and with its large
+/// sessions drawer open.
 pub fn hub_monitor(hub: &Package) -> Terminal {
     hub_monitor_with(hub, serde_json::json!({}))
 }
@@ -71,20 +76,44 @@ pub fn hub_monitor_with(hub: &Package, monitor: Value) -> Terminal {
     hub_monitor_in(hub, monitor, &[])
 }
 
+/// [`hub_monitor`] with chrome and key hints on, so the links dialog has
+/// its frame and key bar and a test can find them (#863).
+pub fn framed_monitor(hub: &Package) -> Terminal {
+    framed_monitor_in(hub, serde_json::json!({}), &[])
+}
+
+/// [`framed_monitor`] with the `monitor` section `monitor` adds.
+pub fn framed_monitor_with(hub: &Package, monitor: Value) -> Terminal {
+    framed_monitor_in(hub, monitor, &[])
+}
+
+/// [`hub_monitor_in`] with chrome on.
+pub fn framed_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
+    spawn_hub(hub, monitor, env, true)
+}
+
 /// How long a hub monitor here lets its clients take to shut down, unless a test
 /// sets `limits.deadlines.shutdown_ms` itself: the default is ten seconds, which a
 /// loaded machine can pass with nothing wrong, and the monitor then exits 125.
 const SHUTDOWN_MS: u32 = 300_000;
 
 /// [`hub_monitor_with`], its process given the environment `env` adds.
-pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -> Terminal {
+pub fn hub_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
+    spawn_hub(hub, monitor, env, false)
+}
+
+/// A hub monitor as [`hub_monitor_in`] starts it, with chrome and key
+/// hints on if `chrome`.
+fn spawn_hub(hub: &Package, mut monitor: Value, env: &[(&str, &str)], chrome: bool) -> Terminal {
     let home = hub.isolation.climon2_home();
-    fs::write(home.join("monitor-preferences.toml"), SUPPRESSED).unwrap();
+    let preferences = SUPPRESSED[usize::from(chrome)];
+    fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
     let shutdown = &mut monitor["limits"]["deadlines"]["shutdown_ms"];
     if shutdown.is_null() {
         *shutdown = Value::from(SHUTDOWN_MS);
     }
-    let config = serde_json::json!({ "monitor": monitor, "tui": { "show_key_hints": false } });
+    let tui = serde_json::json!({ "show_key_hints": chrome });
+    let config = serde_json::json!({ "monitor": monitor, "tui": tui });
     fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");

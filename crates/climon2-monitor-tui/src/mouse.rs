@@ -110,8 +110,8 @@ impl Mouse {
     }
 }
 
-/// What a report means to the monitor's own overlays (#113): the selector
-/// takes left clicks and wheel notches.
+/// What a report means to the monitor's own overlays (#113): the large
+/// sessions drawer takes left clicks and wheel notches.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Gesture {
     /// The left button went down.

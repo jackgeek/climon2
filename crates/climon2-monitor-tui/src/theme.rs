@@ -63,6 +63,14 @@ impl Theme {
             .add_modifier(modifier)
     }
 
+    /// A separator line, `drawer.separator`: bright black, or the default
+    /// foreground once the host shows bright black unreadable
+    /// (chrome.md, "The contrast check").
+    pub(crate) fn separator(self) -> Style {
+        let colour = [BRIGHT_BLACK, Color::Reset][usize::from(self.muted)];
+        Style::new().fg(self.colour(colour))
+    }
+
     /// The command palette's matched letters, `palette.match`: yellow and
     /// bold (docs/tui/colours.md, "Theme settings").
     pub(crate) fn palette_match(self) -> Style {

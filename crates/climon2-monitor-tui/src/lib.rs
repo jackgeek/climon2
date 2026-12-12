@@ -255,7 +255,8 @@ impl Device {
     /// What the library is told of this interface when it asks about a
     /// command (#851): the modal element open, uppermost first. While the
     /// sessions drawer has the focus, small or large, session commands act
-    /// on its highlighted row (KEY-05).
+    /// on its highlighted row (KEY-05). The links dialog's relay is added
+    /// where the relays are known ([`Interface::now`]).
     fn context(&self) -> Context {
         let modal = if self.deleting.is_some() {
             Some(Modal::Confirmation)
@@ -269,6 +270,7 @@ impl Device {
             modal,
             drawer_focused,
             highlighted: self.drawer.highlight().filter(|_| drawer_focused).cloned(),
+            relay: None,
         }
     }
 
@@ -285,6 +287,15 @@ impl Device {
 
     /// The screen gives the small sessions drawer the columns it takes now.
     fn resessioned(&mut self) {
+        let now = Instant::now();
+        self.screen.sessions_at(self.drawer.committed(), now);
+    }
+
+    /// [`Device::resessioned`] at once, without a slide: the large
+    /// drawer's moves are not animated yet (DRW-11's large drawer, a
+    /// follow-up to #858), so the session's narrowing and widening around
+    /// it are immediate too.
+    fn resessioned_at_once(&mut self) {
         self.screen.sessions(self.drawer.committed());
     }
 
