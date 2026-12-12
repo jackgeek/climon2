@@ -6,6 +6,7 @@ use screen::Spot;
 impl Interface {
     /// Routes one host read; a lone Escape that ends it then goes at once
     /// to a session taking input, while a modal waits for the next byte.
+    /// A resize the read caused goes after everything typed (#929).
     pub(super) fn input(&mut self, bytes: &[u8]) -> io::Result<Option<Ending>> {
         let routed = self.router.read(bytes);
         let ending = self.route(routed)?;
@@ -13,6 +14,7 @@ impl Interface {
             let released = self.router.release();
             self.route(released.into_iter().collect())?;
         }
+        self.read_resized();
         self.context = self.context();
         Ok(ending)
     }
@@ -254,6 +256,17 @@ impl Interface {
         taking.filter(|_| !self.device.drawer.is_focused())
     }
 
+    /// The session gets the area this read's commands left it, once the
+    /// read's keys and pastes are submitted: the restoration a resize
+    /// brings would refuse keys sent after it (#929). Every command that
+    /// changes the session's area sets [`Interface::resize`] instead of
+    /// resizing at once.
+    fn read_resized(&mut self) {
+        if mem::take(&mut self.resize) {
+            self.ask(library::Action::Drive(Drive::Resize));
+        }
+    }
+
     /// Submits the application bytes gathered so far to the target they
     /// were encoded for, under its current authority.
     fn submit(&mut self, typed: &mut Vec<u8>) {
@@ -334,7 +347,8 @@ impl Interface {
     }
 
     /// Turns chrome or hidden drawers on or off, saves it, and resizes the
-    /// selected session to the area that leaves it (CHR-03, CHR-04);
+    /// selected session to the area that leaves it after the read's keys
+    /// (CHR-03, CHR-04, #929);
     /// chrome toggled while the drawers are hidden says so (#859).
     fn toggle(&mut self, switch: preferences::Switch) {
         let chrome = self.device.chrome();
@@ -345,7 +359,7 @@ impl Interface {
         self.choose(preferences::Choice::Switch(switch, on));
         let chrome = self.device.chrome();
         self.device.screen.chrome_at(chrome, Instant::now());
-        self.ask(library::Action::Drive(Drive::Resize));
+        self.resize = true;
         if switch == preferences::Switch::Chrome {
             self.chrome_toggled();
         }
