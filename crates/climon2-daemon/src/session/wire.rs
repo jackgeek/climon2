@@ -44,27 +44,26 @@ const EMPTY_INPUT: &str = "Input carries no bytes";
 const CLEANUP_INCOMPLETE: &str = "the session's termination or cleanup did not complete";
 
 /// What hello advertises: only the families this daemon implements, Break's
-/// only where its platform has Ctrl+Break (#326).
+/// only where its platform has Ctrl+Break (#326), less any it withholds
+/// (#943).
 pub(super) fn advertisement() -> Advertisement {
     let limits = FrameLimits {
         max_request_frame_bytes: frame_limit(),
         max_server_frame_bytes: frame_limit(),
     };
-    Advertisement::new(
-        [
-            Family::MonitorV1,
-            Family::TitleV1,
-            Family::StatusV1,
-            Family::NotificationV1,
-            Family::ProgressV1,
-            Family::FocusV1,
-            Family::ClipboardV1,
-            Family::AnnotationsV1,
-        ]
-        .into_iter()
-        .chain(crate::pty::BREAK),
-        limits,
-    )
+    let families = [
+        Family::MonitorV1,
+        Family::TitleV1,
+        Family::StatusV1,
+        Family::NotificationV1,
+        Family::ProgressV1,
+        Family::FocusV1,
+        Family::ClipboardV1,
+        Family::AnnotationsV1,
+    ]
+    .into_iter()
+    .chain(crate::pty::BREAK);
+    Advertisement::new(crate::withheld::offered(families), limits)
 }
 
 /// A revision-1 connection after its successful Open: the families it

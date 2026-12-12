@@ -4,17 +4,19 @@
 //! `annotations-v1` because Stream opened lists it, reads the values the
 //! relay forwards, and saves each field as Set annotations, which the
 //! session's daemon stores for every monitor. Expectations come from the
-//! links acceptance rows STR-08, STR-09, LOSS-10 and LIM-14 and the
-//! annotations editor specification.
+//! links acceptance rows STR-08, STR-09, STR-10, LOSS-10 and LIM-14 and
+//! the annotations editor specification.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
 mod support;
 
+use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_test_term::{Terminal, give_up};
 use support::{
     Package,
-    pair::{hub_monitor, hub_monitor_with, leave, lists},
+    library::install_second_release,
+    pair::{RelayHome, hub_monitor, hub_monitor_with, leave, lists, pair, rename},
     remote::*,
 };
 
@@ -135,6 +137,73 @@ fn str_08_a_remote_sessions_annotations_are_read_and_saved() {
     leave(monitor);
     local.send("\x1dx").unwrap();
     local.wait_exit(support::TIMEOUT).unwrap();
+    finish(&relay.package);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// STR-10 (Monitor, Pair, Fault; AN4-5): behind the relay runs a session
+/// of the second-release fixture, whose daemon does not offer
+/// `annotations-v1`, as a release from before the family. Its client does
+/// not select the family, so the hub monitor's editor is read-only with
+/// the daemon's reason and no reason of the relay's own, shows no value it
+/// was never sent, and takes no typing.
+#[test]
+fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
+    let hub = Package::new();
+    // Installed before the relay starts, which would otherwise restart
+    // into it (#509).
+    let mut relay = RelayHome::start_private_after(|package| {
+        let current = package.executable_home().join("current");
+        let named = std::fs::read(&current).unwrap();
+        install_second_release(package);
+        std::fs::write(&current, &named).unwrap();
+    });
+    // Titled with the release its daemon serves, which proves it the
+    // fixture's.
+    let script = concat!(
+        "printf '\\033]7501;state=working\\033\\\\'; ",
+        "printf '\\033]2;Vintage %s\\007' \"${CLIMON2_SECOND_RELEASE_DAEMON:-none}\"; ",
+        "until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do sleep 0.05; done",
+    );
+    let cli = format!("{SECOND}/climon2-cli");
+    let output = support::scripted(
+        &relay.package,
+        &cli,
+        &["exec", "--detached", "/bin/bash", "-c", script],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
+    let mut monitor = hub_monitor(&hub);
+    selected(&mut monitor, &format!("Vintage {SECOND}"));
+
+    monitor.send("\x1dr").unwrap();
+    waits(&monitor, "read-only with the daemon's reason", |screen| {
+        screen.contains("Colour")
+            && screen.contains("This session's daemon cannot store a name, colour or note.")
+    });
+    let screen = monitor.screen();
+    assert!(!screen.contains("Not connected"), "{screen}");
+    assert!(!screen.to_lowercase().contains("relay"), "{screen}");
+    assert!(!screen.contains('•'), "{screen}");
+    let colour = screen.lines().find(|line| line.contains("Colour")).unwrap();
+    assert!(colour.contains("none"), "{screen}");
+    monitor.send("typed").unwrap();
+    monitor.send(ESCAPE).unwrap();
+    waits(&monitor, "closed", |screen| {
+        row(screen, 0).contains("Vintage") && !screen.contains("Colour")
+    });
+    // Reopened after the typing was read: nothing was taken or saved.
+    monitor.send("\x1dr").unwrap();
+    waits(&monitor, "read-only again", |screen| {
+        screen.contains("Colour") && screen.contains("daemon cannot store")
+    });
+    let screen = monitor.screen();
+    assert!(!screen.contains("typed"), "{screen}");
+    monitor.send(ESCAPE).unwrap();
+
+    leave(monitor);
     finish(&relay.package);
     relay.stop();
     hub.assert_clean();
