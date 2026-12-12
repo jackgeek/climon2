@@ -146,9 +146,6 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     top_row(&mut terminal, "Direct", "Ctrl+P: commands");
     terminal.send("\x07").unwrap();
     listed_then_closed(&mut terminal);
-    // Closing widens Alpha again, and keys wait until the restoration that
-    // brings is ready (#858).
-    top_row(&mut terminal, "Direct", "Ctrl+P: commands");
     terminal.send("\x1d\x07").unwrap();
     received(&package, b"\x07a\x07");
     terminal.send("\x1dx").unwrap();

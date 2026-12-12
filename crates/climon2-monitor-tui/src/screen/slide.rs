@@ -220,7 +220,8 @@ impl super::Screen {
         sliding: bool,
         top: u16,
     ) -> Option<crate::drawer::Place> {
-        let open = (self.left() > 0).then(|| drawer.shown(self.size.cols));
+        let placed = drawer.is_large() || self.left() > 0;
+        let open = placed.then(|| drawer.shown(self.size.cols));
         let width = if sliding {
             self.drawer_slide.full()
         } else {

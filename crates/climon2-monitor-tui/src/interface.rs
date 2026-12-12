@@ -39,11 +39,6 @@ pub(super) struct Interface {
     /// The error slot's notice last raised as a toast while the drawers
     /// are hidden (CHR-05).
     said: Option<String>,
-    /// Whether the large sessions drawer closed back to hidden during this
-    /// read: the session is resized once the read's keys are submitted,
-    /// so a key after Escape in the same read reaches it before the
-    /// restoration the resize brings (INP-02, #858).
-    widen: bool,
     /// The relays and the store notice as the link toasts last heard them
     /// (LNK-08).
     watch: links::Watch,
@@ -187,7 +182,6 @@ impl Interface {
             query_clock,
             asked,
             said: None,
-            widen: false,
             watch: links::Watch::default(),
         };
         let screen = &mut interface.device.screen;

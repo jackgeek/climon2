@@ -131,13 +131,14 @@ full rules are in the
 |---|---|---|---|
 | Hidden | None | | |
 | Small | **Shrinks** it: the session is narrowed and its text reflows | No | No |
-| Large | **Covers** it: the session keeps its small-drawer width | Yes | Yes |
+| Large | **Covers** it: the session keeps the width it had | Yes | Yes |
 
-The large drawer keeps the small state's reflow, so moving between small and
-large never resizes the session. Opening large from hidden first narrows the
-session to its small-drawer width, then covers the rest. Choosing a session in
-the large drawer returns the drawer to the state it came from, small or hidden;
-returning to hidden widens the session again.
+The large drawer never resizes the session. Opened from small it keeps the
+small state's reflow, so moving between small and large leaves the session as
+it was; opened from hidden it covers the full-width session without narrowing
+it, since a modal drawer hides the session anyway. Choosing a session in the
+large drawer returns the drawer to the state it came from, small or hidden,
+again without resizing the session.
 
 The drawer runs from just below the status drawer (or the status bar) to the
 bottom of the host, or from just below the annotations editor while it is

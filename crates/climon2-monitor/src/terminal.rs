@@ -126,8 +126,6 @@ struct Held {
     live: bool,
     /// The desire last sent in this period, if any.
     resized: Option<TerminalSize>,
-    /// Typed input sent in this period and not yet answered.
-    typing: usize,
 }
 
 impl Held {
@@ -280,7 +278,6 @@ impl Terminal {
             phase: Phase::Granted,
             live: false,
             resized: None,
-            typing: 0,
         });
     }
 
@@ -349,7 +346,6 @@ impl Terminal {
     fn answered(&mut self, request: Request, answer: Result<(), String>) {
         let current = self.current(&request);
         self.settled(&request);
-        self.untyped(&request);
         match (answer, current) {
             (Ok(()), _) => self.accepted(&request),
             (Err(error), true) => self.error = Some(refusal(&request, error)),
@@ -365,13 +361,6 @@ impl Terminal {
             Request::Focus(..) => self.focused.unanswered = false,
             Request::Viewing(..) => self.viewed.unanswered = false,
             _ => {}
-        }
-    }
-
-    /// Answered typed input is no longer unanswered ([`Terminal::typed`]).
-    fn untyped(&mut self, request: &Request) {
-        if let (Request::Input(..), Some(held)) = (request, self.held.as_mut()) {
-            held.typing = held.typing.saturating_sub(1);
         }
     }
 
@@ -490,26 +479,11 @@ impl Terminal {
         }
     }
 
-    /// Typed input went under the held authority: until it is answered,
-    /// no Resize goes ([`Terminal::resize`]).
-    pub(crate) fn typed(&mut self) {
-        if let Some(held) = self.held.as_mut() {
-            held.typing += 1;
-        }
-    }
-
     /// The Resize to submit for `desire`, while this is the selected
     /// controller and the host has room: once per period and desire, so a
-    /// grant (a new period) always gets one. It waits while typed input is
-    /// unanswered: the restoration a resize brings discards input the
-    /// daemon has not yet written (INP-02, #858); the answer, presented,
-    /// resizes.
+    /// grant (a new period) always gets one.
     pub(crate) fn resize(&mut self, desire: TerminalSize) -> Option<Request> {
-        let finished = self.finished.is_some();
-        let held = self
-            .held
-            .as_mut()
-            .filter(|held| !finished && held.typing == 0)?;
+        let held = self.held.as_mut().filter(|_| self.finished.is_none())?;
         (held.resized != Some(desire)).then(|| {
             held.resized = Some(desire);
             Request::Resize(held.authority, desire)
@@ -1169,40 +1143,6 @@ mod tests {
         assert_eq!(terminal.resize(wider), Some(Request::Resize(second, wider)));
         terminal.present(&mut parser, Presentation::Revoked(Revocation::Takeover));
         assert_eq!(terminal.resize(desire), None);
-    }
-
-    /// A Resize waits while typed input under the held authority is
-    /// unanswered: the restoration a resize brings discards input the
-    /// daemon has not yet written, so keys typed just before it, such as
-    /// a key read with the Escape that closes the large sessions drawer,
-    /// still reach the session (INP-02, #858). An answer, accepted or
-    /// refused, lets it go; a new grant forgets input sent before it.
-    #[test]
-    fn resize_waits_until_typed_input_is_answered() {
-        let mut parser = Parser::new();
-        let desire = TerminalSize { cols: 80, rows: 23 };
-        let mut terminal = Terminal::new(LIMITS);
-        let first = authority(2, 3);
-        terminal.present(&mut parser, Presentation::Granted(first, geometry(10, 3)));
-        let typed = Request::Input(first, b"q".to_vec());
-        terminal.typed();
-        terminal.typed();
-        assert_eq!(terminal.resize(desire), None);
-        terminal.present(&mut parser, Presentation::Answered(typed.clone(), Ok(())));
-        assert_eq!(terminal.resize(desire), None, "one still unanswered");
-        let refused = Presentation::Answered(typed.clone(), Err("late".into()));
-        terminal.present(&mut parser, refused);
-        assert_eq!(
-            terminal.resize(desire),
-            Some(Request::Resize(first, desire))
-        );
-        terminal.typed();
-        let second = authority(4, 5);
-        terminal.present(&mut parser, Presentation::Granted(second, geometry(10, 3)));
-        assert_eq!(
-            terminal.resize(desire),
-            Some(Request::Resize(second, desire))
-        );
     }
 
     /// Acquiring lasts until the grant or Acquire's answer; a refusal is

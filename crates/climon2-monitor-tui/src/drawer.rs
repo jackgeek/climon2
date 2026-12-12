@@ -221,9 +221,11 @@ impl SessionsDrawer {
     }
 
     /// Whether the session gives the drawer its small width: while it is
-    /// small, or large, which keeps the small width's narrowing.
+    /// small, a large drawer over it included. A large drawer opened from
+    /// hidden covers the full-width session (owner decision of 2026-12-12
+    /// on #858).
     fn narrows(&self) -> bool {
-        self.open || self.large.is_some()
+        self.open
     }
 
     /// The columns the session gives the drawer on a host `cols` wide:
@@ -233,10 +235,11 @@ impl SessionsDrawer {
     }
 
     /// The columns it is drawn across: the dragged width during a drag;
-    /// the large width while large, never less than the small one.
+    /// the large width while large, never less than the small one, opened
+    /// from hidden too.
     pub(crate) fn shown(&self, cols: u16) -> u16 {
         let cells = self.cells(cols);
-        if self.large.is_some() && cells > 0 {
+        if self.large.is_some() {
             return clamped(self.large_width, cols).max(cells);
         }
         self.dragging
@@ -622,6 +625,25 @@ mod tests {
 
     fn highlighted(drawer: &SessionsDrawer) -> Option<SessionAt> {
         drawer.highlight().cloned()
+    }
+
+    /// DRW-01 (pure supplement; owner decision of 2026-12-12 on #858): the
+    /// large drawer takes no columns from the session, so opened from
+    /// hidden it leaves the session its full width and opened from small
+    /// it keeps the small width's; it is drawn at its own width either way,
+    /// never less than the small one.
+    #[test]
+    fn the_large_drawer_never_takes_the_session_s_columns() {
+        let rows = letters(1);
+        let mut drawer = SessionsDrawer::new(false, Width::Cells(20));
+        drawer.enlarge(&rows, None);
+        assert_eq!((drawer.cells(120), drawer.shown(120)), (0, 96));
+        assert_eq!(drawer.committed(), None);
+        drawer.close_large();
+        let mut small = SessionsDrawer::new(true, Width::Cells(100));
+        small.enlarge(&rows, None);
+        assert_eq!((small.cells(120), small.shown(120)), (100, 100));
+        assert_eq!(small.committed(), Some(Width::Cells(100)));
     }
 
     /// DRW-02, DRW-03 and DRW-08 (pure supplement, #858): the large

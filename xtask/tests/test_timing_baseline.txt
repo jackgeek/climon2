@@ -71,7 +71,7 @@ crates/climon2-e2e/tests/keys.rs real-time 6
 crates/climon2-e2e/tests/link_state.rs real-time 3
 crates/climon2-e2e/tests/links_dialog.rs real-time 3
 crates/climon2-e2e/tests/loss.rs real-time 32
-crates/climon2-e2e/tests/monitor.rs real-time 136
+crates/climon2-e2e/tests/monitor.rs real-time 130
 crates/climon2-e2e/tests/packaged.rs real-time 10
 crates/climon2-e2e/tests/records.rs real-time 7
 crates/climon2-e2e/tests/relay.rs real-time 1

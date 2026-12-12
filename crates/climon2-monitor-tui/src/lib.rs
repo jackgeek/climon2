@@ -291,14 +291,6 @@ impl Device {
         self.screen.sessions_at(self.drawer.committed(), now);
     }
 
-    /// [`Device::resessioned`] at once, without a slide: the large
-    /// drawer's moves are not animated yet (DRW-11's large drawer, a
-    /// follow-up to #858), so the session's narrowing and widening around
-    /// it are immediate too.
-    fn resessioned_at_once(&mut self) {
-        self.screen.sessions(self.drawer.committed());
-    }
-
     /// The attention jump closes every modal element first (KEY-04),
     /// cancelling an open confirmation, closes the large sessions drawer
     /// back to the state it came from and moves the focus from the small

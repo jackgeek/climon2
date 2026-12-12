@@ -99,9 +99,7 @@ impl Monitor {
             .target(consumer)
             .map(|(id, _, authority)| (id.clone(), authority));
         if let Some((id, authority)) = target {
-            let terminal = self.terminal(&id);
-            terminal.return_live();
-            terminal.typed();
+            self.terminal(&id).return_live();
             self.request(&id, Some(Request::Input(authority, bytes)));
         }
     }

@@ -429,10 +429,12 @@ impl Screen {
 
     /// Where the sessions drawer is drawn `shown` columns wide: from
     /// below the status drawer or bar to the bottom of the host, with a
-    /// border while chrome is on; nowhere while it takes no columns.
-    pub(crate) fn drawer(&self, shown: u16) -> Option<crate::drawer::Place> {
+    /// border while chrome is on; nowhere while it takes no columns and is
+    /// not `large`, which covers the session without taking any (#858).
+    pub(crate) fn drawer(&self, (shown, large): (u16, bool)) -> Option<crate::drawer::Place> {
         let below = self.overlay();
-        (self.left() > 0 && self.desire().is_some()).then_some(crate::drawer::Place {
+        let placed = large || self.left() > 0;
+        (placed && self.desire().is_some()).then_some(crate::drawer::Place {
             area: Rect {
                 width: shown.min(below.width),
                 ..below

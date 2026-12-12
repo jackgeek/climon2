@@ -32,7 +32,6 @@ impl Interface {
             }
         }
         self.submit(&mut typed);
-        self.widened();
         Ok(ending)
     }
 
@@ -307,7 +306,7 @@ impl Interface {
     /// jump closes every modal element first (KEY-04).
     fn library_command(&mut self, command: LibraryCommand, context: &Context) {
         if command == LibraryCommand::Jump {
-            self.resized_by(Device::close_modals);
+            self.device.close_modals();
         }
         if let Some(action) = self.monitor.command(command, context) {
             self.ask(action);
@@ -367,7 +366,7 @@ impl Interface {
         self.unhide();
         let rows = self.monitor.rows();
         let selected = self.monitor.selected().cloned();
-        self.resized_by(|device| device.drawer.enlarge(&rows, selected.as_ref()));
+        self.device.drawer.enlarge(&rows, selected.as_ref());
         self.reveal();
     }
 

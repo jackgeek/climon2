@@ -51,25 +51,11 @@ impl Interface {
         }
     }
 
-    /// Changes the device with `change`, opening or closing the large
-    /// drawer; when that changes the columns the session gives the
-    /// sessions drawer, the session is resized to what is left, once and
-    /// at once.
-    pub(super) fn resized_by(&mut self, change: impl FnOnce(&mut Device)) {
-        let before = self.device.drawer.committed();
-        change(&mut self.device);
-        if self.device.drawer.committed() != before {
-            self.device.resessioned_at_once();
-            self.ask(library::Action::Drive(Drive::Resize));
-        }
-    }
-
     /// Input for the open large sessions drawer: the Delete confirmation
     /// takes it while open. Enter or a click switches, and Escape closes,
-    /// the drawer back in the state it came from: back to hidden the
-    /// session gets its columns again, once, before a switch or after the
-    /// read's keys, and with the focus back in the session its attention
-    /// is acknowledged once viewed.
+    /// the drawer back in the state it came from, never resizing the
+    /// session (#858); with the focus back in the session its attention is
+    /// acknowledged once viewed.
     pub(super) fn large_input(&mut self, input: &Routed) {
         if self.device.deleting.is_some() {
             return self.confirmation_input(input);
@@ -78,42 +64,14 @@ impl Interface {
             return;
         };
         let rows = self.monitor.rows();
-        let before = self.device.drawer.committed();
         let asked = self.device.drawer.large_input(input, &rows, place);
-        if self.device.drawer.committed() != before {
-            self.device.resessioned_at_once();
-            self.widen = true;
-        }
-        self.large_asked(asked);
+        self.drawer_asked(asked);
     }
 
-    /// What the large drawer asked: Enter on a row widens the session it
-    /// leaves first, then the library acts on the row's condition,
-    /// acquiring a connected row even when it is selected.
-    fn large_asked(&mut self, asked: Asked) {
-        match asked {
-            Asked::Enter(id) => {
-                self.widened();
-                self.ask(library::Action::Choose(Choice::Select(id)));
-            }
-            other => self.drawer_asked(other),
-        }
-    }
-
-    /// The session gets the columns the closed large drawer gave back,
-    /// once: before Enter selects another, or once the read's keys are
-    /// submitted.
-    pub(super) fn widened(&mut self) {
-        if std::mem::take(&mut self.widen) {
-            self.ask(library::Action::Drive(Drive::Resize));
-        }
-    }
-
-    /// Where the sessions drawer is drawn now, small or large, while it
-    /// is.
     fn drawer_place(&self) -> Option<Place> {
-        let shown = self.device.drawer.shown(self.host_cols());
-        self.device.screen.drawer(shown)
+        let drawer = &self.device.drawer;
+        let shown = drawer.shown(self.host_cols());
+        self.device.screen.drawer((shown, drawer.is_large()))
     }
 
     /// The host's width.
@@ -175,8 +133,8 @@ impl Interface {
     /// Does what the drawer asked: switch to a row, or acknowledge the
     /// selected session's attention when it already is; acknowledge as the
     /// focus comes back; save a new width and resize the session once;
-    /// open the drawer large; or open the Delete confirmation on the
-    /// highlighted row.
+    /// open the drawer large; enter a large drawer's row; or open the
+    /// Delete confirmation on the highlighted row.
     fn drawer_asked(&mut self, asked: Asked) {
         match asked {
             Asked::Switch(id) => self.switched(id),
@@ -204,10 +162,14 @@ impl Interface {
         self.ask(library::Action::Drive(Drive::Resize));
     }
 
-    /// The drawer asked for the large drawer or the delete confirmation.
+    /// The drawer asked for the large drawer, to enter a row, or the
+    /// delete confirmation.
     fn drawer_opened(&mut self, asked: Asked) {
         match asked {
             Asked::Large => self.session_list(),
+            // The library acts on the row's condition, acquiring a
+            // connected row even when it is selected.
+            Asked::Enter(id) => self.ask(library::Action::Choose(Choice::Select(id))),
             Asked::Delete => {
                 let rows = self.monitor.rows();
                 let target = self.device.drawer.highlighted(&rows);
@@ -236,12 +198,12 @@ mod tests {
         interface.device.preferences.choices()
     }
 
-    /// DRW-01 and DRW-11 (Monitor supplement, #858): with animations on,
-    /// the large drawer opened from hidden narrows the session at once,
-    /// covering it with its highlight offered to session commands, and
-    /// Escape widens it again at once: its moves are not animated yet.
+    /// DRW-01 and DRW-11 (Monitor supplement; owner decision of 2026-12-12
+    /// on #858): the large drawer opened from hidden covers the full-width
+    /// session, its highlight offered to session commands, and Escape
+    /// closes it back to hidden: neither resizes the session.
     #[test]
-    fn with_animations_on_the_large_drawer_resizes_the_session_at_once() {
+    fn the_large_drawer_opened_from_hidden_never_resizes_the_session() {
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
         let runtime = Runtime::prepared(&home);
@@ -252,7 +214,7 @@ mod tests {
             library::Consumer::highlighted(&interface.device, &rows)
         };
         interface.input(b"\x1dg").unwrap();
-        assert_eq!(state(interface), (Some(48), Presence::Covered, true));
+        assert_eq!(state(interface), (Some(60), Presence::Covered, true));
         assert_eq!(highlighted(interface), Some(None));
         interface.input(b"\x1b\x1b[I").unwrap();
         assert_eq!(state(interface), (Some(60), Presence::Viewed, false));
@@ -394,9 +356,9 @@ mod tests {
     }
 
     /// DRW-01, DRW-03 and DRW-10 (Monitor supplement, #858) on a 60-column
-    /// host: `Ctrl+G` from hidden narrows the session to the small width
-    /// once and covers it; Escape returns it to hidden, widened once, and
-    /// nothing is saved as large. From the focused small drawer `/` opens
+    /// host: `Ctrl+G` from hidden covers the full-width session and Escape
+    /// returns it to hidden, neither resizing it (owner decision of
+    /// 2026-12-12), and nothing is saved as large. From the focused small drawer `/` opens
     /// it large without a resize, and Escape returns to the focused small
     /// drawer; prefix `G` from the small drawer, then the attention jump,
     /// returns to it with the focus in the session; typed and pasted text
@@ -410,7 +372,7 @@ mod tests {
         let interface = &mut stopping.0;
         let (covered, glanced, viewed) = (Presence::Covered, Presence::Glanced, Presence::Viewed);
         interface.input(b"\x07").unwrap();
-        assert_eq!(large(interface), (true, Some(48), covered, Saved::Hidden));
+        assert_eq!(large(interface), (true, Some(60), covered, Saved::Hidden));
         let context = interface.device.context();
         assert_eq!(
             context.modal,
