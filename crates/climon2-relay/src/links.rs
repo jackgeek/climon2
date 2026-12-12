@@ -275,15 +275,15 @@ pub(crate) struct Sessions {
     pub(crate) discover: Box<dyn Fn() -> Discovery + Send + Sync>,
 }
 
-/// The relay's links: its listener, accepting on a thread of its own until
-/// this is dropped.
+/// The relay's links: its listeners, one per address, accepting on a
+/// thread of their own until this is dropped.
 pub(crate) struct Links {
     invitations: Invitations,
     remembered: Remembered,
     authority: Consent,
     stopping: Arc<AtomicBool>,
-    /// Gives the listener back once it has stopped accepting.
-    acceptor: Option<JoinHandle<LinkListener>>,
+    /// Gives the listeners back once it has stopped accepting.
+    acceptor: Option<JoinHandle<Vec<LinkListener>>>,
     /// What the tests read of the connections that failed before
     /// authentication.
     #[cfg(test)]
@@ -294,12 +294,12 @@ pub(crate) struct Links {
 }
 
 impl Links {
-    /// Starts accepting on `listener`. `identity` is the relay's identity
+    /// Starts accepting on `listeners`. `identity` is the relay's identity
     /// key, `name` the name it suggests, `remembered` its hub monitors,
     /// `sessions` what each link is told of and `embedding` what each
     /// session stream's client is made from.
     pub(crate) fn start(
-        listener: LinkListener,
+        listeners: Vec<LinkListener>,
         identity: StaticKey,
         name: &str,
         remembered: Remembered,
@@ -329,8 +329,8 @@ impl Links {
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
         let acceptor = thread::spawn(move || {
-            accept(&listener, &stop, &relay);
-            listener
+            accept(&listeners, &stop, &relay);
+            listeners
         });
         Self {
             invitations,
@@ -406,9 +406,9 @@ impl Links {
     /// The relay restarts for an upgrade (#509): every link closes as
     /// "restarting for an upgrade", a connection with no link yet just
     /// ends, and once every connection's thread has ended, each stream's
-    /// client left, the listener comes back, still bound. A dial made
-    /// meanwhile waits in its queue.
-    pub(crate) fn restart(mut self) -> io::Result<LinkListener> {
+    /// client left, the listeners come back, still bound. A dial made
+    /// meanwhile waits in its listener's queue.
+    pub(crate) fn restart(mut self) -> io::Result<Vec<LinkListener>> {
         self.authority.lock().restart();
         self.stopping.store(true, Ordering::Relaxed);
         let acceptor = self
@@ -447,12 +447,13 @@ impl Drop for Links {
     }
 }
 
-/// Accepts until the relay stops, giving each connection a thread, then
-/// waits for every connection's thread to end.
-fn accept(listener: &LinkListener, stopping: &AtomicBool, relay: &Arc<Relay>) {
+/// Accepts on every one of `listeners` until the relay stops, giving each
+/// connection a thread, then waits for every connection's thread to end.
+fn accept(listeners: &[LinkListener], stopping: &AtomicBool, relay: &Arc<Relay>) {
     let mut connections = Vec::new();
     while !stopping.load(Ordering::Relaxed) {
-        connections.extend(accepted(listener.accept(ACCEPT_TICK), relay));
+        let next = LinkListener::accept_any(listeners, ACCEPT_TICK);
+        connections.extend(accepted(next, relay));
         connections.retain(|connection: &JoinHandle<()>| !connection.is_finished());
         let links = || relay.authority.lock().described();
         relay.unauthenticated().tick(moved(), links);
@@ -1533,7 +1534,7 @@ mod tests {
         let sessions = fed.sessions(Some(id(0xee)));
         let (embedded, embedding) = crate::streams::tests::embedding(&["2.4.0"]);
         let links = Links::start(
-            listener,
+            vec![listener],
             identity.clone(),
             "buildbox",
             remembered,
@@ -2705,7 +2706,10 @@ mod tests {
         let fake = crate::streams::tests::the_fake(0x23);
         assert!(!fake.calls().contains(&"destroy".to_owned()));
 
-        let listener = relay.links.restart().unwrap();
+        let listeners = relay.links.restart().unwrap();
+        let [listener] = &listeners[..] else {
+            panic!("one listener");
+        };
         let calls = fake.calls();
         assert!(calls.contains(&"shutdown".to_owned()), "{calls:?}");
         assert!(calls.contains(&"destroy".to_owned()), "{calls:?}");

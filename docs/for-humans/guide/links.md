@@ -39,12 +39,32 @@ how many hub monitors it remembers. The keys are single letters:
 | `f` | Forget a hub monitor |
 | `s` | Stop the relay |
 
-By default the relay listens on `127.0.0.1:7222`, which only that machine can
-reach. To let other machines connect, choose an address they can reach, with
-`--listen <ip>:<port>` or the `relay.listen` setting (see
-[configuration](configuration.md#the-relay)). The flag wins. The address must
-be an IP address and a port, never a host name. The relay checks the climon2
-home as the other commands do, so it takes `--force` too (see
+The first relay in a climon2 home listens on `127.0.0.1:7222`, which only
+that machine can reach. To let other machines connect, choose an address they
+can reach with `--listen <ip>:<port>` (`-l`). The address must be an IP
+address and a port, never a host name; an IPv6 address goes in brackets, such
+as `[::]:7222`. Port 0 picks a free port, and the relay's screen shows the one
+it got.
+
+Give `--listen` more than once to listen on several addresses at once, such as
+IPv4 and IPv6 together:
+
+```sh
+c2 relay -l 0.0.0.0:7222 -l [::]:7222
+```
+
+The relay listens on every address given, or on none: if it cannot listen on
+one of them, such as a port another program holds, it does not start, and it
+names that address. Its screen shows every address it listens on.
+
+Once a relay has listened on its addresses, the home remembers them, and the
+next `c2 relay` without `--listen` listens on them all again. A start that
+failed is not remembered. With port 0 the port the relay got is what is
+remembered, so after `--listen 0.0.0.0:0` later relays keep that port, and the
+monitors paired with it still reach them.
+
+The relay checks the climon2 home as the other commands do, so it takes
+`--force` (`-f`) too (see
 [`--force` and the home owner](#--force-and-the-home-owner)).
 
 A relay is linked with one climon2 home at a time, and with up to 8 monitors
@@ -75,7 +95,7 @@ hub monitor, from any terminal, run:
 c2 monitor pair buildbox.lan:7222
 ```
 
-`pair` can be shortened to `p`, and `--name` chooses the name the monitor
+`pair` can be shortened to `p`, and `--name` (`-n`) chooses the name the monitor
 will know the relay by. It asks `PIN: ` (the PIN may also arrive on standard
 input), and a PIN is eight digits, hyphens and spaces ignored. On success it
 prints one line with the relay's name and its key fingerprint. Compare that
@@ -219,17 +239,17 @@ one-letter shortcut.
 
 | Command | Shortcut | What it does |
 | --- | --- | --- |
-| `c2 monitor pair <host:port> [--name <name>]` | `c2 m p` | Pair with a relay |
+| `c2 monitor pair <host:port> [--name <name>]` | `c2 m p [-n <name>]` | Pair with a relay |
 | `c2 monitor pair <relay>` | `c2 m p` | Pair again with a remembered relay |
-| `c2 monitor list [--json]` | `c2 m l` | List remembered relays |
-| `c2 monitor edit <relay> [--name <name>] [--address <host:port>]` | `c2 m e` | Rename or move a relay |
+| `c2 monitor list [--json]` | `c2 m l [-j]` | List remembered relays |
+| `c2 monitor edit <relay> [--name <name>] [--address <host:port>]` | `c2 m e [-n <name>] [-a <host:port>]` | Rename or move a relay |
 | `c2 monitor disconnect <relay>` | `c2 m d` | Stop linking with a relay |
 | `c2 monitor reconnect <relay>` | `c2 m r` | Link with it again, and have every monitor waiting to dial it dial now |
 | `c2 monitor forget <relay>` | `c2 m f` | Forget a relay, asking nothing |
 
 A `<relay>` is a name or an address the monitor remembers. Edit needs at
-least one of `--name` and
-`--address`. Apart from `pair`, none of them dials: each changes what the
+least one of `--name` (`-n`) and
+`--address` (`-a`). Apart from `pair`, none of them dials: each changes what the
 home remembers, and every running monitor notices within a second. Each prints
 nothing and exits 0 on success, and exits 125 with a reason otherwise.
 
@@ -263,7 +283,7 @@ of another climon2 build shows `-` for its state, however long ago it wrote
 its file. `list` only reads: it
 changes and deletes nothing, so it is always safe to run.
 
-With `--json` it prints one line of JSON: a list of relays, each with its
+With `--json` (`-j`) it prints one line of JSON: a list of relays, each with its
 name, address, last-linked and pairing times in seconds since the Unix epoch,
 fingerprint, the `state` and `why` the home remembers (or `null`), and a
 `monitors` list of `{pid, instance, state, version, why}`. `instance` is the

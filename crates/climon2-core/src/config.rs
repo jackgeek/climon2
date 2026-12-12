@@ -18,7 +18,7 @@ use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
     de::{DeserializeOwned, Error as _, MapAccess, Visitor, value::MapAccessDeserializer},
 };
-use std::{fmt, io, marker::PhantomData, net::SocketAddr};
+use std::{fmt, io, marker::PhantomData};
 use tui::TuiSettings;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -222,8 +222,6 @@ fn key_name<S: Serializer>(key: &impl fmt::Display, serializer: S) -> Result<S::
 /// section only. It is read once; nothing reloads it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct RelayConfig {
-    /// `relay.listen`: the address to listen on, when the file sets one.
-    pub listen: Option<SocketAddr>,
     /// `relay.limits`.
     pub limits: RelayLimits,
 }
@@ -231,7 +229,6 @@ pub struct RelayConfig {
 impl RelayConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         parse::<RelayFile>(text).map(|file| Self {
-            listen: file.relay.listen,
             limits: file.relay.limits,
         })
     }
@@ -314,20 +311,8 @@ struct RelayFile {
 
 #[derive(Default, Deserialize)]
 struct RelaySettings {
-    #[serde(default, deserialize_with = "listen")]
-    listen: Option<SocketAddr>,
     #[serde(default, deserialize_with = "table")]
     limits: RelayLimits,
-}
-
-const LISTEN: &str = "relay.listen must be an IP address and a port, such as \"127.0.0.1:7222\"";
-
-/// A listen value in the form `--listen` takes; anything else is refused by
-/// the setting's name.
-fn listen<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SocketAddr>, D::Error> {
-    let value = toml::Value::deserialize(deserializer)?;
-    let address = value.as_str().and_then(crate::relay::listen_address);
-    address.map(Some).ok_or_else(|| D::Error::custom(LISTEN))
 }
 
 /// The `client` section: both keys, checked against each other once read.

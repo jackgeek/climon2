@@ -81,6 +81,11 @@ impl HomeLayout {
     pub fn links(&self) -> PathBuf {
         self.0.join("links")
     }
+
+    /// The address this home's relay last listened on, beside its lock.
+    pub fn relay_listen(&self) -> PathBuf {
+        self.links().join("relay.listen")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

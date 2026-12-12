@@ -271,14 +271,14 @@ fn rev_08_w_a_new_version_that_fails_to_start_shows_its_error_and_nothing_falls_
             return;
         };
         let config = relay.home.home().join("config.toml");
-        fs::write(&config, r#"relay.listen = "localhost:7222""#).unwrap();
+        fs::write(&config, "relay = []").unwrap();
 
         make_current(&relay.package, SECOND);
         relay.exited(125);
         let screen = relay.screen();
         assert!(screen.contains(&restarting_line()), "{screen}");
         assert!(
-            screen.contains("climon2: error: config.toml is invalid: relay.listen must be"),
+            screen.contains("climon2: error: config.toml is invalid: "),
             "{screen}"
         );
         assert!(relays_of(&relay, VERSION).is_empty(), "nothing fell back");

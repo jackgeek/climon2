@@ -28,7 +28,9 @@ const ROWS: u16 = 10;
 const COLS: u16 = 60;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
-const USAGE: &str = "climon2: error: usage: c2 exec|x [--force] [--keep] [--detached] [--nested|-n] <command> [args...] | attach|a [--force] <session-id> | kill|k [--force] <session-id> | list|l [--force] [--json] | monitor|m [--force] [pair|p <host:port>|<relay> [--name <name>], list|l [--json], edit|e <relay> [--name <name>] [--address <host:port>], disconnect|d <relay>, reconnect|r <relay>, forget|f <relay>] | relay|r [--force] [--listen <ip>:<port>] | home|h [release [--force]]
+const USAGE: &str = "climon2: error: wrong arguments for 'relay'
+usage: c2 relay [-f] [-l <ip>:<port>]...
+Run 'c2 relay --help' for more.
 ";
 
 /// The relay in a terminal of its own, in `home`'s climon2 home.
@@ -393,7 +395,7 @@ fn a_usage_error_is_2_and_touches_no_home() {
     // In a terminal too: the screen is never entered.
     let mut terminal = start(&home, &["--nope"]);
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 2);
-    assert!(terminal.screen().contains("usage: c2 exec|x"));
+    assert!(terminal.screen().contains("usage: c2 relay [-f]"));
     assert!(!terminal.screen().contains("Listening"));
 }
 
@@ -493,45 +495,80 @@ fn configure(home: &Isolation, text: &str) {
     fs::write(home.climon2_home().join("config.toml"), text).unwrap();
 }
 
-/// RLY-03 (CM2): `relay.listen` names the address when no flag does, and the
-/// flag overrides it.
+/// RLY-03 (CM3): with no flag, a relay listens where the last relay in its
+/// home did.
 #[test]
-fn relay_listen_is_used_and_the_flag_overrides_it() {
+fn a_relay_with_no_flag_listens_where_the_last_one_did() {
     let home = Isolation::new();
     for _ in 0..PORT_ATTEMPTS {
-        let (mut terminal, configured) = start_on_free_port(&[], |port| {
-            configure(&home, &format!("relay.listen = \"127.0.0.1:{port}\""));
-            start(&home, &[])
-        });
-        assert_eq!(
-            listening(&mut terminal),
-            SocketAddr::from(([127, 0, 0, 1], configured))
-        );
-        terminal.send("s").unwrap();
-        assert_stopped(&mut terminal, 0);
-
-        // The setting's port is held while the flag runs: a relay that took
-        // it instead of the flag's address could not start. When another
-        // process took it meanwhile, nothing can be shown: start over.
-        let Ok(setting) = TcpListener::bind(("127.0.0.1", configured)) else {
-            continue;
-        };
-        let (mut terminal, flagged) = start_on_free_port(&[configured], |port| {
+        let (mut terminal, port) = start_on_free_port(&[], |port| {
             start(&home, &["--listen", &format!("127.0.0.1:{port}")])
         });
-        assert_eq!(
-            listening(&mut terminal),
-            SocketAddr::from(([127, 0, 0, 1], flagged))
-        );
+        let first = listening(&mut terminal);
+        assert_eq!(first, SocketAddr::from(([127, 0, 0, 1], port)));
         terminal.send("s").unwrap();
         assert_stopped(&mut terminal, 0);
-        drop(setting);
+
+        // Another process may take the port between the two relays: then
+        // the second start names it as refused, and the test starts over.
+        let mut terminal = start(&home, &[]);
+        let refused = format!("cannot listen on {first}: ");
+        let listened = std::cell::Cell::new(false);
+        terminal
+            .wait_for_screen(TIMEOUT, |screen| {
+                listened.set(drawn(screen));
+                listened.get() || screen.replace('\n', "").contains(&refused)
+            })
+            .unwrap();
+        if !listened.get() {
+            assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+            continue;
+        }
+        assert_eq!(listening(&mut terminal), first);
+        terminal.send("s").unwrap();
+        assert_stopped(&mut terminal, 0);
         return;
     }
-    panic!("the setting's port was taken on each of {PORT_ATTEMPTS} tries");
+    panic!("the first relay's port was taken on each of {PORT_ATTEMPTS} tries");
 }
 
-/// RLY-03 (CM3): with no flag and no setting the relay listens on
+/// RLY-03 (CM3): `--listen` repeated listens on every address given, an
+/// IPv4 and an IPv6 loopback together: the screen shows each, and each
+/// takes a connection. The IPv6 part is skipped on a host without an IPv6
+/// loopback.
+#[test]
+fn a_relay_listens_on_an_ipv4_and_an_ipv6_address_together() {
+    if TcpListener::bind("[::1]:0").is_err() {
+        eprintln!("skipped: this host has no IPv6 loopback");
+        return;
+    }
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0", "--listen", "[::1]:0"]);
+    let addresses = |screen: &str| -> Option<Vec<SocketAddr>> {
+        let detail = screen.lines().nth(1)?.trim().split(" · ").next()?;
+        detail
+            .split(", ")
+            .map(|address| address.parse().ok())
+            .collect()
+    };
+    let shown = std::cell::RefCell::new(None);
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| {
+            *shown.borrow_mut() = addresses(screen).filter(|_| drawn(screen));
+            shown.borrow().is_some()
+        })
+        .unwrap_or_else(|_| panic!("not listening:\n{}", terminal.screen()));
+    let shown = shown.into_inner().unwrap();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert!(shown[0].is_ipv4() && shown[1].is_ipv6(), "{shown:?}");
+    for address in &shown {
+        TcpStream::connect(address).expect("every address is listened on");
+    }
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+}
+
+/// RLY-03 (CM3): with no flag and nothing remembered the relay listens on
 /// 127.0.0.1:7222. Another relay, or another run of this test, may hold that
 /// port on this machine: then the start failure names the same address.
 #[test]
@@ -585,14 +622,12 @@ fn an_ipv6_literal_is_listened_on() {
 #[test]
 fn bad_configuration_is_a_start_failure() {
     let home = Isolation::new();
-    configure(&home, r#"relay.listen = "localhost:7222""#);
+    configure(&home, "relay = []");
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
     let screen = terminal.screen().replace('\n', "");
     assert!(
-        screen.contains(
-            "climon2: error: config.toml is invalid: relay.listen must be an IP address and a port"
-        ),
+        screen.contains("climon2: error: config.toml is invalid: "),
         "{}",
         terminal.screen()
     );

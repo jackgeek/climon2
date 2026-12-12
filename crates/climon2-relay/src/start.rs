@@ -1,14 +1,15 @@
 //! Everything that can refuse the relay, checked in order before the
 //! terminal changes: a terminal to own, a session that is not nested, the
 //! one configuration snapshot, the home's lock, the pairing store and the
-//! listener. A relay that started
-//! holds the lock and the bound listener until it ends, or hands both to
-//! the relay it restarts into for an upgrade (#509), which takes them in
+//! listeners, one per address. A relay that started
+//! holds the lock and the bound listeners until it ends, or hands them all
+//! to the relay it restarts into for an upgrade (#509), which takes them in
 //! place of locking and binding its own.
 use crate::{
     admit::Admitting,
     discover::Discovery,
     links::{Links, Remembered, Sessions},
+    remembered,
     streams::Embedding,
 };
 use climon2_core::{
@@ -38,9 +39,11 @@ const LOCK: &str = "relay.lock";
 
 /// A validated start: nothing has touched the terminal yet.
 pub(crate) struct Startup {
-    /// Bound once, for the relay's whole life.
-    listener: LinkListener,
-    address: SocketAddr,
+    /// Bound once, for the relay's whole life: one per address, in the
+    /// order the addresses were given.
+    listeners: Vec<LinkListener>,
+    /// The address each listener is bound to.
+    addresses: Vec<SocketAddr>,
     /// One relay per climon2 home.
     lock: Held,
     /// The relay's one identity key (P16, ST5).
@@ -64,7 +67,7 @@ pub(crate) struct Startup {
 /// lock, until this is dropped.
 pub(crate) struct Serving {
     pub(crate) links: Links,
-    pub(crate) address: SocketAddr,
+    pub(crate) addresses: Vec<SocketAddr>,
     /// The installation it runs from, if it runs from one.
     pub(crate) executables: Option<ExecutableHome>,
     /// What the upgrade restart starts the new relay with; Windows restarts
@@ -76,11 +79,11 @@ pub(crate) struct Serving {
 
 impl Serving {
     /// Closes every link for an upgrade, as [`Links::restart`] does, and
-    /// gives the listener and the lock up for the relay that takes this
+    /// gives the listeners and the lock up for the relay that takes this
     /// one's place.
-    pub(crate) fn restart(self) -> io::Result<(LinkListener, Held)> {
-        let listener = self.links.restart()?;
-        Ok((listener, self.lock))
+    pub(crate) fn restart(self) -> io::Result<(Vec<LinkListener>, Held)> {
+        let listeners = self.links.restart()?;
+        Ok((listeners, self.lock))
     }
 }
 
@@ -101,14 +104,14 @@ impl Startup {
         let own = enclosing(environment)?;
         let home = HomeLayout::at(home).map_err(io::Error::other)?;
         let config = configuration(&home)?;
-        let address = arguments.listen(&config);
+        let addresses = arguments.listen(remembered::read(&home));
         let start = Start {
             arguments,
             own,
             restarted: false,
             limits: config.limits,
         };
-        start.claimed(home, address, crate::native::handed(environment))
+        start.claimed(home, &addresses, crate::native::handed(environment))
     }
 }
 
@@ -122,45 +125,55 @@ struct Start {
 }
 
 impl Start {
-    /// The start once it has claimed the home and a listener: the lock and
-    /// a listener on `address`, or the ones `handed` hands over from the
-    /// relay this one replaces.
+    /// The start once it has claimed the home and its listeners: the lock
+    /// and a listener on each of `addresses`, or the ones `handed` hands
+    /// over from the relay this one replaces.
     fn claimed(
         self,
         home: HomeLayout,
-        address: SocketAddr,
+        addresses: &[SocketAddr],
         handed: Option<&OsString>,
     ) -> io::Result<Startup> {
         match handed {
-            None => self.locked(lock(&home)?, home, || listen(address)),
+            None => {
+                let lock = lock(&home)?;
+                let startup = self.locked(lock, home.clone(), || listen(addresses))?;
+                // Only now, every one bound, are the addresses worth
+                // remembering, as bound: with port 0 asked for, the port the
+                // system picked, which the hub monitors paired with this
+                // relay dial. The relay is up either way: addresses it could
+                // not remember only mean the next start uses the old ones.
+                let _ = remembered::write(&home, startup.addresses());
+                Ok(startup)
+            }
             Some(value) => self.taken_over(value, home),
         }
     }
 
     /// The start that takes over what `value` hands over.
     fn taken_over(self, value: &OsString, home: HomeLayout) -> io::Result<Startup> {
-        let (listener, lock) = take_over(value, &home)?;
+        let (listeners, lock) = take_over(value, &home)?;
         let restarted = Self {
             restarted: true,
             ..self
         };
-        restarted.locked(lock, home, || bound(listener))
+        restarted.locked(lock, home, || bound(listeners))
     }
 
     /// The start once the home is this relay's: it reads the pairing store
-    /// and gets its listener from `listen`.
+    /// and gets its listeners from `listen`.
     fn locked(
         self,
         lock: Held,
         home: HomeLayout,
-        listen: impl FnOnce() -> io::Result<(LinkListener, SocketAddr)>,
+        listen: impl FnOnce() -> io::Result<(Vec<LinkListener>, Vec<SocketAddr>)>,
     ) -> io::Result<Startup> {
         let (identity, remembered) = keys(&home, self.restarted)?;
         let embedding = embedding(&home, &self.limits)?;
-        let (listener, address) = listen()?;
+        let (listeners, addresses) = listen()?;
         Startup {
-            listener,
-            address,
+            listeners,
+            addresses,
             lock,
             identity,
             remembered,
@@ -175,10 +188,11 @@ impl Start {
 }
 
 impl Startup {
-    /// Notes on the lock, once the listener is bound, what a second start
-    /// names.
+    /// Notes on the lock, once the listeners are bound, what a second
+    /// start names.
     fn noted(mut self) -> io::Result<Self> {
-        self.lock.note(&running(std::process::id(), self.address))?;
+        self.lock
+            .note(&running(std::process::id(), &self.addresses))?;
         Ok(self)
     }
 
@@ -194,24 +208,24 @@ impl Startup {
         };
         Serving {
             links: Links::start(
-                self.listener,
+                self.listeners,
                 self.identity,
                 &name,
                 self.remembered,
                 sessions,
                 self.embedding,
             ),
-            address: self.address,
+            addresses: self.addresses,
             executables,
             arguments: self.arguments,
             lock: self.lock,
         }
     }
 
-    /// The address the listener is bound to: with port 0 asked for, the port
-    /// the system picked.
-    pub(crate) fn address(&self) -> SocketAddr {
-        self.address
+    /// The address each listener is bound to, in the order given: with
+    /// port 0 asked for, the port the system picked.
+    pub(crate) fn addresses(&self) -> &[SocketAddr] {
+        &self.addresses
     }
 
     /// The effective `relay.limits`.
@@ -353,8 +367,14 @@ fn held(taken: Taken) -> io::Result<Held> {
 }
 
 /// What the running relay notes on its lock, for a second start to name it.
-fn running(pid: u32, address: SocketAddr) -> String {
-    format!("pid {pid}, listening on {address}")
+fn running(pid: u32, addresses: &[SocketAddr]) -> String {
+    format!("pid {pid}, listening on {}", listed(addresses))
+}
+
+/// `addresses`, a comma between each two, as the relay shows and logs them.
+pub(crate) fn listed(addresses: &[SocketAddr]) -> String {
+    let addresses: Vec<_> = addresses.iter().map(SocketAddr::to_string).collect();
+    addresses.join(", ")
 }
 
 /// The refusal of a second start; `holder` is the running relay's note,
@@ -367,9 +387,9 @@ fn already_running(holder: &str) -> String {
     format!("{relay} ({holder})")
 }
 
-/// The listener and the lock that `value` hands over to this relay from
-/// the one it replaces. One that is not both is a start failure.
-fn take_over(value: &OsString, home: &HomeLayout) -> io::Result<(LinkListener, Held)> {
+/// The listeners and the lock that `value` hands over to this relay from
+/// the one it replaces. One that is not them all is a start failure.
+fn take_over(value: &OsString, home: &HomeLayout) -> io::Result<(Vec<LinkListener>, Held)> {
     crate::native::take_over(value, &home.links().join(LOCK)).map_err(|error| {
         io::Error::new(
             error.kind(),
@@ -378,31 +398,41 @@ fn take_over(value: &OsString, home: &HomeLayout) -> io::Result<(LinkListener, H
     })
 }
 
-/// A listener handed over, bound already, and the address it is bound to.
-fn bound(listener: LinkListener) -> io::Result<(LinkListener, SocketAddr)> {
-    let address = listener.local_address()?;
-    Ok((listener, address))
+/// Listeners handed over, bound already, and the address each is bound to.
+fn bound(listeners: Vec<LinkListener>) -> io::Result<(Vec<LinkListener>, Vec<SocketAddr>)> {
+    let addresses = listeners
+        .iter()
+        .map(LinkListener::local_address)
+        .collect::<io::Result<_>>()?;
+    Ok((listeners, addresses))
 }
 
-/// Binds the listener, once. A bind failure is a start failure that names
-/// the address asked for.
-fn listen(address: SocketAddr) -> io::Result<(LinkListener, SocketAddr)> {
-    let refused = |error: io::Error| {
-        io::Error::new(error.kind(), format!("cannot listen on {address}: {error}"))
-    };
-    let listener = link_socket::listen(address).map_err(refused)?;
-    let bound = listener.local_address().map_err(refused)?;
-    Ok((listener, bound))
+/// Binds a listener on each of `addresses`, once, all or nothing: a bind
+/// failure is a start failure that names the address asked for, and every
+/// listener bound before it closes again.
+fn listen(addresses: &[SocketAddr]) -> io::Result<(Vec<LinkListener>, Vec<SocketAddr>)> {
+    let mut listeners = Vec::new();
+    let mut bound = Vec::new();
+    for &address in addresses {
+        let refused = |error: io::Error| {
+            io::Error::new(error.kind(), format!("cannot listen on {address}: {error}"))
+        };
+        let listener = link_socket::listen(address).map_err(refused)?;
+        bound.push(listener.local_address().map_err(refused)?);
+        listeners.push(listener);
+    }
+    Ok((listeners, bound))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_core::relay;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::{
         fs,
-        net::{Ipv4Addr, TcpListener, TcpStream},
+        net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
     };
 
     /// How the platform's key storage suites make a key file unreadable,
@@ -417,7 +447,7 @@ mod tests {
 
     fn any_port() -> RelayArgs {
         RelayArgs {
-            listen: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+            listen: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))],
         }
     }
 
@@ -429,7 +459,9 @@ mod tests {
     fn a_start_binds_the_listener_and_reports_the_port_it_got() {
         let home = home();
         let startup = Startup::in_home(any_port(), home.path(), &[]).unwrap();
-        let address = startup.address();
+        let [address] = startup.addresses()[..] else {
+            panic!("one address");
+        };
         assert_eq!(address.ip(), Ipv4Addr::LOCALHOST);
         assert_ne!(address.port(), 0);
         TcpStream::connect(address).expect("the listener is bound");
@@ -446,7 +478,7 @@ mod tests {
             format!(
                 "a relay is already running in this climon2 home (pid {}, listening on {})",
                 std::process::id(),
-                first.address()
+                first.addresses()[0]
             )
         );
         let elsewhere = self::home();
@@ -473,7 +505,7 @@ mod tests {
         let home = home();
         let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = taken.local_addr().unwrap();
-        let listen = Some(address);
+        let listen = vec![address];
         let error = Startup::in_home(RelayArgs { listen }, home.path(), &[])
             .err()
             .unwrap();
@@ -486,41 +518,180 @@ mod tests {
         Startup::in_home(any_port(), home.path(), &[]).expect("the failed start left no lock");
     }
 
-    #[test]
-    fn the_setting_names_the_address_and_the_flag_overrides_it() {
-        let home = home();
-        let free = |()| {
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-            listener.local_addr().unwrap()
+    /// A port nothing listens on, free when asked.
+    fn free() -> SocketAddr {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.local_addr().unwrap()
+    }
+
+    fn started(home: &Path, listen: &[SocketAddr]) -> io::Result<Startup> {
+        let listen = listen.to_vec();
+        Startup::in_home(RelayArgs { listen }, home, &[])
+    }
+
+    /// The one address `startup` listens on.
+    fn only(startup: &Startup) -> SocketAddr {
+        let [address] = startup.addresses()[..] else {
+            panic!("one address: {:?}", startup.addresses());
         };
-        let configured = free(());
-        fs::write(
-            home.path().join("config.toml"),
-            format!("relay.listen = \"{configured}\""),
-        )
-        .unwrap();
-        let startup = Startup::in_home(RelayArgs { listen: None }, home.path(), &[]).unwrap();
-        assert_eq!(startup.address(), configured);
+        address
+    }
+
+    /// CM3: with no flag, a relay listens where the last one in its home
+    /// did; a flag overrides that and becomes the address remembered.
+    #[test]
+    fn the_last_address_listened_on_is_the_default_and_the_flag_overrides_it() {
+        let home = home();
+        let first = free();
+        drop(started(home.path(), &[first]).unwrap());
+        let again = started(home.path(), &[]).unwrap();
+        assert_eq!(only(&again), first);
+        drop(again);
+        let second = free();
+        drop(started(home.path(), &[second]).unwrap());
+        assert_eq!(only(&started(home.path(), &[]).unwrap()), second);
+    }
+
+    /// CM3: an address is remembered only once a relay listened on it, so
+    /// a port in use never becomes the default.
+    #[test]
+    fn an_address_that_could_not_be_listened_on_is_not_remembered() {
+        let home = home();
+        let first = free();
+        drop(started(home.path(), &[first]).unwrap());
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let busy = taken.local_addr().unwrap();
+        assert!(started(home.path(), &[busy]).is_err());
+        drop(taken);
+        assert_eq!(only(&started(home.path(), &[]).unwrap()), first);
+    }
+
+    /// CM3: with port 0 asked for, the port the system picked is what is
+    /// remembered, so the next relay listens on that same port and the hub
+    /// monitors paired with it still reach it.
+    #[test]
+    fn port_zero_is_remembered_as_the_port_bound() {
+        let home = home();
+        let first = Startup::in_home(any_port(), home.path(), &[]).unwrap();
+        let bound = only(&first);
+        drop(first);
+        assert_eq!(
+            fs::read_to_string(home.path().join("links/relay.listen")).unwrap(),
+            format!("{bound}\n")
+        );
+        assert_eq!(only(&started(home.path(), &[]).unwrap()), bound);
+    }
+
+    /// CM3: a damaged remembered address is no address: the relay falls
+    /// back to the default rather than refusing to start over it.
+    #[test]
+    fn a_damaged_remembered_address_falls_back_to_the_default() {
+        let home = home();
+        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        fs::write(home.path().join("links/relay.listen"), "localhost:1\n").unwrap();
+        // The default port may be taken on this machine: either outcome
+        // shows the relay tried the default.
+        match started(home.path(), &[]) {
+            Ok(startup) => assert_eq!(only(&startup), relay::DEFAULT_LISTEN),
+            Err(error) => assert!(
+                error
+                    .to_string()
+                    .starts_with(&format!("cannot listen on {}: ", relay::DEFAULT_LISTEN)),
+                "{error}"
+            ),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_remembered_address_is_an_owner_only_file() {
+        let home = home();
+        drop(Startup::in_home(any_port(), home.path(), &[]).unwrap());
+        let mode = fs::metadata(home.path().join("links/relay.listen"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o600);
+    }
+
+    /// Whether this host has an IPv6 loopback to listen on.
+    fn ipv6() -> bool {
+        let has = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok();
+        if !has {
+            eprintln!("skipped the IPv6 part: this host has no IPv6 loopback");
+        }
+        has
+    }
+
+    /// CM3: a relay told several addresses listens on each, an IPv4 and an
+    /// IPv6 loopback together, takes a connection on every one, and
+    /// remembers them all, in order, with the ports it got.
+    #[test]
+    fn a_relay_listens_on_every_address_given_and_remembers_them_all() {
+        let home = home();
+        let mut asked = vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 0))];
+        if ipv6() {
+            asked.push(SocketAddr::from((Ipv6Addr::LOCALHOST, 0)));
+        }
+        let startup = started(home.path(), &asked).unwrap();
+        let bound = startup.addresses().to_vec();
+        assert_eq!(bound.len(), asked.len());
+        for (bound, asked) in bound.iter().zip(&asked) {
+            assert_eq!(bound.ip(), asked.ip());
+            assert_ne!(bound.port(), 0);
+            TcpStream::connect(bound).expect("every listener is bound");
+        }
+        let note = format!(
+            "pid {}, listening on {}",
+            std::process::id(),
+            bound
+                .iter()
+                .map(SocketAddr::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        assert_eq!(
+            refusal(started(home.path(), &asked)),
+            format!("a relay is already running in this climon2 home ({note})")
+        );
         drop(startup);
-        let flagged = free(());
-        let listen = Some(flagged);
-        let startup = Startup::in_home(RelayArgs { listen }, home.path(), &[]).unwrap();
-        assert_eq!(startup.address(), flagged);
+        assert_eq!(
+            fs::read_to_string(home.path().join("links/relay.listen")).unwrap(),
+            relay::remembered_text(&bound)
+        );
+        assert_eq!(started(home.path(), &[]).unwrap().addresses(), bound);
+    }
+
+    /// CM3: all or nothing. One address the relay cannot listen on refuses
+    /// the start, naming that address; every other is let go again, the
+    /// home is free, and nothing is remembered.
+    #[test]
+    fn one_address_that_cannot_be_listened_on_refuses_them_all() {
+        let home = home();
+        let first = free();
+        drop(started(home.path(), &[first]).unwrap());
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let busy = taken.local_addr().unwrap();
+        let open = free();
+        let error = started(home.path(), &[open, busy]).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("cannot listen on {busy}: ")),
+            "{error}"
+        );
+        TcpListener::bind(open).expect("the address that was bound is let go");
+        drop(taken);
+        assert_eq!(only(&started(home.path(), &[]).unwrap()), first);
     }
 
     #[test]
     fn bad_configuration_refuses_the_start_before_anything_is_locked_or_bound() {
         let home = home();
-        fs::write(
-            home.path().join("config.toml"),
-            r#"relay.listen = "localhost:7222""#,
-        )
-        .unwrap();
+        fs::write(home.path().join("config.toml"), "relay = []").unwrap();
         let text = refusal(Startup::in_home(any_port(), home.path(), &[]));
-        assert!(
-            text.starts_with("config.toml is invalid: relay.listen must be"),
-            "{text}"
-        );
+        assert!(text.starts_with("config.toml is invalid: "), "{text}");
         assert!(!home.path().join("links").exists());
     }
 
@@ -535,8 +706,18 @@ mod tests {
             "a relay is already running in this climon2 home (pid 7, listening on [::1]:9)"
         );
         assert_eq!(
-            running(7, SocketAddr::from((Ipv4Addr::LOCALHOST, 7222))),
+            running(7, &[SocketAddr::from((Ipv4Addr::LOCALHOST, 7222))]),
             "pid 7, listening on 127.0.0.1:7222"
+        );
+        assert_eq!(
+            running(
+                7,
+                &[
+                    SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
+                    SocketAddr::from((Ipv6Addr::LOCALHOST, 7222)),
+                ]
+            ),
+            "pid 7, listening on 127.0.0.1:7222, [::1]:7222"
         );
     }
 
@@ -629,8 +810,8 @@ mod tests {
     #[cfg(unix)]
     fn handed_over(serving: Serving) -> Vec<(OsString, OsString)> {
         let mut command = std::process::Command::new("/bin/true");
-        let (listener, lock) = serving.restart().unwrap();
-        climon2_platform::handover::Handover::new(listener, lock)
+        let (listeners, lock) = serving.restart().unwrap();
+        climon2_platform::handover::Handover::new(listeners, lock)
             .pass(&mut command)
             .unwrap();
         command
@@ -647,15 +828,15 @@ mod tests {
     fn rev_08_a_relay_handed_over_takes_the_listener_and_the_lock() {
         let home = home();
         let first = Startup::in_home(any_port(), home.path(), &[]).unwrap();
-        let address = first.address();
+        let address = only(&first);
         let environment = handed_over(first.serve());
         assert_eq!(environment[0].0, climon2_platform::handover::VARIABLE);
         let early = TcpStream::connect(address).unwrap();
 
         let next = Startup::in_home(any_port(), home.path(), &environment).unwrap();
-        assert_eq!(next.address(), address);
+        assert_eq!(only(&next), address);
         assert!(
-            next.listener
+            next.listeners[0]
                 .accept(std::time::Duration::from_secs(5))
                 .is_ok()
         );
@@ -707,7 +888,7 @@ mod tests {
         assert_eq!(
             refusal(Startup::in_home(any_port(), home.path(), &environment)),
             "cannot take over from the relay that restarted for an upgrade: \
-             CLIMON2_RELAY_HANDOVER does not name two descriptors: \"3\""
+             CLIMON2_RELAY_HANDOVER does not name a listener and a lock: \"3\""
         );
         Startup::in_home(any_port(), home.path(), &[]).expect("nothing was locked");
     }

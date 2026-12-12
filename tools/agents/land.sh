@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Merges pull requests into feature/monitor-links in order, each once its CI
-# is green and it merges cleanly, and points the pull requests stacked on a
-# merged branch at the feature branch. A pull request into main merges only
-# when its number is listed in $COORD_DIR/merge-main.txt. On a CI failure it
+# Squash-merges pull requests into an integration branch (a line of
+# $COORD_DIR/merge-bases.txt) in order, each once its CI is green and it
+# merges cleanly, and points the pull requests stacked on a merged branch at
+# that branch's base. A pull request into main merges only when its number
+# is listed in $COORD_DIR/merge-main.txt. On a CI failure it
 # prints ci-failure.sh's digest; when every failure was infrastructure and was
 # rerun, it waits and tries again (ci-failure.sh allows 3 reruns per head).
 # It judges a merge by the pull request's state afterwards, not gh's exit code.
@@ -16,7 +17,6 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
-feature=feature/monitor-links
 dry="" once=""
 while [ "${1:-}" = --dry-run ] || [ "${1:-}" = --once ]; do
   [ "$1" = --dry-run ] && dry=--dry-run
@@ -35,8 +35,8 @@ land_one() {
   [ "$state" = MERGED ] && { echo "#$pr: merged"; return 0; }
   [ "$state" = OPEN ] || { echo "#$pr: ${state:-unreadable}"; return 2; }
   base=$(field "$pr" baseRefName)
-  if [ "$base" != "$feature" ] && ! { [ "$base" = main ] && grep -qx "$pr" "$COORD_DIR/merge-main.txt" 2>/dev/null; }; then
-    echo "#$pr: based on $base, not $feature"; return 2
+  if ! merge_bases | grep -qxF "$base" && ! { [ "$base" = main ] && grep -qx "$pr" "$COORD_DIR/merge-main.txt" 2>/dev/null; }; then
+    echo "#$pr: based on $base, not a feature branch"; return 2
   fi
   while :; do
     out=$("$here/ci-failure.sh" $dry "$pr"); rc=$?
@@ -53,11 +53,11 @@ land_one() {
   [ "$m" = MERGEABLE ] || { echo "#$pr: $m"; [ "$m" = UNKNOWN ] && return 5; return 2; }
   [ -n "$dry" ] && { echo "#$pr: would merge into $base"; return 0; }
   head=$(field "$pr" headRefName)
-  gh pr merge "$pr" --merge >/dev/null
+  gh pr merge "$pr" --squash --subject "$(field "$pr" title) (#$pr)" --body "$(field "$pr" body)" >/dev/null
   for _ in 1 2 3 4 5 6; do state=$(field "$pr" state); [ "$state" = MERGED ] && break; sleep 5; done
   [ "$state" = MERGED ] || { echo "#$pr: $(field "$pr" mergeStateStatus)"; return 2; }
   for child in $(gh pr list --state open --base "$head" --json number -q '.[].number'); do
-    gh pr edit "$child" --base "$feature" >/dev/null && echo "  #$child: now based on $feature"
+    gh pr edit "$child" --base "$base" >/dev/null && echo "  #$child: now based on $base"
   done
   echo "#$pr: merged"
 }

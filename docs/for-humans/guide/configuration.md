@@ -214,25 +214,17 @@ session changes size.
 
 ## The relay
 
-The [relay](links.md#run-a-relay) reads its own two settings, `relay.listen`
-and `relay.limits`, from the same file:
-
-```toml
-[relay]
-listen = "127.0.0.1:7222"   # an IP address and a port; the default
-```
-
-`relay.listen` is where `c2 relay` listens. It must be an IP literal and a
-port, such as `127.0.0.1:7222` or `[::1]:7222`, never a host name. Port 0
-picks a free port, and the relay's screen shows the one it got. The
-`--listen` flag overrides it. The default is loopback, so nothing on the
-network can reach a relay until you choose an address.
+The [relay](links.md#run-a-relay) reads one setting of its own,
+`relay.limits`, from the same file. Where it listens is no setting: the
+`--listen` flag chooses each address, such as `0.0.0.0:7222` or
+`[::]:7222`, and the relay remembers them (see
+[run a relay](links.md#run-a-relay)).
 
 `relay.limits` takes the names, defaults and checks of `monitor.limits` where a
 field applies to a relay, except that `memory.total_bytes` defaults to 268435456.
 The [relay's limits](../behaviour/monitor/operational-limits.md#the-relays-limits)
-list which fields apply. The relay reads both settings once, when it starts.
-The monitor and the other commands ignore them.
+list which fields apply. The relay reads it once, when it starts.
+The monitor and the other commands ignore it.
 
 ## Who reads what
 
