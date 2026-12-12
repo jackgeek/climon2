@@ -257,14 +257,12 @@ impl Editor {
         self.message.as_deref()
     }
 
-    /// The note's lines, the focused draft's while it has the focus.
+    /// The note's lines, the focused draft's while it has the focus; none
+    /// for no note, which the layout still gives its least rows.
     pub(crate) fn note_lines(&self, values: &Annotations) -> usize {
         match &self.draft {
             Draft::Note(note) => note.count(),
-            _ => values
-                .note
-                .as_ref()
-                .map_or(1, |note| note.as_str().lines().count()),
+            _ => self.note_text(values).0.lines().count(),
         }
     }
 
@@ -427,7 +425,7 @@ fn shown(name: &Text, room: u16) -> (String, u16) {
 }
 
 /// Draws `(text, before)` at `at`, `room` cells wide, and returns the
-/// cursor `before` cells in.
+/// cursor `before` cells in, which [`shown`] keeps inside the room.
 fn cursor(
     (text, before): (String, u16),
     at: (u16, u16),
@@ -437,7 +435,7 @@ fn cursor(
     let shown = climon2_monitor::truncate(&text, room.into());
     buffer.set_stringn(at.0, at.1, &shown, room.into(), Style::new());
     Some(HostCursor {
-        column: at.0 + before.min(room.saturating_sub(1)),
+        column: at.0 + before,
         row: at.1,
         style: 0,
     })
@@ -738,6 +736,40 @@ mod tests {
             Some(HostCursor {
                 column: 18,
                 row: 5,
+                style: 0
+            })
+        );
+    }
+
+    /// ANN-04 (pure supplement): the focused name shows its draft from
+    /// where its cursor is the last cell of the room after its label, and
+    /// the cursor sits there.
+    #[test]
+    fn ann_04_the_name_cursor_is_the_last_cell_of_a_long_draft() {
+        let values = Annotations {
+            name: climon2_monitor::annotations::Name::new("abcdefghijklmnopqrstuvwxyz".to_owned()),
+            ..Annotations::default()
+        };
+        let id = climon2_monitor::SessionAt::local(
+            "00000000-0000-4000-8000-0000000000e1".parse().unwrap(),
+        );
+        let editor = Editor::open(id, Part::Name, &values);
+        let look = Look {
+            values: &values,
+            message: None,
+            theme: Theme::new(None),
+            tint: None,
+            border: Color::Reset,
+        };
+        let layout = Layout::new((20, 30), false, false, (false, 1, Part::Name));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 20, layout.rows));
+        let cursor = editor.render(&look, &layout, &mut buffer);
+        assert_eq!(row(&buffer, 1), " Name   qrstuvwxyz  ");
+        assert_eq!(
+            cursor,
+            Some(HostCursor {
+                column: 18,
+                row: 1,
                 style: 0
             })
         );
