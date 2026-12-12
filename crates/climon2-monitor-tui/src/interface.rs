@@ -160,6 +160,7 @@ impl Interface {
         let (toast_settings, toast_colours) = (config.tui().toast, config.tui().theme.toast);
         let timings = timings(config.tui());
         let slide = slide_time(config.tui());
+        let fades = text_fades(config.tui());
         let items = config.tui().status_bar.clone();
         let monitor = Monitor::start(Inputs {
             load: library::load::loader(startup.executable),
@@ -199,6 +200,7 @@ impl Interface {
         screen.toasts(toast_settings, toast_colours);
         screen.items(items);
         screen.slide_time(slide);
+        screen.text_fades(fades.0, fades.1);
         screen.arrive(Instant::now());
         let problem = problem.map(|problem| format!("Saved key bindings: {problem}"));
         interface.started(hints, problem);
@@ -501,7 +503,11 @@ impl Interface {
                     label: edited.2.clone(),
                 }),
         };
+        let drawing = Instant::now();
         draw(&mut device.screen, &self.output, &scene, titling)?;
+        if self.frames.overran(drawing, Instant::now()) {
+            self.device.screen.overran();
+        }
         if self.device.screen.unplaced() {
             self.ask(library::Action::Look(library::Look::Toast(
                 library::Toasting::Requeue,
@@ -584,6 +590,18 @@ fn timings(tui: &climon2_core::config::tui::TuiSettings) -> library::toast::Timi
 fn slide_time(tui: &climon2_core::config::tui::TuiSettings) -> Duration {
     let ms = u64::from(tui.animation_ms.drawer_slide) * u64::from(tui.animations);
     Duration::from_millis(ms)
+}
+
+/// How long the sessions drawer's text takes to fade out and in between
+/// small and large (`tui.animation_ms.drawer_text_fade_out` and
+/// `drawer_text_fade_in`): no time with animations off (#911).
+fn text_fades(tui: &climon2_core::config::tui::TuiSettings) -> (Duration, Duration) {
+    let animation = tui.animation_ms;
+    let ms = |ms: u16| Duration::from_millis(u64::from(ms) * u64::from(tui.animations));
+    (
+        ms(animation.drawer_text_fade_out),
+        ms(animation.drawer_text_fade_in),
+    )
 }
 
 /// The machine of the selected session, `selected`, as `rows` show it,
@@ -758,6 +776,22 @@ mod tests {
         assert_eq!(slide(b"[tui.animation_ms]\ndrawer_slide = 40\n"), 40);
         assert_eq!(slide(STILL), 0);
         assert_eq!(slide(b"[tui.animation_ms]\ndrawer_slide = 0\n"), 0);
+    }
+
+    /// DRW-11 (pure supplement, #911): the drawer's text fades out and in
+    /// for `drawer_text_fade_out` and `drawer_text_fade_in`, 100 ms each by
+    /// default, and for no time with animations off.
+    #[test]
+    fn the_drawers_text_fades_for_the_settings_unless_animations_are_off() {
+        let fades = |config: &[u8]| {
+            let config = climon2_core::config::MonitorConfig::parse(config).unwrap();
+            let (out, into) = super::text_fades(config.tui());
+            (out.as_millis(), into.as_millis())
+        };
+        assert_eq!(fades(b""), (100, 100));
+        let set = b"[tui.animation_ms]\ndrawer_text_fade_out = 40\ndrawer_text_fade_in = 70\n";
+        assert_eq!(fades(set), (40, 70));
+        assert_eq!(fades(STILL), (0, 0));
     }
 
     /// #419 (Monitor supplement): while the host has yet to take what it

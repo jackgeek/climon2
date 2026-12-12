@@ -178,6 +178,13 @@ fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
     theme::restyle(buffer, Rect { width, ..area }, style);
 }
 
+/// The drawer's frame alone in `place`, with nothing in it: the drawer
+/// as it moves between small and large (#911).
+pub(crate) fn empty(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
+    Clear.render(place.area, buffer);
+    frame(look, place, buffer);
+}
+
 /// The drawer's frame in `place`: with chrome on, a rounded border in the
 /// selected session's colour, bright black without one (#861), with
 /// ` sessions ` set into its top; with it off, the tint, or a
