@@ -137,7 +137,9 @@ class NativeDeclarations(unittest.TestCase):
                             .lower().replace("`", ""),
                         ).replace(" ", "-")
                         for heading in headings
-                    ]
+                    ] + re.findall(
+                        r'<a\s+id="([^"]+)"', destination.read_text()
+                    )
                     self.assertIn(anchor, anchors, f"{page}: {target}")
 
 
