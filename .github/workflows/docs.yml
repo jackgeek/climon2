@@ -1,21 +1,21 @@
 name: Docs
 
-# Checks the human-read document tree on every change that could affect it:
+# Checks the human-read document tree on every change:
 # no orphans, a README with an audience and a complete table in every folder,
-# valid declarations, and only the links the family-tree rule allows. The
-# Checks workflow skips documentation-only changes, so this runs on its own.
+# valid declarations, and only the links the family-tree rule allows. It also
+# checks every relative link in each page under docs/ and in /README.md: its
+# file exists, and its anchor is a heading or an <a id> of its Markdown page.
+#
+# It runs on every change, with no paths filter, because what its tests read
+# is every file a link can name: docs/for-humans/check.py reads every page
+# under docs/ and /README.md, and checks that each linked file, of any kind and
+# anywhere, exists, so renaming source can break it as surely as editing a
+# page (#987); docs/for-humans/test_check.py reads only check.py. The job
+# takes seconds. The Checks workflow skips documentation-only changes.
 on:
   push:
     branches: [main]
-    paths:
-      - "**/*.md"
-      - "docs/for-humans/**"
-      - ".github/workflows/docs.yml"
   pull_request:
-    paths:
-      - "**/*.md"
-      - "docs/for-humans/**"
-      - ".github/workflows/docs.yml"
 
 permissions:
   contents: read
