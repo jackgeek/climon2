@@ -27,12 +27,13 @@ mod pe;
 mod qualify;
 mod quality;
 mod release;
+mod test_tmp;
 mod windows_source;
 
 use mutation_slice::{Selection, Slice};
 
 const HELP: &str = "\
-Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|windows-changed <base>|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|tooling-probe|release-check|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
+Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|windows-changed <base>|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
 
 check runs test's checks, append-only fixtures, tooling proofs, coverage, crapper, mutation-load
 measurement and mutation. It runs the workspace tests in its coverage run and again, built
@@ -85,6 +86,10 @@ process keeps its coverage. Windows builds no check, tooling-probe or release-ch
 Each load round runs a workspace suite for every mutation worker at once (2 on Linux, 8
 elsewhere) before mutating, even with nothing to mutate;
 mutate skips it. Logs remain in target/flake-logs.
+Each command but clear-test-tmp runs, on Unix, with its own test directory in /tmp, named to
+its tests in CLIMON2_TEST_TMP and TMPDIR, and removes it when it ends, however its tests ended.
+clear-test-tmp removes what test runs left in this account's temporary folders and is not in use:
+/tmp and $TMPDIR on Unix, %TEMP% and the stale %LOCALAPPDATA%\\c2t test folders on Windows.
 Cross-architecture execution of the same final archive is enforced in CI.";
 
 fn main() -> ExitCode {
@@ -93,6 +98,13 @@ fn main() -> ExitCode {
         println!("{HELP}");
         return ExitCode::SUCCESS;
     }
+    if args == ["clear-test-tmp"] {
+        return exit_code(test_tmp::clear());
+    }
+    let _run = match test_tmp::enter() {
+        Ok(run) => run,
+        Err(error) => return exit_code(Err(error)),
+    };
     let result = if let Some(result) = unix_command(&args) {
         result
     } else if args == ["test"] {
@@ -121,6 +133,10 @@ fn main() -> ExitCode {
         eprintln!("xtask: error: unknown arguments\n\n{HELP}");
         return ExitCode::from(2);
     };
+    exit_code(result)
+}
+
+fn exit_code(result: io::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
