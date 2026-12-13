@@ -76,8 +76,14 @@ for name in "${!latest[@]}"; do
   while IFS=$'\t' read -r job jstatus concl jname; do
     [ "$jstatus" = completed ] || { pending=$((pending+1)); continue; }
     case $concl in failure|cancelled|timed_out|startup_failure) ;; *) continue ;; esac
-    why=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" -q '.[].message' \
-      | grep -m1 -iE 'not acquired by Runner|capacity|lost communication|shutdown signal|runner .* (lost|offline)')
+    notes=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" -q '.[].message')
+    # GitHub notes its macOS arm64 capacity on every job there, even one that
+    # ran and failed its tests: the notice is infra only when no step failed.
+    if grep -qi capacity <<< "$notes" \
+      && [ "$(gh api "$api/jobs/$job" -q '[.steps[]?|select(.conclusion=="failure")]|length')" != 0 ]; then
+      notes=$(grep -vi capacity <<< "$notes")
+    fi
+    why=$(grep -m1 -iE 'not acquired by Runner|capacity|lost communication|shutdown signal|runner .* (lost|offline)' <<< "$notes")
     log=""
     if [ -z "$why" ] && [ "$concl" = failure ]; then
       # The job's own log: `gh run view --log` has none until the whole run ends.
