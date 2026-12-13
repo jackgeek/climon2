@@ -822,8 +822,10 @@ fn whole_frame_shows(terminal: &Terminal, what: &str, condition: impl Fn(&str) -
         let before = terminal.received_total();
         let ended = frame_ended(&terminal.received_tail(256));
         let screen = terminal.screen();
-        let whole = ended && terminal.received_total() == before;
-        if whole && condition(&screen) {
+        // A condition may read the terminal too: nothing may arrive until
+        // it has.
+        let shown = ended && condition(&screen);
+        if shown && terminal.received_total() == before {
             return;
         }
         assert!(
@@ -4215,9 +4217,9 @@ fn highlight_on(terminal: &mut Terminal, text: &str) {
 }
 
 /// Moves the open large drawer's highlight to host row `target` with Up
-/// or Down, and waits until it is there.
+/// or Down, from where a whole frame shows it, and waits until it is there.
 fn highlight_row(terminal: &mut Terminal, target: usize) {
-    let from = highlighted_rows(terminal)[0];
+    let from = highlighted_row(terminal);
     let keys = if target < from {
         "\x1b[A".repeat(from - target)
     } else {
@@ -4225,6 +4227,19 @@ fn highlight_row(terminal: &mut Terminal, target: usize) {
     };
     terminal.send(keys).unwrap();
     highlight_at(terminal, target);
+}
+
+/// The host row the large drawer highlights alone, once a whole frame
+/// shows one: the screen read live after a whole frame may already be
+/// half painted, by the drawer sliding in for one (#1048).
+fn highlighted_row(terminal: &Terminal) -> usize {
+    let one = std::cell::Cell::new(None);
+    whole_frame_shows(terminal, "one highlighted row", |_| {
+        let rows = highlighted_rows(terminal);
+        one.set(rows.first().copied().filter(|_| rows.len() == 1));
+        one.get().is_some()
+    });
+    one.get().unwrap()
 }
 
 /// Waits until the large drawer highlights host row `row` alone.
@@ -7142,10 +7157,13 @@ fn without_focus_support_sessions_stay_usable_and_nothing_is_shown() {
     );
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection picks one of the two; both are listed by then.
-    // The top row is blank until the status bar slides in (#860).
+    // Until the status bar slides in (#860) the top row is the session's
+    // own first row, and the bar's arrival moves every row below it down
+    // one, a large drawer's rows too (#1048).
     whole_frame_shows(&terminal, "a selection", |screen| {
         let top = screen.lines().next().unwrap_or_default();
-        !top.trim().is_empty() && !screen.starts_with(TOP_ROW)
+        let bar = top.trim_end().ends_with(SESSIONS_HINT);
+        bar && ["Real", "plain"].iter().any(|label| top_says(top, label))
     });
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Real");
