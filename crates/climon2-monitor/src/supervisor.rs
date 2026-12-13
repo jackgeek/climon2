@@ -46,7 +46,7 @@ pub(crate) mod backoff;
 mod client;
 mod queue;
 
-use crate::registry::{Answer, Final, Outcome, Report, Termination, Verdict};
+use crate::registry::{Answer, Final, Outcome, Recovery, Report, Termination, Verdict};
 use crate::{
     machine::SessionAt,
     registry::ClientEvent,
@@ -1829,10 +1829,23 @@ impl State {
         match stop {
             Stop::Empty => {}
             Stop::Terminal(message, retry, terminal) => {
+                let gone = client::gone(&terminal.error);
                 self.evidence(id, |evidence| evidence.terminal = Some(terminal));
                 self.terminal(id, message, retry);
+                if gone {
+                    self.vanished(id);
+                }
             }
             Stop::Failed(error) => self.fail(id, format!("cannot drain the client: {error}")),
+        }
+    }
+
+    /// `id`'s session metadata is gone, so the session is over (#293,
+    /// #985): its row, if it follows this instance, is told so. Nothing
+    /// retries it, as the library's evidence says.
+    fn vanished(&self, id: &SessionAt) {
+        if self.follows(id) {
+            self.tell(id, ClientEvent::Recovery(Recovery::Gone));
         }
     }
 
@@ -2345,6 +2358,8 @@ mod tests {
         /// Run ends at once, before Open's response, with terminal evidence
         /// carrying this message.
         ends_unopened: Option<&'static [u8]>,
+        /// The terminal evidence's error has library origin and this code.
+        code: Option<&'static [u8]>,
         /// Run ends with terminal evidence right after Open's success (and
         /// any presentation): the connection is lost.
         drops: bool,
@@ -2668,7 +2683,14 @@ mod tests {
                 connection_closed: 1,
                 reserved: [0; 2],
                 error: Error {
-                    code: bytes_of(script.client_fails.map_or(b"", |_| b"timeout")),
+                    origin: [native::ORIGIN_NONE, native::ORIGIN_LIBRARY]
+                        [usize::from(script.code.is_some())],
+                    code: bytes_of(
+                        script
+                            .code
+                            .or(script.client_fails.map(|_| &b"timeout"[..]))
+                            .unwrap_or_default(),
+                    ),
                     message: bytes_of(
                         script
                             .client_fails
@@ -5073,6 +5095,64 @@ mod tests {
             .map(|(_, event)| event)
             .collect();
         assert!(!reports.contains(&ClientEvent::Starting), "{reports:?}");
+    }
+
+    /// #293, #985: a client whose session metadata is gone ends with the
+    /// library's `metadata_gone`, which calls for no retry: its row hears
+    /// that the session is gone, without waiting for discovery to stop
+    /// listing it. Metadata that exists but cannot be read is `io_error`,
+    /// retried passively.
+    #[test]
+    fn a_client_whose_session_metadata_is_gone_says_so_and_is_not_retried() {
+        let [gone, unreadable] = [session(0x71, 1), session(0x71, 2)];
+        let why = |message: &'static [u8]| Script {
+            ends_unopened: Some(message),
+            ..Script::default()
+        };
+        let metadata_gone = Script {
+            code: Some(native::METADATA_GONE.as_bytes()),
+            retry: native::RETRY_NONE,
+            ..why(b"the session metadata is gone: the session is over")
+        };
+        let io_error = Script {
+            code: Some(b"io_error"),
+            retry: native::RETRY_PASSIVE,
+            ..why(b"the session metadata cannot be read")
+        };
+        script(&gone, metadata_gone);
+        script(&unreadable, io_error);
+        let mut supervised = supervisor(2, 20_000, fake_library());
+        let supervisor = &mut supervised.supervisor;
+        supervisor.start_client(metadata(&gone, "2026-11-13T10:00:01.000Z"));
+        supervisor.start_client(metadata(&unreadable, "2026-11-13T10:00:00.000Z"));
+        for id in [&gone, &unreadable] {
+            until(|world| world.seen.contains(&(guid(id), Seen::OwnerExited)));
+        }
+        supervisor.stop();
+        let reports: Vec<_> = supervisor.reports.try_iter().collect();
+        let of = |id: &SessionAt| -> Vec<_> {
+            let mine = reports.iter().filter(|(at, _)| at == id);
+            mine.map(|(_, event)| event.clone()).collect()
+        };
+        let over = "the session metadata is gone: the session is over";
+        assert_eq!(
+            of(&gone),
+            [
+                ClientEvent::Unavailable(over.into()),
+                ClientEvent::Recovery(Recovery::Gone),
+            ]
+        );
+        let unread = "the session metadata cannot be read";
+        assert_eq!(
+            of(&unreadable),
+            [
+                ClientEvent::Unavailable(unread.into()),
+                ClientEvent::Recovery(Recovery::Retrying(unread.into())),
+            ]
+        );
+        let log = supervised.log();
+        assert_eq!(scheduled(&log, &gone), Vec::<u64>::new());
+        assert_eq!(scheduled(&log, &unreadable).len(), 1);
     }
 
     /// Waits until `id`'s connection generations are `expected`.
