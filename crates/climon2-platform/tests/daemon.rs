@@ -219,10 +219,7 @@ fn issue19_daemon_exec_is_detached_and_readiness_preserves_launch_failure() {
 
 #[test]
 fn issue19_empty_readiness_kills_daemon_and_cleans_metadata_before_socket() {
-    let root = tempfile::Builder::new()
-        .prefix(".dr")
-        .tempdir_in(std::env::current_dir().unwrap())
-        .unwrap();
+    let root = tempfile::Builder::new().prefix(".dr").tempdir().unwrap();
     let metadata = root.path().join("metadata");
     let socket = root.path().join("socket");
     std::fs::write(&metadata, b"").unwrap();
@@ -235,10 +232,7 @@ fn issue19_empty_readiness_kills_daemon_and_cleans_metadata_before_socket() {
 /// #19: an unknown readiness reply is a startup failure: the daemon is killed and its files removed.
 #[test]
 fn issue19_invalid_readiness_reply_kills_daemon_and_cleans_files() {
-    let root = tempfile::Builder::new()
-        .prefix(".dr")
-        .tempdir_in(std::env::current_dir().unwrap())
-        .unwrap();
+    let root = tempfile::Builder::new().prefix(".dr").tempdir().unwrap();
     let metadata = root.path().join("metadata");
     std::fs::write(&metadata, b"").unwrap();
     let daemon = launch("invalid");

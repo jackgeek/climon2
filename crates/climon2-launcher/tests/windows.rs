@@ -345,14 +345,11 @@ mod tests {
 
     impl Layout {
         fn new() -> Self {
-            let root = std::env::current_dir()
-                .unwrap()
-                .join("target")
-                .join(format!(
-                    "launcher tests 雪 {}-{}",
-                    std::process::id(),
-                    NEXT.fetch_add(1, Ordering::Relaxed)
-                ));
+            let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+                "launcher tests 雪 {}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
             fs::create_dir_all(&root).unwrap();
             fs::copy(built_launcher(), root.join("c2.exe")).unwrap();
             Self(root)

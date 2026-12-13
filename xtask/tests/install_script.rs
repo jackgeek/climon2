@@ -17,7 +17,7 @@ struct Release {
 
 impl Release {
     fn new() -> Self {
-        let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let version = env!("CARGO_PKG_VERSION");
         let platform = if cfg!(target_os = "linux") {
             "linux-x86_64-gnu"

@@ -45,8 +45,8 @@ struct Layout(std::path::PathBuf);
 
 impl Layout {
     fn new() -> Self {
-        let root = std::env::current_dir().unwrap().join(format!(
-            "target/launcher tests 雪 {}-{}",
+        let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "launcher tests 雪 {}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

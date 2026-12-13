@@ -24,9 +24,11 @@ static INSTALLATION: Mutex<Weak<Installation>> = Mutex::new(Weak::new());
 
 impl Installation {
     fn new() -> Self {
+        // On disk in Cargo's target folder: the copies are large, and the
+        // temporary folder may be held in memory.
         let directory = tempfile::Builder::new()
             .prefix("binaries-")
-            .tempdir_in(std::env::current_dir().unwrap())
+            .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
             .unwrap();
         let version = directory.path().join("exe").join(env!("CARGO_PKG_VERSION"));
         fs::create_dir_all(&version).unwrap();
@@ -64,9 +66,11 @@ impl Layout {
     }
 
     fn with_installation(installation: Arc<Installation>) -> Self {
+        // Beside the installation: a test moves an installed client into
+        // its own folder, and a move cannot cross file systems.
         let directory = tempfile::Builder::new()
             .prefix("exec-")
-            .tempdir_in(std::env::current_dir().unwrap())
+            .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
             .unwrap();
         let home = directory.path().join("data");
         Self {
