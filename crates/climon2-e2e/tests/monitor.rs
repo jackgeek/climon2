@@ -3857,9 +3857,13 @@ fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     shows_row(&mut terminal, "║Failed (exit 3) Done");
     terminal.send("\r").unwrap();
     terminal.send(ESCAPE).unwrap();
-    drawer_closed(&terminal);
+    // The drawer slides out over the canvas before the last screen shows
+    // whole again (#911, #1002).
+    whole_frame_shows(&terminal, "the last screen uncovered", |screen| {
+        let row = screen.lines().nth(1).map(str::trim_end);
+        !support::drawer::any(screen) && row == Some("FINAL OUTPUT")
+    });
     assert_eq!(terminal.row(0), ended);
-    assert_eq!(terminal.row(1).trim_end(), "FINAL OUTPUT");
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
