@@ -18,7 +18,12 @@ use std::{
 };
 
 const ROWS: u16 = 24;
-const COLS: u16 = 120;
+/// A relay's terminal: wide enough that every row a test waits for is
+/// shown whole when this machine's name is the longest a name may be, 64
+/// bytes (#1038). The relay cuts a row at its terminal's edge: at 120
+/// columns the on-hold detail and the event lines lost their ends on a
+/// hosted runner with a long host name.
+const COLS: u16 = 200;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 /// A hub monitor's terminal: wide enough that its status bar shows the
@@ -683,13 +688,31 @@ pub fn fingerprint(hex: &str) -> String {
     groups.join(":")
 }
 
-/// This machine's host name, which both sides suggest as their name.
+/// The name both sides suggest for themselves: this machine's host name,
+/// cut at a character boundary to the 64 bytes a name may have (the link
+/// protocol's Hello). It is worked out here, apart from the link code, so
+/// that a longer host name shows whether climon2 cuts it there (#1038).
 pub fn host_name() -> String {
     let output = Command::new("uname").arg("-n").output().unwrap();
-    String::from_utf8(output.stdout)
+    let mut name = String::from_utf8(output.stdout)
         .unwrap()
         .trim_end()
-        .to_owned()
+        .to_owned();
+    while name.len() > 64 {
+        name.pop();
+    }
+    name
+}
+
+/// The name a hub monitor gives a second relay that suggests
+/// [`host_name`]: that name and `-2`, the name shortened so that the two
+/// together are no longer than a name may be (CM12).
+pub fn second_host_name() -> String {
+    let mut name = host_name();
+    while name.len() > 62 {
+        name.pop();
+    }
+    format!("{name}-2")
 }
 
 /// The pairing messages in `bytes`: each a big-endian `u16` length and that
