@@ -1,0 +1,5 @@
+2026-12-13T08:24:09.174Z INFO climon2: role=cli pid=131925 version=0.1.0-rc.1
+session_id=8af62bb0-6fad-43d1-8bbf-6c440108cdb4
+general_log="/home/jack/dev/climon2.worktrees/fix-663/crates/climon2-cli/exec-ETDpcn/data/logs/general/20261213T082409Z-131925.log"
+2026-12-13T08:24:09.176935702Z DEBUG climon2_cli::exec: waiting for daemon daemon_pid=132551
+2026-12-13T08:24:09.326063655Z DEBUG climon2_cli::exec: handing off to version-matched client session_id=8af62bb0-6fad-43d1-8bbf-6c440108cdb4

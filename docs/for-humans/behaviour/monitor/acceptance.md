@@ -600,7 +600,7 @@ not.
 Sources: [protocol reference](../../protocol/README.md),
 [native header](../../protocol/monitor-client/client-v1.h),
 [examples](../../protocol/monitor-client/examples.c),
-[declaration and link checks](../../protocol/monitor-client/check.py),
+[declaration checks](../../protocol/monitor-client/check.py),
 [runtime artifacts](../../architecture/runtime-artifacts.md) and [crate relationships](../../architecture/crate-relationships.md).
 
 | ID | Setup and action | Required observable result | Layers |
@@ -641,7 +641,7 @@ The following are reusable starting points, not monitor acceptance evidence:
 | [Isolation](../../../../crates/climon2-test-term/src/isolation.rs), lines 149-252 | Per-test home/environment, owned processes and leak checks. Ordinary cleanup expectations must be adapted to the deliberately surviving kept and detached sessions owned by a test. |
 | [TUI fixture tests](../../../../crates/climon2-fixtures/tests/tui.rs), lines 7-118 | Alternate screen, cursor queries, focus, mouse, paste and resize reports through a PTY, with the exact input bytes the fixture received. They currently test the fixture and harness, not the monitor. |
 | [Packaged tests](../../../../crates/climon2-e2e/tests/packaged.rs), lines 11-43 and 68-180 | Real installer/launcher/CLI/daemon/client path and application-observed runtime/resize/log-privacy checks. The same route's public client-library and monitor cases are the other suites the [packaged-test README](../../../../crates/climon2-e2e/README.md) maps. |
-| [Native documentation checks](../../protocol/monitor-client/check.py), lines 14-94 | C declaration/example compilation for both target layouts, reference reachability and relative links. No linked production library or runtime call evidence. |
+| [Native documentation checks](../../protocol/monitor-client/check.py), lines 14-94 | C declaration/example compilation for both target layouts and reference reachability. No linked production library or runtime call evidence. |
 
 The packaged monitor and public-library tests, the Library layer's
 instrumented host, the deterministic daemon clock and exhaustion hooks and the

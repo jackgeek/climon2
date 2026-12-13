@@ -99,12 +99,13 @@ pub fn large(screen: &str) -> Option<Large> {
 /// Whether `screen` shows any of a large drawer, drawn whole or still
 /// sliding in or out (#911): its separator line, or a sliver of it ending
 /// at the drawer's `┤` edge, down to the edge alone in the host's first
-/// column.
+/// column. A sliver can start at the annotations pane's `┬` (#1002).
 pub fn any(screen: &str) -> bool {
     screen.lines().any(|line| {
         let line: Vec<char> = line.chars().collect();
         let edge = line.first() == Some(&'┤');
-        let sliver = matches!(line.first(), Some('─' | '├')) && line.get(run(&line)) == Some(&'┤');
+        let sliver =
+            matches!(line.first(), Some('─' | '├' | '┬')) && line.get(run(&line)) == Some(&'┤');
         separates(&line) || sliver || edge
     })
 }
@@ -160,4 +161,25 @@ pub fn highlighted_texts(terminal: &Terminal, large: &Large) -> Vec<String> {
         .filter(|(row, _)| rows.contains(row))
         .map(|(_, text)| text.clone())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::any;
+
+    /// The large drawer sliding out with its annotations pane (#1002): the
+    /// pane's `┬` in the host's first column, the search line above it
+    /// blank up to the pane's `│`.
+    #[test]
+    fn a_sliver_starting_at_the_pane_divider_is_a_drawer() {
+        let screen = "top\n    │\n┬───┤\n│   │\n";
+        assert!(any(screen));
+    }
+
+    /// The pane's `┬` alone, its run not ending at the drawer's `┤`, is not
+    /// a drawer.
+    #[test]
+    fn a_divider_without_the_drawer_edge_is_no_drawer() {
+        assert!(!any("top\n┬───│\n┬───\n"));
+    }
 }

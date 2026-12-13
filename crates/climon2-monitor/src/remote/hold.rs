@@ -633,25 +633,52 @@ mod tests {
             address: "no port".to_owned(),
             ..reconnected(1)
         };
-        linking.snapshots.publish(vec![dialled.clone()]);
-        linking.stopping.store(true, Ordering::Relaxed);
-        linking.turn(&dialled);
-        assert!(matches!(told(&heard)[..], [Heard::Down { .. }]));
+        let said = turned_with(&mut linking, &heard, &dialled);
+        assert!(matches!(said[..], [Heard::Down { .. }]), "{said:?}");
         linking.stopping.store(false, Ordering::Relaxed);
         assert!(!linking.rested(None, &dialled), "the reconnect was used up");
     }
 
     /// What one turn of `linking` told its monitor, for a record that
-    /// is dialled: the dial reaches nothing, and the wait after it ends
-    /// at once.
+    /// is dialled: the dial reaches nothing.
     fn turned(linking: &mut Linking, heard: &mpsc::Receiver<(u64, Heard)>) -> Vec<Heard> {
-        linking.stopping.store(true, Ordering::Relaxed);
         let dialled = Relay {
             address: "no port".to_owned(),
             ..waiting(false, false)
         };
-        linking.turn(&dialled);
-        told(heard)
+        turned_with(linking, heard, &dialled)
+    }
+
+    /// What one turn of `linking` told its monitor for `dialled`, which
+    /// the snapshot holds, up to and including how its dial went, which
+    /// it waits for. Only then does the monitor stop, ending the wait
+    /// after the dial: a monitor that stops while the dial is under way
+    /// abandons it and tells nothing (#990).
+    fn turned_with(
+        linking: &mut Linking,
+        heard: &mpsc::Receiver<(u64, Heard)>,
+        dialled: &Relay,
+    ) -> Vec<Heard> {
+        linking.snapshots.publish(vec![dialled.clone()]);
+        let stopping = Arc::clone(&linking.stopping);
+        thread::scope(|scope| {
+            scope.spawn(|| linking.turn(dialled));
+            let said = told_until_down(heard);
+            stopping.store(true, Ordering::Relaxed);
+            said
+        })
+    }
+
+    /// What `heard` is told, each as thread 7's, up to and including the
+    /// first `Heard::Down`, which it waits for with no limit of time.
+    fn told_until_down(heard: &mpsc::Receiver<(u64, Heard)>) -> Vec<Heard> {
+        let mut said = Vec::new();
+        while !matches!(said.last(), Some(Heard::Down { .. })) {
+            let (number, one) = heard.recv().expect("told how it went");
+            assert_eq!(number, 7, "{one:?}");
+            said.push(one);
+        }
+        said
     }
 
     /// #733: a link that leaves a wait for a reconnect or for a new
@@ -687,6 +714,7 @@ mod tests {
         let (mut plain, heard, _directory) = self::linking();
         let said = turned(&mut plain, &heard);
         assert!(matches!(said[..], [Heard::Down { .. }]), "{said:?}");
+        assert_eq!(told(&heard), [], "told more");
     }
 
     /// #817: a dial the store withdraws because the record waits, for a

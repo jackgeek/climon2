@@ -2630,11 +2630,32 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     // Initial selection takes one of the kept pair: never the
     // monitor's own session, nor the session controlled elsewhere, which
     // stays Idle with the oldest change time below them on any clock.
+    // Which of the pair depends on the clock (#996): a release archive's
+    // daemon moves the kept session that started the nested one to Needs
+    // attention ten quiet seconds after its output, and once that comes
+    // before collection ends it sorts first and is taken. Its label, the
+    // command, is wider than the bar alone, so the bar cuts it with `…`
+    // and drops every slot after it (CHR-15); its control shows in the
+    // listing instead.
+    let outer_kept = "c2 exec --detached";
+    let took_outer = std::cell::Cell::new(false);
     whole_frame_shows(&terminal, "an initial selection", |screen| {
         screen.lines().next().is_some_and(|top| {
-            top.contains(&format!("   {CONTROLLING:<15}   ")) && !top.starts_with("Elsewhere")
+            let outer = top.starts_with(&format!("/bin/bash -c {outer_kept} "))
+                && top.trim_end().ends_with('…');
+            took_outer.set(outer);
+            outer
+                || (top.starts_with("Nested 日 本 ")
+                    && top.contains(&format!("   {CONTROLLING:<15}   ")))
         })
     });
+    if took_outer.get() {
+        listed_as(
+            &package,
+            outer_kept,
+            &serde_json::json!({"lifecycle": "attached", "attachments": 1, "controlled": true}),
+        );
+    }
     terminal.send("\x1dg").unwrap();
     // The host's screen text follows each wide character with its covered cell.
     // The kept session that started the nested one never reported,
@@ -3836,9 +3857,13 @@ fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     shows_row(&mut terminal, "║Failed (exit 3) Done");
     terminal.send("\r").unwrap();
     terminal.send(ESCAPE).unwrap();
-    drawer_closed(&terminal);
+    // The drawer slides out over the canvas before the last screen shows
+    // whole again (#911, #1002).
+    whole_frame_shows(&terminal, "the last screen uncovered", |screen| {
+        let row = screen.lines().nth(1).map(str::trim_end);
+        !support::drawer::any(screen) && row == Some("FINAL OUTPUT")
+    });
     assert_eq!(terminal.row(0), ended);
-    assert_eq!(terminal.row(1).trim_end(), "FINAL OUTPUT");
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");

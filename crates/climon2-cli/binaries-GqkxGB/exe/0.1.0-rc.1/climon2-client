@@ -1,0 +1,4 @@
+#!/bin/sh
+REAL='/home/jack/dev/climon2.worktrees/fix-663/crates/climon2-cli/exec-3YPioq/real/0.1.0-rc.1/climon2-client'
+/bin/sleep 12
+exec "$REAL" "$@"

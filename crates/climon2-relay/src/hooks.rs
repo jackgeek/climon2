@@ -11,6 +11,7 @@
 //! that a scenario can hold the silence threshold on a clock no slow
 //! machine moves. Without the variable, or before the file says either,
 //! nothing is moved.
+use climon2_link::MonitorInstance;
 use climon2_platform::hook_clock::{self, HookClock};
 use std::{sync::OnceLock, time::Duration};
 
@@ -50,8 +51,15 @@ fn link(clock: &HookClock, system: Duration) -> Duration {
 /// unit, once for each reading and last unit heard: the step ends a link
 /// that has heard nothing for too long at its reading, so the line shows
 /// that the link's timers were evaluated at that reading and kept the link.
-pub(crate) fn link_kept(quiet: Option<Duration>) {
-    hook_clock::link_kept(hook_clock::stepped(), quiet);
+/// The line names the `monitor` whose Hello the link heard, as the relay's
+/// other records of a link do, so that a scenario with several links tells
+/// one link's line from another's (#834).
+pub(crate) fn link_kept(quiet: Option<Duration>, monitor: Option<&MonitorInstance>) {
+    let Some(line) = hook_clock::link_kept_line(hook_clock::stepped(), quiet) else {
+        return;
+    };
+    let monitor = monitor.map(MonitorInstance::short);
+    tracing::info!(monitor, "{line}");
 }
 
 #[cfg(test)]
@@ -99,8 +107,37 @@ mod tests {
         assert_eq!(long(&clock, SECOND * 40), stood);
         assert_eq!(link(&clock, SECOND * 50), stood);
         assert_eq!(hook_clock::stepped(), Some(Duration::from_millis(14_999)));
-        link_kept(Some(SECOND));
+        link_kept(Some(SECOND), None);
         let again = hook_clock::link_kept_line(hook_clock::stepped(), Some(SECOND));
         assert_eq!(again, None, "said by link_kept");
+    }
+
+    /// The line a link's thread says of what it kept names the monitor
+    /// whose Hello it heard, and none before one did (#834).
+    #[test]
+    fn a_kept_link_names_its_monitor() {
+        let (clock, _folder) = holding("=14999");
+        let monitor = MonitorInstance::from_bytes([0xd7; 16]);
+        let log = crate::tests::logged(|| {
+            link(&clock, SECOND);
+            link_kept(None, Some(&monitor));
+            link_kept(Some(Duration::ZERO), None);
+            link_kept(Some(SECOND), Some(&monitor));
+            link_kept(Some(SECOND), Some(&monitor));
+        });
+        let lines: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.split_once("test hook: "))
+            .collect();
+        let said: Vec<_> = lines.iter().map(|(_, said)| *said).collect();
+        assert_eq!(
+            said,
+            [
+                "link kept at 14999 ms, last heard at 14999 ms, on a clock standing still",
+                "link kept at 14999 ms, last heard at 13999 ms, on a clock standing still \
+                 monitor=\"d7d7d7d7\"",
+            ],
+            "{log}"
+        );
     }
 }
