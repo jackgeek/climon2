@@ -2527,13 +2527,20 @@ fn output_read_ahead_of_a_blocked_terminal_is_bounded() {
         peer.attach();
         peer.begin();
         pty.wait_raw();
+        // Keys wait behind every command queued at Ready, so once a key's
+        // Input arrives the client has nothing left to offer: it can learn
+        // of the close only by receiving, which the read-ahead bounds.
+        pty.master.write_all(b"k").unwrap();
+        assert_eq!(peer.input(), b"k");
         fill_output_queue(&pty.slave);
         peer.display(FIRST, &vec![b'X'; waiting]);
+        // Timed from before the close, which starts the closing deadline: a
+        // test thread descheduled after the close would shorten the wait.
+        let closed = Instant::now();
         peer.exit(0);
-        let ended = Instant::now();
         if waiting < 65_536 {
             let (code, error) = exit_while_blocked(&mut pty, Duration::from_secs(7));
-            assert!(ended.elapsed() >= Duration::from_millis(4900));
+            assert!(closed.elapsed() >= Duration::from_millis(4900));
             assert_eq!(code, 125);
             assert!(error.contains("session result not confirmed"), "{error}");
             continue;
