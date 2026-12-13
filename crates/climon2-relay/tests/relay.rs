@@ -89,29 +89,51 @@ fn drawn(screen: &str) -> bool {
     rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
 }
 
-/// Waits for the listening screen and returns the address its detail row
-/// shows, before the count of hub monitors remembered.
-fn listening(terminal: &mut Terminal) -> SocketAddr {
-    // A pseudoconsole repaints from its own buffer, so the key bar can
-    // arrive before the detail row: wait for that row to show the address.
-    let address = |screen: &str| -> Option<SocketAddr> {
-        let detail = screen.lines().nth(1)?;
-        detail.trim().split(" · ").next()?.parse().ok()
-    };
-    // The address comes from the very screen the wait matched: the
-    // pseudoconsole may repaint before a second read.
-    let shown = std::cell::Cell::new(None);
+/// The detail row of `screen` when it is the whole listening screen: the
+/// status bar, the key bar, and a detail row painted to its end, the count
+/// of hub monitors remembered. A pseudoconsole repaints from its own
+/// buffer, so the key bar can arrive before the detail row, and the
+/// address on that row before the rest of it (#1010).
+fn whole_detail(screen: &str) -> Option<&str> {
+    let detail = screen.lines().nth(1)?.trim();
+    (drawn(screen) && detail.ends_with(" remembered")).then_some(detail)
+}
+
+/// The listen addresses a whole detail row shows, before the count of hub
+/// monitors remembered.
+fn addresses(detail: &str) -> Option<Vec<SocketAddr>> {
+    let listed = detail.split(" · ").next()?;
+    listed
+        .split(", ")
+        .map(|address| address.parse().ok())
+        .collect()
+}
+
+/// Waits for the whole listening screen and returns its detail row, read
+/// from the very screen the wait matched: the pseudoconsole may repaint
+/// before a second read.
+fn listening_detail(terminal: &mut Terminal) -> String {
+    let shown = std::cell::RefCell::new(None);
     let whole = |screen: &str| {
-        shown.set(address(screen).filter(|_| drawn(screen)));
-        shown.get().is_some()
+        *shown.borrow_mut() = whole_detail(screen)
+            .filter(|detail| addresses(detail).is_some())
+            .map(str::to_owned);
+        shown.borrow().is_some()
     };
     if terminal.wait_for_screen(TIMEOUT, whole).is_err() {
-        panic!(
-            "the detail row is no listen address:\n{}",
-            terminal.screen()
-        );
+        panic!("no whole listening screen:\n{}", terminal.screen());
     }
-    shown.get().expect("the matched screen showed it")
+    shown.into_inner().expect("the matched screen showed it")
+}
+
+/// Waits for the whole listening screen and returns the one address its
+/// detail row shows.
+fn listening(terminal: &mut Terminal) -> SocketAddr {
+    let detail = listening_detail(terminal);
+    match addresses(&detail).as_deref() {
+        Some(&[address]) => address,
+        _ => panic!("not one listen address: {detail}"),
+    }
 }
 
 /// The one general log a relay run left in `home`.
@@ -213,15 +235,14 @@ fn assert_stopped(terminal: &mut Terminal, status: u32) {
 fn the_relay_listens_shows_the_bound_address_and_stops_from_its_menu() {
     let home = Isolation::new();
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    // The status bar and the key bar are on the very screen that showed it.
     let address = listening(&mut terminal);
-    assert_eq!(terminal.row(0).trim_end(), " Listening");
     assert_eq!(address.ip().to_string(), "127.0.0.1");
     assert_ne!(
         address.port(),
         0,
         "the screen shows the port actually bound"
     );
-    assert_eq!(terminal.row(ROWS as usize - 1).trim_end(), KEYS);
     assert!(terminal.modes().alternate_screen);
     // The cursor is hidden just after the frame is drawn.
     let deadline = std::time::Instant::now() + TIMEOUT;
@@ -347,12 +368,19 @@ fn the_relay_redraws_when_its_terminal_is_resized() {
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
     let address = listening(&mut terminal);
     terminal.resize(6, 40).unwrap();
+    // Forty columns cut the detail row short: one screen shows the address
+    // on it, up to its separator, with both bars.
+    let detail = format!(" {address} · ");
     let redrawn = |screen: &str| {
         let rows: Vec<_> = screen.lines().collect();
-        rows.len() == 6 && rows[5].trim_end() == KEYS && rows[0].trim_end() == " Listening"
+        rows.len() == 6
+            && rows[5].trim_end() == KEYS
+            && rows[0].trim_end() == " Listening"
+            && rows[1].starts_with(&detail)
     };
-    terminal.wait_for_screen(TIMEOUT, redrawn).unwrap();
-    assert_eq!(listening(&mut terminal), address);
+    if terminal.wait_for_screen(TIMEOUT, redrawn).is_err() {
+        panic!("not redrawn at 6 by 40:\n{}", terminal.screen());
+    }
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
 }
@@ -544,21 +572,7 @@ fn a_relay_listens_on_an_ipv4_and_an_ipv6_address_together() {
     }
     let home = Isolation::new();
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0", "--listen", "[::1]:0"]);
-    let addresses = |screen: &str| -> Option<Vec<SocketAddr>> {
-        let detail = screen.lines().nth(1)?.trim().split(" · ").next()?;
-        detail
-            .split(", ")
-            .map(|address| address.parse().ok())
-            .collect()
-    };
-    let shown = std::cell::RefCell::new(None);
-    terminal
-        .wait_for_screen(TIMEOUT, |screen| {
-            *shown.borrow_mut() = addresses(screen).filter(|_| drawn(screen));
-            shown.borrow().is_some()
-        })
-        .unwrap_or_else(|_| panic!("not listening:\n{}", terminal.screen()));
-    let shown = shown.into_inner().unwrap();
+    let shown = addresses(&listening_detail(&mut terminal)).expect("listen addresses");
     assert_eq!(shown.len(), 2, "{shown:?}");
     assert!(shown[0].is_ipv4() && shown[1].is_ipv6(), "{shown:?}");
     for address in &shown {
@@ -576,11 +590,7 @@ fn the_default_listen_address_is_loopback_7222() {
     let home = Isolation::new();
     let mut terminal = start(&home, &[]);
     let listening_on_default = |screen: &str| {
-        screen.contains("Listening")
-            && screen
-                .lines()
-                .nth(1)
-                .is_some_and(|row| row.trim().starts_with("127.0.0.1:7222 · "))
+        whole_detail(screen).is_some_and(|detail| detail.starts_with("127.0.0.1:7222 · "))
     };
     let refused = "cannot listen on 127.0.0.1:7222: ";
     // Which it was is read from the very screen the wait matched.
@@ -608,10 +618,12 @@ fn an_ipv6_literal_is_listened_on() {
     }
     let home = Isolation::new();
     let mut terminal = start(&home, &["--listen", "[::1]:0"]);
-    let address = listening(&mut terminal);
+    // Both parts of the row come from one whole screen (#1010).
+    let detail = listening_detail(&mut terminal);
+    assert!(detail.starts_with("[::1]:"), "{detail}");
+    assert!(detail.ends_with(" · 0 hub monitors remembered"), "{detail}");
+    let address = addresses(&detail).expect("a listen address")[0];
     assert!(address.is_ipv6(), "{address}");
-    assert!(terminal.row(1).trim().starts_with("[::1]:"));
-    assert!(terminal.row(1).contains(" · 0 hub monitors remembered"));
     TcpStream::connect_timeout(&address, TIMEOUT).expect("the listener is bound");
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
@@ -1117,16 +1129,14 @@ fn pair_03_each_failed_attempt_is_reported_and_the_third_uses_it_up() {
     shows(&mut terminal, " · 2 attempts left");
     shows(&mut terminal, "│ Attempt failed from 127.0.0.1:");
     shows(&mut terminal, "(unauthenticated): 2 attempts left");
-    let screen = terminal.screen();
-    assert_eq!(
-        screen.matches("pairing attempt failed").count(),
-        1,
-        "{screen}"
-    );
-    assert!(
-        screen.contains(" pairing attempt failed from 127.0.0.1:"),
-        "{screen}"
-    );
+    // One event line, read from a screen that shows it whole.
+    let one_event = |screen: &str| {
+        screen.matches("pairing attempt failed").count() == 1
+            && screen.contains(" pairing attempt failed from 127.0.0.1:")
+    };
+    if terminal.wait_for_screen(TIMEOUT, one_event).is_err() {
+        panic!("not one failed attempt event:\n{}", terminal.screen());
+    }
     assert!(failed(pair_with(address, &wrong(&pin), [9; 32], "laptop")));
     shows(&mut terminal, " · 1 attempt left");
     assert!(failed(pair_with(address, &wrong(&pin), [9; 32], "laptop")));
@@ -1179,7 +1189,7 @@ fn sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure() {
     shows(&mut terminal, "│ [ Cancel ]     Forget");
     terminal.send("\r").unwrap();
     hides(&mut terminal, "┌ Forget laptop? ");
-    assert!(terminal.screen().contains("│laptop · never linked"));
+    shows(&mut terminal, "│laptop · never linked");
 
     terminal.send("f").unwrap();
     shows(&mut terminal, &listed);
