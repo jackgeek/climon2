@@ -1,0 +1,573 @@
+#!/usr/bin/env python3
+"""PROTOTYPE, throw away. Rough `c2 settings` output to react to.
+
+Wayfinder ticket #969: "Define the command that shows every setting, its
+value and where the value comes from". Three variants of the same command,
+switched with --variant a|b|c:
+
+  a  a table per TOML table: setting, value, where it comes from
+  b  one flat `full.path = value` line per setting (valid TOML, greppable)
+  c  the commented config.toml itself, with your values live in place
+
+  ./c2-settings --variant a                        every setting
+  ./c2-settings --variant a tui.theme              one table or one setting
+  ./c2-settings --variant a --set                  only what the file sets
+  ./c2-settings --toml                             the commented file (#967)
+  ./c2-settings --json
+  ./c2-settings --config invalid-config.toml       a file with mistakes
+  ./c2-settings --config none                      no config.toml at all
+
+The registry here is scraped from the guide's defaults; the descriptions are
+drafts and `relay.limits` wrongly lists every monitor limit. Nothing here is
+the real loader.
+"""
+import argparse
+import difflib
+import json
+import os
+import sys
+import tomllib
+
+VERSION = "0.1.0-rc.1"
+HERE = os.path.dirname(os.path.abspath(__file__))
+SHOWN_PATH = "/home/me/.climon2/config.toml"
+
+DEFAULTS = tomllib.loads('''
+[client]
+escape_prefix = "Ctrl+]"
+take_control_key = "T"
+[scrollback]
+max_rows = 10000
+[monitor.limits.memory]
+total_bytes = 603979776
+client_bytes = 67174400
+history_bytes_per_session = 16777216
+history_bytes_total = 268435456
+queue_bytes_total = 67108864
+[monitor.limits.history]
+max_rows = 10000
+[monitor.limits.resources]
+stack_bytes = 2097152
+max_workers_per_client = 2
+descriptors_per_client = 12
+descriptors_per_load = 12
+descriptor_headroom = 64
+release_bytes = 67108864
+[monitor.limits.queues]
+request_bytes = 262144
+request_records = 64
+event_bytes = 1048576
+event_records = 1024
+progress_bytes = 65536
+progress_records = 32
+deliveries = 8
+operations = 16
+[monitor.limits.transfer]
+chunk_bytes = 65536
+drain_records = 64
+drain_payload_bytes = 65536
+[monitor.limits.payload]
+wire_frame_bytes = 1048576
+metadata_record_bytes = 16384
+title_bytes = 4096
+notification_title_bytes = 4096
+notification_body_bytes = 8192
+assembly_records = 32
+assembly_bytes = 65536
+[monitor.limits.scheduling]
+probes = 8
+loads = 2
+starts = 8
+newer_start_burst = 8
+[monitor.limits.discovery]
+pass_ms = 30000
+stall_ms = 5000
+batch_records = 128
+batch_bytes = 1048576
+metadata_file_bytes = 262144
+metadata_depth = 32
+[monitor.limits.deadlines]
+load_ms = 10000
+start_ms = 10000
+operation_ms = 5000
+kill_ms = 10000
+restoration_stall_ms = 5000
+restoration_total_ms = 60000
+delivery_stall_ms = 5000
+leave_ms = 5000
+cleanup_ms = 10000
+shutdown_ms = 10000
+final_host_ms = 1000
+assembly_ms = 5000
+[monitor.limits.retry]
+initial_ms = 1000
+cap_ms = 30000
+jitter_percent = 20
+admission_ms = 1000
+[monitor.limits.ui]
+fps = 30
+client_quantum_ms = 2
+background_quantum_ms = 8
+search_bytes = 4096
+[tui]
+show_key_hints = true
+animations = true
+color = "auto"
+[tui.chrome_dimensions.session_drawer]
+small = { width = "20%" }
+large = { width = "80%" }
+[tui.animation_ms]
+drawer_slide = 150
+drawer_text_fade_out = 100
+drawer_text_fade_in = 100
+toast_border = 400
+toast_hold = 2000
+toast_fade = 300
+[tui.toast]
+position = "bottom-right"
+margin = { rows = 1, columns = 2 }
+[tui.theme.status]
+needs_attention    = { color = "yellow", bold = true, inverted = true }
+acknowledged       = { color = "cyan", inverted = true }
+running            = { color = "blue", inverted = true }
+idle               = { color = "default", inverted = true }
+failed             = { color = "red" }
+succeeded          = { color = "green" }
+starting           = { color = "bright-black" }
+awaiting_resources = { color = "bright-black" }
+unavailable        = { color = "red" }
+disconnected       = { color = "bright-black" }
+link_lost          = { color = "red" }
+on_hold            = { color = "bright-black" }
+upgrade            = { color = "magenta" }
+link_disconnected  = { color = "bright-black" }
+dialling           = { color = "cyan" }
+terminating        = { color = "red" }
+removing           = { color = "bright-black" }
+relay_full         = { color = "bright-black" }
+pair_again         = { color = "bright-black" }
+[tui.theme.toast]
+copy     = { color = "cyan" }
+overflow = { color = "bright-black" }
+notice   = { color = "bright-black" }
+hint     = { color = "magenta" }
+[tui.theme.drawer]
+highlight  = { inverted = true }
+selected   = { color = "magenta", bold = true }
+title      = { bold = true }
+separator  = { color = "bright-black" }
+background = "auto"
+[tui.theme.palette]
+match       = { color = "yellow", bold = true }
+highlight   = { inverted = true }
+keys        = { color = "default" }
+unavailable = { italic = true }
+[tui.theme.bar]
+control = { color = "default" }
+mode    = { color = "cyan" }
+error   = { color = "red" }
+[tui.keys]
+mode = "direct"
+''')
+
+DESCRIPTIONS = {
+    "client.escape_prefix": "The key pressed before a climon2 command key.",
+    "client.take_control_key": "The key that takes control of a session someone else controls.",
+    "scrollback.max_rows": "Rows of history a session keeps for redrawing. 0 keeps none.",
+    "memory.total_bytes": "Most memory it tracks in all, in bytes.",
+    "memory.client_bytes": "Most memory for one session's client, copy and terminal model, in bytes.",
+    "memory.history_bytes_per_session": "Most history one session keeps, in bytes.",
+    "memory.history_bytes_total": "Most history all sessions keep together, in bytes.",
+    "memory.queue_bytes_total": "Most memory all queues hold together, in bytes.",
+    "history.max_rows": "Rows of history it keeps for each session.",
+    "ui.fps": "Most redraws a second.",
+    "deadlines.kill_ms": "How long ending a session may take, in milliseconds.",
+    "retry.initial_ms": "The wait before the first retry, in milliseconds.",
+    "retry.cap_ms": "The longest wait between retries, in milliseconds.",
+    "tui.show_key_hints": "Show the command palette hint and the first-run toast.",
+    "tui.animations": "Animate drawers and toasts. False: nothing moves and colours are not queried.",
+    "tui.color": "\"never\" draws without colour, as the NO_COLOR environment variable does.",
+    "tui.chrome_dimensions.session_drawer.small.width": "Width of the small session drawer.",
+    "tui.chrome_dimensions.session_drawer.large.width": "Width of the large session drawer.",
+    "tui.toast.position": "Where toasts appear.",
+    "tui.toast.margin.rows": "Rows kept between a toast and the screen's edge.",
+    "tui.toast.margin.columns": "Columns kept between a toast and the screen's edge.",
+    "tui.theme.status.running": "How a running session is drawn.",
+    "tui.theme.status.needs_attention": "How a session that needs attention is drawn.",
+    "tui.theme.drawer.background": "The drawers' tint with chrome off: \"auto\" blends, \"default\" draws none.",
+    "tui.keys.mode": "The key mode the monitor starts in, until you switch it there.",
+    "tui.status_bar.items": "What the status drawer and bar show, in order, and how wide.",
+    "tui.keys.bindings": "Keys for a command, by command ID: a key, a list of up to two keys, or [] for none.",
+}
+UNSET = {
+    "tui.status_bar.items": ("the standard items in the standard order",
+                             ['[[tui.status_bar.items]]', 'item = "label"', 'width = "40%"', '',
+                              '[[tui.status_bar.items]]', 'item = "status"']),
+    "tui.keys.bindings": ("each command keeps its default key",
+                          ['"clipboard.copy" = "Ctrl+Y"', '"session.delete" = []']),
+}
+POSITIONS = [f"{v}-{h}" for v in ("top", "center", "bottom") for h in ("left", "middle", "right")]
+BIG, HUGE = 4294967295, 9223372036854775807
+
+
+def flatten(table, prefix=""):
+    """Paths of one setting each: a theme style is one setting."""
+    for key, value in table.items():
+        path = f"{prefix}{key}"
+        whole = path.startswith("tui.theme.") and path.count(".") == 3
+        if isinstance(value, dict) and not whole:
+            yield from flatten(value, path + ".")
+        else:
+            yield path, value
+
+
+def kind(path, default):
+    """(words for the type and range, a check returning an error or None)."""
+    def whole(low, high):
+        def check(value):
+            ok = isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+            return None if ok else f"must be a whole number from {low} to {high}"
+        return f"{low} to {high}", check
+
+    def one_of(*allowed):
+        words = " or ".join(json.dumps(a) for a in allowed) if len(allowed) < 4 else "one of " + ", ".join(allowed)
+        return words, lambda v: None if v in allowed else f"must be {words}"
+    leaf = path.rsplit(".", 1)[-1]
+    if ".limits." in path:
+        if leaf.endswith("quantum_ms"):
+            return whole(1, 50)
+        if leaf.endswith("_ms"):
+            return whole(1, 3600000)
+        special = {"history.max_rows": (200, 100000), "ui.fps": (1, 120),
+                   "retry.jitter_percent": (0, 50), "resources.max_workers_per_client": (0, BIG)}
+        for name, (low, high) in special.items():
+            if path.endswith(name):
+                return whole(low, high)
+        small = not leaf.endswith("_bytes") or leaf == "chunk_bytes" or (".payload." in path and leaf != "assembly_bytes")
+        return whole(1, BIG if small else HUGE)
+    if path == "scrollback.max_rows":
+        return whole(0, 100000)
+    if path.startswith("tui.animation_ms."):
+        return whole(0, 5000)
+    if path.startswith("tui.toast.margin."):
+        return whole(0, 10)
+    if isinstance(default, bool):
+        return "true or false", lambda v: None if isinstance(v, bool) else "must be true or false"
+    if path == "tui.color":
+        return one_of("auto", "never")
+    if path == "tui.keys.mode":
+        return one_of("direct", "prefixed")
+    if path == "tui.toast.position":
+        return one_of(*POSITIONS)
+    if leaf == "width":
+        return '8 to 65535 cells, or "1%" to "100%"', lambda v: None
+    if path == "client.escape_prefix":
+        return "a Ctrl key", lambda v: None
+    if path == "client.take_control_key":
+        return "a key", lambda v: None
+    if path == "tui.theme.drawer.background":
+        return '"auto" or a colour', lambda v: None
+    if path.startswith("tui.theme."):
+        return "a style", lambda v: None if isinstance(v, dict) else "must be a table"
+    if path == "tui.status_bar.items":
+        return "a list of items", lambda v: None if isinstance(v, list) else "must be a list of tables"
+    return "a table of keys", lambda v: None
+
+
+def registry():
+    entries = []
+
+    def add(path, default):
+        words, check = kind(path, default)
+        short = path.split(".limits.", 1)[-1]
+        description = DESCRIPTIONS.get(path) or DESCRIPTIONS.get(short)
+        if not description:
+            description = "(draft) " + path.rsplit(".", 1)[-1].replace("_", " ").capitalize() + "."
+        entries.append({"path": path, "default": default, "type": words, "check": check,
+                        "description": description})
+    for path, default in flatten(DEFAULTS):
+        if path == "tui.chrome_dimensions.session_drawer.small.width":
+            add("tui.status_bar.items", None)   # after the plain [tui] settings, as the guide has it
+        add(path, default)
+        if path == "monitor.limits.ui.search_bytes":
+            for limit, value in flatten(DEFAULTS["monitor"]["limits"]):
+                add(f"relay.limits.{limit}", 268435456 if limit == "memory.total_bytes" else value)
+    add("tui.keys.bindings", None)
+    return entries
+
+
+def toml(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(toml(v) for v in value) + "]"
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        key = lambda k: k if k.replace("_", "").replace("-", "").isalnum() else json.dumps(k)
+        return "{ " + ", ".join(f"{key(k)} = {toml(v)}" for k, v in value.items()) + " }"
+    return "(unset)"
+
+
+def read(config, entries):
+    """What the file sets, what it has that is no setting, and its mistakes."""
+    paths = {e["path"]: e for e in entries}
+    state = {"file": config, "exists": False, "malformed": None, "set": {}, "unknown": [], "errors": {}}
+    if config == "none" or not os.path.exists(config):
+        return state
+    state["exists"] = True
+    try:
+        with open(config, "rb") as handle:
+            document = tomllib.load(handle)
+    except tomllib.TOMLDecodeError as error:
+        state["malformed"] = str(error)
+        return state
+
+    def walk(table, prefix):
+        for key, value in table.items():
+            path = prefix + key
+            if path in paths:
+                state["set"][path] = value
+                error = paths[path]["check"](value)
+                if error:
+                    state["errors"][path] = error
+            elif isinstance(value, dict) and any(p.startswith(path + ".") for p in paths):
+                walk(value, path + ".")
+            elif isinstance(value, dict) and value:
+                walk(value, path + ".")
+            else:
+                state["unknown"].append(path)
+    walk(document, "")
+    return state
+
+
+def selected(entries, state, args):
+    chosen = entries
+    if args.path:
+        chosen = [e for e in entries if e["path"] == args.path or e["path"].startswith(args.path + ".")]
+        if not chosen:
+            near = difflib.get_close_matches(args.path, [e["path"] for e in entries], 1)
+            hint = f" Did you mean {near[0]}?" if near else ""
+            sys.exit(f"climon2: error: {args.path} is not a setting.{hint}\nRun 'c2 settings' to list every setting.")
+    if args.set:
+        chosen = [e for e in chosen if e["path"] in state["set"]]
+    return chosen
+
+
+def groups(entries):
+    """Entries by the TOML table they sit in, in registry order."""
+    result = []
+    for entry in entries:
+        table = entry["path"] if entry["path"] in UNSET else entry["path"].rsplit(".", 1)[0]
+        if entry["path"].startswith("tui.chrome_dimensions.") or entry["path"].startswith("tui.toast.margin."):
+            table = entry["path"].rsplit(".", 2)[0]
+        if not result or result[-1][0] != table:
+            result.append((table, []))
+        result[-1][1].append(entry)
+    return result
+
+
+def leaf(entry, table):
+    return entry["path"][len(table) + 1:] or entry["path"].rsplit(".", 1)[-1]
+
+
+def headline(state):
+    if state["malformed"]:
+        return None
+    if not state["exists"]:
+        return f"No {SHOWN_PATH}: every setting is at its default. climon2 {VERSION}."
+    return f"{SHOWN_PATH} sets {len(state['set'])} of climon2 {VERSION}'s settings."
+
+
+def footer(state, entries, out):
+    """What the file has that the registry does not, and its mistakes."""
+    known = [e["path"] for e in entries]
+    if state["unknown"]:
+        out.append("")
+        out.append("In config.toml but not settings, so ignored:")
+        for path in state["unknown"]:
+            near = difflib.get_close_matches(path, known, 1, cutoff=0.8)
+            retired = {"monitor.show_key_hints": "retired: tui.show_key_hints replaced it",
+                       "monitor.bell": "retired: the monitor's \"Toggle bell\" command replaced it"}
+            note = retired.get(path) or (f"did you mean {near[0]}?" if near else "")
+            out.append(f"  {path}" + (f"    ({note})" if note else ""))
+    if state["errors"]:
+        out.append("")
+        for path, error in state["errors"].items():
+            out.append(f"climon2: error: config.toml is invalid: {path} {error}")
+        out.append("exec and monitor refuse this file. (exit 125)")
+
+
+def detail(entry, state):
+    path = entry["path"]
+    out = [path, f"  {entry['description']}", f"  Allowed:  {entry['type']}"]
+    if path in UNSET:
+        out.append(f"  Default:  none: unset, {UNSET[path][0]}")
+    else:
+        out.append(f"  Default:  {toml(entry['default'])}")
+    if path in state["set"]:
+        bad = f"   INVALID: {state['errors'][path]}" if path in state["errors"] else ""
+        out.append(f"  Value:    {toml(state['set'][path])}   (from config.toml){bad}")
+    elif path in UNSET:
+        out.append("  Value:    unset   (config.toml does not set it)")
+    else:
+        out.append(f"  Value:    {toml(entry['default'])}   (the default: config.toml does not set it)")
+    if path in UNSET:
+        out += ["  Example:"] + [f"    {line}" for line in UNSET[path][1]]
+    return out
+
+
+def variant_a(entries, state, args):
+    """A table per TOML table."""
+    out = [headline(state), "A * marks a setting config.toml sets; its default follows.", ""]
+    for table, members in groups(entries):
+        out.append(f"[{table}]")
+        width = max(len(leaf(e, table)) for e in members)
+        for entry in members:
+            path = entry["path"]
+            if path in UNSET:
+                value = toml(state["set"][path]) if path in state["set"] else f"unset: {UNSET[path][0]}"
+                out.append(f"{'*' if path in state['set'] else ' '} {value}")
+                continue
+            if path in state["set"]:
+                bad = f"   INVALID: {state['errors'][path]};" if path in state["errors"] else ""
+                out.append(f"* {leaf(entry, table):{width}}  {toml(state['set'][path])}{bad}   default {toml(entry['default'])}")
+            else:
+                out.append(f"  {leaf(entry, table):{width}}  {toml(entry['default'])}")
+        out.append("")
+    out.pop()
+    footer(state, entries, out)
+    return out
+
+
+def variant_b(entries, state, args):
+    """One flat line per setting; every line is valid TOML."""
+    out = [f"# {headline(state)}"]
+    width = max(len(e["path"]) for e in entries)
+    for entry in entries:
+        path = entry["path"]
+        if path in state["set"]:
+            bad = f" INVALID: {state['errors'][path]};" if path in state["errors"] else ""
+            default = "no default" if path in UNSET else f"default {toml(entry['default'])}"
+            out.append(f"{path:{width}} = {toml(state['set'][path])}  # config.toml;{bad} {default}")
+        elif path in UNSET:
+            out.append(f"# {path} is unset: {UNSET[path][0]}")
+        else:
+            out.append(f"{path:{width}} = {toml(entry['default'])}")
+    notes = []
+    footer(state, entries, notes)
+    return out + [f"# {line}" if line else "" for line in notes]
+
+
+def commented_file(entries, state, live):
+    """The complete config.toml: `live` puts the file's own values in place."""
+    out = []
+    style_note = False
+    for table, members in groups(entries):
+        only = members[0]["path"]
+        if only == "tui.status_bar.items":
+            out.append(f"# {members[0]['description']}")
+            if live and only in state["set"]:
+                for item in state["set"][only]:
+                    out += ["[[tui.status_bar.items]]"] + [f"{k} = {toml(v)}" for k, v in item.items()] + [""]
+                continue
+            out.append(f"# Unset: {UNSET[only][0]}. Example:")
+            out += [f"# {line}".rstrip() for line in UNSET[only][1]] + [""]
+            continue
+        out.append(f"[{table}]")
+        if only == "tui.keys.bindings":
+            out.append(f"# {members[0]['description']}")
+            if live and only in state["set"]:
+                out += [f"{json.dumps(k)} = {toml(v)}" for k, v in state["set"][only].items()] + [""]
+                continue
+            out.append(f"# Unset: {UNSET[only][0]}. Example:")
+            out += [f"# {line}" for line in UNSET[only][1]] + [""]
+            continue
+        if table.startswith("tui.theme.") and not style_note:
+            out.append("# A style is { color, bold, inverted, italic }. A member left out keeps its default.")
+            style_note = True
+        for entry in members:
+            path = entry["path"]
+            allowed = "" if entry["type"] in ("a style", "true or false") else f" {entry['type'][0].upper()}{entry['type'][1:]}."
+            out.append(f"# {entry['description']}{allowed}")
+            if live and path in state["set"]:
+                if path in state["errors"]:
+                    out.append(f"# INVALID: {state['errors'][path]}.")
+                out.append(f"# Default: {toml(entry['default'])}")
+                out.append(f"{leaf(entry, table)} = {toml(state['set'][path])}")
+            else:
+                out.append(f"# {leaf(entry, table)} = {toml(entry['default'])}")
+        out.append("")
+    out.pop()
+    return out
+
+
+def variant_c(entries, state, args):
+    """The commented config.toml with your values live in place."""
+    out = [f"# {headline(state)}",
+           "# A live line is your value; a commented line is the default.", ""]
+    out += commented_file(entries, state, live=True)
+    notes = []
+    footer(state, entries, notes)
+    return out + [f"# {line}" if line else "" for line in notes]
+
+
+def as_toml(entries, state):
+    return [f"# Every climon2 {VERSION} setting at its default, printed by `c2 settings --toml`.",
+            "# To change a setting, remove the `# ` before it and edit its value.",
+            "# A later climon2 may have other defaults: run the command again to see them.",
+            ""] + commented_file(entries, state, live=False)
+
+
+def as_json(entries, state):
+    settings = []
+    for entry in entries:
+        path = entry["path"]
+        item = {"path": path, "value": state["set"].get(path, entry["default"]),
+                "from": "config.toml" if path in state["set"] else "default",
+                "default": entry["default"], "allowed": entry["type"],
+                "description": entry["description"]}
+        if path in state["errors"]:
+            item["error"] = state["errors"][path]
+        settings.append(item)
+    return [json.dumps({"version": VERSION, "config": SHOWN_PATH if state["exists"] else None,
+                        "settings": settings, "unknown": state["unknown"]}, indent=2)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description="PROTOTYPE of `c2 settings`")
+    parser.add_argument("path", nargs="?", help="a setting, or a table of them")
+    parser.add_argument("--variant", choices="abc", default="a")
+    parser.add_argument("--config", default=os.path.join(HERE, "sample-config.toml"))
+    parser.add_argument("--set", action="store_true", help="only what config.toml sets")
+    parser.add_argument("--toml", action="store_true", help="the commented config.toml")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    entries = registry()
+    if args.toml:
+        print("\n".join(as_toml(entries, None)))
+        return 0
+    state = read(args.config, entries)
+    if state["malformed"]:
+        print(f"climon2: error: config.toml is malformed: {state['malformed']}", file=sys.stderr)
+        print("Its settings cannot be shown. 'c2 settings --toml' still prints every default.", file=sys.stderr)
+        return 125
+    chosen = selected(entries, state, args)
+    if args.json:
+        out = as_json(chosen, state)
+    elif len(chosen) == 1 and args.path == chosen[0]["path"]:
+        out = detail(chosen[0], state)
+    else:
+        out = {"a": variant_a, "b": variant_b, "c": variant_c}[args.variant](chosen, state, args)
+        if args.path or args.set:
+            out = [line for line in out if line is not None]
+    print("\n".join(line for line in out if line is not None))
+    return 125 if state["errors"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

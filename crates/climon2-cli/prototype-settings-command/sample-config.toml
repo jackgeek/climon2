@@ -1,0 +1,33 @@
+# PROTOTYPE sample: a config.toml a user might have.
+[client]
+escape_prefix = "Ctrl+A"
+clipboard = true
+
+[scrollback]
+max_rows = 50000
+
+[scrollbak]
+max_row = 5
+
+[monitor]
+show_key_hints = false
+
+[monitor.limits.ui]
+fps = 60
+
+[tui]
+animations = false
+
+[tui.theme.status]
+running = { color = "#00aaff", inverted = true }
+
+[[tui.status_bar.items]]
+item = "label"
+width = "40%"
+
+[[tui.status_bar.items]]
+item = "status"
+
+[tui.keys.bindings]
+"clipboard.copy" = "Ctrl+Y"
+"session.delete" = []

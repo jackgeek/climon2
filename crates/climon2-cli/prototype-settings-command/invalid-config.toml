@@ -1,0 +1,9 @@
+# PROTOTYPE sample: two mistakes.
+[scrollback]
+max_rows = 50000
+
+[monitor.limits.ui]
+fps = 500
+
+[tui]
+color = "sometimes"
