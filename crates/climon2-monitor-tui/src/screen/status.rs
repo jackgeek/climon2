@@ -235,6 +235,15 @@ impl Status<'_> {
         )
     }
 
+    /// The status slot: [`STATUS_SLOT`] cells, or its label's width when
+    /// that is wider, so a Windows NTSTATUS such as `Failed (0xC000013A)`
+    /// shows whole (#658).
+    fn status_slot(&self, theme: Theme) -> Item {
+        let item = self.status(theme, Width::Natural);
+        let width = Width::Cells(cells(&item.text).max(STATUS_SLOT));
+        Item { width, ..item }
+    }
+
     /// What `kind` shows now, at its content's width, unless it shows
     /// nothing: the links without a relay, the hint with key hints off.
     fn item(&self, kind: StatusItemKind, theme: Theme) -> Option<Item> {
@@ -286,7 +295,7 @@ impl Status<'_> {
     /// status, control, key mode, error and links.
     fn slots(&self, theme: Theme) -> Vec<Item> {
         let mut slots = vec![
-            self.status(theme, Width::Cells(STATUS_SLOT)),
+            self.status_slot(theme),
             Item::new(self.control, Width::Cells(CONTROL_SLOT)),
             Item::new(self.mode, Width::Cells(MODE_SLOT)),
             Item::new(self.error.unwrap_or_default(), Width::Rest),
@@ -647,6 +656,28 @@ mod tests {
             "vim    Running             Controlling       Direct        Ctrl+P: commands"
         );
         assert_eq!(bar(&unlinked, 10), "vim       ");
+    }
+
+    /// #658: a status label wider than the slot's 18 cells, a Windows
+    /// NTSTATUS, widens the slot to show it whole, the error taking the
+    /// cell it gives up; an 18-cell label fills the slot exactly.
+    #[test]
+    fn a_status_wider_than_its_slot_shows_whole() {
+        let status = |label| Status {
+            label: "vim".to_owned(),
+            status: Some((label, SessionState::FailedExit)),
+            error: Some("connection refused"),
+            hint: None,
+            ..running()
+        };
+        assert_eq!(
+            bar(&status("Failed (0xC000013A)"), 75),
+            "vim   Failed (0xC000013A)   Controlling       Direct     connection refused"
+        );
+        assert_eq!(
+            bar(&status("Failed (signal 15)"), 75),
+            "vim   Failed (signal 15)   Controlling       Direct     connection refused "
+        );
     }
 
     /// CHR-08 (pure supplement): the bar sits on the drawer tint, its status
