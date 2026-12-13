@@ -148,11 +148,22 @@ impl Host {
 
     /// Waits up to `wait` for host input, and reads and drops any.
     fn dropped_input(&mut self, wait: Duration) -> io::Result<()> {
+        if self.input_within(wait)? {
+            self.dropped_read()?;
+        }
+        Ok(())
+    }
+
+    /// Whether host input is ready within `wait`.
+    fn input_within(&self, wait: Duration) -> io::Result<bool> {
         let mut watches = [self.terminal.watch_input()];
         waiting::wait(&mut watches, wait).or_else(interrupted)?;
-        if !watches[0].ready() {
-            return Ok(());
-        }
+        Ok(watches[0].ready())
+    }
+
+    /// Reads host input and drops it: input a ready slot did not hold
+    /// after all is none.
+    fn dropped_read(&mut self) -> io::Result<()> {
         match self.read() {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
             read => read.map(drop),
