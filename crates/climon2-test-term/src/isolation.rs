@@ -138,8 +138,16 @@ impl Isolation {
         command.env("TERM", "xterm-256color");
         command.env("LANG", "en_US.UTF-8");
         command.env("SHELL", crate::terminal::harness_shell());
-        if let Some(profile) = env::var_os("LLVM_PROFILE_FILE") {
-            command.env("LLVM_PROFILE_FILE", profile);
+        // The test run's directory, so the product's runtime directories and
+        // temporary files go with it when the run ends (#978).
+        for name in [
+            "LLVM_PROFILE_FILE",
+            climon2_platform::runtime::TEST_TMP,
+            "TMPDIR",
+        ] {
+            if let Some(value) = env::var_os(name) {
+                command.env(name, value);
+            }
         }
         command
     }

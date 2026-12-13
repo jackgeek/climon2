@@ -35,7 +35,7 @@ if "--no-run" in sys.argv:
     raise SystemExit(0)
 if sys.argv[1:] != ["start"]:
     Path("temp.txt").write_text(
-        "\n".join(os.environ.get(name, "") for name in ["TMPDIR", "TMP", "TEMP"])
+        "\n".join(os.environ.get(name, "") for name in ["TMPDIR", "TMP", "TEMP", "CLIMON2_TEST_TMP"])
     )
 if sys.argv[1:] == ["start"]:
     if os.name == "nt":
@@ -357,7 +357,9 @@ fn an_orphan_the_tests_kill_is_reaped_while_they_run() {
 
 /// #415: the tests get a temporary folder of their own, yet barely longer than the
 /// caller's, as tests that bind a socket under it have a 107-byte budget for its path
-/// (the Windows runtime tests need the caller's own folder plus at most 6 bytes).
+/// (the Windows runtime tests need the caller's own folder plus at most 6 bytes). #978:
+/// it is their test run's directory too, where a test build puts its runtime directories,
+/// so those go with it.
 #[test]
 fn the_tests_private_temporary_folder_is_at_most_four_bytes_longer_than_the_callers() {
     let fixture = Fixture::new();
@@ -372,7 +374,7 @@ fn the_tests_private_temporary_folder_is_at_most_four_bytes_longer_than_the_call
 
     let recorded = fs::read_to_string(fixture.workspace().join("temp.txt")).unwrap();
     let names: Vec<_> = recorded.lines().collect();
-    assert_eq!(names.len(), 3, "{recorded}");
+    assert_eq!(names.len(), 4, "{recorded}");
     assert!(names.iter().all(|name| *name == names[0]), "{recorded}");
     let private = Path::new(names[0]);
     assert_eq!(private.parent(), Some(caller.as_path()), "{recorded}");

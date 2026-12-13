@@ -50,12 +50,17 @@ fn production_runtime_isolates_homes_and_authenticates_real_sockets() {
     let first_runtime = runtime::RuntimeDirectory::prepare(&first_home).unwrap();
     let second_runtime = runtime::RuntimeDirectory::prepare(&second_home).unwrap();
     assert_ne!(first_runtime.path(), second_runtime.path());
+    // `/tmp`, or the test run's own directory when the harness names one.
+    let root = runtime::temp_root();
+    assert_eq!(first_runtime.path().parent(), Some(root.as_path()));
     assert!(
         first_runtime
             .path()
+            .file_name()
+            .unwrap()
             .to_str()
             .unwrap()
-            .starts_with(&format!("/tmp/climon2-{}-", peer::effective_uid()))
+            .starts_with(&format!("climon2-{}-", peer::effective_uid()))
     );
     assert_eq!(
         fs::symlink_metadata(first_runtime.path())
@@ -84,7 +89,7 @@ fn production_runtime_isolates_homes_and_authenticates_real_sockets() {
         second_runtime.path().exists(),
         "runtime directories are never removed"
     );
-    // The product leaves them, so the test removes its own from /tmp.
+    // The product leaves them, so the test removes its own.
     for runtime in [first_runtime, second_runtime] {
         fs::remove_dir(runtime.path()).unwrap();
     }

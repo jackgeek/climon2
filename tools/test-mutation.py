@@ -65,7 +65,10 @@ crate's unit-test program that takes over a second unloaded, with its slowest te
 it wait costs.
 
 Each stage's tests, measured or not, write to a file rather than to the caller's pipe, and
-get a temporary directory of their own. When they end or time out, every process they
+get a temporary directory of their own, named in `TMPDIR`, `TMP`, `TEMP` and
+`CLIMON2_TEST_TMP`, where a test build of the product also puts its runtime directories. It
+is removed when the stage ends. When the mutator kills this script at its own timeout, the
+directory is left in the run's directory, which `cargo xtask` removes when the run ends (#978). When they end or time out, every process they
 started is killed:
 their descendants, and any process whose executable lies in the stage's build or temporary
 directory, with its descendants. That finds a daemon that left its session, which a
@@ -439,7 +442,10 @@ def contain(command, timeout, build=IN_PLACE):
     way, every process it started is gone before this returns, so none holds the mutator's
     pipe."""
     scratch = short_directory(Path(tempfile.gettempdir()))
-    environment = dict(os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
+    environment = dict(
+        os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch),
+        CLIMON2_TEST_TMP=str(scratch),
+    )
     programs = program_timeouts(os.environ.get("CLIMON2_MUTATION_STAGE_TIMEOUTS"))
     if programs is not None and programs.is_file():
         environment["CLIMON2_TEST_PROGRAM_TIMEOUTS"] = str(programs.resolve())
