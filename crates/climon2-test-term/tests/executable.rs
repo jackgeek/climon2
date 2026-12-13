@@ -17,7 +17,7 @@ use std::{
 /// execs. A fork while the copy is being written must not leave the copy unexecutable.
 #[test]
 fn a_fork_while_the_copy_is_written_leaves_the_copy_executable() {
-    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let source = directory.path().join("source");
     let fifo = CString::new(source.as_os_str().as_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o755) }, 0);

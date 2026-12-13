@@ -1,4 +1,0 @@
-2026-12-13T08:24:09.222Z INFO climon2: role=client pid=131716 version=0.1.0-rc.1
-session_id=3c1e50e0-35f9-4100-ae0f-32a3a8e429dd
-2026-12-13T08:24:09.222771203Z DEBUG climon2_client::ordinary: opening the attachment
-2026-12-13T08:24:09.383233575Z DEBUG climon2_client::ordinary: client attached

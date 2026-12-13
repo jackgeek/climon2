@@ -1,4 +1,0 @@
-2026-12-13T08:24:09.372344476Z  INFO client_instance{generation=1}: climon2_client::library::instance: client instance created
-2026-12-13T08:24:09.372438835Z DEBUG client_instance{generation=1}: climon2_client::library::instance: client instance running metadata="/home/jack/dev/climon2.worktrees/fix-663/crates/climon2-cli/exec-3YPioq/data/sessions/3c1e50e0-35f9-4100-ae0f-32a3a8e429dd.pty" home="/home/jack/dev/climon2.worktrees/fix-663/crates/climon2-cli/exec-3YPioq/data" runtime="/tmp/climon2-1000-285d41b5" escape=None take_control=None
-2026-12-13T08:24:09.45304266Z  INFO client_instance{generation=1}: climon2_client::library::instance: client instance terminal evidence published outcome=1 retry=1 leave=2
-2026-12-13T08:24:09.453126418Z  INFO client_instance{generation=1}: climon2_client::library::instance: client instance worker cleanup complete

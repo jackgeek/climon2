@@ -1,5 +1,0 @@
-2026-12-13T08:24:19.452Z INFO climon2: role=daemon pid=141912 version=0.1.0-rc.1
-session_id=b8df9088-2d26-4676-9729-1d65108aa723
-cli_pid=141910
-2026-12-13T08:24:19.45521451Z DEBUG climon2_daemon::pty: command terminal created command_pid=141918
-2026-12-13T08:24:19.459283716Z  INFO climon2_daemon: session ready session_id=b8df9088-2d26-4676-9729-1d65108aa723 command_pid=141918

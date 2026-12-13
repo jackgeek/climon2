@@ -32,8 +32,8 @@ impl Workspace {
     pub fn new() -> Self {
         #[cfg(target_os = "linux")]
         let ownership = EXECUTABLE_FIXTURES.lock().unwrap();
-        let root = std::env::current_dir().unwrap().join(format!(
-            "target/install tests 雪 {}-{}",
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            "install tests 雪 {}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));

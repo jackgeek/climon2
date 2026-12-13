@@ -354,10 +354,7 @@ impl Prepared {
         } else {
             "daemon-".into()
         };
-        let directory = tempfile::Builder::new()
-            .prefix(&prefix)
-            .tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"))
-            .unwrap();
+        let directory = tempfile::Builder::new().prefix(&prefix).tempdir().unwrap();
         let home = fs::canonicalize(directory.path()).unwrap();
         let directory = TempHome::new(directory, &home);
         fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();

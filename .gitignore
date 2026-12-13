@@ -8,3 +8,16 @@ __pycache__/
 
 # A checkout's own link from .claude to .agents.
 /.claude
+
+# Scratch folders tests once made in their crate's folder (#1020). Tests now
+# make them in the temporary folder or in target/, and
+# xtask/tests/test_scratch.rs keeps it so; these rules stop a branch still
+# running an older test from committing what it leaves.
+/crates/*/binaries-*/
+/crates/*/exec-*/
+/crates/*/packaged-*/
+/crates/*/tests/daemon-*/
+/crates/*/.dr*/
+/crates/*/.tmp*/
+/crates/*/target/
+/xtask/.tmp*/

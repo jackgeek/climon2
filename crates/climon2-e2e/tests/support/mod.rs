@@ -168,11 +168,16 @@ impl Installed {
         installed
     }
 
+    /// A new folder for an installation, which is large, so on disk in
+    /// Cargo's target folder, not in a temporary folder `/tmp` may hold in
+    /// memory. Cargo names that folder only to tests, so the capture example
+    /// that shares this module installs in the temporary folder.
     fn empty() -> Self {
+        let parent = option_env!("CARGO_TARGET_TMPDIR").map_or_else(env::temp_dir, PathBuf::from);
         Self {
             directory: tempfile::Builder::new()
                 .prefix("packaged-")
-                .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+                .tempdir_in(parent)
                 .unwrap(),
             archive: env::var_os("CLIMON2_E2E_ARCHIVE").is_some(),
         }
