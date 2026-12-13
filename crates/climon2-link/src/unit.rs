@@ -89,6 +89,9 @@ impl Units {
     pub(crate) fn flush(&mut self, most: usize) -> Vec<u8> {
         let mut bytes = Vec::new();
         for _ in 0..most {
+            if self.spent() {
+                break;
+            }
             let Some(stream) = self.next_stream() else {
                 break;
             };
@@ -100,7 +103,16 @@ impl Units {
     /// A keepalive, as bytes to send: a unit on stream 0 with no flags and
     /// an empty fragment.
     pub(crate) fn keepalive_unit(&mut self) -> Vec<u8> {
+        if self.spent() {
+            return Vec::new();
+        }
         seal(&mut self.transport, CONTROL, false, &[])
+    }
+
+    /// Whether this end has sent its last unit: the next would have the
+    /// counter 2^64 − 1, which no unit is sent with. The connection ends.
+    pub(crate) fn spent(&self) -> bool {
+        self.transport.spent()
     }
 
     /// Whether anything queued is still to send.
@@ -232,7 +244,7 @@ fn seal(transport: &mut Transport, stream: u32, more: bool, fragment: &[u8]) -> 
     plaintext.extend(fragment);
     let ciphertext = transport
         .seal(&plaintext)
-        .expect("a unit fits one Noise message");
+        .expect("a unit is sealed only while the counter allows one");
     let mut bytes = (ciphertext.len() as u16).to_be_bytes().to_vec();
     bytes.extend(ciphertext);
     bytes
@@ -251,4 +263,43 @@ fn header(plaintext: &[u8], allowed: Allowed) -> Result<(u32, u8, &[u8]), Fault>
     (known && open)
         .then_some((stream, flags, fragment))
         .ok_or(Fault::Violation)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::noise::test_transports;
+
+    /// The counter rule: an end sends its unit with the counter 2^64 − 2
+    /// and then no other, however much it has queued.
+    #[test]
+    fn no_unit_is_sent_with_the_last_counter() {
+        let (hub, relay) = test_transports();
+        let mut units = Units::new(hub.at_counter(u64::MAX - 2));
+        let mut heard = Units::new(relay.at_counter(u64::MAX - 2));
+        for record in [b"one", b"two", b"six"] {
+            units.send(CONTROL, record.to_vec());
+        }
+        assert!(!units.spent());
+        let sent = units.flush(8);
+        assert!(units.spent());
+        assert!(units.pending(), "the third record is never sent");
+        assert!(units.flush(8).is_empty());
+        assert!(units.keepalive_unit().is_empty());
+
+        let allowed = Allowed {
+            record: 16,
+            streams: false,
+        };
+        heard.receive(&sent);
+        assert_eq!(
+            heard.next(allowed),
+            Some(Ok(Some((CONTROL, b"one".to_vec()))))
+        );
+        assert_eq!(
+            heard.next(allowed),
+            Some(Ok(Some((CONTROL, b"two".to_vec()))))
+        );
+        assert_eq!(heard.next(allowed), None);
+    }
 }
