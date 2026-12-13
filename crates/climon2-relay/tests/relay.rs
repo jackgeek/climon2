@@ -191,12 +191,17 @@ const PORT_ATTEMPTS: usize = 5;
 /// [`PORT_ATTEMPTS`] times, then fails with the last screen. `launch` starts
 /// the relay for a port; the terminal that is listening comes back with the
 /// port it listens on.
+///
+/// The refusal is recognised by the relay's own words, `cannot listen on
+/// <address>: `, and its exit status, 125, not by the OS reason after them:
+/// Linux and macOS say "Address already in use", Windows "Only one usage of
+/// each socket address ... (os error 10048)".
 fn start_on_free_port(avoid: &[u16], launch: impl Fn(u16) -> Terminal) -> (Terminal, u16) {
     let mut last = String::new();
     for _ in 0..PORT_ATTEMPTS {
         let port = free_port(avoid);
         let mut terminal = launch(port);
-        let refused = format!("cannot listen on 127.0.0.1:{port}: Address already in use");
+        let refused = format!("climon2: error: cannot listen on 127.0.0.1:{port}: ");
         let listened = std::cell::Cell::new(false);
         terminal
             .wait_for_screen(TIMEOUT, |screen| {
