@@ -243,9 +243,9 @@ fn a_recorded_sessions_end_shows_its_status() {
     replayed("ending", |shown| {
         shown.shows("ending");
         shown.shows("bye");
-        // The status bar writes an exit status in decimal: Windows'
-        // 0xC000013A is 3221225786, which its 18-cell slot cuts with `…`.
-        let failed = ["Failed (exit 3)", "Failed (exit 3221…"][usize::from(shown.windows())];
+        // Windows' 0xC000013A, an NTSTATUS, shows in hexadecimal, and its
+        // status slot widens to show it whole (#658).
+        let failed = ["Failed (exit 3)", "Failed (0xC000013A)"][usize::from(shown.windows())];
         shown.row(0, &[failed]);
     });
 }

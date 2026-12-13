@@ -237,11 +237,10 @@ fn wlnk_06_a_recorded_sessions_end_shows_its_status() {
         replayed("ending", |shown| {
             shown.shows("ending");
             shown.shows("bye");
-            // The status bar writes an exit status in decimal, as for every
-            // status; 0xC000013A is 3221225786, which its 18-cell slot cuts
-            // with `…`.
+            // An NTSTATUS shows in hexadecimal, and its status slot widens
+            // to show it whole (#658).
             let failed = if shown.windows() {
-                "Failed (exit 3221…"
+                "Failed (0xC000013A)"
             } else {
                 "Failed (exit 3)"
             };
