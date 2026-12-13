@@ -12,10 +12,14 @@ mod support;
 
 use climon2_link::HubStream;
 use climon2_test_term::Terminal;
-use std::{collections::BTreeMap, fs};
+use std::{
+    collections::BTreeMap,
+    fs,
+    sync::{Arc, Mutex},
+};
 use support::{
     Package, TIMEOUT,
-    hostile::{Heard, HostileRelay, Plan},
+    hostile::{Answer, Heard, HostileRelay, Plan},
     kill_session,
     pair::{RelayHome, framed_monitor_with, kept, leave, lists, pair, pair_piped, rename, rows},
     played::*,
@@ -469,6 +473,22 @@ const ANNOTATED_TITLES: [&[u8]; 10] = [
     b"unselected",
 ];
 
+/// `answer`, with the session of every stream the hub monitor closes
+/// added to `closed` as the relay hears its Close.
+fn noting_closes(mut answer: Answer, closed: Arc<Mutex<Vec<[u8; 16]>>>) -> Answer {
+    let mut sessions = BTreeMap::new();
+    Box::new(move |record| {
+        match &record.record {
+            HubStream::Open(open) => {
+                sessions.insert(record.stream, open.session);
+            }
+            HubStream::Close => closed.lock().unwrap().push(sessions[&record.stream]),
+            _ => {}
+        }
+        answer(record)
+    })
+}
+
 /// HOS-06 (Link, Monitor, Fault; AN5, T9): a hostile relay sends
 /// Annotations records that break the annotations limits one way each, one
 /// before Initial metadata and one on a stream whose Open did not select
@@ -494,11 +514,12 @@ fn hos_06_bad_annotations_end_only_their_own_stream() {
         .zip(ANNOTATED_TITLES)
         .map(|(id, title)| advertised(*id, title, &[], b"/"))
         .collect();
+    let closed = Arc::new(Mutex::new(Vec::new()));
     let relay = HostileRelay::start(
         "evil",
         vec![Plan::Held {
             advertised,
-            answer: answering(played),
+            answer: noting_closes(answering(played), Arc::clone(&closed)),
         }],
     );
     paired(&hub, &relay);
@@ -507,36 +528,23 @@ fn hos_06_bad_annotations_end_only_their_own_stream() {
     if monitor.wait_for_screen(TIMEOUT, named).is_err() {
         panic!("the valid name never shown:\n{}", monitor.screen());
     }
-    let logged = |package: &Package| {
-        logs(package)
-            .matches("relay broke the rules of a session stream")
-            .count()
-    };
+    // The hub monitor logs a stream violation before its Close stream is
+    // written, so the wait is for what the relay heard, not for the log
+    // (#1026).
+    let (good, bad) = ids.split_first().unwrap();
+    climon2_test_term::give_up::wait_for("a Close for every bad stream", || {
+        let closed = closed.lock().unwrap();
+        bad.iter().all(|id| closed.contains(id)).then_some(())
+    });
+    assert!(!closed.lock().unwrap().contains(good), "the valid stream");
     climon2_test_term::give_up::wait_for("every bad stream logged", || {
-        (logged(&hub) >= cases - 1).then_some(())
+        let violation = "relay broke the rules of a session stream";
+        (logs(&hub).matches(violation).count() >= bad.len()).then_some(())
     });
     let screen = monitor.screen();
     assert!(!screen.contains("PWNED-NAME"), "{screen}");
     assert!(!screen.contains("unselected •"), "{screen}");
 
-    relay.move_on();
-    let Heard::Held(records) = relay.heard() else {
-        panic!("a held connection");
-    };
-    let mut sessions = BTreeMap::new();
-    let mut closed = Vec::new();
-    for record in &records {
-        match &record.record {
-            HubStream::Open(open) => {
-                sessions.insert(record.stream, open.session);
-            }
-            HubStream::Close => closed.push(sessions[&record.stream]),
-            _ => {}
-        }
-    }
-    for (case, id) in ids.iter().enumerate() {
-        assert_eq!(closed.contains(id), case != 0, "case {case}");
-    }
     let logs = logs(&hub);
     assert!(!logs.contains("protocol violation"), "{logs}");
     assert!(!logs.contains("PWNED-NAME"), "{logs}");
