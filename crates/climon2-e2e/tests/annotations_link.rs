@@ -236,12 +236,30 @@ fn str_09_two_monitors_editing_one_remote_session_last_save_wins() {
     waits(&monitor, "the hub's draft", |screen| {
         screen.contains("hub note")
     });
+    // Escape closes an editor only once its save is answered, and until
+    // then the editor takes every key, prefix+r too (#1028): each local
+    // save is waited out on the local screen before the next key.
     local.send("\x1dn").unwrap();
-    local.send(format!("local note{ESCAPE}")).unwrap();
+    local.send("local note").unwrap();
+    waits(&local, "the local draft", |screen| {
+        screen.contains("local note")
+    });
+    local.send(ESCAPE).unwrap();
+    waits(&local, "the local note saved", |screen| {
+        !screen.contains("Colour")
+    });
     waits(&monitor, "the conflict", |screen| {
         screen.contains("hub note") && screen.contains("Changed on another monitor")
     });
-    local.send(format!("\x1drlocal{ESCAPE}")).unwrap();
+    local.send("\x1dr").unwrap();
+    local.send("local").unwrap();
+    waits(&local, "the local name typed", |screen| {
+        screen.contains("Name   local")
+    });
+    local.send(ESCAPE).unwrap();
+    waits(&local, "the local name saved", |screen| {
+        row(screen, 0).contains("local • Beta") && !screen.contains("Colour")
+    });
     waits(&monitor, "the name in place, the draft kept", |screen| {
         row(screen, 0).contains("local • Beta") && screen.contains("hub note")
     });
