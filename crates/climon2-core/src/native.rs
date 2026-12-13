@@ -168,6 +168,12 @@ pub const LEAVE_REJECTED: u32 = 3;
 pub const LEAVE_FAILED: u32 = 4;
 pub const LEAVE_INDETERMINATE: u32 = 5;
 
+/// The library-origin error code of an Open whose session metadata is not
+/// found: its daemon removes the metadata only once the session is over, so
+/// it calls for no retry (#985). Metadata that exists but cannot be read is
+/// `io_error`, retry passive.
+pub const METADATA_GONE: &str = "metadata_gone";
+
 /// Opaque per-instance handle (`cm1_instance`); only the library knows its layout.
 #[repr(C)]
 pub struct Instance {

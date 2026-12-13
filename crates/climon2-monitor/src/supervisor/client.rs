@@ -288,6 +288,12 @@ fn text(bytes: Bytes) -> String {
     unsafe { instance::text(bytes) }
 }
 
+/// Whether `error` is the library's word that the session's metadata is
+/// gone (#985): the session is over. A relay passes it on as it came.
+pub(super) fn gone(error: &instance::Error) -> bool {
+    error.origin == native::ORIGIN_LIBRARY && error.code == native::METADATA_GONE
+}
+
 /// What the row learns of `retry` after `why`, if it is retried or
 /// rejected.
 pub(super) fn recovery(retry: Retry, why: String) -> Option<Recovery> {

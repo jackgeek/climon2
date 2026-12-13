@@ -555,8 +555,9 @@ Native execution errors additionally use `stale_generation`, `cancelled`,
 `release_mismatch`, `invalid_configuration`, `unsupported_limit`, `timeout`,
 `delivery_stalled`, `internal_error`, and,
 with library origin, `invalid_state`, `resource_limit`, `io_error`,
-`unsupported_revision` and `unsupported_capability`
-([decided on #93](https://github.com/jackgeek/climon2/issues/93)).
+`metadata_gone`, `unsupported_revision` and `unsupported_capability`
+([decided on #93](https://github.com/jackgeek/climon2/issues/93);
+`metadata_gone` [#985](https://github.com/jackgeek/climon2/issues/985)).
 Malformed core responses/events are `invalid_record` with explicit failure,
 not success-shaped defaults. Unknown error strings stay explicit non-success;
 text is not a retry classification. Stable origin/code and known partial effects
@@ -568,7 +569,9 @@ attachment-detached flag, connection-closed flag and optional failure error.
 Stopped has no error; failed requires one. Retry passive is only for safely
 recoverable startup/transport/contained-worker failure after cleanup/join;
 permanent rejection/configuration stops retry. Definitive command completion
-uses retry none. Never infer command result from terminal reason.
+uses retry none, as does an Open whose session metadata is gone
+(`metadata_gone`), which proves the session over without proving its
+command's result. Never infer command result from terminal reason.
 
 Leave evidence is not-required/confirmed/rejected/failed/indeterminate.
 Confirmed requires daemon acceptance; attachment_detached is 1 only for a
@@ -712,7 +715,12 @@ this section.
   and the requests it held back stay unanswered. Once nothing waits, request deadlines apply again.
 - **Open.** The session metadata, read up to `client_bytes`, must name the
   startup's session (`invalid_configuration`) and release
-  (`release_mismatch`); an unreadable file is library `io_error`. Hello, within
+  (`release_mismatch`). A file that is not found is library `metadata_gone`
+  with retry none: the session's daemon removes its metadata only once the
+  session is over, so another instance cannot succeed
+  ([#985](https://github.com/jackgeek/climon2/issues/985)). A file that
+  exists but cannot be read (permission denied, a Windows file pending
+  deletion, any other read error) is library `io_error`, retry passive. Hello, within
   `start_ms` and its 2-second limit, must name the same session, protocol 1
   (`unsupported_revision`) and release, and advertise revision 1 validly
   (`unsupported_revision`) with `monitor-v1` for monitor mode and every required family
@@ -925,7 +933,7 @@ this section.
   error. A Leave concludes the stream (no retry) only once it is sent.
   No descriptor left in the process (`EMFILE` or `ENFILE`) while reading
   the session metadata or connecting is library `resource_limit`, retry
-  passive, rather than an unreadable file or an unreachable daemon.
+  passive, rather than an unreadable or missing file or an unreachable daemon.
 - **Signals.** Sending never raises `SIGPIPE` in the embedding process.
 
 ## Required runtime evidence
