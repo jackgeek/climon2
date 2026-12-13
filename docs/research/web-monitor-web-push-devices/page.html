@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Push probe</title>
+<link rel="manifest" href="/manifest.json">
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 12px; }
+  button { font: inherit; padding: 10px 12px; margin: 4px 4px 4px 0; }
+  pre { background: #f2f2f2; padding: 8px; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+  h2 { font-size: 17px; margin: 18px 0 4px; }
+  select { font: inherit; padding: 8px; }
+</style>
+</head>
+<body>
+<h1>Push probe</h1>
+<pre id="env"></pre>
+
+<h2>1. Subscribe</h2>
+<button id="sub-sw">Subscribe with a service worker</button>
+<button id="sub-decl">Subscribe with no service worker</button>
+<button id="unsub">Unsubscribe and remove the worker</button>
+<pre id="state">not subscribed</pre>
+
+<h2>2. Send</h2>
+<label>Send after <select id="delay"><option value="0">0 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select></label><br>
+<button data-send="attention-a">A: Needs attention</button>
+<button data-send="succeeded-a">A: Succeeded (same session)</button>
+<button data-send="attention-b">B: Needs attention (other session)</button>
+<button data-send="fixed">Fixed words</button>
+<button data-send="elsewhere">Opens another site</button>
+<button data-send="silent">Shows nothing (do last)</button>
+
+<h2>Log</h2>
+<pre id="log"></pre>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const report = (o) => fetch("/report", { method: "POST", body: JSON.stringify({ who: "page", standalone, ...o }) }).catch(() => {});
+const lines = [];
+const say = (s) => { lines.unshift(new Date().toLocaleTimeString() + " " + s); $("log").textContent = lines.join("\n"); };
+let subId = Number(sessionStorage.getItem("subId")) || null;
+
+function env() {
+  return {
+    href: location.href,
+    secure: isSecureContext,
+    standalone,
+    notification: "Notification" in window ? Notification.permission : "no Notification",
+    serviceWorker: "serviceWorker" in navigator,
+    pushManagerOnRegistration: "PushManager" in window,
+    pushManagerOnWindow: "pushManager" in window,
+    visibility: document.visibilityState,
+    focused: document.hasFocus(),
+    ua: navigator.userAgent,
+  };
+}
+function showEnv() { $("env").textContent = JSON.stringify(env(), null, 1); }
+showEnv();
+report({ ev: "load", env: env() });
+addEventListener("hashchange", () => { showEnv(); say("fragment is now " + location.hash); report({ ev: "hashchange", href: location.href }); });
+document.addEventListener("visibilitychange", () => report({ ev: "visibility", state: document.visibilityState, focused: document.hasFocus() }));
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.addEventListener("message", (e) => { say("worker says " + JSON.stringify(e.data)); report({ ev: "sw-message", data: e.data }); if (e.data.navigate) location.href = e.data.navigate; });
+
+const keyBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+async function subscribe(kind) {
+  try {
+    const key = keyBytes(await (await fetch("/vapid")).text());
+    let manager;
+    if (kind === "worker") {
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      manager = reg.pushManager;
+    } else {
+      manager = window.pushManager;
+      if (!manager) throw new Error("this browser has no window.pushManager");
+    }
+    const perm = "Notification" in window ? await Notification.requestPermission() : "no Notification";
+    const sub = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const r = await fetch("/subscribe", { method: "POST", body: JSON.stringify({ kind, origin: location.origin, ua: navigator.userAgent, standalone, sub: sub.toJSON() }) });
+    subId = (await r.json()).id;
+    sessionStorage.setItem("subId", subId);
+    $("state").textContent = `subscribed (${kind}), number ${subId}, permission ${perm}\npush service: ${new URL(sub.endpoint).host}`;
+    say("subscribed as number " + subId);
+  } catch (e) {
+    say("subscribe failed: " + e);
+    report({ ev: "subscribe-failed", kind, error: String(e), name: e && e.name });
+  }
+  showEnv();
+}
+$("sub-sw").onclick = () => subscribe("worker");
+$("sub-decl").onclick = () => subscribe("declarative");
+$("unsub").onclick = async () => {
+  try {
+    const regs = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistrations() : [];
+    for (const r of regs) { const s = await r.pushManager.getSubscription(); if (s) await s.unsubscribe(); await r.unregister(); }
+    if (window.pushManager) { const s = await window.pushManager.getSubscription(); if (s) await s.unsubscribe(); }
+    subId = null; sessionStorage.removeItem("subId");
+    $("state").textContent = "not subscribed"; say("unsubscribed"); report({ ev: "unsubscribed" });
+  } catch (e) { say("unsubscribe failed: " + e); }
+};
+for (const b of document.querySelectorAll("[data-send]"))
+  b.onclick = async () => {
+    if (!subId) return say("subscribe first");
+    const delay = Number($("delay").value);
+    const r = await fetch("/send", { method: "POST", body: JSON.stringify({ id: subId, kind: b.dataset.send, delay }) });
+    say(`${b.textContent}: ${await r.text()}, in ${delay} s`);
+  };
+</script>
+</body>
+</html>
