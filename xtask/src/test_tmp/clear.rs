@@ -353,8 +353,13 @@ mod tests {
         let path = run.path().unwrap().to_owned();
         let later = made(&path) + LATER;
         assert!(!removable(&path, HERE, later).unwrap(), "a live run's");
-        // A killed run leaves its directory, and its lock free.
+        // A killed run leaves its directory, and its lock free. The lock is
+        // the open file's, and a sibling test's process spawn shares that
+        // open file until its child execs, so closing it here may leave the
+        // lock held a moment (#1016): unlocking frees it at once, whoever
+        // shares the open file.
         let (_, lock) = run.0.take().unwrap();
+        lock.unlock().unwrap();
         drop(lock);
         assert!(removable(&path, HERE, made(&path)).unwrap());
     }
