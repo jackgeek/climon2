@@ -255,13 +255,19 @@ pub fn library_logs(relay: &RelayHome, id: &str) -> Vec<String> {
 /// Opens the large sessions drawer, searches for `text` and selects its
 /// one row once it is Running: Enter acquires only a row whose client is connected.
 ///
-/// The row is highlighted even when its title arrives after the search
-/// (#663); Enter waits until the screen shows it highlighted, since a
-/// frame can be read before its last column is painted.
+/// A row with no title yet is labelled by its command, and a pwsh
+/// command matches a title's letters: the search can keep the highlight
+/// on another row, such as the home's `RELAYED` session, whose title then
+/// stops it matching. That clears the highlight until the user moves it
+/// (#663's triage), so once the row is the one match, Down highlights it,
+/// or keeps it there (#1018). Enter waits until the screen shows it
+/// highlighted, since a frame can be read before its last column is
+/// painted.
 pub fn enter(monitor: &mut Terminal, text: &str) {
     super::drawer::open(monitor);
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
+    monitor.send("\x1b[B").unwrap();
     let deadline = Instant::now() + TIMEOUT;
     while !highlighted(monitor, text) {
         assert!(
