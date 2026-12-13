@@ -25,7 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Package, TIMEOUT, quote};
+use support::{Package, TIMEOUT, executable, quote};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ROWS: u16 = 30;
@@ -864,21 +864,6 @@ fn owns_host(terminal: &mut Terminal) {
         }
     );
     assert_title_untouched(terminal);
-}
-
-/// The executable a process runs: the kernel's record on Linux, `ps`'s full
-/// command path on macOS. Empty once the process is gone.
-fn executable(pid: i32) -> String {
-    if cfg!(target_os = "linux") {
-        return fs::read_link(format!("/proc/{pid}/exe"))
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-    }
-    let output = Command::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "comm="])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
 /// The executable of the one running monitor process this test owns.
