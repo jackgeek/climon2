@@ -928,23 +928,26 @@ fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
     relay.wait_for(&format!(" Linked with {}", host_name()));
 
     cutting.cut(0, Some(Direction::ToHub));
-    // In a test build the hub monitor's clock, standing still, is set to
-    // the silence threshold and then past its redial wait; the relay's
-    // stands still throughout, so the relay never finds the link silent.
+    // In a test build the hub monitor's clock, standing still, is moved to
+    // the silence threshold past the last unit it heard, which can be a
+    // unit the proxy took before the cut and the hub monitor steps after
+    // the clock moved (#807, #865), and then past its redial wait; the
+    // relay's stands still throughout, so the relay never finds the link
+    // silent. Against a release archive both run in real time.
     if let Some(clock) = &clocks.hub {
-        clock.set(SILENCE);
-    }
-    redials(clocks.hub.as_ref(), &hub, SILENCE);
-    let superseded = "hub monitor's link superseded by its own new connection";
-    let deadline = Instant::now() + GIVE_UP;
-    while !logged(&relay.package, "relay-").contains(superseded) {
-        assert!(
-            Instant::now() < deadline,
-            "{}",
-            logged(&relay.package, "relay-")
+        let log = || logged(&hub, "monitor");
+        let at = notices_silence(
+            Some(clock),
+            || unreachable!("a test build"),
+            log,
+            log,
+            REDIAL_WAITS,
+            || {},
         );
-        thread::sleep(Duration::from_millis(50));
+        redials(Some(clock), &hub, at);
     }
+    let superseded = "hub monitor's link superseded by its own new connection";
+    logs(|| logged(&relay.package, "relay-"), superseded);
     assert!(!relay.screen().contains("Link lost"), "{}", relay.screen());
 
     leave(monitor);
@@ -952,6 +955,10 @@ fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
     relay.stop();
     hub.assert_clean();
 }
+
+/// The start of what a test build's hub monitor logs once it waits to
+/// redial a relay whose link it lost ([`kept`]): it never waits before.
+const REDIAL_WAITS: &str = "test hook: redial wait kept at ";
 
 /// The hub monitor's start of a non-controller placeholder: what a
 /// selected session it does not control shows.
