@@ -10,6 +10,7 @@
 //! archive has no hooks: there the silent link's loss is waited for, with
 //! a give-up limit only.
 use super::*;
+use climon2_test_term::give_up;
 use nix::sys::signal::{Signal, kill};
 
 /// The silence limit of link revision 1, in milliseconds.
@@ -18,20 +19,83 @@ const SILENCE_MS: u64 = 15_000;
 /// went silent: its silence limit, with room for a loaded machine. It
 /// only ends a hung test.
 const GIVE_UP: Duration = Duration::from_secs(300);
+/// How many readings the relay's clock is moved through, a millisecond
+/// apart, at most, before a stopped monitor's link has heard all it sent.
+const SETTLING: u64 = 10;
 
-/// What a test build's relay logs once a connection's thread, with its
-/// clock standing still `at` milliseconds past its origin, has evaluated
-/// the link's silence and kept the link, having last heard a unit at
-/// `heard` (`hook_clock::link_kept_line`). It is said once for each
-/// reading and last unit heard.
-fn kept(at: u64, heard: u64) -> String {
-    format!("test hook: link kept at {at} ms, last heard at {heard} ms, on a clock standing still")
-}
-
-/// The start of every line [`kept`] gives for a reading of `at`
-/// milliseconds, whenever the link last heard a unit.
+/// The start of every line a test build's relay logs once a connection's
+/// thread, with its clock standing still `at` milliseconds past its
+/// origin, has evaluated the link's silence and kept the link
+/// (`hook_clock::link_kept_line`): the line goes on with when the link last
+/// heard a unit, and ends naming the link's monitor. It is said once for
+/// each reading and last unit heard.
 fn kept_at(at: u64) -> String {
     format!("test hook: link kept at {at} ms, last heard at ")
+}
+
+/// The monitor instance a relay record names, as its `monitor` field.
+fn named(line: &str) -> Option<&str> {
+    let (_, rest) = line.split_once(" monitor=\"")?;
+    rest.split('"').next()
+}
+
+/// The monitor instance of each link `relay` brought up, in turn.
+fn linked_monitors(relay: &Package) -> Vec<String> {
+    let log = logged(relay, "relay");
+    let up = log.lines().filter(|line| line.contains("relay link up "));
+    up.filter_map(named).map(str::to_owned).collect()
+}
+
+/// When the link of `monitor` had last heard a unit, in `log`'s first line
+/// that says it was kept at a reading of `at`, if there is one.
+fn first_heard(log: &str, at: u64, monitor: &str) -> Option<u64> {
+    let kept = kept_at(at);
+    let mut lines = log.lines();
+    let line = lines.find(|line| line.contains(&kept) && named(line) == Some(monitor))?;
+    let (_, heard) = line.split_once(&kept)?;
+    heard.split(' ').next()?.parse().ok()
+}
+
+/// [`first_heard`] in `relay`'s log, once it says so.
+fn heard_at(relay: &Package, at: u64, monitor: &str) -> u64 {
+    let what = format!("the link of {monitor} kept at {at} ms");
+    give_up::wait_for(&what, || first_heard(&logged(relay, "relay"), at, monitor))
+}
+
+/// When the relay's link of `monitor`, a process now stopped, last heard a
+/// unit, once it has heard every unit the monitor sent. A unit sent before
+/// the process stopped can still wait to be read, and a link is heard at
+/// the reading of the step that reads it, which can be a reading set after
+/// the process stopped (#834). A unit waiting when a reading is set is read
+/// by the link's first step at it or the step after, and so by its first
+/// step at the next reading at the latest. So `clock` moves on a
+/// millisecond at a time until two readings in turn find the link first
+/// kept, last heard at the same reading.
+fn settled(relay: &Package, clock: &StillClock, monitor: &str) -> u64 {
+    let mut last = None;
+    for reading in 1..=SETTLING {
+        clock.set(reading);
+        let heard = heard_at(relay, reading, monitor);
+        if last == Some(heard) {
+            return heard;
+        }
+        last = Some(heard);
+    }
+    panic!("the link of {monitor} was still hearing units at {SETTLING} ms");
+}
+
+/// Waits until the process `pid` is stopped, so it sends nothing more.
+fn stopped(pid: Pid) {
+    let state = || {
+        let ps = Command::new("/bin/ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&ps.stdout)
+            .trim_start()
+            .starts_with('T')
+    };
+    give_up::wait_for("the monitor stopped", || state().then_some(()));
 }
 
 /// How the relay logs a connection it lost, with `still` monitors of the
@@ -91,10 +155,14 @@ fn settled_in(hub: &Package, listed: &[&[&str]], env: &[(&str, &str)]) -> (Termi
 /// declares its link lost. A monitor started afterwards links with the
 /// home's pairing and no PIN.
 ///
-/// In a test build every clock stands still at 0, where the suspended
-/// monitor's last unit was heard. With the relay's clock at 14.999
-/// seconds both links are kept, and the controlling monitor types, so the
-/// relay hears it then. At 15 seconds only the silent link is lost.
+/// In a test build every clock stands still at 0. Once the suspended
+/// monitor is stopped and the relay has heard all it sent, the relay's
+/// clock moves to 14.999 seconds past the reading that link last heard a
+/// unit at: both links are kept, and the controlling monitor types, so the
+/// relay hears it then. A millisecond later only the silent link is lost.
+/// The relay names each link's monitor in what it says it kept, so that
+/// the controlling link, which may hear units at any reading, is never
+/// taken for the silent one (#834).
 #[test]
 fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
     let (monitors, relays) = (Still::new(), RelayClock::stopped());
@@ -111,6 +179,8 @@ fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
     // The pairing command's check link, then each monitor's own.
     says(&relay.package, "relay", "relay link up", 5);
     relay.wait_for(LINKED);
+    let linked = linked_monitors(&relay.package);
+    let (controller, silent) = (linked[1].as_str(), linked[4].as_str());
     // Control is taken last, after every monitor's initial selection.
     controlling.send(ESCAPE).unwrap();
     take(&relay, &mut controlling, "Alpha", "LIVE-1");
@@ -143,22 +213,24 @@ fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
     // silence limit runs out, and no other.
     let before = ended(&relay);
     kill(suspended_pid, Signal::SIGSTOP).unwrap();
+    stopped(suspended_pid);
     match relays.clock.as_ref() {
         Some(clock) => {
-            clock.set(SILENCE_MS - 1);
-            // Both connections' threads kept their links then, each
-            // last heard at 0.
-            says(&relay.package, "relay", &kept(SILENCE_MS - 1, 0), 2);
+            let heard = settled(&relay.package, clock, silent);
+            let eve = heard + SILENCE_MS - 1;
+            clock.set(eve);
+            // Both connections' threads kept their links then, the silent
+            // one last heard where it settled.
+            assert_eq!(heard_at(&relay.package, eve, silent), heard);
+            heard_at(&relay.package, eve, controller);
             assert_eq!(ended(&relay), before, "lost before the silence limit");
             untouched(&mut controlling, &relay, "on the limit's eve");
-            clock.set(SILENCE_MS);
+            clock.set(eve + 1);
             says(&relay.package, "relay", " ended: ", before + 1);
-            says(&relay.package, "relay", &kept_at(SILENCE_MS), 1);
+            heard_at(&relay.package, eve + 1, controller);
+            // Only the controlling link was kept: the silent one was not.
             let log = logged(&relay.package, "relay");
-            assert_eq!(log.matches(&kept(SILENCE_MS - 1, 0)).count(), 2, "{log}");
-            // Only the controlling link was kept: the silent one, last
-            // heard at 0, was not.
-            assert_eq!(log.matches(&kept(SILENCE_MS, 0)).count(), 0, "{log}");
+            assert_eq!(first_heard(&log, eve + 1, silent), None, "{log}");
         }
         None => {
             let deadline = Instant::now() + GIVE_UP;
