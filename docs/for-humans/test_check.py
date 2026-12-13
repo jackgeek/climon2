@@ -112,6 +112,23 @@ class TreeCheck(unittest.TestCase):
         self.write("docs/for-humans/s/p/README.md", readme("Contributors", ["x.md"], "**Reference:** [terms](TERMS.md)"))
         self.assertTrue(any("does not exist" in e for e in self.errors()))
 
+    def test_links_to_headings_and_explicit_anchors_pass(self):
+        self.write("docs/for-humans/s/top.md", '# Top\n\n## The `c2` [guide](p/x.md)\n\n<a id="kept"></a>\n')
+        self.append("docs/for-humans/s/p/x.md", "[h](../top.md#the-c2-guide) [a](../top.md#kept) [self](#x)\n")
+        self.assertEqual(self.errors(), [])
+
+    def test_link_to_a_missing_anchor_fails(self):
+        self.append("docs/for-humans/s/p/x.md", "[gone](../top.md#gone)\n")
+        self.assertIn("docs/for-humans/s/p/x.md: link ../top.md#gone has no such anchor", self.errors())
+
+    def test_link_outside_the_tree_to_a_missing_file_fails(self):
+        self.write("docs/agents/notes.md", "[gone](../../crates/gone.rs) [web](https://example.com/x)\n")
+        self.assertEqual(self.errors(), ["docs/agents/notes.md: link ../../crates/gone.rs has no file"])
+
+    def test_root_readme_link_to_a_missing_anchor_fails(self):
+        self.append("README.md", "[gone](docs/for-humans/a.md#gone)\n")
+        self.assertIn("README.md: link docs/for-humans/a.md#gone has no such anchor", self.errors())
+
 
 if __name__ == "__main__":
     unittest.main()

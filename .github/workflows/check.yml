@@ -1,7 +1,28 @@
 name: Checks
 
-# Documentation-only changes skip checks, except protocol pages: core's tests
-# read their published examples. Later patterns override earlier ones.
+# Documentation-only changes skip checks, except the Markdown these checks'
+# tests read (#987). Later patterns override earlier ones. Each page listed
+# after "!**/*.md" is there for these tests:
+#
+#   docs/for-humans/protocol/**/*.md     climon2-core's wire_examples, messages
+#                                        and native_layout tests, the fixtures'
+#                                        stand-in, and monitor-client/check.py
+#   docs/for-humans/guide/commands.md    climon2-core's cli_docs test
+#   docs/for-humans/guide/configuration.md
+#                                        climon2-core's tui_config and
+#                                        monitor_config tests
+#   docs/for-humans/behaviour/monitor/acceptance.md
+#   docs/for-humans/behaviour/monitor-link/acceptance.md
+#   docs/for-humans/windows/qualification.md
+#   crates/*/README.md                   xtask's test that the acceptance
+#                                        matrix, the crate READMEs' scenario
+#                                        claims and the owner's records agree;
+#                                        climon2-client's bridge test reads its
+#                                        README's limits table too
+#   AGENTS.md                            xtask's test_timing test
+#
+# The links in every page are the Docs workflow's (docs.yml), which runs on
+# every change. tools/agents/ci-failure.sh mirrors this filter.
 on:
   push:
     branches: [main]
@@ -10,6 +31,13 @@ on:
       - "!**/*.md"
       - "!LICENSE"
       - "docs/for-humans/protocol/**/*.md"
+      - "docs/for-humans/guide/commands.md"
+      - "docs/for-humans/guide/configuration.md"
+      - "docs/for-humans/behaviour/monitor/acceptance.md"
+      - "docs/for-humans/behaviour/monitor-link/acceptance.md"
+      - "docs/for-humans/windows/qualification.md"
+      - "crates/*/README.md"
+      - "AGENTS.md"
   pull_request:
     # ready_for_review re-runs checks when a draft integration PR is marked ready.
     types: [opened, synchronize, reopened, ready_for_review]
@@ -18,6 +46,13 @@ on:
       - "!**/*.md"
       - "!LICENSE"
       - "docs/for-humans/protocol/**/*.md"
+      - "docs/for-humans/guide/commands.md"
+      - "docs/for-humans/guide/configuration.md"
+      - "docs/for-humans/behaviour/monitor/acceptance.md"
+      - "docs/for-humans/behaviour/monitor-link/acceptance.md"
+      - "docs/for-humans/windows/qualification.md"
+      - "crates/*/README.md"
+      - "AGENTS.md"
   workflow_call:
     inputs:
       mutate_all:

@@ -141,4 +141,4 @@ Read each changed document from top to bottom as its reader. Every term is
 introduced above its first use, every link is one the family tree allows, and
 `/README.md` still reaches every document you added or moved.
 `python3 docs/for-humans/check.py` checks the tree, the tables, the audiences,
-the declarations and the links; CI runs it on every change to a Markdown file.
+the declarations and the links; CI runs it on every change.
