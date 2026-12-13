@@ -1405,6 +1405,38 @@ fn record_input(file: &str, query: Option<&str>) -> ! {
     std::process::exit(0);
 }
 
+/// Counts the SIGWINCHes its terminal raises until a line arrives, then
+/// writes `resized` as the count and the size, `1 102x30` for one resize to
+/// 102x30.
+///
+/// libtest runs this fixture on a thread of its own, and the kernel hands a
+/// process's SIGWINCH to its main thread, which libtest keeps waiting for
+/// the result. That handler can run after the line is read, so a terminal
+/// whose size differs from `started` waits for its first SIGWINCH to be
+/// counted: the resize raised it before the line could be written.
+fn count_winches(started: &str) -> ! {
+    extern "C" fn counted(_: libc::c_int) {
+        WINCHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    unsafe {
+        libc::signal(
+            libc::SIGWINCH,
+            counted as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        );
+    }
+    print!("fixture-ready");
+    io::stdout().flush().unwrap();
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).unwrap();
+    let size = terminal_size();
+    while size != started && WINCHES.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        thread::yield_now();
+    }
+    let winches = WINCHES.load(std::sync::atomic::Ordering::SeqCst);
+    fs::write("resized", format!("{winches} {size}")).unwrap();
+    std::process::exit(0);
+}
+
 /// Closes every descriptor of its terminal, so the daemon reads the end of
 /// its output, and keeps running: `terminal-closed` says it closed them.
 /// It exits with status 3 once `finish` appears, or after 45 seconds.
@@ -1483,7 +1515,7 @@ fn fixture_child() {
     let size = terminal_size();
     if mode == "zero-size" {
         // Publish atomically: the test polls for the name, then reads the contents.
-        fs::write("initial-size.tmp", size).unwrap();
+        fs::write("initial-size.tmp", &size).unwrap();
         fs::rename("initial-size.tmp", "initial-size").unwrap();
     } else {
         assert_eq!(size, "91x37");
@@ -1538,22 +1570,7 @@ fn fixture_child() {
         thread::sleep(Duration::from_secs(45));
     }
     if mode == "winch" {
-        extern "C" fn counted(_: libc::c_int) {
-            WINCHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
-        unsafe {
-            libc::signal(
-                libc::SIGWINCH,
-                counted as extern "C" fn(libc::c_int) as libc::sighandler_t,
-            );
-        }
-        print!("fixture-ready");
-        io::stdout().flush().unwrap();
-        let mut line = String::new();
-        io::stdin().read_line(&mut line).unwrap();
-        let winches = WINCHES.load(std::sync::atomic::Ordering::SeqCst);
-        fs::write("resized", format!("{winches} {}", terminal_size())).unwrap();
-        std::process::exit(0);
+        count_winches(&size);
     }
     if mode == "tui-restore" {
         let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
