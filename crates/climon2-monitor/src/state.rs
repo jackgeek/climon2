@@ -126,20 +126,23 @@ pub(crate) fn labels(state: SessionState, label: &str) -> bool {
             .and_then(|rest| rest.strip_suffix(')'));
         number.is_some_and(|number| number.parse::<u32>().is_ok())
     };
-    let ntstatus = || {
-        let digits = label
-            .strip_prefix("Failed (0x")
-            .and_then(|rest| rest.strip_suffix(')'));
-        digits.is_some_and(|digits| {
-            let upper = digits.len() == 8 && !digits.chars().any(|c| c.is_ascii_lowercase());
-            upper && u32::from_str_radix(digits, 16).is_ok_and(|code| code >= 0x8000_0000)
-        })
-    };
     match state {
-        SessionState::FailedExit => numbered("Failed (exit ") || ntstatus(),
+        SessionState::FailedExit => numbered("Failed (exit ") || ntstatus(label),
         SessionState::FailedSignal => numbered("Failed (signal "),
         _ => TABLE.contains(&(state, label)),
     }
+}
+
+/// Whether `label` is an NTSTATUS exit's: `Failed (0x<code>)`, the code
+/// eight upper-case hexadecimal digits with its high bit set (#658).
+#[cfg(test)]
+fn ntstatus(label: &str) -> bool {
+    let digits = label
+        .strip_prefix("Failed (0x")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .filter(|digits| digits.len() == 8 && !digits.chars().any(|c| c.is_ascii_lowercase()));
+    digits
+        .is_some_and(|digits| u32::from_str_radix(digits, 16).is_ok_and(|code| code >= 0x8000_0000))
 }
 
 /// Each state's label in the state table, but the failed ones.
