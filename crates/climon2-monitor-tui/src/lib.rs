@@ -174,8 +174,8 @@ fn owned(started: Started) -> io::Result<u32> {
     let dispatch = started.dispatch.clone();
     let no_color = std::env::var_os("NO_COLOR");
     let colours = queries::colours_wanted(started.startup.config.tui(), no_color.as_deref());
-    let (mut host, size) = Host::enter(&queries::queries(colours), queries::clock())?;
-    let interface = Interface::start(size, started, host.asked());
+    let (mut host, size) = Host::enter(&queries::queries(colours))?;
+    let interface = Interface::start(size, started);
     let reported = interface.is_ok();
     let (served, verdict, output) = match interface {
         Ok(interface) => interface.serve(&mut host),

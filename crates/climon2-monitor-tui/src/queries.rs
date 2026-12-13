@@ -144,7 +144,6 @@ pub(crate) fn clock() -> Arc<dyn Clock + Send + Sync> {
 
 /// When the monitor's own queries went, on the clock the wait for their
 /// answers runs on.
-#[derive(Clone)]
 pub(crate) struct Asked {
     clock: Arc<dyn Clock + Send + Sync>,
     at: Instant,
@@ -155,11 +154,6 @@ impl Asked {
     pub(crate) fn now(clock: Arc<dyn Clock + Send + Sync>) -> Self {
         let at = clock.now();
         Self { clock, at }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn at(&self) -> Instant {
-        self.at
     }
 
     /// How long the answers have been waited for.

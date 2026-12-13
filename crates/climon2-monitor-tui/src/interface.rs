@@ -34,9 +34,10 @@ pub(super) struct Interface {
     output: Output,
     /// What the answers to the monitor's own host queries turned on (#854).
     queries: queries::Queries,
-    /// When they were sent, on the clock the wait for their answers runs
-    /// on.
-    asked: queries::Asked,
+    /// The clock the wait for those answers runs on, and when they were
+    /// sent.
+    query_clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
+    asked: Instant,
     /// The error slot's notice last raised as a toast while the drawers
     /// are hidden (CHR-05).
     said: Option<String>,
@@ -129,12 +130,10 @@ fn chrome(preferences: &preferences::Preferences) -> screen::Chrome {
 }
 
 impl Interface {
-    /// `asked` says when the queries went, as the host was entered.
-    pub(super) fn start(
-        size: TerminalSize,
-        started: Started,
-        asked: queries::Asked,
-    ) -> io::Result<Self> {
+    pub(super) fn start(size: TerminalSize, started: Started) -> io::Result<Self> {
+        // The queries went as the host was entered, just before.
+        let query_clock = query_clock();
+        let asked = query_clock.now();
         let Started {
             startup,
             preferences,
@@ -191,6 +190,7 @@ impl Interface {
             frames: Frames::new(fps),
             output: Output::default(),
             queries: queries::Queries::default(),
+            query_clock,
             asked,
             said: None,
             watch: links::Watch::default(),
@@ -638,6 +638,15 @@ impl Interface {
     }
 }
 
+/// The clock the wait for the host's answers runs on: the system's, or in
+/// a test build the one a packaged scenario moves on (#854).
+fn query_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::query_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    std::sync::Arc::new(System)
+}
+
 /// The clock the relays' links run on: the system's, or in a test build
 /// the one a packaged scenario moves on (#504).
 fn link_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
@@ -697,8 +706,7 @@ mod tests {
             filter: "info".to_owned(),
         };
         let size = climon2_core::protocol::TerminalSize { cols: 60, rows: 12 };
-        let asked = crate::queries::Asked::now(std::sync::Arc::new(climon2_monitor::System));
-        super::Interface::start(size, started, asked).unwrap()
+        super::Interface::start(size, started).unwrap()
     }
 
     /// The runtime directory prepared for a home, removed when dropped

@@ -8,12 +8,10 @@ use climon2_platform::{
 use std::{
     fs::File,
     io::{self, Read, Write},
-    sync::Arc,
     time::Duration,
 };
 
 use crate::queries::{self, Asked, Attributes};
-use climon2_monitor::Clock;
 
 /// The monitor's own alternate screen, saving the shell's cursor, then
 /// bracketed paste, SGR mouse reporting of buttons and drags, and focus
@@ -79,24 +77,16 @@ pub(crate) struct Host {
 impl Host {
     /// Signals are caught before raw mode, and raw mode precedes any mode
     /// change. The monitor's own `queries` go in the write that enters the
-    /// alternate screen (#854); the wait for their answers runs on `clock`.
-    pub(crate) fn enter(
-        queries: &[u8],
-        clock: Arc<dyn Clock + Send + Sync>,
-    ) -> io::Result<(Self, TerminalSize)> {
+    /// alternate screen (#854).
+    pub(crate) fn enter(queries: &[u8]) -> io::Result<(Self, TerminalSize)> {
         let input = terminal::input()?;
         let size = terminal::size(&input)?;
-        let mut host = Self::owning(input, size, Asked::now(clock.clone()))?;
+        let mut host = Self::owning(input, size)?;
         let mut output = Output::queued(ENTER);
         output.queue(queries);
         host.finish(&mut output)?;
-        host.asked = Asked::now(clock);
+        host.asked = Asked::now(queries::clock());
         Ok((host, size))
-    }
-
-    /// When the monitor's own queries went.
-    pub(crate) fn asked(&self) -> Asked {
-        self.asked.clone()
     }
 
     /// `bytes` undo what the monitor's answers turned on so far (#854): every
@@ -105,7 +95,7 @@ impl Host {
         self.restore.0 = bytes;
     }
 
-    fn owning(terminal: File, size: TerminalSize, asked: Asked) -> io::Result<Self> {
+    fn owning(terminal: File, size: TerminalSize) -> io::Result<Self> {
         let signals = Signals::client()?;
         let raw = RawModeGuard::new(&terminal)?;
         Ok(Self {
@@ -115,7 +105,7 @@ impl Host {
             terminal: Bridged::new(terminal)?,
             baseline: climon2_monitor::baseline(size),
             buffer: [0u8; READ_BYTES],
-            asked,
+            asked: Asked::now(queries::clock()),
             attributes: Attributes::default(),
             // No signal yet. Spelled `bool::default()`, false: a line
             // holding only a literal has no coverage region of its own.
@@ -164,10 +154,7 @@ impl Host {
     /// Reads host input and drops it: input a ready slot did not hold
     /// after all is none.
     fn dropped_read(&mut self) -> io::Result<()> {
-        match self.read() {
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
-            read => read.map(drop),
-        }
+        dropped(self.read())
     }
 
     /// Finishes what `output` holds, then returns the host to the
@@ -253,6 +240,15 @@ impl Host {
             )),
             bytes => Ok(bytes),
         }
+    }
+}
+
+/// A `read` of host input, dropped: one that would block read nothing, and
+/// any other failure is the host's.
+fn dropped(read: io::Result<&[u8]>) -> io::Result<()> {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
+        read => read.map(drop),
     }
 }
 
@@ -421,6 +417,17 @@ mod tests {
             assert_eq!(host.taken, b"frame-1BELframe-2");
             assert!(output.idle());
         }
+    }
+
+    /// #1044 (pure supplement): host input read while waiting out the
+    /// answers is dropped; a read that would block read nothing, and any
+    /// other failure ends the wait.
+    #[test]
+    fn a_dropped_read_fails_only_with_the_host() {
+        assert!(dropped(Ok(b"\x1b[?6c")).is_ok());
+        assert!(dropped(Err(io::ErrorKind::WouldBlock.into())).is_ok());
+        let failed = dropped(Err(io::ErrorKind::UnexpectedEof.into())).unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     /// #285 (pure supplement): any other failure to write is the host's
