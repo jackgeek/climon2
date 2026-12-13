@@ -327,6 +327,21 @@ fn notices_silence(
     log: impl Fn() -> String,
     screen: impl Fn() -> String,
     loss: &str,
+    before: impl FnMut(),
+) -> u64 {
+    notices_silence_after(0, clock, heard, log, screen, loss, before)
+}
+
+/// As [`notices_silence`], with the end's clock standing at `at` at the
+/// cut, where it heard its last unit before it: a link the end dialled
+/// again once its clock had moved on.
+fn notices_silence_after(
+    at: u64,
+    clock: Option<&StillClock>,
+    heard: impl FnOnce() -> Instant,
+    log: impl Fn() -> String,
+    screen: impl Fn() -> String,
+    loss: &str,
     mut before: impl FnMut(),
 ) -> u64 {
     let Some(clock) = clock else {
@@ -336,9 +351,9 @@ fn notices_silence(
             noticed >= Duration::from_millis(SILENCE),
             "after {noticed:?}"
         );
-        return 0;
+        return at;
     };
-    let mut last = 0;
+    let mut last = at;
     loop {
         let short = last + SILENCE - 1;
         clock.set(short);
@@ -847,7 +862,9 @@ fn a_minute(seconds: u64) -> bool {
 /// the dial after, but only after the proxy accepted its dial: so the
 /// scenario also holds that the proxy has accepted none by then. With the
 /// clock at the minute it must dial; the wait for that gives up after
-/// minutes. Further minutes go the same way, so the wait does not grow.
+/// minutes. Further minutes go the same way, so the wait does not grow:
+/// each starts once the log shows the monitor waiting at the minute it
+/// dialled, so the clock is never moved before it took the refusal.
 /// 60 seconds exactly is the bound the spec states.
 ///
 /// A release archive has no hook, so there the scenario waits only in real
@@ -893,6 +910,11 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
                 assert_eq!(proxy.accepted().len(), dials - 1, "sooner");
                 clock.set(minute);
                 dialled(dials);
+                // The monitor took this refusal at the minute and waits
+                // for the next one (#956): the strip can still show the
+                // last refusal's wait, and a clock moved before the
+                // monitor took this one would start its wait from there.
+                logs(|| logged(&hub, "monitor"), &kept("redial wait", minute));
                 attempted(&mut monitor, a_minute);
             }
         }
@@ -999,8 +1021,11 @@ fn controlled_until(package: &support::Package, id: &str, wanted: bool) {
 /// machine, before the hub monitor's redial links again: the proxy
 /// refuses every redial until `during` has returned. In a test build the
 /// hub monitor's clock stands at `at`, where it heard the link's last
-/// unit; it is set to the silence threshold past that, and past the redial
-/// wait once `during` has run. Gives where that clock stands afterwards.
+/// unit before the cut; it is moved to the silence threshold past the last
+/// unit the hub monitor says it heard, which can be a unit the proxy took
+/// before the cut and the hub monitor steps after the clock moved (#807,
+/// #992), as [`notices_silence`] says, and past the redial wait once
+/// `during` has run. Gives where that clock stands afterwards.
 fn gap(
     (clocks, at): (&Clocks, u64),
     (hub, relay): (&Package, &mut RelayHome),
@@ -1010,14 +1035,19 @@ fn gap(
 ) -> u64 {
     cutting.proxy.refuse(true);
     cutting.cut(connection, Some(Direction::ToHub));
-    if let Some(clock) = &clocks.hub {
-        clock.set(at + SILENCE);
-    }
-    shows_at_last(|| monitor.screen(), RECONNECTING);
+    let at = notices_silence_after(
+        at,
+        clocks.hub.as_ref(),
+        || cutting.last_heard(connection, &[Direction::ToHub]),
+        || logged(hub, "monitor"),
+        || monitor.screen(),
+        RECONNECTING,
+        || {},
+    );
     relay.wait_for(&format!(" Link lost, waiting for {}", host_name()));
     during(&relay.package);
     cutting.proxy.refuse(false);
-    let at = redials(clocks.hub.as_ref(), hub, at + SILENCE);
+    let at = redials(clocks.hub.as_ref(), hub, at);
     relay.wait_for(&format!(" Linked with {}", host_name()));
     hides(monitor, RECONNECTING);
     at
