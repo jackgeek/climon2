@@ -345,7 +345,13 @@ mod tests {
 
     impl Layout {
         fn new() -> Self {
-            let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+            // Rebuilt from its parts, so its separators are all `\` as the
+            // launcher reports them: under `CARGO_TARGET_DIR=target/coverage-build`
+            // the folder Cargo names has a `/` in it (#1035).
+            let scratch: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .components()
+                .collect();
+            let root = scratch.join(format!(
                 "launcher tests 雪 {}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
