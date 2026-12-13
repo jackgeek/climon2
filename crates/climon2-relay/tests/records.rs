@@ -41,7 +41,11 @@ fn start(home: &Isolation, rows: u16, env: &[(&str, &str)]) -> Terminal {
 fn shown_address(screen: &str) -> Option<SocketAddr> {
     let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
     let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
-    let detail = rows.get(1).filter(|_| whole)?;
+    // The address can arrive before the rest of its row (#1010): the row
+    // is whole once it ends with the count of hub monitors remembered.
+    let detail = rows
+        .get(1)
+        .filter(|row| whole && row.ends_with(" remembered"))?;
     detail.trim().split(" · ").next()?.parse().ok()
 }
 
