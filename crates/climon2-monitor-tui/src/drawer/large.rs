@@ -41,6 +41,9 @@ pub(crate) struct Large {
     search: Search,
     /// The highlighted row's identity, kept while rows reorder.
     highlight: Option<SessionAt>,
+    /// An update cleared the highlight since the search last changed, so
+    /// a row that comes to match does not take it (#663).
+    cleared: bool,
     /// The first matching row in view, as far as the list allows.
     top: usize,
     /// Whether its last line holds a hub monitor's status strip.
@@ -79,6 +82,7 @@ impl Large {
         Self {
             search: Search::new(limit),
             highlight,
+            cleared: false,
             top: 0,
             strip,
             refused: false,
@@ -174,6 +178,7 @@ impl Large {
                 let matching = self.matching(rows);
                 let index = self.index(&matching).unwrap_or(0);
                 self.highlight = matching.get(index).map(|row| row.id.clone());
+                self.cleared = false;
                 self.top = 0;
                 self.reveal(rows, place);
             }
@@ -236,9 +241,15 @@ impl Large {
 
     /// After rows changed: a highlighted row that is gone or no longer
     /// matches loses the highlight until the user moves it or clicks a
-    /// row.
+    /// row. With nothing highlighted since the search last changed, the
+    /// first row that has come to match takes it (#663).
     pub(crate) fn update(&mut self, rows: &[View]) {
-        self.highlight = self.highlighted(rows);
+        let kept = self.highlighted(rows);
+        self.cleared |= self.highlight.is_some() && kept.is_none();
+        self.highlight = match kept {
+            None if !self.cleared => self.matching(rows).first().map(|row| row.id.clone()),
+            kept => kept,
+        };
     }
 
     /// A confirmed Delete removed `id` (#117): a highlight on it falls back
@@ -627,9 +638,75 @@ mod tests {
         renamed[0].label = "z".to_owned();
         large.update(&renamed);
         assert_eq!(large.highlighted(&renamed), None, "no longer matching");
+        let mut matching_again = renamed.clone();
+        matching_again[1].label = "a".to_owned();
+        large.update(&matching_again);
+        assert_eq!(large.highlighted(&matching_again), None, "stays cleared");
         let mut large = opened(&rows, Some(1));
         large.dismissed(&id(1), &rows, &fewer);
         assert_eq!(large.highlighted(&fewer), Some(id(2)));
+    }
+
+    /// DRW-06 (pure supplement, live updates, #663): with nothing
+    /// highlighted since the search last changed, the first row an update
+    /// brings to match it is highlighted, as a changed search highlights
+    /// its first match, so Enter switches to it; the same holds for the
+    /// first rows listed after opening on none.
+    #[test]
+    fn a_row_that_comes_to_match_an_unanswered_search_is_highlighted() {
+        let rows = letters(3);
+        let mut large = opened(&rows, None);
+        typed(&mut large, "alpha", &rows);
+        assert_eq!(large.highlighted(&rows), None, "nothing matches yet");
+        large.update(&rows);
+        assert_eq!(large.highlighted(&rows), None, "still nothing");
+        let mut titled = rows.clone();
+        titled[1].label = "Alpha".to_owned();
+        titled[2].label = "alphabet".to_owned();
+        large.update(&titled);
+        assert_eq!(large.highlighted(&titled), Some(id(1)), "the first match");
+        let said = large.input(&bytes(b"\r"), &titled, PLACE);
+        assert_eq!(said, Said::Switch(id(1)));
+        let mut large = opened(&[], None);
+        large.update(&rows);
+        assert_eq!(large.highlighted(&rows), Some(id(0)), "the first row");
+    }
+
+    /// A pasted search ending clears a refusal shown for an earlier edit,
+    /// even when the paste itself changes nothing.
+    #[test]
+    fn an_ended_paste_clears_a_refusal() {
+        let rows = letters(1);
+        let mut large = Large::new((1, false), &rows, None);
+        typed(&mut large, "ab", &rows);
+        assert!(large.refused, "past the limit");
+        let paste = Routed::Paste(Pasted {
+            begin: Begin::Started,
+            bytes: Vec::new(),
+            ends: true,
+        });
+        large.input(&paste, &rows, PLACE);
+        assert!(!large.refused);
+    }
+
+    /// Too short for its list, the drawer keeps the search line from one
+    /// line inside and the separator from two; PageDown still moves one
+    /// row.
+    #[test]
+    fn a_drawer_too_short_for_rows_keeps_its_search_and_pages_by_one() {
+        let rows = letters(3);
+        let inside = |height: u16| Place {
+            area: Rect::new(0, 0, 20, height + 2),
+            bordered: true,
+        };
+        let mut large = opened(&rows, None);
+        let none = large.parts(inside(0));
+        assert_eq!((none.search.height, none.separator.height), (0, 0));
+        let two = large.parts(inside(2));
+        assert_eq!((two.search.height, two.separator.height), (1, 1));
+        assert_eq!(two.list.height, 0);
+        large.input(&bytes(b"\x1b[6~"), &rows, inside(2));
+        assert_eq!(large.highlighted(&rows), Some(id(1)));
     }
 
     /// DRW-04 (pure supplement, large layout): a click on a row switches
