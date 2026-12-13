@@ -5,7 +5,9 @@ audience or with an audience its parent lacks, a folder table missing a file,
 a `Builds on` declaration that is not one-way between siblings, a
 `Reference` declaration naming a missing or out-of-reach document, and a link
 the family-tree rule forbids. The rule applies inside each top-level subject
-folder; links between subjects are unrestricted.
+folder; links between subjects are unrestricted. It also fails on a relative
+link, in any page under docs/ or in /README.md, to a file that does not exist
+or to an anchor its Markdown destination lacks: a heading's or an <a id>'s.
 Run with `python3 docs/for-humans/check.py`.
 """
 
@@ -77,8 +79,37 @@ def builds_on(folder):
     return {path.parent for path in declared(folder, BUILDS_ON)}
 
 
-def check():
+def anchors(page):
+    """The anchors a Markdown page offers: one per heading, as GitHub makes
+    it, and each explicit <a id>."""
+    text = page.read_text(encoding="utf-8")
+    headings = re.findall(r"^#{1,6}\s+(.+)$", text, re.M)
+    return [
+        re.sub(r"[^\w -]", "", re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", heading).lower().replace("`", ""))
+        .replace(" ", "-")
+        for heading in headings
+    ] + re.findall(r'<a\s+id="([^"]+)"', text)
+
+
+def broken_links():
+    """Each relative link, in a page under docs/ or in /README.md, whose file
+    is missing or whose Markdown destination lacks its anchor."""
     errors = []
+    for page in sorted((ROOT / "docs").rglob("*.md")) + [ROOT_README]:
+        for target in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", page.read_text(encoding="utf-8")):
+            if re.match(r"[a-z][a-z0-9+.-]*:", target):
+                continue
+            path, _, anchor = target.partition("#")
+            destination = (page.parent / path).resolve() if path else page
+            if not destination.exists():
+                errors.append(f"{page.relative_to(ROOT)}: link {target} has no file")
+            elif anchor and destination.suffix == ".md" and anchor not in anchors(destination):
+                errors.append(f"{page.relative_to(ROOT)}: link {target} has no such anchor")
+    return errors
+
+
+def check():
+    errors = broken_links()
     dirs = folders()
     declared_on = {d: builds_on(d) for d in dirs}
 
