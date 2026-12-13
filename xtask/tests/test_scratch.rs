@@ -249,6 +249,40 @@ fn git(directory: &Path, args: &[&str]) -> std::process::Output {
         .expect("run git")
 }
 
+/// A new repository holding a copy of each `.gitignore` in the work tree of
+/// the one at `repository`, at the same place. Git refuses to check a path that passes
+/// through a symbolic link, and a mutation worker links the folders it does not
+/// mutate to the real ones (#1034), so the rules are asked in the copy.
+fn ignore_rules(repository: &Path) -> tempfile::TempDir {
+    let copy = tempfile::tempdir().expect("ignore rules folder");
+    let init = git(copy.path(), &["init", "-q"]);
+    assert!(init.status.success(), "{init:?}");
+    let listed = git(
+        repository,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            ":(glob)**/.gitignore",
+        ],
+    );
+    assert!(listed.status.success(), "{listed:?}");
+    for file in listed
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+    {
+        let file = Path::new(std::str::from_utf8(file).expect("a UTF-8 path"));
+        let target = copy.path().join(file);
+        std::fs::create_dir_all(target.parent().expect("a folder")).expect("make folder");
+        std::fs::copy(repository.join(file), target).expect("copy .gitignore");
+    }
+    copy
+}
+
 /// What is wrong with the scratch folders older tests left, in the Git
 /// repository at `repository`: each tracked file in one, and each place one
 /// was left that the repository's own `.gitignore` does not ignore.
@@ -270,10 +304,11 @@ fn left_behind_problems(repository: &Path) -> Vec<String> {
         .filter(|path| !path.is_empty())
         .map(|path| format!("tracked: {}", String::from_utf8_lossy(path)))
         .collect();
+    let rules = ignore_rules(repository);
     for probe in LEFT_BEHIND {
         // `--no-index` asks the ignore rules alone; the rule must be the
         // repository's own `.gitignore`, not a clone's `info/exclude`.
-        let ignored = git(repository, &["check-ignore", "-v", "--no-index", probe]);
+        let ignored = git(rules.path(), &["check-ignore", "-v", "--no-index", probe]);
         assert!(
             matches!(ignored.status.code(), Some(0 | 1)),
             "git check-ignore: {ignored:?}"
@@ -325,4 +360,25 @@ fn left_scratch_guard_names_a_tracked_file_and_each_missing_ignore_rule() {
         left_behind_problems(sample.path()),
         missing(&LEFT_BEHIND[2..])
     );
+}
+
+/// #1034: a mutation worker's overlay links the folders it does not mutate to
+/// the real ones, and the guard still reads the ignore rules through them.
+#[cfg(unix)]
+#[test]
+fn left_scratch_guard_works_where_the_source_folders_are_links() {
+    let real = tempfile::tempdir().unwrap();
+    let overlay = tempfile::tempdir().unwrap();
+    let init = git(overlay.path(), &["init", "-q"]);
+    assert!(init.status.success(), "{init:?}");
+    for folder in ["crates", "xtask"] {
+        std::fs::create_dir(real.path().join(folder)).unwrap();
+        std::os::unix::fs::symlink(real.path().join(folder), overlay.path().join(folder)).unwrap();
+    }
+    std::fs::copy(
+        repository().join(".gitignore"),
+        overlay.path().join(".gitignore"),
+    )
+    .unwrap();
+    assert_eq!(left_behind_problems(overlay.path()), Vec::<String>::new());
 }
