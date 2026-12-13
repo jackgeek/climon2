@@ -672,6 +672,42 @@ mod tests {
         assert_eq!(large.highlighted(&rows), Some(id(0)), "the first row");
     }
 
+    /// DRW-06 (pure supplement, live updates, #1018): an untitled row is
+    /// labelled by its command, which a search can match by its letters
+    /// alone. Typed while two rows are untitled, the search keeps the
+    /// highlight on the first; that row's title then stops it matching,
+    /// so the highlight is cleared, and the other row's title does not
+    /// bring it back. Down then highlights the one match and stays on it.
+    #[test]
+    fn a_highlight_lost_to_a_title_stays_cleared_until_down() {
+        let command = |script: &str| {
+            format!(
+                "C:\\Program Files\\PowerShell\\7\\pwsh.exe -NoLogo -NoProfile \
+                 -ExecutionPolicy Bypass -File C:\\work\\{script}.ps1 C:\\work"
+            )
+        };
+        let mut rows = letters(2);
+        rows[0].label = command("session-0");
+        rows[1].label = command("session-1");
+        let mut large = opened(&rows, None);
+        typed(&mut large, "Alpha", &rows);
+        assert_eq!(large.matching(&rows).len(), 2, "both commands match");
+        assert_eq!(large.highlighted(&rows), Some(id(0)));
+        rows[0].label = "RELAYED".to_owned();
+        large.update(&rows);
+        assert_eq!(large.highlighted(&rows), None, "no longer matching");
+        rows[1].label = "Alpha".to_owned();
+        large.update(&rows);
+        assert_eq!(large.highlighted(&rows), None, "stays cleared");
+        assert_eq!(large.input(&bytes(b"\r"), &rows, PLACE), Said::Nothing);
+        for _ in 0..2 {
+            large.input(&cursor(b'B'), &rows, PLACE);
+            assert_eq!(large.highlighted(&rows), Some(id(1)));
+        }
+        let said = large.input(&bytes(b"\r"), &rows, PLACE);
+        assert_eq!(said, Said::Switch(id(1)));
+    }
+
     /// A pasted search ending clears a refusal shown for an earlier edit,
     /// even when the paste itself changes nothing.
     #[test]
