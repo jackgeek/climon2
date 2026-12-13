@@ -672,6 +672,43 @@ mod tests {
         assert_eq!(large.highlighted(&rows), Some(id(0)), "the first row");
     }
 
+    /// A pasted search ending clears a refusal shown for an earlier edit,
+    /// even when the paste itself changes nothing.
+    #[test]
+    fn an_ended_paste_clears_a_refusal() {
+        let rows = letters(1);
+        let mut large = Large::new((1, false), &rows, None);
+        typed(&mut large, "ab", &rows);
+        assert!(large.refused, "past the limit");
+        let paste = Routed::Paste(Pasted {
+            begin: Begin::Started,
+            bytes: Vec::new(),
+            ends: true,
+        });
+        large.input(&paste, &rows, PLACE);
+        assert!(!large.refused);
+    }
+
+    /// Too short for its list, the drawer keeps the search line from one
+    /// line inside and the separator from two; PageDown still moves one
+    /// row.
+    #[test]
+    fn a_drawer_too_short_for_rows_keeps_its_search_and_pages_by_one() {
+        let rows = letters(3);
+        let inside = |height: u16| Place {
+            area: Rect::new(0, 0, 20, height + 2),
+            bordered: true,
+        };
+        let mut large = opened(&rows, None);
+        let none = large.parts(inside(0));
+        assert_eq!((none.search.height, none.separator.height), (0, 0));
+        let two = large.parts(inside(2));
+        assert_eq!((two.search.height, two.separator.height), (1, 1));
+        assert_eq!(two.list.height, 0);
+        large.input(&bytes(b"\x1b[6~"), &rows, inside(2));
+        assert_eq!(large.highlighted(&rows), Some(id(1)));
+    }
+
     /// DRW-04 (pure supplement, large layout): a click on a row switches
     /// to it; a click on the search line or outside the drawer does
     /// nothing; the wheel over it scrolls the list without moving the
