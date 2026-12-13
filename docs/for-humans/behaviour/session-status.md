@@ -527,7 +527,7 @@ link is down, unless the row has a final outcome.
 | ST-02 | `Acknowledged` | Now | 2 `acknowledged` | Connected; the daemon's effective status is `acknowledged`. |
 | ST-03 | `Running` | Now | 3 `running` | Connected; activity is `agent_working` or `user_working` and attention is `cleared`. |
 | ST-04 | `Idle` | Now | 4 `idle` | Connected; activity is `idle` and attention is `cleared`. |
-| ST-05 | `Failed (exit <code>)` | Now | 5 `failed` | The command exited with a nonzero code. Kept after the connection closes. |
+| ST-05 | `Failed (exit <code>)`, or `Failed (0x<code>)` for a Windows NTSTATUS | Now | 5 `failed` | The command exited with a nonzero code. Kept after the connection closes. |
 | ST-06 | `Failed (signal <number>)` | Now | 5 `failed` | A signal ended the command. Exit 143 is not signal 15. Kept after the connection closes. |
 | ST-07 | `Succeeded` | Now | 6 `completed` | The command exited with code zero. Kept after the connection closes. |
 | ST-08 | `Starting` | Now | 7 `disconnected` | Its client is starting, its library is loading slowly (the top row's error slot then says `library loading slowly`), or it opened and awaits its first status. |
@@ -543,7 +543,11 @@ link is down, unless the row has a final outcome.
 | ST-18 | `Removing` | Now | Unchanged | A confirmed Delete is removing a final or gone row. The row keeps the group and place it had. |
 
 The `<code>` and `<number>` placeholders are the exact exit code and signal
-number. Recovery of a lost row adds an overlay to its view, not another label:
+number, in decimal. The one exception is an exit code with its high bit set
+(2147483648 or more). Only Windows gives one: it is an NTSTATUS, a Windows
+status code such as `0xC000013A` for a console closed by Ctrl+C, and it shows
+as Windows documents it, in hexadecimal with eight upper-case digits:
+`Failed (0xC000013A)`. Every Unix exit status, 0 to 255, stays decimal. Recovery of a lost row adds an overlay to its view, not another label:
 `Reconnecting...` while a retry is scheduled or running,
 `Not reconnecting: <reason>` once a permanent rejection stops recovery, and
 `Session no longer exists` once discovery proves its daemon gone.

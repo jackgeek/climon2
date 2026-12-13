@@ -55,7 +55,11 @@ fn start(home: &Isolation) -> Terminal {
 fn shown_address(screen: &str) -> Option<SocketAddr> {
     let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
     let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
-    let detail = rows.get(1).filter(|_| whole)?;
+    // The address can arrive before the rest of its row (#1010): the row
+    // is whole once it ends with the count of hub monitors remembered.
+    let detail = rows
+        .get(1)
+        .filter(|row| whole && row.ends_with(" remembered"))?;
     detail.trim().split(" · ").next()?.parse().ok()
 }
 
@@ -437,9 +441,9 @@ fn home_04_a_redial_supersedes_the_connection_an_on_path_proxy_holds_open() {
     proxy.hold();
     let new = link(relay, &laptop, "laptop", 1);
     assert_eq!(old.ended(), closed(RelayClose::Superseded));
-    let screen = terminal.screen();
-    assert!(screen.contains(" Linked with laptop"), "{screen}");
-    assert!(!screen.contains("link lost"), "{screen}");
+    until(&mut terminal, "still linked", |screen| {
+        screen.contains(" Linked with laptop") && !screen.contains("link lost")
+    });
     assert_eq!(dials(relay, &key(), 1), closed(RelayClose::NotPaired));
 
     let left = Link::Ended(Ended::Left(HubClose::Stopped));

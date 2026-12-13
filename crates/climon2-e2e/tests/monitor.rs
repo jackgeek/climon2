@@ -2630,11 +2630,32 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     // Initial selection takes one of the kept pair: never the
     // monitor's own session, nor the session controlled elsewhere, which
     // stays Idle with the oldest change time below them on any clock.
+    // Which of the pair depends on the clock (#996): a release archive's
+    // daemon moves the kept session that started the nested one to Needs
+    // attention ten quiet seconds after its output, and once that comes
+    // before collection ends it sorts first and is taken. Its label, the
+    // command, is wider than the bar alone, so the bar cuts it with `…`
+    // and drops every slot after it (CHR-15); its control shows in the
+    // listing instead.
+    let outer_kept = "c2 exec --detached";
+    let took_outer = std::cell::Cell::new(false);
     whole_frame_shows(&terminal, "an initial selection", |screen| {
         screen.lines().next().is_some_and(|top| {
-            top.contains(&format!("   {CONTROLLING:<15}   ")) && !top.starts_with("Elsewhere")
+            let outer = top.starts_with(&format!("/bin/bash -c {outer_kept} "))
+                && top.trim_end().ends_with('…');
+            took_outer.set(outer);
+            outer
+                || (top.starts_with("Nested 日 本 ")
+                    && top.contains(&format!("   {CONTROLLING:<15}   ")))
         })
     });
+    if took_outer.get() {
+        listed_as(
+            &package,
+            outer_kept,
+            &serde_json::json!({"lifecycle": "attached", "attachments": 1, "controlled": true}),
+        );
+    }
     terminal.send("\x1dg").unwrap();
     // The host's screen text follows each wide character with its covered cell.
     // The kept session that started the nested one never reported,
@@ -3836,9 +3857,13 @@ fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     shows_row(&mut terminal, "║Failed (exit 3) Done");
     terminal.send("\r").unwrap();
     terminal.send(ESCAPE).unwrap();
-    drawer_closed(&terminal);
+    // The drawer slides out over the canvas before the last screen shows
+    // whole again (#911, #1002).
+    whole_frame_shows(&terminal, "the last screen uncovered", |screen| {
+        let row = screen.lines().nth(1).map(str::trim_end);
+        !support::drawer::any(screen) && row == Some("FINAL OUTPUT")
+    });
     assert_eq!(terminal.row(0), ended);
-    assert_eq!(terminal.row(1).trim_end(), "FINAL OUTPUT");
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
@@ -4209,6 +4234,19 @@ fn highlight_at(terminal: &Terminal, row: usize) {
     });
 }
 
+/// Waits until the echoing recorder's row shows `typed` after its RAW.
+/// The daemon answers each input before the session can echo it, so every
+/// input the echo shows is answered.
+fn echoed(terminal: &Terminal, typed: &str) {
+    let row = format!("RAW{typed}");
+    whole_frame_shows(terminal, &format!("the echoed {typed}"), |screen| {
+        screen
+            .lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with(&row))
+    });
+}
+
 /// COM-03 (Monitor, queue-full case) and COM-04 (Monitor, chunking): with
 /// two-byte chunks and room for three outstanding operations, once every
 /// earlier operation is answered (a typed z is echoed) and while the
@@ -4216,7 +4254,8 @@ fn highlight_at(terminal: &Terminal, row: usize) {
 /// and ef, and the fourth chunk does not fit: the top row says that its
 /// three bytes and those after them (ghi) were not sent and that earlier
 /// input was accepted. Once the daemon resumes, the session has received exactly
-/// zabcdef, nothing is replayed, and later typing reaches it.
+/// zabcdef, nothing is replayed, and typing once ef is answered (echoed)
+/// reaches it.
 #[test]
 fn a_full_input_queue_is_shown_and_only_accepted_input_arrives() {
     const WIDE: u16 = 250;
@@ -4241,12 +4280,7 @@ fn a_full_input_queue_is_shown_and_only_accepted_input_arrives() {
     let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
     record(&mut terminal, "Keys", WIDE);
     terminal.send("z").unwrap();
-    whole_frame_shows(&terminal, "the echoed z", |screen| {
-        screen
-            .lines()
-            .nth(1)
-            .is_some_and(|row| row.starts_with("RAWz"))
-    });
+    echoed(&terminal, "z");
     let monitor = monitor_process(&package).0;
     stop(daemon as i32);
     read_alone(&mut terminal, monitor, b"abcdefghi");
@@ -4256,6 +4290,10 @@ fn a_full_input_queue_is_shown_and_only_accepted_input_arrives() {
     );
     kill(Pid::from_raw(daemon as i32), Signal::SIGCONT).unwrap();
     received(&package, b"zabcdef");
+    // The daemon answers ef before writing it, but the session can read it
+    // before the monitor's client has that answer, and until then the queue
+    // is still full: j waits for the echo, which follows the answer.
+    echoed(&terminal, "zabcdef");
     terminal.send("j").unwrap();
     received(&package, b"zabcdefj");
     terminal.send("\x1dx").unwrap();

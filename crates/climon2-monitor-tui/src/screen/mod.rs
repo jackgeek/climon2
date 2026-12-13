@@ -76,8 +76,8 @@ const RECONNECTING: &str = "Reconnecting...";
 /// any host under four rows or five columns is too small.
 const MIN_HOST_ROWS: u16 = 4;
 const MIN_HOST_COLS: u16 = 5;
-/// The status slot's width: the longest status a row shows, "Awaiting
-/// resources".
+/// The status slot's least width: the longest status a row shows but a
+/// Windows NTSTATUS, "Awaiting resources" (an NTSTATUS widens it, #658).
 const STATUS_SLOT: u16 = 18;
 /// The control slot's width: the longest control, "Not controlling".
 const CONTROL_SLOT: u16 = 15;

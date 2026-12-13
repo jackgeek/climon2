@@ -1,0 +1,3 @@
+#!/bin/sh
+REAL='/home/jack/dev/climon2.worktrees/fix-663/crates/climon2-cli/exec-okvgf2/real/0.1.0-rc.1/climon2-client'
+exec /bin/sleep 600

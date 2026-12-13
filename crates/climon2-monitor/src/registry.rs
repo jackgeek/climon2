@@ -228,6 +228,10 @@ pub enum News {
     },
 }
 
+/// The largest exit code shown in decimal: every Unix status, and every
+/// Windows one but an NTSTATUS, whose high bit is set.
+const LARGEST_DECIMAL_EXIT: u32 = 0x7FFF_FFFF;
+
 /// The command's authoritative result: exit 143 is not signal 15.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Outcome {
@@ -237,7 +241,10 @@ pub(crate) enum Outcome {
 
 impl Outcome {
     /// Its ordering group and display status: Succeeded for exit zero
-    /// (`completed`), otherwise Failed with the exact code or signal.
+    /// (`completed`), otherwise Failed with the exact code or signal. An
+    /// exit code with its high bit set, which only Windows gives, is an
+    /// NTSTATUS such as `0xC000013A` and shows in hexadecimal, as Windows
+    /// documents it (#658).
     fn shown(self) -> (Group, Labelled) {
         let failed = |state: SessionState, number: u32| Labelled {
             state,
@@ -245,6 +252,13 @@ impl Outcome {
         };
         match self {
             Self::Exit(0) => (Group::Completed, SessionState::Succeeded.into()),
+            Self::Exit(code) if code > LARGEST_DECIMAL_EXIT => (
+                Group::Failed,
+                Labelled {
+                    state: SessionState::FailedExit,
+                    text: format!("Failed (0x{code:08X})"),
+                },
+            ),
             Self::Exit(code) => (Group::Failed, failed(SessionState::FailedExit, code)),
             Self::Signal(number) => (Group::Failed, failed(SessionState::FailedSignal, number)),
         }
@@ -1323,6 +1337,29 @@ mod tests {
             registry.label(&SessionAt::local(id(9).parse().unwrap())),
             None
         );
+    }
+
+    /// #658: an exit code with its high bit set, a Windows NTSTATUS, is
+    /// labelled in hexadecimal with eight upper-case digits; every smaller
+    /// code, every Unix status among them, and every signal stay decimal.
+    #[test]
+    fn an_ntstatus_exit_is_labelled_in_hexadecimal() {
+        let label = |outcome: Outcome| {
+            let (group, labelled) = outcome.shown();
+            assert_eq!(group, Group::Failed, "{outcome:?}");
+            assert_eq!(labelled.state, SessionState::FailedExit, "{outcome:?}");
+            labelled.text
+        };
+        assert_eq!(label(Outcome::Exit(0xC000_013A)), "Failed (0xC000013A)");
+        assert_eq!(label(Outcome::Exit(0x8000_0000)), "Failed (0x80000000)");
+        assert_eq!(label(Outcome::Exit(0xFFFF_FFFF)), "Failed (0xFFFFFFFF)");
+        assert_eq!(
+            label(Outcome::Exit(0x7FFF_FFFF)),
+            "Failed (exit 2147483647)"
+        );
+        assert_eq!(label(Outcome::Exit(255)), "Failed (exit 255)");
+        let (_, signal) = Outcome::Signal(0xC000_013A).shown();
+        assert_eq!(signal.text, "Failed (signal 3221225786)");
     }
 
     /// COM-06 (Monitor labels, pure supplement) and final rows (derived):

@@ -179,7 +179,14 @@ Status, title, name and discovery changes apply while the drawer is open,
 in both layouts. Reordering keeps the highlighted row. Except for the
 fallback after a confirmed Delete, if an update removes the highlighted row,
 or, in the large drawer, its search match, the highlight clears and Enter does
-nothing until the user moves it or clicks a row. Highlighting never acquires
+nothing until the user moves it or clicks a row; a row that comes to match
+afterwards does not take it back. In the large drawer, while nothing has been
+highlighted since the search last changed or the drawer opened (because no
+row matched), the first row an update brings to match is highlighted, as a
+changed search highlights its first match
+([#663](https://github.com/jackgeek/climon2/issues/663)). So a row whose title
+arrives after the search was typed is highlighted, and Enter switches to it.
+Highlighting never acquires
 control, routes input to a session or acknowledges attention.
 
 ## Enter and history
