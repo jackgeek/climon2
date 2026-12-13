@@ -214,6 +214,7 @@ mod support {
     }
 
     /// A registry key standing in for `HKEY_CURRENT_USER`, deleted when dropped.
+    /// Its parent, shared by every test, is never deleted.
     pub struct Registry(String);
 
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -344,9 +345,11 @@ mod support {
                     open(PARENT),
                     wide(self.0.rsplit('\\').next().unwrap()).as_ptr(),
                 );
-                // Fails while another test's key is still in it.
-                RegDeleteKeyW(HKEY_CURRENT_USER, wide(PARENT).as_ptr());
             }
+            // The shared parent key stays. Deleting it here would race a
+            // parallel test between opening the parent and creating its own
+            // key under it, which then fails with ERROR_FILE_NOT_FOUND (#962).
+            // An empty key left in the current user's hive is harmless.
         }
     }
 
