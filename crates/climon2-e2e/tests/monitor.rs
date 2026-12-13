@@ -4209,6 +4209,19 @@ fn highlight_at(terminal: &Terminal, row: usize) {
     });
 }
 
+/// Waits until the echoing recorder's row shows `typed` after its RAW.
+/// The daemon answers each input before the session can echo it, so every
+/// input the echo shows is answered.
+fn echoed(terminal: &Terminal, typed: &str) {
+    let row = format!("RAW{typed}");
+    whole_frame_shows(terminal, &format!("the echoed {typed}"), |screen| {
+        screen
+            .lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with(&row))
+    });
+}
+
 /// COM-03 (Monitor, queue-full case) and COM-04 (Monitor, chunking): with
 /// two-byte chunks and room for three outstanding operations, once every
 /// earlier operation is answered (a typed z is echoed) and while the
@@ -4216,7 +4229,8 @@ fn highlight_at(terminal: &Terminal, row: usize) {
 /// and ef, and the fourth chunk does not fit: the top row says that its
 /// three bytes and those after them (ghi) were not sent and that earlier
 /// input was accepted. Once the daemon resumes, the session has received exactly
-/// zabcdef, nothing is replayed, and later typing reaches it.
+/// zabcdef, nothing is replayed, and typing once ef is answered (echoed)
+/// reaches it.
 #[test]
 fn a_full_input_queue_is_shown_and_only_accepted_input_arrives() {
     const WIDE: u16 = 250;
@@ -4241,12 +4255,7 @@ fn a_full_input_queue_is_shown_and_only_accepted_input_arrives() {
     let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
     record(&mut terminal, "Keys", WIDE);
     terminal.send("z").unwrap();
-    whole_frame_shows(&terminal, "the echoed z", |screen| {
-        screen
-            .lines()
-            .nth(1)
-            .is_some_and(|row| row.starts_with("RAWz"))
-    });
+    echoed(&terminal, "z");
     let monitor = monitor_process(&package).0;
     stop(daemon as i32);
     read_alone(&mut terminal, monitor, b"abcdefghi");
@@ -4256,6 +4265,10 @@ fn a_full_input_queue_is_shown_and_only_accepted_input_arrives() {
     );
     kill(Pid::from_raw(daemon as i32), Signal::SIGCONT).unwrap();
     received(&package, b"zabcdef");
+    // The daemon answers ef before writing it, but the session can read it
+    // before the monitor's client has that answer, and until then the queue
+    // is still full: j waits for the echo, which follows the answer.
+    echoed(&terminal, "zabcdef");
     terminal.send("j").unwrap();
     received(&package, b"zabcdefj");
     terminal.send("\x1dx").unwrap();
