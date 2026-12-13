@@ -84,7 +84,7 @@ impl Interface {
 
     /// Ends the wait for the answers once it has lasted 1 second.
     pub(super) fn expire(&mut self) {
-        let waited = self.query_clock.now().saturating_duration_since(self.asked);
+        let waited = self.asked.waited();
         if self.queries.expire(waited) {
             self.queries_ended("host queries unanswered after 1 s");
         }

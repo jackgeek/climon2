@@ -8,8 +8,12 @@ use climon2_platform::{
 use std::{
     fs::File,
     io::{self, Read, Write},
+    sync::Arc,
     time::Duration,
 };
+
+use crate::queries::{self, Asked, Attributes};
+use climon2_monitor::Clock;
 
 /// The monitor's own alternate screen, saving the shell's cursor, then
 /// bracketed paste, SGR mouse reporting of buttons and drags, and focus
@@ -63,6 +67,10 @@ pub(crate) struct Host {
     /// screen.
     baseline: Vec<u8>,
     buffer: [u8; READ_BYTES],
+    /// When the monitor's own queries went (#854).
+    asked: Asked,
+    /// Whether host input read so far held the last answer to them.
+    attributes: Attributes,
     /// A termination signal was reported: it stays caught, and later ones
     /// change nothing, so host input is read again (#118).
     signalled: bool,
@@ -71,15 +79,24 @@ pub(crate) struct Host {
 impl Host {
     /// Signals are caught before raw mode, and raw mode precedes any mode
     /// change. The monitor's own `queries` go in the write that enters the
-    /// alternate screen (#854).
-    pub(crate) fn enter(queries: &[u8]) -> io::Result<(Self, TerminalSize)> {
+    /// alternate screen (#854); the wait for their answers runs on `clock`.
+    pub(crate) fn enter(
+        queries: &[u8],
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> io::Result<(Self, TerminalSize)> {
         let input = terminal::input()?;
         let size = terminal::size(&input)?;
-        let mut host = Self::owning(input, size)?;
+        let mut host = Self::owning(input, size, Asked::now(clock.clone()))?;
         let mut output = Output::queued(ENTER);
         output.queue(queries);
         host.finish(&mut output)?;
+        host.asked = Asked::now(clock);
         Ok((host, size))
+    }
+
+    /// When the monitor's own queries went.
+    pub(crate) fn asked(&self) -> Asked {
+        self.asked.clone()
     }
 
     /// `bytes` undo what the monitor's answers turned on so far (#854): every
@@ -88,7 +105,7 @@ impl Host {
         self.restore.0 = bytes;
     }
 
-    fn owning(terminal: File, size: TerminalSize) -> io::Result<Self> {
+    fn owning(terminal: File, size: TerminalSize, asked: Asked) -> io::Result<Self> {
         let signals = Signals::client()?;
         let raw = RawModeGuard::new(&terminal)?;
         Ok(Self {
@@ -98,10 +115,48 @@ impl Host {
             terminal: Bridged::new(terminal)?,
             baseline: climon2_monitor::baseline(size),
             buffer: [0u8; READ_BYTES],
+            asked,
+            attributes: Attributes::default(),
             // No signal yet. Spelled `bool::default()`, false: a line
             // holding only a literal has no coverage region of its own.
             signalled: bool::default(),
         })
+    }
+
+    /// Reads and drops host input until the last answer to the monitor's
+    /// own queries, primary device attributes, has arrived, or until
+    /// [`queries::WAIT`] after the queries went: an answer that arrived
+    /// after the release would reach the shell as typed input, which the
+    /// host's terminal echoes (#1044). A failed wait or read ends it, since
+    /// that host gives no more input.
+    pub(crate) fn await_answers(&mut self) {
+        while let Some(left) = self.unanswered() {
+            if self.dropped_input(left.min(TICK)).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// How much longer the answers may take: none once they have all
+    /// arrived or the wait for them is over.
+    fn unanswered(&self) -> Option<Duration> {
+        if self.attributes.answered() {
+            return None;
+        }
+        queries::WAIT.checked_sub(self.asked.waited())
+    }
+
+    /// Waits up to `wait` for host input, and reads and drops any.
+    fn dropped_input(&mut self, wait: Duration) -> io::Result<()> {
+        let mut watches = [self.terminal.watch_input()];
+        waiting::wait(&mut watches, wait).or_else(interrupted)?;
+        if !watches[0].ready() {
+            return Ok(());
+        }
+        match self.read() {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
+            read => read.map(drop),
+        }
     }
 
     /// Finishes what `output` holds, then returns the host to the
@@ -179,6 +234,7 @@ impl Host {
 
     fn read(&mut self) -> io::Result<&[u8]> {
         let count = self.terminal.read(&mut self.buffer)?;
+        self.attributes.read(&self.buffer[..count]);
         match &self.buffer[..count] {
             [] => Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,

@@ -162,8 +162,8 @@ fn monitor(started: Started) -> io::Result<u32> {
     Ok(status)
 }
 
-/// Owns the host until an ending, shuts every client down, and releases the
-/// host before any diagnostic, all within `deadlines.final_host_ms` of the
+/// Owns the host until an ending, shuts every client down, waits out the
+/// answers to its own queries, and releases the host before any diagnostic, all within `deadlines.final_host_ms` of the
 /// shutdown's end (#118). A monitor that started told the host its
 /// attention state, so the host hears the root clear once released (#114),
 /// even after a failure.
@@ -174,13 +174,14 @@ fn owned(started: Started) -> io::Result<u32> {
     let dispatch = started.dispatch.clone();
     let no_color = std::env::var_os("NO_COLOR");
     let colours = queries::colours_wanted(started.startup.config.tui(), no_color.as_deref());
-    let (mut host, size) = Host::enter(&queries::queries(colours))?;
-    let interface = Interface::start(size, started);
+    let (mut host, size) = Host::enter(&queries::queries(colours), queries::clock())?;
+    let interface = Interface::start(size, started, host.asked());
     let reported = interface.is_ok();
     let (served, verdict, output) = match interface {
         Ok(interface) => interface.serve(&mut host),
         Err(error) => (Err(error), Verdict::Clean, Output::default()),
     };
+    host.await_answers();
     let watchdog = failstop::Watchdog::arm(final_host, dispatch);
     let released = host.release(output);
     let cleared = cleared(reported);

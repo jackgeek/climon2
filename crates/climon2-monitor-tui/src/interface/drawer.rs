@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(state(interface), (Some(60), Presence::Glanced, true));
         // Long after the drawer stopped, on no real clock: the interface
         // started before the drawer opened.
-        let later = interface.asked + std::time::Duration::from_secs(3600);
+        let later = interface.asked.at() + std::time::Duration::from_secs(3600);
         interface.settle(later);
         assert_eq!(state(interface), (Some(48), Presence::Glanced, true));
         interface.input(b"\x13").unwrap();

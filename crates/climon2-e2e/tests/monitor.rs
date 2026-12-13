@@ -1067,20 +1067,38 @@ fn erases(bytes: &[u8]) -> bool {
 /// EXT-03 (Fault layer, empty monitor): a render failure while the monitor owns
 /// the host first leaves its alternate screen and restores the baseline and
 /// exact termios, then prints one diagnostic, and exits with the climon2 error
-/// code. Only hook-enabled debug siblings inject it.
+/// code. Only hook-enabled debug siblings inject it. The failure comes before
+/// the host answers the monitor's own queries, and no answer reaches the
+/// shell after the release (#1044).
 #[test]
 fn debug_hook_render_failure_restores_the_host_before_its_diagnostic() {
     if env::var_os("CLIMON2_E2E_ARCHIVE").is_some() {
         return;
     }
     let package = Package::new();
-    let mut terminal = outer(&package, "CLIMON2_MONITOR_FAULT=draw c2 monitor");
+    let mut terminal = outer(
+        &package,
+        &format!(
+            "{} CLIMON2_MONITOR_FAULT=draw c2 monitor",
+            answers_awaited(&package)
+        ),
+    );
     assert_diagnosed_after_release(
         &mut terminal,
         "climon2: error: injected draw failure (logs: ",
     );
     assert_released(&package, &mut terminal, 125);
     package.assert_clean();
+}
+
+/// The environment that stands the clock of the wait for the host's answers
+/// still, so a monitor that ends before they arrive waits for them however
+/// slowly the host answers: an answer arriving after the release would be
+/// echoed among what the monitor wrote (#1044).
+fn answers_awaited(package: &Package) -> String {
+    let clock = package.isolation.home().join("query-clock");
+    fs::write(&clock, "=0").unwrap();
+    format!("CLIMON2_MONITOR_QUERY_CLOCK={}", quote(&clock))
 }
 
 /// Everything the monitor wrote: its own alternate screen entered and left,
@@ -1102,14 +1120,21 @@ fn assert_diagnosed_after_release(terminal: &mut Terminal, diagnostic: &str) {
 /// restores the baseline and exact termios, then prints one diagnostic, and
 /// exits with the climon2 error code. Only hook-enabled debug siblings inject
 /// it, by failing the wait as the kernel fails one given no descriptor table
-/// (EFAULT).
+/// (EFAULT). No answer to the monitor's own queries reaches the shell after
+/// the release (#1044).
 #[test]
 fn debug_hook_input_wait_failure_restores_the_host_before_its_diagnostic() {
     if env::var_os("CLIMON2_E2E_ARCHIVE").is_some() {
         return;
     }
     let package = Package::new();
-    let mut terminal = outer(&package, "CLIMON2_MONITOR_FAULT=poll c2 monitor");
+    let mut terminal = outer(
+        &package,
+        &format!(
+            "{} CLIMON2_MONITOR_FAULT=poll c2 monitor",
+            answers_awaited(&package)
+        ),
+    );
     assert_diagnosed_after_release(
         &mut terminal,
         "climon2: error: cannot wait for host input: Bad address (os error 14) (logs: ",
