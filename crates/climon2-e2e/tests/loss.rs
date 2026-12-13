@@ -551,6 +551,11 @@ fn loss_01_units_sent_before_the_cut_and_heard_late_move_the_silence_on() {
     );
     assert_eq!(at, 2 * SILENCE - 1, "lost 15 seconds after the late units");
 
+    // The relay closing the link reaches the hub monitor a moment later.
+    // A monitor left before then sends its Leave on a link that ends under
+    // it, and fails its exit as the lifecycle says it must (#1006), so the
+    // test leaves only once the hub monitor has lost the link too.
+    shows(&mut monitor, RECONNECTING);
     leave(monitor);
     finish(&relay.package);
     drop(cutting);
