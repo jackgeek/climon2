@@ -28,6 +28,13 @@ name: Quality
 # gate CLIMON2_OWN_RUNNERS lists (#442), as does one whose merged branch's latest
 # passed run differs from it only in paths this workflow ignores (#447). The prior
 # job finds that run on a hosted runner; any doubt runs the gates.
+#
+# A gate's coverage run reads the same Markdown as check.yml's tests, but the
+# gates score and mutate changed Rust source, and a Markdown change selects
+# none. So the paths below need not list the pages tests read (#987): check.yml
+# lists them and runs those tests on any change to them, without an hours-long
+# gate on the owner's machines. tools/quality_paths.py mirrors this filter, and
+# xtask/tests/full_mutation_workflows.rs checks that it still does.
 on:
   push:
     branches: ["**"]
