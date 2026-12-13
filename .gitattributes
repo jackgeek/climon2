@@ -6,3 +6,6 @@
 crates/climon2-link/tests/transcripts/** text eol=lf
 # Content fixtures are recorded once and replayed byte for byte on every platform.
 crates/climon2-link/tests/content/** text eol=lf
+# Known-answer files are frozen bytes written as hex text, compared byte for byte
+# with what the reference script computes.
+crates/climon2-link/tests/vectors/*.txt text eol=lf
