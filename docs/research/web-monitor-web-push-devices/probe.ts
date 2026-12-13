@@ -147,6 +147,12 @@ Bun.serve({
     if (p === "/vapid") return new Response(vapid.pub);
     if (p === "/subscribe" && req.method === "POST") {
       const b = await req.json();
+      // A browser that reports a subscription it already told us about keeps its number.
+      const known = subs.find((x) => x.sub.endpoint === b.sub.endpoint);
+      if (known) {
+        if (known.kind !== b.kind) log({ ev: "subscription-seen-again", id: known.id, was: known.kind, now: b.kind });
+        return Response.json({ id: known.id });
+      }
       const s: Sub = { id: subs.length + 1, kind: b.kind, origin: b.origin, ua: b.ua, standalone: b.standalone, sub: b.sub };
       subs.push(s);
       saveSubs();
@@ -157,10 +163,15 @@ Bun.serve({
       const b = await req.json();
       const s = subs.find((x) => x.id === b.id);
       if (!s) return new Response("no such subscription", { status: 404 });
-      const n = sendSeq + 1;
-      const what = payloadFor(b.kind, s.origin, n);
-      log({ ev: "send-asked", sub: s.id, kind: b.kind, delay: b.delay });
-      setTimeout(() => sendPush(s, { ...what, topic: b.topic }), (b.delay ?? 0) * 1000);
+      log({ ev: "send-asked", sub: s.id, kind: b.kind, delay: b.delay, step: b.step });
+      // The number in the fragment is taken when the push is sent, so each one differs.
+      const at = (kind: string, seconds: number) =>
+        setTimeout(() => sendPush(s, { ...payloadFor(kind, s.origin, sendSeq + 1), topic: b.topic }), seconds * 1000);
+      const delay = b.delay ?? 0;
+      if (b.kind === "penalty") {
+        // Three pushes that show nothing, two seconds apart, then a visible one.
+        at("silent", delay); at("silent", delay + 2); at("silent", delay + 4); at("fixed", delay + 6);
+      } else at(b.kind, delay);
       return new Response("queued");
     }
     return new Response("not found", { status: 404 });

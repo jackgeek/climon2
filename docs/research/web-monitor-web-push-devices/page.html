@@ -6,110 +6,169 @@
 <title>Push probe</title>
 <link rel="manifest" href="/manifest.json">
 <style>
-  body { font: 16px/1.4 system-ui, sans-serif; margin: 12px; }
-  button { font: inherit; padding: 10px 12px; margin: 4px 4px 4px 0; }
-  pre { background: #f2f2f2; padding: 8px; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
-  h2 { font-size: 17px; margin: 18px 0 4px; }
-  select { font: inherit; padding: 8px; }
+  body { font: 17px/1.4 system-ui, sans-serif; margin: 12px; max-width: 640px; }
+  button { font: inherit; padding: 12px 14px; margin: 6px 6px 6px 0; border-radius: 8px; border: 1px solid #888; background: #fff; }
+  button.go { background: #1a5fb4; color: #fff; border-color: #1a5fb4; }
+  button:disabled { opacity: .45; }
+  #banner { display: none; background: #ffe08a; padding: 10px; font-weight: 600; }
+  #step { border: 2px solid #1a5fb4; border-radius: 10px; padding: 12px; margin: 12px 0; }
+  #step h2 { font-size: 18px; margin: 0 0 6px; }
+  #count { color: #555; font-size: 14px; }
+  pre, details { font-size: 12px; }
+  pre { background: #f2f2f2; padding: 8px; white-space: pre-wrap; word-break: break-all; }
+  .small { font-size: 14px; color: #555; }
 </style>
 </head>
 <body>
 <h1>Push probe</h1>
-<pre id="env"></pre>
+<p id="banner"></p>
+<p class="small" id="who"></p>
 
-<h2>1. Subscribe</h2>
-<button id="sub-sw">Subscribe with a service worker</button>
-<button id="sub-decl">Subscribe with no service worker</button>
-<button id="unsub">Unsubscribe and remove the worker</button>
-<pre id="state">not subscribed</pre>
+<div id="step"><h2 id="title"></h2><p id="count"></p><p id="text"></p><div id="buttons"></div><p class="small" id="note"></p></div>
 
-<h2>2. Send</h2>
-<label>Send after <select id="delay"><option value="0">0 s</option><option value="10" selected>10 s</option><option value="30">30 s</option></select></label><br>
-<button data-send="attention-a">A: Needs attention</button>
-<button data-send="succeeded-a">A: Succeeded (same session)</button>
-<button data-send="attention-b">B: Needs attention (other session)</button>
-<button data-send="fixed">Fixed words</button>
-<button data-send="elsewhere">Opens another site</button>
-<button data-send="silent">Shows nothing (do last)</button>
-
-<h2>Log</h2>
-<pre id="log"></pre>
+<p><button id="back">Back one step</button> <button id="restart">Start again</button></p>
+<details><summary>Details</summary><pre id="env"></pre><pre id="log"></pre></details>
 
 <script>
 const $ = (id) => document.getElementById(id);
+const ua = navigator.userAgent;
 const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
-const report = (o) => fetch("/report", { method: "POST", body: JSON.stringify({ who: "page", standalone, ...o }) }).catch(() => {});
+const device = /iPhone|iPad/.test(ua) ? "iphone" : /Android/.test(ua) ? "android" : "desktop";
+const away = device === "desktop" ? "switch to another window" : "lock the phone";
+const report = (o) => fetch("/report", { method: "POST", body: JSON.stringify({ who: "page", device, standalone, ...o }) }).catch(() => {});
 const lines = [];
 const say = (s) => { lines.unshift(new Date().toLocaleTimeString() + " " + s); $("log").textContent = lines.join("\n"); };
-let subId = Number(sessionStorage.getItem("subId")) || null;
+let subId = null;
+let kind = null;
 
 function env() {
   return {
-    href: location.href,
-    secure: isSecureContext,
-    standalone,
+    href: location.href, secure: isSecureContext, standalone, device,
     notification: "Notification" in window ? Notification.permission : "no Notification",
     serviceWorker: "serviceWorker" in navigator,
     pushManagerOnRegistration: "PushManager" in window,
     pushManagerOnWindow: "pushManager" in window,
-    visibility: document.visibilityState,
-    focused: document.hasFocus(),
-    ua: navigator.userAgent,
+    visibility: document.visibilityState, focused: document.hasFocus(), ua,
   };
 }
-function showEnv() { $("env").textContent = JSON.stringify(env(), null, 1); }
-showEnv();
-report({ ev: "load", env: env() });
-addEventListener("hashchange", () => { showEnv(); say("fragment is now " + location.hash); report({ ev: "hashchange", href: location.href }); });
-document.addEventListener("visibilitychange", () => report({ ev: "visibility", state: document.visibilityState, focused: document.hasFocus() }));
-if ("serviceWorker" in navigator)
-  navigator.serviceWorker.addEventListener("message", (e) => { say("worker says " + JSON.stringify(e.data)); report({ ev: "sw-message", data: e.data }); if (e.data.navigate) location.href = e.data.navigate; });
-
 const keyBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
-async function subscribe(kind) {
-  try {
-    const key = keyBytes(await (await fetch("/vapid")).text());
-    let manager;
-    if (kind === "worker") {
-      const reg = await navigator.serviceWorker.register("/sw.js");
-      await navigator.serviceWorker.ready;
-      manager = reg.pushManager;
-    } else {
-      manager = window.pushManager;
-      if (!manager) throw new Error("this browser has no window.pushManager");
+// Finds a subscription this browser already holds, with or without a worker.
+async function existing() {
+  if (window.pushManager) { const s = await window.pushManager.getSubscription(); if (s) return { sub: s, kind: "declarative" }; }
+  if ("serviceWorker" in navigator) {
+    for (const r of await navigator.serviceWorker.getRegistrations()) {
+      const s = r.pushManager && (await r.pushManager.getSubscription());
+      if (s) return { sub: s, kind: "worker" };
     }
-    const perm = "Notification" in window ? await Notification.requestPermission() : "no Notification";
-    const sub = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-    const r = await fetch("/subscribe", { method: "POST", body: JSON.stringify({ kind, origin: location.origin, ua: navigator.userAgent, standalone, sub: sub.toJSON() }) });
-    subId = (await r.json()).id;
-    sessionStorage.setItem("subId", subId);
-    $("state").textContent = `subscribed (${kind}), number ${subId}, permission ${perm}\npush service: ${new URL(sub.endpoint).host}`;
-    say("subscribed as number " + subId);
-  } catch (e) {
-    say("subscribe failed: " + e);
-    report({ ev: "subscribe-failed", kind, error: String(e), name: e && e.name });
   }
-  showEnv();
+  return null;
 }
-$("sub-sw").onclick = () => subscribe("worker");
-$("sub-decl").onclick = () => subscribe("declarative");
-$("unsub").onclick = async () => {
-  try {
-    const regs = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistrations() : [];
-    for (const r of regs) { const s = await r.pushManager.getSubscription(); if (s) await s.unsubscribe(); await r.unregister(); }
-    if (window.pushManager) { const s = await window.pushManager.getSubscription(); if (s) await s.unsubscribe(); }
-    subId = null; sessionStorage.removeItem("subId");
-    $("state").textContent = "not subscribed"; say("unsubscribed"); report({ ev: "unsubscribed" });
-  } catch (e) { say("unsubscribe failed: " + e); }
+async function workers() { return "serviceWorker" in navigator ? (await navigator.serviceWorker.getRegistrations()).length : 0; }
+async function tellServer(sub, k) {
+  const r = await fetch("/subscribe", { method: "POST", body: JSON.stringify({ kind: k, origin: location.origin, ua, standalone, sub: sub.toJSON() }) });
+  subId = (await r.json()).id; kind = k;
+}
+async function subscribe(k) {
+  const key = keyBytes(await (await fetch("/vapid")).text());
+  let manager;
+  if (k === "worker") {
+    const reg = await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.ready;
+    manager = reg.pushManager;
+    if (!manager) throw new Error("no push here: this page is not running as a Home Screen web app");
+  } else manager = window.pushManager;
+  const perm = "Notification" in window ? await Notification.requestPermission() : "no Notification";
+  if (perm !== "granted") throw new Error("permission is " + perm);
+  await tellServer(await manager.subscribe({ userVisibleOnly: true, applicationServerKey: key }), k);
+}
+async function send(what, delay) {
+  const r = await fetch("/send", { method: "POST", body: JSON.stringify({ id: subId, kind: what, delay, step: steps[at].id }) });
+  say(`${what}: ${await r.text()}, in ${delay} s`);
+}
+
+// The guided run. Each step has buttons; an `answer` button records what the user saw.
+const steps = [
+  { id: "subscribe", title: "Turn notifications on",
+    text: () => "Tap the button and allow notifications when asked.",
+    buttons: () => {
+      const b = [];
+      if (window.pushManager && "Notification" in window) b.push(["Subscribe (no service worker)", "go", () => doSubscribe("declarative")]);
+      b.push([b.length ? "Subscribe with a service worker instead" : "Subscribe", b.length ? "" : "go", () => doSubscribe("worker")]);
+      return b;
+    } },
+  { id: "arrives", title: "Does it arrive?",
+    text: () => `Tap Send, then ${away} within 10 seconds. Wait for the notification, look at it without tapping it, then come back here and answer.`,
+    buttons: () => [["Send in 10 s", "go", () => send("attention-a", 10)],
+      ...answers(device === "desktop" ? ["It arrived", "Nothing arrived"] : ["Arrived, text readable while locked", "Arrived, text hidden while locked", "Nothing arrived"])] },
+  { id: "replace", title: "Same session again",
+    text: () => `Leave the first notification where it is. Tap Send, ${away}, and wait for a second one, "Succeeded". Then count the notifications titled "web • npm run dev".`,
+    buttons: () => [["Send in 10 s", "go", () => send("succeeded-a", 10)], ...answers(["One (Succeeded replaced it)", "Two (both listed)", "None"])] },
+  { id: "tap", title: "Tap a notification",
+    text: () => `Now tap the "Succeeded" notification. Then answer: what came forward?`,
+    buttons: () => answers(device === "desktop" ? ["This window came forward", "A new window or tab opened", "Nothing happened"] : ["This same window", "A new browser tab", "The installed app", "Nothing happened"]),
+    note: () => "Address now: " + location.href },
+  { id: "closed", title: "Tap with everything closed",
+    text: () => `Tap Send, then close this ${device === "desktop" ? "tab" : "app or tab completely (swipe it away)"} within 30 seconds. When the notification comes, tap it. When this page is back, answer: what opened?`,
+    buttons: () => [["Send in 30 s", "go", () => send("attention-b", 30)], ...answers(["The installed app or web app", "A browser tab", "Nothing opened"])],
+    note: () => "Address now: " + location.href },
+  { id: "elsewhere", title: "A notification that points at another site",
+    text: () => `Tap Send, ${away}, and tap the notification titled "Cross-origin navigate". Then come back to this page and answer: where did example.com open?`,
+    buttons: () => [["Send in 10 s", "go", () => send("elsewhere", 10)], ...answers(["Inside this app's own window", "In the browser, outside the app", "In a new tab of the same browser", "Nothing opened"])] },
+  { id: "penalty", title: "Pushes that show nothing (last)",
+    text: () => `This sends three pushes that show nothing, two seconds apart, then a visible one titled "A session needs attention". ${kind === "declarative" ? "This browser has no service worker, so the first three go to nobody. " : ""}Tap Send, ${away}, wait 20 seconds, then answer.`,
+    buttons: () => [["Send the four", "go", () => send("penalty", 5)],
+      ...answers(["Only the visible one arrived", "The visible one and a generic one from the browser", "Nothing arrived"])] },
+  { id: "after", title: "After the pushes that showed nothing",
+    text: () => "Close this app or tab completely, open it again, and read the line below. Then tap Send and say whether one more notification arrives.",
+    buttons: () => [["Send in 10 s", "go", () => send("fixed", 10)], ...answers(["It arrived", "Nothing arrived", "Cannot send: not subscribed any more"])],
+    note: () => stateLine },
+  { id: "done", title: "Finished on this device", text: () => "Thank you. Nothing more to do here.", buttons: () => [] },
+];
+let at = Math.min(Number(localStorage.getItem("step")) || 0, steps.length - 1);
+let stateLine = "";
+
+function answers(list) { return list.map((a) => [a, "", () => { report({ ev: "answer", step: steps[at].id, answer: a, href: location.href }); go(at + 1); }]); }
+function go(n) { at = Math.max(0, Math.min(n, steps.length - 1)); localStorage.setItem("step", at); draw(); }
+async function doSubscribe(k) {
+  try { await subscribe(k); report({ ev: "subscribed-page", kind: k, workers: await workers() }); go(at + 1); }
+  catch (e) { say("subscribe failed: " + e); report({ ev: "subscribe-failed", kind: k, error: String(e) }); $("note").textContent = "Failed: " + e; }
+}
+function draw() {
+  const s = steps[at];
+  if (at > 0 && !subId && s.id !== "after" && s.id !== "done") { at = 0; return draw(); }
+  $("title").textContent = s.title;
+  $("count").textContent = `Step ${at + 1} of ${steps.length}`;
+  $("text").textContent = s.text();
+  $("note").textContent = s.note ? s.note() : "";
+  $("buttons").replaceChildren(...s.buttons().map(([label, cls, fn]) => { const b = document.createElement("button"); b.textContent = label; b.className = cls; b.onclick = fn; return b; }));
+  $("env").textContent = JSON.stringify(env(), null, 1);
+}
+$("back").onclick = () => go(at - 1);
+$("restart").onclick = async () => {
+  for (const r of "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistrations() : []) { const s = r.pushManager && (await r.pushManager.getSubscription()); if (s) await s.unsubscribe(); await r.unregister(); }
+  if (window.pushManager) { const s = await window.pushManager.getSubscription(); if (s) await s.unsubscribe(); }
+  subId = null; report({ ev: "restart" }); go(0);
 };
-for (const b of document.querySelectorAll("[data-send]"))
-  b.onclick = async () => {
-    if (!subId) return say("subscribe first");
-    const delay = Number($("delay").value);
-    const r = await fetch("/send", { method: "POST", body: JSON.stringify({ id: subId, kind: b.dataset.send, delay }) });
-    say(`${b.textContent}: ${await r.text()}, in ${delay} s`);
-  };
+
+addEventListener("hashchange", () => { report({ ev: "hashchange", href: location.href, step: steps[at].id }); draw(); });
+document.addEventListener("visibilitychange", () => report({ ev: "visibility", state: document.visibilityState, focused: document.hasFocus(), step: steps[at].id }));
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.addEventListener("message", (e) => { report({ ev: "sw-message", data: e.data }); if (e.data.navigate) location.href = e.data.navigate; });
+
+(async () => {
+  $("who").textContent = `${device}, ${standalone ? "installed app" : "browser tab"}`;
+  if (device === "iphone" && !standalone) {
+    $("banner").style.display = "block";
+    $("banner").textContent = "This is a browser tab. An iPhone gives notifications only to a Home Screen web app: use Share, Add to Home Screen, then open PushProbe from the Home Screen.";
+  }
+  let found = null;
+  try { found = await existing(); if (found) await tellServer(found.sub, found.kind); } catch (e) { say("lookup failed: " + e); }
+  const e = env();
+  stateLine = `Permission: ${e.notification}. Subscription: ${found ? "still there" : "none"}.`;
+  report({ ev: "load", step: steps[at].id, subscription: found ? found.kind : null, subId, workers: await workers(), env: e });
+  draw();
+})();
 </script>
 </body>
 </html>
