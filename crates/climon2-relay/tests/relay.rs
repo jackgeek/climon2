@@ -390,6 +390,45 @@ fn the_relay_redraws_when_its_terminal_is_resized() {
     assert_stopped(&mut terminal, 0);
 }
 
+/// #1032: a terminal that stops reading fills up, and the relay's output,
+/// which shares its input's non-blocking open file, then takes no more
+/// bytes for now. The relay waits for room, as a blocking terminal makes a
+/// program wait, and draws on once the terminal reads again: it never ends
+/// for want of room (macOS, whose terminals hold about a kilobyte, ended it
+/// mid-frame with "Resource temporarily unavailable"). Each resize between
+/// two large sizes draws a whole frame, until the terminal is full.
+#[cfg(unix)]
+#[test]
+fn a_terminal_that_stops_reading_holds_the_relay_up_without_ending_it() {
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    let address = listening(&mut terminal);
+    terminal.stop_reading();
+    let mut rows = 60;
+    climon2_test_term::give_up::wait_for("the relay to fill its terminal", || {
+        rows = if rows == 60 { 61 } else { 60 };
+        terminal.resize(rows, 200).unwrap();
+        terminal.output_blocked().unwrap().then_some(())
+    });
+    terminal.resume_reading();
+    terminal.resize(ROWS, COLS).unwrap();
+    let detail = format!(" {address} · ");
+    let redrawn = |screen: &str| {
+        let rows: Vec<_> = screen.lines().collect();
+        rows.len() == usize::from(ROWS)
+            && rows[usize::from(ROWS) - 1].trim_end() == KEYS
+            && rows[1].starts_with(&detail)
+    };
+    if terminal.wait_for_screen(TIMEOUT, redrawn).is_err() {
+        panic!(
+            "not drawn on after the terminal read again:\n{}",
+            terminal.screen()
+        );
+    }
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+}
+
 /// RLY-01 (X4), RLY-02 (CM5): without a terminal the relay refuses to start:
 /// 125, the reason and its log on stderr, and nothing bound. The test holds
 /// the port the relay is told to listen on from before the relay starts
