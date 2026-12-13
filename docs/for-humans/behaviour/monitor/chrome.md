@@ -143,7 +143,7 @@ the [status bar items](#choosing-the-items) are set:
 
 | Slot | Width | Shows |
 |---|---|---|
-| Status | 18 cells | The session's status label in its state's colour and style, an inverted label padded as in [colours](../../../tui/colours.md#session-state-colours) |
+| Status | 18 cells, or the label's width when wider | The session's status label in its state's colour and style, an inverted label padded as in [colours](../../../tui/colours.md#session-state-colours). Only a Windows status code shown in hexadecimal, such as `Failed (0xC000013A)`, is wider than 18 cells; it shows whole, and the error slot gives up the cell it takes |
 | Control | 15 cells | `Controlling`, `Not controlling`, `Acquiring`, `Restoring` or `History`, as today |
 | Key mode | 8 cells | `Direct` or `Prefixed`, always |
 | Error | The rest | Today's notices and errors, in today's priority (the jump notice, then the session's error, then late discovery), clipped |
