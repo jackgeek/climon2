@@ -847,7 +847,9 @@ fn a_minute(seconds: u64) -> bool {
 /// the dial after, but only after the proxy accepted its dial: so the
 /// scenario also holds that the proxy has accepted none by then. With the
 /// clock at the minute it must dial; the wait for that gives up after
-/// minutes. Further minutes go the same way, so the wait does not grow.
+/// minutes. Further minutes go the same way, so the wait does not grow:
+/// each starts once the log shows the monitor waiting at the minute it
+/// dialled, so the clock is never moved before it took the refusal.
 /// 60 seconds exactly is the bound the spec states.
 ///
 /// A release archive has no hook, so there the scenario waits only in real
@@ -893,6 +895,11 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
                 assert_eq!(proxy.accepted().len(), dials - 1, "sooner");
                 clock.set(minute);
                 dialled(dials);
+                // The monitor took this refusal at the minute and waits
+                // for the next one (#956): the strip can still show the
+                // last refusal's wait, and a clock moved before the
+                // monitor took this one would start its wait from there.
+                logs(|| logged(&hub, "monitor"), &kept("redial wait", minute));
                 attempted(&mut monitor, a_minute);
             }
         }
