@@ -410,6 +410,14 @@ _Avoid_: Web client, frontend, web UI
 The one web view of a web monitor that presents a given session and drives it; every other web view that has the session selected shows a placeholder until it takes the session.
 _Avoid_: Controller, controlling web view, active web view
 
+**Notification**:
+A message the user's device shows outside the web view, sent by a web monitor through a push service to a paired browser whose web view is not in front. Distinct from a toast, which a monitor draws inside its own interface.
+_Avoid_: Toast, alert, push
+
+**Push service**:
+The browser vendor's relay that delivers a web monitor's notifications to a device; the browser chooses it, and it can see when a notification is sent but not what it says.
+_Avoid_: Push server, notification provider, transport provider
+
 ## Protocol and plugin concepts
 
 **Session ID**:

@@ -3,7 +3,9 @@
 **Agreed specification, not implemented**, from
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
-[Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229).
+[Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
+and amended for notifications by
+[Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -42,18 +44,28 @@ Two other boundaries have their own records and are not repeated here:
   web monitor and reports facts about it, such as its public address.
 - **Relay**: a program on another machine that offers that machine's sessions
   to this one over a monitor link.
+- **Notification**: a message the user's device shows outside the web view,
+  for example on a phone's lock screen, when a session needs attention.
+- **Push service**: the browser vendor's relay that delivers notifications to
+  a device: Apple's, Google's, Mozilla's or Microsoft's. The browser chooses
+  it.
+- **Subscription**: what a paired browser gives the web monitor so that it can
+  send that browser notifications: an address at the push service, a public
+  key and a secret.
 
 ## Who is trusted
 
 | Party | Trusted with |
 |---|---|
 | A paired browser and the web monitor | Everything. |
-| The transport provider, if the chosen transport has one | Reading and altering all traffic, including the page's own script. The web monitor says so when it starts. No other third party is ever trusted. |
+| The transport provider, if the chosen transport has one | Reading and altering all traffic, including the page's own script. The web monitor says so when it starts. No other third party is trusted with any of it. |
+| A push service, once a paired browser has notifications turned on | Knowing that the web monitor exists, the serving machine's IP address, and when, how often and to which device a notification goes. Delivering, delaying or dropping notifications. Never what one says, and nothing at the web monitor. |
 | An installed transport plugin | Running as the user, as code the user chose to install. What it passes on from a provider, such as who a visitor is, is trusted only as much as that provider. |
 
 A provider is trusted because nothing climon2 does in the browser could
 prevent it: the script that would do the protecting arrives through the
-provider.
+provider. A push service is trusted with less because a notification is
+encrypted to the receiving browser before it leaves the web monitor.
 
 ## Outside the model
 
@@ -65,6 +77,9 @@ climon2 does not defend against:
 - anyone using a browser profile the user paired, including an unlocked stolen
   phone, until the user revokes it;
 - a flood of traffic that makes the web monitor unavailable;
+- a push service that drops, delays, reorders or repeats notifications;
+- a transport provider and a push service acting together, who could show a
+  notification the web monitor never sent;
 - someone who sees a pairing code over the user's shoulder and uses it first.
   The user is told of the pairing ([THR-05](#thr-05)); the race itself is not
   prevented.
@@ -115,7 +130,9 @@ view.
 nothing but the web monitor.
 
 <a id="thr-10"></a>**THR-10 Nothing kept in the browser.** The web view stores
-no session content beyond the open page's memory.
+no session content beyond the open page's memory. Notifications are the
+declared exception: the device keeps a notification's text, which names a
+session, until the user dismisses it.
 
 <a id="thr-11"></a>**THR-11 Pairings stay put.** A pairing reaches another
 device only by the user's deliberate act, never through browser sync, a
@@ -137,7 +154,23 @@ every web view, even while the web monitor is under attack.
 stored records of paired browsers hold only what is needed to check a
 browser, not what is needed to pose as one. Pairing by authenticator-app code
 (TOTP), if adopted, is a declared exception: its secret must be stored in
-usable form.
+usable form. The files used to send notifications are a different case: they
+let a reader send notifications to the user's browsers
+([THR-16](#thr-16) limits what that gains), never pose as one.
+
+<a id="thr-16"></a>**THR-16 Notifications carry no authority.** A notification
+proves nothing and grants nothing. Tapping one opens only the web view, which
+asks for the credential as always.
+
+<a id="thr-17"></a>**THR-17 Notifications are private in transit.** Only the
+web monitor and the receiving browser can read a notification. A push service
+cannot read or alter one, and cannot tell sessions apart by its size or
+headers.
+
+<a id="thr-18"></a>**THR-18 Notifications follow the pairing.** The web
+monitor contacts no push service until the user turns notifications on in a
+paired browser. It stops sending to a browser when that browser's pairing is
+revoked or expires, and [THR-14](#thr-14)'s one action stops all of it.
 
 ## How the web monitor is reached
 
@@ -183,6 +216,40 @@ and recorded in
   of them even when the web monitor is not responding.
 - Pairing by authenticator-app code (TOTP) is not offered, so THR-15 has no
   exception today.
+
+## How notifications are sent
+
+Decided on
+[Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927)
+and recorded in
+[ADR 0020](../adr/0020-notifications-use-web-push.md):
+
+- Notifications are off until the user turns them on in a paired browser. A
+  setting on the serving machine turns them off altogether.
+- A notification says the session's name, its title and its status. A session
+  or a relay chooses the first two, so either can put its own words on the
+  user's lock screen. The web monitor sends them as plain text, with control
+  and direction-override characters removed and the length cut. A switch per
+  paired browser replaces them with fixed words.
+- Each notification is encrypted to the receiving browser and padded to one
+  size.
+- The address to send to comes from the browser. The web monitor sends only
+  over HTTPS to the push services' known hosts and to hosts the user lists,
+  never follows a redirect, and tells a web view only whether notifications
+  work.
+- A browser is sent notifications only while the address it was paired at is
+  served, so a tap never opens an address that has passed to someone else.
+- The key that identifies the web monitor to push services, and each
+  browser's subscription, are kept in files only the OS user can read. Revoking
+  all paired browsers deletes them.
+- The browser keeps its subscription and, where it needs one, a small script
+  that only shows a notification and handles a tap. The script holds no
+  credential, stores nothing and handles no page request.
+- When it starts, the web monitor states how many browsers have notifications
+  on and which companies it will contact.
+- A notification that the web monitor never sent can show any text and open
+  any address on a tap. That is why [THR-16](#thr-16) gives a notification no
+  authority.
 
 ## Decisions still open
 
