@@ -449,8 +449,58 @@ fn the_windows_test_job_tests_the_monitor_and_checks_the_native_interface_with_m
 fn the_windows_test_job_runs_the_link_code() {
     let check = workflow("check.yml");
     let test = job(&check, "windows-test");
-    let run = "run: cargo test --locked -p climon2-link";
+    let run = "run: cargo test --locked -p climon2-link --no-fail-fast";
     assert!(test.iter().any(|line| line.trim() == run), "{test:#?}");
+}
+
+/// #1103: one CI run shows every failing test. Each `cargo test` in the
+/// checks runs all its test programs, and in the jobs with several test
+/// steps every test step after the first runs even after an earlier one
+/// failed. A failed step still fails the job; only a cancelled run stops.
+#[test]
+fn one_run_shows_every_failing_test() {
+    let check = workflow("check.yml");
+    for line in check.lines() {
+        let line = line.trim();
+        if line.contains("cargo test") && !line.starts_with('#') && !line.contains("--no-run") {
+            assert!(line.contains("--no-fail-fast"), "{line}");
+        }
+    }
+    for name in ["neutral", "windows-test", "windows-dist"] {
+        let job = job(&check, name);
+        let steps: Vec<Vec<&str>> = job.iter().skip_while(|line| line.trim() != "steps:").fold(
+            Vec::new(),
+            |mut steps, line| {
+                if line.trim_start().starts_with("- ") {
+                    steps.push(Vec::new());
+                }
+                if let Some(step) = steps.last_mut() {
+                    step.push(line.trim());
+                }
+                steps
+            },
+        );
+        let tests = |step: &Vec<&str>| step.iter().any(|line| line.contains("cargo test"));
+        let first = steps.iter().position(tests).expect("a test step");
+        let later: Vec<_> = steps[first + 1..]
+            .iter()
+            .filter(|step| tests(step))
+            .collect();
+        assert!(!later.is_empty(), "{name}: {steps:#?}");
+        for step in later {
+            assert!(
+                step.iter()
+                    .any(|line| line.starts_with("if: ${{ !cancelled()")),
+                "{name}: {step:#?}"
+            );
+        }
+    }
+    let test = job(&check, "windows-test");
+    let download = test
+        .iter()
+        .position(|line| line.trim() == "- uses: actions/download-artifact@v4")
+        .expect("the smoke test's zip");
+    assert_eq!(test[download + 1].trim(), "if: ${{ !cancelled() }}");
 }
 
 /// #329: the Windows Archive job tests the exact zip the Windows Dist job
@@ -466,7 +516,7 @@ fn the_windows_archive_job_tests_the_windows_dist_jobs_zip() {
         "    if: needs.windows-scope.outputs.test == 'true'",
         "          name: release-dist-windows-x86_64-msvc",
         "          CLIMON2_E2E_REAL_USER_PATH: \"1\"",
-        "          cargo test --locked -p climon2-install --test archive_windows",
+        "          cargo test --locked -p climon2-install --test archive_windows --no-fail-fast",
     ] {
         assert!(archive.contains(&line), "{line}: {archive:#?}");
     }

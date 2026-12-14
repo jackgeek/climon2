@@ -283,8 +283,9 @@ const SOURCE_STEPS: [&[&str]; 3] = [
         "build",
     ],
 ];
-/// `cargo xtask test`'s own run of the workspace tests, its last step.
-const WORKSPACE_TESTS: &[&str] = &["test", "--workspace", "--locked"];
+/// `cargo xtask test`'s own run of the workspace tests, its last step. It runs every
+/// test program even after one fails, so one run reports every failure (#1103).
+const WORKSPACE_TESTS: &[&str] = &["test", "--workspace", "--locked", "--no-fail-fast"];
 
 fn test() -> io::Result<()> {
     source_checks()?;
@@ -385,7 +386,7 @@ mod tests {
         assert!(whole_workspace(WORKSPACE_TESTS));
         let mut covered = vec!["test"];
         covered.extend(quality::SUITE.iter().flat_map(|selection| selection.iter()));
-        covered.push("--locked");
+        covered.extend(["--locked", "--no-fail-fast"]);
         assert_eq!(WORKSPACE_TESTS, covered);
     }
 
