@@ -144,8 +144,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.runner }}
+      # Both macOS legs run `cargo xtask install`, which builds both slices of
+      # the universal payload, so the Intel leg needs the arm64 standard
+      # library as much as the arm64 leg needs the Intel one.
       - name: Install universal payload targets for install tests
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install ShellCheck
         run: |
