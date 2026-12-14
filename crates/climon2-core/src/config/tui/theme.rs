@@ -3,6 +3,7 @@
 //! for each toast kind, and the drawers' background with chrome off. A
 //! missing field takes its default, field by field.
 use super::{Section, built};
+use serde_json::{Map, json};
 use toml::Value;
 
 /// A colour the theme can name.
@@ -45,6 +46,21 @@ impl Color {
                 .and_then(Self::named)
                 .ok_or_else(|| not_a_colour(section, name, value))
         })
+    }
+}
+
+impl Color {
+    /// The colour's name as the file writes it.
+    pub(super) fn name(self) -> String {
+        match self {
+            Self::Default => "default".to_owned(),
+            Self::Ansi(index) => {
+                let bright = if index >= 8 { "bright-" } else { "" };
+                format!("{bright}{}", ANSI[usize::from(index % 8)])
+            }
+            Self::Indexed(index) => format!("color({index})"),
+            Self::Rgb(red, green, blue) => format!("#{red:02x}{green:02x}{blue:02x}"),
+        }
     }
 }
 
@@ -109,6 +125,16 @@ impl Style {
         }
     }
 
+    fn report(self) -> serde_json::Value {
+        let Self {
+            color,
+            bold,
+            inverted,
+            italic,
+        } = self;
+        json!({ "color": color.name(), "bold": bold, "inverted": inverted, "italic": italic })
+    }
+
     /// The style at `name` in `section`, each missing field from `default`.
     fn read(section: &Section<'_>, name: &str, default: Self) -> Result<Self, String> {
         section.within(name, |style| {
@@ -144,6 +170,17 @@ macro_rules! styles {
         }
 
         impl $group {
+            /// Each style by its name in the file.
+            fn report(self) -> Map<String, serde_json::Value> {
+                let Self { $($field,)* } = self;
+                let mut styles = Map::new();
+                $(styles.insert(
+                    stringify!($field).trim_start_matches("r#").to_owned(),
+                    $field.report(),
+                );)*
+                styles
+            }
+
             fn read(section: &Section<'_>) -> Result<Self, String> {
                 let defaults = Self::default();
                 Ok(Self {
@@ -242,6 +279,22 @@ impl Default for ToastColors {
 }
 
 impl ToastColors {
+    fn report(self) -> serde_json::Value {
+        let Self {
+            copy,
+            overflow,
+            notice,
+            hint,
+        } = self;
+        let border = |color: Color| json!({ "color": color.name() });
+        json!({
+            "copy": border(copy),
+            "overflow": border(overflow),
+            "notice": border(notice),
+            "hint": border(hint),
+        })
+    }
+
     fn read(toast: &Section<'_>) -> Result<Self, String> {
         let border = |name, field: &mut Color| {
             let color = toast.within(name, |kind| Color::read(kind, "color", *field));
@@ -270,6 +323,13 @@ pub enum Background {
 }
 
 impl Background {
+    fn name(self) -> String {
+        match self {
+            Self::Auto => "auto".to_owned(),
+            Self::Color(color) => color.name(),
+        }
+    }
+
     fn read(drawer: &Section<'_>) -> Result<Self, String> {
         match drawer.get("background") {
             None => Ok(Self::Auto),
@@ -297,6 +357,25 @@ pub struct Theme {
 }
 
 impl Theme {
+    pub(super) fn report(&self) -> serde_json::Value {
+        let Self {
+            status,
+            toast,
+            drawer: DrawerTheme { styles, background },
+            palette,
+            bar,
+        } = *self;
+        let mut drawer = styles.report();
+        drawer.insert("background".to_owned(), json!(background.name()));
+        json!({
+            "status": status.report(),
+            "toast": toast.report(),
+            "drawer": drawer,
+            "palette": palette.report(),
+            "bar": bar.report(),
+        })
+    }
+
     pub(super) fn read(theme: &Section<'_>) -> Result<Self, String> {
         built(
             Self::default(),
@@ -334,6 +413,24 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_colour_is_reported_by_the_name_that_reads_it() {
+        for (colour, name) in [
+            (Color::Default, "default"),
+            (Color::Ansi(0), "black"),
+            (Color::Ansi(7), "white"),
+            (Color::Ansi(8), "bright-black"),
+            (Color::Ansi(15), "bright-white"),
+            (Color::Indexed(0), "color(0)"),
+            (Color::Indexed(255), "color(255)"),
+            (Color::Rgb(0, 255, 127), "#00ff7f"),
+            (Color::Rgb(0xab, 0x0c, 0xef), "#ab0cef"),
+        ] {
+            assert_eq!(colour.name(), name);
+            assert_eq!(Color::named(name), Some(colour), "{name}");
+        }
+    }
 
     #[test]
     fn colours_are_named_exactly() {
