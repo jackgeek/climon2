@@ -46,11 +46,17 @@ pub fn render(request: &Request<'_>, text: Option<&[u8]>) -> Result<String, Stri
         Shown::Defaults => Found::default(),
         Shown::Every | Shown::Changed => file::read(text)?,
     };
-    let Some(path) = request.path else {
-        return Ok(page(request, &found, registry::settings().iter().collect()));
-    };
+    match request.path {
+        Some(path) => narrowed(request, &found, path),
+        None => Ok(page(request, &found, registry::settings().iter().collect())),
+    }
+}
+
+/// The view of `path` alone: a retired setting's notice, or the settings
+/// under it, or why there are none.
+fn narrowed(request: &Request<'_>, found: &Found, path: &str) -> Result<String, String> {
     if let Some(retired) = registry::retired().iter().find(|r| r.path == path) {
-        return Ok(notice(retired, &found));
+        return Ok(notice(retired, found));
     }
     let chosen: Vec<&Setting> = registry::settings()
         .iter()
@@ -59,7 +65,7 @@ pub fn render(request: &Request<'_>, text: Option<&[u8]>) -> Result<String, Stri
     if chosen.is_empty() {
         return Err(not_a_setting(path));
     }
-    Ok(page(request, &found, chosen))
+    Ok(page(request, found, chosen))
 }
 
 /// The header, the `chosen` settings `request` shows, and the lists after

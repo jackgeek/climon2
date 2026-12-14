@@ -55,18 +55,23 @@ pub(super) fn blocks(settings: &[&Setting], found: &Found) -> Vec<Vec<String>> {
             .last()
             .is_some_and(|(header, _)| place.header.is_some() && *header == place.header);
         if !same {
-            let mut lines: Vec<String> =
-                place.header.map(|h| format!("[{h}]")).into_iter().collect();
-            if !styled && place.header.is_some_and(|h| h.starts_with("tui.theme.")) {
-                styled = true;
-                lines.push(STYLE.to_owned());
-            }
-            blocks.push((place.header, lines));
+            blocks.push((place.header, opened(place.header, &mut styled)));
         }
         let (_, lines) = blocks.last_mut().expect("a block was just pushed");
         lines.extend(setting_lines(setting, place.key, found));
     }
     blocks.into_iter().map(|(_, lines)| lines).collect()
+}
+
+/// A block's first lines: its header, and what a style is when it is the
+/// first theme table.
+fn opened(header: Option<&str>, styled: &mut bool) -> Vec<String> {
+    let mut lines: Vec<String> = header.map(|h| format!("[{h}]")).into_iter().collect();
+    if !*styled && header.is_some_and(|h| h.starts_with("tui.theme.")) {
+        *styled = true;
+        lines.push(STYLE.to_owned());
+    }
+    lines
 }
 
 const STYLE: &str =
@@ -178,51 +183,53 @@ fn described(setting: &Setting) -> String {
 
 const COLOURS: &str = "a colour name, \"color(N)\" or \"#rrggbb\"";
 
-/// What a setting of `kind` may hold, as a sentence.
+/// What a setting of `kind` may hold, as a sentence; nothing when its
+/// value says as much.
 fn allowed(kind: Kind) -> Option<String> {
+    ranged(kind)
+        .or_else(|| keyed(kind))
+        .or_else(|| coloured(kind))
+}
+
+fn ranged(kind: Kind) -> Option<String> {
     match kind {
         Kind::Integer { min, max } => Some(format!("{min} to {max}.")),
         Kind::Choice(choices) => Some(format!("{}.", one_of(choices))),
-        Kind::ControlKey => Some(
-            "A Ctrl key: Ctrl+A to Ctrl+Z, Ctrl+[, Ctrl+\\, Ctrl+], Ctrl+^, Ctrl+_ or Ctrl+Space."
-                .to_owned(),
-        ),
-        Kind::TakeControlKey => {
-            Some("A Ctrl key, or a key that types one printable character.".to_owned())
-        }
         Kind::Width { least } => Some(format!("At least {least} cells, or \"1%\" to \"100%\".")),
-        Kind::Color => Some(format!("{}.", capitalised(COLOURS))),
+        _ => None,
+    }
+}
+
+fn keyed(kind: Kind) -> Option<String> {
+    let sentence = match kind {
+        Kind::ControlKey => {
+            "A Ctrl key: Ctrl+A to Ctrl+Z, Ctrl+[, Ctrl+\\, Ctrl+], Ctrl+^, Ctrl+_ or Ctrl+Space."
+        }
+        Kind::TakeControlKey => "A Ctrl key, or a key that types one printable character.",
+        _ => return None,
+    };
+    Some(sentence.to_owned())
+}
+
+fn coloured(kind: Kind) -> Option<String> {
+    match kind {
         Kind::Background => Some(format!("\"auto\", {COLOURS}.")),
-        Kind::Border => Some(format!("Only its color: {COLOURS}.")),
-        Kind::Boolean | Kind::Style | Kind::StatusItems | Kind::KeyBindings => None,
+        Kind::Color | Kind::Border => Some(format!("Its color: {COLOURS}.")),
+        _ => None,
     }
 }
 
-fn capitalised(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
-/// `"a"`, `"a" or "b"`, `"a", "b" or "c"`.
+/// `"a" or "b"`, `"a", "b" or "c"`: a choice setting has at least two.
 fn one_of(choices: &[&str]) -> String {
-    let quoted: Vec<String> = choices.iter().map(|choice| quoted(choice)).collect();
-    match quoted.split_last() {
-        Some((last, [])) => last.clone(),
-        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
-        None => String::new(),
-    }
+    let mut quoted: Vec<String> = choices.iter().map(|choice| quoted(choice)).collect();
+    let last = quoted.pop().unwrap_or_default();
+    format!("{} or {last}", quoted.join(", "))
 }
 
 /// A default as `config.toml` writes it: a style with only its members
 /// that are on.
 fn written(default: Default) -> String {
     match default {
-        Default::Integer(number) => number.to_string(),
-        Default::Boolean(on) => on.to_string(),
-        Default::Text(text) => quoted(text),
         Default::Style {
             color,
             bold,
@@ -233,6 +240,9 @@ fn written(default: Default) -> String {
             [("bold", bold), ("inverted", inverted), ("italic", italic)],
         ),
         Default::Border { color } => inline(color, []),
+        plain => toml::Value::try_from(plain)
+            .expect("a plain default is a TOML value")
+            .to_string(),
     }
 }
 

@@ -502,18 +502,32 @@ fn parse_config(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
         .into_iter()
         .partition(|argument| argument == DEFAULTS.long || argument == CHANGED.long);
     let given = |flag: Flag| flags.iter().any(|argument| argument == flag.long);
-    let shown = match (given(DEFAULTS), given(CHANGED)) {
-        (true, true) => return Err(UsageError),
-        (true, false) => Shown::Defaults,
-        (false, true) => Shown::Changed,
-        (false, false) => Shown::Every,
-    };
-    let path = match operands.as_slice() {
-        [] => None,
-        [path] => Some(path.to_str().ok_or(UsageError)?.to_owned()),
-        _ => return Err(UsageError),
-    };
-    Ok(CliArgs::Config { shown, path })
+    Ok(CliArgs::Config {
+        shown: shown(given(DEFAULTS), given(CHANGED))?,
+        path: config_path(&operands)?,
+    })
+}
+
+/// What `--defaults` and `--changed` show; both is wrong.
+fn shown(defaults: bool, changed: bool) -> Result<Shown, UsageError> {
+    match (defaults, changed) {
+        (true, true) => Err(UsageError),
+        (true, false) => Ok(Shown::Defaults),
+        (false, true) => Ok(Shown::Changed),
+        (false, false) => Ok(Shown::Every),
+    }
+}
+
+/// The one table or setting `config` may name, as Unicode.
+fn config_path(operands: &[OsString]) -> Result<Option<String>, UsageError> {
+    match operands {
+        [] => Ok(None),
+        [path] => path
+            .to_str()
+            .map(|path| Some(path.to_owned()))
+            .ok_or(UsageError),
+        _ => Err(UsageError),
+    }
 }
 
 fn parse_release(flags: &[OsString]) -> Result<CliArgs, UsageError> {

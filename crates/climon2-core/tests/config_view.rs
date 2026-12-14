@@ -295,7 +295,7 @@ fn a_path_narrows_the_view_to_its_table_or_setting() {
         toast.contains("\n[tui.theme.toast]\n# A style is"),
         "{toast}"
     );
-    assert!(toast.contains("Only its color: a colour name"), "{toast}");
+    assert!(toast.contains("Its color: a colour name"), "{toast}");
     let prefix = view(Shown::Every, Some("tui.them"), None);
     assert_eq!(
         prefix,
@@ -449,7 +449,7 @@ fn every_kind_of_setting_says_what_it_may_hold() {
          \"center-right\", \"bottom-left\", \"bottom-middle\" or \"bottom-right\".\n",
         "a percentage of the terminal. At least 8 cells, or \"1%\" to \"100%\".\n",
         "\"default\" draws none. \"auto\", a colour name, \"color(N)\" or \"#rrggbb\".\n",
-        "# The border of a hint toast. Only its color: a colour name, \"color(N)\" or \"#rrggbb\".\n",
+        "# The border of a hint toast. Its color: a colour name, \"color(N)\" or \"#rrggbb\".\n",
         "# How a running session is drawn.\n# running = { color = \"blue\", inverted = true }\n",
         "# needs_attention = { color = \"yellow\", bold = true, inverted = true }\n",
         "# unavailable = { color = \"default\", italic = true }\n",
