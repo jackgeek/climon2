@@ -212,29 +212,9 @@ impl RelayHome {
     /// listen address as a hint: a new one, as minting again revokes the PIN
     /// shown before. The PIN is registered for the blanket checks.
     pub fn mint(&mut self) -> String {
-        let before = pin_shown(&self.screen());
-        self.terminal.send("p").unwrap();
-        let hint = format!("│ Address {} (a hint)", self.listen);
-        let minted = |screen: &str| {
-            screen.contains(&hint)
-                && pin_shown(screen).is_some_and(|pin| Some(&pin) != before.as_ref())
-        };
-        if self.terminal.wait_for_screen(TIMEOUT, minted).is_err() {
-            panic!("no new PIN shown:\n{}", self.screen());
-        }
-        // A pseudoconsole repaints only the cells that change, so a PIN read
-        // while it is drawn can be half old, half new: it is read until two
-        // reads apart agree.
-        let mut pin = pin_shown(&self.screen());
-        loop {
-            thread::sleep(Duration::from_millis(100));
-            let again = pin_shown(&self.screen());
-            if again == pin {
-                break;
-            }
-            pin = again;
-        }
-        let pin = pin.unwrap();
+        let minted = climon2_test_term::invitation::mint(&mut self.terminal, TIMEOUT);
+        let pin = minted.unwrap_or_else(|error| panic!("no new PIN shown: {error}"));
+        self.wait_for(&format!("│ Address {} (a hint)", self.listen));
         climon2_test_term::blanket::pin(&pin);
         pin
     }
@@ -453,12 +433,6 @@ impl Launch<'_> {
 /// The listen address a relay's detail row starts with.
 pub fn listen_address(detail: &str) -> Option<SocketAddr> {
     detail.trim().split(" · ").next()?.parse().ok()
-}
-
-/// The PIN the pair box on `screen` shows, if it is open.
-fn pin_shown(screen: &str) -> Option<String> {
-    let at = screen.find("│ PIN ")? + "│ PIN ".len();
-    screen.get(at..at + 9).map(str::to_owned)
 }
 
 /// Where the relayed session's program keeps its files.
