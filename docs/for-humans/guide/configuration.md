@@ -3,8 +3,8 @@
 Every setting in the config file, its default and its allowed values.
 
 climon2 reads an optional `<climon2 home>/config.toml`. `c2 config` shows
-each setting with your value and its default, and `c2 config set` and
-`c2 config unset` change one setting the file sets (see
+each setting with your value and its default, `c2 config set` sets one
+setting in the file, and `c2 config unset` removes one (see
 [Settings](commands.md#settings)). These are the defaults:
 
 ```toml
@@ -278,8 +278,9 @@ such as `monitor.limits.ui.fps: invalid type: string "x", expected u32`.
 the file and why (see [a file with mistakes](commands.md#a-file-with-mistakes)).
 
 Each command reads the file once. There is no environment variable to
-override it, it is never created for you, and changes are not picked up while
-a command runs. Only `c2 config set` and `c2 config unset` ever change it.
+override it, nothing creates it but `c2 config set`, and changes are not
+picked up while a command runs. Only `c2 config set` and `c2 config unset`
+ever change it.
 
 ## The terminal interface: `tui`
 

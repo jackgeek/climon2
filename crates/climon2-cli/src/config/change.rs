@@ -1,12 +1,17 @@
-//! `c2 config set` and `c2 config unset` (#1058; resolution #1037): the
-//! only commands that write `config.toml`. The edit is `climon2-core`'s,
-//! text in and text out; here the file is read, and the new text swapped
-//! in whole.
+//! `c2 config set` and `c2 config unset` (#1058, #1059; resolution
+//! #1037): the only commands that write `config.toml`. The edit is
+//! `climon2-core`'s, text in and text out; here the file is read, and the
+//! new text swapped in whole or, with no file, made into one.
 //!
 //! - **Writing.** The text goes to a temporary file only the user can
 //!   read, beside the file, which is then renamed over it: the file is
 //!   the old one or the new one, never part of either. The new file has
 //!   the old one's permissions. A file the user may not write is refused.
+//! - **No file.** `set` makes one only the user can read. It is written
+//!   whole under a temporary name and then given its own name, which
+//!   fails when anything has that name by then: a file made meanwhile is
+//!   never replaced, and no part of a file is ever at `config.toml`. A
+//!   climon2 home that is missing is made first, as a private folder.
 //! - **A symbolic link** is followed: the file it points at is replaced,
 //!   with the temporary file beside that file, and the link stays.
 //! - **No home owner check**, no log and no owner record: a changed
@@ -18,6 +23,7 @@ use climon2_core::{
         edit::{self, Change, Request},
     },
     exit::CLIMON2_ERROR,
+    layout::HomeLayout,
 };
 use climon2_platform::{home, private};
 use std::{
@@ -30,7 +36,8 @@ use std::{
 /// Makes `change` to the setting at `path` and says what it did. A
 /// refusal, or a write that fails, leaves the file as it was.
 pub fn run(path: &str, change: &Change) -> Result<u32, Error> {
-    let link = home::named()?.config();
+    let home = home::named()?;
+    let link = home.config();
     let file = link.display().to_string();
     let found = read(&link).map_err(unreadable)?;
     let request = Request {
@@ -41,14 +48,12 @@ pub fn run(path: &str, change: &Change) -> Result<u32, Error> {
     };
     let text = found.as_ref().map(|(_, text)| text.as_slice());
     let outcome = edit::apply(&request, text).map_err(failed)?;
-    let target = found.as_ref().map(|(target, _)| target);
-    let written = outcome
-        .text
-        .as_ref()
-        .zip(target)
-        .map_or(Ok(()), |(text, target)| {
-            replace(target, text.as_bytes(), |from, to| fs::rename(from, to))
-        });
+    let text = outcome.text.as_ref().map(String::as_bytes);
+    let written = match (text, &found) {
+        (Some(text), Some((target, _))) => replace(target, text, |from, to| fs::rename(from, to)),
+        (Some(text), None) => create(&home, text, |from, to| fs::hard_link(from, to)),
+        (None, _) => Ok(()),
+    };
     written.map_err(|error| failed(format!("cannot write {file}: {error}")))?;
     outcome.lines.iter().for_each(|line| println!("{line}"));
     Ok(0)
@@ -77,12 +82,54 @@ fn replace(
     rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let permissions = writable(target)?;
+    staged(target, bytes, Some(permissions), rename)
+}
+
+/// Makes the `config.toml` of `home`, which has none, holding `bytes`,
+/// and the home itself when it is missing. The file is written whole
+/// under a temporary name and `link` then gives it its own name, which
+/// must fail when anything has that name already. A failure leaves no
+/// `config.toml` and no temporary file.
+fn create(
+    home: &HomeLayout,
+    bytes: &[u8],
+    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    folder(home.root())?;
+    staged(&home.config(), bytes, None, |temporary, file| {
+        link(temporary, file)?;
+        // The file now has both names: one that stays costs nothing but
+        // the name, so the change is not failed for it.
+        let _ = fs::remove_file(temporary);
+        Ok(())
+    })
+}
+
+/// The climon2 home at `root`, made as a private folder when nothing is
+/// there. One that exists is used as it is, as every command uses it.
+fn folder(root: &Path) -> io::Result<()> {
+    if fs::metadata(root).is_ok() {
+        return Ok(());
+    }
+    root.parent().map_or(Ok(()), fs::create_dir_all)?;
+    private::private_directory(root)
+}
+
+/// Writes `bytes` to this process's temporary file beside `target` and
+/// has `publish` put that file at `target`. A failure removes the
+/// temporary file.
+fn staged(
+    target: &Path,
+    bytes: &[u8],
+    permissions: Option<Permissions>,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let temporary = temporary(target);
     // Only an earlier process with this pid, ended before its rename, can
     // have left one.
     let _ = fs::remove_file(&temporary);
     let written = write(&temporary, bytes, permissions);
-    let written = written.and_then(|()| rename(&temporary, target));
+    let written = written.and_then(|()| publish(&temporary, target));
     if written.is_err() {
         let _ = fs::remove_file(&temporary);
     }
@@ -105,12 +152,12 @@ fn temporary(target: &Path) -> PathBuf {
 }
 
 /// A new file at `temporary` holding `bytes`, private while it is
-/// written and with `permissions` once it is whole; never opened through
-/// a link or over an existing file.
-fn write(temporary: &Path, bytes: &[u8], permissions: Permissions) -> io::Result<()> {
+/// written and, once it is whole, with `permissions` when there are any
+/// to keep; never opened through a link or over an existing file.
+fn write(temporary: &Path, bytes: &[u8], permissions: Option<Permissions>) -> io::Result<()> {
     let mut file = private::create_private_file(temporary)?;
     file.write_all(bytes)?;
-    file.set_permissions(permissions)?;
+    permissions.map_or(Ok(()), |permissions| file.set_permissions(permissions))?;
     file.sync_all()
 }
 
@@ -144,6 +191,41 @@ mod tests {
         assert_eq!(refused.unwrap_err().to_string(), "no rename today");
         assert_eq!(fs::read(&target).unwrap(), b"old");
         assert_eq!(names(folder.path()), ["config.toml"]);
+    }
+
+    fn home(folder: &Path) -> HomeLayout {
+        HomeLayout::at(&folder.join("home")).unwrap()
+    }
+
+    #[test]
+    fn a_new_file_never_replaces_one_made_meanwhile() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = home(folder.path());
+        let made = create(&home, b"new", |from, to| {
+            // Another command makes the file after this one found none.
+            fs::write(to, "theirs")?;
+            fs::hard_link(from, to)
+        });
+        assert_eq!(made.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(home.config()).unwrap(), b"theirs");
+        assert_eq!(names(home.root()), ["config.toml"]);
+    }
+
+    #[test]
+    fn a_new_file_is_whole_before_it_has_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = home(folder.path());
+        let made = create(&home, b"new", |from, to| {
+            assert_eq!(fs::read(from).unwrap(), b"new");
+            assert_eq!(from, temporary(to));
+            assert!(!to.exists());
+            Err(io::Error::other("no link today"))
+        });
+        assert_eq!(made.unwrap_err().to_string(), "no link today");
+        assert_eq!(names(home.root()), [] as [&str; 0]);
+        create(&home, b"new", |from, to| fs::hard_link(from, to)).unwrap();
+        assert_eq!(fs::read(home.config()).unwrap(), b"new");
+        assert_eq!(names(home.root()), ["config.toml"]);
     }
 
     #[test]

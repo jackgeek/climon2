@@ -505,9 +505,9 @@ a reminder that `c2 config --defaults` still works.
 
 ### Changing a setting
 
-`c2 config set` changes one setting that your `config.toml` already sets, and
-`c2 config unset` removes one, so that its default applies again. Nothing else
-in climon2 ever changes the file.
+`c2 config set` sets one setting in your `config.toml`, and `c2 config unset`
+removes one, so that its default applies again. Nothing else in climon2 ever
+creates or changes the file.
 
 ```sh
 c2 config set scrollback.max_rows 50000
@@ -526,21 +526,49 @@ Programs already running keep the value they started with.
   or `false` is written as in the file, and a style as one inline table in
   quotes for the shell. `tui.keys.bindings.<command ID>` takes one key, or a
   list of up to two such as `'["Ctrl+Y", "Ctrl+U"]'`.
-- **What stays.** `set` replaces only the value's own text. Your comments,
+- **What stays.** For a setting your file sets, `set` replaces only the
+  value's own text. Your comments,
   the order of your lines, your spacing and your line endings stay as they
   are, and so does a comment on the same line. `unset` removes the setting's
   line with any comment on that line; comment lines above it stay, and so
   does a table header left with nothing under it.
-- **A setting your file does not set.** `set` refuses it for now: add the
-  line by hand. `unset` says that the file does not set it, with the default
-  that applies, and exits 0.
+- **A setting your file does not set.** `set` adds one line for it and
+  changes nothing else, and says what applied until then:
+  `(was the default, 10000)`. Where the line goes depends on the setting's
+  table:
+  - **The table has a header**, such as `[scrollback]`. When a comment line
+    in that table is this setting commented out, as in a saved
+    `c2 config --defaults`, the new line goes directly below the last such
+    comment, and the comment stays as it is. Otherwise the line goes after
+    the table's last setting, or after the header when the table has none.
+  - **The table has no header.** A blank line, the header and the setting
+    are added at the end of the file, with the file's own line endings. A
+    last line with no line ending is given one first.
+  - **You wrote the table with dotted keys or as an inline table.** `set`
+    refuses, and prints the line to add by hand.
+
+  `unset` says that the file does not set it, with the default that applies,
+  and exits 0.
+- **No `config.toml`.** `set` creates a small one: a comment that points at
+  `c2 config`, the table's header and the setting. Only you can read the new
+  file. When the climon2 home is missing too, `set` creates it as a folder
+  only you can open, with nothing else in it. A value that is refused creates
+  nothing. `unset` creates nothing either.
+
+  ```toml
+  # climon2 settings. Run `c2 config` to see every setting and its default.
+
+  [scrollback]
+  max_rows = 50000
+  ```
 - **What is refused.** A name that is no setting; a value the setting cannot
   hold; and a change after which a file that every command accepts would be
   refused by one, such as a limit set below another limit your file sets.
   `set` refuses a setting climon2 no longer uses and names what replaced it,
   while `unset` removes one. `tui.status_bar.items` is more than one line, so
   both verbs refuse it; so does `unset` for a setting written inside an
-  inline table, and both for a style written as a table under its own header.
+  inline table, `set` for a new setting in a table written with dotted keys
+  or inline, and both for a style written as a table under its own header.
   Edit the file by hand for these. A refusal exits 125 and leaves the file
   untouched.
 - **A file that is already invalid.** `set` still writes a value that is
@@ -557,8 +585,14 @@ When `config.toml` is a symbolic link, the file it points at is changed and
 the link stays. Two `c2 config set` commands at the same moment can lose one
 of the two changes.
 
+A file that `set` creates is also written whole before it is named
+`config.toml`, so a failure part way leaves no file. It never replaces
+anything that took the name in the meantime: `set` then exits 125, and so it
+does when `config.toml` is a symbolic link to a file that does not exist.
+
 Like `c2 config`, the two verbs need no `--force` on a home another computer
-owns, and leave nothing else in the climon2 home.
+owns, and leave nothing else in the climon2 home. `set` creates a home that
+is missing without claiming it for this computer.
 
 ## On Windows
 

@@ -14,13 +14,17 @@
 //! command refuses is refused. A file already refused is changed when the
 //! value is right on its own, so `set` can repair it.
 //!
-//! Only a setting the file already sets is changed here: adding one, and
-//! creating the file, are refused until #1059.
+//! A setting the file does not set gets a line of its own (#1059), in its
+//! table or under a new header, and with no file the text of a new one is
+//! returned. A table the file writes with dotted keys or inline is not
+//! added to.
+mod add;
 mod splice;
 mod target;
 
 pub use super::view::Held;
 use super::{Fitted, document, view::check};
+use add::Line;
 use splice::Place;
 use target::Target;
 use toml::{Table, Value};
@@ -59,10 +63,12 @@ pub struct Outcome {
 const REMINDER: &str = "Programs already running keep the value they started with.";
 
 /// What `request` does to the file `text` (`None` when there is none), or
-/// why it is refused. A refusal writes nothing.
+/// why it is refused. A refusal writes nothing. With no file, the text
+/// that comes back is that of a new one.
 pub fn apply(request: &Request<'_>, text: Option<&[u8]>) -> Result<Outcome, String> {
     let target = target::of(request.path, request.file)?;
     let wanted = wanted(request, &target)?;
+    let exists = text.is_some();
     let text = text.unwrap_or_default();
     let before = document(text).map_err(|error| error.to_string())?;
     let edit = Edit {
@@ -70,6 +76,7 @@ pub fn apply(request: &Request<'_>, text: Option<&[u8]>) -> Result<Outcome, Stri
         target: &target,
         wanted: wanted.as_ref(),
         source: std::str::from_utf8(text).unwrap_or_default(),
+        exists,
     };
     edit.made(&before)
 }
@@ -89,6 +96,8 @@ struct Edit<'a> {
     /// The value to set, or `None` to remove the setting.
     wanted: Option<&'a Value>,
     source: &'a str,
+    /// Whether there is a file; without one `source` is empty.
+    exists: bool,
 }
 
 impl Edit<'_> {
@@ -96,20 +105,46 @@ impl Edit<'_> {
     fn made(&self, before: &Table) -> Result<Outcome, String> {
         match splice::lookup(before, &self.target.keys) {
             Some(old) => self.changed(before, old),
-            None => self.absent(),
+            None => self.absent(before),
         }
     }
 
-    /// The file does not set the setting: `unset` says so, and `set`
-    /// cannot add it yet.
-    fn absent(&self) -> Result<Outcome, String> {
-        let Request { file, path, .. } = self.request;
-        if self.wanted.is_some() {
-            return Err(format!(
-                "{file} does not set {path}, and `c2 config set` can only change a setting \
-                 the file already sets. Add it to the file by hand."
-            ));
+    /// The file does not set the setting: `set` adds it, and `unset`
+    /// says so.
+    fn absent(&self, before: &Table) -> Result<Outcome, String> {
+        let line = self
+            .wanted
+            .and_then(|value| Line::new(&self.target.keys, value));
+        match line {
+            Some(line) => self.added(before, &line),
+            None => self.missing(),
         }
+    }
+
+    /// The file with `line` added, or a new file holding it, checked. A
+    /// header that names a table the file writes another way fails the
+    /// check.
+    fn added(&self, before: &Table, line: &Line<'_>) -> Result<Outcome, String> {
+        let text = match self.exists {
+            true => line.added(self.source),
+            false => line.alone(),
+        };
+        let file = self.request.file;
+        let by_hand = || {
+            let table = line.table();
+            format!(
+                "{file} does not write {table} under a [{table}] header of its own (it uses \
+                 dotted keys or an inline table), so `c2 config set` cannot add to it. Add \
+                 `{}` to that table by hand.",
+                line.text()
+            )
+        };
+        splice::check(before, &text, &self.target.keys, self.wanted).ok_or_else(by_hand)?;
+        self.judged(text, None)
+    }
+
+    fn missing(&self) -> Result<Outcome, String> {
+        let Request { file, path, .. } = self.request;
         let fitted = read(self.source.as_bytes(), self.request.held).fitted;
         let fitted: Vec<&Fitted> = fitted.iter().filter(|f| f.path == **path).collect();
         let mut lines = vec![format!("{file} does not set {path}{}", self.tail(&fitted))];
@@ -140,7 +175,7 @@ impl Edit<'_> {
              written. Edit the file by hand."
         );
         splice::check(before, &text, &self.target.keys, self.wanted).ok_or(more)?;
-        self.judged(text, old)
+        self.judged(text, Some(old))
     }
 
     /// The source with the value at `place` replaced, or its line removed.
@@ -161,14 +196,15 @@ impl Edit<'_> {
     /// The outcome of writing `text`, unless the change must be refused:
     /// a file every read accepted would be refused by one, or a file
     /// already refused would be given a value wrong on its own.
-    fn judged(&self, text: String, old: &Value) -> Result<Outcome, String> {
+    fn judged(&self, text: String, old: Option<&Value>) -> Result<Outcome, String> {
         let held = self.request.held;
         let before = read(self.source.as_bytes(), held);
         let after = read(text.as_bytes(), held);
         if let Some(error) = self.refusal(&before, &after) {
             return Err(self.refused(&error));
         }
-        let mut lines = vec![self.headline(old, &after), REMINDER.to_owned()];
+        let was = self.was(old, &before);
+        let mut lines = vec![self.headline(&was, &after), REMINDER.to_owned()];
         lines.extend(moved(self.request.path, &before, &after));
         let file = self.request.file;
         let wrong = after.errors.iter();
@@ -199,15 +235,29 @@ impl Edit<'_> {
     }
 
     /// The line that says what changed.
-    fn headline(&self, old: &Value, after: &Reads) -> String {
+    fn headline(&self, was: &str, after: &Reads) -> String {
         let Request { file, path, .. } = self.request;
         match self.wanted {
-            Some(value) => format!("{path} = {value} in {file} (was {old})"),
+            Some(value) => format!("{path} = {value} in {file} (was {was})"),
             None => {
                 let fitted: Vec<&Fitted> =
                     after.fitted.iter().filter(|f| f.path == **path).collect();
                 format!("{path} removed from {file}{}", self.tail(&fitted))
             }
+        }
+    }
+
+    /// What the setting held before the change: the value `old` the file
+    /// set, or else what applied, by the reads of the file as it was.
+    fn was(&self, old: Option<&Value>, before: &Reads) -> String {
+        let path = self.request.path;
+        let fitted = before.fitted.iter().find(|fitted| fitted.path == path);
+        match (old, fitted) {
+            (Some(old), _) => old.to_string(),
+            (None, Some(Fitted { value, fits, .. })) => {
+                format!("in use at {value}, to fit {fits}")
+            }
+            (None, None) => self.target.unset.clone(),
         }
     }
 

@@ -1,4 +1,4 @@
-//! `c2 config set` and `c2 config unset` (#1058) as their user runs them:
+//! `c2 config set` and `c2 config unset` (#1058, #1059) as their user runs them:
 //! what is printed, the exit code, and the file's bytes afterwards. A
 //! refusal leaves the bytes and the modification time alone; a change is
 //! swapped in whole, through a symbolic link, with the file's permissions
@@ -133,7 +133,7 @@ fn each_refusal_exits_125_and_leaves_the_bytes_and_the_time() {
     let text = format!("{MINE}\r\ntake_control_key = \"Ctrl+]\"\r\n");
     let home = home(root.path(), &text);
     let file = home.join("config.toml");
-    let refusals: [(&[&str], &str); 7] = [
+    let refusals: [(&[&str], &str); 6] = [
         (
             &["set", "scrollbak.max_rows", "5"],
             "scrollbak.max_rows is not a setting. Did you mean scrollback.max_rows?",
@@ -145,10 +145,6 @@ fn each_refusal_exits_125_and_leaves_the_bytes_and_the_time() {
         (
             &["set", "scrollback.max_rows", "100001"],
             "scrollback.max_rows cannot be 100001: scrollback.max_rows must be an integer from 0 to 100000",
-        ),
-        (
-            &["set", "tui.color", "never"],
-            "does not set tui.color, and `c2 config set` can only change a setting the file already sets.",
         ),
         (
             &["unset", "tui.status_bar.items"],
@@ -340,14 +336,15 @@ fn a_config_toml_that_cannot_be_read_is_refused() {
 }
 
 #[test]
-fn with_no_file_set_is_refused_unset_reports_and_nothing_is_created() {
+fn with_no_home_unset_and_a_refused_set_create_nothing() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
-    let output = cli(&home, &["config", "set", "scrollback.max_rows", "5"]);
+    let output = cli(&home, &["config", "set", "scrollback.max_rows", "100001"]);
     assert_eq!(output.status.code(), Some(125), "{output:?}");
-    assert!(
-        stderr(&output).contains("does not set scrollback.max_rows"),
-        "{output:?}"
+    // Refused as it is for a file that exists.
+    assert_eq!(
+        stderr(&output),
+        "climon2: error: scrollback.max_rows cannot be 100001: scrollback.max_rows must be an integer from 0 to 100000\n"
     );
     let output = cli(&home, &["config", "unset", "scrollback.max_rows"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -355,6 +352,106 @@ fn with_no_file_set_is_refused_unset_reports_and_nothing_is_created() {
         stdout(&output).contains("does not set scrollback.max_rows; the default, 10000, applies.")
     );
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+const NEW: &str = "# climon2 settings. Run `c2 config` to see every setting and its default.\n\n[scrollback]\nmax_rows = 50000\n";
+
+#[test]
+fn with_no_home_set_creates_the_home_and_a_small_file_and_no_owner_record() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("not yet").join("home");
+    let file = home.join("config.toml");
+    let output = cli(&home, &["config", "set", "scrollback.max_rows", "50000"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "scrollback.max_rows = 50000 in {} (was the default, 10000)\n{REMINDER}",
+            file.display()
+        )
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), NEW);
+    // No owner record, no log and no temporary file.
+    assert_eq!(names(&home), ["config.toml"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(&home), 0o700);
+        assert_eq!(mode(&file), 0o600);
+    }
+    // The next setting is added to the file that is there now.
+    let output = cli(&home, &["config", "set", "client.escape_prefix", "Ctrl+A"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("{NEW}\n[client]\nescape_prefix = \"Ctrl+A\"\n")
+    );
+    assert_eq!(names(&home), ["config.toml"]);
+}
+
+/// A home that exists is used as it is: only the new file is private.
+#[test]
+fn in_a_home_with_no_file_set_creates_only_the_file() {
+    let root = tempfile::tempdir().unwrap();
+    let home = home(root.path(), "");
+    let file = home.join("config.toml");
+    fs::remove_file(&file).unwrap();
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
+        |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    };
+    let output = cli(&home, &["config", "set", "scrollback.max_rows", "50000"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), NEW);
+    assert_eq!(names(&home), ["config.toml", "owner"]);
+    #[cfg(unix)]
+    assert_eq!((mode(&home), mode(&file)), (0o755, 0o600));
+}
+
+#[test]
+fn a_link_to_a_file_that_is_not_there_is_refused_and_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let home = home(root.path(), "");
+    let file = home.join("config.toml");
+    fs::remove_file(&file).unwrap();
+    let real = root.path().join("climon2.toml");
+    link(&real, &file);
+    let output = cli(&home, &["config", "set", "scrollback.max_rows", "5"]);
+    assert_eq!(output.status.code(), Some(125), "{output:?}");
+    let error = format!("climon2: error: cannot write {}: ", file.display());
+    assert!(stderr(&output).starts_with(&error), "{output:?}");
+    assert!(
+        fs::symlink_metadata(&file)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!real.exists());
+    assert_eq!(names(&home), ["config.toml", "owner"]);
+}
+
+#[test]
+fn on_a_saved_defaults_view_set_adds_one_line_below_the_commented_one() {
+    let root = tempfile::tempdir().unwrap();
+    let saved = stdout(&cli(root.path(), &["config", "--defaults"]));
+    let home = home(root.path(), &saved);
+    let file = home.join("config.toml");
+    let output = cli(&home, &["config", "set", "scrollback.max_rows", "50000"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let commented = "# max_rows = 10000\n\n[monitor.limits.memory]";
+    assert_eq!(saved.matches(commented).count(), 1, "{saved}");
+    let added = "# max_rows = 10000\nmax_rows = 50000\n\n[monitor.limits.memory]";
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        saved.replace(commented, added)
+    );
+    // And the view shows the value as the file's.
+    let shown = stdout(&cli(&home, &["config", "--changed"]));
+    assert!(shown.contains("max_rows = 50000"), "{shown}");
 }
 
 #[test]
@@ -378,9 +475,7 @@ fn the_verbs_take_exactly_their_words() {
     );
     let help = stdout(&cli(&home, &["config", "--help"]));
     assert!(
-        help.contains(
-            "\n  set    Change one setting that config.toml sets\n         <path> <value>\n"
-        ),
+        help.contains("\n  set    Set one setting in config.toml\n         <path> <value>\n"),
         "{help}"
     );
     assert!(help.contains("\n  unset  Remove one setting from config.toml, so its default applies\n         <path>\n"), "{help}");
