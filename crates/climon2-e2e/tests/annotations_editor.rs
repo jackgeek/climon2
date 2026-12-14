@@ -345,16 +345,21 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
 
 /// ANN-08 (Monitor, #861): the editor opens on a session that has ended,
 /// read-only, saying `The session has ended`; typing changes nothing and
-/// Escape closes it.
+/// Escape closes it. The session ends only once the monitor has selected
+/// it: initial selection never takes a final row, and a monitor that
+/// connects after the session ended never learns its outcome (#1082).
 #[test]
 fn ann_08_an_ended_session_is_read_only() {
     let package = Package::new();
     configure(&package);
-    let script = "printf '\\033]2;ended\\007'; sleep 1";
+    let script = "printf '\\033]2;ended\\007'; \
+                  until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do sleep 0.05; done";
     let args = ["exec", "--detached", "/bin/bash", "-c", script];
     let output = scripted_to(&package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let mut terminal = monitor(&package, ROWS);
+    started(&terminal, "ended");
+    fs::write(package.isolation.home().join("finish"), b"").unwrap();
     shows(&terminal, "the session ended", |screen| {
         labelled(screen, "ended") && row(screen, 1).contains("Succeeded")
     });
