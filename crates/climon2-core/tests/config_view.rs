@@ -93,6 +93,10 @@ running = { color = \"green\" }";
         "{theme}"
     );
     assert!(view.ends_with("\n# \"session.delete\" = []\n"), "{view}");
+    let styles = view
+        .matches("\n# A style is { color, bold, inverted, italic }.")
+        .count();
+    assert_eq!(styles, 1, "only the first theme table says what a style is");
 }
 
 #[test]
@@ -313,6 +317,11 @@ fn a_misspelt_path_is_refused_with_the_nearest_setting() {
     assert_eq!(
         refused("clint"),
         "clint is not a setting. Did you mean client?"
+    );
+    assert_eq!(
+        refused("clnt"),
+        "clnt is not a setting. Did you mean client?",
+        "two mistakes away is still near"
     );
     assert_eq!(
         refused("nothing.like.this"),

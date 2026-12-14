@@ -150,22 +150,16 @@ fn items(path: &str, value: &Value) -> Vec<String> {
     tables.flatten().collect()
 }
 
-/// `key = value` for each member of the table `value`.
+/// `key = value` for each member of the table `value`, each key quoted
+/// as TOML needs it.
 fn entries(value: &Value) -> Vec<String> {
     let members = value.as_table().into_iter().flatten();
     members
-        .map(|(name, member)| format!("{} = {member}", key(name)))
+        .map(|(name, member)| {
+            let line = toml::Table::from_iter([(name.clone(), member.clone())]).to_string();
+            line.trim_end().to_owned()
+        })
         .collect()
-}
-
-/// `name` as a TOML key: bare when it can be, quoted otherwise.
-fn key(name: &str) -> String {
-    let bare = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
-    if !name.is_empty() && name.chars().all(bare) {
-        name.to_owned()
-    } else {
-        quoted(name)
-    }
 }
 
 fn quoted(text: &str) -> String {

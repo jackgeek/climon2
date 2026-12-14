@@ -2,6 +2,7 @@
 //! the command table so a command or flag added there is covered here too.
 use climon2_core::{
     cli::{self, CliArgs, CommandArgs, Problem, flags},
+    config::view::Shown,
     failure::Failure,
     lifetime::Start,
     session::NestedStart,
@@ -270,5 +271,35 @@ fn a_selector_starting_with_a_dash_is_no_flag() {
             parse(&[name, "-f", "-AB-"]),
             parse(&[name, "--force", "-AB-"])
         );
+    }
+}
+
+/// `config` (#1055) takes `--defaults` or `--changed`, never both, and at
+/// most one path, in any order.
+#[test]
+fn config_takes_one_view_and_at_most_one_path() {
+    let config = |shown, path: Option<&str>| CliArgs::Config {
+        shown,
+        path: path.map(str::to_owned),
+    };
+    assert_eq!(parse(&["config"]), Ok(config(Shown::Every, None)));
+    assert_eq!(
+        parse(&["c", "tui.theme"]),
+        Ok(config(Shown::Every, Some("tui.theme")))
+    );
+    assert_eq!(
+        parse(&["config", "-d", "tui"]),
+        Ok(config(Shown::Defaults, Some("tui")))
+    );
+    assert_eq!(
+        parse(&["config", "tui", "--changed"]),
+        Ok(config(Shown::Changed, Some("tui")))
+    );
+    for args in [
+        &["config", "-d", "-c"][..],
+        &["config", "--changed", "--defaults", "tui"],
+        &["config", "tui", "client"],
+    ] {
+        assert_eq!(parse(args).unwrap_err().problem, Problem::Wrong, "{args:?}");
     }
 }
