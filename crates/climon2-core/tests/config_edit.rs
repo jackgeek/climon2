@@ -619,3 +619,29 @@ fn an_invalid_file_is_not_given_a_value_wrong_on_its_own() {
         ))
     );
 }
+/// Limits of the monitor go back to their defaults while one of the
+/// relay's stays where it gave way, and a setting that is no limit says
+/// its own default whatever limits have moved.
+#[test]
+fn only_the_limits_the_change_moved_are_named() {
+    let text = format!(
+        "{GIGABYTE}[relay.limits.memory]\nqueue_bytes_total = 1073741824\n\
+         [scrollback]\nmax_rows = 5\n"
+    );
+    let back = |limit: &str| format!("monitor.limits.memory.{limit} is back at its default.");
+    assert_eq!(
+        set(&text, PER_SESSION, "8388608").unwrap().lines[2..],
+        [
+            back("total_bytes"),
+            back("client_bytes"),
+            back("history_bytes_total")
+        ]
+    );
+    assert_eq!(
+        unset(&text, MAX_ROWS).unwrap().lines,
+        [
+            format!("{MAX_ROWS} removed from {FILE}; the default, 10000, applies."),
+            REMINDER.to_owned()
+        ]
+    );
+}
