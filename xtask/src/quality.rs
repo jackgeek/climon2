@@ -1002,6 +1002,7 @@ pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
         | Some("crates/climon2-platform/src/library/macos.rs")
         | Some("crates/climon2-platform/src/notifier/macos.rs")
         | Some("crates/climon2-platform/src/connection/macos.rs")
+        | Some("crates/climon2-platform/src/link_socket/macos.rs")
         | Some("crates/climon2-install/src/platform/macos.rs") => Some("macos"),
         Some("crates/climon2-platform/src/home/windows.rs")
         | Some("crates/climon2-platform/src/private/windows.rs")
@@ -3263,6 +3264,10 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/connection/macos.rs",
+                cfg!(target_os = "macos"),
+            ),
+            (
+                "crates/climon2-platform/src/link_socket/macos.rs",
                 cfg!(target_os = "macos"),
             ),
             (
