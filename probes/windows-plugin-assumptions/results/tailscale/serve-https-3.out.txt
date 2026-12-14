@@ -1,0 +1,6 @@
+Available within your tailnet:
+
+https://win-a751f7in4ja.tail79b1b9.ts.net:8443/
+|-- proxy http://127.0.0.1:18080
+
+Press Ctrl+C to exit.

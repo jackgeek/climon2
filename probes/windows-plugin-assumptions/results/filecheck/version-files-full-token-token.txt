@@ -1,0 +1,3 @@
+NT AUTHORITY\Local account and member of Administrators group | Mandatory group, Enabled by default, Enabled group
+BUILTIN\Administrators | Mandatory group, Enabled by default, Enabled group, Group owner
+Mandatory Label\High Mandatory Level | 

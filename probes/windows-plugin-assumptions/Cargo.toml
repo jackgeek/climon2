@@ -1,0 +1,11 @@
+# Throwaway Windows probe for issue #976. Not part of the main workspace.
+[package]
+name = "plugprobe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+serde_json = "1"

@@ -1,0 +1,16 @@
+NAME:
+  check - check configuration file
+
+USAGE:
+  ngrok config check [flags]
+
+DESCRIPTION: 
+  Checks a configuration file for validity/correctness. The default configuration
+  file is located at C:\Users\jack\AppData\Local/ngrok/ngrok.yml
+
+OPTIONS:
+      --config string       check this config file (default C:\Users\jack\AppData\Local/ngrok/ngrok.yml)
+  -h, --help                help for check
+      --log string          path to log file, 'stdout', 'stderr' or 'false' (default "false")
+      --log-format string   log record format: 'term', 'logfmt', 'json' (default "term")
+      --log-level string    logging level: 'debug', 'info', 'warn', 'error', 'crit' (default "info")

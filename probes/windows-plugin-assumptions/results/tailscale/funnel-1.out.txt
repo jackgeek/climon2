@@ -1,0 +1,6 @@
+
+Funnel is not enabled on your tailnet.
+To enable, visit:
+
+         https://login.tailscale.com/f/funnel?node=n9i7GG3Q3P11CNTRL
+

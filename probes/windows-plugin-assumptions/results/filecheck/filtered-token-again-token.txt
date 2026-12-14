@@ -1,0 +1,3 @@
+NT AUTHORITY\Local account and member of Administrators group | Mandatory group, Enabled by default, Enabled group
+BUILTIN\Administrators | Group used for deny only
+Mandatory Label\High Mandatory Level | 

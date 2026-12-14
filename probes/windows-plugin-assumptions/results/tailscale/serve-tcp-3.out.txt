@@ -1,0 +1,8 @@
+Available within your tailnet:
+
+|-- tcp://win-a751f7in4ja.tail79b1b9.ts.net:18081
+|-- tcp://100.73.147.6:18081
+|-- tcp://[fd7a:115c:a1e0::f446:9307]:18081
+|--> tcp://127.0.0.1:18080
+
+Press Ctrl+C to exit.

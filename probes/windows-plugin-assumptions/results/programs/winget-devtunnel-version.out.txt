@@ -1,0 +1,15 @@
+Welcome to dev tunnels!
+CLI version: 1.0.2214+1f0bfebb14
+
+By using the software, you agree to
+  - the dev tunnels License Terms: https://aka.ms/devtunnels/tos
+  - the Microsoft Privacy Statement: https://privacy.microsoft.com/privacystatement
+
+Report issues on GitHub: https://aka.ms/devtunnels/issues
+Use 'devtunnel --help' to see available commands or visit: https://aka.ms/devtunnels/docs
+
+Tunnel CLI version: 1.0.2214+1f0bfebb14
+
+Tunnel service URI        : https://global.rel.tunnels.api.visualstudio.com/
+Tunnel service version    : 1.0.2213.31503 (7b0fdb11bb; 2026-12-08 01:03:37Z)
+Tunnel service cluster    : eun1
