@@ -7610,7 +7610,9 @@ fn resized_coherently(
 /// new size is applied, `Terminal too small` alone while too small, and
 /// the session at its new size after; never a blank or partial canvas. The
 /// session is resized to each size the monitor sent, and never to one
-/// while too small.
+/// while too small. Each resize waits until the session has read the size
+/// before it: a session reads its size only when it looks, so two sizes
+/// close together may reach it as one (#1122).
 #[test]
 fn resizes_under_continuous_output_show_only_coherent_frames() {
     let package = Package::new();
@@ -7621,6 +7623,7 @@ fn resizes_under_continuous_output_show_only_coherent_frames() {
     whole_frame_shows(&terminal, "the first ticks", |screen| {
         screen.lines().next() == Some(wide.as_str()) && screen.contains("\ntick ")
     });
+    sized_to(&package, "Tick", &["24 80", "29 120"]);
     let narrow = session_top_row(100, "Tick", &[RUNNING, CONTROLLING, SESSIONS_HINT]);
     resized_coherently(&mut terminal, (ROWS, 100), "the narrower host", |screen| {
         screen.lines().next() == Some(narrow.as_str())
