@@ -206,7 +206,7 @@ Before sign-in (`results/providers-not-signed-in/`):
 
 ## What was changed on the VM
 
-Still in place, for the steps above:
+Still in place; nothing left to measure needs them:
 
 - `devtunnel` and `ngrok` from `winget`, and `ngrok` from the Store. The owner is signed in to `devtunnel`, and `%LOCALAPPDATA%\ngrok\ngrok.yml` holds an authtoken. Funnel is enabled for the tailnet.
 - The Windows feature OpenSSH Server. `sshd` listens on 127.0.0.1:22022 only, its firewall rule is disabled, and `C:\ProgramData\ssh\administrators_authorized_keys` holds one throwaway key. The key pair is in `%TEMP%\climon2-probe-ssh`.
