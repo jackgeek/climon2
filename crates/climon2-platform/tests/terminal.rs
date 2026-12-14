@@ -431,16 +431,28 @@ fn a_full_non_blocking_terminal_refuses_the_rest_of_a_plain_write() {
 /// #1032: the screen output on the same full, non-blocking terminal waits
 /// for room instead, carrying on where it stopped once the terminal reads,
 /// so every byte arrives in order and the write succeeds.
+///
+/// The writer keeps the terminal open until every byte is read (#1118): on
+/// macOS the last close of a non-blocking terminal throws away what it
+/// still holds unread, up to its 1 KiB of room, where Linux keeps it for
+/// the reader. A writer that fails closes the terminal at once, so the
+/// reader stops and the test shows how many bytes arrived.
 #[test]
 fn a_screen_output_waits_for_room_on_a_full_non_blocking_terminal() {
     use std::io::Write;
     let (mut master, slave) = pty();
     nonblocking(&slave);
+    let (all_read, read_all) = std::sync::mpsc::channel::<()>();
     let writer = std::thread::spawn(move || {
         let mut output = terminal::ScreenOutput::new(slave);
-        output.write_all(&flood()).and_then(|()| output.flush())
+        let written = output.write_all(&flood()).and_then(|()| output.flush());
+        if written.is_ok() {
+            read_all.recv().ok();
+        }
+        written
     });
     let read = read_up_to(&mut master, FLOOD);
+    all_read.send(()).ok();
     writer.join().unwrap().unwrap();
     assert!(read == flood(), "{} of {FLOOD} bytes arrived", read.len());
 }

@@ -199,6 +199,19 @@ fn pair_named(home: &HomeLayout, address: &str, name: &str, pin: &Pin) -> Result
     links::pair(home, address, Some(name), pin.clone(), greeting)
 }
 
+/// The name this hub suggests for itself: the host name, cut at a
+/// character boundary to the 64 bytes a suggested name may have (P22). It
+/// is worked out here, apart from the link code, so that a longer host name
+/// shows whether climon2 cuts it there: hosted macOS runners have host
+/// names of more than 64 bytes (#1118, as #1038).
+fn suggested_host_name() -> String {
+    let mut name = host_name::get().unwrap();
+    while name.len() > 64 {
+        name.pop();
+    }
+    name
+}
+
 fn pin(typed: &str) -> Pin {
     Pin::parse(typed).unwrap()
 }
@@ -230,7 +243,7 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
     let Invitation::Paired(hub) = seen.paired else {
         panic!("the relay paired: {:?}", seen.paired);
     };
-    assert_eq!(hub.name(), host_name::get().unwrap());
+    assert_eq!(hub.name(), suggested_host_name());
     let Link::Ended(Ended::Closed(HubClose::Disconnected)) = seen.link else {
         panic!("the first link is closed as disconnected: {:?}", seen.link);
     };
