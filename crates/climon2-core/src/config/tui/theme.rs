@@ -54,14 +54,17 @@ impl Color {
     pub(super) fn name(self) -> String {
         match self {
             Self::Default => "default".to_owned(),
-            Self::Ansi(index) => {
-                let bright = if index >= 8 { "bright-" } else { "" };
-                format!("{bright}{}", ANSI[usize::from(index % 8)])
-            }
+            Self::Ansi(index) => ansi_name(index),
             Self::Indexed(index) => format!("color({index})"),
             Self::Rgb(red, green, blue) => format!("#{red:02x}{green:02x}{blue:02x}"),
         }
     }
+}
+
+/// The name of ANSI colour `index`, `bright-` for 8 and above.
+fn ansi_name(index: u8) -> String {
+    let bright = if index >= 8 { "bright-" } else { "" };
+    format!("{bright}{}", ANSI[usize::from(index % 8)])
 }
 
 fn not_a_colour(section: &Section<'_>, name: &str, value: &Value) -> String {
