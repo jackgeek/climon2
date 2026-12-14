@@ -109,9 +109,12 @@ for name in "${!latest[@]}"; do
       [ -z "$dry" ] && ! awk -F'\t' -v t="$t" -v j="$job" '$4==t && $6==j{f=1} END{exit !f}' "$ledger" \
         && printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$pr" "$jname" "$t" "$first" "$job" >> "$ledger"
     done
+    # One failed test program: `error: test failed, to rerun pass ...`. Several, under
+    # --no-fail-fast (#1103): `error: N targets failed:` and one indented line each.
     add "$(grep -E '^error: test failed, to rerun' <<< "$log" | sort -u | sed 's/^/  /')"
+    add "$(sed -nE '/^error: [0-9]+ targets failed:$/{p; :more; n; /^ +`/{p; b more}}' <<< "$log" | sed 's/^/  /')"
     panics=$(grep -A4 -E "^thread '.*' (\([0-9]+\) )?panicked at" <<< "$log" \
-      | grep -vE '^(note: run with|--$|\s*$)' | cut -c1-200 | head -24)
+      | grep -vE '^(note: run with|--$|\s*$)' | cut -c1-200 | head -60)
     if [ -n "$panics" ]; then
       add "$(sed -E "/^thread /!s/^/    /; /^thread /s/^/  /" <<< "$panics")"
     elif [ -z "$tests" ]; then

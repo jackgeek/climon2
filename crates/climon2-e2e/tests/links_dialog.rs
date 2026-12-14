@@ -23,6 +23,7 @@ use support::{
     pair::{
         RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_on, framed_monitor_with,
         host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
+        second_host_name,
     },
     proxy::Proxy,
     remote::RELAYED,
@@ -508,7 +509,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     );
     assert!(named.contains(&print_line), "{named:?}");
     assert!(named.contains(&name_row), "{named:?}");
-    assert_eq!(names(&hub), [host.clone(), format!("{host}-2")]);
+    assert_eq!(names(&hub), [host.clone(), second_host_name()]);
     monitor.send("\r").unwrap();
     let refused = format!("another relay is already named {host}");
     shows(&mut monitor, LINKS, &["Name the relay", &refused]);

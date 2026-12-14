@@ -144,6 +144,25 @@ fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
     }
 }
 
+/// Waits until the monitor on `terminal` has selected one of the sessions
+/// titled in `titles`, whose title then starts its top row. Initial
+/// selection takes the first session to connect with a known, not final
+/// status, which is any of them on a slow host (#1087).
+fn selected(terminal: &Terminal, titles: &[&str]) {
+    until(
+        terminal,
+        &format!("one of {titles:?} selected"),
+        |terminal| {
+            let screen = terminal.screen();
+            let first = screen
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().next());
+            first.is_some_and(|title| titles.contains(&title))
+        },
+    );
+}
+
 /// Whether the label `status` at `row`, `column` of `terminal` is drawn as
 /// `wanted` says, an inverted label with a cell of its style on each side
 /// when `padded`, and the cell after it not in its colour, unless that is
@@ -241,7 +260,7 @@ fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
     kept(&package, "failed", ":", "exit 2");
     let lost = kept(&package, "lost", ":", ":");
     let mut terminal = monitor(&package, "");
-    terminal.wait_for_text("alive", TIMEOUT).unwrap();
+    selected(&terminal, &["alive", "done", "failed", "lost"]);
     terminal.send("\x1dg").unwrap();
     for title in ["done", "failed", "lost"] {
         until(&terminal, title, |terminal| {
@@ -324,7 +343,7 @@ fn lost_label_drawn(colours: &'static [(usize, [u8; 3])], late: &str, wanted: Co
     };
     let bash = Path::new("/bin/bash");
     let mut terminal = support::outer_with(&package, bash, "c2 monitor", (ROWS, COLS), options);
-    terminal.wait_for_text("alive", TIMEOUT).unwrap();
+    selected(&terminal, &["alive", "lost"]);
     give_up::wait_for("the host's answers", || {
         monitor_log(&package)
             .contains("host queries answered")
@@ -380,7 +399,7 @@ fn chr_10_no_color_draws_no_colour_unless_it_is_empty() {
     kept(&package, "alive", working, ":");
     kept(&package, "done", ":", "exit 0");
     let mut terminal = monitor(&package, "NO_COLOR=1");
-    terminal.wait_for_text("alive", TIMEOUT).unwrap();
+    selected(&terminal, &["alive", "done"]);
     terminal.send("\x1dg").unwrap();
     until(&terminal, "done", |terminal| {
         row_of(terminal, "done").is_some()
@@ -411,7 +430,7 @@ fn chr_10_no_color_draws_no_colour_unless_it_is_empty() {
     // The first monitor's final rows went with it.
     kept(&package, "failed", ":", "exit 2");
     let mut terminal = monitor(&package, "NO_COLOR=");
-    terminal.wait_for_text("alive", TIMEOUT).unwrap();
+    selected(&terminal, &["alive", "failed"]);
     terminal.send("\x1dg").unwrap();
     until(&terminal, "failed", |terminal| {
         row_of(terminal, "failed").is_some()

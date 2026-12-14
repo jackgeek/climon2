@@ -43,7 +43,10 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   second relay in the same home is refused and names the running one.
 - **Screen.** The dashboard (#408): a coloured status bar naming the state
   on the top row, its detail on the row under it, three panes always
-  visible, and a key bar on the last row, which nothing covers.
+  visible, and a key bar on the last row, which nothing covers. A hub
+  monitor's name is at most 64 bytes (`climon2_link::display_name` cuts a
+  longer one), and a row wider than the terminal is cut at its edge, with
+  no mark (#1038).
   `Listening` (green) and `Pairing` (blue, while an invitation is live
   and nobody is linked) show the bound address and how many hub monitors
   are remembered. `Linked with <name>` (cyan) shows the hub monitor's key
