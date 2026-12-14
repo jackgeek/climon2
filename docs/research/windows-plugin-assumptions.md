@@ -174,7 +174,7 @@ Every passing access list is the profile's: SYSTEM, Administrators and the user 
 
 1. **Item 2 and the Store configuration place.** Someone signs in: `devtunnel user login`, and `ngrok config add-authtoken <token>` once with each `ngrok` build. Then `scripts/providers.ps1`.
 2. **Funnel.** Someone enables Funnel for the tailnet at the link above. Then `scripts/tailscale.ps1`.
-3. **The agent after a reboot.** Set the `ssh-agent` service to start automatically, reboot, then `scripts/ssh.ps1 -Phase after-reboot`.
+3. **The agent after a reboot.** The `ssh-agent` service is now set to start automatically. Reboot, then `scripts/ssh.ps1 -Phase after-reboot`, which starts `sshd` itself.
 4. **A standard user.** The standard account logged on at the desktop: the script plugin of issue 980, `tailscale serve` for the refusal text, and `scripts/filecheck.ps1`.
 
 ## What was changed on the VM
@@ -183,7 +183,7 @@ Still in place, for the steps above:
 
 - `devtunnel` and `ngrok` from `winget`, and `ngrok` from the Store. Nobody is signed in to them.
 - The Windows feature OpenSSH Server. `sshd` listens on 127.0.0.1:22022 only, its firewall rule is disabled, and `C:\ProgramData\ssh\administrators_authorized_keys` holds one throwaway key. The key pair is in `%TEMP%\climon2-probe-ssh`.
-- The `ssh-agent` service is `Manual` and stopped (it was `Disabled`), and its store holds the throwaway key.
+- The `ssh-agent` service is `Automatic` and stopped (it was `Disabled`), and its store holds the throwaway key.
 
 Made and removed again:
 

@@ -34,6 +34,7 @@ switch ($Phase) {
         Connect 'agent-3-second-asks-nothing' '-o AddKeysToAgent=yes'
     }
     'after-reboot' {
+        Start-Service sshd   # Manual start: it does not come back by itself
         Agent 'reboot-0-agent-state'
         Connect 'reboot-1-asks-nothing' '-o AddKeysToAgent=yes'
     }
