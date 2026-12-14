@@ -14,6 +14,8 @@ use climon2_core::{
 };
 use std::ffi::OsStr;
 
+mod support;
+
 fn tui(text: &str) -> TuiSettings {
     MonitorConfig::parse(text.as_bytes())
         .unwrap_or_else(|error| panic!("{text}: {error}"))
@@ -650,17 +652,12 @@ fn the_status_bar_items_refuse_bad_entries_by_position() {
     }
 }
 
-/// SET-02 (Docs): the configuration guide's `tui` block spells out every
-/// default.
+/// SET-02 (Docs): the configuration guide's settings block, generated
+/// from the config registry (#1057), spells out every `tui` default.
 #[test]
 fn set02_the_guide_documents_every_tui_default() {
-    let guide = include_str!("../../../docs/for-humans/guide/configuration.md");
-    let section = guide
-        .split_once("## The terminal interface: `tui`")
-        .unwrap()
-        .1;
-    let block = section.split_once("```toml\n").unwrap().1;
-    let documented = block.split_once("\n```").unwrap().0;
-    assert_eq!(tui(documented), TuiSettings::default(), "{documented}");
+    let documented = support::documented_settings();
+    assert_eq!(tui(&documented), TuiSettings::default(), "{documented}");
     assert!(documented.contains("[tui.theme.status]"));
+    assert!(documented.contains("\nrunning = { color = \"blue\", inverted = true }\n"));
 }
