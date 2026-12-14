@@ -40,12 +40,16 @@ const lines = [];
 const say = (s) => { lines.unshift(new Date().toLocaleTimeString() + " " + s); $("log").textContent = lines.join("\n"); };
 let subId = null;
 let kind = null;
+let workerPath = "/push/sw.js";
+let workerScope = null;
 
 function env() {
   return {
     href: location.href, secure: isSecureContext, standalone, device,
     notification: "Notification" in window ? Notification.permission : "no Notification",
     serviceWorker: "serviceWorker" in navigator,
+    controlledByWorker: "serviceWorker" in navigator && !!navigator.serviceWorker.controller,
+    workerPath, workerScope,
     pushManagerOnRegistration: "PushManager" in window,
     pushManagerOnWindow: "pushManager" in window,
     visibility: document.visibilityState, focused: document.hasFocus(), ua,
@@ -59,7 +63,7 @@ async function existing() {
   if ("serviceWorker" in navigator) {
     for (const r of await navigator.serviceWorker.getRegistrations()) {
       const s = r.pushManager && (await r.pushManager.getSubscription());
-      if (s) return { sub: s, kind: "worker" };
+      if (s) { workerScope = r.scope; return { sub: s, kind: "worker" }; }
     }
   }
   return null;
@@ -69,12 +73,22 @@ async function tellServer(sub, k) {
   const r = await fetch("/subscribe", { method: "POST", body: JSON.stringify({ kind: k, origin: location.origin, ua, standalone, sub: sub.toJSON() }) });
   subId = (await r.json()).id; kind = k;
 }
+function activated(reg) {
+  return new Promise((done, fail) => {
+    if (reg.active) return done();
+    const w = reg.installing || reg.waiting;
+    if (!w) return fail(new Error("the registration has no worker"));
+    w.addEventListener("statechange", () => { if (w.state === "activated") done(); else if (w.state === "redundant") fail(new Error("the worker was discarded")); });
+  });
+}
 async function subscribe(k) {
   const key = keyBytes(await (await fetch("/vapid")).text());
   let manager;
   if (k === "worker") {
-    const reg = await navigator.serviceWorker.register("/sw.js");
-    await navigator.serviceWorker.ready;
+    // `navigator.serviceWorker.ready` never settles when the scope holds no page, so wait on the worker itself.
+    const reg = await navigator.serviceWorker.register(workerPath, { updateViaCache: "none" });
+    await activated(reg);
+    workerScope = reg.scope;
     manager = reg.pushManager;
     if (!manager) throw new Error("no push here: this page is not running as a Home Screen web app");
   } else manager = window.pushManager;
@@ -131,7 +145,7 @@ let stateLine = "";
 function answers(list) { return list.map((a) => [a, "", () => { report({ ev: "answer", step: steps[at].id, answer: a, href: location.href }); go(at + 1); }]); }
 function go(n) { at = Math.max(0, Math.min(n, steps.length - 1)); localStorage.setItem("step", at); draw(); }
 async function doSubscribe(k) {
-  try { await subscribe(k); report({ ev: "subscribed-page", kind: k, workers: await workers() }); go(at + 1); }
+  try { await subscribe(k); report({ ev: "subscribed-page", kind: k, workers: await workers(), workerPath, workerScope, controlled: env().controlledByWorker }); go(at + 1); }
   catch (e) { say("subscribe failed: " + e); report({ ev: "subscribe-failed", kind: k, error: String(e) }); $("note").textContent = "Failed: " + e; }
 }
 function draw() {
@@ -162,6 +176,7 @@ if ("serviceWorker" in navigator)
     $("banner").style.display = "block";
     $("banner").textContent = "This is a browser tab. An iPhone gives notifications only to a Home Screen web app: use Share, Add to Home Screen, then open PushProbe from the Home Screen.";
   }
+  try { workerPath = await (await fetch("/mode")).text(); } catch (e) { say("mode lookup failed: " + e); }
   let found = null;
   try { found = await existing(); if (found) await tellServer(found.sub, found.kind); } catch (e) { say("lookup failed: " + e); }
   const e = env();

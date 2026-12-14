@@ -1,8 +1,8 @@
 // Throwaway service worker for the Web Push device probe. It shows what a
 // declarative payload declares and reports what it saw to the probe. The
 // reports are for measuring only: the decided worker makes no request.
-const VERSION = 2;
-const report = (o) => fetch("/report", { method: "POST", body: JSON.stringify({ who: "sw", v: VERSION, ...o }) }).catch(() => {});
+const VERSION = 4;
+const report = (o) => fetch("/report", { method: "POST", body: JSON.stringify({ who: "sw", v: VERSION, scope: self.registration.scope, ...o }) }).catch(() => {});
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
@@ -18,7 +18,7 @@ self.addEventListener("push", (e) => {
       await report({ ev: "push", shown: false, windows: seen });
       return;
     }
-    const n = msg && msg.web_push === 8030 ? msg.notification : { title: "Probe: not declarative", body: text.slice(0, 80) };
+    const n = msg && msg.web_push === 8030 ? msg.notification : msg && msg.probe === "show" ? msg : { title: "Probe: not declarative", body: text.slice(0, 80) };
     await self.registration.showNotification(n.title, { body: n.body, tag: n.tag, data: { navigate: n.navigate, ...(n.data || {}) } });
     const open = await self.registration.getNotifications();
     await report({ ev: "push", shown: true, title: n.title, tag: n.tag, windows: seen, openNotifications: open.map((x) => ({ title: x.title, body: x.body, tag: x.tag })) });

@@ -86,7 +86,8 @@ const subsPath = `${stateDir}/subs.json`;
 const subs: Sub[] = existsSync(subsPath) ? JSON.parse(readFileSync(subsPath, "utf8")) : [];
 const saveSubs = () => writeFileSync(subsPath, JSON.stringify(subs, null, 1), { mode: 0o600 });
 
-let sendSeq = 0;
+// PROBE_SEQ sets where the numbering starts, so a restarted probe does not reuse a fragment number.
+let sendSeq = Number(process.env.PROBE_SEQ ?? 0);
 async function sendPush(s: Sub, o: { payload: string; label: string; ttl?: number; urgency?: string; topic?: string }) {
   const n = ++sendSeq;
   const body = encrypt(Buffer.from(o.payload), unb64u(s.sub.keys.p256dh), unb64u(s.sub.keys.auth), 1024);
@@ -116,11 +117,18 @@ function payloadFor(kind: string, origin: string, n: number): { payload: string;
     case "attention-b": return { label: kind, payload: decl("laptop: build • cargo test", "Needs attention", "session-b") };
     case "fixed": return { label: kind, payload: decl("A session needs attention", "", "session-c") };
     case "elsewhere": return { label: kind, payload: JSON.stringify({ web_push: 8030, notification: { title: "Cross-origin navigate", body: "Tap: where does it open?", tag: "x", navigate: "https://example.com/#forged" } }) };
+    // Not declarative: the worker itself shows these, with the same tag, to measure replacement on that path.
+    case "shown-a": return { label: kind, payload: JSON.stringify({ probe: "show", title: "worker • npm run dev", body: "Needs attention", tag: "session-w", navigate: `${origin}/#n=${n}` }) };
+    case "shown-b": return { label: kind, payload: JSON.stringify({ probe: "show", title: "worker • npm run dev", body: "Succeeded", tag: "session-w", navigate: `${origin}/#n=${n}` }) };
     case "silent": return { label: kind, payload: JSON.stringify({ probe: "silent", n }) };
     default: return { label: "unknown", payload: decl("Probe", kind, "probe") };
   }
 }
 
+// The worker is registered from its own folder, which holds no page, as the
+// decision has it. PROBE_SCOPE=root registers it at the root instead, to tell
+// a failure of the folder scope from a failure of push.
+const workerPath = process.env.PROBE_SCOPE === "root" ? "/sw.js" : "/push/sw.js";
 const file = (name: string) => Bun.file(new URL(name, import.meta.url));
 // A 1x1 PNG, so the manifest has an icon to offer.
 const icon = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
@@ -140,7 +148,8 @@ Bun.serve({
     }
     log({ ev: "http", method: req.method, path: p + url.search, headers });
     if (p === "/") return new Response(file("page.html"), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
-    if (p === "/sw.js") return new Response(file("sw.js"), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } });
+    if (p === "/mode") return new Response(workerPath, { headers: { "cache-control": "no-store" } });
+    if (p === workerPath) return new Response(file("sw.js"), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" } });
     if (p === "/icon.png") return new Response(icon, { headers: { "content-type": "image/png" } });
     if (p === "/manifest.json")
       return Response.json({ name: "Push probe", short_name: "PushProbe", id: "/push-probe", display: "standalone", start_url: "/", icons: [{ src: "/icon.png", sizes: "1x1", type: "image/png" }] });
@@ -177,4 +186,4 @@ Bun.serve({
     return new Response("not found", { status: 404 });
   },
 });
-log({ ev: "listening", port, stateDir, vapidPublic: vapid.pub });
+log({ ev: "listening", port, stateDir, workerPath, vapidPublic: vapid.pub });
