@@ -5,7 +5,7 @@
 use climon2_core::config::{
     ConfigError, MonitorConfig,
     edit::{Change, Outcome, Request, apply},
-    view::{self, Shown},
+    view::{self, Form, Shown},
 };
 
 const FILE: &str = "/home/me/.climon2/config.toml";
@@ -82,8 +82,10 @@ fn defaults() -> String {
         file: FILE,
         path: None,
         shown: Shown::Defaults,
+        form: Form::Text,
+        held,
     };
-    view::render(&request, None).unwrap()
+    view::render(&request, None).unwrap().text
 }
 
 #[test]
