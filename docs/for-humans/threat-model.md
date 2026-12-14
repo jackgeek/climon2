@@ -5,7 +5,9 @@
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
 and amended for notifications by
-[Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927).
+[Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927)
+and
+[Decide what notifications promise where a device keeps the older one, and which push hosts are known](https://github.com/jackgeek/climon2/issues/1130).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -234,9 +236,16 @@ and recorded in
 - Each notification is encrypted to the receiving browser and padded to one
   size.
 - The address to send to comes from the browser. The web monitor sends only
-  over HTTPS to the push services' known hosts and to hosts the user lists,
-  never follows a redirect, and tells a web view only whether notifications
-  work.
+  over HTTPS and never follows a redirect. It sends only to a host under a
+  domain that Apple, Microsoft or Mozilla runs for push alone, to one of the
+  hosts Google's push service is known by, or to a host the user lists by
+  its exact name.
+- A browser whose push service is on any other host cannot turn notifications
+  on until the user lists that host. Nothing is sent there. The serving
+  machine names the host; a web view is told only whether notifications work.
+- A device may keep a session's older notification beside a newer one. The
+  web monitor asks for the older one to be replaced, and the device decides:
+  an iPhone keeps both.
 - A browser is sent notifications only while the address it was paired at is
   served, so a tap never opens an address that has passed to someone else.
 - The key that identifies the web monitor to push services, and each
@@ -246,7 +255,7 @@ and recorded in
   that only shows a notification and handles a tap. The script holds no
   credential, stores nothing and handles no page request.
 - When it starts, the web monitor states how many browsers have notifications
-  on and which companies it will contact.
+  on, which companies it will contact, and each host the user has listed.
 - A notification that the web monitor never sent can show any text and open
   any address on a tap. That is why [THR-16](#thr-16) gives a notification no
   authority.
