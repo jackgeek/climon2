@@ -88,15 +88,19 @@ pub fn render(request: &Request<'_>, text: Option<&[u8]>) -> Result<View, Failur
         request.held,
     )?;
     let chosen = chosen(request.path)?;
-    let text = match (request.form, chosen) {
-        (Form::Text, Chosen::Retired(retired)) => paged(vec![notice(retired, &found)], &found),
-        (Form::Text, chosen) => page(request, &found, shown(request, &found, chosen)),
-        (Form::Json, chosen) => json::object(request, &found, shown(request, &found, chosen)),
-    };
     Ok(View {
-        text,
+        text: written(request, &found, chosen),
         refused: found.refusal().is_some(),
     })
+}
+
+/// The view of `chosen`, written as `request` asks.
+fn written(request: &Request<'_>, found: &Found, chosen: Chosen) -> String {
+    match (request.form, chosen) {
+        (Form::Text, Chosen::Retired(retired)) => paged(vec![notice(retired, found)], found),
+        (Form::Text, chosen) => page(request, found, shown(request, found, chosen)),
+        (Form::Json, chosen) => json::object(request, found, shown(request, found, chosen)),
+    }
 }
 
 /// What `path` names, or why it names nothing.

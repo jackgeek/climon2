@@ -10,6 +10,7 @@ use climon2_core::{
         view::{self, Form, Request, Shown},
     },
     exit::CLIMON2_ERROR,
+    layout::HomeLayout,
 };
 use climon2_platform::home;
 
@@ -17,10 +18,7 @@ use climon2_platform::home;
 /// reads the file.
 pub fn run(shown: Shown, path: Option<&str>, form: Form) -> Result<u32, Error> {
     let home = home::named()?;
-    let source = match shown {
-        Shown::Defaults => None,
-        Shown::Every | Shown::Changed => Some(ConfigSource::read(&home).map_err(failed)?),
-    };
+    let source = read(&home, shown)?;
     let file = home.config().display().to_string();
     let request = Request {
         version: env!("CARGO_PKG_VERSION"),
@@ -34,6 +32,14 @@ pub fn run(shown: Shown, path: Option<&str>, form: Form) -> Result<u32, Error> {
     let view = view::render(&request, text)?;
     print!("{}", view.text);
     Ok([0, CLIMON2_ERROR][usize::from(view.refused)])
+}
+
+/// The home's `config.toml`, unless `--defaults` never reads it.
+fn read(home: &HomeLayout, shown: Shown) -> Result<Option<ConfigSource>, Error> {
+    match shown {
+        Shown::Defaults => Ok(None),
+        Shown::Every | Shown::Changed => ConfigSource::read(home).map(Some).map_err(failed),
+    }
 }
 
 fn failed(error: impl std::fmt::Display) -> Error {

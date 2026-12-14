@@ -63,10 +63,7 @@ pub(super) fn object(request: &Request<'_>, found: &Found, shown: Vec<&'static S
 }
 
 fn entry<'a>(setting: &'static Setting, found: &'a Found) -> Entry<'a> {
-    let default = match setting.default {
-        SettingDefault::Value(value) => serde_json::to_value(value).expect("a default is JSON"),
-        SettingDefault::Unset { .. } => Json::Null,
-    };
+    let default = default(setting);
     let fitted = found.fitted(setting.path);
     let (value, from) = match (found.value(setting), fitted) {
         (Some(value), _) => (json(value), "config.toml"),
@@ -82,6 +79,14 @@ fn entry<'a>(setting: &'static Setting, found: &'a Found) -> Entry<'a> {
         description: setting.description,
         error: found.invalid_reason(setting),
         fitted_to: fitted.map(|fitted| fitted.fits.as_str()),
+    }
+}
+
+/// `setting`'s default, or null when it has none.
+fn default(setting: &Setting) -> Json {
+    match setting.default {
+        SettingDefault::Value(value) => serde_json::to_value(value).expect("a default is JSON"),
+        SettingDefault::Unset { .. } => Json::Null,
     }
 }
 

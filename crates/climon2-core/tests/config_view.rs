@@ -552,6 +552,22 @@ palette = [\"P\", \"Ctrl+P\"]
 }
 
 #[test]
+fn a_retired_path_named_alone_still_says_why_the_file_is_refused() {
+    let shown = refusal(
+        Some("monitor.bell"),
+        "monitor.bell = 1\nscrollback.max_rows = 100001\n",
+    );
+    let expected = "\
+# monitor.bell is no longer used (since climon2 0.1.0; the monitor's \"Toggle bell\" command replaced it).
+# config.toml sets it, so it is ignored.
+
+# climon2: error: config.toml is invalid: scrollback.max_rows must be an integer from 0 to 100000
+# exec refuses this file.
+";
+    assert_eq!(shown, expected);
+}
+
+#[test]
 fn a_file_only_the_terminal_model_check_refuses_names_the_monitor_alone() {
     let text = "monitor.limits.memory.client_bytes = 16777216\n";
     let shown = refusal(None, text);
