@@ -116,6 +116,8 @@ You can also use one session at a time, in any terminal:
 | `c2 home` | `c2 h` | Show the climon2 home and the computer that owns it |
 | `c2 home release [--force]` | `c2 h release -f` | Let another computer claim the climon2 home |
 | `c2 config [--defaults \| --changed] [<path>]` | `c2 c -d` | Show every setting: your value, its default and what it does |
+| `c2 config set <path> <value>` | `c2 c set` | Change one setting that `config.toml` sets, keeping the rest of the file as you wrote it |
+| `c2 config unset <path>` | `c2 c unset` | Remove one setting from `config.toml`, so its default applies |
 
 Every option has a one-letter short form, such as `-k` for `--keep`. Run
 `c2 -h` for the full list, or `c2 -h <command>` for one command's.

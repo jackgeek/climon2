@@ -254,6 +254,7 @@ dependencies = [
  "strsim",
  "time",
  "toml",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
  "uuid",

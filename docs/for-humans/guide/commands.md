@@ -24,11 +24,13 @@ c2 config
 c2 config --defaults
 c2 config tui.theme
 c2 config --json
+c2 config set scrollback.max_rows 50000
+c2 config unset scrollback.max_rows
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
 `c2 monitor` also takes verbs, most with a shortcut of their own, and
-`c2 home` takes one. Options come before what the command works on:
+`c2 home` and `c2 config` take verbs without one. Options come before what the command works on:
 
 | Command | Shortcut | Options and arguments |
 | --- | --- | --- |
@@ -47,6 +49,8 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
+| `config set` | none | `<path> <value>` |
+| `config unset` | none | `<path>` |
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).
@@ -471,9 +475,9 @@ max_rows = 50000
   `"default"`, or `"fitted"` for a limit that moved, which also has
   `fitted_to`. A setting with a mistake has its `error`.
 
-`c2 config` reads the file and changes nothing. It works without a climon2
-home, creates neither the home nor the file, and needs no `--force` on a home
-another computer owns.
+Without a verb, `c2 config` reads the file and changes nothing. It works
+without a climon2 home, creates neither the home nor the file, and needs no
+`--force` on a home another computer owns.
 
 ### A file with mistakes
 
@@ -498,6 +502,63 @@ Some mistakes are between settings, such as limits that do not fit together
 or two commands on one key: no single setting is marked, and the error at
 the end names them. A file that is not TOML shows nothing but its error and
 a reminder that `c2 config --defaults` still works.
+
+### Changing a setting
+
+`c2 config set` changes one setting that your `config.toml` already sets, and
+`c2 config unset` removes one, so that its default applies again. Nothing else
+in climon2 ever changes the file.
+
+```sh
+c2 config set scrollback.max_rows 50000
+c2 config set client.escape_prefix Ctrl+A
+c2 config set tui.theme.status.running '{ color = "blue", inverted = true }'
+c2 config set tui.keys.bindings.clipboard.copy Ctrl+Y
+c2 config unset scrollback.max_rows
+```
+
+```text
+scrollback.max_rows = 50000 in /home/me/.climon2/config.toml (was 20000)
+Programs already running keep the value they started with.
+```
+
+- **The value.** Type a text value as it is, with no quotes. A number, `true`
+  or `false` is written as in the file, and a style as one inline table in
+  quotes for the shell. `tui.keys.bindings.<command ID>` takes one key, or a
+  list of up to two such as `'["Ctrl+Y", "Ctrl+U"]'`.
+- **What stays.** `set` replaces only the value's own text. Your comments,
+  the order of your lines, your spacing and your line endings stay as they
+  are, and so does a comment on the same line. `unset` removes the setting's
+  line with any comment on that line; comment lines above it stay, and so
+  does a table header left with nothing under it.
+- **A setting your file does not set.** `set` refuses it for now: add the
+  line by hand. `unset` says that the file does not set it, with the default
+  that applies, and exits 0.
+- **What is refused.** A name that is no setting; a value the setting cannot
+  hold; and a change after which a file that every command accepts would be
+  refused by one, such as a limit set below another limit your file sets.
+  `set` refuses a setting climon2 no longer uses and names what replaced it,
+  while `unset` removes one. `tui.status_bar.items` is more than one line, so
+  both verbs refuse it; so does `unset` for a setting written inside an
+  inline table, and both for a style written as a table under its own header.
+  Edit the file by hand for these. A refusal exits 125 and leaves the file
+  untouched.
+- **A file that is already invalid.** `set` still writes a value that is
+  valid on its own, so it can repair the file, and then prints what is still
+  wrong. A file that is not TOML is refused.
+- **A limit that moved.** When the change moves a limit your file leaves out,
+  a line names that limit and the value now in use.
+- **Setting the value the file already has** writes nothing and says so.
+
+The new file is written beside the old one and swapped in whole, so a failure
+part way leaves the old file as it was; a failed write exits 125. The file
+keeps its permissions, and a file you are not allowed to write is refused.
+When `config.toml` is a symbolic link, the file it points at is changed and
+the link stays. Two `c2 config set` commands at the same moment can lose one
+of the two changes.
+
+Like `c2 config`, the two verbs need no `--force` on a home another computer
+owns, and leave nothing else in the climon2 home.
 
 ## On Windows
 

@@ -241,7 +241,7 @@ fn listed(title: &str, rows: Vec<(String, Option<String>)>) -> Vec<String> {
 }
 
 /// Since which release a setting is retired, and what replaced it.
-fn since(retired: &Retired) -> String {
+pub(super) fn since(retired: &Retired) -> String {
     let release = format!("since climon2 {}", retired.retired_in);
     match retired.replaced_by {
         Some(Replacement::Setting(text) | Replacement::Text(text)) => {
@@ -281,7 +281,7 @@ fn refused(found: &Found) -> Vec<String> {
 
 /// The refusal of a path that is no setting and no table, with the
 /// nearest that is, if one is close.
-fn not_a_setting(path: &str) -> String {
+pub(super) fn not_a_setting(path: &str) -> String {
     let mut tables: Vec<&str> = Vec::new();
     for setting in registry::settings() {
         let mut rest = setting.path;
@@ -304,4 +304,10 @@ fn nearest<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {
         .filter(|(distance, _)| *distance <= most)
         .min_by_key(|(distance, _)| *distance)
         .map(|(_, candidate)| candidate)
+}
+
+/// A default as `config.toml` writes it, for `c2 config set` and `unset`
+/// (#1058).
+pub(super) fn default_text(default: registry::Value) -> String {
+    text::written(default)
 }

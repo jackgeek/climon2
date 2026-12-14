@@ -3,6 +3,8 @@
 //! environment's climon2 home holds and changes nothing: it runs no home
 //! owner check, and creates neither the home nor its log. A file some
 //! command would refuse is still shown, and exits 125.
+pub mod change;
+
 use crate::Error;
 use climon2_core::{
     config::{

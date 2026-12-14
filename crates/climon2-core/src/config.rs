@@ -3,6 +3,7 @@
 //! malformed wherever they are; then serde reads operation-specific structs
 //! from it, so attach never validates scrollback it ignores. An invalid
 //! setting is reported by its full dotted path.
+pub mod edit;
 mod limits;
 pub mod registry;
 pub mod tui;

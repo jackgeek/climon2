@@ -1,0 +1,235 @@
+//! `c2 config set` and `c2 config unset` (#1058; resolution #1037): one
+//! change to one setting of a `config.toml`, as a pure function from the
+//! file's text to its new text or a refusal. The caller reads the file and
+//! writes what comes back.
+//!
+//! The setting is found by the byte spans of the read-only `toml_edit`
+//! document and the source text itself is changed there, so every other
+//! byte stays: comments, order, CRLF endings, a byte order mark, a missing
+//! final newline. An edited document is never printed (#965). The new text
+//! is parsed again before it is returned: the setting must hold the value
+//! asked for, or be gone, and every other value must be as it was.
+//!
+//! A change that would turn a file every command accepts into one some
+//! command refuses is refused. A file already refused is changed when the
+//! value is right on its own, so `set` can repair it.
+//!
+//! Only a setting the file already sets is changed here: adding one, and
+//! creating the file, are refused until #1059.
+mod reads;
+mod splice;
+mod target;
+
+use super::{Fitted, document};
+pub use reads::Held;
+use reads::Reads;
+use splice::Place;
+use target::Target;
+use toml::{Table, Value};
+
+/// What to do to one setting.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Change {
+    /// Give it this value, written as the command line takes it.
+    Set(String),
+    /// Remove it, so its default applies.
+    Unset,
+}
+
+/// One `c2 config set` or `c2 config unset`.
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    /// Where `config.toml` is, as the messages name it.
+    pub file: &'a str,
+    /// The setting's full path.
+    pub path: &'a str,
+    pub change: &'a Change,
+    /// The monitor's terminal model check, which only the monitor library
+    /// can make.
+    pub held: Held,
+}
+
+/// What a change that was not refused does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Outcome {
+    /// The file's new text, or `None` when nothing is to be written.
+    pub text: Option<String>,
+    /// What to tell the user, a line each.
+    pub lines: Vec<String>,
+}
+
+const REMINDER: &str = "Programs already running keep the value they started with.";
+
+/// What `request` does to the file `text` (`None` when there is none), or
+/// why it is refused. A refusal writes nothing.
+pub fn apply(request: &Request<'_>, text: Option<&[u8]>) -> Result<Outcome, String> {
+    let target = target::of(request.path, request.file)?;
+    let wanted = match request.change {
+        Change::Set(argument) => Some(target.value(request.path, argument)?),
+        Change::Unset => None,
+    };
+    let text = text.unwrap_or_default();
+    let before = document(text).map_err(|error| error.to_string())?;
+    let edit = Edit {
+        request,
+        target: &target,
+        wanted: wanted.as_ref(),
+        source: std::str::from_utf8(text).unwrap_or_default(),
+    };
+    match splice::lookup(&before, &target.keys) {
+        Some(old) => edit.changed(&before, old),
+        None => edit.absent(),
+    }
+}
+
+/// One change to a file that is TOML.
+struct Edit<'a> {
+    request: &'a Request<'a>,
+    target: &'a Target,
+    /// The value to set, or `None` to remove the setting.
+    wanted: Option<&'a Value>,
+    source: &'a str,
+}
+
+impl Edit<'_> {
+    /// The file does not set the setting: `unset` says so, and `set`
+    /// cannot add it yet.
+    fn absent(&self) -> Result<Outcome, String> {
+        let Request { file, path, .. } = self.request;
+        if self.wanted.is_some() {
+            return Err(format!(
+                "{file} does not set {path}, and `c2 config set` can only change a setting \
+                 the file already sets. Add it to the file by hand."
+            ));
+        }
+        let fitted = reads::read(self.source.as_bytes(), self.request.held).fitted;
+        let fitted: Vec<&Fitted> = fitted.iter().filter(|f| f.path == **path).collect();
+        let mut lines = vec![format!("{file} does not set {path}{}", self.tail(&fitted))];
+        lines.extend(fitted.into_iter().map(now));
+        Ok(Outcome { text: None, lines })
+    }
+
+    /// The file sets the setting to `old`: the new text, checked, unless
+    /// it already holds the value asked for.
+    fn changed(&self, before: &Table, old: &Value) -> Result<Outcome, String> {
+        let Request { file, path, .. } = self.request;
+        if self.wanted == Some(old) {
+            let line = format!("{path} is already {old} in {file}; nothing written.");
+            return Ok(Outcome {
+                text: None,
+                lines: vec![line],
+            });
+        }
+        let place = splice::locate(self.source, &self.target.keys).ok_or_else(|| {
+            format!(
+                "{path} is written as a table of its own in {file}, so `c2 config` cannot \
+                 change it. Edit the file by hand."
+            )
+        })?;
+        let text = self.spliced(&place, old)?;
+        splice::check(before, &text, &self.target.keys, self.wanted).ok_or_else(|| {
+            format!(
+                "changing {path} would change more of {file} than that, so nothing was \
+                 written. Edit the file by hand."
+            )
+        })?;
+        self.judged(text, old)
+    }
+
+    /// The source with the value at `place` replaced, or its line removed.
+    fn spliced(&self, place: &Place, old: &Value) -> Result<String, String> {
+        let Request { file, path, .. } = self.request;
+        match self.wanted {
+            Some(value) => Ok(splice::replaced(self.source, place, &value.to_string())),
+            None => splice::removed(self.source, place).ok_or_else(|| {
+                let key = self.target.keys.last().map_or("", String::as_str);
+                format!(
+                    "{path} is inside an inline table in {file}, so `c2 config unset` cannot \
+                     remove it. Remove `{key} = {old}` from that table by hand."
+                )
+            }),
+        }
+    }
+
+    /// The outcome of writing `text`, unless the change must be refused:
+    /// a file every read accepted would be refused by one, or a file
+    /// already refused would be given a value wrong on its own.
+    fn judged(&self, text: String, old: &Value) -> Result<Outcome, String> {
+        let held = self.request.held;
+        let before = reads::read(self.source.as_bytes(), held);
+        let after = reads::read(text.as_bytes(), held);
+        if let Some(error) = self.refusal(&before, &after) {
+            return Err(self.refused(&error));
+        }
+        let mut lines = vec![self.headline(old, &after), REMINDER.to_owned()];
+        lines.extend(moved(self.request.path, &before, &after));
+        let file = self.request.file;
+        let wrong = after.errors.iter();
+        lines.extend(wrong.map(|error| format!("Still wrong in {file}: {error}")));
+        Ok(Outcome {
+            text: Some(text),
+            lines,
+        })
+    }
+
+    /// Why the change is not written, if it is not.
+    fn refusal(&self, before: &Reads, after: &Reads) -> Option<String> {
+        let first = after.errors.first()?;
+        if before.errors.is_empty() {
+            return Some(first.clone());
+        }
+        let alone = splice::only(&self.target.keys, self.wanted?);
+        let alone = reads::read(alone.as_bytes(), self.request.held);
+        alone.errors.into_iter().next()
+    }
+
+    fn refused(&self, error: &str) -> String {
+        let path = self.request.path;
+        match self.wanted {
+            Some(value) => format!("{path} cannot be {value}: {error}"),
+            None => format!("{path} cannot be removed: {error}"),
+        }
+    }
+
+    /// The line that says what changed.
+    fn headline(&self, old: &Value, after: &Reads) -> String {
+        let Request { file, path, .. } = self.request;
+        match self.wanted {
+            Some(value) => format!("{path} = {value} in {file} (was {old})"),
+            None => {
+                let fitted: Vec<&Fitted> =
+                    after.fitted.iter().filter(|f| f.path == **path).collect();
+                format!("{path} removed from {file}{}", self.tail(&fitted))
+            }
+        }
+    }
+
+    /// How a sentence about the setting being unset ends: with what
+    /// applies instead, unless a line about `fitted`, the value it gave
+    /// way to, follows.
+    fn tail(&self, fitted: &[&Fitted]) -> &str {
+        if fitted.is_empty() {
+            &self.target.tail
+        } else {
+            "."
+        }
+    }
+}
+
+/// A line for each limit the file leaves unset that the change moved:
+/// the value now in use, or that it is back at its default. A limit that
+/// was itself set to a value says so in the headline.
+fn moved(path: &str, before: &Reads, after: &Reads) -> Vec<String> {
+    let now_fitted = after.fitted.iter().filter(|f| !before.fitted.contains(f));
+    let back = before
+        .fitted
+        .iter()
+        .filter(|was| was.path != path && !after.fitted.iter().any(|f| f.path == was.path));
+    let back = back.map(|was| format!("{} is back at its default.", was.path));
+    now_fitted.map(now).chain(back).collect()
+}
+
+fn now(fitted: &Fitted) -> String {
+    let Fitted { path, value, fits } = fitted;
+    format!("{path} is in use at {value}, to fit {fits}.")
+}
