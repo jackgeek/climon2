@@ -1,14 +1,14 @@
 //! CLI argument data without terminal, process or environment access.
 use crate::{
-    lifetime::Start, monitor::MonitorArgs, relay::RelayArgs, selector::Selector,
-    session::NestedStart,
+    config::view::Shown, lifetime::Start, monitor::MonitorArgs, relay::RelayArgs,
+    selector::Selector, session::NestedStart,
 };
 use std::{ffi::OsString, fmt, iter::Peekable, vec};
 
 pub mod flags;
 mod help;
 
-use flags::{DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, Reach};
+use flags::{CHANGED, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, Reach};
 pub use help::{Problem, Usage, help};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -37,6 +37,12 @@ pub enum CliArgs {
     /// `--force` releases it while it holds sessions, this host's or another's.
     HomeRelease {
         force: bool,
+    },
+    /// `config`: every setting, or those under `path`, as `shown` says
+    /// (#1055). It only reads `config.toml`.
+    Config {
+        shown: Shown,
+        path: Option<String>,
     },
     /// A command the home owner check can refuse, given `--force` as its first
     /// argument: a home another host owns, or whose owner record cannot be read,
@@ -211,7 +217,7 @@ fn no_verbs() -> Vec<&'static Syntax> {
 }
 
 /// Every command, in usage order.
-static SUBCOMMANDS: [Subcommand; 7] = [
+static SUBCOMMANDS: [Subcommand; 8] = [
     Subcommand {
         syntax: Syntax {
             name: "exec",
@@ -302,6 +308,19 @@ static SUBCOMMANDS: [Subcommand; 7] = [
         forcible: false,
         reach: Reach::Anywhere,
         verbs: || vec![&RELEASE],
+    },
+    Subcommand {
+        syntax: Syntax {
+            name: "config",
+            shortcut: "c",
+            operands: "[<path>]",
+            summary: "Show every setting: its value, its default and what it does",
+            flags: &[DEFAULTS, CHANGED],
+        },
+        parse: parse_config,
+        forcible: false,
+        reach: Reach::Anywhere,
+        verbs: no_verbs,
     },
 ];
 
@@ -474,6 +493,27 @@ fn parse_home(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
         Some((action, flags)) if action == RELEASE.name => parse_release(flags),
         Some(_) => Err(UsageError),
     }
+}
+
+/// `config` takes `--defaults` or `--changed`, not both, and at most one
+/// table or setting, in any order.
+fn parse_config(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
+    let (flags, operands): (Vec<_>, Vec<_>) = arguments
+        .into_iter()
+        .partition(|argument| argument == DEFAULTS.long || argument == CHANGED.long);
+    let given = |flag: Flag| flags.iter().any(|argument| argument == flag.long);
+    let shown = match (given(DEFAULTS), given(CHANGED)) {
+        (true, true) => return Err(UsageError),
+        (true, false) => Shown::Defaults,
+        (false, true) => Shown::Changed,
+        (false, false) => Shown::Every,
+    };
+    let path = match operands.as_slice() {
+        [] => None,
+        [path] => Some(path.to_str().ok_or(UsageError)?.to_owned()),
+        _ => return Err(UsageError),
+    };
+    Ok(CliArgs::Config { shown, path })
 }
 
 fn parse_release(flags: &[OsString]) -> Result<CliArgs, UsageError> {

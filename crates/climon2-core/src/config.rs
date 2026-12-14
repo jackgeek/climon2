@@ -6,6 +6,7 @@
 mod limits;
 pub mod registry;
 pub mod tui;
+pub mod view;
 
 use crate::{
     keys::{ClientSettings, ControlKey, TakeControlKey},
@@ -276,6 +277,11 @@ impl ConfigSource {
 
     pub fn relay(&self) -> Result<RelayConfig, ConfigError> {
         self.parse(RelayConfig::parse)
+    }
+
+    /// The file's bytes, or `None` when there is no file.
+    pub fn text(&self) -> Option<&[u8]> {
+        self.0.as_deref()
     }
 
     /// A missing file reads as an empty one: every setting its default.

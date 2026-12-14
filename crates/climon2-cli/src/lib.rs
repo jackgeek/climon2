@@ -2,6 +2,7 @@
 
 mod attach;
 mod client;
+mod config;
 mod exec;
 mod kill;
 pub mod list;
@@ -40,6 +41,9 @@ pub use climon2_core::failure::Failure as Error;
 /// version's monitor and relay.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let (arguments, force) = parsed(arguments)?.unforced();
+    if let CliArgs::Config { shown, path } = &arguments {
+        return config::run(*shown, path.as_deref());
+    }
     if let Some(action) = home_command(&arguments) {
         return unowned(|home, _, _| ownership::run(home, action));
     }
