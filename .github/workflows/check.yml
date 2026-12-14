@@ -604,7 +604,8 @@ jobs:
       # The install tests run `cargo xtask install`, which builds the same
       # release files the next step zips.
       - name: Test the PE checks and the dist code
-        run: cargo test --locked -p xtask --bin xtask --no-fail-fast -- pe:: dist::
+        run: |
+          cargo test --locked -p xtask --bin xtask --no-fail-fast -- pe:: dist::
       # Runs even after the step above failed, so one run shows every failure (#1103).
       - name: Test the Windows dist and install and this job
         if: ${{ !cancelled() }}
