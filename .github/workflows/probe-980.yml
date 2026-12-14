@@ -1,4 +1,4 @@
-# Temporary: measurement 14 of issue #980. Removed in the branch's last commit.
+# Temporary: the standard-user repeat of issue #980. Removed in the branch's last commit.
 name: Probe 980
 on:
   push:
@@ -6,32 +6,39 @@ on:
 permissions:
   contents: read
 jobs:
-  pathwalk:
-    runs-on: windows-2025
+  standard-user:
+    runs-on: [self-hosted, Windows, X64, climon2-quality]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Build the probe
         working-directory: probes/windows-script-interpreter
-        run: cargo build --release
-      - name: Walk PATH and start what it finds
+        run: cargo build --release -j 4
+      - name: Run it as the standard-user test account
         shell: pwsh
         working-directory: probes/windows-script-interpreter
         run: |
-          $env:PATH -split ';' | Set-Content process-path.txt
-          ./scripts/pathwalk.ps1 -Install hosted-windows-2025
-          Move-Item process-path.txt results/hosted-windows-2025/
-          cmd /c ver > results/hosted-windows-2025/env.txt
-          Get-AppxPackage Microsoft.DesktopAppInstaller | ForEach-Object { "App Installer $($_.Version)" } >> results/hosted-windows-2025/env.txt
-          foreach ($name in 'python', 'python3', 'py', 'node') {
-            $hit = Get-Command "$name.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            "$name -> $($hit.Source)" >> results/hosted-windows-2025/env.txt
-            if ($hit) {
-              $kind = if ($name -eq 'node') { 'node' } else { 'python' }
-              ./scripts/measure.ps1 -Install hosted-windows-2025 -Label $name -Exe $hit.Source -Kind $kind
-            }
-          }
-          Get-Content results/hosted-windows-2025/env.txt
+          if (-not $env:CLIMON2_SECOND_ACCOUNT) { throw 'the runner has no second account' }
+          $copy = 'C:\Users\Public\climon2-probe-980'
+          Remove-Item $copy -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force "$copy\target\release" | Out-Null
+          Copy-Item scripts $copy -Recurse
+          Copy-Item target\release\scriptprobe.exe "$copy\target\release\"
+          icacls $copy /grant "$($env:CLIMON2_SECOND_ACCOUNT):(OI)(CI)M" | Out-Null
+          $secure = ConvertTo-SecureString $env:CLIMON2_SECOND_ACCOUNT_PASSWORD -AsPlainText -Force
+          $credential = [pscredential]::new("$env:COMPUTERNAME\$($env:CLIMON2_SECOND_ACCOUNT)", $secure)
+          $process = Start-Process pwsh -Credential $credential -LoadUserProfile -WorkingDirectory $copy -PassThru -Wait `
+              -RedirectStandardOutput "$copy\out.txt" -RedirectStandardError "$copy\err.txt" `
+              -ArgumentList '-NoProfile', '-NonInteractive', '-File', "$copy\scripts\as-standard-user.ps1"
+          "exit code $($process.ExitCode)"
+          Get-Content "$copy\out.txt", "$copy\err.txt" -ErrorAction SilentlyContinue | Select-Object -First 40
+          New-Item -ItemType Directory -Force results\standard-user | Out-Null
+          Copy-Item "$copy\results\standard-user\*" results\standard-user\ -ErrorAction SilentlyContinue
+          "runner account: $(whoami); session: $((Get-Process -Id $PID).SessionId)" >> results\standard-user\env.txt
+          Get-Content results\standard-user\env.txt
+          Remove-Item $copy -Recurse -Force -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: hosted-windows-2025
-          path: probes/windows-script-interpreter/results/hosted-windows-2025
+          name: standard-user
+          path: probes/windows-script-interpreter/results/standard-user
