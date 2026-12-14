@@ -73,10 +73,7 @@ pub fn apply(request: &Request<'_>, text: Option<&[u8]>) -> Result<Outcome, Stri
         wanted: wanted.as_ref(),
         source: std::str::from_utf8(text).unwrap_or_default(),
     };
-    match splice::lookup(&before, &target.keys) {
-        Some(old) => edit.changed(&before, old),
-        None => edit.absent(),
-    }
+    edit.made(&before)
 }
 
 /// The value `request` sets, or `None` when it removes the setting.
@@ -97,6 +94,14 @@ struct Edit<'a> {
 }
 
 impl Edit<'_> {
+    /// The change to a file that holds `before`.
+    fn made(&self, before: &Table) -> Result<Outcome, String> {
+        match splice::lookup(before, &self.target.keys) {
+            Some(old) => self.changed(before, old),
+            None => self.absent(),
+        }
+    }
+
     /// The file does not set the setting: `unset` says so, and `set`
     /// cannot add it yet.
     fn absent(&self) -> Result<Outcome, String> {

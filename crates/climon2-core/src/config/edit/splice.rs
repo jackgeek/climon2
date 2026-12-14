@@ -4,7 +4,7 @@
 //! `toml_edit` document; no document is ever printed (#965).
 use std::ops::Range;
 use toml::{Table, Value};
-use toml_edit::Document;
+use toml_edit::{Document, Item};
 
 /// Where a setting is written in the source text.
 #[derive(Debug)]
@@ -31,20 +31,22 @@ pub(super) fn lookup<'a>(table: &'a Table, keys: &[String]) -> Option<&'a Value>
 /// value there, as a table under its own header is not.
 pub(super) fn locate(source: &str, keys: &[String]) -> Option<Place> {
     let document = Document::parse(source).ok()?;
-    let mut item = document.as_item();
-    let mut key = None;
-    let mut inline = false;
+    let (key, item, inline) = descend(document.as_item(), keys)?;
+    let value = item.as_value().and_then(toml_edit::Value::span)?;
+    Some(Place { key, value, inline })
+}
+
+/// What `keys` lead to from `top`: the last key's bytes, what it holds,
+/// and whether an inline table was passed on the way.
+fn descend<'a>(top: &'a Item, keys: &[String]) -> Option<(Range<usize>, &'a Item, bool)> {
+    let mut at = (None, top, false);
     for name in keys {
-        inline |= item.is_inline_table();
-        let (found, inner) = item.as_table_like()?.get_key_value(name)?;
-        key = found.span();
-        item = inner;
+        let (_, item, inline) = at;
+        let (key, inner) = item.as_table_like()?.get_key_value(name)?;
+        at = (key.span(), inner, inline | item.is_inline_table());
     }
-    Some(Place {
-        key: key?,
-        value: item.as_value()?.span()?,
-        inline,
-    })
+    let (key, item, inline) = at;
+    Some((key?, item, inline))
 }
 
 /// `source` with the value at `place` written as `value`.
@@ -96,17 +98,16 @@ pub(super) fn check(
 /// Sets `keys` in `table` to `value`, or removes it and each table that
 /// leaves empty.
 fn put(table: &mut Table, keys: &[String], value: Option<&Value>) {
-    if let [key, rest @ ..] = keys {
-        match table.get_mut(key) {
-            Some(Value::Table(inner)) if !rest.is_empty() => {
-                put(inner, rest, value);
-                if inner.is_empty() {
-                    table.remove(key);
-                }
+    let keys = keys.split_first().into_iter();
+    keys.for_each(|(key, rest)| match table.get_mut(key) {
+        Some(Value::Table(inner)) if !rest.is_empty() => {
+            put(inner, rest, value);
+            if inner.is_empty() {
+                table.remove(key);
             }
-            _ => leaf(table, key, value),
         }
-    }
+        _ => leaf(table, key, value),
+    });
 }
 
 fn leaf(table: &mut Table, key: &str, value: Option<&Value>) {

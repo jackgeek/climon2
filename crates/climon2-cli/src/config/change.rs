@@ -42,10 +42,14 @@ pub fn run(path: &str, change: &Change) -> Result<u32, Error> {
     let text = found.as_ref().map(|(_, text)| text.as_slice());
     let outcome = edit::apply(&request, text).map_err(failed)?;
     let target = found.as_ref().map(|(target, _)| target);
-    if let Some((text, target)) = outcome.text.as_ref().zip(target) {
-        replace(target, text.as_bytes(), |from, to| fs::rename(from, to))
-            .map_err(|error| failed(format!("cannot write {file}: {error}")))?;
-    }
+    let written = outcome
+        .text
+        .as_ref()
+        .zip(target)
+        .map_or(Ok(()), |(text, target)| {
+            replace(target, text.as_bytes(), |from, to| fs::rename(from, to))
+        });
+    written.map_err(|error| failed(format!("cannot write {file}: {error}")))?;
     outcome.lines.iter().for_each(|line| println!("{line}"));
     Ok(0)
 }
