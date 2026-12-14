@@ -20,6 +20,7 @@ pub mod give_up;
 mod hello;
 pub mod hook_clock;
 mod input;
+pub mod invitation;
 #[cfg(unix)]
 mod isolation;
 mod output;
