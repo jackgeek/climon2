@@ -545,9 +545,9 @@ Programs already running keep the value they started with.
     there with a dotted key, as `# margin.rows = 1` is under `[tui.toast]` in
     a saved `c2 config --defaults`. The new line goes directly below that
     comment, with the same dotted key.
-  - **Otherwise, when the table has no header,** a blank line, the header and the
-    setting are added at the end of the file, with the file's own line endings. A
-    last line with no line ending is given one first.
+  - **Otherwise, when the table has no header,** a blank line, the header
+    and the setting are added at the end of the file, with the file's own
+    line endings. A last line with no line ending is given one first.
   - **You wrote the table with dotted keys or as an inline table.** `set`
     refuses, and prints the line to add by hand.
 

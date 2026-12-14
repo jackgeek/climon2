@@ -48,12 +48,11 @@ pub fn run(path: &str, change: &Change) -> Result<u32, Error> {
     };
     let text = found.as_ref().map(|(_, text)| text.as_slice());
     let outcome = edit::apply(&request, text).map_err(failed)?;
-    let text = outcome.text.as_ref().map(String::as_bytes);
-    let written = match (text, &found) {
-        (Some(text), Some((target, _))) => replace(target, text, |from, to| fs::rename(from, to)),
-        (Some(text), None) => create(&home, text, |from, to| fs::hard_link(from, to)),
-        (None, _) => Ok(()),
-    };
+    let target = found.as_ref().map(|(target, _)| target.as_path());
+    let written = outcome
+        .text
+        .as_ref()
+        .map_or(Ok(()), |text| store(&home, target, text.as_bytes()));
     written.map_err(|error| failed(format!("cannot write {file}: {error}")))?;
     outcome.lines.iter().for_each(|line| println!("{line}"));
     Ok(0)
@@ -70,6 +69,15 @@ fn read(link: &Path) -> io::Result<Option<(PathBuf, Vec<u8>)>> {
         Ok(found) => Ok(Some(found)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+/// Puts `bytes` in the `config.toml` of `home`: over the file `target`
+/// it was read from, or as a new file when there was none.
+fn store(home: &HomeLayout, target: Option<&Path>, bytes: &[u8]) -> io::Result<()> {
+    match target {
+        Some(target) => replace(target, bytes, |from, to| fs::rename(from, to)),
+        None => create(home, bytes, |from, to| fs::hard_link(from, to)),
     }
 }
 
