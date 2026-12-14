@@ -1579,7 +1579,7 @@ pub fn tooling_probe(root: &Path) -> io::Result<()> {
     run(coverage
         .cargo()
         .env("CLIMON2_MUTATION_OBSERVATIONS", &observations)
-        .args(["test", "--workspace", "--locked"]))?;
+        .args(["test", "--workspace", "--locked", "--no-fail-fast"]))?;
     let report = workspace.join("target/coverage/rust/lcov.info");
     fs::create_dir_all(report.parent().unwrap())?;
     let export = || coverage.report(&report);

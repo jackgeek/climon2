@@ -161,7 +161,8 @@ impl Coverage {
 
     /// The tests of `selection` in this session, run by `runner`, a command that takes
     /// `cargo test`'s arguments (`quality::cargo_test`). Their profile is written at exit
-    /// where the selection is self-contained.
+    /// where the selection is self-contained. Every test program runs even after one
+    /// fails, so one gate run reports every failure (#1103).
     pub(crate) fn test(&self, runner: Command, selection: &[&str]) -> Command {
         let mut command = self.instrumented(runner);
         if self_contained(selection) {
@@ -170,7 +171,7 @@ impl Coverage {
                 Path::new(self.profile()).with_file_name(AT_EXIT),
             );
         }
-        command.args(selection).arg("--locked");
+        command.args(selection).args(["--locked", "--no-fail-fast"]);
         command
     }
 
@@ -257,7 +258,7 @@ mod tests {
             let arguments: Vec<_> = command.get_args().collect();
             let mut expected = vec!["test"];
             expected.extend(selection);
-            expected.push("--locked");
+            expected.extend(["--locked", "--no-fail-fast"]);
             assert_eq!(arguments, expected);
         }
     }
