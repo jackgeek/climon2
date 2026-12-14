@@ -1,0 +1,26 @@
+Welcome to dev tunnels!
+CLI version: 1.0.2214+1f0bfebb14
+
+By using the software, you agree to
+  - the dev tunnels License Terms: https://aka.ms/devtunnels/tos
+  - the Microsoft Privacy Statement: https://privacy.microsoft.com/privacystatement
+
+Report issues on GitHub: https://aka.ms/devtunnels/issues
+Use 'devtunnel --help' to see available commands or visit: https://aka.ms/devtunnels/docs
+
+Tunnel ID             : climon2-probe-976.eun1
+Description           : 
+Labels                : 
+Access control        : {}
+Host connections      : 0
+Client connections    : 0
+Current upload rate   : 0 MB/s (limit: 20 MB/s)
+Current download rate : 0 MB/s (limit: 20 MB/s)
+Tunnel Expiration     : 30 days
+
+Set default tunnel to climon2-probe-976.eun1.
+Tunnel ID             : climon2-probe-976.eun1
+Port Number           : 18080
+Protocol              : auto
+Access control        : {}
+Client connections    : 0

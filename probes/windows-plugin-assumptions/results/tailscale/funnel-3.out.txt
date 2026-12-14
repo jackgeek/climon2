@@ -1,6 +1,6 @@
+Available on the internet:
 
-Funnel is not enabled on your tailnet.
-To enable, visit:
+https://win-a751f7in4ja.tail79b1b9.ts.net:8443/
+|-- proxy http://127.0.0.1:18080
 
-         https://login.tailscale.com/f/funnel?node=n9i7GG3Q3P11CNTRL
-
+Press Ctrl+C to exit.

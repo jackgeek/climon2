@@ -27,14 +27,4 @@ foreach ($build in @(@('winget', "$links\ngrok.exe"), @('store', "$apps\ngrok.ex
 foreach ($round in 1..3) {
     Run "devtunnel-host-$round" $dt 'host climon2-probe-976' 'Ready to accept connections' @($dt, 'show', 'climon2-probe-976')
 }
-# connect needs a running host: one host held by a first probe while a second stops the connect.
-$hostRun = Start-Process $probe -ArgumentList @('run', '--end', 'job', '--timeout', '120', '--', '--scenario', 'provider', '--exe', $dt,
-    '--cmd', "`"$dt`" host climon2-probe-976", '--log', (Join-Path $out 'devtunnel-host-for-connect'), '--wait-ms', '60000', '--stop', 'break') `
-    -RedirectStandardOutput (Join-Path $out 'devtunnel-host-for-connect.jsonl') -PassThru -NoNewWindow
-Start-Sleep -Seconds 15
-foreach ($round in 1..3) {
-    Run "devtunnel-connect-$round" $dt 'connect climon2-probe-976' 'Ready to accept connections' @($dt, 'show', 'climon2-probe-976')
-}
-$hostRun.WaitForExit()
-& $dt show climon2-probe-976 *> (Join-Path $out 'devtunnel-after.txt')
-& $dt delete climon2-probe-976 -f *>> (Join-Path $out 'devtunnel-after.txt')
+# `devtunnel connect` is measured by providers-connect.ps1, which also deletes the tunnel.

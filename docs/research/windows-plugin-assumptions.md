@@ -9,14 +9,14 @@ Everything here was run, not read. The probe is in `probes/windows-plugin-assump
 | Item | Result |
 | --- | --- |
 | 1. Hidden console | **Holds.** |
-| 2. Graceful stop of `ngrok` and `devtunnel` | **Not measured:** nobody is signed in to either on the VM. The not-signed-in behaviour is recorded. |
+| 2. Graceful stop of `ngrok` and `devtunnel` | **Holds:** each exits 0 within 100 ms of Ctrl+Break. `winget`'s `ngrok` could not be measured: ngrok refuses it as too old. |
 | 3. Jobs | **Holds**, also with the host inside a job. |
 | 4. Handles | **Holds.** |
-| 5. Tailscale | Serve **holds** in HTTPS and TCP mode. Funnel **not measured:** it is not enabled on the tailnet. The second user's refusal **not measured.** |
+| 5. Tailscale | Serve and Funnel **hold**. The second user's refusal **not measured.** |
 | 6. OpenSSH ask-pass | **Holds.** |
 | 7. SSH agent | **Holds**, except the reboot, which is **not measured.** |
 | 8. Credential Manager | **Holds**: works at the desktop, error 1312 over SSH. |
-| 9. Provider programs | **Holds.** Both packaged `ngrok` builds are older than the ngrok plugin's minimum. The Store build's configuration place is **not measured** (needs an authtoken). |
+| 9. Provider programs | **Holds.** Both packaged `ngrok` builds are older than the ngrok plugin's minimum. |
 | 10. The file check | **Holds.** |
 | Added: a standard user at the desktop | **Not measured.** |
 | Added: the install manager's MSI edition | Everything is in the host's job and ends with it. |
@@ -70,7 +70,8 @@ No measurement contradicts an item of the Windows decision. Three things were fo
 
 - **`serve --https=8443 http://127.0.0.1:18080`** and **`serve --tcp=18081 tcp://127.0.0.1:18080`** both start with no elevation prompt and appear under `Foreground` in the status. Three runs each with the full token, one each with the Administrators group deny-only.
 - **Gone how soon.** The first status asked after the kill already answered `{}`. That answer arrived 11 to 17 ms after the kill in all eight runs.
-- **Funnel.** `tailscale funnel --https=8443 …` printed "Funnel is not enabled on your tailnet. To enable, visit: https://login.tailscale.com/f/funnel?node=…" and then **waited**; it did not exit. The status stayed `{}`. Funnel proper is not measured.
+- **Funnel, before it was enabled for the tailnet.** `tailscale funnel --https=8443 …` printed "Funnel is not enabled on your tailnet. To enable, visit: https://login.tailscale.com/f/funnel?node=…" and then **waited**; it did not exit. The status stayed `{}`. Those three runs were overwritten by the later ones; the text is quoted from them.
+- **Funnel, enabled.** The same command starts with no elevation prompt, prints "Available on the internet:" and appears under `Foreground` with `AllowFunnel`. After the kill the first status answered `{}`, 22 ms later or sooner, in three runs.
 - **A second Windows user's refusal:** not measured. It needs the second account logged on.
 - **A real standard user:** not measured; see "The machine".
 
@@ -129,7 +130,7 @@ No measurement contradicts an item of the Windows decision. Three things were fo
 - All were started with the plugin start's child settings (handle list, nested job) and were in the nested job. No window.
 - `WindowsApps` comes before `WinGet\Links` on this `PATH`, so with both builds installed a walk finds the Store `ngrok` first.
 - An ordinary open of the Store alias fails with error 1920, as for the Python aliases.
-- **Configuration.** Both builds name `%LOCALAPPDATA%\ngrok\ngrok.yml` when it is missing. Where the Store build writes it is not measured: that needs an authtoken.
+- **Configuration.** Both builds name `%LOCALAPPDATA%\ngrok\ngrok.yml` when it is missing. After the owner ran `config add-authtoken` with each build, the file is at that real path and no copy is under `%LOCALAPPDATA%\Packages`; the Store build started a tunnel with it. Which build made the folder first was not recorded, so a Store build alone might still redirect a folder it creates, as Store Python did.
 
 ### 10. The file check
 
@@ -146,15 +147,27 @@ No measurement contradicts an item of the Windows decision. Three things were fo
 
 Every passing access list is the profile's: SYSTEM, Administrators and the user with full control, inherited. None is a reparse point.
 
-### 2. `ngrok` and `devtunnel` before sign-in
+### 2. Graceful stop
 
-`results/providers-not-signed-in/`. This is not the item's measurement, only what could be run.
+`results/providers/`. Each program is a provider child of the plugin: the head of a new process group in the plugin's hidden console, in a nested job. The plugin waits for the program's ready line, then calls `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, <its process ID>)`.
+
+| Program | Runs | Exited after Ctrl+Break | Exit code |
+| --- | --- | --- | --- |
+| Store `ngrok` 3.39.11, `http 18080 --log stdout --log-format json` | 3 | 5 to 7 ms | 0 |
+| `devtunnel host <tunnel>` 1.0.2214 | 4 | 62 to 67 ms | 0 |
+| `devtunnel connect <tunnel>` | 3 | 47 to 84 ms | 0 |
+
+- Each is a single process, in the nested job, with no window. Nothing was alive when the job was then terminated.
+- **`ngrok` logs** "received stop request" and "session closing" and exits. Nothing is left on ngrok's side that this probe can see: the endpoint belongs to the session.
+- **`devtunnel host` leaves** the persistent tunnel and its port. `devtunnel show` reported "Host connections: 0" at its first answer after the stop, 1.2 s later.
+- **`devtunnel connect` leaves** the service's count behind for a while: `devtunnel show` still said "Client connections: 1" six seconds after the client had exited. While connected it listens on 127.0.0.1 and ::1 at the port's number.
+- **`winget`'s `ngrok` 3.3.1 never starts a tunnel.** ngrok refuses it: "Your ngrok-agent version "3.3.1" is too old. The minimum supported agent version for your account is "3.31.0"", `ERR_NGROK_121`, exit 1 within 240 ms.
+
+Before sign-in (`results/providers-not-signed-in/`):
 
 - `ngrok http 18080` (both builds): exits 1 within 220 ms with `ERR_NGROK_4018` on stderr.
 - `devtunnel host -p 18080`: exits 3 after 1.3 s with "Tunnel service error: Request not permitted. Unauthorized tunnel creation access: Anonymous does not have 'create' access scope…" on stderr.
 - `devtunnel user show`: prints "Not logged in." and exits **0**.
-
-`scripts/providers.ps1` is the measurement, ready to run once someone has signed in.
 
 ### Added by the interpreter decision
 
@@ -166,22 +179,21 @@ Every passing access list is the profile's: SYSTEM, Administrators and the user 
 
 ## Found on the way
 
-- **Both packaged `ngrok` builds are too old for the ngrok plugin.** `winget`'s `Ngrok.Ngrok` is 3.3.1 and the Store's is 3.39.11; [Define what the ngrok plugin does](https://github.com/jackgeek/climon2/issues/935) requires 3.39.14 or later. A user who installs either the usual way gets `provider-missing` until they run `ngrok update` or download from ngrok.
+- **Both packaged `ngrok` builds are too old for the ngrok plugin.** `winget`'s `Ngrok.Ngrok` is 3.3.1 and the Store's is 3.39.11; [Define what the ngrok plugin does](https://github.com/jackgeek/climon2/issues/935) requires 3.39.14 or later. ngrok itself refuses 3.3.1 on a free account (`ERR_NGROK_121`). The Store's 3.39.11 works with ngrok and stopped cleanly here, but the plugin would still call it too old.
 - **`tailscale funnel` waits when Funnel is not enabled on the tailnet.** It prints an enable link and stays up, as `serve --https` does without HTTPS certificates.
+- **The dev tunnel service's client count lags.** It still showed one client six seconds after `devtunnel connect` had exited.
 - **`devtunnel user show` exits 0 when nobody is logged in.** Only its text says so.
 
 ## What is left, and what each needs
 
-1. **Item 2 and the Store configuration place.** Someone signs in: `devtunnel user login`, and `ngrok config add-authtoken <token>` once with each `ngrok` build. Then `scripts/providers.ps1`.
-2. **Funnel.** Someone enables Funnel for the tailnet at the link above. Then `scripts/tailscale.ps1`.
-3. **The agent after a reboot.** The `ssh-agent` service is now set to start automatically. Reboot, then `scripts/ssh.ps1 -Phase after-reboot`, which starts `sshd` itself.
-4. **A standard user.** The standard account logged on at the desktop: the script plugin of issue 980, `tailscale serve` for the refusal text, and `scripts/filecheck.ps1`.
+1. **The agent after a reboot.** The `ssh-agent` service is now set to start automatically. Reboot, then `scripts/ssh.ps1 -Phase after-reboot`, which starts `sshd` itself.
+2. **A standard user.** The standard account logged on at the desktop: the script plugin of issue 980, `tailscale serve` for the refusal text, and `scripts/filecheck.ps1`.
 
 ## What was changed on the VM
 
 Still in place, for the steps above:
 
-- `devtunnel` and `ngrok` from `winget`, and `ngrok` from the Store. Nobody is signed in to them.
+- `devtunnel` and `ngrok` from `winget`, and `ngrok` from the Store. The owner is signed in to `devtunnel`, and `%LOCALAPPDATA%\ngrok\ngrok.yml` holds an authtoken. Funnel is enabled for the tailnet.
 - The Windows feature OpenSSH Server. `sshd` listens on 127.0.0.1:22022 only, its firewall rule is disabled, and `C:\ProgramData\ssh\administrators_authorized_keys` holds one throwaway key. The key pair is in `%TEMP%\climon2-probe-ssh`.
 - The `ssh-agent` service is `Automatic` and stopped (it was `Disabled`), and its store holds the throwaway key.
 

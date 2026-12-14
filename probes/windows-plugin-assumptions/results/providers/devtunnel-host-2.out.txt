@@ -1,0 +1,6 @@
+Connection to host tunnel relay restored.
+Hosting port: 18080
+Connect via browser: https://k8c9rrzv-18080.eun1.devtunnels.ms
+Inspect network activity: https://k8c9rrzv-18080-inspect.eun1.devtunnels.ms
+
+Ready to accept connections for tunnel: climon2-probe-976.eun1

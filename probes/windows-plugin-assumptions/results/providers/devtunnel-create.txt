@@ -1,0 +1,16 @@
+Tunnel ID             : climon2-probe-976.eun1
+Description           : 
+Labels                : 
+Access control        : {}
+Host connections      : 0
+Client connections    : 0
+Current upload rate   : 0 MB/s (limit: 20 MB/s)
+Current download rate : 0 MB/s (limit: 20 MB/s)
+Tunnel Expiration     : 30 days
+
+Set default tunnel to climon2-probe-976.eun1.
+Tunnel ID             : climon2-probe-976.eun1
+Port Number           : 18080
+Protocol              : auto
+Access control        : {}
+Client connections    : 0
