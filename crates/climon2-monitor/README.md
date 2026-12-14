@@ -1096,7 +1096,12 @@ None stands in for another.
   a forget, or a new pairing that replaces this hub monitor) needs no
   Leave confirmation, even when the monitor hears of it only after
   shutdown has begun: it knows why the session is over (owner decision on
-  #947, 2026-12-12; "Driving remote sessions", below). A session's
+  #947, 2026-12-12; "Driving remote sessions", below). A relay that is
+  forgotten, here, by `c2 monitor forget` or by another monitor of the
+  home, is no longer this monitor's: the exit reads the store once before
+  it asks any session to leave, gives up the sessions of every relay the
+  store no longer holds, as this monitor's own forget gives them up, and
+  judges none of them (owner decision on #1113, 2026-12-14). A session's
   command failing, a client error resolved on its row and an earlier loss
   whose instance is already cleaned up do not fail it.
 - **125**, the climon2 error code, with one diagnostic after the host is
@@ -1287,7 +1292,9 @@ and 9).
   forget` runs, deletes the record and the keypair for that pairing, and
   dials nothing. A running monitor notices at its next look: a live link
   closes with "forgotten by the hub monitor", the relay's rows go, and
-  its link thread is told to end. A store that cannot be read forgets
+  its link thread is told to end. An exit asked for before that look
+  reads the store itself and gives the relay's sessions up first, so it
+  judges none of them (#1113). A store that cannot be read forgets
   nothing.
 - **One writer.** Every change this process makes to `relays.json` goes
   through one lock, so two of its threads never lose each other's change.
@@ -1815,7 +1822,8 @@ change is refused.
 
 `tests/dialog.rs` drives listing, editing, disconnecting, reconnecting,
 forgetting and a failed pairing against relays built from the link code,
-and `tests/pair.rs` a dialog pairing; `src/relays.rs`, `src/links.rs` and
+and an exit right after a forget made by the dialog, by `links::forget` or
+by another monitor of the home (#1101, #1113), and `tests/pair.rs` a dialog pairing; `src/relays.rs`, `src/links.rs` and
 `src/remote/roster.rs` hold their pure supplements. The terminal
 interface's `links/` module holds the dialog and its tests, and the
 Monitor and Pair layers of DLG-01, DLG-02, the dialog's parts of PAIR-01,
