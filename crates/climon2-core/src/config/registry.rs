@@ -32,8 +32,19 @@ pub struct Setting {
     /// The reads of the file that refuse a wrong value of it. Each read
     /// checks whole tables, so every setting of a table has the same reads.
     pub checked_by: &'static [Read],
-    /// The artefacts handed its value.
-    pub given_to: &'static [Artefact],
+    /// The artefacts handed its value, or that none is yet.
+    pub given_to: Given,
+}
+
+/// Which artefacts a setting's value is handed to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Given {
+    /// These artefacts, at least one.
+    To(&'static [Artefact]),
+    /// None yet: the reads that check it accept and validate it, but no
+    /// artefact is handed it (owner decision on #1054). A setting whose
+    /// value starts reaching an artefact must say which.
+    NotYetUsed,
 }
 
 /// One of the four reads of `config.toml`, each by the program that
@@ -147,12 +158,12 @@ impl Setting {
             default: SettingDefault::Value(default),
             description,
             checked_by: &[],
-            given_to: &[],
+            given_to: Given::To(&[]),
         }
     }
 
-    /// This setting, handed to `given_to`.
-    const fn to(self, given_to: &'static [Artefact]) -> Self {
+    /// This setting, handed as `given_to` says.
+    const fn to(self, given_to: Given) -> Self {
         Self { given_to, ..self }
     }
 
@@ -204,19 +215,23 @@ const CLIENT: [Setting; 2] = [
         Value::Text("Ctrl+]"),
         "The key that starts a command in an attached session.",
     )
-    .to(&[Artefact::Cli, Artefact::Client, Artefact::Monitor]),
+    .to(Given::To(&[
+        Artefact::Cli,
+        Artefact::Client,
+        Artefact::Monitor,
+    ])),
     Setting::new(
         "client.take_control_key",
         Kind::TakeControlKey,
         Value::Text("T"),
         "The key that takes control of a session shown elsewhere; not the escape prefix.",
     )
-    .to(&[
+    .to(Given::To(&[
         Artefact::Cli,
         Artefact::Client,
         Artefact::ClientLibrary,
         Artefact::Monitor,
-    ]),
+    ])),
 ];
 
 const SCROLLBACK: [Setting; 1] = [Setting::integer(
@@ -225,7 +240,7 @@ const SCROLLBACK: [Setting; 1] = [Setting::integer(
     10_000,
     "Rows of history a session keeps for redrawing; 0 keeps none.",
 )
-.to(&[Artefact::Cli, Artefact::SessionDaemon])];
+.to(Given::To(&[Artefact::Cli, Artefact::SessionDaemon]))];
 
 /// Every setting, in the order of the commented `config.toml`.
 pub fn settings() -> &'static [Setting] {

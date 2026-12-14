@@ -2,7 +2,7 @@
 //! the terminal interface's settings, its theme and its keys. A theme style,
 //! the status bar's item list and the key bindings map are one setting
 //! each.
-use super::{Artefact, Kind, Setting, SettingDefault, Value};
+use super::{Artefact, Given, Kind, Setting, SettingDefault, Value};
 use crate::config::{
     Range,
     tui::{DRAWER_CELLS, MOST_MARGIN, MOST_MS},
@@ -32,7 +32,7 @@ const POSITIONS: &[&str] = &[
 ];
 
 /// Only the monitor is handed a `tui` setting.
-const MONITOR: &[Artefact] = &[Artefact::Monitor];
+const MONITOR: Given = Given::To(&[Artefact::Monitor]);
 
 const fn animation(path: &'static str, default: u64, description: &'static str) -> Setting {
     Setting::integer(path, MILLISECONDS, default, description).to(MONITOR)

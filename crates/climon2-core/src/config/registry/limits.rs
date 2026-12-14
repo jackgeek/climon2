@@ -2,16 +2,17 @@
 //! (docs/for-humans/behaviour/monitor/operational-limits.md). The groups
 //! the two share are declared once, in [`shared!`], and placed under both
 //! prefixes; each limit is its own setting.
-use super::{Artefact, Setting};
+use super::{Artefact, Given, Setting};
 use crate::config::limits::{
     FPS, HISTORY_ROWS, MILLIS, PERCENT, POSITIVE_32, POSITIVE_64, QUANTUM, WORKERS,
 };
 
-/// What the monitor alone is handed: its configuration and what its limits
-/// return.
-const MONITOR: &[Artefact] = &[Artefact::Monitor];
-/// What the relay alone is handed: its limits.
-const RELAY: &[Artefact] = &[Artefact::Relay];
+/// What the monitor alone is handed: what its limits return.
+const MONITOR: Given = Given::To(&[Artefact::Monitor]);
+/// What the relay alone is handed: what its limits return.
+const RELAY: Given = Given::To(&[Artefact::Relay]);
+/// Checked at load, handed to nothing yet.
+const UNUSED: Given = Given::NotYetUsed;
 
 /// The monitor's own groups before the shared ones: `memory` and
 /// `history`.
@@ -50,7 +51,7 @@ pub(super) const MONITOR_FIRST: [Setting; 6] = [
         67_108_864,
         "Most memory every client's queues may use together, in bytes.",
     )
-    .to(MONITOR),
+    .to(UNUSED),
     Setting::integer(
         "monitor.limits.history.max_rows",
         HISTORY_ROWS,
@@ -63,9 +64,11 @@ pub(super) const MONITOR_FIRST: [Setting; 6] = [
 /// The groups the monitor and the relay share, under `$prefix`, with the
 /// same names, defaults and ranges (resolution #412, item 5). Each is handed
 /// to `$own`, the program that reads the section; a limit in `cm1_limits`
-/// to `$library`, and a notification assembly limit to `$assembly`.
+/// to `$library`, a notification assembly limit to `$assembly`, and a
+/// limit of the client supervisor's lanes to `$lanes`. `discovery.stall_ms`
+/// is handed to nothing yet.
 macro_rules! shared {
-    ($prefix:literal, $own:expr, $library:expr, $assembly:expr) => {
+    ($prefix:literal, $own:expr, $library:expr, $assembly:expr, $lanes:expr) => {
         [
             Setting::integer(
                 concat!($prefix, ".resources.stack_bytes"),
@@ -248,21 +251,21 @@ macro_rules! shared {
                 2,
                 "Most release loads at once.",
             )
-            .to($own),
+            .to($lanes),
             Setting::integer(
                 concat!($prefix, ".scheduling.starts"),
                 POSITIVE_32,
                 8,
                 "Most client starts at once.",
             )
-            .to($own),
+            .to($lanes),
             Setting::integer(
                 concat!($prefix, ".scheduling.newer_start_burst"),
                 POSITIVE_32,
                 8,
                 "Newer client starts allowed before the oldest waiting one gets a turn.",
             )
-            .to($own),
+            .to($lanes),
             Setting::integer(
                 concat!($prefix, ".discovery.pass_ms"),
                 MILLIS,
@@ -276,7 +279,7 @@ macro_rules! shared {
                 5000,
                 "Milliseconds a discovery pass may go without progress.",
             )
-            .to($own),
+            .to(UNUSED),
             Setting::integer(
                 concat!($prefix, ".discovery.batch_records"),
                 POSITIVE_32,
@@ -311,7 +314,7 @@ macro_rules! shared {
                 10_000,
                 "Milliseconds before a release load still running is reported as slow.",
             )
-            .to($own),
+            .to($lanes),
             Setting::integer(
                 concat!($prefix, ".deadlines.start_ms"),
                 MILLIS,
@@ -374,14 +377,14 @@ macro_rules! shared {
                 10_000,
                 "Milliseconds every client may take to shut down.",
             )
-            .to($own),
+            .to($lanes),
             Setting::integer(
                 concat!($prefix, ".deadlines.final_host_ms"),
                 MILLIS,
                 1000,
                 "Milliseconds after shutdown for the last restoration and diagnostics.",
             )
-            .to($own),
+            .to($lanes),
             Setting::integer(
                 concat!($prefix, ".deadlines.assembly_ms"),
                 MILLIS,
@@ -396,8 +399,9 @@ macro_rules! shared {
 pub(super) const MONITOR_SHARED: [Setting; 46] = shared!(
     "monitor.limits",
     MONITOR,
-    &[Artefact::ClientLibrary, Artefact::Monitor],
-    &[Artefact::Cli, Artefact::SessionDaemon, Artefact::Monitor]
+    Given::To(&[Artefact::ClientLibrary, Artefact::Monitor]),
+    Given::To(&[Artefact::Cli, Artefact::SessionDaemon, Artefact::Monitor]),
+    MONITOR
 );
 
 /// The monitor's own groups after the shared ones: `retry` and `ui`.
@@ -481,6 +485,7 @@ pub(super) const RELAY_MEMORY: [Setting; 2] = [
 pub(super) const RELAY_SHARED: [Setting; 46] = shared!(
     "relay.limits",
     RELAY,
-    &[Artefact::ClientLibrary, Artefact::Relay],
-    RELAY
+    Given::To(&[Artefact::ClientLibrary, Artefact::Relay]),
+    UNUSED,
+    UNUSED
 );
