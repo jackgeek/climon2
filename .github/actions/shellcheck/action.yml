@@ -1,0 +1,44 @@
+name: Install pinned ShellCheck on macOS
+description: >
+  Download the official ShellCheck release archive named in pins/shellcheck.txt
+  for this runner's architecture, refuse it unless its SHA-256 matches the pin,
+  and put the program on PATH. Homebrew has no Intel bottle and builds GHC from
+  source there (#1128).
+runs:
+  using: composite
+  steps:
+    - name: Install pinned ShellCheck
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ "$RUNNER_OS" != macOS ]]; then
+          echo "::error::The pinned ShellCheck archive is for macOS; Linux installs ShellCheck with apt."
+          exit 1
+        fi
+        case "$(uname -m)" in
+          arm64) arch=aarch64 ;;
+          x86_64) arch=x86_64 ;;
+          *) echo "::error::No pinned ShellCheck archive for $(uname -m)"; exit 1 ;;
+        esac
+        pin="$GITHUB_WORKSPACE/pins/shellcheck.txt"
+        version="$(awk '$1 == "version" { print $2 }' "$pin")"
+        sha256="$(awk -v key="darwin.$arch" '$1 == key { print $2 }' "$pin")"
+        if [[ -z "$version" || ${#sha256} -ne 64 ]]; then
+          echo "::error::$pin has no version or no darwin.$arch hash"
+          exit 1
+        fi
+        name="shellcheck-v$version.darwin.$arch.tar.xz"
+        dir="$RUNNER_TEMP/shellcheck"
+        rm -rf "$dir"
+        mkdir -p "$dir"
+        curl -fsSL --retry 3 -o "$dir/$name" \
+          "https://github.com/koalaman/shellcheck/releases/download/v$version/$name"
+        actual="$(shasum -a 256 "$dir/$name" | awk '{ print $1 }')"
+        if [[ "$actual" != "$sha256" ]]; then
+          echo "::error::$name has SHA-256 $actual; pins/shellcheck.txt pins $sha256"
+          exit 1
+        fi
+        tar -xJf "$dir/$name" -C "$dir"
+        bin="$dir/shellcheck-v$version"
+        "$bin/shellcheck" --version | grep -qx "version: $version"
+        echo "$bin" >> "$GITHUB_PATH"
