@@ -79,9 +79,15 @@ impl Monitor {
     }
 
     /// Forgets a relay: its sessions' rows go with the look that follows,
-    /// and nothing retries them.
+    /// and nothing retries them. Their streams end now, before any exit
+    /// asked for next (story 98, EXT-01; #1101): the supervisor hears it
+    /// ahead of that exit, whenever the look comes and the link closes.
     fn forget(&mut self, relay: PublicKey) -> Result<(), String> {
-        self.remote.forget(&relay)
+        self.remote.forget(&relay)?;
+        for id in self.registry.held(relay) {
+            self.supervisor.relay_forgotten(id);
+        }
+        Ok(())
     }
 
     /// A forgotten relay's sessions' rows go, and nothing retries them. A

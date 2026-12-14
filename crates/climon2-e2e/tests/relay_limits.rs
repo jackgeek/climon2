@@ -22,7 +22,6 @@ use std::{
     fs,
     io::{self, Read, Write},
     net::TcpStream,
-    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -84,20 +83,7 @@ fn daemon(package: &Package, id: &str) -> Pid {
 
 /// The packaged hub monitor's process in `hub`'s home.
 fn monitor_process(hub: &Package) -> Pid {
-    let monitors: Vec<_> = hub
-        .isolation
-        .owned_pids()
-        .into_iter()
-        .filter(|pid| {
-            let exe = fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default();
-            let ps = Command::new("/bin/ps")
-                .args(["-p", &pid.to_string(), "-o", "comm="])
-                .output()
-                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-                .unwrap_or_default();
-            exe.ends_with("climon2-monitor") || ps.trim().ends_with("climon2-monitor")
-        })
-        .collect();
+    let monitors = hub.monitor_pids();
     assert_eq!(monitors.len(), 1, "{monitors:?}");
     Pid::from_raw(monitors[0])
 }

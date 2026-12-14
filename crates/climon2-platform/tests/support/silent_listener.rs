@@ -23,7 +23,10 @@ fn address(socket: &socket2::Socket) -> SocketAddr {
 }
 
 /// A listener whose queue of unaccepted connections is full answers no
-/// further dial, on Linux and macOS alike.
+/// further dial, on Linux and macOS alike. Its queue is one connection
+/// long, which Linux and macOS both take as one or two: a queue of zero
+/// is the system's longest on macOS, which takes a backlog of 0 as
+/// `somaxconn` (128) (#1091), so eight dials never filled it.
 #[cfg(unix)]
 mod native {
     use socket2::{Domain, Socket, Type};
@@ -34,9 +37,7 @@ mod native {
         silent
             .bind(&super::loopback().into())
             .expect("loopback binds");
-        silent
-            .listen(0)
-            .expect("it listens with the shortest queue");
+        silent.listen(1).expect("it listens with a short queue");
         let address = super::address(&silent);
         let mut held: Vec<Socket> = (0..8)
             .map(|_| {

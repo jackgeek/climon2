@@ -751,10 +751,18 @@ impl Registry {
     pub(crate) fn forget(&mut self, relay: PublicKey) -> Vec<SessionAt> {
         self.relays.remove(&relay);
         self.down.remove(&relay);
-        let held = |id: &SessionAt| id.machine == Machine::Relay(relay);
-        let gone: Vec<_> = self.rows.keys().filter(|id| held(id)).cloned().collect();
-        self.rows.retain(|id, _| !held(id));
+        let gone = self.held(relay);
+        self.rows
+            .retain(|id, _| id.machine != Machine::Relay(relay));
         gone
+    }
+
+    /// Every session `relay` holds a row for, by ID.
+    pub(crate) fn held(&self, relay: PublicKey) -> Vec<SessionAt> {
+        let ids = self.rows.keys();
+        ids.filter(|id| id.machine == Machine::Relay(relay))
+            .cloned()
+            .collect()
     }
 
     /// A new link connection to `relay` starts with nothing held: what the
@@ -762,12 +770,7 @@ impl Registry {
     /// fresh snapshot arrives (#195). Returns every session it held.
     pub(crate) fn relinked(&mut self, relay: PublicKey) -> Vec<SessionAt> {
         self.down.remove(&relay);
-        let held: Vec<_> = self
-            .rows
-            .keys()
-            .filter(|id| id.machine == Machine::Relay(relay))
-            .cloned()
-            .collect();
+        let held = self.held(relay);
         held.iter().for_each(|id| self.gone(id));
         held
     }
