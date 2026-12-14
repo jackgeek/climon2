@@ -12,13 +12,13 @@ Everything here was run, not read. The probe is in `probes/windows-plugin-assump
 | 2. Graceful stop of `ngrok` and `devtunnel` | **Holds:** each exits 0 within 100 ms of Ctrl+Break. `winget`'s `ngrok` could not be measured: ngrok refuses it as too old. |
 | 3. Jobs | **Holds**, also with the host inside a job. |
 | 4. Handles | **Holds.** |
-| 5. Tailscale | Serve and Funnel **hold**. The second user's refusal **not measured.** |
+| 5. Tailscale | Serve and Funnel **hold**. A second Windows user is refused with "Tailscale already in use by …", exit 1. Serve by a standard user who holds the client is **not measured.** |
 | 6. OpenSSH ask-pass | **Holds.** |
 | 7. SSH agent | **Holds**, also after a reboot. |
 | 8. Credential Manager | **Holds**: works at the desktop, error 1312 over SSH. |
 | 9. Provider programs | **Holds.** Both packaged `ngrok` builds are older than the ngrok plugin's minimum. |
 | 10. The file check | **Holds.** |
-| Added: a standard user at the desktop | **Not measured.** |
+| Added: a standard user at the desktop | **Holds** for classic Python and Node: everything is in the host's job and ends with it. The Store aliases and the install manager are **not measured** for a standard user. |
 | Added: the install manager's MSI edition | Everything is in the host's job and ends with it. |
 | Added: `python.exe` and `python3.exe` in the commands folder | The same as `python3.14.exe`: everything is in the host's job and ends with it. |
 
@@ -72,8 +72,12 @@ No measurement contradicts an item of the Windows decision. Three things were fo
 - **Gone how soon.** The first status asked after the kill already answered `{}`. That answer arrived 11 to 17 ms after the kill in all eight runs.
 - **Funnel, before it was enabled for the tailnet.** `tailscale funnel --https=8443 …` printed "Funnel is not enabled on your tailnet. To enable, visit: https://login.tailscale.com/f/funnel?node=…" and then **waited**; it did not exit. The status stayed `{}`. Those three runs were overwritten by the later ones; the text is quoted from them.
 - **Funnel, enabled.** The same command starts with no elevation prompt, prints "Available on the internet:" and appears under `Foreground` with `AllowFunnel`. After the kill the first status answered `{}`, 22 ms later or sooner, in three runs.
-- **A second Windows user's refusal:** not measured. It needs the second account logged on.
-- **A real standard user:** not measured; see "The machine".
+- **A second Windows user's refusal** (`results/standard-user/tailscale*`, run as the standard account; see "A standard user"). Every command exits 1 within 190 ms and prints one line on stderr, nothing on stdout:
+  - `serve --https=…` and `serve --tcp=…`: `error getting serve config: getting serve config: 401 Unauthorized: Tailscale already in use by <machine>\<user>, pid <n>`
+  - `serve status --json`: `getting serve config: 401 Unauthorized: Tailscale already in use by <machine>\<user>, pid <n>`
+  - `status`: `failed to connect to local tailscaled (which appears to be running as tailscaled.exe, pid <n>). Got error: 401 Unauthorized: Tailscale already in use by <machine>\<user>, pid <n>`
+  - `funnel --https=…`: `getting client status: ` followed by the `status` line.
+- **Serve by a standard user who holds the client:** not measured. The client on this VM belongs to the administrator, and the standard account was not made its user.
 
 ### 6. OpenSSH ask-pass
 
@@ -175,7 +179,17 @@ Before sign-in (`results/providers-not-signed-in/`):
 
 - **`python.exe` and `python3.exe` in `%LOCALAPPDATA%\Python\bin`:** hard links of 644,608 bytes, like `python3.14.exe`. The started process answers, every process is in the host's job, and nothing is alive after the job is terminated or the host is killed.
 - **The MSI edition** (`python-manager-26.5.msi` from python.org, in `C:\Program Files\PyManager`, which it adds to the machine `PATH`): `python.exe`, `python3.exe` and `py.exe` are ordinary files of 390,144 bytes. Each starts the real `python.exe` of the runtime as a child. The launcher, the real Python, the grandchild and the console host are all in the host's job, and nothing is alive after the job is terminated or the host is killed. So the escape seen with the Store edition's aliases does not happen with the MSI edition.
-- **A standard user at the desktop:** not measured.
+- **A standard user at the desktop:** see "A standard user" below.
+
+### A standard user
+
+`results/standard-user/`, made by `scripts/run-standard-user.ps1`, which runs `scripts/as-standard-user.ps1` as the VM's standard account.
+
+- **The token.** The account is a member of Users only. It was started from the administrator's desktop session as a secondary logon (`CreateProcessWithLogonW`, with its profile loaded and its own environment), in a hidden console. Its token carries `NT AUTHORITY\INTERACTIVE` and medium integrity, has no Administrators group at all, and is in the desktop's session. The account has never signed in at the logon screen, so no Store package is registered for it and its `WindowsApps` folder is empty.
+- **The script plugin** (`interpreter/`, the probe of issue 980). With classic Python 3.13.17 (`C:\c2runner\python313\python.exe`) and Node 26.13.1, five runs each: the interpreter, the program it starts and the console host are all in the host's job, by the start's attribute and by assignment alike. Nothing is alive after the host terminates the job or is killed. After the host closes only stdin the interpreter exits and the program it started lives on until the job is terminated. No window, no leaked handle. All as with the administrator token.
+- **Not measured for a standard user:** the Store aliases and the install manager, which are where the administrator's runs found programs outside the job. A `PATH` walk as this account finds no `python.exe`, `python3.exe` or `py.exe` at all. Measuring them needs the account signed in at the logon screen with Python installed from the Store.
+- **The file check** (`results/filecheck/standard-user.jsonl`). In the account's own profile, a climon2 home, a `plugins\` made through the shell and a file copied into it with the shell's copy engine are owned by the account, carry the profile's access list (SYSTEM, Administrators and the user, full control, inherited) and **pass** items 6 and 7. A folder the account made under `C:\`, and a file in it, are owned by the account and **fail** item 7: Authenticated Users have modify (`0x001301BF`).
+- **Tailscale:** refused; see item 5.
 
 ## Found on the way
 
@@ -184,9 +198,11 @@ Before sign-in (`results/providers-not-signed-in/`):
 - **The dev tunnel service's client count lags.** It still showed one client six seconds after `devtunnel connect` had exited.
 - **`devtunnel user show` exits 0 when nobody is logged in.** Only its text says so.
 
-## What is left, and what each needs
+## What was not measured
 
-1. **A standard user.** The standard account logged on at the desktop: the script plugin of issue 980, `tailscale serve` for the refusal text, and `scripts/filecheck.ps1`.
+1. **The Store aliases and the install manager as a standard user.** It needs the standard account signed in at the logon screen, with Python installed from the Store.
+2. **`tailscale serve` by a standard user who holds the client.** It needs the standard account to be the one connected to Tailscale.
+3. **`winget`'s `ngrok` 3.3.1 stopping**, which ngrok refuses to run.
 
 ## What was changed on the VM
 
@@ -198,6 +214,7 @@ Still in place, for the steps above:
 
 Made and removed again:
 
+- For the standard-user run: `C:\Users\Public\climon2-probe-976`, `C:\climon2-probe-shared-standard`, and in the standard account's profile `climon2\`, `climon2-probe\` and two items in its `Temp`.
 - `plugins\` and `plugins-filtered\` in the climon2 home, and `C:\climon2-probe-shared`.
 - The Python install manager's MSI edition. The machine `PATH` is as it was.
 - A second copy of the install manager's MSIX, which `winget` added beside the Store's when asked for the MSI; the Store's was kept.

@@ -1,0 +1,1 @@
+getting client status: failed to connect to local tailscaled (which appears to be running as tailscaled.exe, pid 4232). Got error: 401 Unauthorized: Tailscale already in use by WIN-A751F7IN4JA\jack, pid 7292

@@ -1,0 +1,5 @@
+tailscale status -> exit 1 after 188 ms
+tailscale serve status --json -> exit 1 after 25 ms
+tailscale serve --https=8443 http://127.0.0.1:18080 -> exit 1 after 24 ms
+tailscale serve --tcp=18081 tcp://127.0.0.1:18080 -> exit 1 after 22 ms
+tailscale funnel --https=8443 http://127.0.0.1:18080 -> exit 1 after 45 ms
