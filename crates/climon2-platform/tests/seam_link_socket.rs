@@ -505,18 +505,60 @@ fn taken_unread(stream: &mut LinkStream) -> usize {
     taken
 }
 
+/// The receive buffer [`a_stream_with_a_limit_on_unsent_bytes_takes_little_more_than_its_peer_reads`]
+/// gives its peer.
+const PEER_BUFFER: usize = 16 << 10;
+
+/// The most a stream limited to 16 KiB of unsent bytes takes from a peer
+/// whose receive buffer is [`PEER_BUFFER`]: on Unix, the peer's window, what
+/// is in flight, the limit and one more write, about 64 KiB at most, where
+/// an unlimited stream fills its own send buffer too (128 KiB at least on
+/// macOS, megabytes on Linux). Windows' limit is its short writes alone, so
+/// there its send backlog is let through as well.
+#[cfg(unix)]
+const MOST_TAKEN: usize = 96 << 10;
+#[cfg(windows)]
+const MOST_TAKEN: usize = 1 << 20;
+
+/// A dialled stream and a peer whose receive buffer is [`PEER_BUFFER`],
+/// set on its listener before it listens, so the connection's window
+/// starts from it and the system never grows it. Left to itself, macOS
+/// grows a receive buffer as data arrives, whether its program reads or
+/// not, and a peer that read nothing held about a megabyte there within a
+/// second (#1091); Linux grows one only as its program reads.
+fn pair_with_a_small_window() -> (LinkStream, socket2::Socket) {
+    use socket2::{Domain, Socket, Type};
+    let listener = Socket::new(Domain::IPV4, Type::STREAM, None).expect("a socket");
+    listener
+        .set_recv_buffer_size(PEER_BUFFER)
+        .expect("the receive buffer is set");
+    listener.bind(&loopback().into()).expect("loopback binds");
+    listener.listen(1).expect("it listens");
+    let address = listener
+        .local_addr()
+        .expect("a bound socket has an address")
+        .as_socket()
+        .expect("an internet address");
+    let dialled = link_socket::dial(address, GENEROUS).expect("the dial connects");
+    let (peer, _) = listener.accept().expect("the connection is accepted");
+    (dialled, peer)
+}
+
 /// A stream whose unsent bytes are limited takes no more than its peer's
 /// receive window, what is in flight and the limit, though the system would
-/// buffer megabytes for it: what it cannot send waits with its caller.
+/// buffer megabytes for it: what it cannot send waits with its caller. The
+/// peer's window is held small and fixed, as the limit governs only the
+/// stream's own side: a window that the peer's system grows would let
+/// through whatever it grew to (#1091).
 #[test]
 fn a_stream_with_a_limit_on_unsent_bytes_takes_little_more_than_its_peer_reads() {
-    let (mut limited, _peer) = pair();
+    let (mut limited, _peer) = pair_with_a_small_window();
     limited
         .limit_unsent(16_384)
         .expect("the system limits unsent bytes");
     let taken = taken_unread(&mut limited);
     assert!(taken > 0);
-    assert!(taken < 1 << 20, "took {taken} bytes");
+    assert!(taken < MOST_TAKEN, "took {taken} bytes");
 }
 
 /// A stream dropped while bytes it never read wait for it still delivers
