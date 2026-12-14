@@ -13,30 +13,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the probe
         working-directory: probes/windows-script-interpreter
+        shell: bash
         run: cargo build --release -j 4
       - name: Run it as the standard-user test account
-        shell: pwsh
+        shell: bash
         working-directory: probes/windows-script-interpreter
-        run: |
-          if (-not $env:CLIMON2_SECOND_ACCOUNT) { throw 'the runner has no second account' }
-          $copy = 'C:\Users\Public\climon2-probe-980'
-          Remove-Item $copy -Recurse -Force -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force "$copy\target\release" | Out-Null
-          Copy-Item scripts $copy -Recurse
-          Copy-Item target\release\scriptprobe.exe "$copy\target\release\"
-          icacls $copy /grant "$($env:CLIMON2_SECOND_ACCOUNT):(OI)(CI)M" | Out-Null
-          $secure = ConvertTo-SecureString $env:CLIMON2_SECOND_ACCOUNT_PASSWORD -AsPlainText -Force
-          $credential = [pscredential]::new("$env:COMPUTERNAME\$($env:CLIMON2_SECOND_ACCOUNT)", $secure)
-          $process = Start-Process pwsh -Credential $credential -LoadUserProfile -WorkingDirectory $copy -PassThru -Wait `
-              -RedirectStandardOutput "$copy\out.txt" -RedirectStandardError "$copy\err.txt" `
-              -ArgumentList '-NoProfile', '-NonInteractive', '-File', "$copy\scripts\as-standard-user.ps1"
-          "exit code $($process.ExitCode)"
-          Get-Content "$copy\out.txt", "$copy\err.txt" -ErrorAction SilentlyContinue | Select-Object -First 40
-          New-Item -ItemType Directory -Force results\standard-user | Out-Null
-          Copy-Item "$copy\results\standard-user\*" results\standard-user\ -ErrorAction SilentlyContinue
-          "runner account: $(whoami); session: $((Get-Process -Id $PID).SessionId)" >> results\standard-user\env.txt
-          Get-Content results\standard-user\env.txt
-          Remove-Item $copy -Recurse -Force -ErrorAction SilentlyContinue
+        run: '"/c/Program Files/PowerShell/7/pwsh.exe" -NoProfile -ExecutionPolicy Bypass -File scripts/runner-standard-user.ps1'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
