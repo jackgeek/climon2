@@ -9,8 +9,10 @@
 #
 # Each line is "<path>: <type and range>", as tests/config_registry.rs
 # writes the registry's types.
+client.clipboard: one of offer passthrough
 client.escape_prefix: control key
 client.take_control_key: take-control key
+monitor.bell: boolean
 monitor.limits.deadlines.assembly_ms: integer 1 to 3600000
 monitor.limits.deadlines.cleanup_ms: integer 1 to 3600000
 monitor.limits.deadlines.delivery_stall_ms: integer 1 to 3600000
@@ -71,6 +73,9 @@ monitor.limits.ui.background_quantum_ms: integer 1 to 50
 monitor.limits.ui.client_quantum_ms: integer 1 to 50
 monitor.limits.ui.fps: integer 1 to 120
 monitor.limits.ui.search_bytes: integer 1 to 9223372036854775807
+monitor.limits.ui.toast_bytes: integer 1 to 18446744073709551615
+monitor.limits.ui.toast_records: integer 1 to 4294967295
+monitor.show_key_hints: boolean
 relay.limits.deadlines.assembly_ms: integer 1 to 3600000
 relay.limits.deadlines.cleanup_ms: integer 1 to 3600000
 relay.limits.deadlines.delivery_stall_ms: integer 1 to 3600000

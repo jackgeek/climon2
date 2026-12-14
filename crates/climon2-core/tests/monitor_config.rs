@@ -622,18 +622,6 @@ fn cfg01_other_monitor_byte_budgets_fit_the_total() {
     }
 }
 
-/// #115 (owner decision on toast limits): `ui.toast_records` and
-/// `ui.toast_bytes` are no longer settings: like any unknown field they are
-/// ignored, whatever their type or value, even past every budget, and the
-/// effective configuration does not report them.
-#[test]
-fn cfg01_the_removed_toast_limits_are_ignored() {
-    let text = "[monitor.limits.ui]\ntoast_records = \"many\"\ntoast_bytes = 9223372036854775807";
-    assert_eq!(effective(text), defaults());
-    let reported = monitor(text).unwrap().to_string();
-    assert!(!reported.contains("toast"), "{reported}");
-}
-
 /// CFG-01 (Contract): the daemon owns notification assembly, so
 /// `payload.assembly_bytes` and `payload.assembly_records` are not monitor
 /// budgets: past `memory.total_bytes` and at their native maxima, they are

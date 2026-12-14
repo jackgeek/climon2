@@ -8,13 +8,16 @@
 //!   changes that path and no other.
 //! - A setting the registry does not know is ignored wherever it sits.
 //! - Every setting ever added (`settings_ever_added.txt`) is still in the
-//!   registry with its type and at least its range.
+//!   registry with its type and at least its range, live or retired.
+//! - A retired setting (#1053; resolution #973) is ignored whatever its
+//!   value, and the registry keeps its retired entries consistent with the
+//!   live list and the workspace's version.
 //!
 //! When limits give way (#1052), a file that sets one limit may move
 //! another: [`changed_paths`] is the one place the second test compares.
 use climon2_core::config::{
     ExecConfig, MonitorConfig, RelayConfig,
-    registry::{self, Kind, Setting, SettingDefault},
+    registry::{self, Kind, Replacement, Retired, Setting, SettingDefault},
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -275,9 +278,15 @@ fn ever_added() -> Vec<(String, String)> {
 #[test]
 fn every_setting_ever_added_is_kept_with_its_type_and_range() {
     let listed = ever_added();
-    let now: BTreeMap<&str, String> = registry::settings()
+    let live = registry::settings()
         .iter()
-        .map(|setting| (setting.path, listed_kind(setting.kind)))
+        .map(|setting| (setting.path, setting.kind));
+    let retired = registry::retired()
+        .iter()
+        .map(|entry| (entry.path, entry.kind));
+    let now: BTreeMap<&str, String> = live
+        .chain(retired)
+        .map(|(path, kind)| (path, listed_kind(kind)))
         .collect();
     let mut broken: Vec<String> = listed
         .iter()
@@ -296,4 +305,174 @@ fn every_setting_ever_added_is_kept_with_its_type_and_range() {
             .map(|(path, kind)| format!("not listed; add the line \"{path}: {kind}\"")),
     );
     assert!(broken.is_empty(), "{broken:#?}");
+}
+
+/// One value of each TOML type, the integer past every budget.
+const EVERY_TOML_TYPE: [&str; 10] = [
+    "\"many\"",
+    "9223372036854775807",
+    "1.5",
+    "false",
+    "1979-05-27T07:32:00Z",
+    "1979-05-27T07:32:00",
+    "1979-05-27",
+    "07:32:00",
+    "[1, \"a\"]",
+    "{ a = 1 }",
+];
+
+/// CFG-01 (Contract; #1053, resolution #973): a retired setting accepts any
+/// value of any type and is ignored, like a setting climon2 does not know:
+/// every read is handed what an empty file gives it. The removed toast
+/// limits (#115) are two of these cases.
+#[test]
+fn cfg01_every_retired_setting_is_ignored_whatever_its_value() {
+    let empty = effective("").unwrap();
+    for entry in registry::retired() {
+        for value in EVERY_TOML_TYPE {
+            let text = format!("{} = {value}", entry.path);
+            assert_eq!(effective(&text).as_ref(), Ok(&empty), "{text}");
+        }
+    }
+}
+
+/// #973: a replaced setting's value is never carried to its replacement.
+#[test]
+fn a_retired_show_key_hints_leaves_its_replacement_at_its_default() {
+    let replaced = registry::retired()
+        .iter()
+        .find(|entry| entry.path == "monitor.show_key_hints")
+        .and_then(|entry| entry.replaced_by);
+    assert_eq!(replaced, Some(Replacement::Setting("tui.show_key_hints")));
+    let shown = effective("monitor.show_key_hints = false").unwrap();
+    assert_eq!(shown["tui"]["show_key_hints"], Value::Bool(true));
+}
+
+/// `version` as its release, without an `-rc.N`, in numbers.
+fn release(version: &str) -> Option<Vec<u64>> {
+    let release = version
+        .split_once("-rc.")
+        .map_or(version, |(release, _)| release);
+    let parts: Option<Vec<u64>> = release.split('.').map(|part| part.parse().ok()).collect();
+    parts.filter(|parts| parts.len() == 3)
+}
+
+/// What is wrong with `retired` beside `live` in a workspace at `version`:
+/// a path both live and retired, a "replaced by" path that is not a live
+/// setting, and a "retired in" that is not a release or is later than the
+/// workspace's.
+fn retired_faults(live: &[Setting], retired: &[Retired], version: &str) -> Vec<String> {
+    let live: BTreeSet<&str> = live.iter().map(|setting| setting.path).collect();
+    let workspace = release(version).expect("the workspace version is a release");
+    let mut faults = Vec::new();
+    for entry in retired {
+        let path = entry.path;
+        if live.contains(path) {
+            faults.push(format!("{path} is both live and retired"));
+        }
+        if let Some(Replacement::Setting(by)) = entry.replaced_by
+            && !live.contains(by)
+        {
+            faults.push(format!(
+                "{path} is replaced by {by}, which is not a setting"
+            ));
+        }
+        match release(entry.retired_in) {
+            Some(_) if entry.retired_in.contains('-') => faults.push(format!(
+                "{path} was retired in {}, not a final release",
+                entry.retired_in
+            )),
+            Some(retired_in) if retired_in > workspace => faults.push(format!(
+                "{path} was retired in {}, after {version}",
+                entry.retired_in
+            )),
+            Some(_) => {}
+            None => faults.push(format!("{path} was retired in {}", entry.retired_in)),
+        }
+    }
+    faults
+}
+
+#[test]
+fn every_retired_entry_is_consistent_with_the_registry_and_the_workspace() {
+    let version = env!("CARGO_PKG_VERSION");
+    let faults = retired_faults(registry::settings(), registry::retired(), version);
+    assert!(faults.is_empty(), "{faults:#?}");
+    assert_eq!(registry::retired().len(), 5);
+}
+
+#[test]
+fn a_retired_entry_that_breaks_a_rule_is_a_fault() {
+    let live = registry::settings();
+    let fine = Retired {
+        path: "monitor.gone",
+        kind: Kind::Boolean,
+        retired_in: "0.1.0",
+        replaced_by: Some(Replacement::Setting(live[0].path)),
+    };
+    let faults = |entry: Retired| retired_faults(live, &[entry], "0.1.0-rc.1");
+    assert_eq!(faults(fine), Vec::<String>::new());
+    let note = Replacement::Text("a command");
+    assert!(
+        faults(Retired {
+            replaced_by: Some(note),
+            ..fine
+        })
+        .is_empty()
+    );
+    assert!(
+        faults(Retired {
+            replaced_by: None,
+            ..fine
+        })
+        .is_empty()
+    );
+    let broken = [
+        Retired {
+            path: live[0].path,
+            ..fine
+        },
+        Retired {
+            replaced_by: Some(Replacement::Setting("monitor.none")),
+            ..fine
+        },
+        Retired {
+            replaced_by: Some(Replacement::Setting("monitor.gone")),
+            ..fine
+        },
+        Retired {
+            retired_in: "0.1.1",
+            ..fine
+        },
+        Retired {
+            retired_in: "0.2.0",
+            ..fine
+        },
+        Retired {
+            retired_in: "1.0.0",
+            ..fine
+        },
+        Retired {
+            retired_in: "0.1.0-rc.1",
+            ..fine
+        },
+        Retired {
+            retired_in: "0.1",
+            ..fine
+        },
+        Retired {
+            retired_in: "next",
+            ..fine
+        },
+    ];
+    for entry in broken {
+        assert_eq!(faults(entry).len(), 1, "{entry:?}");
+    }
+    assert!(
+        faults(Retired {
+            retired_in: "0.0.9",
+            ..fine
+        })
+        .is_empty()
+    );
 }

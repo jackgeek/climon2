@@ -7,8 +7,15 @@
 //! this list (`tests/config_registry.rs`), and a committed list of every
 //! setting ever added holds this list to its own past. Nothing in an entry
 //! is computed. Rules between settings stay in the loader.
+//!
+//! A setting climon2 no longer uses is retired, never dropped (#973): its
+//! entry moves to a separate list, [`retired`], and the loader ignores it
+//! like a setting it does not know.
 mod limits;
+mod retired;
 mod tui;
+
+pub use retired::{Replacement, Retired, retired};
 
 use serde::Serialize;
 use std::sync::LazyLock;
