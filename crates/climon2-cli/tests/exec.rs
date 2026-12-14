@@ -221,7 +221,7 @@ fn invalid_exec_config_is_rejected_before_session_side_effects() {
             r#"monitor.limits.ui.fps: invalid type: string "x", expected u32"#,
         ),
         (
-            "monitor.limits.retry.initial_ms = 30001",
+            "monitor.limits.retry = { initial_ms = 30001, cap_ms = 30000 }",
             "monitor.limits.retry.initial_ms (30001) may not exceed",
         ),
     ] {

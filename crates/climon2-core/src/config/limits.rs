@@ -358,10 +358,18 @@ struct Groups {
 }
 
 /// `monitor.limits`: the groups, once every setting is within its range and
-/// consistent with the others.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(try_from = "Groups")]
-pub struct Limits(Groups);
+/// every limit the file leaves unset has given way to the limits it sets
+/// (#970), so that all are consistent; and how they gave way.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "Read<Groups>")]
+pub struct Limits(Groups, Fitting);
+
+/// The effective values, in the file's own shape.
+impl Serialize for Limits {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
 
 /// What the monitor's own discovery passes read from `monitor.limits`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -549,6 +557,13 @@ impl Limits {
         }
     }
 
+    /// Each limit the file leaves unset that gave way to a setting it sets
+    /// (#970), with its value in use and the setting it fits, in the order
+    /// of the groups.
+    pub fn fitted(&self) -> Vec<Fitted> {
+        fit::moves(&self.0, &self.1)
+    }
+
     pub fn admission(&self) -> Admission {
         let Groups { memory, retry, .. } = self.0;
         self.0
@@ -557,19 +572,12 @@ impl Limits {
     }
 }
 
-impl TryFrom<Groups> for Limits {
+impl TryFrom<Read<Groups>> for Limits {
     type Error = String;
 
-    fn try_from(groups: Groups) -> Result<Self, String> {
-        groups.violation().map_or(Ok(Self(groups)), Err)
+    fn try_from(read: Read<Groups>) -> Result<Self, String> {
+        fit::fitted(read).map(|(groups, fitting)| Self(groups, fitting))
     }
-}
-
-/// A setting's full name, or what else a rule compares, and its value, for
-/// its errors.
-struct Named {
-    name: String,
-    value: u64,
 }
 
 /// The setting at `group.field` of the groups in scope, named by its path
@@ -577,34 +585,11 @@ struct Named {
 /// one it reads.
 macro_rules! named {
     ($section:expr, $group:ident . $field:ident) => {
-        Named {
-            name: format!("{}.{}.{}", $section, stringify!($group), stringify!($field)),
-            value: u64::from($group.$field),
-        }
+        Named::limit(
+            format!("{}.{}.{}", $section, stringify!($group), stringify!($field)),
+            u64::from($group.$field),
+        )
     };
-}
-
-fn at_most(lesser: &Named, greater: &Named) -> Option<String> {
-    (lesser.value > greater.value).then(|| {
-        format!(
-            "{} ({}) may not exceed {} ({})",
-            lesser.name, lesser.value, greater.name, greater.value
-        )
-    })
-}
-
-fn below(lesser: &Named, greater: &Named) -> Option<String> {
-    (lesser.value >= greater.value).then(|| {
-        format!(
-            "{} ({}) must be less than {} ({})",
-            lesser.name, lesser.value, greater.name, greater.value
-        )
-    })
-}
-
-/// The refusal of the first of `rules` broken, in their order.
-fn first_broken(rules: impl IntoIterator<Item = Option<String>>) -> Option<String> {
-    rules.into_iter().flatten().next()
 }
 
 /// The refusal of the first setting of `ranges` outside its range, in
@@ -618,9 +603,12 @@ fn out_of_range(ranges: impl IntoIterator<Item = (Named, Range)>) -> Option<Stri
 // Declared after `named!`, which they use.
 mod assembly;
 mod checks;
+mod fit;
 mod relay;
 
 pub use assembly::{Assembly, MandatoryAllocation};
+pub use fit::Fitted;
+use fit::{Fitting, Limited, Named, Read, Rule, at_least, at_most, below};
 pub use relay::RelayLimits;
 
 /// The groups the monitor's limits and the relay's share, with the same

@@ -231,7 +231,7 @@ fn installed_detached_exec_rejects_an_invalid_monitor_section_before_any_session
             r#"monitor.limits.ui.fps: invalid type: string "x", expected u32"#,
         ),
         (
-            "monitor.limits.retry.initial_ms = 30001",
+            "monitor.limits.retry = { initial_ms = 30001, cap_ms = 30000 }",
             "monitor.limits.retry.initial_ms (30001) may not exceed",
         ),
     ] {
