@@ -11,6 +11,7 @@ const PACKAGES: &[&str] = &[
     "climon2-core",
     "climon2-platform",
     "climon2-cli",
+    "climon2-config",
     "climon2-discovery",
     "climon2-daemon",
     "climon2-client",
@@ -119,17 +120,21 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
             "climon2-discovery",
             "climon2-embed",
         ],
-        // `c2 config` makes the monitor's terminal model check, which only
-        // the monitor library can (#1056).
+        // `c2 config` makes the monitor's terminal model check through the
+        // config checks (#1056), never through the monitor library.
         "climon2-cli" => &[
             "climon2-core",
             "climon2-platform",
             "climon2-discovery",
-            "climon2-monitor",
+            "climon2-config",
         ],
+        // #1056: the checks of config.toml that need the terminal model's
+        // sizes, shared by the CLI and the monitor library.
+        "climon2-config" => &["climon2-core", "climon2-vt"],
         "climon2-daemon" => &["climon2-core", "climon2-platform", "climon2-vt"],
         "climon2-monitor" => &[
             "climon2-core",
+            "climon2-config",
             "climon2-platform",
             "climon2-vt",
             "climon2-discovery",
@@ -280,11 +285,12 @@ fn the_monitor_library_has_no_binary() {
 }
 
 /// ADR 0011, rule 4 (#490): of the shipped packages, only the session
-/// daemon and the monitor library depend on `climon2-vt`; the terminal
+/// daemon and the monitor library depend on `climon2-vt`, and the config
+/// checks for the terminal model's sizes alone (#1056); the terminal
 /// interface sees its views through the library, and builds models only in
 /// its tests.
 #[test]
-fn only_the_daemon_and_the_monitor_library_depend_on_the_virtual_terminal() {
+fn only_the_daemon_the_monitor_library_and_the_config_checks_depend_on_the_virtual_terminal() {
     let metadata = metadata();
     let dependents: Vec<_> = metadata
         .packages
@@ -300,7 +306,7 @@ fn only_the_daemon_and_the_monitor_library_depend_on_the_virtual_terminal() {
     let dependents: BTreeSet<_> = dependents.into_iter().collect();
     assert_eq!(
         dependents,
-        BTreeSet::from(["climon2-daemon", "climon2-monitor"])
+        BTreeSet::from(["climon2-config", "climon2-daemon", "climon2-monitor"])
     );
 }
 
@@ -320,11 +326,12 @@ fn assert_neutral_sources(path: &std::path::Path) {
     }
 }
 
-/// ADRs 0003/0004/0007: core and the virtual terminal stay platform-neutral.
+/// ADRs 0003/0004/0007: core, the virtual terminal and the config checks
+/// (#1056) stay platform-neutral.
 #[test]
 fn neutral_libraries_have_no_target_os_conditions() {
     let metadata = metadata();
-    for name in ["climon2-core", "climon2-vt"] {
+    for name in ["climon2-core", "climon2-vt", "climon2-config"] {
         let package = metadata
             .packages
             .iter()
@@ -362,7 +369,19 @@ fn dependency_guard_rejects_forbidden_edges() {
         ("climon2-monitor", "climon2-client", None, Some(".")),
         ("climon2-monitor", "climon2-daemon", None, Some(".")),
         ("climon2-monitor", "climon2-cli", None, Some(".")),
+        ("climon2-cli", "climon2-monitor", None, Some(".")),
         ("climon2-cli", "climon2-cli", None, Some(".")),
+        // #1056: the config checks depend on no binary crate and not on
+        // the monitor library they serve.
+        ("climon2-config", "climon2-launcher", None, Some(".")),
+        ("climon2-config", "climon2-cli", None, Some(".")),
+        ("climon2-config", "climon2-daemon", None, Some(".")),
+        ("climon2-config", "climon2-client", None, Some(".")),
+        ("climon2-config", "climon2-install", None, Some(".")),
+        ("climon2-config", "climon2-monitor-tui", None, Some(".")),
+        ("climon2-config", "climon2-relay", None, Some(".")),
+        ("climon2-config", "climon2-monitor", None, Some(".")),
+        ("climon2-config", "climon2-platform", None, Some(".")),
         ("climon2-embed", "climon2-monitor", None, Some(".")),
         ("climon2-embed", "climon2-vt", None, Some(".")),
         ("climon2-embed", "climon2-discovery", None, Some(".")),
@@ -412,9 +431,12 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
     let mut package = metadata().packages.remove(0);
     for (from, to, kind) in [
         ("climon2-cli", "climon2-core", None),
-        // #1056: `c2 config` makes the monitor library's terminal model
-        // check; the CLI still never links the monitor's interface.
-        ("climon2-cli", "climon2-monitor", None),
+        // #1056: the CLI and the monitor library share the config checks,
+        // which use the terminal model's sizes.
+        ("climon2-cli", "climon2-config", None),
+        ("climon2-monitor", "climon2-config", None),
+        ("climon2-config", "climon2-core", None),
+        ("climon2-config", "climon2-vt", None),
         ("climon2-client", "climon2-platform", None),
         ("climon2-daemon", "climon2-test-term", Some("dev")),
         ("climon2-daemon", "climon2-vt", None),

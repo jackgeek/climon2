@@ -271,7 +271,7 @@ jobs:
       # and climon2-platform's Unix seams stop at compile_error! until their
       # Windows arms exist.
       - name: Test the neutral crates
-        run: cargo test --locked -p climon2-core -p climon2-vt
+        run: cargo test --locked -p climon2-core -p climon2-vt -p climon2-config
       # The harness fetches the pinned ConPTY package itself and verifies it
       # against pins/conpty.txt; the cache only saves the download.
       - uses: actions/cache@v4

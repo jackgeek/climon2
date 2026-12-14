@@ -26,7 +26,7 @@ pub fn run(shown: Shown, path: Option<&str>, form: Form) -> Result<u32, Error> {
         path,
         shown,
         form,
-        held: climon2_monitor::admissible,
+        held: climon2_config::admissible,
     };
     let text = source.as_ref().and_then(ConfigSource::text);
     let view = view::render(&request, text)?;

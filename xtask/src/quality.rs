@@ -97,6 +97,7 @@ pub(crate) const SHIPPED: &[&str] = &[
     "crates/climon2-core/src",
     "crates/climon2-platform/src",
     "crates/climon2-cli/src",
+    "crates/climon2-config/src",
     "crates/climon2-discovery/src",
     "crates/climon2-daemon/src",
     "crates/climon2-client/src",
@@ -113,7 +114,14 @@ pub(crate) const SHIPPED: &[&str] = &[
 pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
     // First: it takes seconds, so a mutant of the installer dies before the long runs.
     &["-p", "climon2-install"],
-    &["-p", "climon2-core", "-p", "climon2-vt"],
+    &[
+        "-p",
+        "climon2-core",
+        "-p",
+        "climon2-vt",
+        "-p",
+        "climon2-config",
+    ],
     &[
         "-p",
         "climon2-platform",

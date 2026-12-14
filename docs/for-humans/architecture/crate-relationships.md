@@ -25,12 +25,13 @@ flowchart TB
     relay["climon2-relay"]
     platform["climon2-platform"]
     core["climon2-core"]
+    config["climon2-config"]
     vt["climon2-vt"]
     link["climon2-link"]
 
     cli --> core
+    cli --> config
     cli --> discovery
-    cli --> monitor
     cli --> platform
     discovery --> core
     discovery --> platform
@@ -42,6 +43,7 @@ flowchart TB
     install --> core
     embed --> core
     embed --> platform
+    monitor --> config
     monitor --> core
     monitor --> discovery
     monitor --> embed
@@ -57,17 +59,20 @@ flowchart TB
     tui --> monitor
     tui --> platform
     platform --> core
+    config --> core
+    config --> vt
 ```
 
 | Crate | Purpose |
 | --- | --- |
 | `climon2-launcher` | The `c2` executable, the command users type. It reads the install home's `current` version and hands off to that version's `climon2-cli`. |
-| `climon2-cli` | The `climon2-cli` executable behind every `c2` command: `exec`, `attach`, `kill`, `list` and `monitor`. It orchestrates startup and talks to other executables only through their contracts. It uses the monitor library only for the check `c2 config` shares with the monitor: whether the limits hold one session's terminal model. |
+| `climon2-cli` | The `climon2-cli` executable behind every `c2` command: `exec`, `attach`, `kill`, `list` and `monitor`. It orchestrates startup and talks to other executables only through their contracts. |
 | `climon2-client` | The version-matched, byte-transparent terminal [client](../../../GLOSSARY.md#sessions) that connects a terminal to one session daemon ([ADR 0001](../../adr/0001-version-matched-client-and-frozen-hello.md)), and the client library the monitor loads for each session. |
 | `climon2-daemon` | The session daemon: it owns one session's PTY and output pump, so clients never own terminal handles. |
 | `climon2-install` | The installer: it places a release into a climon2 executable home, atomically on macOS and Linux; on Windows it also adds that home to the user's `PATH`. |
 | `climon2-platform` | The shared platform seams of [ADR 0003](../../adr/0003-platform-and-shell-seams.md): connections, processes, PTYs, terminals, the runtime directory and logging. |
 | `climon2-core` | Platform-neutral session contracts, such as identity, configuration, the hello, metadata and exit status. It parses and applies policy, never performs platform I/O. |
+| `climon2-config` | The checks of `config.toml` that need more than `climon2-core`: the monitor's limits must hold one session's terminal model, so it reads the model's sizes from `climon2-vt`. The monitor library checks its configuration through it, and so does `c2 config`, which keeps the CLI off the monitor library. |
 | `climon2-vt` | The virtual terminal of the session daemon and of the monitor library's per-session models: a pure, platform-neutral adapter around upstream Alacritty that keeps every engine type private. |
 | `climon2-discovery` | Session discovery shared by the CLI, which runs whole passes, and the [monitor](../../../GLOSSARY.md#sessions) and the relay, which run incremental, bounded passes. |
 | `climon2-monitor-tui` | The monitor's terminal interface, with the `climon2-monitor` binary that `c2 monitor` starts: it owns the host terminal, decodes its input into the monitor library's actions and paints what the library offers with Ratatui. |

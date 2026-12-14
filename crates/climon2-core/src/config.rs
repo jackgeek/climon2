@@ -248,6 +248,12 @@ pub struct RelayConfig {
 /// hold this copy to it.
 pub const LINK_RECORD_LEAST: u32 = 16_384;
 
+/// The least first credit link revision 1 allows an Open stream to give
+/// (#862): a remote session's stream is credited its whole event queue.
+/// `climon2-link` holds the rule; the monitor library's tests hold this
+/// copy to it.
+pub const LINK_CREDIT_LEAST: u64 = 16_384;
+
 impl RelayConfig {
     /// The `relay` section, refused when its record ceiling is one a link's
     /// Hello may not state, so every read of it, `c2 config`'s too, refuses

@@ -9,6 +9,7 @@ publish.workspace = true
 test-hooks = ["climon2-platform/test-hooks"]
 
 [dependencies]
+climon2-config = { path = "../climon2-config" }
 climon2-core = { path = "../climon2-core" }
 climon2-discovery = { path = "../climon2-discovery" }
 climon2-embed = { path = "../climon2-embed" }

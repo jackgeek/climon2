@@ -199,10 +199,10 @@ name = "climon2-cli"
 version = "0.1.0-rc.1"
 dependencies = [
  "climon2-cli",
+ "climon2-config",
  "climon2-core",
  "climon2-discovery",
  "climon2-link-peers",
- "climon2-monitor",
  "climon2-platform",
  "climon2-test-term",
  "filetime",
@@ -232,6 +232,14 @@ dependencies = [
  "tempfile",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "climon2-config"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-core",
+ "climon2-vt",
 ]
 
 [[package]]
@@ -394,6 +402,7 @@ dependencies = [
 name = "climon2-monitor"
 version = "0.1.0-rc.1"
 dependencies = [
+ "climon2-config",
  "climon2-core",
  "climon2-discovery",
  "climon2-embed",
