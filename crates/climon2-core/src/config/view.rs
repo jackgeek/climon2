@@ -42,10 +42,7 @@ pub struct Request<'a> {
 /// The view `request` asks for of the file `text` (`None` when there is
 /// none), or why it cannot be shown. `--defaults` never looks at `text`.
 pub fn render(request: &Request<'_>, text: Option<&[u8]>) -> Result<String, String> {
-    let found = match request.shown {
-        Shown::Defaults => Found::default(),
-        Shown::Every | Shown::Changed => file::read(text)?,
-    };
+    let found = file::read(text.filter(|_| request.shown != Shown::Defaults))?;
     match request.path {
         Some(path) => narrowed(request, &found, path),
         None => Ok(page(request, &found, registry::settings().iter().collect())),

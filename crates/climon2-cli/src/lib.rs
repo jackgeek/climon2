@@ -130,14 +130,13 @@ fn sibling(arguments: CliArgs) -> Result<Handoff, Answered> {
     }
 }
 
-/// Version and help, printed, and `config`, which only reads
-/// `config.toml` (#1055).
+/// `config`, which only reads `config.toml` (#1055), help, and what is
+/// left: the version.
 fn answer(arguments: &CliArgs) -> Answered {
     match arguments {
-        CliArgs::Version => printed(format!("climon2 {}", env!("CARGO_PKG_VERSION"))),
-        CliArgs::Help(command) => printed(climon2_core::cli::help(*command)),
         CliArgs::Config { shown, path } => config::run(*shown, path.as_deref()),
-        other => unreachable!("{other:?} is carried out, not answered"),
+        CliArgs::Help(command) => printed(climon2_core::cli::help(*command)),
+        _ => printed(format!("climon2 {}", env!("CARGO_PKG_VERSION"))),
     }
 }
 
