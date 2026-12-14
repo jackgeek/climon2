@@ -14,6 +14,14 @@
 //! at any number of test threads. A test run of packages that start no program
 //! (`SELF_CONTAINED`) needs none of the above, as each of its test binaries ends
 //! by returning, so its profile is written at exit instead.
+//!
+//! Build scripts are never instrumented. llvm-cov's compiler wrapper instruments
+//! any crate whose name is on its list, and the list holds every workspace
+//! target's name: `climon2-fixtures`' build script puts `build_script_build`
+//! there, which is the crate name of every package's build script. Instrumented,
+//! a dependency's build script ran in continuous mode while the build ran, and on
+//! hosted macOS curve25519-dalek's crashed with SIGSEGV (#1098). Reports leave
+//! build scripts out anyway, so their counters were never wanted.
 use crate::quality::{coverage_command, output, run};
 use std::{
     io,
@@ -26,6 +34,11 @@ const PROFILE: &str = "climon2-%c%m.profraw";
 /// The profile of a run whose every process ends by returning: written at exit, in a
 /// merge pool of its own.
 const AT_EXIT: &str = "climon2-exit-%m.profraw";
+/// llvm-cov's wrapper instruments the crates this variable names (cargo-llvm-cov 0.9.1,
+/// `src/wrapper.rs`).
+const INSTRUMENTED: &str = "__CARGO_LLVM_COV_RUSTC_WRAPPER_CRATE_NAMES";
+/// The crate name rustc gives every package's build script.
+const BUILD_SCRIPT: &str = "build_script_build";
 /// The packages whose tests start no program: nothing they run execs or is killed.
 const SELF_CONTAINED: &[&str] = &["climon2-core", "climon2-link", "climon2-vt"];
 
@@ -71,6 +84,20 @@ fn continuous_profile(environment: &mut [(String, String)]) -> io::Result<String
     Ok(value.clone())
 }
 
+/// Takes build scripts off the wrapper's list of crates to instrument.
+fn uninstrumented_build_scripts(environment: &mut [(String, String)]) {
+    for (_, names) in environment
+        .iter_mut()
+        .filter(|(key, _)| key == INSTRUMENTED)
+    {
+        *names = names
+            .split(',')
+            .filter(|name| *name != BUILD_SCRIPT)
+            .collect::<Vec<_>>()
+            .join(",");
+    }
+}
+
 /// The coverage build's RUSTFLAGS, which replace the configured ones: on
 /// Windows they keep the static C runtime every Windows build links
 /// (`.cargo/config.toml`).
@@ -96,6 +123,7 @@ impl Coverage {
         let mut environment =
             parse_environment(&String::from_utf8(shown.stdout).map_err(io::Error::other)?);
         continuous_profile(&mut environment)?;
+        uninstrumented_build_scripts(&mut environment);
         environment.push(("RUSTFLAGS".to_owned(), aligned_sections()));
         Ok(Self {
             root: root.to_owned(),
@@ -165,6 +193,34 @@ mod tests {
         values
             .find(|(key, _)| *key == name)
             .and_then(|(_, value)| value)
+    }
+
+    #[test]
+    fn no_build_script_is_instrumented() {
+        let mut environment = vec![
+            (
+                "LLVM_PROFILE_FILE".to_owned(),
+                "build_script_build".to_owned(),
+            ),
+            (
+                INSTRUMENTED.to_owned(),
+                "climon2_fixtures,build_script_build,tui,build_script_build_x".to_owned(),
+            ),
+        ];
+        uninstrumented_build_scripts(&mut environment);
+        assert_eq!(
+            environment,
+            [
+                (
+                    "LLVM_PROFILE_FILE".to_owned(),
+                    "build_script_build".to_owned()
+                ),
+                (
+                    INSTRUMENTED.to_owned(),
+                    "climon2_fixtures,tui,build_script_build_x".to_owned()
+                ),
+            ]
+        );
     }
 
     #[test]
