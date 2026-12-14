@@ -2,7 +2,7 @@
 //! the terminal interface's settings, its theme and its keys. A theme style,
 //! the status bar's item list and the key bindings map are one setting
 //! each.
-use super::{Kind, Setting, SettingDefault, Value};
+use super::{Artefact, Kind, Setting, SettingDefault, Value};
 use crate::config::{
     Range,
     tui::{DRAWER_CELLS, MOST_MARGIN, MOST_MS},
@@ -31,8 +31,11 @@ const POSITIONS: &[&str] = &[
     "bottom-right",
 ];
 
+/// Only the monitor is handed a `tui` setting.
+const MONITOR: &[Artefact] = &[Artefact::Monitor];
+
 const fn animation(path: &'static str, default: u64, description: &'static str) -> Setting {
-    Setting::integer(path, MILLISECONDS, default, description)
+    Setting::integer(path, MILLISECONDS, default, description).to(MONITOR)
 }
 
 /// Everything under `tui` before the theme.
@@ -42,31 +45,36 @@ pub(super) const TUI: [Setting; 15] = [
         Kind::Boolean,
         Value::Boolean(true),
         "Whether the command palette hint and the first-run toast show.",
-    ),
+    )
+    .to(MONITOR),
     Setting::new(
         "tui.animations",
         Kind::Boolean,
         Value::Boolean(true),
         "Whether anything moves; false also stops colours being queried.",
-    ),
+    )
+    .to(MONITOR),
     Setting::new(
         "tui.color",
         Kind::Choice(&["auto", "never"]),
         Value::Text("auto"),
         "Whether the interface draws colour; NO_COLOR also turns it off.",
-    ),
+    )
+    .to(MONITOR),
     Setting::new(
         "tui.chrome_dimensions.session_drawer.small.width",
         DRAWER,
         Value::Text("20%"),
         "Width of the small sessions drawer: cells, or a percentage of the terminal.",
-    ),
+    )
+    .to(MONITOR),
     Setting::new(
         "tui.chrome_dimensions.session_drawer.large.width",
         DRAWER,
         Value::Text("80%"),
         "Width of the large sessions drawer: cells, or a percentage of the terminal.",
-    ),
+    )
+    .to(MONITOR),
     animation(
         "tui.animation_ms.drawer_slide",
         150,
@@ -102,19 +110,22 @@ pub(super) const TUI: [Setting; 15] = [
         Kind::Choice(POSITIONS),
         Value::Text("bottom-right"),
         "Where toasts sit: top, center or bottom, then -left, -middle or -right.",
-    ),
+    )
+    .to(MONITOR),
     Setting::integer(
         "tui.toast.margin.rows",
         MARGIN,
         1,
         "Rows kept between a toast and the edge.",
-    ),
+    )
+    .to(MONITOR),
     Setting::integer(
         "tui.toast.margin.columns",
         MARGIN,
         2,
         "Columns kept between a toast and the edge.",
-    ),
+    )
+    .to(MONITOR),
     Setting {
         path: "tui.status_bar.items",
         kind: Kind::StatusItems,
@@ -123,6 +134,8 @@ pub(super) const TUI: [Setting; 15] = [
             example: r#"[{ item = "status" }, { item = "label", width = "50%" }]"#,
         },
         description: "What the status drawer and the status bar show, in order, and how wide.",
+        checked_by: &[],
+        given_to: MONITOR,
     },
 ];
 
@@ -138,11 +151,11 @@ const fn style(
         inverted,
         italic,
     };
-    Setting::new(path, Kind::Style, default, description)
+    Setting::new(path, Kind::Style, default, description).to(MONITOR)
 }
 
 const fn border(path: &'static str, color: &'static str, description: &'static str) -> Setting {
-    Setting::new(path, Kind::Border, Value::Border { color }, description)
+    Setting::new(path, Kind::Border, Value::Border { color }, description).to(MONITOR)
 }
 
 const PLAIN: [bool; 3] = [false, false, false];
@@ -315,7 +328,8 @@ pub(super) const THEME: [Setting; 35] = [
         Kind::Background,
         Value::Text("auto"),
         "The drawers' tint with chrome off: \"auto\", or a colour; \"default\" draws none.",
-    ),
+    )
+    .to(MONITOR),
     style(
         "tui.theme.palette.match",
         "yellow",
@@ -367,7 +381,8 @@ pub(super) const KEYS: [Setting; 2] = [
         Kind::Choice(&["direct", "prefixed"]),
         Value::Text("direct"),
         "The key mode the monitor starts in: commands on their own keys, or after the prefix.",
-    ),
+    )
+    .to(MONITOR),
     Setting {
         path: "tui.keys.bindings",
         kind: Kind::KeyBindings,
@@ -376,5 +391,7 @@ pub(super) const KEYS: [Setting; 2] = [
             example: r#"{ "clipboard.copy" = "Ctrl+Y", "session.delete" = [] }"#,
         },
         description: "Keys for a command, by command ID: a key, a list of up to two keys, or [] for none.",
+        checked_by: &[],
+        given_to: MONITOR,
     },
 ];
