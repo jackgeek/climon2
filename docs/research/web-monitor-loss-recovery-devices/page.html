@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loss probe</title>
+<link rel="manifest" href="/manifest.json">
+<style>
+  body { font: 17px/1.4 system-ui, sans-serif; margin: 12px; max-width: 640px; }
+  button { font: inherit; padding: 12px 14px; margin: 6px 6px 6px 0; border-radius: 8px; border: 1px solid #888; background: #fff; color: #000; }
+  button.go { background: #1a5fb4; color: #fff; border-color: #1a5fb4; }
+  #conn { padding: 8px 10px; border-radius: 8px; background: #e7f5e7; font-weight: 600; }
+  #conn.lost { background: #ffd9d6; }
+  #step { border: 2px solid #1a5fb4; border-radius: 10px; padding: 12px; margin: 12px 0; }
+  #step h2 { font-size: 18px; margin: 0 0 6px; }
+  #count, .small { color: #555; font-size: 14px; }
+  #shout { display: none; background: #ffe08a; padding: 14px; font-size: 22px; font-weight: 700; border-radius: 8px; }
+  pre { font-size: 12px; background: #f2f2f2; padding: 8px; white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>Loss probe</h1>
+<p id="conn"></p>
+<p class="small" id="who"></p>
+<p id="shout"></p>
+
+<div id="step"><h2 id="title"></h2><p id="count"></p><p id="text"></p><div id="buttons"></div><pre id="result" hidden></pre></div>
+
+<p><button id="retry">Retry now</button> <button id="back">Back one step</button> <button id="skip">Skip this step</button> <button id="restart">Start again</button></p>
+<details><summary>Details</summary><pre id="log"></pre></details>
+
+<script>
+"use strict";
+// The page does what "Define loss and recovery from the browser's side" decided
+// (items 11 to 23) and reports every event it sees. Three things are the
+// probe's own choice, because the decision does not give them: a timer that
+// runs more than 3 seconds late counts as a clock jump, a connection attempt
+// is abandoned after 20 seconds, and an abandoned socket is left open rather
+// than closed, so that the time the browser takes to report it can be seen.
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem("probe-" + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem("probe-" + k, JSON.stringify(v)); } catch {} },
+};
+const rand = () => Math.random().toString(36).slice(2, 10);
+const ua = navigator.userAgent;
+const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const device = /iPhone|iPad/.test(ua) ? "iphone" : /Android/.test(ua) ? "android" : "desktop";
+const browser = /Edg\//.test(ua) ? "edge" : /Firefox\/|FxiOS/.test(ua) ? "firefox" : /CriOS|Chrome\//.test(ua) ? "chrome" : /Safari\//.test(ua) ? "safari" : "other";
+const where = `${device} ${browser} ${standalone ? "home-screen-app" : "tab"} ${location.protocol}//${location.hostname === "localhost" ? "localhost" : "tunnel"}`;
+const navType = () => (performance.getEntriesByType("navigation")[0] || {}).type || null;
+const scale = Number(new URLSearchParams(location.search).get("scale") || 1);
+const S = (ms) => Math.round(ms * scale);
+const secs = (ms) => (ms == null ? "?" : ms < 10000 ? (ms / 1000).toFixed(1) + " s" : Math.round(ms / 1000) + " s");
+
+if (!store.get("ctx")) store.set("ctx", rand());
+const ctx = store.get("ctx") || rand();
+const load = rand();
+let queue = store.get("queue") || [];
+let seq = store.get("seq") || 0;
+const lines = [];
+
+// ---- the connection
+let sock = null;      // the socket in use, connecting or connected
+let live = 0;         // its number; 0 when there is none
+let gen = 0;
+let state = "idle";   // connecting, connected, lost
+let attempt = 0;
+let attemptAt = 0;
+let openedAt = 0;
+let lastRx = Date.now();
+let delay = 0;        // 0: the next attempt is immediate
+let retryTimer = null;
+let attemptTimer = null;
+let sentUpto = 0;
+let connId = null;
+let probe = null;
+let probeN = 0;
+let lastWhy = "";
+let leaveMode = "close";
+const abandonedAt = new Map();
+
+function ev(kind, data = {}) {
+  const e = { seq: ++seq, load, w: Date.now(), m: Math.round(performance.now()), kind, vis: document.visibilityState, rs: sock ? sock.readyState : -1, st: state, ...data };
+  queue.push(e);
+  if (queue.length > 3000) queue.shift();
+  store.set("seq", seq);
+  store.set("queue", queue);
+  lines.unshift(new Date(e.w).toLocaleTimeString() + " " + kind + " " + JSON.stringify(data));
+  if (lines.length > 200) lines.pop();
+  stepNote(e);
+  flush();
+  return e;
+}
+function flush() {
+  if (state !== "connected") return;
+  const events = queue.filter((e) => e.seq > sentUpto).slice(0, 200);
+  if (!events.length) return;
+  try { sock.send(JSON.stringify({ t: "ev", ctx, where, events })); sentUpto = events[events.length - 1].seq; } catch {}
+}
+function clearProbe() { if (probe) clearTimeout(probe.timer); probe = null; }
+
+function abandon(why) {
+  if (!sock) return;
+  abandonedAt.set(live, Date.now());
+  ev("abandon", { gen: live, why });
+  clearTimeout(attemptTimer);
+  clearProbe();
+  sock = null;
+  live = 0;
+}
+
+// Item 14: immediate, then 1 second doubling to 30 with 20% jitter.
+function schedule(why = "first") {
+  clearTimeout(retryTimer);
+  const d = delay;
+  delay = d ? Math.min(30000, d * 2) : 1000;
+  if (!d) return connect(why);
+  const wait = Math.round(d * (0.8 + 0.4 * Math.random()));
+  ev("retry-in", { ms: wait });
+  retryTimer = setTimeout(() => connect("backoff"), wait);
+}
+
+function connect(why) {
+  clearTimeout(retryTimer);
+  if (sock) abandon("superseded");
+  const g = ++gen;
+  const t0 = Date.now();
+  attempt++;
+  attemptAt = t0;
+  lastWhy = why;
+  state = "connecting";
+  ev("connect-start", { gen: g, attempt, why, online: navigator.onLine });
+  let s;
+  try {
+    s = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?ctx=${ctx}&load=${load}&attempt=${attempt}&why=${encodeURIComponent(why)}`);
+  } catch (e) {
+    ev("connect-throw", { error: String(e) });
+    state = "lost";
+    return schedule();
+  }
+  sock = s;
+  live = g;
+  attemptTimer = setTimeout(() => {
+    if (live !== g || state !== "connecting") return;
+    ev("connect-timeout", { gen: g, afterMs: Date.now() - t0 });
+    abandon("timeout");
+    state = "lost";
+    schedule();
+  }, 20000);
+  s.onopen = () => {
+    if (live !== g) return ev("late-open", { gen: g, afterMs: Date.now() - t0 });
+    clearTimeout(attemptTimer);
+    state = "connected";
+    openedAt = lastRx = Date.now();
+    sentUpto = 0;
+    ev("ws-open", { gen: g, tookMs: Date.now() - t0, why });
+    render();
+  };
+  s.onmessage = (m) => {
+    if (live !== g) return; // item 20: an abandoned socket's late events are ignored
+    lastRx = Date.now();
+    let d;
+    try { d = JSON.parse(m.data); } catch { return; }
+    if (d.t === "ping") {
+      // Item 11: answered here, in the message handler, never from a timer.
+      s.send(JSON.stringify({ t: "pong", n: d.n, w: Date.now(), vis: document.visibilityState }));
+    } else if (d.t === "hello") {
+      connId = d.conn;
+      ev("hello", { gen: g, conn: d.conn, tookMs: Date.now() - t0, why });
+    } else if (d.t === "pong" && probe && d.n === probe.n) {
+      const ms = Date.now() - probe.t0;
+      clearProbe();
+      ev("return-pong", { ms });
+    } else if (d.t === "ack") {
+      queue = queue.filter((e) => e.seq > d.upto);
+      store.set("queue", queue);
+      flush();
+    }
+  };
+  s.onerror = () => ev("ws-error", { gen: g, current: live === g, afterMs: Date.now() - t0 });
+  s.onclose = (c) => {
+    const current = live === g;
+    const was = state;
+    const since = abandonedAt.get(g);
+    ev("ws-close", { gen: g, current, code: c.code, reason: c.reason, clean: c.wasClean, was: current ? was : "abandoned", sinceStartMs: Date.now() - t0, silentMs: Date.now() - lastRx, abandonedMs: since ? Date.now() - since : null });
+    if (!current) return;
+    clearTimeout(attemptTimer);
+    clearProbe();
+    sock = null;
+    live = 0;
+    state = "lost";
+    if (was === "connected" && Date.now() - openedAt >= 15000) delay = 0;
+    schedule();
+    render();
+  };
+}
+
+// A connected socket is given up without waiting for it to report (item 20).
+function lose(why) {
+  ev("lost", { why, gen: live, silentMs: Date.now() - lastRx });
+  const up = Date.now() - openedAt;
+  abandon(why);
+  state = "lost";
+  if (up >= 15000) delay = 0;
+  schedule();
+  render();
+}
+
+// Item 15: an attempt at once, and the delay starts again.
+function attemptNow(why) {
+  if (state === "connected") return;
+  if (state === "connecting" && Date.now() - attemptAt < 1000) return;
+  delay = 0;
+  schedule(why);
+}
+
+// Item 19: the page became visible, or a timer found the clock had jumped.
+function returned(why) {
+  const silentMs = Date.now() - lastRx;
+  ev("return", { why, silentMs });
+  if (state !== "connected") return attemptNow(why);
+  if (silentMs > 15000) return lose("return-silent");
+  if (probe) return;
+  const n = ++probeN;
+  try { sock.send(JSON.stringify({ t: "ping", n })); } catch (e) { return lose("return-send-throw"); }
+  probe = { n, t0: Date.now(), timer: setTimeout(() => { probe = null; ev("return-probe-timeout", { n }); lose("return-probe"); }, 3000) };
+}
+
+// ---- what the browser tells the page
+let hiddenAt = null;
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    hiddenAt = Date.now();
+    ev("hidden");
+    stepHidden();
+  } else {
+    const snap = { rs: sock ? sock.readyState : -1, st: state, silentMs: Date.now() - lastRx };
+    awayReturn(false, snap);
+    ev("visible", { hiddenMs: hiddenAt ? Date.now() - hiddenAt : null });
+    document.title = "Loss probe";
+    returned("visible");
+  }
+  render();
+});
+addEventListener("pageshow", (e) => {
+  ev("pageshow", { persisted: e.persisted });
+  if (e.persisted) { bfReturn("restored from the back-forward cache"); returned("pageshow"); }
+});
+addEventListener("pagehide", (e) => {
+  ev("pagehide", { persisted: e.persisted, leaveMode });
+  // Item 23: on navigating away the page closes its socket. The second half of the last step leaves it open, to compare.
+  if (leaveMode === "close" && sock) { try { sock.close(); } catch {} }
+});
+document.addEventListener("freeze", () => ev("freeze"));
+document.addEventListener("resume", () => ev("resume"));
+addEventListener("focus", () => ev("focus"));
+addEventListener("blur", () => ev("blur"));
+addEventListener("offline", () => ev("offline"));
+addEventListener("online", () => { ev("online"); attemptNow("online"); });
+
+let lastTick = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  const gap = now - lastTick;
+  lastTick = now;
+  if (gap > 3000) { ev("tick-gap", { gapMs: gap }); returned("clock-jump"); }
+  else if (state === "connected" && now - lastRx > 15000) lose("heartbeat"); // item 12
+  stepTick(now);
+  render();
+}, 1000);
+
+// ---- the guided run
+const phone = device !== "desktop";
+const awaySteps = phone ? [["lock-10s", 10000, "10 seconds"], ["lock-2m", 120000, "2 minutes"], ["lock-15m", 900000, "15 minutes"]] : [["hide-10m", 600000, "10 minutes"]];
+const steps = [
+  { id: "intro" },
+  ...awaySteps.map(([id, target, words]) => ({ id, kind: "away", target: S(target), words })),
+  { id: "net", kind: "net" },
+  { id: "bf", kind: "bf" },
+  { id: "done" },
+];
+let stepIx = Math.min(store.get("step") || 0, steps.length - 1);
+let sd = store.get("sd") || {}; // what the step has seen so far; survives a reload
+const saveSd = () => store.set("sd", sd);
+const step = () => steps[stepIx];
+function go(ix) {
+  stepIx = Math.max(0, Math.min(steps.length - 1, ix));
+  store.set("step", stepIx);
+  sd = {};
+  saveSd();
+  $("shout").style.display = "none";
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  ev("step", { id: step().id });
+  render();
+}
+function finish(result) {
+  sd.result = result;
+  saveSd();
+  ev("step-result", { id: step().id, ...result });
+}
+
+function stepHidden() {
+  if (step().kind === "away" && !sd.ret && !sd.result) { sd = { hiddenAt: Date.now() }; saveSd(); }
+  if (step().kind === "net" && sd.armedAt && !sd.result) { sd.hiddenDuring = true; saveSd(); }
+}
+// The page is back from a lock or a hidden tab: by `visibilitychange`, or by a fresh load when the browser threw the page away meanwhile.
+function awayReturn(reloaded, snap) {
+  const st = step();
+  if (st.kind !== "away" || !sd.hiddenAt || sd.ret || sd.result) return;
+  const hiddenMs = Date.now() - sd.hiddenAt;
+  if (hiddenMs < st.target * 0.9) { ev("step-short", { id: st.id, hiddenMs }); sd = { short: hiddenMs }; return saveSd(); }
+  sd.ret = { at: Date.now(), hiddenMs, reloaded, socketOnReturn: ["connecting", "open", "closing", "closed"][snap.rs] || "none", stateOnReturn: snap.st, silentOnReturnMs: snap.silentMs, order: [] };
+  saveSd();
+}
+let wakeLock = null;
+function netStart() {
+  sd = { armedAt: Date.now(), tries: [] };
+  saveSd();
+  ev("net-armed");
+  if (navigator.wakeLock) navigator.wakeLock.request("screen").then((l) => { wakeLock = l; ev("wakelock", { ok: true }); }, (e) => ev("wakelock", { ok: false, error: String(e) }));
+  render();
+}
+function bfLeave() {
+  const mode = (sd.bf ? sd.bf.length : 0) === 0 ? "close" : "open";
+  sd.bf = sd.bf || [];
+  sd.left = { at: Date.now(), mode };
+  saveSd();
+  leaveMode = mode;
+  ev("leave", { mode });
+  setTimeout(() => { location.href = "/away"; }, 400); // time for the event to be sent
+}
+function bfReturn(how) {
+  if (step().kind !== "bf" || !sd.left) return;
+  sd.bf.push({ socketOnLeaving: sd.left.mode === "close" ? "closed by the page" : "left open", cameBack: how, awayMs: Date.now() - sd.left.at });
+  delete sd.left;
+  leaveMode = "close";
+  saveSd();
+  ev("bf-return", sd.bf[sd.bf.length - 1]);
+  if (sd.bf.length === 2) finish({ first: sd.bf[0], second: sd.bf[1] });
+}
+
+// Every event passes here, so a step can note what happened and in what order.
+function stepNote(e) {
+  const st = steps[stepIx];
+  if (!st || sd.result) return;
+  const now = e.w;
+  if (st.kind === "away" && sd.ret) {
+    const r = sd.ret;
+    if (r.order.length < 40) r.order.push(e.kind);
+    if (e.kind === "return-pong") r.aliveCheck = `pong in ${e.ms} ms`;
+    if (e.kind === "return-probe-timeout") r.aliveCheck = "no pong in 3 s";
+    if (e.kind === "lost" && !r.lost) { r.lost = e.why; r.lostAfterMs = now - r.at; }
+    if (e.kind === "ws-close" && !e.current && r.lateCloseMs == null) { r.lateCloseMs = now - r.at; r.lateCloseCode = e.code; }
+    if (e.kind === "ws-close" && e.current && e.was === "connected" && r.closeMs == null) { r.closeMs = now - r.at; r.closeCode = e.code; r.closeReason = e.reason; }
+    if (e.kind === "connect-start") r.attempts = (r.attempts || 0) + 1;
+    if (e.kind === "hello" && r.connectedMs == null && (r.lost || r.closeMs != null || r.reloaded || r.stateOnReturn !== "connected")) r.connectedMs = now - r.at;
+    saveSd();
+  }
+  if (st.kind === "net" && sd.armedAt) {
+    const cutSign = e.kind === "offline" || e.kind === "lost" || (e.kind === "ws-close" && e.current && e.was === "connected");
+    if (!sd.cut && cutSign) sd.cut = { at: now, lastRx, gen: e.kind === "offline" ? live : e.gen, firstSign: e.kind };
+    const c = sd.cut;
+    if (c && !sd.backAt) {
+      // Times are counted from the last message received before the cut, which was at most 5 seconds before it.
+      if (e.kind === "offline" && c.offlineEventMs == null) c.offlineEventMs = now - c.lastRx;
+      if (e.kind === "lost" && c.heartbeatMs == null) { c.heartbeatMs = now - c.lastRx; c.heartbeatWhy = e.why; }
+      if (e.kind === "ws-close" && e.gen === c.gen && c.browserCloseMs == null) { c.browserCloseMs = now - c.lastRx; c.browserCloseCode = e.code; }
+      if (e.kind === "ws-close" && e.gen !== c.gen && sd.tries.length < 30) sd.tries.push(`closed after ${secs(e.sinceStartMs)}`);
+      if (e.kind === "connect-timeout" && sd.tries.length < 30) sd.tries.push("no answer in 20 s");
+      if (e.kind === "online" && sd.onlineAt == null) sd.onlineAt = now;
+      if (e.kind === "hello") { sd.backAt = now; sd.backWhy = e.why; if (!sd.askedAt) sd.askedAt = now; }
+    }
+    saveSd();
+  }
+}
+
+function stepTick(now) {
+  const st = step();
+  if (sd.result) return;
+  if (st.kind === "away") {
+    if (sd.hiddenAt && !sd.ret && document.visibilityState === "hidden" && now - sd.hiddenAt > st.target + 5000 && document.title !== "COME BACK") document.title = "COME BACK";
+    const r = sd.ret;
+    if (r && ((state === "connected" && now - r.at >= 8000 && !probe) || now - r.at >= 60000)) {
+      const { at, ...rest } = r;
+      finish({ ...rest, connectedAtEnd: state === "connected" });
+    }
+  }
+  if (st.kind === "net" && sd.cut) {
+    const c = sd.cut;
+    if (!sd.askedAt && ((c.browserCloseMs != null && now - c.at >= S(30000)) || now - c.at >= S(90000))) {
+      sd.askedAt = now;
+      saveSd();
+      ev("net-ask-restore", { afterMs: now - c.at });
+    }
+    if (sd.askedAt && !sd.backAt) { $("shout").textContent = "Now turn the network back on."; $("shout").style.display = "block"; }
+    if (sd.backAt) $("shout").style.display = "none";
+    if (sd.backAt && now - sd.backAt >= 5000) {
+      const { at, lastRx: _l, gen: _g, ...cut } = c;
+      finish({ ...cut, browserReportedClose: c.browserCloseMs != null, attemptsWhileCut: sd.tries, waitedBeforeAskingMs: sd.askedAt - c.at, onlineEvent: sd.onlineAt != null, onlineToConnectedMs: sd.onlineAt != null ? sd.backAt - sd.onlineAt : null, askToConnectedMs: sd.backAt - sd.askedAt, connectedBy: sd.backWhy, hiddenDuring: !!sd.hiddenDuring });
+      if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    }
+  }
+}
+
+// ---- drawing
+let drawn = "";
+function view() {
+  const st = step();
+  const next = ["Next step", () => go(stepIx + 1), true];
+  const away = phone ? "Lock the phone with the side button" : "Switch to another tab in this window, so this one is hidden";
+  if (st.id === "intro")
+    return { title: "Before you start", text: `This browser is: ${where}. Each step tells you what to do and records what happens by itself. Keep this page open between steps.`, buttons: [["Start", () => go(1), true]] };
+  if (st.id === "done") return { title: "Finished in this browser", text: "Everything from this browser is recorded. You can close the page.", buttons: [] };
+  if (sd.result) return { title: "Recorded", text: "This step is recorded.", result: sd.result, buttons: [next] };
+  if (st.kind === "away") {
+    if (sd.ret) return { title: "Back. Watching the connection settle", text: "Stay on this page for a few seconds.", buttons: [] };
+    const short = sd.short != null ? `That was only ${secs(sd.short)}, so it is not counted. ` : "";
+    const how = phone
+      ? `${away} now. Leave it locked for ${st.words} or a little more, then unlock it and come back to this page. The page measures the real time.`
+      : `${away}. Leave it hidden for ${st.words} or a little more. The tab's title changes to COME BACK when the time is up.`;
+    return { title: `Away for ${st.words}`, text: short + how, buttons: [] };
+  }
+  if (st.kind === "net") {
+    if (!sd.armedAt)
+      return { title: "Cut the network", text: `First tap Start. Then keep this page in front with the screen on, and ${phone ? "turn Airplane Mode on (check that Wi-Fi shows off too)" : "turn Wi-Fi off or pull the cable"}. Leave it off until this page tells you to turn it back on, which takes up to a minute and a half.`, buttons: [["Start", netStart, true]] };
+    if (!sd.cut) return { title: "Cut the network now", text: `${phone ? "Turn Airplane Mode on (check that Wi-Fi shows off too)" : "Turn Wi-Fi off or pull the cable"}, and keep this page in front. Tap the page now and then so the screen stays on.`, buttons: [] };
+    if (!sd.askedAt) return { title: "Network is cut. Keep waiting", text: `Noticed first by: ${sd.cut.firstSign}. Leave the network off and this page in front until it tells you.`, buttons: [] };
+    if (!sd.backAt) return { title: "Turn the network back on", text: "Turn it back on now and stay on this page.", buttons: [] };
+    return { title: "Connected again", text: "Stay on this page for a few seconds.", buttons: [] };
+  }
+  if (st.kind === "bf") {
+    const n = sd.bf ? sd.bf.length : 0;
+    if (sd.left) return { title: "Leaving", text: "The page goes to another page, which comes back by itself.", buttons: [] };
+    return { title: `Leave the page and come back (${n + 1} of 2)`, text: "Tap the button. The page goes to another page, which comes back by itself after a moment. Then this step asks once more.", buttons: [[`Leave and come back (${n + 1} of 2)`, bfLeave, true]] };
+  }
+  return { title: st.id, text: "", buttons: [] };
+}
+function render() {
+  const c = $("conn");
+  const ago = Math.max(0, Math.round((Date.now() - lastRx) / 1000));
+  c.textContent = state === "connected" ? `Connected (connection ${connId}), last heard ${ago} s ago` : state === "connecting" ? `Connecting, attempt ${attempt}` : `Connection lost. Reconnecting (attempt ${attempt} failed)`;
+  c.className = state === "connected" ? "" : "lost";
+  const v = view();
+  const key = JSON.stringify([v.title, v.text, v.buttons.map((b) => b[0]), v.result || null]);
+  if (key !== drawn) {
+    drawn = key;
+    $("title").textContent = v.title;
+    $("count").textContent = `Step ${Math.min(stepIx + 1, steps.length)} of ${steps.length}`;
+    $("text").textContent = v.text;
+    const box = $("buttons");
+    box.textContent = "";
+    for (const [label, fn, primary] of v.buttons) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      if (primary) b.className = "go";
+      b.onclick = fn;
+      box.append(b);
+    }
+    $("result").hidden = !v.result;
+    $("result").textContent = v.result ? Object.entries(v.result).map(([k, x]) => `${k}: ${typeof x === "object" ? JSON.stringify(x) : x}`).join("\n") : "";
+  }
+  $("log").textContent = lines.join("\n");
+}
+$("who").textContent = `${where}, context ${ctx}`;
+$("retry").onclick = () => { ev("retry-now"); attemptNow("retry"); };
+$("back").onclick = () => go(stepIx - 1);
+$("skip").onclick = () => { ev("step-skipped", { id: step().id }); go(stepIx + 1); };
+$("restart").onclick = () => go(0);
+
+ev("load", { where, ua, navType: navType(), wasDiscarded: document.wasDiscarded == null ? null : document.wasDiscarded, secure: isSecureContext, standalone, scale, step: step().id, hadHiddenAt: sd.hiddenAt || null });
+// A fresh load in the middle of a step means the browser threw the page away, or did not keep it on leaving.
+awayReturn(true, { rs: -1, st: "page loaded again", silentMs: null });
+bfReturn(`loaded again (${navType()})`);
+schedule();
+render();
+</script>
+</body>
+</html>
