@@ -64,10 +64,7 @@ const REMINDER: &str = "Programs already running keep the value they started wit
 /// why it is refused. A refusal writes nothing.
 pub fn apply(request: &Request<'_>, text: Option<&[u8]>) -> Result<Outcome, String> {
     let target = target::of(request.path, request.file)?;
-    let wanted = match request.change {
-        Change::Set(argument) => Some(target.value(request.path, argument)?),
-        Change::Unset => None,
-    };
+    let wanted = wanted(request, &target)?;
     let text = text.unwrap_or_default();
     let before = document(text).map_err(|error| error.to_string())?;
     let edit = Edit {
@@ -79,6 +76,14 @@ pub fn apply(request: &Request<'_>, text: Option<&[u8]>) -> Result<Outcome, Stri
     match splice::lookup(&before, &target.keys) {
         Some(old) => edit.changed(&before, old),
         None => edit.absent(),
+    }
+}
+
+/// The value `request` sets, or `None` when it removes the setting.
+fn wanted(request: &Request<'_>, target: &Target) -> Result<Option<Value>, String> {
+    match request.change {
+        Change::Set(argument) => target.value(request.path, argument).map(Some),
+        Change::Unset => Ok(None),
     }
 }
 
@@ -127,12 +132,11 @@ impl Edit<'_> {
             )
         })?;
         let text = self.spliced(&place, old)?;
-        splice::check(before, &text, &self.target.keys, self.wanted).ok_or_else(|| {
-            format!(
-                "changing {path} would change more of {file} than that, so nothing was \
-                 written. Edit the file by hand."
-            )
-        })?;
+        let more = format!(
+            "changing {path} would change more of {file} than that, so nothing was \
+             written. Edit the file by hand."
+        );
+        splice::check(before, &text, &self.target.keys, self.wanted).ok_or(more)?;
         self.judged(text, old)
     }
 

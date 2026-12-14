@@ -32,21 +32,17 @@ pub(super) fn lookup<'a>(table: &'a Table, keys: &[String]) -> Option<&'a Value>
 pub(super) fn locate(source: &str, keys: &[String]) -> Option<Place> {
     let document = Document::parse(source).ok()?;
     let mut item = document.as_item();
-    let mut place = None;
+    let mut key = None;
     let mut inline = false;
     for name in keys {
         inline |= item.is_inline_table();
-        let (key, inner) = item.as_table_like()?.get_key_value(name)?;
-        place = Some((
-            key.span()?,
-            inner.as_value().and_then(toml_edit::Value::span),
-        ));
+        let (found, inner) = item.as_table_like()?.get_key_value(name)?;
+        key = found.span();
         item = inner;
     }
-    let (key, value) = place?;
     Some(Place {
-        key,
-        value: value?,
+        key: key?,
+        value: item.as_value()?.span()?,
         inline,
     })
 }
@@ -100,17 +96,16 @@ pub(super) fn check(
 /// Sets `keys` in `table` to `value`, or removes it and each table that
 /// leaves empty.
 fn put(table: &mut Table, keys: &[String], value: Option<&Value>) {
-    let Some((key, rest)) = keys.split_first() else {
-        return;
-    };
-    match table.get_mut(key) {
-        Some(Value::Table(inner)) if !rest.is_empty() => {
-            put(inner, rest, value);
-            if inner.is_empty() {
-                table.remove(key);
+    if let [key, rest @ ..] = keys {
+        match table.get_mut(key) {
+            Some(Value::Table(inner)) if !rest.is_empty() => {
+                put(inner, rest, value);
+                if inner.is_empty() {
+                    table.remove(key);
+                }
             }
+            _ => leaf(table, key, value),
         }
-        _ => leaf(table, key, value),
     }
 }
 

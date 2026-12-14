@@ -34,19 +34,21 @@ pub(super) fn read(text: &[u8], held: Held) -> Reads {
     for result in results {
         match result {
             Ok(fitted) => reads.fitted.extend(fitted),
-            Err(error) => reads.refuse(error),
+            Err(error) => reads.refuse(&error),
         }
     }
     reads
 }
 
 impl Reads {
-    fn refuse(&mut self, error: ConfigError) {
-        let (ConfigError::Unreadable(detail)
-        | ConfigError::Malformed(detail)
-        | ConfigError::Invalid(detail)) = error;
-        if !self.errors.contains(&detail) {
-            self.errors.push(detail);
+    fn refuse(&mut self, error: &ConfigError) {
+        let error = error.to_string();
+        let detail = error.strip_prefix(INVALID).unwrap_or(&error);
+        if !self.errors.iter().any(|known| known == detail) {
+            self.errors.push(detail.to_owned());
         }
     }
 }
+
+/// How the loader starts every refusal of a file that is TOML.
+const INVALID: &str = "config.toml is invalid: ";

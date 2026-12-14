@@ -324,6 +324,22 @@ fn a_file_the_user_may_not_write_is_refused_and_left() {
 }
 
 #[test]
+fn a_config_toml_that_cannot_be_read_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let home = home(root.path(), "");
+    fs::remove_file(home.join("config.toml")).unwrap();
+    fs::create_dir(home.join("config.toml")).unwrap();
+    let output = cli(&home, &["config", "unset", "scrollback.max_rows"]);
+    assert_eq!(output.status.code(), Some(125), "{output:?}");
+    let error = stderr(&output);
+    assert!(
+        error.starts_with("climon2: error: cannot read config.toml: "),
+        "{error}"
+    );
+    assert_eq!(names(&home), ["config.toml", "owner"]);
+}
+
+#[test]
 fn with_no_file_set_is_refused_unset_reports_and_nothing_is_created() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");

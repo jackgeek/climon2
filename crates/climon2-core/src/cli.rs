@@ -551,25 +551,28 @@ fn parse_config(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
 }
 
 /// `config set <path> <value>` or `config unset <path>`, when the first
-/// word is one of the two verbs: exactly those words, and no flag, which
-/// [`flags::expand`] has made long.
+/// word is one of the two verbs.
 fn config_change(arguments: &[OsString]) -> Option<Result<CliArgs, UsageError>> {
     let words: Option<Vec<&str>> = arguments.iter().map(|word| word.to_str()).collect();
     let words = words?;
     let (verb, operands) = words.split_first()?;
     let verbs = [SET.name, UNSET.name];
-    verbs.contains(verb).then(|| {
-        let flagged = operands.iter().any(|word| word.starts_with("--"));
-        let (path, change) = match operands {
-            [path, value] if *verb == SET.name => (*path, Change::Set((*value).to_owned())),
-            [path] if *verb == UNSET.name => (*path, Change::Unset),
-            _ => return Err(UsageError),
-        };
-        let path = path.to_owned();
-        (!flagged)
-            .then_some(CliArgs::ConfigChange { path, change })
-            .ok_or(UsageError)
-    })
+    verbs.contains(verb).then(|| changed(verb, operands))
+}
+
+/// The change `verb` makes with exactly its `operands`, none of them a
+/// flag, which [`flags::expand`] has made long.
+fn changed(verb: &str, operands: &[&str]) -> Result<CliArgs, UsageError> {
+    let (path, change) = match operands {
+        [path, value] if verb == SET.name => (*path, Change::Set((*value).to_owned())),
+        [path] if verb == UNSET.name => (*path, Change::Unset),
+        _ => return Err(UsageError),
+    };
+    let path = path.to_owned();
+    let flagged = operands.iter().any(|word| word.starts_with("--"));
+    (!flagged)
+        .then_some(CliArgs::ConfigChange { path, change })
+        .ok_or(UsageError)
 }
 
 /// What `--defaults` and `--changed` show; both is wrong.

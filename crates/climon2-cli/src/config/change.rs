@@ -32,31 +32,33 @@ use std::{
 pub fn run(path: &str, change: &Change) -> Result<u32, Error> {
     let link = home::named()?.config();
     let file = link.display().to_string();
-    let target = resolved(&link).map_err(unreadable)?;
-    let text = target.as_deref().map(fs::read).transpose();
-    let text = text.map_err(unreadable)?;
+    let found = read(&link).map_err(unreadable)?;
     let request = Request {
         file: &file,
         path,
         change,
         held: climon2_config::admissible,
     };
-    let outcome = edit::apply(&request, text.as_deref()).map_err(failed)?;
-    if let Some((text, target)) = outcome.text.as_ref().zip(target.as_ref()) {
+    let text = found.as_ref().map(|(_, text)| text.as_slice());
+    let outcome = edit::apply(&request, text).map_err(failed)?;
+    let target = found.as_ref().map(|(target, _)| target);
+    if let Some((text, target)) = outcome.text.as_ref().zip(target) {
         replace(target, text.as_bytes(), |from, to| fs::rename(from, to))
             .map_err(|error| failed(format!("cannot write {file}: {error}")))?;
     }
-    for line in outcome.lines {
-        println!("{line}");
-    }
+    outcome.lines.iter().for_each(|line| println!("{line}"));
     Ok(0)
 }
 
-/// The file `link` names, through any symbolic links; `None` when there
-/// is none.
-fn resolved(link: &Path) -> io::Result<Option<PathBuf>> {
-    match fs::canonicalize(link) {
-        Ok(target) => Ok(Some(target)),
+/// The file `link` names, through any symbolic links, and its bytes;
+/// `None` when there is none.
+fn read(link: &Path) -> io::Result<Option<(PathBuf, Vec<u8>)>> {
+    let found = fs::canonicalize(link).and_then(|target| {
+        let text = fs::read(&target)?;
+        Ok((target, text))
+    });
+    match found {
+        Ok(found) => Ok(Some(found)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
