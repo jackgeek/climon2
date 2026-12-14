@@ -55,6 +55,25 @@ fn controls(text: &str) -> Vec<char> {
         .collect()
 }
 
+/// Waits until a toast on `monitor` announces one of the hostile relay's
+/// two sessions that need attention by its title's text. Whichever
+/// session initial selection takes, the local one or either of the two,
+/// one of the two is not viewed and is toasted (spec #73, "Initial
+/// selection"; #1090). A toast shows for under three seconds, so this
+/// waits from the monitor's start, over its drawer.
+fn toasted(monitor: &mut Terminal) {
+    let toast = |screen: &str| {
+        let label = |title: &&str| format!("{NAME_SHOWN}: {title}");
+        let labels: Vec<_> = TITLES_SHOWN.iter().map(label).collect();
+        // The top row is the status drawer's label, not a toast.
+        let mut below = screen.lines().skip(1);
+        below.any(|line| labels.iter().any(|label| line.contains(label)))
+    };
+    if monitor.wait_for_screen(TIMEOUT, toast).is_err() {
+        panic!("no toast:\n{}", monitor.screen());
+    }
+}
+
 /// HOS-01 (T9, R18): a hostile relay puts escape sequences and control
 /// characters in its name, its sessions' titles, commands, arguments and
 /// working directories, the release its Hello states, a refusal and a
@@ -95,6 +114,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     assert_eq!(controls(&reported), Vec::<char>::new(), "{reported:?}");
 
     let mut monitor = framed_monitor(&hub);
+    toasted(&mut monitor);
     lists(
         &mut monitor,
         &[
@@ -107,12 +127,6 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
             ],
         ],
     );
-    // One of the two is viewed; the other is announced by a toast.
-    monitor.send("\x1b").unwrap();
-    let both = |screen: &str| TITLES_SHOWN.iter().all(|title| screen.contains(title));
-    if monitor.wait_for_screen(TIMEOUT, both).is_err() {
-        panic!("no toast:\n{}", monitor.screen());
-    }
     assert_eq!(monitor.title(), None);
     assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
