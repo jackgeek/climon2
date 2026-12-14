@@ -91,7 +91,7 @@ event the page saw on coming back.
    Where the phone had dropped the connection the code was 1006.
 7. **The first event on waking was the late timer, not `visibilitychange`.**
    The timer ran 0 to 115 ms earlier, then `focus` twice, then
-   `visibilitychange`, then the old socket's `close`.
+   `visibilitychange`, with the old socket's `close` just before or after it.
 8. **Reconnecting took 0.15 to 0.53 seconds from waking** where the attempt
    was immediate. In the two rows over a second, the connection just lost had
    been up for less than 15 seconds, so the 1-second delay applied. The probe
