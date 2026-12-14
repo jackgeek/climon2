@@ -31,7 +31,8 @@ use support::{
     Package, TIMEOUT, kill_session,
     pair::{
         RelayHome, framed_monitor, framed_monitor_with, host_name, kept, leave,
-        links as links_folder, links_file, lists, pair, pair_piped, piped, says, strip, times,
+        links as links_folder, links_file, lists, pair, pair_piped, piped, says, second_host_name,
+        strip, times,
     },
     scripted,
 };
@@ -147,13 +148,22 @@ fn close(monitor: &mut Terminal, title: &str) {
     closed(monitor, title);
 }
 
-/// The table row whose cells are `cells`, padded as the dialog pads them.
+/// The table row whose cells are `cells`, padded as the dialog pads them,
+/// and one too long for its column cut with `…` as the dialog cuts it
+/// (LNK-02): a host name may be longer than the NAME column (#1038).
 fn table_row(cells: &[&str]) -> String {
     let widths = [20, 12, 14, 59, 11];
+    let cut = |cell: &str, width: usize| -> String {
+        if cell.chars().count() > width {
+            cell.chars().take(width - 1).chain(['…']).collect()
+        } else {
+            cell.to_owned()
+        }
+    };
     let padded: Vec<_> = cells
         .iter()
         .zip(widths)
-        .map(|(cell, width)| format!("{cell:width$}"))
+        .map(|(cell, width)| format!("{:width$}", cut(cell, width)))
         .collect();
     padded.join("  ").trim_end().to_owned()
 }
@@ -818,7 +828,7 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
 #[test]
 fn pair_09_the_command_takes_a_free_suffix_and_checks_before_dialling() {
     let hub = Package::new();
-    let host = host_name();
+    let (host, second_name) = (host_name(), second_host_name());
     let (mut first, mut second) = (RelayHome::start(), RelayHome::start());
     pair(&hub, &mut first);
     let pin = second.mint();
@@ -826,14 +836,14 @@ fn pair_09_the_command_takes_a_free_suffix_and_checks_before_dialling() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let said = String::from_utf8(output.stdout).unwrap();
     assert!(
-        said.starts_with(&format!("paired with {host}-2 (key fingerprint ")),
+        said.starts_with(&format!("paired with {second_name} (key fingerprint ")),
         "{said}"
     );
     assert!(
         said.ends_with(&format!("): another relay is named {host}\n")),
         "{said}"
     );
-    assert_eq!(records(&hub)[1]["name"], format!("{host}-2"));
+    assert_eq!(records(&hub)[1]["name"], second_name);
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();

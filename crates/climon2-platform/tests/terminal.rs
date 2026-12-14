@@ -381,3 +381,78 @@ fn a_hang_up_anywhere_in_a_prompt_answers_gone() {
         );
     });
 }
+
+/// Makes `file`'s open file non-blocking, as `Bridged` makes a terminal
+/// whose output shares its input's open file.
+fn nonblocking(file: &File) {
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(
+        unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) },
+        0
+    );
+}
+
+/// More than any terminal holds unread: Linux holds tens of kilobytes,
+/// macOS about one.
+const FLOOD: usize = 1 << 20;
+
+/// `FLOOD` letters in order, which a terminal passes through unchanged.
+fn flood() -> Vec<u8> {
+    (0..FLOOD).map(|at| b'a' + (at % 26) as u8).collect()
+}
+
+/// Reads `master` until it has `count` bytes or the writing side is gone.
+fn read_up_to(master: &mut File, count: usize) -> Vec<u8> {
+    use std::io::Read;
+    let mut read = Vec::new();
+    let mut chunk = vec![0u8; 4096];
+    while read.len() < count {
+        match master.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(taken) => read.extend_from_slice(&chunk[..taken]),
+        }
+    }
+    read
+}
+
+/// #1032 (the reproduction): a non-blocking terminal output that nobody
+/// reads fills, and an ordinary write of a frame larger than its room then
+/// fails part way with "would block", as the relay's frame did on macOS.
+#[test]
+fn a_full_non_blocking_terminal_refuses_the_rest_of_a_plain_write() {
+    use std::io::Write;
+    let (_master, mut slave) = pty();
+    nonblocking(&slave);
+    let error = slave.write_all(&flood()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+}
+
+/// #1032: the screen output on the same full, non-blocking terminal waits
+/// for room instead, carrying on where it stopped once the terminal reads,
+/// so every byte arrives in order and the write succeeds.
+///
+/// The writer keeps the terminal open until every byte is read (#1118): on
+/// macOS the last close of a non-blocking terminal throws away what it
+/// still holds unread, up to its 1 KiB of room, where Linux keeps it for
+/// the reader. A writer that fails closes the terminal at once, so the
+/// reader stops and the test shows how many bytes arrived.
+#[test]
+fn a_screen_output_waits_for_room_on_a_full_non_blocking_terminal() {
+    use std::io::Write;
+    let (mut master, slave) = pty();
+    nonblocking(&slave);
+    let (all_read, read_all) = std::sync::mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        let mut output = terminal::ScreenOutput::new(slave);
+        let written = output.write_all(&flood()).and_then(|()| output.flush());
+        if written.is_ok() {
+            read_all.recv().ok();
+        }
+        written
+    });
+    let read = read_up_to(&mut master, FLOOD);
+    all_read.send(()).ok();
+    writer.join().unwrap().unwrap();
+    assert!(read == flood(), "{} of {FLOOD} bytes arrived", read.len());
+}
