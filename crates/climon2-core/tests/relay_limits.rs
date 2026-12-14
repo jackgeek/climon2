@@ -364,7 +364,8 @@ fn lim02_fields_that_exist_only_for_the_monitor_are_ignored() {
 
 /// LIM-08 (LM5-6): the queue total and every other byte budget fit the
 /// memory total; each client's queues fit the queue total; accepted at the
-/// limit and refused one past it, naming both settings.
+/// limit and refused one past it when the file sets both, naming both
+/// settings.
 #[test]
 fn lim02_budgets_fit_the_memory_total_and_queues_the_queue_total() {
     const TOTAL: u64 = 268_435_456;
@@ -376,8 +377,9 @@ fn lim02_budgets_fit_the_memory_total_and_queues_the_queue_total() {
         "discovery.metadata_file_bytes",
     ] {
         accepted(&[at(budget, TOTAL)]);
+        let past = [at("memory.total_bytes", TOTAL), at(budget, TOTAL + 1)];
         assert_eq!(
-            invalid(&limits(&[at(budget, TOTAL + 1)])),
+            invalid(&limits(&past)),
             format!(
                 "relay.limits.{budget} ({}) may not exceed relay.limits.memory.total_bytes ({TOTAL})",
                 TOTAL + 1
@@ -385,20 +387,23 @@ fn lim02_budgets_fit_the_memory_total_and_queues_the_queue_total() {
         );
     }
     let drain = [
-        at("transfer.drain_payload_bytes", 1_000_000),
-        at("memory.total_bytes", 999_999),
+        at("transfer.drain_payload_bytes", 5_000_000),
+        at("memory.total_bytes", 4_999_999),
         at("memory.queue_bytes_total", 1),
         at("resources.stack_bytes", 1),
         at("resources.release_bytes", 1),
     ];
     assert_eq!(
         invalid(&limits(&drain)),
-        "relay.limits.transfer.drain_payload_bytes (1000000) may not exceed \
-         relay.limits.memory.total_bytes (999999)"
+        "relay.limits.transfer.drain_payload_bytes (5000000) may not exceed \
+         relay.limits.memory.total_bytes (4999999)"
     );
     const QUEUED: u64 = 67_108_864;
     for queue in ["queues.request_bytes", "queues.event_bytes"] {
-        let past = [at(queue, QUEUED + 1)];
+        let past = [
+            at("memory.queue_bytes_total", QUEUED),
+            at(queue, QUEUED + 1),
+        ];
         assert!(
             invalid(&limits(&past)).starts_with(&format!(
                 "relay.limits.{queue} ({}) may not exceed relay.limits.memory.queue_bytes_total ({QUEUED})",
@@ -439,27 +444,40 @@ fn lim02_the_client_library_share_fits_the_memory_total() {
 }
 
 /// LIM-08 (LM5): the monitor's rules between one client's queues,
-/// transfers and payloads hold for the relay, by its own names.
+/// transfers and payloads hold for the relay, by its own names, when the
+/// file sets both sides.
 #[test]
 fn lim02_the_rules_between_queues_transfers_and_payloads_hold() {
     for (settings, expected) in [
         (
-            vec![at("queues.progress_bytes", 1_048_576)],
+            vec![
+                at("queues.event_bytes", 1_048_576),
+                at("queues.progress_bytes", 1_048_576),
+            ],
             "relay.limits.queues.progress_bytes (1048576) must be less than \
              relay.limits.queues.event_bytes (1048576)",
         ),
         (
-            vec![at("queues.progress_records", 1024)],
+            vec![
+                at("queues.event_records", 1024),
+                at("queues.progress_records", 1024),
+            ],
             "relay.limits.queues.progress_records (1024) must be less than \
              relay.limits.queues.event_records (1024)",
         ),
         (
-            vec![at("transfer.chunk_bytes", 65_537)],
+            vec![
+                at("transfer.chunk_bytes", 65_537),
+                at("transfer.drain_payload_bytes", 65_536),
+            ],
             "relay.limits.transfer.chunk_bytes (65537) may not exceed \
              relay.limits.transfer.drain_payload_bytes (65536)",
         ),
         (
-            vec![at("payload.metadata_record_bytes", 65_537)],
+            vec![
+                at("payload.metadata_record_bytes", 65_537),
+                at("queues.progress_bytes", 65_536),
+            ],
             "relay.limits.payload.metadata_record_bytes (65537) may not exceed \
              relay.limits.queues.progress_bytes (65536)",
         ),

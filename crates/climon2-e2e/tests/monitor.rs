@@ -402,7 +402,7 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
             "config.toml is invalid: monitor.limits.ui.fps must be an integer from 1 to 120",
         ),
         (
-            "monitor.limits.retry.initial_ms = 30001",
+            "monitor.limits.retry = { initial_ms = 30001, cap_ms = 30000 }",
             "config.toml is invalid: monitor.limits.retry.initial_ms (30001) may not exceed monitor.limits.retry.cap_ms (30000)",
         ),
         (
