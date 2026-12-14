@@ -21,7 +21,7 @@ foreach ($build in @(@('winget', "$links\ngrok.exe"), @('store', "$apps\ngrok.ex
     }
 }
 & $dt --version *> (Join-Path $out 'devtunnel-version.txt')
-& $dt user show *> (Join-Path $out 'devtunnel-user.txt')
+(& $dt user show) -replace 'as \S+', '(account name removed)' > (Join-Path $out 'devtunnel-user.txt')
 & $dt create climon2-probe-976 *> (Join-Path $out 'devtunnel-create.txt')
 & $dt port create climon2-probe-976 -p 18080 *>> (Join-Path $out 'devtunnel-create.txt')
 foreach ($round in 1..3) {
