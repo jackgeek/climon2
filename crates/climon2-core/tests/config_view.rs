@@ -670,6 +670,7 @@ escape_prefix = \"Ctrl+A\"
 clipboard = \"offer\"
 [monitor]
 bell = true
+show_key_hints = false
 [monitor.limits.memory]
 history_bytes_per_session = 1073741824
 [scrollbak]
@@ -755,6 +756,12 @@ fn json_holds_every_field_in_registry_order() {
                 "since": "0.1.0",
                 "replaced_by": null,
                 "note": "the monitor's \"Toggle bell\" command",
+            },
+            {
+                "path": "monitor.show_key_hints",
+                "since": "0.1.0",
+                "replaced_by": "tui.show_key_hints",
+                "note": null,
             },
             {
                 "path": "client.clipboard",

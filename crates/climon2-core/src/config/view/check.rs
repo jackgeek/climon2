@@ -96,9 +96,10 @@ fn only(path: &str, value: &Value) -> String {
 
 /// `error`'s detail, less the path it names first when it names `path`.
 fn reason(path: &str, error: &ConfigError) -> String {
-    let (ConfigError::Unreadable(detail)
-    | ConfigError::Malformed(detail)
-    | ConfigError::Invalid(detail)) = error;
+    let message = error.to_string();
+    let detail = message
+        .strip_prefix("config.toml is invalid: ")
+        .unwrap_or(&message);
     let rest = detail.strip_prefix(path);
     let own = rest.and_then(|rest| {
         rest.strip_prefix(": ").or_else(|| {

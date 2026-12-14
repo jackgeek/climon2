@@ -269,10 +269,10 @@ fn refused(found: &Found) -> Vec<String> {
     let errors = errors.map(|error| format!("# climon2: error: {error}"));
     let commands = &refusal.commands;
     let verb = ["refuses", "refuse"][usize::from(commands.len() > 1)];
-    let named = match commands.split_last() {
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-        None => String::new(),
+    let listed = commands.join(", ");
+    let named = match listed.rsplit_once(", ") {
+        Some((rest, last)) => format!("{rest} and {last}"),
+        None => listed,
     };
     errors
         .chain([format!("# {named} {verb} this file.")])
