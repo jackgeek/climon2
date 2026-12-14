@@ -1,0 +1,5 @@
+{"SESSIONNAME":"RDP-Tcp#0","SSH_CONNECTION":null,"ev":"cred-setup","user_sid":"S-1-5-21-3136582874-1446151765-165054940-1000"}
+{"ev":"cred","ok":true,"step":"write (generic, kept on this computer only)","win32_error":null}
+{"blob":"probe-secret","ev":"cred","ok":true,"persist":2,"step":"read"}
+{"ev":"cred","ok":true,"step":"delete","win32_error":null}
+{"ev":"cred","ok":false,"step":"read after delete","win32_error":1168}

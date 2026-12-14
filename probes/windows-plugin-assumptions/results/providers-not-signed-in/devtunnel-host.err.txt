@@ -1,0 +1,2 @@
+Tunnel service error: Request not permitted. Unauthorized tunnel creation access: Anonymous does not have 'create' access scope for The default tunnel domain.
+Request ID: 7d77a5b1-a4b9-43c5-a529-accdbeeed3cb

@@ -1,0 +1,2 @@
+Error connecting to agent: No such file or directory
+exit 2; service: Stopped, Manual

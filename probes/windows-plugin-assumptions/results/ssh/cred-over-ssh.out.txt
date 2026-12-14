@@ -1,0 +1,5 @@
+{"SESSIONNAME":null,"SSH_CONNECTION":"127.0.0.1 61435 127.0.0.1 22022","ev":"cred-setup","user_sid":"S-1-5-21-3136582874-1446151765-165054940-1000"}
+{"ev":"cred","ok":false,"step":"write (generic, kept on this computer only)","win32_error":1312}
+{"ev":"cred","ok":false,"step":"read","win32_error":1312}
+{"ev":"cred","ok":false,"step":"delete","win32_error":1312}
+{"ev":"cred","ok":false,"step":"read after delete","win32_error":1312}
