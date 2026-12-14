@@ -1101,7 +1101,8 @@ None stands in for another.
   home, is no longer this monitor's: the exit reads the store once before
   it asks any session to leave, gives up the sessions of every relay the
   store no longer holds, as this monitor's own forget gives them up, and
-  judges none of them (owner decision on #1113, 2026-12-14). A session's
+  judges none of them (owner decision on #1113, 2026-12-14, amending
+  story 98 and EXT-01 of spec #488: https://github.com/jackgeek/climon2/issues/488#issuecomment-7692828818). A session's
   command failing, a client error resolved on its row and an earlier loss
   whose instance is already cleaned up do not fail it.
 - **125**, the climon2 error code, with one diagnostic after the host is

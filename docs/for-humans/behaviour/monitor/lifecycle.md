@@ -322,7 +322,8 @@ forget`, or by another monitor of the same home. Before the exit asks any
 session to leave, it reads the store once, and it gives up the sessions of
 every relay the store no longer holds, as this monitor's own forget does.
 Those sessions need no Leave confirmation (owner decision on
-[#1113](https://github.com/jackgeek/climon2/issues/1113)).
+[#1113](https://github.com/jackgeek/climon2/issues/1113), recorded as
+[an amendment to the monitor links spec](https://github.com/jackgeek/climon2/issues/488#issuecomment-7692828818)).
 
 When output is broken, restoration/attention clear and diagnostics are
 best-effort through available channels. Return failure and never promise the host
