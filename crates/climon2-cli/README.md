@@ -316,7 +316,7 @@ resizes it (#437).
 - `resizing_outer_terminal_resizes_the_running_command`
 - `missing_client_after_ready_cleans_command_and_names_version_with_logs`,
   `unexecutable_client_after_ready_cleans_daemon_and_command`,
-  `never_ready_daemon_is_killed_after_real_five_seconds`
+  `never_ready_daemon_is_killed_at_its_real_five_second_deadline`
 - `kill_terminates_a_detached_session_silently_after_cleanup`,
   `kill_while_attached_gives_the_client_the_signal_status`,
   `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper`,
