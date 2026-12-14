@@ -144,8 +144,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.runner }}
+      # Both macOS legs run `cargo xtask install`, which builds both slices of
+      # the universal payload, so the Intel leg needs the arm64 standard
+      # library as much as the arm64 leg needs the Intel one.
       - name: Install universal payload targets for install tests
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install ShellCheck
         run: |
@@ -195,10 +198,12 @@ jobs:
         with:
           key: ${{ matrix.os }}
       - name: Test neutral contracts
-        run: cargo test --locked -p climon2-core
+        run: cargo test --locked -p climon2-core --no-fail-fast
+      # Each later test step runs even after an earlier one failed, so one run
+      # shows every failure; the failed step still fails the job (#1103).
       - name: Test Unix launcher
-        if: runner.os == 'Linux'
-        run: cargo test --locked -p climon2-launcher
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo test --locked -p climon2-launcher --no-fail-fast
   windows-scope:
     name: Windows scope
     needs: platforms
@@ -270,8 +275,11 @@ jobs:
       # Every workspace test that builds on Windows so far: the other crates
       # and climon2-platform's Unix seams stop at compile_error! until their
       # Windows arms exist.
+      # Every test step runs even after an earlier one failed, and each runs
+      # all its test programs, so one run shows every failure; a failed step
+      # still fails the job (#1103).
       - name: Test the neutral crates
-        run: cargo test --locked -p climon2-core -p climon2-vt
+        run: cargo test --locked -p climon2-core -p climon2-vt --no-fail-fast
       # The harness fetches the pinned ConPTY package itself and verifies it
       # against pins/conpty.txt; the cache only saves the download.
       - uses: actions/cache@v4
@@ -285,36 +293,46 @@ jobs:
           path: target/apps
           key: apps-${{ hashFiles('pins/vim.txt', 'pins/edit.txt') }}
       - name: Test the platform seams that build on Windows
-        run: cargo test --locked -p climon2-platform --lib --test home_windows --test private_windows --test cross_account_windows --test presentation_windows --test connection_windows --test runtime_windows --test process_windows --test pty_windows --test command_windows --test notifier_windows --test native_path_windows --test terminal_windows --test handoff_windows --test seam_key_storage --test pairing_store --test key_storage_windows --test seam_link_socket --test seam_home_lock --test seam_host_name --test seam_clock --test seam_randomness --test link_socket_windows --test home_lock_windows --test handover_windows
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-platform --lib --test home_windows --test private_windows --test cross_account_windows --test presentation_windows --test connection_windows --test runtime_windows --test process_windows --test pty_windows --test command_windows --test notifier_windows --test native_path_windows --test terminal_windows --test handoff_windows --test seam_key_storage --test pairing_store --test key_storage_windows --test seam_link_socket --test seam_home_lock --test seam_host_name --test seam_clock --test seam_randomness --test link_socket_windows --test home_lock_windows --test handover_windows --no-fail-fast
       - name: Test the harness's Windows host
-        run: cargo test --locked -p climon2-test-term
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-test-term --no-fail-fast
       # Also builds the daemon binary, which the CLI's exec tests start.
       - name: Test the daemon binary's Windows answers
-        run: cargo test --locked -p climon2-daemon --test windows
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-daemon --test windows --no-fail-fast
       # Also builds the client binary and its library, which the CLI's attach,
       # kill and smoke tests start.
       - name: Test the client library on Windows
-        run: cargo test --locked -p climon2-client --test library_windows
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-client --test library_windows --no-fail-fast
       # Also builds the monitor binary, which the CLI's monitor tests start.
       - name: Test the monitor and client embedding on Windows
-        run: cargo test --locked -p climon2-monitor-tui -p climon2-monitor -p climon2-embed
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-monitor-tui -p climon2-monitor -p climon2-embed --no-fail-fast
       # ONE-04: the whole Link layer, every protocol transcript and every
       # content fixture, with no Windows-specific expectation. Monitor links
       # themselves are macOS and Linux only.
       - name: Test the link code
-        run: cargo test --locked -p climon2-link
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-link --no-fail-fast
       # The link peers the Pair suites drive monitor links with (#550).
       - name: Test the link peers
-        run: cargo test --locked -p climon2-link-peers
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-link-peers --no-fail-fast
       # The relay's own tests on Windows, its fixture replay (#518) among
       # them; this builds the climon2-relay.exe the packaged relay tests run
       # (relay_windows.rs, #548).
       - name: Test the relay and its fixture replay
-        run: cargo test --locked -p climon2-relay
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-relay --no-fail-fast
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
+        if: ${{ !cancelled() }}
         run: python -I docs/for-humans/protocol/monitor-client/check.py NativeDeclarations.test_msvc_declarations_and_examples
       - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: release-dist-windows-x86_64-msvc
           path: target/dist-artifact
@@ -322,6 +340,7 @@ jobs:
       # A test whose failure needs more than its message keeps the rest
       # there, such as HOS-01's host bytes and hub logs (#814).
       - name: Test the launcher, the CLI's Windows answers, exec, attach, kill, the monitor, the relay and the smoke test
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
@@ -332,11 +351,12 @@ jobs:
           # under test (#550); a dependency's binaries are not built by
           # its dependents' tests.
           cargo build --locked -p climon2-second-release
-          cargo test --locked -p climon2-launcher -p climon2-cli
+          cargo test --locked -p climon2-launcher -p climon2-cli --no-fail-fast
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
       - name: Test the installer
-        run: cargo test --locked -p climon2-install
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-install --no-fail-fast
       - name: Upload failed tests' evidence
         if: failure()
         uses: actions/upload-artifact@v4
@@ -586,10 +606,13 @@ jobs:
         run: test "$PROCESSOR_ARCHITECTURE" = AMD64
       # The install tests run `cargo xtask install`, which builds the same
       # release files the next step zips.
-      - name: Test the Windows dist and install, the PE checks and this job
+      - name: Test the PE checks and the dist code
         run: |
-          cargo test --locked -p xtask --bin xtask -- pe:: dist::
-          cargo test --locked -p xtask --test dist --test install --test workflows
+          cargo test --locked -p xtask --bin xtask --no-fail-fast -- pe:: dist::
+      # Runs even after the step above failed, so one run shows every failure (#1103).
+      - name: Test the Windows dist and install and this job
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p xtask --test dist --test install --test workflows --no-fail-fast
       - name: Build and verify the Windows release zip
         run: cargo xtask dist
       - uses: actions/upload-artifact@v4
@@ -638,7 +661,7 @@ jobs:
         run: |
           powershell -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-          cargo test --locked -p climon2-install --test archive_windows
+          cargo test --locked -p climon2-install --test archive_windows --no-fail-fast
   archive:
     name: Final archive / ${{ matrix.runner }} / bash 5
     needs: [platforms, dist]
@@ -732,4 +755,4 @@ jobs:
       - name: Build test harnesses and debug siblings without substituting archive binaries
         run: cargo test --workspace --locked --no-run
       - name: Test this exact archive including smoke, vim and less
-        run: cargo test -p climon2-e2e --locked
+        run: cargo test -p climon2-e2e --locked --no-fail-fast
