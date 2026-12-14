@@ -378,6 +378,32 @@ impl Package {
     fn pids(&self) -> Vec<i32> {
         self.isolation.owned_pids()
     }
+
+    /// The running `climon2-monitor` processes this package owns.
+    #[allow(dead_code)]
+    pub fn monitor_pids(&self) -> Vec<i32> {
+        self.pids()
+            .into_iter()
+            .filter(|pid| executable(*pid).ends_with("/climon2-monitor"))
+            .collect()
+    }
+}
+
+/// The executable a process runs: the kernel's record on Linux, `ps`'s full
+/// command path on macOS, which has no `/proc` (#1066). Empty once the
+/// process is gone.
+#[allow(dead_code)]
+pub fn executable(pid: i32) -> String {
+    if cfg!(target_os = "linux") {
+        return fs::read_link(format!("/proc/{pid}/exe"))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+    }
+    let output = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
 impl Drop for Package {
