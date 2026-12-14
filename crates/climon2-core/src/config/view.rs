@@ -6,13 +6,23 @@
 //! retired settings the file sets, then the settings climon2 does not
 //! know, are listed after the settings.
 //!
+//! A file some read refuses is still shown (#1056): each setting wrong on
+//! its own is marked `# INVALID`, and the errors and the commands that
+//! refuse the file come last. `--json` is the same view for programs.
+//!
 //! Rendering is pure: the caller reads the file, or does not for
 //! `--defaults`, and prints the text. The configuration guide's settings
 //! block is the same text.
+mod check;
 mod file;
+mod json;
 mod text;
 
-use super::registry::{self, Replacement, Retired, Setting};
+use super::{
+    ConfigError, MonitorConfig,
+    registry::{self, Replacement, Retired, Setting},
+};
+use crate::{exit::CLIMON2_ERROR, failure::Failure};
 use file::Found;
 
 /// Which settings a view shows.
@@ -37,41 +47,86 @@ pub struct Request<'a> {
     /// A table or a setting to narrow the view to.
     pub path: Option<&'a str>,
     pub shown: Shown,
+    pub form: Form,
+    /// The monitor's terminal model check, which only the monitor library
+    /// can make: its read of the file passes through it.
+    pub held: Held,
+}
+
+/// How a view is written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Form {
+    /// A commented `config.toml`.
+    Text,
+    /// One JSON object (`--json`).
+    Json,
+}
+
+/// The monitor's check that its limits hold one session's terminal model:
+/// the snapshot with the limits it raised, or why they cannot.
+pub type Held = fn(MonitorConfig) -> Result<MonitorConfig, ConfigError>;
+
+/// A view, and whether a read refuses the file it shows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct View {
+    pub text: String,
+    /// Some command refuses the file: `c2 config` exits 125.
+    pub refused: bool,
+}
+
+/// What a path names: a retired setting, or the live settings under it.
+enum Chosen {
+    Retired(&'static Retired),
+    Settings(Vec<&'static Setting>),
 }
 
 /// The view `request` asks for of the file `text` (`None` when there is
 /// none), or why it cannot be shown. `--defaults` never looks at `text`.
-pub fn render(request: &Request<'_>, text: Option<&[u8]>) -> Result<String, String> {
-    let found = file::read(text.filter(|_| request.shown != Shown::Defaults))?;
-    match request.path {
-        Some(path) => narrowed(request, &found, path),
-        None => Ok(page(request, &found, registry::settings().iter().collect())),
-    }
+pub fn render(request: &Request<'_>, text: Option<&[u8]>) -> Result<View, Failure> {
+    let found = file::read(
+        text.filter(|_| request.shown != Shown::Defaults),
+        request.held,
+    )?;
+    let chosen = chosen(request.path)?;
+    let text = match (request.form, chosen) {
+        (Form::Text, Chosen::Retired(retired)) => paged(vec![notice(retired, &found)], &found),
+        (Form::Text, chosen) => page(request, &found, shown(request, &found, chosen)),
+        (Form::Json, chosen) => json::object(request, &found, shown(request, &found, chosen)),
+    };
+    Ok(View {
+        text,
+        refused: found.refusal().is_some(),
+    })
 }
 
-/// The view of `path` alone: a retired setting's notice, or the settings
-/// under it, or why there are none.
-fn narrowed(request: &Request<'_>, found: &Found, path: &str) -> Result<String, String> {
-    if let Some(retired) = registry::retired().iter().find(|r| r.path == path) {
-        return Ok(notice(retired, found));
+/// What `path` names, or why it names nothing.
+fn chosen(path: Option<&str>) -> Result<Chosen, Failure> {
+    if let Some(retired) = registry::retired().iter().find(|r| Some(r.path) == path) {
+        return Ok(Chosen::Retired(retired));
     }
     let chosen: Vec<&Setting> = registry::settings()
         .iter()
-        .filter(|setting| within(setting.path, Some(path)))
+        .filter(|setting| within(setting.path, path))
         .collect();
-    if chosen.is_empty() {
-        return Err(not_a_setting(path));
+    match (chosen.is_empty(), path) {
+        (true, Some(path)) => Err(Failure::new(CLIMON2_ERROR, not_a_setting(path))),
+        _ => Ok(Chosen::Settings(chosen)),
     }
-    Ok(page(request, found, chosen))
 }
 
-/// The header, the `chosen` settings `request` shows, and the lists after
-/// them, a blank line between blocks.
-fn page(request: &Request<'_>, found: &Found, chosen: Vec<&Setting>) -> String {
-    let shown: Vec<&Setting> = chosen
+/// The settings of `chosen` that `request` shows.
+fn shown(request: &Request<'_>, found: &Found, chosen: Chosen) -> Vec<&'static Setting> {
+    let Chosen::Settings(chosen) = chosen else {
+        return Vec::new();
+    };
+    chosen
         .into_iter()
         .filter(|setting| request.shown != Shown::Changed || found.is_set(setting.path))
-        .collect();
+        .collect()
+}
+
+/// The header, the `shown` settings, and the lists after them.
+fn page(request: &Request<'_>, found: &Found, shown: Vec<&Setting>) -> String {
     let blocks = [header(request, found)]
         .into_iter()
         .chain(text::blocks(&shown, found))
@@ -79,6 +134,12 @@ fn page(request: &Request<'_>, found: &Found, chosen: Vec<&Setting>) -> String {
             retired_list(found, request.path),
             unknown_list(found, request.path),
         ]);
+    paged(blocks.collect(), found)
+}
+
+/// `blocks`, then why the file is refused, a blank line between blocks.
+fn paged(blocks: Vec<Vec<String>>, found: &Found) -> String {
+    let blocks = blocks.into_iter().chain([refused(found)]);
     let blocks: Vec<String> = blocks
         .filter(|block| !block.is_empty())
         .map(|block| block.join("\n"))
@@ -125,12 +186,26 @@ fn within(candidate: &str, path: Option<&str>) -> bool {
 /// The retired settings under `path` that the file sets, in the
 /// registry's order.
 fn retired_list(found: &Found, path: Option<&str>) -> Vec<String> {
-    let rows = registry::retired()
-        .iter()
-        .filter(|retired| found.sets_retired(retired.path) && within(retired.path, path))
+    let rows = retired_set(found, path)
         .map(|retired| (retired.path.to_owned(), Some(since(retired))))
         .collect();
     listed("# In config.toml but no longer used, so ignored:", rows)
+}
+
+/// The retired settings under `path` that the file sets, in the
+/// registry's order.
+fn retired_set<'a>(
+    found: &'a Found,
+    path: Option<&'a str>,
+) -> impl Iterator<Item = &'static Retired> + 'a {
+    let retired = registry::retired().iter();
+    retired.filter(move |retired| found.sets_retired(retired.path) && within(retired.path, path))
+}
+
+/// The paths under `path` that the file has and climon2 does not know.
+fn unknown_set<'a>(found: &'a Found, path: Option<&'a str>) -> impl Iterator<Item = &'a str> {
+    let unknown = found.unknown().iter().map(String::as_str);
+    unknown.filter(move |unknown| within(unknown, path))
 }
 
 /// The paths under `path` that the file has and climon2 does not know,
@@ -138,13 +213,10 @@ fn retired_list(found: &Found, path: Option<&str>) -> Vec<String> {
 fn unknown_list(found: &Found, path: Option<&str>) -> Vec<String> {
     let paths = registry::settings().iter().map(|setting| setting.path);
     let paths: Vec<&str> = paths.collect();
-    let rows = found
-        .unknown()
-        .iter()
-        .filter(|unknown| within(unknown, path))
+    let rows = unknown_set(found, path)
         .map(|unknown| {
             let near = nearest(unknown, &paths).map(|near| format!("did you mean {near}?"));
-            (unknown.clone(), near)
+            (unknown.to_owned(), near)
         })
         .collect();
     listed("# In config.toml but not settings, so ignored:", rows)
@@ -176,16 +248,31 @@ fn since(retired: &Retired) -> String {
 }
 
 /// What `c2 config` says of a retired setting named alone.
-fn notice(retired: &Retired, found: &Found) -> String {
-    let mut lines = format!(
-        "# {} is no longer used ({}).\n",
-        retired.path,
-        since(retired)
-    );
-    if found.sets_retired(retired.path) {
-        lines += "# config.toml sets it, so it is ignored.\n";
-    }
-    lines
+fn notice(retired: &Retired, found: &Found) -> Vec<String> {
+    let line = format!("# {} is no longer used ({}).", retired.path, since(retired));
+    let set = found.sets_retired(retired.path);
+    let set = set.then(|| "# config.toml sets it, so it is ignored.".to_owned());
+    [line].into_iter().chain(set).collect()
+}
+
+/// Each error a read found in the file, then the commands that refuse it;
+/// nothing when every read accepts it.
+fn refused(found: &Found) -> Vec<String> {
+    let Some(refusal) = found.refusal() else {
+        return Vec::new();
+    };
+    let errors = refusal.errors.iter();
+    let errors = errors.map(|error| format!("# climon2: error: {error}"));
+    let commands = &refusal.commands;
+    let verb = ["refuses", "refuse"][usize::from(commands.len() > 1)];
+    let named = match commands.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    errors
+        .chain([format!("# {named} {verb} this file.")])
+        .collect()
 }
 
 /// The refusal of a path that is no setting and no table, with the

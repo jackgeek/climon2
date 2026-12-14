@@ -30,7 +30,7 @@ The workspace has one package per shipped binary. The CLI, daemon and client nev
 | `climon2-launcher` (bin `c2`, the only command name since #303) | shipped | nothing, not even workspace crates (ADR 0002); contains seam 1 |
 | `climon2-core` | shipped lib | crates.io only |
 | `climon2-platform` | shipped lib | `core` |
-| `climon2-cli` (bin `climon2-cli`) | shipped lib + thin main | `core`, `platform`, `discovery` |
+| `climon2-cli` (bin `climon2-cli`) | shipped lib + thin main | `core`, `platform`, `discovery`, and the monitor library `monitor` only for the terminal model check `c2 config` makes as the monitor does (#1056); never the monitor's interface, `monitor-tui` |
 | `climon2-discovery` | shipped lib | `core`, `platform`; one discovery pass over a climon2 home, for the CLI and the monitor |
 | `climon2-daemon` (bin `climon2-daemon`) | shipped lib + thin main | `core`, `platform`, `vt` |
 | `climon2-client` (bin `climon2-client`, cdylib `libclimon2_client.dylib` or `.so`) | shipped lib + thin main + cdylib | `core`, `platform` |

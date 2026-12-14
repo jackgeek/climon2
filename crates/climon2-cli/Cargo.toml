@@ -11,6 +11,8 @@ test-hooks = ["climon2-platform/test-hooks"]
 [dependencies]
 climon2-core = { path = "../climon2-core" }
 climon2-discovery = { path = "../climon2-discovery" }
+# Only for the monitor's terminal model check, which `c2 config` makes too (#1056).
+climon2-monitor = { path = "../climon2-monitor" }
 climon2-platform = { path = "../climon2-platform" }
 tracing = "0.1.44"
 uuid = { workspace = true, features = ["v4"] }

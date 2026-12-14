@@ -1,14 +1,20 @@
 //! CLI argument data without terminal, process or environment access.
 use crate::{
-    config::view::Shown, lifetime::Start, monitor::MonitorArgs, relay::RelayArgs,
-    selector::Selector, session::NestedStart,
+    config::view::{Form, Shown},
+    lifetime::Start,
+    monitor::MonitorArgs,
+    relay::RelayArgs,
+    selector::Selector,
+    session::NestedStart,
 };
 use std::{ffi::OsString, fmt, iter::Peekable, vec};
 
 pub mod flags;
 mod help;
 
-use flags::{CHANGED, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, Reach};
+use flags::{
+    CHANGED, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, Reach,
+};
 pub use help::{Problem, Usage, help};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -39,10 +45,12 @@ pub enum CliArgs {
         force: bool,
     },
     /// `config`: every setting, or those under `path`, as `shown` says
-    /// (#1055). It only reads `config.toml`.
+    /// (#1055), written as `form` says (#1056). It only reads
+    /// `config.toml`.
     Config {
         shown: Shown,
         path: Option<String>,
+        form: Form,
     },
     /// A command the home owner check can refuse, given `--force` as its first
     /// argument: a home another host owns, or whose owner record cannot be read,
@@ -315,7 +323,7 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             shortcut: "c",
             operands: "[<path>]",
             summary: "Show every setting: its value, its default and what it does",
-            flags: &[DEFAULTS, CHANGED],
+            flags: &[DEFAULTS, CHANGED, CONFIG_JSON],
         },
         parse: parse_config,
         forcible: false,
@@ -495,16 +503,20 @@ fn parse_home(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
     }
 }
 
-/// `config` takes `--defaults` or `--changed`, not both, and at most one
-/// table or setting, in any order.
+/// `config` takes `--defaults` or `--changed`, not both, `--json`, and at
+/// most one table or setting, in any order.
 fn parse_config(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
-    let (flags, operands): (Vec<_>, Vec<_>) = arguments
-        .into_iter()
-        .partition(|argument| argument == DEFAULTS.long || argument == CHANGED.long);
+    let (flags, operands): (Vec<_>, Vec<_>) = arguments.into_iter().partition(|argument| {
+        [DEFAULTS, CHANGED, CONFIG_JSON]
+            .iter()
+            .any(|f| argument == f.long)
+    });
     let given = |flag: Flag| flags.iter().any(|argument| argument == flag.long);
+    let form = [Form::Text, Form::Json][usize::from(given(CONFIG_JSON))];
     Ok(CliArgs::Config {
         shown: shown(given(DEFAULTS), given(CHANGED))?,
         path: config_path(&operands)?,
+        form,
     })
 }
 

@@ -2,7 +2,7 @@
 //! the command table so a command or flag added there is covered here too.
 use climon2_core::{
     cli::{self, CliArgs, CommandArgs, Problem, flags},
-    config::view::Shown,
+    config::view::{Form, Shown},
     failure::Failure,
     lifetime::Start,
     session::NestedStart,
@@ -274,14 +274,23 @@ fn a_selector_starting_with_a_dash_is_no_flag() {
     }
 }
 
-/// `config` (#1055) takes `--defaults` or `--changed`, never both, and at
-/// most one path, in any order.
+/// `config` (#1055) takes `--defaults` or `--changed`, never both, `--json`
+/// (#1056), and at most one path, in any order.
 #[test]
 fn config_takes_one_view_and_at_most_one_path() {
-    let config = |shown, path: Option<&str>| CliArgs::Config {
-        shown,
-        path: path.map(str::to_owned),
+    let written = |form| {
+        move |shown, path: Option<&str>| CliArgs::Config {
+            shown,
+            path: path.map(str::to_owned),
+            form,
+        }
     };
+    let (config, json) = (written(Form::Text), written(Form::Json));
+    assert_eq!(parse(&["config", "--json"]), Ok(json(Shown::Every, None)));
+    assert_eq!(
+        parse(&["c", "-c", "tui", "-j"]),
+        Ok(json(Shown::Changed, Some("tui")))
+    );
     assert_eq!(parse(&["config"]), Ok(config(Shown::Every, None)));
     assert_eq!(
         parse(&["c", "tui.theme"]),

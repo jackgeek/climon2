@@ -81,8 +81,8 @@ fn configuration(home: &HomeLayout) -> io::Result<MonitorConfig> {
 /// least first credit an Open stream may give, as a remote session's stream
 /// is credited the session's whole event queue (#862), and its record
 /// ceiling is one a link's Hello may state. Limits the file leaves unset
-/// give way to hold them (#970).
-fn admissible(config: MonitorConfig) -> Result<MonitorConfig, ConfigError> {
+/// give way to hold them (#970). `c2 config` makes the same check (#1056).
+pub fn admissible(config: MonitorConfig) -> Result<MonitorConfig, ConfigError> {
     let rows = config.settings().limits.history_rows();
     let least_credit = u64::from(climon2_link::CREDIT_LEAST);
     let config = config.hold(largest_mandatory_allocation(rows), least_credit)?;

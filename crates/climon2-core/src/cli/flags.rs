@@ -67,6 +67,11 @@ pub const CHANGED: Flag = Flag {
     repeatable: false,
     help: "Show only the settings config.toml sets",
 };
+/// `config`'s `--json`: its view is a commented file, not a table.
+pub const CONFIG_JSON: Flag = Flag {
+    help: "Print JSON instead of the commented config.toml",
+    ..JSON
+};
 pub const NAME: Flag = Flag {
     long: "--name",
     short: 'n',

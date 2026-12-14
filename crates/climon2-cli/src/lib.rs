@@ -134,7 +134,7 @@ fn sibling(arguments: CliArgs) -> Result<Handoff, Answered> {
 /// left: the version.
 fn answer(arguments: &CliArgs) -> Answered {
     match arguments {
-        CliArgs::Config { shown, path } => config::run(*shown, path.as_deref()),
+        CliArgs::Config { shown, path, form } => config::run(*shown, path.as_deref(), *form),
         CliArgs::Help(command) => printed(climon2_core::cli::help(*command)),
         _ => printed(format!("climon2 {}", env!("CARGO_PKG_VERSION"))),
     }

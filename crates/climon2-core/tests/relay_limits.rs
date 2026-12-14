@@ -246,6 +246,7 @@ fn lim02_every_setting_accepts_each_end_of_its_range() {
         "queues.event_records",
         "queues.progress_bytes",
         "transfer.drain_payload_bytes",
+        "payload.wire_frame_bytes",
     ];
     // TOML's largest integer leaves no room in the total for the rest of
     // the library's share beside a queue at it.
@@ -480,6 +481,11 @@ fn lim02_the_rules_between_queues_transfers_and_payloads_hold() {
             ],
             "relay.limits.payload.metadata_record_bytes (65537) may not exceed \
              relay.limits.queues.progress_bytes (65536)",
+        ),
+        (
+            vec![at("payload.wire_frame_bytes", 16_383)],
+            "relay.limits.payload.wire_frame_bytes (16383) must be at least 16384, \
+             the least record ceiling a link allows",
         ),
     ] {
         assert_eq!(invalid(&limits(&settings)), expected);

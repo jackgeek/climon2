@@ -23,6 +23,7 @@ c2 home release --force
 c2 config
 c2 config --defaults
 c2 config tui.theme
+c2 config --json
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
@@ -45,7 +46,7 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
-| `config` | `c` | `[-d] [-c] [<path>]` |
+| `config` | `c` | `[-d] [-c] [-j] [<path>]` |
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).
@@ -78,6 +79,7 @@ given more than once, each time with its own value.
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
+| `config` | `-j, --json` | Print JSON instead of the commented config.toml |
 
 ```sh
 c2 e vim
@@ -461,11 +463,41 @@ max_rows = 50000
   what replaced it, then the names climon2 does not know, with the nearest
   real name when one is close. `c2 config monitor.bell` explains a setting no
   longer used.
+- **`--json`** prints the same view as one JSON object for programs:
+  `version`, `config` (the file's path, or `null` when there is none or
+  `--defaults` did not read it), `settings`, `unknown`, `retired`, `errors`
+  and `refused_by`. Each setting has its `path`, `value`, `default`,
+  `allowed` values, `description`, and `from`: `"config.toml"`,
+  `"default"`, or `"fitted"` for a limit that moved, which also has
+  `fitted_to`. A setting with a mistake has its `error`.
 
 `c2 config` reads the file and changes nothing. It works without a climon2
 home, creates neither the home nor the file, and needs no `--force` on a home
-another computer owns. A file the other commands refuse, it refuses too, with
-the same error and 125.
+another computer owns.
+
+### A file with mistakes
+
+`c2 config` also checks your file. It makes the same checks as `exec`,
+`attach`, the monitor and the relay (see
+[who reads what](configuration.md#who-reads-what)), and when any of them
+refuses the file it still shows every setting, then exits with 125:
+
+```toml
+[monitor.limits.ui]
+# Most frames the monitor draws a second. 1 to 120.
+# INVALID: must be an integer from 1 to 120.
+# Default: 30
+fps = 500
+
+# climon2: error: config.toml is invalid: monitor.limits.ui.fps must be an integer from 1 to 120
+# exec and monitor refuse this file.
+```
+
+A setting that is wrong on its own is marked `# INVALID:` with the reason.
+Some mistakes are between settings, such as limits that do not fit together
+or two commands on one key: no single setting is marked, and the error at
+the end names them. A file that is not TOML shows nothing but its error and
+a reminder that `c2 config --defaults` still works.
 
 ## On Windows
 

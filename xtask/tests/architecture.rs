@@ -119,7 +119,14 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
             "climon2-discovery",
             "climon2-embed",
         ],
-        "climon2-cli" => &["climon2-core", "climon2-platform", "climon2-discovery"],
+        // `c2 config` makes the monitor's terminal model check, which only
+        // the monitor library can (#1056).
+        "climon2-cli" => &[
+            "climon2-core",
+            "climon2-platform",
+            "climon2-discovery",
+            "climon2-monitor",
+        ],
         "climon2-daemon" => &["climon2-core", "climon2-platform", "climon2-vt"],
         "climon2-monitor" => &[
             "climon2-core",
@@ -355,7 +362,6 @@ fn dependency_guard_rejects_forbidden_edges() {
         ("climon2-monitor", "climon2-client", None, Some(".")),
         ("climon2-monitor", "climon2-daemon", None, Some(".")),
         ("climon2-monitor", "climon2-cli", None, Some(".")),
-        ("climon2-cli", "climon2-monitor", None, Some(".")),
         ("climon2-cli", "climon2-cli", None, Some(".")),
         ("climon2-embed", "climon2-monitor", None, Some(".")),
         ("climon2-embed", "climon2-vt", None, Some(".")),
@@ -406,6 +412,9 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
     let mut package = metadata().packages.remove(0);
     for (from, to, kind) in [
         ("climon2-cli", "climon2-core", None),
+        // #1056: `c2 config` makes the monitor library's terminal model
+        // check; the CLI still never links the monitor's interface.
+        ("climon2-cli", "climon2-monitor", None),
         ("climon2-client", "climon2-platform", None),
         ("climon2-daemon", "climon2-test-term", Some("dev")),
         ("climon2-daemon", "climon2-vt", None),
