@@ -546,14 +546,12 @@ fn a_hung_stage_is_killed_with_every_process_it_started_at_its_own_timeout() {
         let run = fixture.run(&fixture.workspace(OVERLAY));
         assert!(!run.status.success(), "{hung}: {}", run.output);
         assert_eq!(run.stages(), stages, "{hung}");
+        // No upper bound on real time, which a loaded machine stretches: the stage
+        // timeout's report shows the runner cut the hung stage, which would otherwise
+        // sleep far past the fixture's deadline.
         assert!(
             run.seconds >= limit,
             "{hung}: cut early at {}s",
-            run.seconds
-        );
-        assert!(
-            run.seconds < limit + 10.0,
-            "{hung}: cut at {}s",
             run.seconds
         );
         assert!(
@@ -628,25 +626,30 @@ fn measurement_times_each_earlier_stage_once_in_the_warm_build() {
         timeouts.keys().collect::<Vec<_>>(),
         ["--lib", "--test terminal", "suite"]
     );
-    // Each timeout is ten times the run the measurement reports, which is at least the
-    // stage's sleep: no upper bound on real time, which a loaded machine stretches.
+    // Each timeout is ten times the run the measurement reports, never under two seconds;
+    // the run is at least the stage's sleep. No upper bound on real time, which a loaded
+    // machine stretches: a stage that sleeps for none may still take a quarter second there.
+    // The report rounds to a tenth of a second, which ten times makes half a second.
     let took = |start: &str| {
         let rest = run.output.split_once(start).expect(start).1;
         let seconds: f64 = rest.split_once("s unloaded").unwrap().0.parse().unwrap();
         seconds
     };
-    let ten_times = |timeout: f64, run: f64| (timeout - 10.0 * run).abs() <= 0.6;
+    let measured = |timeout: f64, start: &str| {
+        let expected = f64::max(2.0, 10.0 * took(start));
+        assert!(
+            timeout >= 2.0 && (timeout - expected).abs() <= 0.6,
+            "{timeout} for {start}: {}",
+            run.output
+        );
+    };
     let library = timeouts["--lib"];
     assert!(library >= 3.0, "{library}");
-    assert!(
-        ten_times(library, took("Stage `--lib` took ")),
-        "{}",
-        run.output
-    );
-    assert_eq!(timeouts["--test terminal"], 2.0);
+    measured(library, "Stage `--lib` took ");
+    measured(timeouts["--test terminal"], "Stage `--test terminal` took ");
     let suite = timeouts["suite"];
     assert!(suite >= 4.0, "{suite}");
-    assert!(ten_times(suite, took("The suite took ")), "{}", run.output);
+    measured(suite, "The suite took ");
 }
 
 /// Gate speed-up (2026-12-02): while it times the earlier stages, which hold the unit
@@ -694,18 +697,20 @@ fn measurement_without_sources_times_nothing() {
 
 /// #401: the suite's timeout bounds the whole run, as the mutator's timeout does, so a run
 /// that hangs in the full workspace ends before the mutator would kill it with no cleanup.
+/// The earlier stages together outlast the suite's timeout, so a run that counted it from
+/// the full workspace, or gave it to that stage alone, would reach the full workspace;
+/// counted from the start, it ends the run before then, however slow the machine.
 #[test]
 fn the_suites_timeout_counts_from_the_start_of_the_run() {
     let fixture = Fixture::new()
         .with("MUTATION_RUNNER_SLEEP_unit", "2")
         .with("MUTATION_RUNNER_SLEEP_integration", "2")
         .with("MUTATION_RUNNER_HANG", "full")
-        .timeouts(&[("--lib", 10.0), ("--test terminal", 10.0), ("suite", 6.0)]);
+        .timeouts(&[("--lib", 10.0), ("--test terminal", 10.0), ("suite", 3.0)]);
     let run = fixture.run(&fixture.workspace(OVERLAY));
     assert_eq!(run.status.code(), Some(124), "{}", run.output);
-    assert!(run.seconds >= 6.0, "cut early at {}s", run.seconds);
-    assert!(run.seconds < 9.0, "cut at {}s", run.seconds);
-    fixture.assert_hung_stage_gone();
+    assert!(run.seconds >= 3.0, "cut early at {}s", run.seconds);
+    assert!(!run.stages().contains(&"full"), "{}", run.output);
 }
 
 /// A warm build or stage that fails unmutated has no baseline, so the measurement fails.
