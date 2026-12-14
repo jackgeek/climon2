@@ -35,7 +35,7 @@ use support::{
     library::archive,
     pair::{
         RelayHome, host_name, hub_monitor, hub_monitor_in, hub_size, leave, links_file, lists,
-        pair, pair_piped, rename, strip,
+        pair, pair_piped, rename, says, strip,
     },
     proxy::{Direction, Proxy},
     remote::*,
@@ -676,9 +676,11 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
         || {},
     );
     controlled.left(&relay);
-    let log = logged(&relay.package, "relay-");
-    let ended = log.matches("session stream ended").count();
-    assert!(ended >= 4, "every stream ended with its link: {log}");
+    // Every stream ended with its link. The relay logs a stream's end only
+    // once its client's run has returned, which can come after the session
+    // has passed control on: the succession above says nothing about the
+    // log, so the test waits for it (#1075).
+    says(&relay.package, "relay-", "session stream ended", 4);
     cutting.proxy.refuse(false);
     redials(clocks.hub.as_ref(), &hub, 0);
 

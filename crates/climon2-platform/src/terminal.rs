@@ -377,6 +377,59 @@ mod unix {
         duplicate(1)
     }
 
+    /// How long one wait for room on a full terminal lasts before the write
+    /// is tried again.
+    const ROOM: std::time::Duration = std::time::Duration::from_millis(250);
+
+    /// [`output`] for a program that draws whole screens on it while
+    /// [`Bridged`] reads its input (#1032).
+    pub fn screen_output() -> io::Result<ScreenOutput> {
+        output().map(ScreenOutput::new)
+    }
+
+    /// A terminal's output that waits for room, as a blocking terminal makes
+    /// a writer wait. Stdin and stdout of a terminal share one open file,
+    /// so the output is non-blocking whenever [`Bridged`] holds the input,
+    /// and a terminal that is not read fills: a macOS terminal holds about
+    /// a kilobyte, less than one frame. A write it has no room for now
+    /// waits until it has, and carries on where it stopped, instead of
+    /// failing mid-frame (#1032). Waiting never ends on its own: a
+    /// terminal that is gone takes its next write as an error.
+    pub struct ScreenOutput(File);
+
+    impl ScreenOutput {
+        pub fn new(output: File) -> Self {
+            Self(output)
+        }
+
+        /// Waits until the terminal has room, or a while: a wait a signal
+        /// interrupts ends early, and the write is tried again either way.
+        fn room(&self) -> io::Result<()> {
+            let mut watches = [Watch::new(self.0.as_fd(), Interest::Write)];
+            match crate::waiting::wait(&mut watches, ROOM) {
+                Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted) => Ok(()),
+                waited => waited.map(drop),
+            }
+        }
+    }
+
+    impl Write for ScreenOutput {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            loop {
+                match self.0.write(bytes) {
+                    Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock) => {
+                        self.room()?;
+                    }
+                    written => return written,
+                }
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
     /// How long a prompt waits for input before it looks at its signals
     /// again.
     const PROMPT_POLL: std::time::Duration = std::time::Duration::from_millis(50);

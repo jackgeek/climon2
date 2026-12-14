@@ -181,6 +181,22 @@ impl Terminal {
         }
     }
 
+    /// Whether a program's write to this terminal would wait now, its
+    /// buffer full while [`Terminal::stop_reading`] holds the host's
+    /// reading, as the terminal device itself reports: the poll for
+    /// [`crate::give_up::wait_for`] that [`Terminal::wait_for_output_blocked`]
+    /// is with a limit of its own (#1032). A program that exited instead
+    /// fails the poll: its output will never fill.
+    pub fn output_blocked(&mut self) -> io::Result<bool> {
+        self.poll_exit()?;
+        if let Some(code) = self.exit {
+            return Err(io::Error::other(format!(
+                "the program exited {code} before its output filled the terminal"
+            )));
+        }
+        full(&self.opened(std::fs::OpenOptions::new().write(true))?)
+    }
+
     /// Waits until a program's write to this terminal would wait, its
     /// buffer full while [`Terminal::stop_reading`] holds the host's
     /// reading, as the terminal device itself reports. A program that waits

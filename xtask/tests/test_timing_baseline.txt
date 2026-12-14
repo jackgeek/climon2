@@ -24,7 +24,7 @@ crates/climon2-cli/tests/monitor_windows.rs real-time 18
 crates/climon2-cli/tests/packaged_windows.rs real-time 8
 crates/climon2-cli/tests/pair_windows.rs real-time 3
 crates/climon2-cli/tests/records_windows.rs real-time 4
-crates/climon2-cli/tests/relay_windows.rs real-time 7
+crates/climon2-cli/tests/relay_windows.rs real-time 6
 crates/climon2-cli/tests/remote_windows.rs real-time 1
 crates/climon2-cli/tests/revisions_windows.rs real-time 3
 crates/climon2-cli/tests/security_windows.rs real-time 1
@@ -34,7 +34,7 @@ crates/climon2-cli/tests/shared_home_windows/faults.rs real-time 3
 crates/climon2-cli/tests/shells_windows.rs real-time 3
 crates/climon2-cli/tests/streams_windows.rs real-time 21
 crates/climon2-cli/tests/support/hub.rs real-time 7
-crates/climon2-cli/tests/support/pair.rs real-time 17
+crates/climon2-cli/tests/support/pair.rs real-time 16
 crates/climon2-cli/tests/support/remote.rs real-time 15
 crates/climon2-cli/tests/upgrade_windows.rs real-time 4
 crates/climon2-client/src/bridge.rs real-time 3
@@ -83,7 +83,7 @@ crates/climon2-e2e/tests/shared_home/faults.rs real-time 3
 crates/climon2-e2e/tests/status.rs real-time 3
 crates/climon2-e2e/tests/streams.rs real-time 8
 crates/climon2-e2e/tests/support/mod.rs real-time 14
-crates/climon2-e2e/tests/support/pair.rs real-time 16
+crates/climon2-e2e/tests/support/pair.rs real-time 15
 crates/climon2-e2e/tests/support/remote.rs real-time 6
 crates/climon2-e2e/tests/upgrade.rs real-time 4
 crates/climon2-embed/src/stall.rs real-time 3
@@ -181,9 +181,9 @@ crates/climon2-relay/src/links.rs real-time 59
 crates/climon2-relay/src/run.rs real-time 2
 crates/climon2-relay/src/streams.rs real-time 23
 crates/climon2-relay/src/wire.rs real-time 13
-crates/climon2-relay/tests/home.rs real-time 11
-crates/climon2-relay/tests/records.rs real-time 14
-crates/climon2-relay/tests/relay.rs real-time 23
+crates/climon2-relay/tests/home.rs real-time 10
+crates/climon2-relay/tests/records.rs real-time 13
+crates/climon2-relay/tests/relay.rs real-time 22
 crates/climon2-test-term/src/exit.rs real-time 3
 crates/climon2-test-term/src/hook_clock.rs real-time 3
 crates/climon2-test-term/src/output.rs real-time 3

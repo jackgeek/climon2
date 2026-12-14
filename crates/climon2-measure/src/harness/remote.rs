@@ -17,7 +17,7 @@ use crate::{
     sample::Usage,
 };
 use climon2_core::config::RelayLimits;
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, invitation};
 use std::{
     io,
     net::SocketAddr,
@@ -184,7 +184,7 @@ fn link(user: &User, hub: &User) -> io::Result<(Terminal, Forwarder)> {
     )?;
     let listen = listening(&mut terminal)?;
     let forwarder = Forwarder::start(listen, LINK_RATE)?;
-    let pin = mint(&mut terminal, listen)?;
+    let pin = invitation::mint(&mut terminal, SETUP)?;
     let address = forwarder.address().to_string();
     hub.piped(&["monitor", "pair", &address], &format!("{pin}\n"))?;
     Ok((terminal, forwarder))
@@ -206,36 +206,6 @@ fn listen_address(detail: &str) -> Option<SocketAddr> {
     address.parse().ok()
 }
 
-/// Presses the pair key and gives the PIN the pair box shows, once two
-/// reads apart agree: the screen redraws only the cells that change, so a
-/// PIN read while it is drawn can be half drawn.
-fn mint(terminal: &mut Terminal, listen: SocketAddr) -> io::Result<String> {
-    terminal.send("p")?;
-    let hint = format!("│ Address {listen} (a hint)");
-    terminal.wait_for_screen(SETUP, |screen| {
-        screen.contains(&hint) && pin_shown(screen).is_some()
-    })?;
-    let deadline = Instant::now() + SETUP;
-    let mut pin = pin_shown(&terminal.screen());
-    while Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(100));
-        let again = pin_shown(&terminal.screen());
-        if again == pin {
-            return pin.ok_or_else(|| io::Error::other("the PIN went away"));
-        }
-        pin = again;
-    }
-    Err(io::Error::other("the PIN never settled"))
-}
-
-/// The PIN the pair box on `screen` shows, if it is open.
-fn pin_shown(screen: &str) -> Option<String> {
-    let at = screen.find("│ PIN ")? + "│ PIN ".len();
-    let pin = screen.get(at..at + 9)?;
-    let digits = pin.chars().filter(char::is_ascii_digit).count();
-    (digits == 8 && pin.as_bytes()[4] == b'-').then(|| pin.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,18 +223,5 @@ mod tests {
             Some("127.0.0.1:7222".parse().unwrap())
         );
         assert_eq!(listen_address(" Listening"), None);
-    }
-
-    /// The pair box's PIN is eight digits in two groups; a box half drawn,
-    /// or none, gives none.
-    #[test]
-    fn the_pin_is_read_from_the_pair_box() {
-        let screen =
-            "  │ PIN 1234-5678                     │\n  │ Address 127.0.0.1:7222 (a hint)   │";
-        assert_eq!(pin_shown(screen), Some("1234-5678".to_owned()));
-        assert_eq!(pin_shown("  │ PIN 1234-56"), None);
-        assert_eq!(pin_shown("  │ PIN 1234 5678 │"), None);
-        assert_eq!(pin_shown("  │ PIN 12345678x │"), None);
-        assert_eq!(pin_shown("no box"), None);
     }
 }
