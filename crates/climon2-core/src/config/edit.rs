@@ -16,13 +16,11 @@
 //!
 //! Only a setting the file already sets is changed here: adding one, and
 //! creating the file, are refused until #1059.
-mod reads;
 mod splice;
 mod target;
 
-use super::{Fitted, document};
-pub use reads::Held;
-use reads::Reads;
+pub use super::view::Held;
+use super::{Fitted, document, view::check};
 use splice::Place;
 use target::Target;
 use toml::{Table, Value};
@@ -112,7 +110,7 @@ impl Edit<'_> {
                  the file already sets. Add it to the file by hand."
             ));
         }
-        let fitted = reads::read(self.source.as_bytes(), self.request.held).fitted;
+        let fitted = read(self.source.as_bytes(), self.request.held).fitted;
         let fitted: Vec<&Fitted> = fitted.iter().filter(|f| f.path == **path).collect();
         let mut lines = vec![format!("{file} does not set {path}{}", self.tail(&fitted))];
         lines.extend(fitted.into_iter().map(now));
@@ -165,8 +163,8 @@ impl Edit<'_> {
     /// already refused would be given a value wrong on its own.
     fn judged(&self, text: String, old: &Value) -> Result<Outcome, String> {
         let held = self.request.held;
-        let before = reads::read(self.source.as_bytes(), held);
-        let after = reads::read(text.as_bytes(), held);
+        let before = read(self.source.as_bytes(), held);
+        let after = read(text.as_bytes(), held);
         if let Some(error) = self.refusal(&before, &after) {
             return Err(self.refused(&error));
         }
@@ -188,7 +186,7 @@ impl Edit<'_> {
             return Some(first.clone());
         }
         let alone = splice::only(&self.target.keys, self.wanted?);
-        let alone = reads::read(alone.as_bytes(), self.request.held);
+        let alone = read(alone.as_bytes(), self.request.held);
         alone.errors.into_iter().next()
     }
 
@@ -222,6 +220,32 @@ impl Edit<'_> {
         } else {
             "."
         }
+    }
+}
+
+/// What the four reads make of a file: `exec`, `attach`, the monitor with
+/// its terminal model check, and the relay. A file is valid when all four
+/// accept it.
+struct Reads {
+    /// Each limit the file leaves unset that gave way, in every read that
+    /// accepts the file.
+    fitted: Vec<Fitted>,
+    /// Each different refusal, without `config.toml is invalid: `, in the
+    /// order of the reads; none when the file is valid.
+    errors: Vec<String>,
+}
+
+/// How the loader starts every refusal of a file that is TOML.
+const INVALID: &str = "config.toml is invalid: ";
+
+/// `text` through the four reads, the ones `c2 config` checks a file by.
+fn read(text: &[u8], held: Held) -> Reads {
+    let check::Reads { fitted, refusal } = check::reads(text, held);
+    let errors = refusal.map(|refusal| refusal.errors).unwrap_or_default();
+    let detail = |error: &String| error.strip_prefix(INVALID).unwrap_or(error).to_owned();
+    Reads {
+        fitted,
+        errors: errors.iter().map(detail).collect(),
     }
 }
 

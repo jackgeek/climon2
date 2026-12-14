@@ -38,11 +38,11 @@ fn relay(text: &[u8], _: Held) -> Result<Vec<Fitted>, ConfigError> {
 
 /// What the reads make of a whole file.
 #[derive(Debug, Default)]
-pub(super) struct Reads {
+pub(in crate::config) struct Reads {
     /// Each limit the file leaves unset that gave way, in every read that
     /// accepts the file.
-    pub(super) fitted: Vec<Fitted>,
-    pub(super) refusal: Option<Refusal>,
+    pub(in crate::config) fitted: Vec<Fitted>,
+    pub(in crate::config) refusal: Option<Refusal>,
 }
 
 /// Why some reads refuse a file.
@@ -54,8 +54,9 @@ pub struct Refusal {
     pub commands: Vec<&'static str>,
 }
 
-/// `text` through every read.
-pub(super) fn reads(text: &[u8], held: Held) -> Reads {
+/// `text` through every read. `c2 config set` and `unset` judge a change
+/// by it too (#1058).
+pub(in crate::config) fn reads(text: &[u8], held: Held) -> Reads {
     let mut reads = Reads::default();
     for (command, read) in READS {
         match read(text, held) {

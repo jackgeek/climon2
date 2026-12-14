@@ -13,7 +13,7 @@
 //! Rendering is pure: the caller reads the file, or does not for
 //! `--defaults`, and prints the text. The configuration guide's settings
 //! block is the same text.
-mod check;
+pub(super) mod check;
 mod file;
 mod json;
 mod text;
