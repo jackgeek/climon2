@@ -248,8 +248,10 @@ impl Spans {
 
     fn table(&mut self, table: &toml_edit::Table) {
         // The top of the file is a table with no header: an empty span.
-        let own = !table.is_dotted() && !table.is_implicit();
-        let header = table.span().filter(|span| own && !span.is_empty());
+        // A table only its sub-tables' headers name has a span inside
+        // one of theirs, which ends no table sooner than that header does.
+        let headed = !table.is_dotted();
+        let header = table.span().filter(|span| headed && !span.is_empty());
         self.headers.extend(header);
         table.iter().for_each(|(_, item)| self.walk(item));
     }
