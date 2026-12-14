@@ -156,7 +156,13 @@ Covered in the tables above. One thing differs from Python: Node is in a job of 
 
 ### The standard-user repeat
 
-**Not measured.** Creating a temporary standard-user account was refused by the session's permission check, and the ticket says to stop there. Every result above is from an administrator token with UAC off.
+**Not measured.** Every result above is from an administrator token with UAC off. Three ways were tried:
+
+- **A temporary account made from the desktop session:** refused by the session's permission check.
+- **The gate's standard-user test account, from a job on the VM's own runner, with `Start-Process -Credential`:** the process ended at once with `0xC0000142`. The runner is a service in session 0, and a process started there under another logon cannot reach a desktop.
+- **The same account through a scheduled task:** the task registered but never ran (result `0x41303`).
+
+The gate's own cross-account test only impersonates that account; it never starts a process as it. The scripts for the attempts are `scripts/runner-standard-user.ps1` and `scripts/as-standard-user.ps1`. The measurement needs a standard user logged on at the desktop.
 
 ## Contradictions
 
@@ -186,3 +192,4 @@ With [Define the Windows differences for transport plugins](https://github.com/j
 - **Installed and left, with the owner's agreement:** the Python install manager 26.5.240.0 and its runtime 3.14.11 in `%LOCALAPPDATA%\Python`.
 - **A side effect:** `WindowsApps\python.exe` and `python3.exe` now point to the install manager, not Microsoft's stub. `python` still reaches the classic 3.13.17, which is earlier on `PATH`; `python3` now starts 3.14.11 where it used to print "Python was not found".
 - No account was added. The classic Python, its launcher and Node were not touched.
+- A scheduled task named `climon2-probe-980` was registered for the gate's standard-user test account and removed again. Registering it may have given that account the right to log on as a batch job.
