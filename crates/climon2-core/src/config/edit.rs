@@ -112,11 +112,8 @@ impl Edit<'_> {
     /// The file does not set the setting: `set` adds it, and `unset`
     /// says so.
     fn absent(&self, before: &Table) -> Result<Outcome, String> {
-        let line = self
-            .wanted
-            .and_then(|value| Line::new(&self.target.keys, value));
-        match line {
-            Some(line) => self.added(before, &line),
+        match self.wanted {
+            Some(value) => self.added(before, &Line::new(&self.target.keys, value)),
             None => self.missing(),
         }
     }

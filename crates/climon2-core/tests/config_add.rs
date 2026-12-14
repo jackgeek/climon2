@@ -126,6 +126,47 @@ escape_prefix = \"Ctrl+A\"
     adds(before, MAX_ROWS, "50000", "max_rows = 50000\n");
 }
 
+/// A saved `c2 config --defaults` writes some settings with a dotted key
+/// under the header of a table above their own.
+#[test]
+fn a_dotted_commented_line_in_a_table_above_takes_the_line_with_its_dotted_key() {
+    const ROWS: &str = "tui.toast.margin.rows";
+    let saved = defaults();
+    let commented = "# margin.rows = 1\n";
+    assert_eq!(saved.matches(commented).count(), 1, "{saved}");
+    let before = saved.replace(commented, &format!("{commented}<>"));
+    adds(&before, ROWS, "3", "margin.rows = 3\n");
+    // Only the nearest table above with a header can take it: a dotted
+    // key further up would name that table a second time.
+    let nearest = "[tui]\n# toast.margin.rows = 1\n\n[tui.toast]\n# margin.rows = 1\n<>";
+    adds(nearest, ROWS, "3", "margin.rows = 3\n");
+    let far = "[tui]\n# toast.margin.rows = 1\n\n[tui.toast]\n# margin.columns = 1\n<>";
+    adds(far, ROWS, "3", "\n[tui.toast.margin]\nrows = 3\n");
+    let clear = "[tui]\n# toast.margin.rows = 1\n<>\n[scrollback]\n";
+    adds(clear, ROWS, "3", "toast.margin.rows = 3\n");
+    // Its own table's header comes first.
+    let own = "[tui.toast]\n# margin.rows = 1\n\n[tui.toast.margin]\n<>";
+    adds(own, ROWS, "3", "rows = 3\n");
+}
+
+/// The status items are a list of tables, each under a header that ends
+/// the table before it.
+#[test]
+fn a_table_ends_at_the_header_of_a_list_of_tables() {
+    let before = "\
+[client]
+escape_prefix = \"Ctrl+A\"
+<>
+[[tui.status_bar.items]]
+item = \"status\"
+# take_control_key = \"T\"
+
+[[tui.status_bar.items]]
+item = \"label\"
+";
+    adds(before, TAKE, "Y", "take_control_key = \"Y\"\n");
+}
+
 #[test]
 fn a_commented_line_wins_over_the_tables_live_settings() {
     let before = "[client]\n# take_control_key = \"T\"\n<>escape_prefix = \"Ctrl+A\"\n";
