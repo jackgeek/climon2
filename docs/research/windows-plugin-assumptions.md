@@ -14,7 +14,7 @@ Everything here was run, not read. The probe is in `probes/windows-plugin-assump
 | 4. Handles | **Holds.** |
 | 5. Tailscale | Serve and Funnel **hold**. The second user's refusal **not measured.** |
 | 6. OpenSSH ask-pass | **Holds.** |
-| 7. SSH agent | **Holds**, except the reboot, which is **not measured.** |
+| 7. SSH agent | **Holds**, also after a reboot. |
 | 8. Credential Manager | **Holds**: works at the desktop, error 1312 over SSH. |
 | 9. Provider programs | **Holds.** Both packaged `ngrok` builds are older than the ngrok plugin's minimum. |
 | 10. The file check | **Holds.** |
@@ -106,7 +106,7 @@ No measurement contradicts an item of the Windows decision. Three things were fo
 - The `ssh-agent` service was `Disabled`. `ssh-add -l` then says "Error connecting to agent: No such file or directory", exit 2.
 - With the service started: `ssh -o AddKeysToAgent=yes` asked for the passphrase once and the key appeared in `ssh-add -l`. The second connection asked nothing and connected.
 - With the service stopped again: `ssh` connected and asked for the passphrase.
-- **After a reboot:** not measured. The key is still in the agent's store for it.
+- **After a reboot** (`reboot-*`, with the service set to `Automatic`): the service was running, `ssh-add -l` still listed the key, and `ssh` connected in 172 ms with no question sent to the helper.
 
 ### 8. Credential Manager
 
@@ -186,8 +186,7 @@ Before sign-in (`results/providers-not-signed-in/`):
 
 ## What is left, and what each needs
 
-1. **The agent after a reboot.** The `ssh-agent` service is now set to start automatically. Reboot, then `scripts/ssh.ps1 -Phase after-reboot`, which starts `sshd` itself.
-2. **A standard user.** The standard account logged on at the desktop: the script plugin of issue 980, `tailscale serve` for the refusal text, and `scripts/filecheck.ps1`.
+1. **A standard user.** The standard account logged on at the desktop: the script plugin of issue 980, `tailscale serve` for the refusal text, and `scripts/filecheck.ps1`.
 
 ## What was changed on the VM
 
@@ -195,7 +194,7 @@ Still in place, for the steps above:
 
 - `devtunnel` and `ngrok` from `winget`, and `ngrok` from the Store. The owner is signed in to `devtunnel`, and `%LOCALAPPDATA%\ngrok\ngrok.yml` holds an authtoken. Funnel is enabled for the tailnet.
 - The Windows feature OpenSSH Server. `sshd` listens on 127.0.0.1:22022 only, its firewall rule is disabled, and `C:\ProgramData\ssh\administrators_authorized_keys` holds one throwaway key. The key pair is in `%TEMP%\climon2-probe-ssh`.
-- The `ssh-agent` service is `Automatic` and stopped (it was `Disabled`), and its store holds the throwaway key.
+- The `ssh-agent` service is `Automatic` and running (it was `Disabled`), and its store holds the throwaway key.
 
 Made and removed again:
 

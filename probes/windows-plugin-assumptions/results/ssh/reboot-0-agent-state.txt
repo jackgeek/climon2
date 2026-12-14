@@ -1,0 +1,2 @@
+256 SHA256:4XtJejk8nAbtDpPHisDJE1kpkwiDmzD4kqA2whwSv4k climon2-probe-976 (ED25519)
+exit 0; service: Running, Automatic
