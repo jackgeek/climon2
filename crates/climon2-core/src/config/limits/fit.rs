@@ -32,10 +32,9 @@ pub(super) trait Limited: Serialize + DeserializeOwned {
 pub(super) struct Named {
     pub(super) name: String,
     pub(super) value: u64,
-    /// The one limit that may move to mend a rule this side breaks.
-    alone: Option<String>,
-    /// What lies between that limit and this side's value.
-    offset: u64,
+    /// The one limit that may move to mend a rule this side breaks, and
+    /// what lies between that limit and this side's value.
+    alone: Option<(String, u64)>,
     /// The settings that make up this side's value.
     causes: Vec<String>,
 }
@@ -44,8 +43,7 @@ impl Named {
     /// The setting `name`, which holds `value`.
     pub(super) fn limit(name: String, value: u64) -> Self {
         Self {
-            alone: Some(name.clone()),
-            offset: 0,
+            alone: Some((name.clone(), 0)),
             causes: vec![name.clone()],
             name,
             value,
@@ -59,7 +57,6 @@ impl Named {
             name,
             value,
             alone: None,
-            offset: 0,
             causes,
         }
     }
@@ -69,8 +66,10 @@ impl Named {
         Self {
             name: format!("{} - {}", minuend.name, subtrahend.name),
             value: minuend.value.saturating_sub(subtrahend.value),
-            alone: minuend.alone.clone(),
-            offset: subtrahend.value,
+            alone: minuend
+                .alone
+                .as_ref()
+                .map(|(limit, _)| (limit.clone(), subtrahend.value)),
             causes: [&minuend.causes[..], &subtrahend.causes[..]].concat(),
         }
     }
@@ -179,9 +178,9 @@ impl Fitting {
 
     /// The limit standing alone on `side` that may move up, or down: one
     /// the file leaves unset that has not moved the other way.
-    fn movable<'a>(&self, side: &'a Named, raised: bool) -> Option<&'a String> {
-        side.alone.as_ref().filter(|path| {
-            !self.set.contains(*path) && self.moves.get(*path).is_none_or(|m| m.raised == raised)
+    fn movable<'a>(&self, side: &'a Named, raised: bool) -> Option<&'a (String, u64)> {
+        side.alone.as_ref().filter(|(path, _)| {
+            !self.set.contains(path) && self.moves.get(path).is_none_or(|m| m.raised == raised)
         })
     }
 
@@ -217,12 +216,12 @@ impl Fitting {
         let Rule {
             lesser, greater, ..
         } = rule;
-        let rise = self.movable(greater, true).map(|path| {
-            let value = rule.needed().saturating_add(greater.offset);
+        let rise = self.movable(greater, true).map(|(path, offset)| {
+            let value = rule.needed().saturating_add(*offset);
             (path, value, true, [greater, lesser])
         });
         rise.or_else(|| {
-            self.movable(lesser, false).map(|path| {
+            self.movable(lesser, false).map(|(path, _)| {
                 let value = greater.value.saturating_sub(rule.gap());
                 (path, value, false, [lesser, greater])
             })
