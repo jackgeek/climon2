@@ -185,15 +185,7 @@ fn last_position(bytes: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// The monitor's process ID.
 fn monitor_pid(package: &Package) -> i32 {
-    let monitors: Vec<i32> = package
-        .isolation
-        .owned_pids()
-        .into_iter()
-        .filter(|pid| {
-            fs::read_link(format!("/proc/{pid}/exe"))
-                .is_ok_and(|path| path.ends_with("climon2-monitor"))
-        })
-        .collect();
+    let monitors = package.monitor_pids();
     assert_eq!(monitors.len(), 1, "{monitors:?}");
     monitors[0]
 }
