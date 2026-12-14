@@ -16,6 +16,7 @@ use crate::{
 };
 use climon2_core::{pairing::HubMonitor, protocol::TerminalSize};
 use climon2_link::Revisions;
+use climon2_platform::terminal::ScreenOutput;
 use ratatui::{
     Terminal, TerminalOptions, Viewport,
     backend::CrosstermBackend,
@@ -25,7 +26,7 @@ use ratatui::{
     text::Line,
     widgets::Widget,
 };
-use std::{fs::File, io, net::SocketAddr};
+use std::{io, net::SocketAddr};
 
 /// What the screen shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,12 +193,12 @@ fn area(size: TerminalSize) -> Rect {
 }
 
 /// The relay's screen on its terminal's output.
-pub(crate) struct Screen(Terminal<CrosstermBackend<File>>);
+pub(crate) struct Screen(Terminal<CrosstermBackend<ScreenOutput>>);
 
 impl Screen {
     /// A screen of `size` on the process's terminal output, showing `view`.
     pub(crate) fn drawn(size: TerminalSize, view: &View) -> io::Result<Self> {
-        let backend = CrosstermBackend::new(climon2_platform::terminal::output()?);
+        let backend = CrosstermBackend::new(climon2_platform::terminal::screen_output()?);
         let options = TerminalOptions {
             viewport: Viewport::Fixed(area(size)),
         };
@@ -213,10 +214,13 @@ impl Screen {
             .map(|_| ())
     }
 
-    /// The terminal is `size` now: everything is drawn again.
+    /// The terminal is `size` now: everything is drawn again. Resizing
+    /// clears the screen and forgets what was drawn; `Terminal::clear` is
+    /// not called, as it asks the terminal where its cursor is and fails
+    /// when no answer comes within two seconds, as from a terminal that has
+    /// stopped reading (#1032).
     pub(crate) fn redraw(&mut self, size: TerminalSize, view: &View) -> io::Result<()> {
         self.0.resize(area(size))?;
-        self.0.clear()?;
         self.draw(view)
     }
 }

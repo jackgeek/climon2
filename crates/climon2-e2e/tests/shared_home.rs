@@ -89,24 +89,6 @@ fn hub_fingerprint(hub: &Package) -> String {
     fingerprint(record(hub)["public_key"].as_str().unwrap())
 }
 
-/// The monitor processes of `hub`'s home.
-fn monitor_pids(hub: &Package) -> Vec<i32> {
-    let monitor = |pid: &i32| {
-        let exe = fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default();
-        let ps = Command::new("/bin/ps")
-            .args(["-p", &pid.to_string(), "-o", "comm="])
-            .output()
-            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-            .unwrap_or_default();
-        exe.ends_with("climon2-monitor") || ps.trim().ends_with("climon2-monitor")
-    };
-    hub.isolation
-        .owned_pids()
-        .into_iter()
-        .filter(monitor)
-        .collect()
-}
-
 /// Starts another monitor of `hub`'s home and waits until it lists
 /// `listed`: the monitor, and its process.
 fn start(hub: &Package, listed: &[&[&str]]) -> (Terminal, Pid) {
@@ -128,11 +110,11 @@ fn plain_in(hub: &Package, listed: &[&[&str]], env: &[(&str, &str)]) -> (Termina
 
 /// The monitor `spawn` starts, once it lists `listed`, and its process.
 fn started(hub: &Package, listed: &[&[&str]], spawn: impl FnOnce() -> Terminal) -> (Terminal, Pid) {
-    let before = monitor_pids(hub);
+    let before = hub.monitor_pids();
     let mut monitor = spawn();
     lists(&mut monitor, listed);
     let new = |pid: &i32| !before.contains(pid);
-    let pid = monitor_pids(hub).into_iter().find(new);
+    let pid = hub.monitor_pids().into_iter().find(new);
     (monitor, Pid::from_raw(pid.expect("a new monitor process")))
 }
 
@@ -660,7 +642,7 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
     let once = last_linked(&hub);
     assert!(once >= paired["last_linked_at"].as_u64().unwrap());
     leave(first);
-    assert!(monitor_pids(&hub).is_empty(), "a monitor still runs");
+    assert!(hub.monitor_pids().is_empty(), "a monitor still runs");
 
     let (mut second, _) = start(&hub, &listed);
     let (mut third, _) = start(&hub, &listed);

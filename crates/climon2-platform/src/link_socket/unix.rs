@@ -77,7 +77,15 @@ impl LinkListener {
     }
 }
 
+/// macOS reads whether a socket listens its own way (#1076).
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::listening;
+
 /// Whether `socket` is listening for connections.
+#[cfg(not(target_os = "macos"))]
 fn listening(socket: &TcpListener) -> io::Result<bool> {
     let mut accepting = libc::c_int::default();
     let mut length = size_of::<libc::c_int>() as libc::socklen_t;
@@ -93,4 +101,23 @@ fn listening(socket: &TcpListener) -> io::Result<bool> {
         )
     };
     crate::syscall::checked(result).map(|_| accepting != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A listener is listening; neither end of a connection it accepted is
+    /// (#1076: read on macOS without `SO_ACCEPTCONN`).
+    #[test]
+    fn only_a_listener_is_listening() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dialled = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        assert!(listening(&listener).unwrap());
+        for stream in [dialled, accepted] {
+            let socket = TcpListener::from(std::os::fd::OwnedFd::from(stream));
+            assert!(!listening(&socket).unwrap());
+        }
+    }
 }
