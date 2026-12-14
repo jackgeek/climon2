@@ -697,8 +697,9 @@ session failure: the controller receives the hung-up command's Command
 final, its release bytes, then Control revoked (`session_ending`).
 `CLIMON2_DAEMON_FAULT=pty-write-partial` makes every PTY write take at most one
 byte after a 5 ms pause, forcing the partial writes the ordering tests need.
-`CLIMON2_DAEMON_CLOCK=PATH` replaces the status detector's clock (only
-that clock; every other daemon deadline stays real): PATH holds
+`CLIMON2_DAEMON_CLOCK=PATH` replaces the turn clock that the status detector
+and the five-second initial attach window read (every other daemon deadline
+stays real): PATH holds
 milliseconds, read as both the monotonic reading and the UTC time since the
 Unix epoch, at the start of every turn, and once a turn that read a new
 value ends, the daemon writes the value to `PATH.ack`, so a test knows that

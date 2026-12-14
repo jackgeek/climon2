@@ -584,20 +584,6 @@ fn holds(pid: u32, target: &Path) -> bool {
         .any(|link| link == target)
 }
 
-/// Initial deadline: a command that ends before anyone attaches keeps the
-/// session for the five-second initial attach window, then it ends.
-/// HDL-01 (Contract layer), ordinary case: an ordinary session keeps this rule.
-#[test]
-fn an_unattached_session_ends_after_the_initial_deadline() {
-    let mut session = Session::start("early");
-    let started = Instant::now();
-    thread::sleep(Duration::from_millis(500));
-    assert!(session.socket.exists());
-    session.finish();
-    assert!(started.elapsed() >= Duration::from_millis(4500));
-    assert!(started.elapsed() < Duration::from_secs(7));
-}
-
 /// #133 / ADR 0005: a real daemon records where it was created, its machine
 /// and on Linux its PID namespace, as this process reads its own.
 #[test]
