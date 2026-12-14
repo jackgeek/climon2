@@ -9,7 +9,8 @@
 //!   table's last live setting, or after the header.
 //! - **Only a table above it has a header**, and the nearest such table
 //!   has such a comment, as `# margin.rows = 1` under `[tui.toast]`: the
-//!   line goes below it, with the same dotted key.
+//!   line goes below it, with the same dotted key. The top of the file,
+//!   before its first header, is the table above every other.
 //! - **Otherwise** a blank line, the header and the line end the file.
 //!   Where the file writes the table with dotted keys or inline, that
 //!   header names the table twice, and the caller's check refuses it.
@@ -102,9 +103,9 @@ impl<'a> Line<'a> {
     }
 
     /// The setting as a line of each table above its own, the nearest
-    /// first.
+    /// first and the top of the file, which needs no header, last.
     fn above(self) -> impl Iterator<Item = Self> {
-        let tables = (1..self.table).rev();
+        let tables = (0..self.table).rev();
         tables.map(move |table| Self { table, ..self })
     }
 
@@ -113,7 +114,7 @@ impl<'a> Line<'a> {
     fn body(&self, top: &Item, spans: &Spans, source: &str) -> Option<Range<usize>> {
         let header = header(top, &self.keys[..self.table])?;
         let later = spans.headers.iter().map(|other| other.start);
-        let next = later.filter(|start| *start > header.start).min();
+        let next = later.filter(|start| *start >= header.end).min();
         Some(header.end..next.unwrap_or(source.len()))
     }
 
@@ -121,10 +122,11 @@ impl<'a> Line<'a> {
     /// setting commented out, else the last live setting, else the
     /// header.
     fn follows(&self, source: &str, body: &Range<usize>, spans: &Spans) -> usize {
-        let ends = spans.values.iter().map(|value| value.end);
-        let last = ends.filter(|end| body.start < *end && *end <= body.end);
+        let live = spans.values.iter();
+        let last = live.filter(|value| body.contains(&value.start));
         let commented = self.commented(source, body, spans);
-        commented.or(last.max()).unwrap_or(body.start)
+        let last = last.map(|value| value.end).max();
+        commented.or(last).unwrap_or(body.start)
     }
 
     /// Where the last line of `body` that is this line commented out
@@ -145,7 +147,9 @@ impl<'a> Line<'a> {
     /// Whether `line` is a comment that, without its `#`, is one line of
     /// TOML setting this line's key.
     fn is_commented(&self, line: &str) -> bool {
-        let text = line.trim_start().strip_prefix('#');
+        // The file's first line may start with a byte order mark.
+        let line = line.trim_start_matches('\u{feff}').trim_start();
+        let text = line.strip_prefix('#');
         let table = text.and_then(|text| text.parse::<Table>().ok());
         let key = &self.keys[self.table..];
         table.is_some_and(|table| table.len() == 1 && lookup(&table, key).is_some())
@@ -200,7 +204,8 @@ fn written(key: &str) -> String {
 
 /// The bytes of the header of the table at `keys`, when it has one of its
 /// own: not a table that only its sub-tables' headers name, and not one
-/// written with dotted keys or inline.
+/// written with dotted keys or inline. The top of the file, with no keys,
+/// has an empty one at its start.
 fn header(top: &Item, keys: &[String]) -> Option<Range<usize>> {
     let table = table_at(top, keys)?;
     if table.is_implicit() || table.is_dotted() {
@@ -242,9 +247,10 @@ impl Spans {
     }
 
     fn table(&mut self, table: &toml_edit::Table) {
-        if !table.is_dotted() && !table.is_implicit() {
-            self.headers.extend(table.span());
-        }
+        // The top of the file is a table with no header: an empty span.
+        let own = !table.is_dotted() && !table.is_implicit();
+        let header = table.span().filter(|span| own && !span.is_empty());
+        self.headers.extend(header);
         table.iter().for_each(|(_, item)| self.walk(item));
     }
 }

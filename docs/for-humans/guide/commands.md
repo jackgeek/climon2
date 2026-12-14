@@ -544,7 +544,8 @@ Programs already running keep the value they started with.
   - **Only the table above has a header**, and the setting is commented out
     there with a dotted key, as `# margin.rows = 1` is under `[tui.toast]` in
     a saved `c2 config --defaults`. The new line goes directly below that
-    comment, with the same dotted key.
+    comment, with the same dotted key. The same holds for a comment such as
+    `# scrollback.max_rows = 10000` above the file's first header.
   - **Otherwise, when the table has no header,** a blank line, the header
     and the setting are added at the end of the file, with the file's own
     line endings. A last line with no line ending is given one first.

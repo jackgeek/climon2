@@ -144,6 +144,19 @@ fn a_dotted_commented_line_in_a_table_above_takes_the_line_with_its_dotted_key()
     adds(far, ROWS, "3", "\n[tui.toast.margin]\nrows = 3\n");
     let clear = "[tui]\n# toast.margin.rows = 1\n<>\n[scrollback]\n";
     adds(clear, ROWS, "3", "toast.margin.rows = 3\n");
+    // The top of the file, before its first header, is the table above
+    // every other.
+    let top =
+        "# mine\n# tui.toast.margin.rows = 1\n<>\n[scrollback]\n# tui.toast.margin.rows = 2\n";
+    adds(top, ROWS, "3", "tui.toast.margin.rows = 3\n");
+    adds(
+        "# scrollback.max_rows = 1\n<>",
+        MAX_ROWS,
+        "5",
+        "scrollback.max_rows = 5\n",
+    );
+    let first = "[client]\n# scrollback.max_rows = 1\n<>";
+    adds(first, MAX_ROWS, "5", "\n[scrollback]\nmax_rows = 5\n");
     // Its own table's header comes first.
     let own = "[tui.toast]\n# margin.rows = 1\n\n[tui.toast.margin]\n<>";
     adds(own, ROWS, "3", "rows = 3\n");
