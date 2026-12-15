@@ -204,7 +204,10 @@ reaches a session or a shortcut. Nothing waits for the replies: the first
 frame paints at once and typed keys are routed at once. The primary device
 attributes reply ends the wait; without it the wait ends after 1 second,
 which is not configurable, and a feature whose reply has not arrived by then
-stays off for the rest of the run. A kitty flag the monitor pushed is popped,
+stays off for the rest of the run. A monitor that exits during the wait,
+as one that fails at start-up does, first reads and drops host input until
+the wait ends, so a late reply never reaches the shell as typed input. A
+kitty flag the monitor pushed is popped,
 and a mode 1036 it set is reset, on every exit path: orderly exit, a signal,
 a panic and every screen that hands the terminal back. Ordinary attach sends
 no host query. Acceptance scenarios TRM-02 and TRM-07 to TRM-10 in the
