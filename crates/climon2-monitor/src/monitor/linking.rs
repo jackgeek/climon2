@@ -84,10 +84,27 @@ impl Monitor {
     /// ahead of that exit, whenever the look comes and the link closes.
     fn forget(&mut self, relay: PublicKey) -> Result<(), String> {
         self.remote.forget(&relay)?;
+        self.give_up(relay);
+        Ok(())
+    }
+
+    /// The streams of every relay forgotten elsewhere, by `c2 monitor
+    /// forget` or another monitor of the home, that no look has told
+    /// this monitor of yet, end before the exit that asks, as this
+    /// monitor's own forget ends them: the exit judges none of their
+    /// sessions (story 98, EXT-01, as amended for #1113).
+    pub(super) fn forgotten_elsewhere(&self) {
+        for relay in self.remote.unremembered() {
+            self.give_up(relay);
+        }
+    }
+
+    /// The supervisor gives up the stream of every session `relay`
+    /// holds, ahead of any exit asked for next (#1101).
+    fn give_up(&self, relay: PublicKey) {
         for id in self.registry.held(relay) {
             self.supervisor.relay_forgotten(id);
         }
-        Ok(())
     }
 
     /// A forgotten relay's sessions' rows go, and nothing retries them. A

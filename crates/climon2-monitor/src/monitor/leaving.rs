@@ -7,8 +7,11 @@ impl Monitor {
     /// retries stop at once, and the supervisor shuts every client down
     /// concurrently, until one deadline that nothing restarts. The relays'
     /// links stay up until the supervisor has reported, so a remote client
-    /// leaves through its session stream as a local one does (#503).
+    /// leaves through its session stream as a local one does (#503). A
+    /// relay forgotten elsewhere since the last look is given up first, as
+    /// one this monitor forgot (#1113).
     pub fn shut_down(&mut self) {
+        self.forgotten_elsewhere();
         let deadline = self.supervisor.shut_down();
         self.discovery.stop();
         self.leaving = Some(Leaving {
