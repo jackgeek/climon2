@@ -2,12 +2,12 @@
 //! slice's own comment on one tracking issue, so reports of different slices
 //! never rewrite the same text.
 
-#[path = "support/full_run.rs"]
-mod full_run;
+#[path = "support/github.rs"]
+mod github;
 
 use std::{fs, path::Path};
 
-use full_run::{Outcome, REPO, one, script};
+use github::{Outcome, REPO, one, script};
 use serde_json::{Value, json};
 
 const RUN_URL: &str = "https://github.com/owner/repo/actions/runs/7";

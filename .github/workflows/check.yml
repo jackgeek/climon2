@@ -230,6 +230,9 @@ jobs:
           else
             echo "test=$(cargo xtask windows-changed "$BASE")" >> "$GITHUB_OUTPUT"
           fi
+      - name: Windows scope excludes runtime tests
+        if: steps.scope.outputs.test == 'false'
+        run: echo "No Windows trigger matched while Windows tests are off."
   # The smoke test runs against the zip the Dist job built, so this job waits
   # for it (docs/for-humans/windows/quality.md, "Pull request jobs").
   windows-test:

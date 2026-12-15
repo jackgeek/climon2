@@ -7,12 +7,9 @@
   and UNCOVERED findings, and any failure, timeout or missing log, into its
   slice's own comment on one open tracking issue. The first report with
   findings opens the issue, whose body is a fixed header. Each slice's comment
-  is found by its hidden marker and only it is rewritten, so reports of
-  different slices never touch the same text and need no concurrency group; a
-  later report of the same slice replaces it. A slice or platform that did not
-  run keeps its earlier result, with a dated note saying why it did not run
-  this time. Findings add a short comment, so the owner is notified; a clean
-  pass edits its slice's comment quietly.
+  is found by its hidden marker. Only the scheduled slice changes. Findings
+  add a short comment, so the owner is notified; a clean pass edits its
+  comment quietly. Only a completed and reported pass leaves the backlog.
 
 Each outcome is printed and added to `$GITHUB_STEP_SUMMARY`.
 """
@@ -25,6 +22,8 @@ import subprocess
 import sys
 from collections import namedtuple
 from pathlib import Path
+
+from ci_github import ApiError, fixture_api, gh_api
 
 SLICES = 10
 LABELS = [str(index) for index in range(SLICES)]
@@ -66,12 +65,10 @@ STARTED = "started"
 Run = namedtuple("Run", "logs url own date sha")
 
 
-class ApiError(Exception):
-    pass
-
-
 def due(before, head):
     """Merge n requests n mod 10. If history was replaced, reconstruct from scratch."""
+    if before == head:
+        return []
     history = subprocess.check_output(
         ["git", "log", "--first-parent", "--reverse", "--format=%H %s", head],
         encoding="utf-8", errors="replace",
@@ -97,52 +94,13 @@ def named(slices):
     return "slices " + ", ".join(slices)
 
 
-def gh_api(method, path, body=None):
-    """The JSON GitHub returns for `method path`, through `gh api`."""
-    command = ["gh", "api", "--method", method, path]
-    if body is not None:
-        command += ["--input", "-"]
-    try:
-        result = subprocess.run(
-            command,
-            input=None if body is None else json.dumps(body),
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ApiError(f"gh api {path}: {error}") from error
-    if result.returncode != 0:
-        raise ApiError(f"gh api {path}: exit {result.returncode}: {result.stderr.strip()}")
-    try:
-        return json.loads(result.stdout or "{}")
-    except ValueError as error:
-        raise ApiError(f"gh api {path}: {error}") from error
-
-
-def fixture_api(file, record):
-    """For tests: answers GETs from a JSON file mapping each path to its response, and
-    appends every other call to `record` as one JSON line."""
-    with open(file, encoding="utf-8") as handle:
-        responses = json.load(handle)
-
-    def api(method, path, body=None):
-        if method != "GET":
-            with open(record, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps({"method": method, "path": path, "body": body}) + "\n")
-            return {"html_url": f"https://github.com/{path}", "number": 1, "id": 1}
-        if path not in responses:
-            raise ApiError(f"no response for {path}")
-        return responses[path]
-
-    return api
-
-
 def read_backlog(issue):
     if not issue:
         return "", []
-    state = json.loads(issue["body"].split("```json", 1)[1].split("```", 1)[0])
+    block = re.search(r"```json\s*(.*?)\s*```", issue["body"], re.S)
+    if not block:
+        raise ValueError("Missing JSON in full mutation backlog")
+    state = json.loads(block[1])
     head, pending = state["head"], state["pending"]
     if (
         not re.fullmatch("[0-9a-f]{40}", head)

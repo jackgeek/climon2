@@ -1,6 +1,7 @@
 """Select own-hardware gates before asking for the machines."""
 
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -10,6 +11,20 @@ GATES = (
     ("windows", "Windows-only CRAP and mutation / own hardware"),
     ("macos", "macOS-only CRAP and mutation / own hardware"),
 )
+
+# The Markdown read by tests, included again after !**/*.md in check.yml.
+TESTED_MARKDOWN = re.compile(
+    r"(docs/for-humans/protocol/.*|docs/for-humans/guide/(commands|configuration)"
+    r"|docs/for-humans/behaviour/monitor(-link)?/acceptance|docs/for-humans/windows/qualification"
+    r"|crates/[^/]+/README|AGENTS)\.md"
+)
+
+
+def needs_checks(paths):
+    return any(
+        path != "LICENSE" and (not path.endswith(".md") or TESTED_MARKDOWN.fullmatch(path))
+        for path in paths
+    )
 
 
 def required_gates(own_runners, selected):
@@ -41,6 +56,9 @@ def gates_for(paths):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--checks"]:
+        print("true" if needs_checks(sys.stdin.read().splitlines()) else "false")
+        sys.exit(0)
     # A move to an ignored directory must still count at its old path.
     diff = subprocess.check_output(
         ["git", "diff", "--no-renames", "--name-only", "-z", sys.argv[1], "HEAD"]

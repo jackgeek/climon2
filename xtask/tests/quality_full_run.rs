@@ -1,10 +1,10 @@
 //! The rolling pass discovers merges in first-parent history, not in a queue
 //! of workflow runs. Drive the scheduler with a real history and GitHub replies.
 
-#[path = "support/full_run.rs"]
-mod full_run;
+#[path = "support/github.rs"]
+mod github;
 
-use full_run::{Outcome, REPO, script};
+use github::{Outcome, REPO, script};
 use serde_json::{Value, json};
 use std::process::Command;
 
