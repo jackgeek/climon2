@@ -16,9 +16,12 @@
 //!   instance's monotonic snapshot counters at those values, near exhaustion
 //!   (#99);
 //! - `wire-ids:<last>` makes each new connection's first wire request ID
-//!   `last` plus one, near exhaustion (#99).
+//!   `last` plus one, near exhaustion (#99);
+//! - `hold-open:<path>` holds each Open, before it reads the session's
+//!   metadata, until a file is at `path`, so that a session can end while
+//!   its client is still connecting (#1095).
 
-use std::sync::Mutex;
+use std::{path::Path, sync::Mutex, time::Duration};
 
 /// The calls whose injected panic has happened.
 static PANICKED: Mutex<Vec<&str>> = Mutex::new(Vec::new());
@@ -107,4 +110,37 @@ pub(super) fn worker() -> Option<Worker> {
     .into_iter()
     .find(|(name, _)| fault == *name)
     .map(|(_, worker)| worker)
+}
+
+/// Holds an Open until the file `hold-open:` names exists, if it names one.
+pub(super) fn hold_open() {
+    hold_until(fault().strip_prefix("hold-open:").map(Path::new));
+}
+
+/// Returns once there is a file at `path`, or at once without one.
+fn hold_until(path: Option<&Path>) {
+    while path.is_some_and(|path| !path.exists()) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An Open is held only while the file the fault names is missing:
+    /// with no file named, or once it exists, it goes on (#1095).
+    #[test]
+    fn an_open_is_held_only_until_the_named_file_exists() {
+        hold_until(None);
+        let directory = tempfile::tempdir().unwrap();
+        let release = directory.path().join("release");
+        let held = {
+            let release = release.clone();
+            std::thread::spawn(move || hold_until(Some(&release)))
+        };
+        std::fs::write(&release, b"").unwrap();
+        held.join().unwrap();
+        hold_until(Some(&release));
+    }
 }
