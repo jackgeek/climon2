@@ -1007,3 +1007,29 @@ fn pull_request_checks_run_macos_on_arm64_only() {
         "{archive:#?}"
     );
 }
+
+/// The hosted Apple-silicon macOS-only CRAP and mutation job runs for
+/// release qualification only: release.yml calls check.yml with
+/// `mutate_all`. Pull requests and pushes qualify macOS-only source on the
+/// owner's MacBook (quality.yml), so they do not wait on hosted macOS
+/// capacity for it.
+#[test]
+fn the_hosted_macos_quality_job_runs_for_release_qualification_only() {
+    let check = workflow("check.yml");
+    assert!(
+        condition(&job(&check, "quality")).ends_with(" && inputs.mutate_all == true"),
+        "{:#?}",
+        job(&check, "quality")
+    );
+    let quality = workflow("quality.yml");
+    assert!(
+        quality.contains("    name: macOS-only CRAP and mutation / own hardware"),
+        "the MacBook gate still qualifies macOS-only source"
+    );
+    let release = workflow("release.yml");
+    assert!(
+        release.contains(
+            "    uses: ./.github/workflows/check.yml\n    with:\n      mutate_all: true\n"
+        )
+    );
+}
