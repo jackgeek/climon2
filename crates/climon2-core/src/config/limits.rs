@@ -12,31 +12,31 @@ use serde::{Deserialize, Serialize};
 
 /// A positive budget or ceiling, held in a `u64` but no larger than TOML's
 /// largest integer (#644).
-const POSITIVE_64: Range = Range {
+pub(super) const POSITIVE_64: Range = Range {
     min: 1,
     max: i64::MAX as u64,
 };
 /// A positive count or single-item byte ceiling, held in a `u32`.
-const POSITIVE_32: Range = Range {
+pub(super) const POSITIVE_32: Range = Range {
     min: 1,
     max: u32::MAX as u64,
 };
 /// A worker count, which may be zero, held in a `u32`.
-const WORKERS: Range = Range {
+pub(super) const WORKERS: Range = Range {
     min: 0,
     max: u32::MAX as u64,
 };
 /// Milliseconds, 1 through 3,600,000.
-const MILLIS: Range = Range {
+pub(super) const MILLIS: Range = Range {
     min: 1,
     max: 3_600_000,
 };
 /// A processing quantum, 1 through 50 milliseconds.
-const QUANTUM: Range = Range { min: 1, max: 50 };
+pub(super) const QUANTUM: Range = Range { min: 1, max: 50 };
 /// A render ceiling, 1 through 120 frames per second.
-const FPS: Range = Range { min: 1, max: 120 };
+pub(super) const FPS: Range = Range { min: 1, max: 120 };
 /// A jitter percentage, 0 through 50.
-const PERCENT: Range = Range { min: 0, max: 50 };
+pub(super) const PERCENT: Range = Range { min: 0, max: 50 };
 /// The client library's own instance allocation, which its share of
 /// `memory.client_bytes` holds beside its queues and one wire frame: this
 /// release's qualified `instance_bytes` (#119).
@@ -62,7 +62,7 @@ fn library_share_name(section: &str) -> String {
 const HELD_COPY_BYTES: u64 = crate::wire::Clipboard::MAX_BYTES as u64;
 
 /// Local history rows, 200 through 100,000.
-const HISTORY_ROWS: Range = Range {
+pub(super) const HISTORY_ROWS: Range = Range {
     min: 200,
     max: 100_000,
 };

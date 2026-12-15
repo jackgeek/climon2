@@ -1,7 +1,8 @@
 //! `tui.status_bar.items`: what the status drawer and the status bar show,
 //! in what order and how wide (docs/for-humans/behaviour/monitor/chrome.md,
 //! "Choosing the items"). Entries are counted from 1 in its errors.
-use super::{Section, Width};
+use super::{Section, Width, report::named};
+use serde_json::json;
 use toml::Value;
 
 /// What a status bar entry shows.
@@ -32,6 +33,18 @@ const KINDS: [(&str, StatusItemKind); 7] = [
 pub struct StatusItem {
     pub item: StatusItemKind,
     pub width: Option<Width>,
+}
+
+impl StatusItem {
+    /// The entry as the file writes it; `width` only when it is set.
+    pub(super) fn report(&self) -> serde_json::Value {
+        let Self { item, width } = self;
+        let mut entry = json!({ "item": named(&KINDS, *item) });
+        if let Some(width) = width {
+            entry["width"] = width.report();
+        }
+        entry
+    }
 }
 
 /// The entries `status_bar` lists, or `None` when it lists none.

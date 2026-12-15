@@ -4,6 +4,7 @@
 //! from it, so attach never validates scrollback it ignores. An invalid
 //! setting is reported by its full dotted path.
 mod limits;
+pub mod registry;
 pub mod tui;
 
 use crate::{
@@ -71,7 +72,7 @@ const MAX_ROWS_RANGE: Range = Range {
 };
 
 /// Retained history rows, 0..=100000; zero disables retained history only.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct MaxRows(u32);
 
 impl MaxRows {
@@ -101,7 +102,9 @@ impl<'de> Deserialize<'de> for MaxRows {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+/// `scrollback`. It serializes to its effective values in the file's own
+/// shape.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ScrollbackSettings {
     #[serde(default)]
     pub max_rows: MaxRows,
