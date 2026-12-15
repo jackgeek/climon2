@@ -51,7 +51,10 @@ fn archive() -> bool {
 }
 
 /// Saves Don't show again and chrome off (the status bar, #855), patient
-/// deadlines, and `config`.
+/// deadlines, and `config`. The shutdown and the final host phase are
+/// patient too: a loaded machine can pass their defaults (the final host
+/// phase's is 1 second) with nothing wrong, and the monitor then exits 125
+/// (#1074, #1097).
 fn configure(package: &Package, config: &str) {
     let home = package.isolation.climon2_home();
     fs::write(
@@ -65,6 +68,8 @@ fn configure(package: &Package, config: &str) {
         "operation_ms",
         "restoration_stall_ms",
         "delivery_stall_ms",
+        "shutdown_ms",
+        "final_host_ms",
     ]
     .map(|name| format!("{name} = 60000"))
     .join("\n");
@@ -258,16 +263,26 @@ enum Exit {
 
 /// Runs an empty monitor on a host answering as `options` say, waits for
 /// its answers, leaves it by `exit`, and gives what the host received.
+/// With test hooks the wait's clock stands still, so only the primary
+/// device attributes answer ends the wait however late a loaded machine
+/// delivers the answers; against a release archive the wait still ends
+/// after 1 second of real time (#1097).
 fn left_by(package: &Package, options: Options, exit: Exit) -> Vec<u8> {
     let fault = match exit {
         Exit::RenderFailure => "CLIMON2_MONITOR_FAULT=kitty-draw",
         Exit::Panic => "CLIMON2_MONITOR_FAULT=kitty-panic",
         Exit::Prefix | Exit::Signal(_) => "",
     };
+    let clock = package.isolation.home().join("query-clock");
+    fs::write(&clock, "=0").unwrap();
+    let environment = format!(
+        "CLIMON2_MONITOR_QUERY_CLOCK={} {fault}",
+        support::quote(&clock)
+    );
     let before = monitor_log(package)
         .matches("host queries answered")
         .count();
-    let mut terminal = monitor(package, fault, options);
+    let mut terminal = monitor(package, &environment, options);
     give_up::wait_for("the host's answers", || {
         let answered = monitor_log(package)
             .matches("host queries answered")

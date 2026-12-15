@@ -44,11 +44,11 @@ fn row(screen: &str, row: usize) -> &str {
 }
 
 /// A kept session on `package`'s machine titled `title`, reporting
-/// Running, until `$HOME/finish` exists or five minutes pass.
+/// Running, until `$HOME/finish` exists.
 fn titled(package: &Package, title: &str) {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do sleep 0.05; done"
+         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done"
     );
     kept(package, &script);
 }
@@ -164,7 +164,7 @@ fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
     let script = concat!(
         "printf '\\033]7501;state=working\\033\\\\'; ",
         "printf '\\033]2;Vintage %s\\007' \"${CLIMON2_SECOND_RELEASE_DAEMON:-none}\"; ",
-        "until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do sleep 0.05; done",
+        "until [ -e \"$HOME/finish\" ]; do sleep 0.05; done",
     );
     let cli = format!("{SECOND}/climon2-cli");
     let output = support::scripted(

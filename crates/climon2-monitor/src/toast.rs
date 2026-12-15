@@ -1,5 +1,6 @@
 //! The toast queue (spec #73, "Presentation (Toasts)" and "Toast
-//! eligibility"; #115; #859): pure. A toast announces an attention episode
+//! eligibility"; #115; #859): pure, but for a log line as each toast's
+//! title shows. A toast announces an attention episode
 //! or a final outcome once per run, never while this monitor views the
 //! session it is about: the ledger, keyed per session by episode or the one
 //! final outcome, lasts the whole run. Copies and notices, which are about
@@ -270,6 +271,9 @@ impl Toasts {
     /// finished writing to the host at `at`: its hold starts then, once,
     /// unless it was dismissed first. Whether its bell rings: only for an
     /// attention or final outcome toast whose bell has not rung before.
+    /// The monitor's log records each time a toast's title is shown, by its
+    /// kind and the session it is about, never by its text (#1173): a toast
+    /// is on screen for under three seconds, its record lasts.
     pub fn titled(&mut self, toast: Instant, at: Instant) -> bool {
         let shown = self.shown.as_mut().filter(|shown| shown.began == toast);
         let Some(shown) = shown.filter(|shown| shown.titled.is_none() && shown.dismissed.is_none())
@@ -277,6 +281,9 @@ impl Toasts {
             return false;
         };
         shown.titled = Some(at.saturating_duration_since(shown.began));
+        let content = &shown.content;
+        let session = content.session.as_ref().map(tracing::field::display);
+        tracing::info!(kind = ?content.kind, session, "toast shown");
         let rings = shown.content.kind.rings() && !shown.rang;
         shown.rang |= rings;
         rings
@@ -918,6 +925,46 @@ mod tests {
         toasts.dismiss(start + ms(4000));
         toasts.requeue(start + ms(4000));
         assert!(!begins(&mut toasts, start + ms(4000)));
+    }
+
+    /// #1173: each time a toast's title is shown the log says so, by its
+    /// kind and the session it is about, if any, never by its text. A
+    /// second report of the same frame, and a toast dismissed before its
+    /// title showed, log nothing; a requeued toast logs again as it shows
+    /// again.
+    #[test]
+    fn a_toast_whose_title_shows_is_logged_by_kind_and_session() {
+        let start = epoch();
+        let mut toasts = Toasts::default();
+        toasts.announce(&id(1), News::Attention(1), "SECRET-TITLE".to_owned(), false);
+        toasts.notice(Kind::Notice, "Bell on".to_owned());
+        assert!(begins(&mut toasts, start));
+        let log = crate::tests::logged(|| {
+            title(&mut toasts, start + DRAW);
+            title(&mut toasts, start + DRAW);
+        });
+        let line = format!("toast shown kind=Attention session={}", id(1));
+        assert_eq!(log.matches(&line).count(), 1, "{log}");
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(!log.contains("SECRET-TITLE"), "{log}");
+        let requeued = crate::tests::logged(|| {
+            toasts.requeue(start + ms(1000));
+            assert!(begins(&mut toasts, start + ms(1000)));
+            title(&mut toasts, start + ms(1400));
+        });
+        assert!(requeued.contains(&line), "{requeued}");
+        let notice = crate::tests::logged(|| {
+            assert!(begins(&mut toasts, start + ms(4500)));
+            toasts.dismiss(start + ms(4600));
+            title(&mut toasts, start + ms(4900));
+        });
+        assert_eq!(notice, "");
+        toasts.notice(Kind::Notice, "Bell off".to_owned());
+        assert!(begins(&mut toasts, start + ms(6000)));
+        let notice = crate::tests::logged(|| {
+            title(&mut toasts, start + ms(6400));
+        });
+        assert!(notice.ends_with(" toast shown kind=Notice\n"), "{notice:?}");
     }
 
     /// NOT-02 (Library, #859): the timings come from the consumer, and a

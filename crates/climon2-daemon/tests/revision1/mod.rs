@@ -212,7 +212,8 @@ fn clock_file(session: &Session) -> std::path::PathBuf {
 /// Starts a session whose status detector reads the `test-hooks`
 /// controllable clock, set to [`T0`]. Time stands still until the test
 /// [`advance`]s it, so no sample is taken and no deadline passes unless a
-/// test says so; every other daemon deadline stays real.
+/// test says so. The five-second initial attach window reads it too;
+/// every other daemon deadline stays real.
 fn clocked(mode: &str) -> Session {
     clocked_with(mode, |_| {})
 }

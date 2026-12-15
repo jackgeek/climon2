@@ -21,7 +21,7 @@ use std::{
     process::{Command, Stdio},
     sync::atomic::{AtomicU8, Ordering},
 };
-use support::{Package, scripted_to};
+use support::{Package, scripted_to, sizes};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -71,13 +71,6 @@ fn monitor(package: &Package) -> Terminal {
     let mut command = package.command("c2");
     command.arg("monitor");
     Terminal::spawn(command, ROWS, COLS).unwrap()
-}
-
-/// The sizes `title` has taken, oldest first.
-fn sizes(package: &Package, title: &str) -> Vec<String> {
-    let path = package.isolation.home().join(format!("{title}.sizes"));
-    let sizes = fs::read_to_string(path).unwrap_or_default();
-    sizes.lines().map(str::to_owned).collect()
 }
 
 /// Waits until `title` was last sized [`SESSION_ROWS`] by `cols`, and the

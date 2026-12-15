@@ -584,20 +584,6 @@ fn holds(pid: u32, target: &Path) -> bool {
         .any(|link| link == target)
 }
 
-/// Initial deadline: a command that ends before anyone attaches keeps the
-/// session for the five-second initial attach window, then it ends.
-/// HDL-01 (Contract layer), ordinary case: an ordinary session keeps this rule.
-#[test]
-fn an_unattached_session_ends_after_the_initial_deadline() {
-    let mut session = Session::start("early");
-    let started = Instant::now();
-    thread::sleep(Duration::from_millis(500));
-    assert!(session.socket.exists());
-    session.finish();
-    assert!(started.elapsed() >= Duration::from_millis(4500));
-    assert!(started.elapsed() < Duration::from_secs(7));
-}
-
 /// #133 / ADR 0005: a real daemon records where it was created, its machine
 /// and on Linux its PID namespace, as this process reads its own.
 #[test]
@@ -1479,6 +1465,14 @@ fn record_focus() -> ! {
     std::process::exit(0);
 }
 
+/// Records this fixture's process ID under `name` all at once, so a test that sees
+/// the file never reads it empty or half-written (#1064).
+fn write_pid(name: &str) {
+    let temporary = format!("{name}.tmp");
+    fs::write(&temporary, std::process::id().to_string()).unwrap();
+    fs::rename(&temporary, name).unwrap();
+}
+
 #[test]
 #[ignore = "owned generic terminal fixture subprocess"]
 fn fixture_child() {
@@ -1493,7 +1487,7 @@ fn fixture_child() {
         job_fixture(job);
     }
     if mode.starts_with("holder-") {
-        fs::write("descendant-pid", std::process::id().to_string()).unwrap();
+        write_pid("descendant-pid");
         unsafe {
             libc::signal(libc::SIGHUP, libc::SIG_IGN);
         }
@@ -1508,7 +1502,7 @@ fn fixture_child() {
         thread::sleep(Duration::from_secs(45));
         std::process::exit(0);
     }
-    fs::write("fixture-pid", std::process::id().to_string()).unwrap();
+    write_pid("fixture-pid");
     let size = terminal_size();
     if mode == "zero-size" {
         // Publish atomically: the test polls for the name, then reads the contents.

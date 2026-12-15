@@ -25,7 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Package, TIMEOUT, executable, quote};
+use support::{Package, TIMEOUT, executable, quote, sizes};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ROWS: u16 = 30;
@@ -836,6 +836,21 @@ fn whole_frame_shows(terminal: &Terminal, what: &str, condition: impl Fn(&str) -
     }
 }
 
+/// What `find` finds on a screen that shows only whole frames, as
+/// [`whole_frame_shows`] reads one, waited for until it finds something.
+/// Whatever `find` reads of `terminal` besides the screen, such as cell
+/// styles, is read before the frame is known whole, so it is of the same
+/// frame. `what` names the thing found for a failure.
+fn whole_frame_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&str) -> Option<T>) -> T {
+    give_up::wait_for(what, || {
+        let before = terminal.received_total();
+        let ended = frame_ended(&terminal.received_tail(256));
+        let found = find(&terminal.screen());
+        let whole = ended && terminal.received_total() == before;
+        found.filter(|_| whole)
+    })
+}
+
 /// Waits until a whole frame shows no large sessions drawer.
 fn drawer_closed(terminal: &Terminal) {
     whole_frame_shows(terminal, "no large drawer", |screen| {
@@ -1509,11 +1524,16 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
     let monitor = monitor_process(&package).0;
     read_alone(&mut terminal, monitor, b"\x1b\x1b");
     terminal.resize(29, 81).unwrap();
-    terminal
-        .wait_for_screen(TIMEOUT, |screen| {
-            screen.lines().count() == 29 && screen.contains(" key bindings ")
-        })
-        .unwrap_or_else(|_| panic!("{}", terminal.screen()));
+    // The test terminal has 29 rows at once; the status drawer's top
+    // border, closed at column 81, shows the monitor has drawn at the new
+    // size (#1107).
+    let drawer = empty_drawer(81, None);
+    let border = drawer.lines().next().unwrap();
+    whole_frame_shows(&terminal, "the key bindings at 29 by 81", |screen| {
+        screen.lines().count() == 29
+            && screen.lines().next() == Some(border)
+            && screen.contains(" key bindings ")
+    });
     read_alone(&mut terminal, monitor, b"\x1b");
     terminal.send(b"x").unwrap();
     assert_released(&package, &mut terminal, 0);
@@ -3190,13 +3210,10 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
     // Whichever session the initial selection takes, its top row must not
     // change while the drawer is open.
     let hint = SESSIONS_HINT;
-    whole_frame_shows(&terminal, "a controlled selection", |screen| {
-        screen
-            .lines()
-            .next()
-            .is_some_and(|top| top.contains(CONTROLLING) && top.ends_with(hint))
+    let top = whole_frame_found(&terminal, "a controlled selection", |screen| {
+        let top = screen.lines().next()?;
+        (top.contains(CONTROLLING) && top.ends_with(hint)).then(|| top.to_owned())
     });
-    let top = terminal.screen().lines().next().unwrap().to_owned();
     terminal.send("\x1bg").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("al").unwrap();
@@ -3419,16 +3436,6 @@ fn settled_sizes(package: &Package, title: &str) -> Vec<String> {
         thread::sleep(Duration::from_millis(20));
     }
     sizes(package, title)
-}
-
-/// The sizes [`sized`]'s session `title` has had, oldest first.
-fn sizes(package: &Package, title: &str) -> Vec<String> {
-    let path = package.isolation.home().join(format!("{title}.sizes"));
-    fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect()
 }
 
 /// Waits until session `title` has had exactly the sizes `expected`.
@@ -4093,7 +4100,7 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     drawer_closed(&terminal);
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
-    assert_eq!(highlighted_rows(&terminal), [FIRST + 1]);
+    highlight_at(&terminal, FIRST + 1);
     for (reads, row) in [
         ([&b"\x1b"[..], b"[A"], FIRST),
         ([b"\x1b[", b"B"], FIRST + 1),
@@ -4184,10 +4191,11 @@ fn cut_row(screen: &str) -> bool {
 /// but one is cut, `text` is typed as the search instead, which then
 /// highlights its first match, and stays: `text` must match one row.
 fn highlight_on(terminal: &mut Terminal, text: &str) {
-    whole_frame_shows(terminal, text, |screen| {
-        row_showing(screen, text).is_some() || cut_row(screen)
+    let showing = whole_frame_found(terminal, text, |screen| {
+        let row = row_showing(screen, text);
+        (row.is_some() || cut_row(screen)).then_some(row)
     });
-    let Some(target) = row_showing(&terminal.screen(), text) else {
+    let Some(target) = showing else {
         terminal.send(text).unwrap();
         return whole_frame_shows(terminal, text, |screen| {
             let large = support::drawer::large(screen);
@@ -4202,9 +4210,10 @@ fn highlight_on(terminal: &mut Terminal, text: &str) {
 }
 
 /// Moves the open large drawer's highlight to host row `target` with Up
-/// or Down, from where a whole frame shows it, and waits until it is there.
+/// or Down, from where a whole frame shows it ([`lit_row`]), and waits
+/// until it is there.
 fn highlight_row(terminal: &mut Terminal, target: usize) {
-    let from = highlighted_row(terminal);
+    let from = lit_row(terminal);
     let keys = if target < from {
         "\x1b[A".repeat(from - target)
     } else {
@@ -4214,17 +4223,28 @@ fn highlight_row(terminal: &mut Terminal, target: usize) {
     highlight_at(terminal, target);
 }
 
-/// The host row the large drawer highlights alone, once a whole frame
-/// shows one: the screen read live after a whole frame may already be
-/// half painted, by the drawer sliding in for one (#1048).
-fn highlighted_row(terminal: &Terminal) -> usize {
-    let one = std::cell::Cell::new(None);
-    whole_frame_shows(terminal, "one highlighted row", |_| {
-        let rows = highlighted_rows(terminal);
-        one.set(rows.first().copied().filter(|_| rows.len() == 1));
-        one.get().is_some()
+/// The host row the open large drawer highlights, read from a whole frame
+/// listing rows, which a slow machine can draw long after the drawer
+/// opens (#1168). A drawer that highlights no row keeps none until a key
+/// moves it (#663), so Down then highlights its first match, and the row
+/// is read once a whole frame shows it.
+fn lit_row(terminal: &mut Terminal) -> usize {
+    let listed = whole_frame_found(terminal, "the large drawer's rows", |screen| {
+        let large = support::drawer::large(screen)?;
+        let lit = support::drawer::highlighted(terminal, &large);
+        (!large.rows.is_empty() && lit.len() <= 1).then_some(lit)
     });
-    one.get().unwrap()
+    if let [row] = listed[..] {
+        return row;
+    }
+    terminal.send("\x1b[B").unwrap();
+    whole_frame_found(terminal, "the large drawer's highlight", |screen| {
+        let large = support::drawer::large(screen)?;
+        match support::drawer::highlighted(terminal, &large)[..] {
+            [row] => Some(row),
+            _ => None,
+        }
+    })
 }
 
 /// Waits until the large drawer highlights host row `row` alone.
@@ -5173,9 +5193,11 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     assert!(top_says(&terminal.row(0), TIMED_OUT));
     terminal.send("\x1dg").unwrap();
     // Taken's row may be Disconnected or already retried: its status
-    // column's width is not settled here.
+    // column's width is not settled here, nor its place. Its retry moves
+    // it from below Alpha to above it, so Alpha is found by search, not by
+    // moving the highlight (#1063).
     listed_with(&terminal, RUNNING, "Alpha");
-    enter_on(&mut terminal, "Alpha");
+    enter_on_found(&mut terminal, "Alpha");
     first_row_starts(&terminal, "RAW");
     terminal.send("z").unwrap();
     received_by(&package, "Alpha", b"az");
@@ -5187,6 +5209,23 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     detach(other);
     finish_sessions(&package, "finish");
     package.assert_clean();
+}
+
+/// In the open large drawer, types `text` as the search, which must match
+/// one row alone, and presses Enter once a whole frame highlights that
+/// row. Unlike [`enter_on`], the rows may reorder meanwhile: the search
+/// keeps only that row, so Enter cannot land on another.
+fn enter_on_found(terminal: &mut Terminal, text: &str) {
+    terminal.send(text).unwrap();
+    whole_frame_shows(terminal, text, |screen| {
+        support::drawer::large(screen).is_some_and(|large| {
+            large.search == text
+                && large.rows.len() == 1
+                && shows_text(&large.rows[0].1, text)
+                && support::drawer::highlighted(terminal, &large).len() == 1
+        })
+    });
+    terminal.send("\r").unwrap();
 }
 
 /// Waits until the [`watched`] session `title`'s daemon has sent every
@@ -8150,7 +8189,10 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     top_row_is(&mut terminal, &controlled("Alpha scrolled", ATTENTION));
     terminal.resize(3, COLS).unwrap();
     top_row_is(&mut terminal, &format!("{:<120}", "Terminal too small"));
-    terminal.send("\x1dj").unwrap();
+    // Read before the resize, so the monitor takes prefix+j while too small:
+    // keys sent just before a resize may be read after it (#1107).
+    let monitor = monitor_process(&package).0;
+    read_alone(&mut terminal, monitor, b"\x1dj");
     terminal.resize(ROWS - 2, COLS).unwrap();
     ready_at(&mut terminal, "Alpha scrolled", ACKNOWLEDGED, "27 120");
 

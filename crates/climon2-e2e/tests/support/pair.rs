@@ -114,6 +114,13 @@ pub fn framed_monitor_on(hub: &Package, cols: u16) -> Terminal {
 /// loaded machine can pass with nothing wrong, and the monitor then exits 125.
 const SHUTDOWN_MS: u32 = 300_000;
 
+/// How long a hub monitor here lets its final host phase take, the host's
+/// release and its root clear after the shutdown, unless a test sets
+/// `limits.deadlines.final_host_ms` itself: the default is one second, which a
+/// loaded machine can pass with nothing wrong. The monitor then exits 125 with
+/// the host already released and nothing printed, a blank screen (#1074).
+const FINAL_HOST_MS: u32 = 300_000;
+
 /// [`hub_monitor_with`], its process given the environment `env` adds.
 pub fn hub_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
     spawn_hub(hub, (monitor, env), (false, HUB_COLS))
@@ -129,9 +136,14 @@ fn spawn_hub(
     let home = hub.isolation.climon2_home();
     let preferences = SUPPRESSED[usize::from(chrome)];
     fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
-    let shutdown = &mut monitor["limits"]["deadlines"]["shutdown_ms"];
-    if shutdown.is_null() {
-        *shutdown = Value::from(SHUTDOWN_MS);
+    let deadlines = &mut monitor["limits"]["deadlines"];
+    for (name, generous) in [
+        ("shutdown_ms", SHUTDOWN_MS),
+        ("final_host_ms", FINAL_HOST_MS),
+    ] {
+        if deadlines[name].is_null() {
+            deadlines[name] = Value::from(generous);
+        }
     }
     let tui = serde_json::json!({ "show_key_hints": chrome });
     let config = serde_json::json!({ "monitor": monitor, "tui": tui });
@@ -262,22 +274,18 @@ impl RelayHome {
     }
 
     fn started_in(package: Package, args: &[&str]) -> Self {
-        Self::lasting(package, args, 120)
-    }
-
-    fn lasting(package: Package, args: &[&str], seconds: u32) -> Self {
-        Self::launched(package, args, seconds, &[])
+        Self::launched(package, args, &[])
     }
 
     /// As [`RelayHome::start`], with `env` set for the relay, such as a
     /// test hook it reads.
     pub fn start_with(env: &[(&str, &str)]) -> Self {
         let args = ["relay", "--listen", "127.0.0.1:0"];
-        Self::launched(Package::new(), &args, 120, env)
+        Self::launched(Package::new(), &args, env)
     }
 
-    fn launched(package: Package, args: &[&str], seconds: u32, env: &[(&str, &str)]) -> Self {
-        let session = kept_session(&package, seconds);
+    fn launched(package: Package, args: &[&str], env: &[(&str, &str)]) -> Self {
+        let session = kept_session(&package);
         let mut relay = package.command("c2");
         relay.args(args);
         for (name, value) in env {
@@ -363,11 +371,16 @@ impl RelayHome {
         self.package.assert_clean();
     }
 
-    /// Has the home's kept session end by itself: its command goes on until
-    /// this file appears. A kill would hang its terminal up, and the daemon
-    /// then always waits out its five-second hang-up grace.
+    /// Has the home's kept session, and every session the test ran there
+    /// that waits for `$HOME/finish` (`remote::watched`), end by itself:
+    /// each command goes on until its file appears, with no time limit, so
+    /// a slow machine never sees one end in the middle of a test. A kill
+    /// would hang its terminal up, and the daemon then always waits out its
+    /// five-second hang-up grace.
     fn end_session(&self) {
-        fs::write(self.package.isolation.home().join(SESSION_DONE), b"").unwrap();
+        let home = self.package.isolation.home();
+        fs::write(home.join(SESSION_DONE), b"").unwrap();
+        fs::write(home.join(FINISH), b"").unwrap();
     }
 
     /// The address the relay listens on, as its screen shows it.
@@ -517,18 +530,19 @@ pub fn listen_address(detail: &str) -> SocketAddr {
         .unwrap_or_else(|_| panic!("no address: {detail:?}"))
 }
 
-/// A kept session that runs for at most `seconds`: a real session
-/// daemon in `package`'s home.
-fn kept_session(package: &Package, seconds: u32) -> String {
-    let script = format!(
-        r#"until [ -e "$HOME/{SESSION_DONE}" ] || [ "$SECONDS" -ge {seconds} ]; do sleep 0.1; done"#
-    );
-    let script = script.as_str();
-    kept(package, &["/bin/bash", "-c", script])
+/// A kept session that runs until the test ends it
+/// ([`RelayHome::end_session`]): a real session daemon in `package`'s home.
+fn kept_session(package: &Package) -> String {
+    let script = format!(r#"until [ -e "$HOME/{SESSION_DONE}" ]; do sleep 0.1; done"#);
+    kept(package, &["/bin/bash", "-c", &script])
 }
 
 /// The file in a relay home's `HOME` that ends its kept session.
 const SESSION_DONE: &str = "relay-home-session-done";
+
+/// The file in a home's `HOME` that ends the sessions a test ran there
+/// (`remote::finish`).
+const FINISH: &str = "finish";
 
 /// A kept session running `command` in `package`'s home, by its ID.
 pub fn kept(package: &Package, command: &[&str]) -> String {
