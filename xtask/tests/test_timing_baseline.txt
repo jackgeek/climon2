@@ -75,7 +75,7 @@ crates/climon2-e2e/tests/monitor.rs real-time 130
 crates/climon2-e2e/tests/packaged.rs real-time 10
 crates/climon2-e2e/tests/records.rs real-time 7
 crates/climon2-e2e/tests/relay.rs real-time 1
-crates/climon2-e2e/tests/relay_limits.rs real-time 16
+crates/climon2-e2e/tests/relay_limits.rs real-time 11
 crates/climon2-e2e/tests/remote.rs real-time 1
 crates/climon2-e2e/tests/revisions.rs real-time 4
 crates/climon2-e2e/tests/shared_home.rs real-time 9
