@@ -133,8 +133,18 @@ fn row_of(terminal: &Terminal, title: &str) -> Option<(usize, usize, String)> {
 /// Waits until `check` holds of `terminal`, giving up after [`TIMEOUT`];
 /// `what` names it for a failure.
 fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
+    until_found(terminal, what, |terminal| check(terminal).then_some(()));
+}
+
+/// What `find` finds on `terminal`, waited for as [`until`] waits. It
+/// comes from the very read the wait ended on: a second read could show a
+/// later redraw, half painted on a slow machine (#1170).
+fn until_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&Terminal) -> Option<T>) -> T {
     let deadline = Instant::now() + TIMEOUT;
-    while !check(terminal) {
+    loop {
+        if let Some(found) = find(terminal) {
+            return found;
+        }
         assert!(
             Instant::now() < deadline,
             "{what} never held:\n{}",
@@ -175,10 +185,7 @@ fn label_drawn(terminal: &Terminal, title: &str, shown: impl Fn(&str) -> bool) -
             shown(&status) && labelled(terminal, (row, column), &status, (drawn(&status), true));
         ok.then_some(status)
     };
-    until(terminal, &format!("{title}'s label"), |terminal| {
-        drawn_as(terminal).is_some()
-    });
-    drawn_as(terminal).unwrap()
+    until_found(terminal, &format!("{title}'s label"), drawn_as)
 }
 
 /// Whether no cell on `terminal`'s screen is dim.

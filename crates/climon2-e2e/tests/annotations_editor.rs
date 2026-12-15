@@ -169,12 +169,9 @@ fn ann_01_each_field_is_saved_and_shown() {
     shows(&terminal, "green chosen", |screen| {
         row(screen, 3).contains("[▌]") && row(screen, 3).contains("green")
     });
-    let border = terminal.cells(0)[0].foreground;
-    assert_eq!(
-        border,
-        Color::Ansi(AnsiColor::Green),
-        "the border previews green"
-    );
+    shows(&terminal, "the border previewing green", |_| {
+        terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Green)
+    });
     terminal.send("\r").unwrap();
     terminal.send("first\rsecond").unwrap();
     shows(&terminal, "two note lines", |screen| {
@@ -192,7 +189,9 @@ fn ann_01_each_field_is_saved_and_shown() {
     );
     let mut other = monitor(&package, ROWS);
     started(&other, "api • editee");
-    assert_eq!(other.cells(0)[0].foreground, Color::Ansi(AnsiColor::Green));
+    shows(&other, "the green border", |_| {
+        other.cells(0)[0].foreground == Color::Ansi(AnsiColor::Green)
+    });
     other.send("\x1dn").unwrap();
     shows(&other, "the note stored", |screen| {
         labelled(screen, "annotations: api • editee")
@@ -330,7 +329,9 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
     shows(&terminal, "red chosen", |screen| {
         row(screen, 3).contains("red")
     });
-    assert_eq!(terminal.cells(0)[0].foreground, Color::Ansi(AnsiColor::Red));
+    shows(&terminal, "the border previewing red", |_| {
+        terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Red)
+    });
     click(&mut terminal, 20, 10);
     terminal.send("\x1dx").unwrap();
     assert_eq!(terminal.wait_exit(support::TIMEOUT).unwrap(), 0);

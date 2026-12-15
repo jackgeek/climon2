@@ -21,7 +21,7 @@ use support::{
     Package, TIMEOUT,
     hostile::{Answer, Heard, HostileRelay, Plan},
     kill_session,
-    pair::{RelayHome, framed_monitor_with, kept, leave, lists, pair, pair_piped, rename, rows},
+    pair::{RelayHome, framed_monitor_with, kept, leave, lists, pair, pair_piped, rename},
     played::*,
     type_until,
 };
@@ -326,7 +326,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
     monitor.send("\x1dg").unwrap();
-    lists(
+    let listed = lists(
         &mut monitor,
         &[
             &["local", LOCAL_COMMAND],
@@ -335,7 +335,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
             &["evil", "HIJACKED-YAK"],
         ],
     );
-    let local_row = rows(&monitor.screen())
+    let local_row = listed
         .into_iter()
         .find(|row| row.contains(LOCAL_COMMAND))
         .unwrap();

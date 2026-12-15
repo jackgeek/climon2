@@ -257,12 +257,14 @@ fn on_screen(terminal: &mut Terminal) -> (&'static str, &'static str) {
         let top = screen.lines().next().unwrap_or_default();
         top.starts_with(label) && top.contains("Controlling") && !support::drawer::any(screen)
     };
-    terminal
-        .wait_for_screen(TIMEOUT, |screen| {
-            controlled(screen, "Alpha") || controlled(screen, "Beta")
-        })
+    // Which one is read from the screen the wait ended on (#1170).
+    let either = |screen: &str| {
+        let alpha = controlled(screen, "Alpha");
+        (alpha || controlled(screen, "Beta")).then_some(alpha)
+    };
+    let alpha = support::found(terminal, either)
         .unwrap_or_else(|_| panic!("nothing on screen:\n{}", terminal.screen()));
-    if controlled(&terminal.screen(), "Alpha") {
+    if alpha {
         ("Alpha", "Beta")
     } else {
         ("Beta", "Alpha")

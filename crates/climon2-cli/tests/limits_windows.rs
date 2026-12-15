@@ -255,22 +255,19 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
             json!({"limits": {"retry": {"admission_ms": 100}}}),
         );
         let mut monitor = hub.monitor(MODEL);
+        // The started row, from the screen the wait ended on (#1170).
         let one_awaits = |screen: &str| {
             let rows = rows(screen).unwrap_or_default();
-            let awaiting = rows
-                .iter()
-                .filter(|row| row.starts_with("Awaiting resources"));
-            rows.len() == 2 && awaiting.count() == 1
+            let (awaiting, started): (Vec<_>, Vec<_>) = rows
+                .into_iter()
+                .partition(|row| row.starts_with("Awaiting resources"));
+            match (&awaiting[..], &started[..]) {
+                ([_], [started]) => Some(started.clone()),
+                _ => None,
+            }
         };
-        if monitor.wait_for_screen(TIMEOUT, one_awaits).is_err() {
-            panic!("{}", monitor.screen());
-        }
-        let screen = monitor.screen();
-        let started = rows(&screen)
-            .unwrap()
-            .into_iter()
-            .find(|row| !row.starts_with("Awaiting resources"))
-            .unwrap();
+        let started = support::found(&mut monitor, one_awaits)
+            .unwrap_or_else(|_| panic!("{}", monitor.screen()));
         let (ended, gone, waiting) = match started.contains(RELAYED) {
             true => (relay.session().to_owned(), RELAYED, "pwsh.exe"),
             false => (second.clone(), "Second", RELAYED),
