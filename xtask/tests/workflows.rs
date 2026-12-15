@@ -983,3 +983,27 @@ fn the_look_up_requires_every_gate_by_its_job_name() {
         );
     }
 }
+
+/// Pull request checks run macOS on arm64 only (owner decision, #1133): the
+/// Intel legs cost too much for what they found. Release qualification and
+/// the Measure workflow keep `macos-15-intel`, which is what proves the
+/// universal binary on Intel.
+#[test]
+fn pull_request_checks_run_macos_on_arm64_only() {
+    let check = workflow("check.yml");
+    assert!(!check.contains("macos-15-intel"), "check.yml names Intel");
+    let tests = job(&check, "macos");
+    assert!(
+        tests
+            .iter()
+            .any(|line| line.contains(r#"'["macos-15", "ubuntu-24.04"]'"#)),
+        "{tests:#?}"
+    );
+    let archive = job(&check, "archive");
+    assert!(
+        archive.iter().any(|line| line.contains(
+            r#"'[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]'"#
+        )),
+        "{archive:#?}"
+    );
+}
