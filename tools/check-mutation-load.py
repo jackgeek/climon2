@@ -234,8 +234,13 @@ def unloaded_timeout(root, cargo, environment, warm, logs, timeout_factor):
     if failed:
         report_failures(failed, {})
         return None
-    timeout = max(MINIMUM_TIMEOUT, timeout_factor * (time.monotonic() - started))
-    print(f"Unloaded baseline passed; the mutation timeout is {timeout:.1f}s.", file=sys.stderr)
+    seconds = time.monotonic() - started
+    timeout = max(MINIMUM_TIMEOUT, timeout_factor * seconds)
+    print(
+        f"Unloaded baseline passed in {seconds:.1f}s; "
+        f"the mutation timeout is {timeout:.1f}s.",
+        file=sys.stderr,
+    )
     return timeout
 
 
