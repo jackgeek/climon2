@@ -1,8 +1,5 @@
-//! #452: the rolling full mutation pass's workflows. `quality-full.yml` chooses
-//! the slices on each push to main and calls `quality-slice.yml` once per slice,
-//! one at a time; each slice waits on hosted runners for idle gates, runs on the
-//! own-hardware machines without ever turning main red, and reports to one
-//! tracking issue.
+//! #452: a short scheduler admits one outstanding slice on idle machines.
+//! The entire pass runs against one pinned main commit.
 
 use std::{fs, path::Path};
 
@@ -47,6 +44,7 @@ fn jobs(text: &str) -> Vec<&str> {
 
 /// The job named `name`'s lines, up to the next job.
 fn job<'a>(text: &'a str, name: &str) -> Vec<&'a str> {
+    let (_, text) = text.split_once("\njobs:").expect("a jobs block");
     let start = format!("\n  {name}:\n");
     let body = text.split(&start).nth(1).expect("the job");
     body.lines()
@@ -88,31 +86,16 @@ fn step<'a>(lines: &[&'a str], first: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The pass runs on pushes to main and manual runs only, so a branch never
-/// starts one, and the slice workflow only when called. Every push to main
-/// chooses its slice, a Markdown-only one too, so no merge's slice is missed,
-/// and every job checks the ref again, since a manual run may name a branch.
+/// The scheduler reads history, not a stream of per-push jobs. Every job
+/// checks the ref again, since a manual run may name a branch.
 #[test]
 fn the_full_pass_never_runs_on_a_branch() {
     let full = full();
-    assert_eq!(triggers(&full), ["push", "workflow_dispatch"]);
-    assert!(
-        full.contains("\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\n"),
-        "only main's pushes"
-    );
-    assert!(
-        !full.contains("paths"),
-        "no push to main may skip the count"
-    );
+    assert_eq!(triggers(&full), ["schedule", "workflow_dispatch"]);
     let slice = slice();
     assert_eq!(triggers(&slice), ["workflow_call"]);
-    assert_eq!(jobs(&full), ["slice", "pass"]);
-    assert_eq!(
-        jobs(&slice),
-        [
-            "wait1", "wait2", "wait3", "wait4", "start", "linux", "windows", "macos", "report"
-        ]
-    );
+    assert_eq!(jobs(&full), ["schedule", "pass"]);
+    assert_eq!(jobs(&slice), ["linux", "windows", "macos", "report"]);
     for text in [&full, &slice] {
         for name in jobs(text) {
             let condition = condition(&job(text, name));
@@ -125,7 +108,7 @@ fn the_full_pass_never_runs_on_a_branch() {
 }
 
 /// GitHub gives a job without a status function an implied success(), which
-/// fails whenever a job it needs was skipped, as the later waits usually are.
+/// fails whenever a job it needs was skipped, as a disabled platform can be.
 /// So every job that needs another starts its condition with !cancelled() and
 /// checks the results it relies on itself.
 #[test]
@@ -148,9 +131,7 @@ fn every_job_that_needs_another_states_its_own_status_check() {
         assert_eq!(
             condition(&job(&slice, name)),
             format!(
-                "!cancelled() && github.ref == 'refs/heads/main' \
-                 && needs.start.result == 'success' && needs.start.outputs.state == 'idle' \
-                 && contains(vars.CLIMON2_OWN_RUNNERS, '{name}')"
+                "github.ref == 'refs/heads/main' && contains(vars.CLIMON2_OWN_RUNNERS, '{name}')"
             ),
             "{name}"
         );
@@ -158,15 +139,12 @@ fn every_job_that_needs_another_states_its_own_status_check() {
     assert_eq!(
         condition(&job(&full(), "pass")),
         "!cancelled() && github.ref == 'refs/heads/main' \
-         && needs.slice.result == 'success' && needs.slice.outputs.slices != ''"
+         && needs.schedule.result == 'success' && needs.schedule.outputs.slice != ''"
     );
 }
 
-/// The hosted `slice` job chooses the slices from main's squash-merges with
-/// tools/quality-full-run.py, or takes a manual run's choice of one slice or
-/// all ten, and names the pushed commit whose own quality.yml run each slice
-/// waits for. The slice workflow is called once per slice, one at a time, so
-/// each slice of a manual run of all of them waits for idle gates first.
+/// No runner sleeps while the machines are busy. The scheduler pins the actual
+/// checkout, which can be newer than the commit that triggered the workflow.
 #[test]
 fn each_chosen_slice_is_its_own_call_one_at_a_time() {
     let full = full();
@@ -177,27 +155,25 @@ fn each_chosen_slice_is_its_own_call_one_at_a_time() {
     for line in inputs {
         assert!(full.contains(&format!("\n{line}\n")), "{line}");
     }
-    let chooser = job(&full, "slice");
+    let chooser = job(&full, "schedule");
     for line in [
         "    runs-on: ubuntu-24.04",
-        "      slices: ${{ steps.slice.outputs.slices }}",
-        "      gate: ${{ steps.slice.outputs.gate }}",
+        "    timeout-minutes: 5",
+        "      slice: ${{ steps.schedule.outputs.slice }}",
+        "      sha: ${{ steps.schedule.outputs.sha }}",
+        "          ref: main",
         "          fetch-depth: 0",
         "          REQUESTED: ${{ inputs.slice }}",
-        "        run: python3 tools/quality-full-run.py slice --event \"$EVENT\" --requested \"$REQUESTED\" --before \"$BEFORE\" --after \"$GITHUB_SHA\"",
+        "        run: python3 tools/quality-full-run.py schedule --repo \"$GITHUB_REPOSITORY\" --requested \"$REQUESTED\" --own-runners \"$OWN_RUNNERS\"",
     ] {
         assert!(chooser.contains(&line), "{line}: {chooser:#?}");
     }
     let pass = job(&full, "pass");
     for line in [
-        "    needs: slice",
-        "      fail-fast: false",
-        "      max-parallel: 1",
-        "        slice: ${{ fromJSON(needs.slice.outputs.slices) }}",
+        "    needs: schedule",
         "    uses: ./.github/workflows/quality-slice.yml",
-        "      slice: ${{ matrix.slice }}",
-        "      gate: ${{ needs.slice.outputs.gate }}",
-        "      actions: read",
+        "      slice: ${{ needs.schedule.outputs.slice }}",
+        "      sha: ${{ needs.schedule.outputs.sha }}",
         "      issues: write",
     ] {
         assert!(pass.contains(&line), "{line}: {pass:#?}");
@@ -212,7 +188,10 @@ fn each_chosen_slice_is_its_own_call_one_at_a_time() {
         ("macos", "--native-only "),
     ] {
         let lines = job(&slice, name);
-        assert!(lines.contains(&"    needs: start"), "{name}");
+        assert!(
+            lines.contains(&"          ref: ${{ inputs.sha }}"),
+            "{name}"
+        );
         let gate = format!("cargo xtask mutate {native}--mutate-slice \"$SLICE\" 2>&1 | tee ");
         assert!(
             lines
@@ -233,67 +212,6 @@ fn each_chosen_slice_is_its_own_call_one_at_a_time() {
 fn every_pushed_head_reaches_the_hosted_selector() {
     let quality = workflow("quality.yml");
     assert!(quality.contains("  push:\n    branches: [\"**\"]\n  workflow_dispatch:"));
-}
-
-/// A slice never holds a machine a gate or an earlier slice is waiting for.
-/// Hosted jobs wait, four in turn for up to 5 hours each, until no quality.yml
-/// run and no older full run is unfinished and main's own quality.yml run for
-/// the pushed commit has appeared; a start job tells idle gates from busy ones
-/// and from a failed wait; and only on idle is a machine's job requested, so it
-/// never waits in a machine's queue for GitHub's 24 hours.
-#[test]
-fn a_slice_waits_on_hosted_runners_until_the_gates_are_idle() {
-    let slice = slice();
-    assert_eq!(
-        condition(&job(&slice, "wait1")),
-        "github.ref == 'refs/heads/main'"
-    );
-    for (index, previous) in [(2, 1), (3, 2), (4, 3)] {
-        let lines = job(&slice, &format!("wait{index}"));
-        let needs = format!("    needs: wait{previous}");
-        assert!(lines.contains(&needs.as_str()), "wait{index}");
-        assert_eq!(
-            condition(&lines),
-            format!(
-                "!cancelled() && github.ref == 'refs/heads/main' \
-                 && needs.wait{previous}.result == 'success' \
-                 && needs.wait{previous}.outputs.idle == 'false'"
-            )
-        );
-    }
-    for index in 1..=4 {
-        let name = format!("wait{index}");
-        let lines = job(&slice, &name);
-        for line in [
-            "    runs-on: ubuntu-24.04",
-            "    timeout-minutes: 330",
-            "      actions: read",
-            "      idle: ${{ steps.wait.outputs.idle }}",
-            "          GATE: ${{ inputs.gate }}",
-            "        run: python3 tools/quality-full-run.py wait --repo \"$GITHUB_REPOSITORY\" --run-id \"$GITHUB_RUN_ID\" --gate \"$GATE\"",
-        ] {
-            assert!(lines.contains(&line), "{name}: {line}: {lines:#?}");
-        }
-    }
-    // The script's default limit is 5 hours, under the job's 330 minutes.
-    let script = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/quality-full-run.py"),
-    )
-    .unwrap();
-    assert!(script.contains("add_argument(\"--limit\", type=int, default=5 * 60 * 60)"));
-    let start = job(&slice, "start");
-    for line in [
-        "    needs: [wait1, wait2, wait3, wait4]",
-        "    runs-on: ubuntu-24.04",
-        "      state: ${{ steps.start.outputs.state }}",
-        "          NEEDS: ${{ toJSON(needs) }}",
-        "        run: python3 tools/quality-full-run.py start --needs \"$NEEDS\"",
-    ] {
-        assert!(start.contains(&line), "{line}: {start:#?}");
-    }
-    assert!(job(&slice, "report").contains(
-        &"          GATES: ${{ needs.start.result == 'success' && needs.start.outputs.state || 'failed' }}"
-    ));
 }
 
 /// A failed set-up never turns main red and is always reported. Each machine's
@@ -390,20 +308,17 @@ fn a_failed_set_up_is_reported_not_red() {
 }
 
 /// A slice runs on its machine's own runner with quality.yml's worker limits
-/// and a time limit of a few hours. No workflow or job, the report included, has
-/// a concurrency group, so a later merge never cancels or replaces a slice or its
-/// report (#457). The job's limit leaves over 45 minutes beyond the pass's for
+/// and a time limit of a few hours. One scheduler writes the queue at a time,
+/// without cancelling a running slice or losing a queued manual request.
+/// The job's limit leaves over 45 minutes beyond the pass's for
 /// checkout, set-up and the log's upload.
 #[test]
 fn a_slice_never_reddens_main_or_gets_cancelled() {
     let slice = slice();
     let quality = workflow("quality.yml");
-    for text in [full(), slice.clone()] {
-        assert!(
-            !text.contains("concurrency:"),
-            "a slice or its report must never be dropped"
-        );
-    }
+    assert!(full().contains("concurrency:\n  group: full-mutation-main\n  queue: max"));
+    assert!(!full().contains("cancel-in-progress: true"));
+    assert!(!slice.contains("concurrency:"));
     for (name, os, job_minutes, step_minutes) in [
         ("linux", "Linux", 300, 225),
         ("windows", "Windows", 150, 105),
@@ -449,9 +364,7 @@ fn a_piped_pass_keeps_its_exit_status() {
     }
 }
 
-/// The report job puts the slice's findings into one tracking issue with the
-/// workflow's own token, the only write either workflow has; neither uses a
-/// secret. It knows which machines should have run, and the date for its notes.
+/// Only the scheduler and the report write issues, never a private runner.
 /// #457: each slice's findings go in its own comment (quality_full_report.rs),
 /// so reports need no concurrency group.
 #[test]
@@ -464,18 +377,24 @@ fn each_slice_reports_its_findings_in_one_issue() {
             .lines()
             .filter(|line| line.trim_end().ends_with(": write"))
             .collect();
-        assert_eq!(writes, ["      issues: write"]);
+        assert!(writes.iter().all(|line| *line == "      issues: write"));
     }
+    assert!(job(&full, "schedule").contains(&"      issues: write"));
     let slice = slice();
+    for name in ["linux", "windows", "macos"] {
+        assert!(!job(&slice, name).contains(&"      issues: write"));
+    }
     let report = job(&slice, "report");
     for line in [
-        "    needs: [start, linux, windows, macos]",
+        "    needs: [linux, windows, macos]",
         "    runs-on: ubuntu-24.04",
         "      issues: write",
         "          pattern: full-run-*-${{ inputs.slice }}",
         "          GH_TOKEN: ${{ github.token }}",
         "          OWN_RUNNERS: ${{ vars.CLIMON2_OWN_RUNNERS }}",
-        "        run: python3 tools/quality-full-run.py report --repo \"$GITHUB_REPOSITORY\" --slices \"[\\\"$SLICE\\\"]\" --gates \"$GATES\" --own-runners \"$OWN_RUNNERS\" --date \"$(date -u +%Y-%m-%d)\" --logs \"$RUNNER_TEMP/full-run\" --run-url \"$RUN_URL\" --sha \"$GITHUB_SHA\"",
+        "          ref: ${{ inputs.sha }}",
+        "          SHA: ${{ inputs.sha }}",
+        "        run: python3 tools/quality-full-run.py report --repo \"$GITHUB_REPOSITORY\" --slices \"[\\\"$SLICE\\\"]\" --own-runners \"$OWN_RUNNERS\" --date \"$(date -u +%Y-%m-%d)\" --logs \"$RUNNER_TEMP/full-run\" --run-url \"$RUN_URL\" --sha \"$SHA\"",
     ] {
         assert!(report.contains(&line), "{line}: {report:#?}");
     }
