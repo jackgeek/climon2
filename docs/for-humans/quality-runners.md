@@ -701,7 +701,7 @@ for the daemons, relays and terminals they start. Run that way on the 32-CPU
 Omarchy PC, the suite took eleven minutes with one or two CPUs busy, and a
 gate runs the suite at least seven times.
 
-So on Linux the gate runs its test programs several at once, with
+So the gate runs its test programs several at once, with
 `tools/parallel-tests.py`. The script has Cargo build and start every test
 program as usual, but under a test runner that only notes the program, with
 the folder, environment and arguments Cargo gave it. It then runs the noted
@@ -710,12 +710,28 @@ tests itself. The whole suite then takes about a minute and a half.
 
 | Variable | Usual value | What it sets |
 | --- | --- | --- |
-| `CLIMON2_GATE_TEST_JOBS` | 8 | Test programs at once in the gate's own runs: its tests and its coverage run |
-| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 24 shared among the workers: 12 each for 2 workers, 3 each for 8 | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
+| `CLIMON2_GATE_TEST_JOBS` | 8 on Linux; elsewhere a quarter of the CPUs | Test programs at once in the gate's own runs: its tests and its coverage run |
+| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 24 on Linux, shared among the workers: 12 each for 2 workers, 3 each for 8; elsewhere three quarters of the CPUs, shared the same way | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
 
-Setting either to `0` gives that part of the gate back to `cargo test`. On
-Windows and macOS nothing changes unless a variable is set: neither has been
-measured. `cargo xtask test` alone still uses `cargo test`.
+Setting either to `0` gives that part of the gate back to `cargo test`.
+`cargo xtask test` alone still uses `cargo test`.
+
+The Linux numbers were measured on the 32-CPU PC. The macOS-only and
+Windows-only gates take the same shares of their own machine's CPUs, at
+least one each (#1147). The 16-CPU MacBook, with the 4 workers its runner's
+`.env` sets, runs 4 programs at once in its coverage run and 3 in each
+worker and in the run that measures the stage timeouts. The Windows VM's 8
+workers each run one program at a time unless the VM has more than 21 CPUs,
+as they did before; its coverage run gets a quarter of its CPUs. Set either
+variable in the runner's `.env` or in `quality.yml` to change them. A test
+that fails under this load gets its own issue: the settings stay.
+
+Before this, the native gates ran their test programs one at a time. #1147
+first proposed running only the tests that can reach the changed files,
+chosen by crate dependency. It was rejected: on macOS nearly every test crate
+depends on `climon2-platform` or `climon2-install`, so it would have saved
+about 5% of the coverage run, and on Windows the CLI's tests start the daemon
+and relay programs without depending on their crates, so it was unsafe.
 
 The workers share 24 because more fails tests. With 32, the hub monitor in an
 end-to-end test could not confirm its clients' shutdown inside its ten-second

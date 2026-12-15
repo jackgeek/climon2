@@ -318,7 +318,7 @@ fn stages_run_their_test_programs_at_once_where_told_how_many() {
         assert_eq!(tested, stages, "{:?}", run.calls);
         for call in tests {
             assert!(call.contains(" --config target."), "{call}");
-            assert!(call.contains("record-test-program.sh"), "{call}");
+            assert!(call.contains("record-test-program.py"), "{call}");
         }
         for call in builds {
             assert!(!call.contains("--config"), "{call}");
