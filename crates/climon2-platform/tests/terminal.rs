@@ -313,6 +313,17 @@ fn owned_terminal_fixture() {
                 assert_eq!(result.unwrap_err().to_string(), "c2 exec needs a terminal");
             }
         }
+        "last-frame" => {
+            use std::io::Write;
+            let terminal = terminal::Bridged::new(terminal::input().unwrap()).unwrap();
+            let mut output = terminal::screen_output().unwrap();
+            output.write_all(&flood()).unwrap();
+            output.flush().unwrap();
+            drop(output);
+            drop(terminal);
+            // Nothing follows the last frame: not even the harness's result.
+            unsafe { libc::_exit(0) }
+        }
         _ => unreachable!(),
     }
 }
@@ -455,4 +466,64 @@ fn a_screen_output_waits_for_room_on_a_full_non_blocking_terminal() {
     all_read.send(()).ok();
     writer.join().unwrap().unwrap();
     assert!(read == flood(), "{} of {FLOOD} bytes arrived", read.len());
+}
+
+/// Runs a program that bridges `slave`, as the relay, the monitor and a
+/// client do, writes one `FLOOD`-byte frame through its screen output and
+/// exits as the terminal's last holder; returns all its terminal received,
+/// read until the terminal closed.
+fn last_frame_of_a_program_exiting_on(mut master: File, slave: File) -> Vec<u8> {
+    for end in [&master, &slave] {
+        // Only the program holds the terminal: no other child inherits it.
+        assert_eq!(
+            unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) },
+            0
+        );
+    }
+    let mut command = terminal_fixture("last-frame");
+    command
+        .stdin(Stdio::from(slave.try_clone().unwrap()))
+        .stdout(Stdio::from(slave))
+        .stderr(Stdio::null());
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    let received = read_up_to(&mut master, usize::MAX);
+    assert!(child.wait().unwrap().success());
+    received
+}
+
+/// The last frame is the last thing the terminal received, every byte of
+/// it, after whatever the test harness printed first.
+fn assert_whole_last_frame(received: &[u8]) {
+    let frame = flood();
+    let start = received
+        .windows(26)
+        .position(|letters| letters == &frame[..26])
+        .expect("the frame never started");
+    let arrived = &received[start..];
+    assert!(
+        arrived == frame,
+        "{} of {FLOOD} bytes arrived",
+        arrived.len()
+    );
+}
+
+/// #1120: a program on a terminal it found non-blocking leaves it
+/// non-blocking, and on macOS the last close of a non-blocking terminal
+/// throws away what it holds unread; letting go of the terminal waits for
+/// it to drain first, so the whole last frame arrives. Linux keeps it.
+#[test]
+fn a_program_on_a_terminal_it_found_non_blocking_delivers_its_whole_last_frame() {
+    let (master, slave) = pty();
+    nonblocking(&slave);
+    assert_whole_last_frame(&last_frame_of_a_program_exiting_on(master, slave));
+}
+
+/// #1120: a program that made a blocking terminal non-blocking gives its
+/// flags back before it exits, so the last close waits for the unread end
+/// of its last frame to drain.
+#[test]
+fn a_program_on_a_blocking_terminal_delivers_its_whole_last_frame() {
+    let (master, slave) = pty();
+    assert_whole_last_frame(&last_frame_of_a_program_exiting_on(master, slave));
 }

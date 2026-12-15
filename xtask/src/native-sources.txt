@@ -15,6 +15,7 @@ macos crates/climon2-platform/src/library/macos.rs
 macos crates/climon2-platform/src/notifier/macos.rs
 macos crates/climon2-platform/src/connection/macos.rs
 macos crates/climon2-platform/src/link_socket/macos.rs
+macos crates/climon2-platform/src/terminal/macos.rs
 macos crates/climon2-install/src/platform/macos.rs
 windows crates/climon2-platform/src/home/windows.rs
 windows crates/climon2-platform/src/private/windows.rs

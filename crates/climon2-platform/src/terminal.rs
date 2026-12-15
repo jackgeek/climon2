@@ -41,6 +41,10 @@ use unix as native;
 #[path = "terminal/windows.rs"]
 mod native;
 
+#[cfg(target_os = "macos")]
+#[path = "terminal/macos.rs"]
+mod macos;
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix {
     use crate::waiting::{Interest, Watch};
@@ -272,13 +276,25 @@ mod unix {
         }
     }
 
+    /// Each open file gets its flags back, then, on macOS, one left
+    /// non-blocking waits for its unread output to drain, so a last close
+    /// at exit cannot throw away the end of the last frame (#1120).
     impl Drop for Nonblocking {
         fn drop(&mut self) {
             for (fd, flags) in self.saved.iter().rev() {
                 let _ = set_flags(fd, *flags);
+                drain_unread(fd.as_fd(), *flags);
             }
         }
     }
+
+    #[cfg(target_os = "macos")]
+    use super::macos::drain_unread;
+
+    /// Linux keeps a terminal's unread output for its reader on the last
+    /// close, blocking or not, so nothing waits (#1120).
+    #[cfg(target_os = "linux")]
+    fn drain_unread(_terminal: BorrowedFd<'_>, _flags: i32) {}
 
     fn save_flags(fd: BorrowedFd<'_>) -> io::Result<(OwnedFd, i32)> {
         let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
