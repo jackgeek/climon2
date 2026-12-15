@@ -422,8 +422,12 @@ pub fn executable(pid: i32) -> String {
 }
 
 impl Drop for Package {
+    /// Ends what the test left running here: everything, when it failed;
+    /// when it passed, a session it never ended. The helper sessions have
+    /// no time limit of their own (#1162), so without this one a test that
+    /// ends without stopping them would leave them running for good.
     fn drop(&mut self) {
-        if !thread::panicking() {
+        if !thread::panicking() && self.pids().is_empty() {
             return;
         }
         for pid in self.pids() {
