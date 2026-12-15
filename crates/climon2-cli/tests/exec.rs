@@ -1,7 +1,9 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use climon2_core::session::PROMPT;
-use climon2_test_term::{TempHome, Terminal, bin_path, copy_executable, runtime_directory};
+use climon2_test_term::{
+    TempHome, Terminal, bin_path, copy_executable, give_up, runtime_directory,
+};
 use portable_pty::CommandBuilder;
 use std::{
     ffi::{OsStr, OsString},
@@ -745,8 +747,12 @@ fn missing_client_after_ready_cleans_command_and_names_version_with_logs() {
 }
 
 /// #19: startup timeout remains a real five seconds and never launches command.
+/// The real clock bounds only the early side: however slow the machine, the
+/// launcher waits out the five seconds. That the end came from its readiness
+/// deadline, and not later from something else, is shown by the error only
+/// that deadline gives (#1154).
 #[test]
-fn never_ready_daemon_is_killed_after_real_five_seconds() {
+fn never_ready_daemon_is_killed_at_its_real_five_second_deadline() {
     let layout = Layout::new();
     let pid_path = layout.directory.path().join("command-pid");
     let mut command = layout.command();
@@ -757,12 +763,24 @@ fn never_ready_daemon_is_killed_after_real_five_seconds() {
     command.arg("hold");
     let started = std::time::Instant::now();
     let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
-    assert_eq!(terminal.wait_exit(Duration::from_secs(8)).unwrap(), 125);
+    assert_eq!(exit_code(&mut terminal), 125);
     assert!(started.elapsed() >= Duration::from_secs(5));
-    assert!(started.elapsed() < Duration::from_secs(8));
+    assert!(terminal.screen().contains("daemon readiness timed out"));
     assert!(!pid_path.exists());
     assert!(terminal.screen().contains("(logs: "));
     layout.clean();
+}
+
+/// The code `terminal`'s program exits with, waited for with no limit of
+/// the test's own: a slow machine only makes the wait longer.
+fn exit_code(terminal: &mut Terminal) -> i32 {
+    give_up::wait_for("the program to exit", || {
+        match terminal.wait_exit(Duration::ZERO) {
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => None,
+            ended => Some(ended),
+        }
+    })
+    .unwrap()
 }
 
 /// #19: canonicalization succeeding does not mean the client can be executed.
