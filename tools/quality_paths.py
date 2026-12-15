@@ -46,11 +46,17 @@ def gates_for(paths):
     if not any(map(gated, paths)):
         return []
     gates = ["linux"]
+    # The reporter on main and the selector on a branch can have different
+    # registries. Only a concurrent crate source change could need either one.
+    if REGISTRY in paths and any(
+        p.startswith("crates/") and "/src/" in p and p.endswith(".rs") for p in paths
+    ):
+        return [key for key, _ in GATES]
     registry = Path(__file__).resolve().parents[1] / REGISTRY
     entries = [line.split(" ", 1) for line in registry.read_text(encoding="utf-8").splitlines()]
     changed = {os for os, path in entries if path in paths}
     for os in ("windows", "macos"):
-        if os in changed or REGISTRY in paths:
+        if os in changed:
             gates.append(os)
     return gates
 

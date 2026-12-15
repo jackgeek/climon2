@@ -29,7 +29,9 @@ branch it compares the whole branch with its last common commit with
 - Other changes need Linux coverage, even a test edit with no mutants.
   Windows and macOS run only when their registered files change. The
   selector and `xtask` read the same list, `xtask/src/native-sources.txt`.
-  Editing the list itself selects both machines.
+  Editing that list alongside crate source selects both machines because
+  the branch and `main` can disagree on which files are native. Moving the
+  list alone needs no native runner.
 
 If the merge base is more than 100 first-parent commits behind `main`, an
 automatic branch gate stops before reserving hardware. Update the branch

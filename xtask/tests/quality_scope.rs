@@ -158,6 +158,20 @@ fn automatic_gates_use_the_whole_branch_and_only_request_relevant_machines() {
 }
 
 #[test]
+fn moving_the_registry_without_editing_shipped_source_needs_no_native_worker() {
+    let repo = repo();
+    let head = commit(repo.dir.path(), "xtask/src/native-sources.txt");
+    let selected = scope(&repo, &head, "push", "ci/registry", &repo.ticket);
+    assert_eq!(selected, parallel(&repo.main, "linux"));
+    let new_body = commit(
+        repo.dir.path(),
+        "crates/climon2-platform/src/new/windows.rs",
+    );
+    let selected = scope(&repo, &new_body, "push", "ci/registry", &head);
+    assert_eq!(selected, parallel(&repo.main, ALL));
+}
+
+#[test]
 fn a_push_to_the_features_branches_runs_no_gate() {
     let repo = repo();
     for (head, branch) in [
