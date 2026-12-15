@@ -984,6 +984,77 @@ fn the_look_up_requires_every_gate_by_its_job_name() {
     }
 }
 
+/// The repository file at `path`, relative to the workspace root.
+fn repo_file(path: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
+    fs::read_to_string(path)
+        .expect("read repository file")
+        .replace("\r\n", "\n")
+}
+
+/// macOS takes ShellCheck from its pinned official release archive, checked
+/// against the pinned SHA-256, never from Homebrew: Homebrew has no Intel
+/// bottle and built GHC from source there (#1128). Linux keeps apt.
+#[test]
+fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
+    for (file, jobs) in [
+        ("check.yml", &["macos", "quality"][..]),
+        ("release.yml", &["qualify"][..]),
+    ] {
+        let text = workflow(file);
+        assert!(!text.contains("brew install shellcheck"), "{file}");
+        for name in jobs {
+            let lines = job(&text, name);
+            let step = lines
+                .iter()
+                .position(|line| line.trim() == "uses: ./.github/actions/shellcheck")
+                .unwrap_or_else(|| panic!("{file} {name}: no pinned ShellCheck step"));
+            assert!(
+                lines[..step]
+                    .iter()
+                    .any(|line| line.contains("apt-get install -y clang libclang-dev shellcheck"))
+                    == (*name != "quality"),
+                "{file} {name}: Linux keeps apt"
+            );
+        }
+    }
+
+    let pin = repo_file("pins/shellcheck.txt");
+    let fields: Vec<Vec<&str>> = pin
+        .lines()
+        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert_eq!(fields[0][0], "version");
+    for (row, arch) in fields[1..].iter().zip(["darwin.x86_64", "darwin.aarch64"]) {
+        assert_eq!(row[0], arch);
+        assert_eq!(row[1].len(), 64, "{arch}: a SHA-256 in hex");
+        assert!(
+            row[1]
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+    }
+    assert_eq!(fields.len(), 3, "{pin}");
+
+    let action = repo_file(".github/actions/shellcheck/action.yml");
+    for needle in [
+        "pins/shellcheck.txt",
+        "https://github.com/koalaman/shellcheck/releases/download/v$version/$name",
+        "shasum -a 256 \"$dir/$name\"",
+        "if [[ \"$actual\" != \"$sha256\" ]]; then",
+        "echo \"$bin\" >> \"$GITHUB_PATH\"",
+    ] {
+        assert!(action.contains(needle), "action lacks {needle}");
+    }
+    let verify = action.find("if [[ \"$actual\" != \"$sha256\" ]]").unwrap();
+    let extract = action.find("tar -xJf").expect("extracts the archive");
+    assert!(
+        verify < extract,
+        "the hash is checked before the archive is opened"
+    );
+}
+
 /// Pull request checks run macOS on arm64 only (owner decision, #1133): the
 /// Intel legs cost too much for what they found. Release qualification and
 /// the Measure workflow keep `macos-15-intel`, which is what proves the

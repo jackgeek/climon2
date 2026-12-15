@@ -150,13 +150,15 @@ jobs:
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install ShellCheck
+        if: runner.os == 'Linux'
         run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y clang libclang-dev shellcheck vim less
-          else
-            brew list shellcheck >/dev/null 2>&1 || brew install shellcheck
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y clang libclang-dev shellcheck vim less
+      # macOS takes the pinned release binary: Homebrew has no Intel bottle
+      # and builds GHC from source there (#1128).
+      - name: Install pinned ShellCheck on macOS
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/shellcheck
       - uses: ./.github/actions/controlled-bash
       - name: Check native interface specification declarations and examples
         run: python3 docs/for-humans/protocol/monitor-client/check.py
@@ -507,10 +509,10 @@ jobs:
           python-version: "3.13"
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
-      - name: Require native architecture and install test prerequisites
-        run: |
-          test "$(uname -m)" = arm64
-          brew list shellcheck >/dev/null 2>&1 || brew install shellcheck
+      - name: Require native architecture
+        run: test "$(uname -m)" = arm64
+      - name: Install pinned ShellCheck on macOS
+        uses: ./.github/actions/shellcheck
       # Qualifying changed macOS-only source runs every workspace test under
       # coverage, including xtask's install tests, which build both slices.
       - name: Install universal payload targets for install tests
