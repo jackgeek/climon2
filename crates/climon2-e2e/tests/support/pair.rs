@@ -114,6 +114,13 @@ pub fn framed_monitor_on(hub: &Package, cols: u16) -> Terminal {
 /// loaded machine can pass with nothing wrong, and the monitor then exits 125.
 const SHUTDOWN_MS: u32 = 300_000;
 
+/// How long a hub monitor here lets its final host phase take, the host's
+/// release and its root clear after the shutdown, unless a test sets
+/// `limits.deadlines.final_host_ms` itself: the default is one second, which a
+/// loaded machine can pass with nothing wrong. The monitor then exits 125 with
+/// the host already released and nothing printed, a blank screen (#1074).
+const FINAL_HOST_MS: u32 = 300_000;
+
 /// [`hub_monitor_with`], its process given the environment `env` adds.
 pub fn hub_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
     spawn_hub(hub, (monitor, env), (false, HUB_COLS))
@@ -129,9 +136,14 @@ fn spawn_hub(
     let home = hub.isolation.climon2_home();
     let preferences = SUPPRESSED[usize::from(chrome)];
     fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
-    let shutdown = &mut monitor["limits"]["deadlines"]["shutdown_ms"];
-    if shutdown.is_null() {
-        *shutdown = Value::from(SHUTDOWN_MS);
+    let deadlines = &mut monitor["limits"]["deadlines"];
+    for (name, generous) in [
+        ("shutdown_ms", SHUTDOWN_MS),
+        ("final_host_ms", FINAL_HOST_MS),
+    ] {
+        if deadlines[name].is_null() {
+            deadlines[name] = Value::from(generous);
+        }
     }
     let tui = serde_json::json!({ "show_key_hints": chrome });
     let config = serde_json::json!({ "monitor": monitor, "tui": tui });
