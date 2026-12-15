@@ -480,7 +480,7 @@ fn log_07_no_session_argument_directory_environment_or_content_is_logged() {
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
     let script = "printf '\\033]2;Marked\\007'; echo \"CONTENT-$SECRET_ENV-SHOWN\"; \
-         : ARGUMENT-MARK; until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; \
+         : ARGUMENT-MARK; until [ -e \"$HOME/finish\" ]; \
          do sleep 0.1; done";
     marked(&relay.package, script);
     let mut monitor = hub_monitor(&hub);
