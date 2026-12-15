@@ -273,10 +273,15 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     assert!(log.contains("relay link ended relay="), "{log}");
     assert!(log.contains("why=\"link lost\""), "{log}");
     // A killed relay's connection is closed or reset by its system: the
-    // loss names that, not the link code.
+    // loss names that, not the link code. The reset fails a receive, or a
+    // send when the hub monitor was writing as the kill landed (#1182).
     let lost = lines(&log, "relay link lost");
     assert_eq!(lost.len(), 1, "{log}");
-    let closed = ["the other end closed the connection", "receiving failed: "];
+    let closed = [
+        "the other end closed the connection",
+        "receiving failed: ",
+        "sending failed: ",
+    ];
     assert!(closed.iter().any(|cause| lost[0].contains(cause)), "{log}");
     let counters = lines(&log, "relay link counters")[0];
     for field in [
