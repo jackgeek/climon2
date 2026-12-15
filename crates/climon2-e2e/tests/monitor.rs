@@ -5191,9 +5191,11 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     assert!(top_says(&terminal.row(0), TIMED_OUT));
     terminal.send("\x1dg").unwrap();
     // Taken's row may be Disconnected or already retried: its status
-    // column's width is not settled here.
+    // column's width is not settled here, nor its place. Its retry moves
+    // it from below Alpha to above it, so Alpha is found by search, not by
+    // moving the highlight (#1063).
     listed_with(&terminal, RUNNING, "Alpha");
-    enter_on(&mut terminal, "Alpha");
+    enter_on_found(&mut terminal, "Alpha");
     first_row_starts(&terminal, "RAW");
     terminal.send("z").unwrap();
     received_by(&package, "Alpha", b"az");
@@ -5205,6 +5207,23 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     detach(other);
     finish_sessions(&package, "finish");
     package.assert_clean();
+}
+
+/// In the open large drawer, types `text` as the search, which must match
+/// one row alone, and presses Enter once a whole frame highlights that
+/// row. Unlike [`enter_on`], the rows may reorder meanwhile: the search
+/// keeps only that row, so Enter cannot land on another.
+fn enter_on_found(terminal: &mut Terminal, text: &str) {
+    terminal.send(text).unwrap();
+    whole_frame_shows(terminal, text, |screen| {
+        support::drawer::large(screen).is_some_and(|large| {
+            large.search == text
+                && large.rows.len() == 1
+                && shows_text(&large.rows[0].1, text)
+                && support::drawer::highlighted(terminal, &large).len() == 1
+        })
+    });
+    terminal.send("\r").unwrap();
 }
 
 /// Waits until the [`watched`] session `title`'s daemon has sent every
