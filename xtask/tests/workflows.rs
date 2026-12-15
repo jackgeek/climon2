@@ -1054,3 +1054,53 @@ fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
         "the hash is checked before the archive is opened"
     );
 }
+
+/// Pull request checks run macOS on arm64 only (owner decision, #1133): the
+/// Intel legs cost too much for what they found. Release qualification and
+/// the Measure workflow keep `macos-15-intel`, which is what proves the
+/// universal binary on Intel.
+#[test]
+fn pull_request_checks_run_macos_on_arm64_only() {
+    let check = workflow("check.yml");
+    assert!(!check.contains("macos-15-intel"), "check.yml names Intel");
+    let tests = job(&check, "macos");
+    assert!(
+        tests
+            .iter()
+            .any(|line| line.contains(r#"'["macos-15", "ubuntu-24.04"]'"#)),
+        "{tests:#?}"
+    );
+    let archive = job(&check, "archive");
+    assert!(
+        archive.iter().any(|line| line.contains(
+            r#"'[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]'"#
+        )),
+        "{archive:#?}"
+    );
+}
+
+/// The hosted Apple-silicon macOS-only CRAP and mutation job runs for
+/// release qualification only: release.yml calls check.yml with
+/// `mutate_all`. Pull requests and pushes qualify macOS-only source on the
+/// owner's MacBook (quality.yml), so they do not wait on hosted macOS
+/// capacity for it.
+#[test]
+fn the_hosted_macos_quality_job_runs_for_release_qualification_only() {
+    let check = workflow("check.yml");
+    assert!(
+        condition(&job(&check, "quality")).ends_with(" && inputs.mutate_all == true"),
+        "{:#?}",
+        job(&check, "quality")
+    );
+    let quality = workflow("quality.yml");
+    assert!(
+        quality.contains("    name: macOS-only CRAP and mutation / own hardware"),
+        "the MacBook gate still qualifies macOS-only source"
+    );
+    let release = workflow("release.yml");
+    assert!(
+        release.contains(
+            "    uses: ./.github/workflows/check.yml\n    with:\n      mutate_all: true\n"
+        )
+    );
+}

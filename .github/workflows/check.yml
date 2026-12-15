@@ -126,7 +126,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '["ubuntu-24.04"]' || vars.CLIMON2_MACOS_TESTS == 'on' && '["macos-15", "macos-15-intel", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
+          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '["ubuntu-24.04"]' || vars.CLIMON2_MACOS_TESTS == 'on' && '["macos-15", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -144,9 +144,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.runner }}
-      # Both macOS legs run `cargo xtask install`, which builds both slices of
-      # the universal payload, so the Intel leg needs the arm64 standard
-      # library as much as the arm64 leg needs the Intel one.
+      # The macOS leg runs `cargo xtask install`, which builds both slices of
+      # the universal payload, so it needs both standard libraries.
       - name: Install universal payload targets for install tests
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -488,17 +487,16 @@ jobs:
           exit "$status"
   quality:
     name: macOS-only CRAP and mutation
-    # A draft feature/* -> main integration PR re-qualifies every macOS change
-    # since main on each update, though each ticket PR already qualified its
-    # own. Run it once the integration PR is marked ready, and on every update after.
+    # Releases only (release.yml calls this workflow with mutate_all). Pull
+    # requests and pushes gate macOS-only source on the owner's MacBook
+    # instead (quality.yml, "macOS-only CRAP and mutation / own hardware"):
+    # this hosted arm64 job queued for hours behind GitHub's hosted macOS
+    # capacity on every pull request.
     needs: platforms
     if: >-
       needs.platforms.outputs.macos != 'off'
       && vars.CLIMON2_MACOS_TESTS == 'on'
-      && !(github.event_name == 'pull_request'
-        && github.event.pull_request.draft
-        && github.base_ref == 'main'
-        && startsWith(github.head_ref, 'feature/'))
+      && inputs.mutate_all == true
     runs-on: macos-15
     env:
       CARGO_TARGET_DIR: target/quality-run
@@ -671,7 +669,7 @@ jobs:
       fail-fast: false
       matrix:
         include: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || vars.CLIMON2_MACOS_TESTS == 'on' && '[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "macos-15-intel", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]') }}
+          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || vars.CLIMON2_MACOS_TESTS == 'on' && '[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
