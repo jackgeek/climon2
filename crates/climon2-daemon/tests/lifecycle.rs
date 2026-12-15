@@ -479,23 +479,20 @@ fn send_hello(stream: &mut UnixStream) {
 }
 
 /// The daemon's frozen hello reply.
-fn receive_hello(stream: &mut UnixStream) -> HelloReply {
+fn receive_hello(stream: &mut impl Read) -> HelloReply {
     HelloReply::from_frame(&read_frame(stream).unwrap()).unwrap()
 }
 
-/// Writes a hello that never finishes and never goes quiet: a 256-byte control frame's
+/// Writes a hello that never finishes and never goes quiet: a 65,536-byte control frame's
 /// prefix and type, then a payload byte every 50 ms until the daemon closes the connection.
-/// A deadline that restarted on each byte would not expire within the reader's 10 seconds.
+/// The frame lasts most of an hour, so a deadline that restarted on each byte would not
+/// expire before the reader gives up.
 fn trickle(mut stream: UnixStream) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        if stream.write_all(&[0, 0, 1, 0, 0x01]).is_err() {
-            return;
-        }
-        for _ in 0..254 {
+        let mut sent = stream.write_all(&[0, 1, 0, 0, 0x01]);
+        while sent.is_ok() {
             thread::sleep(Duration::from_millis(50));
-            if stream.write_all(b" ").is_err() {
-                return;
-            }
+            sent = stream.write_all(b" ");
         }
     })
 }
