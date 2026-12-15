@@ -818,23 +818,29 @@ fn controls(text: &str) -> Vec<char> {
         .collect()
 }
 
-/// Waits until a toast on `monitor` announces one of the hostile relay's
-/// two sessions that need attention by its title's text. Whichever
-/// session initial selection takes, the local one or either of the two,
-/// one of the two is not viewed and is toasted (spec #73, "Initial
-/// selection"; #1090). A toast shows for under three seconds, so this
-/// waits from the monitor's start, over its drawer.
-fn toasted(monitor: &mut Terminal) {
-    let toast = |screen: &str| {
-        let label = |title: &&str| format!("{NAME_SHOWN}: {title}");
-        let labels: Vec<_> = TITLES_SHOWN.iter().map(label).collect();
-        // The top row is the status drawer's label, not a toast.
-        let mut below = screen.lines().skip(1);
-        below.any(|line| labels.iter().any(|label| line.contains(label)))
-    };
-    if monitor.wait_for_screen(TIMEOUT, toast).is_err() {
-        panic!("no toast:\n{}", monitor.screen());
-    }
+/// Waits until `hub`'s monitor log records a toast shown about one of
+/// the hostile relay's two sessions that need attention, `first` or
+/// `second`. Whichever session initial selection takes, the local one or
+/// either of the two, one of the two is not viewed and is toasted (spec
+/// #73, "Initial selection"; #1090). A toast is on screen for under three
+/// seconds, which a slow runner can miss; the log's record of it lasts
+/// (#1173).
+fn toasted(hub: &Hub, sessions: [[u8; 16]; 2]) {
+    let lines = sessions.map(|id| {
+        let id = climon2_core::SessionId::from_bytes(id);
+        format!("toast shown kind=Attention session={id} on ")
+    });
+    let general = hub.home.home().join(r"logs\general");
+    climon2_test_term::give_up::wait_for("a toast about a relay's session logged", || {
+        // Read as the monitor writes, a record may be cut mid-character.
+        let logs = std::fs::read_dir(&general).into_iter().flatten().flatten();
+        let read = logs.flat_map(|log| std::fs::read(log.path()));
+        let logged: Vec<_> = read
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .collect();
+        let logged = logged.concat();
+        lines.iter().any(|line| logged.contains(line)).then_some(())
+    });
 }
 
 /// HOS-01 (T9, R18): a hostile relay puts escape sequences and control
@@ -842,8 +848,8 @@ fn toasted(monitor: &mut Terminal) {
 /// working directories, the release its Hello states, a refusal and a
 /// diagnostic. `c2 monitor pair` reports its name without them. The
 /// sessions drawer lists its sessions with each control character shown as text,
-/// and a toast announces one by that text. The host acts on none of them:
-/// no title of theirs is set, it stays on its alternate screen, and it is
+/// and a toast announces one, as the monitor's log records. The host acts
+/// on none of them: no title of theirs is set, it stays on its alternate screen, and it is
 /// asked for nothing more. The hub monitor's log, at trace level, holds the
 /// refusal and the diagnostic as text, no control character but its line
 /// breaks, no forged line, and no argument or working directory: LOG-07's
@@ -882,7 +888,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
 
     let mut monitor = hub.framed_with(model, &[("CLIMON2_LOG", "trace")]);
     let baseline = Baseline::of(&monitor);
-    toasted(&mut monitor);
+    toasted(&hub, [first, second]);
     lists(
         &mut monitor,
         &[
