@@ -20,9 +20,9 @@ use std::{
 const ROWS: u16 = 24;
 /// A relay's terminal: wide enough that every row a test waits for is
 /// shown whole when this machine's name is the longest a name may be, 64
-/// bytes (#1038). The relay cuts a row at its terminal's edge: at 120
-/// columns the on-hold detail and the event lines lost their ends on a
-/// hosted runner with a long host name.
+/// bytes (#1038). A row wider than the relay's terminal ends in `…`
+/// (#1049): at 120 columns the on-hold detail and the event lines lost
+/// their ends on a hosted runner with a long host name.
 const COLS: u16 = 200;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
