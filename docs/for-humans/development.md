@@ -45,10 +45,11 @@ packaged build. It runs them on macOS arm64 (`macos-15`) too, but only while
 the repository variable `CLIMON2_MACOS_TESTS` is `on`. Otherwise macOS only
 builds its release archive. No pull request job runs on Intel macOS; only
 [release qualification](distribution.md#release-qualification) and the
-Measure workflow do. Windows runs only the tests that do not depend on
-a platform.
+Measure workflow do. Windows builds its own zip and runs the Windows tests
+selected by [Windows CI](windows/quality.md). Each platform tests the
+archive its own build uploaded, without waiting for another platform's build.
 
-Three agreed documents describe Windows support to come:
+Three documents describe Windows support:
 
 - [Windows host and shell qualification](windows/qualification.md)
   says what a Windows release will have to pass.
@@ -57,7 +58,7 @@ Three agreed documents describe Windows support to come:
 - The [Windows platform and lifecycle contract](windows/lifecycle.md)
   says how its processes will start, run and end.
 
-Two quality checks run on a dedicated Linux development machine, not in CI:
+The [quality runners](quality-runners.md) run two more checks:
 
 - **CRAP**, a score that combines a function's complexity with how much of it
   the tests cover.
@@ -65,17 +66,45 @@ Two quality checks run on a dedicated Linux development machine, not in CI:
   and checks that some test fails for each one. A mutant no test catches is a
   **survivor**.
 
-That machine runs them for shared and Linux-only code, with 8 mutation
-workers.
+Linux checks shared and Linux-only source. Windows and macOS check their
+own registered files with `cargo xtask mutate --native-only`. A push that
+changes only shared source needs neither native mutation runner. This does
+not narrow the runtime tests, the unchanged worker baseline or the release
+checks.
 
-The macOS quality job in CI also needs `CLIMON2_MACOS_TESTS` on. It runs
-`cargo xtask mutate --native-only`. CRAP scores only the source files
-registered as macOS-only, and mutation picks the changed functions in them.
-Changes to shared code alone skip this job. Release tags use
-`--native-only --mutate-all` to check every macOS-only file. Coverage still
-runs the whole workspace, so real callers are exercised. Mutation still needs
-the unchanged whole workspace to pass first in a worker. Native CI uses as
-many CPUs as it has, up to 16.
+## Merge readiness
+
+For a pull request into `main`, look for the commit status
+`climon2/merge-ready`. It covers the pull request's head commit and names
+the `main` commit it passed against. If `main` advances, update the branch
+and push again. Passing against the old base is not enough.
+
+The **Merge readiness** workflow reads GitHub's results whenever **Docs**,
+**Checks** or **Quality** finishes. It runs only the reporting code from
+`main`, never the candidate's code. It needs the document tree check, the
+hosted jobs the changed files and platform switches select, and the
+[selected quality gates](quality-runners.md#what-runs-where). A successful
+workflow with a missing or skipped required job does not pass. A different
+pull request's results cannot stand in for this one's. Code from forks
+needs review and a trusted branch in this repository before it can get
+the private runners' results.
+
+`tools/agents/land.sh` checks this status before merging into `main` and
+asks GitHub to merge only the head it checked. To require the status on
+GitHub too, first land the reporting workflow. Then choose an **open** pull
+request (`PR` below) that has passed against current `main` in the last
+seven days. From an up-to-date checkout, preview the rule, then activate it
+as a repository administrator:
+
+```sh
+python3 tools/merge-ready.py activate --repo jackgeek/climon2 --pr "$PR"
+python3 tools/merge-ready.py activate --repo jackgeek/climon2 --pr "$PR" --apply
+```
+
+The first command changes nothing. The second creates a separate ruleset
+for `main` only, requiring the GitHub Actions status and an up-to-date
+branch, then reads the rule back. Neither command merges a pull request.
+The workflow itself cannot change repository rules.
 
 ## The quality gate
 
@@ -206,7 +235,7 @@ Shared files must not hide macOS-only code that Linux cannot check.
 `xtask dist` needs either a **macOS host**, Apple Silicon or Intel, with both
 Rust macOS targets, or an **x86_64 GNU/Linux host**. Either Mac builds the
 same universal archive. Published archives are built on Apple Silicon, by the
-`dist` job on `macos-15`.
+`macos-dist` job on `macos-15`.
 
 - macOS builds keep deployment target 15.0, universal binaries and signature
   checks.
