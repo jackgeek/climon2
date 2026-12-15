@@ -15,6 +15,7 @@ use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
     Terminal,
     dialog::{LINKS, boxed},
+    refusing::Refusing,
 };
 use serde_json::Value;
 use std::fs;
@@ -454,9 +455,9 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     rename(&hub, &[&host]);
     let mut relay = RelayHome::start();
     let address = relay.listen().to_string();
-    let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let unreachable = nothing.local_addr().unwrap().to_string();
-    drop(nothing);
+    // Held to the end: a port let go can become a parallel test's (#1178).
+    let nothing = Refusing::bind();
+    let unreachable = nothing.address().to_string();
     let mut monitor = framed_monitor(&hub);
     open(&mut monitor);
     let failures = [
