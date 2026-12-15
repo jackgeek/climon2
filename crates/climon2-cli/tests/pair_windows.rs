@@ -209,10 +209,9 @@ fn pair_04_each_failure_is_named_with_125() {
         let Some((mut relay, hub)) = setup() else {
             return;
         };
-        let closed = {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.local_addr().unwrap().to_string()
-        };
+        // Held to the end: a port let go can become a parallel test's (#1178).
+        let nothing = climon2_test_term::refusing::Refusing::bind();
+        let closed = nothing.address().to_string();
         let output = pair_piped(&hub, &closed, "12345678\n");
         assert_eq!(output.status.code(), Some(125), "{output:?}");
         let stderr = text(&output.stderr);

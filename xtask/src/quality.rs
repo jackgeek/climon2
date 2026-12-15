@@ -37,10 +37,10 @@ const TOOLS: [(&str, &str, &str); 2] = [
 ];
 const LLVM_COV: &str = "0.9.1";
 /// Full-host mutation workers, and so the suites the mutation-load measurement runs at once.
-/// On Linux, where the workers share [`WORKERS_TEST_PROGRAMS`] test programs at once, 2
+/// On Linux, where the workers share 24 test programs at once ([`usual_test_programs`]), 2
 /// (owner decision, 2026-12-02): each then runs 12 programs at once, and so do the gate's
 /// unloaded runs of the suite, which use a worker's number. With 8 workers of 2 programs
-/// the same gate took 41 minutes, not 20. Elsewhere 8, each running one program at a time.
+/// the same gate took 41 minutes, not 20. Elsewhere 8.
 const MUTATION_WORKERS: &str = if cfg!(target_os = "linux") { "2" } else { "8" };
 /// Caps the native gate's workers, which otherwise number the CPUs up to 16. Windows-only
 /// CRAP and mutation run on the development VM while Windows support is built
@@ -63,20 +63,12 @@ const WORKER_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_JOBS";
 /// took eleven minutes on a 32-CPU machine that stayed idle, and 8 at a time took 89 s.
 /// At 16 it took 67 s, but one coverage run in three then failed a test that ran out
 /// of time.
-/// It applies on Linux, where it was measured; elsewhere, and where this is `0`,
-/// `cargo test` runs the suite.
+/// Unset, [`usual_test_programs`] gives it; where this is `0`, `cargo test` runs the suite.
 const GATE_TEST_JOBS_VARIABLE: &str = "CLIMON2_GATE_TEST_JOBS";
-const GATE_TEST_JOBS: &str = "8";
 /// The same for each mutation worker, and so for the stage-timeout measurement and the
 /// load rounds, which must run the tests as the workers do. Unset, the workers share
-/// [`WORKERS_TEST_PROGRAMS`].
+/// the programs [`usual_test_programs`] gives.
 const WORKER_TEST_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_TEST_JOBS";
-/// The test programs a gate's mutation workers run at once between them: 24, the most
-/// that passed. At 32 the hub monitor's ten-second shutdown deadline passed in an
-/// end-to-end test (it exited 125), and at 64 the machine's load average passed 250 and
-/// every suite of a load round failed on tests that ran out of time. `cargo test`'s one
-/// each makes 8 for 8 workers.
-const WORKERS_TEST_PROGRAMS: u16 = 24;
 /// Rounds of the full gate's mutation-load measurement (`cargo xtask check --full`).
 const MUTATION_LOAD_ROUNDS: &str = "5";
 /// Rounds of the ticket gate's mutation-load measurement (`cargo xtask check`).
@@ -730,17 +722,39 @@ pub(crate) const SUITE: &[&[&str]] = if cfg!(windows) {
     &[&["--workspace"]]
 };
 
-/// How many test programs run at once: `given`, the variable's value, or else `usual` on
-/// Linux. None, for `cargo test`'s one at a time, elsewhere and where `given` is `0`.
-fn test_jobs(given: Option<OsString>, usual: &str) -> Option<OsString> {
-    let jobs = given.or_else(|| cfg!(target_os = "linux").then(|| usual.into()))?;
+/// How many test programs run at once: `given`, the variable's value, or else `usual`.
+/// None, for `cargo test`'s one at a time, where that is `0`.
+fn test_jobs(given: Option<OsString>, usual: String) -> Option<OsString> {
+    let jobs = given.unwrap_or_else(|| usual.into());
     (jobs != "0").then_some(jobs)
 }
 
+/// The usual test programs at once on `os` with `cpus` CPUs, as the gate's own runs of
+/// the suite and the programs its mutation workers share. On Linux 8 and 24, measured on
+/// the owner's 32-CPU runner: 24 was the most that passed. At 32 the hub monitor's
+/// ten-second shutdown deadline passed in an end-to-end test (it exited 125), and at 64
+/// the machine's load average passed 250 and every suite of a load round failed on tests
+/// that ran out of time. Elsewhere the same shares of the CPUs, a quarter and three
+/// quarters, at least one each (#1147): the owner's Intel MacBook has 16, for 4 and 12.
+fn usual_test_programs(os: &str, cpus: usize) -> (u16, u16) {
+    if os == "linux" {
+        return (8, 24);
+    }
+    let share = |part: usize| u16::try_from(cpus * part / 4).unwrap_or(u16::MAX).max(1);
+    (share(1), share(3))
+}
+
+/// [`usual_test_programs`] on this machine, as one CPU where its CPUs cannot be counted.
+fn usual_here() -> (u16, u16) {
+    let cpus = thread::available_parallelism().map_or(1, |cpus| cpus.get());
+    usual_test_programs(env::consts::OS, cpus)
+}
+
 /// A command that takes `cargo test`'s arguments and runs those tests for the gate
-/// itself: several test programs at once where [`GATE_TEST_JOBS_VARIABLE`] applies.
+/// itself: several test programs at once, as [`GATE_TEST_JOBS_VARIABLE`] says.
 pub(crate) fn cargo_test(root: &Path) -> io::Result<Command> {
-    let jobs = test_jobs(env::var_os(GATE_TEST_JOBS_VARIABLE), GATE_TEST_JOBS);
+    let usual = usual_here().0.to_string();
+    let jobs = test_jobs(env::var_os(GATE_TEST_JOBS_VARIABLE), usual);
     cargo_test_at_once(root, jobs)
 }
 
@@ -770,7 +784,7 @@ fn cargo_test_at_once(root: &Path, jobs: Option<OsString>) -> io::Result<Command
 fn suite_environment<'a>(command: &'a mut Command, workers: &str) -> &'a mut Command {
     let jobs = test_jobs(
         env::var_os(WORKER_TEST_JOBS_VARIABLE),
-        &shared_test_jobs(workers),
+        shared_test_jobs(workers, usual_here().1),
     );
     worker_test_jobs(command, jobs);
     if SUITE != [["--workspace"]] {
@@ -800,10 +814,10 @@ fn worker_limits(command: &mut Command, jobs: Option<OsString>) -> &mut Command 
     command
 }
 
-/// Each of `workers` workers' share of [`WORKERS_TEST_PROGRAMS`], at least one.
-fn shared_test_jobs(workers: &str) -> String {
+/// Each of `workers` workers' share of `total` test programs at once, at least one.
+fn shared_test_jobs(workers: &str, total: u16) -> String {
     let workers = workers.parse::<u16>().unwrap_or(u16::MAX).max(1);
-    (WORKERS_TEST_PROGRAMS / workers).max(1).to_string()
+    (total / workers).max(1).to_string()
 }
 
 /// Tells a quality script how many test programs each of its test runs has running at
@@ -3049,24 +3063,40 @@ No selected line holds a mutation site; nothing to mutate.
         }
     }
 
-    /// Gate speed-up (2026-12-02): on Linux the gate's own runs of the suite and its
-    /// workers' start several test programs at once; elsewhere, or told `0`, they leave
-    /// the programs to `cargo test`, one at a time, as before.
+    /// Gate speed-up (2026-12-02): the gate's own runs of the suite and its workers' start
+    /// several test programs at once; told `0`, they leave the programs to `cargo test`,
+    /// one at a time. Linux keeps the numbers measured on its 32-CPU runner; macOS and
+    /// Windows scale those to their CPUs (#1147).
     #[test]
-    fn test_runs_start_several_programs_at_once_on_linux_unless_told_otherwise() {
-        let linux = cfg!(target_os = "linux");
-        assert_eq!(test_jobs(None, "16"), linux.then(|| "16".into()));
-        assert_eq!(test_jobs(Some("3".into()), "16"), Some("3".into()));
-        assert_eq!(test_jobs(Some("0".into()), "16"), None);
-        // The workers share 24 programs at once, and each runs at least one.
-        for (workers, each) in [
-            ("1", "24"),
-            ("2", "12"),
-            ("3", "8"),
-            ("8", "3"),
-            ("40", "1"),
+    fn test_runs_start_several_programs_at_once_unless_told_otherwise() {
+        assert_eq!(test_jobs(None, "16".into()), Some("16".into()));
+        assert_eq!(test_jobs(Some("3".into()), "16".into()), Some("3".into()));
+        assert_eq!(test_jobs(Some("0".into()), "16".into()), None);
+        assert_eq!(test_jobs(None, "0".into()), None);
+        // (gate's own runs, programs the workers share), by OS and CPUs.
+        for (os, cpus, usual) in [
+            ("linux", 32, (8, 24)),
+            ("linux", 4, (8, 24)),
+            ("macos", 16, (4, 12)),
+            ("macos", 12, (3, 9)),
+            ("windows", 16, (4, 12)),
+            ("windows", 8, (2, 6)),
+            ("windows", 2, (1, 1)),
+            ("macos", 1, (1, 1)),
         ] {
-            assert_eq!(shared_test_jobs(workers), each, "{workers}");
+            assert_eq!(usual_test_programs(os, cpus), usual, "{os} {cpus}");
+        }
+        // The workers share the programs, and each runs at least one.
+        for (workers, total, each) in [
+            ("1", 24, "24"),
+            ("2", 24, "12"),
+            ("3", 24, "8"),
+            ("8", 24, "3"),
+            ("40", 24, "1"),
+            ("4", 12, "3"),
+            ("8", 12, "1"),
+        ] {
+            assert_eq!(shared_test_jobs(workers, total), each, "{workers} {total}");
         }
 
         let arguments = |command: &Command| {

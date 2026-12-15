@@ -20,6 +20,7 @@ use nix::{
 };
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     fs,
     io::{self, Read, Write},
     net::TcpStream,
@@ -142,36 +143,47 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
 
 /// A hub monitor stand-in's byte stream: one loopback connection, and its
 /// clock.
-/// The stand-in's connection, reading at most `rate` bytes a second when
-/// it has one.
-struct Dialled {
+/// While it is held, the stand-in reads nothing: from when the stream
+/// opened until `released` says so.
+struct Dialled<'a> {
     stream: TcpStream,
     started: Instant,
-    rate: Option<u32>,
-    read: u64,
+    opened: &'a Cell<bool>,
+    released: Option<Box<dyn FnMut() -> bool + 'a>>,
 }
 
-impl Dialled {
-    fn new(stream: TcpStream, rate: Option<u32>) -> Self {
+impl<'a> Dialled<'a> {
+    fn new(
+        stream: TcpStream,
+        opened: &'a Cell<bool>,
+        released: Option<Box<dyn FnMut() -> bool + 'a>>,
+    ) -> Self {
         Self {
             stream,
             started: Instant::now(),
-            rate,
-            read: 0,
+            opened,
+            released,
         }
     }
 
-    /// How many bytes the rate allows now, at most `most`.
-    fn allowed(&self, most: usize) -> usize {
-        let Some(rate) = self.rate else {
-            return most;
+    /// Whether the stand-in reads nothing for now. Once released, it reads
+    /// freely to the end.
+    fn held(&mut self) -> bool {
+        let Some(released) = &mut self.released else {
+            return false;
         };
-        let earned = (self.started.elapsed().as_secs_f64() * f64::from(rate)) as u64;
-        usize::try_from(earned.saturating_sub(self.read)).map_or(most, |left| left.min(most))
+        if !self.opened.get() {
+            return false;
+        }
+        let held = !released();
+        if !held {
+            self.released = None;
+        }
+        held
     }
 }
 
-impl Carrier for Dialled {
+impl Carrier for Dialled<'_> {
     fn now(&mut self) -> Time {
         Time::since_start(self.started.elapsed())
     }
@@ -184,19 +196,14 @@ impl Carrier for Dialled {
         let wait = wait
             .unwrap_or(Duration::from_millis(50))
             .max(Duration::from_millis(1));
-        let allowed = self.allowed(buffer.len());
-        if allowed == 0 {
+        if self.held() {
             thread::sleep(wait.min(Duration::from_millis(5)));
             return Err(io::Error::new(io::ErrorKind::TimedOut, "not read yet"));
         }
         self.stream.set_read_timeout(Some(wait))?;
-        match self.stream.read(&mut buffer[..allowed]) {
+        match self.stream.read(buffer) {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 Err(io::Error::new(io::ErrorKind::TimedOut, "nothing arrived"))
-            }
-            Ok(read) => {
-                self.read += read as u64;
-                Ok(read)
             }
             other => other,
         }
@@ -223,19 +230,21 @@ fn receive_buffer(stream: &TcpStream, bytes: libc::c_int) {
 
 /// How the stand-in reads the relay: the stream's first credit, whether it
 /// grants back each Event's length as it reads it, as a hub monitor does,
-/// and at most how many bytes a second it reads.
+/// and whether, once the stream has opened, it stops reading until the
+/// relay's log says the stream fell behind, as a hub monitor on a link
+/// too slow to carry anything would.
 #[derive(Clone, Copy)]
 struct Reading {
     credit: u32,
     grants: bool,
-    rate: Option<u32>,
+    stalls: bool,
 }
 
 /// Reads everything, granting no credit past the stream's first 16 KiB.
 const STARVING: Reading = Reading {
     credit: 16_384,
     grants: false,
-    rate: None,
+    stalls: false,
 };
 
 /// Randomness for the stand-in: a xorshift seeded from the clock.
@@ -269,7 +278,9 @@ fn key(hex: &Value) -> [u8; 32] {
 /// Once the stream's events have waited for credit for three quarters of
 /// the relay's `deadlines.delivery_stall_ms`, the relay ends the stream as
 /// fallen behind, not before, and the session keeps running. What the
-/// stream said, in order, and how long after it opened the end came.
+/// stream said, in order, and how long after the stand-in asked to open it
+/// the end came: the relay's wait starts after that ask, so the time is at
+/// least the wait however slow the machine.
 fn starved(hub: &Package, relay: &RelayHome, flood: &str) -> (Vec<RelayStream>, Duration) {
     stand_in(hub, relay, flood, STARVING)
 }
@@ -290,13 +301,13 @@ fn stand_in(
     let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
     let session = flood.parse::<climon2_core::SessionId>().unwrap().bytes();
     let stream = TcpStream::connect(relay.listen()).unwrap();
-    if reading.rate.is_some() {
+    if reading.stalls {
         receive_buffer(&stream, 65_536);
     }
     let started = Instant::now();
     let mut said = Vec::new();
-    let mut opened = None;
-    let mut asked = false;
+    let opened = Cell::new(false);
+    let mut asked = None;
     let between = |end: &mut HubEnd| {
         assert!(
             started.elapsed() < TIMEOUT,
@@ -310,9 +321,9 @@ fn stand_in(
         for record in records {
             match record {
                 RelayRecord::Advertisement(Advertisement::Session(advertised))
-                    if advertised.id == session && !asked =>
+                    if advertised.id == session && asked.is_none() =>
                 {
-                    asked = true;
+                    asked = Some(Instant::now());
                     let open = OpenStream {
                         session,
                         generation: 1,
@@ -352,7 +363,7 @@ fn stand_in(
                             record: control,
                         })
                         .unwrap();
-                        opened = Some(Instant::now());
+                        opened.set(true);
                     }
                     if let (RelayStream::Event(_), true) = (&record, reading.grants) {
                         // Refused once the stream's end, read in the same
@@ -375,11 +386,16 @@ fn stand_in(
         }
         Ok(replied)
     };
-    let mut wire = Dialled::new(stream, reading.rate);
+    let fell_behind = format!("session stream fell behind session={flood} ");
+    let released = move || logged(&relay.package, "relay-").contains(&fell_behind);
+    let released = reading
+        .stalls
+        .then(|| Box::new(released) as Box<dyn FnMut() -> bool + '_>);
+    let mut wire = Dialled::new(stream, &opened, released);
     let seed = started.elapsed().as_nanos() as u64 | 1;
     drive(&mut end, &mut wire, &mut Seeded(seed), between).unwrap();
-    let opened = opened.expect("the stream opened");
-    (said, opened.elapsed())
+    assert!(opened.get(), "the stream never opened");
+    (said, asked.expect("the stream was asked for").elapsed())
 }
 
 /// A kept session of `relay`'s that writes about 1.3 MB a second for
@@ -397,13 +413,18 @@ fn flooding(relay: &RelayHome) -> String {
 
 /// LIM-11 and the relay's sending rule at the Fault layer (LM11): a
 /// stand-in credits the flooding session's stream its whole 1 MiB event
-/// queue and grants back what it reads, as a hub monitor does, but reads
-/// only 64 KiB a second. The relay hands the link no more than it takes,
-/// so its events wait on the relay, where it can drop them. The stream
-/// falls behind, and its Stream ended arrives before the mebibyte of
-/// events its credit allows has crossed the slow link, which takes 16
-/// seconds: the bound is on what crossed, not on a clock, so a slow
-/// machine does not fail it.
+/// queue and grants back what it reads, as a hub monitor does, but once
+/// the stream has opened it reads nothing, as over a link too slow to
+/// carry anything, until the relay's log says the stream fell behind.
+/// The relay hands the link no more than its socket takes, so its events
+/// wait on the relay, for room, where it can drop them. The stream falls
+/// behind, and its Stream ended arrives while its credit still had room
+/// for another of the longest events that crossed: the relay held events
+/// back for room, not for credit. A relay that handed the link all its
+/// credit allows would send nearly the whole mebibyte first. The relay's
+/// wait never ends while nothing is read, so how fast the machine runs
+/// changes when the stream falls behind, never whether, nor what crossed
+/// before its end.
 #[test]
 fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     let config = relay_limits(json!({"deadlines": {"delivery_stall_ms": 2000}}));
@@ -414,7 +435,7 @@ fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     let slow = Reading {
         credit: 1_048_576,
         grants: true,
-        rate: Some(65_536),
+        stalls: true,
     };
     let (said, after) = stand_in(&hub, &relay, &flood, slow);
     let Some(RelayStream::Ended(ended)) = said.last() else {
@@ -424,9 +445,11 @@ fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
     let events = said
         .iter()
         .filter(|record| matches!(record, RelayStream::Event(_)));
-    let crossed: usize = events.map(RelayStream::length).sum();
+    let lengths: Vec<usize> = events.map(RelayStream::length).collect();
+    let crossed: usize = lengths.iter().sum();
+    let longest = lengths.iter().max().copied().unwrap_or_default();
     assert!(
-        crossed < slow.credit as usize,
+        crossed + longest <= slow.credit as usize,
         "{crossed} bytes after {after:?}"
     );
 
