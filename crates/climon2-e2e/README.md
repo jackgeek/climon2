@@ -140,8 +140,8 @@ refusal, whether a second load shared the first, every loaded file named like
 the client library, and its environment; the tests decide what is correct.
 Each host run is bounded; one that outlives its deadline is killed, reaped and
 failed. In archive mode the same tests load the exact archive's library, so
-the CI archive jobs exercise both macOS architectures' slices and the Linux
-library. The exported symbol set is a release check (`xtask`), not a
+the CI archive jobs exercise the arm64 macOS slice and the Linux library, and
+release qualification exercises both macOS slices. The exported symbol set is a release check (`xtask`), not a
 Library-layer test; the loader's Fault-layer cases are `climon2-platform`'s,
 except the macOS decoy found through `DYLD_LIBRARY_PATH` without the bootstrap.
 

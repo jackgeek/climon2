@@ -126,6 +126,7 @@ in the diagram above and are not repeated here.
 flowchart TB
     subgraph development["Development and test-only crates"]
         test_term["climon2-test-term"]
+        test_net["climon2-test-net"]
         link_peers["climon2-link-peers"]
         e2e["climon2-e2e"]
         fixtures["climon2-fixtures"]
@@ -141,6 +142,7 @@ flowchart TB
         daemon["climon2-daemon"]
         install["climon2-install"]
         tui["climon2-monitor-tui"]
+        monitor["climon2-monitor"]
         embed["climon2-embed"]
         relay["climon2-relay"]
         link["climon2-link"]
@@ -161,6 +163,9 @@ flowchart TB
     test_term --> platform
     test_term --> relay
     relay -.->|"dev, Unix"| test_term
+    test_term --> test_net
+    monitor -.->|"dev"| test_net
+    tui -.->|"dev"| test_net
     link_peers --> core
     link_peers --> embed
     link_peers --> link
@@ -200,6 +205,7 @@ flowchart TB
 | Crate | Purpose |
 | --- | --- |
 | `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. |
+| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |

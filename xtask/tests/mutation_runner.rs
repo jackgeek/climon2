@@ -129,15 +129,21 @@ impl Fixture {
         let mut command = Command::new(
             std::env::var_os("CLIMON2_QUALITY_PYTHON").unwrap_or_else(|| "python3".into()),
         );
+        // A gate runs these tests inside a mutation baseline, whose runner settings reach
+        // every test program: its stage timeouts, its programs' timeouts (#1174), its suite,
+        // its timings file and its test jobs. Only the settings a test gives may reach the
+        // runner it starts.
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("CLIMON2_") {
+                command.env_remove(name);
+            }
+        }
         command
             .arg(script)
             .args(arguments)
             .current_dir(directory)
             .env("CLIMON2_MUTATION_CARGO", self.root().join("cargo"))
             .env("MUTATION_RUNNER_JOURNAL", self.journal())
-            // A gate runs these tests as part of a mutation baseline, with its own measured
-            // timeouts exported; only the timeouts a test writes may reach the runner.
-            .env_remove("CLIMON2_MUTATION_STAGE_TIMEOUTS")
             .envs(self.environment.iter().cloned());
         command
     }
@@ -318,7 +324,7 @@ fn stages_run_their_test_programs_at_once_where_told_how_many() {
         assert_eq!(tested, stages, "{:?}", run.calls);
         for call in tests {
             assert!(call.contains(" --config target."), "{call}");
-            assert!(call.contains("record-test-program.sh"), "{call}");
+            assert!(call.contains("record-test-program.py"), "{call}");
         }
         for call in builds {
             assert!(!call.contains("--config"), "{call}");

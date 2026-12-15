@@ -41,9 +41,11 @@ workspace tests, `dist` or `install`:
 ## What CI runs
 
 On Linux, CI runs the full runtime tests, real-terminal tests and tests of the
-packaged build. It runs them on both macOS architectures too, but only while
+packaged build. It runs them on macOS arm64 (`macos-15`) too, but only while
 the repository variable `CLIMON2_MACOS_TESTS` is `on`. Otherwise macOS only
-builds its release archive. Windows runs only the tests that do not depend on
+builds its release archive. No pull request job runs on Intel macOS; only
+[release qualification](distribution.md#release-qualification) and the
+Measure workflow do. Windows runs only the tests that do not depend on
 a platform.
 
 Three agreed documents describe Windows support to come:

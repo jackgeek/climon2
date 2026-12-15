@@ -13,7 +13,10 @@ and main doesn't show what open branches hold.
    - Integration branches it merges into on green: merge-bases.txt (one per line; re-read every pass, no restart needed). Now: feature/monitor-ui-redo, feature/quantum-ready (quantum session). transport-plugins session will send its branch name — add it.
    - PRs into main merge only if listed in merge-main.txt. OWNER 2026-12-13: "You don't need to ask" — list my own finished, reviewed main PRs (ready-queue tickets) without asking.
    - Cancelled jobs are left alone (owner 2026-12-12, PR #957): reported, never rerun.
-2. **Cron.** The owner's 90-minute merge-loop check cron belongs to the old session; recreate it if the owner wants it.
+2. **Cron.** Cron jobs are session-only, so the old session's die with it. Recreate the 90-minute check at once, without asking, as two CronCreate jobs that alternate: `17 0-23/3 * * *` and `47 1-23/3 * * *`. Give both the same prompt:
+   > Coordinator 90-minute check (see COORDINATOR.md "Cron"): confirm the merge loop is running and read the tail of merge-loop.log; handle any new failures, conflicts or reported PRs; check the open main PRs; start implementers for ready-for-agent tickets without PRs (keep two running); append a dated line to ~/.cache/climon2-coord/state.md. Tell the owner only about decisions, failures you can't fix, and the end.
+
+   If an old session started the merge loop, it won't notify you when the loop exits. Start a background watcher, `while kill -0 <pid>; do sleep 60; done`, so you're woken when it does.
 3. **Start the frontier** (below) without asking.
 
 ## Goal and priorities

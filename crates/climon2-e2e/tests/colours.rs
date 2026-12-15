@@ -21,7 +21,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Package, TIMEOUT};
+use support::{Package, TIMEOUT, selected};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -142,25 +142,6 @@ fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
         );
         thread::sleep(Duration::from_millis(10));
     }
-}
-
-/// Waits until the monitor on `terminal` has selected one of the sessions
-/// titled in `titles`, whose title then starts its top row. Initial
-/// selection takes the first session to connect with a known, not final
-/// status, which is any of them on a slow host (#1087).
-fn selected(terminal: &Terminal, titles: &[&str]) {
-    until(
-        terminal,
-        &format!("one of {titles:?} selected"),
-        |terminal| {
-            let screen = terminal.screen();
-            let first = screen
-                .lines()
-                .next()
-                .and_then(|line| line.split_whitespace().next());
-            first.is_some_and(|title| titles.contains(&title))
-        },
-    );
 }
 
 /// Whether the label `status` at `row`, `column` of `terminal` is drawn as

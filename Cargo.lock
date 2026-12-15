@@ -67,6 +67,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
+
+[[package]]
 name = "arrayvec"
 version = "0.7.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -397,6 +403,7 @@ dependencies = [
  "climon2-embed",
  "climon2-link",
  "climon2-platform",
+ "climon2-test-net",
  "climon2-vt",
  "fuzzy-matcher",
  "libc",
@@ -418,6 +425,7 @@ dependencies = [
  "climon2-monitor",
  "climon2-monitor-tui",
  "climon2-platform",
+ "climon2-test-net",
  "climon2-vt",
  "libc",
  "ratatui",
@@ -483,6 +491,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "climon2-test-net"
+version = "0.1.0-rc.1"
+dependencies = [
+ "socket2",
+]
+
+[[package]]
 name = "climon2-test-term"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -495,6 +510,7 @@ dependencies = [
  "climon2-monitor-tui",
  "climon2-platform",
  "climon2-relay",
+ "climon2-test-net",
  "nix 0.31.3",
  "portable-pty",
  "serde_json",
@@ -1591,6 +1607,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "saphyr-parser"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8af5472a0fd13242ab1e30a2ae6290d5b875a095dd17b21c26d01d556cf766bd"
+dependencies = [
+ "arraydeque",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2367,6 +2393,7 @@ dependencies = [
  "libc",
  "proc-macro2",
  "quote",
+ "saphyr-parser",
  "serde",
  "serde_json",
  "sha2 0.10.9",

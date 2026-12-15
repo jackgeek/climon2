@@ -57,6 +57,21 @@ pub fn names(top: &str, label: &str) -> bool {
     top.starts_with(label) || remote
 }
 
+/// Waits until the monitor on `terminal` has selected one of the sessions
+/// titled in `titles`, whose title then starts its top row, and returns
+/// that title. Initial selection takes the first eligible row once
+/// collection ends (spec #73, "Initial selection"), and which of several
+/// sessions that is depends on when each one's client connects and its
+/// status arrives, so on a slow host it can be any of them (#1087, #1090).
+#[allow(dead_code)]
+pub fn selected(terminal: &Terminal, titles: &[&str]) -> String {
+    climon2_test_term::give_up::wait_for(&format!("one of {titles:?} selected"), || {
+        let screen = terminal.screen();
+        let first = screen.lines().next()?.split_whitespace().next()?;
+        titles.contains(&first).then(|| first.to_owned())
+    })
+}
+
 /// The palette's hint in Direct mode, on the right of the status bar.
 #[allow(dead_code)]
 pub const PALETTE_HINT: &str = "Ctrl+P: commands";

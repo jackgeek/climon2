@@ -2289,4 +2289,5 @@ else could receive the rest, and a reconnect replays none of it),
 `discovery.stall_ms` and mandatory identity exhaustion's coordinated failure
 (#120's open questions; #118's fail-stop does not cover the latter), new clients of a loaded
 release during a stalled load on glibc (#120's open question), and the universal archive's runtime on both architectures, which
-only CI's `dist` and `archive` jobs build and execute.
+only CI builds (`dist`) and executes (`archive` on arm64, release
+qualification on both).
