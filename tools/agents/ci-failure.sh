@@ -57,11 +57,11 @@ done < <(gh api "$api/runs?head_sha=$sha&per_page=100" -q '.workflow_runs[]|[.id
 # The workflows this pull request's files start (check.yml's pull_request path
 # filter; docs.yml has none). GitHub can list some of a head's runs before it
 # lists them all, so a run that is not listed yet must not read as green.
-files=$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/files?per_page=100" -q '.[].filename')
+files=$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/files?per_page=100" -q '.[]|.filename, (.previous_filename // empty)')
 [ -n "$files" ] || { echo "#$pr: cannot read the changed files"; exit 3; }
 missing=""
-tested_md='^(docs/for-humans/protocol/.*|docs/for-humans/guide/(commands|configuration)|docs/for-humans/behaviour/monitor(-link)?/acceptance|docs/for-humans/windows/qualification|crates/[^/]+/README|AGENTS)\.md$'
-if grep -vE '\.md$|^LICENSE$' <<< "$files" | grep -q . || grep -qE "$tested_md" <<< "$files"; then
+checks=$(python3 "$here/../quality_paths.py" --checks <<< "$files") || exit 3
+if [ "$checks" = true ]; then
   [ -n "${latest[Checks]:-}" ] || missing+=" Checks"
 fi
 [ -n "${latest[Docs]:-}" ] || missing+=" Docs"

@@ -7,6 +7,9 @@
 
 use std::{fs, path::Path};
 
+#[path = "workflows/unix.rs"]
+mod unix;
+
 fn workflow(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../.github/workflows")
@@ -238,12 +241,9 @@ fn the_platforms_job_asks_the_platforms_script() {
             .starts_with("needs.platforms.outputs.macos != 'off' && "),
     );
     let linux = "'[\"ubuntu-24.04\"]'";
-    let linux_dist = "'[{\"runner\": \"ubuntu-24.04\", \"platform\": \"linux-x86_64-gnu\"}]'";
     for (name, key, platform, only) in [
         ("macos", "runner", "macos", linux),
         ("neutral", "os", "windows", linux),
-        ("dist", "include", "macos", linux_dist),
-        ("archive", "include", "macos", linux_dist),
     ] {
         let lines = job(&check, name);
         let at = lines
@@ -847,14 +847,16 @@ fn only_a_push_to_main_looks_for_a_passed_run_of_its_tree_on_a_hosted_runner() {
     let quality = workflow("quality.yml");
     let prior = job(&quality, "prior");
     for line in [
-        "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        "    needs: base",
+        "    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.base.outputs.gates != ''",
         "    runs-on: ubuntu-24.04",
         "    continue-on-error: true",
         "      actions: read",
         "      run: ${{ steps.find.outputs.run }}",
         "          GH_TOKEN: ${{ github.token }}",
         "          OWN_RUNNERS: ${{ vars.CLIMON2_OWN_RUNNERS }}",
-        "        run: python3 tools/quality-prior-run.py --repo \"$GITHUB_REPOSITORY\" --tree \"$(git rev-parse \"$GITHUB_SHA^{tree}\")\" --commit \"$GITHUB_SHA\" --own-runners \"$OWN_RUNNERS\"",
+        "          GATES: ${{ needs.base.outputs.gates }}",
+        "        run: python3 tools/quality-prior-run.py --repo \"$GITHUB_REPOSITORY\" --tree \"$(git rev-parse \"$GITHUB_SHA^{tree}\")\" --commit \"$GITHUB_SHA\" --own-runners \"$OWN_RUNNERS\" --gates \"$GATES\"",
     ] {
         assert!(prior.contains(&line), "{line}: {prior:#?}");
     }
@@ -968,11 +970,10 @@ fn the_base_job_asks_the_scope_script() {
 #[test]
 fn the_look_up_requires_every_gate_by_its_job_name() {
     let quality = workflow("quality.yml");
-    let script = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/quality-prior-run.py"),
-    )
-    .unwrap()
-    .replace("\r\n", "\n");
+    let script =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/quality_paths.py"))
+            .unwrap()
+            .replace("\r\n", "\n");
     for name in ["linux", "windows", "macos"] {
         let title = job(&quality, name)[0]
             .strip_prefix("    name: ")
@@ -982,125 +983,4 @@ fn the_look_up_requires_every_gate_by_its_job_name() {
             "{title} missing from GATES"
         );
     }
-}
-
-/// The repository file at `path`, relative to the workspace root.
-fn repo_file(path: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
-    fs::read_to_string(path)
-        .expect("read repository file")
-        .replace("\r\n", "\n")
-}
-
-/// macOS takes ShellCheck from its pinned official release archive, checked
-/// against the pinned SHA-256, never from Homebrew: Homebrew has no Intel
-/// bottle and built GHC from source there (#1128). Linux keeps apt.
-#[test]
-fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
-    for (file, jobs) in [
-        ("check.yml", &["macos", "quality"][..]),
-        ("release.yml", &["qualify"][..]),
-    ] {
-        let text = workflow(file);
-        assert!(!text.contains("brew install shellcheck"), "{file}");
-        for name in jobs {
-            let lines = job(&text, name);
-            let step = lines
-                .iter()
-                .position(|line| line.trim() == "uses: ./.github/actions/shellcheck")
-                .unwrap_or_else(|| panic!("{file} {name}: no pinned ShellCheck step"));
-            assert!(
-                lines[..step]
-                    .iter()
-                    .any(|line| line.contains("apt-get install -y clang libclang-dev shellcheck"))
-                    == (*name != "quality"),
-                "{file} {name}: Linux keeps apt"
-            );
-        }
-    }
-
-    let pin = repo_file("pins/shellcheck.txt");
-    let fields: Vec<Vec<&str>> = pin
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
-        .map(|line| line.split_whitespace().collect())
-        .collect();
-    assert_eq!(fields[0][0], "version");
-    for (row, arch) in fields[1..].iter().zip(["darwin.x86_64", "darwin.aarch64"]) {
-        assert_eq!(row[0], arch);
-        assert_eq!(row[1].len(), 64, "{arch}: a SHA-256 in hex");
-        assert!(
-            row[1]
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        );
-    }
-    assert_eq!(fields.len(), 3, "{pin}");
-
-    let action = repo_file(".github/actions/shellcheck/action.yml");
-    for needle in [
-        "pins/shellcheck.txt",
-        "https://github.com/koalaman/shellcheck/releases/download/v$version/$name",
-        "shasum -a 256 \"$dir/$name\"",
-        "if [[ \"$actual\" != \"$sha256\" ]]; then",
-        "echo \"$bin\" >> \"$GITHUB_PATH\"",
-    ] {
-        assert!(action.contains(needle), "action lacks {needle}");
-    }
-    let verify = action.find("if [[ \"$actual\" != \"$sha256\" ]]").unwrap();
-    let extract = action.find("tar -xJf").expect("extracts the archive");
-    assert!(
-        verify < extract,
-        "the hash is checked before the archive is opened"
-    );
-}
-
-/// Pull request checks run macOS on arm64 only (owner decision, #1133): the
-/// Intel legs cost too much for what they found. Release qualification and
-/// the Measure workflow keep `macos-15-intel`, which is what proves the
-/// universal binary on Intel.
-#[test]
-fn pull_request_checks_run_macos_on_arm64_only() {
-    let check = workflow("check.yml");
-    assert!(!check.contains("macos-15-intel"), "check.yml names Intel");
-    let tests = job(&check, "macos");
-    assert!(
-        tests
-            .iter()
-            .any(|line| line.contains(r#"'["macos-15", "ubuntu-24.04"]'"#)),
-        "{tests:#?}"
-    );
-    let archive = job(&check, "archive");
-    assert!(
-        archive.iter().any(|line| line.contains(
-            r#"'[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]'"#
-        )),
-        "{archive:#?}"
-    );
-}
-
-/// The hosted Apple-silicon macOS-only CRAP and mutation job runs for
-/// release qualification only: release.yml calls check.yml with
-/// `mutate_all`. Pull requests and pushes qualify macOS-only source on the
-/// owner's MacBook (quality.yml), so they do not wait on hosted macOS
-/// capacity for it.
-#[test]
-fn the_hosted_macos_quality_job_runs_for_release_qualification_only() {
-    let check = workflow("check.yml");
-    assert!(
-        condition(&job(&check, "quality")).ends_with(" && inputs.mutate_all == true"),
-        "{:#?}",
-        job(&check, "quality")
-    );
-    let quality = workflow("quality.yml");
-    assert!(
-        quality.contains("    name: macOS-only CRAP and mutation / own hardware"),
-        "the MacBook gate still qualifies macOS-only source"
-    );
-    let release = workflow("release.yml");
-    assert!(
-        release.contains(
-            "    uses: ./.github/workflows/check.yml\n    with:\n      mutate_all: true\n"
-        )
-    );
 }

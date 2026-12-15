@@ -14,7 +14,18 @@ make_fake_gh() { # <dir>
 args="$*"
 fix() { cat "$FIX/$1" 2>/dev/null; }
 case $args in
+  "pr view"*"--json state "*) if [ -e "$FIX/merged" ]; then echo MERGED; else echo OPEN; fi ;;
+  "pr view"*"--json baseRefName "*) echo main ;;
+  "pr view"*"--json headRefOid "*) fix head ;;
+  "pr view"*"--json mergeable "*) echo MERGEABLE ;;
+  "pr view"*"--json headRefName "*) echo topic ;;
+  "pr view"*"--json title "*|"pr view"*"--json body "*) echo Change ;;
   "pr view"*) fix pr ;;
+  "pr list"*) ;;
+  "pr merge"*) printf '%s\n' "$args" > "$FIX/merged" ;;
+  "repo view"*) echo owner/repo ;;
+  *"/pulls/1033") fix pull ;;
+  *"/statuses?per_page=100") fix statuses ;;
   *"/pulls/"*"/files"*) fix files ;;
   *"runs?head_sha="*) fix runs ;;
   *"/runs/"*"/jobs"*) [[ $args =~ runs/([0-9]+)/jobs ]] && fix "jobs-${BASH_REMATCH[1]}" ;;
@@ -74,6 +85,32 @@ run_script "$d"
 check "capacity notice on a job that never ran: exits 2" $(( code != 2 )) "exit $code"
 check "capacity notice on a job that never ran: infra" "$(grep -q '^infra: macos-15 / bash 5 (run 1, job 11): Due to capacity' <<< "$out"; echo $?)" "not reported as infra"
 check "capacity notice on a job that never ran: would rerun" "$(grep -q 'would run: gh run rerun 1 --failed' <<< "$out"; echo $?)" "no rerun"
+rm -rf "$d"
+
+# An allowlisted main PR still needs the publisher's answer on the current pair.
+d=$(setup)
+head=1111111111111111111111111111111111111111
+base=2222222222222222222222222222222222222222
+echo 1033 > "$d/coord/merge-main.txt"
+echo "$head" > "$d/fix/head"
+printf '%s\tOPEN\t2026-12-13T00:00:00Z\n' "$head" > "$d/fix/pr"
+printf '11\tcompleted\tsuccess\tTests\n' > "$d/fix/jobs-1"
+printf '{"number":1033,"state":"open","head":{"sha":"%s"},"base":{"ref":"main","sha":"%s"}}' "$head" "$base" > "$d/fix/pull"
+land() {
+  out=$(FIX="$d/fix" CLIMON2_COORD_DIR="$d/coord" PATH="$d/bin:$PATH" "$here/../land.sh" --once 1033 2>&1)
+  code=$?
+}
+echo '[]' > "$d/fix/statuses"
+land
+check "no readiness status, still pending" "$((code != 3))" "exit $code"
+if [ -e "$d/fix/merged" ]; then check "no readiness status, no merge" 1 "unexpected merge"; fi
+printf '[{"context":"climon2/merge-ready","state":"success","creator":{"login":"github-actions[bot]"},"description":"PR #1033 passed against main %s"}]' "$base" > "$d/fix/statuses"
+land
+check "a green merge pins the tested head" "$(grep -q -- "--match-head-commit $head" "$d/fix/merged"; echo $?)" "missing head"
+echo '[{"context":"climon2/merge-ready","state":"pending"}]' > "$d/fix/statuses"
+out=$(FIX="$d/fix" PATH="$d/bin:$PATH" python3 "$here/../../merge-ready.py" activate --repo owner/repo --pr 1033 --apply 2>&1)
+code=$?
+check "activation waits for an actual successful status" "$((code != 3))" "exit $code"
 rm -rf "$d"
 
 if [ "$failures" -ne 0 ]; then echo "$failures failed"; exit 1; fi
