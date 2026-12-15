@@ -46,7 +46,7 @@ crates/climon2-daemon/src/pty.rs real-time 3
 crates/climon2-daemon/src/session.rs real-time 2
 crates/climon2-daemon/src/session/command.rs real-time 6
 crates/climon2-daemon/src/session/delivery.rs real-time 1
-crates/climon2-daemon/tests/lifecycle.rs real-time 57
+crates/climon2-daemon/tests/lifecycle.rs real-time 46
 crates/climon2-daemon/tests/revision1/ending.rs real-time 10
 crates/climon2-daemon/tests/revision1/interactive.rs real-time 1
 crates/climon2-daemon/tests/revision1/limits.rs real-time 9
