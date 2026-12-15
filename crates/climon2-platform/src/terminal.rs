@@ -497,12 +497,17 @@ mod unix {
         /// The next byte typed, a hang-up, or the status `128 + signal`.
         pub fn read_input(&mut self) -> io::Result<Input> {
             loop {
-                if let Some(signal) = received() {
-                    return Ok(Input::Ended(128 + signal));
-                }
-                if let Some(input) = self.wait_key()? {
+                if let Some(input) = self.look()? {
                     return Ok(input);
                 }
+            }
+        }
+
+        /// The status of a recorded signal, else what comes within one poll.
+        fn look(&mut self) -> io::Result<Option<Input>> {
+            match received() {
+                Some(signal) => Ok(Some(Input::Ended(128 + signal))),
+                None => self.wait_key(),
             }
         }
 
@@ -618,7 +623,33 @@ mod unix {
 
     #[cfg(test)]
     mod tests {
+        use super::{File, FromRawFd, Input, Prompt, Write};
         use std::io;
+
+        /// #139: a prompt nobody answers looks at its signals again after each
+        /// poll, and still reads a key typed later. Nothing is typed until the
+        /// poll has ended empty, so a slow machine only makes it longer (#1189).
+        #[test]
+        fn a_prompts_poll_ends_with_nothing_typed_and_a_later_key_is_read() {
+            let (mut master, slave) = pty();
+            let mut prompt = Prompt::new(slave.try_clone().unwrap(), slave).unwrap();
+            assert_eq!(prompt.look().unwrap(), None);
+            master.write_all(b"y").unwrap();
+            assert_eq!(prompt.read_input().unwrap(), Input::Key(b'y'));
+        }
+
+        fn pty() -> (File, File) {
+            let (mut master, mut slave) = (-1, -1);
+            let _allocation = crate::pty::allocation().unwrap();
+            let null = std::ptr::null_mut();
+            // SAFETY: openpty writes both descriptors, which are then owned
+            // by the files alone; it accepts null for the rest.
+            unsafe {
+                let opened = libc::openpty(&mut master, &mut slave, null, null.cast(), null.cast());
+                assert_eq!(opened, 0, "{}", io::Error::last_os_error());
+                (File::from_raw_fd(master), File::from_raw_fd(slave))
+            }
+        }
 
         /// EXT-03 (Monitor layer): a terminal read failing with EIO, as Linux
         /// fails it while hanging a terminal up, is a hang-up; any other
