@@ -485,17 +485,16 @@ jobs:
           exit "$status"
   quality:
     name: macOS-only CRAP and mutation
-    # A draft feature/* -> main integration PR re-qualifies every macOS change
-    # since main on each update, though each ticket PR already qualified its
-    # own. Run it once the integration PR is marked ready, and on every update after.
+    # Releases only (release.yml calls this workflow with mutate_all). Pull
+    # requests and pushes gate macOS-only source on the owner's MacBook
+    # instead (quality.yml, "macOS-only CRAP and mutation / own hardware"):
+    # this hosted arm64 job queued for hours behind GitHub's hosted macOS
+    # capacity on every pull request.
     needs: platforms
     if: >-
       needs.platforms.outputs.macos != 'off'
       && vars.CLIMON2_MACOS_TESTS == 'on'
-      && !(github.event_name == 'pull_request'
-        && github.event.pull_request.draft
-        && github.base_ref == 'main'
-        && startsWith(github.head_ref, 'feature/'))
+      && inputs.mutate_all == true
     runs-on: macos-15
     env:
       CARGO_TARGET_DIR: target/quality-run

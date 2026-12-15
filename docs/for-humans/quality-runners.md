@@ -242,7 +242,9 @@ older or equal `main`.
 
 Release qualification does not use these machines. It still runs on
 GitHub-hosted runners, from `check.yml`, so its evidence records name a
-known image.
+known image. Its hosted Apple-silicon macOS-only CRAP and mutation job runs
+for release qualification only: pull requests and pushes rely on the MacBook
+for macOS-only source.
 
 The Mac is an Intel machine, while GitHub's macOS gate runs on Apple silicon.
 macOS-only source that differs by architecture is qualified here on x86-64
