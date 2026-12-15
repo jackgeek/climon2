@@ -227,16 +227,12 @@ fn each_chosen_slice_is_its_own_call_one_at_a_time() {
     }
 }
 
-/// tools/quality_paths.py, which quality-full-run.py and quality-prior-run.py
-/// share, knows which pushes run quality.yml by that workflow's `paths` filter;
-/// if the filter changes, the module must change with it.
+/// A documentation push can finish a branch that also changed code. The
+/// selector needs to see that head, not just the preceding push.
 #[test]
-fn the_gate_paths_the_script_knows_are_quality_ymls() {
+fn every_pushed_head_reaches_the_hosted_selector() {
     let quality = workflow("quality.yml");
-    assert!(quality.contains(
-        "    paths:\n      - \"**\"\n      - \"!**/*.md\"\n      - \"!LICENSE\"\n      \
-         - \"docs/for-humans/protocol/**/*.md\"\n  workflow_dispatch:\n"
-    ));
+    assert!(quality.contains("  push:\n    branches: [\"**\"]\n  workflow_dispatch:"));
 }
 
 /// A slice never holds a machine a gate or an earlier slice is waiting for.

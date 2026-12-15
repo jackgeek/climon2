@@ -999,56 +999,13 @@ fn shipped_sources(root: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
-    match path.to_str() {
-        Some("crates/climon2-platform/src/process/linux.rs")
-        | Some("crates/climon2-platform/src/origin/linux.rs")
-        | Some("crates/climon2-platform/src/peer/linux.rs")
-        | Some("crates/climon2-platform/src/runtime/linux.rs")
-        | Some("crates/climon2-platform/src/library/linux.rs")
-        | Some("crates/climon2-platform/src/notifier/linux.rs")
-        | Some("crates/climon2-platform/src/connection/linux.rs")
-        | Some("crates/climon2-install/src/platform/linux.rs")
-        | Some("crates/climon2-client/src/library/linux.rs") => Some("linux"),
-        Some("crates/climon2-platform/src/process/macos.rs")
-        | Some("crates/climon2-platform/src/origin/macos.rs")
-        | Some("crates/climon2-platform/src/peer/macos.rs")
-        | Some("crates/climon2-platform/src/runtime/macos.rs")
-        | Some("crates/climon2-platform/src/library/macos.rs")
-        | Some("crates/climon2-platform/src/notifier/macos.rs")
-        | Some("crates/climon2-platform/src/connection/macos.rs")
-        | Some("crates/climon2-platform/src/link_socket/macos.rs")
-        | Some("crates/climon2-install/src/platform/macos.rs") => Some("macos"),
-        Some("crates/climon2-platform/src/home/windows.rs")
-        | Some("crates/climon2-platform/src/private/windows.rs")
-        | Some("crates/climon2-platform/src/key_storage/windows.rs")
-        | Some("crates/climon2-platform/src/link_socket/windows.rs")
-        | Some("crates/climon2-platform/src/home_lock/windows.rs")
-        | Some("crates/climon2-platform/src/host_name/windows.rs")
-        | Some("crates/climon2-launcher/src/handoff/windows.rs")
-        | Some("crates/climon2-cli/src/windows.rs")
-        | Some("crates/climon2-platform/src/process/windows.rs")
-        | Some("crates/climon2-platform/src/origin/windows.rs")
-        | Some("crates/climon2-platform/src/runtime/windows.rs")
-        | Some("crates/climon2-platform/src/waiting/windows.rs")
-        | Some("crates/climon2-platform/src/presentation/windows.rs")
-        | Some("crates/climon2-platform/src/peer/windows.rs")
-        | Some("crates/climon2-platform/src/terminal/windows.rs")
-        | Some("crates/climon2-platform/src/logging/windows.rs")
-        | Some("crates/climon2-platform/src/daemon/windows.rs")
-        | Some("crates/climon2-platform/src/pty/windows.rs")
-        | Some("crates/climon2-platform/src/command/windows.rs")
-        | Some("crates/climon2-daemon/src/pty/windows.rs")
-        | Some("crates/climon2-platform/src/library/windows.rs")
-        | Some("crates/climon2-platform/src/notifier/windows.rs")
-        | Some("crates/climon2-platform/src/connection/windows.rs")
-        | Some("crates/climon2-platform/src/native_path/windows.rs")
-        | Some("crates/climon2-platform/src/handoff/windows.rs")
-        | Some("crates/climon2-platform/src/handover/windows.rs")
-        | Some("crates/climon2-install/src/windows.rs")
-        | Some("crates/climon2-install/src/user_path/windows.rs")
-        | Some("crates/climon2-relay/src/windows.rs") => Some("windows"),
-        _ => None,
-    }
+    // The hosted selector reads this same registry before requesting a native runner.
+    include_str!("native-sources.txt").lines().find_map(|line| {
+        let (os, file) = line
+            .split_once(' ')
+            .expect("OS and path in native-sources.txt");
+        (path == Path::new(file)).then_some(os)
+    })
 }
 
 fn native_source_is_active(path: &Path) -> bool {
