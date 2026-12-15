@@ -22,6 +22,8 @@ climon2-link-peers = { path = "../climon2-link-peers" }
 # Only so that Cargo builds the second-release fixture's library (#97).
 climon2-second-release = { path = "../climon2-second-release" }
 climon2-test-term = { path = "../climon2-test-term" }
+# Only to read the times the relay stamps on its log (#1158).
+time = { workspace = true, features = ["parsing"] }
 libc = "0.2.191"
 nix = { version = "0.31", features = ["fs", "signal", "process", "user"] }
 portable-pty = { version = "0.9.0", default-features = false }

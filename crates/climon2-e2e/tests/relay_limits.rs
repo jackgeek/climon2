@@ -13,6 +13,7 @@ use climon2_link::{
     OpenStream, PublicKey, Randomness, RelayRecord, RelayStream, Revisions, StaticKey, Time,
     client, drive,
 };
+use climon2_test_term::give_up;
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -30,6 +31,7 @@ use support::{
     Package, TIMEOUT, kill_session,
     pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, rename, rows},
 };
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const MIB: u64 = 1 << 20;
 /// What the installed release's client library is qualified to need: a
@@ -60,15 +62,15 @@ fn logged(package: &Package, role: &str) -> String {
     logs.map(|path| fs::read_to_string(path).unwrap()).collect()
 }
 
-/// Waits until `package`'s relay log holds `text`, and gives how long
-/// that took from `since`.
-fn logged_by(package: &Package, text: &str, since: Instant) -> Duration {
-    let deadline = Instant::now() + TIMEOUT;
-    while !logged(package, "relay-").contains(text) {
-        assert!(Instant::now() < deadline, "{text} never logged");
-        thread::sleep(Duration::from_millis(10));
-    }
-    since.elapsed()
+/// When `package`'s relay logged its last line holding `text`, waiting
+/// until it has logged one: the time the relay stamped on that line.
+fn logged_at(package: &Package, text: &str) -> OffsetDateTime {
+    give_up::wait_for(text, || {
+        let log = logged(package, "relay-");
+        let line = log.lines().rfind(|line| line.contains(text))?;
+        let stamp = line.split_whitespace().next()?;
+        Some(OffsetDateTime::parse(stamp, &Rfc3339).unwrap())
+    })
 }
 
 /// The process ID of the daemon of `package`'s session `id`.
@@ -543,6 +545,16 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
     hub.assert_clean();
 }
 
+/// LOSS-03's `deadlines.leave_ms`: long enough that the other session's
+/// Leave, which waits for nothing, is done well within it.
+const LEAVE_MS: u32 = 8000;
+/// LOSS-03's other deadlines that can end the stopped daemon's stream,
+/// well past its Leave deadline so that only that one can: a command the
+/// hub monitor sent just before the link was lost (`operation_ms`), a
+/// restoration still open (`restoration_stall_ms`) and events waiting for
+/// room (`delivery_stall_ms`) are 5 s by default.
+const LATER_MS: u32 = 60_000;
+
 /// LOSS-03 at the Relay and Fault layers (L5, LM11): the link is lost
 /// while one session daemon is stopped and so never accepts the relay's
 /// Leave.
@@ -551,7 +563,12 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
 /// delayed by it.
 #[test]
 fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
-    let config = relay_limits(json!({"deadlines": {"leave_ms": 3000}}));
+    let config = relay_limits(json!({"deadlines": {
+        "leave_ms": LEAVE_MS,
+        "operation_ms": LATER_MS,
+        "restoration_stall_ms": LATER_MS,
+        "delivery_stall_ms": LATER_MS,
+    }}));
     let mut relay = RelayHome::start_configured(&config);
     let stuck = kept(&relay.package, &["/bin/sleep", "120"]);
     let hub = Package::new();
@@ -569,13 +586,24 @@ fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
     kill(paused, Signal::SIGSTOP).unwrap();
     // The link ends as a lost link does: the hub monitor is killed.
     kill(monitor_process(&hub), Signal::SIGKILL).unwrap();
-    let left = Instant::now();
     drop(monitor);
+    // Every time below is one the relay stamped on its log, so none
+    // depends on how fast this machine runs the test.
     let ended = |session: &str| format!("session stream ended session={session}");
-    let answered = logged_by(&relay.package, &ended(relay.session()), left);
-    assert!(answered < Duration::from_millis(2500), "{answered:?}");
-    let gave_up = logged_by(&relay.package, &ended(&stuck), left);
-    assert!(gave_up >= Duration::from_millis(3000), "{gave_up:?}");
+    let gave_up = logged_at(&relay.package, &ended(&stuck));
+    // The relay logs the link lost before it asks any client to leave, so
+    // its wait for the Leave starts after this line. No link comes after
+    // the hub monitor's, so the last such line is its link's.
+    let lost = logged_at(&relay.package, "relay link lost");
+    let waited = gave_up - lost;
+    assert!(
+        waited >= time::Duration::milliseconds(LEAVE_MS.into()),
+        "{waited}"
+    );
+    // Not delayed: the other session's Leave was done before the relay gave
+    // up on the stopped daemon.
+    let answered = logged_at(&relay.package, &ended(relay.session()));
+    assert!(answered < gave_up, "{answered} {gave_up}");
     kill(paused, Signal::SIGCONT).unwrap();
 
     kill_session(&relay.package, &stuck);
