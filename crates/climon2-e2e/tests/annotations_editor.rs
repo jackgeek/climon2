@@ -44,7 +44,7 @@ fn session(package: &Package, title: &str) {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & p=; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
          echo \"$s\" >> \"$HOME/{title}.sizes\"; p=$s; fi; sleep 0.05; done"
     );
@@ -355,7 +355,7 @@ fn ann_08_an_ended_session_is_read_only() {
     let package = Package::new();
     configure(&package);
     let script = "printf '\\033]2;ended\\007'; \
-                  until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do sleep 0.05; done";
+                  until [ -e \"$HOME/finish\" ]; do sleep 0.05; done";
     let args = ["exec", "--detached", "/bin/bash", "-c", script];
     let output = scripted_to(&package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");

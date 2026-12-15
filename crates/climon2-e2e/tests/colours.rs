@@ -71,14 +71,14 @@ fn without_introduction(package: &Package) {
 }
 
 /// A detached session titled `name` that runs `then` once `$HOME/<name>.1`
-/// exists, and otherwise waits for `$HOME/finish`, giving up after two
-/// minutes; returns its session ID.
+/// exists, and otherwise waits for `$HOME/finish`, however long that
+/// takes; returns its session ID.
 fn kept(package: &Package, name: &str, before: &str, then: &str) -> String {
     let script = format!(
         "printf '\\033]2;{name}\\007'; {before}\n\
-         until [ -e \"$HOME/{name}.1\" ] || [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; \
+         until [ -e \"$HOME/{name}.1\" ] || [ -e \"$HOME/finish\" ]; \
          do sleep 0.05; done; {then}\n\
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
+         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done"
     );
     let output = support::scripted(
         package,

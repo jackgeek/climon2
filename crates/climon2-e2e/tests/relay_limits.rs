@@ -398,15 +398,14 @@ fn stand_in(
     (said, asked.expect("the stream was asked for").elapsed())
 }
 
-/// A kept session of `relay`'s that writes about 1.3 MB a second for
-/// two minutes.
+/// A kept session of `relay`'s that writes about 1.3 MB a second until killed.
 fn flooding(relay: &RelayHome) -> String {
     kept(
         &relay.package,
         &[
             "/bin/bash",
             "-c",
-            "until [ \"$SECONDS\" -ge 120 ]; do head -c 65536 /dev/zero | tr '\\0' x; sleep 0.05; done",
+            "while true; do head -c 65536 /dev/zero | tr '\\0' x; sleep 0.05; done",
         ],
     )
 }

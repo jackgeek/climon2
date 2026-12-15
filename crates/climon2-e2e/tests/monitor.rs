@@ -1566,8 +1566,8 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
 }
 
 /// A kept session running `script` in bash: its full session ID. Each
-/// script holds until `$HOME/<finish>` exists, giving up after two minutes,
-/// so a failed test leaves nothing running for long. Its daemon reads the
+/// script holds until `$HOME/<finish>` exists, however long that takes; a
+/// failed test's `Package` ends what it left. Its daemon reads the
 /// status clock [`clock`] gives it. A release archive's daemon has no clock
 /// hook, so there it is given none and reads the real clock ([`settled`]).
 fn kept(package: &Package, script: &str, finish: &str) -> String {
@@ -1605,9 +1605,7 @@ fn clock(package: &Package, millis: Option<u64>) -> PathBuf {
 /// [`kept`], with the daemon reading its status clock from `clock`,
 /// if one is given.
 fn kept_on(package: &Package, script: &str, finish: &str, clock: Option<&Path>) -> String {
-    let script = format!(
-        "{script}\nuntil [ -e \"$HOME/{finish}\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
-    );
+    let script = format!("{script}\nuntil [ -e \"$HOME/{finish}\" ]; do sleep 0.05; done");
     let mut hooks = Vec::new();
     if let Some(clock) = clock {
         hooks.push(("CLIMON2_DAEMON_CLOCK", clock));
@@ -2606,9 +2604,7 @@ fn quiet_hold(title: &str) -> String {
 /// Bash that sets its session's title to `title`, then holds as
 /// [`kept`]'s scripts do.
 fn titled_hold(title: &str) -> String {
-    format!(
-        "printf '\\033]2;{title}\\007'; until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
-    )
+    format!("printf '\\033]2;{title}\\007'; until [ -e \"$HOME/finish\" ]; do sleep 0.05; done")
 }
 
 /// The listed session whose arguments contain `text`.
@@ -3440,7 +3436,7 @@ fn cursor_at(terminal: &Terminal, row: usize, column: usize) {
 fn sized(title: &str) -> String {
     format!(
         "printf '\\033]2;{title}\\007'; p=; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          q=; [ -e \"$HOME/{title}.probe\" ] && q=1; \
          s=$(stty size); if [ \"$s\" != \"$p\" ]; then echo \"$s\" >> \"$HOME/{title}.sizes\"; p=$s; fi; \
          [ -n \"$q\" ] && mv \"$HOME/{title}.probe\" \"$HOME/{title}.probed\"; \
@@ -3488,7 +3484,7 @@ fn sized_to(package: &Package, title: &str, expected: &[&str]) {
 fn the_initial_selection_is_acquired_and_painted_live() {
     let package = Package::new();
     without_first_run_toast(&package);
-    let script = r#"printf '\033]2;Paint\007plain \033[31mred\033[0m \033[1;44mbold\033[0m \xe7\x95\x8ce\xcc\x81\r\n\033[3;5H'; until [ -e "$HOME/more" ] || [ "$SECONDS" -ge 120 ]; do sleep 0.05; done; printf 'MORE'"#;
+    let script = r#"printf '\033]2;Paint\007plain \033[31mred\033[0m \033[1;44mbold\033[0m \xe7\x95\x8ce\xcc\x81\r\n\033[3;5H'; until [ -e "$HOME/more" ] || [ -e "$HOME/finish" ]; do sleep 0.05; done; printf 'MORE'"#;
     kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     let top = session_top_row(
@@ -3625,7 +3621,7 @@ fn the_selected_session_fills_the_host_below_one_top_row_at_its_effective_geomet
         let package = Package::new();
         without_first_run_toast(&package);
         let corner = format!(
-            "printf '\\033]2;Corner\\007'; until [ \"$(stty size)\" = '{} {}' ] || [ \"$SECONDS\" -ge 60 ]; do sleep 0.05; done; printf '\\033[{};{}HZ'",
+            "printf '\\033]2;Corner\\007'; until [ \"$(stty size)\" = '{} {}' ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; printf '\\033[{};{}HZ'",
             session.0, session.1, session.0, session.1
         );
         kept(&package, &working(&corner), "finish");
@@ -3801,7 +3797,7 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
     let package = Package::new();
     without_first_run_toast(&package);
     let script = "printf '\\033]2;Taken\\007VISIBLE\\r\\n'; \
-         until [ -e \"$HOME/change\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done; \
+         until [ -e \"$HOME/change\" ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; \
          printf '\\033[2J\\033[HCHANGED\\r\\n'";
     let id = kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
@@ -3852,7 +3848,7 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
 fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     let package = Package::new();
     without_first_run_toast(&package);
-    let script = "printf '\\033]2;Done\\007FINAL OUTPUT'; until [ -e \"$HOME/end\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done; exit 3";
+    let script = "printf '\\033]2;Done\\007FINAL OUTPUT'; until [ -e \"$HOME/end\" ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; exit 3";
     kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Done, the only session (#266).
@@ -3910,7 +3906,7 @@ fn echoing_recorder(title: &str) -> String {
 fn recording(title: &str, echo: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; stty raw {echo}; cat </dev/tty >\"$HOME/got\" & printf RAW; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          if [ -e \"$HOME/modes\" ] && [ -z \"$m\" ]; then printf '\\033[?1h\\033='; m=1; fi; \
          sleep 0.05; done; kill $!"
     ))
@@ -4426,7 +4422,7 @@ fn watched(title: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & printf RAW; \
          p=; t=; o=; w=; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          q=; [ -e \"$HOME/{title}.probe\" ] && q=1; \
          s=$(stty size); if [ \"$s\" != \"$p\" ]; then echo \"$s\" >> \"$HOME/{title}.sizes\"; p=$s; \
          printf '\\x1b7\\033[2;1HSIZE %s\\033[K\\x1b8' \"$s\"; fi; \
@@ -5426,13 +5422,13 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
 }
 
 /// Bash that titles its session `name`, then runs each of `steps` once
-/// `$HOME/<name>.<n>` exists, `n` counting from 1, giving up after two
-/// minutes.
+/// `$HOME/<name>.<n>` exists, `n` counting from 1, or skips straight
+/// through them once `$HOME/finish` exists.
 fn stepped(name: &str, steps: &[&str]) -> String {
     let mut script = format!("printf '\\033]2;{name}\\007'");
     for (step, action) in (1..).zip(steps) {
         script.push_str(&format!(
-            "\nuntil [ -e \"$HOME/{name}.{step}\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done; {action}"
+            "\nuntil [ -e \"$HOME/{name}.{step}\" ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; {action}"
         ));
     }
     script
@@ -7635,7 +7631,7 @@ fn underline_styles_cursor_styles_screens_and_synchronized_updates_reach_the_hos
 fn ticking(title: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; p=; i=0; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          s=$(stty size); if [ \"$s\" != \"$p\" ]; then echo \"$s\" >> \"$HOME/{title}.sizes\"; p=$s; fi; \
          i=$((i+1)); printf 'tick %d\\r\\n' \"$i\"; sleep 0.02; done"
     ))
@@ -7785,7 +7781,7 @@ fn rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respo
 fn flooding(title: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & i=0; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          i=$((i+1)); echo \"$i\" > \"$HOME/{title}.tick\"; printf 'tick %d\\r\\n' \"$i\"; \
          sleep 0.02; done; kill $!"
     ))

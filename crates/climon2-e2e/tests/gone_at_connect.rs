@@ -67,7 +67,7 @@ fn a_session_that_ends_while_the_monitor_connects_shows_as_gone() {
     let package = Package::new();
     configure(&package);
     let home = package.isolation.home();
-    let script = "until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do sleep 0.05; done";
+    let script = "until [ -e \"$HOME/finish\" ]; do sleep 0.05; done";
     let args = ["exec", "--detached", "/bin/bash", "-c", script];
     let output = scripted_to(&package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
