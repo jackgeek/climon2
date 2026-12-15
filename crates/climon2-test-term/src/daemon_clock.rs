@@ -84,8 +84,10 @@ mod tests {
 
         // As the program's end does, however it ends.
         drop(keeper.0.stdin.take());
+        // At any time past 0: a slow poll can miss the first step.
         give_up::wait_for("the clock to run", || {
-            (fs::read_to_string(&clock).unwrap() == "5000\n").then_some(())
+            let at = fs::read_to_string(&clock).unwrap();
+            at.trim().parse::<u64>().ok().filter(|at| *at >= 5000)
         });
         assert!(!gone.exists(), "a clock that is gone stays gone");
 
