@@ -8,8 +8,10 @@ amended for notifications by
 [Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927),
 for how the page is served by
 [Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014),
-and for what the web monitor records by
-[Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132).
+for what the web monitor records by
+[Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132),
+and for its limits by
+[Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -388,6 +390,43 @@ where on the network the visitor was. The web monitor only ever sees
 connections from its own machine, and it cannot vouch for what a transport or
 a visitor says about where a request began. The transport's own records are
 the place to look.
+
+## How the web monitor is bounded
+
+Decided on
+[Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134).
+One rule holds [THR-13](#thr-13): nothing a visitor without a credential can
+use up ever refuses a paired browser.
+
+- The web monitor refuses no request for arriving too often. The page itself
+  is served without a credential, so such a limit would refuse the user's own
+  page load. Every request answered without a credential has a fixed size cap
+  and is answered from memory.
+- A connection that has not presented a credential has 10 seconds to finish,
+  and none is held open longer. A browser waiting for its pairing to be
+  approved asks again every few seconds.
+- At most 64 connections at once have not yet presented a credential. When all
+  are in use, the newest takes the place of the oldest, so a paired browser
+  that connects is not turned away.
+- At most 32 browsers are paired, and 32 passkeys kept. A pairing beyond that
+  is refused when it is started. Nothing is removed to make room, so a new
+  pairing never pushes out one the user relies on.
+- At most 16 web views are connected. A web view the user opens when 16 are
+  connected takes the place of the one used least recently; a page that
+  reconnects by itself never takes a place. Every web view is the user's own,
+  so this bound guards against forgotten tabs, not against an adversary.
+- What a session or a relay writes is untrusted, so what the web monitor holds
+  for one web view has a fixed size however much a session writes. A screen
+  too large for that size is not shown in the web view.
+- A slow browser is never disconnected for being slow, and never slows a
+  session or another web view.
+- One paired browser receives at most five notifications a minute, then one
+  that says more events occurred. A session does not repeat that it needs
+  attention until the user has looked at it. The notification of a new
+  pairing is never held back ([THR-05](#thr-05)).
+
+The limit already stated stands: a flood of traffic that uses up the serving
+machine or the transport is outside the model.
 
 ## Decisions still open
 
