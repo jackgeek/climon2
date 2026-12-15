@@ -203,7 +203,10 @@ fn no_retired_files(hub: &Package) {
 /// remembers none. It runs until the test kills it at its end. Its row is
 /// labelled by its command, which starts as [`RELAYED`] says.
 fn local(hub: &Package) -> String {
-    kept(hub, &["/bin/bash", "-c", r#"until false; do sleep 0.1; done"#])
+    kept(
+        hub,
+        &["/bin/bash", "-c", r#"until false; do sleep 0.1; done"#],
+    )
 }
 
 /// Writes `text` to `path`, for its owner alone, as a file an earlier
