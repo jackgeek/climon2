@@ -25,7 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Package, TIMEOUT, executable, quote};
+use support::{Package, TIMEOUT, executable, quote, sizes};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ROWS: u16 = 30;
@@ -1507,11 +1507,16 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
     let monitor = monitor_process(&package).0;
     read_alone(&mut terminal, monitor, b"\x1b\x1b");
     terminal.resize(29, 81).unwrap();
-    terminal
-        .wait_for_screen(TIMEOUT, |screen| {
-            screen.lines().count() == 29 && screen.contains(" key bindings ")
-        })
-        .unwrap_or_else(|_| panic!("{}", terminal.screen()));
+    // The test terminal has 29 rows at once; the status drawer's top
+    // border, closed at column 81, shows the monitor has drawn at the new
+    // size (#1107).
+    let drawer = empty_drawer(81, None);
+    let border = drawer.lines().next().unwrap();
+    whole_frame_shows(&terminal, "the key bindings at 29 by 81", |screen| {
+        screen.lines().count() == 29
+            && screen.lines().next() == Some(border)
+            && screen.contains(" key bindings ")
+    });
     read_alone(&mut terminal, monitor, b"\x1b");
     terminal.send(b"x").unwrap();
     assert_released(&package, &mut terminal, 0);
@@ -3417,16 +3422,6 @@ fn settled_sizes(package: &Package, title: &str) -> Vec<String> {
         thread::sleep(Duration::from_millis(20));
     }
     sizes(package, title)
-}
-
-/// The sizes [`sized`]'s session `title` has had, oldest first.
-fn sizes(package: &Package, title: &str) -> Vec<String> {
-    let path = package.isolation.home().join(format!("{title}.sizes"));
-    fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect()
 }
 
 /// Waits until session `title` has had exactly the sizes `expected`.
@@ -8132,7 +8127,10 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     top_row_is(&mut terminal, &controlled("Alpha scrolled", ATTENTION));
     terminal.resize(3, COLS).unwrap();
     top_row_is(&mut terminal, &format!("{:<120}", "Terminal too small"));
-    terminal.send("\x1dj").unwrap();
+    // Read before the resize, so the monitor takes prefix+j while too small:
+    // keys sent just before a resize may be read after it (#1107).
+    let monitor = monitor_process(&package).0;
+    read_alone(&mut terminal, monitor, b"\x1dj");
     terminal.resize(ROWS - 2, COLS).unwrap();
     ready_at(&mut terminal, "Alpha scrolled", ACKNOWLEDGED, "27 120");
 

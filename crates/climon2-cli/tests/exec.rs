@@ -705,10 +705,10 @@ fn resizing_outer_terminal_resizes_the_running_command() {
         .unwrap();
     type_until(&mut terminal, "probe\n", "probe");
     terminal.resize(44, 132).unwrap();
-    terminal.send(b"size\n").unwrap();
-    terminal
-        .wait_for_text("SIZE:132x44", Duration::from_secs(3))
-        .unwrap();
+    // A resize reaches the client as a signal, outside the stream of keys,
+    // so a line typed right after it may reach the command first (#1107).
+    // Each line asks the command its size again until the resize arrives.
+    type_until(&mut terminal, "size\n", "SIZE:132x44");
     terminal.send(b"exit\n").unwrap();
     assert_eq!(terminal.wait_exit(Duration::from_secs(8)).unwrap(), 0);
     layout.clean();

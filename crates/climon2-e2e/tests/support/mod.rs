@@ -624,6 +624,28 @@ pub fn wait_file(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
 }
 
+/// The sizes session `title` has taken, oldest first: its script appends
+/// each new `stty size` of its terminal to `$HOME/<title>.sizes`.
+#[allow(dead_code)]
+pub fn sizes(package: &Package, title: &str) -> Vec<String> {
+    let path = package.isolation.home().join(format!("{title}.sizes"));
+    let sizes = fs::read_to_string(path).unwrap_or_default();
+    sizes.lines().map(str::to_owned).collect()
+}
+
+/// Waits until session `title` was last sized `rows` by `cols` ([`sizes`]).
+/// A host resize reaches the monitor as a signal, outside the stream of
+/// keys, and the test terminal shows its own new size at once. So the
+/// session's size is the sign that the monitor has taken the resize: keys
+/// sent before it may still be read at the old size (#1102, #1107).
+#[allow(dead_code)]
+pub fn sized(package: &Package, title: &str, rows: u16, cols: u16) {
+    let size = format!("{rows} {cols}");
+    climon2_test_term::give_up::wait_for(&format!("{title} sized {size}"), || {
+        (sizes(package, title).last() == Some(&size)).then_some(())
+    });
+}
+
 /// Types the harmless `command` until `output` appears, waiting for input
 /// readiness before each try. A client discards keys typed before it confirmed
 /// its restoration and nothing on the screen marks that, so only the session's
