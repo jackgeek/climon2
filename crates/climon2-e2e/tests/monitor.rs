@@ -822,8 +822,10 @@ fn whole_frame_shows(terminal: &Terminal, what: &str, condition: impl Fn(&str) -
         let before = terminal.received_total();
         let ended = frame_ended(&terminal.received_tail(256));
         let screen = terminal.screen();
-        let whole = ended && terminal.received_total() == before;
-        if whole && condition(&screen) {
+        // A condition may read the terminal too: nothing may arrive until
+        // it has.
+        let shown = ended && condition(&screen);
+        if shown && terminal.received_total() == before {
             return;
         }
         assert!(
@@ -7179,10 +7181,13 @@ fn without_focus_support_sessions_stay_usable_and_nothing_is_shown() {
     );
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection picks one of the two; both are listed by then.
-    // The top row is blank until the status bar slides in (#860).
+    // Until the status bar slides in (#860) the top row is the session's
+    // own first row, and the bar's arrival moves every row below it down
+    // one, a large drawer's rows too (#1048).
     whole_frame_shows(&terminal, "a selection", |screen| {
         let top = screen.lines().next().unwrap_or_default();
-        !top.trim().is_empty() && !screen.starts_with(TOP_ROW)
+        let bar = top.trim_end().ends_with(SESSIONS_HINT);
+        bar && ["Real", "plain"].iter().any(|label| top_says(top, label))
     });
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Real");
