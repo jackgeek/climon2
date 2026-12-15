@@ -50,7 +50,7 @@ fn daemon_title(release: &str) -> String {
 /// A kept session of `release`, created by that release's CLI and
 /// served by that release's daemon. Its command waits for `go`, then sets
 /// its title from `CLIMON2_SECOND_RELEASE_DAEMON` (see [`daemon_title`]),
-/// and waits until it is killed (two minutes at most).
+/// and waits until the test kills it.
 struct Session {
     release: &'static str,
     id: String,
@@ -62,9 +62,9 @@ struct Session {
 impl Session {
     fn start(package: &Package, release: &'static str, name: &str) -> Self {
         let go = package.isolation.home().join(format!("go {name}"));
-        let command = r#"until [ -e "$1" ] || [ "$SECONDS" -ge 120 ]; do sleep 0.05; done
+        let command = r#"until [ -e "$1" ]; do sleep 0.05; done
 printf '\033]2;daemon:%s\007' "${CLIMON2_SECOND_RELEASE_DAEMON:-none}"
-until [ "$SECONDS" -ge 120 ]; do sleep 0.05; done"#;
+while :; do sleep 0.05; done"#;
         let cli = format!("{release}/climon2-cli");
         let go_text = go.to_str().unwrap();
         let args = [
@@ -347,7 +347,7 @@ fn second_release_daemon_serves_only_its_compiled_in_release() {
     let package = Package::private();
     let (daemon, library) = second_release_artifacts();
     install_release(&package, "0.0.98", &daemon, &library);
-    let wait = r#"until [ "$SECONDS" -ge 120 ]; do sleep 0.05; done"#;
+    let wait = r#"while :; do sleep 0.05; done"#;
     let output = scripted(
         &package,
         "0.0.98/climon2-cli",

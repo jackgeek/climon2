@@ -56,7 +56,7 @@ fn session(package: &Package, title: &str) {
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          printf '\\033[?1004h\\033[?1000h\\033[?1006h'; stty raw -echo; \
          cat </dev/tty >\"$HOME/{title}.got\" & p=; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
          printf '\\033[H\\033[2Jsize %s' \"$s\"; echo \"$s\" >> \"$HOME/{title}.sizes\"; \
          p=$s; fi; sleep 0.05; done"
