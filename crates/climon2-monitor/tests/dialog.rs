@@ -11,6 +11,7 @@ use climon2_link::{Ended, HubClose, Link};
 use climon2_monitor::{
     Action, Change, Event, LinkNews, Linking, Monitor, Offers, RelayView, System as Clock, Verdict,
 };
+use climon2_test_net::Refusing;
 use common::*;
 use std::{thread, time::Duration, time::Instant};
 
@@ -357,9 +358,10 @@ fn an_exit_right_after_a_forget_judges_none_of_its_sessions() {
 fn pair_04_a_dialog_pairing_reports_an_unreachable_relay() {
     let (_directory, root) = home();
     let mut monitor = started(&root);
-    let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = nothing.local_addr().unwrap().to_string();
-    drop(nothing);
+    // Held to the end: a port let go could be given to a parallel test's
+    // relay, which would answer the dial (#1180).
+    let nothing = Refusing::bind();
+    let address = nothing.address().to_string();
     let pin = climon2_monitor::Pin::parse("1234-5678").unwrap();
     let pair = || Linking::Pair {
         address: address.clone(),
@@ -475,9 +477,8 @@ fn log_06_each_change_the_dialog_makes_is_recorded() {
         links::forget_relay(&home, &key).unwrap();
         links::disconnect(&home, &key, true).unwrap_err();
         links::forget_relay(&home, &key).unwrap();
-        let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = nothing.local_addr().unwrap().to_string();
-        drop(nothing);
+        let nothing = Refusing::bind();
+        let address = nothing.address().to_string();
         let pin = climon2_monitor::Pin::parse("1357-2468").unwrap();
         ask(&mut monitor, Linking::Pair { address, pin });
         let deadline = Instant::now() + WAIT;

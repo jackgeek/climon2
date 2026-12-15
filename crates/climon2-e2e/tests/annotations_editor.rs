@@ -14,7 +14,7 @@ mod support;
 
 use climon2_test_term::{AnsiColor, Color, Mouse, MouseButton, Terminal, give_up};
 use std::{fs, process::Stdio};
-use support::{Package, scripted_to};
+use support::{Package, scripted_to, sized, sizes};
 
 const ROWS: u16 = 30;
 /// Escape, then a focus-in report, so the monitor need not wait for a byte
@@ -64,13 +64,6 @@ fn monitor(package: &Package, rows: u16) -> Terminal {
 fn got(package: &Package, title: &str) -> Vec<u8> {
     let path = package.isolation.home().join(format!("{title}.got"));
     fs::read(path).unwrap_or_default()
-}
-
-/// The sizes `title` has taken, oldest first.
-fn sizes(package: &Package, title: &str) -> Vec<String> {
-    let path = package.isolation.home().join(format!("{title}.sizes"));
-    let sizes = fs::read_to_string(path).unwrap_or_default();
-    sizes.lines().map(str::to_owned).collect()
 }
 
 /// Waits until the screen satisfies `shown`. Each screen seen on the way
@@ -152,10 +145,7 @@ fn ann_01_each_field_is_saved_and_shown() {
     });
     // The session records its size on its own clock: the count is taken
     // once it has recorded the monitor's.
-    let size = format!("{} {COLS}", ROWS - 3);
-    give_up::wait_for("the session sized by the monitor", || {
-        (sizes(&package, "editee").last() == Some(&size)).then_some(())
-    });
+    sized(&package, "editee", ROWS - 3, COLS);
     let before = sizes(&package, "editee").len();
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "the editor on the name", |screen| {
@@ -275,14 +265,26 @@ fn ann_09_a_host_too_small_closes_the_editor() {
     configure(&package);
     session(&package, "tiny");
     let mut terminal = monitor(&package, 4);
-    shows(&terminal, "the bar", |screen| {
-        row(screen, 0).contains("tiny")
+    // Keys reach the session only once the monitor controls it.
+    shows(&terminal, "the bar, controlling", |screen| {
+        row(screen, 0).contains("tiny") && row(screen, 0).contains("Controlling")
     });
-    terminal.send("\x1dr").unwrap();
-    terminal.send("\x1dr").unwrap();
+    // A resize is a signal, outside the stream of keys: a monitor that
+    // finds both waiting takes the resize first, and one woken by the keys
+    // reads them first. So each step waits for the monitor to have acted
+    // on the one before (#1102). The monitor takes keys in order: the dot
+    // reaching the session shows that both prefix+r went to a 4-row
+    // monitor, which passed neither on.
+    terminal.send("\x1dr\x1dr.").unwrap();
+    give_up::wait_for("the keys taken at 4 rows", || {
+        (!got(&package, "tiny").is_empty()).then_some(())
+    });
+    assert_eq!(got(&package, "tiny"), b".");
     terminal.resize(5, COLS).unwrap();
+    // The monitor resizes the session once it has taken the resize.
+    sized(&package, "tiny", 4, COLS);
     shows(&terminal, "the bar on 5 rows", |screen| {
-        screen.lines().count() >= 4 && !screen.contains("Name ")
+        row(screen, 0).contains("tiny") && !screen.contains("Name ")
     });
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "the editor below the bar", |screen| {
@@ -403,10 +405,7 @@ fn chr_12_the_editor_slides_over_the_session_and_keys_act_on_its_end_state() {
     };
     let mut terminal = Terminal::spawn_with(command, ROWS, COLS, options).unwrap();
     started(&terminal, "editee");
-    let size = format!("{} {COLS}", ROWS - 3);
-    give_up::wait_for("the session sized by the monitor", || {
-        (sizes(&package, "editee").last() == Some(&size)).then_some(())
-    });
+    sized(&package, "editee", ROWS - 3, COLS);
     let before = sizes(&package, "editee").len();
     terminal.send("\x1drapi").unwrap();
     shows(&terminal, "the editor open on the name typed", |screen| {

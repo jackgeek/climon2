@@ -22,7 +22,7 @@
 mod support;
 
 use climon2_link::{Advertisement, Link, Next, RelayClose, RelayEnd, RelayRecord, Session};
-use climon2_test_term::{Terminal, hook_clock::StillClock};
+use climon2_test_term::{Terminal, give_up, hook_clock::StillClock};
 use serde_json::json;
 use std::{
     fs,
@@ -171,26 +171,25 @@ fn remembered_keys(relay: &RelayHome) -> Vec<String> {
 /// Escape, then a focus report, which settles the lone Escape at once.
 const ESCAPE: &str = "\x1b\x1b[I";
 
-/// Selects the one row titled `title` in `terminal`'s large sessions
-/// drawer, until its top row names it. An Enter the drawer did not act on
-/// is tried again from a freshly opened drawer, closed with Escape first.
+/// Selects the one row titled `title` in a freshly opened large sessions
+/// drawer of `terminal`'s, any drawer already open closed with Escape
+/// first, and waits until the drawer has closed and the top row names it.
+/// [`enter`] presses Enter only once the drawer shows the row Running, and
+/// Enter on a listed row always selects it, so the selection is waited
+/// for, however long a loaded machine takes to draw it, and never pressed
+/// again (#1162).
 fn chosen(terminal: &mut Terminal, title: &str) {
     let open = |screen: &str| support::drawer::large(screen).is_some();
-    for _ in 0..5 {
-        if open(&terminal.screen()) {
-            terminal.send(ESCAPE).unwrap();
-            support::drawer::wait_closed(terminal);
-        }
-        enter(terminal, title);
-        let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
-            let top = screen.lines().next().unwrap_or_default();
-            support::names(top, title) && !open(screen)
-        });
-        if settled.is_ok() {
-            return;
-        }
+    if open(&terminal.screen()) {
+        terminal.send(ESCAPE).unwrap();
+        support::drawer::wait_closed(terminal);
     }
-    panic!("{title} never chosen:\n{}", terminal.screen());
+    enter(terminal, title);
+    give_up::wait_for(&format!("{title} chosen"), || {
+        let screen = terminal.screen();
+        let top = screen.lines().next().unwrap_or_default();
+        (support::names(top, title) && !open(&screen)).then_some(())
+    });
 }
 
 /// Waits until `terminal` no longer shows `text`.
