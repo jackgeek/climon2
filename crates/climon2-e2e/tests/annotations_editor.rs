@@ -275,14 +275,29 @@ fn ann_09_a_host_too_small_closes_the_editor() {
     configure(&package);
     session(&package, "tiny");
     let mut terminal = monitor(&package, 4);
-    shows(&terminal, "the bar", |screen| {
-        row(screen, 0).contains("tiny")
+    // Keys reach the session only once the monitor controls it.
+    shows(&terminal, "the bar, controlling", |screen| {
+        row(screen, 0).contains("tiny") && row(screen, 0).contains("Controlling")
     });
-    terminal.send("\x1dr").unwrap();
-    terminal.send("\x1dr").unwrap();
+    // A resize is a signal, outside the stream of keys: a monitor that
+    // finds both waiting takes the resize first, and one woken by the keys
+    // reads them first. So each step waits for the monitor to have acted
+    // on the one before (#1102). The monitor takes keys in order: the dot
+    // reaching the session shows that both prefix+r went to a 4-row
+    // monitor, which passed neither on.
+    terminal.send("\x1dr\x1dr.").unwrap();
+    give_up::wait_for("the keys taken at 4 rows", || {
+        (!got(&package, "tiny").is_empty()).then_some(())
+    });
+    assert_eq!(got(&package, "tiny"), b".");
     terminal.resize(5, COLS).unwrap();
+    // The monitor resizes the session once it has taken the resize.
+    let size = format!("4 {COLS}");
+    give_up::wait_for("the session sized for 5 rows", || {
+        (sizes(&package, "tiny").last() == Some(&size)).then_some(())
+    });
     shows(&terminal, "the bar on 5 rows", |screen| {
-        screen.lines().count() >= 4 && !screen.contains("Name ")
+        row(screen, 0).contains("tiny") && !screen.contains("Name ")
     });
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "the editor below the bar", |screen| {
