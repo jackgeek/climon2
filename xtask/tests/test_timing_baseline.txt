@@ -10,7 +10,7 @@ crates/climon2-cli/tests/authority_windows.rs real-time 3
 crates/climon2-cli/tests/capture_content_windows.rs real-time 1
 crates/climon2-cli/tests/commands_windows.rs real-time 9
 crates/climon2-cli/tests/content_windows.rs real-time 1
-crates/climon2-cli/tests/exec.rs real-time 30
+crates/climon2-cli/tests/exec.rs real-time 9
 crates/climon2-cli/tests/exec_windows.rs real-time 5
 crates/climon2-cli/tests/forget_windows.rs real-time 6
 crates/climon2-cli/tests/fullscreen_windows.rs real-time 3

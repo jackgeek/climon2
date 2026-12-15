@@ -285,7 +285,10 @@ resizes it (#437).
 
 ## Behavioral evidence
 
-`tests/exec.rs` drives copied real sibling binaries in a version install layout:
+`tests/exec.rs` drives copied real sibling binaries in a version install layout.
+Its session daemons' turn clock stands still (`CLIMON2_DAEMON_CLOCK`, a test
+hook), so a client that a loaded machine starts late still finds its session
+(#1189); the daemon's readiness deadline stays real:
 
 - `exec_rejects_non_tty_before_creating_a_session`,
   `exec_requires_both_stdin_and_stdout_ttys_but_not_stderr`
