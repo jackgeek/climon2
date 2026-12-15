@@ -47,6 +47,11 @@ When who climon2 trusts, an adversary, a security goal or what a party can
 see or do across a trust boundary changes, update
 `docs/for-humans/threat-model.md` in the same change.
 
+When adding, retiring or changing a `config.toml` setting, follow
+`docs/adr/0022-config-toml-compatibility.md`. A pull request that changes a
+setting's default, or adds or tightens a rule between limits, says so in its
+title: release notes are generated from titles.
+
 ## Agent skills
 
 ### Issue tracker
