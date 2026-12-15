@@ -184,8 +184,9 @@ pub fn strip(screen: &str) -> Option<String> {
 }
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row.
-pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
+/// texts, each row's texts in order, and no other row, and gives the rows
+/// of the screen that listed them (#1170).
+pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     let matches = |row: &str, texts: &[&str]| {
         let mut rest = row;
         texts.iter().all(|text| match rest.find(text) {
@@ -197,7 +198,7 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
         })
     };
     let listed = |screen: &str| {
-        drawn(screen).is_some_and(|rows| {
+        drawn(screen).filter(|rows| {
             rows.len() == wanted.len()
                 && wanted
                     .iter()
@@ -210,9 +211,8 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
     if drawn(&terminal.screen()).is_none() {
         terminal.send("\x1dg").unwrap();
     }
-    if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
-        panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
-    }
+    super::found(terminal, listed)
+        .unwrap_or_else(|_| panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen())))
 }
 
 /// Leaves the hub monitor with prefix+x. A failed exit shows the screen,

@@ -72,6 +72,21 @@ pub fn selected(terminal: &Terminal, titles: &[&str]) -> String {
     })
 }
 
+/// What `find` finds on `terminal`'s screen, waited for until it finds
+/// something. It comes from the very screen the wait ended on: a second
+/// read could show a later redraw, half painted on a slow machine (#1170).
+#[allow(dead_code)]
+pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
+    let found = std::cell::RefCell::new(None);
+    terminal.wait_for_screen(TIMEOUT, |screen| {
+        found.replace(find(screen));
+        found.borrow().is_some()
+    })?;
+    Ok(found
+        .into_inner()
+        .expect("the wait ends on a screen with something found"))
+}
+
 /// The palette's hint in Direct mode, on the right of the status bar.
 #[allow(dead_code)]
 pub const PALETTE_HINT: &str = "Ctrl+P: commands";

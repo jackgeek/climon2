@@ -9173,9 +9173,14 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
     ));
     terminal.send("\x1dg").unwrap();
     let awaiting = "Awaiting resources";
-    listed_with(&terminal, awaiting, &format!("fake {gamma}"));
-    listed_with(&terminal, STATUS, "Beta");
-    let screen = terminal.screen();
+    let (gamma_row, beta_row) = (format!("{awaiting} fake {gamma}"), format!("{STATUS} Beta"));
+    // The order is read from the frame the wait ended on (#1170).
+    let screen = whole_frame_found(&terminal, "Alpha, Beta and Gamma listed", |screen| {
+        let listed = listed_row(screen, &gamma_row)
+            && listed_row(screen, &beta_row)
+            && screen.contains("Alpha");
+        listed.then(|| screen.to_owned())
+    });
     let at = |text: &str| screen.find(text).unwrap();
     assert!(
         at("Alpha") < at(awaiting) && at("Beta") < at(awaiting),

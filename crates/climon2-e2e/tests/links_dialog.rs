@@ -76,19 +76,17 @@ fn dialog(screen: &str) -> Option<Vec<String>> {
 }
 
 /// Waits until the box titled `title` holds a line starting with each of
-/// `wanted`, and gives its lines.
+/// `wanted`, and gives its lines on the screen that held them (#1170).
 fn shows(monitor: &mut Terminal, title: &str, wanted: &[&str]) -> Vec<String> {
-    let holds = |screen: &str| {
-        boxed(screen, title).is_some_and(|lines| {
+    let holding = |screen: &str| {
+        boxed(screen, title).filter(|lines| {
             wanted
                 .iter()
                 .all(|text| lines.iter().any(|line| line.starts_with(text)))
         })
     };
-    if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
-        panic!("{wanted:?} never in {title:?}:\n{}", monitor.screen());
-    }
-    boxed(&monitor.screen(), title).unwrap()
+    support::found(monitor, holding)
+        .unwrap_or_else(|_| panic!("{wanted:?} never in {title:?}:\n{}", monitor.screen()))
 }
 
 /// Waits until the links dialog's table row for `name` reads `cells`,
@@ -401,7 +399,12 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
 
     open(&mut monitor);
     monitor.send("\x1b[3~").unwrap();
-    let asked = shows(&mut monitor, " Forget the relay ", &["Forget box?"]);
+    // Waits for its last line too: a frame paints its rows top down.
+    let asked = shows(
+        &mut monitor,
+        " Forget the relay ",
+        &["Forget box?", "[ Cancel ]  [ Forget ]"],
+    );
     assert_eq!(
         asked,
         [
