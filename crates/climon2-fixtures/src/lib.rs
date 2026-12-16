@@ -45,6 +45,17 @@ pub fn run(command: &mut Command, log: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Records this process's ID in `path` all at once: written under a temporary
+/// name, then renamed into place, so a test that sees the file never reads it
+/// empty or half-written (#1064).
+pub fn write_pid(path: impl AsRef<Path>) -> io::Result<()> {
+    let path = path.as_ref();
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    fs::write(&temporary, std::process::id().to_string())?;
+    fs::rename(&temporary, path)
+}
+
 pub fn size() -> io::Result<[u16; 2]> {
     let mut size = nix::libc::winsize {
         ws_row: 0,

@@ -31,7 +31,7 @@ use support::{
 fn copying(package: &Package, title: &str) -> String {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          if [ -e \"$HOME/{title}.copy\" ]; then cat \"$HOME/{title}.copy\"; \
          rm \"$HOME/{title}.copy\"; fi; sleep 0.05; done"
     );

@@ -1,13 +1,16 @@
 #![cfg(unix)]
 
+#[path = "../../crates/climon2-test-term/src/give_up.rs"]
+mod give_up;
+
+use give_up::wait_for;
 use std::{
     collections::BTreeMap,
     fs,
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
-    thread,
-    time::{Duration, Instant},
+    process::{Child, Command, ExitStatus, Stdio},
+    time::Instant,
 };
 
 /// A stand-in for Cargo: journals each call by stage, sleeps `MUTATION_RUNNER_SLEEP_<stage>`
@@ -51,6 +54,21 @@ if [ "$stage" = "$MUTATION_RUNNER_FAILURE" ]; then exit 1; fi
 
 /// Where the mutator puts a worker overlay holding one private mutated source.
 const OVERLAY: &str = "target/mutation-workers/run-proof/worker-0";
+
+/// The timeout of a stage that must end within it: minutes, which no machine is slow
+/// enough to use up (#1191).
+const MINUTES: f64 = 600.0;
+
+/// What `attempt` proves with a short stage timeout, in seconds. A timeout runs from its
+/// stage's start, and a loaded machine can use it up before the stage has come to what the
+/// test is about. Such an attempt proves nothing and gives None, and the next has four times
+/// as long, so a slow machine only makes the test slow (#1191).
+fn with_a_short_timeout<T>(attempt: impl FnMut(f64) -> Option<T>) -> T {
+    [2.0, 8.0, 32.0, 128.0]
+        .into_iter()
+        .find_map(attempt)
+        .expect("every attempt was cut before it came to what the test is about")
+}
 
 /// A scratch root with the warm build workers copy, a stand-in Cargo and its journal.
 struct Fixture {
@@ -129,15 +147,21 @@ impl Fixture {
         let mut command = Command::new(
             std::env::var_os("CLIMON2_QUALITY_PYTHON").unwrap_or_else(|| "python3".into()),
         );
+        // A gate runs these tests inside a mutation baseline, whose runner settings reach
+        // every test program: its stage timeouts, its programs' timeouts (#1174), its suite,
+        // its timings file and its test jobs. Only the settings a test gives may reach the
+        // runner it starts.
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("CLIMON2_") {
+                command.env_remove(name);
+            }
+        }
         command
             .arg(script)
             .args(arguments)
             .current_dir(directory)
             .env("CLIMON2_MUTATION_CARGO", self.root().join("cargo"))
             .env("MUTATION_RUNNER_JOURNAL", self.journal())
-            // A gate runs these tests as part of a mutation baseline, with its own measured
-            // timeouts exported; only the timeouts a test writes may reach the runner.
-            .env_remove("CLIMON2_MUTATION_STAGE_TIMEOUTS")
             .envs(self.environment.iter().cloned());
         command
     }
@@ -176,29 +200,23 @@ impl Fixture {
         (run, timeouts)
     }
 
-    /// Runs `command` in a process group of its own, bounded by a deadline.
+    /// Runs `command` in a process group of its own, which is killed if the test gives up
+    /// on it.
     fn finish(&self, mut command: Command) -> Run {
         let output = self.root().join("output");
         let file = fs::File::create(&output).unwrap();
         let started = Instant::now();
-        let mut child = command
+        let child = command
             .process_group(0)
             .stdout(Stdio::from(file.try_clone().unwrap()))
             .stderr(Stdio::from(file))
             .spawn()
             .unwrap();
-        let deadline = started + Duration::from_secs(60);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                kill_group(&child.id().to_string());
-                child.wait().unwrap();
-                panic!("runner timed out: {}", fs::read_to_string(&output).unwrap());
-            }
-            thread::sleep(Duration::from_millis(20));
+        let mut runner = Runner {
+            child,
+            output: &output,
         };
+        let status = wait_for("the runner's end", || runner.child.try_wait().unwrap());
         let seconds = started.elapsed().as_secs_f64();
         let calls = fs::read_to_string(self.journal())
             .unwrap_or_default()
@@ -208,21 +226,32 @@ impl Fixture {
         Run {
             status,
             seconds,
-            output: fs::read_to_string(output).unwrap(),
+            output: fs::read_to_string(&output).unwrap(),
             calls,
         }
     }
 
-    /// Waits for the stage that hung to be gone; kills its group and fails at the deadline.
-    fn assert_hung_stage_gone(&self) {
-        let pid = fs::read_to_string(self.journal().with_extension("hung")).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while process_exists(&pid) {
-            if Instant::now() >= deadline {
-                kill_group(&pid);
-                panic!("the hung stage {pid} outlived its run");
-            }
-            thread::sleep(Duration::from_millis(20));
+    /// The process ID of the stage that hung, or None where none came to hang.
+    fn hung_stage(&self) -> Option<String> {
+        fs::read_to_string(self.journal().with_extension("hung"))
+            .ok()
+            .filter(|pid| !pid.is_empty())
+    }
+}
+
+/// A runner that was started. Dropped before it has ended, as when the test gives up on it,
+/// it shows what the runner printed and kills its group.
+struct Runner<'a> {
+    child: Child,
+    output: &'a Path,
+}
+
+impl Drop for Runner<'_> {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let printed = fs::read_to_string(self.output).unwrap_or_default();
+            eprintln!("the runner had not ended: {printed}");
+            kill_group(&self.child.id().to_string());
         }
     }
 }
@@ -242,6 +271,15 @@ impl Run {
             .map(|line| line.split_once(' ').unwrap().0)
             .collect()
     }
+}
+
+/// Gives every stage in the measured `timeouts` minutes: the stand-in Cargo's stages are
+/// measured at next to nothing, so a mutant's whole run would have two seconds.
+fn allow_minutes(timeouts: &Path) {
+    let mut entries: BTreeMap<String, f64> =
+        serde_json::from_str(&fs::read_to_string(timeouts).unwrap()).unwrap();
+    entries.values_mut().for_each(|timeout| *timeout = MINUTES);
+    fs::write(timeouts, serde_json::to_string(&entries).unwrap()).unwrap();
 }
 
 fn process_exists(pid: &str) -> bool {
@@ -304,7 +342,7 @@ fn stages_run_their_test_programs_at_once_where_told_how_many() {
         let fixture = Fixture::new()
             .with("CLIMON2_TEST_JOBS", "3")
             .with("MUTATION_RUNNER_FAILURE", failure)
-            .timeouts(&[("--lib", 600.0), ("suite", 600.0)]);
+            .timeouts(&[("--lib", MINUTES), ("suite", MINUTES)]);
         let run = fixture.run(&fixture.workspace(OVERLAY));
         assert_eq!(run.status.success(), failure.is_empty(), "{}", run.output);
         let (builds, tests): (Vec<_>, Vec<_>) = run
@@ -318,7 +356,7 @@ fn stages_run_their_test_programs_at_once_where_told_how_many() {
         assert_eq!(tested, stages, "{:?}", run.calls);
         for call in tests {
             assert!(call.contains(" --config target."), "{call}");
-            assert!(call.contains("record-test-program.sh"), "{call}");
+            assert!(call.contains("record-test-program.py"), "{call}");
         }
         for call in builds {
             assert!(!call.contains("--config"), "{call}");
@@ -354,6 +392,7 @@ fn each_test_programs_timeout_is_measured_and_given_to_a_mutants_runs() {
     };
     // The measurement itself runs under no program timeout.
     assert!(limits().iter().all(|limit| limit == "none"));
+    allow_minutes(&timeouts);
     let mutant = Fixture {
         temp: fixture.temp,
         environment: vec![(
@@ -419,7 +458,7 @@ fn a_named_suite_runs_the_mutated_packages_tests_first() {
 fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
     let fixture = Fixture::new()
         .with("MUTATION_RUNNER_FAILURE", "integration")
-        .timeouts(&[("--lib", 30.0), ("--test terminal", 30.0)]);
+        .timeouts(&[("--lib", MINUTES), ("--test terminal", MINUTES)]);
     let timings = fixture.root().join("timings.tsv");
     let fixture = fixture.with("CLIMON2_MUTATION_TIMINGS", timings.to_str().unwrap());
     let run = fixture.run(&fixture.workspace(OVERLAY));
@@ -476,7 +515,7 @@ fn a_cold_worker_keeps_the_named_suites_order() {
 fn the_unmutated_baseline_still_runs_the_full_workspace() {
     let fixture = Fixture::new()
         .with("MUTATION_RUNNER_FAILURE", "full")
-        .timeouts(&[("--lib", 2.0), ("--test terminal", 2.0)]);
+        .timeouts(&[("--lib", MINUTES), ("--test terminal", MINUTES)]);
     let run = fixture.run(&fixture.workspace("workspace"));
     assert_eq!(run.status.code(), Some(1));
     assert_eq!(
@@ -520,16 +559,18 @@ fn a_failed_warm_build_copy_stops_the_worker() {
 /// hangs in the full workspace kills it at the suite's timeout (#401).
 #[test]
 fn a_hung_stage_is_killed_with_every_process_it_started_at_its_own_timeout() {
-    for (hung, limit, stages) in [
-        ("unit", 2.0, vec!["build-unit", "unit"]),
+    for (hung, timed, selection, stages) in [
+        ("unit", "--lib", "--lib", vec!["build-unit", "unit"]),
         (
             "integration",
-            2.5,
+            "--test terminal",
+            "--test terminal",
             vec!["build-unit", "unit", "build-integration", "integration"],
         ),
         (
             "full",
-            4.0,
+            "suite",
+            "--workspace",
             vec![
                 "build-unit",
                 "unit",
@@ -540,41 +581,57 @@ fn a_hung_stage_is_killed_with_every_process_it_started_at_its_own_timeout() {
             ],
         ),
     ] {
-        let fixture = Fixture::new()
-            .with("MUTATION_RUNNER_HANG", hung)
-            .timeouts(&[("--lib", 2.0), ("--test terminal", 2.5), ("suite", 4.0)]);
-        let run = fixture.run(&fixture.workspace(OVERLAY));
-        assert!(!run.status.success(), "{hung}: {}", run.output);
+        // Only the stage that hangs has a short timeout. The attempt counts once that stage
+        // has hung; the suite's timeout covers the earlier stages too.
+        let (run, limit, pid) = with_a_short_timeout(|limit| {
+            let mut timeouts =
+                BTreeMap::from(["--lib", "--test terminal", "suite"].map(|stage| (stage, MINUTES)));
+            timeouts.insert(timed, limit);
+            let timeouts: Vec<_> = timeouts.into_iter().collect();
+            let fixture = Fixture::new()
+                .with("MUTATION_RUNNER_HANG", hung)
+                .timeouts(&timeouts);
+            let run = fixture.run(&fixture.workspace(OVERLAY));
+            let pid = fixture.hung_stage()?;
+            Some((run, limit, pid))
+        });
+        assert_eq!(run.status.code(), Some(124), "{hung}: {}", run.output);
         assert_eq!(run.stages(), stages, "{hung}");
+        // No upper bound on real time, which a loaded machine stretches: the stage
+        // timeout's report shows the runner cut the hung stage, which would otherwise
+        // sleep far past the test's give-up limit.
         assert!(
             run.seconds >= limit,
             "{hung}: cut early at {}s",
             run.seconds
         );
-        assert!(
-            run.seconds < limit + 10.0,
-            "{hung}: cut at {}s",
-            run.seconds
-        );
-        assert!(
-            run.output.contains("stage timeout"),
-            "{hung}: {}",
-            run.output
-        );
-        fixture.assert_hung_stage_gone();
+        let report = format!("Killed this run: `{selection}` outlived its ");
+        assert!(run.output.contains(&report), "{hung}: {}", run.output);
+        wait_for("the hung stage to be gone", || {
+            (!process_exists(&pid)).then_some(())
+        });
     }
 }
 
 /// Stages that finish within their own timeouts pass on, and the full workspace, bounded only
-/// by the suite's timeout for the whole run, may run longer than any stage timeout.
+/// by the suite's timeout for the whole run, may run longer than any stage timeout. The
+/// earlier stages take half their timeout each, so together they outlast either one's.
 #[test]
 fn slow_passing_stages_reach_the_full_workspace_which_keeps_the_mutators_timeout() {
-    let fixture = Fixture::new()
-        .with("MUTATION_RUNNER_SLEEP_unit", "1")
-        .with("MUTATION_RUNNER_SLEEP_integration", "1")
-        .with("MUTATION_RUNNER_SLEEP_full", "3")
-        .timeouts(&[("--lib", 2.0), ("--test terminal", 2.0), ("suite", 30.0)]);
-    let run = fixture.run(&fixture.workspace(OVERLAY));
+    let run = with_a_short_timeout(|limit| {
+        let half = (limit / 2.0).to_string();
+        let fixture = Fixture::new()
+            .with("MUTATION_RUNNER_SLEEP_unit", &half)
+            .with("MUTATION_RUNNER_SLEEP_integration", &half)
+            .with("MUTATION_RUNNER_SLEEP_full", &(limit + 1.0).to_string())
+            .timeouts(&[
+                ("--lib", limit),
+                ("--test terminal", limit),
+                ("suite", MINUTES),
+            ]);
+        let run = fixture.run(&fixture.workspace(OVERLAY));
+        run.stages().contains(&"full").then_some(run)
+    });
     assert!(run.status.success(), "{}", run.output);
     assert_eq!(
         run.stages(),
@@ -628,25 +685,30 @@ fn measurement_times_each_earlier_stage_once_in_the_warm_build() {
         timeouts.keys().collect::<Vec<_>>(),
         ["--lib", "--test terminal", "suite"]
     );
-    // Each timeout is ten times the run the measurement reports, which is at least the
-    // stage's sleep: no upper bound on real time, which a loaded machine stretches.
+    // Each timeout is ten times the run the measurement reports, never under two seconds;
+    // the run is at least the stage's sleep. No upper bound on real time, which a loaded
+    // machine stretches: a stage that sleeps for none may still take a quarter second there.
+    // The report rounds to a tenth of a second, which ten times makes half a second.
     let took = |start: &str| {
         let rest = run.output.split_once(start).expect(start).1;
         let seconds: f64 = rest.split_once("s unloaded").unwrap().0.parse().unwrap();
         seconds
     };
-    let ten_times = |timeout: f64, run: f64| (timeout - 10.0 * run).abs() <= 0.6;
+    let measured = |timeout: f64, start: &str| {
+        let expected = f64::max(2.0, 10.0 * took(start));
+        assert!(
+            timeout >= 2.0 && (timeout - expected).abs() <= 0.6,
+            "{timeout} for {start}: {}",
+            run.output
+        );
+    };
     let library = timeouts["--lib"];
     assert!(library >= 3.0, "{library}");
-    assert!(
-        ten_times(library, took("Stage `--lib` took ")),
-        "{}",
-        run.output
-    );
-    assert_eq!(timeouts["--test terminal"], 2.0);
+    measured(library, "Stage `--lib` took ");
+    measured(timeouts["--test terminal"], "Stage `--test terminal` took ");
     let suite = timeouts["suite"];
     assert!(suite >= 4.0, "{suite}");
-    assert!(ten_times(suite, took("The suite took ")), "{}", run.output);
+    measured(suite, "The suite took ");
 }
 
 /// Gate speed-up (2026-12-02): while it times the earlier stages, which hold the unit
@@ -664,6 +726,7 @@ fn the_measurement_asks_for_slow_unit_test_programs_in_the_earlier_stages_only()
         "unit 1.0\nintegration 1.0\nfull none\n"
     );
     fs::remove_file(&budgets).unwrap();
+    allow_minutes(&timeouts);
     let mutant = Fixture {
         temp: fixture.temp,
         environment: vec![(
@@ -694,18 +757,24 @@ fn measurement_without_sources_times_nothing() {
 
 /// #401: the suite's timeout bounds the whole run, as the mutator's timeout does, so a run
 /// that hangs in the full workspace ends before the mutator would kill it with no cleanup.
+/// The earlier stages together outlast the suite's timeout, so a run that counted it from
+/// the full workspace, or gave it to that stage alone, would reach the full workspace;
+/// counted from the start, it ends the run before then, however slow the machine.
 #[test]
 fn the_suites_timeout_counts_from_the_start_of_the_run() {
     let fixture = Fixture::new()
         .with("MUTATION_RUNNER_SLEEP_unit", "2")
         .with("MUTATION_RUNNER_SLEEP_integration", "2")
         .with("MUTATION_RUNNER_HANG", "full")
-        .timeouts(&[("--lib", 10.0), ("--test terminal", 10.0), ("suite", 6.0)]);
+        .timeouts(&[
+            ("--lib", MINUTES),
+            ("--test terminal", MINUTES),
+            ("suite", 3.0),
+        ]);
     let run = fixture.run(&fixture.workspace(OVERLAY));
     assert_eq!(run.status.code(), Some(124), "{}", run.output);
-    assert!(run.seconds >= 6.0, "cut early at {}s", run.seconds);
-    assert!(run.seconds < 9.0, "cut at {}s", run.seconds);
-    fixture.assert_hung_stage_gone();
+    assert!(run.seconds >= 3.0, "cut early at {}s", run.seconds);
+    assert!(!run.stages().contains(&"full"), "{}", run.output);
 }
 
 /// A warm build or stage that fails unmutated has no baseline, so the measurement fails.
@@ -725,7 +794,7 @@ fn measurement_fails_when_the_unmutated_build_or_a_stage_fails() {
 fn a_failed_stage_build_kills_the_mutant_without_running_tests() {
     let fixture = Fixture::new()
         .with("MUTATION_RUNNER_FAILURE", "build-unit")
-        .timeouts(&[("--lib", 2.0)]);
+        .timeouts(&[("--lib", MINUTES)]);
     let run = fixture.run(&fixture.workspace(OVERLAY));
     assert_eq!(run.status.code(), Some(1), "{}", run.output);
     assert_eq!(run.stages(), ["build-unit"]);

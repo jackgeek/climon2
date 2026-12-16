@@ -4,7 +4,8 @@ mod support;
 
 use climon2_core::session::PROMPT;
 use climon2_fixtures::second_release;
-use climon2_test_term::{Terminal, bin_path, controlled_bash, copy_executable};
+use climon2_test_term::{Terminal, bin_path, controlled_bash, copy_executable, daemon_clock};
+use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use support::{LIBRARY, Package, TIMEOUT, quote, type_until};
@@ -106,7 +107,7 @@ fn installer_built_bash_smoke_lists_one_session_and_preserves_exit_seven() {
         return;
     };
     let package = Package::new();
-    let mut command = package.bash(&bash);
+    let mut command = unhurried(&package, package.bash(&bash));
     command.env("PS1", "OUTER> ");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     terminal.wait_for_text("OUTER> ", TIMEOUT).unwrap();
@@ -131,15 +132,28 @@ fn installer_built_bash_smoke_lists_one_session_and_preserves_exit_seven() {
     package.assert_archive_default_levels();
 }
 
+/// `command` in which every session daemon's turn clock stands still
+/// ([`daemon_clock`]), so a session waits for a client that a loaded machine
+/// starts late (#1189). A release archive has no such hook: there the
+/// five-second attach window stays real.
+fn unhurried(package: &Package, mut command: CommandBuilder) -> CommandBuilder {
+    if std::env::var_os("CLIMON2_E2E_ARCHIVE").is_none() {
+        let clock = package.isolation.home().join("daemon-clock");
+        daemon_clock::stand_still(&clock);
+        command.env("CLIMON2_DAEMON_CLOCK", clock);
+    }
+    command
+}
+
 fn launch(package: &Package, program: &str, args: &[&str]) -> Terminal {
-    let mut command = package.command("c2");
+    let mut command = unhurried(package, package.command("c2"));
     command.args(["exec", program]);
     command.args(args);
     Terminal::spawn(command, 30, 120).unwrap()
 }
 
 fn launch_bash(package: &Package, bash: &Path) -> Terminal {
-    let mut command = package.command("c2");
+    let mut command = unhurried(package, package.command("c2"));
     command.arg("exec");
     command.arg(bash);
     command.args(["--noprofile", "--norc", "-i"]);
@@ -170,7 +184,7 @@ fn installed_generic_fixture_preserves_runtime_contract_and_log_privacy() {
     let before = package.isolation.home().join("baseline.json");
     let initial = package.isolation.home().join("initial.json");
     let resized = package.isolation.home().join("resized.json");
-    let configure = |command: &mut portable_pty::CommandBuilder| {
+    let configure = |command: &mut CommandBuilder| {
         command.cwd(&cwd);
         command.env("CLIMON2_LOG", "trace");
         command.env("E2E_SECRET", "env-secret-not-for-logs-91b");
@@ -179,7 +193,7 @@ fn installed_generic_fixture_preserves_runtime_contract_and_log_privacy() {
         command.env("TERM", "vt100");
         command.env("COLORTERM", "24bit");
     };
-    let mut direct = package.command("climon2-fixture");
+    let mut direct = unhurried(&package, package.command("climon2-fixture"));
     configure(&mut direct);
     direct.args(["report", before.to_str().unwrap(), "exit", "0"]);
     let mut direct = Terminal::spawn(direct, 30, 120).unwrap();
@@ -194,7 +208,7 @@ fn installed_generic_fixture_preserves_runtime_contract_and_log_privacy() {
         "print",
         "",
         "print",
-        "resize-ready",
+        "fixture-ready",
         // Answers the harmless probe, then shows the typed secret reached the command.
         "raw",
         "await-input",
@@ -205,22 +219,22 @@ fn installed_generic_fixture_preserves_runtime_contract_and_log_privacy() {
         "\r",
         "print",
         "input-received",
-        "sleep",
-        "5000",
+        "await-resize",
         "report",
         resized.to_str().unwrap(),
         "exit",
         "23",
     ];
-    let mut command = package.command("c2");
+    let mut command = unhurried(&package, package.command("c2"));
     configure(&mut command);
     command.args(["exec", "climon2-fixture"]);
     command.args(args);
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-    terminal.wait_for_text("resize-ready", TIMEOUT).unwrap();
+    terminal.wait_for_text("fixture-ready", TIMEOUT).unwrap();
     type_until(&mut terminal, "probe", "input-ready");
     terminal.send("input-secret-not-for-logs-72c\r").unwrap();
     terminal.wait_for_text("input-received", TIMEOUT).unwrap();
+    terminal.wait_for_text("resize-ready", TIMEOUT).unwrap();
     terminal.resize(43, 137).unwrap();
     assert_eq!(
         terminal.wait_exit(TIMEOUT).unwrap(),
@@ -277,7 +291,7 @@ fn installed_nested_bash_sessions_are_both_listed_and_route_exit_status() {
         return;
     };
     let package = Package::new();
-    let mut command = package.command("c2");
+    let mut command = unhurried(&package, package.command("c2"));
     command.args(["exec"]);
     command.arg(&bash);
     command.args(["--noprofile", "--norc", "-i"]);
@@ -533,20 +547,11 @@ fn debug_hook_startup_panic_and_never_ready_report_and_clean_up() {
 fn installed_log_headers_links_and_filters_survive_exec_handoffs() {
     for filter in ["trace", "warn"] {
         let package = Package::new();
-        let mut command = package.command("c2");
-        command.args([
-            "exec",
-            "climon2-fixture",
-            "print",
-            "headers-ready",
-            "sleep",
-            "5000",
-            "exit",
-            "0",
-        ]);
+        let mut command = unhurried(&package, package.command("c2"));
+        command.args(["exec", "climon2-fixture", "await-resize", "exit", "0"]);
         command.env("CLIMON2_LOG", filter);
         let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-        terminal.wait_for_text("headers-ready", TIMEOUT).unwrap();
+        terminal.wait_for_text("resize-ready", TIMEOUT).unwrap();
         let client_pid = package.client_pid();
         let metadata = package.metadata();
         terminal.resize(31, 121).unwrap();
@@ -623,18 +628,14 @@ fn installed_session_survives_raw_socket_abuse_and_pending_hello() {
     type_until(&mut terminal, "echo $((40+2))-raw\n", "42-raw");
     let metadata = package.metadata();
     let mut pending = UnixStream::connect(metadata.socket_path.to_string()).unwrap();
-    pending
-        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
-        .unwrap();
+    pending.set_read_timeout(Some(TIMEOUT)).unwrap();
     for bytes in [
         vec![0, 0, 0, 0],
         vec![0, 16, 0, 1],
         vec![0, 0, 0, 2, 1, b'!'],
     ] {
         let mut attacker = UnixStream::connect(metadata.socket_path.to_string()).unwrap();
-        attacker
-            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
-            .unwrap();
+        attacker.set_read_timeout(Some(TIMEOUT)).unwrap();
         attacker.write_all(&bytes).unwrap();
         let mut response = Vec::new();
         attacker.read_to_end(&mut response).unwrap();
@@ -884,7 +885,7 @@ fn controlled_versions_route_their_own_frozen_client_across_current_handoff() {
         &frozen_client_fixture(&package, &real_old, old_version),
     );
     let start = || {
-        let mut command = package.command("c2");
+        let mut command = unhurried(&package, package.command("c2"));
         command.arg("exec");
         command.arg(&bash);
         command.args(["--noprofile", "--norc", "-i"]);
@@ -994,7 +995,7 @@ fn debug_hook_client_panic_after_exec_logs_and_uses_daemon_leave_policy() {
         return;
     }
     let package = Package::new();
-    let mut command = package.command("c2");
+    let mut command = unhurried(&package, package.command("c2"));
     command.args(["exec", "climon2-fixture", "await-resize", "exit", "0"]);
     command.env("CLIMON2_CLIENT_FAULT", "panic");
     let mut terminal = Terminal::spawn(command, 30, 240).unwrap();

@@ -88,7 +88,7 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         &[
             "/bin/bash",
             "-c",
-            "until [ \"$SECONDS\" -ge 120 ]; do printf 'SECRET%s\\n' CONTENT; sleep 0.5; done",
+            "until [ -e \"$HOME/finish\" ]; do printf 'SECRET%s\\n' CONTENT; sleep 0.5; done",
         ],
     );
     pair(&hub, &mut relay);

@@ -97,6 +97,17 @@ fn decide(responses: Value) -> Outcome {
 
 /// Runs the script in `dir` for a push of `commit`, whose tree is `tree`.
 fn decide_in(dir: &Path, tree: &str, commit: &str, own: &str, responses: Value) -> Outcome {
+    decide_for(dir, tree, commit, own, ALL, responses)
+}
+
+fn decide_for(
+    dir: &Path,
+    tree: &str,
+    commit: &str,
+    own: &str,
+    gates: &str,
+    responses: Value,
+) -> Outcome {
     let temp = tempfile::tempdir().unwrap();
     let fixtures = temp.path().join("responses.json");
     fs::write(&fixtures, responses.to_string()).unwrap();
@@ -106,7 +117,7 @@ fn decide_in(dir: &Path, tree: &str, commit: &str, own: &str, responses: Value) 
     let result = Command::new(python())
         .arg(script)
         .args(["--repo", REPO, "--tree", tree, "--commit", commit])
-        .args(["--own-runners", own, "--fixtures"])
+        .args(["--own-runners", own, "--gates", gates, "--fixtures"])
         .arg(&fixtures)
         .current_dir(dir)
         .env("GITHUB_OUTPUT", &output)
@@ -131,6 +142,19 @@ fn decide_in(dir: &Path, tree: &str, commit: &str, own: &str, responses: Value) 
         output: read(&output),
         summary: read(&summary),
         stdout,
+    }
+}
+
+#[test]
+fn main_reuses_a_linux_run_only_when_it_needs_no_other_machine() {
+    let repo = tempfile::tempdir().unwrap();
+    let responses = json!({
+        runs_path(): {"workflow_runs": [run(7, "fix/linux", TREE)]},
+        jobs_path(7): jobs(["success", "skipped", "skipped"]),
+    });
+    for (gates, reuse) in [("linux", true), ("linux,windows", false)] {
+        let result = decide_for(repo.path(), TREE, COMMIT, ALL, gates, responses.clone());
+        assert_eq!(result.output.starts_with("run="), reuse, "{gates}");
     }
 }
 

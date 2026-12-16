@@ -107,7 +107,7 @@ under [Decisions with no scenario](#decisions-with-no-scenario).
 | L | [What a lost monitor link means for sessions the hub monitor controls](https://github.com/jackgeek/climon2/issues/198#issuecomment-7176810208) |
 | S | [Remote sessions and link state in the selector](https://github.com/jackgeek/climon2/issues/199#issuecomment-7225800159) |
 | ST | [How remembered pairings are stored and forgotten](https://github.com/jackgeek/climon2/issues/407#issuecomment-7227004326) |
-| RT | [The relay's terminal interface](https://github.com/jackgeek/climon2/issues/408#issuecomment-7228080820) |
+| RT | [The relay's terminal interface](https://github.com/jackgeek/climon2/issues/408#issuecomment-7228080820), with [RT15](https://github.com/jackgeek/climon2/issues/408#issuecomment-7683451522): rows too wide end in `…` |
 | LM | [Limits and accounting for remote sessions and the relay](https://github.com/jackgeek/climon2/issues/412#issuecomment-7227371018) |
 | C | [A session's clipboard copies in the monitor](https://github.com/jackgeek/climon2/issues/414#issuecomment-7227768450) |
 | D | [The hub monitor's links dialog](https://github.com/jackgeek/climon2/issues/474#issuecomment-7228329441) |

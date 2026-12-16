@@ -126,7 +126,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '["ubuntu-24.04"]' || vars.CLIMON2_MACOS_TESTS == 'on' && '["macos-15", "macos-15-intel", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
+          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '["ubuntu-24.04"]' || vars.CLIMON2_MACOS_TESTS == 'on' && '["macos-15", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -144,17 +144,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.runner }}
+      # The macOS leg runs `cargo xtask install`, which builds both slices of
+      # the universal payload, so it needs both standard libraries.
       - name: Install universal payload targets for install tests
-        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install ShellCheck
+        if: runner.os == 'Linux'
         run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y clang libclang-dev shellcheck vim less
-          else
-            brew list shellcheck >/dev/null 2>&1 || brew install shellcheck
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y clang libclang-dev shellcheck vim less
+      # macOS takes the pinned release binary: Homebrew has no Intel bottle
+      # and builds GHC from source there (#1128).
+      - name: Install pinned ShellCheck on macOS
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/shellcheck
       - uses: ./.github/actions/controlled-bash
       - name: Check native interface specification declarations and examples
         run: python3 docs/for-humans/protocol/monitor-client/check.py
@@ -195,10 +199,12 @@ jobs:
         with:
           key: ${{ matrix.os }}
       - name: Test neutral contracts
-        run: cargo test --locked -p climon2-core
+        run: cargo test --locked -p climon2-core --no-fail-fast
+      # Each later test step runs even after an earlier one failed, so one run
+      # shows every failure; the failed step still fails the job (#1103).
       - name: Test Unix launcher
-        if: runner.os == 'Linux'
-        run: cargo test --locked -p climon2-launcher
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo test --locked -p climon2-launcher --no-fail-fast
   windows-scope:
     name: Windows scope
     needs: platforms
@@ -224,6 +230,9 @@ jobs:
           else
             echo "test=$(cargo xtask windows-changed "$BASE")" >> "$GITHUB_OUTPUT"
           fi
+      - name: Windows scope excludes runtime tests
+        if: steps.scope.outputs.test == 'false'
+        run: echo "No Windows trigger matched while Windows tests are off."
   # The smoke test runs against the zip the Dist job built, so this job waits
   # for it (docs/for-humans/windows/quality.md, "Pull request jobs").
   windows-test:
@@ -270,8 +279,11 @@ jobs:
       # Every workspace test that builds on Windows so far: the other crates
       # and climon2-platform's Unix seams stop at compile_error! until their
       # Windows arms exist.
+      # Every test step runs even after an earlier one failed, and each runs
+      # all its test programs, so one run shows every failure; a failed step
+      # still fails the job (#1103).
       - name: Test the neutral crates
-        run: cargo test --locked -p climon2-core -p climon2-vt -p climon2-config
+        run: cargo test --locked -p climon2-core -p climon2-vt -p climon2-config --no-fail-fast
       # The harness fetches the pinned ConPTY package itself and verifies it
       # against pins/conpty.txt; the cache only saves the download.
       - uses: actions/cache@v4
@@ -285,36 +297,46 @@ jobs:
           path: target/apps
           key: apps-${{ hashFiles('pins/vim.txt', 'pins/edit.txt') }}
       - name: Test the platform seams that build on Windows
-        run: cargo test --locked -p climon2-platform --lib --test home_windows --test private_windows --test cross_account_windows --test presentation_windows --test connection_windows --test runtime_windows --test process_windows --test pty_windows --test command_windows --test notifier_windows --test native_path_windows --test terminal_windows --test handoff_windows --test seam_key_storage --test pairing_store --test key_storage_windows --test seam_link_socket --test seam_home_lock --test seam_host_name --test seam_clock --test seam_randomness --test link_socket_windows --test home_lock_windows --test handover_windows
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-platform --lib --test home_windows --test private_windows --test cross_account_windows --test presentation_windows --test connection_windows --test runtime_windows --test process_windows --test pty_windows --test command_windows --test notifier_windows --test native_path_windows --test terminal_windows --test handoff_windows --test seam_key_storage --test pairing_store --test key_storage_windows --test seam_link_socket --test seam_home_lock --test seam_host_name --test seam_clock --test seam_randomness --test link_socket_windows --test home_lock_windows --test handover_windows --no-fail-fast
       - name: Test the harness's Windows host
-        run: cargo test --locked -p climon2-test-term
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-test-term --no-fail-fast
       # Also builds the daemon binary, which the CLI's exec tests start.
       - name: Test the daemon binary's Windows answers
-        run: cargo test --locked -p climon2-daemon --test windows
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-daemon --test windows --no-fail-fast
       # Also builds the client binary and its library, which the CLI's attach,
       # kill and smoke tests start.
       - name: Test the client library on Windows
-        run: cargo test --locked -p climon2-client --test library_windows
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-client --test library_windows --no-fail-fast
       # Also builds the monitor binary, which the CLI's monitor tests start.
       - name: Test the monitor and client embedding on Windows
-        run: cargo test --locked -p climon2-monitor-tui -p climon2-monitor -p climon2-embed
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-monitor-tui -p climon2-monitor -p climon2-embed --no-fail-fast
       # ONE-04: the whole Link layer, every protocol transcript and every
       # content fixture, with no Windows-specific expectation. Monitor links
       # themselves are macOS and Linux only.
       - name: Test the link code
-        run: cargo test --locked -p climon2-link
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-link --no-fail-fast
       # The link peers the Pair suites drive monitor links with (#550).
       - name: Test the link peers
-        run: cargo test --locked -p climon2-link-peers
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-link-peers --no-fail-fast
       # The relay's own tests on Windows, its fixture replay (#518) among
       # them; this builds the climon2-relay.exe the packaged relay tests run
       # (relay_windows.rs, #548).
       - name: Test the relay and its fixture replay
-        run: cargo test --locked -p climon2-relay
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-relay --no-fail-fast
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
+        if: ${{ !cancelled() }}
         run: python -I docs/for-humans/protocol/monitor-client/check.py NativeDeclarations.test_msvc_declarations_and_examples
       - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: release-dist-windows-x86_64-msvc
           path: target/dist-artifact
@@ -322,6 +344,7 @@ jobs:
       # A test whose failure needs more than its message keeps the rest
       # there, such as HOS-01's host bytes and hub logs (#814).
       - name: Test the launcher, the CLI's Windows answers, exec, attach, kill, the monitor, the relay and the smoke test
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
@@ -332,11 +355,12 @@ jobs:
           # under test (#550); a dependency's binaries are not built by
           # its dependents' tests.
           cargo build --locked -p climon2-second-release
-          cargo test --locked -p climon2-launcher -p climon2-cli
+          cargo test --locked -p climon2-launcher -p climon2-cli --no-fail-fast
       # Without CLIMON2_E2E_ARCHIVE the archive tests pass without running;
       # the Windows Archive job runs them.
       - name: Test the installer
-        run: cargo test --locked -p climon2-install
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-install --no-fail-fast
       - name: Upload failed tests' evidence
         if: failure()
         uses: actions/upload-artifact@v4
@@ -466,17 +490,16 @@ jobs:
           exit "$status"
   quality:
     name: macOS-only CRAP and mutation
-    # A draft feature/* -> main integration PR re-qualifies every macOS change
-    # since main on each update, though each ticket PR already qualified its
-    # own. Run it once the integration PR is marked ready, and on every update after.
+    # Releases only (release.yml calls this workflow with mutate_all). Pull
+    # requests and pushes gate macOS-only source on the owner's MacBook
+    # instead (quality.yml, "macOS-only CRAP and mutation / own hardware"):
+    # this hosted arm64 job queued for hours behind GitHub's hosted macOS
+    # capacity on every pull request.
     needs: platforms
     if: >-
       needs.platforms.outputs.macos != 'off'
       && vars.CLIMON2_MACOS_TESTS == 'on'
-      && !(github.event_name == 'pull_request'
-        && github.event.pull_request.draft
-        && github.base_ref == 'main'
-        && startsWith(github.head_ref, 'feature/'))
+      && inputs.mutate_all == true
     runs-on: macos-15
     env:
       CARGO_TARGET_DIR: target/quality-run
@@ -489,10 +512,10 @@ jobs:
           python-version: "3.13"
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
-      - name: Require native architecture and install test prerequisites
-        run: |
-          test "$(uname -m)" = arm64
-          brew list shellcheck >/dev/null 2>&1 || brew install shellcheck
+      - name: Require native architecture
+        run: test "$(uname -m)" = arm64
+      - name: Install pinned ShellCheck on macOS
+        uses: ./.github/actions/shellcheck
       # Qualifying changed macOS-only source runs every workspace test under
       # coverage, including xtask's install tests, which build both slices.
       - name: Install universal payload targets for install tests
@@ -528,22 +551,22 @@ jobs:
           else
             cargo xtask mutate --native-only
           fi
-  dist:
-    name: Release artifact / ${{ matrix.platform }}
+  # Separate dependency chains: a matrix dependency would make both archives
+  # wait for the slower build, even when its runner hasn't started.
+  linux-dist:
+    name: Release artifact / linux-x86_64-gnu
     needs: platforms
-    strategy:
-      fail-fast: false
-      matrix:
-        include: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || '[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]') }}
-    runs-on: ${{ matrix.runner }}
-    steps:
+    runs-on: ubuntu-24.04
+    env: &linux-artifact
+      PLATFORM: linux-x86_64-gnu
+      RUNNER_LABEL: ubuntu-24.04
+    steps: &unix-dist
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
         with:
-          key: dist-${{ matrix.platform }}
+          key: dist-${{ env.PLATFORM }}
       - name: Require native architecture and install target slices
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -559,9 +582,18 @@ jobs:
         run: cargo xtask dist
       - uses: actions/upload-artifact@v4
         with:
-          name: release-dist-${{ matrix.platform }}
+          name: release-dist-${{ env.PLATFORM }}
           path: target/dist/*
           if-no-files-found: error
+  macos-dist:
+    name: Release artifact / macos-universal
+    needs: platforms
+    if: needs.platforms.outputs.macos != 'off'
+    runs-on: macos-15
+    env: &macos-artifact
+      PLATFORM: macos-universal
+      RUNNER_LABEL: macos-15
+    steps: *unix-dist
   # The Windows release zip (docs/for-humans/windows/distribution.md). It runs on every run,
   # whatever CLIMON2_WINDOWS_TESTS says (docs/for-humans/windows/quality.md, "The switch"),
   # and tests the dist's own checks first. Publishing the zip comes with #330.
@@ -586,10 +618,13 @@ jobs:
         run: test "$PROCESSOR_ARCHITECTURE" = AMD64
       # The install tests run `cargo xtask install`, which builds the same
       # release files the next step zips.
-      - name: Test the Windows dist and install, the PE checks and this job
+      - name: Test the PE checks and the dist code
         run: |
-          cargo test --locked -p xtask --bin xtask -- pe:: dist::
-          cargo test --locked -p xtask --test dist --test install --test workflows
+          cargo test --locked -p xtask --bin xtask --no-fail-fast -- pe:: dist::
+      # Runs even after the step above failed, so one run shows every failure (#1103).
+      - name: Test the Windows dist and install and this job
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p xtask --test dist --test install --test workflows --no-fail-fast
       - name: Build and verify the Windows release zip
         run: cargo xtask dist
       - uses: actions/upload-artifact@v4
@@ -638,30 +673,24 @@ jobs:
         run: |
           powershell -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
-          cargo test --locked -p climon2-install --test archive_windows
-  archive:
-    name: Final archive / ${{ matrix.runner }} / bash 5
-    needs: [platforms, dist]
-    strategy:
-      fail-fast: false
-      matrix:
-        include: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || vars.CLIMON2_MACOS_TESTS == 'on' && '[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "macos-15-intel", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]') }}
-    runs-on: ${{ matrix.runner }}
-    steps:
+          cargo test --locked -p climon2-install --test archive_windows --no-fail-fast
+  linux-archive:
+    name: Final archive / ubuntu-24.04 / bash 5
+    needs: linux-dist
+    runs-on: ubuntu-24.04
+    env: *linux-artifact
+    steps: &unix-archive
       - uses: actions/checkout@v4
       # Restore the Rust cache before downloading the archive: a partial-match
       # restore cleans target/, which would delete target/dist.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: archive-${{ matrix.runner }}
+          key: archive-${{ env.RUNNER_LABEL }}
       - uses: actions/download-artifact@v4
         with:
-          name: release-dist-${{ matrix.platform }}
+          name: release-dist-${{ env.PLATFORM }}
           path: target/dist
       - name: Require the advertised architecture
-        env:
-          RUNNER_LABEL: ${{ matrix.runner }}
         run: |
           expected=arm64
           if [[ "$RUNNER_LABEL" != macos-15 ]]; then expected=x86_64; fi
@@ -673,8 +702,6 @@ jobs:
           sudo apt-get install -y clang libclang-dev vim less
       - uses: ./.github/actions/controlled-bash
       - name: Verify the exact downloaded artifact
-        env:
-          PLATFORM: ${{ matrix.platform }}
         run: |
           cd target/dist
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -704,7 +731,6 @@ jobs:
       - name: Obtain the actual previous release when one exists
         env:
           GH_TOKEN: ${{ github.token }}
-          PLATFORM: ${{ matrix.platform }}
         run: |
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false) | .tag_name')"
@@ -732,4 +758,11 @@ jobs:
       - name: Build test harnesses and debug siblings without substituting archive binaries
         run: cargo test --workspace --locked --no-run
       - name: Test this exact archive including smoke, vim and less
-        run: cargo test -p climon2-e2e --locked
+        run: cargo test -p climon2-e2e --locked --no-fail-fast
+  macos-archive:
+    name: Final archive / macos-15 / bash 5
+    needs: macos-dist
+    if: vars.CLIMON2_MACOS_TESTS == 'on'
+    runs-on: macos-15
+    env: *macos-artifact
+    steps: *unix-archive

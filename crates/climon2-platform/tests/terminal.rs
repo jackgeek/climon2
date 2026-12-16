@@ -313,6 +313,17 @@ fn owned_terminal_fixture() {
                 assert_eq!(result.unwrap_err().to_string(), "c2 exec needs a terminal");
             }
         }
+        "last-frame" => {
+            use std::io::Write;
+            let terminal = terminal::Bridged::new(terminal::input().unwrap()).unwrap();
+            let mut output = terminal::screen_output().unwrap();
+            output.write_all(&flood()).unwrap();
+            output.flush().unwrap();
+            drop(output);
+            drop(terminal);
+            // Nothing follows the last frame: not even the harness's result.
+            unsafe { libc::_exit(0) }
+        }
         _ => unreachable!(),
     }
 }
@@ -380,4 +391,139 @@ fn a_hang_up_anywhere_in_a_prompt_answers_gone() {
             Answer::Gone
         );
     });
+}
+
+/// Makes `file`'s open file non-blocking, as `Bridged` makes a terminal
+/// whose output shares its input's open file.
+fn nonblocking(file: &File) {
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    assert!(flags >= 0);
+    assert_eq!(
+        unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK) },
+        0
+    );
+}
+
+/// More than any terminal holds unread: Linux holds tens of kilobytes,
+/// macOS about one.
+const FLOOD: usize = 1 << 20;
+
+/// `FLOOD` letters in order, which a terminal passes through unchanged.
+fn flood() -> Vec<u8> {
+    (0..FLOOD).map(|at| b'a' + (at % 26) as u8).collect()
+}
+
+/// Reads `master` until it has `count` bytes or the writing side is gone.
+fn read_up_to(master: &mut File, count: usize) -> Vec<u8> {
+    use std::io::Read;
+    let mut read = Vec::new();
+    let mut chunk = vec![0u8; 4096];
+    while read.len() < count {
+        match master.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(taken) => read.extend_from_slice(&chunk[..taken]),
+        }
+    }
+    read
+}
+
+/// #1032 (the reproduction): a non-blocking terminal output that nobody
+/// reads fills, and an ordinary write of a frame larger than its room then
+/// fails part way with "would block", as the relay's frame did on macOS.
+#[test]
+fn a_full_non_blocking_terminal_refuses_the_rest_of_a_plain_write() {
+    use std::io::Write;
+    let (_master, mut slave) = pty();
+    nonblocking(&slave);
+    let error = slave.write_all(&flood()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+}
+
+/// #1032: the screen output on the same full, non-blocking terminal waits
+/// for room instead, carrying on where it stopped once the terminal reads,
+/// so every byte arrives in order and the write succeeds.
+///
+/// The writer keeps the terminal open until every byte is read (#1118): on
+/// macOS the last close of a non-blocking terminal throws away what it
+/// still holds unread, up to its 1 KiB of room, where Linux keeps it for
+/// the reader. A writer that fails closes the terminal at once, so the
+/// reader stops and the test shows how many bytes arrived.
+#[test]
+fn a_screen_output_waits_for_room_on_a_full_non_blocking_terminal() {
+    use std::io::Write;
+    let (mut master, slave) = pty();
+    nonblocking(&slave);
+    let (all_read, read_all) = std::sync::mpsc::channel::<()>();
+    let writer = std::thread::spawn(move || {
+        let mut output = terminal::ScreenOutput::new(slave);
+        let written = output.write_all(&flood()).and_then(|()| output.flush());
+        if written.is_ok() {
+            read_all.recv().ok();
+        }
+        written
+    });
+    let read = read_up_to(&mut master, FLOOD);
+    all_read.send(()).ok();
+    writer.join().unwrap().unwrap();
+    assert!(read == flood(), "{} of {FLOOD} bytes arrived", read.len());
+}
+
+/// Runs a program that bridges `slave`, as the relay, the monitor and a
+/// client do, writes one `FLOOD`-byte frame through its screen output and
+/// exits as the terminal's last holder; returns all its terminal received,
+/// read until the terminal closed.
+fn last_frame_of_a_program_exiting_on(mut master: File, slave: File) -> Vec<u8> {
+    for end in [&master, &slave] {
+        // Only the program holds the terminal: no other child inherits it.
+        assert_eq!(
+            unsafe { libc::fcntl(end.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) },
+            0
+        );
+    }
+    let mut command = terminal_fixture("last-frame");
+    command
+        .stdin(Stdio::from(slave.try_clone().unwrap()))
+        .stdout(Stdio::from(slave))
+        .stderr(Stdio::null());
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    let received = read_up_to(&mut master, usize::MAX);
+    assert!(child.wait().unwrap().success());
+    received
+}
+
+/// The last frame is the last thing the terminal received, every byte of
+/// it, after whatever the test harness printed first.
+fn assert_whole_last_frame(received: &[u8]) {
+    let frame = flood();
+    let start = received
+        .windows(26)
+        .position(|letters| letters == &frame[..26])
+        .expect("the frame never started");
+    let arrived = &received[start..];
+    assert!(
+        arrived == frame,
+        "{} of {FLOOD} bytes arrived",
+        arrived.len()
+    );
+}
+
+/// #1120: a program on a terminal it found non-blocking leaves it
+/// non-blocking, and on macOS the last close of a non-blocking terminal
+/// throws away what it holds unread; letting go of the terminal waits for
+/// it to drain first, so the whole last frame arrives. Linux keeps it.
+#[test]
+fn a_program_on_a_terminal_it_found_non_blocking_delivers_its_whole_last_frame() {
+    let (master, slave) = pty();
+    nonblocking(&slave);
+    assert_whole_last_frame(&last_frame_of_a_program_exiting_on(master, slave));
+}
+
+/// #1120: a program that made a blocking terminal non-blocking gives its
+/// flags back before it exits, so the last close waits for the unread end
+/// of its last frame to drain.
+#[test]
+fn a_program_on_a_blocking_terminal_delivers_its_whole_last_frame() {
+    let (master, slave) = pty();
+    assert_whole_last_frame(&last_frame_of_a_program_exiting_on(master, slave));
 }

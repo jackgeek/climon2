@@ -361,6 +361,8 @@ impl<'a> Driver<'a> {
     }
 
     fn open(&mut self, id: u64, open: &Open) {
+        #[cfg(feature = "test-hooks")]
+        super::hooks::hold_open();
         let started = Instant::now();
         let start_ms = Duration::from_millis(self.shared.limits().start_ms.into());
         self.start = Some(started + start_ms);
