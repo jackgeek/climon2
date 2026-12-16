@@ -35,8 +35,10 @@ const PIN: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../pins/conpty.txt"
 ));
-/// Where nuget.org serves a package version.
-const FEED: &str = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty";
+/// Where Microsoft's package feed proxy serves a package version: the NuGet
+/// feed `https://packagefeedproxy.microsoft.io/nuget/v3/index.json`.
+const FEED: &str =
+    "https://packagefeedproxy.microsoft.io/nuget/v3/flat2/microsoft.windows.console.conpty";
 /// The x64 files inside the package.
 const DLL_ENTRY: &str = "runtimes/win-x64/native/conpty.dll";
 const CONSOLE_ENTRY: &str = "build/native/runtimes/x64/OpenConsole.exe";
@@ -412,7 +414,7 @@ mod tests {
         assert_eq!(pin.dll, DLL);
         assert_eq!(
             pin.url(),
-            "https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/\
+            "https://packagefeedproxy.microsoft.io/nuget/v3/flat2/microsoft.windows.console.conpty/\
              1.25.261109001/microsoft.windows.console.conpty.1.25.261109001.nupkg"
         );
     }
