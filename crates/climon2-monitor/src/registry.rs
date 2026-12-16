@@ -598,14 +598,17 @@ impl Row {
     }
 
     /// Its relay's link connection ended at `now` or before: a client it
-    /// was starting or had open went with it.
-    fn unlinked(&mut self, now: SystemTime) {
-        if matches!(
+    /// was starting or had open went with it. Returns whether it had one,
+    /// whose end is then still to be heard.
+    fn unlinked(&mut self, now: SystemTime) -> bool {
+        let live = matches!(
             self.connection,
             Connection::Starting | Connection::Connected { .. }
-        ) {
+        );
+        if live {
             self.connect(Connection::Disconnected, now);
         }
+        live
     }
 
     /// A row a relay advertises again after its link came back, or after it
@@ -646,6 +649,16 @@ impl Row {
             self.title = Some(title);
         }
     }
+}
+
+/// What a new link connection to a relay found of the sessions the
+/// previous one held (#1163).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Relinked {
+    /// Every session the previous connection held.
+    pub(crate) held: Vec<SessionAt>,
+    /// Those whose client went with it before its end was heard.
+    pub(crate) unheard: Vec<SessionAt>,
 }
 
 /// What Enter does on a row (spec #73, "Enter"), and what the canvas
@@ -781,17 +794,19 @@ impl Registry {
     /// before its fresh snapshot arrives (#195). Every client the previous
     /// one held went with it, even one whose end is not heard yet, so its
     /// row is Disconnected and the snapshot starts a fresh client (#1160).
-    /// Returns every session it held.
-    pub(crate) fn relinked(&mut self, relay: PublicKey, now: SystemTime) -> Vec<SessionAt> {
+    /// Returns every session it held, and those whose client's end is
+    /// still to be heard (#1163).
+    pub(crate) fn relinked(&mut self, relay: PublicKey, now: SystemTime) -> Relinked {
         self.down.remove(&relay);
         let held = self.held(relay);
+        let mut unheard = Vec::new();
         for id in &held {
-            if let Some(row) = self.rows.get_mut(id) {
-                row.unlinked(now);
+            if self.rows.get_mut(id).is_some_and(|row| row.unlinked(now)) {
+                unheard.push(id.clone());
             }
             self.gone(id);
         }
-        held
+        Relinked { held, unheard }
     }
 
     /// `relay`'s link is down at `now`: each of its rows recovers as
@@ -2054,8 +2069,10 @@ mod tests {
         let opened = ClientEvent::Opened { status: false };
         registry.client(&remote(FIRST, 1), opened.clone(), at(2));
         registry.client(&remote(FIRST, 1), ClientEvent::Ended, at(3));
-        let held = registry.relinked(FIRST, at(3));
-        assert_eq!(held, [remote(FIRST, 1), remote(FIRST, 2)]);
+        let relinked = registry.relinked(FIRST, at(3));
+        assert_eq!(relinked.held, [remote(FIRST, 1), remote(FIRST, 2)]);
+        let unheard = [remote(FIRST, 2)];
+        assert_eq!(relinked.unheard, unheard, "only vim's end was heard");
         assert_eq!(
             machines(&registry),
             [
@@ -2107,7 +2124,8 @@ mod tests {
         registry.client(&remote(FIRST, 2), ClientEvent::Ended, at(2));
         let restarted = registry.advertised(FIRST, advertisement(2, b"top", &[]), at(2));
         assert!(restarted.is_some(), "top starts again on the same link");
-        registry.relinked(FIRST, at(3));
+        let relinked = registry.relinked(FIRST, at(3));
+        assert_eq!(relinked.unheard, relinked.held, "#1163");
         assert_eq!(
             machines(&registry),
             ["Disconnected|buildbox|vim", "Disconnected|buildbox|top"]

@@ -12,12 +12,21 @@
 //! - A retired setting (#1053; resolution #973) is ignored whatever its
 //!   value, and the registry keeps its retired entries consistent with the
 //!   live list and the workspace's version.
+//! - Each entry's "checked by" (#1054) is exactly the reads that refuse a
+//!   value of the wrong type for it, naming it, and its "given to" exactly
+//!   the artefacts whose handed value a file that sets it alone changes:
+//!   at least one, or none for a setting recorded as not yet used.
 //!
 //! When limits give way (#1052), a file that sets one limit may move
 //! another: [`changed_paths`] is the one place the second test compares.
-use climon2_core::config::{
-    ExecConfig, MonitorConfig, RelayConfig,
-    registry::{self, Kind, Replacement, Retired, Setting, SettingDefault},
+use climon2_core::{
+    config::{
+        AttachConfig, ConfigError, ExecConfig, MonitorConfig, RelayConfig,
+        registry::{
+            self, Artefact, Given, Kind, Read, Replacement, Retired, Setting, SettingDefault,
+        },
+    },
+    startup_envelope::StartupEnvelope,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -475,4 +484,275 @@ fn a_retired_entry_that_breaks_a_rule_is_a_fault() {
         })
         .is_empty()
     );
+}
+
+/// A value of the wrong type for `kind`, written as TOML: no setting takes
+/// a fraction, and a whole number takes no text.
+fn wrong_type(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Integer { .. } => "\"many\"",
+        _ => "1.5",
+    }
+}
+
+/// The reads that refuse `text`, naming `path`.
+fn refusing(path: &str, text: &str) -> BTreeSet<Read> {
+    let bytes = text.as_bytes();
+    let reads: [(Read, Result<(), ConfigError>); 4] = [
+        (Read::Exec, ExecConfig::parse(bytes).map(drop)),
+        (Read::Attach, AttachConfig::parse(bytes).map(drop)),
+        (Read::Monitor, MonitorConfig::parse(bytes).map(drop)),
+        (Read::Relay, RelayConfig::parse(bytes).map(drop)),
+    ];
+    reads
+        .into_iter()
+        .filter(|(_, read)| matches!(read, Err(error) if error.to_string().contains(path)))
+        .map(|(read, _)| read)
+        .collect()
+}
+
+/// How `setting`'s "checked by" differs from the reads that refuse a value
+/// of the wrong type for it, if it does.
+fn checked_fault(setting: &Setting) -> Option<String> {
+    let path = setting.path;
+    let text = format!("{path} = {}", wrong_type(setting.kind));
+    let listed: BTreeSet<Read> = setting.checked_by.iter().copied().collect();
+    let refusing = refusing(path, &text);
+    (listed != refusing).then(|| format!("{path}: lists {listed:?}, refused by {refusing:?}"))
+}
+
+/// #1054: a value of the wrong type is refused, naming the setting, by
+/// exactly the reads its entry lists.
+#[test]
+fn every_setting_is_checked_by_exactly_the_reads_it_lists() {
+    let faults: Vec<String> = registry::settings()
+        .iter()
+        .filter_map(checked_fault)
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+#[test]
+fn a_wrong_checked_by_is_a_fault() {
+    let rows = *registry::find("scrollback.max_rows").unwrap();
+    assert_eq!(checked_fault(&rows), None);
+    let wrong: [&[Read]; 3] = [&[], &[Read::Exec, Read::Attach], &[Read::Monitor]];
+    for checked_by in wrong {
+        let entry = Setting { checked_by, ..rows };
+        assert!(checked_fault(&entry).is_some(), "{checked_by:?}");
+    }
+}
+
+/// What each artefact is handed when `text` is the file, in a form that
+/// compares: the CLI the configuration `exec` and `attach` read; the
+/// client its startup envelope from each; the client library the monitor's
+/// and the relay's `cm1_limits` and the take-control key; the session
+/// daemon its start arguments; the monitor what its configuration and its
+/// limits' accessors return; the relay what its limits' accessors return.
+fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
+    let bytes = text.as_bytes();
+    let exec = ExecConfig::parse(bytes).map_err(|error| format!("exec: {error}"))?;
+    let attach = AttachConfig::parse(bytes).map_err(|error| format!("attach: {error}"))?;
+    let monitor = MonitorConfig::parse(bytes).map_err(|error| format!("monitor: {error}"))?;
+    let relay = RelayConfig::parse(bytes).map_err(|error| format!("relay: {error}"))?;
+    let limits = &monitor.settings().limits;
+    let envelope = |client| StartupEnvelope::Attach(client).to_json();
+    let accessors = format!(
+        "{:?}",
+        (
+            limits.library(),
+            limits.discovery(),
+            limits.model(),
+            limits.retry(),
+            limits.memory(),
+            limits.cadence(),
+            limits.search_bytes(),
+            limits.lanes(),
+            limits.admission(),
+            limits.assembly(),
+            limits.history_rows(),
+        )
+    );
+    let relay_accessors = format!(
+        "{:?}",
+        (
+            relay.limits.library(),
+            relay.limits.queue_bytes_total(),
+            relay.limits.discovery(),
+            relay.limits.admission(),
+        )
+    );
+    Ok(BTreeMap::from([
+        (Artefact::Cli, format!("{exec:?} {attach:?}")),
+        (
+            Artefact::Client,
+            format!("{} {}", envelope(exec.client), envelope(attach.client)),
+        ),
+        (
+            Artefact::ClientLibrary,
+            format!(
+                "{:?} {:?} {}",
+                limits.library(),
+                relay.limits.library(),
+                monitor.take_control_key()
+            ),
+        ),
+        (
+            Artefact::SessionDaemon,
+            format!(
+                "--scrollback-max-rows {} --assembly-records {} --assembly-bytes {} --assembly-ms {}",
+                exec.scrollback.max_rows.get(),
+                exec.assembly.records(),
+                exec.assembly.bytes(),
+                exec.assembly.lifetime_ms()
+            ),
+        ),
+        (
+            Artefact::Monitor,
+            format!(
+                "{} {} {:?} {accessors}",
+                monitor.escape_prefix(),
+                monitor.take_control_key(),
+                monitor.tui()
+            ),
+        ),
+        (Artefact::Relay, relay_accessors),
+    ]))
+}
+
+/// `path` set to `value` as one line of TOML.
+fn line(path: &str, value: &Value) -> String {
+    let value = toml::Value::try_from(value).expect("a TOML value");
+    format!("{path} = {value}")
+}
+
+/// The artefacts handed `path`'s value when `text` sets it. Every other
+/// setting `text` changes, as a limit that gives way moves, is compared
+/// with a file that sets it to the value it changed to, not with an empty
+/// file, so the artefacts it reaches are not counted as `path`'s.
+fn reached(path: &str, text: &str) -> Result<BTreeSet<Artefact>, String> {
+    let after = flatten(&effective(text)?);
+    let moved: Vec<String> = changed_paths(text)?
+        .iter()
+        .filter(|changed| changed.as_str() != path)
+        .map(|changed| line(changed, &after[changed]))
+        .collect();
+    let before = handed(&moved.join("\n"))?;
+    let after = handed(text)?;
+    Ok(before
+        .into_iter()
+        .filter(|(artefact, value)| after[artefact] != *value)
+        .map(|(artefact, _)| artefact)
+        .collect())
+}
+
+/// How `setting`'s "given to" differs from the artefacts a file that sets
+/// it alone reaches, if it does: each value [`others`] gives is tried until
+/// one is accepted. A setting not yet used reaches none; any other reaches
+/// at least one.
+fn given_fault(setting: &Setting) -> Option<String> {
+    let path = setting.path;
+    let reached = others(setting)
+        .iter()
+        .find_map(|value| reached(path, &format!("{path} = {value}")).ok());
+    let Some(reached) = reached else {
+        return Some(format!("{path}: no other value is accepted"));
+    };
+    match setting.given_to {
+        Given::NotYetUsed if reached.is_empty() => None,
+        Given::NotYetUsed => Some(format!("{path} is not yet used, but reaches {reached:?}")),
+        Given::To(_) if reached.is_empty() => Some(format!("{path} reaches no artefact")),
+        Given::To(listed) => {
+            let listed: BTreeSet<Artefact> = listed.iter().copied().collect();
+            (reached != listed).then(|| format!("{path}: lists {listed:?}, reaches {reached:?}"))
+        }
+    }
+}
+
+/// #1054: a file that changes only one setting changes what exactly the
+/// artefacts its entry lists are handed, and at least one.
+#[test]
+fn every_setting_is_given_to_exactly_the_artefacts_it_lists() {
+    let faults: Vec<String> = registry::settings()
+        .iter()
+        .filter_map(given_fault)
+        .collect();
+    assert!(faults.is_empty(), "{faults:#?}");
+}
+
+#[test]
+fn a_wrong_given_to_is_a_fault() {
+    let rows = *registry::find("scrollback.max_rows").unwrap();
+    assert_eq!(given_fault(&rows), None);
+    let wrong: [&[Artefact]; 3] = [
+        &[],
+        &[Artefact::Cli],
+        &[Artefact::Cli, Artefact::SessionDaemon, Artefact::Monitor],
+    ];
+    for listed in wrong {
+        let entry = Setting {
+            given_to: Given::To(listed),
+            ..rows
+        };
+        assert!(given_fault(&entry).is_some(), "{listed:?}");
+    }
+    let unused = Setting {
+        given_to: Given::NotYetUsed,
+        ..rows
+    };
+    let reaching = "scrollback.max_rows is not yet used, but reaches {Cli, SessionDaemon}";
+    assert_eq!(given_fault(&unused), Some(reaching.to_owned()));
+    let unread = Setting {
+        path: "scrollback.no_such_setting",
+        ..rows
+    };
+    assert_eq!(
+        given_fault(&unread),
+        Some("scrollback.no_such_setting reaches no artefact".to_owned())
+    );
+    let recorded = Setting {
+        given_to: Given::NotYetUsed,
+        ..unread
+    };
+    assert_eq!(given_fault(&recorded), None);
+}
+
+/// The owner's decision on #1054: these limits are checked at load and
+/// handed to nothing yet, and no other setting is recorded so.
+#[test]
+fn exactly_the_limits_not_yet_used_are_recorded_so() {
+    let unused: BTreeSet<&str> = registry::settings()
+        .iter()
+        .filter(|setting| setting.given_to == Given::NotYetUsed)
+        .map(|setting| setting.path)
+        .collect();
+    let expected = BTreeSet::from([
+        "monitor.limits.memory.queue_bytes_total",
+        "monitor.limits.discovery.stall_ms",
+        "relay.limits.payload.assembly_records",
+        "relay.limits.payload.assembly_bytes",
+        "relay.limits.scheduling.loads",
+        "relay.limits.scheduling.starts",
+        "relay.limits.scheduling.newer_start_burst",
+        "relay.limits.discovery.stall_ms",
+        "relay.limits.deadlines.load_ms",
+        "relay.limits.deadlines.shutdown_ms",
+        "relay.limits.deadlines.final_host_ms",
+        "relay.limits.deadlines.assembly_ms",
+    ]);
+    assert_eq!(unused, expected);
+}
+
+/// #1054: a limit that moves another limit is credited only with the
+/// artefacts its own value reaches. The queue total reaches none yet; the
+/// request queue it would move reaches the client library and the monitor.
+#[test]
+fn a_limit_that_moves_another_is_not_credited_with_its_artefacts() {
+    let text = "monitor.limits.memory.queue_bytes_total = 33554432\n\
+                monitor.limits.queues.request_bytes = 131072";
+    let total = reached("monitor.limits.memory.queue_bytes_total", text);
+    assert_eq!(total, Ok(BTreeSet::new()));
+    let request = reached("monitor.limits.queues.request_bytes", text);
+    let library = BTreeSet::from([Artefact::ClientLibrary, Artefact::Monitor]);
+    assert_eq!(request, Ok(library));
 }
