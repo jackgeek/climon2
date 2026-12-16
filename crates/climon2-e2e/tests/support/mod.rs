@@ -57,6 +57,36 @@ pub fn names(top: &str, label: &str) -> bool {
     top.starts_with(label) || remote
 }
 
+/// Waits until the monitor on `terminal` has selected one of the sessions
+/// titled in `titles`, whose title then starts its top row, and returns
+/// that title. Initial selection takes the first eligible row once
+/// collection ends (spec #73, "Initial selection"), and which of several
+/// sessions that is depends on when each one's client connects and its
+/// status arrives, so on a slow host it can be any of them (#1087, #1090).
+#[allow(dead_code)]
+pub fn selected(terminal: &Terminal, titles: &[&str]) -> String {
+    climon2_test_term::give_up::wait_for(&format!("one of {titles:?} selected"), || {
+        let screen = terminal.screen();
+        let first = screen.lines().next()?.split_whitespace().next()?;
+        titles.contains(&first).then(|| first.to_owned())
+    })
+}
+
+/// What `find` finds on `terminal`'s screen, waited for until it finds
+/// something. It comes from the very screen the wait ended on: a second
+/// read could show a later redraw, half painted on a slow machine (#1170).
+#[allow(dead_code)]
+pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
+    let found = std::cell::RefCell::new(None);
+    terminal.wait_for_screen(TIMEOUT, |screen| {
+        found.replace(find(screen));
+        found.borrow().is_some()
+    })?;
+    Ok(found
+        .into_inner()
+        .expect("the wait ends on a screen with something found"))
+}
+
 /// The palette's hint in Direct mode, on the right of the status bar.
 #[allow(dead_code)]
 pub const PALETTE_HINT: &str = "Ctrl+P: commands";
@@ -407,8 +437,12 @@ pub fn executable(pid: i32) -> String {
 }
 
 impl Drop for Package {
+    /// Ends what the test left running here: everything, when it failed;
+    /// when it passed, a session it never ended. The helper sessions have
+    /// no time limit of their own (#1162), so without this one a test that
+    /// ends without stopping them would leave them running for good.
     fn drop(&mut self) {
-        if !thread::panicking() {
+        if !thread::panicking() && self.pids().is_empty() {
             return;
         }
         for pid in self.pids() {
@@ -607,6 +641,28 @@ pub fn wait_file(path: &Path) -> String {
         thread::sleep(Duration::from_millis(10));
     }
     fs::read_to_string(path).unwrap()
+}
+
+/// The sizes session `title` has taken, oldest first: its script appends
+/// each new `stty size` of its terminal to `$HOME/<title>.sizes`.
+#[allow(dead_code)]
+pub fn sizes(package: &Package, title: &str) -> Vec<String> {
+    let path = package.isolation.home().join(format!("{title}.sizes"));
+    let sizes = fs::read_to_string(path).unwrap_or_default();
+    sizes.lines().map(str::to_owned).collect()
+}
+
+/// Waits until session `title` was last sized `rows` by `cols` ([`sizes`]).
+/// A host resize reaches the monitor as a signal, outside the stream of
+/// keys, and the test terminal shows its own new size at once. So the
+/// session's size is the sign that the monitor has taken the resize: keys
+/// sent before it may still be read at the old size (#1102, #1107).
+#[allow(dead_code)]
+pub fn sized(package: &Package, title: &str, rows: u16, cols: u16) {
+    let size = format!("{rows} {cols}");
+    climon2_test_term::give_up::wait_for(&format!("{title} sized {size}"), || {
+        (sizes(package, title).last() == Some(&size)).then_some(())
+    });
 }
 
 /// Types the harmless `command` until `output` appears, waiting for input

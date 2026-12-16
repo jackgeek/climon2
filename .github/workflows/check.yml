@@ -126,7 +126,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '["ubuntu-24.04"]' || vars.CLIMON2_MACOS_TESTS == 'on' && '["macos-15", "macos-15-intel", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
+          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '["ubuntu-24.04"]' || vars.CLIMON2_MACOS_TESTS == 'on' && '["macos-15", "ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -144,20 +144,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.runner }}
-      # Both macOS legs run `cargo xtask install`, which builds both slices of
-      # the universal payload, so the Intel leg needs the arm64 standard
-      # library as much as the arm64 leg needs the Intel one.
+      # The macOS leg runs `cargo xtask install`, which builds both slices of
+      # the universal payload, so it needs both standard libraries.
       - name: Install universal payload targets for install tests
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Install ShellCheck
+        if: runner.os == 'Linux'
         run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y clang libclang-dev shellcheck vim less
-          else
-            brew list shellcheck >/dev/null 2>&1 || brew install shellcheck
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y clang libclang-dev shellcheck vim less
+      # macOS takes the pinned release binary: Homebrew has no Intel bottle
+      # and builds GHC from source there (#1128).
+      - name: Install pinned ShellCheck on macOS
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/shellcheck
       - uses: ./.github/actions/controlled-bash
       - name: Check native interface specification declarations and examples
         run: python3 docs/for-humans/protocol/monitor-client/check.py
@@ -229,6 +230,9 @@ jobs:
           else
             echo "test=$(cargo xtask windows-changed "$BASE")" >> "$GITHUB_OUTPUT"
           fi
+      - name: Windows scope excludes runtime tests
+        if: steps.scope.outputs.test == 'false'
+        run: echo "No Windows trigger matched while Windows tests are off."
   # The smoke test runs against the zip the Dist job built, so this job waits
   # for it (docs/for-humans/windows/quality.md, "Pull request jobs").
   windows-test:
@@ -486,17 +490,16 @@ jobs:
           exit "$status"
   quality:
     name: macOS-only CRAP and mutation
-    # A draft feature/* -> main integration PR re-qualifies every macOS change
-    # since main on each update, though each ticket PR already qualified its
-    # own. Run it once the integration PR is marked ready, and on every update after.
+    # Releases only (release.yml calls this workflow with mutate_all). Pull
+    # requests and pushes gate macOS-only source on the owner's MacBook
+    # instead (quality.yml, "macOS-only CRAP and mutation / own hardware"):
+    # this hosted arm64 job queued for hours behind GitHub's hosted macOS
+    # capacity on every pull request.
     needs: platforms
     if: >-
       needs.platforms.outputs.macos != 'off'
       && vars.CLIMON2_MACOS_TESTS == 'on'
-      && !(github.event_name == 'pull_request'
-        && github.event.pull_request.draft
-        && github.base_ref == 'main'
-        && startsWith(github.head_ref, 'feature/'))
+      && inputs.mutate_all == true
     runs-on: macos-15
     env:
       CARGO_TARGET_DIR: target/quality-run
@@ -509,10 +512,10 @@ jobs:
           python-version: "3.13"
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
-      - name: Require native architecture and install test prerequisites
-        run: |
-          test "$(uname -m)" = arm64
-          brew list shellcheck >/dev/null 2>&1 || brew install shellcheck
+      - name: Require native architecture
+        run: test "$(uname -m)" = arm64
+      - name: Install pinned ShellCheck on macOS
+        uses: ./.github/actions/shellcheck
       # Qualifying changed macOS-only source runs every workspace test under
       # coverage, including xtask's install tests, which build both slices.
       - name: Install universal payload targets for install tests
@@ -548,22 +551,22 @@ jobs:
           else
             cargo xtask mutate --native-only
           fi
-  dist:
-    name: Release artifact / ${{ matrix.platform }}
+  # Separate dependency chains: a matrix dependency would make both archives
+  # wait for the slower build, even when its runner hasn't started.
+  linux-dist:
+    name: Release artifact / linux-x86_64-gnu
     needs: platforms
-    strategy:
-      fail-fast: false
-      matrix:
-        include: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || '[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]') }}
-    runs-on: ${{ matrix.runner }}
-    steps:
+    runs-on: ubuntu-24.04
+    env: &linux-artifact
+      PLATFORM: linux-x86_64-gnu
+      RUNNER_LABEL: ubuntu-24.04
+    steps: &unix-dist
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
         with:
-          key: dist-${{ matrix.platform }}
+          key: dist-${{ env.PLATFORM }}
       - name: Require native architecture and install target slices
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -579,9 +582,18 @@ jobs:
         run: cargo xtask dist
       - uses: actions/upload-artifact@v4
         with:
-          name: release-dist-${{ matrix.platform }}
+          name: release-dist-${{ env.PLATFORM }}
           path: target/dist/*
           if-no-files-found: error
+  macos-dist:
+    name: Release artifact / macos-universal
+    needs: platforms
+    if: needs.platforms.outputs.macos != 'off'
+    runs-on: macos-15
+    env: &macos-artifact
+      PLATFORM: macos-universal
+      RUNNER_LABEL: macos-15
+    steps: *unix-dist
   # The Windows release zip (docs/for-humans/windows/distribution.md). It runs on every run,
   # whatever CLIMON2_WINDOWS_TESTS says (docs/for-humans/windows/quality.md, "The switch"),
   # and tests the dist's own checks first. Publishing the zip comes with #330.
@@ -662,29 +674,23 @@ jobs:
           powershell -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
           cargo test --locked -p climon2-install --test archive_windows --no-fail-fast
-  archive:
-    name: Final archive / ${{ matrix.runner }} / bash 5
-    needs: [platforms, dist]
-    strategy:
-      fail-fast: false
-      matrix:
-        include: >-
-          ${{ fromJSON(needs.platforms.outputs.macos == 'off' && '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || vars.CLIMON2_MACOS_TESTS == 'on' && '[{"runner": "macos-15", "platform": "macos-universal"}, {"runner": "macos-15-intel", "platform": "macos-universal"}, {"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]' || '[{"runner": "ubuntu-24.04", "platform": "linux-x86_64-gnu"}]') }}
-    runs-on: ${{ matrix.runner }}
-    steps:
+  linux-archive:
+    name: Final archive / ubuntu-24.04 / bash 5
+    needs: linux-dist
+    runs-on: ubuntu-24.04
+    env: *linux-artifact
+    steps: &unix-archive
       - uses: actions/checkout@v4
       # Restore the Rust cache before downloading the archive: a partial-match
       # restore cleans target/, which would delete target/dist.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: archive-${{ matrix.runner }}
+          key: archive-${{ env.RUNNER_LABEL }}
       - uses: actions/download-artifact@v4
         with:
-          name: release-dist-${{ matrix.platform }}
+          name: release-dist-${{ env.PLATFORM }}
           path: target/dist
       - name: Require the advertised architecture
-        env:
-          RUNNER_LABEL: ${{ matrix.runner }}
         run: |
           expected=arm64
           if [[ "$RUNNER_LABEL" != macos-15 ]]; then expected=x86_64; fi
@@ -696,8 +702,6 @@ jobs:
           sudo apt-get install -y clang libclang-dev vim less
       - uses: ./.github/actions/controlled-bash
       - name: Verify the exact downloaded artifact
-        env:
-          PLATFORM: ${{ matrix.platform }}
         run: |
           cd target/dist
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -727,7 +731,6 @@ jobs:
       - name: Obtain the actual previous release when one exists
         env:
           GH_TOKEN: ${{ github.token }}
-          PLATFORM: ${{ matrix.platform }}
         run: |
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false) | .tag_name')"
@@ -756,3 +759,10 @@ jobs:
         run: cargo test --workspace --locked --no-run
       - name: Test this exact archive including smoke, vim and less
         run: cargo test -p climon2-e2e --locked --no-fail-fast
+  macos-archive:
+    name: Final archive / macos-15 / bash 5
+    needs: macos-dist
+    if: vars.CLIMON2_MACOS_TESTS == 'on'
+    runs-on: macos-15
+    env: *macos-artifact
+    steps: *unix-archive

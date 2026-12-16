@@ -25,7 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Package, TIMEOUT, executable, quote};
+use support::{Package, TIMEOUT, executable, quote, sizes};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ROWS: u16 = 30;
@@ -402,7 +402,7 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
             "config.toml is invalid: monitor.limits.ui.fps must be an integer from 1 to 120",
         ),
         (
-            "monitor.limits.retry.initial_ms = 30001",
+            "monitor.limits.retry = { initial_ms = 30001, cap_ms = 30000 }",
             "config.toml is invalid: monitor.limits.retry.initial_ms (30001) may not exceed monitor.limits.retry.cap_ms (30000)",
         ),
         (
@@ -822,8 +822,10 @@ fn whole_frame_shows(terminal: &Terminal, what: &str, condition: impl Fn(&str) -
         let before = terminal.received_total();
         let ended = frame_ended(&terminal.received_tail(256));
         let screen = terminal.screen();
-        let whole = ended && terminal.received_total() == before;
-        if whole && condition(&screen) {
+        // A condition may read the terminal too: nothing may arrive until
+        // it has.
+        let shown = ended && condition(&screen);
+        if shown && terminal.received_total() == before {
             return;
         }
         assert!(
@@ -832,6 +834,21 @@ fn whole_frame_shows(terminal: &Terminal, what: &str, condition: impl Fn(&str) -
         );
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// What `find` finds on a screen that shows only whole frames, as
+/// [`whole_frame_shows`] reads one, waited for until it finds something.
+/// Whatever `find` reads of `terminal` besides the screen, such as cell
+/// styles, is read before the frame is known whole, so it is of the same
+/// frame. `what` names the thing found for a failure.
+fn whole_frame_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&str) -> Option<T>) -> T {
+    give_up::wait_for(what, || {
+        let before = terminal.received_total();
+        let ended = frame_ended(&terminal.received_tail(256));
+        let found = find(&terminal.screen());
+        let whole = ended && terminal.received_total() == before;
+        found.filter(|_| whole)
+    })
 }
 
 /// Waits until a whole frame shows no large sessions drawer.
@@ -1052,20 +1069,38 @@ fn erases(bytes: &[u8]) -> bool {
 /// EXT-03 (Fault layer, empty monitor): a render failure while the monitor owns
 /// the host first leaves its alternate screen and restores the baseline and
 /// exact termios, then prints one diagnostic, and exits with the climon2 error
-/// code. Only hook-enabled debug siblings inject it.
+/// code. Only hook-enabled debug siblings inject it. The failure comes before
+/// the host answers the monitor's own queries, and no answer reaches the
+/// shell after the release (#1044).
 #[test]
 fn debug_hook_render_failure_restores_the_host_before_its_diagnostic() {
     if env::var_os("CLIMON2_E2E_ARCHIVE").is_some() {
         return;
     }
     let package = Package::new();
-    let mut terminal = outer(&package, "CLIMON2_MONITOR_FAULT=draw c2 monitor");
+    let mut terminal = outer(
+        &package,
+        &format!(
+            "{} CLIMON2_MONITOR_FAULT=draw c2 monitor",
+            answers_awaited(&package)
+        ),
+    );
     assert_diagnosed_after_release(
         &mut terminal,
         "climon2: error: injected draw failure (logs: ",
     );
     assert_released(&package, &mut terminal, 125);
     package.assert_clean();
+}
+
+/// The environment that stands the clock of the wait for the host's answers
+/// still, so a monitor that ends before they arrive waits for them however
+/// slowly the host answers: an answer arriving after the release would be
+/// echoed among what the monitor wrote (#1044).
+fn answers_awaited(package: &Package) -> String {
+    let clock = package.isolation.home().join("query-clock");
+    fs::write(&clock, "=0").unwrap();
+    format!("CLIMON2_MONITOR_QUERY_CLOCK={}", quote(&clock))
 }
 
 /// Everything the monitor wrote: its own alternate screen entered and left,
@@ -1087,14 +1122,21 @@ fn assert_diagnosed_after_release(terminal: &mut Terminal, diagnostic: &str) {
 /// restores the baseline and exact termios, then prints one diagnostic, and
 /// exits with the climon2 error code. Only hook-enabled debug siblings inject
 /// it, by failing the wait as the kernel fails one given no descriptor table
-/// (EFAULT).
+/// (EFAULT). No answer to the monitor's own queries reaches the shell after
+/// the release (#1044).
 #[test]
 fn debug_hook_input_wait_failure_restores_the_host_before_its_diagnostic() {
     if env::var_os("CLIMON2_E2E_ARCHIVE").is_some() {
         return;
     }
     let package = Package::new();
-    let mut terminal = outer(&package, "CLIMON2_MONITOR_FAULT=poll c2 monitor");
+    let mut terminal = outer(
+        &package,
+        &format!(
+            "{} CLIMON2_MONITOR_FAULT=poll c2 monitor",
+            answers_awaited(&package)
+        ),
+    );
     assert_diagnosed_after_release(
         &mut terminal,
         "climon2: error: cannot wait for host input: Bad address (os error 14) (logs: ",
@@ -1507,11 +1549,16 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
     let monitor = monitor_process(&package).0;
     read_alone(&mut terminal, monitor, b"\x1b\x1b");
     terminal.resize(29, 81).unwrap();
-    terminal
-        .wait_for_screen(TIMEOUT, |screen| {
-            screen.lines().count() == 29 && screen.contains(" key bindings ")
-        })
-        .unwrap_or_else(|_| panic!("{}", terminal.screen()));
+    // The test terminal has 29 rows at once; the status drawer's top
+    // border, closed at column 81, shows the monitor has drawn at the new
+    // size (#1107).
+    let drawer = empty_drawer(81, None);
+    let border = drawer.lines().next().unwrap();
+    whole_frame_shows(&terminal, "the key bindings at 29 by 81", |screen| {
+        screen.lines().count() == 29
+            && screen.lines().next() == Some(border)
+            && screen.contains(" key bindings ")
+    });
     read_alone(&mut terminal, monitor, b"\x1b");
     terminal.send(b"x").unwrap();
     assert_released(&package, &mut terminal, 0);
@@ -1519,8 +1566,8 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
 }
 
 /// A kept session running `script` in bash: its full session ID. Each
-/// script holds until `$HOME/<finish>` exists, giving up after two minutes,
-/// so a failed test leaves nothing running for long. Its daemon reads the
+/// script holds until `$HOME/<finish>` exists, however long that takes; a
+/// failed test's `Package` ends what it left. Its daemon reads the
 /// status clock [`clock`] gives it. A release archive's daemon has no clock
 /// hook, so there it is given none and reads the real clock ([`settled`]).
 fn kept(package: &Package, script: &str, finish: &str) -> String {
@@ -1558,9 +1605,7 @@ fn clock(package: &Package, millis: Option<u64>) -> PathBuf {
 /// [`kept`], with the daemon reading its status clock from `clock`,
 /// if one is given.
 fn kept_on(package: &Package, script: &str, finish: &str, clock: Option<&Path>) -> String {
-    let script = format!(
-        "{script}\nuntil [ -e \"$HOME/{finish}\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
-    );
+    let script = format!("{script}\nuntil [ -e \"$HOME/{finish}\" ]; do sleep 0.05; done");
     let mut hooks = Vec::new();
     if let Some(clock) = clock {
         hooks.push(("CLIMON2_DAEMON_CLOCK", clock));
@@ -2559,9 +2604,7 @@ fn quiet_hold(title: &str) -> String {
 /// Bash that sets its session's title to `title`, then holds as
 /// [`kept`]'s scripts do.
 fn titled_hold(title: &str) -> String {
-    format!(
-        "printf '\\033]2;{title}\\007'; until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
-    )
+    format!("printf '\\033]2;{title}\\007'; until [ -e \"$HOME/finish\" ]; do sleep 0.05; done")
 }
 
 /// The listed session whose arguments contain `text`.
@@ -3188,13 +3231,10 @@ fn drw_03_escape_closes_and_an_escape_prefix_cannot() {
     // Whichever session the initial selection takes, its top row must not
     // change while the drawer is open.
     let hint = SESSIONS_HINT;
-    whole_frame_shows(&terminal, "a controlled selection", |screen| {
-        screen
-            .lines()
-            .next()
-            .is_some_and(|top| top.contains(CONTROLLING) && top.ends_with(hint))
+    let top = whole_frame_found(&terminal, "a controlled selection", |screen| {
+        let top = screen.lines().next()?;
+        (top.contains(CONTROLLING) && top.ends_with(hint)).then(|| top.to_owned())
     });
-    let top = terminal.screen().lines().next().unwrap().to_owned();
     terminal.send("\x1bg").unwrap();
     listed_with(&terminal, RUNNING, "Alpha");
     terminal.send("al").unwrap();
@@ -3396,7 +3436,7 @@ fn cursor_at(terminal: &Terminal, row: usize, column: usize) {
 fn sized(title: &str) -> String {
     format!(
         "printf '\\033]2;{title}\\007'; p=; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          q=; [ -e \"$HOME/{title}.probe\" ] && q=1; \
          s=$(stty size); if [ \"$s\" != \"$p\" ]; then echo \"$s\" >> \"$HOME/{title}.sizes\"; p=$s; fi; \
          [ -n \"$q\" ] && mv \"$HOME/{title}.probe\" \"$HOME/{title}.probed\"; \
@@ -3417,16 +3457,6 @@ fn settled_sizes(package: &Package, title: &str) -> Vec<String> {
         thread::sleep(Duration::from_millis(20));
     }
     sizes(package, title)
-}
-
-/// The sizes [`sized`]'s session `title` has had, oldest first.
-fn sizes(package: &Package, title: &str) -> Vec<String> {
-    let path = package.isolation.home().join(format!("{title}.sizes"));
-    fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_owned)
-        .collect()
 }
 
 /// Waits until session `title` has had exactly the sizes `expected`.
@@ -3454,7 +3484,7 @@ fn sized_to(package: &Package, title: &str, expected: &[&str]) {
 fn the_initial_selection_is_acquired_and_painted_live() {
     let package = Package::new();
     without_first_run_toast(&package);
-    let script = r#"printf '\033]2;Paint\007plain \033[31mred\033[0m \033[1;44mbold\033[0m \xe7\x95\x8ce\xcc\x81\r\n\033[3;5H'; until [ -e "$HOME/more" ] || [ "$SECONDS" -ge 120 ]; do sleep 0.05; done; printf 'MORE'"#;
+    let script = r#"printf '\033]2;Paint\007plain \033[31mred\033[0m \033[1;44mbold\033[0m \xe7\x95\x8ce\xcc\x81\r\n\033[3;5H'; until [ -e "$HOME/more" ] || [ -e "$HOME/finish" ]; do sleep 0.05; done; printf 'MORE'"#;
     kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     let top = session_top_row(
@@ -3591,7 +3621,7 @@ fn the_selected_session_fills_the_host_below_one_top_row_at_its_effective_geomet
         let package = Package::new();
         without_first_run_toast(&package);
         let corner = format!(
-            "printf '\\033]2;Corner\\007'; until [ \"$(stty size)\" = '{} {}' ] || [ \"$SECONDS\" -ge 60 ]; do sleep 0.05; done; printf '\\033[{};{}HZ'",
+            "printf '\\033]2;Corner\\007'; until [ \"$(stty size)\" = '{} {}' ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; printf '\\033[{};{}HZ'",
             session.0, session.1, session.0, session.1
         );
         kept(&package, &working(&corner), "finish");
@@ -3767,7 +3797,7 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
     let package = Package::new();
     without_first_run_toast(&package);
     let script = "printf '\\033]2;Taken\\007VISIBLE\\r\\n'; \
-         until [ -e \"$HOME/change\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done; \
+         until [ -e \"$HOME/change\" ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; \
          printf '\\033[2J\\033[HCHANGED\\r\\n'";
     let id = kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
@@ -3818,7 +3848,7 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
 fn a_finished_session_keeps_its_last_screen_and_cannot_be_acquired() {
     let package = Package::new();
     without_first_run_toast(&package);
-    let script = "printf '\\033]2;Done\\007FINAL OUTPUT'; until [ -e \"$HOME/end\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done; exit 3";
+    let script = "printf '\\033]2;Done\\007FINAL OUTPUT'; until [ -e \"$HOME/end\" ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; exit 3";
     kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Done, the only session (#266).
@@ -3876,7 +3906,7 @@ fn echoing_recorder(title: &str) -> String {
 fn recording(title: &str, echo: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; stty raw {echo}; cat </dev/tty >\"$HOME/got\" & printf RAW; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          if [ -e \"$HOME/modes\" ] && [ -z \"$m\" ]; then printf '\\033[?1h\\033='; m=1; fi; \
          sleep 0.05; done; kill $!"
     ))
@@ -4091,7 +4121,7 @@ fn split_escape_sequences_never_close_dialogs_and_escape_then_a_key_is_both() {
     drawer_closed(&terminal);
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, &format!("║{RUNNING} Other"));
-    assert_eq!(highlighted_rows(&terminal), [FIRST + 1]);
+    highlight_at(&terminal, FIRST + 1);
     for (reads, row) in [
         ([&b"\x1b"[..], b"[A"], FIRST),
         ([b"\x1b[", b"B"], FIRST + 1),
@@ -4182,10 +4212,11 @@ fn cut_row(screen: &str) -> bool {
 /// but one is cut, `text` is typed as the search instead, which then
 /// highlights its first match, and stays: `text` must match one row.
 fn highlight_on(terminal: &mut Terminal, text: &str) {
-    whole_frame_shows(terminal, text, |screen| {
-        row_showing(screen, text).is_some() || cut_row(screen)
+    let showing = whole_frame_found(terminal, text, |screen| {
+        let row = row_showing(screen, text);
+        (row.is_some() || cut_row(screen)).then_some(row)
     });
-    let Some(target) = row_showing(&terminal.screen(), text) else {
+    let Some(target) = showing else {
         terminal.send(text).unwrap();
         return whole_frame_shows(terminal, text, |screen| {
             let large = support::drawer::large(screen);
@@ -4200,9 +4231,10 @@ fn highlight_on(terminal: &mut Terminal, text: &str) {
 }
 
 /// Moves the open large drawer's highlight to host row `target` with Up
-/// or Down, and waits until it is there.
+/// or Down, from where a whole frame shows it ([`lit_row`]), and waits
+/// until it is there.
 fn highlight_row(terminal: &mut Terminal, target: usize) {
-    let from = highlighted_rows(terminal)[0];
+    let from = lit_row(terminal);
     let keys = if target < from {
         "\x1b[A".repeat(from - target)
     } else {
@@ -4210,6 +4242,30 @@ fn highlight_row(terminal: &mut Terminal, target: usize) {
     };
     terminal.send(keys).unwrap();
     highlight_at(terminal, target);
+}
+
+/// The host row the open large drawer highlights, read from a whole frame
+/// listing rows, which a slow machine can draw long after the drawer
+/// opens (#1168). A drawer that highlights no row keeps none until a key
+/// moves it (#663), so Down then highlights its first match, and the row
+/// is read once a whole frame shows it.
+fn lit_row(terminal: &mut Terminal) -> usize {
+    let listed = whole_frame_found(terminal, "the large drawer's rows", |screen| {
+        let large = support::drawer::large(screen)?;
+        let lit = support::drawer::highlighted(terminal, &large);
+        (!large.rows.is_empty() && lit.len() <= 1).then_some(lit)
+    });
+    if let [row] = listed[..] {
+        return row;
+    }
+    terminal.send("\x1b[B").unwrap();
+    whole_frame_found(terminal, "the large drawer's highlight", |screen| {
+        let large = support::drawer::large(screen)?;
+        match support::drawer::highlighted(terminal, &large)[..] {
+            [row] => Some(row),
+            _ => None,
+        }
+    })
 }
 
 /// Waits until the large drawer highlights host row `row` alone.
@@ -4366,7 +4422,7 @@ fn watched(title: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & printf RAW; \
          p=; t=; o=; w=; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          q=; [ -e \"$HOME/{title}.probe\" ] && q=1; \
          s=$(stty size); if [ \"$s\" != \"$p\" ]; then echo \"$s\" >> \"$HOME/{title}.sizes\"; p=$s; \
          printf '\\x1b7\\033[2;1HSIZE %s\\033[K\\x1b8' \"$s\"; fi; \
@@ -5158,9 +5214,11 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     assert!(top_says(&terminal.row(0), TIMED_OUT));
     terminal.send("\x1dg").unwrap();
     // Taken's row may be Disconnected or already retried: its status
-    // column's width is not settled here.
+    // column's width is not settled here, nor its place. Its retry moves
+    // it from below Alpha to above it, so Alpha is found by search, not by
+    // moving the highlight (#1063).
     listed_with(&terminal, RUNNING, "Alpha");
-    enter_on(&mut terminal, "Alpha");
+    enter_on_found(&mut terminal, "Alpha");
     first_row_starts(&terminal, "RAW");
     terminal.send("z").unwrap();
     received_by(&package, "Alpha", b"az");
@@ -5172,6 +5230,23 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     detach(other);
     finish_sessions(&package, "finish");
     package.assert_clean();
+}
+
+/// In the open large drawer, types `text` as the search, which must match
+/// one row alone, and presses Enter once a whole frame highlights that
+/// row. Unlike [`enter_on`], the rows may reorder meanwhile: the search
+/// keeps only that row, so Enter cannot land on another.
+fn enter_on_found(terminal: &mut Terminal, text: &str) {
+    terminal.send(text).unwrap();
+    whole_frame_shows(terminal, text, |screen| {
+        support::drawer::large(screen).is_some_and(|large| {
+            large.search == text
+                && large.rows.len() == 1
+                && shows_text(&large.rows[0].1, text)
+                && support::drawer::highlighted(terminal, &large).len() == 1
+        })
+    });
+    terminal.send("\r").unwrap();
 }
 
 /// Waits until the [`watched`] session `title`'s daemon has sent every
@@ -5347,13 +5422,13 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
 }
 
 /// Bash that titles its session `name`, then runs each of `steps` once
-/// `$HOME/<name>.<n>` exists, `n` counting from 1, giving up after two
-/// minutes.
+/// `$HOME/<name>.<n>` exists, `n` counting from 1, or skips straight
+/// through them once `$HOME/finish` exists.
 fn stepped(name: &str, steps: &[&str]) -> String {
     let mut script = format!("printf '\\033]2;{name}\\007'");
     for (step, action) in (1..).zip(steps) {
         script.push_str(&format!(
-            "\nuntil [ -e \"$HOME/{name}.{step}\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done; {action}"
+            "\nuntil [ -e \"$HOME/{name}.{step}\" ] || [ -e \"$HOME/finish\" ]; do sleep 0.05; done; {action}"
         ));
     }
     script
@@ -7127,10 +7202,13 @@ fn without_focus_support_sessions_stay_usable_and_nothing_is_shown() {
     );
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection picks one of the two; both are listed by then.
-    // The top row is blank until the status bar slides in (#860).
+    // Until the status bar slides in (#860) the top row is the session's
+    // own first row, and the bar's arrival moves every row below it down
+    // one, a large drawer's rows too (#1048).
     whole_frame_shows(&terminal, "a selection", |screen| {
         let top = screen.lines().next().unwrap_or_default();
-        !top.trim().is_empty() && !screen.starts_with(TOP_ROW)
+        let bar = top.trim_end().ends_with(SESSIONS_HINT);
+        bar && ["Real", "plain"].iter().any(|label| top_says(top, label))
     });
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Real");
@@ -7553,7 +7631,7 @@ fn underline_styles_cursor_styles_screens_and_synchronized_updates_reach_the_hos
 fn ticking(title: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; p=; i=0; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          s=$(stty size); if [ \"$s\" != \"$p\" ]; then echo \"$s\" >> \"$HOME/{title}.sizes\"; p=$s; fi; \
          i=$((i+1)); printf 'tick %d\\r\\n' \"$i\"; sleep 0.02; done"
     ))
@@ -7703,7 +7781,7 @@ fn rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respo
 fn flooding(title: &str) -> String {
     working(&format!(
         "printf '\\033]2;{title}\\007'; stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & i=0; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          i=$((i+1)); echo \"$i\" > \"$HOME/{title}.tick\"; printf 'tick %d\\r\\n' \"$i\"; \
          sleep 0.02; done; kill $!"
     ))
@@ -8132,7 +8210,10 @@ fn acknowledgement_waits_until_viewed_and_closing_help_or_focus_in_never_acknowl
     top_row_is(&mut terminal, &controlled("Alpha scrolled", ATTENTION));
     terminal.resize(3, COLS).unwrap();
     top_row_is(&mut terminal, &format!("{:<120}", "Terminal too small"));
-    terminal.send("\x1dj").unwrap();
+    // Read before the resize, so the monitor takes prefix+j while too small:
+    // keys sent just before a resize may be read after it (#1107).
+    let monitor = monitor_process(&package).0;
+    read_alone(&mut terminal, monitor, b"\x1dj");
     terminal.resize(ROWS - 2, COLS).unwrap();
     ready_at(&mut terminal, "Alpha scrolled", ACKNOWLEDGED, "27 120");
 
@@ -9113,9 +9194,14 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
     ));
     terminal.send("\x1dg").unwrap();
     let awaiting = "Awaiting resources";
-    listed_with(&terminal, awaiting, &format!("fake {gamma}"));
-    listed_with(&terminal, STATUS, "Beta");
-    let screen = terminal.screen();
+    let (gamma_row, beta_row) = (format!("{awaiting} fake {gamma}"), format!("{STATUS} Beta"));
+    // The order is read from the frame the wait ended on (#1170).
+    let screen = whole_frame_found(&terminal, "Alpha, Beta and Gamma listed", |screen| {
+        let listed = listed_row(screen, &gamma_row)
+            && listed_row(screen, &beta_row)
+            && screen.contains("Alpha");
+        listed.then(|| screen.to_owned())
+    });
     let at = |text: &str| screen.find(text).unwrap();
     assert!(
         at("Alpha") < at(awaiting) && at("Beta") < at(awaiting),

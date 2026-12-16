@@ -11,6 +11,8 @@
 
 pub mod blanket;
 mod cell;
+#[cfg(unix)]
+pub mod daemon_clock;
 pub mod dialog;
 pub mod drawer;
 #[cfg(unix)]
@@ -28,6 +30,7 @@ mod output;
 mod ownership;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub mod ptrace;
+pub mod refusing;
 #[cfg(unix)]
 mod shell;
 pub mod shown;

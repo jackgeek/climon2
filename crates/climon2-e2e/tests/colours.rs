@@ -21,7 +21,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Package, TIMEOUT};
+use support::{Package, TIMEOUT, selected};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -71,14 +71,14 @@ fn without_introduction(package: &Package) {
 }
 
 /// A detached session titled `name` that runs `then` once `$HOME/<name>.1`
-/// exists, and otherwise waits for `$HOME/finish`, giving up after two
-/// minutes; returns its session ID.
+/// exists, and otherwise waits for `$HOME/finish`, however long that
+/// takes; returns its session ID.
 fn kept(package: &Package, name: &str, before: &str, then: &str) -> String {
     let script = format!(
         "printf '\\033]2;{name}\\007'; {before}\n\
-         until [ -e \"$HOME/{name}.1\" ] || [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; \
+         until [ -e \"$HOME/{name}.1\" ] || [ -e \"$HOME/finish\" ]; \
          do sleep 0.05; done; {then}\n\
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
+         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done"
     );
     let output = support::scripted(
         package,
@@ -133,8 +133,18 @@ fn row_of(terminal: &Terminal, title: &str) -> Option<(usize, usize, String)> {
 /// Waits until `check` holds of `terminal`, giving up after [`TIMEOUT`];
 /// `what` names it for a failure.
 fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
+    until_found(terminal, what, |terminal| check(terminal).then_some(()));
+}
+
+/// What `find` finds on `terminal`, waited for as [`until`] waits. It
+/// comes from the very read the wait ended on: a second read could show a
+/// later redraw, half painted on a slow machine (#1170).
+fn until_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&Terminal) -> Option<T>) -> T {
     let deadline = Instant::now() + TIMEOUT;
-    while !check(terminal) {
+    loop {
+        if let Some(found) = find(terminal) {
+            return found;
+        }
         assert!(
             Instant::now() < deadline,
             "{what} never held:\n{}",
@@ -142,25 +152,6 @@ fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
         );
         thread::sleep(Duration::from_millis(10));
     }
-}
-
-/// Waits until the monitor on `terminal` has selected one of the sessions
-/// titled in `titles`, whose title then starts its top row. Initial
-/// selection takes the first session to connect with a known, not final
-/// status, which is any of them on a slow host (#1087).
-fn selected(terminal: &Terminal, titles: &[&str]) {
-    until(
-        terminal,
-        &format!("one of {titles:?} selected"),
-        |terminal| {
-            let screen = terminal.screen();
-            let first = screen
-                .lines()
-                .next()
-                .and_then(|line| line.split_whitespace().next());
-            first.is_some_and(|title| titles.contains(&title))
-        },
-    );
 }
 
 /// Whether the label `status` at `row`, `column` of `terminal` is drawn as
@@ -194,10 +185,7 @@ fn label_drawn(terminal: &Terminal, title: &str, shown: impl Fn(&str) -> bool) -
             shown(&status) && labelled(terminal, (row, column), &status, (drawn(&status), true));
         ok.then_some(status)
     };
-    until(terminal, &format!("{title}'s label"), |terminal| {
-        drawn_as(terminal).is_some()
-    });
-    drawn_as(terminal).unwrap()
+    until_found(terminal, &format!("{title}'s label"), drawn_as)
 }
 
 /// Whether no cell on `terminal`'s screen is dim.

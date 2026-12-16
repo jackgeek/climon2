@@ -1,0 +1,15 @@
+[package]
+name = "climon2-test-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Test-only network stand-ins. It depends on no workspace crate, so any
+# package's tests can use it, however low that package sits (#1180).
+[dependencies]
+# To hold a port that refuses every dial (#1178).
+socket2 = "0.6.5"

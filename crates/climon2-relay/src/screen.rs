@@ -12,6 +12,7 @@ use crate::{
     counted::Hub,
     dashboard::Over,
     desk::Live,
+    fit::fitted,
     keys, moments, panes, upgrade,
 };
 use climon2_core::{pairing::HubMonitor, protocol::TerminalSize};
@@ -171,19 +172,20 @@ fn dropped(lost: &Lost, view: &View) -> String {
 /// Draws `view` over the whole of `area`: the status bar on the top row,
 /// the detail under it, the key bar on the last row, which nothing else
 /// covers, and the panes and any box between. A terminal of one row shows
-/// the status bar.
+/// the status bar. A row wider than the terminal ends in `…` (RT15).
 pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     let (state, colour, detail) = status(view);
     let bar = Style::new().fg(Color::Black).bg(colour);
     let row = |offset: u16, height: u16| Rect::new(area.x, area.y + offset, area.width, height);
     let body = row(1, area.height.saturating_sub(2));
     let panes = row(2, body.height.saturating_sub(1));
-    Line::styled(state, bar).render(row(0, 1).intersection(area), buffer);
-    Line::raw(detail).render(row(1, 1).intersection(body), buffer);
+    let fit = |text| fitted(text, area.width);
+    Line::styled(fit(&state), bar).render(row(0, 1).intersection(area), buffer);
+    Line::raw(fit(&detail)).render(row(1, 1).intersection(body), buffer);
     panes::render(view, panes, buffer);
     boxes::render(view, panes, buffer);
     if area.height > 1 {
-        let keys = keys::bar(&view.links.state);
+        let keys = fit(keys::bar(&view.links.state));
         Line::raw(keys).render(row(area.height - 1, 1), buffer);
     }
 }
@@ -306,8 +308,8 @@ mod tests {
                 " Listening",
                 " 127.0.0.1:7222 · 0 hub monitors remembered",
                 "┌ Sessions ──────────────────┐┌ Remembered hub monitors ───┐",
-                "│Not looking at sessions     ││None yet: p pairs a hub moni│",
-                "│while no hub monitor is link││                            │",
+                "│Not looking at sessions     ││None yet: p pairs a hub mon…│",
+                "│while no hub monitor is lin…││                            │",
                 "└────────────────────────────┘└────────────────────────────┘",
                 "┌ Events ──────────────────────────────────────────────────┐",
                 "│                                                          │",
@@ -565,7 +567,8 @@ mod tests {
     }
 
     /// A terminal of one row keeps the status bar; of two, the status bar
-    /// and the key bar, which nothing covers.
+    /// and the key bar, which nothing covers. A row wider than the
+    /// terminal ends in `…` (RT15, #1049).
     #[test]
     fn a_terminal_too_short_for_every_row_keeps_the_bars() {
         let listening = view(State::Listening);
@@ -578,10 +581,33 @@ mod tests {
             rows(&listening, 30, 3),
             [
                 " Listening",
-                " 127.0.0.1:7222 · 0 hub monito",
+                " 127.0.0.1:7222 · 0 hub monit…",
                 " p Pair  f Forget  s Stop"
             ]
         );
+        assert_eq!(rows(&listening, 9, 2), [" Listeni…", " p Pair …"]);
+    }
+
+    /// RT15 (#1049): a hub monitor's name of 64 bytes, the longest a name
+    /// may be, makes the status bar and the detail row wider than the
+    /// terminal: each ends in `…` in its last cell, and the status bar's
+    /// colour still fills the row.
+    #[test]
+    fn rt15_a_status_and_detail_wider_than_the_terminal_end_in_an_ellipsis() {
+        let name = "h".repeat(64);
+        let cut = Cut {
+            name: name.clone(),
+            at: NOON - 180,
+        };
+        let view = view(State::OnHold(Some(cut)));
+        let rows = rows(&view, 60, 10);
+        assert_eq!(rows[1], format!(" Cut {}…", "h".repeat(54)));
+        assert_eq!(rows[1].chars().count(), 60);
+        let linked = Linked { name, ..linked() };
+        let view = super::tests::view(State::Linked(linked.into(), Sessions::default()));
+        let rows = super::tests::rows(&view, 60, 10);
+        assert_eq!(rows[0], format!(" Linked with {}…", "h".repeat(46)));
+        assert_eq!(bar(&view), Color::Cyan);
     }
 
     /// RLY-05: a box the user opened is drawn over the panes.
