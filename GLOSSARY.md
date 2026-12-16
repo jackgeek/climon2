@@ -423,6 +423,10 @@ _Avoid_: Push server, notification provider, transport provider
 The one connection a web view keeps to its web monitor. Its loss is distinct from a session becoming Disconnected, which is the web monitor losing that session.
 _Avoid_: Link, session connection, offline
 
+**Browser ID**:
+The short fixed value that tells one paired browser from another in the list of paired browsers and in a web monitor's records; a paired browser's name can change, and two can share a name.
+_Avoid_: Key fingerprint, key ID, device ID
+
 ## Protocol and plugin concepts
 
 **Session ID**:

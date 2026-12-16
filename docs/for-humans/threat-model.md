@@ -8,8 +8,10 @@ amended for notifications by
 [Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927)
 and
 [Decide what notifications promise where a device keeps the older one, and which push hosts are known](https://github.com/jackgeek/climon2/issues/1130),
-and for how the page is served by
-[Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014).
+for how the page is served by
+[Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014),
+and for what the web monitor records by
+[Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -355,6 +357,46 @@ view connects again by itself.
 
 One limit is stated: a phone keeps its own picture of a page for its app
 switcher, and the web view cannot clear it.
+
+## What the web monitor records
+
+Decided on
+[Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132).
+The web monitor writes a [general log](../../GLOSSARY.md#sessions) in the
+climon2 home, as every climon2 process does: only the user can read it, it
+has a size cap, and it is deleted after seven days.
+
+- The log records each pairing and each wrong pairing code, each revocation
+  and expiry, each passkey added or used, and each web view that connects and
+  leaves. A record names the paired browser by its name and its
+  [browser ID](../../GLOSSARY.md#web-monitor), a short fixed value that the
+  list of paired browsers shows too, because a name can change
+  ([THR-12](#thr-12)).
+- What happens to a session is recorded by the session's identifier only.
+  Session names, titles, annotations and content, what the user types and
+  what they copy appear in no record.
+- No pairing code, check number, signature or passkey, and no notification's
+  address or text, appears in a record at any level of detail
+  ([THR-04](#thr-04)).
+- Requests from a visitor without a credential are counted, not listed, with
+  at most one summary a minute. A visitor therefore cannot fill the log or
+  the web monitor's terminal ([THR-13](#thr-13)).
+- A revocation, an expiry and an added passkey are announced as a new pairing
+  is: on the serving machine's terminal and in every connected web view
+  ([THR-05](#thr-05)).
+- Revoking is the only way to cut a browser off. A revoked browser is
+  disconnected at once ([THR-01](#thr-01)).
+- A web view shows the paired browsers and which are connected
+  ([THR-12](#thr-12)). Earlier connections, refused requests and past
+  revocations are read on the serving machine only.
+- When the log is full or cannot be written, the web monitor says so once on
+  its terminal and keeps serving.
+
+One limit is stated: a record names the address a request came through, never
+where on the network the visitor was. The web monitor only ever sees
+connections from its own machine, and it cannot vouch for what a transport or
+a visitor says about where a request began. The transport's own records are
+the place to look.
 
 ## Decisions still open
 
