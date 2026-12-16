@@ -278,9 +278,8 @@ body.wide .ov.pop{top:56px}
 .tb button{width:42px;height:42px;padding:0;display:inline-grid;place-items:center;flex:none}
 .tb .g{font-size:24px;line-height:1}.tb .g.t{font-size:20px;font-weight:600;letter-spacing:-.02em}
 #top{min-height:54px}
-/* owner, 2026-12-16: the sidebar is headed with the c and the 2 of the logo's lettering, not SESSIONS */
-#side .hd .nm{height:28px;display:block}
-.lost #side .hd .nm{opacity:.6}
+/* owner, 2026-12-16: the sidebar is headed with the plain text c2, in the text colour, not SESSIONS */
+#side .hd .nm{text-transform:none;letter-spacing:0;font-size:20px;font-weight:700;line-height:1;color:var(--fg)}
 /* owner, 2026-12-16: the copy panel's Rectangle selection marks a rectangle of screen cells */
 .ov .grid{flex:1;margin:8px;padding:6px 8px;overflow:auto;border:1px solid var(--line);border-radius:6px;background:#0b0c10;font:inherit;font-family:var(--mono);line-height:20px;min-height:80px;cursor:crosshair;user-select:none;-webkit-user-select:none}
 .ov .grid .gi{position:relative;min-width:100%;width:max-content}

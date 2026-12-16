@@ -9,8 +9,8 @@ const SET=V=='B'||V=='D',PV=V=='D'?'A':V,ICON=(V=='D'?'a':V.toLowerCase());
 const NAMES={A:'Bar on top, one Browsers dialog',B:'Bar at the bottom, a Settings panel',C:'Floating bar and a frame, commands only',D:'Your pick from A, B and C'};
 const PAGESTATE=Q.get('state')||'';
 document.body.classList.add('v'+V);
-// ?hl= tries other highlights for the wide lists: 0 the light bar with outlines, 1 a blue fill, 2 a ring, 3 the session's own colour
-document.body.classList.add('hl'+(['0','1','2','3'].includes(Q.get('hl'))?Q.get('hl'):'2'));
+// ?hl= tries other highlights for the wide lists: 0 the light bar with outlines, 1 a blue fill (the owner's choice), 2 a ring, 3 the session's own colour
+document.body.classList.add('hl'+(['0','1','2','3'].includes(Q.get('hl'))?Q.get('hl'):'1'));
 const $=h=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const app=document.getElementById('app'),page=document.getElementById('page');
@@ -462,7 +462,7 @@ setInterval(()=>{const c=CONN[st.conn];if(c&&!c.stop){st.lostFor++;if(--st.nextI
 const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''}" data-sel="${i}" style="--rc:${colVar(s.colour||'magenta')};--rc2:${labVar(s.colour)}"><div class="r1">${stl(s)}${badge(s.machine)}</div>${s.name?`<div class="nm"><bdi>${esc(s.name)}</bdi></div>`:''}<div class="tt"><bdi>${esc(s.title)}</bdi></div></div>`).join('');
 function renderSide(){side.className=st.rail?'rail':'';
   side.innerHTML=st.rail?`<button class="xp" data-run="sessions.focus" title="Show sessions">»</button>`+S.map((s,i)=>`<button class="dot ${i==st.sel?'sel':''} ${s.status=='Needs attention'?'att':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${colVar(s.colour)}"></button>`).join('')
-   :`<div class="hd"><span><img class="nm" src="wordmark-c2.webp" alt="climon2"> <span class="stale">as of ${st.asof}</span></span><span><button data-run="sessions.large" title="Search, all columns">⌕</button> <button data-run="sessions.focus" title="Collapse">«</button></span></div>`+smallRows()}
+   :`<div class="hd"><span><span class="nm">c2</span> <span class="stale">as of ${st.asof}</span></span><span><button data-run="sessions.large" title="Search, all columns">⌕</button> <button data-run="sessions.focus" title="Collapse">«</button></span></div>`+smallRows()}
 const EXTRA={A:['web.browsers','◫','Browsers'],B:['web.settings','⚙','Settings'],C:['web.notifications','',''],D:['web.settings','⚙','Settings']};
 const tbb=(run,g,w,cls,title)=>`<button class="${cls||''}" data-run="${run}" title="${esc(title||w)}"><span class="g">${g}</span></button>`;
 function renderTop(){const s=cur(),d=downRelays(),errTxt=s.down?`${s.machine}: ${RELAYS.find(r=>r.name==s.machine)?.reason||'link lost'}`:st.last?'sent '+st.last:'';
