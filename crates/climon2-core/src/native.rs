@@ -374,7 +374,7 @@ pub struct Diagnostics {
 
 /// Effective per-instance limits; every field is required, never zero-as-default.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub client_bytes: u64,
     pub request_bytes: u64,
