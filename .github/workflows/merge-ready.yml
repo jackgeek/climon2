@@ -1,0 +1,49 @@
+name: Merge readiness
+
+# A workflow_run job reports on main, not the PR. Publish a commit status on
+# the exact PR head instead. Only the trusted script on main gets write access.
+on:
+  workflow_run:
+    workflows: [Checks, Docs, Quality]
+    types: [requested, in_progress, completed]
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+  statuses: write
+
+jobs:
+  publish:
+    name: Report main merge readiness
+    # Docs starts on every PR. Reruns don't send "requested". Each subsequent
+    # completion re-reads all evidence, so out-of-order deliveries are safe.
+    if: >-
+      github.ref == 'refs/heads/main'
+      && (github.event.workflow_run.event == 'pull_request'
+        || (github.event.workflow_run.name == 'Quality' && github.event.workflow_run.head_branch != 'main'))
+      && (github.event.action == 'completed'
+        || (github.event.action == 'requested' && github.event.workflow_run.name == 'Docs')
+        || (github.event.action == 'in_progress' && github.event.workflow_run.run_attempt > 1))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: merge-ready-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Publish climon2/merge-ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          OWN_RUNNERS: ${{ vars.CLIMON2_OWN_RUNNERS }}
+          MACOS_TESTS: ${{ vars.CLIMON2_MACOS_TESTS }}
+          WINDOWS_TESTS: ${{ vars.CLIMON2_WINDOWS_TESTS }}
+          WINDOWS_QUALITY: ${{ vars.CLIMON2_WINDOWS_QUALITY }}
+        run: |
+          python3 tools/merge-ready.py publish --repo "$GITHUB_REPOSITORY" \
+            --head "$HEAD_SHA" --run-id "$GITHUB_RUN_ID" --own-runners "$OWN_RUNNERS" \
+            --macos-tests "$MACOS_TESTS" --windows-tests "$WINDOWS_TESTS" --windows-quality "$WINDOWS_QUALITY"

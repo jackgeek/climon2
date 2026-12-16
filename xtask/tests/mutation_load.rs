@@ -1,14 +1,34 @@
 #![cfg(unix)]
 
+#[path = "../../crates/climon2-test-term/src/give_up.rs"]
+mod give_up;
+
+use give_up::wait_for;
 use std::{
     ffi::OsString,
     fs,
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+
+/// The timeout of a stage or suite that must end within it: minutes, which no machine is
+/// slow enough to use up (#1191).
+const MINUTES: f64 = 600.0;
+
+/// What `attempt` proves with a short timeout, in seconds. A timeout runs from Cargo's
+/// start, and a loaded machine can use it up before Cargo has come to the test the timeout
+/// is meant to cut. Such an attempt proves nothing and gives None, and the next has a
+/// longer one, so a slow machine only makes the test slow (#1191). The longest leaves a
+/// fixture that outlasts it twice within the give-up limit.
+fn with_a_short_timeout<T>(attempt: impl FnMut(f64) -> Option<T>) -> T {
+    [3.0, 12.0, 48.0, 96.0]
+        .into_iter()
+        .find_map(attempt)
+        .expect("every attempt was cut before it came to what the test is about")
+}
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -101,21 +121,8 @@ impl Fixture {
         timeout_factor: &str,
     ) -> (bool, String) {
         let output = self.root().join("output");
-        let mut child = spawn(&mut self.command(workers, rounds, timeout_factor), &output);
-        let deadline = Instant::now() + Duration::from_secs(120);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                stop(&mut child);
-                panic!(
-                    "load measurement timed out: {}",
-                    fs::read_to_string(&output).unwrap()
-                );
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
+        let mut measurement = spawn(&mut self.command(workers, rounds, timeout_factor), &output);
+        let status = measurement.ended();
         (status.success(), fs::read_to_string(output).unwrap())
     }
 
@@ -141,16 +148,64 @@ fn python() -> OsString {
     std::env::var_os("CLIMON2_QUALITY_PYTHON").unwrap_or_else(|| "python3".into())
 }
 
+/// A measurement that was started. Dropped before it has ended, as when its test gives up
+/// on it, it shows what the measurement printed and sends it SIGTERM, which has it kill its
+/// suites and remove its worker builds.
+struct Measurement {
+    child: Child,
+    output: PathBuf,
+}
+
+impl Measurement {
+    fn running(&mut self) -> bool {
+        self.child.try_wait().unwrap().is_none()
+    }
+
+    fn ended(&mut self) -> ExitStatus {
+        wait_for("the measurement's end", || self.child.try_wait().unwrap())
+    }
+
+    fn signal(&self, name: &str) {
+        signal(
+            &format!("os.kill(pid, signal.{name})"),
+            &self.child.id().to_string(),
+        );
+    }
+
+    /// SIGKILLs the measurement's process group, then reaps the measurement.
+    fn kill_group(&mut self) {
+        signal(
+            "os.killpg(pid, signal.SIGKILL)",
+            &self.child.id().to_string(),
+        );
+        self.child.wait().unwrap();
+    }
+}
+
+impl Drop for Measurement {
+    fn drop(&mut self) {
+        if let Ok(None) = self.child.try_wait() {
+            let printed = fs::read_to_string(&self.output).unwrap_or_default();
+            eprintln!("the measurement had not ended: {printed}");
+            self.signal("SIGTERM");
+        }
+    }
+}
+
 /// Starts a measurement in a process group of its own. Its suites start sessions of their
 /// own, so signals to that group reach only the measurement.
-fn spawn(command: &mut Command, output: &Path) -> Child {
+fn spawn(command: &mut Command, output: &Path) -> Measurement {
     let file = fs::File::create(output).unwrap();
-    command
+    let child = command
         .process_group(0)
         .stdout(Stdio::from(file.try_clone().unwrap()))
         .stderr(Stdio::from(file))
         .spawn()
-        .unwrap()
+        .unwrap();
+    Measurement {
+        child,
+        output: output.to_owned(),
+    }
 }
 
 /// Runs the Python `action` with `pid` bound, unless that process (group) is already gone.
@@ -166,26 +221,6 @@ fn signal(action: &str, pid: &str) {
     assert!(status.success());
 }
 
-/// SIGKILLs the measurement's process group, then reaps the measurement.
-fn kill_group(child: &mut Child) {
-    signal("os.killpg(pid, signal.SIGKILL)", &child.id().to_string());
-    child.wait().unwrap();
-}
-
-/// Stops a measurement with SIGTERM, which kills its suites and removes its worker builds;
-/// SIGKILLs its process group if it has not exited by the deadline.
-fn stop(child: &mut Child) {
-    signal("os.kill(pid, signal.SIGTERM)", &child.id().to_string());
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            kill_group(child);
-            return;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
 fn process_exists(pid: &str) -> bool {
     Command::new(python())
         .args(["-c", "import os, sys\nos.kill(int(sys.argv[1]), 0)"])
@@ -196,27 +231,18 @@ fn process_exists(pid: &str) -> bool {
         .success()
 }
 
-/// Waits for each process to exit; SIGKILLs any that outlive the deadline, with any
-/// process group they lead, and fails.
+/// Waits for each process to exit.
 fn assert_exited(pids: &[String]) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while pids.iter().any(|pid| process_exists(pid)) {
-        if Instant::now() >= deadline {
-            for pid in pids {
-                signal("os.killpg(pid, signal.SIGKILL)", pid);
-                signal("os.kill(pid, signal.SIGKILL)", pid);
-            }
-            panic!("processes {pids:?} outlived their measurement");
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
+    wait_for("the suites' processes to exit", || {
+        (!pids.iter().any(|pid| process_exists(pid))).then_some(())
+    });
 }
 
 /// Fixture tests that block in every worker, recording their suite's process group.
 const BLOCKED: &str = r#"
 #[test]
 fn blocked_under_load() {
-    use std::{fs, thread, time::{Duration, Instant}};
+    use std::{fs, thread, time::Duration};
     let root = std::env::current_dir().unwrap();
     let executable = std::env::current_exe().unwrap();
     let worker = executable.ancestors().nth(3).unwrap().file_name().unwrap();
@@ -228,36 +254,32 @@ fn blocked_under_load() {
     fs::write(&recording, std::os::unix::process::parent_id().to_string()).unwrap();
     fs::create_dir_all(root.join("suites")).unwrap();
     fs::rename(recording, root.join("suites").join(worker)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
+    // Past the give-up limit of the test that interrupts it.
+    thread::sleep(Duration::from_secs(600));
     panic!("the measurement was not interrupted");
 }
 "#;
 
 /// Starts `measurement` of the `BLOCKED` fixture with two workers and waits until both
 /// block. Returns the measurement and its suites' process groups.
-fn start_blocked(fixture: &Fixture, mut measurement: Command) -> (Child, Vec<String>) {
+fn start_blocked(fixture: &Fixture, mut command: Command) -> (Measurement, Vec<String>) {
     let output = fixture.root().join("blocked-output");
-    let mut child = spawn(&mut measurement, &output);
+    let mut measurement = spawn(&mut command, &output);
     let suites = fixture.root().join("suites");
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while fs::read_dir(&suites).map_or(0, Iterator::count) < 2 {
-        if Instant::now() >= deadline || child.try_wait().unwrap().is_some() {
-            stop(&mut child);
-            panic!(
-                "both workers did not start: {}",
-                fs::read_to_string(&output).unwrap()
-            );
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    wait_for("both workers to block", || {
+        let blocked = fs::read_dir(&suites).map_or(0, Iterator::count) == 2;
+        assert!(
+            blocked || measurement.running(),
+            "both workers did not start: {}",
+            fs::read_to_string(&output).unwrap()
+        );
+        blocked.then_some(())
+    });
     let groups = fs::read_dir(&suites)
         .unwrap()
         .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect();
-    (child, groups)
+    (measurement, groups)
 }
 
 #[test]
@@ -288,7 +310,8 @@ fn clean_fixture() {
     );
     fs::create_dir_all(&arrivals).unwrap();
     fs::write(arrivals.join(worker), "").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // Past the give-up limit of the test that runs this.
+    let deadline = Instant::now() + Duration::from_secs(600);
     while fs::read_dir(&arrivals).unwrap().count() != 2 {
         assert!(Instant::now() < deadline, "the two workers did not overlap");
         thread::sleep(Duration::from_millis(10));
@@ -302,8 +325,8 @@ fn clean_fixture() {
     let (success, output) = fixture.measure(2, 2);
     assert!(success, "{output}");
     for round in ["1/2", "2/2"] {
-        let seconds = seconds_after(&output, &format!("round {round}: 0/2 suites failed in "));
-        assert!((0.0..120.0).contains(&seconds), "{output}");
+        // Whatever the round took, the report says it in seconds.
+        seconds_after(&output, &format!("round {round}: 0/2 suites failed in "));
     }
     let logs = fixture.logs();
     assert_eq!(logs.len(), 6, "{logs:?}");
@@ -421,8 +444,8 @@ fn load_sensitive_failures_are_named(at_once: Option<&'static str>) {
 #[test]
 fn the_next_measurement_removes_worker_builds_a_killed_one_left_even_if_it_cannot_build() {
     let fixture = Fixture::new(BLOCKED);
-    let (mut child, suites) = start_blocked(&fixture, fixture.command(2, 1, "1000"));
-    kill_group(&mut child);
+    let (mut measurement, suites) = start_blocked(&fixture, fixture.command(2, 1, "1000"));
+    measurement.kill_group();
     // Nothing is left to stop suites in sessions of their own after SIGKILL.
     for suite in &suites {
         signal("os.killpg(pid, signal.SIGKILL)", suite);
@@ -445,19 +468,9 @@ fn the_next_measurement_removes_worker_builds_a_killed_one_left_even_if_it_canno
 #[test]
 fn a_terminated_measurement_stops_its_suites_and_removes_their_worker_builds() {
     let fixture = Fixture::new(BLOCKED);
-    let (mut child, suites) = start_blocked(&fixture, fixture.command(2, 1, "1000"));
-    signal("os.kill(pid, signal.SIGTERM)", &child.id().to_string());
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            kill_group(&mut child);
-            panic!("the measurement ignored SIGTERM");
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
+    let (mut measurement, suites) = start_blocked(&fixture, fixture.command(2, 1, "1000"));
+    measurement.signal("SIGTERM");
+    let status = measurement.ended();
     // Like a shell, 128 + SIGTERM.
     assert_eq!(status.code(), Some(143));
     assert_exited(&suites);
@@ -472,11 +485,12 @@ fn a_measurement_started_under_nohup_survives_a_hangup() {
     let mut nohup = Command::new("/bin/sh");
     nohup.args(["-c", "trap '' HUP; exec \"$@\"", "sh"]);
     nohup.arg(python());
-    let (mut child, suites) = start_blocked(&fixture, fixture.configure(nohup, 2, 1, "1000"));
-    signal("os.kill(pid, signal.SIGHUP)", &child.id().to_string());
+    let (mut measurement, suites) = start_blocked(&fixture, fixture.configure(nohup, 2, 1, "1000"));
+    measurement.signal("SIGHUP");
     thread::sleep(Duration::from_secs(1));
-    let survived = child.try_wait().unwrap().is_none();
-    stop(&mut child);
+    let survived = measurement.running();
+    measurement.signal("SIGTERM");
+    measurement.ended();
     assert_exited(&suites);
     assert!(survived, "a hangup ended a measurement started under nohup");
 }
@@ -512,7 +526,7 @@ fn a_workspace_that_fails_unloaded_stops_before_loading_workers() {
 /// The mutator counts a run that outlives its timeout as a killed mutant, hiding survivors.
 #[test]
 fn a_suite_outliving_the_mutation_timeout_is_killed_and_names_its_stuck_test() {
-    let fixture = Fixture::new(&format!(
+    let source = format!(
         r#"{UNDER_LOAD}
 /// libtest's own warning about a test running over 60 seconds, without the wait.
 fn warn_running_long(name: &str) {{
@@ -535,11 +549,18 @@ fn hung_under_load() {{
     warn_running_long("hung_under_load");
     let pid = std::env::current_dir().unwrap().join("hung.pid");
     std::fs::write(pid, std::process::id().to_string()).unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(60));
+    std::thread::sleep(std::time::Duration::from_secs(600));
 }}
 "#
-    ));
-    let (success, output) = fixture.measure_with_timeout_factor(1, 2, "2");
+    );
+    // The timeout is the factor times the unloaded run, so the factor grows as a short
+    // timeout would, until the test has hung before its suite is cut.
+    let (fixture, success, output, hung) = with_a_short_timeout(|factor| {
+        let fixture = Fixture::new(&source);
+        let (success, output) = fixture.measure_with_timeout_factor(1, 2, &factor.to_string());
+        let hung = fs::read_to_string(fixture.root().join("hung.pid")).unwrap_or_default();
+        (!hung.is_empty()).then_some((fixture, success, output, hung))
+    });
     assert!(!success, "{output}");
     assert!(output.contains("mutation timeout"), "{output}");
     assert!(output.contains("hung_under_load"), "{output}");
@@ -548,24 +569,24 @@ fn hung_under_load() {{
         "a test that passed was reported as stuck: {output}"
     );
     let logs = fixture.logs();
-    let hung = logs
+    let cut = logs
         .iter()
         .find(|log| log.file_name().unwrap() == "r1-worker-1.log")
         .unwrap();
-    assert!(output.contains(&hung.display().to_string()), "{output}");
+    assert!(output.contains(&cut.display().to_string()), "{output}");
     assert!(
         !logs
             .iter()
             .any(|log| log.file_name().unwrap() == "r2-worker-1.log"),
         "{logs:?}"
     );
-    assert_exited(&[fs::read_to_string(fixture.root().join("hung.pid")).unwrap()]);
+    assert_exited(&[hung]);
 }
 
 /// Fixture tests that record, per worker, which test ran in which order, so a log of the
 /// stages each load suite ran can be read back: `unit` is the library test, `slow` the
 /// integration test. Under load the library test runs `UNIT_UNDER_LOAD` and the integration
-/// test sleeps for six seconds; unloaded both return at once.
+/// test sleeps for `SLOW_SECONDS`; unloaded both return at once.
 const STAGED: &str = r#"
 pub fn under_load() -> bool {
     let executable = std::env::current_exe().unwrap();
@@ -581,7 +602,8 @@ pub fn record(test: &str) {
     let order = std::env::current_dir().unwrap().join("order").join(worker);
     std::fs::create_dir_all(order.parent().unwrap()).unwrap();
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(order).unwrap();
-    writeln!(file, "{test}").unwrap();
+    // In one write, so a suite that is killed never leaves half a line.
+    file.write_all(format!("{test}\n").as_bytes()).unwrap();
 }
 
 #[test]
@@ -594,27 +616,44 @@ fn unit() {
 }
 "#;
 
-const SLOW: &str = "#[test]\nfn slow() {\n    if !load_fixture::under_load() {\n        return;\n    }\n    load_fixture::record(\"slow\");\n    std::thread::sleep(std::time::Duration::from_secs(6));\n}\n";
+const SLOW: &str = "#[test]\nfn slow() {\n    if !load_fixture::under_load() {\n        return;\n    }\n    load_fixture::record(\"slow\");\n    std::thread::sleep(std::time::Duration::from_secs_f64(SLOW_SECONDS));\n}\n";
 
-/// A fixture whose library test does `unit_under_load` under load, with the integration test
-/// `slow`, and hand-written stage timeouts for `--lib` and `--test slow`, with the suite's
-/// timeout, `suite_timeout`, which is no stage here but the limit of each suite's whole run.
-fn staged(unit_under_load: &str, library_timeout: f64) -> Fixture {
-    staged_within(unit_under_load, library_timeout, 600.0)
+/// A fixture of the two tests, with hand-written stage timeouts for `--lib` and
+/// `--test slow`, with the suite's timeout, which is no stage here but the limit of each
+/// suite's whole run.
+struct Staged {
+    /// What the library test does under load.
+    unit: &'static str,
+    /// How long the integration test takes under load.
+    slow_seconds: f64,
+    library_timeout: f64,
+    suite_timeout: f64,
 }
 
-fn staged_within(unit_under_load: &str, library_timeout: f64, suite_timeout: f64) -> Fixture {
-    let fixture = Fixture::new(&STAGED.replace("UNIT_UNDER_LOAD", unit_under_load));
-    fs::create_dir(fixture.root().join("tests")).unwrap();
-    fs::write(fixture.root().join("tests/slow.rs"), SLOW).unwrap();
-    fs::write(
-        fixture.root().join("stage-timeouts.json"),
-        format!(
-            r#"{{"--lib": {library_timeout:.1}, "--test slow": 30.0, "suite": {suite_timeout:.1}}}"#
-        ),
-    )
-    .unwrap();
-    fixture
+/// Both tests pass, and every stage has minutes.
+const PASSING: Staged = Staged {
+    unit: "",
+    slow_seconds: 0.0,
+    library_timeout: MINUTES,
+    suite_timeout: MINUTES,
+};
+
+impl Staged {
+    fn fixture(&self) -> Fixture {
+        let fixture = Fixture::new(&STAGED.replace("UNIT_UNDER_LOAD", self.unit));
+        fs::create_dir(fixture.root().join("tests")).unwrap();
+        let slow = SLOW.replace("SLOW_SECONDS", &format!("{:.1}", self.slow_seconds));
+        fs::write(fixture.root().join("tests/slow.rs"), slow).unwrap();
+        fs::write(
+            fixture.root().join("stage-timeouts.json"),
+            format!(
+                r#"{{"--lib": {:.1}, "--test slow": {MINUTES:.1}, "suite": {:.1}}}"#,
+                self.library_timeout, self.suite_timeout
+            ),
+        )
+        .unwrap();
+        fixture
+    }
 }
 
 /// The order in which each worker's suite ran its tests.
@@ -637,8 +676,22 @@ fn orders(fixture: &Fixture) -> Vec<String> {
 /// is no stage.
 #[test]
 fn each_load_suite_runs_the_workers_stages_in_order_under_their_own_timeouts() {
-    let fixture = staged("", 5.0);
-    let (success, output) = fixture.measure(2, 1);
+    // The integration test takes longer than the library stage may, so it passes only where
+    // the library stage's timeout is that stage's alone.
+    let (fixture, success, output) = with_a_short_timeout(|library_timeout| {
+        let fixture = Staged {
+            slow_seconds: library_timeout + 1.0,
+            library_timeout,
+            ..PASSING
+        }
+        .fixture();
+        let (success, output) = fixture.measure(2, 1);
+        let reached = orders(&fixture)
+            .iter()
+            .filter(|order| order.contains("slow"))
+            .count();
+        (reached == 2).then_some((fixture, success, output))
+    });
     assert!(success, "{output}");
     assert!(!output.contains("`suite`"), "{output}");
     assert_eq!(
@@ -655,7 +708,7 @@ fn each_load_suite_runs_the_workers_stages_in_order_under_their_own_timeouts() {
 /// and all, outlives it is killed at it, as a mutant's run is.
 #[test]
 fn the_measured_suite_timeout_is_the_mutation_timeout_and_no_unloaded_run_is_made() {
-    let fixture = staged("", 5.0);
+    let fixture = PASSING.fixture();
     let (success, output) = fixture.measure(1, 1);
     assert!(success, "{output}");
     assert!(
@@ -674,11 +727,21 @@ fn the_measured_suite_timeout_is_the_mutation_timeout_and_no_unloaded_run_is_mad
     };
     assert_eq!(names(&fixture), ["r1-worker-1.log", "warm.log"]);
 
-    // Under load the integration test takes six seconds: past a three-second timeout.
-    let fixture = staged_within("", 5.0, 3.0);
-    let (success, output) = fixture.measure(1, 1);
+    // Under load the integration test takes twice the suite's timeout.
+    let (fixture, success, output, report) = with_a_short_timeout(|suite_timeout| {
+        let fixture = Staged {
+            slow_seconds: 2.0 * suite_timeout,
+            suite_timeout,
+            ..PASSING
+        }
+        .fixture();
+        let (success, output) = fixture.measure(1, 1);
+        let report = format!("the {suite_timeout:.1}s mutation timeout");
+        let reached = orders(&fixture).iter().any(|order| order.contains("slow"));
+        reached.then_some((fixture, success, output, report))
+    });
     assert!(!success, "{output}");
-    assert!(output.contains("the 3.0s mutation timeout"), "{output}");
+    assert!(output.contains(&report), "{output}");
     assert_eq!(orders(&fixture), ["unit\nslow\n"], "{output}");
 }
 
@@ -687,8 +750,12 @@ fn the_measured_suite_timeout_is_the_mutation_timeout_and_no_unloaded_run_is_mad
 /// be a killed mutant in a worker; here it fails the measurement, named.
 #[test]
 fn a_program_that_outlives_its_own_timeout_under_load_fails_the_measurement() {
-    let fixture = staged("", 30.0).at_once(Some("2"));
-    // Under load the integration test takes six seconds.
+    let fixture = Staged {
+        slow_seconds: 6.0,
+        ..PASSING
+    }
+    .fixture()
+    .at_once(Some("2"));
     fs::write(
         fixture.root().join("stage-timeouts.json.programs"),
         r#"{"load-fixture tests/slow.rs": 2.0, "load-fixture unittests src/lib.rs": 600.0}"#,
@@ -714,31 +781,42 @@ fn a_program_that_outlives_its_own_timeout_under_load_fails_the_measurement() {
 /// that suite runs no later stage.
 #[test]
 fn a_load_stage_that_fails_or_outlives_its_stage_timeout_fails_the_measurement() {
-    // The stage's timeout runs from Cargo's start, and on a loaded machine Cargo can take
-    // seconds to reach the test. So the stage that must fail by its test has a timeout it
-    // cannot reach, and the one that must outlive its timeout has one long enough for
-    // the test to have begun, and a test that never ends by itself.
-    for (unit_under_load, library_timeout, expected) in [
-        ("panic!(\"unit defect under load\");", 600.0, "    1  unit"),
-        (
-            "std::thread::sleep(std::time::Duration::from_secs(600));",
-            10.0,
-            "stage timeout",
-        ),
-    ] {
-        let fixture = staged(unit_under_load, library_timeout);
-        let (success, output) = fixture.measure(1, 1);
-        assert!(!success, "{output}");
-        assert!(output.contains(expected), "{output}");
-        assert!(output.contains("--lib"), "{output}");
-        assert_eq!(orders(&fixture), ["unit\n"], "{output}");
-        let logs = fixture.logs();
-        let suite = logs
-            .iter()
-            .find(|log| log.file_name().unwrap() == "r1-worker-1.log")
-            .unwrap();
-        assert!(output.contains(&suite.display().to_string()), "{output}");
+    let failing = Staged {
+        unit: "panic!(\"unit defect under load\");",
+        ..PASSING
     }
+    .fixture();
+    let (success, output) = failing.measure(1, 1);
+    assert_library_stage_failed(&failing, success, &output, "    1  unit");
+
+    // Sleeps past any timeout an attempt gives it, and the suite's.
+    let (hanging, success, output) = with_a_short_timeout(|library_timeout| {
+        let fixture = Staged {
+            unit: "std::thread::sleep(std::time::Duration::from_secs(900));",
+            library_timeout,
+            ..PASSING
+        }
+        .fixture();
+        let (success, output) = fixture.measure(1, 1);
+        let reached = orders(&fixture).iter().any(|order| order.contains("unit"));
+        reached.then_some((fixture, success, output))
+    });
+    assert_library_stage_failed(&hanging, success, &output, "`--lib` stage timeout");
+}
+
+/// The measurement of `fixture` failed in the library stage, said `expected` and named the
+/// suite's log, and the suite ran no later stage.
+fn assert_library_stage_failed(fixture: &Fixture, success: bool, output: &str, expected: &str) {
+    assert!(!success, "{output}");
+    assert!(output.contains(expected), "{output}");
+    assert!(output.contains("--lib"), "{output}");
+    assert_eq!(orders(fixture), ["unit\n"], "{output}");
+    let logs = fixture.logs();
+    let suite = logs
+        .iter()
+        .find(|log| log.file_name().unwrap() == "r1-worker-1.log")
+        .unwrap();
+    assert!(output.contains(&suite.display().to_string()), "{output}");
 }
 
 /// Each option is required: a measurement without one is a usage error, not a crash.
@@ -834,7 +912,8 @@ fn seconds_after(output: &str, prefix: &str) -> f64 {
 }
 
 /// The mutation timeout is the timeout factor times the unloaded baseline run: a baseline
-/// that sleeps one second with factor ten gives at least ten seconds.
+/// that sleeps one second with factor ten gives at least ten seconds, and ten times what the
+/// report says the baseline took. No upper bound on either, which a loaded machine stretches.
 #[test]
 fn the_mutation_timeout_is_the_factor_times_the_unloaded_baseline() {
     let fixture = Fixture::new(&format!(
@@ -843,7 +922,11 @@ fn the_mutation_timeout_is_the_factor_times_the_unloaded_baseline() {
     let (success, output) = fixture.measure_with_timeout_factor(1, 1, "10");
     assert!(success, "{output}");
     let timeout = seconds_after(&output, "the mutation timeout is ");
-    assert!((10.0..60.0).contains(&timeout), "{output}");
+    let baseline = seconds_after(&output, "Unloaded baseline passed in ");
+    assert!(baseline >= 1.0 && timeout >= 10.0, "{output}");
+    // The report rounds the baseline to a tenth of a second, which ten times makes half a
+    // second, and the timeout by half a tenth more.
+    assert!((timeout - 10.0 * baseline).abs() <= 0.6, "{output}");
 }
 
 /// A worker build that cannot be copied stops the measurement before any round runs.

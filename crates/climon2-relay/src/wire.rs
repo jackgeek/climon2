@@ -193,6 +193,13 @@ mod tests {
     /// A wait no slow machine reaches: only a wire that waits out its
     /// caller's time takes half of it.
     const LONG: Duration = Duration::from_secs(3600);
+    /// More than a socket here takes while its peer reads nothing, or
+    /// after the peer reads a megabyte. The limit on unsent bytes bounds
+    /// only what the sending side holds; macOS grows the peer's receive
+    /// buffer as bytes arrive, read or not, up to
+    /// `net.inet.tcp.autorcvbufmax` (4 MiB by default), and once took all
+    /// of a 1 MiB send at once (#1091, #1124).
+    const PAST_THE_SOCKET: usize = 8 << 20;
 
     /// A wire over one end of a loopback connection whose socket keeps
     /// 16 KiB unsent, and the other end, which reads only when told.
@@ -205,6 +212,20 @@ mod tests {
         let clear = Arc::default();
         let wire = Wire::new(stream, u64::MAX, Arc::clone(&clear), LinkClock::default());
         (wire, peer, clear)
+    }
+
+    /// Sends on `wire` a little at a time until its socket takes no more
+    /// at once, so that bytes wait however much room the socket has, and
+    /// gives how many it sent.
+    fn filled(wire: &mut Wire, clear: &AtomicBool) -> usize {
+        let some = vec![b'x'; 64 << 10];
+        let mut sent = 0;
+        while clear.load(Ordering::Relaxed) {
+            assert!(sent < PAST_THE_SOCKET, "the socket took {sent} bytes");
+            wire.send(&some).unwrap();
+            sent += some.len();
+        }
+        sent
     }
 
     fn timed_out(received: io::Result<usize>) -> bool {
@@ -222,9 +243,9 @@ mod tests {
         wire.send(b"hello").unwrap();
         assert!(clear.load(Ordering::Relaxed));
         assert_eq!(peer.read(&mut buffer, WAIT).unwrap(), 5);
-        wire.send(&vec![b'x'; 4 << 20]).unwrap();
+        wire.send(&vec![b'x'; PAST_THE_SOCKET]).unwrap();
         assert!(!clear.load(Ordering::Relaxed), "the socket took it all");
-        assert_eq!(wire.sent, 5 + (4 << 20));
+        assert_eq!(wire.sent, 5 + PAST_THE_SOCKET as u64);
         let started = Instant::now();
         assert!(timed_out(wire.receive(&mut buffer, Some(LONG))));
         assert!(started.elapsed() < LONG / 2, "{:?}", started.elapsed());
@@ -240,7 +261,7 @@ mod tests {
             wire.unsent.waiting().len() < waiting,
             "the socket took more"
         );
-        assert!(!clear.load(Ordering::Relaxed), "4 MiB do not go at once");
+        assert!(!clear.load(Ordering::Relaxed), "8 MiB do not go at once");
 
         peer.write_all(b"hi").unwrap();
         let deadline = Instant::now() + WAIT;
@@ -265,8 +286,7 @@ mod tests {
     #[test]
     fn a_waiting_wire_stops_waiting_once_its_socket_takes_more() {
         let (mut wire, mut peer, clear) = wired();
-        wire.send(&vec![b'x'; 4 << 20]).unwrap();
-        assert!(!clear.load(Ordering::Relaxed));
+        filled(&mut wire, &clear);
         let reader = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
             let mut drained = vec![0; 1 << 20];
@@ -296,7 +316,7 @@ mod tests {
     #[test]
     fn a_finished_wire_gives_up_on_a_peer_that_reads_nothing() {
         let (mut wire, _peer, clear) = wired();
-        wire.send(&vec![b'x'; 4 << 20]).unwrap();
+        wire.send(&vec![b'x'; PAST_THE_SOCKET]).unwrap();
         let started = Instant::now();
         wire.finish();
         let took = started.elapsed();
@@ -309,18 +329,17 @@ mod tests {
     #[test]
     fn a_finished_wire_sends_what_waits_to_a_reader() {
         let (mut wire, mut peer, clear) = wired();
-        wire.send(&vec![b'x'; 1 << 20]).unwrap();
-        assert!(!clear.load(Ordering::Relaxed));
+        let sent = filled(&mut wire, &clear);
         let reader = std::thread::spawn(move || {
             let mut drained = vec![0; 1 << 20];
             let mut taken = 0;
-            while taken < 1 << 20 {
+            while taken < sent {
                 taken += peer.read(&mut drained, WAIT).unwrap();
             }
             taken
         });
         wire.finish();
         assert!(clear.load(Ordering::Relaxed));
-        assert_eq!(reader.join().unwrap(), 1 << 20);
+        assert_eq!(reader.join().unwrap(), sent);
     }
 }

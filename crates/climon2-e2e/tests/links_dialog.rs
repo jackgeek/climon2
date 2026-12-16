@@ -15,6 +15,7 @@ use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
     Terminal,
     dialog::{LINKS, boxed},
+    refusing::Refusing,
 };
 use serde_json::Value;
 use std::fs;
@@ -23,6 +24,7 @@ use support::{
     pair::{
         RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_on, framed_monitor_with,
         host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
+        second_host_name,
     },
     proxy::Proxy,
     remote::RELAYED,
@@ -74,19 +76,17 @@ fn dialog(screen: &str) -> Option<Vec<String>> {
 }
 
 /// Waits until the box titled `title` holds a line starting with each of
-/// `wanted`, and gives its lines.
+/// `wanted`, and gives its lines on the screen that held them (#1170).
 fn shows(monitor: &mut Terminal, title: &str, wanted: &[&str]) -> Vec<String> {
-    let holds = |screen: &str| {
-        boxed(screen, title).is_some_and(|lines| {
+    let holding = |screen: &str| {
+        boxed(screen, title).filter(|lines| {
             wanted
                 .iter()
                 .all(|text| lines.iter().any(|line| line.starts_with(text)))
         })
     };
-    if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
-        panic!("{wanted:?} never in {title:?}:\n{}", monitor.screen());
-    }
-    boxed(&monitor.screen(), title).unwrap()
+    support::found(monitor, holding)
+        .unwrap_or_else(|_| panic!("{wanted:?} never in {title:?}:\n{}", monitor.screen()))
 }
 
 /// Waits until the links dialog's table row for `name` reads `cells`,
@@ -399,7 +399,12 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
 
     open(&mut monitor);
     monitor.send("\x1b[3~").unwrap();
-    let asked = shows(&mut monitor, " Forget the relay ", &["Forget box?"]);
+    // Waits for its last line too: a frame paints its rows top down.
+    let asked = shows(
+        &mut monitor,
+        " Forget the relay ",
+        &["Forget box?", "[ Cancel ]  [ Forget ]"],
+    );
     assert_eq!(
         asked,
         [
@@ -453,9 +458,9 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     rename(&hub, &[&host]);
     let mut relay = RelayHome::start();
     let address = relay.listen().to_string();
-    let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let unreachable = nothing.local_addr().unwrap().to_string();
-    drop(nothing);
+    // Held to the end: a port let go can become a parallel test's (#1178).
+    let nothing = Refusing::bind();
+    let unreachable = nothing.address().to_string();
     let mut monitor = framed_monitor(&hub);
     open(&mut monitor);
     let failures = [
@@ -508,7 +513,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
     );
     assert!(named.contains(&print_line), "{named:?}");
     assert!(named.contains(&name_row), "{named:?}");
-    assert_eq!(names(&hub), [host.clone(), format!("{host}-2")]);
+    assert_eq!(names(&hub), [host.clone(), second_host_name()]);
     monitor.send("\r").unwrap();
     let refused = format!("another relay is already named {host}");
     shows(&mut monitor, LINKS, &["Name the relay", &refused]);

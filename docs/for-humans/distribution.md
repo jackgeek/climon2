@@ -68,9 +68,10 @@ alternatively select the checksum line for the downloaded archive.
 ## Release gates
 
 The checks workflow runs full runtime/terminal tests and strict formatting,
-Clippy and ShellCheck on native Linux x86_64, and on macOS arm64 and macOS
-x86_64 while the repository variable `CLIMON2_MACOS_TESTS` is `on`; otherwise
-macOS only builds its release archive. The macOS quality and archive jobs
+Clippy and ShellCheck on native Linux x86_64, and on macOS arm64 while the
+repository variable `CLIMON2_MACOS_TESTS` is `on`; otherwise macOS only builds
+its release archive. The checks workflow runs nothing on macOS x86_64
+([#1133](https://github.com/jackgeek/climon2/issues/1133)). The macOS quality and archive jobs
 below need that variable too.
 Shared and Linux-specific coverage-backed CRAP and mutation, including
 instrumentation/worker-isolation proofs, run on the dedicated Linux development
@@ -109,8 +110,9 @@ not measure load.
 
 Native distribution jobs produce separate artifacts. Archive jobs verify
 checksums, exercise the download script against those exact files, and run
-packaged acceptance including bash smoke, vim and less. macOS runs the same
-universal archive on both architectures; Linux runs its own ELF archive.
+packaged acceptance including bash smoke, vim and less. The checks workflow
+runs the universal macOS archive on arm64 only; release qualification runs the
+same archive on both architectures. Linux runs its own ELF archive.
 `CLIMON2_E2E_ARCHIVE` selects the exact archive, without binary substitutions:
 
 ```sh
@@ -127,8 +129,8 @@ Before tagging, the maintainer must run `cargo xtask check --full --mutate-all` 
 for the exact release commit. CI cannot certify that local result. Tagged
 releases require all macOS-exclusive source to pass CRAP and mutation in CI,
 plus every native runtime and archive job; on macOS these run only while
-`CLIMON2_MACOS_TESTS` is on, so release qualification below is what always
-covers both macOS architectures.
+`CLIMON2_MACOS_TESTS` is on, and only on arm64, so release qualification below
+is what always covers both macOS architectures.
 
 ### Release qualification
 

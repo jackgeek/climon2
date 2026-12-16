@@ -18,7 +18,12 @@ use std::{
 };
 
 const ROWS: u16 = 24;
-const COLS: u16 = 120;
+/// A relay's terminal: wide enough that every row a test waits for is
+/// shown whole when this machine's name is the longest a name may be, 64
+/// bytes (#1038). A row wider than the relay's terminal ends in `…`
+/// (#1049): at 120 columns the on-hold detail and the event lines lost
+/// their ends on a hosted runner with a long host name.
+const COLS: u16 = 200;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 /// A hub monitor's terminal: wide enough that its status bar shows the
@@ -109,6 +114,13 @@ pub fn framed_monitor_on(hub: &Package, cols: u16) -> Terminal {
 /// loaded machine can pass with nothing wrong, and the monitor then exits 125.
 const SHUTDOWN_MS: u32 = 300_000;
 
+/// How long a hub monitor here lets its final host phase take, the host's
+/// release and its root clear after the shutdown, unless a test sets
+/// `limits.deadlines.final_host_ms` itself: the default is one second, which a
+/// loaded machine can pass with nothing wrong. The monitor then exits 125 with
+/// the host already released and nothing printed, a blank screen (#1074).
+const FINAL_HOST_MS: u32 = 300_000;
+
 /// [`hub_monitor_with`], its process given the environment `env` adds.
 pub fn hub_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
     spawn_hub(hub, (monitor, env), (false, HUB_COLS))
@@ -124,9 +136,14 @@ fn spawn_hub(
     let home = hub.isolation.climon2_home();
     let preferences = SUPPRESSED[usize::from(chrome)];
     fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
-    let shutdown = &mut monitor["limits"]["deadlines"]["shutdown_ms"];
-    if shutdown.is_null() {
-        *shutdown = Value::from(SHUTDOWN_MS);
+    let deadlines = &mut monitor["limits"]["deadlines"];
+    for (name, generous) in [
+        ("shutdown_ms", SHUTDOWN_MS),
+        ("final_host_ms", FINAL_HOST_MS),
+    ] {
+        if deadlines[name].is_null() {
+            deadlines[name] = Value::from(generous);
+        }
     }
     let tui = serde_json::json!({ "show_key_hints": chrome });
     let config = serde_json::json!({ "monitor": monitor, "tui": tui });
@@ -167,8 +184,9 @@ pub fn strip(screen: &str) -> Option<String> {
 }
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row.
-pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
+/// texts, each row's texts in order, and no other row, and gives the rows
+/// of the screen that listed them (#1170).
+pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     let matches = |row: &str, texts: &[&str]| {
         let mut rest = row;
         texts.iter().all(|text| match rest.find(text) {
@@ -180,7 +198,7 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
         })
     };
     let listed = |screen: &str| {
-        drawn(screen).is_some_and(|rows| {
+        drawn(screen).filter(|rows| {
             rows.len() == wanted.len()
                 && wanted
                     .iter()
@@ -193,9 +211,8 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
     if drawn(&terminal.screen()).is_none() {
         terminal.send("\x1dg").unwrap();
     }
-    if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
-        panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
-    }
+    super::found(terminal, listed)
+        .unwrap_or_else(|_| panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen())))
 }
 
 /// Leaves the hub monitor with prefix+x. A failed exit shows the screen,
@@ -257,22 +274,18 @@ impl RelayHome {
     }
 
     fn started_in(package: Package, args: &[&str]) -> Self {
-        Self::lasting(package, args, 120)
-    }
-
-    fn lasting(package: Package, args: &[&str], seconds: u32) -> Self {
-        Self::launched(package, args, seconds, &[])
+        Self::launched(package, args, &[])
     }
 
     /// As [`RelayHome::start`], with `env` set for the relay, such as a
     /// test hook it reads.
     pub fn start_with(env: &[(&str, &str)]) -> Self {
         let args = ["relay", "--listen", "127.0.0.1:0"];
-        Self::launched(Package::new(), &args, 120, env)
+        Self::launched(Package::new(), &args, env)
     }
 
-    fn launched(package: Package, args: &[&str], seconds: u32, env: &[(&str, &str)]) -> Self {
-        let session = kept_session(&package, seconds);
+    fn launched(package: Package, args: &[&str], env: &[(&str, &str)]) -> Self {
+        let session = kept_session(&package);
         let mut relay = package.command("c2");
         relay.args(args);
         for (name, value) in env {
@@ -358,11 +371,16 @@ impl RelayHome {
         self.package.assert_clean();
     }
 
-    /// Has the home's kept session end by itself: its command goes on until
-    /// this file appears. A kill would hang its terminal up, and the daemon
-    /// then always waits out its five-second hang-up grace.
+    /// Has the home's kept session, and every session the test ran there
+    /// that waits for `$HOME/finish` (`remote::watched`), end by itself:
+    /// each command goes on until its file appears, with no time limit, so
+    /// a slow machine never sees one end in the middle of a test. A kill
+    /// would hang its terminal up, and the daemon then always waits out its
+    /// five-second hang-up grace.
     fn end_session(&self) {
-        fs::write(self.package.isolation.home().join(SESSION_DONE), b"").unwrap();
+        let home = self.package.isolation.home();
+        fs::write(home.join(SESSION_DONE), b"").unwrap();
+        fs::write(home.join(FINISH), b"").unwrap();
     }
 
     /// The address the relay listens on, as its screen shows it.
@@ -374,29 +392,9 @@ impl RelayHome {
     /// the listen address as a hint: a new one, as minting again revokes
     /// the PIN shown before.
     pub fn mint(&mut self) -> String {
-        let before = pin_shown(&self.screen());
-        self.terminal.send("p").unwrap();
-        let hint = format!("│ Address {} (a hint)", self.listen);
-        let minted = |screen: &str| {
-            screen.contains(&hint)
-                && pin_shown(screen).is_some_and(|pin| Some(&pin) != before.as_ref())
-        };
-        if self.terminal.wait_for_screen(TIMEOUT, minted).is_err() {
-            panic!("no new PIN shown:\n{}", self.screen());
-        }
-        // The screen redraws only the cells that change, so a PIN read
-        // while it is drawn can be half old, half new: it is read until two
-        // reads apart agree.
-        let mut pin = pin_shown(&self.screen());
-        loop {
-            thread::sleep(Duration::from_millis(100));
-            let again = pin_shown(&self.screen());
-            if again == pin {
-                break;
-            }
-            pin = again;
-        }
-        let pin = pin.unwrap();
+        let minted = climon2_test_term::invitation::mint(&mut self.terminal, TIMEOUT);
+        let pin = minted.unwrap_or_else(|error| panic!("no new PIN shown: {error}"));
+        self.wait_for(&format!("│ Address {} (a hint)", self.listen));
         climon2_test_term::blanket::pin(&pin);
         pin
     }
@@ -532,24 +530,19 @@ pub fn listen_address(detail: &str) -> SocketAddr {
         .unwrap_or_else(|_| panic!("no address: {detail:?}"))
 }
 
-/// The PIN the pair box on `screen` shows, if it is open.
-fn pin_shown(screen: &str) -> Option<String> {
-    let at = screen.find("│ PIN ")? + "│ PIN ".len();
-    screen.get(at..at + 9).map(str::to_owned)
-}
-
-/// A kept session that runs for at most `seconds`: a real session
-/// daemon in `package`'s home.
-fn kept_session(package: &Package, seconds: u32) -> String {
-    let script = format!(
-        r#"until [ -e "$HOME/{SESSION_DONE}" ] || [ "$SECONDS" -ge {seconds} ]; do sleep 0.1; done"#
-    );
-    let script = script.as_str();
-    kept(package, &["/bin/bash", "-c", script])
+/// A kept session that runs until the test ends it
+/// ([`RelayHome::end_session`]): a real session daemon in `package`'s home.
+fn kept_session(package: &Package) -> String {
+    let script = format!(r#"until [ -e "$HOME/{SESSION_DONE}" ]; do sleep 0.1; done"#);
+    kept(package, &["/bin/bash", "-c", &script])
 }
 
 /// The file in a relay home's `HOME` that ends its kept session.
 const SESSION_DONE: &str = "relay-home-session-done";
+
+/// The file in a home's `HOME` that ends the sessions a test ran there
+/// (`remote::finish`).
+const FINISH: &str = "finish";
 
 /// A kept session running `command` in `package`'s home, by its ID.
 pub fn kept(package: &Package, command: &[&str]) -> String {
@@ -683,13 +676,31 @@ pub fn fingerprint(hex: &str) -> String {
     groups.join(":")
 }
 
-/// This machine's host name, which both sides suggest as their name.
+/// The name both sides suggest for themselves: this machine's host name,
+/// cut at a character boundary to the 64 bytes a name may have (the link
+/// protocol's Hello). It is worked out here, apart from the link code, so
+/// that a longer host name shows whether climon2 cuts it there (#1038).
 pub fn host_name() -> String {
     let output = Command::new("uname").arg("-n").output().unwrap();
-    String::from_utf8(output.stdout)
+    let mut name = String::from_utf8(output.stdout)
         .unwrap()
         .trim_end()
-        .to_owned()
+        .to_owned();
+    while name.len() > 64 {
+        name.pop();
+    }
+    name
+}
+
+/// The name a hub monitor gives a second relay that suggests
+/// [`host_name`]: that name and `-2`, the name shortened so that the two
+/// together are no longer than a name may be (CM12).
+pub fn second_host_name() -> String {
+    let mut name = host_name();
+    while name.len() > 62 {
+        name.pop();
+    }
+    format!("{name}-2")
 }
 
 /// The pairing messages in `bytes`: each a big-endian `u16` length and that

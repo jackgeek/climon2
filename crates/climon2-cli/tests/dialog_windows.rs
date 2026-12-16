@@ -116,9 +116,9 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         hub.ran(&["monitor", "edit", "stand-in", "--name", &host]);
         let mut relay = RelayHome::start(MODEL).unwrap();
         let address = relay.listen().to_string();
-        let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let unreachable = nothing.local_addr().unwrap().to_string();
-        drop(nothing);
+        // Held to the end: a port let go can become a parallel test's (#1178).
+        let nothing = climon2_test_term::refusing::Refusing::bind();
+        let unreachable = nothing.address().to_string();
         let mut monitor = hub.framed(MODEL);
         open(&mut monitor);
         let failures = [
