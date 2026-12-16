@@ -1,8 +1,8 @@
 # Commands
 
 Every `c2` command: starting, attaching to, detaching from, ending and listing
-sessions, running a relay and linking monitors, and showing or releasing the
-climon2 home's owner.
+sessions, running a relay and linking monitors, showing or releasing the
+climon2 home's owner, and showing your settings.
 
 ```sh
 c2 exec bash --noprofile --norc
@@ -20,6 +20,9 @@ c2 relay
 c2 home
 c2 home release
 c2 home release --force
+c2 config
+c2 config --defaults
+c2 config tui.theme
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
@@ -42,6 +45,7 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
+| `config` | `c` | `[-d] [-c] [<path>]` |
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).
@@ -72,6 +76,8 @@ given more than once, each time with its own value.
 | `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `relay` | `-l, --listen <ip>:<port>` | An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222 (can be repeated) |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
+| `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
+| `config` | `-c, --changed` | Show only the settings config.toml sets |
 
 ```sh
 c2 e vim
@@ -408,6 +414,59 @@ After a forced release, the new owner never deletes the sessions the old
 owner started: `list` does not show them, and they are kept until you delete
 their files from the `sessions` folder, or the old owner takes the home back
 with `c2 home release --force` and ends them.
+
+## Settings
+
+climon2 reads its settings from `config.toml` in the climon2 home; the
+[configuration guide](configuration.md) describes each one. `c2 config` shows
+every setting as a `config.toml` with comments: each setting's description
+and allowed values, then a live line for a value your file sets, under its
+default, or a commented line holding the default for one it leaves out:
+
+```toml
+# /home/me/.climon2/config.toml sets 2 of climon2 0.1.0's settings.
+# Printed by `c2 config`. This is not your file: your own comments and order are not in it.
+# A live line is your value; a commented line is the default.
+
+[client]
+# The key that starts a command in an attached session. A Ctrl key: Ctrl+A to Ctrl+Z, Ctrl+[, Ctrl+\, Ctrl+], Ctrl+^, Ctrl+_ or Ctrl+Space.
+# Default: "Ctrl+]"
+escape_prefix = "Ctrl+A"
+# The key that takes control of a session shown elsewhere; not the escape prefix. A Ctrl key, or a key that types one printable character.
+# take_control_key = "T"
+
+[scrollback]
+# Rows of history a session keeps for redrawing; 0 keeps none. 0 to 100000.
+# Default: 10000
+max_rows = 50000
+```
+
+- **One part.** `c2 config scrollback.max_rows` shows one setting, and
+  `c2 config tui.theme` every setting under that table. A name that is no
+  setting and no table exits with 125 and suggests the nearest one.
+- **`--changed`** shows only the settings your file sets.
+- **`--defaults`** shows every setting at its default and never reads your
+  file, so it works even when the file is broken. Save it as a first
+  `config.toml` with `c2 config --defaults > ~/.climon2/config.toml`, then
+  remove the `# ` before each setting you change. Never send its output over
+  a `config.toml` you already have: the shell empties the file before `c2`
+  reads it. A later climon2 may have other defaults, so run it again after
+  an upgrade rather than trusting an old copy.
+- **A limit that moved.** A limit your file leaves out can move to fit the
+  limits it sets. `c2 config` then shows the value in use and the setting it
+  fits, as `# In use: 1073741824, to fit
+  monitor.limits.memory.history_bytes_per_session.`, above its default.
+- **Settings climon2 ignores** come last: the settings your file still sets
+  that climon2 no longer uses, with the release that stopped using each and
+  what replaced it, then the names climon2 does not know, with the nearest
+  real name when one is close. `c2 config monitor.bell` explains a setting no
+  longer used.
+
+`c2 config` reads the file and changes nothing. It works without a climon2
+home, creates neither the home nor the file, and needs no `--force` on a home
+another computer owns. A file the other commands refuse, it refuses too, with
+the same error and 125.
+
 ## On Windows
 
 On Windows, `c2` runs the same commands as on macOS and Linux, with the same

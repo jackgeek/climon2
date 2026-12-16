@@ -115,6 +115,7 @@ You can also use one session at a time, in any terminal:
 | `c2 relay [--listen <ip>:<port>]...` | `c2 r -l` | Offer this machine's sessions to a monitor on another machine |
 | `c2 home` | `c2 h` | Show the climon2 home and the computer that owns it |
 | `c2 home release [--force]` | `c2 h release -f` | Let another computer claim the climon2 home |
+| `c2 config [--defaults \| --changed] [<path>]` | `c2 c -d` | Show every setting: your value, its default and what it does |
 
 Every option has a one-letter short form, such as `-k` for `--keep`. Run
 `c2 -h` for the full list, or `c2 -h <command>` for one command's.

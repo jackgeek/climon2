@@ -53,6 +53,20 @@ pub const JSON: Flag = Flag {
     repeatable: false,
     help: "Print JSON instead of a table",
 };
+pub const DEFAULTS: Flag = Flag {
+    long: "--defaults",
+    short: 'd',
+    value: None,
+    repeatable: false,
+    help: "Show every setting at its default, without reading config.toml",
+};
+pub const CHANGED: Flag = Flag {
+    long: "--changed",
+    short: 'c',
+    value: None,
+    repeatable: false,
+    help: "Show only the settings config.toml sets",
+};
 pub const NAME: Flag = Flag {
     long: "--name",
     short: 'n',

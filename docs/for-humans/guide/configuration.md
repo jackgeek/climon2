@@ -2,8 +2,9 @@
 
 Every setting in the config file, its default and its allowed values.
 
-climon2 reads an optional `<climon2 home>/config.toml`. These are the
-defaults:
+climon2 reads an optional `<climon2 home>/config.toml`. `c2 config` shows
+each setting with your value and its default (see
+[Settings](commands.md#settings)). These are the defaults:
 
 ```toml
 [client]
@@ -214,10 +215,7 @@ monitor.limits.memory.total_bytes (536870912)`.
 Because of this, a later climon2 that changes a default never makes your
 limits stop fitting together. A limit you set far from the defaults can
 squeeze the ones you left out to tiny values without an error: set only
-`event_bytes = 65536` and the chunk and metadata record fall to 1 byte. The
-`c2 config` command, being built in
-[#969](https://github.com/jackgeek/climon2/issues/969), will show every limit
-that moved and why.
+`event_bytes = 65536` and the chunk and metadata record fall to 1 byte. `c2 config` shows every limit that moved and the setting it fits.
 
 `memory.client_bytes` is shared, per session, between the client library,
 the session's last clipboard copy and the monitor's copy of the session's

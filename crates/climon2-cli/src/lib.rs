@@ -2,6 +2,7 @@
 
 mod attach;
 mod client;
+mod config;
 mod exec;
 mod kill;
 pub mod list;
@@ -45,10 +46,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
     }
     match work(arguments) {
         Ok(work) => native::logged_run(work, force),
-        Err(text) => {
-            println!("{text}");
-            Ok(0)
-        }
+        Err(answered) => answered,
     }
 }
 
@@ -98,7 +96,7 @@ enum Handoff {
     Relay(RelayArgs),
 }
 
-fn work(arguments: CliArgs) -> Result<Work, String> {
+fn work(arguments: CliArgs) -> Result<Work, Answered> {
     match arguments {
         CliArgs::Exec {
             start,
@@ -111,7 +109,7 @@ fn work(arguments: CliArgs) -> Result<Work, String> {
 }
 
 /// The client's subcommands; the rest go to [`sibling`].
-fn handoff(arguments: CliArgs) -> Result<Handoff, String> {
+fn handoff(arguments: CliArgs) -> Result<Handoff, Answered> {
     match arguments {
         CliArgs::Attach(selector) => Ok(Handoff::Attach(selector)),
         CliArgs::Kill(selector) => Ok(Handoff::Kill(selector)),
@@ -119,22 +117,32 @@ fn handoff(arguments: CliArgs) -> Result<Handoff, String> {
     }
 }
 
+/// A command answered here, without the climon2 home: its exit status.
+type Answered = Result<u32, Error>;
+
 /// The subcommands this version's own monitor and relay carry out; the rest
-/// only present something.
-fn sibling(arguments: CliArgs) -> Result<Handoff, String> {
+/// are answered here.
+fn sibling(arguments: CliArgs) -> Result<Handoff, Answered> {
     match arguments {
         CliArgs::Monitor(arguments) => Ok(Handoff::Monitor(arguments)),
         CliArgs::Relay(arguments) => Ok(Handoff::Relay(arguments)),
-        other => Err(presentation(&other)),
+        other => Err(answer(&other)),
     }
 }
 
-fn presentation(arguments: &CliArgs) -> String {
+/// `config`, which only reads `config.toml` (#1055), help, and what is
+/// left: the version.
+fn answer(arguments: &CliArgs) -> Answered {
     match arguments {
-        CliArgs::Version => format!("climon2 {}", env!("CARGO_PKG_VERSION")),
-        CliArgs::Help(command) => climon2_core::cli::help(*command),
-        other => unreachable!("{other:?} is carried out, not presented"),
+        CliArgs::Config { shown, path } => config::run(*shown, path.as_deref()),
+        CliArgs::Help(command) => printed(climon2_core::cli::help(*command)),
+        _ => printed(format!("climon2 {}", env!("CARGO_PKG_VERSION"))),
     }
+}
+
+fn printed(text: String) -> Answered {
+    println!("{text}");
+    Ok(0)
 }
 
 /// Runs `command` inside the invocation's climon2 home, once the home is
