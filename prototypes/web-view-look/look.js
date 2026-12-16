@@ -461,7 +461,10 @@ setInterval(()=>{const c=CONN[st.conn];if(c&&!c.stop){st.lostFor++;if(--st.nextI
   const o=st.ov&&st.ov.kind=='pair'&&st.ov.opt;if(o&&o.step=='code'&&o.left>0){o.left--;const p=el('pleft');if(p)p.textContent=fmt(o.left)}},1000);
 
 // ---------------------------------------------------------------- render
-const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''}" data-sel="${i}" style="--rc:${colVar(s.colour||'magenta')};--rc2:${labVar(s.colour)}"><div class="r1">${stl(s)}${badge(s.machine)}</div>${s.name?`<div class="nm"><bdi>${esc(s.name)}</bdi></div>`:''}<div class="tt"><bdi>${esc(s.title)}</bdi></div></div>`).join('');
+// A side panel row in the manner of climon 1: two lines of plain text and the session's colour as an edge accent.
+// Line 1 is the name, or the title of a session with no name, with the status at the right. Line 2 is the title of a named
+// session, with the machine at the right. Every row has both lines, so every row is the same height.
+const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''} ${s.colour?'col':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${s.colour?colVar(s.colour):'transparent'}"><div class="r1"><span class="n1"><bdi>${esc(s.name||s.title)}</bdi></span>${stl(s)}</div><div class="r2"><span class="n2"><bdi>${s.name?esc(s.title):''}</bdi></span>${badge(s.machine)}</div></div>`).join('');
 function renderSide(){side.className=st.rail?'rail':'';
   side.innerHTML=st.rail?`<button class="xp" data-run="sessions.focus" title="Show sessions">${ic('expand',22)}</button>`+S.map((s,i)=>`<button class="dot ${i==st.sel?'sel':''} ${s.status=='Needs attention'?'att':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${colVar(s.colour)}"></button>`).join('')
    :`<div class="hd"><span><span class="nm">c2</span> <span class="stale">as of ${st.asof}</span></span><span><button data-run="sessions.large" title="Search, all columns">${ic('search',22)}</button><button data-run="sessions.focus" title="Collapse">${ic('collapse',22)}</button></span></div>`+smallRows()}
