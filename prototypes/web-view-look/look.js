@@ -64,6 +64,8 @@ const stClass=s=>'st-'+(s.down?'Link':s.status.split(' ')[0]);
 const badge=m=>m?`<span class="badge"><bdi>${esc(m)}</bdi></span>`:'';
 const colVar=c=>c?`var(--${c})`:'var(--line)';
 const labVar=c=>c?`var(--${c})`:'var(--fg)';
+// owner, 2026-12-16: the wide header has no machine pill; the links slot at its right names the selected session's relay
+const labelBare=s=>`${s.name?`<bdi style="color:${labVar(s.colour)}">${esc(s.name)}</bdi> • `:''}<bdi class="t">${esc(s.title)}</bdi>`;
 const labelHtml=s=>`${badge(s.machine)}${s.name?`<bdi style="color:${labVar(s.colour)}">${esc(s.name)}</bdi> • `:''}<bdi class="t">${esc(s.title)}</bdi>`;
 const labelText=s=>`${s.machine?s.machine+': ':''}${s.name?s.name+' • ':''}${s.title}`;
 const live=s=>!s.final&&!s.down&&!s.tooLarge;
@@ -237,7 +239,7 @@ const BUILD={
    (x,ev)=>{if(ev.target&&ev.target.dataset&&'more' in ev.target.dataset){closeOv(true);return openAnn(x.i)}switchTo(x.i)},
    (x,e)=>{const p=e.querySelector('.pane');if(p)p.innerHTML=`<b style="color:${labVar(x.s.colour)}">${x.s.name?esc(x.s.name):'<i>Unnamed</i>'}</b>\n\n${x.s.note?esc(x.s.note):'<i>No note</i>'}`})},
  keys(){return wrap(`${hubTabs('keys')}<h3>Key bindings<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="mline" style="color:inherit">${st.touch?'View only on a touch device.':'Browser keys · prefix '+PFX+'. (Changing a key is in the #916 prototype.)'}</div><div class="list">${CMDS.filter(c=>!c[0].startsWith('web.')).map(c=>`<div class="it"><span>${esc(c[1])}</span><span class="kk">${esc(keysFor(c[0])||'—')}</span></div>`).join('')}</div>`)},
- ann(o){const s=S[o.i];return wrap(`<h3><span class="dim">annotations</span> <span style="color:${labVar(s.colour)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${labelHtml(s)}</span></h3>${annForm(o.i)}<div class="btns"><button class="btn pri" data-act="ov.close">Done</button></div>`)},
+ ann(o){const s=S[o.i];return wrap(`<h3><span class="dim">annotations</span> <span style="color:${labVar(s.colour)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${labelHtml(s)}</span><button class="x" data-act="ov.close" title="Close">${ic('dismiss',16)}</button></h3>${annForm(o.i)}<div class="btns"><button class="btn pri" data-act="ov.close">Done</button></div>`)},
  composer(o){const e=wrap(`<h3>Compose<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><textarea class="fill" data-focus="always" data-f="text" placeholder="Text to insert, without a trailing Enter" autocomplete="off" spellcheck="false">${esc(st.draft||'')}</textarea>
    ${lost()?'<div class="mline">Not connected. The text is kept; Insert works again once connected.</div>':''}
    <div class="btns"><button class="btn" disabled>${ic('back',16)} Back</button><button class="btn" disabled>Forward ${ic('forward',16)}</button><span class="sp"></span><button class="btn" data-act="comp.cancel">Cancel</button><button class="btn pri needs-conn" data-act="comp.insert">Insert</button></div>`);
@@ -352,11 +354,11 @@ function buildBrowsers(o){const w=isWide(),others=BROWSERS.filter(b=>!b.me),stal
     return wrap(`${V=='B'?hubTabs('browsers'):`<h3>Settings ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3>`}<div class="list">${secs.map(([k,l])=>`<div class="sect">${l}</div>${body[k]()}`).join('')}</div>`)}
   return wrap(`<h3>Paired browsers ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="list">${w?brTable(o,BROWSERS):brCards(o,BROWSERS)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`)}
 function buildPair(o){o.lock=true;o.step=o.step||'code';o.left=o.left??120;o.addr=o.addr||0;
-  if(o.step=='code')return wrap(`<h3>Pair a browser</h3><div class="pairbox"><div class="qr"><img src="qr.svg" alt="QR code holding the address and the code"></div><div style="flex:1;min-width:200px">
+  if(o.step=='code')return wrap(`<h3>Pair a browser<button class="x" data-act="pair.cancel" title="Cancel pairing">${ic('dismiss',16)}</button></h3><div class="pairbox"><div class="qr"><img src="qr.svg" alt="QR code holding the address and the code"></div><div style="flex:1;min-width:200px">
      <div class="sub">At</div><select data-act-change="pair.addr">${ADDRS.map((a,i)=>`<option ${i==o.addr?'selected':''}>${esc(a)}</option>`).join('')}</select>
      <div class="code">K7M4 PX9Q</div><div class="sub">Open that address in the other browser and type this code, or scan the QR code with its camera. It works once, for <span id="pleft">${fmt(o.left)}</span>.</div></div></div>
      <div class="btns"><button class="protohint" data-act="pair.entered">prototype: the other browser enters the code</button><span class="sp"></span><button class="btn" data-act="pair.cancel">Cancel pairing</button></div>`);
-  return wrap(`<h3>Pair a browser</h3><div class="pad" style="text-align:center"><div>A browser entered the code. It shows a check number.</div><div class="num">482 915</div><div class="sub">Approve only if the other browser shows the same number.</div></div>
+  return wrap(`<h3>Pair a browser<button class="x" data-act="pair.cancel" title="Cancel pairing">${ic('dismiss',16)}</button></h3><div class="pad" style="text-align:center"><div>A browser entered the code. It shows a check number.</div><div class="num">482 915</div><div class="sub">Approve only if the other browser shows the same number.</div></div>
      <div class="form"><label>Name</label><input data-f="name" value="${esc(o.f.name??'Safari on iPhone')}" autocomplete="off" spellcheck="false"></div>
      <div class="btns"><button class="btn" data-focus data-act="pair.cancel">Cancel</button><button class="btn pri" data-act="pair.approve">Approve</button></div>`)}
 const fmt=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
@@ -479,7 +481,7 @@ function renderSide(){side.className=st.rail?'rail':'';
 const EXTRA={A:['web.browsers',ic('globe',24),'Browsers'],B:['web.settings',ic('settings',24),'Settings'],C:['web.notifications','',''],D:['web.settings',ic('settings',24),'Settings']};
 const tbb=(run,g,w,cls,title)=>`<button class="${cls||''}" data-run="${run}" title="${esc(title||w)}"><span class="g">${g}</span></button>`;
 function renderTop(){const s=cur(),d=downRelays(),errTxt=s.down?`${s.machine}: ${RELAYS.find(r=>r.name==s.machine)?.reason||'link lost'}`:st.last?'sent '+st.last:'';
-  top_.innerHTML=`<span class="lab" data-run="session.annotations" title="Edit annotations">${labelHtml(s)}</span>${stl(s)}<span>${ctlText(s)}</span><span>${st.mode}${st.prefix?' · prefix…':''}</span><span class="stale">as of ${st.asof}</span><span class="err"><bdi>${esc(errTxt)}</bdi></span>
+  top_.innerHTML=`<span class="lab" data-run="session.annotations" title="Edit annotations">${labelBare(s)}</span>${stl(s)}<span>${ctlText(s)}</span><span>${st.mode}${st.prefix?' · prefix…':''}</span><span class="stale">as of ${st.asof}</span><span class="err"><bdi>${esc(errTxt)}</bdi></span>
    ${RELAYS.length?`<span class="links" data-run="links.open" title="Monitor links">${linksSlot()}</span>`:''}
    <span class="tb">${tbb('palette',ic('commands',24),'Commands','','Commands: '+keysFor('palette'))}${tbb('web.composer',ic('compose',24),'Compose')}${tbb('web.select',ic('copy',24),'Copy','act')}<button data-run="web.font-" title="Smaller font"><span class="g">${ic('fontDec',24)}</span></button><button data-run="web.font+" title="Larger font"><span class="g">${ic('fontInc',24)}</span></button>${tbb('keys.list',ic('keyboard',24),'Keys')}${V=='C'?`<button class="${st.nf.on?'on':''}" data-run="web.notifications" title="Notifications"><span class="g">${st.nf.on?ic('alert',24):ic('alertOff',24)}</span></button>`:tbb(EXTRA[V][0],EXTRA[V][1],EXTRA[V][2])}</span>`;
   top_.style.display=st.hidden&&isWide()?'none':'';side.style.display=st.hidden&&isWide()?'none':'';}
