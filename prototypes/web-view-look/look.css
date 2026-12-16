@@ -464,3 +464,9 @@ body.wide .ov.side-right>h3,body.wide .ov.large>h3{box-sizing:border-box;height:
 /* the frame: 8 px on a wide screen as climon 1 has, 4 px on a phone where every column counts */
 .termwrap{box-sizing:border-box;border:8px solid transparent}
 body.phone .termwrap{border-width:4px}
+
+/* owner, 2026-12-16: in the wide sessions list the machine and the status each have a column of their own, right of the name and title */
+body.wide .ov.large .split .list{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-content:start}
+body.wide .ov.large .it{display:grid;grid-template-columns:subgrid;grid-column:1/-1;column-gap:14px;align-items:center;justify-content:normal}
+body.wide .ov.large .it .cm,body.wide .ov.large .it .cs{display:flex;align-items:center}
+body.wide .ov.large .it .badge{margin:0}
