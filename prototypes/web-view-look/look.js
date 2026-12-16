@@ -219,10 +219,12 @@ function listOv(html,items,rowHtml,onPick,onMove){
   st.ovKey=(ev,k)=>{if(k=='Down'){idx=Math.min(shown.length-1,idx+1);fill();return true}if(k=='Up'){idx=Math.max(0,idx-1);fill();return true}
     if(k=='Enter'){if(shown[idx])onPick(shown[idx],ev);return true}return false};
   setTimeout(fill);return e}
-// The links slot (owner, 2026-12-16; this departs from the terminal monitor's slot): one mark per relay, in the links dialog's order.
-// The filled mark is the relay the selected session comes from, and the name is that relay's; a session of this machine has neither.
-// A relay whose link is down has its mark in the Link lost colour (a proposal, so that a lost link still shows here).
-const linksSlot=()=>{const m=cur()&&cur().machine,d=downRelays();return RELAYS.length?`${RELAYS.map(r=>`<span class="${d.includes(r)?'dn':''}" title="${esc(r.name)}: ${esc(r.state)}">${r.name==m?'●':'○'}</span>`).join('')}${m?` <bdi>${esc(m)}</bdi>`:''}`:''};
+// The links slot (owner, 2026-12-16; this departs from the terminal monitor's slot as built, which is to change the same way).
+// The first mark is this machine, then one mark per relay in the links dialog's order. Exactly one mark is filled: where the
+// selected session comes from. The name after the marks is that relay's; a session of this machine has no name there.
+// A relay whose link is down has its mark in the Link lost colour. The phone's strip has the same marks without the name.
+const linksMarks=()=>{const m=cur()&&cur().machine,d=downRelays();return `<span title="This machine">${m?'○':'●'}</span>`+RELAYS.map(r=>`<span class="${d.includes(r)?'dn':''}" title="${esc(r.name)}: ${esc(r.state)}">${r.name==m?'●':'○'}</span>`).join('')};
+const linksSlot=()=>{const m=cur()&&cur().machine;return RELAYS.length?`${linksMarks()}${m?` <bdi>${esc(m)}</bdi>`:''}`:''};
 const BUILD={
  palette(){return listOv(`${hubTabs('palette')}<input class="q" data-focus placeholder="Type a command" autocomplete="off" spellcheck="false"><div class="list"></div>`,
    ()=>CMDS.map(c=>({id:c[0],text:c[1]})),
@@ -479,7 +481,7 @@ function renderTop(){const s=cur(),d=downRelays(),errTxt=s.down?`${s.machine}: $
    <span class="tb">${tbb('palette',ic('commands',24),'Commands','','Commands: '+keysFor('palette'))}${tbb('web.composer',ic('compose',24),'Compose')}${tbb('web.select',ic('copy',24),'Copy','act')}<button data-run="web.font-" title="Smaller font"><span class="g">${ic('fontDec',24)}</span></button><button data-run="web.font+" title="Larger font"><span class="g">${ic('fontInc',24)}</span></button>${tbb('keys.list',ic('keyboard',24),'Keys')}${V=='C'?`<button class="${st.nf.on?'on':''}" data-run="web.notifications" title="Notifications"><span class="g">${st.nf.on?ic('alert',24):ic('alertOff',24)}</span></button>`:tbb(EXTRA[V][0],EXTRA[V][1],EXTRA[V][2])}</span>`;
   top_.style.display=st.hidden&&isWide()?'none':'';side.style.display=st.hidden&&isWide()?'none':'';}
 function renderStrip(){const s=cur(),d=downRelays(),c=ctlText(s);
-  strip.innerHTML=`<span class="lab" data-run="session.annotations">${labelHtml(s)}</span>${stl(s)}${c&&c!='Controlling'?`<span class="dim">${c}</span>`:''}${st.prefix?'<span class="dim">prefix…</span>':''}<span class="stale">${st.asof}</span>${d.length?`<button class="lk" data-run="links.open" title="Monitor links">○ ${d.length}</button>`:''}<button class="ic" id="kb" title="Keyboard">${ic('keyboard',22)}</button>`}
+  strip.innerHTML=`<span class="lab" data-run="session.annotations">${labelHtml(s)}</span>${stl(s)}${c&&c!='Controlling'?`<span class="dim">${c}</span>`:''}${st.prefix?'<span class="dim">prefix…</span>':''}<span class="stale">${st.asof}</span>${RELAYS.length?`<button class="lk" data-run="links.open" title="Monitor links">${linksMarks()}</button>`:''}<button class="ic" id="kb" title="Keyboard">${ic('keyboard',22)}</button>`}
 function buildKeyrow(){const keys=[[ic('navigation',20),'sessions.large'],'Esc','Tab','Ctrl','Alt','Shift',[ic('left',18),'Left'],[ic('down',18),'Down'],[ic('up',18),'Up'],[ic('right',18),'Right'],'PgUp','PgDn','Home','End','Del',['^5','pfx'],[ic('compose',20),'web.composer'],[ic('copy',20),'web.select'],[ic('fontDec',20),'web.font-'],[ic('fontInc',20),'web.font+']];
   for(const x of keys){const lab=Array.isArray(x)?x[0]:x,v=Array.isArray(x)?x[1]:x,isCmd=v.includes('.'),b=$(`<button class="k ${isCmd?'cmd':''} ${/font|composer|sessions/.test(v)?'keep':''}" data-k="${v}">${lab}</button>`);
     b.onclick=()=>{if(['Ctrl','Alt','Shift'].includes(v)){st.mods[v]=(st.mods[v]+1)%3;return render()}if(v=='pfx')return press(']',{Ctrl:true});if(isCmd)return run(v);press(v,takeMods());render()};keyrow.append(b)}}

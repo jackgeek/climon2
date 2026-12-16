@@ -482,3 +482,5 @@ body.wide .ov.side-right{width:min(880px,92%)}
 .tabs button{white-space:nowrap}
 /* the links slot: a relay whose link is down has its mark in the Link lost colour */
 .links .dn,.foot .dn{color:#e06c75}
+#strip .lk{color:var(--fg2);max-width:96px;overflow:hidden;flex:none}
+#strip .lk .dn{color:#e06c75}
