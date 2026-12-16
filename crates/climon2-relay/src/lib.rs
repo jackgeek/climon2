@@ -19,6 +19,7 @@ mod dashboard;
 mod desk;
 mod discover;
 mod door;
+mod fit;
 mod home;
 #[cfg(feature = "test-hooks")]
 mod hooks;

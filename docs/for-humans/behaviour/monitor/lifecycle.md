@@ -314,6 +314,17 @@ deadline (owner decision on
 has closed its stream and holds nothing of it, so the exit fails naming
 that session's Leave as unconfirmed, and it is never a fail-stop.
 
+Forgetting a relay deletes its pairing from the home's store, so the hub
+monitor no longer links to it. A relay's sessions stop being the hub
+monitor's once the relay is forgotten, so an exit judges none of them,
+however it was forgotten: in this monitor's links dialog, with `c2 monitor
+forget`, or by another monitor of the same home. Before the exit asks any
+session to leave, it reads the store once, and it gives up the sessions of
+every relay the store no longer holds, as this monitor's own forget does.
+Those sessions need no Leave confirmation (owner decision on
+[#1113](https://github.com/jackgeek/climon2/issues/1113), recorded as
+[an amendment to the monitor links spec](https://github.com/jackgeek/climon2/issues/488#issuecomment-7692828818)).
+
 When output is broken, restoration/attention clear and diagnostics are
 best-effort through available channels. Return failure and never promise the host
 was restored. Native crash, abort and uncatchable signals have no cleanup promise.

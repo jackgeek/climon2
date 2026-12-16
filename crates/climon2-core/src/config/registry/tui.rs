@@ -1,0 +1,397 @@
+//! `tui` (docs/for-humans/guide/configuration.md, "The terminal interface"):
+//! the terminal interface's settings, its theme and its keys. A theme style,
+//! the status bar's item list and the key bindings map are one setting
+//! each.
+use super::{Artefact, Given, Kind, Setting, SettingDefault, Value};
+use crate::config::{
+    Range,
+    tui::{DRAWER_CELLS, MOST_MARGIN, MOST_MS},
+};
+
+const MILLISECONDS: Range = Range {
+    min: 0,
+    max: MOST_MS as u64,
+};
+const MARGIN: Range = Range {
+    min: 0,
+    max: MOST_MARGIN as u64,
+};
+const DRAWER: Kind = Kind::Width {
+    least: DRAWER_CELLS,
+};
+const POSITIONS: &[&str] = &[
+    "top-left",
+    "top-middle",
+    "top-right",
+    "center-left",
+    "center-middle",
+    "center-right",
+    "bottom-left",
+    "bottom-middle",
+    "bottom-right",
+];
+
+/// Only the monitor is handed a `tui` setting.
+const MONITOR: Given = Given::To(&[Artefact::Monitor]);
+
+const fn animation(path: &'static str, default: u64, description: &'static str) -> Setting {
+    Setting::integer(path, MILLISECONDS, default, description).to(MONITOR)
+}
+
+/// Everything under `tui` before the theme.
+pub(super) const TUI: [Setting; 15] = [
+    Setting::new(
+        "tui.show_key_hints",
+        Kind::Boolean,
+        Value::Boolean(true),
+        "Whether the command palette hint and the first-run toast show.",
+    )
+    .to(MONITOR),
+    Setting::new(
+        "tui.animations",
+        Kind::Boolean,
+        Value::Boolean(true),
+        "Whether anything moves; false also stops colours being queried.",
+    )
+    .to(MONITOR),
+    Setting::new(
+        "tui.color",
+        Kind::Choice(&["auto", "never"]),
+        Value::Text("auto"),
+        "Whether the interface draws colour; NO_COLOR also turns it off.",
+    )
+    .to(MONITOR),
+    Setting::new(
+        "tui.chrome_dimensions.session_drawer.small.width",
+        DRAWER,
+        Value::Text("20%"),
+        "Width of the small sessions drawer: cells, or a percentage of the terminal.",
+    )
+    .to(MONITOR),
+    Setting::new(
+        "tui.chrome_dimensions.session_drawer.large.width",
+        DRAWER,
+        Value::Text("80%"),
+        "Width of the large sessions drawer: cells, or a percentage of the terminal.",
+    )
+    .to(MONITOR),
+    animation(
+        "tui.animation_ms.drawer_slide",
+        150,
+        "Milliseconds a drawer takes to slide; 0 is immediate.",
+    ),
+    animation(
+        "tui.animation_ms.drawer_text_fade_out",
+        100,
+        "Milliseconds a drawer's text takes to fade out; 0 is immediate.",
+    ),
+    animation(
+        "tui.animation_ms.drawer_text_fade_in",
+        100,
+        "Milliseconds a drawer's text takes to fade in; 0 is immediate.",
+    ),
+    animation(
+        "tui.animation_ms.toast_border",
+        400,
+        "Milliseconds a toast's border takes to draw; 0 is immediate.",
+    ),
+    animation(
+        "tui.animation_ms.toast_hold",
+        2000,
+        "Milliseconds a toast stays before it fades.",
+    ),
+    animation(
+        "tui.animation_ms.toast_fade",
+        300,
+        "Milliseconds a toast takes to fade; 0 is immediate.",
+    ),
+    Setting::new(
+        "tui.toast.position",
+        Kind::Choice(POSITIONS),
+        Value::Text("bottom-right"),
+        "Where toasts sit: top, center or bottom, then -left, -middle or -right.",
+    )
+    .to(MONITOR),
+    Setting::integer(
+        "tui.toast.margin.rows",
+        MARGIN,
+        1,
+        "Rows kept between a toast and the edge.",
+    )
+    .to(MONITOR),
+    Setting::integer(
+        "tui.toast.margin.columns",
+        MARGIN,
+        2,
+        "Columns kept between a toast and the edge.",
+    )
+    .to(MONITOR),
+    Setting {
+        path: "tui.status_bar.items",
+        kind: Kind::StatusItems,
+        default: SettingDefault::Unset {
+            meaning: "The status drawer and the status bar show their default items.",
+            example: r#"[{ item = "status" }, { item = "label", width = "50%" }]"#,
+        },
+        description: "What the status drawer and the status bar show, in order, and how wide.",
+        checked_by: &[],
+        given_to: MONITOR,
+    },
+];
+
+const fn style(
+    path: &'static str,
+    color: &'static str,
+    [bold, inverted, italic]: [bool; 3],
+    description: &'static str,
+) -> Setting {
+    let default = Value::Style {
+        color,
+        bold,
+        inverted,
+        italic,
+    };
+    Setting::new(path, Kind::Style, default, description).to(MONITOR)
+}
+
+const fn border(path: &'static str, color: &'static str, description: &'static str) -> Setting {
+    Setting::new(path, Kind::Border, Value::Border { color }, description).to(MONITOR)
+}
+
+const PLAIN: [bool; 3] = [false, false, false];
+const BOLD: [bool; 3] = [true, false, false];
+const INVERTED: [bool; 3] = [false, true, false];
+const ITALIC: [bool; 3] = [false, false, true];
+
+/// `tui.theme`: 35 settings, one for each style.
+pub(super) const THEME: [Setting; 35] = [
+    style(
+        "tui.theme.status.needs_attention",
+        "yellow",
+        [true, true, false],
+        "How a session that needs attention is drawn.",
+    ),
+    style(
+        "tui.theme.status.acknowledged",
+        "cyan",
+        INVERTED,
+        "How a session whose attention was acknowledged is drawn.",
+    ),
+    style(
+        "tui.theme.status.running",
+        "blue",
+        INVERTED,
+        "How a running session is drawn.",
+    ),
+    style(
+        "tui.theme.status.idle",
+        "default",
+        INVERTED,
+        "How an idle session is drawn.",
+    ),
+    style(
+        "tui.theme.status.failed",
+        "red",
+        PLAIN,
+        "How a session whose command failed is drawn.",
+    ),
+    style(
+        "tui.theme.status.succeeded",
+        "green",
+        PLAIN,
+        "How a session whose command succeeded is drawn.",
+    ),
+    style(
+        "tui.theme.status.starting",
+        "bright-black",
+        PLAIN,
+        "How a session still starting is drawn.",
+    ),
+    style(
+        "tui.theme.status.awaiting_resources",
+        "bright-black",
+        PLAIN,
+        "How a session waiting for the monitor's resources is drawn.",
+    ),
+    style(
+        "tui.theme.status.unavailable",
+        "red",
+        PLAIN,
+        "How a session the monitor cannot show is drawn.",
+    ),
+    style(
+        "tui.theme.status.disconnected",
+        "bright-black",
+        PLAIN,
+        "How a session whose daemon is not connected is drawn.",
+    ),
+    style(
+        "tui.theme.status.link_lost",
+        "red",
+        PLAIN,
+        "How a session whose link was lost is drawn.",
+    ),
+    style(
+        "tui.theme.status.on_hold",
+        "bright-black",
+        PLAIN,
+        "How a session on hold is drawn.",
+    ),
+    style(
+        "tui.theme.status.upgrade",
+        "magenta",
+        PLAIN,
+        "How a session that needs a newer monitor is drawn.",
+    ),
+    style(
+        "tui.theme.status.link_disconnected",
+        "bright-black",
+        PLAIN,
+        "How a session whose link is disconnected is drawn.",
+    ),
+    style(
+        "tui.theme.status.dialling",
+        "cyan",
+        PLAIN,
+        "How a session whose link is dialling is drawn.",
+    ),
+    style(
+        "tui.theme.status.terminating",
+        "red",
+        PLAIN,
+        "How a session being ended is drawn.",
+    ),
+    style(
+        "tui.theme.status.removing",
+        "bright-black",
+        PLAIN,
+        "How a session being removed is drawn.",
+    ),
+    style(
+        "tui.theme.status.relay_full",
+        "bright-black",
+        PLAIN,
+        "How a session a full relay cannot carry is drawn.",
+    ),
+    style(
+        "tui.theme.status.pair_again",
+        "bright-black",
+        PLAIN,
+        "How a session whose link must be paired again is drawn.",
+    ),
+    border(
+        "tui.theme.toast.copy",
+        "cyan",
+        "The border of a toast about a copy.",
+    ),
+    border(
+        "tui.theme.toast.overflow",
+        "bright-black",
+        "The border of a toast saying more toasts are waiting.",
+    ),
+    border(
+        "tui.theme.toast.notice",
+        "bright-black",
+        "The border of a notice toast.",
+    ),
+    border(
+        "tui.theme.toast.hint",
+        "magenta",
+        "The border of a hint toast.",
+    ),
+    style(
+        "tui.theme.drawer.highlight",
+        "default",
+        INVERTED,
+        "How the highlighted row of a drawer is drawn.",
+    ),
+    style(
+        "tui.theme.drawer.selected",
+        "magenta",
+        BOLD,
+        "How the selected session is drawn in the sessions drawer.",
+    ),
+    style(
+        "tui.theme.drawer.title",
+        "default",
+        BOLD,
+        "How a drawer's titles are drawn.",
+    ),
+    style(
+        "tui.theme.drawer.separator",
+        "bright-black",
+        PLAIN,
+        "How a drawer's separators are drawn.",
+    ),
+    Setting::new(
+        "tui.theme.drawer.background",
+        Kind::Background,
+        Value::Text("auto"),
+        "The drawers' tint with chrome off: \"auto\", or a colour; \"default\" draws none.",
+    )
+    .to(MONITOR),
+    style(
+        "tui.theme.palette.match",
+        "yellow",
+        BOLD,
+        "How the command palette draws the letters a search matched.",
+    ),
+    style(
+        "tui.theme.palette.highlight",
+        "default",
+        INVERTED,
+        "How the command palette draws its highlighted command.",
+    ),
+    style(
+        "tui.theme.palette.keys",
+        "default",
+        PLAIN,
+        "How the command palette draws a command's keys.",
+    ),
+    style(
+        "tui.theme.palette.unavailable",
+        "default",
+        ITALIC,
+        "How the command palette draws a command that cannot run now.",
+    ),
+    style(
+        "tui.theme.bar.control",
+        "default",
+        PLAIN,
+        "How the status bar draws who controls the session.",
+    ),
+    style(
+        "tui.theme.bar.mode",
+        "cyan",
+        PLAIN,
+        "How the status bar draws the key mode.",
+    ),
+    style(
+        "tui.theme.bar.error",
+        "red",
+        PLAIN,
+        "How the status bar draws an error.",
+    ),
+];
+
+/// `tui.keys`.
+pub(super) const KEYS: [Setting; 2] = [
+    Setting::new(
+        "tui.keys.mode",
+        Kind::Choice(&["direct", "prefixed"]),
+        Value::Text("direct"),
+        "The key mode the monitor starts in: commands on their own keys, or after the prefix.",
+    )
+    .to(MONITOR),
+    Setting {
+        path: "tui.keys.bindings",
+        kind: Kind::KeyBindings,
+        default: SettingDefault::Unset {
+            meaning: "Each command keeps its default keys.",
+            example: r#"{ "clipboard.copy" = "Ctrl+Y", "session.delete" = [] }"#,
+        },
+        description: "Keys for a command, by command ID: a key, a list of up to two keys, or [] for none.",
+        checked_by: &[],
+        given_to: MONITOR,
+    },
+];

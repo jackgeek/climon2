@@ -29,8 +29,9 @@ pub const T0: u64 = 1_800_000_000_000;
 /// writes what it receives to `$HOME/<title>.got`, shows its size on its
 /// second row as `SIZE <rows> <cols>`, reports the state written to
 /// `$HOME/<title>.state`, and shows on its third row, once, each text
-/// written to `$HOME/<title>.say`, until `$HOME/finish` exists or two
-/// minutes pass.
+/// written to `$HOME/<title>.say`, until `$HOME/finish` exists: [`finish`]
+/// and a relay home's stop write it. It has no time limit of its own, so a
+/// slow machine never sees it end in the middle of a test.
 pub fn watched(package: &Package, title: &str) -> String {
     kept(package, &watching(title))
 }
@@ -40,7 +41,7 @@ fn watching(title: &str) -> String {
     format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & \
-         p=; w=; until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do \
+         p=; w=; until [ -e \"$HOME/finish\" ]; do \
          s=$(stty size); if [ \"$s\" != \"$p\" ]; then \
          printf '\\033[2;1HSIZE %s\\033[K' \"$s\"; p=$s; fi; \
          r=$(cat \"$HOME/{title}.state\" 2>/dev/null); \
@@ -143,7 +144,8 @@ pub fn received_by(package: &Package, title: &str, expected: &[u8]) {
     }
 }
 
-/// Ends every [`watched`] session on `package`'s machine.
+/// Ends every [`watched`] session on `package`'s machine. Stopping a
+/// [`RelayHome`] writes the same file.
 pub fn finish(package: &Package) {
     fs::write(package.isolation.home().join("finish"), b"").unwrap();
 }
@@ -175,13 +177,33 @@ pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
 /// one row once
 /// it is Running: Enter acquires only a row whose client is connected,
 /// and a row shows its status only then. A title can come before.
+///
+/// A row with no title yet is labelled by its command, which can match the
+/// search by its letters: the highlight can then stay on a row whose title
+/// stops it matching, and is cleared until the user moves it (#663, #1018).
+/// So once the row is the one match, Down highlights it, or keeps it
+/// there, and Enter waits until the screen shows it highlighted: an Enter
+/// with no row highlighted would do nothing, and nothing would show it.
 pub fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send("\x1dg").unwrap();
     let open = |screen: &str| super::drawer::large(screen).is_some();
     monitor.wait_for_screen(TIMEOUT, open).unwrap();
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
+    monitor.send("\x1b[B").unwrap();
+    let what = format!("{text} highlighted");
+    climon2_test_term::give_up::wait_for(&what, || highlighted(monitor, text).then_some(()));
     monitor.send("\r").unwrap();
+}
+
+/// Whether the open large drawer's row naming `text` is highlighted: it
+/// is reversed in the list's last column, which no status label reaches.
+fn highlighted(monitor: &Terminal, text: &str) -> bool {
+    let Some(large) = climon2_test_term::drawer::open(monitor) else {
+        return false;
+    };
+    let texts = climon2_test_term::drawer::highlighted_texts(monitor, &large);
+    texts.iter().any(|row| row.contains(text))
 }
 
 /// Waits until `terminal` shows `text`.

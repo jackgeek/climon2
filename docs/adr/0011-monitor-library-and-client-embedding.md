@@ -28,7 +28,7 @@ The seam is a Rust interface inside one process.
 1. `climon2-monitor` and `climon2-embed` never depend on Ratatui, crossterm or an HTTP or WebSocket crate, and never read or write the process's terminal.
 2. `climon2-relay` never depends on `climon2-monitor`.
 3. `climon2-link` has no platform dependency and no per-platform conditional.
-4. Only the session daemon and the monitor library depend on `climon2-vt`. Consumers of the library get its read-only view types re-exported.
+4. Only the session daemon and the monitor library depend on `climon2-vt`. Consumers of the library get its read-only view types re-exported. Since #1056 `climon2-config` also depends on it, for the terminal model's sizes alone, so that `c2 config` checks the monitor's limits without the CLI depending on the monitor library.
 
 Rules 1 and 4 amend ADR 0004 when the split is built: Ratatui moves from "this package only" to `climon2-monitor-tui` and `climon2-relay`, and the `climon2-vt` exception moves from the monitor to the monitor library.
 

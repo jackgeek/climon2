@@ -38,10 +38,18 @@ MINIMUM_TIMEOUT = 2.0
 # The suite's timeout's key among the stage timeouts, as `test-mutation.py` writes them.
 SUITE = "suite"
 POLL_SECONDS = 0.05
-FAILED_TEST = re.compile(r"^test (.+) \.\.\. FAILED$", re.MULTILINE)
-FAILED_TARGET = re.compile(r"^error: test failed, to rerun pass `(.+)`$", re.MULTILINE)
+# libtest prints `test NAME ... RESULT` as each test ends. With one test thread it prints
+# the name as the test starts and the result once it ends: whatever the test printed past
+# libtest's capture comes between them, a test still running has no result, and a program
+# that crashed leaves the line open for what is printed next (#1192).
+ANNOUNCED_TEST = re.compile(r"^test (.+?) \.\.\. (ok$|FAILED$|ignored)?", re.MULTILINE)
+FAILED_TEST = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. FAILED$", re.MULTILINE)
+# The names a failed program ends with, one to a line whatever its tests printed.
+FAILURES = re.compile(r"^failures:\n((?:    .+\n)+)", re.MULTILINE)
+FAILED_TARGET = re.compile(r"error: test failed, to rerun pass `(.+)`$", re.MULTILINE)
+# With one test thread, libtest never says this.
 SLOW_TEST = re.compile(r"^test (.+) has been running for over 60 seconds$", re.MULTILINE)
-FINISHED_TEST = re.compile(r"^test (.+) \.\.\. ", re.MULTILINE)
+PROGRAM_ENDED = re.compile(rf"^test result: |{FAILED_TARGET.pattern}", re.MULTILINE)
 COPY = ["-cRp"] if sys.platform == "darwin" else ["-a", "--reflink=auto"]
 
 
@@ -189,18 +197,37 @@ def report_build_failure(log):
     print(log.read_text(errors="replace"), file=sys.stderr)
 
 
+def failing_tests(text):
+    """Tests that failed: those a failed program listed at its end, and those that failed
+    in a program that crashed or was killed before that."""
+    listed = (line.strip() for names in FAILURES.findall(text) for line in names.splitlines())
+    return {*listed, *FAILED_TEST.findall(text)}
+
+
 def stuck_tests(text):
-    """Tests that libtest reported running over 60 seconds and that never finished."""
-    return set(SLOW_TEST.findall(text)) - set(FINISHED_TEST.findall(text))
+    """Tests that libtest reported running over 60 seconds and that never finished, and,
+    where one test thread ran them, the test that was running at the end."""
+    stuck = {name for name in SLOW_TEST.findall(text) if not finished(name, text)}
+    last = None
+    for last in ANNOUNCED_TEST.finditer(text):
+        pass
+    if last and not last[2] and not PROGRAM_ENDED.search(text, last.end()):
+        stuck.add(last[1])
+    return stuck
+
+
+def finished(name, text):
+    """Whether libtest printed a result for the test `name`."""
+    return re.search(rf"test {re.escape(name)} \.\.\. (?:ok|FAILED)$", text, re.MULTILINE)
 
 
 def report_failures(failed, killed):
     """Names each failing test and target, and each test stuck in a suite killed at a
     timeout, with the number of suites it happened in."""
     summary = (
-        ("Failing tests", failed, lambda text: set(FAILED_TEST.findall(text))),
+        ("Failing tests", failed, failing_tests),
         ("Failing test targets", failed, lambda text: set(FAILED_TARGET.findall(text))),
-        ("Tests running over 60 seconds when killed", killed, stuck_tests),
+        ("Tests stuck when killed", killed, stuck_tests),
     )
     for title, logs, names_in in summary:
         names = Counter(
@@ -234,8 +261,13 @@ def unloaded_timeout(root, cargo, environment, warm, logs, timeout_factor):
     if failed:
         report_failures(failed, {})
         return None
-    timeout = max(MINIMUM_TIMEOUT, timeout_factor * (time.monotonic() - started))
-    print(f"Unloaded baseline passed; the mutation timeout is {timeout:.1f}s.", file=sys.stderr)
+    seconds = time.monotonic() - started
+    timeout = max(MINIMUM_TIMEOUT, timeout_factor * seconds)
+    print(
+        f"Unloaded baseline passed in {seconds:.1f}s; "
+        f"the mutation timeout is {timeout:.1f}s.",
+        file=sys.stderr,
+    )
     return timeout
 
 

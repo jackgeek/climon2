@@ -43,6 +43,12 @@ The primary device attributes reply means every other reply has arrived. With
 no such reply, waiting ends after 1 second, which is not configurable. Anything
 unanswered by then is unsupported for the whole run.
 
+The wait does hold back one thing: handing the host back. A TUI that exits
+during the wait, as one that fails at start-up does, first reads and drops
+host input until the wait ends. A reply arriving after the host was handed
+back would reach the shell as typed input, which the terminal echoes
+([#1044](https://github.com/jackgeek/climon2/issues/1044)).
+
 ## Replies and typed keys
 
 Each reply has a shape no key produces: an OSC 4, 10 or 11 string,

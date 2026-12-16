@@ -625,12 +625,16 @@ fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Optio
 }
 
 impl Interface {
-    /// Once the kitty flag's push has reached the host, the
-    /// `kitty-panic` and `kitty-draw` faults panic or fail a draw, so the
-    /// packaged monitor shows that both pop the flag (TRM-08).
+    /// Once the wait for the host's answers has ended with the kitty flag
+    /// pushed, and the push has reached the host, the `kitty-panic` and
+    /// `kitty-draw` faults panic or fail a draw, so the packaged monitor
+    /// shows that both undo everything the answers turned on (TRM-08).
+    /// The host answers each query on its own, so the push can reach it
+    /// before the Alt-sends-Escape answer arrives: a fault then would
+    /// leave nothing set to reset (#1097).
     #[cfg(feature = "test-hooks")]
     fn enhanced_faults(&self) -> io::Result<()> {
-        if self.queries.enhanced() && self.output.idle() {
+        if self.queries.enhanced() && !self.queries.waiting() && self.output.idle() {
             library::hooks::panic("kitty-panic");
             library::hooks::fail("kitty-draw")?;
         }

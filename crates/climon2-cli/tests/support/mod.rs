@@ -256,6 +256,25 @@ impl Home {
     }
 }
 
+/// The most lines of each log of a failed test that are shown.
+const FAILED_LINES: usize = 60;
+
+/// The last lines of each general log in `home`, under its file's name,
+/// for a failed test's output. It runs while the test unwinds, so nothing
+/// here panics: a log that cannot be read shows no lines.
+fn failed_logs(home: &Path) -> String {
+    let logs = fs::read_dir(home.join(r"logs\general"))
+        .into_iter()
+        .flatten();
+    let last = |log: fs::DirEntry| {
+        let logged = fs::read_to_string(log.path()).unwrap_or_default();
+        let lines: Vec<&str> = logged.lines().collect();
+        let last = lines[lines.len().saturating_sub(FAILED_LINES)..].join("\n");
+        format!("LAST LOG LINES of {}:\n{last}\n", log.path().display())
+    };
+    logs.flatten().map(last).collect()
+}
+
 impl Drop for Home {
     /// Makes the blanket checks of a monitor-link scenario (SEC-10) on a
     /// home with `links/`, unless the test has already failed, then ends
@@ -263,8 +282,13 @@ impl Drop for Home {
     fn drop(&mut self) {
         let home = self.home();
         let _ = LIVE.try_with(|live| live.borrow_mut().retain(|live| *live != home));
-        if !std::thread::panicking() && self.home().join("links").exists() {
+        let linked = self.home().join("links").exists();
+        if !std::thread::panicking() && linked {
             climon2_test_term::blanket::check(&self.home());
+        } else if linked {
+            // What the home's relay and monitors logged goes with the
+            // failure: a hosted runner keeps nothing else of it (#1116).
+            eprintln!("{}", failed_logs(&home));
         }
         for session in self.sessions() {
             if process::is_same_daemon(&session).unwrap_or(false) {
@@ -308,6 +332,20 @@ pub fn wait(terminal: &mut Terminal, home: &Home, text: &str) {
             evidence()
         );
     }
+}
+
+/// What `find` finds on `terminal`'s screen, waited for until it finds
+/// something. It comes from the very screen the wait ended on: a second
+/// read could show a later redraw, half painted on a slow machine (#1170).
+pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
+    let found = RefCell::new(None);
+    terminal.wait_for_screen(TIMEOUT, |screen| {
+        found.replace(find(screen));
+        found.borrow().is_some()
+    })?;
+    Ok(found
+        .into_inner()
+        .expect("the wait ends on a screen with something found"))
 }
 
 /// Types `line` and Enter.
