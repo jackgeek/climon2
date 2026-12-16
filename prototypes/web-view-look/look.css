@@ -452,7 +452,8 @@ body.wide .ov.side-right>h3,body.wide .ov.large>h3{box-sizing:border-box;height:
 .row .n1{font:600 14px/20px var(--ui);color:var(--fg)}
 .row .n2{font:12px/18px var(--ui);color:var(--fg2)}
 .row.sel .n1{font-weight:600}
-#side .badge{font:500 10px/16px var(--ui);padding:0 6px;border-radius:3px;background:var(--surf3);color:var(--fg2);margin:0;flex:none;vertical-align:0}
+/* owner, 2026-12-16: in the side panel the machine is plain text, not a pill */
+#side .badge{font:12px/18px var(--ui);padding:0;border:0;border-radius:0;background:none;color:var(--fg2);margin:0;flex:none;vertical-align:0}
 
 /* ================= owner, 2026-12-16: quieter status pills, and climon 1's coloured frame round the terminal ================= */
 /* darker, less vivid fills; Needs attention stays the one solid pill so it still draws the eye */
