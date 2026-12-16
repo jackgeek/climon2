@@ -10,15 +10,14 @@ and
 [Decide what notifications promise where a device keeps the older one, and which push hosts are known](https://github.com/jackgeek/climon2/issues/1130),
 for how the page is served by
 [Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014),
-and for annotations and typed text by
-[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138).
-
 for what the web monitor records by
 [Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132),
 for its limits by
 [Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134),
-and for relays in a web view by
-[Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135).
+for relays in a web view by
+[Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135),
+and for annotations and typed text by
+[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -328,38 +327,6 @@ and recorded in
   starts: stop the transport when you stop the web monitor, and take
   particular care on a machine other people can log in to.
 
-## How annotations and typed text are handled in a web view
-
-Decided on
-[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138).
-A session's [annotations](../../GLOSSARY.md#annotations) are its name, its
-colour and its note. Its session daemon holds them and any monitor may change
-them, so the ones a web view shows may come from a relay or from a daemon of
-another release, and are untrusted like everything else a session supplies.
-
-- The web monitor checks every name, note and colour it receives against the
-  limits a session daemon applies, before any browser sees it. One that fails
-  is shown as not set.
-- A colour reaches the page only as one of fourteen known names. Anything
-  else is no colour.
-- A web view shows a name and a note as plain text wherever they appear. They
-  cannot change the order of the text beside them, and an address written in
-  a note is not a link ([THR-07](#thr-07)).
-- A name and a note are never put in the page's title, in an address or in
-  the browser's storage. Text the user has typed but not saved stays in the
-  open page's memory only ([THR-10](#thr-10)).
-- The web monitor applies the same limits to a name, a note and a colour
-  that a web view sends, before the session daemon sees them.
-- Every field of a web view that the user types into, whatever it is for,
-  asks the browser not to remember, suggest, correct or spell-check what is
-  typed.
-
-One limit is stated: that last point is a request. The browser and the
-device's keyboard are the user's own, which this model does not defend
-against, and either may keep or learn words typed into a page whatever the
-page asks. A user who does not want typed words kept turns those features off
-in the browser and in the keyboard's settings.
-
 ## How a lost connection is handled
 
 Decided on
@@ -512,6 +479,38 @@ over the chosen transport, so a transport provider can see it. A
 A user who does not want the provider to see it adds the relay from a
 terminal that reaches the serving machine without that transport, not from a
 web view and not from a session shown in one.
+
+## How annotations and typed text are handled in a web view
+
+Decided on
+[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138).
+A session's [annotations](../../GLOSSARY.md#annotations) are its name, its
+colour and its note. Its session daemon holds them and any monitor may change
+them, so the ones a web view shows may come from a relay or from a daemon of
+another release, and are untrusted like everything else a session supplies.
+
+- The web monitor checks every name, note and colour it receives against the
+  limits a session daemon applies, before any browser sees it. One that fails
+  is shown as not set.
+- A colour reaches the page only as one of fourteen known names. Anything
+  else is no colour.
+- A web view shows a name and a note as plain text wherever they appear. They
+  cannot change the order of the text beside them, and an address written in
+  a note is not a link ([THR-07](#thr-07)).
+- A name and a note are never put in the page's title, in an address or in
+  the browser's storage. Text the user has typed but not saved stays in the
+  open page's memory only ([THR-10](#thr-10)).
+- The web monitor applies the same limits to a name, a note and a colour
+  that a web view sends, before the session daemon sees them.
+- Every field of a web view that the user types into, whatever it is for,
+  asks the browser not to remember, suggest, correct or spell-check what is
+  typed.
+
+One limit is stated: that last point is a request. The browser and the
+device's keyboard are the user's own, which this model does not defend
+against, and either may keep or learn words typed into a page whatever the
+page asks. A user who does not want typed words kept turns those features off
+in the browser and in the keyboard's settings.
 
 ## Decisions still open
 
