@@ -20,9 +20,9 @@ use std::{
 const ROWS: u16 = 24;
 /// A relay's terminal: wide enough that every row a test waits for is
 /// shown whole when this machine's name is the longest a name may be, 64
-/// bytes (#1038). The relay cuts a row at its terminal's edge: at 120
-/// columns the on-hold detail and the event lines lost their ends on a
-/// hosted runner with a long host name.
+/// bytes (#1038). A row wider than the relay's terminal ends in `…`
+/// (#1049): at 120 columns the on-hold detail and the event lines lost
+/// their ends on a hosted runner with a long host name.
 const COLS: u16 = 200;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
@@ -184,8 +184,9 @@ pub fn strip(screen: &str) -> Option<String> {
 }
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row.
-pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
+/// texts, each row's texts in order, and no other row, and gives the rows
+/// of the screen that listed them (#1170).
+pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     let matches = |row: &str, texts: &[&str]| {
         let mut rest = row;
         texts.iter().all(|text| match rest.find(text) {
@@ -197,7 +198,7 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
         })
     };
     let listed = |screen: &str| {
-        drawn(screen).is_some_and(|rows| {
+        drawn(screen).filter(|rows| {
             rows.len() == wanted.len()
                 && wanted
                     .iter()
@@ -210,9 +211,8 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
     if drawn(&terminal.screen()).is_none() {
         terminal.send("\x1dg").unwrap();
     }
-    if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
-        panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
-    }
+    super::found(terminal, listed)
+        .unwrap_or_else(|_| panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen())))
 }
 
 /// Leaves the hub monitor with prefix+x. A failed exit shows the screen,

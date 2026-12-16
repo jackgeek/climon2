@@ -56,7 +56,7 @@ fn session(package: &Package, title: &str) {
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          printf '\\033[?1004h\\033[?1000h\\033[?1006h'; stty raw -echo; \
          cat </dev/tty >\"$HOME/{title}.got\" & p=; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
          printf '\\033[H\\033[2Jsize %s' \"$s\"; echo \"$s\" >> \"$HOME/{title}.sizes\"; \
          p=$s; fi; sleep 0.05; done"
@@ -94,9 +94,9 @@ fn receives(package: &Package, title: &str, what: &str, done: impl Fn(&[u8]) -> 
     give_up::wait_for(what, || done(&got(package, title)).then_some(()));
 }
 
-/// Waits until the screen satisfies `shown`. Each screen seen on the way
-/// is told, for a failure to show.
-fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) {
+/// Waits until the screen satisfies `shown`, and gives that screen
+/// (#1170). Each screen seen on the way is told, for a failure to show.
+fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) -> String {
     let mut last = String::new();
     give_up::wait_for(what, || {
         let screen = terminal.screen();
@@ -104,8 +104,8 @@ fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) {
             eprintln!("{screen}");
             last.clone_from(&screen);
         }
-        shown(&screen).then_some(())
-    });
+        shown(&screen).then_some(screen)
+    })
 }
 
 /// Whether the drawer shows, its title in its border below the status
@@ -447,10 +447,9 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
         labelled(screen, "Alpha") || labelled(screen, "Beta")
     });
     terminal.send("\x13").unwrap();
-    shows(&terminal, "both rows in the drawer", |screen| {
+    let screen = shows(&terminal, "both rows in the drawer", |screen| {
         drawer(screen) && listed(screen)
     });
-    let screen = terminal.screen();
     let (upper, lower) = (title(&screen, 5), title(&screen, 8));
     terminal.send("\x1b\x1b[I\x1b[1;3A").unwrap();
     shows(&terminal, "Alt+Up", |screen| labelled(screen, &upper));

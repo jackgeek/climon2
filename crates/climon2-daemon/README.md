@@ -497,9 +497,14 @@ tests, which speak no post-hello protocol:
   so they observe the daemon's own exit status and cleanup. The confirmation
   and deadline tests hold the shared PTY allocation lock briefly so their
   connection is the first on the startup socket, or the socket is gone before
-  the helper runs.
-- `controlled_panic_is_captured_and_never_ready_uses_real_startup_deadline`:
-  hook-only startup faults bounded by the real readiness deadline.
+  the helper runs. Their wait for the startup socket ends by events alone: the
+  socket appears, or the daemon ends without it; no test bound on time.
+- `controlled_panic_is_captured_and_never_ready_ends_at_the_readiness_deadline`:
+  hook-only startup faults; a never-ready daemon ends when the launcher's
+  readiness wait times out (the wait's kind of failure shows it, not a
+  stopwatch), a panic before that as a closed pipe. The CLI's
+  `never_ready_daemon_is_killed_after_real_five_seconds` proves the five
+  seconds.
 - `exec_helper_confirms_launch_failure_codes_and_exits_with_them` drives the
   private `--exec-command` helper directly: 127 for a missing command in a
   usable cwd, otherwise 126.

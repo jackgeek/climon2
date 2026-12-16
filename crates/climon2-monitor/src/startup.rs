@@ -77,27 +77,16 @@ fn configuration(home: &HomeLayout) -> io::Result<MonitorConfig> {
 }
 
 /// The snapshot, if its limits hold the mandatory allocation of one session
-/// at the largest geometry a session can have, and its record ceiling is
-/// one a link's Hello may state.
+/// at the largest geometry a session can have and an event queue of the
+/// least first credit an Open stream may give, as a remote session's stream
+/// is credited the session's whole event queue (#862), and its record
+/// ceiling is one a link's Hello may state. Limits the file leaves unset
+/// give way to hold them (#970).
 fn admissible(config: MonitorConfig) -> Result<MonitorConfig, ConfigError> {
-    let limits = config.settings().limits;
-    limits.hold(largest_mandatory_allocation(limits.history_rows()))?;
-    receivable(limits.library().wire_frame_bytes)?;
-    creditable(limits.library().event_bytes).map(|()| config)
-}
-
-/// Refuses `queues.event_bytes`, `queue`, when it is below the least first
-/// credit an Open stream may give: a remote session's stream is credited
-/// the session's whole event queue, so a smaller queue could open no
-/// stream (#862).
-fn creditable(queue: u64) -> Result<(), ConfigError> {
-    if queue >= u64::from(climon2_link::CREDIT_LEAST) {
-        return Ok(());
-    }
-    Err(ConfigError::Invalid(format!(
-        "monitor.limits.queues.event_bytes ({queue}) must be at least 16384, \
-         the least first credit a link allows"
-    )))
+    let rows = config.settings().limits.history_rows();
+    let least_credit = u64::from(climon2_link::CREDIT_LEAST);
+    let config = config.hold(largest_mandatory_allocation(rows), least_credit)?;
+    receivable(config.settings().limits.library().wire_frame_bytes).map(|()| config)
 }
 
 /// Refuses `payload.wire_frame_bytes`, `largest`, the longest record the

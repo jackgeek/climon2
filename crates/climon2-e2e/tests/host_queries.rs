@@ -86,7 +86,7 @@ fn configure(package: &Package, config: &str) {
 fn recording(package: &Package) {
     let wait = |file: &str| {
         format!(
-            "until [ -e \"$HOME/{file}\" ] || [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; \
+            "until [ -e \"$HOME/{file}\" ] || [ -e \"$HOME/finish\" ]; \
              do sleep 0.05; done"
         )
     };

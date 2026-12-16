@@ -107,22 +107,18 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
     let mut monitor = hub_monitor_with(&hub, json!({"limits": {"retry": {"admission_ms": 100}}}));
+    // The started row, from the screen the wait ended on (#1170).
     let one_awaits = |screen: &str| {
         let rows = rows(screen);
         let awaiting = rows
             .iter()
             .filter(|row| row.starts_with("Awaiting resources"));
-        let idle = rows.iter().filter(|row| row.starts_with("Idle"));
-        rows.len() == 2 && awaiting.count() == 1 && idle.count() == 1
+        let mut idle = rows.iter().filter(|row| row.starts_with("Idle"));
+        let started = idle.next().filter(|_| idle.next().is_none())?;
+        (rows.len() == 2 && awaiting.count() == 1).then(|| started.clone())
     };
-    if monitor.wait_for_screen(TIMEOUT, one_awaits).is_err() {
-        panic!("{:?}", rows(&monitor.screen()));
-    }
-    let screen = monitor.screen();
-    let started = rows(&screen)
-        .into_iter()
-        .find(|row| row.starts_with("Idle"))
-        .unwrap();
+    let started = support::found(&mut monitor, one_awaits)
+        .unwrap_or_else(|_| panic!("{:?}", rows(&monitor.screen())));
     let (ended, gone, waiting) = match started.contains(RELAYED) {
         true => (relay.session().to_owned(), RELAYED, "/bin/sleep 120"),
         false => (second.clone(), "/bin/sleep 120", RELAYED),
@@ -398,15 +394,14 @@ fn stand_in(
     (said, asked.expect("the stream was asked for").elapsed())
 }
 
-/// A kept session of `relay`'s that writes about 1.3 MB a second for
-/// two minutes.
+/// A kept session of `relay`'s that writes about 1.3 MB a second until killed.
 fn flooding(relay: &RelayHome) -> String {
     kept(
         &relay.package,
         &[
             "/bin/bash",
             "-c",
-            "until [ \"$SECONDS\" -ge 120 ]; do head -c 65536 /dev/zero | tr '\\0' x; sleep 0.05; done",
+            "while true; do head -c 65536 /dev/zero | tr '\\0' x; sleep 0.05; done",
         ],
     )
 }

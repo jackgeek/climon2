@@ -5,6 +5,7 @@
 //! know is ignored; anything else wrong is refused with the listed message,
 //! naming the setting by its full path, the first error only.
 mod bindings;
+mod report;
 mod status_bar;
 mod theme;
 
@@ -129,11 +130,12 @@ pub enum ColorSetting {
 }
 
 impl ColorSetting {
+    const CHOICES: [(&'static str, Self); 2] = [("auto", Self::Auto), ("never", Self::Never)];
+
     fn read(tui: &Section<'_>) -> Result<Self, String> {
-        let choices = [("auto", Self::Auto), ("never", Self::Never)];
         tui.choice(
             "color",
-            &choices,
+            &Self::CHOICES,
             Self::Auto,
             "must be \"auto\" or \"never\"",
         )
@@ -203,7 +205,7 @@ impl Default for DrawerWidths {
 }
 
 /// The least width of a sessions drawer, in cells.
-const DRAWER_CELLS: u16 = 8;
+pub(super) const DRAWER_CELLS: u16 = 8;
 
 impl DrawerWidths {
     fn read(drawer: &Section<'_>) -> Result<Self, String> {
@@ -247,7 +249,7 @@ impl Default for AnimationMs {
     }
 }
 
-const MOST_MS: u16 = 5000;
+pub(super) const MOST_MS: u16 = 5000;
 
 impl AnimationMs {
     fn read(section: &Section<'_>) -> Result<Self, String> {
@@ -317,7 +319,7 @@ const POSITIONS: [(&str, (Vertical, Horizontal)); 9] = [
     ("bottom-middle", (Vertical::Bottom, Horizontal::Middle)),
     ("bottom-right", (Vertical::Bottom, Horizontal::Right)),
 ];
-const MOST_MARGIN: u16 = 10;
+pub(super) const MOST_MARGIN: u16 = 10;
 
 impl ToastSettings {
     fn read(toast: &Section<'_>) -> Result<Self, String> {

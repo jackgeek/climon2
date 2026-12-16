@@ -1,0 +1,174 @@
+# Every setting ever added to config.toml, with its type and range when it
+# was added (#968; docs/adr/0022-config-toml-compatibility.md).
+#
+# Adding a setting adds a line here. A line is never changed or removed:
+# a setting is never dropped, and its path, type and meaning never change,
+# so a range or a set of allowed values here may only widen in the config
+# registry. A setting climon2 stops using is retired in the registry and
+# keeps its line. Defaults are not listed: they may change.
+#
+# Each line is "<path>: <type and range>", as tests/config_registry.rs
+# writes the registry's types.
+client.escape_prefix: control key
+client.take_control_key: take-control key
+monitor.limits.deadlines.assembly_ms: integer 1 to 3600000
+monitor.limits.deadlines.cleanup_ms: integer 1 to 3600000
+monitor.limits.deadlines.delivery_stall_ms: integer 1 to 3600000
+monitor.limits.deadlines.final_host_ms: integer 1 to 3600000
+monitor.limits.deadlines.kill_ms: integer 1 to 3600000
+monitor.limits.deadlines.leave_ms: integer 1 to 3600000
+monitor.limits.deadlines.load_ms: integer 1 to 3600000
+monitor.limits.deadlines.operation_ms: integer 1 to 3600000
+monitor.limits.deadlines.restoration_stall_ms: integer 1 to 3600000
+monitor.limits.deadlines.restoration_total_ms: integer 1 to 3600000
+monitor.limits.deadlines.shutdown_ms: integer 1 to 3600000
+monitor.limits.deadlines.start_ms: integer 1 to 3600000
+monitor.limits.discovery.batch_bytes: integer 1 to 9223372036854775807
+monitor.limits.discovery.batch_records: integer 1 to 4294967295
+monitor.limits.discovery.metadata_depth: integer 1 to 4294967295
+monitor.limits.discovery.metadata_file_bytes: integer 1 to 9223372036854775807
+monitor.limits.discovery.pass_ms: integer 1 to 3600000
+monitor.limits.discovery.stall_ms: integer 1 to 3600000
+monitor.limits.history.max_rows: integer 200 to 100000
+monitor.limits.memory.client_bytes: integer 1 to 9223372036854775807
+monitor.limits.memory.history_bytes_per_session: integer 1 to 9223372036854775807
+monitor.limits.memory.history_bytes_total: integer 1 to 9223372036854775807
+monitor.limits.memory.queue_bytes_total: integer 1 to 9223372036854775807
+monitor.limits.memory.total_bytes: integer 1 to 9223372036854775807
+monitor.limits.payload.assembly_bytes: integer 1 to 9223372036854775807
+monitor.limits.payload.assembly_records: integer 1 to 4294967295
+monitor.limits.payload.metadata_record_bytes: integer 1 to 4294967295
+monitor.limits.payload.notification_body_bytes: integer 1 to 4294967295
+monitor.limits.payload.notification_title_bytes: integer 1 to 4294967295
+monitor.limits.payload.title_bytes: integer 1 to 4294967295
+monitor.limits.payload.wire_frame_bytes: integer 1 to 4294967295
+monitor.limits.queues.deliveries: integer 1 to 4294967295
+monitor.limits.queues.event_bytes: integer 1 to 9223372036854775807
+monitor.limits.queues.event_records: integer 1 to 4294967295
+monitor.limits.queues.operations: integer 1 to 4294967295
+monitor.limits.queues.progress_bytes: integer 1 to 9223372036854775807
+monitor.limits.queues.progress_records: integer 1 to 4294967295
+monitor.limits.queues.request_bytes: integer 1 to 9223372036854775807
+monitor.limits.queues.request_records: integer 1 to 4294967295
+monitor.limits.resources.descriptor_headroom: integer 1 to 4294967295
+monitor.limits.resources.descriptors_per_client: integer 1 to 4294967295
+monitor.limits.resources.descriptors_per_load: integer 1 to 4294967295
+monitor.limits.resources.max_workers_per_client: integer 0 to 4294967295
+monitor.limits.resources.release_bytes: integer 1 to 9223372036854775807
+monitor.limits.resources.stack_bytes: integer 1 to 9223372036854775807
+monitor.limits.retry.admission_ms: integer 1 to 3600000
+monitor.limits.retry.cap_ms: integer 1 to 3600000
+monitor.limits.retry.initial_ms: integer 1 to 3600000
+monitor.limits.retry.jitter_percent: integer 0 to 50
+monitor.limits.scheduling.loads: integer 1 to 4294967295
+monitor.limits.scheduling.newer_start_burst: integer 1 to 4294967295
+monitor.limits.scheduling.probes: integer 1 to 4294967295
+monitor.limits.scheduling.starts: integer 1 to 4294967295
+monitor.limits.transfer.chunk_bytes: integer 1 to 4294967295
+monitor.limits.transfer.drain_payload_bytes: integer 1 to 9223372036854775807
+monitor.limits.transfer.drain_records: integer 1 to 4294967295
+monitor.limits.ui.background_quantum_ms: integer 1 to 50
+monitor.limits.ui.client_quantum_ms: integer 1 to 50
+monitor.limits.ui.fps: integer 1 to 120
+monitor.limits.ui.search_bytes: integer 1 to 9223372036854775807
+relay.limits.deadlines.assembly_ms: integer 1 to 3600000
+relay.limits.deadlines.cleanup_ms: integer 1 to 3600000
+relay.limits.deadlines.delivery_stall_ms: integer 1 to 3600000
+relay.limits.deadlines.final_host_ms: integer 1 to 3600000
+relay.limits.deadlines.kill_ms: integer 1 to 3600000
+relay.limits.deadlines.leave_ms: integer 1 to 3600000
+relay.limits.deadlines.load_ms: integer 1 to 3600000
+relay.limits.deadlines.operation_ms: integer 1 to 3600000
+relay.limits.deadlines.restoration_stall_ms: integer 1 to 3600000
+relay.limits.deadlines.restoration_total_ms: integer 1 to 3600000
+relay.limits.deadlines.shutdown_ms: integer 1 to 3600000
+relay.limits.deadlines.start_ms: integer 1 to 3600000
+relay.limits.discovery.batch_bytes: integer 1 to 9223372036854775807
+relay.limits.discovery.batch_records: integer 1 to 4294967295
+relay.limits.discovery.metadata_depth: integer 1 to 4294967295
+relay.limits.discovery.metadata_file_bytes: integer 1 to 9223372036854775807
+relay.limits.discovery.pass_ms: integer 1 to 3600000
+relay.limits.discovery.stall_ms: integer 1 to 3600000
+relay.limits.memory.queue_bytes_total: integer 1 to 9223372036854775807
+relay.limits.memory.total_bytes: integer 1 to 9223372036854775807
+relay.limits.payload.assembly_bytes: integer 1 to 9223372036854775807
+relay.limits.payload.assembly_records: integer 1 to 4294967295
+relay.limits.payload.metadata_record_bytes: integer 1 to 4294967295
+relay.limits.payload.notification_body_bytes: integer 1 to 4294967295
+relay.limits.payload.notification_title_bytes: integer 1 to 4294967295
+relay.limits.payload.title_bytes: integer 1 to 4294967295
+relay.limits.payload.wire_frame_bytes: integer 1 to 4294967295
+relay.limits.queues.deliveries: integer 1 to 4294967295
+relay.limits.queues.event_bytes: integer 1 to 9223372036854775807
+relay.limits.queues.event_records: integer 1 to 4294967295
+relay.limits.queues.operations: integer 1 to 4294967295
+relay.limits.queues.progress_bytes: integer 1 to 9223372036854775807
+relay.limits.queues.progress_records: integer 1 to 4294967295
+relay.limits.queues.request_bytes: integer 1 to 9223372036854775807
+relay.limits.queues.request_records: integer 1 to 4294967295
+relay.limits.resources.descriptor_headroom: integer 1 to 4294967295
+relay.limits.resources.descriptors_per_client: integer 1 to 4294967295
+relay.limits.resources.descriptors_per_load: integer 1 to 4294967295
+relay.limits.resources.max_workers_per_client: integer 0 to 4294967295
+relay.limits.resources.release_bytes: integer 1 to 9223372036854775807
+relay.limits.resources.stack_bytes: integer 1 to 9223372036854775807
+relay.limits.scheduling.loads: integer 1 to 4294967295
+relay.limits.scheduling.newer_start_burst: integer 1 to 4294967295
+relay.limits.scheduling.probes: integer 1 to 4294967295
+relay.limits.scheduling.starts: integer 1 to 4294967295
+relay.limits.transfer.chunk_bytes: integer 1 to 4294967295
+relay.limits.transfer.drain_payload_bytes: integer 1 to 9223372036854775807
+relay.limits.transfer.drain_records: integer 1 to 4294967295
+scrollback.max_rows: integer 0 to 100000
+tui.animation_ms.drawer_slide: integer 0 to 5000
+tui.animation_ms.drawer_text_fade_in: integer 0 to 5000
+tui.animation_ms.drawer_text_fade_out: integer 0 to 5000
+tui.animation_ms.toast_border: integer 0 to 5000
+tui.animation_ms.toast_fade: integer 0 to 5000
+tui.animation_ms.toast_hold: integer 0 to 5000
+tui.animations: boolean
+tui.chrome_dimensions.session_drawer.large.width: width of at least 8 cells or a percentage
+tui.chrome_dimensions.session_drawer.small.width: width of at least 8 cells or a percentage
+tui.color: one of auto never
+tui.keys.bindings: key bindings
+tui.keys.mode: one of direct prefixed
+tui.show_key_hints: boolean
+tui.status_bar.items: status bar items
+tui.theme.bar.control: style
+tui.theme.bar.error: style
+tui.theme.bar.mode: style
+tui.theme.drawer.background: background
+tui.theme.drawer.highlight: style
+tui.theme.drawer.selected: style
+tui.theme.drawer.separator: style
+tui.theme.drawer.title: style
+tui.theme.palette.highlight: style
+tui.theme.palette.keys: style
+tui.theme.palette.match: style
+tui.theme.palette.unavailable: style
+tui.theme.status.acknowledged: style
+tui.theme.status.awaiting_resources: style
+tui.theme.status.dialling: style
+tui.theme.status.disconnected: style
+tui.theme.status.failed: style
+tui.theme.status.idle: style
+tui.theme.status.link_disconnected: style
+tui.theme.status.link_lost: style
+tui.theme.status.needs_attention: style
+tui.theme.status.on_hold: style
+tui.theme.status.pair_again: style
+tui.theme.status.relay_full: style
+tui.theme.status.removing: style
+tui.theme.status.running: style
+tui.theme.status.starting: style
+tui.theme.status.succeeded: style
+tui.theme.status.terminating: style
+tui.theme.status.unavailable: style
+tui.theme.status.upgrade: style
+tui.theme.toast.copy: border
+tui.theme.toast.hint: border
+tui.theme.toast.notice: border
+tui.theme.toast.overflow: border
+tui.toast.margin.columns: integer 0 to 10
+tui.toast.margin.rows: integer 0 to 10
+tui.toast.position: one of top-left top-middle top-right center-left center-middle center-right bottom-left bottom-middle bottom-right

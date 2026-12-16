@@ -71,14 +71,14 @@ fn without_introduction(package: &Package) {
 }
 
 /// A detached session titled `name` that runs `then` once `$HOME/<name>.1`
-/// exists, and otherwise waits for `$HOME/finish`, giving up after two
-/// minutes; returns its session ID.
+/// exists, and otherwise waits for `$HOME/finish`, however long that
+/// takes; returns its session ID.
 fn kept(package: &Package, name: &str, before: &str, then: &str) -> String {
     let script = format!(
         "printf '\\033]2;{name}\\007'; {before}\n\
-         until [ -e \"$HOME/{name}.1\" ] || [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; \
+         until [ -e \"$HOME/{name}.1\" ] || [ -e \"$HOME/finish\" ]; \
          do sleep 0.05; done; {then}\n\
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
+         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done"
     );
     let output = support::scripted(
         package,
@@ -133,8 +133,18 @@ fn row_of(terminal: &Terminal, title: &str) -> Option<(usize, usize, String)> {
 /// Waits until `check` holds of `terminal`, giving up after [`TIMEOUT`];
 /// `what` names it for a failure.
 fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
+    until_found(terminal, what, |terminal| check(terminal).then_some(()));
+}
+
+/// What `find` finds on `terminal`, waited for as [`until`] waits. It
+/// comes from the very read the wait ended on: a second read could show a
+/// later redraw, half painted on a slow machine (#1170).
+fn until_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&Terminal) -> Option<T>) -> T {
     let deadline = Instant::now() + TIMEOUT;
-    while !check(terminal) {
+    loop {
+        if let Some(found) = find(terminal) {
+            return found;
+        }
         assert!(
             Instant::now() < deadline,
             "{what} never held:\n{}",
@@ -175,10 +185,7 @@ fn label_drawn(terminal: &Terminal, title: &str, shown: impl Fn(&str) -> bool) -
             shown(&status) && labelled(terminal, (row, column), &status, (drawn(&status), true));
         ok.then_some(status)
     };
-    until(terminal, &format!("{title}'s label"), |terminal| {
-        drawn_as(terminal).is_some()
-    });
-    drawn_as(terminal).unwrap()
+    until_found(terminal, &format!("{title}'s label"), drawn_as)
 }
 
 /// Whether no cell on `terminal`'s screen is dim.

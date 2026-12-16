@@ -334,6 +334,20 @@ pub fn wait(terminal: &mut Terminal, home: &Home, text: &str) {
     }
 }
 
+/// What `find` finds on `terminal`'s screen, waited for until it finds
+/// something. It comes from the very screen the wait ended on: a second
+/// read could show a later redraw, half painted on a slow machine (#1170).
+pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
+    let found = RefCell::new(None);
+    terminal.wait_for_screen(TIMEOUT, |screen| {
+        found.replace(find(screen));
+        found.borrow().is_some()
+    })?;
+    Ok(found
+        .into_inner()
+        .expect("the wait ends on a screen with something found"))
+}
+
 /// Types `line` and Enter.
 pub fn enter(terminal: &mut Terminal, line: &str) {
     terminal.send(format!("{line}\r")).unwrap();

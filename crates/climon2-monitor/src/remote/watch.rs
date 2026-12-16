@@ -6,7 +6,9 @@
 //! monitor writes it, and publishes each good look as a whole
 //! [`Snapshot`] in a latest-value cell, [`Snapshots`]: the latest replaces
 //! the one before. The roster (`roster.rs`) and every link thread read the
-//! snapshot, and nothing else in a running monitor reads the store.
+//! snapshot, and nothing else in a running monitor reads the store but
+//! its exit, once, for relays forgotten elsewhere since the last look
+//! ([`Remote::unremembered`]; #1113).
 //!
 //! A look that fails, the store unreadable or damaged alike, publishes
 //! nothing, so the last good snapshot stays: no link ends because of the
@@ -338,18 +340,30 @@ impl Remote {
             .iter()
             .flat_map(|relay| self.restore(relay))
             .collect();
-        let kept = |key: &PublicKey| relays.iter().any(|relay| named(relay).0 == *key);
-        let gone: Vec<_> = self
-            .relays
-            .iter()
-            .map(|known| known.key)
-            .filter(|key| !kept(key))
-            .collect();
-        for key in gone {
+        for key in self.unknown(relays) {
             self.forgotten(&key);
             stored.push(Stored::Forgotten(key));
         }
         stored
+    }
+
+    /// Every relay the roster knows that `relays` lacks.
+    fn unknown(&self, relays: &[Relay]) -> Vec<PublicKey> {
+        let kept = |key: &PublicKey| relays.iter().any(|relay| named(relay).0 == *key);
+        let known = self.relays.iter().map(|known| known.key);
+        known.filter(|key| !kept(key)).collect()
+    }
+
+    /// Every relay the roster knows that the store, read once now, no
+    /// longer remembers: one forgotten elsewhere, by `c2 monitor forget`
+    /// or another monitor of the home, that no look has told the roster
+    /// of yet. The exit reads it so (#1113). A store that is missing or
+    /// cannot be read forgets none, as at a look.
+    pub(crate) fn unremembered(&self) -> Vec<PublicKey> {
+        let Read::Relays(relays) = read(&self.home.links()) else {
+            return Vec::new();
+        };
+        self.unknown(&relays)
     }
 
     /// The roster comes to know `record` as it is: a relay newly
@@ -783,6 +797,32 @@ mod tests {
         assert_eq!(remote.standing(&key), None);
         assert!(!remote.threads.contains_key(&key));
         assert_eq!(remote.closing.len(), 1, "the ending thread is kept");
+        remote.stop();
+    }
+
+    /// #1113: the exit reads the store once for relays forgotten
+    /// elsewhere that no look has told the roster of: only a whole, valid
+    /// store that lacks a known relay forgets it, and a missing or
+    /// unreadable one forgets none, as at a look.
+    #[test]
+    fn the_exit_finds_a_relay_forgotten_since_the_last_look() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut remote = super::super::tests::holding(Vec::new(), Arc::default());
+        remote.home = HomeLayout::at(folder.path()).unwrap();
+        let (kept, mut gone) = (listening("denizen", 4), listening("yak", 5));
+        gone.relay_public_key = StoredKey::new([9; 32]);
+        let both = [kept.clone(), gone.clone()];
+        published(&mut remote, &both);
+        assert!(remote.unremembered().is_empty(), "no store yet");
+
+        remember(&remote.home, &both);
+        assert!(remote.unremembered().is_empty(), "both remembered");
+        remember(&remote.home, std::slice::from_ref(&kept));
+        assert_eq!(remote.unremembered(), [named(&gone).0]);
+        assert_eq!(remote.known(&named(&gone).0).unwrap().name, "yak");
+
+        std::fs::write(remote.home.links().join(pairing::RELAYS_FILE), "{").unwrap();
+        assert!(remote.unremembered().is_empty(), "a damaged store");
         remote.stop();
     }
 

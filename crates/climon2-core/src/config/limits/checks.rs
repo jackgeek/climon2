@@ -3,8 +3,8 @@
 //! library and discovery take from them, then `monitor.limits` as a whole.
 use super::{
     Admission, DiscoveryLimits, FPS, Groups, HELD_COPY_BYTES, HISTORY_ROWS, LIBRARY_INSTANCE_BYTES,
-    MILLIS, MONITOR, Named, PERCENT, POSITIVE_32, POSITIVE_64, QUANTUM, Range, Shared, WORKERS,
-    at_most, below, first_broken, library_share_name, out_of_range,
+    Limited, MILLIS, MONITOR, Named, PERCENT, POSITIVE_32, POSITIVE_64, QUANTUM, Range, Rule,
+    Shared, WORKERS, at_most, below, library_share_name,
 };
 
 impl Shared {
@@ -20,6 +20,21 @@ impl Shared {
         ]
         .into_iter()
         .fold(0, u64::saturating_add)
+    }
+
+    /// The settings, named under `section`, that make up the client
+    /// library's share.
+    pub(super) fn library_causes(&self, section: &str) -> Vec<String> {
+        let Self {
+            queues, payload, ..
+        } = self;
+        [
+            named!(section, queues.request_bytes),
+            named!(section, queues.event_bytes),
+            named!(section, payload.wire_frame_bytes),
+        ]
+        .map(|named| named.name)
+        .to_vec()
     }
 
     /// The effective `cm1_limits` of every library instance, each field
@@ -169,7 +184,7 @@ impl Shared {
     }
 
     /// The settings `section` names that fit a total, `total`.
-    pub(super) fn within(&self, section: &str, total: &Named) -> [Option<String>; 5] {
+    pub(super) fn within(&self, section: &str, total: &Named) -> [Rule; 5] {
         let Self {
             resources,
             transfer,
@@ -190,7 +205,7 @@ impl Shared {
     /// for ordinary work; the largest chunk fits one request, the ordinary
     /// event capacity and one delivery, and the largest metadata record
     /// fits the reserve, that capacity and one delivery.
-    pub(super) fn flow(&self, section: &str) -> [Option<String>; 8] {
+    pub(super) fn flow(&self, section: &str) -> [Rule; 8] {
         let Self {
             queues,
             transfer,
@@ -200,10 +215,7 @@ impl Shared {
         let request = named!(section, queues.request_bytes);
         let events = named!(section, queues.event_bytes);
         let reserve = named!(section, queues.progress_bytes);
-        let ordinary = Named {
-            name: format!("{section}.queues.event_bytes - {section}.queues.progress_bytes"),
-            value: events.value.saturating_sub(reserve.value),
-        };
+        let ordinary = Named::less(&events, &reserve);
         let chunk = named!(section, transfer.chunk_bytes);
         let delivery = named!(section, transfer.drain_payload_bytes);
         let record = named!(section, payload.metadata_record_bytes);
@@ -244,15 +256,12 @@ impl Groups {
             .library_share()
             .saturating_add(HELD_COPY_BYTES)
     }
+}
 
-    /// The first rule these limits break: a setting outside its range, or
-    /// else settings that disagree.
-    pub(super) fn violation(&self) -> Option<String> {
-        self.out_of_range().or_else(|| self.disagreement())
-    }
+impl Limited for Groups {
+    const SECTION: &'static str = MONITOR;
 
-    /// The first setting outside its range, in the order of the groups.
-    fn out_of_range(&self) -> Option<String> {
+    fn ranges(&self) -> Vec<(Named, Range)> {
         let section = MONITOR;
         let Self {
             memory,
@@ -283,18 +292,19 @@ impl Groups {
             (named!(section, ui.search_bytes), POSITIVE_64),
         ];
         let shared = self.shared().ranges(section);
-        out_of_range(before.into_iter().chain(shared).chain(after))
+        before.into_iter().chain(shared).chain(after).collect()
     }
 
-    /// The first rule between settings these limits break, in this order:
-    /// sub-budgets, reservations and every other monitor byte budget fit the
-    /// totals that include them (each client's queues fit both the aggregate
-    /// queue budget and the client's own, and the client library's whole
-    /// share fits the client's budget; the daemon's notification assembly
+    /// In this order: the client, history and queue budgets fit the total,
+    /// and the client library's whole share fits the client's budget, before
+    /// any queue in the share can fall to fit a smaller budget (#970); then
+    /// reservations and every other monitor byte budget fit the totals that
+    /// include them (each client's queues fit both the aggregate queue
+    /// budget and the client's own; the daemon's notification assembly
     /// limits are not monitor budgets); then [`Shared::flow`]; the
     /// per-client quantum fits the aggregate one; the initial retry delay
     /// fits its cap.
-    fn disagreement(&self) -> Option<String> {
+    fn rules(&self) -> Vec<Rule> {
         let section = MONITOR;
         let Self {
             memory,
@@ -311,17 +321,19 @@ impl Groups {
         let queued = named!(section, memory.queue_bytes_total);
         let request = named!(section, queues.request_bytes);
         let events = named!(section, queues.event_bytes);
-        let share = Named {
-            name: format!(
+        let share = Named::sum(
+            format!(
                 "{} and its {HELD_COPY_BYTES}-byte clipboard copy",
                 library_share_name(section)
             ),
-            value: self.session_share(),
-        };
+            self.session_share(),
+            shared.library_causes(section),
+        );
         let totals = [
             at_most(&client, &total),
             at_most(&history, &total),
             at_most(&queued, &total),
+            at_most(&share, &client),
         ];
         let budgets = [
             at_most(&named!(section, ui.search_bytes), &total),
@@ -331,7 +343,6 @@ impl Groups {
             at_most(&events, &queued),
             at_most(&request, &client),
             at_most(&events, &client),
-            at_most(&share, &client),
         ];
         let ordered = [
             at_most(
@@ -343,13 +354,12 @@ impl Groups {
                 &named!(section, retry.cap_ms),
             ),
         ];
-        first_broken(
-            totals
-                .into_iter()
-                .chain(shared.within(section, &total))
-                .chain(budgets)
-                .chain(shared.flow(section))
-                .chain(ordered),
-        )
+        totals
+            .into_iter()
+            .chain(shared.within(section, &total))
+            .chain(budgets)
+            .chain(shared.flow(section))
+            .chain(ordered)
+            .collect()
     }
 }

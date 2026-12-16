@@ -28,7 +28,7 @@ use climon2_core::{
 };
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     num::NonZeroU32,
     os::unix::net::UnixStream,
     time::{Duration, Instant},
@@ -59,13 +59,13 @@ fn request(stream: &mut UnixStream, record: &impl ControlRecord) {
 }
 
 /// The next frame the daemon sent, with its exact type and body.
-fn frame(stream: &mut UnixStream) -> Frame {
+fn frame(stream: &mut impl Read) -> Frame {
     wire::read_frame(stream, limit())
         .unwrap()
         .expect("a frame before the daemon closed the connection")
 }
 
-fn message(stream: &mut UnixStream) -> ServerMessage {
+fn message(stream: &mut impl Read) -> ServerMessage {
     ServerMessage::from_frame(&frame(stream)).unwrap()
 }
 
