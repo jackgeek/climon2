@@ -480,3 +480,5 @@ body.wide .ov.large .it .badge{margin:0}
 /* owner, 2026-12-16: the Settings panel is twice as wide, and a tab's text never wraps */
 body.wide .ov.side-right{width:min(880px,92%)}
 .tabs button{white-space:nowrap}
+/* the links slot: a relay whose link is down has its mark in the Link lost colour */
+.links .dn,.foot .dn{color:#e06c75}

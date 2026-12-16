@@ -219,7 +219,10 @@ function listOv(html,items,rowHtml,onPick,onMove){
   st.ovKey=(ev,k)=>{if(k=='Down'){idx=Math.min(shown.length-1,idx+1);fill();return true}if(k=='Up'){idx=Math.max(0,idx-1);fill();return true}
     if(k=='Enter'){if(shown[idx])onPick(shown[idx],ev);return true}return false};
   setTimeout(fill);return e}
-const linksSlot=()=>{const d=downRelays();return RELAYS.length?`${RELAYS.map(r=>r.state=='Linked'?'●':'○').join('')}${d.length?` <bdi>${esc(d[0].name)}</bdi>${d.length>1?' +'+(d.length-1):''}`:''}`:''};
+// The links slot (owner, 2026-12-16; this departs from the terminal monitor's slot): one mark per relay, in the links dialog's order.
+// The filled mark is the relay the selected session comes from, and the name is that relay's; a session of this machine has neither.
+// A relay whose link is down has its mark in the Link lost colour (a proposal, so that a lost link still shows here).
+const linksSlot=()=>{const m=cur()&&cur().machine,d=downRelays();return RELAYS.length?`${RELAYS.map(r=>`<span class="${d.includes(r)?'dn':''}" title="${esc(r.name)}: ${esc(r.state)}">${r.name==m?'●':'○'}</span>`).join('')}${m?` <bdi>${esc(m)}</bdi>`:''}`:''};
 const BUILD={
  palette(){return listOv(`${hubTabs('palette')}<input class="q" data-focus placeholder="Type a command" autocomplete="off" spellcheck="false"><div class="list"></div>`,
    ()=>CMDS.map(c=>({id:c[0],text:c[1]})),
