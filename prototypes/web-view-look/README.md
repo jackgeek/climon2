@@ -9,14 +9,17 @@ One page in the two agreed layouts: the phone layout under 700 px
 ([#241](https://github.com/jackgeek/climon2/issues/241), variant B there) and
 the wide layout at or above it
 ([#916](https://github.com/jackgeek/climon2/issues/916), variant C there).
-Three variants of the new pieces, switched with `?variant=A`, `B` or `C`, or
-the yellow pill on the right edge:
+Three variants of the new pieces, and a fourth that is the owner's pick from
+them, switched with `?variant=A`, `B`, `C` or `D`, or the yellow pill on the
+right edge. D also has the terminal in JetBrains Mono, a 1px border on every
+status without a fill (all variants), and the sessions in the agreed order.
 
 | Variant | Lost-connection bar | What is marked stale, and how | Notifications, paired browsers, pairing | Pairing page | Machine badge |
 |---|---|---|---|---|---|
 | A | On top, pushing the page down; says when it tries next | Sidebar, header, strip and toasts dimmed | One **Browsers** dialog (a sheet on a phone), like the links dialog | One card, a box per character | Outlined pill |
 | B | At the bottom; on a phone it takes the key row's place | Hatched, each with an `as of` time; a banner over the session | A **Settings** panel from the right with four sections; a fourth tab on a phone | Three numbered steps, one field | Filled chip |
 | C | Floats over the top edge, nothing moves; a frame round the page; says how long it has been lost | Everything grey, with an `as of` time | No panel: a bell in the toolbar, the rest are commands | Looks like the terminal | Tab with a mark |
+| D | **The owner's pick (2026-12-16), and the default.** Wide: C's floating bar and frame, saying when the last update was. Phone: A's bar on top | Wide: B's hatched sidebar, the rest dimmed. Phone: dimmed | B's Settings panel; on a phone a Settings sheet, not a fourth tab | A's card | B's filled chip |
 
 The pill's **Scenes** puts the page into a state: every close reason of the
 connection, what happens when notifications are turned on, events (a session

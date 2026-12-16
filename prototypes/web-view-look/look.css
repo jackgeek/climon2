@@ -27,8 +27,9 @@ body.forcephone #app{max-width:430px;margin:0 auto;border-left:1px solid #000;bo
 .big.pri{background:var(--fg);color:var(--bg);font-weight:600}
 .big.danger{border-color:var(--red);color:var(--red)}
 .chip{position:absolute;right:12px;bottom:12px;z-index:4;background:var(--fg);color:var(--bg);border-radius:6px;padding:4px 10px}
-.stl{font-family:var(--mono);font-size:12px;padding:1px 6px;white-space:nowrap;border-radius:3px}
-.st-Running{background:var(--green);color:#000}.st-Needs{background:var(--yellow);color:#000}
+/* every status is one shape: a status with no fill of its own has a 1px border in its colour */
+.stl{font-family:var(--mono);font-size:12px;padding:0 6px;white-space:nowrap;border-radius:3px;border:1px solid currentColor}
+.st-Running{background:var(--green);color:#000;border-color:var(--green)}.st-Needs{background:var(--yellow);color:#000;border-color:var(--yellow)}
 .st-Idle{color:var(--white)}.st-Succeeded{color:var(--green);font-weight:700}.st-Link,.st-Failed{color:var(--red)}
 .st-Linked{color:var(--fg)}.st-Disconnected,.st-Dialling{color:var(--white)}
 .lab{cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-weight:600}
@@ -251,3 +252,16 @@ body.phone #scen,body.phone #state{right:50px;width:calc(100% - 58px)}
 #scen button.on{background:#ffd400;color:#000}
 #err{position:fixed;left:0;right:0;bottom:0;z-index:100;background:#b00;color:#fff;font:12px var(--mono);padding:4px 8px;display:none;white-space:pre-wrap}
 #proto.min button{display:none}#proto.min{opacity:.75}#proto #vl{cursor:pointer}
+
+/* ---------- D: the owner's pick (2026-12-16) ---------- */
+.vD .badge{background:var(--fg);color:var(--bg);border-radius:2px}
+body.phone.vD #bar{border-bottom-width:2px}
+body.wide.vD #bar{position:absolute;left:50%;top:0;transform:translateX(-50%);width:min(760px,96%);border-radius:0 0 10px 10px;border-width:0 2px 2px;box-shadow:0 6px 24px #000c}
+body.wide.vD.lost #app:after{content:"";position:absolute;inset:0;border:3px solid var(--warn);pointer-events:none;z-index:49}
+body.wide.vD.lost.stopk #app:after{border-color:var(--red)}
+.vD.lost #top,.vD.lost #strip,.vD.lost .toast,.vD.lost .ov.large .list{opacity:.5}
+.vD.lost .termwrap{opacity:.8}
+.vD.lost #side{background-image:repeating-linear-gradient(135deg,#e5c07b1f 0 6px,transparent 6px 12px)}
+body.wide.vD.lost .ov.side-right{top:var(--barH);border-radius:10px 0 0 10px}
+body.phone #bar .meta{order:5;flex-basis:100%;padding-left:21px;margin-top:-4px}
+body.phone #bar .more{order:6}

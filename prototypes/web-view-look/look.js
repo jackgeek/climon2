@@ -2,8 +2,11 @@
 'use strict';
 window.onerror=(m,s,l,c)=>{const e=document.getElementById('err');e.style.display='block';e.textContent+=`${m} @${l}:${c}\n`};
 const Q=new URLSearchParams(location.search);
-const V=['A','B','C'].includes((Q.get('variant')||'').toUpperCase())?Q.get('variant').toUpperCase():'A';
-const NAMES={A:'Bar on top, one Browsers dialog',B:'Bar at the bottom, a Settings panel',C:'Floating bar and a frame, commands only'};
+const V=['A','B','C','D'].includes((Q.get('variant')||'').toUpperCase())?Q.get('variant').toUpperCase():'D';
+// D is the owner's pick from A, B and C (2026-12-16): C's floating bar and frame on a wide screen with B's sidebar and badge,
+// A's bar and sheets on a phone, B's Settings panel, A's pairing page and icon.
+const SET=V=='B'||V=='D',PV=V=='D'?'A':V,ICON=(V=='D'?'a':V.toLowerCase());
+const NAMES={A:'Bar on top, one Browsers dialog',B:'Bar at the bottom, a Settings panel',C:'Floating bar and a frame, commands only',D:'Your pick from A, B and C'};
 const PAGESTATE=Q.get('state')||'';
 document.body.classList.add('v'+V);
 const $=h=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
@@ -41,10 +44,15 @@ const FONTS=[['System','ui-monospace,Menlo,Consolas,monospace'],['JetBrains Mono
 const forced=Q.get('layout');
 const isWide=()=>forced?forced=='wide':innerWidth>=700;
 const st={sel:0,mode:'Direct',mods:{Ctrl:0,Alt:0,Shift:0},prefix:false,ov:null,ovKey:null,last:'',rail:false,hidden:false,bell:false,
- font:isWide()?13:12,fontI:+(Q.get('font')||0)%3,scrolled:false,ann:null,annMsg:'',
+ font:isWide()?13:12,fontI:+(Q.get('font')??(V=='D'?1:0))%3,scrolled:false,ann:null,annMsg:'',
  conn:'ok',gone:false,lostFor:0,nextIn:1,attempt:0,trying:false,asof:'',barNote:'',
  nf:{on:false,hide:false,scene:'allow',msg:''},touch:matchMedia('(pointer: coarse) and (hover: none)').matches||Q.has('touch')};
 const cur=()=>S[st.sel];
+// The agreed order (session-status.md): needs attention, running, idle, failed, completed, not connected; newest status change first.
+const PRIO=s=>s.down?7:s.status=='Needs attention'?1:s.status=='Running'?3:s.status=='Idle'?4:s.status=='Failed'?5:s.status=='Succeeded'?6:7;
+let tick=0;S.forEach((s,i)=>s.ts=-i);
+function resort(){const c=S[st.sel],a=st.ann&&S[st.ann.i];S.sort((x,y)=>PRIO(x)-PRIO(y)||y.ts-x.ts);st.sel=Math.max(0,S.indexOf(c));if(a)st.ann.i=S.indexOf(a)}
+const setStatus=(s,v)=>{s.status=v;s.ts=++tick;resort()};
 const clock=()=>new Date().toTimeString().slice(0,8);
 const stClass=s=>'st-'+(s.down?'Link':s.status.split(' ')[0]);
 const badge=m=>m?`<span class="badge"><bdi>${esc(m)}</bdi></span>`:'';
@@ -140,10 +148,10 @@ const CMDS=[
  ['links.open','Monitor links'],['links.pair','Pair relay'],['links.edit','Edit relay'],['links.disconnect','Disconnect relay'],['links.reconnect','Reconnect relay'],['links.forget','Forget relay'],
  ['exit','Exit the monitor'],
  ['web.composer','Compose text (web view)'],['web.select','Select and copy (web view)'],['web.font+','Larger font (web view)'],['web.font-','Smaller font (web view)'],
- ['web.browsers','Paired browsers (web view)'],['web.pair','Pair a browser (web view)'],['web.notifications','Notifications (web view)'],['web.passkey','Add a passkey (web view)'],['web.forget','Forget this browser (web view)'],
+ ['web.settings','Settings (web view)'],['web.browsers','Paired browsers (web view)'],['web.pair','Pair a browser (web view)'],['web.notifications','Notifications (web view)'],['web.passkey','Add a passkey (web view)'],['web.forget','Forget this browser (web view)'],
 ];
 const cmdName=id=>(CMDS.find(c=>c[0]==id)||[])[1];
-const OFFLINE_OK=['palette','keys.list','web.composer','web.font+','web.font-','session.annotations','drawers.toggle'];
+const OFFLINE_OK=['palette','keys.list','web.composer','web.font+','web.font-','session.annotations','drawers.toggle','web.settings','web.browsers','web.notifications'];
 function unavailable(id){const s=cur();
   if(id=='chrome.toggle')return 'A web view has no chrome to switch';
   if(id=='exit')return 'A web view cannot stop the web monitor';
@@ -161,7 +169,7 @@ function run(id){
    case 'sessions.focus':if(isWide()){st.rail=!st.rail;break}return openOv('large');
    case 'sessions.large':return openOv('large');
    case 'sessions.next':return switchTo((st.sel+1)%n);case 'sessions.previous':return switchTo((st.sel+n-1)%n);
-   case 'attention.jump':{const i=S.findIndex(s=>s.status=='Needs attention');if(i<0){toast({html:'No sessions need attention'});break}S[i].status='Running';return switchTo(i)}
+   case 'attention.jump':{const i=S.findIndex(s=>s.status=='Needs attention');if(i<0){toast({html:'No sessions need attention'});break}return switchTo(i)}
    case 'clipboard.copy':toast({html:'Copied 42 characters from '+esc(cur().name||cur().title)});break;
    case 'session.take_control':cur().ctl=true;break;
    case 'session.delete':{const s=cur();return confirmBox('Delete session?',`${labelHtml(s)}<div class="sub">Terminates the program and removes the session.</div>`,'Delete',()=>{S.splice(S.indexOf(s),1);st.sel=Math.min(st.sel,S.length-1);show()})}
@@ -174,13 +182,14 @@ function run(id){
    case 'web.composer':return openOv('composer');case 'web.select':return openOv('copybox');
    case 'web.font+':st.font=Math.min(40,st.font+1);term.options.fontSize=st.font;break;
    case 'web.font-':st.font=Math.max(8,st.font-1);term.options.fontSize=st.font;break;
-   case 'web.browsers':return openBrowsers(V=='B'?'browsers':'');
-   case 'web.notifications':return V=='C'?openOv('notif',{cls:'pop',clear:true}):openBrowsers(V=='B'?'notif':'');
+   case 'web.settings':return openBrowsers('this');
+   case 'web.browsers':return openBrowsers(SET?'browsers':'');
+   case 'web.notifications':return V=='C'?openOv('notif',{cls:'pop',clear:true}):openBrowsers(SET?'notif':'');
    case 'web.pair':return openOv('pair');
    case 'web.passkey':return act('pk.add');case 'web.forget':return act('br.forget');
   }
   render()}
-function switchTo(i){if(lost())return;closeOv(true);st.sel=i;const s=S[i];if(live(s))s.ctl=true;if(s.status=='Needs attention')s.status='Running';   // an explicit choice takes control
+function switchTo(i){if(lost())return;closeOv(true);st.sel=i;const s=S[i];if(live(s))s.ctl=true;if(s.status=='Needs attention')setStatus(s,'Running');i=st.sel;   // an explicit choice takes control
   if(st.ann&&isWide()){st.ann.i=i;drawDrawer()}show()}
 
 // ---------------------------------------------------------------- overlays
@@ -286,7 +295,7 @@ function notifRows(){const n=st.nf;
   return `<div class="swrow"><div><b>Notifications</b><div class="sub">When a session needs attention or finishes, and when a browser is paired, while climon2 is not in front.</div></div><button class="sw2 ${n.on?'on':''} needs-conn" role="switch" aria-checked="${n.on}" data-act="nf.toggle"></button></div>
    ${n.msg?`<div class="nmsg">${esc(n.msg)}</div>`:''}
    <div class="swrow ${n.on?'':'dis'}"><div><b>Hide session names in notifications</b><div class="sub">A notification then says only that a session needs attention or has finished.</div></div><button class="sw2 ${n.hide?'on':''} needs-conn" role="switch" aria-checked="${n.hide}" data-act="nf.hide"></button></div>
-   ${n.on?`<div class="sub" style="padding:0 14px">A notification will look like this:</div><div class="nprev"><img src="icons/icon-${V.toLowerCase()}-192.png" alt=""><div><b>${n.hide?'climon2':'laptop: web • npm run dev'}</b>${n.hide?'A session needs attention':'Needs attention'}</div></div>`:''}`}
+   ${n.on?`<div class="sub" style="padding:0 14px">A notification will look like this:</div><div class="nprev"><img src="icons/icon-${ICON}-192.png" alt=""><div><b>${n.hide?'climon2':'laptop: web • npm run dev'}</b>${n.hide?'A session needs attention':'Needs attention'}</div></div>`:''}`}
 const nTag=b=>b.notif=='on'?'<span class="tag ok">notifications on</span>':b.notif=='broken'?'<span class="tag bad">notifications not working</span>':'';
 const connTxt=b=>b.views?`${b.views} web view${b.views>1?'s':''} open since ${b.since}`:`Last used ${b.lastUsed}`;
 function meCard(withNotif){const b=me();return `<div class="card"><div class="ch" style="cursor:default"><b><bdi>${esc(b.name)}</bdi></b><span class="tag">this browser</span><code class="dim">${b.id}</code></div>
@@ -300,14 +309,14 @@ function brCards(o,list){return list.map(b=>`<div class="card"><div class="ch" d
    ${o.open==b.id?`<div class="cb"><div class="kv"><span>ID</span><code>${b.id}</code><span>Connected</span><span>${connTxt(b)}</span><span>Paired</span><span>${b.paired}</span><span>Address</span><bdi>${esc(b.addr)}</bdi></div><div class="btns left">${brActs(b)}</div></div>`:''}</div>`).join('')}
 const pkRows=()=>PASSKEYS.map((p,i)=>`<div class="it" style="cursor:default"><span><bdi>${esc(p.name)}</bdi> <span class="dim">added ${p.added} · last used ${p.used}</span></span><button class="btn danger needs-conn" data-act="pk.remove" data-i="${i}">Remove</button></div>`).join('')||'<div class="pad dim">No passkeys. A passkey lets a browser that lost its pairing pair again without a code.</div>';
 const pairBtn=`<div class="btns"><button class="btn pri needs-conn" data-act="pair.start" style="${'flex:0 1 auto'}">Pair a browser</button></div>`;
-function openBrowsers(sec){openOv('browsers',{sec:sec||'this',cls:V=='B'&&isWide()?'side-right':''})}
+function openBrowsers(sec){openOv('browsers',{sec:sec||'this',cls:SET&&isWide()?'side-right':''})}
 function buildBrowsers(o){const w=isWide(),others=BROWSERS.filter(b=>!b.me),stale=`<span class="stale">as of ${st.asof}</span>`;
   if(V=='A')return wrap(`<h3>Browsers ${stale}<button class="x" data-act="ov.close">✕</button></h3><div class="list"><div class="sect">This browser</div>${meCard(true)}
      <div class="sect">Other paired browsers</div>${w?brTable(o,others):brCards(o,others)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`);
-  if(V=='B'){const secs=[['this','This browser'],['notif','Notifications'],['browsers','Paired browsers'],['passkeys','Passkeys']];
+  if(SET){const secs=[['this','This browser'],['notif','Notifications'],['browsers','Paired browsers'],['passkeys','Passkeys']];
     const body={this:()=>meCard(false),notif:()=>notifRows(),browsers:()=>brCards(o,others)+pairBtn,passkeys:()=>pkRows()+`<div class="btns left"><button class="btn needs-conn" data-act="pk.add">Add a passkey</button></div>`};
     if(w)return wrap(`<h3>Settings ${stale}<button class="x" data-act="ov.close">✕</button></h3><div class="tabs">${secs.map(([k,l])=>`<button class="${k==o.sec?'on':''}" data-act="br.sec" data-k="${k}">${l}</button>`).join('')}</div><div class="list">${body[o.sec]()}</div>`);
-    return wrap(`${hubTabs('browsers')}<div class="list">${secs.map(([k,l])=>`<div class="sect">${l}</div>${body[k]()}`).join('')}</div>`)}
+    return wrap(`${V=='B'?hubTabs('browsers'):`<h3>Settings ${stale}<button class="x" data-act="ov.close">✕</button></h3>`}<div class="list">${secs.map(([k,l])=>`<div class="sect">${l}</div>${body[k]()}`).join('')}</div>`)}
   return wrap(`<h3>Paired browsers ${stale}<button class="x" data-act="ov.close">✕</button></h3><div class="list">${w?brTable(o,BROWSERS):brCards(o,BROWSERS)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`)}
 function buildPair(o){o.lock=true;o.step=o.step||'code';o.left=o.left??120;o.addr=o.addr||0;
   if(o.step=='code')return wrap(`<h3>Pair a browser</h3><div class="pairbox"><div class="qr"><img src="qr.svg" alt="QR code holding the address and the code"></div><div style="flex:1;min-width:200px">
@@ -365,13 +374,13 @@ const ACT={
  'pair.cancel':()=>{closeOv();toast({html:'Pairing cancelled'})},
  'pair.entered':()=>{st.ov.opt.step='check';drawOv()},
  'pair.approve':()=>{const n=(st.ov.opt.f.name??'Safari on iPhone').trim()||'Safari on iPhone';BROWSERS.push({id:'c41d9e77',name:n,paired:'2026-12-16',views:1,since:clock().slice(0,5),addr:ADDRS[st.ov.opt.addr],notif:'off'});closeOv(true);
-   toast({kind:'announce',html:`Paired: <bdi>${esc(n)}</bdi> <code>c41d9e77</code> at <bdi>${esc(ADDRS[0].replace('https://',''))}</bdi>, by code`});if(V!='C')openBrowsers(V=='B'?'browsers':'');else render()},
+   toast({kind:'announce',html:`Paired: <bdi>${esc(n)}</bdi> <code>c41d9e77</code> at <bdi>${esc(ADDRS[0].replace('https://',''))}</bdi>, by code`});if(V!='C')openBrowsers(SET?'browsers':'');else render()},
  // the bar
  'bar.retry':()=>{st.trying=true;st.nextIn=1;st.attempt=0;renderBar();setTimeout(()=>{st.trying=false;renderBar()},900)},
  'bar.reload':()=>{st.barNote='prototype: the page would reload now';renderBar();setTimeout(()=>{st.barNote='';renderBar()},2200)},
  'bar.reconnect':()=>setConn('ok'),
 };
-function act(name,d,b){if(ACT[name])ACT[name](d||{},b)}
+function act(name,d,b){if(!st.ov&&/^(link\.|pair\.(entered|approve|cancel)|br\.(hi|open|sec))/.test(name))return;if(ACT[name])ACT[name](d||{},b)}
 function redraw(){if(st.ov)drawOv();else render()}
 document.addEventListener('click',e=>{const t=e.target;if(t.closest('#proto,#scen,#state'))return;
   const a=t.closest('[data-act]');if(a){e.stopPropagation();return act(a.dataset.act,a.dataset,a)}
@@ -382,14 +391,14 @@ document.addEventListener('mousedown',e=>{if(e.target.closest('.rev,.k'))e.preve
 document.addEventListener('input',e=>{const t=e.target;if(t.dataset&&t.dataset.f&&st.ov)st.ov.opt.f[t.dataset.f]=t.value});
 document.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.actChange=='pair.addr')st.ov.opt.addr=e.target.selectedIndex});
 function fakePrompt(){const p=$(`<div id="fakeprompt" style="position:fixed;left:${isWide()?90:10}px;top:8px;z-index:98;background:#f2f2f5;color:#111;border-radius:10px;padding:12px 14px;box-shadow:0 6px 30px #000c;width:300px;outline:2px dashed #ffd400;outline-offset:3px;font-size:13px"><div style="font-size:11px;color:#806a00">prototype: a fake of the browser's own prompt</div><b>k3x9q2-7280.euw.devtunnels.ms wants to</b><div style="margin:6px 0 10px">🔔 Show notifications</div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" style="border-color:#888" data-act="nf.block">Block</button><button class="btn" style="background:#1a73e8;color:#fff;border-color:#1a73e8" data-act="nf.allow">Allow</button></div></div>`);document.body.append(p)}
-function fakeNote(t,b){const n=$(`<div style="position:fixed;right:${isWide()?100:8}px;top:8px;z-index:98;outline:2px dashed #ffd400;outline-offset:3px" class="nprev"><img src="icons/icon-${V.toLowerCase()}-192.png" alt=""><div><b>${esc(t)}</b>${esc(b)}</div></div>`);n.style.margin='0';document.body.append(n);setTimeout(()=>n.remove(),4500)}
+function fakeNote(t,b){const n=$(`<div style="position:fixed;right:${isWide()?100:8}px;top:8px;z-index:98;outline:2px dashed #ffd400;outline-offset:3px" class="nprev"><img src="icons/icon-${ICON}-192.png" alt=""><div><b>${esc(t)}</b>${esc(b)}</div></div>`);n.style.margin='0';document.body.append(n);setTimeout(()=>n.remove(),4500)}
 
 // ---------------------------------------------------------------- toasts: one at a time, three seconds
 const tq=[];let tShown=null;
 function toast(t){tq.push(t);pump()}
 function pump(){if(tShown||!tq.length)return;const t=tq.shift(),e=$(`<div class="toast ${t.kind||''}">${t.html}</div>`);tShown=e;
   const done=()=>{if(tShown!=e)return;e.remove();tShown=null;pump()};
-  e.onclick=ev=>{ev.stopPropagation();done();if(t.sid!=null&&S[t.sid])switchTo(t.sid);else if(t.relay!=null){openOv('links',{hi:t.relay,open:t.relay})}};
+  e.onclick=ev=>{ev.stopPropagation();done();if(t.s&&S.includes(t.s))switchTo(S.indexOf(t.s));else if(t.relay!=null){openOv('links',{hi:t.relay,open:t.relay})}};
   el('toasts').append(e);if(!Q.has('hold'))setTimeout(done,t.kind=='announce'?5000:3000)}
 
 // ---------------------------------------------------------------- the lost-connection bar
@@ -413,7 +422,7 @@ function setConn(kind){const was=st.conn,t=el('term');
 function renderBar(){const c=CONN[st.conn];document.body.classList.toggle('lost',!!c);document.body.classList.toggle('stopk',!!(c&&c.stop));document.body.classList.toggle('gone10',st.gone);
   if(!c){bar.innerHTML='';document.body.style.setProperty('--barH','0px');return}
   const more=st.conn!='ok'&&!c.stop&&st.lostFor>=30,btns=more?['retry','reload']:c.b;
-  const meta=st.barNote||(c.stop?'':V=='A'?(st.trying?'Trying…':`Next try in ${st.nextIn} s`):V=='C'?`lost ${fmt(st.lostFor)}`:(st.trying?'Trying…':''));
+  const meta=st.barNote||(c.stop?'':V=='A'?(st.trying?'Trying…':`Next try in ${st.nextIn} s`):V=='C'?`lost ${fmt(st.lostFor)}`:V=='D'?`last update ${st.asof}${st.trying?' · Trying…':''}`:(st.trying?'Trying…':''));
   bar.className=c.stop?'stop':'';
   bar.innerHTML=`<span class="dotc"></span><div class="bt"><b>${esc(c.t)}</b></div><span class="meta">${esc(meta)}</span><span class="bb">${btns.map(b=>`<button data-act="bar.${b}">${BTN[b]}</button>`).join('')}</span>${more?'<div class="more">Still trying. If you reach the web monitor through a tunnel, reloading may ask you to sign in again.</div>':''}`;
   document.body.style.setProperty('--barH',bar.offsetHeight+'px');
@@ -427,7 +436,7 @@ const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''}" data-se
 function renderSide(){side.className=st.rail?'rail':'';
   side.innerHTML=st.rail?`<button data-run="sessions.focus" title="Show sessions" style="padding:8px">»</button>`+S.map((s,i)=>`<button class="dot ${i==st.sel?'sel':''} ${s.status=='Needs attention'?'att':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${colVar(s.colour)}"></button>`).join('')
    :`<div class="hd"><span>Sessions <span class="stale">as of ${st.asof}</span></span><span><button data-run="sessions.large" title="Search, all columns">⌕</button> <button data-run="sessions.focus" title="Collapse">«</button></span></div>`+smallRows()}
-const EXTRA={A:['web.browsers','Browsers'],B:['web.browsers','⚙ Settings'],C:['web.notifications','Notify']};
+const EXTRA={A:['web.browsers','Browsers'],B:['web.settings','⚙ Settings'],C:['web.notifications','Notify'],D:['web.settings','⚙ Settings']};
 function renderTop(){const s=cur(),d=downRelays(),errTxt=s.down?`${s.machine}: ${RELAYS.find(r=>r.name==s.machine)?.reason||'link lost'}`:st.last?'sent '+st.last:'';
   top_.innerHTML=`<span class="lab" data-run="session.annotations" title="Edit annotations">${labelHtml(s)}</span>${stl(s)}<span>${ctlText(s)}</span><span>${st.mode}${st.prefix?' · prefix…':''}</span><span class="stale">as of ${st.asof}</span><span class="err"><bdi>${esc(errTxt)}</bdi></span>
    ${RELAYS.length?`<span class="links" data-run="links.open" title="Monitor links">${linksSlot()}</span>`:''}
@@ -464,15 +473,15 @@ function pairInner(){
   if(pg.step=='check')return `<div>Check number</div><div class="num">482 915</div><p>Compare it with the number shown where the pairing was started, and approve it there.</p><p><span class="spin"></span>Waiting for approval in <b>Chrome on Linux</b></p>
      <div><button class="protohint" data-pg="approved">prototype: it is approved</button> <button class="protohint" data-pg="cancelled">prototype: it is cancelled there</button></div>`;
   const msg=pg.msg?`<div class="nmsg" style="margin:0;text-align:left">${esc(pg.msg)}</div>`:'';
-  const field=V=='A'?`<div class="boxes">${[0,1,2,3,4,5,6,7].map(i=>`${i==4?'<span class="gap"></span>':''}<input data-box="${i}" maxlength="1" value="${esc(pg.code[i]||'')}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Character ${i+1} of 8">`).join('')}</div>`
-    :`<input class="one" data-code maxlength="9" value="${esc(pg.code)}" placeholder="${V=='C'?'':'XXXX XXXX'}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Pairing code">`;
+  const field=PV=='A'?`<div class="boxes">${[0,1,2,3,4,5,6,7].map(i=>`${i==4?'<span class="gap"></span>':''}<input data-box="${i}" maxlength="1" value="${esc(pg.code[i]||'')}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Character ${i+1} of 8">`).join('')}</div>`
+    :`<input class="one" data-code maxlength="9" value="${esc(pg.code)}" placeholder="${PV=='C'?'':'XXXX XXXX'}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Pairing code">`;
   return {field,msg}}
 const pkBtn='<button class="linkb" data-pg="passkey">Pair again with a passkey</button>';
 const forgetBtn=()=>pg.refused?'<button class="linkb" data-pg="forget">Forget this browser</button>':'';
 const PAGE={
  pair(){const r=pg.refused?`<div class="refused">${REFUSED}</div>`:'';
-   if(V=='A'){const i=pairInner();return `<div class="pg"><div class="mono" style="font-weight:700;font-size:22px">climon2</div><div class="where">${HOST}</div>${r}<div class="pcard">${pg.step=='check'?i:`<h1>Pair this browser</h1><p>Type the pairing code.</p>${i.field}${i.msg}<button class="big pri" data-pg="submit">Pair</button>`}</div>${pg.step=='code'?`<p class="dim">${HOWTO}</p>${pkBtn}${forgetBtn()}`:''}<div class="dim"><button class="protohint" data-pg="wrong">prototype: wrong code</button> <button class="protohint" data-pg="expired">prototype: code expired</button></div></div>`}
-   if(V=='B'){const i=pairInner(),c=pg.step=='check';return `<div class="pg"><h1>Pair this browser with climon2</h1><div class="where">${HOST}</div>${r}<div class="steps">
+   if(PV=='A'){const i=pairInner();return `<div class="pg"><div class="mono" style="font-weight:700;font-size:22px">climon2</div><div class="where">${HOST}</div>${r}<div class="pcard">${pg.step=='check'?i:`<h1>Pair this browser</h1><p>Type the pairing code.</p>${i.field}${i.msg}<button class="big pri" data-pg="submit">Pair</button>`}</div>${pg.step=='code'?`<p class="dim">${HOWTO}</p>${pkBtn}${forgetBtn()}`:''}<div class="dim"><button class="protohint" data-pg="wrong">prototype: wrong code</button> <button class="protohint" data-pg="expired">prototype: code expired</button></div></div>`}
+   if(PV=='B'){const i=pairInner(),c=pg.step=='check';return `<div class="pg"><h1>Pair this browser with climon2</h1><div class="where">${HOST}</div>${r}<div class="steps">
       <div class="step ${c?'done':''}"><span class="n">1</span><div><b>Get a pairing code</b><div class="sub">Run <code>c2 web pair</code> on the machine that runs climon2, or choose <b>Pair a browser</b> in a browser that is already paired. Scanning its QR code brings you here with the code filled in.</div></div></div>
       <div class="step ${c?'done':''}"><span class="n">2</span><div><b>Type the code here</b><div style="margin:8px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center">${c?'<code>K7M4 PX9Q</code>':i.field+'<button class="big pri" data-pg="submit">Pair</button>'}</div>${c?'':i.msg}</div></div>
       <div class="step ${c?'':'off'}"><span class="n">3</span><div><b>Compare the check number</b>${c?`<div style="text-align:center">${i}</div>`:'<div class="sub">This browser and the place you got the code will show the same number. Approve it there.</div>'}</div></div></div>
@@ -482,7 +491,7 @@ const PAGE={
       <div>Pairing code</div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px">${i.field}<button class="big pri" data-pg="submit">Pair</button></div><br>${i.msg}<br>${pkBtn} &nbsp; ${forgetBtn()}`}
       <br><br><button class="protohint" data-pg="wrong">prototype: wrong code</button> <button class="protohint" data-pg="expired">prototype: code expired</button></div></div>`},
  insecure(){return `<div class="pg"><div class="mono" style="font-weight:700;font-size:22px">climon2</div><h1>climon2 needs a secure page</h1><p>Open it at an <b>https://</b> address, or at <b>http://localhost</b> on the machine that runs it.</p></div>`},
- manifest(){const cur_=V.toLowerCase();return `<div class="pg"><h1>On the Home Screen <span class="protohint">prototype page</span></h1><p class="dim">Three icon sketches. The installed app opens with no browser bars (<code>standalone</code>), on the page's own dark background.</p>
+ manifest(){const cur_=ICON;return `<div class="pg"><h1>On the Home Screen <span class="protohint">prototype page</span></h1><p class="dim">Three icon sketches. The installed app opens with no browser bars (<code>standalone</code>), on the page's own dark background.</p>
    <div class="hs">${['a','b','c'].map(v=>`<div class="ph ${v==cur_?'cur':''}"><img src="icons/icon-${v}-192.png" alt=""><span style="color:#fff;font-size:12px">climon2</span><img class="round" src="icons/icon-${v}-192.png" alt="" style="width:44px;height:44px"><span style="color:#fff;font-size:11px">masked round</span><span style="color:#fff;font-size:11px">${{a:'A: a prompt',b:'B: session rows',c:'C: the name'}[v]}</span></div>`).join('')}</div>
    <pre class="json">${esc(JSON.stringify(MANIFEST,null,1))}</pre></div>`},
 };
@@ -507,9 +516,9 @@ function pgAct(a){
 function go(p){const u=new URL(location);for(const k in p){if(p[k]==null)u.searchParams.delete(k);else u.searchParams.set(k,p[k])}u.searchParams.delete('do');location.href=u}
 
 // ---------------------------------------------------------------- prototype controls
-const order=['A','B','C'];
+const order=['A','B','C','D'];
 el('vl').innerHTML=`${V}<span>: ${NAMES[V]}</span>`;
-el('vl').onclick=()=>el('proto').classList.toggle('min');el('vl').title='Fold these controls away';el('pv').onclick=()=>go({variant:order[(order.indexOf(V)+2)%3]});el('nx').onclick=()=>go({variant:order[(order.indexOf(V)+1)%3]});
+el('vl').onclick=()=>el('proto').classList.toggle('min');el('vl').title='Fold these controls away';el('pv').onclick=()=>go({variant:order[(order.indexOf(V)+3)%4]});el('nx').onclick=()=>go({variant:order[(order.indexOf(V)+1)%4]});
 el('stb').onclick=()=>{const s=el('state');s.style.display=s.style.display=='block'?'none':'block';el('scen').style.display='none'};
 el('scb').onclick=()=>{const s=el('scen');s.style.display=s.style.display=='block'?'none':'block';el('state').style.display='none';drawScen()};
 function setFont(i){st.fontI=i;const f=FONTS[i][1];document.documentElement.style.setProperty('--mono',f);term.options.fontFamily=f;el('fnt').textContent='Aa '+FONTS[i][0].split(' ')[0];
@@ -523,7 +532,7 @@ const SCENES=[
  ['Layout',[['','By width'],['phone','Phone'],['wide','Wide']],k=>go({layout:k||null}),()=>forced||''],
 ];
 const EVENTS={
- 't.session':()=>{const i=S.findIndex((s,j)=>j!=st.sel&&live(s));S[i].status='Needs attention';toast({kind:'attention',html:labelHtml(S[i]),sid:i});render()},
+ 't.session':()=>{const i=S.findIndex((s,j)=>j!=st.sel&&live(s));const s=S[i];setStatus(s,'Needs attention');toast({kind:'attention',html:labelHtml(s),s});render()},
  't.link':()=>toast({kind:'link',html:`${badge('buildbox')}Link lost`,relay:0}),
  't.paired':()=>toast({kind:'announce',html:'Paired: <bdi>Safari on iPhone</bdi> <code>c41d9e77</code> at <bdi>'+HOST+'</bdi>, by code'}),
  't.taken':()=>{cur().ctl=false;render()},
@@ -542,7 +551,7 @@ else{
   el('static').remove();
   buildKeyrow();applyLayout();term.open(el('term'));
   if(window.visualViewport){visualViewport.addEventListener('resize',resize);visualViewport.addEventListener('scroll',resize)}
-  addEventListener('resize',resize);resize();show();setFont(st.fontI);
+  addEventListener('resize',resize);resort();resize();show();setFont(st.fontI);
   if(PAGE[PAGESTATE=='refused'?'pair':PAGESTATE])showPage(PAGESTATE=='refused'?'pair':PAGESTATE);
   // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, type:<text into focused field>
   const steps=(Q.get('do')||'').split(',').filter(Boolean);let n=0;
