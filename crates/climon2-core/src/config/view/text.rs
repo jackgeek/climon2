@@ -230,7 +230,7 @@ fn one_of(choices: &[&str]) -> String {
 
 /// A default as `config.toml` writes it: a style with only its members
 /// that are on.
-fn written(default: Default) -> String {
+pub(super) fn written(default: Default) -> String {
     match default {
         Default::Style {
             color,

@@ -8,9 +8,10 @@ use climon2_link::{
     Advertisement, Carrier, Hello, Introduction, Invitation, Invitations, Link, Next, PublicKey,
     Randomness, RelayClose, RelayEnd, RelayRecord, Revisions, StaticKey, Time, drive,
 };
+use climon2_platform::link_socket::LinkStream;
 use std::{
-    io::{self, ErrorKind, Read, Write},
-    net::{SocketAddr, TcpListener, TcpStream},
+    io,
+    net::{SocketAddr, TcpListener},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -270,7 +271,7 @@ impl Advertiser {
             }
             linked += 1;
             let mut wire = Wire {
-                stream,
+                stream: stream.into(),
                 started: self.started,
             };
             let mut script = (self.script)();
@@ -327,7 +328,10 @@ fn serve(
 /// started at `started`, until the link code is done with it.
 pub fn run(end: &mut RelayEnd, listener: &TcpListener, started: Instant, randomness: &mut Seeded) {
     let (stream, _) = listener.accept().unwrap();
-    let mut wire = Wire { stream, started };
+    let mut wire = Wire {
+        stream: stream.into(),
+        started,
+    };
     drive(end, &mut wire, randomness, |_| Ok(Next::Wait)).unwrap();
 }
 
@@ -337,8 +341,11 @@ pub(crate) fn key(randomness: &mut Seeded) -> StaticKey {
     StaticKey::from_private(private)
 }
 
+/// A link's connection. It closes as a relay's does, its stream waiting a
+/// moment for the hub monitor to end too, so that a Close that crosses the
+/// hub monitor's keepalive is not lost to a reset.
 pub(crate) struct Wire {
-    pub(crate) stream: TcpStream,
+    pub(crate) stream: LinkStream,
     pub(crate) started: Instant,
 }
 
@@ -353,13 +360,7 @@ impl Carrier for Wire {
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         let wait = wait.unwrap_or(WAIT).max(Duration::from_millis(1));
-        self.stream.set_read_timeout(Some(wait))?;
-        self.stream
-            .read(buffer)
-            .map_err(|error| match error.kind() {
-                ErrorKind::WouldBlock => ErrorKind::TimedOut.into(),
-                _ => error,
-            })
+        self.stream.read(buffer, wait)
     }
 }
 
@@ -387,5 +388,37 @@ impl Randomness for Seeded {
             mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
             *byte = (mixed ^ (mixed >> 31)) as u8;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpStream,
+    };
+
+    /// A stand-in that closes while bytes wait unread, as a keepalive that
+    /// crosses its Close does, ends the connection instead of resetting it:
+    /// a reset can take the Close with it before the hub monitor reads it.
+    #[test]
+    fn a_close_crossing_unread_bytes_ends_the_connection_without_a_reset() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut hub = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        hub.write_all(b"keepalive").unwrap();
+        assert_eq!(stream.peek(&mut [0]).unwrap(), 1);
+        let mut wire = Wire {
+            stream: stream.into(),
+            started: Instant::now(),
+        };
+        wire.send(b"close").unwrap();
+        let closing = thread::spawn(move || drop(wire));
+        let mut heard = Vec::new();
+        hub.read_to_end(&mut heard).unwrap();
+        assert_eq!(heard, b"close");
+        drop(hub);
+        closing.join().unwrap();
     }
 }

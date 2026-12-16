@@ -14,7 +14,9 @@ c2 config --defaults > ~/.climon2/config.toml
 Never send the output of `c2 config` over a `config.toml` you already have:
 the shell empties the file before `c2` reads it, and your own comments and
 order are not in the output. To see the value each setting has now, yours or
-its default, run `c2 config` (see [Settings](commands.md#settings)).
+its default, run `c2 config`. To change or remove one setting the file sets,
+run `c2 config set` or `c2 config unset` (see
+[Settings](commands.md#settings)).
 
 ## Every setting
 
@@ -633,7 +635,7 @@ the file and why (see [a file with mistakes](commands.md#a-file-with-mistakes)).
 
 Each command reads the file once. There is no environment variable to
 override it, it is never created for you, and changes are not picked up while
-a command runs.
+a command runs. Only `c2 config set` and `c2 config unset` ever change it.
 
 ## The terminal interface: `tui`
 

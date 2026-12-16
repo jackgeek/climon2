@@ -312,3 +312,41 @@ fn config_takes_one_view_and_at_most_one_path() {
         assert_eq!(parse(args).unwrap_err().problem, Problem::Wrong, "{args:?}");
     }
 }
+
+/// `config set` takes a path and a value and `config unset` a path
+/// (#1058): exactly those words, and no flag.
+#[test]
+fn config_set_and_unset_take_exactly_their_words() {
+    use climon2_core::config::edit::Change;
+    let change = |path: &str, change| CliArgs::ConfigChange {
+        path: path.to_owned(),
+        change,
+    };
+    assert_eq!(
+        parse(&["config", "set", "scrollback.max_rows", "5"]),
+        Ok(change("scrollback.max_rows", Change::Set("5".to_owned())))
+    );
+    assert_eq!(
+        parse(&["c", "unset", "tui.color"]),
+        Ok(change("tui.color", Change::Unset))
+    );
+    // Only the first word is a verb.
+    assert_eq!(
+        parse(&["config", "unset", "set"]),
+        Ok(change("set", Change::Unset))
+    );
+    for args in [
+        &["config", "set"][..],
+        &["config", "set", "tui.color"],
+        &["config", "set", "tui.color", "auto", "never"],
+        &["config", "unset"],
+        &["config", "unset", "tui.color", "auto"],
+        &["config", "set", "-d", "tui.color"],
+        &["config", "set", "tui.color", "--changed"],
+        &["config", "unset", "--defaults"],
+        &["config", "tui.color", "set"],
+        &["config", "--defaults", "unset", "tui.color"],
+    ] {
+        assert_eq!(parse(args).unwrap_err().problem, Problem::Wrong, "{args:?}");
+    }
+}
