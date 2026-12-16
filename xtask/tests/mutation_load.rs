@@ -35,7 +35,14 @@ struct Fixture {
     /// How many test programs each suite runs at once (`CLIMON2_TEST_JOBS`); None for
     /// `cargo test`'s one at a time.
     at_once: Option<&'static str>,
+    /// How many tests each test program runs at once (`RUST_TEST_THREADS`).
+    threads: &'static str,
 }
+
+/// The thread counts a report is tried with. With one, libtest prints a test's name as the
+/// test starts and its result once it ends, with whatever the test printed between them, and
+/// never warns that a test runs long (#1192).
+const THREADS: [&str; 2] = ["1", "4"];
 
 impl Fixture {
     fn new(test: &str) -> Self {
@@ -56,11 +63,17 @@ impl Fixture {
         Self {
             directory,
             at_once: None,
+            threads: "4",
         }
     }
 
     fn at_once(mut self, jobs: Option<&'static str>) -> Self {
         self.at_once = jobs;
+        self
+    }
+
+    fn threads(mut self, threads: &'static str) -> Self {
+        self.threads = threads;
         self
     }
 
@@ -102,6 +115,7 @@ impl Fixture {
             .env("CARGO_TARGET_DIR", &forbidden)
             .env("CARGO_BUILD_TARGET_DIR", &forbidden)
             .env("CARGO_BUILD_BUILD_DIR", &forbidden)
+            .env("RUST_TEST_THREADS", self.threads)
             .env_remove("CLIMON2_TEST_JOBS");
         if let Some(jobs) = self.at_once {
             command.env("CLIMON2_TEST_JOBS", jobs);
@@ -370,19 +384,28 @@ pub fn under_load() -> bool {
 /// the report names the same tests and targets.
 #[test]
 fn load_sensitive_failures_are_named_concisely_without_retrying() {
-    for at_once in [None, Some("3")] {
-        load_sensitive_failures_are_named(at_once);
+    for threads in THREADS {
+        for at_once in [None, Some("3")] {
+            load_sensitive_failures_are_named(at_once, threads);
+        }
     }
 }
 
-fn load_sensitive_failures_are_named(at_once: Option<&'static str>) {
+fn load_sensitive_failures_are_named(at_once: Option<&'static str>, threads: &'static str) {
+    // The first failure prints past libtest's capture, as a test's child process does, and
+    // leaves its line open.
     let fixture = Fixture::new(&format!(
         "{UNDER_LOAD}\
-         #[test]\nfn first_failure() {{ assert!(!under_load(), \"first defect\"); }}\n\
+         #[test]\nfn first_failure() {{\n\
+             std::io::Write::write_all(&mut std::io::stdout(), b\"one line\\nand more \").unwrap();\n\
+             assert!(!under_load(), \"first defect\");\n\
+         }}\n\
          #[test]\nfn second_failure() {{ assert!(!under_load(), \"second defect\"); }}\n\
+         #[test]\n#[should_panic]\nfn third_failure() {{ assert!(under_load()); }}\n\
          #[test]\nfn passing_neighbor() {{}}\n"
     ))
-    .at_once(at_once);
+    .at_once(at_once)
+    .threads(threads);
     fs::create_dir(fixture.root().join("tests")).unwrap();
     fs::write(
         fixture.root().join("tests/other.rs"),
@@ -399,11 +422,13 @@ fn load_sensitive_failures_are_named(at_once: Option<&'static str>) {
     for name in [
         "first_failure",
         "second_failure",
+        "third_failure",
         "integration_failure",
         "--test crash",
     ] {
         assert!(output.contains(name), "missing {name}: {output}");
     }
+    assert_eq!(output.matches("third_failure").count(), 1, "{output}");
     assert!(
         !output.contains("passing_neighbor"),
         "the report reproduced passing output: {output}"
@@ -526,18 +551,30 @@ fn a_workspace_that_fails_unloaded_stops_before_loading_workers() {
 /// The mutator counts a run that outlives its timeout as a killed mutant, hiding survivors.
 #[test]
 fn a_suite_outliving_the_mutation_timeout_is_killed_and_names_its_stuck_test() {
+    for threads in THREADS {
+        a_suite_outliving_the_mutation_timeout_names_its_stuck_test(threads);
+    }
+}
+
+fn a_suite_outliving_the_mutation_timeout_names_its_stuck_test(threads: &'static str) {
     let source = format!(
         r#"{UNDER_LOAD}
-/// libtest's own warning about a test running over 60 seconds, without the wait.
+/// libtest's own warning about a test running over 60 seconds, without the wait. With one
+/// test thread it gives none.
 fn warn_running_long(name: &str) {{
     use std::io::Write;
+    if std::env::var("RUST_TEST_THREADS").unwrap() == "1" {{
+        return;
+    }}
     writeln!(std::io::stdout(), "\ntest {{name}} has been running for over 60 seconds").unwrap();
 }}
 
+// One test thread runs the tests by name, so this one before the one that hangs.
 #[test]
-fn slow_but_passing() {{
+fn finished_slowly() {{
     if under_load() {{
-        warn_running_long("slow_but_passing");
+        warn_running_long("finished_slowly");
+        std::io::Write::write_all(&mut std::io::stdout(), b"one line\nand more ").unwrap();
     }}
 }}
 
@@ -547,6 +584,8 @@ fn hung_under_load() {{
         return;
     }}
     warn_running_long("hung_under_load");
+    // What a test prints is no result, whatever it says.
+    std::io::Write::write_all(&mut std::io::stdout(), b"so far ok\n").unwrap();
     let pid = std::env::current_dir().unwrap().join("hung.pid");
     std::fs::write(pid, std::process::id().to_string()).unwrap();
     std::thread::sleep(std::time::Duration::from_secs(600));
@@ -556,7 +595,7 @@ fn hung_under_load() {{
     // The timeout is the factor times the unloaded run, so the factor grows as a short
     // timeout would, until the test has hung before its suite is cut.
     let (fixture, success, output, hung) = with_a_short_timeout(|factor| {
-        let fixture = Fixture::new(&source);
+        let fixture = Fixture::new(&source).threads(threads);
         let (success, output) = fixture.measure_with_timeout_factor(1, 2, &factor.to_string());
         let hung = fs::read_to_string(fixture.root().join("hung.pid")).unwrap_or_default();
         (!hung.is_empty()).then_some((fixture, success, output, hung))
@@ -565,7 +604,7 @@ fn hung_under_load() {{
     assert!(output.contains("mutation timeout"), "{output}");
     assert!(output.contains("hung_under_load"), "{output}");
     assert!(
-        !output.contains("slow_but_passing"),
+        !output.contains("finished_slowly"),
         "a test that passed was reported as stuck: {output}"
     );
     let logs = fixture.logs();
