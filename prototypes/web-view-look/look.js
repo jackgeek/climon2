@@ -234,8 +234,30 @@ const BUILD={
    <div class="btns"><button class="btn" disabled>◀ Back</button><button class="btn" disabled>Forward ▶</button><span class="sp"></span><button class="btn" data-act="comp.cancel">Cancel</button><button class="btn pri needs-conn" data-act="comp.insert">Insert</button></div>`);
    e.querySelector('textarea').oninput=ev=>{st.draft=ev.target.value};return e},
  copybox(){const b=term.buffer.active,lines=[];for(let i=0;i<b.length;i++)lines.push(b.getLine(i).translateToString(true));
-   const e=wrap(`<h3>Select and copy<button class="x" data-act="ov.close">✕</button></h3>${cur().cut?'<div class="mline" style="color:inherit">Older history is not shown.</div>':''}<textarea class="fill" readonly></textarea><div class="btns"><label class="dim"><input type="checkbox" checked> Strip decorations</label><span class="sp"></span><button class="btn" data-act="ov.close">Close</button><button class="btn pri" data-act="copy.copy">Copy</button></div>`);
-   const ta=e.querySelector('textarea');ta.value=lines.join('\n').trimEnd();setTimeout(()=>ta.scrollTop=ta.scrollHeight);return e},
+   const text=lines.join('\n').trimEnd(),L=text.split('\n');
+   const e=wrap(`<h3>Select and copy<button class="x" data-act="ov.close">✕</button></h3>${cur().cut?'<div class="mline" style="color:inherit">Older history is not shown.</div>':''}<textarea class="fill" readonly></textarea><div class="grid" style="display:none"><div class="gi"><div class="sel" style="display:none"></div></div></div><div class="btns"><label class="dim"><input type="checkbox" checked> Strip decorations</label><label class="dim"><input type="checkbox" class="rectcb"> Rectangle selection</label><span class="dim rinfo"></span><span class="sp"></span><button class="btn" data-act="ov.close">Close</button><button class="btn pri" data-act="copy.copy">Copy</button></div>`);
+   const ta=e.querySelector('textarea');ta.value=text;setTimeout(()=>ta.scrollTop=ta.scrollHeight);
+   // Rectangle selection (owner, 2026-12-16): ticked, the selection is a rectangle of screen cells, not a run along the lines.
+   // A mouse drags it corner to corner. A finger taps two opposite corners, so that dragging still scrolls.
+   const grid=e.querySelector('.grid'),gi=e.querySelector('.gi'),sel=e.querySelector('.sel'),cb=e.querySelector('.rectcb'),info=e.querySelector('.rinfo');
+   gi.append(...L.map(l=>{const d=document.createElement('div');d.className='r';d.textContent=l;return d}));
+   let cw=8,lh=17,a=null,z=null,drag=false,pt='mouse',second=false;e._lines=L;
+   const cell=ev=>{const r=gi.getBoundingClientRect();return{c:Math.max(0,Math.floor((ev.clientX-r.left)/cw)),r:Math.min(L.length-1,Math.max(0,Math.floor((ev.clientY-r.top)/lh)))}};
+   const draw=()=>{e._rectOn=cb.checked;if(!cb.checked){info.textContent='';e._rect=null;return}
+     if(!a){sel.style.display='none';e._rect=null;info.textContent=matchMedia('(pointer: coarse)').matches?'Tap two opposite corners':'Drag from corner to corner';return}
+     const c0=Math.min(a.c,z.c),c1=Math.max(a.c,z.c),r0=Math.min(a.r,z.r),r1=Math.max(a.r,z.r);
+     Object.assign(sel.style,{display:'',left:c0*cw+'px',top:r0*lh+'px',width:(c1-c0+1)*cw+'px',height:(r1-r0+1)*lh+'px'});
+     e._rect={c0,c1,r0,r1};info.textContent=second?'Tap the opposite corner':`${r1-r0+1} ${r1>r0?'rows':'row'} × ${c1-c0+1} ${c1>c0?'columns':'column'}`};
+   const toggle=()=>{const on=cb.checked;ta.style.display=on?'none':'';grid.style.display=on?'':'none';a=z=null;second=false;
+     if(on){const p=document.createElement('span');p.textContent='M'.repeat(20);p.style.cssText='position:absolute;visibility:hidden;white-space:pre';gi.append(p);cw=p.getBoundingClientRect().width/20||cw;p.remove();lh=gi.querySelector('.r').getBoundingClientRect().height||lh;grid.scrollTop=grid.scrollHeight}
+     draw()};
+   cb.onchange=toggle;
+   gi.onpointerdown=ev=>{pt=ev.pointerType;if(pt=='touch')return;ev.preventDefault();a=z=cell(ev);drag=true;gi.setPointerCapture(ev.pointerId);draw()};
+   gi.onpointermove=ev=>{if(!drag)return;z=cell(ev);draw();const g=grid.getBoundingClientRect();if(ev.clientY>g.bottom-12)grid.scrollTop+=lh;if(ev.clientY<g.top+12)grid.scrollTop-=lh;if(ev.clientX>g.right-12)grid.scrollLeft+=cw;if(ev.clientX<g.left+12)grid.scrollLeft-=cw};
+   gi.onpointerup=gi.onpointercancel=()=>{drag=false};
+   gi.onclick=ev=>{if(pt!='touch')return;if(second){z=cell(ev);second=false}else{a=z=cell(ev);second=true}draw()};
+   e._demo=()=>{cb.checked=true;toggle();const n=L.length;a={c:4,r:Math.max(0,n-5)};z={c:21,r:Math.max(0,n-3)};draw()};
+   return e},
  links(o){return buildLinks(o)},
  browsers(o){return buildBrowsers(o)},
  notif(){return wrap(`<h3>Notifications<button class="x" data-act="ov.close">✕</button></h3><div class="list">${notifRows()}</div>`)},
@@ -340,7 +362,8 @@ const ACT={
  'ann.revert':(d,b)=>{const f=b.previousElementSibling.querySelector('input,textarea');f.value=S[+f.dataset.i][f.dataset.ann];st.annDraft=null;st.annMsg='';f.focus()},
  'comp.cancel':()=>closeOv(),
  'comp.insert':()=>{const v=st.draft||'';st.draft='';closeOv();if(v)sendBytes(v.replace(/\n/g,'\r'))},
- 'copy.copy':()=>{const ta=ovEl.querySelector('textarea'),t=ta.value.slice(ta.selectionStart,ta.selectionEnd)||ta.value;navigator.clipboard&&navigator.clipboard.writeText(t).catch(()=>{});closeOv();toast({html:`Copied ${t.length} characters`})},
+ 'copy.rect':()=>ovEl&&ovEl._demo&&ovEl._demo(),
+ 'copy.copy':()=>{const ta=ovEl.querySelector('textarea'),R=ovEl._rect,t=ovEl._rectOn&&R?ovEl._lines.slice(R.r0,R.r1+1).map(l=>l.slice(R.c0,R.c1+1).trimEnd()).join('\n'):ta.value.slice(ta.selectionStart,ta.selectionEnd)||ta.value;navigator.clipboard&&navigator.clipboard.writeText(t).catch(()=>{});closeOv();toast({html:`Copied ${t.length} characters`})},
  // links
  'link.hi':d=>{st.ov.opt.hi=+d.i;drawOv()},
  'link.open':d=>{const o=st.ov.opt;o.open=o.open==+d.i?-1:+d.i;o.hi=+d.i;drawOv()},
@@ -382,7 +405,7 @@ const ACT={
  'bar.reload':()=>{st.barNote='prototype: the page would reload now';renderBar();setTimeout(()=>{st.barNote='';renderBar()},2200)},
  'bar.reconnect':()=>setConn('ok'),
 };
-function act(name,d,b){if(!st.ov&&/^(link\.|pair\.(entered|approve|cancel)|br\.(hi|open|sec))/.test(name))return;if(ACT[name])ACT[name](d||{},b)}
+function act(name,d,b){if(!st.ov&&/^(link\.|copy\.|pair\.(entered|approve|cancel)|br\.(hi|open|sec))/.test(name))return;if(ACT[name])ACT[name](d||{},b)}
 function redraw(){if(st.ov)drawOv();else render()}
 document.addEventListener('click',e=>{const t=e.target;if(t.closest('#proto,#scen,#state'))return;
   const a=t.closest('[data-act]');if(a){e.stopPropagation();return act(a.dataset.act,a.dataset,a)}
