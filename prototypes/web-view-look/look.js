@@ -582,7 +582,7 @@ else{
   // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, type:<text into focused field>
   const steps=(Q.get('do')||'').split(',').filter(Boolean);let n=0;
   const step=()=>{const s=steps[n++];if(!s)return;const [k,...r]=s.split(':'),v=r.join(':');
-    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='pg')pgAct(v);
+    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='pg')pgAct(v);
     if(k=='type'){const f=document.activeElement;if(f&&'value' in f){f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}))}}
     if(k=='scenes')el('scb').click();setTimeout(step,200)};
   setTimeout(step,300);
