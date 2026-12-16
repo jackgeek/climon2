@@ -9,6 +9,8 @@ const SET=V=='B'||V=='D',PV=V=='D'?'A':V,ICON=(V=='D'?'a':V.toLowerCase());
 const NAMES={A:'Bar on top, one Browsers dialog',B:'Bar at the bottom, a Settings panel',C:'Floating bar and a frame, commands only',D:'Your pick from A, B and C'};
 const PAGESTATE=Q.get('state')||'';
 document.body.classList.add('v'+V);
+// ?hl= tries other highlights for the wide lists: 0 the light bar with outlines, 1 a blue fill, 2 a ring, 3 the session's own colour
+document.body.classList.add('hl'+(['0','1','2','3'].includes(Q.get('hl'))?Q.get('hl'):'2'));
 const $=h=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const app=document.getElementById('app'),page=document.getElementById('page');
@@ -224,7 +226,7 @@ const BUILD={
  large(){const w=isWide();
    return listOv(`${hubTabs('large')}${w?'<h3>Sessions <span class="stale">as of '+st.asof+'</span></h3>':''}<input class="q" data-focus placeholder="Search sessions" autocomplete="off" spellcheck="false"><div class="split"><div class="list"></div>${w?'<div class="pane"></div>':''}</div>${RELAYS.length?`<div class="foot" data-run="links.open">links ${linksSlot()}</div>`:''}`,
    ()=>S.map((s,i)=>({i,s,text:s.status+' '+labelText(s)})),
-   (x,hi,i)=>`<div class="it ${hi?'hi':''}" data-i="${i}" style="border-left:3px solid ${x.i==st.sel?colVar(x.s.colour||'magenta'):'transparent'}"><span class="sl" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${stl(x.s)} &nbsp;${labelHtml(x.s)}</span>${w?'':'<button class="kk" data-more style="padding:4px 10px">⋯</button>'}</div>`,
+   (x,hi,i)=>`<div class="it ${hi?'hi':''}" data-i="${i}" style="--rc:${x.s.colour?colVar(x.s.colour):'var(--fg)'};border-left:3px solid ${x.i==st.sel?colVar(x.s.colour||'magenta'):'transparent'}"><span class="sl" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${stl(x.s)} &nbsp;${labelHtml(x.s)}</span>${w?'':'<button class="kk" data-more style="padding:4px 10px">⋯</button>'}</div>`,
    (x,ev)=>{if(ev.target&&ev.target.dataset&&'more' in ev.target.dataset){closeOv(true);return openAnn(x.i)}switchTo(x.i)},
    (x,e)=>{const p=e.querySelector('.pane');if(p)p.innerHTML=`<b style="color:${labVar(x.s.colour)}">${x.s.name?esc(x.s.name):'<i>Unnamed</i>'}</b>\n\n${x.s.note?esc(x.s.note):'<i>No note</i>'}`})},
  keys(){return wrap(`${hubTabs('keys')}<h3>Key bindings<button class="x" data-act="ov.close">✕</button></h3><div class="mline" style="color:inherit">${st.touch?'View only on a touch device.':'Browser keys · prefix '+PFX+'. (Changing a key is in the #916 prototype.)'}</div><div class="list">${CMDS.filter(c=>!c[0].startsWith('web.')).map(c=>`<div class="it"><span>${esc(c[1])}</span><span class="kk">${esc(keysFor(c[0])||'—')}</span></div>`).join('')}</div>`)},
