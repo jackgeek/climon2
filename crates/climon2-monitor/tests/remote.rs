@@ -124,7 +124,7 @@ fn adv_04_a_reconnect_discards_what_the_relay_held_and_follows_its_address() {
 
     stored.disconnected = true;
     remember(&root, std::slice::from_ref(&stored));
-    again.drop_link();
+    again.drop_link_if_up();
     assert!(!moved.dialled_within(Duration::from_secs(1)));
     leave(&mut monitor);
 }

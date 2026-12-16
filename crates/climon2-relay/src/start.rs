@@ -22,7 +22,7 @@ use climon2_core::{
     session::enclosing_depth,
 };
 use climon2_embed::load::{self, Load, Refusal};
-use climon2_link::{Hello, StaticKey, display_name};
+use climon2_link::{StaticKey, display_name};
 use climon2_platform::{
     home,
     home_lock::{self, Held, Taken},
@@ -260,24 +260,9 @@ fn own_session(environment: &[(OsString, OsString)]) -> Option<SessionId> {
 /// The one configuration snapshot: the `relay` section. Nothing reads the
 /// file again.
 fn configuration(home: &HomeLayout) -> io::Result<RelayConfig> {
-    let config = ConfigSource::read(home)
+    ConfigSource::read(home)
         .and_then(|source| source.relay())
-        .map_err(io::Error::other)?;
-    receivable(&config.limits).map(|()| config)
-}
-
-/// Refuses `limits` whose `payload.wire_frame_bytes`, the longest record
-/// the relay's Hello says it accepts, is below the least link revision 1
-/// allows a Hello to state.
-fn receivable(limits: &RelayLimits) -> io::Result<()> {
-    let largest = limits.library().wire_frame_bytes;
-    match Hello::new(env!("CARGO_PKG_VERSION"), "", largest) {
-        Some(_) => Ok(()),
-        None => Err(io::Error::other(format!(
-            "config.toml is invalid: relay.limits.payload.wire_frame_bytes ({largest}) \
-             must be at least 16384, the least record ceiling a link allows"
-        ))),
-    }
+        .map_err(io::Error::other)
 }
 
 /// The home's relay lock, in its owner-only links folder. A home whose relay
@@ -453,6 +438,15 @@ mod tests {
 
     fn refusal(start: io::Result<Startup>) -> String {
         start.err().expect("the start is refused").to_string()
+    }
+
+    /// The loader refuses a relay record ceiling below the least a link's
+    /// Hello may state, and that least is the link's own (#1056).
+    #[test]
+    fn the_loaders_least_record_ceiling_is_the_links() {
+        let least = climon2_core::config::LINK_RECORD_LEAST;
+        assert!(climon2_link::Hello::new("0.1.0", "", least).is_some());
+        assert!(climon2_link::Hello::new("0.1.0", "", least - 1).is_none());
     }
 
     #[test]

@@ -25,24 +25,15 @@ name: Quality
 #
 # A push to main whose tree a branch's head already had, as a squash-merge of an
 # up-to-date pull request gives, skips the gates when that head's run passed every
-# gate CLIMON2_OWN_RUNNERS lists (#442), as does one whose merged branch's latest
+# selected, enabled gate (#442), as does one whose merged branch's latest
 # passed run differs from it only in paths this workflow ignores (#447). The prior
 # job finds that run on a hosted runner; any doubt runs the gates.
 #
-# A gate's coverage run reads the same Markdown as check.yml's tests, but the
-# gates score and mutate changed Rust source, and a Markdown change selects
-# none. So the paths below need not list the pages tests read (#987): check.yml
-# lists them and runs those tests on any change to them, without an hours-long
-# gate on the owner's machines. tools/quality_paths.py mirrors this filter, and
-# xtask/tests/full_mutation_workflows.rs checks that it still does.
+# Select on the full branch difference, not the last push's paths. A docs edit
+# can be the final head of a code PR. Research-only branches need no machine.
 on:
   push:
     branches: ["**"]
-    paths:
-      - "**"
-      - "!**/*.md"
-      - "!LICENSE"
-      - "docs/for-humans/protocol/**/*.md"
   workflow_dispatch:
 
 permissions:
@@ -84,7 +75,8 @@ jobs:
   # empty, so the gates run. A failed look-up never turns main's run red (#447).
   prior:
     name: Find a passed run of this tree
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: base
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.base.outputs.gates != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     continue-on-error: true
@@ -99,7 +91,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OWN_RUNNERS: ${{ vars.CLIMON2_OWN_RUNNERS }}
-        run: python3 tools/quality-prior-run.py --repo "$GITHUB_REPOSITORY" --tree "$(git rev-parse "$GITHUB_SHA^{tree}")" --commit "$GITHUB_SHA" --own-runners "$OWN_RUNNERS"
+          GATES: ${{ needs.base.outputs.gates }}
+        run: python3 tools/quality-prior-run.py --repo "$GITHUB_REPOSITORY" --tree "$(git rev-parse "$GITHUB_SHA^{tree}")" --commit "$GITHUB_SHA" --own-runners "$OWN_RUNNERS" --gates "$GATES"
 
   linux:
     name: Linux CRAP and mutation / own hardware

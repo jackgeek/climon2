@@ -19,7 +19,7 @@ fn environment() -> std::collections::BTreeMap<String, String> {
 
 fn main() {
     if let Some(path) = std::env::var_os("FIXTURE_PID_PATH") {
-        std::fs::write(path, std::process::id().to_string()).unwrap();
+        climon2_fixtures::write_pid(path).unwrap();
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|arg| arg.to_str()) {
