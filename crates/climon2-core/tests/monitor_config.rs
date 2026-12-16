@@ -15,6 +15,8 @@ use climon2_core::{
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
+mod support;
+
 /// A setting's accepted range and the native type it converts to.
 #[derive(Clone, Copy)]
 struct Kind {
@@ -1084,41 +1086,35 @@ fn cfg01_the_snapshot_is_one_read_of_the_home_configuration() {
     fs::remove_dir_all(home.root()).unwrap();
 }
 
-/// The configuration guide's documented configuration: its first TOML block.
-fn documented_configuration() -> &'static str {
-    let guide = include_str!("../../../docs/for-humans/guide/configuration.md");
-    let block = guide.split_once("```toml\n").unwrap().1;
-    block.split_once("\n```").unwrap().0
-}
-
 /// The documented TOML as JSON, to compare with the reported values.
 fn plain(documented: &str) -> Value {
     serde_json::to_value(documented.parse::<toml::Table>().unwrap()).unwrap()
 }
 
 /// CFG-01 (Docs): the configuration guide spells out every client and
-/// monitor setting with its default, as TOML that both `exec` and the
-/// monitor accept, and keeps the Escape and Alt warning on the line above
-/// `escape_prefix`.
+/// monitor setting with its default, in its block generated from the config
+/// registry (#1057), as TOML that both `exec` and the monitor accept once
+/// uncommented, and its prose keeps the Escape and Alt warning about making
+/// `Ctrl+[` the escape prefix.
 #[test]
 fn cfg01_the_guide_documents_every_default_and_the_escape_warning() {
-    let documented = documented_configuration();
-    let spelled = plain(documented);
+    let documented = support::documented_settings();
+    let spelled = plain(&documented);
     assert_eq!(spelled["client"], defaults()["client"]);
     assert_eq!(spelled["monitor"], defaults()["monitor"]);
-    assert_eq!(effective(documented), defaults(), "{documented}");
+    assert_eq!(effective(&documented), defaults(), "{documented}");
     assert_eq!(
         ExecConfig::parse(documented.as_bytes()).unwrap(),
         ExecConfig::default()
     );
-    let lines: Vec<_> = documented.lines().map(str::trim).collect();
-    let prefix = lines
-        .iter()
-        .position(|line| line.starts_with("escape_prefix"))
-        .unwrap();
-    assert_eq!(
-        lines[prefix - 1],
-        "# Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts."
+    let guide = include_str!("../../../docs/for-humans/guide/configuration.md");
+    let prose = guide.split_once("**Keys.**").unwrap().1;
+    let prose = prose.split_once("\n\n").unwrap().0.replace('\n', " ");
+    assert!(
+        prose.contains(
+            "Ctrl+[ is Escape, so it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts."
+        ),
+        "{prose}"
     );
 }
 
