@@ -98,14 +98,16 @@ impl Interface {
 
     /// Revert field: the focused field's value from when it was focused.
     pub(super) fn revert_field(&mut self) {
-        if let Some(editor) = self.device.editor.as_mut() {
-            editor.revert();
-        }
+        let step = self.editing().and_then(|(values, writable)| {
+            let editor = self.device.editor.as_mut()?;
+            Some(editor.revert(&values, writable))
+        });
+        self.stepped(step.unwrap_or_default());
     }
 
-    /// Does what the editor asked: saves a field, and closes.
+    /// Does what the editor asked: saves its changes, and closes.
     fn stepped(&mut self, step: Step) {
-        if let Some(change) = step.save {
+        for change in step.saves {
             self.save(change);
         }
         if step.close {
@@ -131,21 +133,21 @@ impl Interface {
     }
 
     /// Exit, the attention jump and a host too small close the open editor,
-    /// saving its focused field first.
+    /// saving what it has left first.
     pub(super) fn finish_editor(&mut self) {
-        let save = self.editing().and_then(|(values, writable)| {
+        let saves = self.editing().and_then(|(values, writable)| {
             let editor = self.device.editor.as_mut()?;
-            editor.finish(&values, writable)
+            Some(editor.finish(&values, writable))
         });
-        if let Some(change) = save {
-            self.save(change);
-        }
-        self.close_editor();
+        self.stepped(Step {
+            saves: saves.unwrap_or_default(),
+            close: true,
+        });
     }
 
     /// What the library said of `id`'s annotations, while the editor is
-    /// open on it: a save's answer, which may close it, or another
-    /// monitor's change.
+    /// open on it: a save's answer, which may bring the next save or close
+    /// it, or another monitor's change.
     pub(super) fn annotated(&mut self, id: &library::SessionAt, annotated: Annotated) {
         let values = self.values(id);
         let Some(editor) = self
@@ -158,9 +160,8 @@ impl Interface {
         };
         match annotated {
             Annotated::Saved { change, result } => {
-                if editor.saved(&change, result, &values) {
-                    self.close_editor();
-                }
+                let step = editor.saved(&change, result, &values);
+                self.stepped(step);
                 self.shrunk();
             }
             Annotated::Elsewhere(fields) => editor.elsewhere(fields, &values),

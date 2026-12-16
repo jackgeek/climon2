@@ -5,7 +5,11 @@
 //! up to half the host's height and then scrolls; a 5-row host's message
 //! takes the note line's place, and a 4-row host with a failed save's
 //! draft shows only the field being edited and the message. Pure.
-use super::{COLOURS, Draft, Editor, Part, colour, text::Text};
+use super::{
+    Draft, Editor, Part,
+    picker::{COLOURS, colour, index},
+    text::Text,
+};
 use crate::{paint::HostCursor, theme::Theme};
 use climon2_monitor::annotations::{Annotations, Color as Colour};
 use ratatui::{
@@ -243,15 +247,6 @@ fn named(index: usize) -> String {
 }
 
 impl Editor {
-    /// The colour the border shows: the picker's choice while it has the
-    /// focus, otherwise the session's.
-    pub(crate) fn border(&self, values: &Annotations) -> Option<Colour> {
-        match self.draft {
-            Draft::Colour(chosen) => colour(chosen),
-            _ => values.color,
-        }
-    }
-
     /// Whether the editor has a message of its own to show.
     pub(crate) fn message(&self) -> Option<&str> {
         self.message.as_deref()
@@ -334,7 +329,7 @@ impl Editor {
     fn colours(&self, look: &Look<'_>, layout: &Layout, buffer: &mut Buffer) {
         let Some(y) = layout.colour else { return };
         buffer.set_string(layout.x, y, Part::Colour.label(), Style::new());
-        let chosen = self.chosen(look.values);
+        let chosen = index(self.choice(look.values));
         let right = layout.x + layout.width;
         for index in 0..COLOURS {
             let x = layout.x + LABELS + SWATCH * index as u16;
@@ -343,15 +338,6 @@ impl Editor {
         let x = layout.x + LABELS + SWATCH * COLOURS as u16 + 1;
         let room = usize::from(right.saturating_sub(x));
         buffer.set_stringn(x, y, named(chosen), room, Style::new());
-    }
-
-    /// The picker's choice: the draft's while it has the focus, otherwise
-    /// the session's colour.
-    fn chosen(&self, values: &Annotations) -> usize {
-        match self.draft {
-            Draft::Colour(chosen) => chosen,
-            _ => super::index(values.color),
-        }
     }
 
     /// The note's text, and its draft while it has the focus.

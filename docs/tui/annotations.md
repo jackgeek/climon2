@@ -27,7 +27,8 @@ a name, colour or note."
 Any monitor connected to the session may change them, controlling or not: they
 describe the session and are not input to it. The last save wins. If a field
 being edited changes on another monitor, the draft is kept with the notice
-"Changed on another monitor", and saving overwrites the other change.
+"Changed on another monitor", and saving overwrites the other change. The
+colour has no draft, so it only updates in place.
 
 A hub monitor reads and edits a relay's sessions' fields the same way. The
 link carries `annotations-v1` in link revision 1 as Set annotations `0x4c`
@@ -65,9 +66,9 @@ no bottom drawer.
   next keypress, as there is no row for the message line. Under 5 rows it does
   not open: Edit annotations, Rename, Colour and Note are unavailable with the
   reason `Host too small`. A host that shrinks under 5 rows while it is open
-  closes it as Escape does, saving the focused field, and a `Host too small`
-  notice toast says why. A draft whose save failed is never lost this way:
-  the editor stays open with it, the toast is held back while it is pending,
+  closes it as Escape does, saving the focused name or note, and a
+  `Host too small` notice toast says why. A draft whose save failed is never
+  lost this way: the editor stays open with it, the toast is held back while it is pending,
   a 4-row host shows the status bar, the field being edited and the message
   line, the too-small screen covers it under 4 rows, and it shows again with the
   draft when the host grows.
@@ -80,10 +81,10 @@ no bottom drawer.
   status drawer or bar.
 
 Tab and Shift+Tab move between the three fields, and clicking a field focuses
-it. Each field is saved when
-focus leaves it and when the editor closes. Escape saves and closes. There is
-no undo key, because `Ctrl+Z` cannot be bound; the palette's "Revert field"
-restores the field's value from when it was focused.
+it. The name and note are saved when focus leaves them and when the editor
+closes; the colour is saved the moment it is chosen. Escape saves and closes.
+There is no undo key, because `Ctrl+Z` cannot be bound; the palette's "Revert
+field" restores the field's value from when it was focused.
 
 ### Name
 
@@ -110,10 +111,12 @@ bright variant of any of them: fourteen colours and none (white and bright
 white added on the look prototype, #615). Black and bright black are left out
 because they vanish on one theme or another. The colour field is
 a **colour picker**: the arrow keys cycle through none and the fourteen colours
-in this order (owner decision, 2026-11-30); Enter or Tab confirms. It shows
-the fifteen choices as swatches, wraps at both ends, previews the colour on
-the editor's border while cycling, and sends nothing until the field is
-saved.
+in this order (owner decision, 2026-11-30). It shows the fifteen choices as
+swatches, wraps at both ends, and saves each choice at once; the editor's
+border shows the stored colour, with no preview, and Enter or Tab only moves
+on (owner decision, 2026-12-16,
+[#1203](https://github.com/jackgeek/climon2/issues/1203), so that the TUI and
+the web view behave alike).
 
 The colour paints:
 

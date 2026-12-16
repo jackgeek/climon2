@@ -1,12 +1,13 @@
 //! The annotations editor (#861;
 //! docs/for-humans/behaviour/monitor/annotations.md) through the packaged
 //! product, against real daemons: prefix+r, prefix+c and prefix+n open the
-//! status drawer grown downward on their field; a field is saved when the
-//! focus leaves it and when the editor closes, and another monitor sees it
-//! at once; a change from another monitor to the focused field keeps the
-//! draft and says so; and a host too small refuses, or closes, the editor
-//! with a `Host too small` toast. Nothing here needs a test hook, so every
-//! test also runs against a release archive.
+//! status drawer grown downward on their field; a colour is saved the moment
+//! it is chosen (#1203), and the name and note when the focus leaves them
+//! and when the editor closes, and another monitor sees it at once; a change
+//! from another monitor to the focused name or note keeps the draft and says
+//! so; and a host too small refuses, or closes, the editor with a `Host too
+//! small` toast. Nothing here needs a test hook, so every test also runs
+//! against a release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -129,8 +130,8 @@ fn finished(package: &Package) {
 /// with the status row still at the top and no palette hint, the session
 /// covered and never resized and nothing typed reaching it; the name typed
 /// and Tab save only the name, which the label then shows as
-/// `name • title`; Enter in the picker after moving right saves the colour,
-/// which the border then takes; a note typed over two lines is saved by
+/// `name • title`; moving right in the picker saves the colour, which the
+/// border then takes, and Enter moves to the note; a note typed over two lines is saved by
 /// Escape, which closes the editor and brings the hint back. A second
 /// monitor started afterwards shows them all, as stored by the daemon.
 #[test]
@@ -169,7 +170,7 @@ fn ann_01_each_field_is_saved_and_shown() {
     shows(&terminal, "green chosen", |screen| {
         row(screen, 3).contains("[▌]") && row(screen, 3).contains("green")
     });
-    shows(&terminal, "the border previewing green", |_| {
+    shows(&terminal, "the border in the green saved", |_| {
         terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Green)
     });
     terminal.send("\r").unwrap();
@@ -207,6 +208,73 @@ fn ann_01_each_field_is_saved_and_shown() {
     assert_eq!(sizes(&package, "editee").len(), before, "never resized");
     exited(other);
     exited(terminal);
+    finished(&package);
+}
+
+/// Whether the picker in `screen` names its choice `colour`.
+fn chosen(screen: &str, colour: &str) -> bool {
+    row(screen, 3)
+        .trim_end_matches(['│', ' '])
+        .ends_with(&format!(" {colour}"))
+}
+
+/// ANN-03 and ANN-07 (Monitor, #1203): with the picker focused on two
+/// monitors, each choice on the first, by key past either end and by a
+/// click on a swatch, is saved at once: the second's picker moves to it in
+/// place, with no `Changed on another monitor`, while the first is still in
+/// its picker. Revert field saves the colour the first's picker got the
+/// focus with; Enter and Escape change nothing more.
+#[test]
+fn ann_03_each_colour_chosen_is_saved_at_once() {
+    let package = Package::new();
+    configure(&package);
+    session(&package, "painted");
+    let mut first = monitor(&package, ROWS);
+    started(&first, "painted");
+    let mut second = monitor(&package, ROWS);
+    started(&second, "painted");
+    for terminal in [&mut first, &mut second] {
+        terminal.send("\x1dc").unwrap();
+        shows(terminal, "the picker on none", |screen| {
+            labelled(screen, "annotations: painted") && chosen(screen, "none")
+        });
+    }
+    let both = |first: &Terminal, second: &Terminal, colour: &str| {
+        for terminal in [first, second] {
+            shows(terminal, colour, |screen| chosen(screen, colour));
+            assert!(!terminal.screen().contains("Changed on another monitor"));
+        }
+    };
+    for (key, colour) in [
+        ("\x1b[D", "bright white"),
+        ("\x1b[C", "none"),
+        ("\x1b[B", "red"),
+        ("\x1b[A", "none"),
+    ] {
+        first.send(key).unwrap();
+        both(&first, &second, colour);
+    }
+    // Cyan is the seventh swatch, 3 cells each, its colour a cell in.
+    click(&mut first, 3, 2 + 7 + 6 * 3 + 1);
+    both(&first, &second, "cyan");
+    shows(&first, "the border in the cyan saved", |_| {
+        first.cells(0)[0].foreground == Color::Ansi(AnsiColor::Cyan)
+    });
+    first.send("\x12").unwrap();
+    both(&first, &second, "none");
+    first.send("\x1b[C").unwrap();
+    both(&first, &second, "red");
+    first.send(format!("\r{ESCAPE}")).unwrap();
+    shows(&first, "closed", |screen| labelled(screen, "painted"));
+    second.send(ESCAPE).unwrap();
+    shows(&second, "closed", |screen| labelled(screen, "painted"));
+    for terminal in [&first, &second] {
+        shows(terminal, "the border still red", |_| {
+            terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Red)
+        });
+    }
+    exited(second);
+    exited(first);
     finished(&package);
 }
 
@@ -304,9 +372,9 @@ fn ann_09_a_host_too_small_closes_the_editor() {
 /// ANN-01, ANN-03, ANN-04 and ANN-08 (Monitor, #861): a click on the
 /// status drawer's label opens the editor on the name; a click on the
 /// note saves the name typed and focuses the note; a click on the picker's
-/// red swatch focuses the picker and chooses red, which the border
-/// previews; a click outside the editor does nothing; prefix+x with the
-/// colour unsaved saves it first, as a second monitor then shows.
+/// red swatch focuses the picker and saves red, which the border then
+/// takes; a click outside the editor does nothing; prefix+x with the note
+/// unsaved saves it first, as a second monitor then shows.
 #[test]
 fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
     let package = Package::new();
@@ -329,18 +397,26 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
     shows(&terminal, "red chosen", |screen| {
         row(screen, 3).contains("red")
     });
-    shows(&terminal, "the border previewing red", |_| {
+    shows(&terminal, "the border in the red saved", |_| {
         terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Red)
     });
     click(&mut terminal, 20, 10);
-    terminal.send("\x1dx").unwrap();
+    terminal.send("\rnoted\x1dx").unwrap();
     assert_eq!(terminal.wait_exit(support::TIMEOUT).unwrap(), 0);
-    let other = monitor(&package, ROWS);
+    let mut other = monitor(&package, ROWS);
     started(&other, "web • clicked");
     shows(&other, "the red border", |_| {
         (other.cells(0)[0].foreground == Color::Ansi(AnsiColor::Red))
             .then_some(())
             .is_some()
+    });
+    other.send("\x1dn").unwrap();
+    shows(&other, "the note saved on exit", |screen| {
+        row(screen, 5).starts_with("│ noted")
+    });
+    other.send(ESCAPE).unwrap();
+    shows(&other, "the second editor closed", |screen| {
+        labelled(screen, "web • clicked")
     });
     exited(other);
     finished(&package);
