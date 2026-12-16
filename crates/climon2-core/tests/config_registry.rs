@@ -555,7 +555,7 @@ fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
     let attach = AttachConfig::parse(bytes).map_err(|error| format!("attach: {error}"))?;
     let monitor = MonitorConfig::parse(bytes).map_err(|error| format!("monitor: {error}"))?;
     let relay = RelayConfig::parse(bytes).map_err(|error| format!("relay: {error}"))?;
-    let limits = monitor.settings().limits;
+    let limits = &monitor.settings().limits;
     let envelope = |client| StartupEnvelope::Attach(client).to_json();
     let accessors = format!(
         "{:?}",
