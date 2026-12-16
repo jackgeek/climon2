@@ -67,4 +67,5 @@ Adwaita Mono (regular, SIL Open Font License), each with its licence beside it.
 `logo.webp` and `wordmark.webp` are made from `assets/climon2.png`: the whole
 logo at 900 px (51 KB) for the screen shown on every load, and the climon2
 lettering cut out on a transparent background (11 KB) for the sidebar's
-heading. Add `?nosplash` to skip the load screen.
+heading; `wordmark-c2.webp` (4 KB) is its c and its 2 alone, which is what the
+sidebar shows. Add `?nosplash` to skip the load screen.
