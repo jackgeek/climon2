@@ -347,7 +347,7 @@ static SET: Syntax = Syntax {
     name: "set",
     shortcut: "",
     operands: "<path> <value>",
-    summary: "Change one setting that config.toml sets",
+    summary: "Set one setting in config.toml",
     flags: &[],
 };
 

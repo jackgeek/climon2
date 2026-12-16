@@ -95,19 +95,30 @@ pub(super) fn check(
     (holds && expected == after).then_some(())
 }
 
-/// Sets `keys` in `table` to `value`, or removes it and each table that
-/// leaves empty.
+/// Sets `keys` in `table` to `value`, making each table on the way that
+/// is missing, or removes it and each table that leaves empty.
 fn put(table: &mut Table, keys: &[String], value: Option<&Value>) {
     let keys = keys.split_first().into_iter();
-    keys.for_each(|(key, rest)| match table.get_mut(key) {
-        Some(Value::Table(inner)) if !rest.is_empty() => {
-            put(inner, rest, value);
-            if inner.is_empty() {
-                table.remove(key);
-            }
-        }
-        _ => leaf(table, key, value),
+    keys.for_each(|(key, rest)| match rest.is_empty() {
+        true => leaf(table, key, value),
+        false => within(table, key, rest, value),
     });
+}
+
+/// [`put`] of `rest` in the table at `key`. What is there and is not a
+/// table is left as it is.
+fn within(table: &mut Table, key: &str, rest: &[String], value: Option<&Value>) {
+    if value.is_some() {
+        table
+            .entry(key)
+            .or_insert_with(|| Value::Table(Table::new()));
+    }
+    if let Some(Value::Table(inner)) = table.get_mut(key) {
+        put(inner, rest, value);
+        if inner.is_empty() {
+            table.remove(key);
+        }
+    }
 }
 
 fn leaf(table: &mut Table, key: &str, value: Option<&Value>) {

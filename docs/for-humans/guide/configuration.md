@@ -2,10 +2,12 @@
 
 Every setting in the config file, its default and its allowed values.
 
-climon2 reads an optional `<climon2 home>/config.toml`. It is never created
-for you. To start one, save what `c2 config --defaults` prints: every setting
-commented out at its default, the same as the block below. Remove the `# `
-before each setting you change:
+climon2 reads an optional `<climon2 home>/config.toml`. Only `c2 config set`
+creates it: it sets one setting, in a new small file when you have none (see
+[Changing a setting](commands.md#changing-a-setting)). To start from a file
+that lists every setting instead, save what `c2 config --defaults` prints:
+each one commented out at its default, the same as the block below. Remove
+the `# ` before each setting you change:
 
 ```sh
 c2 config --defaults > ~/.climon2/config.toml
@@ -14,9 +16,9 @@ c2 config --defaults > ~/.climon2/config.toml
 Never send the output of `c2 config` over a `config.toml` you already have:
 the shell empties the file before `c2` reads it, and your own comments and
 order are not in the output. To see the value each setting has now, yours or
-its default, run `c2 config`. To change or remove one setting the file sets,
-run `c2 config set` or `c2 config unset` (see
-[Settings](commands.md#settings)).
+its default, run `c2 config` (see [Settings](commands.md#settings)). To set
+one setting in the file or remove one, run `c2 config set` or
+`c2 config unset`.
 
 ## Every setting
 
@@ -634,8 +636,9 @@ such as `monitor.limits.ui.fps: invalid type: string "x", expected u32`.
 the file and why (see [a file with mistakes](commands.md#a-file-with-mistakes)).
 
 Each command reads the file once. There is no environment variable to
-override it, it is never created for you, and changes are not picked up while
-a command runs. Only `c2 config set` and `c2 config unset` ever change it.
+override it, nothing creates it but `c2 config set`, and changes are not
+picked up while a command runs. Only `c2 config set` and `c2 config unset`
+ever change it.
 
 ## The terminal interface: `tui`
 

@@ -21,6 +21,8 @@ pub(super) struct Target {
     pub(super) keys: Vec<String>,
     /// How a sentence saying the file leaves it unset ends.
     pub(super) tail: String,
+    /// What applies while the file leaves it unset, for `(was …)`.
+    pub(super) unset: String,
     /// How its value is read, or why it cannot be set.
     reading: Result<Reading, String>,
 }
@@ -60,6 +62,7 @@ fn live(setting: &Setting, file: &str) -> Result<Target, String> {
         (SettingDefault::Value(default), kind) => Ok(Target {
             keys: keys(path),
             tail: format!("; the default, {}, applies.", view::default_text(default)),
+            unset: format!("the default, {}", view::default_text(default)),
             reading: Ok(reading(kind)),
         }),
         (_, Kind::KeyBindings) => Err(format!(
@@ -77,6 +80,7 @@ fn gone(retired: &Retired) -> Target {
     Target {
         keys: keys(path),
         tail: "; climon2 no longer uses it.".to_owned(),
+        unset: "not used".to_owned(),
         reading: Err(format!(
             "{path} is no longer used ({}), so it cannot be set.",
             view::since(retired)
@@ -90,6 +94,7 @@ fn binding(path: &str) -> Option<Target> {
     COMMAND_IDS.contains(&id).then(|| Target {
         keys: keys(BINDINGS).into_iter().chain([id.to_owned()]).collect(),
         tail: "; the command's default keys apply.".to_owned(),
+        unset: "the command's default keys".to_owned(),
         reading: Ok(Reading::Either(Value::is_array)),
     })
 }

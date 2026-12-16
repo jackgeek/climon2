@@ -1,5 +1,5 @@
 //! `c2 config set` and `c2 config unset` as an edit of the file's text
-//! (#1058; resolution #1037): text and one change in, the new text and
+//! (#1058; resolution #1037; adding a setting is in `config_add.rs`): text and one change in, the new text and
 //! what to print, or a refusal, out. Every byte outside the change is
 //! kept, whatever the line endings, with and without a byte order mark
 //! and a final newline, in each form of table.
@@ -344,18 +344,6 @@ fn set_refuses_a_retired_setting_and_unset_removes_it() {
             "{FILE} does not set monitor.bell; climon2 no longer uses it."
         )]
     );
-}
-
-#[test]
-fn set_cannot_yet_add_a_setting_the_file_does_not_set() {
-    let refused = format!(
-        "{FILE} does not set {MAX_ROWS}, and `c2 config set` can only change a setting the \
-         file already sets. Add it to the file by hand."
-    );
-    assert_eq!(set("[scrollback]\n", MAX_ROWS, "5"), Err(refused.clone()));
-    assert_eq!(set("scrollback = 5\n", MAX_ROWS, "5"), Err(refused.clone()));
-    let none = change(None, MAX_ROWS, &Change::Set("5".to_owned()));
-    assert_eq!(none, Err(refused));
 }
 
 #[test]
