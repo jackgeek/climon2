@@ -628,6 +628,9 @@ model. A file that is not TOML is reported as
 starts `config.toml is invalid:` and names the setting by its full path,
 such as `monitor.limits.ui.fps: invalid type: string "x", expected u32`.
 
+`c2 config` makes all four checks at once and shows which commands refuse
+the file and why (see [a file with mistakes](commands.md#a-file-with-mistakes)).
+
 Each command reads the file once. There is no environment variable to
 override it, it is never created for you, and changes are not picked up while
 a command runs.

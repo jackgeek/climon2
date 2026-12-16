@@ -242,11 +242,32 @@ pub struct RelayConfig {
     pub limits: RelayLimits,
 }
 
+/// The least record ceiling link revision 1 allows a Hello to state
+/// (#514): the relay's `payload.wire_frame_bytes` is the largest record its
+/// Hello says it accepts. `climon2-link` holds the rule; the relay's tests
+/// hold this copy to it.
+pub const LINK_RECORD_LEAST: u32 = 16_384;
+
+/// The least first credit link revision 1 allows an Open stream to give
+/// (#862): a remote session's stream is credited its whole event queue.
+/// `climon2-link` holds the rule; the monitor library's tests hold this
+/// copy to it.
+pub const LINK_CREDIT_LEAST: u64 = 16_384;
+
 impl RelayConfig {
+    /// The `relay` section, refused when its record ceiling is one a link's
+    /// Hello may not state, so every read of it, `c2 config`'s too, refuses
+    /// what the relay refuses (#1056).
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
-        parse::<RelayFile>(text).map(|file| Self {
-            limits: file.relay.limits,
-        })
+        let limits = parse::<RelayFile>(text)?.relay.limits;
+        let largest = limits.library().wire_frame_bytes;
+        if largest < LINK_RECORD_LEAST {
+            return Err(ConfigError::Invalid(format!(
+                "relay.limits.payload.wire_frame_bytes ({largest}) must be at least \
+                 {LINK_RECORD_LEAST}, the least record ceiling a link allows"
+            )));
+        }
+        Ok(Self { limits })
     }
 }
 

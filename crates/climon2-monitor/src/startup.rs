@@ -5,12 +5,12 @@
 use crate::Error;
 use climon2_core::{
     SessionId, VersionName,
-    config::{ConfigError, ConfigSource, MandatoryAllocation, MonitorConfig},
+    config::{ConfigSource, MonitorConfig},
     layout::{ExecutableHome, ExecutableLayout, HomeLayout, VersionBinary},
     protocol::TerminalSize,
 };
 use climon2_platform::{home, logging::LogFile};
-use climon2_vt::{Geometry, Mandatory, Model, Parser, Presentation};
+use climon2_vt::Presentation;
 use std::{io, path::Path};
 
 /// A validated start: nothing has touched a consumer's device yet.
@@ -72,56 +72,8 @@ fn installed() -> io::Result<ExecutableLayout> {
 fn configuration(home: &HomeLayout) -> io::Result<MonitorConfig> {
     ConfigSource::read(home)
         .and_then(|source| source.monitor())
-        .and_then(admissible)
+        .and_then(climon2_config::admissible)
         .map_err(io::Error::other)
-}
-
-/// The snapshot, if its limits hold the mandatory allocation of one session
-/// at the largest geometry a session can have and an event queue of the
-/// least first credit an Open stream may give, as a remote session's stream
-/// is credited the session's whole event queue (#862), and its record
-/// ceiling is one a link's Hello may state. Limits the file leaves unset
-/// give way to hold them (#970).
-fn admissible(config: MonitorConfig) -> Result<MonitorConfig, ConfigError> {
-    let rows = config.settings().limits.history_rows();
-    let least_credit = u64::from(climon2_link::CREDIT_LEAST);
-    let config = config.hold(largest_mandatory_allocation(rows), least_credit)?;
-    receivable(config.settings().limits.library().wire_frame_bytes).map(|()| config)
-}
-
-/// Refuses `payload.wire_frame_bytes`, `largest`, the longest record the
-/// hub monitor's Hello says it accepts, when it is below the least link
-/// revision 1 allows a Hello to state (#514; the owner's decision of
-/// 2026-11-29), as the relay refuses its own.
-fn receivable(largest: u32) -> Result<(), ConfigError> {
-    match climon2_link::Hello::new(env!("CARGO_PKG_VERSION"), "", largest) {
-        Some(_) => Ok(()),
-        None => Err(ConfigError::Invalid(format!(
-            "monitor.limits.payload.wire_frame_bytes ({largest}) must be at least 16384, \
-             the least record ceiling a link allows"
-        ))),
-    }
-}
-
-/// The mandatory allocation `climon2-vt` charges a model keeping
-/// `history_rows` rows at the largest session geometry: the current model,
-/// and the first history chunk, which holds the recent page and is admitted
-/// at the first scroll; beside them the monitor's one shared parser.
-fn largest_mandatory_allocation(history_rows: u32) -> MandatoryAllocation {
-    let largest = Geometry::LARGEST;
-    let Mandatory {
-        current_model,
-        recent_page,
-    } = Model::mandatory(largest, history_rows as usize);
-    MandatoryAllocation {
-        size: TerminalSize {
-            cols: largest.cols(),
-            rows: largest.rows(),
-        },
-        parser: Parser::BYTES as u64,
-        current_model: current_model as u64,
-        recent_page: recent_page as u64,
-    }
 }
 
 /// The monitor's own enclosing session, if it runs inside one.
@@ -144,42 +96,15 @@ pub fn baseline(size: TerminalSize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use climon2_core::config::{LINK_CREDIT_LEAST, LINK_RECORD_LEAST};
 
-    fn configured(setting: &str) -> MonitorConfig {
-        let text = format!("monitor.limits.{setting}");
-        MonitorConfig::parse(text.as_bytes()).unwrap()
-    }
-
-    /// An event queue of `bytes`, with the smaller queues within it.
-    fn queue(bytes: u32) -> String {
-        format!(
-            "queues.event_bytes = {bytes}\nmonitor.limits.queues.progress_bytes = 8192\n\
-             monitor.limits.transfer.chunk_bytes = 4096\n\
-             monitor.limits.payload.metadata_record_bytes = 4096"
-        )
-    }
-
-    /// LIM-14 (Monitor): a record ceiling below the least a link's Hello
-    /// may state is refused at start, naming the setting, and so is an
-    /// event queue below the least first credit an Open stream may give,
-    /// as a remote session's stream is credited its whole queue. Both
-    /// leasts, 16,384, are accepted.
+    /// The leasts `climon2-config` checks the monitor's limits against are
+    /// the link's own: a Hello states the least record ceiling and not one
+    /// byte less, and the least first credit is the link's (#1056).
     #[test]
-    fn lim_14_a_ceiling_or_event_queue_below_16384_is_refused_at_start() {
-        let refused = admissible(configured("payload.wire_frame_bytes = 16383")).unwrap_err();
-        assert_eq!(
-            refused.to_string(),
-            "config.toml is invalid: monitor.limits.payload.wire_frame_bytes (16383) \
-             must be at least 16384, the least record ceiling a link allows"
-        );
-        let refused = admissible(configured(&queue(16383))).unwrap_err();
-        assert_eq!(
-            refused.to_string(),
-            "config.toml is invalid: monitor.limits.queues.event_bytes (16383) \
-             must be at least 16384, the least first credit a link allows"
-        );
-        assert!(admissible(configured("payload.wire_frame_bytes = 16384")).is_ok());
-        assert!(admissible(configured(&queue(16384))).is_ok());
+    fn the_configs_link_leasts_are_the_links() {
+        assert!(climon2_link::Hello::new("0.1.0", "", LINK_RECORD_LEAST).is_some());
+        assert!(climon2_link::Hello::new("0.1.0", "", LINK_RECORD_LEAST - 1).is_none());
+        assert_eq!(LINK_CREDIT_LEAST, u64::from(climon2_link::CREDIT_LEAST));
     }
 }

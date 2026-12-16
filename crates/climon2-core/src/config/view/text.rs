@@ -89,6 +89,7 @@ fn setting_lines(setting: &Setting, key: &str, found: &Found) -> Vec<String> {
 /// above it when it gave way.
 fn valued(setting: &Setting, key: &str, default: &str, found: &Found) -> Vec<String> {
     let mut lines = vec![described(setting)];
+    lines.extend(invalid(setting, found));
     match (found.value(setting), found.fitted(setting.path)) {
         (Some(value), _) => {
             lines.push(format!("# Default: {default}"));
@@ -106,6 +107,7 @@ fn valued(setting: &Setting, key: &str, default: &str, found: &Found) -> Vec<Str
 /// what leaving it unset does and a commented example.
 fn unset(setting: &Setting, meaning: &str, example: &str, found: &Found) -> Vec<String> {
     let mut lines = vec![format!("# {}", setting.description)];
+    lines.extend(invalid(setting, found));
     match found.value(setting) {
         Some(value) => lines.extend(spelled(setting, value)),
         None => {
@@ -115,6 +117,12 @@ fn unset(setting: &Setting, meaning: &str, example: &str, found: &Found) -> Vec<
         }
     }
     lines
+}
+
+/// Why the file's value of `setting` is wrong on its own, if it is.
+fn invalid(setting: &Setting, found: &Found) -> Option<String> {
+    let reason = found.invalid_reason(setting)?;
+    Some(format!("# INVALID: {reason}."))
 }
 
 /// A registry example, written as a TOML value, read.
@@ -179,7 +187,7 @@ const COLOURS: &str = "a colour name, \"color(N)\" or \"#rrggbb\"";
 
 /// What a setting of `kind` may hold, as a sentence; nothing when its
 /// value says as much.
-fn allowed(kind: Kind) -> Option<String> {
+pub(super) fn allowed(kind: Kind) -> Option<String> {
     ranged(kind)
         .or_else(|| keyed(kind))
         .or_else(|| coloured(kind))

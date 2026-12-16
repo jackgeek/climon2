@@ -1,10 +1,19 @@
 //! What a `config.toml` holds, as `c2 config` shows it: the settings it
 //! sets with the values it writes, the retired settings it sets, the paths
-//! climon2 does not know, and how the limits it leaves unset gave way. The
-//! real loader reads it first, so a file it refuses is refused here too.
-use crate::config::{
-    ExecConfig, Fitted, MonitorConfig, RelayConfig, document,
-    registry::{self, Setting},
+//! climon2 does not know, and how the limits it leaves unset gave way;
+//! and, when a read refuses it, why, and which settings are wrong on their
+//! own.
+use super::{
+    Held,
+    check::{self, Refusal},
+};
+use crate::{
+    config::{
+        Fitted, document,
+        registry::{self, Setting},
+    },
+    exit::CLIMON2_ERROR,
+    failure::{Failure, Hint},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use toml::{Table, Value};
@@ -17,36 +26,46 @@ pub(super) struct Found {
     retired: BTreeSet<String>,
     unknown: Vec<String>,
     fitted: BTreeMap<String, Fitted>,
+    refusal: Option<Refusal>,
+    /// Why each setting wrong on its own is, by its path.
+    invalid: BTreeMap<&'static str, String>,
 }
 
-/// `text` as `c2 config` shows it, or the loader's refusal of it.
-pub(super) fn read(text: Option<&[u8]>) -> Result<Found, String> {
+/// What a file that is not TOML says after its error.
+const UNSHOWN: &str =
+    "Its settings cannot be shown. 'c2 config --defaults' still prints every default.";
+
+/// `text` as `c2 config` shows it, or why it is not TOML.
+pub(super) fn read(text: Option<&[u8]>, held: Held) -> Result<Found, Failure> {
     let Some(text) = text else {
         return Ok(Found::default());
     };
-    let table = document(text).map_err(|error| error.to_string())?;
+    let table = document(text).map_err(|error| {
+        Failure::new(CLIMON2_ERROR, error).hinted(Hint::new(UNSHOWN.to_owned()))
+    })?;
+    let reads = check::reads(text, held);
+    let fitted = reads.fitted.into_iter();
     let mut found = Found {
         exists: true,
-        fitted: fitted(text)?,
+        fitted: fitted.map(|fitted| (fitted.path.clone(), fitted)).collect(),
+        refusal: reads.refusal,
         ..Found::default()
     };
     found.walk(&table, None);
+    if found.refusal.is_some() {
+        found.invalid = found.invalid(held);
+    }
     Ok(found)
 }
 
-/// Each limit `text` leaves unset that gave way, by its path, once every
-/// read of the file accepts it.
-fn fitted(text: &[u8]) -> Result<BTreeMap<String, Fitted>, String> {
-    let refused = |error: crate::config::ConfigError| error.to_string();
-    ExecConfig::parse(text).map_err(refused)?;
-    let monitor = MonitorConfig::parse(text).map_err(refused)?;
-    let relay = RelayConfig::parse(text).map_err(refused)?;
-    let moves = monitor.settings().limits.fitted().into_iter();
-    let moves = moves.chain(relay.limits.fitted());
-    Ok(moves.map(|fitted| (fitted.path.clone(), fitted)).collect())
-}
-
 impl Found {
+    /// Each setting the file sets that is wrong on its own, with why.
+    fn invalid(&self, held: Held) -> BTreeMap<&'static str, String> {
+        let set = self.set.iter();
+        let wrong = set.filter_map(|(path, value)| Some((*path, check::alone(path, value, held)?)));
+        wrong.collect()
+    }
+
     /// Files every key of `table`, which is at `prefix`.
     fn walk(&mut self, table: &Table, prefix: Option<&str>) {
         for (key, value) in table {
@@ -92,6 +111,16 @@ impl Found {
 
     pub(super) fn unknown(&self) -> &[String] {
         &self.unknown
+    }
+
+    /// Why some reads refuse the file, if any do.
+    pub(super) fn refusal(&self) -> Option<&Refusal> {
+        self.refusal.as_ref()
+    }
+
+    /// Why `setting`'s value is wrong on its own, if it is.
+    pub(super) fn invalid_reason(&self, setting: &Setting) -> Option<&str> {
+        self.invalid.get(setting.path).map(String::as_str)
     }
 
     /// How the limit at `path` gave way, if it did.

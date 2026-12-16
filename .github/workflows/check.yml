@@ -283,7 +283,7 @@ jobs:
       # all its test programs, so one run shows every failure; a failed step
       # still fails the job (#1103).
       - name: Test the neutral crates
-        run: cargo test --locked -p climon2-core -p climon2-vt --no-fail-fast
+        run: cargo test --locked -p climon2-core -p climon2-vt -p climon2-config --no-fail-fast
       # The harness fetches the pinned ConPTY package itself and verifies it
       # against pins/conpty.txt; the cache only saves the download.
       - uses: actions/cache@v4

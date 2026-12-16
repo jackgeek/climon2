@@ -146,16 +146,84 @@ fn with_no_climon2_home_it_works_and_creates_nothing() {
 }
 
 #[test]
-fn a_file_the_loader_refuses_exits_125() {
+fn a_file_with_a_mistake_is_shown_marked_and_exits_125() {
     let root = tempfile::tempdir().unwrap();
     let home = home(root.path(), "[monitor.limits.ui]\nfps = 500\n");
     let output = cli(&home, &["config"]);
-    assert_eq!(output.status.code(), Some(125));
-    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(125), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let shown = stdout(&output);
     assert!(
-        stderr.starts_with("climon2: error: config.toml is invalid: "),
-        "{stderr}"
+        shown
+            .contains("\n# INVALID: must be an integer from 1 to 120.\n# Default: 30\nfps = 500\n"),
+        "{shown}"
     );
+    assert!(
+        shown.ends_with("\n# exec and monitor refuse this file.\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_file_only_the_terminal_model_check_refuses_names_the_monitor() {
+    let root = tempfile::tempdir().unwrap();
+    let home = home(
+        root.path(),
+        "monitor.limits.memory.client_bytes = 16777216\n",
+    );
+    let output = cli(&home, &["config", "--changed"]);
+    assert_eq!(output.status.code(), Some(125), "{output:?}");
+    let shown = stdout(&output);
+    assert!(
+        shown.contains("may not exceed monitor.limits.memory.client_bytes (16777216)\n# monitor refuses this file.\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_file_that_is_not_toml_prints_two_lines_and_exits_125() {
+    let root = tempfile::tempdir().unwrap();
+    let home = home(root.path(), "= not toml");
+    for arguments in [&["config"][..], &["config", "--json", "tui"]] {
+        let output = cli(&home, arguments);
+        assert_eq!(output.status.code(), Some(125), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert_eq!(lines.len(), 2, "{stderr}");
+        assert!(
+            lines[0].starts_with("climon2: error: config.toml is malformed: "),
+            "{stderr}"
+        );
+        assert_eq!(
+            lines[1],
+            "Its settings cannot be shown. 'c2 config --defaults' still prints every default."
+        );
+    }
+}
+
+#[test]
+fn json_is_one_object_for_programs() {
+    let root = tempfile::tempdir().unwrap();
+    let home = home(root.path(), THREE);
+    let output = cli(&home, &["config", "-j", "scrollback"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let object: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let file = home.join("config.toml").display().to_string();
+    assert_eq!(object["config"], serde_json::json!(file));
+    assert_eq!(object["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        object["settings"],
+        serde_json::json!([{
+            "path": "scrollback.max_rows",
+            "value": 50000,
+            "from": "config.toml",
+            "default": 10000,
+            "allowed": "0 to 100000.",
+            "description": "Rows of history a session keeps for redrawing; 0 keeps none.",
+        }])
+    );
+    assert_eq!(object["unknown"], serde_json::json!([]));
 }
 
 #[test]
