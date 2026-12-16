@@ -515,6 +515,14 @@ _Avoid_: Mock library, fake library
 A clearly labelled, test-only program that speaks the monitor link's bytes as a hub monitor or as a relay, exact or carrying one deliberate defect, and is never shipped.
 _Avoid_: Mock relay, fake hub, malicious peer
 
+**Plugin stand-in**:
+A clearly labelled, test-only transport plugin, a separate program that speaks the plugin contract to its host, exact or carrying one deliberate defect, and never shipped; it stands for every third-party and every hostile plugin.
+_Avoid_: Mock plugin, fake plugin, malicious plugin
+
+**Provider stand-in**:
+A clearly labelled, test-only program that takes the name of the command-line tool a transport plugin drives, plays one scripted run of it and records how it was called and stopped; it is never shipped.
+_Avoid_: Mock provider, fake tailscale, stub
+
 **On-path proxy**:
 A test-only TCP proxy placed between a hub monitor and a relay that can drop, delay, reorder, replay, edit and inject the bytes it carries; it stands for every attacker on the path of a monitor link.
 _Avoid_: Man in the middle, network simulator
