@@ -84,9 +84,10 @@ between real ConPTY versions are the manual checklist's job.
 The pin is `pins/conpty.txt`: the version of Microsoft's
 `Microsoft.Windows.Console.ConPTY` package, a stable release, and the SHA-256
 of the package and of its x64 `conpty.dll` and `OpenConsole.exe`. The harness
-downloads that version from nuget.org, checks all three hashes, and fails if
-any differs. It keeps the two files in `target/conpty/<version>` and checks
-them again before each use.
+downloads that version from the NuGet feed of Microsoft's package feed proxy,
+`https://packagefeedproxy.microsoft.io/nuget/v3/index.json`, checks all three
+hashes, and fails if any differs. It keeps the two files in
+`target/conpty/<version>` and checks them again before each use.
 
 Job shape is a separate harness setting, not part of a host model. Three
 scenarios use it:
