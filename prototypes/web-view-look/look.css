@@ -476,3 +476,7 @@ body.wide .ov.large .it .cn,body.wide .ov.large .it .ct{min-width:0;overflow:hid
 body.wide .ov.large .it .cn{font-weight:600;max-width:240px}
 body.wide .ov.large .it .cm,body.wide .ov.large .it .cs{display:flex;align-items:center}
 body.wide .ov.large .it .badge{margin:0}
+
+/* owner, 2026-12-16: the Settings panel is twice as wide, and a tab's text never wraps */
+body.wide .ov.side-right{width:min(880px,92%)}
+.tabs button{white-space:nowrap}
