@@ -4,10 +4,12 @@
 [Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
 part of
 [Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
-and amended for notifications by
+amended for notifications by
 [Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927)
 and
-[Decide what notifications promise where a device keeps the older one, and which push hosts are known](https://github.com/jackgeek/climon2/issues/1130).
+[Decide what notifications promise where a device keeps the older one, and which push hosts are known](https://github.com/jackgeek/climon2/issues/1130),
+and for how the page is served by
+[Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -46,6 +48,8 @@ Two other boundaries have their own records and are not repeated here:
   web monitor and reports facts about it, such as its public address.
 - **Relay**: a program on another machine that offers that machine's sessions
   to this one over a monitor link.
+- **Impostor**: a program other than the web monitor that answers at one of
+  the web monitor's addresses.
 - **Notification**: a message the user's device shows outside the web view,
   for example on a phone's lock screen, when a session needs attention.
 - **Push service**: the browser vendor's relay that delivers notifications to
@@ -84,7 +88,11 @@ climon2 does not defend against:
   notification the web monitor never sent;
 - someone who sees a pairing code over the user's shoulder and uses it first.
   The user is told of the pairing ([THR-05](#thr-05)); the race itself is not
-  prevented.
+  prevented;
+- what happens in a paired browser that opened one of the web monitor's
+  addresses while an impostor answered there. Treat that browser as no longer
+  the user's: clear the site's data in it, then pair it again.
+  [THR-19](#thr-19) says what climon2 does do.
 
 ## Adversaries
 
@@ -174,6 +182,10 @@ monitor contacts no push service until the user turns notifications on in a
 paired browser. It stops sending to a browser when that browser's pairing is
 revoked or expires, and [THR-14](#thr-14)'s one action stops all of it.
 
+<a id="thr-19"></a>**THR-19 Impostors leave nothing lasting.** The web view
+runs only files the web monitor vouches for, and the web monitor removes what
+an impostor left in a browser when that browser next reaches it.
+
 ## How the web monitor is reached
 
 Decided on
@@ -259,6 +271,49 @@ and recorded in
 - A notification that the web monitor never sent can show any text and open
   any address on a tap. That is why [THR-16](#thr-16) gives a notification no
   authority.
+
+## How the page is served
+
+Decided on
+[Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014)
+and recorded in
+[ADR 0021](../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md):
+
+- The web view's files are compiled into the web monitor, which serves them
+  from memory and never reads a page file from disk.
+- The only code in the page that climon2 did not write is xterm.js, the
+  terminal emulator that draws session content. Nothing is loaded from
+  anywhere but the web monitor ([THR-09](#thr-09)).
+- The page states a hash of the script and of the stylesheet it loads, and
+  the browser refuses a copy that does not match, wherever the copy came from
+  ([THR-19](#thr-19)).
+- Every response carries a content security policy: a list, enforced by the
+  browser, of what the page may load, run and contact. It allows script,
+  styles, images and fonts from the web monitor only, connections to the web
+  monitor only, and no script written into the page itself.
+- Styles written into the page are allowed, because xterm.js needs them. That
+  is the policy's one relaxation, and a test fails once xterm.js no longer
+  needs it.
+- Where the browser supports it, the page's own code cannot turn text into
+  markup ([THR-07](#thr-07)).
+- No other site can frame the page ([THR-08](#thr-08)), read its files or keep
+  a handle on its window. The web monitor never grants another site access to
+  a response.
+- The page itself is never cached. Its script and stylesheet are cached under
+  names that change with their content, so an upgraded web monitor never runs
+  with an old page.
+- Without a credential a visitor gets a closed list: the page and its files,
+  the web app manifest, the notification script, the pairing exchange, and
+  the opening of a connection, which yields a challenge and nothing else.
+  Every other request gets one fixed refusal.
+- The notification script is registered only while notifications are on in
+  that browser, and it is given no page to control.
+- The web monitor and the web view remove what an impostor left in a browser
+  ([THR-19](#thr-19)).
+- An address should not stay reachable while the web monitor is stopped,
+  because an impostor could answer there. The web monitor says so when it
+  starts: stop the transport when you stop the web monitor, and take
+  particular care on a machine other people can log in to.
 
 ## Decisions still open
 
