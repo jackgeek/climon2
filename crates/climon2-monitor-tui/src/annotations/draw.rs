@@ -593,6 +593,15 @@ mod tests {
         assert_eq!(tall.at((10, 6)), Some((Part::Note, None)));
         assert_eq!(tall.at((10, 4)), None, "the separator");
         assert_eq!(tall.at((0, 2)), None, "the border");
+        let (first, past) = (tall.x, tall.x + tall.width);
+        for (column, found) in [
+            (first - 1, None),
+            (first, Some((Part::Name, None))),
+            (past - 1, Some((Part::Name, None))),
+            (past, None),
+        ] {
+            assert_eq!(tall.at((column, 2)), found, "column {column}");
+        }
         assert_eq!(tall.at((10, 9)), None, "below the editor");
         assert_eq!(tall.focused(Part::Note), Some(Rect::new(2, 5, 76, 3)));
     }

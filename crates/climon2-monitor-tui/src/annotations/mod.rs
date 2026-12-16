@@ -220,10 +220,9 @@ pub(crate) struct Editor {
     /// being edited replaces them.
     revert: Annotations,
     message: Option<String>,
-    /// A failed save's draft is pending: Escape warns before it discards.
-    failed: bool,
-    /// Escape warned once since the save failed.
-    warned: bool,
+    /// While a failed save's draft is pending, whether Escape has warned
+    /// since: it warns before it discards.
+    failed: Option<bool>,
     /// The saves asked for and not yet answered, by field.
     saving: Vec<(Part, Change)>,
     /// The latest colour chosen while an earlier one's save is unanswered:
@@ -246,8 +245,7 @@ impl Editor {
             draft: Draft::of(part, values),
             revert: values.clone(),
             message: None,
-            failed: false,
-            warned: false,
+            failed: None,
             saving: Vec::new(),
             waiting: None,
             closing: false,
@@ -267,7 +265,7 @@ impl Editor {
 
     /// Whether a failed save's draft is pending.
     pub(crate) fn failed(&self) -> bool {
-        self.failed
+        self.failed.is_some()
     }
 
     /// A key, with the session's stored `values`, which can be saved when
@@ -361,7 +359,7 @@ impl Editor {
         let mut kept = values.clone();
         kept.apply(change);
         self.draft = Draft::of(part, &kept);
-        (self.failed, self.warned) = (true, false);
+        self.failed = Some(false);
     }
 
     /// Another monitor changed `fields`, now `values`: the name or note
@@ -378,8 +376,8 @@ impl Editor {
     /// otherwise saves the focused field and closes once every save is
     /// answered, or at once when nothing can be saved.
     fn escape(&mut self, values: &Annotations, writable: bool) -> Step {
-        if self.failed {
-            let warned = std::mem::replace(&mut self.warned, true);
+        if let Some(warned) = &mut self.failed {
+            let warned = std::mem::replace(warned, true);
             self.message = (!warned).then(|| DISCARD.to_owned());
             return Step {
                 saves: Vec::new(),
@@ -415,7 +413,7 @@ impl Editor {
         let differs = !self.draft.same(&Draft::of(self.focus, values));
         let change = self.draft.change().filter(|_| writable && differs)?;
         self.saving.push((self.focus, change.clone()));
-        (self.failed, self.warned) = (false, false);
+        self.failed = None;
         Some(change)
     }
 
@@ -458,7 +456,7 @@ fn named(name: &mut Text, press: Press<'_>) -> Option<String> {
         Press::Typed(bytes) => line(bytes, false),
         Press::Pasted(bytes) => line(bytes, true),
         press => {
-            moved(name, press, 1);
+            moved(name, press);
             return None;
         }
     };
@@ -475,7 +473,8 @@ fn noted(note: &mut Text, press: Press<'_>, page: usize) -> Option<String> {
         Press::Pasted(bytes) => lines(bytes),
         Press::Enter => "\n".to_owned(),
         press => {
-            moved(note, press, page);
+            moved(note, press);
+            paged(note, press, page);
             return None;
         }
     };
@@ -506,12 +505,15 @@ const MOTIONS: [(Press<'static>, Motion); 6] = [
     (Press::End, Text::end),
 ];
 
-/// What each key but text does to a field's text: Up and Down move a
-/// line, and the page keys `page` lines.
-fn moved(text: &mut Text, press: Press<'_>, page: usize) {
+/// What a key of [`MOTIONS`] does to a field's text.
+fn moved(text: &mut Text, press: Press<'_>) {
     if let Some((_, motion)) = MOTIONS.iter().find(|(each, _)| *each == press) {
         motion(text);
     }
+}
+
+/// Up and Down move a line in the note, and the page keys `page` lines.
+fn paged(text: &mut Text, press: Press<'_>, page: usize) {
     let page = isize::try_from(page).unwrap_or(isize::MAX);
     let lines = [
         (Press::Up, 1),
@@ -633,7 +635,7 @@ mod tests {
         key(&mut editor, Press::Back, &stored);
         key(&mut editor, Press::Right, &stored);
         key(&mut editor, Press::Up, &stored);
-        typed(&mut editor, "\x07!", &stored);
+        typed(&mut editor, "\x07\t!", &stored);
         assert_eq!(draft(&editor), "pix!");
         let step = key(&mut editor, Press::Enter, &stored);
         assert_eq!(step, saves(Some(rename(Some("pix!")))));
@@ -690,6 +692,17 @@ mod tests {
         let change = Change::new(None, None, Some(note)).unwrap();
         assert_eq!(key(&mut editor, Press::Tab, &stored), saves(Some(change)));
         assert_eq!(editor.focus(), Part::Name);
+        // Before any frame a page is one line; Down goes one line too, and
+        // a typed tab is dropped.
+        let stored = values("", None, "a\nb\nc\nd");
+        let mut editor = Editor::open(id(), Part::Note, &stored);
+        key(&mut editor, Press::PageUp, &stored);
+        typed(&mut editor, "1\t", &stored);
+        key(&mut editor, Press::PageUp, &stored);
+        key(&mut editor, Press::PageUp, &stored);
+        key(&mut editor, Press::Down, &stored);
+        typed(&mut editor, "2", &stored);
+        assert_eq!(draft(&editor), "a\nb2\nc1\nd");
     }
 
     /// ANN-05 (pure supplement): a key past the name's 64 characters or
