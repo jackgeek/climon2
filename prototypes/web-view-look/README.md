@@ -1,0 +1,60 @@
+# PROTOTYPE: the rest of the web view's look
+
+Throwaway. It answers one question for
+[Shape the lost-connection bar, the notification switches, the pairing pages and the rest of the web view's look](https://github.com/jackgeek/climon2/issues/1139):
+where the pieces of the web view that were still undrawn sit, and what they
+look like. Nothing here is production code.
+
+One page in the two agreed layouts: the phone layout under 700 px
+([#241](https://github.com/jackgeek/climon2/issues/241), variant B there) and
+the wide layout at or above it
+([#916](https://github.com/jackgeek/climon2/issues/916), variant C there).
+Three variants of the new pieces, switched with `?variant=A`, `B` or `C`, or
+the yellow pill on the right edge:
+
+| Variant | Lost-connection bar | What is marked stale, and how | Notifications, paired browsers, pairing | Pairing page | Machine badge |
+|---|---|---|---|---|---|
+| A | On top, pushing the page down; says when it tries next | Sidebar, header, strip and toasts dimmed | One **Browsers** dialog (a sheet on a phone), like the links dialog | One card, a box per character | Outlined pill |
+| B | At the bottom; on a phone it takes the key row's place | Hatched, each with an `as of` time; a banner over the session | A **Settings** panel from the right with four sections; a fourth tab on a phone | Three numbered steps, one field | Filled chip |
+| C | Floats over the top edge, nothing moves; a frame round the page; says how long it has been lost | Everything grey, with an `as of` time | No panel: a bell in the toolbar, the rest are commands | Looks like the terminal | Tab with a mark |
+
+The pill's **Scenes** puts the page into a state: every close reason of the
+connection, what happens when notifications are turned on, events (a session
+toast, a link toast, a browser paired, the session taken elsewhere), and the
+pages a browser without a credential sees. **Aa** changes the terminal's font
+between the system's, JetBrains Mono and Adwaita Mono (Iosevka's shapes); `ⓘ`
+shows the page's state, with the terminal's size in the chosen font. A tap on
+the pill's label folds it away.
+
+Also drawn, the same in every variant: the links dialog (a table on a wide
+screen, cards on a phone) with its pair, naming and edit forms and the masked
+PIN; the links slot in the wide header and the phone's `○` with its count;
+pairing a browser from a web view (the code, a real QR code of a made-up
+address, the check number); the annotations drawer's grip, Revert and message
+line, and the phone sheet's Done; `Older history is not shown` (session
+`logs`, scrolled to the top); the too-large placeholder (session `dash`); a
+real web app manifest and three icon sketches.
+
+Real: xterm.js 6.0.0 (from `../web-view-mobile/vendor`), the layouts, the
+fonts. Fake: sessions, relays, paired browsers, the connection, the browser's
+permission prompt and its notification (both outlined in yellow dashes), every
+address and code.
+
+## Run
+
+```sh
+python3 -m http.server -d prototypes 8139 --bind 127.0.0.1
+```
+
+Then open `http://127.0.0.1:8139/web-view-look/?variant=A`. For a phone, bind
+an address the phone can reach. `?layout=phone` or `?layout=wide` forces a
+layout whatever the width.
+
+`?state=` opens a page: `pair`, `refused`, `nostart`, `insecure`, `manifest`.
+`?do=` runs steps after load, for screenshots:
+`?variant=B&do=conn:lost30,run:web.browsers`. `?hold` keeps toasts on screen.
+
+## Fonts
+
+`fonts/` holds JetBrains Mono (regular and bold, SIL Open Font License) and
+Adwaita Mono (regular, SIL Open Font License), each with its licence beside it.

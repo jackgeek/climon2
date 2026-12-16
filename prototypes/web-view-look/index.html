@@ -1,0 +1,40 @@
+<!doctype html>
+<!--
+PROTOTYPE, throwaway. Ticket: "Shape the lost-connection bar, the notification switches, the
+pairing pages and the rest of the web view's look" (#1139).
+One page in the two agreed layouts (phone under 700 px, wide at or above it), with three variants
+of the pieces still undrawn: ?variant=A|B|C or the yellow pill on the right edge.
+Real xterm.js 6.0.0 (shared with ../web-view-mobile/vendor); everything else is fake. No persistence.
+Run: python3 -m http.server -d prototypes 8139   then open /web-view-look/   (see README.md)
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="theme-color" content="#14161b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-a-180.png">
+<link rel="icon" href="icons/icon-a.svg">
+<title>climon2</title>
+<link rel="stylesheet" href="../web-view-mobile/vendor/xterm.css">
+<link rel="stylesheet" href="look.css">
+</head>
+<body>
+<!-- The document's own static message. The script removes it when it starts; it is styled inline
+     so that it reads properly even when the stylesheet did not load either. -->
+<div id="static" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:#14161b;color:#d8dae0;font:16px/1.4 system-ui,sans-serif">
+  <div style="font:700 22px ui-monospace,Menlo,Consolas,monospace">climon2</div>
+  <div style="font-size:18px;font-weight:600">climon2 could not start in this browser.</div>
+  <div style="max-width:420px">Clear this site's data in the browser's settings, then reload this page.</div>
+</div>
+<div id="app"></div>
+<div id="page"></div>
+<div id="proto"><button id="pv">◀</button><b id="vl"></b><button id="nx">▶</button><button id="scb" title="Scenes: put the page into a state">Scenes</button><button id="fnt" title="Terminal font">Aa</button><button id="stb" title="Show state">ⓘ</button></div>
+<div id="scen"></div>
+<pre id="state"></pre>
+<div id="err"></div>
+<script src="../web-view-mobile/vendor/xterm.js"></script>
+<script src="../web-view-mobile/vendor/addon-fit.js"></script>
+<script src="look.js"></script>
+</body>
+</html>

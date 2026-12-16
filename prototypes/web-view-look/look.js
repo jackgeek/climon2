@@ -1,0 +1,554 @@
+// PROTOTYPE, throwaway (#1139). See README.md. Everything but xterm.js is fake.
+'use strict';
+window.onerror=(m,s,l,c)=>{const e=document.getElementById('err');e.style.display='block';e.textContent+=`${m} @${l}:${c}\n`};
+const Q=new URLSearchParams(location.search);
+const V=['A','B','C'].includes((Q.get('variant')||'').toUpperCase())?Q.get('variant').toUpperCase():'A';
+const NAMES={A:'Bar on top, one Browsers dialog',B:'Bar at the bottom, a Settings panel',C:'Floating bar and a frame, commands only'};
+const PAGESTATE=Q.get('state')||'';
+document.body.classList.add('v'+V);
+const $=h=>{const t=document.createElement('template');t.innerHTML=h.trim();return t.content.firstChild};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const app=document.getElementById('app'),page=document.getElementById('page');
+
+// ---------------------------------------------------------------- fake data
+const E='\x1b',C=(n,s)=>`${E}[${n}m${s}${E}[0m`;
+const log=Array.from({length:240},(_,i)=>`${C(90,'12:0'+(i%10)+':'+String(i%60).padStart(2,'0'))} ${i%17==0?C(33,'WARN'):C(32,'INFO')} request ${1000+i} handled in ${(i*7)%93}ms`).join('\r\n');
+const S=[
+ {name:'api',colour:'cyan',title:'vim notes.txt',status:'Running',ctl:true,note:'Deploys from main.\nAsk Sam before killing it.',buf:`$ ls\r\n${C(34,'src')}  ${C(34,'docs')}  Cargo.toml  README.md\r\n$ cargo build\r\n   ${C(32,'Compiling')} climon2-web v0.1.0\r\n    ${C(32,'Finished')} dev profile in 4.2s\r\n$ `},
+ {name:'',colour:'',title:'cargo test --workspace',status:'Running',ctl:true,note:'',buf:`   ${C(32,'Compiling')} climon2-vt v0.1.0\r\n     ${C(32,'Running')} unittests src/lib.rs\r\n\r\nrunning 412 tests\r\n`+'.'.repeat(60)+'\r\n'},
+ {name:'web',colour:'magenta',title:'npm run dev',status:'Running',ctl:true,machine:'laptop',note:'Port 5173.',buf:`  ${C(35,'VITE')} v6.0.1  ready in 212 ms\r\n\r\n  ➜  Local:   http://localhost:5173/\r\n`},
+ {name:'logs',colour:'yellow',title:'tail -f server.log',status:'Idle',ctl:true,cut:true,note:'Long scrollback: scroll to the top to see the cut.',buf:log+'\r\n'},
+ {name:'deploy',colour:'green',title:'./deploy.sh staging',status:'Succeeded',ctl:false,final:true,note:'',buf:`Uploading… done\r\nMigrating… done\r\n${C(32,'Deployed staging in 48s')}\r\n`},
+ {name:'',colour:'',title:'make all',status:'Link lost',ctl:false,machine:'buildbox',down:true,note:'',buf:`$ make all\r\ncc -O2 -c main.c\r\ncc -O2 -c vt.c\r\n`},
+ {name:'dash',colour:'blue',title:'btop',status:'Running',ctl:true,tooLarge:true,note:'',buf:''},
+];
+const RELAYS=[
+ {name:'buildbox',state:'Link lost',version:'0.9.0',addr:'10.0.0.7:7222',last:'2026-12-16',fp:'5f2c 91ab 0d3e 77c4',paired:'2026-11-30',reason:'the relay stopped answering',next:'dialling again in 12 s'},
+ {name:'laptop',state:'Linked',version:'0.9.1',addr:'laptop.lan:7222',last:'2026-12-16',fp:'91d0 4be2 77aa 0c15',paired:'2026-12-03'},
+ {name:'yak',state:'Disconnected',version:'-',addr:'yak.lan:7222',last:'2026-12-10',fp:'c3a1 5e08 b9f2 6d47',paired:'2026-11-12',reason:'disconnected here',next:'Reconnect dials it again'},
+];
+const ADDRS=['https://k3x9q2-7280.euw.devtunnels.ms','http://localhost:7280'];
+const BROWSERS=[
+ {id:'5f2c91ab',name:'Chrome on Linux',me:true,paired:'2026-12-02',views:2,since:'11:52',addr:ADDRS[0],notif:'off'},
+ {id:'0d3e77c4',name:'Safari on iPhone, Home Screen',paired:'2026-12-09',views:1,since:'12:04',addr:ADDRS[0],notif:'on'},
+ {id:'a91b3c02',name:'Edge on Windows',paired:'2026-11-20',views:0,lastUsed:'2026-12-04',addr:ADDRS[0],notif:'broken'},
+ {id:'77e0b5d1',name:'Firefox on Linux',paired:'2026-12-01',views:0,lastUsed:'2026-12-15',addr:ADDRS[1],notif:'off'},
+];
+const PASSKEYS=[{name:'iCloud Keychain',added:'2026-12-09',used:'2026-12-12'}];
+const COLOURS=['','red','green','yellow','blue','magenta','cyan','white','bred','bgreen','byellow','bblue','bmagenta','bcyan','bwhite'];
+const FONTS=[['System','ui-monospace,Menlo,Consolas,monospace'],['JetBrains Mono','"JetBrains Mono",monospace'],['Adwaita Mono','"Adwaita Mono",monospace']];
+
+const forced=Q.get('layout');
+const isWide=()=>forced?forced=='wide':innerWidth>=700;
+const st={sel:0,mode:'Direct',mods:{Ctrl:0,Alt:0,Shift:0},prefix:false,ov:null,ovKey:null,last:'',rail:false,hidden:false,bell:false,
+ font:isWide()?13:12,fontI:+(Q.get('font')||0)%3,scrolled:false,ann:null,annMsg:'',
+ conn:'ok',gone:false,lostFor:0,nextIn:1,attempt:0,trying:false,asof:'',barNote:'',
+ nf:{on:false,hide:false,scene:'allow',msg:''},touch:matchMedia('(pointer: coarse) and (hover: none)').matches||Q.has('touch')};
+const cur=()=>S[st.sel];
+const clock=()=>new Date().toTimeString().slice(0,8);
+const stClass=s=>'st-'+(s.down?'Link':s.status.split(' ')[0]);
+const badge=m=>m?`<span class="badge"><bdi>${esc(m)}</bdi></span>`:'';
+const colVar=c=>c?`var(--${c})`:'var(--line)';
+const labVar=c=>c?`var(--${c})`:'var(--fg)';
+const labelHtml=s=>`${badge(s.machine)}${s.name?`<bdi style="color:${labVar(s.colour)}">${esc(s.name)}</bdi> • `:''}<bdi class="t">${esc(s.title)}</bdi>`;
+const labelText=s=>`${s.machine?s.machine+': ':''}${s.name?s.name+' • ':''}${s.title}`;
+const live=s=>!s.final&&!s.down&&!s.tooLarge;
+const ctlText=s=>!live(s)?(s.down||s.final?'History':''):st.scrolled?'History':s.ctl?'Controlling':'Not controlling';
+const stl=s=>`<span class="stl ${stClass(s)}">${esc(s.status)}</span>`;
+const downRelays=()=>RELAYS.filter(r=>r.state!='Linked'&&r.state!='Disconnected');
+const lost=()=>st.conn!='ok';
+
+// ---------------------------------------------------------------- skeleton
+app.innerHTML=`<div id="bar"></div><div id="main"><div id="side"></div><div id="col"><div id="top"></div>
+ <div class="termwrap"><div id="term"></div><div id="toasts"></div><button class="chip" hidden>Copy selection</button></div>
+ <div id="drawer"></div><div id="strip"></div><div id="keyrow"></div></div><div class="gone"></div></div>
+ <textarea id="cap" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"></textarea>`;
+const el=id=>document.getElementById(id);
+const bar=el('bar'),side=el('side'),top_=el('top'),strip=el('strip'),keyrow=el('keyrow'),drawer=el('drawer'),tw=app.querySelector('.termwrap'),cap=el('cap');
+function applyLayout(){const w=isWide(),b=document.body.classList;const ch=b.contains('wide')!=w||!(b.contains('wide')||b.contains('phone'));
+  b.toggle('wide',w);b.toggle('phone',!w);b.toggle('forcephone',forced=='phone');b.toggle('touch',st.touch);return ch}
+
+// ---------------------------------------------------------------- terminal
+const term=new Terminal({fontSize:st.font,fontFamily:FONTS[st.fontI][1],scrollback:2000,cursorBlink:true,disableStdin:true,theme:{background:'#14161b',foreground:'#d8dae0'}});
+const fit=new FitAddon.FitAddon();term.loadAddon(fit);
+function show(){term.reset();st.scrolled=false;term.write(cur().buf,()=>{term.scrollToBottom();render()})}
+function fakeShell(s,data){
+  const nm={'[A':'Up','[B':'Down','[C':'Right','[D':'Left','[H':'Home','[F':'End','[5~':'PgUp','[6~':'PgDn','[3~':'Del','[Z':'Shift+Tab'};let out='';
+  for(const t of data.match(/\x1b\[[0-9;]*[A-Za-z~]|\x1b[^\x1b]|[\s\S]/g)||[]){
+    if(t=='\r')out+='\r\n$ ';else if(t=='\x7f')out+='\b \b';else if(t=='\t')out+=C(36,'⟨Tab⟩');else if(t=='\x1b')out+=C(36,'⟨Esc⟩');
+    else if(t[0]=='\x1b'&&t[1]=='[')out+=C(36,'⟨'+(nm[t.slice(1)]||'ESC'+t.slice(1))+'⟩');
+    else if(t[0]=='\x1b')out+=C(36,'⟨Alt+'+t[1]+'⟩');
+    else if(t.charCodeAt(0)<32)out+=C(33,'^'+String.fromCharCode(t.charCodeAt(0)+64));else out+=t}
+  s.buf+=out;term.write(out);term.scrollToBottom();st.scrolled=false}
+function sendBytes(b){const s=cur();
+  if(lost()){flashBar();return}                       // input during a lost connection is discarded, never queued
+  st.last=JSON.stringify(b);if(s.ctl&&live(s))fakeShell(s,b);render()}
+term.onScroll(()=>{const b=term.buffer.active,sc=b.viewportY<b.baseY;if(sc!=st.scrolled||b.viewportY==0){st.scrolled=sc;renderTermExtras();renderTop();renderStrip()}});
+term.onSelectionChange(()=>{tw.querySelector('.chip').hidden=!term.hasSelection()});
+tw.querySelector('.chip').onclick=()=>{const t=term.getSelection();navigator.clipboard&&navigator.clipboard.writeText(t).catch(()=>{});term.clearSelection();toast({html:`Copied ${t.length} characters`})};
+{let y=null,acc=0;   // one finger scrolls the scrollback
+ tw.addEventListener('touchstart',e=>{y=e.touches[0].clientY;acc=0},{passive:true});
+ tw.addEventListener('touchmove',e=>{if(y==null)return;const ny=e.touches[0].clientY;acc+=y-ny;y=ny;const n=Math.trunc(acc/15);if(n){acc-=n*15;term.scrollLines(n)}},{passive:true})}
+tw.addEventListener('click',e=>{if(!st.ov&&!e.target.closest('button'))focusInput()});
+const focusInput=()=>{if(!isWide()||st.touch)cap.focus()};
+cap.value=' ';
+cap.addEventListener('input',()=>{const v=cap.value;cap.value=' ';if(v.length<1)return press('Bksp',takeMods());typed(v.slice(1))});
+function typed(str){if(st.ov)return;if((st.mods.Ctrl||st.mods.Alt||st.prefix)&&[...str].length==1){press(str,takeMods());return render()}sendBytes(str.replace(/\n/g,'\r'))}
+
+// ---------------------------------------------------------------- keys and routing
+const SPECIAL={Esc:'\x1b',Tab:'\t',Enter:'\r',Bksp:'\x7f',Up:'A',Down:'B',Right:'C',Left:'D',Home:'H',End:'F',PgUp:'5~',PgDn:'6~',Del:'3~'};
+function bytes(k,m){
+  if(k in SPECIAL){const v=SPECIAL[k];if(v.length==1&&v<' '||v=='\x7f')return (m.Alt?E:'')+v;
+    const mod=1+(m.Shift?1:0)+(m.Alt?2:0)+(m.Ctrl?4:0);if(v.endsWith('~'))return E+'['+v[0]+(mod>1?';'+mod:'')+'~';return E+'['+(mod>1?'1;'+mod:'')+v}
+  let c=k;if(m.Ctrl)c=String.fromCharCode(k.toUpperCase().charCodeAt(0)&31);return (m.Alt?E:'')+c}
+const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.large','Alt+Down':'sessions.next','Alt+Up':'sessions.previous','Ctrl+Y':'clipboard.copy'};
+const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',H:'drawers.toggle','?':'keys.list',L:'links.open'};
+const PFX='Ctrl+]';
+const keyId=(k,m)=>(m.Ctrl?'Ctrl+':'')+(m.Alt?'Alt+':'')+(k.length==1?k.toUpperCase():k);
+function keysFor(id){const d=Object.keys(DIRECT).filter(k=>DIRECT[k]==id),p=Object.keys(PREFIX).filter(k=>PREFIX[k]==id).map(k=>PFX+' then '+k);
+  if(id=='session.take_control')return 'T';if(id.startsWith('links.')&&id!='links.open')return {pair:'P',edit:'E',disconnect:'D',reconnect:'R',forget:'Delete'}[id.slice(6)]+' in the dialog';
+  return (st.mode=='Direct'?d.concat(p):p.concat(d.map(k=>PFX+' then '+k)))[0]||''}
+function press(k,m){m=m||{};const id=keyId(k,m);
+  if(st.prefix){st.prefix=false;if(id==PFX)return sendBytes('\x1d');if(PREFIX[id])return run(PREFIX[id]);
+    if(DIRECT[id])return st.mode=='Direct'?sendBytes(bytes(k,m)):run(DIRECT[id]);return sendBytes('\x1d'+bytes(k,m))}
+  if(id==PFX){st.prefix=true;return render()}
+  if(st.mode=='Direct'&&DIRECT[id])return run(DIRECT[id]);
+  const s=cur();if(live(s)&&!s.ctl&&id=='T')return run('session.take_control');
+  sendBytes(bytes(k,m))}
+function takeMods(e){const m={Ctrl:!!st.mods.Ctrl||!!(e&&e.ctrlKey),Alt:!!st.mods.Alt||!!(e&&e.altKey),Shift:!!st.mods.Shift};for(const n in st.mods)if(st.mods[n]==1)st.mods[n]=0;return m}
+const KEYNAMES={Escape:'Esc',ArrowUp:'Up',ArrowDown:'Down',ArrowLeft:'Left',ArrowRight:'Right',Backspace:'Bksp',PageUp:'PgUp',PageDown:'PgDn',Delete:'Del',Enter:'Enter',Tab:'Tab',Home:'Home',End:'End'};
+const keyName=e=>e.key.length==1?e.key:KEYNAMES[e.key]||null;
+document.addEventListener('keydown',e=>{
+  if(e.metaKey||document.body.classList.contains('page'))return;
+  const t=e.target,k=keyName(e),inField=t&&/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)&&t!=cap;
+  if(!k)return;
+  if(document.getElementById('back2')){if(k=='Esc'){e.preventDefault();closeConfirm()}return}
+  if(st.ov){if(st.ovKey&&st.ovKey(e,k,inField)){e.preventDefault();return}
+    if(k=='Esc'){e.preventDefault();act('ov.esc')}return}
+  if(inField){if(k=='Esc'){e.preventDefault();t.blur();if(st.ann)closeDrawer()}return}
+  if(e.ctrlKey&&k.toLowerCase()=='v')return;
+  e.preventDefault();press(k,takeMods(e));render()},true);
+document.addEventListener('paste',e=>{if(st.ov||e.target!=document.body&&e.target!=cap)return;const t=e.clipboardData.getData('text');if(t){e.preventDefault();sendBytes(t.replace(/\n/g,'\r'))}});
+
+// ---------------------------------------------------------------- commands
+const CMDS=[
+ ['palette','Command palette'],['mode.direct','Direct keys mode'],['mode.prefixed','Prefixed keys mode'],
+ ['sessions.focus','Open sessions drawer'],['sessions.large','Open sessions list'],['sessions.next','Next session'],['sessions.previous','Previous session'],
+ ['attention.jump','Jump to session needing attention'],['clipboard.copy','Copy session clipboard'],
+ ['session.take_control','Take control'],['session.delete','Delete session'],['session.annotations','Edit annotations'],
+ ['drawers.toggle','Hide all drawers'],['chrome.toggle','Toggle chrome'],['bell.toggle','Toggle bell'],['keys.list','Key bindings'],
+ ['links.open','Monitor links'],['links.pair','Pair relay'],['links.edit','Edit relay'],['links.disconnect','Disconnect relay'],['links.reconnect','Reconnect relay'],['links.forget','Forget relay'],
+ ['exit','Exit the monitor'],
+ ['web.composer','Compose text (web view)'],['web.select','Select and copy (web view)'],['web.font+','Larger font (web view)'],['web.font-','Smaller font (web view)'],
+ ['web.browsers','Paired browsers (web view)'],['web.pair','Pair a browser (web view)'],['web.notifications','Notifications (web view)'],['web.passkey','Add a passkey (web view)'],['web.forget','Forget this browser (web view)'],
+];
+const cmdName=id=>(CMDS.find(c=>c[0]==id)||[])[1];
+const OFFLINE_OK=['palette','keys.list','web.composer','web.font+','web.font-','session.annotations','drawers.toggle'];
+function unavailable(id){const s=cur();
+  if(id=='chrome.toggle')return 'A web view has no chrome to switch';
+  if(id=='exit')return 'A web view cannot stop the web monitor';
+  if(id=='drawers.toggle'&&!isWide())return 'Wide screens only';
+  if(lost()&&!OFFLINE_OK.includes(id))return 'Not connected';
+  if(id=='session.take_control'&&(s.ctl||!live(s)))return 'Not on the placeholder';
+  if(id.startsWith('links.')&&id!='links.open'&&!(st.ov&&st.ov.kind=='links'))return 'Open the links dialog first';
+  return ''}
+function run(id){
+  if(unavailable(id)){toast({html:esc(unavailable(id))});return}
+  const n=S.length;
+  switch(id){
+   case 'palette':return openOv('palette');
+   case 'mode.direct':st.mode='Direct';break;case 'mode.prefixed':st.mode='Prefixed';break;
+   case 'sessions.focus':if(isWide()){st.rail=!st.rail;break}return openOv('large');
+   case 'sessions.large':return openOv('large');
+   case 'sessions.next':return switchTo((st.sel+1)%n);case 'sessions.previous':return switchTo((st.sel+n-1)%n);
+   case 'attention.jump':{const i=S.findIndex(s=>s.status=='Needs attention');if(i<0){toast({html:'No sessions need attention'});break}S[i].status='Running';return switchTo(i)}
+   case 'clipboard.copy':toast({html:'Copied 42 characters from '+esc(cur().name||cur().title)});break;
+   case 'session.take_control':cur().ctl=true;break;
+   case 'session.delete':{const s=cur();return confirmBox('Delete session?',`${labelHtml(s)}<div class="sub">Terminates the program and removes the session.</div>`,'Delete',()=>{S.splice(S.indexOf(s),1);st.sel=Math.min(st.sel,S.length-1);show()})}
+   case 'session.annotations':return openAnn(st.sel);
+   case 'drawers.toggle':st.hidden=!st.hidden;break;
+   case 'bell.toggle':st.bell=!st.bell;toast({html:st.bell?'Bell on':'Bell off'});break;
+   case 'keys.list':return openOv('keys');
+   case 'links.open':return openOv('links');
+   case 'links.pair':return act('link.pair');case 'links.edit':return act('link.edit');case 'links.disconnect':return act('link.disc');case 'links.reconnect':return act('link.reco');case 'links.forget':return act('link.forget');
+   case 'web.composer':return openOv('composer');case 'web.select':return openOv('copybox');
+   case 'web.font+':st.font=Math.min(40,st.font+1);term.options.fontSize=st.font;break;
+   case 'web.font-':st.font=Math.max(8,st.font-1);term.options.fontSize=st.font;break;
+   case 'web.browsers':return openBrowsers(V=='B'?'browsers':'');
+   case 'web.notifications':return V=='C'?openOv('notif',{cls:'pop',clear:true}):openBrowsers(V=='B'?'notif':'');
+   case 'web.pair':return openOv('pair');
+   case 'web.passkey':return act('pk.add');case 'web.forget':return act('br.forget');
+  }
+  render()}
+function switchTo(i){if(lost())return;closeOv(true);st.sel=i;const s=S[i];if(live(s))s.ctl=true;if(s.status=='Needs attention')s.status='Running';   // an explicit choice takes control
+  if(st.ann&&isWide()){st.ann.i=i;drawDrawer()}show()}
+
+// ---------------------------------------------------------------- overlays
+let ovEl=null,backEl=null;
+function closeOv(quiet){if(ovEl)ovEl.remove();if(backEl)backEl.remove();ovEl=backEl=null;st.ov=null;st.ovKey=null;if(!quiet){render();focusInput()}}
+function openOv(kind,opt){closeOv(true);st.ov={kind,opt:Object.assign({f:{}},opt||{})};drawOv()}
+function drawOv(){if(!st.ov)return;const {kind,opt}=st.ov;if(ovEl)ovEl.remove();if(backEl)backEl.remove();st.ovKey=null;opt.lock=false;
+  backEl=$('<div id="back"></div>');if(opt.clear)backEl.style.background='none';
+  ovEl=BUILD[kind](opt);ovEl.classList.add('ov',kind);if(opt.cls)ovEl.classList.add(...opt.cls.split(' '));
+  backEl.onmousedown=e=>{e.preventDefault();if(!opt.lock)closeOv()};        // web view rule: a tap outside closes; a form does not close
+  ovEl.style.setProperty('--sc',colVar(cur()&&cur().colour));app.append(backEl,ovEl);render();
+  const f=ovEl.querySelector('[data-focus]');if(f&&(isWide()||f.dataset.focus=='always'))f.focus()}
+const wrap=h=>$(`<div>${h}</div>`);
+const hubTabs=on=>isWide()?'':`<div class="tabs">${[['large','Sessions'],['palette','Commands'],['keys','Keys']].concat(V=='B'?[['browsers','Browser']]:[]).map(([k,l])=>`<button class="${k==on?'on':''}" data-ov="${k}">${l}</button>`).join('')}</div>`;
+function listOv(html,items,rowHtml,onPick,onMove){
+  const e=wrap(html),q=e.querySelector('.q'),list=e.querySelector('.list');let idx=0,shown=[];
+  const fill=()=>{const w=q.value.toLowerCase();shown=items().filter(x=>x.text.toLowerCase().includes(w));idx=Math.min(idx,Math.max(0,shown.length-1));
+    list.innerHTML=shown.map((x,i)=>rowHtml(x,i==idx&&isWide(),i)).join('');const h=list.querySelector('.hi');if(h)h.scrollIntoView({block:'nearest'});if(onMove&&shown[idx])onMove(shown[idx],e)};
+  q.oninput=()=>{idx=0;fill()};
+  list.onclick=ev=>{const r=ev.target.closest('[data-i]');if(r)onPick(shown[+r.dataset.i],ev)};
+  st.ovKey=(ev,k)=>{if(k=='Down'){idx=Math.min(shown.length-1,idx+1);fill();return true}if(k=='Up'){idx=Math.max(0,idx-1);fill();return true}
+    if(k=='Enter'){if(shown[idx])onPick(shown[idx],ev);return true}return false};
+  setTimeout(fill);return e}
+const linksSlot=()=>{const d=downRelays();return RELAYS.length?`${RELAYS.map(r=>r.state=='Linked'?'●':'○').join('')}${d.length?` <bdi>${esc(d[0].name)}</bdi>${d.length>1?' +'+(d.length-1):''}`:''}`:''};
+const BUILD={
+ palette(){return listOv(`${hubTabs('palette')}<input class="q" data-focus placeholder="Type a command" autocomplete="off" spellcheck="false"><div class="list"></div>`,
+   ()=>CMDS.map(c=>({id:c[0],text:c[1]})),
+   (x,hi,i)=>`<div class="it ${hi?'hi':''} ${unavailable(x.id)?'un':''}" data-i="${i}"><span>${esc(x.text)}${x.id=='bell.toggle'?` (${st.bell?'on':'off'})`:''}</span><span class="kk">${esc(unavailable(x.id)||keysFor(x.id))}</span></div>`,
+   x=>{if(unavailable(x.id))return;if(!x.id.startsWith('links.')||x.id=='links.open')closeOv(true);run(x.id);render()})},
+ large(){const w=isWide();
+   return listOv(`${hubTabs('large')}${w?'<h3>Sessions <span class="stale">as of '+st.asof+'</span></h3>':''}<input class="q" data-focus placeholder="Search sessions" autocomplete="off" spellcheck="false"><div class="split"><div class="list"></div>${w?'<div class="pane"></div>':''}</div>${RELAYS.length?`<div class="foot" data-run="links.open">links ${linksSlot()}</div>`:''}`,
+   ()=>S.map((s,i)=>({i,s,text:s.status+' '+labelText(s)})),
+   (x,hi,i)=>`<div class="it ${hi?'hi':''}" data-i="${i}" style="border-left:3px solid ${x.i==st.sel?colVar(x.s.colour||'magenta'):'transparent'}"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${stl(x.s)} &nbsp;${labelHtml(x.s)}</span>${w?'':'<button class="kk" data-more style="padding:4px 10px">⋯</button>'}</div>`,
+   (x,ev)=>{if(ev.target&&ev.target.dataset&&'more' in ev.target.dataset){closeOv(true);return openAnn(x.i)}switchTo(x.i)},
+   (x,e)=>{const p=e.querySelector('.pane');if(p)p.innerHTML=`<b style="color:${labVar(x.s.colour)}">${x.s.name?esc(x.s.name):'<i>Unnamed</i>'}</b>\n\n${x.s.note?esc(x.s.note):'<i>No note</i>'}`})},
+ keys(){return wrap(`${hubTabs('keys')}<h3>Key bindings<button class="x" data-act="ov.close">✕</button></h3><div class="mline" style="color:inherit">${st.touch?'View only on a touch device.':'Browser keys · prefix '+PFX+'. (Changing a key is in the #916 prototype.)'}</div><div class="list">${CMDS.filter(c=>!c[0].startsWith('web.')).map(c=>`<div class="it"><span>${esc(c[1])}</span><span class="kk">${esc(keysFor(c[0])||'—')}</span></div>`).join('')}</div>`)},
+ ann(o){const s=S[o.i];return wrap(`<h3><span class="dim">annotations</span> <span style="color:${labVar(s.colour)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${labelHtml(s)}</span></h3>${annForm(o.i)}<div class="btns"><button class="btn pri" data-act="ov.close">Done</button></div>`)},
+ composer(o){const e=wrap(`<h3>Compose<button class="x" data-act="ov.close">✕</button></h3><textarea class="fill" data-focus="always" data-f="text" placeholder="Text to insert, without a trailing Enter" autocomplete="off" spellcheck="false">${esc(st.draft||'')}</textarea>
+   ${lost()?'<div class="mline">Not connected. The text is kept; Insert works again once connected.</div>':''}
+   <div class="btns"><button class="btn" disabled>◀ Back</button><button class="btn" disabled>Forward ▶</button><span class="sp"></span><button class="btn" data-act="comp.cancel">Cancel</button><button class="btn pri needs-conn" data-act="comp.insert">Insert</button></div>`);
+   e.querySelector('textarea').oninput=ev=>{st.draft=ev.target.value};return e},
+ copybox(){const b=term.buffer.active,lines=[];for(let i=0;i<b.length;i++)lines.push(b.getLine(i).translateToString(true));
+   const e=wrap(`<h3>Select and copy<button class="x" data-act="ov.close">✕</button></h3>${cur().cut?'<div class="mline" style="color:inherit">Older history is not shown.</div>':''}<textarea class="fill" readonly></textarea><div class="btns"><label class="dim"><input type="checkbox" checked> Strip decorations</label><span class="sp"></span><button class="btn" data-act="ov.close">Close</button><button class="btn pri" data-act="copy.copy">Copy</button></div>`);
+   const ta=e.querySelector('textarea');ta.value=lines.join('\n').trimEnd();setTimeout(()=>ta.scrollTop=ta.scrollHeight);return e},
+ links(o){return buildLinks(o)},
+ browsers(o){return buildBrowsers(o)},
+ notif(){return wrap(`<h3>Notifications<button class="x" data-act="ov.close">✕</button></h3><div class="list">${notifRows()}</div>`)},
+ pair(o){return buildPair(o)},
+};
+function confirmBox(title,html,yes,fn){closeConfirm();
+  const b=$('<div id="back2"></div>'),c=$(`<div class="ov confirm" id="conf"><b>${esc(title)}</b><div>${html}</div><div class="btns" style="padding:0"><button class="btn" id="cno">Cancel</button><button class="btn danger" id="cyes">${esc(yes)}</button></div></div>`);
+  b.onmousedown=e=>{e.preventDefault();closeConfirm()};app.append(b,c);el('cno').onclick=closeConfirm;el('cyes').onclick=()=>{closeConfirm();fn()};el('cno').focus()}
+function closeConfirm(){['back2','conf'].forEach(i=>{const e=el(i);if(e)e.remove()})}
+
+// ---------------------------------------------------------------- annotations: a drawer (wide), a sheet (phone)
+function annForm(i){const s=S[i];
+  return `<div class="annf"><label>Name</label><div class="f"><input data-ann="name" data-i="${i}" maxlength="64" value="${esc(s.name)}" style="width:100%" autocomplete="off" autocapitalize="off" spellcheck="false"></div><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button>
+   <label>Colour</label><div class="f swt">${COLOURS.map(c=>`<button data-act="ann.colour" data-c="${c}" data-i="${i}" title="${c||'none'}" class="${c==s.colour?'on':''}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':'∅'}</button>`).join('')}</div><span class="dim" style="padding-top:4px">${s.colour||'none'}</span>
+   <label>Note</label><div class="f" style="height:100%"><textarea data-ann="note" data-i="${i}" style="width:100%" autocomplete="off" spellcheck="false">${esc(st.annDraft&&st.annDraft.i==i&&st.annDraft.note!=null?st.annDraft.note:s.note)}</textarea></div><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div>
+   <div class="mline">${esc(st.annMsg)}</div>`}
+function openAnn(i){st.annMsg='';if(isWide()){st.ann={i};drawDrawer();render();const f=drawer.querySelector('input');if(f)f.focus()}else openOv('ann',{i})}
+function drawDrawer(){if(!st.ann){drawer.className='';drawer.innerHTML='';return}const s=S[st.ann.i];drawer.className='open';drawer.style.setProperty('--sc',colVar(s.colour));
+  drawer.innerHTML=`<div class="grip" title="Drag to change the height"></div><div class="annh"><span class="dim">annotations</span><span style="color:${labVar(s.colour)};font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${labelHtml(s)}</span><button class="x" data-act="ann.close" title="Close (Esc)">✕</button></div>${annForm(st.ann.i)}`}
+function closeDrawer(){st.ann=null;drawDrawer();render()}
+app.addEventListener('focusout',e=>{const t=e.target;if(!t.dataset||!t.dataset.ann)return;const s=S[+t.dataset.i],k=t.dataset.ann;if(!s||t.value==s[k])return;
+  if(lost()){st.annDraft={i:+t.dataset.i,[k]:t.value};st.annMsg=(k=='name'?'Name':'Note')+': Not saved'}else{s[k]=t.value;st.annMsg='';st.annDraft=null}
+  const m=(t.closest('#drawer')||ovEl||app).querySelector('.mline');if(m)m.textContent=st.annMsg;render()});
+drawer.addEventListener('mousedown',e=>{if(!e.target.classList.contains('grip'))return;e.preventDefault();
+  const mv=ev=>{const r=el('col').getBoundingClientRect();drawer.style.height=Math.max(170,Math.min(r.height/2,r.bottom-ev.clientY-(keyrow.offsetHeight||0)))+'px'};
+  const up=()=>{removeEventListener('mousemove',mv);removeEventListener('mouseup',up);render()};addEventListener('mousemove',mv);addEventListener('mouseup',up)});
+
+// ---------------------------------------------------------------- links dialog
+function buildLinks(o){o.hi=Math.min(o.hi||0,Math.max(0,RELAYS.length-1));const r=RELAYS[o.hi],w=isWide(),f=o.f;
+  const head=`<h3>links<button class="x" data-act="ov.close">✕</button></h3>`,msg=o.msg?`<div class="mline">${esc(o.msg)}</div>`:'';
+  if(o.form=='pair'){o.lock=true;return wrap(`${head}<div class="form">
+     ${o.again?`<span class="dim">Relay</span><b><bdi>${esc(r.name)}</bdi></b>`:`<label>Address</label><input data-f="addr" data-focus value="${esc(f.addr||'')}" placeholder="host:port" autocomplete="off" autocapitalize="off" spellcheck="false">`}
+     <label>PIN</label><input class="pin" data-f="pin" ${o.again?'data-focus':''} value="${esc(f.pin||'')}" inputmode="numeric" maxlength="10" placeholder="8 digits" autocomplete="off" data-1p-ignore data-lpignore="true" spellcheck="false">
+     <div class="note">The PIN travels over the transport you reach this page through, so its provider can see it. To keep it from them, pair from a terminal on the serving machine.</div></div>${msg}
+     <div class="btns"><button class="btn" data-act="link.back">Cancel</button><button class="btn pri" data-act="link.submit">Pair</button></div>`)}
+  if(o.form=='wait'){o.lock=true;return wrap(`${head}<div class="wait"><span class="spin"></span>Pairing with <bdi>${esc(f.addr||r.addr)}</bdi>…</div>`)}
+  if(o.form=='name'){o.lock=true;return wrap(`${head}<div class="form"><span class="dim">Paired</span><div>Compare this fingerprint with the relay's screen: <code>${esc(r.fp)}</code></div>
+     <label>Name</label><input data-f="name" data-focus value="${esc(f.name??r.name)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>${msg}<div class="btns"><button class="btn pri" data-act="link.keep">Keep name</button></div>`)}
+  if(o.form=='edit'){o.lock=true;return wrap(`${head}<div class="form"><label>Name</label><input data-f="name" data-focus value="${esc(f.name??r.name)}" autocomplete="off" autocapitalize="off" spellcheck="false"><label>Address</label><input data-f="addr" value="${esc(f.addr??r.addr)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div>${msg}
+     <div class="btns"><button class="btn" data-act="link.back">Cancel</button><button class="btn pri" data-act="link.save">Save</button></div>`)}
+  if(!RELAYS.length)return wrap(`${head}<div class="pad">A relay is a program on another machine that offers that machine's sessions to this monitor. Run <code>c2 relay</code> on the other machine and press <code>p</code> there to get a PIN.</div><div class="btns"><button class="btn pri" data-act="link.pair">Pair a relay</button></div>`);
+  const dis=r.state=='Disconnected',detail=x=>`Fingerprint <code>${esc(x.fp)}</code> · paired ${x.paired}${x.state!='Linked'?` · <bdi>${esc(x.reason||'')}</bdi>; ${esc(x.next||'')}`:''}`;
+  const cmds=(x,keys)=>`<button class="btn" data-act="link.edit">${keys?'<kbd>E</kbd>':''}Edit</button>${x.state=='Disconnected'?`<button class="btn" data-act="link.reco">${keys?'<kbd>R</kbd>':''}Reconnect</button>`:`<button class="btn" data-act="link.disc">${keys?'<kbd>D</kbd>':''}Disconnect</button>`}<button class="btn danger" data-act="link.forget">${keys?'<kbd>Del</kbd>':''}Forget</button>`;
+  st.ovKey=(e,k,inField)=>{if(inField)return false;const n=RELAYS.length;
+    if(k=='Down'){o.hi=Math.min(n-1,o.hi+1);drawOv();return true}if(k=='Up'){o.hi=Math.max(0,o.hi-1);drawOv();return true}
+    const a={p:'link.pair',e:'link.edit',d:dis?'':'link.disc',r:dis?'link.reco':'',Del:'link.forget'}[k.length==1?k.toLowerCase():k];if(a){act(a);return true}return false};
+  if(w)return wrap(`${head}<div class="list"><table class="tbl"><thead><tr><th>NAME</th><th>STATE</th><th>VERSION</th><th>ADDRESS</th><th>LAST LINKED</th></tr></thead><tbody>
+     ${RELAYS.map((x,i)=>`<tr class="${i==o.hi?'hi':''}" data-act="link.hi" data-i="${i}"><td><bdi>${esc(x.name)}</bdi></td><td class="keep"><span class="st-${x.state.split(' ')[0]}">${esc(x.state)}</span></td><td><bdi>${esc(x.version)}</bdi></td><td><bdi>${esc(x.addr)}</bdi></td><td>${x.last}</td></tr>`).join('')}</tbody></table></div>
+     <div class="detail">${detail(r)}</div>${msg}<div class="btns left"><button class="btn" data-act="link.pair"><kbd>P</kbd>Pair</button>${cmds(r,true)}<span class="sp"></span><button class="btn" data-act="ov.close"><kbd>Esc</kbd>Close</button></div>`);
+  return wrap(`${head}<div class="list">${RELAYS.map((x,i)=>`<div class="card"><div class="ch" data-act="link.open" data-i="${i}"><b><bdi>${esc(x.name)}</bdi></b><span class="sp"></span><span class="st-${x.state.split(' ')[0]}">${x.state=='Linked'?'● ':'○ '}${esc(x.state)}</span></div>
+     ${o.open==i?`<div class="cb"><div class="kv"><span>Version</span><bdi>${esc(x.version)}</bdi><span>Address</span><bdi>${esc(x.addr)}</bdi><span>Last linked</span><span>${x.last}</span><span>Fingerprint</span><code>${esc(x.fp)}</code><span>Paired</span><span>${x.paired}</span>${x.state!='Linked'?`<span>Why</span><bdi>${esc(x.reason||'')}</bdi><span>Next</span><span>${esc(x.next||'')}</span>`:''}</div><div class="btns left">${cmds(x,false)}</div></div>`:''}</div>`).join('')}</div>${msg}
+     <div class="btns"><button class="btn pri" data-act="link.pair" style="flex:1">Pair a relay</button></div>`)}
+
+// ---------------------------------------------------------------- notifications and paired browsers
+const me=()=>BROWSERS.find(b=>b.me);
+function notifRows(){const n=st.nf;
+  if(n.scene=='iphone')return `<div class="nmsg">On an iPhone, notifications need climon2 on the Home Screen. In Safari tap Share, then Add to Home Screen, open climon2 from there and pair it.</div>`;
+  if(n.scene=='featureoff')return `<div class="nmsg">Notifications are turned off on the serving machine.</div>`;
+  return `<div class="swrow"><div><b>Notifications</b><div class="sub">When a session needs attention or finishes, and when a browser is paired, while climon2 is not in front.</div></div><button class="sw2 ${n.on?'on':''} needs-conn" role="switch" aria-checked="${n.on}" data-act="nf.toggle"></button></div>
+   ${n.msg?`<div class="nmsg">${esc(n.msg)}</div>`:''}
+   <div class="swrow ${n.on?'':'dis'}"><div><b>Hide session names in notifications</b><div class="sub">A notification then says only that a session needs attention or has finished.</div></div><button class="sw2 ${n.hide?'on':''} needs-conn" role="switch" aria-checked="${n.hide}" data-act="nf.hide"></button></div>
+   ${n.on?`<div class="sub" style="padding:0 14px">A notification will look like this:</div><div class="nprev"><img src="icons/icon-${V.toLowerCase()}-192.png" alt=""><div><b>${n.hide?'climon2':'laptop: web • npm run dev'}</b>${n.hide?'A session needs attention':'Needs attention'}</div></div>`:''}`}
+const nTag=b=>b.notif=='on'?'<span class="tag ok">notifications on</span>':b.notif=='broken'?'<span class="tag bad">notifications not working</span>':'';
+const connTxt=b=>b.views?`${b.views} web view${b.views>1?'s':''} open since ${b.since}`:`Last used ${b.lastUsed}`;
+function meCard(withNotif){const b=me();return `<div class="card"><div class="ch" style="cursor:default"><b><bdi>${esc(b.name)}</bdi></b><span class="tag">this browser</span><code class="dim">${b.id}</code></div>
+   <div class="cb"><div class="kv"><span>Connected</span><span>${connTxt(b)}</span><span>Paired</span><span>${b.paired}</span><span>Address</span><bdi>${esc(b.addr)}</bdi></div></div>
+   ${withNotif?notifRows():''}<div class="btns left"><button class="btn needs-conn" data-act="br.rename" data-id="${b.id}">Rename</button><button class="btn needs-conn" data-act="pk.add">Add a passkey</button><span class="sp"></span><button class="btn danger" data-act="br.forget">Forget this browser</button></div></div>`}
+function brActs(b){return `<button class="btn needs-conn" data-act="br.rename" data-id="${b.id}">Rename</button>${b.notif!='off'?`<button class="btn needs-conn" data-act="br.nfoff" data-id="${b.id}">Turn notifications off</button>`:''}<button class="btn danger needs-conn" data-act="${b.me?'br.forget':'br.revoke'}" data-id="${b.id}">${b.me?'Forget this browser':'Revoke'}</button>`}
+function brTable(o,list){o.hi=Math.min(o.hi||0,list.length-1);const h=list[o.hi];
+  return `<table class="tbl"><thead><tr><th>NAME</th><th>ID</th><th>CONNECTED</th><th>PAIRED</th><th>NOTIFICATIONS</th></tr></thead><tbody>${list.map((b,i)=>`<tr class="${i==o.hi?'hi':''}" data-act="br.hi" data-i="${i}"><td><bdi>${esc(b.name)}</bdi>${b.me?' <span class="tag">this browser</span>':''}</td><td><code>${b.id}</code></td><td>${connTxt(b)}</td><td>${b.paired}</td><td class="keep">${b.notif=='on'?'on':b.notif=='broken'?'<span class="st-Failed">not working</span>':'—'}</td></tr>`).join('')}</tbody></table>
+   ${h?`<div class="detail">Reached at <bdi>${esc(h.addr)}</bdi></div><div class="btns left">${brActs(h)}</div>`:''}`}
+function brCards(o,list){return list.map(b=>`<div class="card"><div class="ch" data-act="br.open" data-id="${b.id}"><b><bdi>${esc(b.name)}</bdi></b>${b.me?'<span class="tag">this browser</span>':''}${nTag(b)}<span class="sp"></span><span class="dim">${b.views?'● connected':'○'}</span></div>
+   ${o.open==b.id?`<div class="cb"><div class="kv"><span>ID</span><code>${b.id}</code><span>Connected</span><span>${connTxt(b)}</span><span>Paired</span><span>${b.paired}</span><span>Address</span><bdi>${esc(b.addr)}</bdi></div><div class="btns left">${brActs(b)}</div></div>`:''}</div>`).join('')}
+const pkRows=()=>PASSKEYS.map((p,i)=>`<div class="it" style="cursor:default"><span><bdi>${esc(p.name)}</bdi> <span class="dim">added ${p.added} · last used ${p.used}</span></span><button class="btn danger needs-conn" data-act="pk.remove" data-i="${i}">Remove</button></div>`).join('')||'<div class="pad dim">No passkeys. A passkey lets a browser that lost its pairing pair again without a code.</div>';
+const pairBtn=`<div class="btns"><button class="btn pri needs-conn" data-act="pair.start" style="${'flex:0 1 auto'}">Pair a browser</button></div>`;
+function openBrowsers(sec){openOv('browsers',{sec:sec||'this',cls:V=='B'&&isWide()?'side-right':''})}
+function buildBrowsers(o){const w=isWide(),others=BROWSERS.filter(b=>!b.me),stale=`<span class="stale">as of ${st.asof}</span>`;
+  if(V=='A')return wrap(`<h3>Browsers ${stale}<button class="x" data-act="ov.close">✕</button></h3><div class="list"><div class="sect">This browser</div>${meCard(true)}
+     <div class="sect">Other paired browsers</div>${w?brTable(o,others):brCards(o,others)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`);
+  if(V=='B'){const secs=[['this','This browser'],['notif','Notifications'],['browsers','Paired browsers'],['passkeys','Passkeys']];
+    const body={this:()=>meCard(false),notif:()=>notifRows(),browsers:()=>brCards(o,others)+pairBtn,passkeys:()=>pkRows()+`<div class="btns left"><button class="btn needs-conn" data-act="pk.add">Add a passkey</button></div>`};
+    if(w)return wrap(`<h3>Settings ${stale}<button class="x" data-act="ov.close">✕</button></h3><div class="tabs">${secs.map(([k,l])=>`<button class="${k==o.sec?'on':''}" data-act="br.sec" data-k="${k}">${l}</button>`).join('')}</div><div class="list">${body[o.sec]()}</div>`);
+    return wrap(`${hubTabs('browsers')}<div class="list">${secs.map(([k,l])=>`<div class="sect">${l}</div>${body[k]()}`).join('')}</div>`)}
+  return wrap(`<h3>Paired browsers ${stale}<button class="x" data-act="ov.close">✕</button></h3><div class="list">${w?brTable(o,BROWSERS):brCards(o,BROWSERS)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`)}
+function buildPair(o){o.lock=true;o.step=o.step||'code';o.left=o.left??120;o.addr=o.addr||0;
+  if(o.step=='code')return wrap(`<h3>Pair a browser</h3><div class="pairbox"><div class="qr"><img src="qr.svg" alt="QR code holding the address and the code"></div><div style="flex:1;min-width:200px">
+     <div class="sub">At</div><select data-act-change="pair.addr">${ADDRS.map((a,i)=>`<option ${i==o.addr?'selected':''}>${esc(a)}</option>`).join('')}</select>
+     <div class="code">K7M4 PX9Q</div><div class="sub">Open that address in the other browser and type this code, or scan the QR code with its camera. It works once, for <span id="pleft">${fmt(o.left)}</span>.</div></div></div>
+     <div class="btns"><button class="protohint" data-act="pair.entered">prototype: the other browser enters the code</button><span class="sp"></span><button class="btn" data-act="pair.cancel">Cancel pairing</button></div>`);
+  return wrap(`<h3>Pair a browser</h3><div class="pad" style="text-align:center"><div>A browser entered the code. It shows a check number.</div><div class="num">482 915</div><div class="sub">Approve only if the other browser shows the same number.</div></div>
+     <div class="form"><label>Name</label><input data-f="name" value="${esc(o.f.name??'Safari on iPhone')}" autocomplete="off" spellcheck="false"></div>
+     <div class="btns"><button class="btn" data-focus data-act="pair.cancel">Cancel</button><button class="btn pri" data-act="pair.approve">Approve</button></div>`)}
+const fmt=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+
+// ---------------------------------------------------------------- actions
+const ACT={
+ 'ov.close':()=>closeOv(),
+ 'ov.esc':()=>{const o=st.ov&&st.ov.opt;if(!o)return;if(st.ov.kind=='links'&&o.form&&o.form!='wait'){if(o.form=='name')return act('link.keep');o.form=null;o.msg='';return drawOv()}
+   if(st.ov.kind=='links'&&o.form=='wait')return;if(st.ov.kind=='pair')return;closeOv()},
+ 'ann.close':()=>closeDrawer(),
+ 'ann.colour':d=>{if(lost()){st.annMsg='Not connected: a colour cannot be chosen';}else{S[+d.i].colour=d.c;st.annMsg=''}if(st.ann)drawDrawer();else drawOv();render()},
+ 'ann.revert':(d,b)=>{const f=b.previousElementSibling.querySelector('input,textarea');f.value=S[+f.dataset.i][f.dataset.ann];st.annDraft=null;st.annMsg='';f.focus()},
+ 'comp.cancel':()=>closeOv(),
+ 'comp.insert':()=>{const v=st.draft||'';st.draft='';closeOv();if(v)sendBytes(v.replace(/\n/g,'\r'))},
+ 'copy.copy':()=>{const ta=ovEl.querySelector('textarea'),t=ta.value.slice(ta.selectionStart,ta.selectionEnd)||ta.value;navigator.clipboard&&navigator.clipboard.writeText(t).catch(()=>{});closeOv();toast({html:`Copied ${t.length} characters`})},
+ // links
+ 'link.hi':d=>{st.ov.opt.hi=+d.i;drawOv()},
+ 'link.open':d=>{const o=st.ov.opt;o.open=o.open==+d.i?-1:+d.i;o.hi=+d.i;drawOv()},
+ 'link.pair':()=>{const o=st.ov.opt;o.form='pair';o.again=false;o.f={};o.msg='';drawOv()},
+ 'link.back':()=>{const o=st.ov.opt;o.form=null;o.msg='';o.f={};drawOv()},
+ 'link.submit':()=>{const o=st.ov.opt,pin=(o.f.pin||'').replace(/[\s-]/g,'');if(!o.again&&!o.f.addr){o.msg='An address is needed';return drawOv()}if(!/^\d{8}$/.test(pin)){o.msg='A PIN is 8 digits';return drawOv()}
+   o.form='wait';o.msg='';drawOv();setTimeout(()=>{if(!st.ov||st.ov.opt!=o)return;RELAYS.push({name:'mini',state:'Linked',version:'0.9.1',addr:o.f.addr,last:'2026-12-16',fp:'7be4 02c9 d1a6 38f0',paired:'2026-12-16'});o.hi=RELAYS.length-1;o.f={};o.form='name';drawOv()},1600)},
+ 'link.keep':()=>{const o=st.ov.opt,n=(o.f.name||'').trim();if(n&&RELAYS.some((r,i)=>r.name==n&&i!=o.hi)){o.msg='Another relay has that name';return drawOv()}if(n)RELAYS[o.hi].name=n;o.form=null;o.f={};o.msg='';drawOv()},
+ 'link.edit':()=>{const o=st.ov.opt;o.form='edit';o.f={};o.msg='';drawOv()},
+ 'link.save':()=>{const o=st.ov.opt,r=RELAYS[o.hi];if(o.f.name!=null&&o.f.name.trim())r.name=o.f.name.trim();if(o.f.addr!=null&&o.f.addr.trim())r.addr=o.f.addr.trim();o.form=null;o.f={};drawOv()},
+ 'link.disc':()=>{const r=RELAYS[st.ov.opt.hi];r.state='Disconnected';r.reason='disconnected here';r.next='Reconnect dials it again';drawOv()},
+ 'link.reco':()=>{const o=st.ov.opt,r=RELAYS[o.hi];r.state='Dialling';r.reason='dialling';r.next='';drawOv();setTimeout(()=>{r.state='Linked';if(st.ov&&st.ov.opt==o)drawOv();else render()},1200)},
+ 'link.forget':()=>{const o=st.ov.opt,r=RELAYS[o.hi];confirmBox(`Forget ${r.name}?`,'Its link closes now if one is up, its sessions leave the list, and linking with it again needs a new PIN.','Forget',()=>{RELAYS.splice(o.hi,1);for(let i=S.length-1;i>=0;i--)if(S[i].machine==r.name){S.splice(i,1)}st.sel=Math.min(st.sel,S.length-1);drawOv();show()})},
+ // notifications
+ 'nf.toggle':()=>{const n=st.nf;n.msg='';if(n.on){n.on=false;me().notif='off';return redraw()}
+   if(n.scene=='blocked'){n.msg="This browser is blocking notifications from this address. Allow them in the browser's settings for this site, then turn them on here.";return redraw()}
+   fakePrompt()},
+ 'nf.hide':()=>{st.nf.hide=!st.nf.hide;redraw()},
+ 'nf.allow':()=>{el('fakeprompt').remove();const n=st.nf;if(n.scene=='unknown'){n.msg='Notifications cannot be turned on in this browser. Look at the serving machine.';return redraw()}
+   n.on=true;me().notif='on';redraw();fakeNote('climon2','Notifications are on')},
+ 'nf.block':()=>{el('fakeprompt').remove();st.nf.msg="This browser is blocking notifications from this address. Allow them in the browser's settings for this site, then turn them on here.";redraw()},
+ // paired browsers
+ 'br.hi':d=>{st.ov.opt.hi=+d.i;drawOv()},
+ 'br.open':d=>{const o=st.ov.opt;o.open=o.open==d.id?null:d.id;drawOv()},
+ 'br.sec':d=>{st.ov.opt.sec=d.k;drawOv()},
+ 'br.rename':d=>{const b=BROWSERS.find(x=>x.id==d.id);b.name=b.name.endsWith(' (renamed)')?b.name.slice(0,-10):b.name+' (renamed)';redraw()},
+ 'br.nfoff':d=>{BROWSERS.find(x=>x.id==d.id).notif='off';redraw()},
+ 'br.revoke':d=>{const b=BROWSERS.find(x=>x.id==d.id);confirmBox(`Revoke ${b.name}?`,'It is disconnected at once. To use climon2 there again it must be paired again.','Revoke',()=>{BROWSERS.splice(BROWSERS.indexOf(b),1);redraw();toast({kind:'announce',html:`Revoked: <bdi>${esc(b.name)}</bdi> <code>${b.id}</code>, by <bdi>${esc(me().name)}</bdi>`})})},
+ 'br.forget':()=>confirmBox('Forget this browser?',"This browser is disconnected and its key is deleted. To use climon2 here again, pair it again.",'Forget',()=>go({state:'pair'})),
+ 'pk.add':()=>{if(lost())return;PASSKEYS.push({name:'Passkey '+(PASSKEYS.length+1),added:'2026-12-16',used:'never'});redraw();toast({kind:'announce',html:`Passkey added by <bdi>${esc(me().name)}</bdi> <code>${me().id}</code>`})},
+ 'pk.remove':d=>{PASSKEYS.splice(+d.i,1);redraw()},
+ 'pair.start':()=>openOv('pair'),
+ 'pair.cancel':()=>{closeOv();toast({html:'Pairing cancelled'})},
+ 'pair.entered':()=>{st.ov.opt.step='check';drawOv()},
+ 'pair.approve':()=>{const n=(st.ov.opt.f.name??'Safari on iPhone').trim()||'Safari on iPhone';BROWSERS.push({id:'c41d9e77',name:n,paired:'2026-12-16',views:1,since:clock().slice(0,5),addr:ADDRS[st.ov.opt.addr],notif:'off'});closeOv(true);
+   toast({kind:'announce',html:`Paired: <bdi>${esc(n)}</bdi> <code>c41d9e77</code> at <bdi>${esc(ADDRS[0].replace('https://',''))}</bdi>, by code`});if(V!='C')openBrowsers(V=='B'?'browsers':'');else render()},
+ // the bar
+ 'bar.retry':()=>{st.trying=true;st.nextIn=1;st.attempt=0;renderBar();setTimeout(()=>{st.trying=false;renderBar()},900)},
+ 'bar.reload':()=>{st.barNote='prototype: the page would reload now';renderBar();setTimeout(()=>{st.barNote='';renderBar()},2200)},
+ 'bar.reconnect':()=>setConn('ok'),
+};
+function act(name,d,b){if(ACT[name])ACT[name](d||{},b)}
+function redraw(){if(st.ov)drawOv();else render()}
+document.addEventListener('click',e=>{const t=e.target;if(t.closest('#proto,#scen,#state'))return;
+  const a=t.closest('[data-act]');if(a){e.stopPropagation();return act(a.dataset.act,a.dataset,a)}
+  const r=t.closest('[data-run]');if(r)return run(r.dataset.run);
+  const o=t.closest('[data-ov]');if(o)return o.dataset.ov=='browsers'?openBrowsers():openOv(o.dataset.ov);
+  const s=t.closest('[data-sel]');if(s)return switchTo(+s.dataset.sel)});
+document.addEventListener('mousedown',e=>{if(e.target.closest('.rev,.k'))e.preventDefault()});
+document.addEventListener('input',e=>{const t=e.target;if(t.dataset&&t.dataset.f&&st.ov)st.ov.opt.f[t.dataset.f]=t.value});
+document.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.actChange=='pair.addr')st.ov.opt.addr=e.target.selectedIndex});
+function fakePrompt(){const p=$(`<div id="fakeprompt" style="position:fixed;left:${isWide()?90:10}px;top:8px;z-index:98;background:#f2f2f5;color:#111;border-radius:10px;padding:12px 14px;box-shadow:0 6px 30px #000c;width:300px;outline:2px dashed #ffd400;outline-offset:3px;font-size:13px"><div style="font-size:11px;color:#806a00">prototype: a fake of the browser's own prompt</div><b>k3x9q2-7280.euw.devtunnels.ms wants to</b><div style="margin:6px 0 10px">🔔 Show notifications</div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" style="border-color:#888" data-act="nf.block">Block</button><button class="btn" style="background:#1a73e8;color:#fff;border-color:#1a73e8" data-act="nf.allow">Allow</button></div></div>`);document.body.append(p)}
+function fakeNote(t,b){const n=$(`<div style="position:fixed;right:${isWide()?100:8}px;top:8px;z-index:98;outline:2px dashed #ffd400;outline-offset:3px" class="nprev"><img src="icons/icon-${V.toLowerCase()}-192.png" alt=""><div><b>${esc(t)}</b>${esc(b)}</div></div>`);n.style.margin='0';document.body.append(n);setTimeout(()=>n.remove(),4500)}
+
+// ---------------------------------------------------------------- toasts: one at a time, three seconds
+const tq=[];let tShown=null;
+function toast(t){tq.push(t);pump()}
+function pump(){if(tShown||!tq.length)return;const t=tq.shift(),e=$(`<div class="toast ${t.kind||''}">${t.html}</div>`);tShown=e;
+  const done=()=>{if(tShown!=e)return;e.remove();tShown=null;pump()};
+  e.onclick=ev=>{ev.stopPropagation();done();if(t.sid!=null&&S[t.sid])switchTo(t.sid);else if(t.relay!=null){openOv('links',{hi:t.relay,open:t.relay})}};
+  el('toasts').append(e);if(!Q.has('hold'))setTimeout(done,t.kind=='announce'?5000:3000)}
+
+// ---------------------------------------------------------------- the lost-connection bar
+const CONN={
+ lost:{t:'Connection lost. Reconnecting...',b:['retry']},
+ restarting:{t:'The web monitor is restarting',b:['retry']},
+ stopped:{t:'The web monitor was stopped',b:['retry']},
+ withdrawn:{t:'This address is no longer served',b:['retry']},
+ displaced:{t:'Closed because too many web views were open',b:['reconnect'],stop:1},
+ noroom:{t:'The web monitor has no room for another web view',b:['reconnect'],stop:1},
+ violation:{t:'This web view stopped because something went wrong.',b:['reload'],stop:1},
+ upgraded:{t:'climon2 was upgraded. Reload to continue.',b:['reload'],stop:1},
+};
+const BTN={retry:'Retry now',reload:'Reload',reconnect:'Reconnect'};
+function setConn(kind){const was=st.conn,t=el('term');
+  if(kind=='ok'){st.conn='ok';st.gone=false;t.style.cssText='';const p=ovEl&&ovEl.querySelector('.pin');if(p)p.value='';show();if(st.ov)drawOv();return}
+  if(was=='ok'){st.asof=clock();const H=t.offsetHeight;t.style.height=H+'px';t.style.bottom='auto';t.style.top=`min(4px, calc(100% - ${H}px))`}      // the bar never resizes the session
+  st.conn=kind=='lost30'||kind=='gone10'?'lost':kind;st.gone=kind=='gone10';st.lostFor=kind=='lost30'?31:kind=='gone10'?600:0;st.nextIn=kind=='lost'?1:8;st.attempt=kind=='lost'?0:3;
+  if(st.ov&&st.ov.kind=='links'&&st.ov.opt.f)st.ov.opt.f.pin='';         // a typed PIN is cleared when the connection is lost
+  render();if(st.ov)drawOv()}
+function renderBar(){const c=CONN[st.conn];document.body.classList.toggle('lost',!!c);document.body.classList.toggle('stopk',!!(c&&c.stop));document.body.classList.toggle('gone10',st.gone);
+  if(!c){bar.innerHTML='';document.body.style.setProperty('--barH','0px');return}
+  const more=st.conn!='ok'&&!c.stop&&st.lostFor>=30,btns=more?['retry','reload']:c.b;
+  const meta=st.barNote||(c.stop?'':V=='A'?(st.trying?'Trying…':`Next try in ${st.nextIn} s`):V=='C'?`lost ${fmt(st.lostFor)}`:(st.trying?'Trying…':''));
+  bar.className=c.stop?'stop':'';
+  bar.innerHTML=`<span class="dotc"></span><div class="bt"><b>${esc(c.t)}</b></div><span class="meta">${esc(meta)}</span><span class="bb">${btns.map(b=>`<button data-act="bar.${b}">${BTN[b]}</button>`).join('')}</span>${more?'<div class="more">Still trying. If you reach the web monitor through a tunnel, reloading may ask you to sign in again.</div>':''}`;
+  document.body.style.setProperty('--barH',bar.offsetHeight+'px');
+  app.querySelector('.gone').innerHTML=`<b style="font-size:16px">Nothing to show</b><div style="max-width:380px">The connection has been lost for 10 minutes, so what was on screen has been cleared. It comes back when climon2 reconnects.</div>${st.draft?'<div class="dim">Your composer text is kept.</div><button class="btn" data-run="web.composer">Open the composer</button>':''}`}
+function flashBar(){bar.classList.remove('flash');void bar.offsetWidth;bar.classList.add('flash')}
+setInterval(()=>{const c=CONN[st.conn];if(c&&!c.stop){st.lostFor++;if(--st.nextIn<0){st.attempt++;st.nextIn=Math.min(30,2**st.attempt)}renderBar()}
+  const o=st.ov&&st.ov.kind=='pair'&&st.ov.opt;if(o&&o.step=='code'&&o.left>0){o.left--;const p=el('pleft');if(p)p.textContent=fmt(o.left)}},1000);
+
+// ---------------------------------------------------------------- render
+const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''}" data-sel="${i}" style="--rc:${colVar(s.colour||'magenta')};--rc2:${labVar(s.colour)}"><div class="r1">${stl(s)}${badge(s.machine)}</div>${s.name?`<div class="nm"><bdi>${esc(s.name)}</bdi></div>`:''}<div class="tt"><bdi>${esc(s.title)}</bdi></div></div>`).join('');
+function renderSide(){side.className=st.rail?'rail':'';
+  side.innerHTML=st.rail?`<button data-run="sessions.focus" title="Show sessions" style="padding:8px">»</button>`+S.map((s,i)=>`<button class="dot ${i==st.sel?'sel':''} ${s.status=='Needs attention'?'att':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${colVar(s.colour)}"></button>`).join('')
+   :`<div class="hd"><span>Sessions <span class="stale">as of ${st.asof}</span></span><span><button data-run="sessions.large" title="Search, all columns">⌕</button> <button data-run="sessions.focus" title="Collapse">«</button></span></div>`+smallRows()}
+const EXTRA={A:['web.browsers','Browsers'],B:['web.browsers','⚙ Settings'],C:['web.notifications','Notify']};
+function renderTop(){const s=cur(),d=downRelays(),errTxt=s.down?`${s.machine}: ${RELAYS.find(r=>r.name==s.machine)?.reason||'link lost'}`:st.last?'sent '+st.last:'';
+  top_.innerHTML=`<span class="lab" data-run="session.annotations" title="Edit annotations">${labelHtml(s)}</span>${stl(s)}<span>${ctlText(s)}</span><span>${st.mode}${st.prefix?' · prefix…':''}</span><span class="stale">as of ${st.asof}</span><span class="err"><bdi>${esc(errTxt)}</bdi></span>
+   ${RELAYS.length?`<span class="links" data-run="links.open" title="Monitor links">${linksSlot()}</span>`:''}
+   <span class="tb"><button data-run="palette" title="${esc(keysFor('palette'))}">⌕ Commands</button><button data-run="web.composer">✎ Compose</button><button class="act" data-run="web.select">⧉ Copy</button><button data-run="web.font-">A−</button><button data-run="web.font+">A+</button><button data-run="keys.list">⌨ Keys</button><button class="${V=='C'&&st.nf.on?'on':''}" data-run="${EXTRA[V][0]}">${V=='C'?(st.nf.on?'🔔':'🔕'):EXTRA[V][1]}</button></span>`;
+  top_.style.display=st.hidden&&isWide()?'none':'';side.style.display=st.hidden&&isWide()?'none':''}
+function renderStrip(){const s=cur(),d=downRelays(),c=ctlText(s);
+  strip.innerHTML=`<span class="lab" data-run="session.annotations">${labelHtml(s)}</span>${stl(s)}${c&&c!='Controlling'?`<span class="dim">${c}</span>`:''}${st.prefix?'<span class="dim">prefix…</span>':''}<span class="stale">${st.asof}</span>${d.length?`<button class="lk" data-run="links.open" title="Monitor links">○ ${d.length}</button>`:''}<button class="ic" id="kb" title="Keyboard">⌨</button>`}
+function buildKeyrow(){const keys=[['≡','sessions.large'],'Esc','Tab','Ctrl','Alt','Shift',['←','Left'],['↓','Down'],['↑','Up'],['→','Right'],'PgUp','PgDn','Home','End','Del',['^5','pfx'],['✎','web.composer'],['⧉','web.select'],['A−','web.font-'],['A+','web.font+']];
+  for(const x of keys){const lab=Array.isArray(x)?x[0]:x,v=Array.isArray(x)?x[1]:x,isCmd=v.includes('.'),b=$(`<button class="k ${isCmd?'cmd':''} ${/font|composer|sessions/.test(v)?'keep':''}" data-k="${v}">${lab}</button>`);
+    b.onclick=()=>{if(['Ctrl','Alt','Shift'].includes(v)){st.mods[v]=(st.mods[v]+1)%3;return render()}if(v=='pfx')return press(']',{Ctrl:true});if(isCmd)return run(v);press(v,takeMods());render()};keyrow.append(b)}}
+function renderTermExtras(){tw.querySelectorAll('.placeholder,.banner').forEach(e=>e.remove());const s=cur(),b=term.buffer.active;tw.dataset.asof=st.asof;
+  if(s.tooLarge)tw.append($(`<div class="placeholder">This session's screen is too large to show here.<div class="dim">It can still be used from a terminal.</div></div>`));
+  else if(s.down)tw.append($(`<div class="banner">Reconnecting... <span class="dim">Read-only history</span></div>`));
+  else if(s.final)tw.append($(`<div class="banner">The session has ended: read-only history</div>`));
+  else if(!s.ctl)tw.append($(`<div class="placeholder"><div>This session is not controlled here.</div><button class="big needs-conn" data-run="session.take_control">Take control</button></div>`));
+  if(s.cut&&b.viewportY==0&&b.baseY>0)tw.append($('<div class="banner cut">Older history is not shown</div>'));
+  if(st.scrolled&&!tw.querySelector('.live'))tw.append($('<button class="chip live" style="right:auto;left:50%;transform:translateX(-50%)">↓ Live</button>'));
+  if(!st.scrolled)tw.querySelectorAll('.live').forEach(e=>e.remove())}
+tw.addEventListener('click',e=>{if(e.target.classList.contains('live')){term.scrollToBottom()}});
+function render(){applyLayout();const s=cur();document.documentElement.style.setProperty('--sc',colVar(s.colour));
+  renderBar();renderSide();renderTop();renderStrip();renderTermExtras();
+  keyrow.querySelectorAll('.k').forEach(b=>{const m=st.mods[b.dataset.k];b.classList.toggle('m1',m==1||(b.dataset.k=='pfx'&&st.prefix));b.classList.toggle('m2',m==2)});
+  document.title=(S.some(x=>x.status=='Needs attention')?'● ':'')+'climon2';
+  if(!lost()){try{fit.fit()}catch(e){}}
+  el('state').textContent=JSON.stringify({variant:V+': '+NAMES[V],layout:isWide()?'wide (700 px or more)':'phone',touchPrimary:st.touch,font:FONTS[st.fontI][0]+' '+st.font+' px',terminal:term.cols+'x'+term.rows,selected:labelText(s),
+    connection:st.conn+(st.gone?' (10 minutes: cleared)':''),lostFor:st.lostFor,overlay:st.ov&&st.ov.kind,notifications:st.nf,lastBytes:st.last},null,1)}
+
+// ---------------------------------------------------------------- full pages
+const HOST='k3x9q2-7280.euw.devtunnels.ms';
+const pg={step:'code',code:'',msg:'',refused:PAGESTATE=='refused'};
+const REFUSED='This browser is no longer paired with this web monitor. It was revoked, or went unused too long.';
+const HOWTO='To get a code, run <code>c2 web pair</code> on the machine that runs climon2, or choose <b>Pair a browser</b> in a browser that is already paired.';
+function pairInner(){
+  if(pg.step=='check')return `<div>Check number</div><div class="num">482 915</div><p>Compare it with the number shown where the pairing was started, and approve it there.</p><p><span class="spin"></span>Waiting for approval in <b>Chrome on Linux</b></p>
+     <div><button class="protohint" data-pg="approved">prototype: it is approved</button> <button class="protohint" data-pg="cancelled">prototype: it is cancelled there</button></div>`;
+  const msg=pg.msg?`<div class="nmsg" style="margin:0;text-align:left">${esc(pg.msg)}</div>`:'';
+  const field=V=='A'?`<div class="boxes">${[0,1,2,3,4,5,6,7].map(i=>`${i==4?'<span class="gap"></span>':''}<input data-box="${i}" maxlength="1" value="${esc(pg.code[i]||'')}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Character ${i+1} of 8">`).join('')}</div>`
+    :`<input class="one" data-code maxlength="9" value="${esc(pg.code)}" placeholder="${V=='C'?'':'XXXX XXXX'}" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Pairing code">`;
+  return {field,msg}}
+const pkBtn='<button class="linkb" data-pg="passkey">Pair again with a passkey</button>';
+const forgetBtn=()=>pg.refused?'<button class="linkb" data-pg="forget">Forget this browser</button>':'';
+const PAGE={
+ pair(){const r=pg.refused?`<div class="refused">${REFUSED}</div>`:'';
+   if(V=='A'){const i=pairInner();return `<div class="pg"><div class="mono" style="font-weight:700;font-size:22px">climon2</div><div class="where">${HOST}</div>${r}<div class="pcard">${pg.step=='check'?i:`<h1>Pair this browser</h1><p>Type the pairing code.</p>${i.field}${i.msg}<button class="big pri" data-pg="submit">Pair</button>`}</div>${pg.step=='code'?`<p class="dim">${HOWTO}</p>${pkBtn}${forgetBtn()}`:''}<div class="dim"><button class="protohint" data-pg="wrong">prototype: wrong code</button> <button class="protohint" data-pg="expired">prototype: code expired</button></div></div>`}
+   if(V=='B'){const i=pairInner(),c=pg.step=='check';return `<div class="pg"><h1>Pair this browser with climon2</h1><div class="where">${HOST}</div>${r}<div class="steps">
+      <div class="step ${c?'done':''}"><span class="n">1</span><div><b>Get a pairing code</b><div class="sub">Run <code>c2 web pair</code> on the machine that runs climon2, or choose <b>Pair a browser</b> in a browser that is already paired. Scanning its QR code brings you here with the code filled in.</div></div></div>
+      <div class="step ${c?'done':''}"><span class="n">2</span><div><b>Type the code here</b><div style="margin:8px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center">${c?'<code>K7M4 PX9Q</code>':i.field+'<button class="big pri" data-pg="submit">Pair</button>'}</div>${c?'':i.msg}</div></div>
+      <div class="step ${c?'':'off'}"><span class="n">3</span><div><b>Compare the check number</b>${c?`<div style="text-align:center">${i}</div>`:'<div class="sub">This browser and the place you got the code will show the same number. Approve it there.</div>'}</div></div></div>
+      ${c?'':`<p class="dim">Lost the pairing on a browser that had a passkey? ${pkBtn}</p>${forgetBtn()}`}<div class="dim"><button class="protohint" data-pg="wrong">prototype: wrong code</button> <button class="protohint" data-pg="expired">prototype: code expired</button></div></div>`}
+   const i=pairInner();return `<div class="pg termpg"><div class="hdr"><b class="mono">climon2</b><span class="stl st-Failed">Not paired</span><span class="sp"></span><span class="where">${HOST}</span></div><div class="body">
+      ${pg.refused?`<div style="color:var(--red)">${REFUSED}</div><br>`:''}${pg.step=='check'?`<div style="max-width:440px">${i}</div>`:`<div>This browser is not paired with this web monitor.</div><div class="dim" style="font-size:13px">${HOWTO}</div><br>
+      <div>Pairing code</div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px">${i.field}<button class="big pri" data-pg="submit">Pair</button></div><br>${i.msg}<br>${pkBtn} &nbsp; ${forgetBtn()}`}
+      <br><br><button class="protohint" data-pg="wrong">prototype: wrong code</button> <button class="protohint" data-pg="expired">prototype: code expired</button></div></div>`},
+ insecure(){return `<div class="pg"><div class="mono" style="font-weight:700;font-size:22px">climon2</div><h1>climon2 needs a secure page</h1><p>Open it at an <b>https://</b> address, or at <b>http://localhost</b> on the machine that runs it.</p></div>`},
+ manifest(){const cur_=V.toLowerCase();return `<div class="pg"><h1>On the Home Screen <span class="protohint">prototype page</span></h1><p class="dim">Three icon sketches. The installed app opens with no browser bars (<code>standalone</code>), on the page's own dark background.</p>
+   <div class="hs">${['a','b','c'].map(v=>`<div class="ph ${v==cur_?'cur':''}"><img src="icons/icon-${v}-192.png" alt=""><span style="color:#fff;font-size:12px">climon2</span><img class="round" src="icons/icon-${v}-192.png" alt="" style="width:44px;height:44px"><span style="color:#fff;font-size:11px">masked round</span><span style="color:#fff;font-size:11px">${{a:'A: a prompt',b:'B: session rows',c:'C: the name'}[v]}</span></div>`).join('')}</div>
+   <pre class="json">${esc(JSON.stringify(MANIFEST,null,1))}</pre></div>`},
+};
+const MANIFEST={name:'climon2',short_name:'climon2',start_url:'/',scope:'/',display:'standalone',background_color:'#14161b',theme_color:'#14161b',icons:[{src:'/icons/icon-192.<hash>.png',sizes:'192x192',type:'image/png'},{src:'/icons/icon-512.<hash>.png',sizes:'512x512',type:'image/png'},{src:'/icons/icon-maskable-512.<hash>.png',sizes:'512x512',type:'image/png',purpose:'maskable'}]};
+function showPage(kind){document.body.classList.add('page');page.innerHTML=PAGE[kind]();const f=page.querySelector('[data-box="0"],[data-code]');if(f&&isWide())f.focus()}
+page.addEventListener('input',e=>{const t=e.target;
+  if(t.dataset.box!=null){const i=+t.dataset.box;t.value=t.value.toUpperCase();const a=[...page.querySelectorAll('[data-box]')];pg.code=a.map(x=>x.value||' ').join('').trimEnd();if(t.value&&a[i+1])a[i+1].focus()}
+  if('code' in t.dataset){pg.code=t.value=t.value.toUpperCase()}});
+page.addEventListener('keydown',e=>{const t=e.target;if(e.key=='Enter'){pgAct('submit')}
+  if(t.dataset.box!=null&&e.key=='Backspace'&&!t.value){const p=page.querySelector(`[data-box="${+t.dataset.box-1}"]`);if(p){p.focus();p.value='';}}});
+page.addEventListener('paste',e=>{if(e.target.dataset.box==null)return;e.preventDefault();pg.code=e.clipboardData.getData('text').replace(/\s/g,'').toUpperCase().slice(0,8);showPage('pair')});
+page.addEventListener('click',e=>{const b=e.target.closest('[data-pg]');if(b)pgAct(b.dataset.pg)});
+function pgAct(a){
+  if(a=='submit'){if(pg.code.replace(/\s/g,'').length<8){pg.msg='A pairing code has 8 characters.'}else{pg.step='check';pg.msg=''}}
+  if(a=='wrong'){pg.step='code';pg.msg='That code is not right. Check it and try again.'}
+  if(a=='expired'){pg.step='code';pg.code='';pg.msg='That code is no longer good. Start a new pairing to get another.'}
+  if(a=='cancelled'){pg.step='code';pg.code='';pg.msg='The pairing was cancelled. Start a new pairing to get another code.'}
+  if(a=='passkey'){pg.msg="prototype: the browser's own passkey prompt opens here; with a passkey the browser is paired again at once, with no code."}
+  if(a=='forget'){pg.refused=false;pg.msg='This browser has been forgotten: its key is deleted.'}
+  if(a=='approved')return go({state:null});
+  showPage('pair')}
+function go(p){const u=new URL(location);for(const k in p){if(p[k]==null)u.searchParams.delete(k);else u.searchParams.set(k,p[k])}u.searchParams.delete('do');location.href=u}
+
+// ---------------------------------------------------------------- prototype controls
+const order=['A','B','C'];
+el('vl').innerHTML=`${V}<span>: ${NAMES[V]}</span>`;
+el('vl').onclick=()=>el('proto').classList.toggle('min');el('vl').title='Fold these controls away';el('pv').onclick=()=>go({variant:order[(order.indexOf(V)+2)%3]});el('nx').onclick=()=>go({variant:order[(order.indexOf(V)+1)%3]});
+el('stb').onclick=()=>{const s=el('state');s.style.display=s.style.display=='block'?'none':'block';el('scen').style.display='none'};
+el('scb').onclick=()=>{const s=el('scen');s.style.display=s.style.display=='block'?'none':'block';el('state').style.display='none';drawScen()};
+function setFont(i){st.fontI=i;const f=FONTS[i][1];document.documentElement.style.setProperty('--mono',f);term.options.fontFamily=f;el('fnt').textContent='Aa '+FONTS[i][0].split(' ')[0];
+  (document.fonts&&i?document.fonts.load(`13px ${f.split(',')[0]}`):Promise.resolve()).then(()=>{term.options.fontSize=st.font+1;term.options.fontSize=st.font;render()})}
+el('fnt').onclick=()=>setFont((st.fontI+1)%FONTS.length);
+const SCENES=[
+ ['Connection',[['ok','Connected'],['lost','Lost'],['lost30','Lost, 30 s on'],['restarting','Restarting'],['stopped','Stopped'],['withdrawn','Address withdrawn'],['displaced','Displaced'],['noroom','No room'],['violation','Error'],['upgraded','Upgraded, unsaved text'],['gone10','10 minutes on']],k=>setConn(k),()=>st.gone?'gone10':st.conn],
+ ['When notifications are turned on',[['allow','The browser asks'],['blocked','Already blocked'],['unknown','Push host not known'],['iphone','An iPhone Safari tab'],['featureoff','Off on the serving machine']],k=>{st.nf.scene=k;st.nf.msg='';redraw()},()=>st.nf.scene],
+ ['Events',[['t.session','Session toast'],['t.link','Link toast'],['t.paired','Browser paired'],['t.taken','Session taken elsewhere'],['t.changed','Annotation changed elsewhere']],k=>EVENTS[k]()],
+ ['Pages',[['pair','Pairing page'],['refused','Refused credential'],['nostart','Script did not start'],['insecure','Not a secure page'],['manifest','Home Screen'],['','Back to the web view']],k=>go({state:k||null}),()=>PAGESTATE],
+ ['Layout',[['','By width'],['phone','Phone'],['wide','Wide']],k=>go({layout:k||null}),()=>forced||''],
+];
+const EVENTS={
+ 't.session':()=>{const i=S.findIndex((s,j)=>j!=st.sel&&live(s));S[i].status='Needs attention';toast({kind:'attention',html:labelHtml(S[i]),sid:i});render()},
+ 't.link':()=>toast({kind:'link',html:`${badge('buildbox')}Link lost`,relay:0}),
+ 't.paired':()=>toast({kind:'announce',html:'Paired: <bdi>Safari on iPhone</bdi> <code>c41d9e77</code> at <bdi>'+HOST+'</bdi>, by code'}),
+ 't.taken':()=>{cur().ctl=false;render()},
+ 't.changed':()=>{st.annMsg='Name: Changed elsewhere';const m=(st.ann?drawer:ovEl||app).querySelector('.mline');if(m)m.textContent=st.annMsg},
+};
+function drawScen(){el('scen').innerHTML=SCENES.map(([t,items,,curf],gi)=>`<b>${t}</b>${items.map(([k,l])=>`<button class="${curf&&curf()==k?'on':''}" data-g="${gi}" data-k="${k}">${l}</button>`).join('')}`).join('')}
+el('scen').onclick=e=>{const b=e.target.closest('button');if(!b)return;SCENES[+b.dataset.g][2](b.dataset.k);drawScen()};
+
+// ---------------------------------------------------------------- start
+el('kb')||0;
+document.addEventListener('click',e=>{if(e.target.id=='kb'){document.activeElement==cap?cap.blur():cap.focus()}});
+function resize(){const v=window.visualViewport;if(!isWide()&&v){app.style.height=v.height+'px';app.style.top=v.offsetTop+'px'}else{app.style.height='';app.style.top=''}
+  const ch=applyLayout();render();if(ch&&st.ov)drawOv()}
+if(PAGESTATE=='nostart'){applyLayout();app.style.display='none'}            // the script "did not start": the document's static message stays
+else{
+  el('static').remove();
+  buildKeyrow();applyLayout();term.open(el('term'));
+  if(window.visualViewport){visualViewport.addEventListener('resize',resize);visualViewport.addEventListener('scroll',resize)}
+  addEventListener('resize',resize);resize();show();setFont(st.fontI);
+  if(PAGE[PAGESTATE=='refused'?'pair':PAGESTATE])showPage(PAGESTATE=='refused'?'pair':PAGESTATE);
+  // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, type:<text into focused field>
+  const steps=(Q.get('do')||'').split(',').filter(Boolean);let n=0;
+  const step=()=>{const s=steps[n++];if(!s)return;const [k,...r]=s.split(':'),v=r.join(':');
+    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='pg')pgAct(v);
+    if(k=='type'){const f=document.activeElement;if(f&&'value' in f){f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}))}}
+    if(k=='scenes')el('scb').click();setTimeout(step,200)};
+  setTimeout(step,300);
+}
