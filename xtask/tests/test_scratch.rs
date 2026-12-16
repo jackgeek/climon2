@@ -249,10 +249,25 @@ fn git(directory: &Path, args: &[&str]) -> std::process::Output {
         .expect("run git")
 }
 
+/// The top of the Git work tree that holds `folder`. A mutation worker's
+/// overlay is no repository of its own: it sits in the real one's ignored
+/// `target/mutation-workers`, with no `.git`, and links its `.gitignore` and
+/// the folders it does not mutate to the real ones (#1034). Git finds the real
+/// work tree from it, and that tree's `.gitignore` and index are the ones the
+/// overlay's sources come from.
+fn work_tree(folder: &Path) -> PathBuf {
+    let top = git(folder, &["rev-parse", "--show-toplevel"]);
+    assert!(top.status.success(), "{top:?}");
+    PathBuf::from(
+        String::from_utf8(top.stdout)
+            .expect("a UTF-8 path")
+            .trim_end(),
+    )
+}
+
 /// A new repository holding a copy of each `.gitignore` in the work tree of
 /// the one at `repository`, at the same place. Git refuses to check a path that passes
-/// through a symbolic link, and a mutation worker links the folders it does not
-/// mutate to the real ones (#1034), so the rules are asked in the copy.
+/// through a symbolic link, so the rules are asked in the copy, where none is.
 fn ignore_rules(repository: &Path) -> tempfile::TempDir {
     let copy = tempfile::tempdir().expect("ignore rules folder");
     let init = git(copy.path(), &["init", "-q"]);
@@ -284,9 +299,10 @@ fn ignore_rules(repository: &Path) -> tempfile::TempDir {
 }
 
 /// What is wrong with the scratch folders older tests left, in the Git
-/// repository at `repository`: each tracked file in one, and each place one
-/// was left that the repository's own `.gitignore` does not ignore.
+/// work tree that holds `repository`: each tracked file in one, and each place
+/// one was left that the work tree's own root `.gitignore` does not ignore.
 fn left_behind_problems(repository: &Path) -> Vec<String> {
+    let repository = &work_tree(repository);
     let patterns = [
         ":(glob)crates/*/binaries-*/**",
         ":(glob)crates/*/exec-*/**",
@@ -362,23 +378,47 @@ fn left_scratch_guard_names_a_tracked_file_and_each_missing_ignore_rule() {
     );
 }
 
-/// #1034: a mutation worker's overlay links the folders it does not mutate to
-/// the real ones, and the guard still reads the ignore rules through them.
+/// Links `link` to `target`, as a mutation worker links what it does not copy.
+#[cfg(unix)]
+fn link(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// #1034: the guard run in a mutation worker's overlay, laid out as the
+/// mutator's `workers.py` makes it: a folder under the repository's ignored
+/// `target/mutation-workers` with no `.git`, the root `.gitignore` and each
+/// top folder it does not mutate linked to the real ones, and the mutated
+/// file's folders real, with their other children linked.
 #[cfg(unix)]
 #[test]
-fn left_scratch_guard_works_where_the_source_folders_are_links() {
+fn left_scratch_guard_reads_the_real_repository_from_a_mutation_worker() {
     let real = tempfile::tempdir().unwrap();
-    let overlay = tempfile::tempdir().unwrap();
-    let init = git(overlay.path(), &["init", "-q"]);
+    let init = git(real.path(), &["init", "-q"]);
     assert!(init.status.success(), "{init:?}");
-    for folder in ["crates", "xtask"] {
-        std::fs::create_dir(real.path().join(folder)).unwrap();
-        std::os::unix::fs::symlink(real.path().join(folder), overlay.path().join(folder)).unwrap();
-    }
     std::fs::copy(
         repository().join(".gitignore"),
-        overlay.path().join(".gitignore"),
+        real.path().join(".gitignore"),
     )
     .unwrap();
-    assert_eq!(left_behind_problems(overlay.path()), Vec::<String>::new());
+    for folder in ["crates/c/src", "crates/d", "xtask"] {
+        std::fs::create_dir_all(real.path().join(folder)).unwrap();
+    }
+    std::fs::write(real.path().join("crates/c/src/lib.rs"), "").unwrap();
+    let left = real.path().join("crates/d/tests/daemon-Xy12ab");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("log"), "left").unwrap();
+    let added = git(real.path(), &["add", "-f", ".gitignore", "crates"]);
+    assert!(added.status.success(), "{added:?}");
+
+    let worker = real.path().join("target/mutation-workers/run-1/worker-0");
+    std::fs::create_dir_all(worker.join("crates/c/src")).unwrap();
+    for linked in [".gitignore", "xtask", "crates/d"] {
+        link(&real.path().join(linked), &worker.join(linked));
+    }
+    std::fs::write(worker.join("crates/c/src/lib.rs"), "").unwrap();
+
+    assert_eq!(
+        left_behind_problems(&worker),
+        vec!["tracked: crates/d/tests/daemon-Xy12ab/log".to_owned()]
+    );
 }

@@ -21,7 +21,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Package, TIMEOUT};
+use support::{Package, TIMEOUT, selected};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -71,14 +71,14 @@ fn without_introduction(package: &Package) {
 }
 
 /// A detached session titled `name` that runs `then` once `$HOME/<name>.1`
-/// exists, and otherwise waits for `$HOME/finish`, giving up after two
-/// minutes; returns its session ID.
+/// exists, and otherwise waits for `$HOME/finish`, however long that
+/// takes; returns its session ID.
 fn kept(package: &Package, name: &str, before: &str, then: &str) -> String {
     let script = format!(
         "printf '\\033]2;{name}\\007'; {before}\n\
-         until [ -e \"$HOME/{name}.1\" ] || [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; \
+         until [ -e \"$HOME/{name}.1\" ] || [ -e \"$HOME/finish\" ]; \
          do sleep 0.05; done; {then}\n\
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done"
+         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done"
     );
     let output = support::scripted(
         package,
@@ -133,8 +133,18 @@ fn row_of(terminal: &Terminal, title: &str) -> Option<(usize, usize, String)> {
 /// Waits until `check` holds of `terminal`, giving up after [`TIMEOUT`];
 /// `what` names it for a failure.
 fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
+    until_found(terminal, what, |terminal| check(terminal).then_some(()));
+}
+
+/// What `find` finds on `terminal`, waited for as [`until`] waits. It
+/// comes from the very read the wait ended on: a second read could show a
+/// later redraw, half painted on a slow machine (#1170).
+fn until_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&Terminal) -> Option<T>) -> T {
     let deadline = Instant::now() + TIMEOUT;
-    while !check(terminal) {
+    loop {
+        if let Some(found) = find(terminal) {
+            return found;
+        }
         assert!(
             Instant::now() < deadline,
             "{what} never held:\n{}",
@@ -175,10 +185,7 @@ fn label_drawn(terminal: &Terminal, title: &str, shown: impl Fn(&str) -> bool) -
             shown(&status) && labelled(terminal, (row, column), &status, (drawn(&status), true));
         ok.then_some(status)
     };
-    until(terminal, &format!("{title}'s label"), |terminal| {
-        drawn_as(terminal).is_some()
-    });
-    drawn_as(terminal).unwrap()
+    until_found(terminal, &format!("{title}'s label"), drawn_as)
 }
 
 /// Whether no cell on `terminal`'s screen is dim.
@@ -241,7 +248,7 @@ fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
     kept(&package, "failed", ":", "exit 2");
     let lost = kept(&package, "lost", ":", ":");
     let mut terminal = monitor(&package, "");
-    terminal.wait_for_text("alive", TIMEOUT).unwrap();
+    selected(&terminal, &["alive", "done", "failed", "lost"]);
     terminal.send("\x1dg").unwrap();
     for title in ["done", "failed", "lost"] {
         until(&terminal, title, |terminal| {
@@ -324,7 +331,7 @@ fn lost_label_drawn(colours: &'static [(usize, [u8; 3])], late: &str, wanted: Co
     };
     let bash = Path::new("/bin/bash");
     let mut terminal = support::outer_with(&package, bash, "c2 monitor", (ROWS, COLS), options);
-    terminal.wait_for_text("alive", TIMEOUT).unwrap();
+    selected(&terminal, &["alive", "lost"]);
     give_up::wait_for("the host's answers", || {
         monitor_log(&package)
             .contains("host queries answered")
@@ -380,7 +387,7 @@ fn chr_10_no_color_draws_no_colour_unless_it_is_empty() {
     kept(&package, "alive", working, ":");
     kept(&package, "done", ":", "exit 0");
     let mut terminal = monitor(&package, "NO_COLOR=1");
-    terminal.wait_for_text("alive", TIMEOUT).unwrap();
+    selected(&terminal, &["alive", "done"]);
     terminal.send("\x1dg").unwrap();
     until(&terminal, "done", |terminal| {
         row_of(terminal, "done").is_some()
@@ -411,7 +418,7 @@ fn chr_10_no_color_draws_no_colour_unless_it_is_empty() {
     // The first monitor's final rows went with it.
     kept(&package, "failed", ":", "exit 2");
     let mut terminal = monitor(&package, "NO_COLOR=");
-    terminal.wait_for_text("alive", TIMEOUT).unwrap();
+    selected(&terminal, &["alive", "failed"]);
     terminal.send("\x1dg").unwrap();
     until(&terminal, "failed", |terminal| {
         row_of(terminal, "failed").is_some()

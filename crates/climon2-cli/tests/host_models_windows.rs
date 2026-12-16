@@ -265,9 +265,21 @@ fn focus_reports_reach_a_session_once_it_asks_for_them_under_vs_code() {
 /// device attributes request, focus reporting and win32-input-mode.
 const NEGOTIATION: &[&str] = &["\x1b[1t", "\x1b[c", "\x1b[?1004h", "\x1b[?9001"];
 
+/// A line for the session's `pwsh` that says the console's size, as
+/// `SIZE=<rows>x<cols>`, at once and again each time it changes. Every key
+/// is typed before the resize: the client's console input thread marks a
+/// resize and forwards the keys read with it, and the client may pass those
+/// keys on before it takes the resize, so a line typed after a resize can
+/// still read the old size (#1109).
+const SIZES: &str = "$was = ''; while ($true) { \
+    $now = \"SIZE=$([Console]::WindowHeight)x$([Console]::WindowWidth)\"; \
+    if ($now -ne $was) { [Console]::WriteLine($now); $was = $now }; \
+    Start-Sleep -Milliseconds 20 }";
+
 /// `WIN-08`, and resize: from `exec` on, while the session runs, the host
 /// receives none of ConPTY's start-up sequences, and `CSI ? 9001` least of
-/// all; a resize of the host reaches the session.
+/// all; a resize of the host reaches the session, which sees its new size
+/// without a key typed after it.
 fn a_session_negotiates_nothing_with_the_host_and_follows_its_size(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
@@ -279,11 +291,9 @@ fn a_session_negotiates_nothing_with_the_host_and_follows_its_size(model: HostMo
         &format!("c2 exec {}", inner_pwsh(&pwsh, "INNER")),
     );
     wait(&mut terminal, &home, "INNER> ");
-    let size = "\"SIZE=$([Console]::WindowHeight)x$([Console]::WindowWidth)\"";
-    enter(&mut terminal, size);
+    enter(&mut terminal, SIZES);
     wait(&mut terminal, &home, &format!("SIZE={ROWS}x{COLS}"));
     terminal.resize(24, 100).unwrap();
-    enter(&mut terminal, size);
     wait(&mut terminal, &home, "SIZE=24x100");
 
     let received = terminal.received();

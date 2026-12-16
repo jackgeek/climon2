@@ -374,7 +374,9 @@ cleanup never ends, and `joined-worker` one that briefly holds a block of
 `counters:<input>,<display>,<drained>,<released>` starts each new
 instance's snapshot counters at those values, and `wire-ids:<last>` makes
 each new connection's first wire request ID `last` plus one, both to
-reach exhaustion (#99). Release builds
+reach exhaustion (#99); `hold-open:<path>` holds each Open, before it reads
+the session's metadata, until a file is at `path`, so that a session can end
+while its client is still connecting (#1095). Release builds
 start no workers: an instance's connection runs on its owner thread, inside
 `run`.
 

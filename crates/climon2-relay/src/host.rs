@@ -195,7 +195,7 @@ fn later(error: &io::Error) -> bool {
 }
 
 fn write(bytes: &[u8]) -> io::Result<()> {
-    let mut output = terminal::output()?;
+    let mut output = terminal::screen_output()?;
     output.write_all(bytes)?;
     output.flush()
 }

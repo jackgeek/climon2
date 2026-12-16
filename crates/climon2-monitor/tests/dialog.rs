@@ -11,6 +11,7 @@ use climon2_link::{Ended, HubClose, Link};
 use climon2_monitor::{
     Action, Change, Event, LinkNews, Linking, Monitor, Offers, RelayView, System as Clock, Verdict,
 };
+use climon2_test_net::Refusing;
 use common::*;
 use std::{thread, time::Duration, time::Instant};
 
@@ -350,6 +351,54 @@ fn an_exit_right_after_a_forget_judges_none_of_its_sessions() {
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
+/// A monitor holding one session of a relay that never answers Close
+/// stream, so an exit that judges the session fails; the relay, and the
+/// link it serves.
+fn holding_one(root: &std::path::Path) -> (Monitor, TestRelay, Served) {
+    let relay = TestRelay::answering(Streams::Withhold);
+    let (stored, own) = record(&relay, "buildbox");
+    remember(root, std::slice::from_ref(&stored));
+    let config = "monitor.limits.deadlines.shutdown_ms = 1500";
+    let mut monitor = started_with(root, config);
+    let served = relay.serve(own.public());
+    served.say(session(1, "vim"));
+    until_rows(&mut monitor, &["Running|buildbox|remote-title"]);
+    (monitor, relay, served)
+}
+
+/// Story 98 and EXT-01, as amended for a forget from any source (#1113):
+/// a relay `c2 monitor forget` forgot is given up at exit as one this
+/// monitor forgot itself, though no look at the store has told the
+/// monitor yet, so an exit asked for at once judges none of its sessions.
+#[test]
+fn an_exit_right_after_a_command_forgets_a_relay_judges_none_of_its_sessions() {
+    let (_directory, root) = home();
+    let (mut monitor, _relay, _served) = holding_one(&root);
+
+    let home = climon2_core::layout::HomeLayout::at(&root).unwrap();
+    climon2_monitor::links::forget(&home, "buildbox").unwrap();
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// Story 98 and EXT-01, as amended for a forget from any source (#1113):
+/// a relay another monitor of the home forgot is given up at exit as one
+/// this monitor forgot itself, so an exit asked for at once judges none
+/// of its sessions.
+#[test]
+fn an_exit_right_after_another_monitor_forgets_a_relay_judges_none_of_its_sessions() {
+    let (_directory, root) = home();
+    let (mut monitor, relay, _served) = holding_one(&root);
+    let mut other = started(&root);
+
+    ask(
+        &mut other,
+        Linking::Relay(relay.identity.public(), Change::Forget),
+    );
+    assert!(records(&root).is_empty());
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    leave(&mut other);
+}
+
 /// PAIR-04 for the dialog (#474, item 7): a pairing with an address that
 /// reaches nothing says so in a later step, and a second pairing asked for
 /// while one runs is refused.
@@ -357,9 +406,10 @@ fn an_exit_right_after_a_forget_judges_none_of_its_sessions() {
 fn pair_04_a_dialog_pairing_reports_an_unreachable_relay() {
     let (_directory, root) = home();
     let mut monitor = started(&root);
-    let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = nothing.local_addr().unwrap().to_string();
-    drop(nothing);
+    // Held to the end: a port let go could be given to a parallel test's
+    // relay, which would answer the dial (#1180).
+    let nothing = Refusing::bind();
+    let address = nothing.address().to_string();
     let pin = climon2_monitor::Pin::parse("1234-5678").unwrap();
     let pair = || Linking::Pair {
         address: address.clone(),
@@ -475,9 +525,8 @@ fn log_06_each_change_the_dialog_makes_is_recorded() {
         links::forget_relay(&home, &key).unwrap();
         links::disconnect(&home, &key, true).unwrap_err();
         links::forget_relay(&home, &key).unwrap();
-        let nothing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = nothing.local_addr().unwrap().to_string();
-        drop(nothing);
+        let nothing = Refusing::bind();
+        let address = nothing.address().to_string();
         let pin = climon2_monitor::Pin::parse("1357-2468").unwrap();
         ask(&mut monitor, Linking::Pair { address, pin });
         let deadline = Instant::now() + WAIT;

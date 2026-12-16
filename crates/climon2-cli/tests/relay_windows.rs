@@ -195,24 +195,10 @@ fn the_relay_listens_and_stops_from_its_menu_under_vs_code() {
 }
 
 /// Mints an invitation from the relay's pair key and gives its PIN, once
-/// two reads of the pair box agree.
+/// the pair box shows it whole.
 fn mint(terminal: &mut Terminal, home: &Home) -> String {
-    terminal.send("p").unwrap();
-    wait(terminal, home, "│ PIN ");
-    let read = |terminal: &Terminal| {
-        let screen = terminal.screen();
-        let at = screen.find("│ PIN ").expect("the PIN is shown") + "│ PIN ".len();
-        screen[at..at + 9].to_owned()
-    };
-    let mut pin = read(terminal);
-    loop {
-        thread::sleep(Duration::from_millis(100));
-        let again = read(terminal);
-        if again == pin {
-            return pin;
-        }
-        pin = again;
-    }
+    let minted = climon2_test_term::invitation::mint(terminal, TIMEOUT);
+    minted.unwrap_or_else(|error| panic!("no PIN shown: {error}\n{}", home.logs()))
 }
 
 /// A stand-in hub monitor pairs with the relay at `address`, then links

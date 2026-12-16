@@ -597,6 +597,17 @@ impl Row {
         self.deleting.is_none().then_some(offer)
     }
 
+    /// Its relay's link connection ended at `now` or before: a client it
+    /// was starting or had open went with it.
+    fn unlinked(&mut self, now: SystemTime) {
+        if matches!(
+            self.connection,
+            Connection::Starting | Connection::Connected { .. }
+        ) {
+            self.connect(Connection::Disconnected, now);
+        }
+    }
+
     /// A row a relay advertises again after its link came back, or after it
     /// was proven gone: it recovers again, and wants a client unless it
     /// has one.
@@ -751,24 +762,35 @@ impl Registry {
     pub(crate) fn forget(&mut self, relay: PublicKey) -> Vec<SessionAt> {
         self.relays.remove(&relay);
         self.down.remove(&relay);
-        let held = |id: &SessionAt| id.machine == Machine::Relay(relay);
-        let gone: Vec<_> = self.rows.keys().filter(|id| held(id)).cloned().collect();
-        self.rows.retain(|id, _| !held(id));
+        let gone = self.held(relay);
+        self.rows
+            .retain(|id, _| id.machine != Machine::Relay(relay));
         gone
     }
 
-    /// A new link connection to `relay` starts with nothing held: what the
-    /// previous one advertised is discarded as if withdrawn, before its
-    /// fresh snapshot arrives (#195). Returns every session it held.
-    pub(crate) fn relinked(&mut self, relay: PublicKey) -> Vec<SessionAt> {
-        self.down.remove(&relay);
-        let held: Vec<_> = self
-            .rows
-            .keys()
-            .filter(|id| id.machine == Machine::Relay(relay))
+    /// Every session `relay` holds a row for, by ID.
+    pub(crate) fn held(&self, relay: PublicKey) -> Vec<SessionAt> {
+        let ids = self.rows.keys();
+        ids.filter(|id| id.machine == Machine::Relay(relay))
             .cloned()
-            .collect();
-        held.iter().for_each(|id| self.gone(id));
+            .collect()
+    }
+
+    /// A new link connection to `relay` at `now` starts with nothing held:
+    /// what the previous one advertised is discarded as if withdrawn,
+    /// before its fresh snapshot arrives (#195). Every client the previous
+    /// one held went with it, even one whose end is not heard yet, so its
+    /// row is Disconnected and the snapshot starts a fresh client (#1160).
+    /// Returns every session it held.
+    pub(crate) fn relinked(&mut self, relay: PublicKey, now: SystemTime) -> Vec<SessionAt> {
+        self.down.remove(&relay);
+        let held = self.held(relay);
+        for id in &held {
+            if let Some(row) = self.rows.get_mut(id) {
+                row.unlinked(now);
+            }
+            self.gone(id);
+        }
         held
     }
 
@@ -2032,7 +2054,7 @@ mod tests {
         let opened = ClientEvent::Opened { status: false };
         registry.client(&remote(FIRST, 1), opened.clone(), at(2));
         registry.client(&remote(FIRST, 1), ClientEvent::Ended, at(3));
-        let held = registry.relinked(FIRST);
+        let held = registry.relinked(FIRST, at(3));
         assert_eq!(held, [remote(FIRST, 1), remote(FIRST, 2)]);
         assert_eq!(
             machines(&registry),
@@ -2066,6 +2088,38 @@ mod tests {
             None
         );
         assert_eq!(machines(&registry).len(), 3);
+    }
+
+    /// LOSS-02 and STR-02 (#1160): a relay can link again before the end
+    /// of a client its last link connection held is heard. That client
+    /// went with its link, so the row is Disconnected at once and the new
+    /// snapshot's advertisement wants a fresh client. The old end heard
+    /// late leaves the row Disconnected until the fresh client opens.
+    #[test]
+    fn a_relink_heard_before_an_old_clients_end_still_wants_a_fresh_client() {
+        let mut registry = Registry::new(None);
+        registry.relay(FIRST, "buildbox".to_owned());
+        registry.advertised(FIRST, advertisement(1, b"vim", &[]), at(1));
+        registry.advertised(FIRST, advertisement(2, b"top", &[]), at(1));
+        let opened = ClientEvent::Opened { status: false };
+        registry.client(&remote(FIRST, 1), opened.clone(), at(2));
+        registry.client(&remote(FIRST, 2), opened.clone(), at(2));
+        registry.client(&remote(FIRST, 2), ClientEvent::Ended, at(2));
+        let restarted = registry.advertised(FIRST, advertisement(2, b"top", &[]), at(2));
+        assert!(restarted.is_some(), "top starts again on the same link");
+        registry.relinked(FIRST, at(3));
+        assert_eq!(
+            machines(&registry),
+            ["Disconnected|buildbox|vim", "Disconnected|buildbox|top"]
+        );
+        for suffix in [1, 2] {
+            let again = registry.advertised(FIRST, advertisement(suffix, b"x", &[]), at(4));
+            assert!(again.is_some(), "{suffix}'s client went with its link");
+        }
+        registry.client(&remote(FIRST, 1), ClientEvent::Ended, at(5));
+        assert_eq!(registry.kind(&remote(FIRST, 1)), Some(Kind::Retained));
+        registry.client(&remote(FIRST, 1), opened, at(6));
+        assert!(registry.connected(&remote(FIRST, 1)));
     }
 
     /// #195: every advertised field is hostile text: control characters
@@ -2237,7 +2291,7 @@ mod tests {
                 );
                 assert_eq!(registry.recovery(&remote(FIRST, 1)), Some(recovery));
             }
-            registry.relinked(FIRST);
+            registry.relinked(FIRST, at(20));
             let labels = ["Link lost", "On hold", "Relay full", "Upgrade"];
             let rows = registry.rows();
             let still = rows

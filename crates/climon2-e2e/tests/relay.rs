@@ -8,27 +8,12 @@
 #[allow(dead_code)]
 mod support;
 
-use std::{fs, net::TcpStream, path::Path};
-use support::{Package, TIMEOUT, assert_released, outer, scripted};
+use std::{net::TcpStream, path::Path};
+use support::{Package, TIMEOUT, assert_released, executable, outer, scripted};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ROWS: u16 = 10;
 const COLS: u16 = 80;
-
-/// The executable a process runs: the kernel's record on Linux, `ps`'s full
-/// command path on macOS.
-fn executable(pid: i32) -> String {
-    if cfg!(target_os = "linux") {
-        return fs::read_link(format!("/proc/{pid}/exe"))
-            .map(|path| path.to_string_lossy().into_owned())
-            .unwrap_or_default();
-    }
-    let output = std::process::Command::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "comm="])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
 
 /// The executables of the processes this test owns that run a relay.
 fn relays(package: &Package) -> Vec<String> {
