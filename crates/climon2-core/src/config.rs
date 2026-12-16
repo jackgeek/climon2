@@ -3,16 +3,19 @@
 //! malformed wherever they are; then serde reads operation-specific structs
 //! from it, so attach never validates scrollback it ignores. An invalid
 //! setting is reported by its full dotted path.
+pub mod edit;
 mod limits;
+pub mod registry;
 pub mod tui;
+pub mod view;
 
 use crate::{
     keys::{ClientSettings, ControlKey, TakeControlKey},
     layout::HomeLayout,
 };
 pub use limits::{
-    Admission, Assembly, Backoff, Cadence, DiscoveryLimits, Lanes, Limits, MandatoryAllocation,
-    MemoryLimits, ModelLimits, RelayLimits,
+    Admission, Assembly, Backoff, Cadence, DiscoveryLimits, Fitted, Lanes, Limits,
+    MandatoryAllocation, MemoryLimits, ModelLimits, RelayLimits,
 };
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
@@ -71,7 +74,7 @@ const MAX_ROWS_RANGE: Range = Range {
 };
 
 /// Retained history rows, 0..=100000; zero disables retained history only.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct MaxRows(u32);
 
 impl MaxRows {
@@ -101,7 +104,9 @@ impl<'de> Deserialize<'de> for MaxRows {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+/// `scrollback`. It serializes to its effective values in the file's own
+/// shape.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ScrollbackSettings {
     #[serde(default)]
     pub max_rows: MaxRows,
@@ -145,7 +150,7 @@ impl AttachConfig {
 }
 
 /// The `monitor` section, which `exec` validates too.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct MonitorSettings {
     #[serde(deserialize_with = "table")]
@@ -201,6 +206,18 @@ impl MonitorConfig {
         &self.monitor
     }
 
+    /// This snapshot with its limits fitted to hold one session's
+    /// `mandatory` allocation and an event queue of at least
+    /// `least_event_bytes`, as [`Limits::hold`] says.
+    pub fn hold(
+        mut self,
+        mandatory: MandatoryAllocation,
+        least_event_bytes: u64,
+    ) -> Result<Self, ConfigError> {
+        self.monitor.limits = self.monitor.limits.hold(mandatory, least_event_bytes)?;
+        Ok(self)
+    }
+
     /// The `tui` section: only the terminal interface reads it.
     pub fn tui(&self) -> &TuiSettings {
         &self.tui
@@ -220,17 +237,38 @@ fn key_name<S: Serializer>(key: &impl fmt::Display, serializer: S) -> Result<S::
 
 /// Everything the relay validates before it starts (spec #488): the `relay`
 /// section only. It is read once; nothing reloads it.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelayConfig {
     /// `relay.limits`.
     pub limits: RelayLimits,
 }
 
+/// The least record ceiling link revision 1 allows a Hello to state
+/// (#514): the relay's `payload.wire_frame_bytes` is the largest record its
+/// Hello says it accepts. `climon2-link` holds the rule; the relay's tests
+/// hold this copy to it.
+pub const LINK_RECORD_LEAST: u32 = 16_384;
+
+/// The least first credit link revision 1 allows an Open stream to give
+/// (#862): a remote session's stream is credited its whole event queue.
+/// `climon2-link` holds the rule; the monitor library's tests hold this
+/// copy to it.
+pub const LINK_CREDIT_LEAST: u64 = 16_384;
+
 impl RelayConfig {
+    /// The `relay` section, refused when its record ceiling is one a link's
+    /// Hello may not state, so every read of it, `c2 config`'s too, refuses
+    /// what the relay refuses (#1056).
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
-        parse::<RelayFile>(text).map(|file| Self {
-            limits: file.relay.limits,
-        })
+        let limits = parse::<RelayFile>(text)?.relay.limits;
+        let largest = limits.library().wire_frame_bytes;
+        if largest < LINK_RECORD_LEAST {
+            return Err(ConfigError::Invalid(format!(
+                "relay.limits.payload.wire_frame_bytes ({largest}) must be at least \
+                 {LINK_RECORD_LEAST}, the least record ceiling a link allows"
+            )));
+        }
+        Ok(Self { limits })
     }
 }
 
@@ -261,6 +299,11 @@ impl ConfigSource {
 
     pub fn relay(&self) -> Result<RelayConfig, ConfigError> {
         self.parse(RelayConfig::parse)
+    }
+
+    /// The file's bytes, or `None` when there is no file.
+    pub fn text(&self) -> Option<&[u8]> {
+        self.0.as_deref()
     }
 
     /// A missing file reads as an empty one: every setting its default.

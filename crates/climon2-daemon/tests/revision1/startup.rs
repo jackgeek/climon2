@@ -12,11 +12,11 @@ use climon2_core::{
     wire::{ControlRecord, Mode, Outcome, Response, RevocationReason, ServerMessage, Success},
 };
 use climon2_platform::process;
+use climon2_test_term::give_up::wait_for;
 use std::{
     fs,
     io::{ErrorKind, Read, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -93,13 +93,31 @@ fn the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on() {
     session.finish();
 }
 
+/// Reads a daemon's connection as a blocking read does, but is given up as
+/// hung only at `wait_for`'s limit: a read timeout of seconds fails on a
+/// loaded machine (#1190).
+struct Patient<'a>(&'a mut UnixStream);
+
+impl Read for Patient<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.0.set_nonblocking(true)?;
+        let read = wait_for("bytes or the end from the daemon", || {
+            let read = self.0.read(buffer);
+            let nothing_yet = matches!(&read, Err(error) if error.kind() == ErrorKind::WouldBlock);
+            (!nothing_yet).then_some(read)
+        });
+        self.0.set_nonblocking(false)?;
+        read
+    }
+}
+
 /// Reads `stream` to its end, which must come without a byte: the daemon
 /// answers traffic that never completes a hello by closing the connection,
 /// never with a hello reply or any other frame. It may close with the
 /// peer's bytes unread, which resets the connection.
 fn assert_closed_without_hello(stream: &mut UnixStream) {
     let mut bytes = Vec::new();
-    if let Err(error) = stream.read_to_end(&mut bytes) {
+    if let Err(error) = Patient(stream).read_to_end(&mut bytes) {
         assert_eq!(error.kind(), ErrorKind::ConnectionReset, "{error}");
     }
     assert_eq!(bytes, b"", "the daemon answered");
@@ -121,10 +139,10 @@ fn probes_and_an_unfinished_hello_never_hold_a_revision1_controller() {
     drop(session.connect());
     assert!(session.metadata.exists());
     let mut first = ready_attachment(&session, &[]);
+    // Taken before the connect, so that no pause after it makes the daemon's
+    // two seconds look short.
+    let connecting = Instant::now();
     let mut slow = UnixStream::connect(&session.socket).unwrap();
-    let accepted = Instant::now();
-    slow.set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
     let trickle = crate::trickle(slow.try_clone().unwrap());
     for _ in 0..8 {
         drop(session.connect());
@@ -132,7 +150,7 @@ fn probes_and_an_unfinished_hello_never_hold_a_revision1_controller() {
     let mut second = ready_attachment(&session, &[]);
     first.revoked(RevocationReason::Takeover);
     assert_closed_without_hello(&mut slow);
-    assert!(accepted.elapsed() >= Duration::from_secs(2));
+    assert!(connecting.elapsed() >= Duration::from_secs(2));
     trickle.join().unwrap();
     rejected(first.input(b"ignored\n"), "not_controller");
     second.typed(b"go\n");
@@ -164,9 +182,6 @@ fn traffic_instead_of_a_hello_closes_only_its_connection() {
     ];
     for bytes in refused {
         let mut probe = UnixStream::connect(&session.socket).unwrap();
-        probe
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .unwrap();
         probe.write_all(&bytes).unwrap();
         assert_closed_without_hello(&mut probe);
     }
@@ -187,15 +202,12 @@ fn a_hello_at_the_frozen_limit_is_answered() {
     body.resize(1_048_574, b' ');
     body.push(b'}');
     let mut stream = UnixStream::connect(&session.socket).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
     stream.write_all(&raw_frame(0x01, &body)).unwrap();
-    crate::receive_hello(&mut stream);
+    crate::receive_hello(&mut Patient(&mut stream));
     request(&mut stream, &open(1, &[], &[], Mode::Monitor));
     assert!(
         matches!(
-            message(&mut stream),
+            message(&mut Patient(&mut stream)),
             ServerMessage::Response(Response {
                 outcome: Outcome::Ok(Success::Opened { .. }),
                 ..
@@ -242,11 +254,8 @@ fn runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata() {
         attached.confirm_ready();
         let home = fs::canonicalize(session.directory.path()).unwrap();
         let report = home.join("report");
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !report.with_extension("ready").exists() {
-            assert!(Instant::now() < deadline);
-            thread::sleep(Duration::from_millis(2));
-        }
+        let ready = report.with_extension("ready");
+        wait_for("the command's report", || ready.exists().then_some(()));
         let bytes = fs::read(&report).unwrap();
         let mut input = bytes.as_slice();
         let mut fields = Vec::new();

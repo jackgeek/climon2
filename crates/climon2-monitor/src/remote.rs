@@ -17,7 +17,8 @@
 //! No monitor holds a home's links (#709; spec #705, M7): every monitor of
 //! a home dials its own link to each remembered relay with the home's
 //! pairing, and none knows of another. One watcher (`watch.rs`) is the
-//! monitor's only reader of the store (#788): it publishes each look as a
+//! monitor's only reader of the store (#788), but for one read at exit
+//! (#1113): it publishes each look as a
 //! whole snapshot, which the roster and every link thread read, so every
 //! monitor applies a change of the store to its own links (M6). The
 //! roster alone starts and ends link threads, from the snapshots (#785):

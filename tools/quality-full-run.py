@@ -1,40 +1,15 @@
-"""Choose, start and report the rolling full mutation pass on main (#452).
+"""Schedule and report the rolling full mutation pass on main (#452).
 
-Each pull request squash-merged to main mutates one tenth of the shipped files,
-whole, on Linux, Windows and macOS (`quality-full.yml`). A file's slice comes
-from a hash of its path (`cargo xtask mutate --mutate-slice`), so ten merges in
-a row mutate every file once. This script holds the workflow's decisions:
-
-- `slice`: which slices a push to main mutates. A squash-merge is a
-  first-parent commit of main whose subject ends with the pull request's
-  number, such as "Fix the frame (#432) (#438)". Only the subject counts, so a
-  direct push whose subject ends that way counts too (#457). The merge that
-  takes main to n squash-merges mutates slice n mod 10, so the rotation is read
-  from git history alone and needs no stored counter. A push that adds no
-  squash-merge mutates nothing; after a force push, which may lower the count,
-  only the commits the push brought count as added. A manual run mutates the
-  slice it names, or all ten.
-  Writes the slices as a JSON list, such as `slices=["3"]`, or an empty
-  `slices=` for none, to `$GITHUB_OUTPUT`, and `gate=` the pushed commit when
-  its push runs quality.yml, whose own run each slice then waits for.
-- `wait`: waits, on a hosted runner, until no `quality.yml` run and no older
-  `quality-full.yml` run is queued or in progress, and main's own `quality.yml`
-  run for `--gate` has appeared, so a slice never holds a machine that a gate
-  or an earlier slice is waiting for. It makes at most two API calls a check. Writes `idle=true`
-  when they are idle, or `idle=false` when they were still busy, or GitHub's
-  API still failed, after `--limit` seconds.
-- `start`: from the wait jobs' results, whether the gates went idle (`idle`),
-  stayed busy (`busy`), or a wait job failed (`failed`). Writes `state=`.
+- `schedule`: catch up from main's first-parent history, coalescing each due
+  slice in a bot-owned issue. Give at most one slice to idle machines. No
+  runner waits for a gate. The workflow serializes scheduling and reporting.
 - `report`: reads each platform's log and status and puts its CRAP, SURVIVED
   and UNCOVERED findings, and any failure, timeout or missing log, into its
   slice's own comment on one open tracking issue. The first report with
   findings opens the issue, whose body is a fixed header. Each slice's comment
-  is found by its hidden marker and only it is rewritten, so reports of
-  different slices never touch the same text and need no concurrency group; a
-  later report of the same slice replaces it. A slice or platform that did not
-  run keeps its earlier result, with a dated note saying why it did not run
-  this time. Findings add a short comment, so the owner is notified; a clean
-  pass edits its slice's comment quietly.
+  is found by its hidden marker. Only the scheduled slice changes. Findings
+  add a short comment, so the owner is notified; a clean pass edits its
+  comment quietly. Only a completed and reported pass leaves the backlog.
 
 Each outcome is printed and added to `$GITHUB_STEP_SUMMARY`.
 """
@@ -45,21 +20,16 @@ import os
 import re
 import subprocess
 import sys
-import time
 from collections import namedtuple
 from pathlib import Path
 
-from quality_paths import gated
+from ci_github import ApiError, fixture_api, gh_api
 
 SLICES = 10
 LABELS = [str(index) for index in range(SLICES)]
 SQUASH = re.compile(r"\(#\d+\)$")
-ZERO = "0" * 40
-# The statuses of a run that has not finished.
-UNFINISHED = ("queued", "in_progress", "pending", "waiting", "requested")
-# The latest runs of each workflow, newest first, whatever their status.
-GATE_RUNS = "repos/{repo}/actions/workflows/quality.yml/runs?per_page=100"
-FULL_RUNS = "repos/{repo}/actions/workflows/quality-full.yml/runs?per_page=100"
+BACKLOG = "Full mutation backlog"
+GATE_RUNS = "repos/{repo}/actions/workflows/quality.yml/runs"
 # The tracking issue: the one open issue the workflow's token opened with this title.
 TITLE = "Full mutation pass findings"
 BOT = "github-actions[bot]"
@@ -77,8 +47,8 @@ PLATFORM = re.compile(r"<!-- platform (\w+) -->\n(.*?)<!-- end platform \1 -->(?
 # The dated note of why a slice or platform did not run; the next note replaces it.
 NOTE = re.compile(r"\A> (Skipped|Did not run) on .*\n\n?")
 HEADER = (
-    "Each squash-merge to main mutates one slice of the shipped files, so ten in a row "
-    "mutate every file (docs/for-humans/quality-runners.md).\n\n"
+    "Each squash-merge to main queues one slice of the shipped files. The scheduler "
+    "runs due slices on the latest main (docs/for-humans/quality-runners.md).\n\n"
     "Each slice has one comment below, headed **Slice k of 10**, which holds its latest "
     "pass's findings and is rewritten by its next pass. Other comments only announce new "
     "findings. Close this issue once every slice's comment is clean.\n"
@@ -95,64 +65,24 @@ STARTED = "started"
 Run = namedtuple("Run", "logs url own date sha")
 
 
-class ApiError(Exception):
-    pass
-
-
-def git(*args):
-    # git writes paths as UTF-8 bytes, whatever the runner's locale.
-    result = subprocess.run(
-        ["git", *args],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
+def due(before, head):
+    """Merge n requests n mod 10. If history was replaced, reconstruct from scratch."""
+    if before == head:
+        return []
+    history = subprocess.check_output(
+        ["git", "log", "--first-parent", "--reverse", "--format=%H %s", head],
+        encoding="utf-8", errors="replace",
     )
-    return result.stdout if result.returncode == 0 else None
-
-
-def squash_merges(commit, since=None):
-    """Squash-merges on the first-parent history up to `commit`, and not in `since`'s
-    history, or None if it is unknown. Only the subject counts: see the module's doc."""
-    if not commit or commit == ZERO or git("cat-file", "-e", f"{commit}^{{commit}}") is None:
-        return None
-    excluded = [f"^{since}"] if since else []
-    subjects = git("log", "--first-parent", "--format=%s", commit, *excluded)
-    if subjects is None:
-        return None
-    return sum(1 for subject in subjects.splitlines() if SQUASH.search(subject.strip()))
-
-
-def choose(event, requested, before, after):
-    """(the slices to mutate, none for nothing, and why) for a push or manual run."""
-    if event == "workflow_dispatch":
-        if requested == "all":
-            return LABELS, "a manual run asked for all of them"
-        if requested not in LABELS:
-            return [], f"a manual run names slice 0 to 9 or all, not {requested!r}"
-        return [requested], f"a manual run asked for slice {requested}"
-    now = squash_merges(after)
-    if now is None:
-        return [], f"{after} is not a commit here"
-    then = squash_merges(before)
-    if then is None:
-        # A first push, or a force push whose old head is gone: count this push's own commit.
-        parent = squash_merges(f"{after}^")
-        then = parent if parent is not None else 0
-    elif git("merge-base", "--is-ancestor", before, after) is None:
-        # A force push that replaced the old head: count only the commits it brought.
-        then = now - (squash_merges(after, since=before) or 0)
-    if now <= then:
-        return [], f"the push adds no squash-merge; main still has {now}"
-    chosen = str(now % SLICES)
-    why = f"main has {now} squash-merges, so slice {chosen} of {SLICES}"
-    if now - then > 1:
-        why += (
-            f"; the push adds {now - then}, and the slices of the others wait"
-            " for their next turn"
-        )
-    return [chosen], why
+    count = 0
+    labels = []
+    for row in history.splitlines():
+        sha, _, subject = row.partition(" ")
+        if SQUASH.search(subject.strip()):
+            count += 1
+            labels.append(str(count % SLICES))
+        if sha == before:
+            labels.clear()
+    return labels
 
 
 def named(slices):
@@ -164,120 +94,72 @@ def named(slices):
     return "slices " + ", ".join(slices)
 
 
-def gh_api(method, path, body=None):
-    """The JSON GitHub returns for `method path`, through `gh api`."""
-    command = ["gh", "api", "--method", method, path]
-    if body is not None:
-        command += ["--input", "-"]
-    try:
-        result = subprocess.run(
-            command,
-            input=None if body is None else json.dumps(body),
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ApiError(f"gh api {path}: {error}") from error
-    if result.returncode != 0:
-        raise ApiError(f"gh api {path}: exit {result.returncode}: {result.stderr.strip()}")
-    try:
-        return json.loads(result.stdout or "{}")
-    except ValueError as error:
-        raise ApiError(f"gh api {path}: {error}") from error
+def read_backlog(issue):
+    if not issue:
+        return "", []
+    block = re.search(r"```json\s*(.*?)\s*```", issue["body"], re.S)
+    if not block:
+        raise ValueError("Missing JSON in full mutation backlog")
+    state = json.loads(block[1])
+    head, pending = state["head"], state["pending"]
+    if (
+        not re.fullmatch("[0-9a-f]{40}", head)
+        or not isinstance(pending, list)
+        or any(key not in LABELS for key in pending)
+        or len(set(pending)) != len(pending)
+    ):
+        raise ValueError("Invalid full mutation backlog; not dispatching a slice")
+    return head, pending
 
 
-def fixture_api(file, record):
-    """For tests: answers GETs from a JSON file mapping each path to its response, and
-    appends every other call to `record` as one JSON line."""
-    with open(file, encoding="utf-8") as handle:
-        responses = json.load(handle)
-
-    def api(method, path, body=None):
-        if method != "GET":
-            with open(record, "a", encoding="utf-8") as handle:
-                handle.write(json.dumps({"method": method, "path": path, "body": body}) + "\n")
-            return {"html_url": f"https://github.com/{path}", "number": 1, "id": 1}
-        if path not in responses:
-            raise ApiError(f"no response for {path}")
-        return responses[path]
-
-    return api
-
-
-def gate_commit(event, before, after):
-    """The commit whose own quality.yml run a slice waits for, or "" when the push runs
-    none: a manual run, or a push that changes only paths quality.yml ignores."""
-    if event == "workflow_dispatch":
-        return ""
-    base = before if squash_merges(before) is not None else f"{after}^"
-    # Without renames, a file moved to an ignored path still shows its gated old name. Names
-    # are NUL-separated and unquoted, so one with a space or non-ASCII letters stays whole.
-    changed = git(
-        "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "-z", base, after
+def save_backlog(repo, api, issue, head, pending):
+    state = json.dumps({"head": head, "pending": pending})
+    body = (
+        "The rolling mutation scheduler owns this queue. Leave it open. "
+        "Findings go in the separate findings issue.\n\n"
+        f"```json\n{state}\n```"
     )
-    if changed is None:
-        return after
-    return after if any(gated(path) for path in changed.split("\0") if path) else ""
+    if not issue:
+        api("POST", f"repos/{repo}/issues", {"title": BACKLOG, "body": body})
+    elif issue["body"].replace("\r\n", "\n") != body:
+        api("PATCH", f"repos/{repo}/issues/{issue['number']}", {"body": body})
 
 
-def busy(repo, api, run_id, gate):
-    """(why the gates are busy, or "" when they are idle, other unfinished full runs).
-
-    One call lists the full runs: an older one that has not finished holds the machines,
-    and only older ones count, so two never wait on each other. Only then, when none does,
-    a second lists the quality.yml runs: one that has not finished holds them, as does the
-    absence of `gate`'s own run, which may not have been queued yet."""
-    runs = api("GET", FULL_RUNS.format(repo=repo))["workflow_runs"]
-    others = [run for run in runs if run["status"] in UNFINISHED and int(run["id"]) != run_id]
-    older = sum(1 for run in others if int(run["id"]) < run_id)
-    if older:
-        return f"{older} older quality-full.yml runs unfinished", len(others)
-    runs = api("GET", GATE_RUNS.format(repo=repo))["workflow_runs"]
-    gates = sum(1 for run in runs if run["status"] in UNFINISHED)
-    if gates:
-        return f"{gates} quality.yml runs unfinished", len(others)
-    if gate and not any(run.get("head_sha") == gate for run in runs):
-        return f"main's own quality.yml run for {gate} has not appeared yet", len(others)
-    return "", len(others)
+def busy(repo, api, head):
+    # Filter on GitHub: a still active gate can be older than the latest 100 runs.
+    runs = GATE_RUNS.format(repo=repo)
+    query = f"event=push&branch=main&head_sha={head}&per_page=1"
+    if not api("GET", f"{runs}?{query}")["total_count"]:
+        return "main's Quality run has not appeared"
+    for state in ("requested", "waiting", "pending", "queued", "in_progress"):
+        if api("GET", f"{runs}?status={state}&per_page=1")["total_count"]:
+            return f"Quality is {state}"
+    return ""
 
 
-def wait(repo, api, run_id, gate, interval, limit, sleep=time.sleep, clock=time.monotonic):
-    """(whether the gates and older full runs went idle within `limit` seconds, why). An
-    API error counts as busy, so a slice never starts while they may be waiting. Each
-    other full run that is waiting too stretches the interval, to spare the API."""
-    started = clock()
-    while True:
-        try:
-            why, others = busy(repo, api, run_id, gate)
-        except (ApiError, KeyError, TypeError, ValueError) as error:
-            why, others = f"could not look up unfinished runs: {error}", 0
-        waited = int(clock() - started)
-        if not why:
-            return True, f"no quality.yml or older full run was unfinished after {waited // 60} min"
-        pause = interval * (1 + others)
-        if waited >= limit:
-            return False, f"{why} after {waited // 60} min, checking every {pause // 60} min"
-        sleep(pause)
-
-
-def start(needs):
-    """(idle, busy or failed, why) from the wait jobs' `needs` context."""
-    waits = [needs.get(f"wait{index}") or {} for index in range(1, 5)]
-    ran = [job for job in waits if job.get("result") != "skipped"]
-    if any(
-        job.get("result") == "success" and (job.get("outputs") or {}).get("idle") == "true"
-        for job in ran
-    ):
-        return "idle", "the gates went idle"
-    if ran and all(
-        job.get("result") == "success" and (job.get("outputs") or {}).get("idle") == "false"
-        for job in ran
-    ):
-        return "busy", f"the gates stayed busy through {len(ran)} waits"
-    results = ", ".join(f"wait{index + 1} {job.get('result')}" for index, job in enumerate(waits))
-    return "failed", f"a wait job did not finish: {results}"
+def schedule(repo, api, requested, own):
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    issue = tracking_issue(repo, api, BACKLOG)
+    before, pending = read_backlog(issue)
+    manual = LABELS if requested == "all" else [requested] if requested else []
+    pending = list(dict.fromkeys(manual + pending + due(before, head)))
+    selected = ""
+    reason = "no slice due"
+    if pending:
+        reason = "no enabled machines"
+        if any(key in own.lower() for key, _ in PLATFORMS):
+            try:
+                reason = busy(repo, api, head)
+            except (ApiError, KeyError, TypeError) as error:
+                reason = f"cannot verify idle gates: {error}"
+            if not reason:
+                # A cancelled or failed slice keeps its turn, behind the other slices.
+                selected = pending.pop(0)
+                pending.append(selected)
+                reason = f"dispatching slice {selected}"
+    save_backlog(repo, api, issue, head, pending)
+    append("GITHUB_OUTPUT", f"slice={selected}\nsha={head}\n")
+    return f"Full mutation: {reason}. Pending: {','.join(pending) or 'none'}."
 
 
 def crap_findings(lines):
@@ -399,11 +281,11 @@ def paged(api, template, **fields):
             return
 
 
-def tracking_issue(repo, api):
-    """The open tracking issue, from every page of the bot's open issues, or None."""
+def tracking_issue(repo, api, title=TITLE):
+    """The named open issue, from every page of the bot's open issues, or None."""
     for issue in paged(api, ISSUES, repo=repo):
         if (
-            issue.get("title") == TITLE
+            issue.get("title") == title
             and (issue.get("user") or {}).get("login") == BOT
             and "pull_request" not in issue
         ):
@@ -427,6 +309,32 @@ def slice_comments(repo, api, number):
 
 def comment_body(label, content):
     return f"<!-- slice {label} -->\n{content}<!-- end slice {label} -->\n"
+
+
+def finished(folder):
+    log = folder / "gate.log"
+    status = folder / "status"
+    return (
+        log.is_file() and log.stat().st_size > 0
+        and status.is_file() and status.read_text(encoding="utf-8").strip() == "0"
+    )
+
+
+def retire(repo, api, slices, run):
+    """A green workflow alone isn't proof: every enabled machine must have finished."""
+    machines = [key for key, _ in PLATFORMS if enabled(key, run)]
+    if not machines:
+        return
+    issue = tracking_issue(repo, api, BACKLOG)
+    head, pending = read_backlog(issue)
+    if head != run.sha:
+        return
+    done = {
+        label for label in slices
+        if all(finished(run.logs / f"full-run-{key}-{label}") for key in machines)
+    }
+    if done.intersection(pending):
+        save_backlog(repo, api, issue, head, [key for key in pending if key not in done])
 
 
 def report(repo, api, slices, gates, run):
@@ -459,6 +367,8 @@ def report(repo, api, slices, gates, run):
         if failure:
             raise ApiError(failure)
         if not issue and not noted:
+            if gates == "idle":
+                retire(repo, api, slices, run)
             return lead
         opened = not issue
         if opened:
@@ -477,6 +387,8 @@ def report(repo, api, slices, gates, run):
                 f"repos/{repo}/issues/{issue['number']}/comments",
                 {"body": f"{lead[0].upper()}{lead[1:]}: {run.url}"},
             )
+        if gates == "idle":
+            retire(repo, api, slices, run)
         return f"{lead}; {issue['html_url']} is {'opened' if opened else 'updated'}"
     except (ApiError, KeyError, TypeError, AttributeError) as error:
         return f"{lead}, but could not update the tracking issue: {error}"
@@ -492,58 +404,32 @@ def append(variable, text):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    choose_command = commands.add_parser("slice")
-    choose_command.add_argument("--event", required=True)
-    choose_command.add_argument("--requested", default="")
-    choose_command.add_argument("--before", default="")
-    choose_command.add_argument("--after", required=True)
-    start_command = commands.add_parser("start")
-    start_command.add_argument("--needs", required=True, type=json.loads)
-    for name in ("wait", "report"):
+    for name in ("schedule", "report"):
         command = commands.add_parser(name)
         command.add_argument("--repo", required=True)
+        command.add_argument("--own-runners", default="")
         command.add_argument("--fixtures", help="answer API calls from this JSON file (tests)")
         command.add_argument("--record", help="append API writes to this file (tests)")
-    wait_command = commands.choices["wait"]
-    wait_command.add_argument("--run-id", required=True, type=int)
-    wait_command.add_argument("--gate", default="", help="wait for this commit's quality.yml run")
-    wait_command.add_argument("--interval", type=int, default=300)
-    wait_command.add_argument("--limit", type=int, default=5 * 60 * 60)
+    commands.choices["schedule"].add_argument("--requested", default="", choices=["", "all", *LABELS])
     report_command = commands.choices["report"]
     report_command.add_argument("--slices", required=True, type=json.loads)
-    report_command.add_argument("--gates", required=True, choices=("idle", "busy", "failed"))
-    report_command.add_argument("--own-runners", default="")
+    report_command.add_argument("--gates", default="idle", choices=("idle", "busy", "failed"))
     report_command.add_argument("--date", required=True)
     report_command.add_argument("--logs", required=True, type=Path)
     report_command.add_argument("--run-url", required=True)
     report_command.add_argument("--sha", required=True)
     args = parser.parse_args()
 
-    if args.command == "slice":
-        chosen, why = choose(args.event, args.requested, args.before, args.after)
-        gate = gate_commit(args.event, args.before, args.after) if chosen else ""
-        append("GITHUB_OUTPUT", f"slices={json.dumps(chosen) if chosen else ''}\ngate={gate}\n")
-        if chosen:
-            message = f"Full mutation pass mutates {named(chosen)}: {why}."
-        else:
-            message = f"Full mutation pass skipped: {why}."
-    elif args.command == "start":
-        state, why = start(args.needs)
-        append("GITHUB_OUTPUT", f"state={state}\n")
-        message = f"Gates {state}: {why}."
+    api = fixture_api(args.fixtures, args.record) if args.fixtures else gh_api
+    if args.command == "schedule":
+        message = schedule(args.repo, api, args.requested, args.own_runners)
     else:
-        api = fixture_api(args.fixtures, args.record) if args.fixtures else gh_api
-        if args.command == "wait":
-            idle, why = wait(args.repo, api, args.run_id, args.gate, args.interval, args.limit)
-            append("GITHUB_OUTPUT", f"idle={'true' if idle else 'false'}\n")
-            message = f"{'Gates idle' if idle else 'Gates still busy'}: {why}."
-        else:
-            slices = [label for label in args.slices if label in LABELS]
-            if not slices:
-                parser.error(f"--slices names no slice: {args.slices!r}")
-            run = Run(args.logs, args.run_url, args.own_runners, args.date, args.sha)
-            message = report(args.repo, api, slices, args.gates, run)
-            message = message[0].upper() + message[1:] + "."
+        slices = [label for label in args.slices if label in LABELS]
+        if not slices:
+            parser.error(f"--slices names no slice: {args.slices!r}")
+        run = Run(args.logs, args.run_url, args.own_runners, args.date, args.sha)
+        message = report(args.repo, api, slices, args.gates, run)
+        message = message[0].upper() + message[1:] + "."
     print(message)
     append("GITHUB_STEP_SUMMARY", f"- {message}\n")
     return 0

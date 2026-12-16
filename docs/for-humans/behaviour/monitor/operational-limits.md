@@ -97,8 +97,11 @@ milliseconds, other counts integers, and jitter integer percentages.
 [MiB](../../protocol/TERMS.md#mib) in explanatory tables is not a configuration suffix.
 
 Null, wrong types, duplicate known fields, overflow and inconsistent settings
-are explicit startup errors. Unknown/unrelated fields retain the existing
-ignore rule. Convert integers to their native types with checked bounds.
+are explicit startup errors. Only values the file sets can be inconsistent: a
+limit the file leaves unset gives way to the limits it sets
+([#970](https://github.com/jackgeek/climon2/issues/970)), as
+[Limits the file leaves unset](#limits-the-file-leaves-unset) describes.
+Unknown/unrelated fields retain the existing ignore rule. Convert integers to their native types with checked bounds.
 Byte/count budgets are positive; `resources.max_workers_per_client` may be zero.
 History rows range from 200 through 100,000, duration fields from 1 through
 3,600,000 ms, [frame](../../protocol/TERMS.md#frame) ceilings through positive `u32`,
@@ -206,6 +209,42 @@ the status above lists are enforced. Only `exec` passes `payload.assembly_record
 `payload.assembly_bytes` and `deadlines.assembly_ms` on, to the daemon it
 starts (#98); a monitor's configuration never reconfigures a running daemon,
 and it does not modify daemon `scrollback.max_rows`.
+
+### Limits the file leaves unset
+
+The values the file sets are never changed. A limit the file leaves unset
+starts at its default. The rules between limits are then applied in their
+documented order, and the first broken rule is mended, until none is broken:
+
+- **Between two limits**, the unset one follows the set one: a larger side
+  rises to fit, a smaller side falls to fit. When both are unset because an
+  earlier mend moved one, the other follows in the same direction.
+- **The chunk and the metadata record against the normal event space**
+  (`queues.event_bytes` minus `queues.progress_bytes`): an unset chunk or
+  record falls; a set one raises an unset `event_bytes`. `progress_bytes` is
+  never lowered to make room.
+- **The client library's share and the monitor's terminal model check**: an
+  unset `memory.client_bytes`, `total_bytes`, `history_bytes_total` or
+  `history_bytes_per_session` rises to hold them. Nothing in them is
+  lowered, and the share is checked before any queue in it could fall to fit
+  a smaller budget.
+
+The file is refused when two values it sets break a rule, when a ceiling it
+sets is too low for what must fit inside it (the refusal names the least
+value that works), and when a limit would have to move back the way it
+moved, leave its range or drop below a fixed least value such as the 16384
+bytes a link needs in `queues.event_bytes`. The last refusal names the moved
+limit, its moved value and the setting that moved it, for example
+`monitor.limits.memory.history_bytes_total (1073741824, raised to fit
+monitor.limits.memory.history_bytes_per_session) may not exceed
+monitor.limits.memory.total_bytes (536870912)`.
+
+The same applies to `relay.limits`, and to `exec`, the monitor and the relay.
+Only the monitor runs the terminal model check. The loader reports each limit
+that moved, its value in use and the setting it fits, for `c2 config`
+([#969](https://github.com/jackgeek/climon2/issues/969)) to show. So a changed
+default never makes a file's limits stop fitting together; a limit set far
+from the defaults can squeeze unset limits to useless values without an error.
 
 ## Memory, history and admission
 

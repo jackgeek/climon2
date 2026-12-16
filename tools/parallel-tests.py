@@ -7,7 +7,7 @@ minutes that way, with one or two of the machine's 32 processors busy. A gate ru
 the suite several times.
 
 Usage: `parallel-tests.py CARGO JOBS ARGUMENT...`, where the arguments are `cargo
-test`'s. It runs `cargo test ARGUMENT...` with `record-test-program.sh` as Cargo's
+test`'s. It runs `cargo test ARGUMENT...` with `record-test-program.py` as Cargo's
 test runner, so that Cargo builds everything and starts each test program as usual,
 but the program is only noted, with the folder, environment and arguments Cargo gave
 it. Documentation tests are not noted: Cargo runs them there and then. The noted
@@ -91,7 +91,7 @@ def noted(entry):
     )
     command = (entry / "command").read_bytes().split(b"\0")[:-1]
     return Program(
-        (entry / "folder").read_text().removesuffix("\n"),
+        (entry / "folder").read_text(encoding="utf-8").removesuffix("\n"),
         {name: value for name, value in environment.items() if name not in PRIVATE},
         [os.fsdecode(argument) for argument in command],
     )
@@ -102,10 +102,11 @@ def listed(cargo, arguments, notes):
     recorder, which notes it in `notes`. Prints what Cargo prints, but for the
     `Running` lines, and returns Cargo's exit status, the noted programs in Cargo's
     order, and each one's `Running` line by the program's file name."""
-    recorder = Path(__file__).with_name("record-test-program.sh")
-    runner = ", ".join(f"'{part}'" for part in ("/bin/sh", recorder, notes))
-    if "'" in f"{recorder}{notes}":
-        raise ValueError(f"cannot name the test runner to Cargo: {recorder} {notes}")
+    recorder = Path(__file__).with_name("record-test-program.py")
+    parts = (sys.executable, recorder, notes)
+    runner = ", ".join(f"'{part}'" for part in parts)
+    if any("'" in str(part) for part in parts):
+        raise ValueError(f"cannot name the test runner to Cargo: {parts}")
     cargo_arguments, test_arguments = split(arguments)
     command = [
         cargo, "test", *cargo_arguments,

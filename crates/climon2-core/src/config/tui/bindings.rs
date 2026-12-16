@@ -2,8 +2,9 @@
 //! commands (docs/tui/keyboard.md). Only the checks the settings alone can
 //! make are here: which key a default gives up to a setting, and what the
 //! saved key bindings file changes, belong to the command registry.
-use super::Section;
+use super::{Section, report};
 use crate::keys::{ControlKey, Key, KeyError};
+use serde_json::json;
 use std::collections::BTreeMap;
 use toml::Value;
 
@@ -55,6 +56,8 @@ pub enum KeyMode {
     Prefixed,
 }
 
+const MODES: [(&str, KeyMode); 2] = [("direct", KeyMode::Direct), ("prefixed", KeyMode::Prefixed)];
+
 /// `tui.keys`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct KeySettings {
@@ -65,10 +68,21 @@ pub struct KeySettings {
 }
 
 impl KeySettings {
+    /// `mode`, and `bindings` as each command's key names, or null when
+    /// the settings give no command a key.
+    pub(super) fn report(&self) -> serde_json::Value {
+        let Self { mode, bindings } = self;
+        let named: BTreeMap<&str, Vec<String>> = bindings
+            .iter()
+            .map(|(id, keys)| (*id, keys.iter().map(ToString::to_string).collect()))
+            .collect();
+        let bindings = (!named.is_empty()).then_some(named);
+        json!({ "mode": report::named(&MODES, *mode), "bindings": bindings })
+    }
+
     pub(super) fn read(keys: &Section<'_>, prefix: ControlKey) -> Result<Self, String> {
-        let modes = [("direct", KeyMode::Direct), ("prefixed", KeyMode::Prefixed)];
         let refusal = "must be \"direct\" or \"prefixed\"";
-        let mode = keys.choice("mode", &modes, KeyMode::Direct, refusal)?;
+        let mode = keys.choice("mode", &MODES, KeyMode::Direct, refusal)?;
         let bindings = keys.section("bindings")?;
         let read = configured(&bindings, prefix)?;
         shared(&bindings, &read)?;
