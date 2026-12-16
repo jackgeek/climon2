@@ -569,11 +569,23 @@ fn warn_running_long(name: &str) {{
     writeln!(std::io::stdout(), "\ntest {{name}} has been running for over 60 seconds").unwrap();
 }}
 
+/// What several test threads can leave when their tests print past libtest's capture: a
+/// warning after a line left open, and another test's output inside a result line.
+fn overlap() {{
+    if std::env::var("RUST_TEST_THREADS").unwrap() == "1" {{
+        return;
+    }}
+    let text = "left open test overlapped_stuck has been running for over 60 seconds\n\
+                test overlapped_done has been running for over 60 seconds\n\
+                test overlapped_done - should panic ... so far ok\nok\n";
+    std::io::Write::write_all(&mut std::io::stdout(), text.as_bytes()).unwrap();
+}}
 // One test thread runs the tests by name, so this one before the one that hangs.
 #[test]
 fn finished_slowly() {{
     if under_load() {{
         warn_running_long("finished_slowly");
+        overlap();
         std::io::Write::write_all(&mut std::io::stdout(), b"one line\nand more ").unwrap();
     }}
 }}
@@ -603,8 +615,13 @@ fn hung_under_load() {{
     assert!(!success, "{output}");
     assert!(output.contains("mutation timeout"), "{output}");
     assert!(output.contains("hung_under_load"), "{output}");
+    assert_eq!(
+        output.contains("overlapped_stuck"),
+        threads != "1",
+        "{output}"
+    );
     assert!(
-        !output.contains("finished_slowly"),
+        !output.contains("finished_slowly") && !output.contains("overlapped_done"),
         "a test that passed was reported as stuck: {output}"
     );
     let logs = fixture.logs();
