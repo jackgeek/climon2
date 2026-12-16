@@ -490,3 +490,8 @@ body.wide .ov.side-right{width:min(880px,92%)}
 #side .hd>span{height:calc(var(--band) - 1px)}
 body.wide .ov.side-right>h3,body.wide .ov.large>h3{height:var(--bandH,var(--band));align-items:flex-start;line-height:calc(var(--band) - 1px)}
 body.wide .ov.side-right>h3 .x,body.wide .ov.large>h3 .x{margin-top:12px;margin-bottom:0}
+
+/* owner, 2026-12-16: the links slot and the buttons fold onto the second row together: the links slot at its left, the buttons at its right */
+#top .grp{display:flex;align-items:center;gap:12px;flex:1 0 auto}
+#top .err{flex:9999 1 0}
+#top.two .links{margin-left:-8px}
