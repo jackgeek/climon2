@@ -3,12 +3,10 @@
 A squash-merge of an up-to-date pull request gives main the tree its branch's
 head already had, and `quality.yml` gated that head on its push. This script
 looks for such a run: a successful `quality.yml` push run on a branch other
-than main whose head commit has the given tree, and in which every gate job
-that `CLIMON2_OWN_RUNNERS` lists passed. A platform it does not list runs no
-gate on the branch or on main, so it never stops a match.
+than main whose head commit has the given tree and which passed every enabled
+gate selected for this push to main.
 
-A branch whose last push changed only paths `quality.yml` ignores has no run of
-the merged tree. So when no run has the tree at all, the script asks GitHub which pull
+When no run has the tree at all, the script asks GitHub which pull
 request the push merged, takes the latest passed run on that pull request's
 branch, and relies on it when its commit differs from the pushed one only in
 paths `quality.yml` ignores. It fetches that commit, alone, to compare them.
@@ -23,55 +21,16 @@ Run with `python3 tools/quality-prior-run.py --repo OWNER/NAME --tree TREE
 """
 
 import argparse
-import json
 import os
 import subprocess
 import sys
 
-from quality_paths import gated
+from ci_github import ApiError, fixture_api, gh_api
+from quality_paths import gated, required_gates
 
-# Each platform's key in CLIMON2_OWN_RUNNERS and its gate job's name in quality.yml.
-GATES = (
-    ("linux", "Linux CRAP and mutation / own hardware"),
-    ("windows", "Windows-only CRAP and mutation / own hardware"),
-    ("macos", "macOS-only CRAP and mutation / own hardware"),
-)
 RUNS = "repos/{repo}/actions/workflows/quality.yml/runs?event=push&status=success&per_page=100"
 JOBS = "repos/{repo}/actions/runs/{run}/jobs?filter=latest&per_page=100"
 PULLS = "repos/{repo}/commits/{commit}/pulls"
-
-
-class ApiError(Exception):
-    pass
-
-
-def gh_api(path):
-    """The JSON GitHub returns for `path`, through `gh api`."""
-    try:
-        result = subprocess.run(
-            ["gh", "api", path], capture_output=True, text=True, timeout=60, check=False
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ApiError(f"gh api {path}: {error}") from error
-    if result.returncode != 0:
-        raise ApiError(f"gh api {path}: exit {result.returncode}: {result.stderr.strip()}")
-    try:
-        return json.loads(result.stdout)
-    except ValueError as error:
-        raise ApiError(f"gh api {path}: {error}") from error
-
-
-def fixture_api(file):
-    """Answers from a JSON file mapping each API path to its response, for tests."""
-    with open(file, encoding="utf-8") as handle:
-        responses = json.load(handle)
-
-    def api(path):
-        if path not in responses:
-            raise ApiError(f"no response for {path}")
-        return responses[path]
-
-    return api
 
 
 def git(*args):
@@ -112,16 +71,9 @@ def ignored_difference(base, commit):
     return None if any(gated(path) for path in paths) else paths
 
 
-def required_gates(own_runners):
-    """The gate jobs that must have passed: those of the platforms CLIMON2_OWN_RUNNERS
-    lists, matched as quality.yml's contains() matches them."""
-    listed = own_runners.lower()
-    return [name for key, name in GATES if key in listed]
-
-
 def merged_branch(repo, commit, api):
     """The branch of the pull request whose merge made `commit`, or None."""
-    for pull in api(PULLS.format(repo=repo, commit=commit)):
+    for pull in api("GET", PULLS.format(repo=repo, commit=commit)):
         if pull.get("merge_commit_sha") == commit:
             return (pull.get("head") or {}).get("ref")
     return None
@@ -135,14 +87,14 @@ def find(tree, commit, repo, api, required):
     """(the run relied on or None, why) for a push to main of `commit`, whose tree is `tree`."""
 
     def passed(run):
-        jobs = api(JOBS.format(repo=repo, run=run["id"]))["jobs"]
+        jobs = api("GET", JOBS.format(repo=repo, run=run["id"]))["jobs"]
         conclusions = {job.get("name"): job.get("conclusion") for job in jobs}
         return all(conclusions.get(gate) == "success" for gate in required)
 
     try:
         runs = [
             run
-            for run in api(RUNS.format(repo=repo))["workflow_runs"]
+            for run in api("GET", RUNS.format(repo=repo))["workflow_runs"]
             if run.get("head_branch") != "main"
             and run.get("event") == "push"
             and run.get("status") == "completed"
@@ -190,10 +142,12 @@ def main():
     parser.add_argument("--tree", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--own-runners", default="")
+    parser.add_argument("--gates", default="linux,windows,macos")
     parser.add_argument("--fixtures", help="answer API calls from this JSON file (tests)")
     args = parser.parse_args()
-    api = fixture_api(args.fixtures) if args.fixtures else gh_api
-    run, why = find(args.tree, args.commit, args.repo, api, required_gates(args.own_runners))
+    api = fixture_api(args.fixtures, None) if args.fixtures else gh_api
+    required = required_gates(args.own_runners, args.gates.split(","))
+    run, why = find(args.tree, args.commit, args.repo, api, required)
     if run:
         message = f"Own-hardware gates skipped: {why}."
         append("GITHUB_OUTPUT", f"run={run['html_url']}\n")

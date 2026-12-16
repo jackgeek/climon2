@@ -72,6 +72,7 @@ const WINDOWS_TRIGGERS: &[&str] = &[
     "xtask/src/coverage.rs",
     "xtask/src/main.rs",
     "xtask/src/mutation_plan.rs",
+    "xtask/src/native-sources.txt",
     "xtask/src/quality.rs",
     "xtask/src/windows_dist.rs",
     "xtask/src/windows_source.rs",

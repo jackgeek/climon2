@@ -2,12 +2,12 @@
 //! slice's own comment on one tracking issue, so reports of different slices
 //! never rewrite the same text.
 
-#[path = "support/full_run.rs"]
-mod full_run;
+#[path = "support/github.rs"]
+mod github;
 
 use std::{fs, path::Path};
 
-use full_run::{Outcome, REPO, one, script};
+use github::{Outcome, REPO, one, script};
 use serde_json::{Value, json};
 
 const RUN_URL: &str = "https://github.com/owner/repo/actions/runs/7";
@@ -128,6 +128,37 @@ fn untracked() -> Value {
     json!({ ISSUES: [] })
 }
 
+#[test]
+fn only_a_complete_report_for_the_scheduled_tree_retires_its_slice() {
+    let pending = |sha: &str| {
+        let mut queue = issue(17, "Full mutation backlog", BOT);
+        let state = json!({"head": sha, "pending": ["6", "4"]});
+        queue["body"] = json!(format!("```json\n{state}\n```"));
+        json!({ ISSUES: [queue] })
+    };
+    let clean = clean_logs("4");
+    let done = report(clean.path(), &one(4), "idle", pending(SHA));
+    assert_eq!(calls(&done), [format!("PATCH repos/{REPO}/issues/17")]);
+    let state: Value = serde_json::from_str(
+        written(&done, 0)
+            .split("```")
+            .nth(1)
+            .unwrap()
+            .trim_start_matches("json"),
+    )
+    .unwrap();
+    assert_eq!(state["pending"], json!(["6"]));
+    let newer = pending(&"1".repeat(40));
+    assert!(
+        report(clean.path(), &one(4), "idle", newer)
+            .writes
+            .is_empty()
+    );
+    fs::write(clean.path().join("full-run-linux-4/status"), "started").unwrap();
+    let timed_out = report(clean.path(), &one(4), "idle", pending(SHA));
+    assert_eq!(calls(&timed_out), [open_issue(), post_comment(OPENED)]);
+}
+
 /// The block between `<!-- {kind} {key} -->` and its end marker, markers included.
 fn block<'a>(text: &'a str, kind: &str, key: &str) -> &'a str {
     let start = format!("<!-- {kind} {key} -->\n");
@@ -195,7 +226,7 @@ fn findings_open_the_tracking_issue_with_a_header_and_the_slices_comment() {
     // The issue's body is a fixed header; the findings are in the slice's comment.
     let header = written(&outcome, 0);
     assert!(
-        header.starts_with("Each squash-merge to main mutates one slice"),
+        header.starts_with("Each squash-merge to main queues one slice"),
         "{header}"
     );
     assert!(!header.contains("<!--"), "{header}");

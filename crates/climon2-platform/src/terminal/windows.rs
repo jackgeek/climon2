@@ -576,6 +576,16 @@ pub fn output() -> io::Result<File> {
     Ok(File::from(stdout.as_handle().try_clone_to_owned()?))
 }
 
+/// [`output`] for a program that draws whole screens on it: a console
+/// write waits for the console, so it is the console's output as it is
+/// (#1032).
+pub fn screen_output() -> io::Result<ScreenOutput> {
+    output()
+}
+
+/// The console's output, which a write already waits for.
+pub type ScreenOutput = File;
+
 /// A console operation failing because the console is gone, a hang-up:
 /// its pipe broken or
 /// its handle no longer valid.

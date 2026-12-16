@@ -45,27 +45,14 @@ fn start_sized(home: &Isolation, args: &[&str], rows: u16, cols: u16) -> Termina
     home.terminal(relay, rows, cols)
 }
 
-/// Waits for the pair box to show the PIN of a new invitation, with the
-/// listen address as a hint, and gives the PIN. The screen redraws only
-/// the cells that change, so it is read until two reads agree.
-fn pin(terminal: &mut Terminal, address: SocketAddr) -> String {
+/// Presses the pair key and gives the new invitation's PIN, once the pair
+/// box shows it whole, with the listen address as a hint.
+fn mint(terminal: &mut Terminal, address: SocketAddr) -> String {
+    let pin = climon2_test_term::invitation::mint(terminal, TIMEOUT).unwrap();
     let hint = format!("│ Address {address} (a hint)");
     terminal.wait_for_text(&hint, TIMEOUT).unwrap();
-    let read = |terminal: &Terminal| {
-        let screen = terminal.screen();
-        let at = screen.find("│ PIN ").expect("the PIN is shown") + "│ PIN ".len();
-        screen[at..at + 9].to_owned()
-    };
-    let mut pin = read(terminal);
-    loop {
-        std::thread::sleep(Duration::from_millis(100));
-        let again = read(terminal);
-        if again == pin {
-            climon2_test_term::blanket::pin(&pin);
-            return pin;
-        }
-        pin = again;
-    }
+    climon2_test_term::blanket::pin(&pin);
+    pin
 }
 
 /// The relay with no terminal: stdin from /dev/null, the rest into pipes.
@@ -278,8 +265,7 @@ fn the_pair_key_shows_a_pin_and_the_address_to_pair_with() {
     let address = listening(&mut terminal);
     let links = home.climon2_home().canonicalize().unwrap().join("links");
     assert!(links.join("relay-identity.json").is_file());
-    terminal.send("p").unwrap();
-    let pin = pin(&mut terminal, address);
+    let pin = mint(&mut terminal, address);
     assert_eq!(pin.len(), 9, "{}", terminal.screen());
     assert!(
         pin[..4]
@@ -385,6 +371,45 @@ fn the_relay_redraws_when_its_terminal_is_resized() {
     };
     if terminal.wait_for_screen(TIMEOUT, redrawn).is_err() {
         panic!("not redrawn at 6 by 40:\n{}", terminal.screen());
+    }
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+}
+
+/// #1032: a terminal that stops reading fills up, and the relay's output,
+/// which shares its input's non-blocking open file, then takes no more
+/// bytes for now. The relay waits for room, as a blocking terminal makes a
+/// program wait, and draws on once the terminal reads again: it never ends
+/// for want of room (macOS, whose terminals hold about a kilobyte, ended it
+/// mid-frame with "Resource temporarily unavailable"). Each resize between
+/// two large sizes draws a whole frame, until the terminal is full.
+#[cfg(unix)]
+#[test]
+fn a_terminal_that_stops_reading_holds_the_relay_up_without_ending_it() {
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    let address = listening(&mut terminal);
+    terminal.stop_reading();
+    let mut rows = 60;
+    climon2_test_term::give_up::wait_for("the relay to fill its terminal", || {
+        rows = if rows == 60 { 61 } else { 60 };
+        terminal.resize(rows, 200).unwrap();
+        terminal.output_blocked().unwrap().then_some(())
+    });
+    terminal.resume_reading();
+    terminal.resize(ROWS, COLS).unwrap();
+    let detail = format!(" {address} · ");
+    let redrawn = |screen: &str| {
+        let rows: Vec<_> = screen.lines().collect();
+        rows.len() == usize::from(ROWS)
+            && rows[usize::from(ROWS) - 1].trim_end() == KEYS
+            && rows[1].starts_with(&detail)
+    };
+    if terminal.wait_for_screen(TIMEOUT, redrawn).is_err() {
+        panic!(
+            "not drawn on after the terminal read again:\n{}",
+            terminal.screen()
+        );
     }
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
@@ -913,8 +938,7 @@ fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
     let home = Isolation::new();
     let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
     let address = listening(&mut terminal);
-    terminal.send("p").unwrap();
-    let pin = pin(&mut terminal, address);
+    let pin = mint(&mut terminal, address);
 
     let from = dial_incompatible(address, climon2_link::Purpose::Pair);
     let expected = [
@@ -1060,8 +1084,7 @@ fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
         panic!("not the whole dashboard:\n{}", terminal.screen());
     }
 
-    terminal.send("p").unwrap();
-    let first = pin(&mut terminal, address);
+    let first = mint(&mut terminal, address);
     // The status bars and the expiry come from one whole screen, and the
     // expiry from a row drawn to its end: a pseudoconsole can show a row
     // partly repainted.
@@ -1089,13 +1112,7 @@ fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
     let (minutes, seconds) = expiry.split_once(':').expect(&expiry);
     let left = minutes.parse::<u32>().expect(&expiry) * 60 + seconds.parse::<u32>().expect(&expiry);
     assert!(seconds.len() == 2 && left <= 300, "{expiry}");
-    terminal.send("p").unwrap();
-    terminal
-        .wait_for_screen(TIMEOUT, |screen| {
-            !screen.contains(&format!("│ PIN {first}"))
-        })
-        .unwrap();
-    pin(&mut terminal, address);
+    assert_ne!(mint(&mut terminal, address), first);
     terminal.send("\x1b").unwrap();
     hides(&mut terminal, "│ PIN ");
     shows(&mut terminal, " invitation cancelled");
@@ -1125,8 +1142,7 @@ fn pair_03_each_failed_attempt_is_reported_and_the_third_uses_it_up() {
     let home = Isolation::new();
     let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
     let address = listening(&mut terminal);
-    terminal.send("p").unwrap();
-    let pin = pin(&mut terminal, address);
+    let pin = mint(&mut terminal, address);
     drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
     let failed = |run| matches!(run, climon2_link::PairingRun::Failed { counted: true });
     assert!(failed(pair_with(address, &wrong(&pin), [9; 32], "laptop")));
@@ -1168,8 +1184,7 @@ fn sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure() {
     let home = Isolation::new();
     let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
     let address = listening(&mut terminal);
-    terminal.send("p").unwrap();
-    let pin = pin(&mut terminal, address);
+    let pin = mint(&mut terminal, address);
     let run = pair_with(address, &pin, [9; 32], "laptop");
     assert!(
         matches!(run, climon2_link::PairingRun::Paired(_)),

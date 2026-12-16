@@ -121,6 +121,20 @@ impl Shown {
         }
     }
 
+    /// Waits until the stand-in heard the hub monitor resize the session to
+    /// `rows` by `cols`. A host resize reaches the monitor outside the
+    /// stream of keys, and the test terminal shows its own new size at once,
+    /// so only the resize the monitor sends on is the sign it took it.
+    fn resized(&self, rows: u32, cols: u32) {
+        let geometry = format!("Geometry {{ columns: {cols}, rows: {rows} }}");
+        let what = format!("{}: a resize to {rows}x{cols}", self.name);
+        climon2_test_term::give_up::wait_for(&what, || {
+            let heard = self.heard.lock().unwrap();
+            let resize = |record: &String| record.contains("Resize(") && record.contains(&geometry);
+            heard.iter().any(resize).then_some(())
+        });
+    }
+
     /// Gives the hub monitor time to act on what it was last sent.
     fn settle(&self) {
         thread::sleep(Duration::from_millis(500));
@@ -168,7 +182,12 @@ fn wlnk_06_a_recorded_full_screen_program_takes_clicks_pastes_and_redraws() {
                 shown.terminal.paste("pasted").unwrap();
                 shown.shows("pasted");
                 shown.terminal.resize(31, 100).unwrap();
-                shown.shows("pasted");
+                // `pasted` is on the screen already: the sign of the redraw
+                // is the monitor's resize to 30 by 100, then Edit's status
+                // bar on the new last row, whole only at the new width.
+                shown.resized(30, 100);
+                shown.row(30, &["[Plain Text]", "[tui.txt]"]);
+                shown.row(2, &["pasted"]);
                 return;
             }
             shown.row(0, &["climon2-tui-fixture", "Controlling"]);
