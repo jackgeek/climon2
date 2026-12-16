@@ -223,6 +223,10 @@ and recorded in
 - Each pairing is confirmed where it was started by comparing a **check
   number**: a short number derived from the new key that both sides show.
   Someone who saw or phished the code cannot complete the pairing.
+- A pairing started in a paired browser belongs to that browser, not to one
+  page of it. It survives a lost connection, any page of that browser can
+  confirm it, and it is cancelled once that browser has been away from the
+  web monitor for five minutes.
 - A passkey, opted into after pairing, lets a browser pair again without a
   code. The web monitor stores only its public part.
 - A pairing ends after 30 days without use. The user can list and revoke
@@ -314,6 +318,43 @@ and recorded in
   because an impostor could answer there. The web monitor says so when it
   starts: stop the transport when you stop the web monitor, and take
   particular care on a machine other people can log in to.
+
+## How a lost connection is handled
+
+Decided on
+[Define loss and recovery from the browser's side](https://github.com/jackgeek/climon2/issues/1015).
+A web view keeps one connection to the web monitor, its
+[web view connection](../../GLOSSARY.md#web-monitor). A phone that sleeps, a
+tunnel that drops and a web monitor that restarts all break it, and the web
+view connects again by itself.
+
+- While the connection is lost the web view says so, and shows what it last
+  received as read-only. It sends nothing: what the user types is discarded,
+  never sent later.
+- After ten minutes without a connection the web view discards the session
+  content, the list of sessions and the toasts it holds
+  ([THR-10](#thr-10)). A browser that was revoked while it could not be
+  reached therefore shows nothing of the user's sessions ten minutes after it
+  lost its connection.
+- A page that was asleep measures those ten minutes by the clock when it
+  wakes, before it shows anything else.
+- When the web monitor refuses a browser because its pairing was revoked or
+  has expired, the web view discards everything it holds at once, drafts
+  included, and shows only the pairing screen ([THR-01](#thr-01),
+  [THR-02](#thr-02)).
+- A refusal never removes the browser's credential. Only a completed pairing
+  replaces it, and only the user's own "Forget this browser" deletes it
+  ([THR-19](#thr-19)).
+- When the user navigates away, the page discards everything it holds, so a
+  copy the browser keeps for its Back button holds no session content. A
+  restored copy loads afresh.
+- The page reloads itself after an upgrade. Across that one reload it keeps a
+  marker in the tab: that it reloaded itself, and the identifier of the
+  session it was showing. The marker holds no session content, is deleted
+  when read, and is the only thing the web view keeps for a reload.
+
+One limit is stated: a phone keeps its own picture of a page for its app
+switcher, and the web view cannot clear it.
 
 ## Decisions still open
 

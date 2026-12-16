@@ -418,6 +418,10 @@ _Avoid_: Toast, alert, push
 The browser vendor's relay that delivers a web monitor's notifications to a device; the browser chooses it, and it can see when a notification is sent but not what it says.
 _Avoid_: Push server, notification provider, transport provider
 
+**Web view connection**:
+The one connection a web view keeps to its web monitor. Its loss is distinct from a session becoming Disconnected, which is the web monitor losing that session.
+_Avoid_: Link, session connection, offline
+
 ## Protocol and plugin concepts
 
 **Session ID**:
