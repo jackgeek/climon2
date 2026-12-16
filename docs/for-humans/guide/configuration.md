@@ -2,102 +2,457 @@
 
 Every setting in the config file, its default and its allowed values.
 
-climon2 reads an optional `<climon2 home>/config.toml`. `c2 config` shows
-each setting with your value and its default, `c2 config set` sets one
-setting in the file, and `c2 config unset` removes one (see
-[Settings](commands.md#settings)). These are the defaults:
+climon2 reads an optional `<climon2 home>/config.toml`. Only `c2 config set`
+creates it: it sets one setting, in a new small file when you have none (see
+[Changing a setting](commands.md#changing-a-setting)). To start from a file
+that lists every setting instead, save what `c2 config --defaults` prints:
+each one commented out at its default, the same as the block below. Remove
+the `# ` before each setting you change:
+
+```sh
+c2 config --defaults > ~/.climon2/config.toml
+```
+
+Never send the output of `c2 config` over a `config.toml` you already have:
+the shell empties the file before `c2` reads it, and your own comments and
+order are not in the output. To see the value each setting has now, yours or
+its default, run `c2 config` (see [Settings](commands.md#settings)). To set
+one setting in the file or remove one, run `c2 config set` or
+`c2 config unset`.
+
+## Every setting
+
+This is what `c2 config --defaults` prints after its three header lines,
+which name the climon2 version that printed it. Each setting has its
+description and allowed values above it. The status bar items and the key
+bindings have no single default, so each shows what leaving it out does and
+an example instead.
+
+<!-- The settings below are generated from the config registry. -->
 
 ```toml
 [client]
-# Ctrl+[ is Escape: it delays bare Escape, and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
-escape_prefix = "Ctrl+]"
-take_control_key = "T"
+# The key that starts a command in an attached session. A Ctrl key: Ctrl+A to Ctrl+Z, Ctrl+[, Ctrl+\, Ctrl+], Ctrl+^, Ctrl+_ or Ctrl+Space.
+# escape_prefix = "Ctrl+]"
+# The key that takes control of a session shown elsewhere; not the escape prefix. A Ctrl key, or a key that types one printable character.
+# take_control_key = "T"
 
 [scrollback]
-max_rows = 10000
+# Rows of history a session keeps for redrawing; 0 keeps none. 0 to 100000.
+# max_rows = 10000
 
 [monitor.limits.memory]
-total_bytes = 603979776
-client_bytes = 67174400
-history_bytes_per_session = 16777216
-history_bytes_total = 268435456
-queue_bytes_total = 67108864
+# Most memory the monitor tracks in all, in bytes. 1 to 9223372036854775807.
+# total_bytes = 603979776
+# Memory for each session: its client library, terminal model and held copy, in bytes. 1 to 9223372036854775807.
+# client_bytes = 67174400
+# Most memory one session's local history may use, in bytes. 1 to 9223372036854775807.
+# history_bytes_per_session = 16777216
+# Most memory every session's local history may use together, in bytes. 1 to 9223372036854775807.
+# history_bytes_total = 268435456
+# Most memory every client's queues may use together, in bytes. 1 to 9223372036854775807.
+# queue_bytes_total = 67108864
 
 [monitor.limits.history]
-max_rows = 10000
+# Rows of local history the monitor keeps for each session. 200 to 100000.
+# max_rows = 10000
 
 [monitor.limits.resources]
-stack_bytes = 2097152
-max_workers_per_client = 2
-descriptors_per_client = 12
-descriptors_per_load = 12
-descriptor_headroom = 64
-release_bytes = 67108864
+# Stack reserved for each owner, worker and load thread, in bytes. 1 to 9223372036854775807.
+# stack_bytes = 2097152
+# Most worker threads a client may run. 0 to 4294967295.
+# max_workers_per_client = 2
+# File descriptors reserved for each client. 1 to 4294967295.
+# descriptors_per_client = 12
+# File descriptors reserved for each release load. 1 to 4294967295.
+# descriptors_per_load = 12
+# File descriptors left free below the operating system's limit. 1 to 4294967295.
+# descriptor_headroom = 64
+# Memory reserved for each newly opened release, in bytes. 1 to 9223372036854775807.
+# release_bytes = 67108864
 
 [monitor.limits.queues]
-request_bytes = 262144
-request_records = 64
-event_bytes = 1048576
-event_records = 1024
-progress_bytes = 65536
-progress_records = 32
-deliveries = 8
-operations = 16
+# Most bytes of requests queued for one client. 1 to 9223372036854775807.
+# request_bytes = 262144
+# Most requests queued for one client. 1 to 4294967295.
+# request_records = 64
+# Most bytes of events queued or being delivered for one client. 1 to 9223372036854775807.
+# event_bytes = 1048576
+# Most events queued or being delivered for one client. 1 to 4294967295.
+# event_records = 1024
+# Bytes of the event allowance kept for progress events. 1 to 9223372036854775807.
+# progress_bytes = 65536
+# Events of the event allowance kept for progress events. 1 to 4294967295.
+# progress_records = 32
+# Most deliveries outstanding for one client. 1 to 4294967295.
+# deliveries = 8
+# Most ordinary operations outstanding for one client. 1 to 4294967295.
+# operations = 16
 
 [monitor.limits.transfer]
-chunk_bytes = 65536
-drain_records = 64
-drain_payload_bytes = 65536
+# Most bytes in one chunk of display output or input. 1 to 4294967295.
+# chunk_bytes = 65536
+# Most events one delivery drains. 1 to 4294967295.
+# drain_records = 64
+# Most payload bytes one delivery drains. 1 to 9223372036854775807.
+# drain_payload_bytes = 65536
 
 [monitor.limits.payload]
-wire_frame_bytes = 1048576
-metadata_record_bytes = 16384
-title_bytes = 4096
-notification_title_bytes = 4096
-notification_body_bytes = 8192
-assembly_records = 32
-assembly_bytes = 65536
+# Largest frame sent to or received from a daemon, in bytes. 1 to 4294967295.
+# wire_frame_bytes = 1048576
+# Largest session metadata record, in bytes. 1 to 4294967295.
+# metadata_record_bytes = 16384
+# Longest session title, in UTF-8 bytes. 1 to 4294967295.
+# title_bytes = 4096
+# Longest notification title, in UTF-8 bytes. 1 to 4294967295.
+# notification_title_bytes = 4096
+# Longest notification body, in UTF-8 bytes. 1 to 4294967295.
+# notification_body_bytes = 8192
+# Most notifications a session daemon assembles at once. 1 to 4294967295.
+# assembly_records = 32
+# Most bytes a session daemon holds for notifications it assembles. 1 to 9223372036854775807.
+# assembly_bytes = 65536
 
 [monitor.limits.scheduling]
-probes = 8
-loads = 2
-starts = 8
-newer_start_burst = 8
+# Most hello probes in flight at once. 1 to 4294967295.
+# probes = 8
+# Most release loads at once. 1 to 4294967295.
+# loads = 2
+# Most client starts at once. 1 to 4294967295.
+# starts = 8
+# Newer client starts allowed before the oldest waiting one gets a turn. 1 to 4294967295.
+# newer_start_burst = 8
 
 [monitor.limits.discovery]
-pass_ms = 30000
-stall_ms = 5000
-batch_records = 128
-batch_bytes = 1048576
-metadata_file_bytes = 262144
-metadata_depth = 32
+# Milliseconds between discovery passes. 1 to 3600000.
+# pass_ms = 30000
+# Milliseconds a discovery pass may go without progress. 1 to 3600000.
+# stall_ms = 5000
+# Most sessions one discovery batch reads. 1 to 4294967295.
+# batch_records = 128
+# Most bytes one discovery batch reads. 1 to 9223372036854775807.
+# batch_bytes = 1048576
+# Largest session metadata file discovery reads, in bytes. 1 to 9223372036854775807.
+# metadata_file_bytes = 262144
+# Deepest nesting discovery accepts in a session metadata file. 1 to 4294967295.
+# metadata_depth = 32
 
 [monitor.limits.deadlines]
-load_ms = 10000
-start_ms = 10000
-operation_ms = 5000
-kill_ms = 10000
-restoration_stall_ms = 5000
-restoration_total_ms = 60000
-delivery_stall_ms = 5000
-leave_ms = 5000
-cleanup_ms = 10000
-shutdown_ms = 10000
-final_host_ms = 1000
-assembly_ms = 5000
+# Milliseconds before a release load still running is reported as slow. 1 to 3600000.
+# load_ms = 10000
+# Milliseconds a client may take to start and read its first metadata. 1 to 3600000.
+# start_ms = 10000
+# Milliseconds an ordinary operation may take. 1 to 3600000.
+# operation_ms = 5000
+# Milliseconds a kill may take to report its outcome. 1 to 3600000.
+# kill_ms = 10000
+# Milliseconds a screen restoration may go without progress. 1 to 3600000.
+# restoration_stall_ms = 5000
+# Milliseconds a screen restoration may take in all. 1 to 3600000.
+# restoration_total_ms = 60000
+# Milliseconds a delivery may go without being drained or released. 1 to 3600000.
+# delivery_stall_ms = 5000
+# Milliseconds a daemon may take to answer a Leave. 1 to 3600000.
+# leave_ms = 5000
+# Milliseconds a client instance may take to clean up. 1 to 3600000.
+# cleanup_ms = 10000
+# Milliseconds every client may take to shut down. 1 to 3600000.
+# shutdown_ms = 10000
+# Milliseconds after shutdown for the last restoration and diagnostics. 1 to 3600000.
+# final_host_ms = 1000
+# Milliseconds a session daemon keeps a notification it is assembling. 1 to 3600000.
+# assembly_ms = 5000
 
 [monitor.limits.retry]
-initial_ms = 1000
-cap_ms = 30000
-jitter_percent = 20
-admission_ms = 1000
+# Milliseconds before the first passive retry. 1 to 3600000.
+# initial_ms = 1000
+# Longest delay between passive retries, in milliseconds. 1 to 3600000.
+# cap_ms = 30000
+# How much each retry delay varies, in percent. 0 to 50.
+# jitter_percent = 20
+# Least milliseconds between reconsidering work admission blocked. 1 to 3600000.
+# admission_ms = 1000
 
 [monitor.limits.ui]
-fps = 30
-client_quantum_ms = 2
-background_quantum_ms = 8
-search_bytes = 4096
+# Most frames the monitor draws a second. 1 to 120.
+# fps = 30
+# Milliseconds of one client's work at a turn. 1 to 50.
+# client_quantum_ms = 2
+# Milliseconds of every client's work in one interface turn. 1 to 50.
+# background_quantum_ms = 8
+# Longest search in the session list, in UTF-8 bytes. 1 to 9223372036854775807.
+# search_bytes = 4096
+
+[relay.limits.memory]
+# Most memory the relay tracks in all, in bytes. 1 to 9223372036854775807.
+# total_bytes = 268435456
+# Most memory every client's queues may use together, in bytes. 1 to 9223372036854775807.
+# queue_bytes_total = 67108864
+
+[relay.limits.resources]
+# Stack reserved for each owner, worker and load thread, in bytes. 1 to 9223372036854775807.
+# stack_bytes = 2097152
+# Most worker threads a client may run. 0 to 4294967295.
+# max_workers_per_client = 2
+# File descriptors reserved for each client. 1 to 4294967295.
+# descriptors_per_client = 12
+# File descriptors reserved for each release load. 1 to 4294967295.
+# descriptors_per_load = 12
+# File descriptors left free below the operating system's limit. 1 to 4294967295.
+# descriptor_headroom = 64
+# Memory reserved for each newly opened release, in bytes. 1 to 9223372036854775807.
+# release_bytes = 67108864
+
+[relay.limits.queues]
+# Most bytes of requests queued for one client. 1 to 9223372036854775807.
+# request_bytes = 262144
+# Most requests queued for one client. 1 to 4294967295.
+# request_records = 64
+# Most bytes of events queued or being delivered for one client. 1 to 9223372036854775807.
+# event_bytes = 1048576
+# Most events queued or being delivered for one client. 1 to 4294967295.
+# event_records = 1024
+# Bytes of the event allowance kept for progress events. 1 to 9223372036854775807.
+# progress_bytes = 65536
+# Events of the event allowance kept for progress events. 1 to 4294967295.
+# progress_records = 32
+# Most deliveries outstanding for one client. 1 to 4294967295.
+# deliveries = 8
+# Most ordinary operations outstanding for one client. 1 to 4294967295.
+# operations = 16
+
+[relay.limits.transfer]
+# Most bytes in one chunk of display output or input. 1 to 4294967295.
+# chunk_bytes = 65536
+# Most events one delivery drains. 1 to 4294967295.
+# drain_records = 64
+# Most payload bytes one delivery drains. 1 to 9223372036854775807.
+# drain_payload_bytes = 65536
+
+[relay.limits.payload]
+# Largest frame sent to or received from a daemon, in bytes. 1 to 4294967295.
+# wire_frame_bytes = 1048576
+# Largest session metadata record, in bytes. 1 to 4294967295.
+# metadata_record_bytes = 16384
+# Longest session title, in UTF-8 bytes. 1 to 4294967295.
+# title_bytes = 4096
+# Longest notification title, in UTF-8 bytes. 1 to 4294967295.
+# notification_title_bytes = 4096
+# Longest notification body, in UTF-8 bytes. 1 to 4294967295.
+# notification_body_bytes = 8192
+# Most notifications a session daemon assembles at once. 1 to 4294967295.
+# assembly_records = 32
+# Most bytes a session daemon holds for notifications it assembles. 1 to 9223372036854775807.
+# assembly_bytes = 65536
+
+[relay.limits.scheduling]
+# Most hello probes in flight at once. 1 to 4294967295.
+# probes = 8
+# Most release loads at once. 1 to 4294967295.
+# loads = 2
+# Most client starts at once. 1 to 4294967295.
+# starts = 8
+# Newer client starts allowed before the oldest waiting one gets a turn. 1 to 4294967295.
+# newer_start_burst = 8
+
+[relay.limits.discovery]
+# Milliseconds between discovery passes. 1 to 3600000.
+# pass_ms = 30000
+# Milliseconds a discovery pass may go without progress. 1 to 3600000.
+# stall_ms = 5000
+# Most sessions one discovery batch reads. 1 to 4294967295.
+# batch_records = 128
+# Most bytes one discovery batch reads. 1 to 9223372036854775807.
+# batch_bytes = 1048576
+# Largest session metadata file discovery reads, in bytes. 1 to 9223372036854775807.
+# metadata_file_bytes = 262144
+# Deepest nesting discovery accepts in a session metadata file. 1 to 4294967295.
+# metadata_depth = 32
+
+[relay.limits.deadlines]
+# Milliseconds before a release load still running is reported as slow. 1 to 3600000.
+# load_ms = 10000
+# Milliseconds a client may take to start and read its first metadata. 1 to 3600000.
+# start_ms = 10000
+# Milliseconds an ordinary operation may take. 1 to 3600000.
+# operation_ms = 5000
+# Milliseconds a kill may take to report its outcome. 1 to 3600000.
+# kill_ms = 10000
+# Milliseconds a screen restoration may go without progress. 1 to 3600000.
+# restoration_stall_ms = 5000
+# Milliseconds a screen restoration may take in all. 1 to 3600000.
+# restoration_total_ms = 60000
+# Milliseconds a delivery may go without being drained or released. 1 to 3600000.
+# delivery_stall_ms = 5000
+# Milliseconds a daemon may take to answer a Leave. 1 to 3600000.
+# leave_ms = 5000
+# Milliseconds a client instance may take to clean up. 1 to 3600000.
+# cleanup_ms = 10000
+# Milliseconds every client may take to shut down. 1 to 3600000.
+# shutdown_ms = 10000
+# Milliseconds after shutdown for the last restoration and diagnostics. 1 to 3600000.
+# final_host_ms = 1000
+# Milliseconds a session daemon keeps a notification it is assembling. 1 to 3600000.
+# assembly_ms = 5000
+
+[tui]
+# Whether the command palette hint and the first-run toast show.
+# show_key_hints = true
+# Whether anything moves; false also stops colours being queried.
+# animations = true
+# Whether the interface draws colour; NO_COLOR also turns it off. "auto" or "never".
+# color = "auto"
+
+[tui.chrome_dimensions.session_drawer]
+# Width of the small sessions drawer: cells, or a percentage of the terminal. At least 8 cells, or "1%" to "100%".
+# small.width = "20%"
+# Width of the large sessions drawer: cells, or a percentage of the terminal. At least 8 cells, or "1%" to "100%".
+# large.width = "80%"
+
+[tui.animation_ms]
+# Milliseconds a drawer takes to slide; 0 is immediate. 0 to 5000.
+# drawer_slide = 150
+# Milliseconds a drawer's text takes to fade out; 0 is immediate. 0 to 5000.
+# drawer_text_fade_out = 100
+# Milliseconds a drawer's text takes to fade in; 0 is immediate. 0 to 5000.
+# drawer_text_fade_in = 100
+# Milliseconds a toast's border takes to draw; 0 is immediate. 0 to 5000.
+# toast_border = 400
+# Milliseconds a toast stays before it fades. 0 to 5000.
+# toast_hold = 2000
+# Milliseconds a toast takes to fade; 0 is immediate. 0 to 5000.
+# toast_fade = 300
+
+[tui.toast]
+# Where toasts sit: top, center or bottom, then -left, -middle or -right. "top-left", "top-middle", "top-right", "center-left", "center-middle", "center-right", "bottom-left", "bottom-middle" or "bottom-right".
+# position = "bottom-right"
+# Rows kept between a toast and the edge. 0 to 10.
+# margin.rows = 1
+# Columns kept between a toast and the edge. 0 to 10.
+# margin.columns = 2
+
+# What the status drawer and the status bar show, in order, and how wide.
+# Unset: The status drawer and the status bar show their default items. Example:
+# [[tui.status_bar.items]]
+# item = "status"
+# [[tui.status_bar.items]]
+# item = "label"
+# width = "50%"
+
+[tui.theme.status]
+# A style is { color, bold, inverted, italic }. A member left out keeps its default.
+# How a session that needs attention is drawn.
+# needs_attention = { color = "yellow", bold = true, inverted = true }
+# How a session whose attention was acknowledged is drawn.
+# acknowledged = { color = "cyan", inverted = true }
+# How a running session is drawn.
+# running = { color = "blue", inverted = true }
+# How an idle session is drawn.
+# idle = { color = "default", inverted = true }
+# How a session whose command failed is drawn.
+# failed = { color = "red" }
+# How a session whose command succeeded is drawn.
+# succeeded = { color = "green" }
+# How a session still starting is drawn.
+# starting = { color = "bright-black" }
+# How a session waiting for the monitor's resources is drawn.
+# awaiting_resources = { color = "bright-black" }
+# How a session the monitor cannot show is drawn.
+# unavailable = { color = "red" }
+# How a session whose daemon is not connected is drawn.
+# disconnected = { color = "bright-black" }
+# How a session whose link was lost is drawn.
+# link_lost = { color = "red" }
+# How a session on hold is drawn.
+# on_hold = { color = "bright-black" }
+# How a session that needs a newer monitor is drawn.
+# upgrade = { color = "magenta" }
+# How a session whose link is disconnected is drawn.
+# link_disconnected = { color = "bright-black" }
+# How a session whose link is dialling is drawn.
+# dialling = { color = "cyan" }
+# How a session being ended is drawn.
+# terminating = { color = "red" }
+# How a session being removed is drawn.
+# removing = { color = "bright-black" }
+# How a session a full relay cannot carry is drawn.
+# relay_full = { color = "bright-black" }
+# How a session whose link must be paired again is drawn.
+# pair_again = { color = "bright-black" }
+
+[tui.theme.toast]
+# The border of a toast about a copy. Its color: a colour name, "color(N)" or "#rrggbb".
+# copy = { color = "cyan" }
+# The border of a toast saying more toasts are waiting. Its color: a colour name, "color(N)" or "#rrggbb".
+# overflow = { color = "bright-black" }
+# The border of a notice toast. Its color: a colour name, "color(N)" or "#rrggbb".
+# notice = { color = "bright-black" }
+# The border of a hint toast. Its color: a colour name, "color(N)" or "#rrggbb".
+# hint = { color = "magenta" }
+
+[tui.theme.drawer]
+# How the highlighted row of a drawer is drawn.
+# highlight = { color = "default", inverted = true }
+# How the selected session is drawn in the sessions drawer.
+# selected = { color = "magenta", bold = true }
+# How a drawer's titles are drawn.
+# title = { color = "default", bold = true }
+# How a drawer's separators are drawn.
+# separator = { color = "bright-black" }
+# The drawers' tint with chrome off: "auto", or a colour; "default" draws none. "auto", a colour name, "color(N)" or "#rrggbb".
+# background = "auto"
+
+[tui.theme.palette]
+# How the command palette draws the letters a search matched.
+# match = { color = "yellow", bold = true }
+# How the command palette draws its highlighted command.
+# highlight = { color = "default", inverted = true }
+# How the command palette draws a command's keys.
+# keys = { color = "default" }
+# How the command palette draws a command that cannot run now.
+# unavailable = { color = "default", italic = true }
+
+[tui.theme.bar]
+# How the status bar draws who controls the session.
+# control = { color = "default" }
+# How the status bar draws the key mode.
+# mode = { color = "cyan" }
+# How the status bar draws an error.
+# error = { color = "red" }
+
+[tui.keys]
+# The key mode the monitor starts in: commands on their own keys, or after the prefix. "direct" or "prefixed".
+# mode = "direct"
+
+[tui.keys.bindings]
+# Keys for a command, by command ID: a key, a list of up to two keys, or [] for none.
+# Unset: Each command keeps its default keys. Example:
+# "clipboard.copy" = "Ctrl+Y"
+# "session.delete" = []
 ```
+
+<!-- End of the generated settings. -->
+
+## Settings no longer used
+
+A setting climon2 no longer uses is **retired**. Your file may still set
+it, to any value, and climon2 ignores it. `c2 config` lists the retired
+settings your file sets. A retired setting's value never moves to the
+setting that replaced it.
+
+<!-- The table below is generated from the config registry. -->
+
+| Setting | No longer used since | Replaced by |
+|---|---|---|
+| `monitor.bell` | 0.1.0 | the monitor's "Toggle bell" command |
+| `monitor.show_key_hints` | 0.1.0 | `tui.show_key_hints` |
+| `client.clipboard` | 0.1.0 | nothing |
+| `monitor.limits.ui.toast_records` | 0.1.0 | nothing |
+| `monitor.limits.ui.toast_bytes` | 0.1.0 | nothing |
+
+<!-- End of the generated table. -->
+
+## How the settings work
 
 **The file format.** It is [TOML](https://toml.io/en/v1.0.0): `# ` starts a
 comment, and a key may be set only once. A `[section]` line starts a table, so
@@ -111,13 +466,15 @@ setting can be turned off by leaving it empty.
 `Ctrl+]`, `Ctrl+^`, `Ctrl+_` or `Ctrl+Space`; `take_control_key` can be any
 of those or one of the keys under **The take-control key** below. Both keys
 always exist: leave one out to get its default. `take_control_key` cannot be `Ctrl+[` (that is
-Escape), and the two bindings cannot be the same key.
+Escape), and the two bindings cannot be the same key. Think twice before
+making `Ctrl+[` the escape prefix: Ctrl+[ is Escape, so it delays bare Escape,
+and in the monitor legacy Alt+s/x/j/? may trigger the shortcuts.
 
 **Clipboard.** When a program in a session copies text with OSC 52, the
 [monitor](monitor.md#copies) offers the copy and sends it to your clipboard
 only when you press `Ctrl+Y`; `c2 exec` and `c2 attach`
-drop copies. No setting changes this, and an old `client.clipboard` field
-is ignored like any other unknown field. Copies need
+drop copies. No setting changes this. The old `client.clipboard` setting
+is [no longer used](#settings-no-longer-used) and is ignored. Copies need
 `monitor.limits.transfer.drain_payload_bytes` of at least 65536 (the
 default) to reach the monitor. See
 [Clipboard copies](terminals.md#clipboard-copies).
@@ -139,8 +496,9 @@ changes it.
 **Bell.** There is no bell setting. Toasts ring your terminal's bell unless
 `bell = false` is saved in the
 [preferences file](../behaviour/monitor/saved-files.md); the redesigned
-interface's "Toggle bell" command will save it for you. An old
-`monitor.bell` is ignored like any unknown field.
+interface's "Toggle bell" command will save it for you. The old
+`monitor.bell` setting is [no longer used](#settings-no-longer-used) and is
+ignored.
 
 **Monitor limits.** `monitor.limits` holds the
 [operational limits](../behaviour/monitor/operational-limits.md):
@@ -290,86 +648,8 @@ specified in
 Most belong to the redesigned interface, whose design is in
 [`docs/tui/`](../../tui/README.md) and which is being built now: the monitor
 and `exec` already check every setting below, but today's monitor acts only
-on `show_key_hints`. The relay's interface will share them. These are the
-defaults:
-
-```toml
-[tui]
-show_key_hints = true      # false hides the command palette hint and the first-run toast
-animations = true          # false: nothing moves, and colours are not queried
-color = "auto"             # "never": no colour (NO_COLOR also does this)
-
-[tui.chrome_dimensions.session_drawer]
-small = { width = "20%" }  # cells, or "N%" of the terminal's width
-large = { width = "80%" }
-
-[tui.animation_ms]
-drawer_slide = 150
-drawer_text_fade_out = 100
-drawer_text_fade_in = 100
-toast_border = 400
-toast_hold = 2000
-toast_fade = 300
-
-[tui.toast]
-position = "bottom-right"  # top, center or bottom, then -left, -middle or -right
-margin = { rows = 1, columns = 2 }
-
-# [[tui.status_bar.items]] # what the status drawer and bar show: see "The status bar items"
-
-[tui.theme.status]
-needs_attention    = { color = "yellow", bold = true, inverted = true }
-acknowledged       = { color = "cyan", inverted = true }
-running            = { color = "blue", inverted = true }
-idle               = { color = "default", inverted = true }
-failed             = { color = "red" }
-succeeded          = { color = "green" }
-starting           = { color = "bright-black" }
-awaiting_resources = { color = "bright-black" }
-unavailable        = { color = "red" }
-disconnected       = { color = "bright-black" }
-link_lost          = { color = "red" }
-on_hold            = { color = "bright-black" }
-upgrade            = { color = "magenta" }
-link_disconnected  = { color = "bright-black" }
-dialling           = { color = "cyan" }
-terminating        = { color = "red" }
-removing           = { color = "bright-black" }
-relay_full         = { color = "bright-black" }
-pair_again         = { color = "bright-black" }
-
-[tui.theme.toast]
-copy     = { color = "cyan" }
-overflow = { color = "bright-black" }
-notice   = { color = "bright-black" }
-hint     = { color = "magenta" }
-
-[tui.theme.drawer]
-highlight  = { inverted = true }
-selected   = { color = "magenta", bold = true }
-title      = { bold = true }
-separator  = { color = "bright-black" }
-background = "auto"
-
-[tui.theme.palette]
-match       = { color = "yellow", bold = true }
-highlight   = { inverted = true }
-keys        = { color = "default" }
-unavailable = { italic = true }
-
-[tui.theme.bar]
-control = { color = "default" }
-mode    = { color = "cyan" }
-error   = { color = "red" }
-
-[tui.keys]
-mode = "direct"            # "direct": commands on their own keys; "prefixed": every command needs the prefix
-
-[tui.keys.bindings]        # command ID, in quotes, to a key or a list of up to two keys
-# "clipboard.copy" = "Ctrl+Y"
-# "sessions.large" = ["Ctrl+G", "G"]
-# "session.delete" = []
-```
+on `show_key_hints`. The relay's interface will share them. Their defaults
+are under [Every setting](#every-setting).
 
 **Who reads it.** The monitor checks `client`, `monitor` and `tui`. `exec`
 checks the whole file, `tui` included, so a mistake shows up at the
@@ -379,8 +659,9 @@ climon2 does not know is ignored (a status or command ID included), and any
 error exits 125 before anything starts.
 
 **Settings that moved or went.** `monitor.show_key_hints` is now
-`tui.show_key_hints`. `monitor.bell` is removed: the monitor's "Toggle bell"
-command turns the bell on or off and remembers your choice. There is no chrome
+`tui.show_key_hints`, and `monitor.bell` gave way to the monitor's "Toggle
+bell" command, which turns the bell on or off and remembers your choice. Both
+old settings are [no longer used](#settings-no-longer-used). There is no chrome
 setting: the "Toggle chrome" command switches between a framed box for the
 session's status at the top of the screen and a single status row with
 borderless drawers, and remembers your choice. What the monitor remembers is
