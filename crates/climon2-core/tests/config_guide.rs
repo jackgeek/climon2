@@ -13,7 +13,7 @@ use std::{env, fs, path::PathBuf};
 
 use climon2_core::config::{
     registry::{self, Replacement, Retired},
-    view::{Request, Shown, render},
+    view::{Form, Request, Shown, render},
 };
 
 const SETTINGS: (&str, &str) = (
@@ -37,8 +37,12 @@ fn defaults() -> String {
         file: "",
         path: None,
         shown: Shown::Defaults,
+        form: Form::Text,
+        // Never refuses: the defaults hold a session's terminal model, and
+        // no file is read.
+        held: Ok,
     };
-    let text = render(&request, None).unwrap();
+    let text = render(&request, None).unwrap().text;
     let (header, settings) = text.split_once("\n\n").unwrap();
     assert!(
         header.lines().all(|line| line.starts_with("# ")),
