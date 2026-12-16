@@ -1,6 +1,8 @@
 # The pinned ConPTY engine (ADR 0003): Microsoft's Microsoft.Windows.Console.ConPTY
-# package from nuget.org, stable releases only. The product ships these exact x64
-# files and the test harness hosts its programs with them, so both read this file.
+# package, stable releases only, downloaded from the NuGet feed of Microsoft's
+# package feed proxy (https://packagefeedproxy.microsoft.io/nuget/v3/index.json).
+# The product ships these exact x64 files and the test harness hosts its programs
+# with them, so both read this file.
 # Each line is a name and its value; the hashes are SHA-256, in lowercase hex.
 version 1.25.261109001
 package 3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09
