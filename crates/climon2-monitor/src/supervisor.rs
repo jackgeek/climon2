@@ -3780,7 +3780,11 @@ mod tests {
     /// once a round, counts them), and the supervisor reads the exit
     /// within about a tick. In shutdown each instance is still drained once
     /// a round, so the idle one, whose run lasts until its terminal
-    /// evidence is drained, ends confirmed among them.
+    /// evidence is drained, ends confirmed among them. Its owner's exit is
+    /// awaited while the floods go on, and only then are they let go: a
+    /// deadline short enough for them to be left unconfirmed could pass
+    /// first on a loaded runner, leaving the idle one unconfirmed too, as
+    /// shutdown promises nothing past its deadline (#1042).
     #[test]
     fn many_floods_still_let_the_exit_be_read_within_about_a_tick() {
         let flooding: Vec<_> = (1..=48).map(|index| session(0x49, index)).collect();
@@ -3802,9 +3806,9 @@ mod tests {
                 ..Script::default()
             },
         );
-        let mut supervised = supervisor(49, 200, fake_library());
+        let mut supervised = supervisor(49, 10_000, fake_library());
         let all: Vec<_> = flooding.iter().chain([&idle]).cloned().collect();
-        let _let_go = LetGo(all.iter().map(guid).collect());
+        let let_go = LetGo(all.iter().map(guid).collect());
         let supervisor = &mut supervised.supervisor;
         for id in &all {
             supervisor.start_client(metadata(id, "2026-11-13T10:00:00.000Z"));
@@ -3824,6 +3828,14 @@ mod tests {
         }
         let took = asked.elapsed();
         assert!(took < 50 * TICK, "{took:?}");
+        until(|world| world.seen.contains(&(idle_id, Seen::OwnerExited)));
+        assert!(
+            flooding
+                .iter()
+                .all(|id| !seen(&guid(id)).contains(&Seen::OwnerExited)),
+            "a flood ended before the idle instance"
+        );
+        drop(let_go);
         let report = supervisor.stop();
         assert_eq!(report.instances.len(), all.len(), "{report:?}");
         let (_, ended) = report.instances.iter().find(|(id, _)| id == &idle).unwrap();

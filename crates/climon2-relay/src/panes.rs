@@ -7,7 +7,9 @@
 //! upper half, side by side, and the events take the lower.
 use crate::{
     authority::{Sessions, State},
-    counted, moments,
+    counted,
+    fit::fitted,
+    moments,
     screen::View,
 };
 use climon2_core::pairing::HubMonitor;
@@ -39,7 +41,7 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
 /// Draws a bordered pane titled `title` over `area`, and gives the area
 /// inside its border.
 fn pane(title: &str, area: Rect, buffer: &mut Buffer) -> Rect {
-    let block = Block::bordered().title(title);
+    let block = Block::bordered().title(fitted(title, area.width.saturating_sub(2)));
     let inner = block.inner(area);
     block.render(area, buffer);
     inner
@@ -49,7 +51,7 @@ fn pane(title: &str, area: Rect, buffer: &mut Buffer) -> Rect {
 fn write(lines: &[String], area: Rect, buffer: &mut Buffer) {
     for (offset, line) in (0..area.height).zip(lines) {
         let row = Rect::new(area.x, area.y + offset, area.width, 1);
-        Line::raw(line.as_str()).render(row, buffer);
+        Line::raw(fitted(line, area.width)).render(row, buffer);
     }
 }
 
@@ -345,6 +347,8 @@ mod tests {
         assert_eq!(remembered_lines(&other)[0], "laptop · never linked");
     }
 
+    /// RT15 (#1049): a title or line wider than its pane ends in `…`,
+    /// within the pane's borders.
     #[test]
     fn a_pane_too_small_for_its_lines_shows_what_fits() {
         let view = view(
@@ -355,8 +359,8 @@ mod tests {
         assert_eq!(
             rows(&view, 20, 5),
             [
-                "┌ Session┐┌ Remembe┐",
-                "│Not look││laptop ·│",
+                "┌ Sessio…┐┌ Rememb…┐",
+                "│Not loo…││laptop …│",
                 "└────────┘└────────┘",
                 "┌ Events ──────────┐",
                 "└──────────────────┘",

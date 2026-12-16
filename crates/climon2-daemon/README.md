@@ -497,9 +497,14 @@ tests, which speak no post-hello protocol:
   so they observe the daemon's own exit status and cleanup. The confirmation
   and deadline tests hold the shared PTY allocation lock briefly so their
   connection is the first on the startup socket, or the socket is gone before
-  the helper runs.
-- `controlled_panic_is_captured_and_never_ready_uses_real_startup_deadline`:
-  hook-only startup faults bounded by the real readiness deadline.
+  the helper runs. Their wait for the startup socket ends by events alone: the
+  socket appears, or the daemon ends without it; no test bound on time.
+- `controlled_panic_is_captured_and_never_ready_ends_at_the_readiness_deadline`:
+  hook-only startup faults; a never-ready daemon ends when the launcher's
+  readiness wait times out (the wait's kind of failure shows it, not a
+  stopwatch), a panic before that as a closed pipe. The CLI's
+  `never_ready_daemon_is_killed_after_real_five_seconds` proves the five
+  seconds.
 - `exec_helper_confirms_launch_failure_codes_and_exits_with_them` drives the
   private `--exec-command` helper directly: 127 for a missing command in a
   usable cwd, otherwise 126.
@@ -697,8 +702,9 @@ session failure: the controller receives the hung-up command's Command
 final, its release bytes, then Control revoked (`session_ending`).
 `CLIMON2_DAEMON_FAULT=pty-write-partial` makes every PTY write take at most one
 byte after a 5 ms pause, forcing the partial writes the ordering tests need.
-`CLIMON2_DAEMON_CLOCK=PATH` replaces the status detector's clock (only
-that clock; every other daemon deadline stays real): PATH holds
+`CLIMON2_DAEMON_CLOCK=PATH` replaces the turn clock that the status detector
+and the five-second initial attach window read (every other daemon deadline
+stays real): PATH holds
 milliseconds, read as both the monotonic reading and the UTC time since the
 Unix epoch, at the start of every turn, and once a turn that read a new
 value ends, the daemon writes the value to `PATH.ack`, so a test knows that

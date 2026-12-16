@@ -428,8 +428,8 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
     top_row_starts(&mut terminal, &home, "Flood");
     terminal.send("ab").unwrap();
     got_exactly(&home, "Flood", "97 98 ");
-    let top = terminal.screen().lines().next().unwrap().to_owned();
-    assert!(top.contains(CONTROLLING), "{top}");
+    // Waits for it: the session's output redraws the screen (#1170).
+    top_row_contains(&mut terminal, &home, CONTROLLING);
     let logs = home.logs();
     assert!(!logs.contains("client failed"), "{logs}");
     exit_monitor(&mut terminal, &home);
