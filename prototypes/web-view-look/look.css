@@ -484,3 +484,9 @@ body.wide .ov.side-right{width:min(880px,92%)}
 .links .dn,.foot .dn{color:#e06c75}
 #strip .lk{color:var(--fg2);max-width:96px;overflow:hidden;flex:none}
 #strip .lk .dn{color:#e06c75}
+
+/* owner, 2026-12-16: when the header folds onto two rows, the side panel's heading and the docked panels' headings grow with it */
+#side .hd{height:var(--bandH,var(--band));align-items:flex-start}
+#side .hd>span{height:calc(var(--band) - 1px)}
+body.wide .ov.side-right>h3,body.wide .ov.large>h3{height:var(--bandH,var(--band));align-items:flex-start;line-height:calc(var(--band) - 1px)}
+body.wide .ov.side-right>h3 .x,body.wide .ov.large>h3 .x{margin-top:12px;margin-bottom:0}

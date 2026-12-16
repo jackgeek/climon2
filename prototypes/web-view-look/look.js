@@ -465,6 +465,9 @@ function flashBar(){bar.classList.remove('flash');void bar.offsetWidth;bar.class
 setInterval(()=>{const c=CONN[st.conn];if(c&&!c.stop){st.lostFor++;if(--st.nextIn<0){st.attempt++;st.nextIn=Math.min(30,2**st.attempt)}renderBar()}
   const o=st.ov&&st.ov.kind=='pair'&&st.ov.opt;if(o&&o.step=='code'&&o.left>0){o.left--;const p=el('pleft');if(p)p.textContent=fmt(o.left)}},1000);
 
+// When the header folds its buttons onto a second row it grows; the side panel's heading and the headings of the panels docked
+// to the top take the same height, so their lines stay on one pixel row.
+new ResizeObserver(()=>{const h=top_.offsetHeight;if(h)document.documentElement.style.setProperty('--bandH',h+'px')}).observe(top_);
 // ---------------------------------------------------------------- render
 // A side panel row in the manner of climon 1: two lines of plain text and the session's colour as an edge accent.
 // Line 1 is the name, or the title of a session with no name, with the status at the right. Line 2 is the title of a named
