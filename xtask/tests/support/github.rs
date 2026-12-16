@@ -1,5 +1,4 @@
-//! What the tests of `tools/quality-full-run.py` share: running the script, with API
-//! reads answered from fixtures and its writes recorded.
+//! Run a CI tool with GitHub reads answered from fixtures and writes recorded.
 // Each test crate that includes this module uses only part of it.
 #![allow(dead_code)]
 
@@ -29,11 +28,17 @@ pub struct Outcome {
 
 /// Runs the script with `args` in `dir`, answering API reads from `responses`.
 pub fn script(dir: &Path, args: &[&str], responses: Option<Value>) -> Outcome {
+    tool("quality-full-run.py", dir, args, responses)
+}
+
+pub fn tool(name: &str, dir: &Path, args: &[&str], responses: Option<Value>) -> Outcome {
     let temp = tempfile::tempdir().unwrap();
     let output = temp.path().join("output");
     let summary = temp.path().join("summary");
     let record = temp.path().join("record");
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/quality-full-run.py");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tools")
+        .join(name);
     let mut command = Command::new(python());
     command.arg(path).args(args).current_dir(dir);
     if let Some(responses) = responses {

@@ -118,10 +118,10 @@ fn a_pin_that_is_not_8_digits_fails_before_any_dial() {
 /// CM24 (PAIR-04): an address nobody answers is a failure with 125, named.
 #[test]
 fn an_unreachable_relay_fails_with_125() {
-    let address = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().to_string()
-    };
+    // Held to the end: a port let go could be given to a parallel test's
+    // relay, which would answer the dial (#1180).
+    let nothing = climon2_test_net::Refusing::bind();
+    let address = nothing.address().to_string();
     let output = run(&["pair", &address], "1234-5678\n");
     assert_eq!(output.status.code(), Some(125), "{output:?}");
     assert!(output.stdout.is_empty());

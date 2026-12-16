@@ -52,6 +52,10 @@ your shell start-up files. Upgrades keep the existing version folders and
 running sessions. Every install replaces `c2`, the launcher, in the executable
 home. You do not need `sudo` or Homebrew.
 
+The installer never creates or changes `config.toml`, your settings file; an
+upgrade keeps it as it is. To see every setting, its default and what it does,
+run `c2 config` (see [Settings](commands.md#settings)).
+
 ## Installing from an archive
 
 If you download on macOS with a browser, check `SHA256SUMS`, unpack the

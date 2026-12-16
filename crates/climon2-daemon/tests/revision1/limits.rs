@@ -323,13 +323,14 @@ fn a_monitor_behind_within_its_queue_bound_receives_every_title() {
 
 /// Whether a new connection to `session` is served: its hello is answered
 /// rather than the connection closed unanswered, which may also fail the
-/// hello's write or reset the stream.
+/// hello's write, reset the stream or, on macOS, refuse the read timeout.
 fn served(session: &Session) -> bool {
     let mut stream = UnixStream::connect(&session.socket).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
-    stream.write_all(&crate::hello_bytes()).is_ok() && matches!(stream.read(&mut [0]), Ok(1))
+        .is_ok()
+        && stream.write_all(&crate::hello_bytes()).is_ok()
+        && matches!(stream.read(&mut [0]), Ok(1))
 }
 
 /// LIM-01 (Contract, existing connection and no-progress bounds on

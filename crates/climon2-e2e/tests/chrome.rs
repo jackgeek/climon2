@@ -47,7 +47,7 @@ fn session(package: &Package, mouse: bool) {
     };
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Alpha\\007'; {reporting}p=; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do \
+         until [ -e \"$HOME/finish\" ]; do \
          s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
          printf '\\033[H\\033[2Jsize %s' \"$s\"; echo \"$s\" >> \"$HOME/sizes\"; p=$s; fi; \
          sleep 0.05; done"

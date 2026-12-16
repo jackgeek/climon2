@@ -2,8 +2,8 @@
 //! connection, succession on a controller's departure, Leave and Kill racing
 //! a promotion, and the canonical presentation of monitor-mode connections.
 use super::{
-    assert_final_then_closed, assert_killed, assert_rejected, command_final, committed_kill,
-    counter, exited,
+    advance, assert_final_then_closed, assert_killed, assert_rejected, clocked, command_final,
+    committed_kill, counter, exited,
     interactive::{
         Attached, detached, end_through_attachment, geometry, ready_attachment, rejected,
     },
@@ -198,15 +198,15 @@ fn a_registration_acquires_after_the_command_final_until_the_session_ends() {
 fn watching_does_not_stop_the_initial_attach_rule() {
     // The `paste` fixture sleeps rather than reading its terminal, so the
     // hang-up ends it by SIGHUP, never by a failed read.
-    let mut session = Session::start("paste");
-    let started = Instant::now();
+    let mut session = clocked("paste");
     let (mut watching, _) = monitor(&session, &[]);
+    advance(&session, 4_999);
     assert_eq!(
         crate::advertised_state(&session),
         (Lifecycle::Starting, 0, false)
     );
+    advance(&session, 5_000);
     assert_final_then_closed(&mut watching, &signalled(1));
-    assert!(started.elapsed() >= Duration::from_millis(4500));
     session.finish();
 }
 

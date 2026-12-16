@@ -745,6 +745,14 @@ impl Served {
         self.dropped();
     }
 
+    /// [`Served::drop_link`] of a link the hub monitor may have closed
+    /// already, as it does once it sees its relay disconnected in the store
+    /// (#1193).
+    pub fn drop_link_if_up(self) {
+        let _ = self.script.send(Script::Drop);
+        self.ended.join().unwrap();
+    }
+
     /// [`Served::drop_link`], giving the bytes the relay sent and received
     /// over the connection.
     pub fn dropped(self) -> (u64, u64) {

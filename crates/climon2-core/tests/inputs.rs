@@ -907,7 +907,7 @@ fn issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow()
 }
 
 /// #287: each command and its single-letter shortcut, as the spec lists them.
-const SHORTCUTS: [(&str, &str); 7] = [
+const SHORTCUTS: [(&str, &str); 8] = [
     ("exec", "e"),
     ("attach", "a"),
     ("kill", "k"),
@@ -915,6 +915,7 @@ const SHORTCUTS: [(&str, &str); 7] = [
     ("monitor", "m"),
     ("relay", "r"),
     ("home", "h"),
+    ("config", "c"),
 ];
 
 /// #287: every command's single-letter shortcut is a pure synonym: given any
