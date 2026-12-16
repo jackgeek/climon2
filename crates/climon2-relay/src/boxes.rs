@@ -12,6 +12,7 @@ use crate::{
     counted,
     dashboard::Over,
     desk::Live,
+    fit::fitted,
     moments,
     panes::{fingerprint, last_linked},
     screen::View,
@@ -22,6 +23,7 @@ use ratatui::{
     text::Line,
     widgets::{Block, Clear, Widget},
 };
+use unicode_width::UnicodeWidthStr;
 
 /// What forgetting does, as the forget boxes say it.
 const FORGETTING: &str = "Forgetting closes its link now. It needs a new PIN to pair again.";
@@ -31,7 +33,7 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     let Some((title, lines)) = opened(view) else {
         return;
     };
-    let width = lines.iter().map(|line| line.chars().count()).max();
+    let width = lines.iter().map(|line| line.width()).max();
     let width = u16::try_from(width.unwrap_or_default() + 4).unwrap_or(u16::MAX);
     let height = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
     let (width, height) = (width.min(area.width), height.min(area.height));
@@ -42,12 +44,12 @@ pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     let y = area.y + upper.saturating_sub(height) / 2;
     let rect = Rect::new(x, y, width, height);
     Clear.render(rect, buffer);
-    let block = Block::bordered().title(title);
+    let block = Block::bordered().title(fitted(&title, rect.width.saturating_sub(2)));
     let inner = block.inner(rect);
     block.render(rect, buffer);
     for (offset, line) in (0..inner.height).zip(&lines) {
         let row = Rect::new(inner.x, inner.y + offset, inner.width, 1);
-        Line::raw(format!(" {line}")).render(row, buffer);
+        Line::raw(fitted(&format!(" {line}"), inner.width).into_owned()).render(row, buffer);
     }
 }
 
@@ -71,7 +73,7 @@ fn pair(live: &Live, view: &View) -> Vec<String> {
     let attempts = ["attempts", "attempt"][usize::from(left == 1)];
     let mut lines = vec![
         format!("PIN {}", live.pin),
-        format!("Address {} (a hint)", view.address),
+        format!("Address {} (a hint)", crate::start::listed(&view.addresses)),
         format!(
             "Expires in {} · {left} {attempts} left",
             moments::left(live.left.as_secs())
@@ -171,7 +173,7 @@ mod tests {
 
     fn view() -> View {
         View {
-            address: (Ipv4Addr::LOCALHOST, 7222).into(),
+            addresses: vec![(Ipv4Addr::LOCALHOST, 7222).into()],
             invitation: None,
             links: Shown {
                 state: State::Listening,
@@ -420,7 +422,8 @@ mod tests {
         );
     }
 
-    /// A box larger than its area is cut to it, and keeps to its middle.
+    /// A box larger than its area is cut to it, and keeps to its middle;
+    /// its title and lines end in `…` within its corners (RT15, #1049).
     #[test]
     fn a_box_is_cut_to_its_area() {
         let view = View {
@@ -428,8 +431,37 @@ mod tests {
             ..view()
         };
         let rows = rows(&view, 16, 3);
-        assert_eq!(rows[0], "┌ Link invitati┐");
+        assert_eq!(rows[0], "┌ Link invitat…┐");
         assert_eq!(rows[1], "│ PIN 1234-5678│");
         assert_eq!(rows[2], "└──────────────┘");
+        let rows = super::tests::rows(&view, 16, 5);
+        assert_eq!(rows[2], "│ Address 127.…│");
+        assert_eq!(rows[4], "└──────────────┘");
+    }
+
+    /// RT15 (#1049): a box is as wide as its widest line in display cells,
+    /// so a name of wide characters fits whole; cut, a wide character is
+    /// never split. (Each wide character's second cell reads as a space.)
+    #[test]
+    fn a_box_counts_wide_characters_by_their_cells() {
+        let view = View {
+            over: Over::Sure {
+                hub: PublicKey::from_bytes([2; 32]),
+                name: "漢".repeat(40),
+                forget: false,
+            },
+            ..view()
+        };
+        let whole = rows(&view, 117, 6);
+        assert_eq!(
+            whole[1],
+            format!("│ Are you sure you want to forget {}? │", "漢 ".repeat(40))
+        );
+        let narrow = rows(&view, 34, 6);
+        assert_eq!(narrow[1], "│ Are you sure you want to forge…│");
+        assert_eq!(narrow[3], "│                                │");
+        let straddling = rows(&view, 12, 6);
+        assert_eq!(straddling[0], "┌ Forget …─┐", "漢 would straddle the edge");
+        assert_eq!(rows(&view, 13, 6)[0], "┌ Forget 漢 …┐");
     }
 }

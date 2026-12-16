@@ -1,0 +1,15 @@
+[package]
+name = "climon2-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+climon2-core = { path = "../climon2-core" }
+# The terminal model's mandatory allocation, which the monitor's limits must
+# hold (#1056).
+climon2-vt = { path = "../climon2-vt" }
+
+[lints]
+workspace = true

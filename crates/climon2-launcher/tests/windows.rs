@@ -345,14 +345,17 @@ mod tests {
 
     impl Layout {
         fn new() -> Self {
-            let root = std::env::current_dir()
-                .unwrap()
-                .join("target")
-                .join(format!(
-                    "launcher tests 雪 {}-{}",
-                    std::process::id(),
-                    NEXT.fetch_add(1, Ordering::Relaxed)
-                ));
+            // Rebuilt from its parts, so its separators are all `\` as the
+            // launcher reports them: under `CARGO_TARGET_DIR=target/coverage-build`
+            // the folder Cargo names has a `/` in it (#1035).
+            let scratch: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .components()
+                .collect();
+            let root = scratch.join(format!(
+                "launcher tests 雪 {}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
             fs::create_dir_all(&root).unwrap();
             fs::copy(built_launcher(), root.join("c2.exe")).unwrap();
             Self(root)

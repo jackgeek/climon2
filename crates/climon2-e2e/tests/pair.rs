@@ -157,10 +157,9 @@ fn pair_01_c2_monitor_pair_pairs_and_then_links() {
 fn pair_04_each_failure_is_named_with_125() {
     let mut relay = RelayHome::start();
     let hub = Package::new();
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().to_string()
-    };
+    // Held to the end: a port let go can become a parallel test's (#1178).
+    let nothing = climon2_test_term::refusing::Refusing::bind();
+    let closed = nothing.address().to_string();
     let output = pair_piped(&hub, &closed, "12345678\n", &[]);
     assert_eq!(output.status.code(), Some(125), "{output:?}");
     let stderr = text(&output.stderr);
@@ -244,9 +243,9 @@ fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin() {
         &from_env,
         "a PIN is 8 digits; hyphens and spaces are ignored",
     );
-    let config = hub.isolation.climon2_home().join("config.jsonc");
+    let config = hub.isolation.climon2_home().join("config.toml");
     std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-    std::fs::write(&config, format!(r#"{{"monitor": {{"pin": "{pin}"}}}}"#)).unwrap();
+    std::fs::write(&config, format!("monitor.pin = \"{pin}\"\n")).unwrap();
     let configured = pair_piped(&hub, &typed, "", &[]);
     assert_eq!(configured.status.code(), Some(125), "{configured:?}");
     assert!(configured.stdout.is_empty());

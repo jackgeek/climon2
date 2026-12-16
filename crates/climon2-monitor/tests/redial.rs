@@ -16,8 +16,8 @@ use std::{
 };
 
 /// No jitter, a first delay of 1 second and a cap of 8.
-const STEADY: &str = r#"{"monitor": {"limits": {"retry":
-    {"initial_ms": 1000, "cap_ms": 8000, "jitter_percent": 0}}}}"#;
+const STEADY: &str =
+    "monitor.limits.retry = { initial_ms = 1000, cap_ms = 8000, jitter_percent = 0 }";
 /// How long a test waits to be sure no dial comes.
 const QUIET: Duration = Duration::from_millis(300);
 const SECOND: Duration = Duration::from_secs(1);
@@ -521,9 +521,10 @@ fn log_06_the_first_failed_dial_after_the_start_is_info() {
     let (_directory, root) = home();
     let relay = TestRelay::new();
     let (mut stored, _) = record(&relay, "buildbox");
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    stored.address = listener.local_addr().unwrap().to_string();
-    drop(listener);
+    // Held to the end: a port let go could be given to a parallel test's
+    // relay, which would answer the dial (#1180).
+    let nothing = climon2_test_net::Refusing::bind();
+    stored.address = nothing.address().to_string();
     remember(&root, &[stored]);
     let clock = Manual::new();
     let mut monitor = started_logging(&root, STEADY, Arc::new(clock.clone()), "debug");

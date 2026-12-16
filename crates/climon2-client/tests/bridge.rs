@@ -548,7 +548,7 @@ fn installed_client(home: &Path) -> PathBuf {
 fn setup() -> (tempfile::TempDir, PathBuf, UnixListener) {
     let home = tempfile::Builder::new()
         .prefix("client-")
-        .tempdir_in("/tmp")
+        .tempdir_in(climon2_test_term::temp_root())
         .unwrap();
     let client = installed_client(home.path());
     let folder = client.parent().unwrap();
@@ -832,17 +832,23 @@ impl Peer {
 
     /// Admits `open`: its success, then the Initial metadata.
     fn opened(&mut self, open: &Value) {
-        let opened = json!({
-            "kind": "opened", "connection_id": "00112233-4455-6677-8899-aabbccddeeff",
-            "selected_capabilities": ["daemon-wire-v1"]
-        });
-        self.answer(open, opened);
+        self.admit(open);
         let unavailable = json!({ "available": false, "value": null });
         let metadata = json!({
             "title": unavailable, "status": unavailable, "progress": unavailable,
             "command_result": null
         });
         self.send(0x41, &metadata);
+    }
+
+    /// The Open's success alone: the client is attached and enters raw
+    /// mode on it, without waiting for the Initial metadata.
+    fn admit(&mut self, open: &Value) {
+        let opened = json!({
+            "kind": "opened", "connection_id": "00112233-4455-6677-8899-aabbccddeeff",
+            "selected_capabilities": ["daemon-wire-v1"]
+        });
+        self.answer(open, opened);
     }
 
     /// The hello and the Open, admitted.
@@ -1339,8 +1345,14 @@ fn protocol_error_lost_connection_and_panic_restore_before_one_line_diagnosis() 
         let (home, metadata, listener) = setup();
         let mut pty = Pty::spawn(home.path(), &metadata, (mode == "panic").then_some("panic"));
         let mut peer = Peer::accept(&listener);
-        peer.attach();
-        if mode != "panic" {
+        if mode == "panic" {
+            // The client panics as it enters raw mode, which the Open's
+            // success alone allows: it may have exited, closing the
+            // connection, before an Initial metadata could be written.
+            let open = peer.open();
+            peer.admit(&open);
+        } else {
+            peer.attach();
             peer.begin();
             pty.wait_raw();
         }
@@ -2527,13 +2539,20 @@ fn output_read_ahead_of_a_blocked_terminal_is_bounded() {
         peer.attach();
         peer.begin();
         pty.wait_raw();
+        // Keys wait behind every command queued at Ready, so once a key's
+        // Input arrives the client has nothing left to offer: it can learn
+        // of the close only by receiving, which the read-ahead bounds.
+        pty.master.write_all(b"k").unwrap();
+        assert_eq!(peer.input(), b"k");
         fill_output_queue(&pty.slave);
         peer.display(FIRST, &vec![b'X'; waiting]);
+        // Timed from before the close, which starts the closing deadline: a
+        // test thread descheduled after the close would shorten the wait.
+        let closed = Instant::now();
         peer.exit(0);
-        let ended = Instant::now();
         if waiting < 65_536 {
             let (code, error) = exit_while_blocked(&mut pty, Duration::from_secs(7));
-            assert!(ended.elapsed() >= Duration::from_millis(4900));
+            assert!(closed.elapsed() >= Duration::from_millis(4900));
             assert_eq!(code, 125);
             assert!(error.contains("session result not confirmed"), "{error}");
             continue;

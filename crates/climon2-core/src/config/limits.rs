@@ -7,35 +7,36 @@
 //! [`Limits::assembly`], and checks that it holds one session's
 //! [`MandatoryAllocation`]; only `exec` passes the assembly limits on, to the
 //! daemon it starts.
-use super::{ConfigError, Range, object};
+use super::{ConfigError, Range, table};
 use serde::{Deserialize, Serialize};
 
-/// A positive budget or ceiling, held in a `u64`.
-const POSITIVE_64: Range = Range {
+/// A positive budget or ceiling, held in a `u64` but no larger than TOML's
+/// largest integer (#644).
+pub(super) const POSITIVE_64: Range = Range {
     min: 1,
-    max: u64::MAX,
+    max: i64::MAX as u64,
 };
 /// A positive count or single-item byte ceiling, held in a `u32`.
-const POSITIVE_32: Range = Range {
+pub(super) const POSITIVE_32: Range = Range {
     min: 1,
     max: u32::MAX as u64,
 };
 /// A worker count, which may be zero, held in a `u32`.
-const WORKERS: Range = Range {
+pub(super) const WORKERS: Range = Range {
     min: 0,
     max: u32::MAX as u64,
 };
 /// Milliseconds, 1 through 3,600,000.
-const MILLIS: Range = Range {
+pub(super) const MILLIS: Range = Range {
     min: 1,
     max: 3_600_000,
 };
 /// A processing quantum, 1 through 50 milliseconds.
-const QUANTUM: Range = Range { min: 1, max: 50 };
+pub(super) const QUANTUM: Range = Range { min: 1, max: 50 };
 /// A render ceiling, 1 through 120 frames per second.
-const FPS: Range = Range { min: 1, max: 120 };
+pub(super) const FPS: Range = Range { min: 1, max: 120 };
 /// A jitter percentage, 0 through 50.
-const PERCENT: Range = Range { min: 0, max: 50 };
+pub(super) const PERCENT: Range = Range { min: 0, max: 50 };
 /// The client library's own instance allocation, which its share of
 /// `memory.client_bytes` holds beside its queues and one wire frame: this
 /// release's qualified `instance_bytes` (#119).
@@ -61,7 +62,7 @@ fn library_share_name(section: &str) -> String {
 const HELD_COPY_BYTES: u64 = crate::wire::Clipboard::MAX_BYTES as u64;
 
 /// Local history rows, 200 through 100,000.
-const HISTORY_ROWS: Range = Range {
+pub(super) const HISTORY_ROWS: Range = Range {
     min: 200,
     max: 100_000,
 };
@@ -332,35 +333,43 @@ impl Default for Ui {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct Groups {
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     memory: Memory,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     history: History,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     resources: Resources,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     queues: Queues,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     transfer: Transfer,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     payload: Payload,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     scheduling: Scheduling,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     discovery: Discovery,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     deadlines: Deadlines,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     retry: Retry,
-    #[serde(deserialize_with = "object")]
+    #[serde(deserialize_with = "table")]
     ui: Ui,
 }
 
 /// `monitor.limits`: the groups, once every setting is within its range and
-/// consistent with the others.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(try_from = "Groups")]
-pub struct Limits(Groups);
+/// every limit the file leaves unset has given way to the limits it sets
+/// (#970), so that all are consistent; and how they gave way.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "Read<Groups>")]
+pub struct Limits(Groups, Fitting);
+
+/// The effective values, in the file's own shape.
+impl Serialize for Limits {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
 
 /// What the monitor's own discovery passes read from `monitor.limits`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -548,6 +557,13 @@ impl Limits {
         }
     }
 
+    /// Each limit the file leaves unset that gave way to a setting it sets
+    /// (#970), with its value in use and the setting it fits, in the order
+    /// of the groups.
+    pub fn fitted(&self) -> Vec<Fitted> {
+        fit::moves(&self.0, &self.1)
+    }
+
     pub fn admission(&self) -> Admission {
         let Groups { memory, retry, .. } = self.0;
         self.0
@@ -556,19 +572,12 @@ impl Limits {
     }
 }
 
-impl TryFrom<Groups> for Limits {
+impl TryFrom<Read<Groups>> for Limits {
     type Error = String;
 
-    fn try_from(groups: Groups) -> Result<Self, String> {
-        groups.violation().map_or(Ok(Self(groups)), Err)
+    fn try_from(read: Read<Groups>) -> Result<Self, String> {
+        fit::fitted(read).map(|(groups, fitting)| Self(groups, fitting))
     }
-}
-
-/// A setting's full name, or what else a rule compares, and its value, for
-/// its errors.
-struct Named {
-    name: String,
-    value: u64,
 }
 
 /// The setting at `group.field` of the groups in scope, named by its path
@@ -576,34 +585,11 @@ struct Named {
 /// one it reads.
 macro_rules! named {
     ($section:expr, $group:ident . $field:ident) => {
-        Named {
-            name: format!("{}.{}.{}", $section, stringify!($group), stringify!($field)),
-            value: u64::from($group.$field),
-        }
+        Named::limit(
+            format!("{}.{}.{}", $section, stringify!($group), stringify!($field)),
+            u64::from($group.$field),
+        )
     };
-}
-
-fn at_most(lesser: &Named, greater: &Named) -> Option<String> {
-    (lesser.value > greater.value).then(|| {
-        format!(
-            "{} ({}) may not exceed {} ({})",
-            lesser.name, lesser.value, greater.name, greater.value
-        )
-    })
-}
-
-fn below(lesser: &Named, greater: &Named) -> Option<String> {
-    (lesser.value >= greater.value).then(|| {
-        format!(
-            "{} ({}) must be less than {} ({})",
-            lesser.name, lesser.value, greater.name, greater.value
-        )
-    })
-}
-
-/// The refusal of the first of `rules` broken, in their order.
-fn first_broken(rules: impl IntoIterator<Item = Option<String>>) -> Option<String> {
-    rules.into_iter().flatten().next()
 }
 
 /// The refusal of the first setting of `ranges` outside its range, in
@@ -617,9 +603,12 @@ fn out_of_range(ranges: impl IntoIterator<Item = (Named, Range)>) -> Option<Stri
 // Declared after `named!`, which they use.
 mod assembly;
 mod checks;
+mod fit;
 mod relay;
 
 pub use assembly::{Assembly, MandatoryAllocation};
+pub use fit::Fitted;
+use fit::{Fitting, Limited, Named, Read, Rule, at_least, at_most, below};
 pub use relay::RelayLimits;
 
 /// The groups the monitor's limits and the relay's share, with the same

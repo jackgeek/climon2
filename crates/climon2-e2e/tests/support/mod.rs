@@ -1,6 +1,9 @@
 /// Only the control and display suites use it (#94).
 #[allow(dead_code)]
 pub mod control;
+/// The large sessions drawer as a host shows it (#858).
+#[allow(dead_code)]
+pub mod drawer;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
@@ -23,7 +26,7 @@ pub mod status;
 pub use climon2_link_peers::{hostile, played, proxy, replay, stand_in};
 
 use climon2_install::{Payload, install};
-use climon2_test_term::{Isolation, Modes, Terminal, bin_path, process_command};
+use climon2_test_term::{Isolation, Modes, Options, Terminal, bin_path, process_command};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
 use std::{
@@ -43,6 +46,113 @@ pub const TIMEOUT: Duration = Duration::from_secs(300);
 /// The escape prefix, Ctrl+], then `d`.
 #[allow(dead_code)]
 pub const DETACH: &[u8] = b"\x1dd";
+/// Whether the status bar or drawer title `top` starts with the session
+/// label `label`, after the `machine: ` a remote session's label takes
+/// (#855).
+#[allow(dead_code)]
+pub fn names(top: &str, label: &str) -> bool {
+    let remote = top
+        .split_once(": ")
+        .is_some_and(|(machine, rest)| !machine.contains(' ') && rest.starts_with(label));
+    top.starts_with(label) || remote
+}
+
+/// Waits until the monitor on `terminal` has selected one of the sessions
+/// titled in `titles`, whose title then starts its top row, and returns
+/// that title. Initial selection takes the first eligible row once
+/// collection ends (spec #73, "Initial selection"), and which of several
+/// sessions that is depends on when each one's client connects and its
+/// status arrives, so on a slow host it can be any of them (#1087, #1090).
+#[allow(dead_code)]
+pub fn selected(terminal: &Terminal, titles: &[&str]) -> String {
+    climon2_test_term::give_up::wait_for(&format!("one of {titles:?} selected"), || {
+        let screen = terminal.screen();
+        let first = screen.lines().next()?.split_whitespace().next()?;
+        titles.contains(&first).then(|| first.to_owned())
+    })
+}
+
+/// What `find` finds on `terminal`'s screen, waited for until it finds
+/// something. It comes from the very screen the wait ended on: a second
+/// read could show a later redraw, half painted on a slow machine (#1170).
+#[allow(dead_code)]
+pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
+    let found = std::cell::RefCell::new(None);
+    terminal.wait_for_screen(TIMEOUT, |screen| {
+        found.replace(find(screen));
+        found.borrow().is_some()
+    })?;
+    Ok(found
+        .into_inner()
+        .expect("the wait ends on a screen with something found"))
+}
+
+/// The palette's hint in Direct mode, on the right of the status bar.
+#[allow(dead_code)]
+pub const PALETTE_HINT: &str = "Ctrl+P: commands";
+
+/// The statuses drawn inverted, which take a space on each side.
+const INVERTED: [&str; 4] = ["Needs attention", "Acknowledged", "Running", "Idle"];
+
+/// The status bar `cols` wide as #855 lays it out (chrome.md, "The status
+/// bar"): the label, then the status in 18 cells, the control in 15 and
+/// the key mode in 8, three spaces apart, then any error in what is left
+/// and the `hint` against the right edge. Items are dropped from the end
+/// while the rest do not fit; the error never makes the row too narrow.
+#[allow(dead_code)]
+pub fn status_bar(
+    cols: usize,
+    label: &str,
+    [status, control, mode]: [&str; 3],
+    error: Option<&str>,
+    hint: Option<&str>,
+) -> String {
+    let status = if INVERTED.contains(&status) {
+        format!(" {status} ")
+    } else {
+        status.to_owned()
+    };
+    let width = |text: &str| text.chars().count();
+    let items = [
+        (label.to_owned(), width(label)),
+        (status, 18),
+        (control.to_owned(), 15),
+        (mode.to_owned(), 8),
+    ];
+    let left = |kept: usize| -> usize {
+        items[..kept]
+            .iter()
+            .map(|(_, cells)| cells + 3)
+            .sum::<usize>()
+            - 3
+    };
+    let hint = hint.filter(|hint| left(items.len()) + 3 + width(hint) <= cols);
+    let mut kept = items.len();
+    while hint.is_none() && kept > 1 && left(kept) > cols {
+        kept -= 1;
+    }
+    let mut row = String::new();
+    for (index, (text, cells)) in items[..kept].iter().enumerate() {
+        let gap = ["", "   "][usize::from(index > 0)];
+        let text = if width(text) > *cells {
+            let cut: String = text.chars().take(cells - 1).collect();
+            format!("{cut}…")
+        } else {
+            text.clone()
+        };
+        row.push_str(&format!("{gap}{text:<cells$}"));
+    }
+    let right = hint.map_or(0, |hint| width(hint) + 3);
+    let room = cols.saturating_sub(right + width(&row) + 3);
+    if let Some(error) = error.filter(|_| kept == items.len() && room > 0) {
+        let error: String = error.chars().take(room).collect();
+        row.push_str(&format!("   {error}"));
+    }
+    let hint = hint.unwrap_or_default();
+    let pad = cols.saturating_sub(width(&row) + width(hint));
+    format!("{row}{}{hint}", " ".repeat(pad))
+}
+
 /// The client library's file name in every version folder (library embedding).
 #[cfg(target_os = "macos")]
 pub const LIBRARY: &str = "libclimon2_client.dylib";
@@ -88,11 +198,16 @@ impl Installed {
         installed
     }
 
+    /// A new folder for an installation, which is large, so on disk in
+    /// Cargo's target folder, not in a temporary folder `/tmp` may hold in
+    /// memory. Cargo names that folder only to tests, so the capture example
+    /// that shares this module installs in the temporary folder.
     fn empty() -> Self {
+        let parent = option_env!("CARGO_TARGET_TMPDIR").map_or_else(env::temp_dir, PathBuf::from);
         Self {
             directory: tempfile::Builder::new()
                 .prefix("packaged-")
-                .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+                .tempdir_in(parent)
                 .unwrap(),
             archive: env::var_os("CLIMON2_E2E_ARCHIVE").is_some(),
         }
@@ -293,11 +408,41 @@ impl Package {
     fn pids(&self) -> Vec<i32> {
         self.isolation.owned_pids()
     }
+
+    /// The running `climon2-monitor` processes this package owns.
+    #[allow(dead_code)]
+    pub fn monitor_pids(&self) -> Vec<i32> {
+        self.pids()
+            .into_iter()
+            .filter(|pid| executable(*pid).ends_with("/climon2-monitor"))
+            .collect()
+    }
+}
+
+/// The executable a process runs: the kernel's record on Linux, `ps`'s full
+/// command path on macOS, which has no `/proc` (#1066). Empty once the
+/// process is gone.
+#[allow(dead_code)]
+pub fn executable(pid: i32) -> String {
+    if cfg!(target_os = "linux") {
+        return fs::read_link(format!("/proc/{pid}/exe"))
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+    }
+    let output = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
 impl Drop for Package {
+    /// Ends what the test left running here: everything, when it failed;
+    /// when it passed, a session it never ended. The helper sessions have
+    /// no time limit of their own (#1162), so without this one a test that
+    /// ends without stopping them would leave them running for good.
     fn drop(&mut self) {
-        if !thread::panicking() {
+        if !thread::panicking() && self.pids().is_empty() {
             return;
         }
         for pid in self.pids() {
@@ -352,13 +497,46 @@ pub fn quote(path: &Path) -> String {
 /// nonblocking, and a nonblocking write to a full pty fails with EAGAIN.
 #[allow(dead_code)]
 pub fn outer(package: &Package, bash: &Path, command: &str, rows: u16, cols: u16) -> Terminal {
+    outer_with(package, bash, command, (rows, cols), Options::default())
+}
+
+/// [`outer`] on a host that answers as `options` say.
+#[allow(dead_code)]
+pub fn outer_with(
+    package: &Package,
+    bash: &Path,
+    command: &str,
+    (rows, cols): (u16, u16),
+    options: Options,
+) -> Terminal {
     let mut shell = package.command(bash);
     shell.args(["--noprofile", "--norc", "-c"]);
     shell.arg(format!(
         "stty -g > ~/before; {command}; s=$?; stty -g > ~/after; \
          printf 'OUTER-DONE=%s\\n' \"$s\" > /dev/tty; IFS= read -r line; printf 'TYPED=%s\\n' \"$line\" > /dev/tty"
     ));
-    Terminal::spawn(shell, rows, cols).unwrap()
+    Terminal::spawn_with(shell, rows, cols, options).unwrap()
+}
+
+/// What the host was asked besides the monitor's own start-up queries
+/// (#854; TRM-02), each of which it asks once a run: its 16 palette
+/// colours, foreground and background, and the default host's answers to
+/// its mode 1036 and primary device attributes queries.
+#[allow(dead_code)]
+pub fn others_requests(terminal: &Terminal) -> Vec<String> {
+    let mut own: Vec<String> = (0..16)
+        .chain([256, 257])
+        .map(|index| format!("ColorRequest({index})"))
+        .collect();
+    own.push(format!("reply {:?}", "\x1b[?1036;0$y"));
+    own.push(format!("reply {:?}", "\x1b[?6c"));
+    let mut requests = terminal.host_requests();
+    for asked in own {
+        if let Some(at) = requests.iter().position(|request| *request == asked) {
+            requests.remove(at);
+        }
+    }
+    requests
 }
 
 /// After the [`outer`] shell's `command` returned `status`: the documented
@@ -463,6 +641,28 @@ pub fn wait_file(path: &Path) -> String {
         thread::sleep(Duration::from_millis(10));
     }
     fs::read_to_string(path).unwrap()
+}
+
+/// The sizes session `title` has taken, oldest first: its script appends
+/// each new `stty size` of its terminal to `$HOME/<title>.sizes`.
+#[allow(dead_code)]
+pub fn sizes(package: &Package, title: &str) -> Vec<String> {
+    let path = package.isolation.home().join(format!("{title}.sizes"));
+    let sizes = fs::read_to_string(path).unwrap_or_default();
+    sizes.lines().map(str::to_owned).collect()
+}
+
+/// Waits until session `title` was last sized `rows` by `cols` ([`sizes`]).
+/// A host resize reaches the monitor as a signal, outside the stream of
+/// keys, and the test terminal shows its own new size at once. So the
+/// session's size is the sign that the monitor has taken the resize: keys
+/// sent before it may still be read at the old size (#1102, #1107).
+#[allow(dead_code)]
+pub fn sized(package: &Package, title: &str, rows: u16, cols: u16) {
+    let size = format!("{rows} {cols}");
+    climon2_test_term::give_up::wait_for(&format!("{title} sized {size}"), || {
+        (sizes(package, title).last() == Some(&size)).then_some(())
+    });
 }
 
 /// Types the harmless `command` until `output` appears, waiting for input

@@ -132,7 +132,7 @@ A monitor's connection that receives the session's core metadata, such as its ti
 _Avoid_: Observer-only attachment, read-only viewer
 
 **Successor**:
-A passive monitor connection eligible to become an attachment when control has no remaining attached recipient.
+A passive monitor connection eligible to become an attachment when the controller departs, other than by a yield, and control has no remaining attached recipient.
 _Avoid_: Backup controller, observer
 
 **Controller**:
@@ -160,8 +160,20 @@ The grant that returns control, when the controller leaves, to the most recently
 _Avoid_: Failover, fallback
 
 **Promotion**:
-The grant that makes the newest successor an attachment and the controller when the controller leaves and no other attachment remains.
+The grant that makes the newest successor an attachment and the controller when the controller leaves, other than by a yield, and no other attachment remains.
 _Avoid_: Automatic takeover, failover
+
+**Shown session**:
+A session a monitor presents to its user: the selected session of a monitor with a terminal interface, or a session that one of a web monitor's web views holds. A menu over it does not stop it being shown, which distinguishes it from viewing.
+_Avoid_: Viewed session, active session, foreground session
+
+**Yield**:
+A monitor's deliberate giving up of a session it no longer shows: it stops being an attachment and stays a successor, and no successor is promoted in its place.
+_Avoid_: Release, background, detach
+
+**Retake**:
+A monitor's taking back of control it yielded, granted only if nobody has controlled the session since.
+_Avoid_: Automatic takeover, resume, reacquire
 
 **Detach**:
 End one client's attachment without ending the session or its command; it is deliberate only once the session daemon accepts the request.
@@ -256,6 +268,24 @@ _Avoid_: Capped, omitted, queued, evicted
 **Final outcome**:
 A session command's authoritative result, its exact exit code or signal, which a monitor row shows as Succeeded for exit zero and Failed otherwise, and keeps after the connection ends.
 _Avoid_: Completion status, exit status, disconnection
+
+## Annotations
+
+**Annotations**:
+A session's name, colour and note, set by the user from any monitor and held by its session daemon for the session's life; never part of session metadata.
+_Avoid_: Details, labels, tags, metadata
+
+**Session name**:
+A user's short name for a session, shown before its title.
+_Avoid_: Title (what the session's program sets), label (a row's title or command), alias
+
+**Session colour**:
+The colour a user gives a session, painting its name and title and, while it is the selected session, every drawer's border.
+_Avoid_: Tag, theme colour
+
+**Session note**:
+A user's free text about a session, edited in the annotations editor.
+_Avoid_: Description, comment, memo
 
 ## Restoration and presentation
 
@@ -376,6 +406,27 @@ _Avoid_: Web server, web daemon, web client
 The browser side of a web monitor, where the user sees and drives sessions.
 _Avoid_: Web client, frontend, web UI
 
+**Holding web view**:
+The one web view of a web monitor that presents a session's live terminal, sets its size and sends it input; other web views with that session selected show a placeholder.
+Several web views can read a disconnected or finished session's retained history at once without holding the session.
+_Avoid_: Controller, controlling web view, active web view
+
+**Notification**:
+A message the user's device shows outside the web view, sent by a web monitor through a push service to a paired browser whose web view is not in front. Distinct from a toast, which a monitor draws inside its own interface.
+_Avoid_: Toast, alert, push
+
+**Push service**:
+The browser vendor's relay that delivers a web monitor's notifications to a device; the browser chooses it, and it can see when a notification is sent but not what it says.
+_Avoid_: Push server, notification provider, transport provider
+
+**Web view connection**:
+The one connection a web view keeps to its web monitor. Its loss is distinct from a session becoming Disconnected, which is the web monitor losing that session.
+_Avoid_: Link, session connection, offline
+
+**Browser ID**:
+The short fixed value that tells one paired browser from another in the list of paired browsers and in a web monitor's records; a paired browser's name can change, and two can share a name.
+_Avoid_: Key fingerprint, key ID, device ID
+
 ## Protocol and plugin concepts
 
 **Session ID**:
@@ -441,6 +492,20 @@ _Avoid_: Installer, bootstrap, setup script
 The single exit code climon2 uses for its own failures, chosen by convention to be unlikely to be confused with the command's exit codes.
 _Avoid_: Internal error code, failure code
 
+## Configuration
+
+**Setting**:
+One named value climon2 reads from `config.toml`, identified by its full path, such as `scrollback.max_rows`. A theme style, the status bar's item list and the key bindings map are each one setting.
+_Avoid_: Option, config key, field
+
+**Config registry**:
+The one list of every setting, each with its type, its default, a one-line description, which reads check it and which artefacts are given it.
+_Avoid_: Settings schema, config schema
+
+**Retired setting**:
+A setting climon2 no longer uses. `config.toml` may still set it: any value is accepted and ignored.
+_Avoid_: Removed setting, deprecated setting
+
 ## Testing
 
 **Generic terminal fixture**:
@@ -459,6 +524,14 @@ _Avoid_: Mock library, fake library
 A clearly labelled, test-only program that speaks the monitor link's bytes as a hub monitor or as a relay, exact or carrying one deliberate defect, and is never shipped.
 _Avoid_: Mock relay, fake hub, malicious peer
 
+**Plugin stand-in**:
+A clearly labelled, test-only transport plugin, a separate program that speaks the plugin contract to its host, exact or carrying one deliberate defect, and never shipped; it stands for every third-party and every hostile plugin.
+_Avoid_: Mock plugin, fake plugin, malicious plugin
+
+**Provider stand-in**:
+A clearly labelled, test-only program that takes the name of the command-line tool a transport plugin drives, plays one scripted run of it and records how it was called and stopped; it is never shipped.
+_Avoid_: Mock provider, fake tailscale, stub
+
 **On-path proxy**:
 A test-only TCP proxy placed between a hub monitor and a relay that can drop, delay, reorder, replay, edit and inject the bytes it carries; it stands for every attacker on the path of a monitor link.
 _Avoid_: Man in the middle, network simulator
@@ -472,7 +545,7 @@ A recording of one scripted real session, holding the client interface events it
 _Avoid_: Session capture, sample data
 
 **Second-release fixture**:
-A clearly labelled, test-only second release, installed beside the release under test in a sibling version folder: the client library source built with its own release identity and without test hooks, and a session daemon with its release compiled in and a private behaviour of its own, so that a call or a connection crossing releases shows. It is never shipped.
+A clearly labelled, test-only second release, installed beside the release under test in a sibling version folder: the client library source built with its own release identity and without test hooks, and a session daemon with its release compiled in and a private behaviour of its own, so that a call or a connection crossing releases shows. Its daemon does not offer `annotations-v1`, as a release from before that family would. It is never shipped.
 _Avoid_: Fake release, old version
 
 **Terminal oracle**:

@@ -39,12 +39,32 @@ how many hub monitors it remembers. The keys are single letters:
 | `f` | Forget a hub monitor |
 | `s` | Stop the relay |
 
-By default the relay listens on `127.0.0.1:7222`, which only that machine can
-reach. To let other machines connect, choose an address they can reach, with
-`--listen <ip>:<port>` (`-l`) or the `relay.listen` setting (see
-[configuration](configuration.md#the-relay)). The flag wins. The address must
-be an IP address and a port, never a host name. The relay checks the climon2
-home as the other commands do, so it takes `--force` (`-f`) too (see
+The first relay in a climon2 home listens on `127.0.0.1:7222`, which only
+that machine can reach. To let other machines connect, choose an address they
+can reach with `--listen <ip>:<port>` (`-l`). The address must be an IP
+address and a port, never a host name; an IPv6 address goes in brackets, such
+as `[::]:7222`. Port 0 picks a free port, and the relay's screen shows the one
+it got.
+
+Give `--listen` more than once to listen on several addresses at once, such as
+IPv4 and IPv6 together:
+
+```sh
+c2 relay -l 0.0.0.0:7222 -l [::]:7222
+```
+
+The relay listens on every address given, or on none: if it cannot listen on
+one of them, such as a port another program holds, it does not start, and it
+names that address. Its screen shows every address it listens on.
+
+Once a relay has listened on its addresses, the home remembers them, and the
+next `c2 relay` without `--listen` listens on them all again. A start that
+failed is not remembered. With port 0 the port the relay got is what is
+remembered, so after `--listen 0.0.0.0:0` later relays keep that port, and the
+monitors paired with it still reach them.
+
+The relay checks the climon2 home as the other commands do, so it takes
+`--force` (`-f`) too (see
 [`--force` and the home owner](#--force-and-the-home-owner)).
 
 A relay is linked with one climon2 home at a time, and with up to 8 monitors
@@ -163,6 +183,35 @@ under way; a monitor that is linked keeps its link. If another monitor forgot a 
 you were editing it, your change is refused with `this relay is no longer
 remembered`. The escape prefix then `?` lists every monitor key, the dialog's
 too.
+
+### In the redesigned monitor
+
+The redesigned monitor, specified but not yet built, keeps the dialog's
+table, forms and rules and changes how you reach and use them (see the
+[links dialog specification](../behaviour/monitor/links-dialog.md)):
+
+- The command "Monitor links", the escape prefix then `L`, opens it as a box
+  in the middle of the screen, drawn like the command palette. Each state is
+  in its own colour.
+- Pair, edit, disconnect, reconnect and forget are commands: "Pair relay",
+  "Edit relay", "Disconnect relay", "Reconnect relay" and "Forget relay". They
+  act on the highlighted relay, and only while the dialog is open. Inside it
+  their keys are `P`, `E`, `D`, `R` and Del, with no escape prefix, and the
+  key bar lists the ones that apply. You can also run them from the command
+  palette over the dialog.
+- The escape prefix then `?` opens the key bindings screen in place of
+  today's help, but not over the dialog. It lists these commands under
+  `Links dialog`, and you can change
+  their keys there or in [`tui.keys.bindings`](configuration.md#the-terminal-interface-tui).
+- A click on a relay's row highlights it. Other clicks do nothing.
+- While pairing runs, every key but exit is ignored.
+- Outside the dialog, the status drawer at the top shows one mark per relay,
+  `●` linked and `○` not, and the name of a relay whose link is down. Click
+  it to open the dialog. A remote session's label there starts with its
+  machine, as in `buildbox: build • cargo test`.
+- A toast tells you when a link goes down, when a relay needs pairing again,
+  and when the monitor cannot read its pairings. None appears when a link
+  comes back or a pairing succeeds.
 
 ### When the monitor cannot read its pairings
 
@@ -296,19 +345,28 @@ Links are built to be safe on a network you do not trust, within limits. Read
 these before you rely on them.
 
 - **What is defended.** Someone on the network path can read nothing, change
-  nothing and replay nothing, and every connection uses fresh keys. Anyone on
-  the path counts, including an SSH or Tailscale service and its operator. A
-  stranger who finds the relay's port learns nothing from it and cannot cut an
-  existing link, but can use up an invitation.
+  nothing and replay nothing, and every connection uses fresh keys. A
+  recording of the network cannot be decrypted later, even with a quantum
+  computer. Anyone on the path counts, including an SSH or Tailscale service
+  and its operator. A stranger who finds the relay's port learns nothing from
+  it and cannot cut an existing link, but can use up an invitation.
 - **Traffic analysis is not defended.** Someone watching the network can still
   see that a link exists, when it carries data, how much, and when you type.
 - **An administrator is outside the threat model.** A person with administrator
   or root access to either machine can read your sessions, keys and
   memory. climon2 does not try to stop them.
-- **The cryptographic crates are pinned and unaudited.** climon2 uses
-  published constructions, but the library it builds the handshake on, `snow`,
-  has had no formal audit and is pinned to one version. This is an accepted
-  risk, recorded with the tests that guard it in the
+- **A quantum computer is defended against in one way only.** The promise
+  above covers a recording that is decrypted later. Someone who has a quantum
+  computer at the time could still impersonate either end, or tell from a
+  recording which machines link. Pairing is not covered: from a recording of
+  a pairing, someone who later has a quantum computer learns the names and
+  public keys it exchanged.
+- **The cryptographic code is unaudited.** The code that authenticates and
+  encrypts a link is climon2's own, built on libraries pinned to exact
+  versions. Neither that code nor the library that defends against a quantum
+  computer has had a formal audit, and the way the two are combined has no
+  published security analysis. This is an accepted risk, recorded with the
+  tests that guard it in the
   [crate's README](../../../crates/climon2-link/README.md#cryptography).
 - **`links/` holds secrets.** The `links/` folder of the climon2 home holds each
   end's private key and its remembered pairings, in plain owner-only files.
@@ -331,7 +389,8 @@ these before you rely on them.
   relay forgets it.
 
 The [specifications](../behaviour/monitor-link/README.md#promises-to-the-reader)
-state the same promises.
+state the same promises. These points are items 12 and 19 to 22 of the
+[threat model](https://github.com/jackgeek/climon2/issues/192).
 
 ## On Windows
 

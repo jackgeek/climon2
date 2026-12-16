@@ -8,8 +8,8 @@ use climon2_core::protocol::TerminalSize;
 /// The program that steps a [`Monitor`](crate::Monitor) and shows it on
 /// its device: the terminal interface, the web monitor.
 pub trait Consumer {
-    /// Whether a modal of its own covers the selected session.
-    fn covered(&self) -> bool;
+    /// How it presents the selected session now.
+    fn presence(&self) -> Presence;
 
     /// The row its session list highlights among `rows` (#476): none while
     /// the list is closed, `Some(None)` while it is open with no row
@@ -30,4 +30,54 @@ pub trait Consumer {
     /// session's canvas of `geometry` (columns, rows), or of all the room
     /// it has for a canvas before the session has a geometry.
     fn obscures(&self, toast: &Toast, geometry: Option<(u16, u16)>) -> bool;
+}
+
+/// How a consumer presents the selected session (#618, #847): what it
+/// paints, and where the user's focus is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Presence {
+    /// Something modal of the consumer's hides the canvas. The session
+    /// takes no input and is not viewed, its application has focus-out,
+    /// its toasts are eligible as under a menu, and its history is not
+    /// offered.
+    Covered,
+    /// The canvas is painted and takes input, but the user's focus is
+    /// elsewhere in the consumer. The session is not viewed, its
+    /// application has focus-out, its toasts are eligible as under a menu,
+    /// and its history is offered.
+    Glanced,
+    /// The canvas has the user's focus. The session is viewed once
+    /// painted, its application's focus follows the user's window, and
+    /// its history is offered.
+    Viewed,
+}
+
+impl Presence {
+    /// Whether the canvas is painted: it may take input, and its history
+    /// is offered.
+    pub(crate) fn painted(self) -> bool {
+        self != Self::Covered
+    }
+
+    /// Whether the user's focus is on the canvas: only then is the session
+    /// viewed and its application focused, and only otherwise are its
+    /// toasts eligible as under a menu.
+    pub(crate) fn attended(self) -> bool {
+        self == Self::Viewed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Presence::{self, *};
+
+    /// #847: only a covered canvas is unpainted, and only a viewed one has
+    /// the user's focus; a glanced one is painted without it.
+    #[test]
+    fn a_glanced_canvas_is_painted_but_not_attended() {
+        let rules = |presence: Presence| (presence.painted(), presence.attended());
+        assert_eq!(rules(Covered), (false, false));
+        assert_eq!(rules(Glanced), (true, false));
+        assert_eq!(rules(Viewed), (true, true));
+    }
 }

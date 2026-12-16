@@ -18,14 +18,33 @@ use std::{
 };
 
 const ROWS: u16 = 24;
-const COLS: u16 = 120;
+/// A relay's terminal: wide enough that every row a test waits for is
+/// shown whole when this machine's name is the longest a name may be, 64
+/// bytes (#1038). A row wider than the relay's terminal ends in `…`
+/// (#1049): at 120 columns the on-hold detail and the event lines lost
+/// their ends on a hosted runner with a long host name.
+const COLS: u16 = 200;
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
-/// A hub monitor's terminal.
+/// A hub monitor's terminal: wide enough that its status bar shows the
+/// control beside a remote session's machine and long command label
+/// (#855: a bar too narrow drops its items from the end), and that its
+/// large sessions drawer's list, left of the annotations (#858), shows
+/// those labels whole.
 pub const HUB_ROWS: u16 = 30;
-pub const HUB_COLS: u16 = 120;
-/// The preference file a release writes once Don't show again is checked.
-const SUPPRESSED: &str = "{\"version\":1,\"suppress_key_introduction\":true}\n";
+pub const HUB_COLS: u16 = 300;
+
+/// The line a [`super::remote`] session prints once sized to a hub
+/// monitor's whole host but its status bar.
+pub fn hub_size() -> String {
+    format!("SIZE {} {HUB_COLS}", HUB_ROWS - 1)
+}
+/// The preference file a release writes once Don't show again is checked,
+/// with chrome off, or on for a framed hub monitor.
+const SUPPRESSED: [&str; 2] = [
+    "version = 1\nfirst_run_hint_shown = true\nchrome = false\n",
+    "version = 1\nfirst_run_hint_shown = true\n",
+];
 
 /// Pairs `hub` with `relay`, as `c2 monitor pair` does.
 pub fn pair(hub: &Package, relay: &mut RelayHome) {
@@ -56,8 +75,9 @@ pub fn disconnect(hub: &Package, index: usize, disconnected: bool) {
     fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
 }
 
-/// The packaged hub monitor in a terminal of its own, without its key
-/// introduction or key hints, with its selector open.
+/// The packaged hub monitor in a terminal of its own, without its
+/// first-run toast, with chrome and key hints off, and with its large
+/// sessions drawer open.
 pub fn hub_monitor(hub: &Package) -> Terminal {
     hub_monitor_with(hub, serde_json::json!({}))
 }
@@ -67,101 +87,106 @@ pub fn hub_monitor_with(hub: &Package, monitor: Value) -> Terminal {
     hub_monitor_in(hub, monitor, &[])
 }
 
+/// [`hub_monitor`] with chrome and key hints on, so the links dialog has
+/// its frame and key bar and a test can find them (#863).
+pub fn framed_monitor(hub: &Package) -> Terminal {
+    framed_monitor_in(hub, serde_json::json!({}), &[])
+}
+
+/// [`framed_monitor`] with the `monitor` section `monitor` adds.
+pub fn framed_monitor_with(hub: &Package, monitor: Value) -> Terminal {
+    framed_monitor_in(hub, monitor, &[])
+}
+
+/// [`hub_monitor_in`] with chrome on.
+pub fn framed_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
+    spawn_hub(hub, (monitor, env), (true, HUB_COLS))
+}
+
+/// [`framed_monitor`] on a host `cols` wide: the links dialog's columns
+/// grow with the host.
+pub fn framed_monitor_on(hub: &Package, cols: u16) -> Terminal {
+    spawn_hub(hub, (serde_json::json!({}), &[]), (true, cols))
+}
+
 /// How long a hub monitor here lets its clients take to shut down, unless a test
 /// sets `limits.deadlines.shutdown_ms` itself: the default is ten seconds, which a
 /// loaded machine can pass with nothing wrong, and the monitor then exits 125.
 const SHUTDOWN_MS: u32 = 300_000;
 
+/// How long a hub monitor here lets its final host phase take, the host's
+/// release and its root clear after the shutdown, unless a test sets
+/// `limits.deadlines.final_host_ms` itself: the default is one second, which a
+/// loaded machine can pass with nothing wrong. The monitor then exits 125 with
+/// the host already released and nothing printed, a blank screen (#1074).
+const FINAL_HOST_MS: u32 = 300_000;
+
 /// [`hub_monitor_with`], its process given the environment `env` adds.
-pub fn hub_monitor_in(hub: &Package, mut monitor: Value, env: &[(&str, &str)]) -> Terminal {
+pub fn hub_monitor_in(hub: &Package, monitor: Value, env: &[(&str, &str)]) -> Terminal {
+    spawn_hub(hub, (monitor, env), (false, HUB_COLS))
+}
+
+/// A hub monitor as [`hub_monitor_in`] starts it, with chrome and key
+/// hints on if `chrome`, on a host `cols` wide.
+fn spawn_hub(
+    hub: &Package,
+    (mut monitor, env): (Value, &[(&str, &str)]),
+    (chrome, cols): (bool, u16),
+) -> Terminal {
     let home = hub.isolation.climon2_home();
-    fs::write(home.join("monitor-preferences.json"), SUPPRESSED).unwrap();
-    monitor["show_key_hints"] = Value::from(false);
-    let shutdown = &mut monitor["limits"]["deadlines"]["shutdown_ms"];
-    if shutdown.is_null() {
-        *shutdown = Value::from(SHUTDOWN_MS);
+    let preferences = SUPPRESSED[usize::from(chrome)];
+    fs::write(home.join("monitor-preferences.toml"), preferences).unwrap();
+    let deadlines = &mut monitor["limits"]["deadlines"];
+    for (name, generous) in [
+        ("shutdown_ms", SHUTDOWN_MS),
+        ("final_host_ms", FINAL_HOST_MS),
+    ] {
+        if deadlines[name].is_null() {
+            deadlines[name] = Value::from(generous);
+        }
     }
-    let config = serde_json::json!({ "monitor": monitor });
-    fs::write(home.join("config.jsonc"), config.to_string()).unwrap();
+    let tui = serde_json::json!({ "show_key_hints": chrome });
+    let config = serde_json::json!({ "monitor": monitor, "tui": tui });
+    fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");
     for (name, value) in env {
         command.env(name, value);
     }
-    let mut terminal = Terminal::spawn(command, HUB_ROWS, HUB_COLS).unwrap();
+    let mut terminal = Terminal::spawn(command, HUB_ROWS, cols).unwrap();
     let checked = hub.isolation.climon2_home();
     terminal
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
-    terminal.send("\x1ds").unwrap();
-    terminal.wait_for_text("╟", TIMEOUT).unwrap();
+    terminal.send("\x1dg").unwrap();
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| drawn(screen).is_some())
+        .unwrap();
     terminal
 }
 
-/// The selector's rows on `screen`: what lies between the side borders of
-/// each line below its separator; none while the selector is half drawn.
+/// The large sessions drawer's rows on `screen`; none while it is closed
+/// or half drawn.
 pub fn rows(screen: &str) -> Vec<String> {
     drawn(screen).unwrap_or_default()
 }
 
-/// The selector's rows on `screen` once it is drawn whole: a line between
-/// its separator and its bottom border with one side border only, or no
-/// bottom border yet, is a frame the terminal has only begun to receive.
-/// A hub monitor's status strip (#511) is not a row.
+/// The large drawer's rows on `screen` once it is drawn whole. A hub
+/// monitor's status strip (#511) is not a row.
 fn drawn(screen: &str) -> Option<Vec<String>> {
-    let lines = interior(screen)?;
-    Some(
-        lines
-            .into_iter()
-            .filter(|row| !row.is_empty() && !is_strip(row))
-            .collect(),
-    )
+    super::drawer::large(screen).map(|large| large.texts())
 }
 
-/// The status strip of a hub monitor's selector on `screen`, once it is
-/// drawn whole: the line that starts with a relay's state mark (#511).
+/// The status strip of a hub monitor's large drawer on `screen`, once it
+/// is drawn whole: its last line, which starts with a relay's state mark
+/// (#511).
 pub fn strip(screen: &str) -> Option<String> {
-    interior(screen)?.into_iter().find(|line| is_strip(line))
+    super::drawer::large(screen)?.strip
 }
 
-/// Whether a line inside the selector is its status strip: each starts
-/// with a relay's state mark, which no status does.
-fn is_strip(line: &str) -> bool {
-    line.starts_with(['●', '○'])
-}
-
-/// What lies inside the selector's side borders on each line between its
-/// separator and its bottom border, once it is drawn whole.
-fn interior(screen: &str) -> Option<Vec<String>> {
-    let below = screen
-        .lines()
-        .skip_while(|line| !line.contains('╟'))
-        .skip(1);
-    let mut lines = Vec::new();
-    for line in below {
-        if line.contains('╚') {
-            return Some(lines);
-        }
-        if let Some(row) = inside(line)? {
-            lines.push(row);
-        }
-    }
-    None
-}
-
-/// What lies between `line`'s side borders, if it has any; none once it
-/// has one only.
-fn inside(line: &str) -> Option<Option<String>> {
-    let Some(start) = line.find('║') else {
-        return Some(None);
-    };
-    let start = start + '║'.len_utf8();
-    let end = line[start..].rfind('║')? + start;
-    Some(Some(line[start..end].trim_end().to_owned()))
-}
-
-/// Waits until the selector lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row.
-pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
+/// Waits until the large drawer lists exactly one row with each of `wanted`'s
+/// texts, each row's texts in order, and no other row, and gives the rows
+/// of the screen that listed them (#1170).
+pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     let matches = |row: &str, texts: &[&str]| {
         let mut rest = row;
         texts.iter().all(|text| match rest.find(text) {
@@ -173,16 +198,21 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
         })
     };
     let listed = |screen: &str| {
-        drawn(screen).is_some_and(|rows| {
+        drawn(screen).filter(|rows| {
             rows.len() == wanted.len()
                 && wanted
                     .iter()
                     .all(|texts| rows.iter().filter(|row| matches(row, texts)).count() == 1)
         })
     };
-    if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
-        panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen()));
+    // The links dialog does not open over the large drawer (KEY-04, #851),
+    // so once it closes the drawer is opened again; over an open drawer or
+    // dialog prefix+g does nothing.
+    if drawn(&terminal.screen()).is_none() {
+        terminal.send("\x1dg").unwrap();
     }
+    super::found(terminal, listed)
+        .unwrap_or_else(|_| panic!("wanted {wanted:?}, listed {:?}", rows(&terminal.screen())))
 }
 
 /// Leaves the hub monitor with prefix+x. A failed exit shows the screen,
@@ -216,12 +246,12 @@ impl RelayHome {
     }
 
     /// As [`RelayHome::start`], with `config` as the relay home's
-    /// `config.jsonc`, written before anything runs there.
+    /// `config.toml`, written before anything runs there.
     pub fn start_configured(config: &str) -> Self {
         let package = Package::new();
         let home = package.isolation.climon2_home();
         fs::create_dir_all(&home).unwrap();
-        fs::write(home.join("config.jsonc"), config).unwrap();
+        fs::write(home.join("config.toml"), config).unwrap();
         Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
     }
 
@@ -244,22 +274,18 @@ impl RelayHome {
     }
 
     fn started_in(package: Package, args: &[&str]) -> Self {
-        Self::lasting(package, args, 120)
-    }
-
-    fn lasting(package: Package, args: &[&str], seconds: u32) -> Self {
-        Self::launched(package, args, seconds, &[])
+        Self::launched(package, args, &[])
     }
 
     /// As [`RelayHome::start`], with `env` set for the relay, such as a
     /// test hook it reads.
     pub fn start_with(env: &[(&str, &str)]) -> Self {
         let args = ["relay", "--listen", "127.0.0.1:0"];
-        Self::launched(Package::new(), &args, 120, env)
+        Self::launched(Package::new(), &args, env)
     }
 
-    fn launched(package: Package, args: &[&str], seconds: u32, env: &[(&str, &str)]) -> Self {
-        let session = kept_session(&package, seconds);
+    fn launched(package: Package, args: &[&str], env: &[(&str, &str)]) -> Self {
+        let session = kept_session(&package);
         let mut relay = package.command("c2");
         relay.args(args);
         for (name, value) in env {
@@ -345,11 +371,16 @@ impl RelayHome {
         self.package.assert_clean();
     }
 
-    /// Has the home's kept session end by itself: its command goes on until
-    /// this file appears. A kill would hang its terminal up, and the daemon
-    /// then always waits out its five-second hang-up grace.
+    /// Has the home's kept session, and every session the test ran there
+    /// that waits for `$HOME/finish` (`remote::watched`), end by itself:
+    /// each command goes on until its file appears, with no time limit, so
+    /// a slow machine never sees one end in the middle of a test. A kill
+    /// would hang its terminal up, and the daemon then always waits out its
+    /// five-second hang-up grace.
     fn end_session(&self) {
-        fs::write(self.package.isolation.home().join(SESSION_DONE), b"").unwrap();
+        let home = self.package.isolation.home();
+        fs::write(home.join(SESSION_DONE), b"").unwrap();
+        fs::write(home.join(FINISH), b"").unwrap();
     }
 
     /// The address the relay listens on, as its screen shows it.
@@ -361,29 +392,9 @@ impl RelayHome {
     /// the listen address as a hint: a new one, as minting again revokes
     /// the PIN shown before.
     pub fn mint(&mut self) -> String {
-        let before = pin_shown(&self.screen());
-        self.terminal.send("p").unwrap();
-        let hint = format!("│ Address {} (a hint)", self.listen);
-        let minted = |screen: &str| {
-            screen.contains(&hint)
-                && pin_shown(screen).is_some_and(|pin| Some(&pin) != before.as_ref())
-        };
-        if self.terminal.wait_for_screen(TIMEOUT, minted).is_err() {
-            panic!("no new PIN shown:\n{}", self.screen());
-        }
-        // The screen redraws only the cells that change, so a PIN read
-        // while it is drawn can be half old, half new: it is read until two
-        // reads apart agree.
-        let mut pin = pin_shown(&self.screen());
-        loop {
-            thread::sleep(Duration::from_millis(100));
-            let again = pin_shown(&self.screen());
-            if again == pin {
-                break;
-            }
-            pin = again;
-        }
-        let pin = pin.unwrap();
+        let minted = climon2_test_term::invitation::mint(&mut self.terminal, TIMEOUT);
+        let pin = minted.unwrap_or_else(|error| panic!("no new PIN shown: {error}"));
+        self.wait_for(&format!("│ Address {} (a hint)", self.listen));
         climon2_test_term::blanket::pin(&pin);
         pin
     }
@@ -519,24 +530,19 @@ pub fn listen_address(detail: &str) -> SocketAddr {
         .unwrap_or_else(|_| panic!("no address: {detail:?}"))
 }
 
-/// The PIN the pair box on `screen` shows, if it is open.
-fn pin_shown(screen: &str) -> Option<String> {
-    let at = screen.find("│ PIN ")? + "│ PIN ".len();
-    screen.get(at..at + 9).map(str::to_owned)
-}
-
-/// A kept session that runs for at most `seconds`: a real session
-/// daemon in `package`'s home.
-fn kept_session(package: &Package, seconds: u32) -> String {
-    let script = format!(
-        r#"until [ -e "$HOME/{SESSION_DONE}" ] || [ "$SECONDS" -ge {seconds} ]; do sleep 0.1; done"#
-    );
-    let script = script.as_str();
-    kept(package, &["/bin/bash", "-c", script])
+/// A kept session that runs until the test ends it
+/// ([`RelayHome::end_session`]): a real session daemon in `package`'s home.
+fn kept_session(package: &Package) -> String {
+    let script = format!(r#"until [ -e "$HOME/{SESSION_DONE}" ]; do sleep 0.1; done"#);
+    kept(package, &["/bin/bash", "-c", &script])
 }
 
 /// The file in a relay home's `HOME` that ends its kept session.
 const SESSION_DONE: &str = "relay-home-session-done";
+
+/// The file in a home's `HOME` that ends the sessions a test ran there
+/// (`remote::finish`).
+const FINISH: &str = "finish";
 
 /// A kept session running `command` in `package`'s home, by its ID.
 pub fn kept(package: &Package, command: &[&str]) -> String {
@@ -670,13 +676,31 @@ pub fn fingerprint(hex: &str) -> String {
     groups.join(":")
 }
 
-/// This machine's host name, which both sides suggest as their name.
+/// The name both sides suggest for themselves: this machine's host name,
+/// cut at a character boundary to the 64 bytes a name may have (the link
+/// protocol's Hello). It is worked out here, apart from the link code, so
+/// that a longer host name shows whether climon2 cuts it there (#1038).
 pub fn host_name() -> String {
     let output = Command::new("uname").arg("-n").output().unwrap();
-    String::from_utf8(output.stdout)
+    let mut name = String::from_utf8(output.stdout)
         .unwrap()
         .trim_end()
-        .to_owned()
+        .to_owned();
+    while name.len() > 64 {
+        name.pop();
+    }
+    name
+}
+
+/// The name a hub monitor gives a second relay that suggests
+/// [`host_name`]: that name and `-2`, the name shortened so that the two
+/// together are no longer than a name may be (CM12).
+pub fn second_host_name() -> String {
+    let mut name = host_name();
+    while name.len() > 62 {
+        name.pop();
+    }
+    format!("{name}-2")
 }
 
 /// The pairing messages in `bytes`: each a big-endian `u16` length and that

@@ -26,6 +26,12 @@ Features are incomplete if they are not tested by automated testing.
   - `cargo test -p xtask --test test_timing` checks these rules on the source
     of every test; `xtask/tests/test_timing.rs` states what it reads.
 
+- Claim every ADR number and acceptance scenario ID (such as `CFG-02`) before you
+  write it: `main` does not show what other sessions' open branches hold. The
+  coordinator claims it with `tools/agents/claim-id.sh` and names it in your
+  brief; ask it when you need one more. Working with no coordinator, run the
+  script yourself.
+
 When executable or dynamic-library artifacts, their consumption relationships,
 or their architecture decisions change, update `docs/for-humans/architecture/runtime-artifacts.md`.
 When workspace crates, their consumption relationships, or their architecture
@@ -36,6 +42,15 @@ crate, omit third-party crates, and derive current edges from
 In both documents, the sentence above each diagram states its scope; keep every
 diagram within it. Keep current and planned relationships distinct, and keep
 both documents linked from `docs/for-humans/development.md`.
+
+When who climon2 trusts, an adversary, a security goal or what a party can
+see or do across a trust boundary changes, update
+`docs/for-humans/threat-model.md` in the same change.
+
+When adding, retiring or changing a `config.toml` setting, follow
+`docs/adr/0022-config-toml-compatibility.md`. A pull request that changes a
+setting's default, or adds or tightens a rule between limits, says so in its
+title: release notes are generated from titles.
 
 ## Agent skills
 

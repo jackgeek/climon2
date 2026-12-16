@@ -35,8 +35,8 @@ use std::{
     time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT,
-    hub::{Hub, escape, lists, strip},
+    TIMEOUT, drawer,
+    hub::{Hub, escape, hub_size, lists, names, strip},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
     remote::*,
 };
@@ -242,7 +242,7 @@ fn redials(clock: Option<&StillClock>, hub: &Hub, at: u64) -> u64 {
 /// A relay, and a hub with the monitor settings `monitor`, paired with it
 /// and knowing it as `yak`; the relay reads `clocks`' relay clock.
 fn linked_on(clocks: &Clocks, monitor: Value) -> Option<(Hub, RelayHome)> {
-    let relay = RelayHome::start_configured(MODEL, "{}", &clocks.relay_hook())?;
+    let relay = RelayHome::start_configured(MODEL, "", &clocks.relay_hook())?;
     paired(relay, monitor)
 }
 
@@ -348,23 +348,26 @@ fn remembered_keys(relay: &RelayHome) -> Vec<String> {
     records.iter().map(key).collect()
 }
 
-/// Selects the one row titled `title` in `terminal`'s selector, until its
-/// top row names it. An Enter the selector did not act on is tried again
-/// from a fresh selector, closed with Escape first.
+/// Selects the one row titled `title` in a freshly opened large sessions
+/// drawer of `terminal`'s, any drawer already open closed with Escape
+/// first, and waits until the drawer has closed and the top row names it.
+/// [`enter`] presses Enter only once the drawer shows the row Running, and
+/// Enter on a listed row always selects it, so the selection is waited
+/// for, however long a loaded machine takes to draw it, and never pressed
+/// again (#1162).
 fn chosen(terminal: &mut Terminal, title: &str) {
-    for _ in 0..5 {
-        if terminal.screen().contains('╟') {
-            escape(terminal);
-            hides(terminal, "╟");
-        }
-        enter(terminal, title);
-        let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
-            let top = screen.lines().next().unwrap_or_default();
-            top.starts_with(title) && !screen.contains('╟')
-        });
-        if settled.is_ok() {
-            return;
-        }
+    let open = |screen: &str| drawer::large(screen).is_some();
+    if open(&terminal.screen()) {
+        escape(terminal);
+        drawer::wait_closed(terminal);
+    }
+    enter(terminal, title);
+    let settled = terminal.wait_for_screen(TIMEOUT, |screen| {
+        let top = screen.lines().next().unwrap_or_default();
+        names(top, title) && !open(screen)
+    });
+    if settled.is_ok() {
+        return;
     }
     panic!(
         "{title} never chosen:\n{}\nLOGS:\n{}",
@@ -420,7 +423,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
         );
         chosen(&mut monitor, "Alpha");
-        shows(&mut monitor, "SIZE 29 120");
+        shows(&mut monitor, &hub_size());
         let linked = format!(" Linked with {}", host_name());
         relay.wait_for(&linked);
 
@@ -436,7 +439,7 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
             || monitor.screen(),
             RECONNECTING,
         );
-        assert!(monitor.screen().contains("SIZE 29 120"), "history kept");
+        assert!(monitor.screen().contains(&hub_size()), "history kept");
         monitor.send("in the gap").unwrap();
         let lost = format!(" Link lost, waiting for {}", host_name());
         relay.wait_for(&lost);
@@ -505,7 +508,7 @@ impl Controlled {
     fn taken_by(&mut self, monitor: &mut Terminal) {
         for title in ["Alpha", "Beta", "Gamma"] {
             chosen(monitor, title);
-            shows(monitor, "SIZE 29 120");
+            shows(monitor, &hub_size());
         }
         shows(&mut self.attach, VIEWED_ELSEWHERE);
         shows(&mut self.local, VIEWED_ELSEWHERE);
@@ -580,7 +583,7 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
         redials(clocks.hub.as_ref(), &hub, 0);
 
         relay.wait_for(&format!(" Linked with {}", host_name()));
-        monitor.send("\x1ds").unwrap();
+        monitor.send("\x1dg").unwrap();
         lists(&mut monitor, &running());
         controlled.taken_by(&mut monitor);
         hub.leave(monitor);
@@ -616,7 +619,7 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
         lists(&mut monitor, &running());
         for title in ["Alpha", "Beta", "Gamma"] {
             chosen(&mut monitor, title);
-            shows(&mut monitor, "SIZE 29 120");
+            shows(&mut monitor, &hub_size());
         }
         shows(&mut attach, VIEWED_ELSEWHERE);
 

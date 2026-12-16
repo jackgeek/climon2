@@ -7,6 +7,9 @@
 
 use std::{fs, path::Path};
 
+#[path = "workflows/unix.rs"]
+mod unix;
+
 fn workflow(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../.github/workflows")
@@ -180,8 +183,8 @@ fn pull_requests_never_qualify() {
 
 /// #319: the Windows Dist job builds the zip on `windows-2025`. Unlike the
 /// Windows Test and Quality jobs it does not wait for the Windows scope, so
-/// `CLIMON2_WINDOWS_TESTS=off` never skips it. Only a monitor links pull
-/// request that runs no Windows job (#488, #544) does.
+/// `CLIMON2_WINDOWS_TESTS=off` never skips it. Only a monitor links or TUI
+/// redo pull request that runs no Windows job (#488, #544, #845) does.
 #[test]
 fn the_windows_dist_job_runs_on_windows_2025_whatever_the_switch_says() {
     let check = workflow("check.yml");
@@ -219,10 +222,12 @@ fn the_platforms_job_asks_the_platforms_script() {
     ] {
         assert!(platforms.contains(&line), "{line}: {platforms:#?}");
     }
-    assert!(
-        !check.contains("monitor-links"),
-        "the script alone names the feature's branches"
-    );
+    for feature in ["monitor-links", "monitor-ui-redo"] {
+        assert!(
+            !check.contains(feature),
+            "the script alone names the {feature} feature's branches"
+        );
+    }
     // The Windows Test, Quality and Archive jobs need the scope, so they skip with it.
     for name in ["windows-scope", "windows-dist"] {
         let lines = job(&check, name);
@@ -236,12 +241,9 @@ fn the_platforms_job_asks_the_platforms_script() {
             .starts_with("needs.platforms.outputs.macos != 'off' && "),
     );
     let linux = "'[\"ubuntu-24.04\"]'";
-    let linux_dist = "'[{\"runner\": \"ubuntu-24.04\", \"platform\": \"linux-x86_64-gnu\"}]'";
     for (name, key, platform, only) in [
         ("macos", "runner", "macos", linux),
         ("neutral", "os", "windows", linux),
-        ("dist", "include", "macos", linux_dist),
-        ("archive", "include", "macos", linux_dist),
     ] {
         let lines = job(&check, name);
         let at = lines
@@ -447,8 +449,58 @@ fn the_windows_test_job_tests_the_monitor_and_checks_the_native_interface_with_m
 fn the_windows_test_job_runs_the_link_code() {
     let check = workflow("check.yml");
     let test = job(&check, "windows-test");
-    let run = "run: cargo test --locked -p climon2-link";
+    let run = "run: cargo test --locked -p climon2-link --no-fail-fast";
     assert!(test.iter().any(|line| line.trim() == run), "{test:#?}");
+}
+
+/// #1103: one CI run shows every failing test. Each `cargo test` in the
+/// checks runs all its test programs, and in the jobs with several test
+/// steps every test step after the first runs even after an earlier one
+/// failed. A failed step still fails the job; only a cancelled run stops.
+#[test]
+fn one_run_shows_every_failing_test() {
+    let check = workflow("check.yml");
+    for line in check.lines() {
+        let line = line.trim();
+        if line.contains("cargo test") && !line.starts_with('#') && !line.contains("--no-run") {
+            assert!(line.contains("--no-fail-fast"), "{line}");
+        }
+    }
+    for name in ["neutral", "windows-test", "windows-dist"] {
+        let job = job(&check, name);
+        let steps: Vec<Vec<&str>> = job.iter().skip_while(|line| line.trim() != "steps:").fold(
+            Vec::new(),
+            |mut steps, line| {
+                if line.trim_start().starts_with("- ") {
+                    steps.push(Vec::new());
+                }
+                if let Some(step) = steps.last_mut() {
+                    step.push(line.trim());
+                }
+                steps
+            },
+        );
+        let tests = |step: &Vec<&str>| step.iter().any(|line| line.contains("cargo test"));
+        let first = steps.iter().position(tests).expect("a test step");
+        let later: Vec<_> = steps[first + 1..]
+            .iter()
+            .filter(|step| tests(step))
+            .collect();
+        assert!(!later.is_empty(), "{name}: {steps:#?}");
+        for step in later {
+            assert!(
+                step.iter()
+                    .any(|line| line.starts_with("if: ${{ !cancelled()")),
+                "{name}: {step:#?}"
+            );
+        }
+    }
+    let test = job(&check, "windows-test");
+    let download = test
+        .iter()
+        .position(|line| line.trim() == "- uses: actions/download-artifact@v4")
+        .expect("the smoke test's zip");
+    assert_eq!(test[download + 1].trim(), "if: ${{ !cancelled() }}");
 }
 
 /// #329: the Windows Archive job tests the exact zip the Windows Dist job
@@ -464,7 +516,7 @@ fn the_windows_archive_job_tests_the_windows_dist_jobs_zip() {
         "    if: needs.windows-scope.outputs.test == 'true'",
         "          name: release-dist-windows-x86_64-msvc",
         "          CLIMON2_E2E_REAL_USER_PATH: \"1\"",
-        "          cargo test --locked -p climon2-install --test archive_windows",
+        "          cargo test --locked -p climon2-install --test archive_windows --no-fail-fast",
     ] {
         assert!(archive.contains(&line), "{line}: {archive:#?}");
     }
@@ -795,14 +847,16 @@ fn only_a_push_to_main_looks_for_a_passed_run_of_its_tree_on_a_hosted_runner() {
     let quality = workflow("quality.yml");
     let prior = job(&quality, "prior");
     for line in [
-        "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        "    needs: base",
+        "    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.base.outputs.gates != ''",
         "    runs-on: ubuntu-24.04",
         "    continue-on-error: true",
         "      actions: read",
         "      run: ${{ steps.find.outputs.run }}",
         "          GH_TOKEN: ${{ github.token }}",
         "          OWN_RUNNERS: ${{ vars.CLIMON2_OWN_RUNNERS }}",
-        "        run: python3 tools/quality-prior-run.py --repo \"$GITHUB_REPOSITORY\" --tree \"$(git rev-parse \"$GITHUB_SHA^{tree}\")\" --commit \"$GITHUB_SHA\" --own-runners \"$OWN_RUNNERS\"",
+        "          GATES: ${{ needs.base.outputs.gates }}",
+        "        run: python3 tools/quality-prior-run.py --repo \"$GITHUB_REPOSITORY\" --tree \"$(git rev-parse \"$GITHUB_SHA^{tree}\")\" --commit \"$GITHUB_SHA\" --own-runners \"$OWN_RUNNERS\" --gates \"$GATES\"",
     ] {
         assert!(prior.contains(&line), "{line}: {prior:#?}");
     }
@@ -903,10 +957,12 @@ fn the_base_job_asks_the_scope_script() {
     ] {
         assert!(base.contains(&line), "{line}: {base:#?}");
     }
-    assert!(
-        !quality.contains("monitor-links"),
-        "the script alone names the feature's branches"
-    );
+    for feature in ["monitor-links", "monitor-ui-redo"] {
+        assert!(
+            !quality.contains(feature),
+            "the script alone names the {feature} feature's branches"
+        );
+    }
 }
 
 /// #442: the look-up requires every gate job by the name quality.yml gives it,
@@ -914,11 +970,10 @@ fn the_base_job_asks_the_scope_script() {
 #[test]
 fn the_look_up_requires_every_gate_by_its_job_name() {
     let quality = workflow("quality.yml");
-    let script = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/quality-prior-run.py"),
-    )
-    .unwrap()
-    .replace("\r\n", "\n");
+    let script =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/quality_paths.py"))
+            .unwrap()
+            .replace("\r\n", "\n");
     for name in ["linux", "windows", "macos"] {
         let title = job(&quality, name)[0]
             .strip_prefix("    name: ")

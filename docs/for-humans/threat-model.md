@@ -1,0 +1,520 @@
+# Threat model
+
+**Agreed specification, not implemented**, from
+[Define the web monitor threat model and security goals](https://github.com/jackgeek/climon2/issues/234),
+part of
+[Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229),
+amended for notifications by
+[Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927)
+and
+[Decide what notifications promise where a device keeps the older one, and which push hosts are known](https://github.com/jackgeek/climon2/issues/1130),
+for how the page is served by
+[Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014),
+for what the web monitor records by
+[Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132),
+for its limits by
+[Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134),
+for relays in a web view by
+[Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135),
+and for annotations and typed text by
+[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138).
+
+This document says who climon2 defends the user against, who it trusts, and
+what it promises. It covers the
+[web monitor](../../GLOSSARY.md#web-monitor): the planned program, run by
+`c2 web`, that shows the user's sessions in their browsers. The browser side
+is the [web view](../../GLOSSARY.md#web-monitor). A web view can do everything
+a monitor can, including typing into a session, so whoever controls a web view
+has a shell as the user.
+
+Two other boundaries have their own records and are not repeated here:
+
+- **Session daemons** listen on sockets in a directory only the user can
+  open. On Linux and macOS each daemon also checks that every connection
+  comes from the same OS user; on Windows the directory's access control is
+  the only barrier
+  ([ADR 0003](../adr/0003-platform-and-shell-seams.md)).
+- **Monitor links** between machines treat the network as hostile and encrypt
+  end to end ([monitor link protocol](protocol/monitor-link/README.md), threat
+  model on [#192](https://github.com/jackgeek/climon2/issues/192)).
+
+## Terms
+
+- **Serving machine**: the machine the web monitor runs on.
+- **Transport**: the means the user chooses to carry traffic between a browser
+  and the web monitor, such as a Microsoft dev tunnel, Tailscale, ngrok or an
+  SSH port forward.
+- **Transport provider**: the third party that operates a transport and can
+  see its unencrypted traffic. Microsoft is the provider of a dev tunnel and
+  ngrok of an ngrok tunnel. Tailscale and an SSH forward have none: their
+  traffic is readable only on the user's own devices.
+- **Credential**: what a browser holds to prove it belongs to the user.
+- **Pairing**: the one-time step in which a browser obtains its credential.
+- **Paired browser**: a browser profile that holds a credential the web
+  monitor accepts.
+- **Transport plugin**: an installable helper that runs one transport for the
+  web monitor and reports facts about it, such as its public address.
+- **Relay**: a program on another machine that offers that machine's sessions
+  to this one over a monitor link.
+- **Impostor**: a program other than the web monitor that answers at one of
+  the web monitor's addresses.
+- **Notification**: a message the user's device shows outside the web view,
+  for example on a phone's lock screen, when a session needs attention.
+- **Push service**: the browser vendor's relay that delivers notifications to
+  a device: Apple's, Google's, Mozilla's or Microsoft's. The browser chooses
+  it.
+- **Subscription**: what a paired browser gives the web monitor so that it can
+  send that browser notifications: an address at the push service, a public
+  key and a secret.
+
+## Who is trusted
+
+| Party | Trusted with |
+|---|---|
+| A paired browser and the web monitor | Everything. |
+| The transport provider, if the chosen transport has one | Reading and altering all traffic, including the page's own script. The web monitor says so when it starts. No other third party is trusted with any of it. |
+| A push service, once a paired browser has notifications turned on | Knowing that the web monitor exists, the serving machine's IP address, and when, how often and to which device a notification goes. Delivering, delaying or dropping notifications. Never what one says, and nothing at the web monitor. |
+| An installed transport plugin | Running as the user, as code the user chose to install. What it passes on from a provider, such as who a visitor is, is trusted only as much as that provider. |
+
+A provider is trusted because nothing climon2 does in the browser could
+prevent it: the script that would do the protecting arrives through the
+provider. A push service is trusted with less because a notification is
+encrypted to the receiving browser before it leaves the web monitor.
+
+## Outside the model
+
+climon2 does not defend against:
+
+- the user's own compromised browser, device or OS account;
+- root or an administrator on the serving machine;
+- a malicious or compromised transport provider;
+- anyone using a browser profile the user paired, including an unlocked stolen
+  phone, until the user revokes it;
+- a flood of traffic that makes the web monitor unavailable;
+- a push service that drops, delays, reorders or repeats notifications;
+- a transport provider and a push service acting together, who could show a
+  notification the web monitor never sent;
+- someone who sees a pairing code over the user's shoulder and uses it first.
+  The user is told of the pairing ([THR-05](#thr-05)); the race itself is not
+  prevented;
+- what happens in a paired browser that opened one of the web monitor's
+  addresses while an impostor answered there. Treat that browser as no longer
+  the user's: clear the site's data in it, then pair it again.
+  [THR-19](#thr-19) says what climon2 does do.
+
+## Adversaries
+
+Each of these must be powerless without a credential:
+
+| Adversary | What they can do |
+|---|---|
+| Anyone on the internet | Reach the web monitor's port. No goal may rely on the transport's own sign-in, which may be absent. |
+| Anyone on the network path outside the chosen transport | Read and alter traffic there. |
+| Other OS users, on the serving machine and on a device running an SSH forward | Connect to local ports, and take over a port the web monitor has stopped using. |
+| Hostile pages in the user's browser | Send requests to the web monitor from another site. This includes neighbouring origins: other people's tunnels under the provider's domain, and other local web applications on `localhost`. |
+| A malicious relay | Supply any output, title, session name, note or machine name for its own sessions. |
+
+Everything a session or a relay supplies is untrusted input to the web view.
+
+## Security goals
+
+<a id="thr-01"></a>**THR-01 Revocation.** The user can revoke any paired
+browser from the serving machine and from any other paired browser.
+
+<a id="thr-02"></a>**THR-02 Expiry.** A credential left unused for a bounded
+time stops working.
+
+<a id="thr-03"></a>**THR-03 Displayed secrets.** A pairing code or QR code is
+worthless once used or expired.
+
+<a id="thr-04"></a>**THR-04 No leaked secrets.** No long-lived secret appears
+in a URL, a log or process arguments.
+
+<a id="thr-05"></a>**THR-05 Announced pairings.** Every new pairing is
+announced on the serving machine's terminal and in every connected web view.
+
+<a id="thr-06"></a>**THR-06 Impostors gain nothing.** Whatever a browser
+presents to an impostor that holds the web monitor's address cannot be
+replayed to the real web monitor.
+
+<a id="thr-07"></a>**THR-07 Untrusted content.** Nothing a session or a relay
+supplies is treated as markup, script, style, or a link the web view opens by
+itself.
+
+<a id="thr-08"></a>**THR-08 No framing.** No other site can embed the web
+view.
+
+<a id="thr-09"></a>**THR-09 Single origin.** The web view loads and contacts
+nothing but the web monitor.
+
+<a id="thr-10"></a>**THR-10 Nothing kept in the browser.** The web view stores
+no session content beyond the open page's memory. Notifications are the
+declared exception: the device keeps a notification's text, which names a
+session, until the user dismisses it.
+
+<a id="thr-11"></a>**THR-11 Pairings stay put.** A pairing reaches another
+device only by the user's deliberate act, never through browser sync, a
+profile backup or copied browser data.
+
+<a id="thr-12"></a>**THR-12 Visibility.** The user can always see every paired
+browser, when it was last used and which are connected, from the serving
+machine and from any web view.
+
+<a id="thr-13"></a>**THR-13 No lockout by strangers.** Visitors without a
+credential can never disconnect, lock out or slow paired browsers. At worst
+they delay new pairings.
+
+<a id="thr-14"></a>**THR-14 Shut everything out.** One action on the serving
+machine un-pairs every browser, cancels every pairing code and disconnects
+every web view, even while the web monitor is under attack.
+
+<a id="thr-15"></a>**THR-15 Leaked files let nobody in.** The web monitor's
+stored records of paired browsers hold only what is needed to check a
+browser, not what is needed to pose as one. Pairing by authenticator-app code
+(TOTP), if adopted, is a declared exception: its secret must be stored in
+usable form. The files used to send notifications are a different case: they
+let a reader send notifications to the user's browsers
+([THR-16](#thr-16) limits what that gains), never pose as one.
+
+<a id="thr-16"></a>**THR-16 Notifications carry no authority.** A notification
+proves nothing and grants nothing. Tapping one opens only the web view, which
+asks for the credential as always.
+
+<a id="thr-17"></a>**THR-17 Notifications are private in transit.** Only the
+web monitor and the receiving browser can read a notification. A push service
+cannot read or alter one, and cannot tell sessions apart by its size or
+headers.
+
+<a id="thr-18"></a>**THR-18 Notifications follow the pairing.** The web
+monitor contacts no push service until the user turns notifications on in a
+paired browser. It stops sending to a browser when that browser's pairing is
+revoked or expires, and [THR-14](#thr-14)'s one action stops all of it.
+
+<a id="thr-19"></a>**THR-19 Impostors leave nothing lasting.** The web view
+runs only files the web monitor vouches for, and the web monitor removes what
+an impostor left in a browser when that browser next reaches it.
+
+## How the web monitor is reached
+
+Decided on
+[Define transport security and reachability for the web monitor](https://github.com/jackgeek/climon2/issues/235)
+and recorded in
+[ADR 0017](../adr/0017-web-monitor-serves-plain-http-on-loopback.md):
+
+- The web monitor listens on loopback only and serves plain HTTP. It never
+  terminates TLS; the transport supplies HTTPS.
+- It accepts a request only when `Host` is `localhost` or a public address
+  the user listed, and `Origin` names the same host and port. A **public
+  address** is an address other than `localhost` at which a transport makes
+  the web monitor reachable.
+- A browser never sends the credential automatically, so a hostile page has
+  nothing to borrow. The `Host` and `Origin` checks are a second layer.
+- Without a credential a visitor reaches only the page and the pairing
+  exchange. Everything else is refused before it does any work.
+- The web view refuses to run outside a secure context.
+- The web monitor always starts, and states for each public address who can
+  read its traffic and, where known, whether anyone can reach the port.
+
+## How a browser is paired
+
+Decided on
+[Define browser pairing, the web credential and its revocation](https://github.com/jackgeek/climon2/issues/236)
+and recorded in
+[ADR 0018](../adr/0018-web-credential-is-a-non-exportable-signing-key.md):
+
+- The credential is a signing key that the browser generates and cannot
+  export. The web monitor stores only its public key and has the browser sign
+  a fresh challenge on every connection.
+- Pairing uses a **pairing code**: a one-time code started on the serving
+  machine or in a paired browser, valid for two minutes, cancelled after five
+  wrong guesses, typed or scanned as a QR code.
+- Each pairing is confirmed where it was started by comparing a **check
+  number**: a short number derived from the new key that both sides show.
+  Someone who saw or phished the code cannot complete the pairing.
+- A pairing started in a paired browser belongs to that browser, not to one
+  page of it. It survives a lost connection, any page of that browser can
+  confirm it, and it is cancelled once that browser has been away from the
+  web monitor for five minutes.
+- A passkey, opted into after pairing, lets a browser pair again without a
+  code. The web monitor stores only its public part.
+- A pairing ends after 30 days without use. The user can list and revoke
+  paired browsers on the serving machine and in any web view, and revoke all
+  of them even when the web monitor is not responding.
+- Pairing by authenticator-app code (TOTP) is not offered, so THR-15 has no
+  exception today.
+
+## How notifications are sent
+
+Decided on
+[Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927)
+and recorded in
+[ADR 0020](../adr/0020-notifications-use-web-push.md):
+
+- Notifications are off until the user turns them on in a paired browser. A
+  setting on the serving machine turns them off altogether.
+- A notification says the session's name, its title and its status. A session
+  or a relay chooses the first two, so either can put its own words on the
+  user's lock screen. The web monitor sends them as plain text, with control
+  and direction-override characters removed and the length cut. A switch per
+  paired browser replaces them with fixed words.
+- Each notification is encrypted to the receiving browser and padded to one
+  size.
+- The address to send to comes from the browser. The web monitor sends only
+  over HTTPS and never follows a redirect. It sends only to a host under a
+  domain that Apple, Microsoft or Mozilla runs for push alone, to one of the
+  hosts Google's push service is known by, or to a host the user lists by
+  its exact name.
+- A browser whose push service is on any other host cannot turn notifications
+  on until the user lists that host. Nothing is sent there. The serving
+  machine names the host; a web view is told only whether notifications work.
+- A device may keep a session's older notification beside a newer one. The
+  web monitor asks for the older one to be replaced, and the device decides:
+  an iPhone keeps both.
+- A browser is sent notifications only while the address it was paired at is
+  served, so a tap never opens an address that has passed to someone else.
+- The key that identifies the web monitor to push services, and each
+  browser's subscription, are kept in files only the OS user can read. Revoking
+  all paired browsers deletes them.
+- The browser keeps its subscription and, where it needs one, a small script
+  that only shows a notification and handles a tap. The script holds no
+  credential, stores nothing and handles no page request.
+- When it starts, the web monitor states how many browsers have notifications
+  on, which companies it will contact, and each host the user has listed.
+- A notification that the web monitor never sent can show any text and open
+  any address on a tap. That is why [THR-16](#thr-16) gives a notification no
+  authority.
+
+## How the page is served
+
+Decided on
+[Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014)
+and recorded in
+[ADR 0021](../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md):
+
+- The web view's files are compiled into the web monitor, which serves them
+  from memory and never reads a page file from disk.
+- The only code in the page that climon2 did not write is xterm.js, the
+  terminal emulator that draws session content. Nothing is loaded from
+  anywhere but the web monitor ([THR-09](#thr-09)).
+- The page states a hash of the script and of the stylesheet it loads, and
+  the browser refuses a copy that does not match, wherever the copy came from
+  ([THR-19](#thr-19)).
+- Every response carries a content security policy: a list, enforced by the
+  browser, of what the page may load, run and contact. It allows script,
+  styles, images and fonts from the web monitor only, connections to the web
+  monitor only, and no script written into the page itself.
+- Styles written into the page are allowed, because xterm.js needs them. That
+  is the policy's one relaxation, and a test fails once xterm.js no longer
+  needs it.
+- Where the browser supports it, the page's own code cannot turn text into
+  markup ([THR-07](#thr-07)).
+- No other site can frame the page ([THR-08](#thr-08)), read its files or keep
+  a handle on its window. The web monitor never grants another site access to
+  a response.
+- The page itself is never cached. Its script and stylesheet are cached under
+  names that change with their content, so an upgraded web monitor never runs
+  with an old page.
+- Without a credential a visitor gets a closed list: the page and its files,
+  the web app manifest, the notification script, the pairing exchange, and
+  the opening of a connection, which yields a challenge and nothing else.
+  Every other request gets one fixed refusal.
+- The notification script is registered only while notifications are on in
+  that browser, and it is given no page to control.
+- The web monitor and the web view remove what an impostor left in a browser
+  ([THR-19](#thr-19)).
+- An address should not stay reachable while the web monitor is stopped,
+  because an impostor could answer there. The web monitor says so when it
+  starts: stop the transport when you stop the web monitor, and take
+  particular care on a machine other people can log in to.
+
+## How a lost connection is handled
+
+Decided on
+[Define loss and recovery from the browser's side](https://github.com/jackgeek/climon2/issues/1015).
+A web view keeps one connection to the web monitor, its
+[web view connection](../../GLOSSARY.md#web-monitor). A phone that sleeps, a
+tunnel that drops and a web monitor that restarts all break it, and the web
+view connects again by itself.
+
+- While the connection is lost the web view says so, and shows what it last
+  received as read-only. It sends nothing: what the user types is discarded,
+  never sent later.
+- After ten minutes without a connection the web view discards the session
+  content, the list of sessions and the toasts it holds
+  ([THR-10](#thr-10)). A browser that was revoked while it could not be
+  reached therefore shows nothing of the user's sessions ten minutes after it
+  lost its connection.
+- A page that was asleep measures those ten minutes by the clock when it
+  wakes, before it shows anything else.
+- When the web monitor refuses a browser because its pairing was revoked or
+  has expired, the web view discards everything it holds at once, drafts
+  included, and shows only the pairing screen ([THR-01](#thr-01),
+  [THR-02](#thr-02)).
+- A refusal never removes the browser's credential. Only a completed pairing
+  replaces it, and only the user's own "Forget this browser" deletes it
+  ([THR-19](#thr-19)).
+- When the user navigates away, the page discards everything it holds, so a
+  copy the browser keeps for its Back button holds no session content. A
+  restored copy loads afresh.
+- The page reloads itself after an upgrade. Across that one reload it keeps a
+  marker in the tab: that it reloaded itself, and the identifier of the
+  session it was showing. The marker holds no session content, is deleted
+  when read, and is the only thing the web view keeps for a reload.
+
+One limit is stated: a phone keeps its own picture of a page for its app
+switcher, and the web view cannot clear it.
+
+## What the web monitor records
+
+Decided on
+[Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132).
+The web monitor writes a [general log](../../GLOSSARY.md#sessions) in the
+climon2 home, as every climon2 process does: only the user can read it, it
+has a size cap, and it is deleted after seven days.
+
+- The log records each pairing and each wrong pairing code, each revocation
+  and expiry, each passkey added or used, and each web view that connects and
+  leaves. A record names the paired browser by its name and its
+  [browser ID](../../GLOSSARY.md#web-monitor), a short fixed value that the
+  list of paired browsers shows too, because a name can change
+  ([THR-12](#thr-12)).
+- What happens to a session is recorded by the session's identifier only.
+  Session names, titles, annotations and content, what the user types and
+  what they copy appear in no record.
+- No pairing code, check number, signature or passkey, and no notification's
+  address or text, appears in a record at any level of detail
+  ([THR-04](#thr-04)).
+- Requests from a visitor without a credential are counted, not listed, with
+  at most one summary a minute. A visitor therefore cannot fill the log or
+  the web monitor's terminal ([THR-13](#thr-13)).
+- A revocation, an expiry and an added passkey are announced as a new pairing
+  is: on the serving machine's terminal and in every connected web view
+  ([THR-05](#thr-05)).
+- Revoking is the only way to cut a browser off. A revoked browser is
+  disconnected at once ([THR-01](#thr-01)).
+- A web view shows the paired browsers and which are connected
+  ([THR-12](#thr-12)). Earlier connections, refused requests and past
+  revocations are read on the serving machine only.
+- When the log is full or cannot be written, the web monitor says so once on
+  its terminal and keeps serving.
+
+One limit is stated: a record names the address a request came through, never
+where on the network the visitor was. The web monitor only ever sees
+connections from its own machine, and it cannot vouch for what a transport or
+a visitor says about where a request began. The transport's own records are
+the place to look.
+
+## How the web monitor is bounded
+
+Decided on
+[Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134).
+One rule holds [THR-13](#thr-13): nothing a visitor without a credential can
+use up ever refuses a paired browser.
+
+- The web monitor refuses no request for arriving too often. The page itself
+  is served without a credential, so such a limit would refuse the user's own
+  page load. Every request answered without a credential has a fixed size cap
+  and is answered from memory.
+- A connection that has not presented a credential has 10 seconds to finish,
+  and none is held open longer. A browser waiting for its pairing to be
+  approved asks again every few seconds.
+- At most 64 connections at once have not yet presented a credential. When all
+  are in use, the newest takes the place of the oldest, so a paired browser
+  that connects is not turned away.
+- At most 32 browsers are paired, and 32 passkeys kept. A pairing beyond that
+  is refused when it is started. Nothing is removed to make room, so a new
+  pairing never pushes out one the user relies on.
+- At most 16 web views are connected. A web view the user opens when 16 are
+  connected takes the place of the one used least recently; a page that
+  reconnects by itself never takes a place. Every web view is the user's own,
+  so this bound guards against forgotten tabs, not against an adversary.
+- What a session or a relay writes is untrusted, so what the web monitor holds
+  for one web view has a fixed size however much a session writes. A screen
+  too large for that size is not shown in the web view.
+- A slow browser is never disconnected for being slow, and never slows a
+  session or another web view.
+- One paired browser receives at most five notifications a minute, then one
+  that says more events occurred. A session does not repeat that it needs
+  attention until the user has looked at it. The notification of a new
+  pairing is never held back ([THR-05](#thr-05)).
+
+The limit already stated stands: a flood of traffic that uses up the serving
+machine or the transport is outside the model.
+
+## How relays are managed in a web view
+
+Decided on
+[Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135).
+A web view does for relays what a monitor on the serving machine does: it
+adds a relay, renames it, changes its address, disconnects and reconnects it,
+and forgets it. A paired browser is already trusted with everything, so this
+gives it nothing it did not have. The glossary calls adding a relay a
+[pairing](../../GLOSSARY.md#monitor-links) too; in this document pairing
+always means a browser's.
+
+- Adding a relay takes its **PIN**: a one-time number that the relay shows on
+  its own screen for five minutes.
+- A web view shows a mark for each digit typed, never the digit. It keeps the
+  PIN nowhere in the browser ([THR-10](#thr-10)) and clears the field when
+  its connection to the web monitor is lost.
+- Every change a web view makes to a relay is recorded in the general log
+  with the browser ID of the paired browser that made it. Adding and
+  forgetting a relay are also printed on the serving machine's terminal. The
+  PIN appears in no record ([THR-04](#thr-04)).
+- A session reached through a relay, a
+  [remote session](../../GLOSSARY.md#monitor-links), carries its relay's name
+  as its **machine**. A web view draws the machine in a place that no text
+  from a session or a relay can fill, for every remote session whatever its
+  relay is called, and draws none for a session on the serving machine. So
+  nothing a session calls itself makes it look as if it runs on another
+  machine, and nothing a relay is called makes its sessions look as if they
+  run on this one ([THR-07](#thr-07)).
+- A name, an address, a release, a title or a note that a relay or a session
+  supplies is shown as plain text, cut to the space it has. It cannot change
+  the order of the text beside it ([THR-07](#thr-07)).
+
+One limit is stated: a PIN typed into a web view travels to the web monitor
+over the chosen transport, so a transport provider can see it. A
+[monitor link](../../GLOSSARY.md#monitor-links) itself never carries the PIN.
+A user who does not want the provider to see it adds the relay from a
+terminal that reaches the serving machine without that transport, not from a
+web view and not from a session shown in one.
+
+## How annotations and typed text are handled in a web view
+
+Decided on
+[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138).
+A session's [annotations](../../GLOSSARY.md#annotations) are its name, its
+colour and its note. Its session daemon holds them and any monitor may change
+them, so the ones a web view shows may come from a relay or from a daemon of
+another release, and are untrusted like everything else a session supplies.
+
+- The web monitor checks every name, note and colour it receives against the
+  limits a session daemon applies, before any browser sees it. One that fails
+  is shown as not set.
+- A colour reaches the page only as one of fourteen known names. Anything
+  else is no colour.
+- A web view shows a name and a note as plain text wherever they appear. They
+  cannot change the order of the text beside them, and an address written in
+  a note is not a link ([THR-07](#thr-07)).
+- A name and a note are never put in the page's title, in an address or in
+  the browser's storage. Text the user has typed but not saved stays in the
+  open page's memory only ([THR-10](#thr-10)).
+- The web monitor applies the same limits to a name, a note and a colour
+  that a web view sends, before the session daemon sees them.
+- Every field of a web view that the user types into, whatever it is for,
+  asks the browser not to remember, suggest, correct or spell-check what is
+  typed.
+
+One limit is stated: that last point is a request. The browser and the
+device's keyboard are the user's own, which this model does not defend
+against, and either may keep or learn words typed into a page whatever the
+page asks. A user who does not want typed words kept turns those features off
+in the browser and in the keyboard's settings.
+
+## Decisions still open
+
+These goals constrain a ticket that is not yet resolved:
+
+- [Define the transport plugin contract](https://github.com/jackgeek/climon2/issues/654)
+  limits what a faulty plugin can do.

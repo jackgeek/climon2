@@ -1,8 +1,8 @@
 # Commands
 
 Every `c2` command: starting, attaching to, detaching from, ending and listing
-sessions, running a relay and linking monitors, and showing or releasing the
-climon2 home's owner.
+sessions, running a relay and linking monitors, showing or releasing the
+climon2 home's owner, and showing your settings.
 
 ```sh
 c2 exec bash --noprofile --norc
@@ -20,11 +20,17 @@ c2 relay
 c2 home
 c2 home release
 c2 home release --force
+c2 config
+c2 config --defaults
+c2 config tui.theme
+c2 config --json
+c2 config set scrollback.max_rows 50000
+c2 config unset scrollback.max_rows
 ```
 
 Every command has a one-letter shortcut that works exactly like the full name.
 `c2 monitor` also takes verbs, most with a shortcut of their own, and
-`c2 home` takes one. Options come before what the command works on:
+`c2 home` and `c2 config` take verbs without one. Options come before what the command works on:
 
 | Command | Shortcut | Options and arguments |
 | --- | --- | --- |
@@ -39,9 +45,12 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `monitor disconnect` | `d` | `<relay>` |
 | `monitor reconnect` | `r` | `<relay>` |
 | `monitor forget` | `f` | `<relay>` |
-| `relay` | `r` | `[-f] [-l <ip>:<port>]` |
+| `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
+| `config` | `c` | `[-d] [-c] [-j] [<path>]` |
+| `config set` | none | `<path> <value>` |
+| `config unset` | none | `<path>` |
 
 `c2 monitor`'s verbs are for linking monitors; see
 [Sessions on other machines](links.md).
@@ -51,7 +60,8 @@ such as `-k`; the two mean the same. Short options can be grouped, so `-kd`
 is `-k -d`. An option that takes a value, such as `-l <ip>:<port>`, may end a
 group, and its value is the next argument. The same letter can mean different
 things to different commands: `-n` is `--nested` for `exec` and `--name` for
-`monitor pair`.
+`monitor pair`. An option marked "can be repeated", such as `-l`, may be
+given more than once, each time with its own value.
 
 | Command | Option | What it does |
 | --- | --- | --- |
@@ -69,8 +79,11 @@ things to different commands: `-n` is `--nested` for `exec` and `--name` for
 | `monitor edit` | `-n, --name <name>` | The name to remember the relay by |
 | `monitor edit` | `-a, --address <host:port>` | The relay's new address |
 | `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
-| `relay` | `-l, --listen <ip>:<port>` | The address to listen on (default 127.0.0.1:7222) |
+| `relay` | `-l, --listen <ip>:<port>` | An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222 (can be repeated) |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
+| `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
+| `config` | `-c, --changed` | Show only the settings config.toml sets |
+| `config` | `-j, --json` | Print JSON instead of the commented config.toml |
 
 ```sh
 c2 e vim
@@ -78,6 +91,7 @@ c2 e -d make test
 c2 a 3f2a9c1e
 c2 l -j
 c2 r -l 0.0.0.0:7222
+c2 r -l 0.0.0.0:7222 -l [::]:7222
 c2 m
 ```
 
@@ -91,7 +105,7 @@ its help, and exits with status 2:
 
 ```text
 climon2: error: unknown option '-z' for 'relay'
-usage: c2 relay [-f] [-l <ip>:<port>]
+usage: c2 relay [-f] [-l <ip>:<port>]...
 Run 'c2 relay --help' for more.
 ```
 
@@ -244,8 +258,7 @@ This session is being viewed elsewhere.
 Press Ctrl+T to take control
 ```
 
-Press the take-control key (Ctrl+T) in a placeholder to take control. If
-`take_control_key` is `null`, the placeholder shows only its first line. Other
+Press the take-control key (Ctrl+T) in a placeholder to take control. Other
 keys typed in a placeholder are thrown away, and the escape prefix still
 detaches. When you are in control, Ctrl+T goes to your command as usual.
 
@@ -407,6 +420,185 @@ After a forced release, the new owner never deletes the sessions the old
 owner started: `list` does not show them, and they are kept until you delete
 their files from the `sessions` folder, or the old owner takes the home back
 with `c2 home release --force` and ends them.
+
+## Settings
+
+climon2 reads its settings from `config.toml` in the climon2 home; the
+[configuration guide](configuration.md) describes each one. `c2 config` shows
+every setting as a `config.toml` with comments: each setting's description
+and allowed values, then a live line for a value your file sets, under its
+default, or a commented line holding the default for one it leaves out:
+
+```toml
+# /home/me/.climon2/config.toml sets 2 of climon2 0.1.0's settings.
+# Printed by `c2 config`. This is not your file: your own comments and order are not in it.
+# A live line is your value; a commented line is the default.
+
+[client]
+# The key that starts a command in an attached session. A Ctrl key: Ctrl+A to Ctrl+Z, Ctrl+[, Ctrl+\, Ctrl+], Ctrl+^, Ctrl+_ or Ctrl+Space.
+# Default: "Ctrl+]"
+escape_prefix = "Ctrl+A"
+# The key that takes control of a session shown elsewhere; not the escape prefix. A Ctrl key, or a key that types one printable character.
+# take_control_key = "T"
+
+[scrollback]
+# Rows of history a session keeps for redrawing; 0 keeps none. 0 to 100000.
+# Default: 10000
+max_rows = 50000
+```
+
+- **One part.** `c2 config scrollback.max_rows` shows one setting, and
+  `c2 config tui.theme` every setting under that table. A name that is no
+  setting and no table exits with 125 and suggests the nearest one.
+- **`--changed`** shows only the settings your file sets.
+- **`--defaults`** shows every setting at its default and never reads your
+  file, so it works even when the file is broken. Save it as a first
+  `config.toml` with `c2 config --defaults > ~/.climon2/config.toml`, then
+  remove the `# ` before each setting you change. Never send its output over
+  a `config.toml` you already have: the shell empties the file before `c2`
+  reads it. A later climon2 may have other defaults, so run it again after
+  an upgrade rather than trusting an old copy.
+- **A limit that moved.** A limit your file leaves out can move to fit the
+  limits it sets. `c2 config` then shows the value in use and the setting it
+  fits, as `# In use: 1073741824, to fit
+  monitor.limits.memory.history_bytes_per_session.`, above its default.
+- **Settings climon2 ignores** come last: the settings your file still sets
+  that climon2 no longer uses, with the release that stopped using each and
+  what replaced it, then the names climon2 does not know, with the nearest
+  real name when one is close. `c2 config monitor.bell` explains a setting no
+  longer used.
+- **`--json`** prints the same view as one JSON object for programs:
+  `version`, `config` (the file's path, or `null` when there is none or
+  `--defaults` did not read it), `settings`, `unknown`, `retired`, `errors`
+  and `refused_by`. Each setting has its `path`, `value`, `default`,
+  `allowed` values, `description`, and `from`: `"config.toml"`,
+  `"default"`, or `"fitted"` for a limit that moved, which also has
+  `fitted_to`. A setting with a mistake has its `error`.
+
+Without a verb, `c2 config` reads the file and changes nothing. It works
+without a climon2 home, creates neither the home nor the file, and needs no
+`--force` on a home another computer owns.
+
+### A file with mistakes
+
+`c2 config` also checks your file. It makes the same checks as `exec`,
+`attach`, the monitor and the relay (see
+[who reads what](configuration.md#who-reads-what)), and when any of them
+refuses the file it still shows every setting, then exits with 125:
+
+```toml
+[monitor.limits.ui]
+# Most frames the monitor draws a second. 1 to 120.
+# INVALID: must be an integer from 1 to 120.
+# Default: 30
+fps = 500
+
+# climon2: error: config.toml is invalid: monitor.limits.ui.fps must be an integer from 1 to 120
+# exec and monitor refuse this file.
+```
+
+A setting that is wrong on its own is marked `# INVALID:` with the reason.
+Some mistakes are between settings, such as limits that do not fit together
+or two commands on one key: no single setting is marked, and the error at
+the end names them. A file that is not TOML shows nothing but its error and
+a reminder that `c2 config --defaults` still works.
+
+### Changing a setting
+
+`c2 config set` sets one setting in your `config.toml`, and `c2 config unset`
+removes one, so that its default applies again. Nothing else in climon2 ever
+creates or changes the file.
+
+```sh
+c2 config set scrollback.max_rows 50000
+c2 config set client.escape_prefix Ctrl+A
+c2 config set tui.theme.status.running '{ color = "blue", inverted = true }'
+c2 config set tui.keys.bindings.clipboard.copy Ctrl+Y
+c2 config unset scrollback.max_rows
+```
+
+```text
+scrollback.max_rows = 50000 in /home/me/.climon2/config.toml (was 20000)
+Programs already running keep the value they started with.
+```
+
+- **The value.** Type a text value as it is, with no quotes. A number, `true`
+  or `false` is written as in the file, and a style as one inline table in
+  quotes for the shell. `tui.keys.bindings.<command ID>` takes one key, or a
+  list of up to two such as `'["Ctrl+Y", "Ctrl+U"]'`.
+- **What stays.** For a setting your file sets, `set` replaces only the
+  value's own text. Your comments,
+  the order of your lines, your spacing and your line endings stay as they
+  are, and so does a comment on the same line. `unset` removes the setting's
+  line with any comment on that line; comment lines above it stay, and so
+  does a table header left with nothing under it.
+- **A setting your file does not set.** `set` adds one line for it and
+  changes nothing else, and says what applied until then:
+  `(was the default, 10000)`. Where the line goes depends on the setting's
+  table:
+  - **The table has a header**, such as `[scrollback]`. When a comment line
+    in that table is this setting commented out, as in a saved
+    `c2 config --defaults`, the new line goes directly below the last such
+    comment, and the comment stays as it is. Otherwise the line goes after
+    the table's last setting, or after the header when the table has none.
+  - **Only the table above has a header**, and the setting is commented out
+    there with a dotted key, as `# margin.rows = 1` is under `[tui.toast]` in
+    a saved `c2 config --defaults`. The new line goes directly below that
+    comment, with the same dotted key. The same holds for a comment such as
+    `# scrollback.max_rows = 10000` above the file's first header.
+  - **Otherwise, when the table has no header,** a blank line, the header
+    and the setting are added at the end of the file, with the file's own
+    line endings. A last line with no line ending is given one first.
+  - **You wrote the table with dotted keys or as an inline table.** `set`
+    refuses, and prints the line to add by hand.
+
+  `unset` says that the file does not set it, with the default that applies,
+  and exits 0.
+- **No `config.toml`.** `set` creates a small one: a comment that points at
+  `c2 config`, the table's header and the setting. Only you can read the new
+  file. When the climon2 home is missing too, `set` creates it as a folder
+  only you can open, with nothing else in it. A value that is refused creates
+  nothing. `unset` creates nothing either.
+
+  ```toml
+  # climon2 settings. Run `c2 config` to see every setting and its default.
+
+  [scrollback]
+  max_rows = 50000
+  ```
+- **What is refused.** A name that is no setting; a value the setting cannot
+  hold; and a change after which a file that every command accepts would be
+  refused by one, such as a limit set below another limit your file sets.
+  `set` refuses a setting climon2 no longer uses and names what replaced it,
+  while `unset` removes one. `tui.status_bar.items` is more than one line, so
+  both verbs refuse it; so does `unset` for a setting written inside an
+  inline table, `set` for a new setting in a table written with dotted keys
+  or inline, and both for a style written as a table under its own header.
+  Edit the file by hand for these. A refusal exits 125 and leaves the file
+  untouched.
+- **A file that is already invalid.** `set` still writes a value that is
+  valid on its own, so it can repair the file, and then prints what is still
+  wrong. A file that is not TOML is refused.
+- **A limit that moved.** When the change moves a limit your file leaves out,
+  a line names that limit and the value now in use.
+- **Setting the value the file already has** writes nothing and says so.
+
+The new file is written beside the old one and swapped in whole, so a failure
+part way leaves the old file as it was; a failed write exits 125. The file
+keeps its permissions, and a file you are not allowed to write is refused.
+When `config.toml` is a symbolic link, the file it points at is changed and
+the link stays. Two `c2 config set` commands at the same moment can lose one
+of the two changes.
+
+A file that `set` creates is also written whole before it is named
+`config.toml`, so a failure part way leaves no file. It never replaces
+anything that took the name in the meantime: `set` then exits 125, and so it
+does when `config.toml` is a symbolic link to a file that does not exist.
+
+Like `c2 config`, the two verbs need no `--force` on a home another computer
+owns, and leave nothing else in the climon2 home. `set` creates a home that
+is missing without claiming it for this computer.
+
 ## On Windows
 
 On Windows, `c2` runs the same commands as on macOS and Linux, with the same

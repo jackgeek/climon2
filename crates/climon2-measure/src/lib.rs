@@ -6,6 +6,7 @@
 
 pub mod args;
 pub mod evaluate;
+pub mod fades;
 pub mod harness;
 pub mod matrix;
 pub mod relay;

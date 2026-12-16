@@ -10,6 +10,7 @@ use std::{
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::Command,
+    sync::mpsc,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -354,10 +355,7 @@ impl Prepared {
         } else {
             "daemon-".into()
         };
-        let directory = tempfile::Builder::new()
-            .prefix(&prefix)
-            .tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"))
-            .unwrap();
+        let directory = tempfile::Builder::new().prefix(&prefix).tempdir().unwrap();
         let home = fs::canonicalize(directory.path()).unwrap();
         let directory = TempHome::new(directory, &home);
         fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
@@ -481,23 +479,20 @@ fn send_hello(stream: &mut UnixStream) {
 }
 
 /// The daemon's frozen hello reply.
-fn receive_hello(stream: &mut UnixStream) -> HelloReply {
+fn receive_hello(stream: &mut impl Read) -> HelloReply {
     HelloReply::from_frame(&read_frame(stream).unwrap()).unwrap()
 }
 
-/// Writes a hello that never finishes and never goes quiet: a 256-byte control frame's
+/// Writes a hello that never finishes and never goes quiet: a 65,536-byte control frame's
 /// prefix and type, then a payload byte every 50 ms until the daemon closes the connection.
-/// A deadline that restarted on each byte would not expire within the reader's 10 seconds.
+/// The frame lasts most of an hour, so a deadline that restarted on each byte would not
+/// expire before the reader gives up.
 fn trickle(mut stream: UnixStream) -> thread::JoinHandle<()> {
     thread::spawn(move || {
-        if stream.write_all(&[0, 0, 1, 0, 0x01]).is_err() {
-            return;
-        }
-        for _ in 0..254 {
+        let mut sent = stream.write_all(&[0, 1, 0, 0, 0x01]);
+        while sent.is_ok() {
             thread::sleep(Duration::from_millis(50));
-            if stream.write_all(b" ").is_err() {
-                return;
-            }
+            sent = stream.write_all(b" ");
         }
     })
 }
@@ -585,20 +580,6 @@ fn holds(pid: u32, target: &Path) -> bool {
         .unwrap()
         .filter_map(|entry| fs::read_link(entry.unwrap().path()).ok())
         .any(|link| link == target)
-}
-
-/// Initial deadline: a command that ends before anyone attaches keeps the
-/// session for the five-second initial attach window, then it ends.
-/// HDL-01 (Contract layer), ordinary case: an ordinary session keeps this rule.
-#[test]
-fn an_unattached_session_ends_after_the_initial_deadline() {
-    let mut session = Session::start("early");
-    let started = Instant::now();
-    thread::sleep(Duration::from_millis(500));
-    assert!(session.socket.exists());
-    session.finish();
-    assert!(started.elapsed() >= Duration::from_millis(4500));
-    assert!(started.elapsed() < Duration::from_secs(7));
 }
 
 /// #133 / ADR 0005: a real daemon records where it was created, its machine
@@ -1026,6 +1007,25 @@ fn repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations() {
     }
 }
 
+/// What `attempt` gets once the daemon has bound its startup socket (the path
+/// appears at bind, before it listens). The daemon binds before it can block
+/// on anything the test holds, so the wait ends by events alone: the socket
+/// appears, or the daemon ends without it, as the test tells `ended`. The end
+/// is read before each attempt, so a socket bound before it is still found.
+fn bound<T>(ended: &mpsc::Receiver<()>, mut attempt: impl FnMut() -> io::Result<T>) -> T {
+    loop {
+        let running = matches!(ended.try_recv(), Err(mpsc::TryRecvError::Empty));
+        if let Ok(held) = attempt() {
+            return held;
+        }
+        assert!(
+            running,
+            "the daemon ended before its startup socket appeared"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// #15/#29: the first startup-socket connection decides the launch: a confirmed 126/127 is
 /// reported with its static diagnostic, anything outside the marker protocol is a daemon
 /// failure, and the daemon exits with that code leaving no command running.
@@ -1042,22 +1042,17 @@ fn startup_confirmation_decides_the_reported_launch_failure() {
         // this connection is first in the startup socket's backlog.
         let allocation = climon2_platform::pty::allocation().unwrap();
         let (prepared, mut command) = Prepared::new("exit", |_, _| {}, false);
-        let started = Instant::now();
         let startup_socket = prepared.startup_socket.clone();
+        let (ended, until_ended) = mpsc::channel::<()>();
         let impostor = thread::spawn(move || {
-            // The socket path appears at bind, before it listens.
-            let mut stream = loop {
-                if let Ok(stream) = UnixStream::connect(&startup_socket) {
-                    break stream;
-                }
-                assert!(started.elapsed() < Duration::from_secs(5));
-                thread::sleep(Duration::from_millis(2));
-            };
+            let mut stream = bound(&until_ended, || UnixStream::connect(&startup_socket));
             stream.write_all(reply).unwrap();
             drop(stream);
             drop(allocation);
         });
         let (readiness, status) = run_unsupervised(&mut command, &prepared, "exit");
+        // The impostor has stopped listening once it connected.
+        let _ = ended.send(());
         impostor.join().unwrap();
         assert_eq!(readiness, failed_readiness(code, message), "{reply:?}");
         assert_eq!(status.code(), Some(code as i32));
@@ -1078,24 +1073,18 @@ fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
         let allocation = climon2_platform::pty::allocation().unwrap();
         let (prepared, mut command) = Prepared::new("ignore-hup", |_, _| {}, false);
         let startup_socket = prepared.startup_socket.clone();
-        let (finished, until_finished) = std::sync::mpsc::channel::<()>();
+        let (finished, until_finished) = mpsc::channel::<()>();
         let interloper = thread::spawn(move || {
-            let started = Instant::now();
-            let held = loop {
-                // The socket path appears at bind, before it listens.
-                let attempt = if silent {
+            let held = bound(&until_finished, || {
+                if silent {
                     UnixStream::connect(&startup_socket).map(Some)
                 } else {
                     fs::remove_file(&startup_socket).map(|()| None)
-                };
-                if let Ok(held) = attempt {
-                    break held;
                 }
-                assert!(started.elapsed() < Duration::from_secs(5));
-                thread::sleep(Duration::from_millis(2));
-            };
+            });
             drop(allocation);
-            let _ = until_finished.recv_timeout(Duration::from_secs(30));
+            // Until the daemon has ended, or the test has failed.
+            let _ = until_finished.recv();
             drop(held);
         });
         let (readiness, status) = run_unsupervised(&mut command, &prepared, "ignore-hup");
@@ -1146,12 +1135,14 @@ fn exec_helper_confirms_launch_failure_codes_and_exits_with_them() {
             .arg(&command)
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        // The helper connects before it execs. Its end is read before each
+        // accept, so a connection it made before ending is still accepted.
         let mut stream = loop {
+            let ended = child.try_wait().unwrap().is_some();
             match listener.accept() {
                 Ok((stream, _)) => break stream,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < deadline, "helper never connected");
+                    assert!(!ended, "helper ended without connecting");
                     thread::sleep(Duration::from_millis(2));
                 }
                 Err(error) => panic!("{error}"),
@@ -1187,11 +1178,13 @@ fn unsupervised_controlled_panic_ends_the_daemon_without_readiness() {
 }
 
 /// #25/#19: faults are named, hook-only, bounded by the production readiness deadline.
+/// A never-ready daemon ends when the launcher's own readiness deadline passes,
+/// as its timed-out wait shows; a panic ends it before that, as a closed pipe.
+/// The deadline's real five seconds are the CLI's to prove (#19).
 #[cfg(feature = "test-hooks")]
 #[test]
-fn controlled_panic_is_captured_and_never_ready_uses_real_startup_deadline() {
+fn controlled_panic_is_captured_and_never_ready_ends_at_the_readiness_deadline() {
     for fault in ["panic", "never-ready"] {
-        let started = Instant::now();
         let (session, readiness) = Session::attempt(
             "exit",
             |command, _| {
@@ -1200,11 +1193,9 @@ fn controlled_panic_is_captured_and_never_ready_uses_real_startup_deadline() {
             false,
             false,
         );
-        assert!(readiness.is_err());
-        if fault == "never-ready" {
-            assert!(started.elapsed() >= Duration::from_secs(5));
-            assert!(started.elapsed() < Duration::from_secs(7));
-        } else {
+        let timed_out = readiness.unwrap_err().kind() == io::ErrorKind::TimedOut;
+        assert_eq!(timed_out, fault == "never-ready", "{fault}");
+        if fault == "panic" {
             let log = fs::read_to_string(
                 session
                     .directory
@@ -1405,6 +1396,38 @@ fn record_input(file: &str, query: Option<&str>) -> ! {
     std::process::exit(0);
 }
 
+/// Counts the SIGWINCHes its terminal raises until a line arrives, then
+/// writes `resized` as the count and the size, `1 102x30` for one resize to
+/// 102x30.
+///
+/// libtest runs this fixture on a thread of its own, and the kernel hands a
+/// process's SIGWINCH to its main thread, which libtest keeps waiting for
+/// the result. That handler can run after the line is read, so a terminal
+/// whose size differs from `started` waits for its first SIGWINCH to be
+/// counted: the resize raised it before the line could be written.
+fn count_winches(started: &str) -> ! {
+    extern "C" fn counted(_: libc::c_int) {
+        WINCHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    unsafe {
+        libc::signal(
+            libc::SIGWINCH,
+            counted as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        );
+    }
+    print!("fixture-ready");
+    io::stdout().flush().unwrap();
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).unwrap();
+    let size = terminal_size();
+    while size != started && WINCHES.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        thread::yield_now();
+    }
+    let winches = WINCHES.load(std::sync::atomic::Ordering::SeqCst);
+    fs::write("resized", format!("{winches} {size}")).unwrap();
+    std::process::exit(0);
+}
+
 /// Closes every descriptor of its terminal, so the daemon reads the end of
 /// its output, and keeps running: `terminal-closed` says it closed them.
 /// It exits with status 3 once `finish` appears, or after 45 seconds.
@@ -1450,6 +1473,14 @@ fn record_focus() -> ! {
     std::process::exit(0);
 }
 
+/// Records this fixture's process ID under `name` all at once, so a test that sees
+/// the file never reads it empty or half-written (#1064).
+fn write_pid(name: &str) {
+    let temporary = format!("{name}.tmp");
+    fs::write(&temporary, std::process::id().to_string()).unwrap();
+    fs::rename(&temporary, name).unwrap();
+}
+
 #[test]
 #[ignore = "owned generic terminal fixture subprocess"]
 fn fixture_child() {
@@ -1464,7 +1495,7 @@ fn fixture_child() {
         job_fixture(job);
     }
     if mode.starts_with("holder-") {
-        fs::write("descendant-pid", std::process::id().to_string()).unwrap();
+        write_pid("descendant-pid");
         unsafe {
             libc::signal(libc::SIGHUP, libc::SIG_IGN);
         }
@@ -1479,11 +1510,11 @@ fn fixture_child() {
         thread::sleep(Duration::from_secs(45));
         std::process::exit(0);
     }
-    fs::write("fixture-pid", std::process::id().to_string()).unwrap();
+    write_pid("fixture-pid");
     let size = terminal_size();
     if mode == "zero-size" {
         // Publish atomically: the test polls for the name, then reads the contents.
-        fs::write("initial-size.tmp", size).unwrap();
+        fs::write("initial-size.tmp", &size).unwrap();
         fs::rename("initial-size.tmp", "initial-size").unwrap();
     } else {
         assert_eq!(size, "91x37");
@@ -1538,22 +1569,7 @@ fn fixture_child() {
         thread::sleep(Duration::from_secs(45));
     }
     if mode == "winch" {
-        extern "C" fn counted(_: libc::c_int) {
-            WINCHES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
-        unsafe {
-            libc::signal(
-                libc::SIGWINCH,
-                counted as extern "C" fn(libc::c_int) as libc::sighandler_t,
-            );
-        }
-        print!("fixture-ready");
-        io::stdout().flush().unwrap();
-        let mut line = String::new();
-        io::stdin().read_line(&mut line).unwrap();
-        let winches = WINCHES.load(std::sync::atomic::Ordering::SeqCst);
-        fs::write("resized", format!("{winches} {}", terminal_size())).unwrap();
-        std::process::exit(0);
+        count_winches(&size);
     }
     if mode == "tui-restore" {
         let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();

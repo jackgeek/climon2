@@ -6,7 +6,7 @@
 
 use super::{
     RELEASE,
-    failure::{Failed, Fault, require},
+    failure::{Failed, Fault, Retry, require},
     families::{self, Role},
     link::{Link, TIMEOUT, exhausted, remaining},
 };
@@ -14,17 +14,26 @@ use climon2_core::{
     SessionId,
     hello::{Advertised, HelloExtensions},
     metadata::SessionMetadata,
+    native,
     protocol::{self, HelloReply, HelloRequest, PROTOCOL_VERSION},
     wire::{Advertisement, Frame, FrameLimit},
 };
 use std::{
     fs::File,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::Instant,
 };
 
 const UNREADABLE: Fault = Fault::library("io_error", "the session metadata cannot be read");
+/// Its daemon removes the metadata only once the session is over (#985).
+const METADATA_GONE: Failed = Failed::new(
+    Fault::library(
+        native::METADATA_GONE,
+        "the session metadata is gone: the session is over",
+    ),
+    Retry::None,
+);
 const INVALID_METADATA: Failed = Failed::permanent(Fault::library(
     "invalid_configuration",
     "the session metadata is not valid metadata of this session",
@@ -84,12 +93,21 @@ fn socket(expected: &Expected) -> Result<PathBuf, Failed> {
     let mut bytes = Vec::new();
     File::open(expected.metadata)
         .and_then(|file| file.take(expected.bytes).read_to_end(&mut bytes))
-        .map_err(|error| Failed::passive(exhausted(&error, UNREADABLE)))?;
+        .map_err(|error| unread(&error))?;
     let metadata =
         SessionMetadata::from_json(expected.metadata, &bytes).map_err(|_| INVALID_METADATA)?;
     require(metadata.session_id == *expected.session, INVALID_METADATA)?;
     agree(metadata.climon2_version.as_str(), RELEASE, ANOTHER_RELEASE)?;
     Ok(PathBuf::from(metadata.socket_path.as_str()))
+}
+
+/// Why the metadata was not read: it is gone, or it may still be there
+/// and a fresh instance may read it.
+fn unread(error: &io::Error) -> Failed {
+    if error.kind() == io::ErrorKind::NotFound {
+        return METADATA_GONE;
+    }
+    Failed::passive(exhausted(error, UNREADABLE))
 }
 
 fn agree(found: &str, expected: &str, refusal: Failed) -> Result<(), Failed> {

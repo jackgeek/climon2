@@ -1,6 +1,7 @@
 //! What the monitor hears as it is stepped: discovery's batches, its
 //! clients' reports and what the relays' links heard.
 use super::*;
+use crate::annotations::Annotating;
 
 impl Monitor {
     /// Applies what discovery reported since the last step, asking for a
@@ -57,7 +58,7 @@ impl Monitor {
     /// Applies one thing a relay's link heard at `now`.
     pub(super) fn heard(&mut self, heard: Heard, now: SystemTime) {
         match heard {
-            Heard::Linked { relay, .. } => self.relinked(relay),
+            Heard::Linked { relay, .. } => self.relinked(relay, now),
             Heard::Advertised(relay, advertisement) => {
                 self.advertised(relay, advertisement, now);
             }
@@ -98,10 +99,12 @@ impl Monitor {
     }
 
     /// A new link connection to `relay`: its fresh snapshot starts what it
-    /// still serves, so nothing retries what it held before.
-    pub(super) fn relinked(&mut self, relay: PublicKey) {
-        self.reacquire.relinked(relay);
-        for id in self.registry.relinked(relay) {
+    /// still serves, so nothing retries what it held before. The ends of
+    /// clients that went with the old one may still come (#1163).
+    pub(super) fn relinked(&mut self, relay: PublicKey, now: SystemTime) {
+        let registry::Relinked { held, unheard } = self.registry.relinked(relay, now);
+        self.reacquire.relinked(relay, unheard);
+        for id in held {
             self.supervisor.forget(id);
         }
     }
@@ -142,6 +145,12 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         match event {
+            ClientEvent::Presentation(Presentation::Answered(
+                Request::Annotate(change),
+                result,
+            )) => {
+                self.saved(id, change, result);
+            }
             ClientEvent::Presentation(presentation) => self.present(id, presentation, consumer),
             ClientEvent::Removed => self.dismiss(id),
             event => self.beside(id, event, now, consumer),
@@ -160,7 +169,8 @@ impl Monitor {
     ) {
         match event {
             ClientEvent::Controlled(controlled) => self.reacquire.found(id, controlled),
-            ClientEvent::Copy(copy) => self.copied(id, copy, consumer),
+            ClientEvent::Copy(copy) => self.copied(id, copy),
+            ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
             event => self.client(id, event, now, consumer),
         }
     }
@@ -177,7 +187,7 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         let viewed = self.viewed(consumer) == Some(id);
-        let opened = matches!(event, ClientEvent::Opened { .. });
+        let opened = self.opening(id, &event);
         if let Some(presentation) = ending(&event) {
             self.lost(id, &event);
             self.present(id, presentation, consumer);
@@ -188,6 +198,16 @@ impl Monitor {
         if opened && self.reacquire.opened(id) {
             self.acquire(id, consumer);
         }
+    }
+
+    /// Whether `event` opened `id`'s client: a new connection selects
+    /// `annotations-v1` afresh (#861).
+    fn opening(&mut self, id: &SessionAt, event: &ClientEvent) -> bool {
+        let opened = matches!(event, ClientEvent::Opened { .. });
+        if opened {
+            self.annotated(id, Annotating::Selected(false));
+        }
+        opened
     }
 
     /// `id`'s client ended as `event` says: a remote session the monitor
@@ -211,6 +231,7 @@ impl Monitor {
         self.registry.dismiss(id);
         self.terminals.remove(id);
         self.clipboard.forget(id);
+        self.annotations.forget(id);
         let after = self.registry.rows();
         if self.selected.as_ref() == Some(id) {
             self.select(delete::fallback(id, &ids(&before), &ids(&after)));

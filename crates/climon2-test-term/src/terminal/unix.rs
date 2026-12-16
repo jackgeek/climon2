@@ -149,6 +149,13 @@ impl Terminal {
         }
     }
 
+    /// How many bytes sent to this terminal are still unread by the
+    /// programs on it, as the terminal device itself reports: a test
+    /// polls it with `give_up::wait_for`.
+    pub fn unread_input(&self) -> io::Result<usize> {
+        unread(&self.device()?)
+    }
+
     /// Waits until exactly `count` bytes sent to this terminal are still unread
     /// by the programs on it, as the terminal device itself reports.
     pub fn wait_for_unread_input(&self, count: usize, timeout: Duration) -> io::Result<()> {
@@ -172,6 +179,22 @@ impl Terminal {
             }
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Whether a program's write to this terminal would wait now, its
+    /// buffer full while [`Terminal::stop_reading`] holds the host's
+    /// reading, as the terminal device itself reports: the poll for
+    /// [`crate::give_up::wait_for`] that [`Terminal::wait_for_output_blocked`]
+    /// is with a limit of its own (#1032). A program that exited instead
+    /// fails the poll: its output will never fill.
+    pub fn output_blocked(&mut self) -> io::Result<bool> {
+        self.poll_exit()?;
+        if let Some(code) = self.exit {
+            return Err(io::Error::other(format!(
+                "the program exited {code} before its output filled the terminal"
+            )));
+        }
+        full(&self.opened(std::fs::OpenOptions::new().write(true))?)
     }
 
     /// Waits until a program's write to this terminal would wait, its

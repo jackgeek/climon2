@@ -4,12 +4,14 @@
 # commit, so another pull request with the same head (into another base) can
 # leave a failing check that isn't this one's. For each failed job it prints
 # the failing tests and each panic with the lines after it. Infrastructure
-# failures (a cancelled job, a runner never acquired) are rerun, at most 3
-# times per head. Failing tests go in a ledger, $COORD_DIR/ci-failures.tsv
+# failures (a runner lost or never acquired, a package mirror refusing apt)
+# are rerun, at most 3 times per head. A cancelled job is left alone: someone
+# cancelled it on purpose, so it is reported, never rerun (owner decision,
+# 2026-12-12). Failing tests go in a ledger, $COORD_DIR/ci-failures.tsv
 # (date, pr, job, test, first panic line, job id), which says where each
 # failed before.
 # Usage: ci-failure.sh [--dry-run] <pr>     (--dry-run reruns and records nothing)
-# Exit: 0 green, 1 a real failure, 2 only infra failures and rerun,
+# Exit: 0 green, 1 a real failure or a cancelled job, 2 only infra failures and rerun,
 #       3 still running or a workflow its files start has no run yet, 4 only infra failures but this head's reruns are used up.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -52,21 +54,20 @@ while IFS=$'\t' read -r run event status name runcreated; do
   latest[$name]="$run $status"
 done < <(gh api "$api/runs?head_sha=$sha&per_page=100" -q '.workflow_runs[]|[.id,.event,.status,.name,.created_at]|@tsv')
 
-# The workflows this pull request's files start (the pull_request path filters
-# of check.yml and docs.yml). GitHub can list some of a head's runs before it
+# The workflows this pull request's files start (check.yml's pull_request path
+# filter; docs.yml has none). GitHub can list some of a head's runs before it
 # lists them all, so a run that is not listed yet must not read as green.
-files=$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/files?per_page=100" -q '.[].filename')
+files=$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/files?per_page=100" -q '.[]|.filename, (.previous_filename // empty)')
 [ -n "$files" ] || { echo "#$pr: cannot read the changed files"; exit 3; }
 missing=""
-if grep -vE '\.md$|^LICENSE$' <<< "$files" | grep -q . || grep -qE '^docs/for-humans/protocol/.*\.md$' <<< "$files"; then
+checks=$(python3 "$here/../quality_paths.py" --checks <<< "$files") || exit 3
+if [ "$checks" = true ]; then
   [ -n "${latest[Checks]:-}" ] || missing+=" Checks"
 fi
-if grep -qE '\.md$|^docs/for-humans/|^\.github/workflows/docs\.yml$' <<< "$files"; then
-  [ -n "${latest[Docs]:-}" ] || missing+=" Docs"
-fi
+[ -n "${latest[Docs]:-}" ] || missing+=" Docs"
 if [ -n "$missing" ]; then echo "#$pr: CI not started, no run of$missing for this head"; exit 3; fi
 
-pending=0 real=0 infra_runs=""
+pending=0 real=0 held=0 infra_runs=""
 digest=""
 add() { digest+="$*"$'\n'; }
 for name in "${!latest[@]}"; do
@@ -75,16 +76,36 @@ for name in "${!latest[@]}"; do
   while IFS=$'\t' read -r job jstatus concl jname; do
     [ "$jstatus" = completed ] || { pending=$((pending+1)); continue; }
     case $concl in failure|cancelled|timed_out|startup_failure) ;; *) continue ;; esac
-    why=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" -q '.[].message' \
-      | grep -m1 -iE 'not acquired by Runner|capacity|lost communication|shutdown signal|runner .* (lost|offline)')
-    if [ -n "$why" ] || [ "$concl" = cancelled ]; then
-      add "infra: $jname (run $run, job $job): ${why:-cancelled}"
+    notes=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" -q '.[].message')
+    # GitHub notes its macOS arm64 capacity on every job there, even one that
+    # ran and failed its tests: the notice is infra only when no step failed.
+    if grep -qi capacity <<< "$notes" \
+      && [ "$(gh api "$api/jobs/$job" -q '[.steps[]?|select(.conclusion=="failure")]|length')" != 0 ]; then
+      notes=$(grep -vi capacity <<< "$notes")
+    fi
+    why=$(grep -m1 -iE 'not acquired by Runner|capacity|lost communication|shutdown signal|runner .* (lost|offline)' <<< "$notes")
+    log=""
+    if [ -z "$why" ] && [ "$concl" = failure ]; then
+      # The job's own log: `gh run view --log` has none until the whole run ends.
+      log=$(gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$job/logs" \
+        | sed -E $'s/^\xEF\xBB\xBF//; s/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?//; s/\x1b\\[[0-9;]*[A-Za-z]//g')
+      # A package mirror refusing apt (e.g. packages.microsoft.com 403) before any test ran.
+      grep -qE '\.\.\. FAILED$' <<< "$log" \
+        || why=$(grep -m1 -E '^E: Failed to fetch https?://[^ ]+ +(403|404|5[0-9][0-9])' <<< "$log" | cut -c1-160)
+    fi
+    if [ -z "$why" ] && [ "$concl" = cancelled ]; then
+      held=$((held+1))
+      add "cancelled, left alone: $jname (run $run, job $job)"
+      continue
+    fi
+    if [ -n "$why" ]; then
+      add "infra: $jname (run $run, job $job): $why"
       infra_runs+="$run "
       continue
     fi
     real=$((real+1))
     add "$jname (run $run, job $job): $concl"
-    log=$(gh run view "$run" --job "$job" --log | cut -f3- \
+    [ -n "$log" ] || log=$(gh run view "$run" --job "$job" --log | cut -f3- \
       | sed -E $'s/^\xEF\xBB\xBF//; s/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ?//; s/\x1b\\[[0-9;]*[A-Za-z]//g')
     tests=$(grep -E '^test .* \.\.\. FAILED$' <<< "$log" | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u)
     for t in $tests; do
@@ -94,9 +115,12 @@ for name in "${!latest[@]}"; do
       [ -z "$dry" ] && ! awk -F'\t' -v t="$t" -v j="$job" '$4==t && $6==j{f=1} END{exit !f}' "$ledger" \
         && printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$pr" "$jname" "$t" "$first" "$job" >> "$ledger"
     done
+    # One failed test program: `error: test failed, to rerun pass ...`. Several, under
+    # --no-fail-fast (#1103): `error: N targets failed:` and one indented line each.
     add "$(grep -E '^error: test failed, to rerun' <<< "$log" | sort -u | sed 's/^/  /')"
+    add "$(sed -nE '/^error: [0-9]+ targets failed:$/{p; :more; n; /^ +`/{p; b more}}' <<< "$log" | sed 's/^/  /')"
     panics=$(grep -A4 -E "^thread '.*' (\([0-9]+\) )?panicked at" <<< "$log" \
-      | grep -vE '^(note: run with|--$|\s*$)' | cut -c1-200 | head -24)
+      | grep -vE '^(note: run with|--$|\s*$)' | cut -c1-200 | head -60)
     if [ -n "$panics" ]; then
       add "$(sed -E "/^thread /!s/^/    /; /^thread /s/^/  /" <<< "$panics")"
     elif [ -z "$tests" ]; then
@@ -113,6 +137,10 @@ if [ $real -gt 0 ]; then
   exit 1
 fi
 [ $pending -gt 0 ] && { summary "CI running, $pending job(s) left"; exit 3; }
+if [ $held -gt 0 ]; then
+  summary "$held cancelled job(s) left alone: rerun or delete the run by hand"
+  exit 1
+fi
 [ -z "$infra_runs" ] && { summary "CI green"; exit 0; }
 used=$(awk -F'\t' -v p="$pr" -v s="$sha" '$2==p && $3==s' "$reruns" | wc -l)
 if [ "$state" != OPEN ]; then summary "infra only; not rerun, the pull request is $state"; exit 2; fi

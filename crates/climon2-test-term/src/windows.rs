@@ -23,7 +23,9 @@ pub use host::{HostModel, HostSettings, Terminal};
 pub use isolation::{Isolation, process_command};
 pub use job::JobShape;
 pub use keys::{Key, Modifiers};
-pub use local_app_data::{LocalAppData, SHORT_ROOT, end_process, local_app_data};
+pub use local_app_data::{
+    LocalAppData, SHORT_ROOT, end_process, local_app_data, sweep_local_app_data,
+};
 pub use outside::{Finished, Outside, relay_outside, rerun_outside};
 pub use pwsh::{PWSH_PROMPT, controlled_pwsh, pwsh};
 pub use session::{SESSION_VARIABLES, outside_any_session, process_outside_any_session};

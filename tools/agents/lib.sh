@@ -11,3 +11,10 @@ gate_state() {
   pid=$(sed -n 's/^pid=//p' "$GATE_STATE" 2>/dev/null)
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then echo running; else echo idle; fi
 }
+
+# Integration branches whose pull requests merge on green: one per line of
+# $COORD_DIR/merge-bases.txt ('#' starts a comment). Re-read on every call,
+# so adding a feature branch needs no restart.
+merge_bases() {
+  sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$COORD_DIR/merge-bases.txt" 2>/dev/null
+}

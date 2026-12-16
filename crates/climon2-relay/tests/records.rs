@@ -41,7 +41,11 @@ fn start(home: &Isolation, rows: u16, env: &[(&str, &str)]) -> Terminal {
 fn shown_address(screen: &str) -> Option<SocketAddr> {
     let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
     let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
-    let detail = rows.get(1).filter(|_| whole)?;
+    // The address can arrive before the rest of its row (#1010): the row
+    // is whole once it ends with the count of hub monitors remembered.
+    let detail = rows
+        .get(1)
+        .filter(|row| whole && row.ends_with(" remembered"))?;
     detail.trim().split(" · ").next()?.parse().ok()
 }
 
@@ -79,26 +83,11 @@ fn hides(terminal: &mut Terminal, text: &str) {
     }
 }
 
-/// Presses the pair key and gives the PIN once the box shows it whole: it
-/// is read until two reads apart agree.
+/// Presses the pair key and gives the PIN once the box shows it whole.
 fn mint(terminal: &mut Terminal) -> String {
-    terminal.send("p").unwrap();
-    shows(terminal, "│ PIN ");
-    let read = |terminal: &Terminal| {
-        let screen = terminal.screen();
-        let at = screen.find("│ PIN ").unwrap() + "│ PIN ".len();
-        screen[at..at + 9].to_owned()
-    };
-    let mut pin = read(terminal);
-    loop {
-        thread::sleep(Duration::from_millis(100));
-        let again = read(terminal);
-        if again == pin {
-            climon2_test_term::blanket::pin(&pin);
-            return pin;
-        }
-        pin = again;
-    }
+    let pin = climon2_test_term::invitation::mint(terminal, TIMEOUT).unwrap();
+    climon2_test_term::blanket::pin(&pin);
+    pin
 }
 
 /// Stops the relay from its menu and waits for it to exit cleanly.

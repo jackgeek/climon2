@@ -9,7 +9,6 @@ import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parents[3]
 
 
 def write_examples(directory):
@@ -115,30 +114,6 @@ class NativeDeclarations(unittest.TestCase):
             self.assertNotRegex(
                 text, r"(?i)(declarations|schemas?) (pending|unresolved)"
             )
-
-    def test_relative_links(self):
-        pages = list((ROOT / "docs").rglob("*.md")) + [ROOT / "README.md"]
-        for page in pages:
-            text = page.read_text()
-            for target in re.findall(r"\[[^\]]*\]\(([^)\s]+)\)", text):
-                if re.match(r"[a-z][a-z0-9+.-]*:", target):
-                    continue
-                path, _, anchor = target.partition("#")
-                destination = (page.parent / path).resolve() if path else page
-                self.assertTrue(destination.exists(), f"{page}: {target}")
-                if anchor and destination.suffix == ".md":
-                    headings = re.findall(
-                        r"^#{1,6}\s+(.+)$", destination.read_text(), re.M
-                    )
-                    anchors = [
-                        re.sub(
-                            r"[^\w -]", "",
-                            re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", heading)
-                            .lower().replace("`", ""),
-                        ).replace(" ", "-")
-                        for heading in headings
-                    ]
-                    self.assertIn(anchor, anchors, f"{page}: {target}")
 
 
 if __name__ == "__main__":

@@ -3,9 +3,8 @@
 //! `c2 exec --detached` and `c2 exec --keep`, and the Monitor-layer cases of
 //! HDL-01. Each test owns the kept session it starts, ends it by command
 //! completion or CLI kill, and finishes with `assert_clean()`; a failing
-//! test's `Package` kills what it owns. Every session command ends itself
-//! after two minutes, so even a test killed before cleaning up cannot leave a
-//! kept session running forever.
+//! test's `Package` kills what it owns. No session command ends itself on a
+//! real-time budget, which a slow machine could outlast mid-test (#1166).
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -25,9 +24,9 @@ use support::{
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// A bash loop that waits for `$HOME/<name>`, giving up after two minutes.
+/// A bash loop that waits for `$HOME/<name>`, however long that takes.
 fn until_file(name: &str) -> String {
-    format!(r#"until [ -e "$HOME/{name}" ] || [ "$SECONDS" -ge 120 ]; do sleep 0.05; done"#)
+    format!(r#"until [ -e "$HOME/{name}" ]; do sleep 0.05; done"#)
 }
 
 /// Reports the command's initial terminal size, then runs until `finish`
@@ -40,13 +39,13 @@ fn size_then_hold() -> String {
 }
 
 /// Waits for `go`, announces that the session is still running, then answers
-/// each line it reads with `READ-<line>` until two minutes have passed. A
+/// each line it reads with `READ-<line>` until it is killed. A
 /// session that ended before `go` hung up its terminal, which killed this
 /// script before it could write `survived`.
 fn alive_after_go() -> String {
     format!(
         "{}\necho KEPT-ALIVE\n: > \"$HOME/survived\"\n\
-         while [ \"$SECONDS\" -lt 120 ]; do IFS= read -r -t 1 line && echo \"READ-$line\"; done\n\
+         while IFS= read -r line; do echo \"READ-$line\"; done\n\
          exit 3",
         until_file("go")
     )
@@ -184,7 +183,7 @@ fn installed_detached_creation_failures_keep_exec_statuses_and_diagnostics() {
     let package = Package::new();
     let unexecutable = package.isolation.home().join("not-executable");
     fs::write(&unexecutable, "not executable").unwrap();
-    let invalid = r#"{"scrollback":{"max_rows":100001}}"#;
+    let invalid = "scrollback.max_rows = 100001";
     for (command, config, status, diagnostic) in [
         (
             "certainly-no-such-climon2-command",
@@ -201,11 +200,7 @@ fn installed_detached_creation_failures_keep_exec_statuses_and_diagnostics() {
         ("/bin/bash", Some(invalid), 125, "scrollback.max_rows"),
     ] {
         if let Some(config) = config {
-            fs::write(
-                package.isolation.climon2_home().join("config.jsonc"),
-                config,
-            )
-            .unwrap();
+            fs::write(package.isolation.climon2_home().join("config.toml"), config).unwrap();
         }
         let output = scripted(&package, "c2", &["exec", "--detached", command]);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -231,19 +226,15 @@ fn installed_detached_exec_rejects_an_invalid_monitor_section_before_any_session
     let logs = package.isolation.climon2_home().join("logs");
     for (config, diagnostic) in [
         (
-            r#"{"monitor":{"bell":null}}"#,
-            "invalid type: null, expected a boolean",
+            r#"monitor.limits.ui.fps = "x""#,
+            r#"monitor.limits.ui.fps: invalid type: string "x", expected u32"#,
         ),
         (
-            r#"{"monitor":{"limits":{"retry":{"initial_ms":30001}}}}"#,
+            "monitor.limits.retry = { initial_ms = 30001, cap_ms = 30000 }",
             "monitor.limits.retry.initial_ms (30001) may not exceed",
         ),
     ] {
-        fs::write(
-            package.isolation.climon2_home().join("config.jsonc"),
-            config,
-        )
-        .unwrap();
+        fs::write(package.isolation.climon2_home().join("config.toml"), config).unwrap();
         let output = scripted(&package, "c2", &detached_args("exit 0"));
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(125), "{config}: {stderr}");
@@ -328,10 +319,9 @@ fn installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach() {
     package.assert_clean();
 }
 
-/// Answers each line it reads with `READ-<line>` until two minutes have passed.
+/// Answers each line it reads with `READ-<line>` until it is killed.
 fn answering() -> String {
-    "while [ \"$SECONDS\" -lt 120 ]; do IFS= read -r -t 1 line && echo \"READ-$line\"; done\nexit 3"
-        .to_owned()
+    "while IFS= read -r line; do echo \"READ-$line\"; done\nexit 3".to_owned()
 }
 
 /// `c2 exec --keep <bash script>` in a terminal wide enough that no

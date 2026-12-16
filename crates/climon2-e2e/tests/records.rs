@@ -273,10 +273,15 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     assert!(log.contains("relay link ended relay="), "{log}");
     assert!(log.contains("why=\"link lost\""), "{log}");
     // A killed relay's connection is closed or reset by its system: the
-    // loss names that, not the link code.
+    // loss names that, not the link code. The reset fails a receive, or a
+    // send when the hub monitor was writing as the kill landed (#1182).
     let lost = lines(&log, "relay link lost");
     assert_eq!(lost.len(), 1, "{log}");
-    let closed = ["the other end closed the connection", "receiving failed: "];
+    let closed = [
+        "the other end closed the connection",
+        "receiving failed: ",
+        "sending failed: ",
+    ];
     assert!(closed.iter().any(|cause| lost[0].contains(cause)), "{log}");
     let counters = lines(&log, "relay link counters")[0];
     for field in [
@@ -342,14 +347,14 @@ fn started(hub: &Package, known: &mut Vec<String>) -> (Terminal, String) {
     let mut monitor = hub_monitor(hub);
     lists(&mut monitor, &[&["Alpha"], &[RELAYED]]);
     top(&mut monitor, "nothing chosen", |top| {
-        top.contains("| Controlling")
+        top.contains("   Controlling")
     });
     // A bare Escape, which a modal takes once the next byte arrives: here
     // a focus report, which is never a key.
     monitor.send("\x1b\x1b[I").unwrap();
     enter(&mut monitor, "Alpha");
     top(&mut monitor, "Alpha not controlled", |top| {
-        top.starts_with("Alpha") && top.contains("| Controlling")
+        support::names(top, "Alpha") && top.contains("   Controlling")
     });
     let log = says(hub, "monitor", INSTANCE, known.len() + 1);
     let stated = lines(&log, INSTANCE).into_iter();
@@ -480,7 +485,7 @@ fn log_07_no_session_argument_directory_environment_or_content_is_logged() {
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
     let script = "printf '\\033]2;Marked\\007'; echo \"CONTENT-$SECRET_ENV-SHOWN\"; \
-         : ARGUMENT-MARK; until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; \
+         : ARGUMENT-MARK; until [ -e \"$HOME/finish\" ]; \
          do sleep 0.1; done";
     marked(&relay.package, script);
     let mut monitor = hub_monitor(&hub);

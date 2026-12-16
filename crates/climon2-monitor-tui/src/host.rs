@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+use crate::queries::{self, Asked, Attributes};
+
 /// The monitor's own alternate screen, saving the shell's cursor, then
 /// bracketed paste, SGR mouse reporting of buttons and drags, and focus
 /// reporting.
@@ -49,9 +51,11 @@ pub(crate) enum Event<'a> {
     Idle,
 }
 
-/// Field order is drop order: termios is restored before the signal handlers
-/// go, so a late signal cannot strand the host in raw mode.
+/// Field order is drop order: what the monitor turned on is undone first,
+/// then termios is restored before the signal handlers go, so a late
+/// signal cannot strand the host in raw mode.
 pub(crate) struct Host {
+    restore: Restore,
     _raw: RawModeGuard,
     signals: Signals,
     /// Host input, and stdout, neither of which blocks (#285).
@@ -61,34 +65,96 @@ pub(crate) struct Host {
     /// screen.
     baseline: Vec<u8>,
     buffer: [u8; READ_BYTES],
+    /// When the monitor's own queries went (#854).
+    asked: Asked,
+    /// Whether host input read so far held the last answer to them.
+    attributes: Attributes,
     /// A termination signal was reported: it stays caught, and later ones
     /// change nothing, so host input is read again (#118).
     signalled: bool,
 }
 
 impl Host {
-    /// Signals are caught before raw mode, and raw mode precedes any mode change.
-    pub(crate) fn enter() -> io::Result<(Self, TerminalSize)> {
+    /// Signals are caught before raw mode, and raw mode precedes any mode
+    /// change. The monitor's own `queries` go in the write that enters the
+    /// alternate screen (#854).
+    pub(crate) fn enter(queries: &[u8]) -> io::Result<(Self, TerminalSize)> {
         let input = terminal::input()?;
         let size = terminal::size(&input)?;
         let mut host = Self::owning(input, size)?;
-        host.finish(&mut Output::queued(ENTER))?;
+        let mut output = Output::queued(ENTER);
+        output.queue(queries);
+        host.finish(&mut output)?;
+        host.asked = Asked::now(queries::clock());
         Ok((host, size))
+    }
+
+    /// `bytes` undo what the monitor's answers turned on so far (#854): every
+    /// release sends them before it leaves the alternate screen.
+    pub(crate) fn restores(&mut self, bytes: Vec<u8>) {
+        self.restore.0 = bytes;
     }
 
     fn owning(terminal: File, size: TerminalSize) -> io::Result<Self> {
         let signals = Signals::client()?;
         let raw = RawModeGuard::new(&terminal)?;
         Ok(Self {
+            restore: Restore::default(),
             _raw: raw,
             signals,
             terminal: Bridged::new(terminal)?,
             baseline: climon2_monitor::baseline(size),
             buffer: [0u8; READ_BYTES],
+            asked: Asked::now(queries::clock()),
+            attributes: Attributes::default(),
             // No signal yet. Spelled `bool::default()`, false: a line
             // holding only a literal has no coverage region of its own.
             signalled: bool::default(),
         })
+    }
+
+    /// Reads and drops host input until the last answer to the monitor's
+    /// own queries, primary device attributes, has arrived, or until
+    /// [`queries::WAIT`] after the queries went: an answer that arrived
+    /// after the release would reach the shell as typed input, which the
+    /// host's terminal echoes (#1044). A failed wait or read ends it, since
+    /// that host gives no more input.
+    pub(crate) fn await_answers(&mut self) {
+        while let Some(left) = self.unanswered() {
+            if self.dropped_input(left.min(TICK)).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// How much longer the answers may take: none once they have all
+    /// arrived or the wait for them is over.
+    fn unanswered(&self) -> Option<Duration> {
+        if self.attributes.answered() {
+            return None;
+        }
+        queries::WAIT.checked_sub(self.asked.waited())
+    }
+
+    /// Waits up to `wait` for host input, and reads and drops any.
+    fn dropped_input(&mut self, wait: Duration) -> io::Result<()> {
+        if self.input_within(wait)? {
+            self.dropped_read()?;
+        }
+        Ok(())
+    }
+
+    /// Whether host input is ready within `wait`.
+    fn input_within(&self, wait: Duration) -> io::Result<bool> {
+        let mut watches = [self.terminal.watch_input()];
+        waiting::wait(&mut watches, wait).or_else(interrupted)?;
+        Ok(watches[0].ready())
+    }
+
+    /// Reads host input and drops it: input a ready slot did not hold
+    /// after all is none.
+    fn dropped_read(&mut self) -> io::Result<()> {
+        dropped(self.read())
     }
 
     /// Finishes what `output` holds, then returns the host to the
@@ -100,6 +166,7 @@ impl Host {
     pub(crate) fn release(mut self, mut output: Output) -> io::Result<()> {
         #[cfg(feature = "test-hooks")]
         climon2_monitor::hooks::stall("release");
+        output.queue(&std::mem::take(&mut self.restore.0));
         output.queue(&self.baseline);
         output.queue(LEAVE);
         self.finish(&mut output)
@@ -165,12 +232,36 @@ impl Host {
 
     fn read(&mut self) -> io::Result<&[u8]> {
         let count = self.terminal.read(&mut self.buffer)?;
+        self.attributes.read(&self.buffer[..count]);
         match &self.buffer[..count] {
             [] => Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "the host terminal closed",
             )),
             bytes => Ok(bytes),
+        }
+    }
+}
+
+/// A `read` of host input, dropped: one that would block read nothing, and
+/// any other failure is the host's.
+fn dropped(read: io::Result<&[u8]>) -> io::Result<()> {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
+        read => read.map(drop),
+    }
+}
+
+/// What undoes the kitty flag and Alt-sends-Escape the monitor turned on
+/// (#854). A host dropped unreleased, as a panic unwinds, still sends it,
+/// as well as it can: no one is left to report a failure to.
+#[derive(Default)]
+struct Restore(Vec<u8>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            let _ = write_host(&self.0);
         }
     }
 }
@@ -326,6 +417,17 @@ mod tests {
             assert_eq!(host.taken, b"frame-1BELframe-2");
             assert!(output.idle());
         }
+    }
+
+    /// #1044 (pure supplement): host input read while waiting out the
+    /// answers is dropped; a read that would block read nothing, and any
+    /// other failure ends the wait.
+    #[test]
+    fn a_dropped_read_fails_only_with_the_host() {
+        assert!(dropped(Ok(b"\x1b[?6c")).is_ok());
+        assert!(dropped(Err(io::ErrorKind::WouldBlock.into())).is_ok());
+        let failed = dropped(Err(io::ErrorKind::UnexpectedEof.into())).unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::UnexpectedEof);
     }
 
     /// #285 (pure supplement): any other failure to write is the host's

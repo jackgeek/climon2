@@ -119,13 +119,14 @@ impl User {
         };
         fs::create_dir(user.climon2_home())?;
         fs::write(
-            user.climon2_home().join("monitor-preferences.json"),
-            "{\"version\":1,\"suppress_key_introduction\":true}\n",
+            user.climon2_home().join("monitor-preferences.toml"),
+            "version = 1\nfirst_run_hint_shown = true\n",
         )?;
         if let Some(limits) = limits {
             fs::write(
-                user.climon2_home().join("config.jsonc"),
-                json!({ "monitor": { "limits": limits } }).to_string(),
+                user.climon2_home().join("config.toml"),
+                toml::to_string(&json!({ "monitor": { "limits": limits } }))
+                    .map_err(io::Error::other)?,
             )?;
         }
         Ok(user)

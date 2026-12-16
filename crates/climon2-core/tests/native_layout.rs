@@ -277,12 +277,22 @@ fn assertions() -> Assertions {
     record!(checks, Input, [authority, bytes]);
     record!(checks, Resize, [authority, geometry]);
     record!(checks, Flag, [authority, value, reserved]);
+    record!(checks, SetAnnotations, [fields, color, name, note]);
     record!(checks, Request, [tag, reserved, request_id, args]);
     union_member!(
         checks,
         Request.args,
         RequestArgs,
-        [open, input, resize, generation, authority, flag, required]
+        [
+            open,
+            input,
+            resize,
+            generation,
+            authority,
+            flag,
+            required,
+            set_annotations
+        ]
     );
     record!(checks, Opened, [connection_id, selected]);
     record!(
@@ -333,6 +343,7 @@ fn assertions() -> Assertions {
     );
     record!(checks, Final, [command_result, status]);
     record!(checks, Clipboard, [kind, reserved, bytes]);
+    record!(checks, Annotations, [color, reserved, name, note]);
     record!(checks, Record, [tag, reserved, generation, data]);
     union_member!(
         checks,
@@ -353,7 +364,8 @@ fn assertions() -> Assertions {
             geometry,
             r#final,
             diagnostic,
-            clipboard
+            clipboard,
+            annotations
         ]
     );
     record!(
@@ -494,6 +506,7 @@ fn assertions() -> Assertions {
         KILL,
         FOCUS,
         BREAK,
+        SET_ANNOTATIONS,
         RESULT_NONE,
         OPENED,
         INPUT_ACCEPTED,
@@ -507,6 +520,7 @@ fn assertions() -> Assertions {
         FOCUS_RESULT,
         KNOWN_FINAL,
         BREAK_SENT,
+        ANNOTATIONS_RESULT,
         RESPONSE,
         INITIAL_METADATA,
         TITLE,
@@ -522,6 +536,7 @@ fn assertions() -> Assertions {
         GEOMETRY,
         DIAGNOSTIC,
         CLIPBOARD,
+        ANNOTATIONS,
         ATTACH,
         TAKE_CONTROL,
         HAND_BACK,
@@ -533,6 +548,24 @@ fn assertions() -> Assertions {
         OSC777,
         COPIED,
         COPY_TOO_LARGE,
+        ANNOTATION_NAME,
+        ANNOTATION_COLOR,
+        ANNOTATION_NOTE,
+        COLOR_NONE,
+        COLOR_RED,
+        COLOR_GREEN,
+        COLOR_YELLOW,
+        COLOR_BLUE,
+        COLOR_MAGENTA,
+        COLOR_CYAN,
+        COLOR_WHITE,
+        COLOR_BRIGHT_RED,
+        COLOR_BRIGHT_GREEN,
+        COLOR_BRIGHT_YELLOW,
+        COLOR_BRIGHT_BLUE,
+        COLOR_BRIGHT_MAGENTA,
+        COLOR_BRIGHT_CYAN,
+        COLOR_BRIGHT_WHITE,
         DELIVERY,
         EMPTY,
         TERMINAL,

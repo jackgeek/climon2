@@ -14,8 +14,7 @@ use std::time::{Duration, Instant};
 /// A redial wait long enough that a dial made without waiting is told
 /// apart from one made after it, with no jitter, which would otherwise
 /// shorten it by up to a fifth.
-const SLOW_REDIAL: &str =
-    r#"{"monitor": {"limits": {"retry": {"initial_ms": 1000, "jitter_percent": 0}}}}"#;
+const SLOW_REDIAL: &str = "monitor.limits.retry = { initial_ms = 1000, jitter_percent = 0 }";
 
 /// ADV-05 and SEL-04 through the library: a local session and sessions on
 /// two relays share one session ID and are three rows, each with its
@@ -125,7 +124,7 @@ fn adv_04_a_reconnect_discards_what_the_relay_held_and_follows_its_address() {
 
     stored.disconnected = true;
     remember(&root, std::slice::from_ref(&stored));
-    again.drop_link();
+    again.drop_link_if_up();
     assert!(!moved.dialled_within(Duration::from_secs(1)));
     leave(&mut monitor);
 }

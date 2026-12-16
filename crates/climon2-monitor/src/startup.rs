@@ -5,12 +5,12 @@
 use crate::Error;
 use climon2_core::{
     SessionId, VersionName,
-    config::{ConfigError, ConfigSource, MandatoryAllocation, MonitorConfig},
+    config::{ConfigSource, MonitorConfig},
     layout::{ExecutableHome, ExecutableLayout, HomeLayout, VersionBinary},
     protocol::TerminalSize,
 };
 use climon2_platform::{home, logging::LogFile};
-use climon2_vt::{Geometry, Mandatory, Model, Parser, Presentation};
+use climon2_vt::Presentation;
 use std::{io, path::Path};
 
 /// A validated start: nothing has touched a consumer's device yet.
@@ -72,52 +72,8 @@ fn installed() -> io::Result<ExecutableLayout> {
 fn configuration(home: &HomeLayout) -> io::Result<MonitorConfig> {
     ConfigSource::read(home)
         .and_then(|source| source.monitor())
-        .and_then(admissible)
+        .and_then(climon2_config::admissible)
         .map_err(io::Error::other)
-}
-
-/// The snapshot, if its limits hold the mandatory allocation of one session
-/// at the largest geometry a session can have, and its record ceiling is
-/// one a link's Hello may state.
-fn admissible(config: MonitorConfig) -> Result<MonitorConfig, ConfigError> {
-    let limits = config.settings().limits;
-    limits.hold(largest_mandatory_allocation(limits.history_rows()))?;
-    receivable(limits.library().wire_frame_bytes).map(|()| config)
-}
-
-/// Refuses `payload.wire_frame_bytes`, `largest`, the longest record the
-/// hub monitor's Hello says it accepts, when it is below the least link
-/// revision 1 allows a Hello to state (#514; the owner's decision of
-/// 2026-11-29), as the relay refuses its own.
-fn receivable(largest: u32) -> Result<(), ConfigError> {
-    match climon2_link::Hello::new(env!("CARGO_PKG_VERSION"), "", largest) {
-        Some(_) => Ok(()),
-        None => Err(ConfigError::Invalid(format!(
-            "monitor.limits.payload.wire_frame_bytes ({largest}) must be at least 4096, \
-             the least record ceiling a link allows"
-        ))),
-    }
-}
-
-/// The mandatory allocation `climon2-vt` charges a model keeping
-/// `history_rows` rows at the largest session geometry: the current model,
-/// and the first history chunk, which holds the recent page and is admitted
-/// at the first scroll; beside them the monitor's one shared parser.
-fn largest_mandatory_allocation(history_rows: u32) -> MandatoryAllocation {
-    let largest = Geometry::LARGEST;
-    let Mandatory {
-        current_model,
-        recent_page,
-    } = Model::mandatory(largest, history_rows as usize);
-    MandatoryAllocation {
-        size: TerminalSize {
-            cols: largest.cols(),
-            rows: largest.rows(),
-        },
-        parser: Parser::BYTES as u64,
-        current_model: current_model as u64,
-        recent_page: recent_page as u64,
-    }
 }
 
 /// The monitor's own enclosing session, if it runs inside one.
@@ -140,25 +96,15 @@ pub fn baseline(size: TerminalSize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use climon2_core::config::{LINK_CREDIT_LEAST, LINK_RECORD_LEAST};
 
-    fn with_ceiling(largest: u32) -> MonitorConfig {
-        let text = format!(
-            r#"{{"monitor": {{"limits": {{"payload": {{"wire_frame_bytes": {largest}}}}}}}}}"#
-        );
-        MonitorConfig::parse(text.as_bytes()).unwrap()
-    }
-
-    /// A record ceiling below the least a link's Hello may state is
-    /// refused at start, naming the setting, and the least is accepted.
+    /// The leasts `climon2-config` checks the monitor's limits against are
+    /// the link's own: a Hello states the least record ceiling and not one
+    /// byte less, and the least first credit is the link's (#1056).
     #[test]
-    fn a_record_ceiling_below_4096_is_refused_at_start() {
-        let refused = admissible(with_ceiling(4095)).unwrap_err();
-        assert_eq!(
-            refused.to_string(),
-            "config.jsonc is invalid: monitor.limits.payload.wire_frame_bytes (4095) \
-             must be at least 4096, the least record ceiling a link allows"
-        );
-        assert!(admissible(with_ceiling(4096)).is_ok());
+    fn the_configs_link_leasts_are_the_links() {
+        assert!(climon2_link::Hello::new("0.1.0", "", LINK_RECORD_LEAST).is_some());
+        assert!(climon2_link::Hello::new("0.1.0", "", LINK_RECORD_LEAST - 1).is_none());
+        assert_eq!(LINK_CREDIT_LEAST, u64::from(climon2_link::CREDIT_LEAST));
     }
 }

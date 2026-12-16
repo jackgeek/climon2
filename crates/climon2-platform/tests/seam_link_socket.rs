@@ -505,18 +505,70 @@ fn taken_unread(stream: &mut LinkStream) -> usize {
     taken
 }
 
-/// A stream whose unsent bytes are limited takes no more than its peer's
-/// receive window, what is in flight and the limit, though the system would
+/// A dialled stream and its peer as a plain socket, whose unread bytes
+/// can be counted.
+fn pair_with_a_plain_peer() -> (LinkStream, socket2::Socket) {
+    use socket2::{Domain, Socket, Type};
+    let listener = Socket::new(Domain::IPV4, Type::STREAM, None).expect("a socket");
+    listener.bind(&loopback().into()).expect("loopback binds");
+    listener.listen(1).expect("it listens");
+    let address = listener
+        .local_addr()
+        .expect("a bound socket has an address")
+        .as_socket()
+        .expect("an internet address");
+    let dialled = link_socket::dial(address, GENEROUS).expect("the dial connects");
+    let (peer, _) = listener.accept().expect("the connection is accepted");
+    (dialled, peer)
+}
+
+/// How many bytes have arrived at `peer` that it has not read (`FIONREAD`).
+#[cfg(unix)]
+fn unread(peer: &socket2::Socket) -> usize {
+    use std::os::fd::AsRawFd;
+    let mut count: libc::c_int = 0;
+    // SAFETY: FIONREAD writes one int, into `count`.
+    let result = unsafe { libc::ioctl(peer.as_raw_fd(), libc::FIONREAD, &raw mut count) };
+    assert_eq!(result, 0, "{}", io::Error::last_os_error());
+    usize::try_from(count).expect("a count of bytes")
+}
+
+/// A stream whose unsent bytes are limited takes no more than its peer
+/// has received, what is in flight and the limit, though the system would
 /// buffer megabytes for it: what it cannot send waits with its caller.
+///
+/// On Unix what the peer has received is counted and taken off, since the
+/// limit governs only the stream's own side: macOS grows a receive buffer
+/// as bytes arrive, whether its program reads or not, by sixteen segments
+/// (256 KiB on loopback) at a time even past a size `SO_RCVBUF` set
+/// (`tcp_sbrcv_grow_rwin`). A stream took 1.1 MB there, and 336 KiB with
+/// its peer's `SO_RCVBUF` at 16 KiB (#1091). What is left, unsent or in
+/// flight, is at most the 16 KiB limit and one 16 KiB write; an unlimited
+/// stream fills its own send buffer, 128 KiB at least on macOS and megabytes
+/// on Linux. Windows has no such limit (#548): its short writes alone keep
+/// what it takes short, so there it is the whole that is bounded.
 #[test]
 fn a_stream_with_a_limit_on_unsent_bytes_takes_little_more_than_its_peer_reads() {
-    let (mut limited, _peer) = pair();
+    let (mut limited, peer) = pair_with_a_plain_peer();
     limited
         .limit_unsent(16_384)
         .expect("the system limits unsent bytes");
     let taken = taken_unread(&mut limited);
     assert!(taken > 0);
-    assert!(taken < 1 << 20, "took {taken} bytes");
+    #[cfg(unix)]
+    {
+        let received = unread(&peer);
+        let unsent = taken - received;
+        assert!(
+            unsent < 64 << 10,
+            "took {taken} bytes, of which the peer received {received}"
+        );
+    }
+    #[cfg(windows)]
+    {
+        drop(peer);
+        assert!(taken < 1 << 20, "took {taken} bytes");
+    }
 }
 
 /// A stream dropped while bytes it never read wait for it still delivers
@@ -737,4 +789,22 @@ fn short_reads_of_trickling_bytes_expire_or_give_bytes_and_lose_nothing() {
     }
     drop(writing.join().unwrap());
     assert!(received == pattern, "bytes out of order");
+}
+
+/// A relay listens on several addresses at once (an IPv4 and an IPv6
+/// loopback, say): a connection to any of its listeners is accepted, from
+/// the listener it was made to, and with none made the wait expires.
+#[test]
+fn a_connection_to_any_of_several_listeners_is_accepted() {
+    let (first, first_address) = listener();
+    let (second, second_address) = listener();
+    let listeners = [first, second];
+    expires(|| LinkListener::accept_any(&listeners, SHORT));
+    for (address, said) in [(second_address, b"second"), (first_address, b"first!")] {
+        let mut dialled = link_socket::dial(address, GENEROUS).expect("the dial connects");
+        dialled.write_all(said).expect("the dialler sends");
+        let mut accepted =
+            LinkListener::accept_any(&listeners, GENEROUS).expect("the connection is accepted");
+        assert_eq!(read_exactly(&mut accepted, said.len()), said);
+    }
 }

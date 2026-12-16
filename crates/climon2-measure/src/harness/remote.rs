@@ -4,12 +4,12 @@
 //! slowly. The relay runs at the default `relay.limits`.
 
 use super::{
-    Probes, SETUP,
+    NO_COLOURS, Probes, SETUP,
     candidate::{Candidate, Session, User},
+    drawer::{sessions_list, switch},
     forward::Forwarder,
-    host, options,
+    host, links, logs, options,
     sampler::{Baseline, Streaks},
-    selector, switch,
 };
 use crate::{
     evaluate::Probe,
@@ -17,11 +17,11 @@ use crate::{
     sample::Usage,
 };
 use climon2_core::config::RelayLimits;
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, invitation};
 use std::{
-    fs, io,
+    io,
     net::SocketAddr,
-    path::{Path, PathBuf},
+    path::Path,
     thread,
     time::{Duration, Instant},
 };
@@ -141,16 +141,7 @@ impl Remote {
 
     /// Every general log of the relay.
     fn logged(&self) -> String {
-        let mut files = Vec::new();
-        collect(&self.user.climon2_home().join("logs"), &mut files);
-        files.retain(|path| {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            name.starts_with("relay-")
-        });
-        files
-            .iter()
-            .filter_map(|path| fs::read_to_string(path).ok())
-            .collect()
+        logs(&self.user.climon2_home(), "relay-")
     }
 }
 
@@ -165,12 +156,16 @@ impl Drop for Remote {
 
 /// One second of a relay flood's window: every fifth the hub monitor
 /// selects the next of the remote targets, and so takes control of it, so
-/// that its flood crosses the link; otherwise the selector opens and
-/// closes. Typed input is not probed: its echo scrolls away between frames.
+/// that its flood crosses the link; two seconds later its links dialog
+/// opens and closes; otherwise the sessions list opens and closes. Typed
+/// input is not probed: its echo scrolls away between frames.
 pub(super) fn step(remote: &Remote, terminal: &mut Terminal, probes: &mut Probes, second: u32) {
     let targets = &remote.targets;
+    if second % 5 == 2 {
+        return links::dialog(terminal, probes);
+    }
     if !second.is_multiple_of(5) || targets.is_empty() {
-        return selector(terminal, probes);
+        return sessions_list(terminal, probes);
     }
     let next = (second / 5 + 1) as usize % targets.len();
     let switched = switch(terminal, &targets[next].title, false, probes);
@@ -181,27 +176,18 @@ pub(super) fn step(remote: &Remote, terminal: &mut Terminal, probes: &mut Probes
 /// forwarder.
 fn link(user: &User, hub: &User) -> io::Result<(Terminal, Forwarder)> {
     let args = ["relay", "--listen", "127.0.0.1:0"];
-    let mut terminal = Terminal::spawn_with(user.terminal_command(&args), ROWS, COLS, options())?;
+    let mut terminal = Terminal::spawn_with(
+        user.terminal_command(&args),
+        ROWS,
+        COLS,
+        options(NO_COLOURS),
+    )?;
     let listen = listening(&mut terminal)?;
     let forwarder = Forwarder::start(listen, LINK_RATE)?;
-    let pin = mint(&mut terminal, listen)?;
+    let pin = invitation::mint(&mut terminal, SETUP)?;
     let address = forwarder.address().to_string();
     hub.piped(&["monitor", "pair", &address], &format!("{pin}\n"))?;
     Ok((terminal, forwarder))
-}
-
-/// The files below `directory`, recursively.
-fn collect(directory: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
-        if path.is_dir() {
-            collect(&path, files);
-        } else {
-            files.push(path);
-        }
-    }
 }
 
 /// Waits until the relay shows the address it listens on, and gives it.
@@ -218,36 +204,6 @@ fn listening(terminal: &mut Terminal) -> io::Result<SocketAddr> {
 fn listen_address(detail: &str) -> Option<SocketAddr> {
     let address = detail.trim().split(" · ").next()?;
     address.parse().ok()
-}
-
-/// Presses the pair key and gives the PIN the pair box shows, once two
-/// reads apart agree: the screen redraws only the cells that change, so a
-/// PIN read while it is drawn can be half drawn.
-fn mint(terminal: &mut Terminal, listen: SocketAddr) -> io::Result<String> {
-    terminal.send("p")?;
-    let hint = format!("│ Address {listen} (a hint)");
-    terminal.wait_for_screen(SETUP, |screen| {
-        screen.contains(&hint) && pin_shown(screen).is_some()
-    })?;
-    let deadline = Instant::now() + SETUP;
-    let mut pin = pin_shown(&terminal.screen());
-    while Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(100));
-        let again = pin_shown(&terminal.screen());
-        if again == pin {
-            return pin.ok_or_else(|| io::Error::other("the PIN went away"));
-        }
-        pin = again;
-    }
-    Err(io::Error::other("the PIN never settled"))
-}
-
-/// The PIN the pair box on `screen` shows, if it is open.
-fn pin_shown(screen: &str) -> Option<String> {
-    let at = screen.find("│ PIN ")? + "│ PIN ".len();
-    let pin = screen.get(at..at + 9)?;
-    let digits = pin.chars().filter(char::is_ascii_digit).count();
-    (digits == 8 && pin.as_bytes()[4] == b'-').then(|| pin.to_owned())
 }
 
 #[cfg(test)]
@@ -267,18 +223,5 @@ mod tests {
             Some("127.0.0.1:7222".parse().unwrap())
         );
         assert_eq!(listen_address(" Listening"), None);
-    }
-
-    /// The pair box's PIN is eight digits in two groups; a box half drawn,
-    /// or none, gives none.
-    #[test]
-    fn the_pin_is_read_from_the_pair_box() {
-        let screen =
-            "  │ PIN 1234-5678                     │\n  │ Address 127.0.0.1:7222 (a hint)   │";
-        assert_eq!(pin_shown(screen), Some("1234-5678".to_owned()));
-        assert_eq!(pin_shown("  │ PIN 1234-56"), None);
-        assert_eq!(pin_shown("  │ PIN 1234 5678 │"), None);
-        assert_eq!(pin_shown("  │ PIN 12345678x │"), None);
-        assert_eq!(pin_shown("no box"), None);
     }
 }

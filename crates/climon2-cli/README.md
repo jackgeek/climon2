@@ -166,7 +166,7 @@ Windows the CLI's dev-dependency on itself does. Release builds never do.
 
 Home is resolved, created and canonicalized once. Common dispatch opens the
 general log and prunes old logs before any command. Exec reads and validates the
-whole `config.jsonc`, its `monitor` section included, then, unless detached,
+whole `config.toml`, its `monitor` section included, then, unless detached,
 checks stdin and stdout TTYs, all before any session side effect. It resolves
 canonical companions
 from its own canonical version-layout path and generates one v4 GUID. Core
@@ -250,13 +250,14 @@ release and is not frozen. If that fails it reports
 `cannot start the climon2 <version> monitor: …` with 125. The monitor resolves
 the home and reads its configuration itself.
 
-Relay (#499) takes one flag, `--listen <ip>:<port>`, whose value is an IP
-literal and a port; anything else is a usage error (2). After the common
+Relay (#499) takes one flag, `--listen <ip>:<port>` (`-l`), which can be
+repeated. Each value is an IP literal and a port, IPv4 or IPv6. Anything else,
+or an address given twice, is a usage error (2). After the common
 general log is opened, it finds `<executable home>/<own version>/climon2-relay`
-the same way and replaces the CLI with it, passing the flag on as it was
+the same way and replaces the CLI with it, passing the flags on as they were
 parsed. If that fails it reports `cannot start the climon2 <version> relay: …`
-with 125. The relay reads `relay.listen`, needs a terminal and takes the
-home's relay lock itself ([`climon2-relay`](../climon2-relay/README.md)).
+with 125. The relay falls back to the addresses it last listened on, needs a
+terminal and takes the home's relay lock itself ([`climon2-relay`](../climon2-relay/README.md)).
 Tested by `tests/relay.rs`, with a recording relay in a version folder.
 
 Kill never reads configuration. It selects one live session the same way,
@@ -284,7 +285,10 @@ resizes it (#437).
 
 ## Behavioral evidence
 
-`tests/exec.rs` drives copied real sibling binaries in a version install layout:
+`tests/exec.rs` drives copied real sibling binaries in a version install layout.
+Its session daemons' turn clock stands still (`CLIMON2_DAEMON_CLOCK`, a test
+hook), so a client that a loaded machine starts late still finds its session
+(#1189); the daemon's readiness deadline stays real:
 
 - `exec_rejects_non_tty_before_creating_a_session`,
   `exec_requires_both_stdin_and_stdout_ttys_but_not_stderr`
@@ -315,7 +319,7 @@ resizes it (#437).
 - `resizing_outer_terminal_resizes_the_running_command`
 - `missing_client_after_ready_cleans_command_and_names_version_with_logs`,
   `unexecutable_client_after_ready_cleans_daemon_and_command`,
-  `never_ready_daemon_is_killed_after_real_five_seconds`
+  `never_ready_daemon_is_killed_at_its_real_five_second_deadline`
 - `kill_terminates_a_detached_session_silently_after_cleanup`,
   `kill_while_attached_gives_the_client_the_signal_status`,
   `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper`,

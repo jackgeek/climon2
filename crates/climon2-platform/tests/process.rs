@@ -653,7 +653,7 @@ fn parent_of(pid: u32) -> u32 {
 /// #19: only a character device can name the terminal that scopes a session kill.
 #[test]
 fn issue19_terminal_must_be_a_character_device() {
-    let file = tempfile::NamedTempFile::new_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
     assert!(process::Terminal::from_path(file.path()).is_err());
     assert!(
         process::Terminal::from_path(std::path::Path::new("/nonexistent-climon2-tty")).is_err()

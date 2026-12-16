@@ -10,13 +10,18 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_link::HubStream;
 use climon2_test_term::Terminal;
-use std::{collections::BTreeMap, fs};
+use std::{
+    collections::BTreeMap,
+    fs,
+    sync::{Arc, Mutex},
+};
 use support::{
     Package, TIMEOUT,
-    hostile::{Heard, HostileRelay, Plan},
+    hostile::{Answer, Heard, HostileRelay, Plan},
     kill_session,
-    pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, pair_piped, rename, rows},
+    pair::{RelayHome, framed_monitor_with, kept, leave, lists, pair, pair_piped, rename},
     played::*,
     type_until,
 };
@@ -30,8 +35,8 @@ fn paired(hub: &Package, relay: &HostileRelay) -> String {
 }
 
 /// The packaged hub monitor, redialling a lost link soon.
-fn hub_monitor(hub: &Package) -> Terminal {
-    hub_monitor_with(
+fn framed_monitor(hub: &Package) -> Terminal {
+    framed_monitor_with(
         hub,
         serde_json::json!({"limits": {"retry": {"initial_ms": 200}}}),
     )
@@ -50,13 +55,36 @@ fn controls(text: &str) -> Vec<char> {
         .collect()
 }
 
+/// Waits until `hub`'s monitor log records a toast shown about one of
+/// the hostile relay's two sessions that need attention, `first` or
+/// `second`. Whichever session initial selection takes, the local one or
+/// either of the two, one of the two is not viewed and is toasted (spec
+/// #73, "Initial selection"; #1090). A toast is on screen for under three
+/// seconds, which a slow runner can miss; the log's record of it lasts
+/// (#1173).
+fn toasted(hub: &Package, sessions: [[u8; 16]; 2]) {
+    let lines = sessions.map(|id| {
+        let id = climon2_core::SessionId::from_bytes(id);
+        format!("toast shown kind=Attention session={id} on ")
+    });
+    climon2_test_term::give_up::wait_for("a toast about a relay's session logged", || {
+        // Read as the monitor writes, a record may be cut mid-character.
+        let read = hub.logs().into_iter().flat_map(fs::read);
+        let logged: Vec<_> = read
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .collect();
+        let logged = logged.concat();
+        lines.iter().any(|line| logged.contains(line)).then_some(())
+    });
+}
+
 /// HOS-01 (T9, R18): a hostile relay puts escape sequences and control
 /// characters in its name, its sessions' titles, commands, arguments and
 /// working directories, the release its Hello states, a refusal and a
 /// diagnostic. `c2 monitor pair`
-/// reports its name without them. The selector lists its sessions with
-/// each control character shown as text, and a toast announces one by
-/// that text. The host terminal acts on none of them: its title is never
+/// reports its name without them. The sessions drawer lists its sessions with
+/// each control character shown as text, and a toast announces one, as
+/// the monitor's log records. The host terminal acts on none of them: its title is never
 /// set, it stays on its alternate screen, and it is asked for no reply,
 /// clipboard, colour or size. The hub monitor's log holds the refusal and
 /// the diagnostic as text, no control character but its line breaks, no
@@ -89,7 +117,8 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     );
     assert_eq!(controls(&reported), Vec::<char>::new(), "{reported:?}");
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
+    toasted(&hub, [first, second]);
     lists(
         &mut monitor,
         &[
@@ -102,30 +131,24 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
             ],
         ],
     );
-    // One of the two is viewed; the other is announced by a toast.
-    monitor.send("\x1b").unwrap();
-    let both = |screen: &str| TITLES_SHOWN.iter().all(|title| screen.contains(title));
-    if monitor.wait_for_screen(TIMEOUT, both).is_err() {
-        panic!("no toast:\n{}", monitor.screen());
-    }
     assert_eq!(monitor.title(), None);
-    assert_eq!(monitor.host_requests(), Vec::<String>::new());
+    assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
 
     // The links dialog (#512) lists the relay by its name and the release
     // its Hello stated, each clipped to its column, as text; the forget
     // confirmation names it whole.
-    monitor.send("\x1dl").unwrap();
-    let listed = "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELEAS…";
+    monitor.send("\x1b\x1b[I\x1dl").unwrap();
+    let listed = "evil]2;PWNED-NAME[2…  Linked        ]2;PWNED-RELE…";
     shows(&mut monitor, listed);
     monitor.send("\x1b[3~").unwrap();
     shows(&mut monitor, &format!("Forget {NAME_SHOWN}?"));
     // Each bare Escape is taken once a focus report follows it.
     monitor.send("\x1b\x1b[I\x1b\x1b[I").unwrap();
-    let closed = |screen: &str| !screen.contains("┌ Links ");
+    let closed = |screen: &str| !screen.contains("╭─ links ");
     monitor.wait_for_screen(TIMEOUT, closed).unwrap();
     assert_eq!(monitor.title(), None);
-    assert_eq!(monitor.host_requests(), Vec::<String>::new());
+    assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
     leave(monitor);
 
@@ -187,8 +210,8 @@ fn shows(terminal: &mut Terminal, text: &str) {
 /// Views the local session and controls it: it shows [`LOCAL`], nothing
 /// a hostile relay restored, and takes what is typed after `mark`.
 fn drives_local(monitor: &mut Terminal, mark: &str) {
-    monitor.send("\x1ds").unwrap();
-    monitor.wait_for_text("╟", TIMEOUT).unwrap();
+    monitor.send("\x1dg").unwrap();
+    support::drawer::wait_open(monitor);
     monitor.send("LOCAL-CONTENT").unwrap();
     lists(monitor, &[&["Idle", "local", LOCAL_COMMAND]]);
     monitor.send("\r").unwrap();
@@ -222,7 +245,7 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
     paired(&hub, &relay);
     rename(&hub, &["yak", "evil"]);
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
     lists(
@@ -288,7 +311,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     paired(&hub, &relay);
     rename(&hub, &["yak", "evil"]);
 
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     let all: [&[&str]; 4] = [
         &["Idle", "local", LOCAL_COMMAND],
         &["Idle", "yak", RELAYED],
@@ -302,8 +325,8 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     assert!(matches!(relay.heard(), Heard::Held(_)));
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
-    monitor.send("\x1ds").unwrap();
-    lists(
+    monitor.send("\x1dg").unwrap();
+    let listed = lists(
         &mut monitor,
         &[
             &["local", LOCAL_COMMAND],
@@ -312,7 +335,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
             &["evil", "HIJACKED-YAK"],
         ],
     );
-    let local_row = rows(&monitor.screen())
+    let local_row = listed
         .into_iter()
         .find(|row| row.contains(LOCAL_COMMAND))
         .unwrap();
@@ -351,7 +374,7 @@ fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
         "retry": {"initial_ms": 200},
         "deadlines": {"shutdown_ms": 2000}
     }});
-    let mut monitor = hub_monitor_with(&hub, limits);
+    let mut monitor = framed_monitor_with(&hub, limits);
     lists(&mut monitor, &[&["Needs attention", "evil", "withheld"]]);
 
     monitor.send("\x1dx").unwrap();
@@ -409,7 +432,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
         }],
     );
     paired(&hub, &relay);
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = framed_monitor(&hub);
     lists(&mut monitor, &[&["evil", "copier"]]);
     monitor.send("\x1b").unwrap();
     let toasted = |screen: &str| screen.contains("copier on evil: cop");
@@ -425,7 +448,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     }
     assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
 
-    monitor.send("\x1dc").unwrap();
+    monitor.send("\x19").unwrap();
     let last = "ClipboardStore(Clipboard, COPY-SECRET-last)";
     let deadline = std::time::Instant::now() + TIMEOUT;
     while stores(&monitor) != [last] {
@@ -436,7 +459,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    monitor.send("\x1dc").unwrap();
+    monitor.send("\x19").unwrap();
     let deadline = std::time::Instant::now() + TIMEOUT;
     while stores(&monitor) != [last, last] {
         assert!(
@@ -448,6 +471,102 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     }
     let screen = monitor.screen();
     assert!(!screen.contains("COPY-SECRET"), "{screen}");
+    leave(monitor);
+    relay.finish();
+    hub.assert_clean();
+}
+
+/// The titles of the sessions of HOS-06, one for each case of
+/// [`annotated`], in its order.
+const ANNOTATED_TITLES: [&[u8]; 10] = [
+    b"at-limits",
+    b"long-name",
+    b"long-note",
+    b"escaped-name",
+    b"escaped-note",
+    b"colour-15",
+    b"empty-name",
+    b"not-utf8",
+    b"early",
+    b"unselected",
+];
+
+/// `answer`, with the session of every stream the hub monitor closes
+/// added to `closed` as the relay hears its Close.
+fn noting_closes(mut answer: Answer, closed: Arc<Mutex<Vec<[u8; 16]>>>) -> Answer {
+    let mut sessions = BTreeMap::new();
+    Box::new(move |record| {
+        match &record.record {
+            HubStream::Open(open) => {
+                sessions.insert(record.stream, open.session);
+            }
+            HubStream::Close => closed.lock().unwrap().push(sessions[&record.stream]),
+            _ => {}
+        }
+        answer(record)
+    })
+}
+
+/// HOS-06 (Link, Monitor, Fault; AN5, T9): a hostile relay sends
+/// Annotations records that break the annotations limits one way each, one
+/// before Initial metadata and one on a stream whose Open did not select
+/// the family, beside one at the limits. The hub monitor closes each bad
+/// record's stream as a stream violation, logged as one, and reads nothing
+/// of it: no bad name reaches the screen and no escape the log. The link
+/// carries on, and the record at the limits is read: its name reaches the
+/// drawer as text.
+#[test]
+fn hos_06_bad_annotations_end_only_their_own_stream() {
+    let hub = Package::new();
+    let cases = annotated().len();
+    assert_eq!(cases, ANNOTATED_TITLES.len());
+    let ids: Vec<[u8; 16]> = (1..=cases as u8).map(id).collect();
+    let played = ids
+        .iter()
+        .zip(ANNOTATED_TITLES)
+        .enumerate()
+        .map(|(case, (id, title))| (*id, Played::Annotated(title, case)))
+        .collect();
+    let advertised = ids
+        .iter()
+        .zip(ANNOTATED_TITLES)
+        .map(|(id, title)| advertised(*id, title, &[], b"/"))
+        .collect();
+    let closed = Arc::new(Mutex::new(Vec::new()));
+    let relay = HostileRelay::start(
+        "evil",
+        vec![Plan::Held {
+            advertised,
+            answer: noting_closes(answering(played), Arc::clone(&closed)),
+        }],
+    );
+    paired(&hub, &relay);
+    let mut monitor = framed_monitor(&hub);
+    let named = |screen: &str| screen.contains(ANNOTATED_NAME);
+    if monitor.wait_for_screen(TIMEOUT, named).is_err() {
+        panic!("the valid name never shown:\n{}", monitor.screen());
+    }
+    // The hub monitor logs a stream violation before its Close stream is
+    // written, so the wait is for what the relay heard, not for the log
+    // (#1026).
+    let (good, bad) = ids.split_first().unwrap();
+    climon2_test_term::give_up::wait_for("a Close for every bad stream", || {
+        let closed = closed.lock().unwrap();
+        bad.iter().all(|id| closed.contains(id)).then_some(())
+    });
+    assert!(!closed.lock().unwrap().contains(good), "the valid stream");
+    climon2_test_term::give_up::wait_for("every bad stream logged", || {
+        let violation = "relay broke the rules of a session stream";
+        (logs(&hub).matches(violation).count() >= bad.len()).then_some(())
+    });
+    let screen = monitor.screen();
+    assert!(!screen.contains("PWNED-NAME"), "{screen}");
+    assert!(!screen.contains("unselected •"), "{screen}");
+
+    let logs = logs(&hub);
+    assert!(!logs.contains("protocol violation"), "{logs}");
+    assert!(!logs.contains("PWNED-NAME"), "{logs}");
+    assert!(!logs.contains('\x1b'), "{logs}");
     leave(monitor);
     relay.finish();
     hub.assert_clean();

@@ -83,16 +83,16 @@ fn adr0001_version_matched_client_has_exact_frozen_invocation() {
     );
 }
 
-/// #105 (spec #73 Entry and startup, Introduction preference): the monitor
-/// keeps its preference file at the root of the climon2 home, beside
-/// `config.jsonc`, never inside the configuration.
+/// #105 and #849 (saved-files.md): the monitor keeps its preferences file at
+/// the root of the climon2 home, beside `config.toml`, never inside the
+/// configuration.
 #[test]
 fn issue105_the_monitor_preference_file_is_in_the_climon2_home() {
     let home = std::env::current_dir().unwrap().join("custom home");
     let layout = HomeLayout::resolve(Some(home.as_os_str()), Path::new("ignored")).unwrap();
     assert_eq!(
         layout.monitor_preferences(),
-        home.join("monitor-preferences.json")
+        home.join("monitor-preferences.toml")
     );
 }
 
@@ -217,7 +217,7 @@ fn issue155_a_resolved_climon2_home_is_its_own_layout() {
     let home = std::env::current_dir().unwrap().join("canonical home");
     let layout = HomeLayout::at(&home).unwrap();
     assert_eq!(layout.root(), home);
-    assert_eq!(layout.config(), home.join("config.jsonc"));
+    assert_eq!(layout.config(), home.join("config.toml"));
     for bad in ["", "relative", "./home"] {
         assert_eq!(
             HomeLayout::at(Path::new(bad)).unwrap_err().to_string(),

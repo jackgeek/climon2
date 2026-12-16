@@ -440,8 +440,7 @@ fn a_reconnect_while_a_relay_waits_shows_it_dialling() {
     let relay = TestRelay::answering(Streams::PLAY);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
-    let slow = r#"{"monitor": {"limits": {"retry":
-        {"initial_ms": 30000, "cap_ms": 30000, "jitter_percent": 0}}}}"#;
+    let slow = "monitor.limits.retry = { initial_ms = 30000, cap_ms = 30000, jitter_percent = 0 }";
     let mut monitor = started_with(&root, slow);
     let served = relay.serve(own.public());
     served.say(session(1, "vim"));

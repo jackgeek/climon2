@@ -17,7 +17,7 @@ Read the [domain glossary](../../../../GLOSSARY.md), [status mechanics](../sessi
 [monitor](../../../../GLOSSARY.md#sessions) of [#74](https://github.com/jackgeek/climon2/issues/74),
 and kept-session creation and lifetime of [#78](https://github.com/jackgeek/climon2/issues/78),
 specified [below](#kept-session-creation-and-existing-cli-kill), and
-[selector Delete](#selector-delete-terminate-and-remove) of
+[selector Delete](#sessions-drawer-delete-terminate-and-remove) of
 [#117](https://github.com/jackgeek/climon2/issues/117). The
 [monitor and selection lifetime](#monitor-and-selection-lifetime) is
 implemented with discovery and passive clients
@@ -85,7 +85,13 @@ Use automatic exponential backoff for uncertain transport loss, recoverable
 startup failures (including a missing library), and safely contained worker
 panics. A repaired installation can recover automatically. Confirmed permanent
 protocol/interface rejection and invalid configuration remain explicit errors
-and stop automatic retries; definitive completion also stops retry. Numerical
+and stop automatic retries; definitive completion also stops retry. So does
+missing session metadata: its daemon removes the metadata only once the session
+is over, so the client library ends the client with `metadata_gone` and no
+retry, and its row says the session no longer exists
+([#293](https://github.com/jackgeek/climon2/issues/293),
+[#985](https://github.com/jackgeek/climon2/issues/985)). Metadata that exists
+but cannot be read proves nothing and keeps the passive retry. Numerical
 initial delay, cap and any jitter belong to operational limits.
 
 Each fresh client attempt waits for the preceding instance's deliveries, handles,
@@ -199,10 +205,10 @@ control back. The owner accepted this on 2026-11-28. A stream that ended
 because it fell behind is reopened by the ordinary passive retry, not by a
 reconnect, so control is not taken back then either.
 
-## Selector Delete: terminate and remove
+## Sessions drawer Delete: terminate and remove
 
 **Implemented ([#117](https://github.com/jackgeek/climon2/issues/117))** as
-the [monitor README](../../../../crates/climon2-monitor/README.md#delete-in-the-selector-117)
+the [monitor README](../../../../crates/climon2-monitor/README.md#delete-in-the-sessions-drawer-117)
 details. A session whose daemon discovery proved gone is offered Remove alone
 (owner decision on [#116](https://github.com/jackgeek/climon2/issues/116)); the
 monitor's own enclosing session is not listed, so it is never deleted (owner
@@ -307,6 +313,17 @@ deadline (owner decision on
 [#516](https://github.com/jackgeek/climon2/issues/516)): the hub monitor
 has closed its stream and holds nothing of it, so the exit fails naming
 that session's Leave as unconfirmed, and it is never a fail-stop.
+
+Forgetting a relay deletes its pairing from the home's store, so the hub
+monitor no longer links to it. A relay's sessions stop being the hub
+monitor's once the relay is forgotten, so an exit judges none of them,
+however it was forgotten: in this monitor's links dialog, with `c2 monitor
+forget`, or by another monitor of the same home. Before the exit asks any
+session to leave, it reads the store once, and it gives up the sessions of
+every relay the store no longer holds, as this monitor's own forget does.
+Those sessions need no Leave confirmation (owner decision on
+[#1113](https://github.com/jackgeek/climon2/issues/1113), recorded as
+[an amendment to the monitor links spec](https://github.com/jackgeek/climon2/issues/488#issuecomment-7692828818)).
 
 When output is broken, restoration/attention clear and diagnostics are
 best-effort through available channels. Return failure and never promise the host

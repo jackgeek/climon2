@@ -95,7 +95,8 @@ fn edit_address(hub: &Hub, address: &str) {
 }
 
 /// STO-01 at the Pair layer (ST2-5): once paired, the relay holds
-/// `relay-identity.json` and `hub-monitors.json` and the hub monitor
+/// `relay-identity.json`, `hub-monitors.json` and `relay.listen` (where it
+/// last listened) and the hub monitor
 /// `relays.json`, each with exactly the specified fields, the keys as plain
 /// hexadecimal, and no temporary file is left. The blanket checks hold each
 /// to the private descriptor.
@@ -116,7 +117,11 @@ fn sto_01_each_side_keeps_its_pairing_in_its_own_files() {
         };
         assert_eq!(
             names(&relay.home),
-            BTreeSet::from(["hub-monitors.json".into(), "relay-identity.json".into()])
+            BTreeSet::from([
+                "hub-monitors.json".into(),
+                "relay-identity.json".into(),
+                "relay.listen".into(),
+            ])
         );
         assert_eq!(names(&hub.home), BTreeSet::from(["relays.json".into()]));
 

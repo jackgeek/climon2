@@ -22,7 +22,8 @@ and the hub monitor make carries its reason (#506). Either side can forget the o
 forgotten hub monitor's live link with "not paired", and the hub monitor
 closes a forgotten relay's with "forgotten by the hub monitor" (#507). The
 relay runs within `relay.limits`, holding at most 8 connections that have
-not authenticated (#514).** No climon2 release
+not authenticated (#514). The pinned-key handshake is amended by the
+[hybrid link handshake ADR, ADR 0016](../../../adr/0016-hybrid-link-handshake.md).** No climon2 release
 contains a relay or speaks any part of this protocol. The
 [acceptance criteria](../../behaviour/monitor-link/acceptance.md) say what
 automated evidence shows the protocol is met.
@@ -108,8 +109,8 @@ Records on a session stream:
 | [Stream ended](stream-ended.md) | `0x24` | Relay -> hub monitor | Report the client's end. Always the stream's last record. |
 | [Credit](credit.md) | `0x25` | Hub monitor -> relay | Grant more event bytes. |
 | [Request refused](request-refused.md) | `0x26` | Relay -> hub monitor | Report a request the client library did not accept. |
-| [Request](request.md) | `0x41` to `0x4b` | Hub monitor -> relay | One client interface request. |
-| [Event](event.md) | `0x81` to `0x8f` | Relay -> hub monitor | One client interface event. |
+| [Request](request.md) | `0x41` to `0x4c` | Hub monitor -> relay | One client interface request. |
+| [Event](event.md) | `0x81` to `0x90` | Relay -> hub monitor | One client interface event. |
 
 ## Connection lifecycle
 
@@ -151,8 +152,8 @@ revision.
 |---|---|
 | PIN key exchange | [CPace](../TERMS.md#cpace) on ristretto255 with SHA-512, as [`draft-irtf-cfrg-cpace-21`](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-cpace-21) specifies it |
 | Pairing key derivation and confirmation | [HKDF](../TERMS.md#hkdf) and [HMAC](../TERMS.md#hmac) with SHA-512 |
-| Pinned-key handshake | [Noise](../TERMS.md#noise) pattern `IK`, named `Noise_IK_25519_ChaChaPoly_SHA256` |
-| Units | Noise transport messages, ChaCha20-Poly1305 [AEAD](../TERMS.md#aead) |
+| Pinned-key handshake | [Noise](../TERMS.md#noise) pattern `IK` with hybrid forward secrecy: X25519 and [ML-KEM](../TERMS.md#ml-kem)-768 on every connection, named `Noise_IKhfs_25519+MLKEM768_ChaChaPoly_SHA256` |
+| Units | ChaCha20-Poly1305 [AEAD](../TERMS.md#aead) under the two keys the handshake ends with |
 
 The **transcript of the opening exchange** is the 26 bytes of the opening
 request followed by the 20 bytes of the opening reply, exactly as sent. Both
@@ -162,10 +163,86 @@ the key exchange fail and cannot force an older revision.
 Neither end sends a public key, a name or a release version before the peer
 is authenticated.
 
-The `climon2-link` crate builds the handshake and the units on the `snow`
-crate, pinned to one exact version. `snow` has had no formal audit; using it
-is an accepted risk, recorded with the known-answer tests that guard it in
-the [crate's README](../../../../crates/climon2-link/README.md#cryptography).
+The keys of a link connection depend on both an X25519 exchange and an
+ML-KEM-768 exchange. Someone who records the connection and later breaks
+X25519 still cannot read its content. The parameter set is fixed: there is no
+negotiation and no classical-only handshake.
+
+The `climon2-link` crate carries the handshake and the unit encryption
+itself, over crates pinned to exact versions. Neither has had a formal audit.
+This is an accepted risk, recorded with the known-answer tests that guard it
+in the [crate's README](../../../../crates/climon2-link/README.md#cryptography).
+
+### Pinned-key handshake
+
+The [handshake initiation](handshake-initiation.md) and the
+[handshake reply](handshake-reply.md) are the two messages of one fixed
+handshake. This section is the whole computation behind them. The message
+pages give each message's layout and what an end does when one is wrong.
+
+**Operations.** These are
+[Noise revision 34](https://noiseprotocol.org/noise.html)'s, with SHA-256 and
+ChaCha20-Poly1305. The two ML-KEM steps come from the
+[Noise hybrid forward secrecy draft](https://github.com/noiseprotocol/noise_hfs_spec)
+of 2018; this section, not that draft, is the contract.
+
+- `h` is the handshake hash and `ck` the chaining key, 32 bytes each. `k` is
+  the current key and `n` its counter.
+- `‖` joins two byte strings, the left one first.
+- `MixHash(x)`: `h = SHA-256(h ‖ x)`.
+- `MixKey(x)`: `(ck, k) = HKDF(ck, x)` with
+  [HMAC](../TERMS.md#hmac)-SHA-256 and two 32-byte outputs; `n = 0`. Here
+  `HKDF(ck, x)` is [HKDF](../TERMS.md#hkdf) with `ck` as the salt, `x` as the
+  input key and an empty info string.
+- `Encrypt(p)`: ChaCha20-Poly1305 of `p` under `k`, with `h` as associated
+  data. The nonce is four zero bytes, then `n` as 64 bits, little-endian.
+  Then `MixHash` of the result, and `n` rises by one.
+- `X25519(a, B)` is the X25519 function of [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748)
+  on the private key `a` and the public key `B`. Each step names the sender's
+  key first. The receiver computes the same 32 bytes from its own private key
+  and the sender's public key.
+
+The tables below give the sender's steps. The receiver takes the same steps
+in the same order, and decrypts where the sender encrypts: it decrypts under
+`k` with `h` as associated data, then does `MixHash` of the bytes as they
+were sent.
+
+**Start.** The name is 44 ASCII bytes, so `h = SHA-256(name)` and `ck = h`.
+Then `MixHash(opening transcript)`, then
+`MixHash(the relay's static public key)`.
+
+**Initiation**, by the hub monitor:
+
+| Step | Token | Action |
+|---|---|---|
+| 1 | `e` | Send the ephemeral public key in the clear. `MixHash` it. |
+| 2 | `es` | `MixKey(X25519(ephemeral, relay static))`. |
+| 3 | `e1` | Make an ML-KEM-768 key pair. Send `Encrypt(encapsulation key)`. |
+| 4 | `s` | Send `Encrypt(static public key)`. |
+| 5 | `ss` | `MixKey(X25519(static, relay static))`. |
+| 6 | | Send `Encrypt(empty)`. |
+
+**Reply**, by the relay:
+
+| Step | Token | Action |
+|---|---|---|
+| 1 | `e` | Send the ephemeral public key in the clear. `MixHash` it. |
+| 2 | `ee` | `MixKey(X25519(ephemeral, hub monitor ephemeral))`. |
+| 3 | `ekem1` | Encapsulate to the hub monitor's encapsulation key. Send `Encrypt(ciphertext)`, then `MixKey(shared secret)`. |
+| 4 | `se` | `MixKey(X25519(ephemeral, hub monitor static))`. |
+| 5 | | Send `Encrypt(empty)`. |
+
+**End.** `HKDF(ck, empty)` gives two 32-byte keys. The first encrypts the hub
+monitor's units, the second the relay's.
+
+**Rules.**
+
+- The ML-KEM shared secret enters `ck` only, never `h`.
+- Neither end checks for an all-zero X25519 output; Noise revision 34 §12.1
+  advises against the check.
+- Noise's limit of 65,535 bytes for one message is never reached: the
+  handshake messages have fixed sizes and a unit's ciphertext is at most
+  16,384 bytes.
 
 ### Key fingerprints
 
@@ -190,8 +267,18 @@ An implementation and its users must not read more into the protocol than this:
 - **An administrator is outside the threat model.** Administrator or root on
   either machine is trusted with everything the link carries and the keys that
   authenticate it.
-- **The cryptographic crates are pinned and unaudited, an accepted risk.** See
-  [Cryptography](#cryptography): `snow` has had no formal audit.
+- **A quantum computer is defended against in one way only.** Someone who
+  records a link connection and later gets a quantum computer cannot read its
+  content. Nothing else is defended against that attacker. Once the computer
+  exists, they can impersonate a paired end, because authentication rests on
+  X25519 alone. From a recording they can learn which hub monitor linked to
+  which relay, and from a recorded pairing run the two static keys and the
+  names exchanged.
+- **The cryptographic code is unaudited, an accepted risk.** The handshake
+  and the unit encryption are climon2's own code over pinned crates. Neither
+  that code nor the ML-KEM crate has had a formal audit, and the hybrid
+  construction has no published security analysis. See
+  [Cryptography](#cryptography).
 - **`links/` holds secrets.** Each end keeps its private key and its remembered
   pairings in the `links/` folder of its climon2 home, in owner-only files with
   no keychain or passphrase. A key read from it impersonates that end until the
@@ -227,7 +314,7 @@ wire is:
 | Field | Size | Meaning |
 |---|---|---|
 | Length | `u16` | Size of the ciphertext that follows, 21 to 16,384. |
-| Ciphertext | Length bytes | One Noise transport message. |
+| Ciphertext | Length bytes | The plaintext below under ChaCha20-Poly1305, with its 16-byte tag. |
 
 The plaintext of a unit is:
 
@@ -245,8 +332,13 @@ Rules:
   stream. Units of other streams may be sent between them. This lets control
   and advertisement overtake a large event.
 - A fragment is empty only in a [keepalive](keepalive.md).
-- Each direction uses the Noise cipher state's own counter. A unit that does
-  not decrypt ends the connection as a lost link. There is no rekeying.
+- Each direction has its own key from the
+  [pinned-key handshake](#pinned-key-handshake) and its own counter, which
+  starts at 0 and rises by one with each unit. The nonce is four zero bytes,
+  then the counter as 64 bits, little-endian. The associated data is empty. A
+  unit that does not decrypt ends the connection as a lost link. There is no
+  rekeying. An end never sends a unit with the counter at 2^64 − 1; it ends
+  the connection instead.
 - Receiving any unit that decrypts resets the receiver's 15-second silence
   timer. Bytes that have not yet formed a whole unit do not.
 
@@ -297,13 +389,16 @@ Events that wait for room. Stream 0 never waits for a session stream.
 |---|---|---|
 | Ciphertext of one unit | 16,384 bytes | Protocol violation. |
 | Hello record | 4,096 bytes | Protocol violation. |
+| Hello ceiling, the least an end may state | 16,384 bytes | Protocol violation. |
 | Any other record | The receiver's Hello ceiling | Protocol violation. |
+| First credit of a stream, the least | 16,384 bytes | Protocol violation. |
 | Advertised sessions per link connection | 128 | Protocol violation. |
 | Queued stream-0 records | 1,048,576 bytes and 1,024 records | Protocol violation. |
 | Credit held by one stream | 4,294,967,295 bytes | That stream ends. |
 | Name | 64 bytes | Protocol violation. |
 | Release version | 64 bytes | Protocol violation. |
 | Capability tokens | 64 tokens of at most 64 bytes | Protocol violation. |
+| [Annotations](../../../../GLOSSARY.md#annotations) record | The [annotations limits](../../behaviour/monitor/operational-limits.md#annotations), checked again by the hub monitor | That stream ends. |
 | Hub monitors a relay remembers | 64 | A new pairing is refused with the answer "full" in the relay's [pairing confirmation](pairing-confirmation.md). |
 | Linked monitors of one hub home | 8 | One more is refused with [Close](close.md) reason 10, "relay full". |
 
@@ -312,7 +407,13 @@ An honest relay stays far below its bound, because it keeps at most one
 pending advertisement change for each session.
 
 These are release constants except the Hello ceiling, which each end takes
-from its own configuration. The
+from its own configuration, and a stream's first credit, which the hub
+monitor takes from its event queue. Both least values, 16,384 bytes, leave
+room for the largest [annotations](../../../../GLOSSARY.md#annotations)
+record, 8,494 bytes, with its framing
+([#616](https://github.com/jackgeek/climon2/issues/616)). They are part of
+link revision 1, which has not shipped; the frozen opening exchange states
+neither. The
 [operational limits](../../behaviour/monitor/operational-limits.md) own the
 configured values.
 
@@ -349,7 +450,13 @@ way to add a record without a new link revision. Link revision 1 publishes
 none.
 
 Link capabilities are separate from the client library's capabilities, which
-[Stream opened](stream-opened.md) passes through for each session.
+[Stream opened](stream-opened.md) passes through for each session. A
+client interface family travels as that interface's own records, so it needs
+no link capability: the planned
+[`annotations-v1`](../monitor-client/event-annotations.md) family joined link
+revision 1 in place, before any release, as the Set annotations
+[request](request.md) `0x4c` and the Annotations [event](event.md) `0x90`
+([#616](https://github.com/jackgeek/climon2/issues/616)).
 
 ## Owning decisions
 
@@ -357,6 +464,7 @@ Link capabilities are separate from the client library's capabilities, which
 |---|---|
 | The relay is a client of its own daemons; the link carries client interface records | [ADR 0009](../../../adr/0009-relay-terminates-daemon-wire.md) |
 | Frozen link revisions and the opening exchange | [ADR 0010](../../../adr/0010-frozen-link-revisions-and-opening-exchange.md) |
+| The hybrid pinned-key handshake, and climon2's own handshake code | [ADR 0016](../../../adr/0016-hybrid-link-handshake.md) |
 | Threat model | [#192](https://github.com/jackgeek/climon2/issues/192) |
 | Pairing ceremony | [#193](https://github.com/jackgeek/climon2/issues/193) |
 | Advertisement and session streams | [#195](https://github.com/jackgeek/climon2/issues/195) |
@@ -366,3 +474,4 @@ Link capabilities are separate from the client library's capabilities, which
 | Limits | [#412](https://github.com/jackgeek/climon2/issues/412) |
 | Keepalive and redial | [#477](https://github.com/jackgeek/climon2/issues/477) |
 | Bytes, records and layouts | [#480](https://github.com/jackgeek/climon2/issues/480) |
+| Annotations across a link | [#616](https://github.com/jackgeek/climon2/issues/616) |

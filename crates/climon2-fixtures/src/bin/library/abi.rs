@@ -265,7 +265,9 @@ fn response(response: &native::Response) -> Value {
                 "restoration_id": authority.restoration_id,
             })
         }
-        native::ACKNOWLEDGEMENT => json!({ "changed": unsafe { response.result.changed } }),
+        native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT => {
+            json!({ "changed": unsafe { response.result.changed } })
+        }
         native::FOCUS_RESULT | native::VIEWING_RESULT => {
             let flag = unsafe { response.result.flag };
             json!({
@@ -464,6 +466,15 @@ pub fn record(record: &Record) -> Value {
                 "kind": clipboard.kind,
                 "reserved": clipboard.reserved,
                 "bytes": binary(clipboard.bytes),
+            });
+        }
+        native::ANNOTATIONS => {
+            let annotations = unsafe { record.data.annotations };
+            value["annotations"] = json!({
+                "color": annotations.color,
+                "reserved": annotations.reserved,
+                "name": optional_text(annotations.name),
+                "note": optional_text(annotations.note),
             });
         }
         _ => {

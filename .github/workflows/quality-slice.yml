@@ -1,21 +1,7 @@
 name: Full mutation slice
 
-# One slice of the rolling full mutation pass (#452,
-# docs/for-humans/quality-runners.md), called by quality-full.yml once per
-# slice, one slice at a time.
-#
-# Hosted jobs first wait, for up to 20 hours, until no quality.yml run and no
-# older full mutation run is queued or in progress, and main's own quality.yml
-# run for the pushed commit has appeared; only then is a machine's job
-# requested, so a slice never sits in a machine's queue ahead of a gate, nor for
-# GitHub's 24-hour queue limit. If they stay busy, the slice is skipped and
-# reported, and its files wait for their next turn. A slice whose set-up or
-# pass fails or times out still ends its job green: its findings go to one
-# tracking issue.
-#
-# Every job that needs another states its own status check, since GitHub's
-# implied success() fails whenever a job it needs was skipped, as the later
-# waits usually are.
+# The scheduler admitted this slice and pinned the main commit. Report even
+# when a platform failed or was disabled, keeping unfinished slices due.
 on:
   workflow_call:
     inputs:
@@ -23,11 +9,10 @@ on:
         description: "The slice to mutate, 0 to 9"
         required: true
         type: string
-      gate:
-        description: "The commit whose own quality.yml run must appear first, if any"
-        required: false
+      sha:
+        description: "The exact main commit selected by the scheduler"
+        required: true
         type: string
-        default: ""
 
 # Explicitly bash, so each step runs with pipefail, and a failed pass piped
 # through tee keeps its exit status.
@@ -40,124 +25,10 @@ env:
   SLICE: ${{ inputs.slice }}
 
 jobs:
-  # A hosted job runs for at most 6 hours, so four in turn wait up to 5 hours
-  # each, 20 hours in all; each runs only while the one before saw busy gates.
-  wait1:
-    name: Wait for idle quality gates (1 of 4)
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 330
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      idle: ${{ steps.wait.outputs.idle }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: wait
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: ${{ inputs.gate }}
-        run: python3 tools/quality-full-run.py wait --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --gate "$GATE"
-
-  wait2:
-    name: Wait for idle quality gates (2 of 4)
-    needs: wait1
-    if: >-
-      !cancelled()
-      && github.ref == 'refs/heads/main'
-      && needs.wait1.result == 'success'
-      && needs.wait1.outputs.idle == 'false'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 330
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      idle: ${{ steps.wait.outputs.idle }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: wait
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: ${{ inputs.gate }}
-        run: python3 tools/quality-full-run.py wait --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --gate "$GATE"
-
-  wait3:
-    name: Wait for idle quality gates (3 of 4)
-    needs: wait2
-    if: >-
-      !cancelled()
-      && github.ref == 'refs/heads/main'
-      && needs.wait2.result == 'success'
-      && needs.wait2.outputs.idle == 'false'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 330
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      idle: ${{ steps.wait.outputs.idle }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: wait
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: ${{ inputs.gate }}
-        run: python3 tools/quality-full-run.py wait --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --gate "$GATE"
-
-  wait4:
-    name: Wait for idle quality gates (4 of 4)
-    needs: wait3
-    if: >-
-      !cancelled()
-      && github.ref == 'refs/heads/main'
-      && needs.wait3.result == 'success'
-      && needs.wait3.outputs.idle == 'false'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 330
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      idle: ${{ steps.wait.outputs.idle }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: wait
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GATE: ${{ inputs.gate }}
-        run: python3 tools/quality-full-run.py wait --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --gate "$GATE"
-
-  # Whether a wait saw idle gates (idle), all of them saw busy ones (busy), or a
-  # wait job failed (failed). Only idle starts the machines' jobs.
-  start:
-    name: Start the slice once the gates are idle
-    needs: [wait1, wait2, wait3, wait4]
-    if: >-
-      !cancelled()
-      && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      state: ${{ steps.start.outputs.state }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: start
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: python3 tools/quality-full-run.py start --needs "$NEEDS"
-
   linux:
     name: Linux full mutation / own hardware
-    needs: start
     if: >-
-      !cancelled()
-      && github.ref == 'refs/heads/main'
-      && needs.start.result == 'success'
-      && needs.start.outputs.state == 'idle'
+      github.ref == 'refs/heads/main'
       && contains(vars.CLIMON2_OWN_RUNNERS, 'linux')
     runs-on: [self-hosted, Linux, X64, climon2-quality]
     permissions:
@@ -182,6 +53,7 @@ jobs:
         uses: actions/checkout@v4
         continue-on-error: true
         with:
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
           clean: false
       - id: toolchain
@@ -195,6 +67,11 @@ jobs:
         name: Remove leftover mutation workers
         continue-on-error: true
         run: rm -rf target/mutation-workers
+      # As quality.yml's Linux gate: what killed tests and cancelled passes
+      # left in /tmp, a tmpfs on this machine, goes (#978).
+      - name: Clear stale test directories
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
       - id: tools
         name: Set up pinned quality tools
         continue-on-error: true
@@ -219,6 +96,10 @@ jobs:
           echo "$status" > "$RUNNER_TEMP/full-run/status"
           echo "- Linux slice $SLICE on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Clear the pass's test directories
+        if: always()
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
       - name: Upload the pass's log
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -230,12 +111,8 @@ jobs:
 
   windows:
     name: Windows-only full mutation / own hardware
-    needs: start
     if: >-
-      !cancelled()
-      && github.ref == 'refs/heads/main'
-      && needs.start.result == 'success'
-      && needs.start.outputs.state == 'idle'
+      github.ref == 'refs/heads/main'
       && contains(vars.CLIMON2_OWN_RUNNERS, 'windows')
     runs-on: [self-hosted, Windows, X64, climon2-quality]
     permissions:
@@ -256,6 +133,7 @@ jobs:
         uses: actions/checkout@v4
         continue-on-error: true
         with:
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
           clean: false
       - id: toolchain
@@ -266,6 +144,11 @@ jobs:
         name: Remove leftover mutation workers
         continue-on-error: true
         run: rm -rf target/mutation-workers
+      # As quality.yml's gates: what killed tests and cancelled passes left in
+      # the runner account's temporary folders goes (#978).
+      - name: Clear stale test directories
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
       - id: tools
         name: Set up pinned quality tools
         continue-on-error: true
@@ -287,6 +170,10 @@ jobs:
           echo "$status" > "$RUNNER_TEMP/full-run/status"
           echo "- Windows slice $SLICE on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Clear the pass's test directories
+        if: always()
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
       - name: Upload the pass's log
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -298,12 +185,8 @@ jobs:
 
   macos:
     name: macOS-only full mutation / own hardware
-    needs: start
     if: >-
-      !cancelled()
-      && github.ref == 'refs/heads/main'
-      && needs.start.result == 'success'
-      && needs.start.outputs.state == 'idle'
+      github.ref == 'refs/heads/main'
       && contains(vars.CLIMON2_OWN_RUNNERS, 'macos')
     runs-on: [self-hosted, macOS, X64, climon2-quality]
     permissions:
@@ -321,6 +204,7 @@ jobs:
         uses: actions/checkout@v4
         continue-on-error: true
         with:
+          ref: ${{ inputs.sha }}
           fetch-depth: 0
           clean: false
       - id: toolchain
@@ -338,6 +222,11 @@ jobs:
         name: Remove leftover mutation workers
         continue-on-error: true
         run: rm -rf target/mutation-workers
+      # As quality.yml's gates: what killed tests and cancelled passes left in
+      # the runner account's temporary folders goes (#978).
+      - name: Clear stale test directories
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
       - id: tools
         name: Set up pinned quality tools
         continue-on-error: true
@@ -365,6 +254,10 @@ jobs:
           echo "$status" > "$RUNNER_TEMP/full-run/status"
           echo "- macOS slice $SLICE on $(hostname), $(sw_vers -productVersion) $(uname -m): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: Clear the pass's test directories
+        if: always()
+        continue-on-error: true
+        run: cargo xtask clear-test-tmp
       - name: Upload the pass's log
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -376,30 +269,27 @@ jobs:
 
   report:
     name: Report the slice's findings
-    needs: [start, linux, windows, macos]
+    needs: [linux, windows, macos]
     if: >-
       !cancelled()
       && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # No concurrency group, so no report is ever cancelled or replaced (#457).
-    # Each slice owns one comment on the tracking issue, so reports of different
-    # slices never rewrite the same text, and a later report of a slice simply
-    # rewrites its comment.
     permissions:
       contents: read
       issues: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           pattern: full-run-*-${{ inputs.slice }}
           path: ${{ runner.temp }}/full-run
-      # A failed start job, or one that left no state, counts as a failed wait.
       - env:
           GH_TOKEN: ${{ github.token }}
-          GATES: ${{ needs.start.result == 'success' && needs.start.outputs.state || 'failed' }}
+          SHA: ${{ inputs.sha }}
           OWN_RUNNERS: ${{ vars.CLIMON2_OWN_RUNNERS }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 tools/quality-full-run.py report --repo "$GITHUB_REPOSITORY" --slices "[\"$SLICE\"]" --gates "$GATES" --own-runners "$OWN_RUNNERS" --date "$(date -u +%Y-%m-%d)" --logs "$RUNNER_TEMP/full-run" --run-url "$RUN_URL" --sha "$GITHUB_SHA"
+        run: python3 tools/quality-full-run.py report --repo "$GITHUB_REPOSITORY" --slices "[\"$SLICE\"]" --own-runners "$OWN_RUNNERS" --date "$(date -u +%Y-%m-%d)" --logs "$RUNNER_TEMP/full-run" --run-url "$RUN_URL" --sha "$SHA"

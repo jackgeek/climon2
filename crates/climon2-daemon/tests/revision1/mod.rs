@@ -2,6 +2,7 @@
 //! the real daemon binary, the Contract layer of spec #73's Testing Decisions.
 //! Peers encode and decode with `climon2-core`'s codec, which has its own
 //! tests; expectations are written out by hand from the wire reference.
+mod annotations;
 mod clipboard;
 mod ending;
 mod interactive;
@@ -27,7 +28,7 @@ use climon2_core::{
 };
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     num::NonZeroU32,
     os::unix::net::UnixStream,
     time::{Duration, Instant},
@@ -58,13 +59,13 @@ fn request(stream: &mut UnixStream, record: &impl ControlRecord) {
 }
 
 /// The next frame the daemon sent, with its exact type and body.
-fn frame(stream: &mut UnixStream) -> Frame {
+fn frame(stream: &mut impl Read) -> Frame {
     wire::read_frame(stream, limit())
         .unwrap()
         .expect("a frame before the daemon closed the connection")
 }
 
-fn message(stream: &mut UnixStream) -> ServerMessage {
+fn message(stream: &mut impl Read) -> ServerMessage {
     ServerMessage::from_frame(&frame(stream)).unwrap()
 }
 
@@ -211,7 +212,8 @@ fn clock_file(session: &Session) -> std::path::PathBuf {
 /// Starts a session whose status detector reads the `test-hooks`
 /// controllable clock, set to [`T0`]. Time stands still until the test
 /// [`advance`]s it, so no sample is taken and no deadline passes unless a
-/// test says so; every other daemon deadline stays real.
+/// test says so. The five-second initial attach window reads it too;
+/// every other daemon deadline stays real.
 fn clocked(mode: &str) -> Session {
     clocked_with(mode, |_| {})
 }

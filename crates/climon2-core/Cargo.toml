@@ -14,6 +14,12 @@ time.workspace = true
 uuid.workspace = true
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "time"] }
+toml = "1.2.3"
+serde_path_to_error = "0.1.20"
+# The nearest setting to a misspelt path, for `c2 config` (#1055).
+strsim = "0.11.1"
+# Byte spans of a setting in config.toml, for `c2 config set` (#1058). Read only.
+toml_edit = "0.25.21"
 
 [lints]
 workspace = true

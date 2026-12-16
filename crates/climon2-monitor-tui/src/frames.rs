@@ -26,6 +26,12 @@ impl Frames {
             .is_none_or(|last| now.saturating_duration_since(last) >= self.interval)
     }
 
+    /// Whether drawing a frame from `started` to `ended` took longer than
+    /// the frame interval: fades are then skipped (#911).
+    pub(crate) fn overran(&self, started: Instant, ended: Instant) -> bool {
+        ended.saturating_duration_since(started) > self.interval
+    }
+
     /// A frame was painted at `now`.
     pub(crate) fn painted(&mut self, now: Instant) {
         self.last = Some(now);
@@ -36,10 +42,12 @@ impl Frames {
 mod tests {
     use super::*;
 
-    /// LIM-06 (pure supplement, render cadence): the first frame is due at
-    /// once; at 30 fps the next only 33,333,333 ns after the last painted,
-    /// not a nanosecond sooner, however often it is asked; at 1 and 120 fps
-    /// the interval is one second and 8,333,333 ns.
+    /// LIM-06 (pure supplement, render cadence) and #860's Measure case
+    /// (#911): the first frame is due at once; at 30 fps the next only
+    /// 33,333,333 ns after the last painted, not a nanosecond sooner,
+    /// however often it is asked; at 1 and 120 fps the interval is one
+    /// second and 8,333,333 ns. A frame drawn in longer than the interval
+    /// overran.
     #[test]
     fn frames_are_due_at_most_once_per_frame_interval() {
         let start = Instant::now();
@@ -55,6 +63,11 @@ mod tests {
             frames.painted(start + interval);
             assert!(!frames.due(start + 2 * interval - nanosecond));
             assert!(frames.due(start + 2 * interval));
+            // #860's Measure case (#911): a frame drawn in more than the
+            // interval overran; one drawn in exactly that time did not.
+            assert!(!frames.overran(start, start + interval));
+            assert!(frames.overran(start, start + interval + nanosecond));
+            assert!(!frames.overran(start + interval, start));
         }
     }
 

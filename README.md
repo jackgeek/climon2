@@ -79,9 +79,11 @@ c2 relay                              # on the server: press p for a PIN
 c2 monitor pair buildbox.lan:7222     # here: type the PIN when asked
 ```
 
-By default a relay listens only on its own machine (`127.0.0.1:7222`), so you
-choose an address the other machine can reach with `c2 relay --listen
-<ip>:<port>`; on Windows the relay warns you when a firewall may block that
+At first a relay listens only on its own machine (`127.0.0.1:7222`), so you
+choose addresses the other machine can reach with `c2 relay --listen
+<ip>:<port>`, once per address, such as `c2 r -l 0.0.0.0:7222 -l [::]:7222`
+for IPv4 and IPv6. Later relays listen there again until you choose
+otherwise. On Windows the relay warns you when a firewall may block an
 address. Each remote session shows in the session list with its machine's
 name in its own column, and you control it as you do a local one. A copy a
 remote session makes is offered through Ctrl+] then `c`, and its toast names
@@ -110,9 +112,12 @@ You can also use one session at a time, in any terminal:
 | `c2 list` | `c2 l` | List running sessions |
 | `c2 kill <id>` | `c2 k` | End a session |
 | `c2 monitor` | `c2 m` | Open the monitor |
-| `c2 relay [--listen <ip>:<port>]` | `c2 r -l` | Offer this machine's sessions to a monitor on another machine |
+| `c2 relay [--listen <ip>:<port>]...` | `c2 r -l` | Offer this machine's sessions to a monitor on another machine |
 | `c2 home` | `c2 h` | Show the climon2 home and the computer that owns it |
 | `c2 home release [--force]` | `c2 h release -f` | Let another computer claim the climon2 home |
+| `c2 config [--defaults \| --changed] [<path>]` | `c2 c -d` | Show every setting: your value, its default and what it does |
+| `c2 config set <path> <value>` | `c2 c set` | Set one setting in `config.toml`, keeping the rest of the file as you wrote it |
+| `c2 config unset <path>` | `c2 c unset` | Remove one setting from `config.toml`, so its default applies |
 
 Every option has a one-letter short form, such as `-k` for `--keep`. Run
 `c2 -h` for the full list, or `c2 -h <command>` for one command's.

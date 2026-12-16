@@ -12,10 +12,12 @@ use crate::{
     counted::Hub,
     dashboard::Over,
     desk::Live,
+    fit::fitted,
     keys, moments, panes, upgrade,
 };
 use climon2_core::{pairing::HubMonitor, protocol::TerminalSize};
 use climon2_link::Revisions;
+use climon2_platform::terminal::ScreenOutput;
 use ratatui::{
     Terminal, TerminalOptions, Viewport,
     backend::CrosstermBackend,
@@ -25,13 +27,13 @@ use ratatui::{
     text::Line,
     widgets::Widget,
 };
-use std::{fs::File, io, net::SocketAddr};
+use std::{io, net::SocketAddr};
 
 /// What the screen shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct View {
-    /// The address the listener is bound to.
-    pub(crate) address: SocketAddr,
+    /// The address each listener is bound to, in the order given.
+    pub(crate) addresses: Vec<SocketAddr>,
     /// The link invitation, while it is live.
     pub(crate) invitation: Option<Live>,
     /// The relay's links.
@@ -113,7 +115,7 @@ fn idle(view: &View) -> (String, Color, String) {
     let firewall = ["", " · Windows Defender Firewall may block it"][usize::from(view.firewall)];
     let detail = format!(
         " {open}{}{firewall} · {count} hub monitor{plural} remembered",
-        view.address
+        crate::start::listed(&view.addresses)
     );
     (state.to_owned(), colour, detail)
 }
@@ -161,25 +163,29 @@ fn detail(linked: &Hub, wall: u64) -> String {
 /// relay listens on for the hub monitor's redial (RT7).
 fn dropped(lost: &Lost, view: &View) -> String {
     let ago = moments::span(view.wall.saturating_sub(lost.since));
-    format!(" Dropped {ago} ago · {}", view.address)
+    format!(
+        " Dropped {ago} ago · {}",
+        crate::start::listed(&view.addresses)
+    )
 }
 
 /// Draws `view` over the whole of `area`: the status bar on the top row,
 /// the detail under it, the key bar on the last row, which nothing else
 /// covers, and the panes and any box between. A terminal of one row shows
-/// the status bar.
+/// the status bar. A row wider than the terminal ends in `…` (RT15).
 pub(crate) fn render(view: &View, area: Rect, buffer: &mut Buffer) {
     let (state, colour, detail) = status(view);
     let bar = Style::new().fg(Color::Black).bg(colour);
     let row = |offset: u16, height: u16| Rect::new(area.x, area.y + offset, area.width, height);
     let body = row(1, area.height.saturating_sub(2));
     let panes = row(2, body.height.saturating_sub(1));
-    Line::styled(state, bar).render(row(0, 1).intersection(area), buffer);
-    Line::raw(detail).render(row(1, 1).intersection(body), buffer);
+    let fit = |text| fitted(text, area.width);
+    Line::styled(fit(&state), bar).render(row(0, 1).intersection(area), buffer);
+    Line::raw(fit(&detail)).render(row(1, 1).intersection(body), buffer);
     panes::render(view, panes, buffer);
     boxes::render(view, panes, buffer);
     if area.height > 1 {
-        let keys = keys::bar(&view.links.state);
+        let keys = fit(keys::bar(&view.links.state));
         Line::raw(keys).render(row(area.height - 1, 1), buffer);
     }
 }
@@ -189,12 +195,12 @@ fn area(size: TerminalSize) -> Rect {
 }
 
 /// The relay's screen on its terminal's output.
-pub(crate) struct Screen(Terminal<CrosstermBackend<File>>);
+pub(crate) struct Screen(Terminal<CrosstermBackend<ScreenOutput>>);
 
 impl Screen {
     /// A screen of `size` on the process's terminal output, showing `view`.
     pub(crate) fn drawn(size: TerminalSize, view: &View) -> io::Result<Self> {
-        let backend = CrosstermBackend::new(climon2_platform::terminal::output()?);
+        let backend = CrosstermBackend::new(climon2_platform::terminal::screen_output()?);
         let options = TerminalOptions {
             viewport: Viewport::Fixed(area(size)),
         };
@@ -210,10 +216,13 @@ impl Screen {
             .map(|_| ())
     }
 
-    /// The terminal is `size` now: everything is drawn again.
+    /// The terminal is `size` now: everything is drawn again. Resizing
+    /// clears the screen and forgets what was drawn; `Terminal::clear` is
+    /// not called, as it asks the terminal where its cursor is and fails
+    /// when no answer comes within two seconds, as from a terminal that has
+    /// stopped reading (#1032).
     pub(crate) fn redraw(&mut self, size: TerminalSize, view: &View) -> io::Result<()> {
         self.0.resize(area(size))?;
-        self.0.clear()?;
         self.draw(view)
     }
 }
@@ -267,7 +276,7 @@ mod tests {
 
     fn view(state: State) -> View {
         View {
-            address: SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
+            addresses: vec![SocketAddr::from((Ipv4Addr::LOCALHOST, 7222))],
             invitation: None,
             links: Shown {
                 state,
@@ -299,8 +308,8 @@ mod tests {
                 " Listening",
                 " 127.0.0.1:7222 · 0 hub monitors remembered",
                 "┌ Sessions ──────────────────┐┌ Remembered hub monitors ───┐",
-                "│Not looking at sessions     ││None yet: p pairs a hub moni│",
-                "│while no hub monitor is link││                            │",
+                "│Not looking at sessions     ││None yet: p pairs a hub mon…│",
+                "│while no hub monitor is lin…││                            │",
                 "└────────────────────────────┘└────────────────────────────┘",
                 "┌ Events ──────────────────────────────────────────────────┐",
                 "│                                                          │",
@@ -534,14 +543,32 @@ mod tests {
     #[test]
     fn an_ipv6_address_is_shown_in_brackets_with_its_port() {
         let view = View {
-            address: SocketAddr::from((Ipv6Addr::LOCALHOST, 41000)),
+            addresses: vec![SocketAddr::from((Ipv6Addr::LOCALHOST, 41000))],
             ..view(State::Listening)
         };
         assert!(top(&view)[1].starts_with(" [::1]:41000 · "));
     }
 
+    /// A relay that listens on several addresses shows each, in order.
+    #[test]
+    fn every_address_listened_on_is_shown() {
+        let view = View {
+            addresses: vec![
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 7222)),
+                SocketAddr::from((Ipv6Addr::LOCALHOST, 7222)),
+            ],
+            ..view(State::Listening)
+        };
+        assert!(
+            top(&view)[1].starts_with(" 127.0.0.1:7222, [::1]:7222 · "),
+            "{:?}",
+            top(&view)
+        );
+    }
+
     /// A terminal of one row keeps the status bar; of two, the status bar
-    /// and the key bar, which nothing covers.
+    /// and the key bar, which nothing covers. A row wider than the
+    /// terminal ends in `…` (RT15, #1049).
     #[test]
     fn a_terminal_too_short_for_every_row_keeps_the_bars() {
         let listening = view(State::Listening);
@@ -554,10 +581,33 @@ mod tests {
             rows(&listening, 30, 3),
             [
                 " Listening",
-                " 127.0.0.1:7222 · 0 hub monito",
+                " 127.0.0.1:7222 · 0 hub monit…",
                 " p Pair  f Forget  s Stop"
             ]
         );
+        assert_eq!(rows(&listening, 9, 2), [" Listeni…", " p Pair …"]);
+    }
+
+    /// RT15 (#1049): a hub monitor's name of 64 bytes, the longest a name
+    /// may be, makes the status bar and the detail row wider than the
+    /// terminal: each ends in `…` in its last cell, and the status bar's
+    /// colour still fills the row.
+    #[test]
+    fn rt15_a_status_and_detail_wider_than_the_terminal_end_in_an_ellipsis() {
+        let name = "h".repeat(64);
+        let cut = Cut {
+            name: name.clone(),
+            at: NOON - 180,
+        };
+        let view = view(State::OnHold(Some(cut)));
+        let rows = rows(&view, 60, 10);
+        assert_eq!(rows[1], format!(" Cut {}…", "h".repeat(54)));
+        assert_eq!(rows[1].chars().count(), 60);
+        let linked = Linked { name, ..linked() };
+        let view = super::tests::view(State::Linked(linked.into(), Sessions::default()));
+        let rows = super::tests::rows(&view, 60, 10);
+        assert_eq!(rows[0], format!(" Linked with {}…", "h".repeat(46)));
+        assert_eq!(bar(&view), Color::Cyan);
     }
 
     /// RLY-05: a box the user opened is drawn over the panes.

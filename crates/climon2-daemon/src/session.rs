@@ -23,8 +23,8 @@ use climon2_core::{
     protocol::{Frame, HANGUP_GRACE, HelloReply, PROTOCOL_VERSION, PTY_DRAIN_CAP, TerminalSize},
     title::default_title,
     wire::{
-        Clipboard, CommandResult, Counter, GrantReason, Notification, Progress, RevocationReason,
-        Status,
+        Annotations, Clipboard, CommandResult, Counter, GrantReason, Notification, Progress,
+        RevocationReason, Status,
     },
 };
 use climon2_platform::{
@@ -79,10 +79,13 @@ struct Session<'a, C> {
     pty_writes: PtyWrites,
     paste: PasteTracker,
     command: Command,
-    initial_deadline: Instant,
+    /// The initial attach window's end, on the turn clock (`moment`), so a
+    /// `test-hooks` controllable clock moves it.
+    initial_deadline: Duration,
     finish_deadline: Option<Instant>,
     socket_freshness: SocketFreshness,
-    /// The status detector's clock, read once at the start of each turn.
+    /// The turn clock, read once at the start of each turn: the status
+    /// detector and the initial attach window go by it.
     clock: Box<dyn Clock>,
     /// This turn's clock reading.
     moment: Now,
@@ -92,6 +95,8 @@ struct Session<'a, C> {
     assembler: Assembler,
     /// The retained normalized progress.
     progress: Tracker,
+    /// The session's name, colour and note, held for its life (#607).
+    annotations: Annotations,
 }
 
 pub(crate) fn serve(
@@ -125,7 +130,7 @@ pub(crate) fn serve(
         pty_writes: PtyWrites::default(),
         paste: PasteTracker::default(),
         command: Command::Running,
-        initial_deadline: Instant::now() + INITIAL_TIMEOUT,
+        initial_deadline: moment.monotonic + INITIAL_TIMEOUT,
         finish_deadline: None,
         socket_freshness: SocketFreshness::new(&options.socket, Instant::now()),
         clock,
@@ -133,6 +138,7 @@ pub(crate) fn serve(
         status,
         assembler: Assembler::new(options.assembly),
         progress: Tracker::default(),
+        annotations: Annotations::default(),
     }
     .run();
     end_pty(pty, result)
@@ -404,7 +410,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.react(|control| control.apply_pending())?;
         self.observe_command(now)?;
         self.end_hangup(now)?;
-        self.initial_deadline(now)
+        self.initial_deadline()
     }
 
     /// A hang-up the daemon cannot confirm keeps only what it already knew.
@@ -461,8 +467,8 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         Ok(())
     }
 
-    fn initial_deadline(&mut self, now: Instant) -> io::Result<()> {
-        if self.running() && super::passed(self.initial_deadline, now) {
+    fn initial_deadline(&mut self) -> io::Result<()> {
+        if self.running() && self.moment.monotonic >= self.initial_deadline {
             return self.react(|control| control.initial_deadline());
         }
         Ok(())
@@ -725,7 +731,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         if self.command.hangs_up_when_drained() {
             return self.hang_up(now);
         }
-        if self.awaiting(now) {
+        if self.awaiting() {
             return Ok(());
         }
         self.end_command(CommandEnd::Confirmed(result))
@@ -746,15 +752,15 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.command.drained(now)
     }
 
-    fn awaiting(&self, now: Instant) -> bool {
-        self.starting(now) || self.awaiting_ready()
+    fn awaiting(&self) -> bool {
+        self.starting() || self.awaiting_ready()
     }
 
-    fn starting(&self, now: Instant) -> bool {
+    fn starting(&self) -> bool {
         holds_exit(
             self.control.snapshot().lifecycle,
             self.initial_deadline,
-            now,
+            self.moment.monotonic,
         )
     }
 
@@ -1096,8 +1102,8 @@ fn flush_deadline(finishing: Instant) -> Instant {
 /// Only a session still awaiting its initial attachment keeps an early command exit for
 /// that attachment, and only until its initial deadline. A kept session is never
 /// `Starting`, so it never holds one.
-fn holds_exit(lifecycle: Lifecycle, initial_deadline: Instant, now: Instant) -> bool {
-    lifecycle == Lifecycle::Starting && !super::passed(initial_deadline, now)
+fn holds_exit(lifecycle: Lifecycle, initial_deadline: Duration, now: Duration) -> bool {
+    lifecycle == Lifecycle::Starting && now < initial_deadline
 }
 
 #[cfg(test)]
@@ -1112,7 +1118,7 @@ mod tests {
     /// window closes; a kept session, `detached` from startup, never holds it.
     #[test]
     fn only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline() {
-        let now = Instant::now();
+        let now = Duration::from_secs(1);
         let later = now + Duration::from_secs(5);
         let unattached = |lifetime| {
             Control::new(TerminalSize { cols: 80, rows: 24 }, lifetime)

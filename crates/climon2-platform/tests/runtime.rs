@@ -12,7 +12,7 @@ use std::{
 fn directory() -> tempfile::TempDir {
     tempfile::Builder::new()
         .prefix(".rt")
-        .tempdir_in("/tmp")
+        .tempdir_in(runtime::temp_root())
         .unwrap()
 }
 

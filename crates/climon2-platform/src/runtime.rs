@@ -58,6 +58,21 @@ impl RuntimeDirectory {
     }
 }
 
+/// Names the directory a test run keeps its temporary files in, which the
+/// harness removes when the run ends however its tests ended (#978). Only a
+/// test build reads it.
+pub const TEST_TMP: &str = "CLIMON2_TEST_TMP";
+
+/// The directory `given`, [`TEST_TMP`]'s value, names when it is absolute,
+/// else `/tmp`.
+#[cfg(all(feature = "test-hooks", unix))]
+fn test_temp_root(given: Option<std::ffi::OsString>) -> PathBuf {
+    given
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+}
+
 /// A socket path the platform's budget admits, checked before binding.
 fn within_budget(path: &Path) -> io::Result<()> {
     if path.as_os_str().as_encoded_bytes().len() > native::SOCKET_PATH_MAX {
@@ -94,9 +109,23 @@ mod unix {
     /// The conservative socket-path budget on both Unix platforms.
     pub(super) const SOCKET_PATH_MAX: usize = 103;
 
-    /// `/tmp` and the effective uid, which names the directory.
+    /// [`temp_root`] and the effective uid, which names the directory.
     pub(super) fn runtime_root() -> io::Result<(PathBuf, Option<u32>)> {
-        Ok((PathBuf::from("/tmp"), Some(crate::peer::effective_uid())))
+        Ok((temp_root(), Some(crate::peer::effective_uid())))
+    }
+
+    /// `/tmp`: short, so every socket path in it fits.
+    #[cfg(not(feature = "test-hooks"))]
+    fn temp_root() -> PathBuf {
+        PathBuf::from("/tmp")
+    }
+
+    /// In a test build, the test run's own directory where the harness names
+    /// one in [`TEST_TMP`](super::TEST_TMP), so a killed test's runtime
+    /// directory goes when the run's does (#978); else `/tmp`.
+    #[cfg(feature = "test-hooks")]
+    pub fn temp_root() -> PathBuf {
+        super::test_temp_root(std::env::var_os(super::TEST_TMP))
     }
 
     pub fn validate_stale_socket(path: &Path) -> io::Result<()> {
@@ -135,5 +164,24 @@ mod unix {
         fn drop(&mut self) {
             unsafe { libc::umask(self.0) };
         }
+    }
+}
+
+#[cfg(all(test, feature = "test-hooks", unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_run_keeps_its_runtime_directories_in_the_directory_it_names() {
+        assert_eq!(
+            test_temp_root(Some("/tmp/c2-run".into())),
+            Path::new("/tmp/c2-run")
+        );
+    }
+
+    #[test]
+    fn without_an_absolute_test_directory_the_root_is_tmp() {
+        assert_eq!(test_temp_root(None), Path::new("/tmp"));
+        assert_eq!(test_temp_root(Some("relative".into())), Path::new("/tmp"));
     }
 }

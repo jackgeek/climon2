@@ -1,29 +1,33 @@
-//! Where the terminal interface shows the monitor library's toasts (spec
-//! #73, "Presentation (Toasts)"; #115): pure. One toast shows at a time,
-//! yellow, bottom-right in a four-row lane below the selector, its border
-//! drawn clockwise, its label held, faded, and its border erased clockwise.
-//! The library keeps the queue, the ledger and the timing; placement,
-//! hit-testing and drawing are this interface's (ADR 0011). A toast
-//! covering the selected session's canvas stops it counting as viewed, and
-//! prefix+j and Enter dismiss a toast covering their target (owner decision
-//! on #114): the library asks this module whether it does.
-use crate::mouse::{Gesture, Mouse};
+//! Where and how the terminal interface shows the monitor library's toasts
+//! (docs/for-humans/behaviour/monitor/toasts.md; #859): pure. One toast
+//! shows at a time, at one of nine spots in the session's viewport kept a
+//! margin from its edges and clear of the elements no toast covers, its
+//! border in its kind's colour drawn clockwise, its text held, faded, and
+//! its border erased clockwise. The library keeps the queue, the ledger and
+//! the timing; placement, hit-testing and drawing are this interface's (ADR
+//! 0011). A toast covering the selected session's canvas stops it counting
+//! as viewed, and the attention jump and Enter dismiss a toast covering
+//! their target (owner decision on #114): the library asks this module
+//! whether it does.
+use crate::{
+    mouse::{Gesture, Mouse},
+    theme::{self, Colours, Theme},
+};
+use climon2_core::config::tui::{Horizontal, ToastColors, ToastSettings, Vertical};
 use climon2_monitor::{
-    toast::{DRAW, ERASE, Schedule, Text, Toast, Toasts},
+    SessionState,
+    toast::{Kind, Showing, Text, Toast},
     truncate,
 };
 use ratatui::{
     buffer::Buffer,
     layout::{Position, Rect},
-    style::{Color, Modifier, Style},
+    style::{Color, Style},
 };
 use std::{ops::Range, time::Duration};
 use unicode_width::UnicodeWidthStr;
 
-/// The rows reserved for toasts below the selector (owner decision on
-/// #115): the selector's area shrinks by them.
-pub(crate) const LANE: u16 = 4;
-/// A toast is at most this percentage of the host's width.
+/// A toast is at most this percentage of the viewport's width.
 const WIDTH_PERCENT: u16 = 40;
 /// The border and one blank cell on each side of the text.
 const PADDING: u16 = 4;
@@ -52,45 +56,140 @@ impl Taken {
     /// dismisses it, and nothing else asks anything.
     pub(crate) fn asks(self) -> Option<climon2_monitor::Look> {
         match self {
-            Self::Dismissing => Some(climon2_monitor::Look::Dismiss),
+            Self::Dismissing => Some(climon2_monitor::Look::Toast(
+                climon2_monitor::Toasting::Dismiss,
+            )),
             Self::No | Self::Kept => None,
         }
     }
 }
 
-/// Where `toast` shows in `area`: flush with its bottom-right corner,
-/// three rows high, or four with a hint, as wide as its widest line and
-/// padding, but at most [`WIDTH_PERCENT`] of the host's width. None when
-/// it has no room for one cell of text.
-pub(crate) fn place(toast: &Toast, area: Rect) -> Option<Rect> {
-    let lines = std::iter::once(&toast.label).chain(&toast.hint);
-    let widest = lines.map(|line| line.width()).max().unwrap_or_default();
+/// What a toast says: its line, and the line under it a copy too large to
+/// offer has (toasts.md, "What a toast says").
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Lines {
+    pub(crate) first: String,
+    pub(crate) second: Option<String>,
+}
+
+/// What `toast` says: an attention or final outcome toast names its
+/// session `name • label` while it has a `name` (#861), after its
+/// `machine`, while that is remote, and `: `; every other toast says its
+/// own text.
+pub(crate) fn lines(toast: &Toast, (machine, name): (Option<&str>, Option<&str>)) -> Lines {
+    let news = matches!(toast.kind, Kind::Attention | Kind::Failed | Kind::Succeeded);
+    let label = match name.filter(|_| news) {
+        Some(name) => format!("{name} \u{2022} {}", toast.label),
+        None => toast.label.clone(),
+    };
+    let first = match machine.filter(|_| news) {
+        Some(machine) => format!("{machine}: {label}"),
+        None => label,
+    };
+    Lines {
+        first,
+        second: toast.detail.clone(),
+    }
+}
+
+/// Where a toast may go: the session's `viewport`, the spot and margin the
+/// settings name, and the cells it must keep `clear` of.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Room<'a> {
+    pub(crate) viewport: Rect,
+    pub(crate) settings: ToastSettings,
+    pub(crate) clear: &'a [Rect],
+}
+
+/// Where a toast saying `lines` shows in `room` (toasts.md, "Placement"):
+/// as wide as its widest line and padding, at most [`WIDTH_PERCENT`] of
+/// the viewport, three rows high, or four with a second line, at its spot
+/// with its margin, the margin shrinking where the viewport is short of
+/// it. A spot over a cell it keeps clear of moves one row at a time away
+/// from its edge: a bottom spot up, a top spot down, a centre spot down
+/// and then up. None without room for one cell of text, or with no clear
+/// spot.
+pub(crate) fn place(lines: &Lines, room: Room<'_>) -> Option<Rect> {
+    let viewport = room.viewport;
+    let (width, height) = size(lines, viewport);
+    if width <= PADDING || viewport.height < height {
+        return None;
+    }
+    let (vertical, horizontal) = room.settings.position;
+    let x = viewport.x
+        + spot(
+            [Horizontal::Left, Horizontal::Middle, Horizontal::Right]
+                .iter()
+                .position(|at| *at == horizontal),
+            viewport.width - width,
+            room.settings.margin_columns,
+        );
+    let rows = viewport.height - height;
+    let at = [Vertical::Top, Vertical::Center, Vertical::Bottom]
+        .iter()
+        .position(|at| *at == vertical);
+    let y = spot(at, rows, room.settings.margin_rows);
+    let clear = |y: &u16| {
+        let rect = Rect::new(x, viewport.y + y, width, height);
+        !room.clear.iter().any(|kept| kept.intersects(rect))
+    };
+    let found = clear_row(vertical, (y, rows), clear);
+    found.map(|y| Rect::new(x, viewport.y + y, width, height))
+}
+
+/// The first row from `y` within `0..=rows` where the toast is `clear`,
+/// moving away from its edge: down from the top, up from the bottom, and
+/// from the middle down, then up.
+fn clear_row(
+    vertical: Vertical,
+    (y, rows): (u16, u16),
+    clear: impl Fn(&u16) -> bool,
+) -> Option<u16> {
+    match vertical {
+        Vertical::Top => (y..=rows).find(clear),
+        Vertical::Bottom => (0..=y).rev().find(clear),
+        Vertical::Center => (y..=rows).chain((0..y).rev()).find(clear),
+    }
+}
+
+/// The width and height of a toast saying `lines` in `viewport`: the
+/// widest line and its padding, at most 40% of the viewport wide.
+fn size(lines: &Lines, viewport: Rect) -> (u16, u16) {
+    let widest = std::iter::once(&lines.first).chain(&lines.second);
+    let widest = widest.map(|line| line.width()).max().unwrap_or_default();
     let widest = u16::try_from(widest).unwrap_or(u16::MAX);
     let width = widest
         .saturating_add(PADDING)
-        .min(area.width * WIDTH_PERCENT / 100);
-    let height = 3 + u16::from(toast.hint.is_some());
-    let fits = width > PADDING && area.height >= height;
-    fits.then(|| Rect::new(area.right() - width, area.bottom() - height, width, height))
+        .min(viewport.width * WIDTH_PERCENT / 100);
+    (width, 3 + u16::from(lines.second.is_some()))
 }
 
-/// Whether `toast`, placed in `area`, covers any cell of `canvas` there.
-pub(crate) fn covers(toast: &Toast, canvas: Rect, area: Rect) -> bool {
-    place(toast, area).is_some_and(|rect| rect.intersects(canvas.intersection(area)))
+/// The offset from the start of a line with `leftover` cells beside the
+/// toast, for the near edge (`Some(0)`), the middle, where an odd cell goes
+/// after it, or the far edge: `margin` from an edge, or as much of it as
+/// is left over.
+fn spot(at: Option<usize>, leftover: u16, margin: u16) -> u16 {
+    let margin = margin.min(leftover);
+    match at {
+        Some(0) => margin,
+        Some(1) => leftover / 2,
+        _ => leftover - margin,
+    }
 }
 
-/// Whether the host cell `column`, `row` (from 0) is on `toast` in `area`.
-fn hit(toast: &Toast, (column, row): (u16, u16), area: Rect) -> bool {
-    place(toast, area).is_some_and(|rect| rect.contains(Position::new(column, row)))
+/// Whether a toast at `rect` covers any cell of `canvas`.
+pub(crate) fn covers(rect: Option<Rect>, canvas: Rect) -> bool {
+    rect.is_some_and(|rect| rect.intersects(canvas))
 }
 
-/// What the `shown` toast does with `mouse` (spec #73, "Modals and
-/// mouse"): it takes a report outside any gesture (`idle`) that lands on
-/// it, so a toast never takes a gesture begun before it appeared. A click
-/// it takes only dismisses it.
-pub(crate) fn take(shown: Option<&Toast>, mouse: Mouse, idle: bool, area: Rect) -> Taken {
-    let taken = idle && shown.is_some_and(|toast| hit(toast, mouse.host_cell(), area));
-    match (taken, mouse.gesture()) {
+/// What the toast drawn at `rect` does with `mouse` (spec #73, "Modals
+/// and mouse"): it takes a report outside any gesture (`idle`) that lands
+/// on it, so a toast never takes a gesture begun before it appeared. A
+/// click it takes only dismisses it.
+pub(crate) fn take(rect: Option<Rect>, mouse: Mouse, idle: bool) -> Taken {
+    let (column, row) = mouse.host_cell();
+    let on = rect.is_some_and(|rect| rect.contains(Position::new(column, row)));
+    match (idle && on, mouse.gesture()) {
         (false, _) => Taken::No,
         (true, Gesture::Click) => Taken::Dismissing,
         (true, _) => Taken::Kept,
@@ -98,8 +197,8 @@ pub(crate) fn take(shown: Option<&Toast>, mouse: Mouse, idle: bool, area: Rect) 
 }
 
 /// The host cells of a canvas `geometry` (columns, rows) shows from the
-/// top-left of `below`, the rows below the top row: all of them before it
-/// has a geometry.
+/// top-left of `below`, the session's area: all of them before it has a
+/// geometry.
 pub(crate) fn canvas(below: Rect, geometry: Option<(u16, u16)>) -> Rect {
     geometry.map_or(below, |(width, height)| Rect {
         width,
@@ -108,16 +207,85 @@ pub(crate) fn canvas(below: Rect, geometry: Option<(u16, u16)>) -> Rect {
     })
 }
 
-/// Draws the shown toast of `toasts` as it looks at `now` in `area`.
-pub(crate) fn render(toasts: &Toasts, now: std::time::Instant, area: Rect, buffer: &mut Buffer) {
-    let Some(showing) = toasts.showing(now) else {
-        return;
-    };
-    let Some(rect) = place(showing.toast, area) else {
-        return;
-    };
-    let look = look(showing.elapsed, showing.schedule, perimeter(rect));
-    draw(showing.toast, rect, &look, buffer);
+/// The colour of a toast's border by its kind (toasts.md, "Border
+/// colour"): the session state's colour for attention and final outcomes,
+/// otherwise the `theme.toast` setting; only the colour, never a state's
+/// bold or inverted style.
+pub(crate) fn border_colour(kind: Kind, theme: Theme, settings: &ToastColors) -> Color {
+    match session_state(kind) {
+        Some(state) => theme.status(state).fg.unwrap_or(Color::Reset),
+        None => theme.colour(theme::converted(configured(kind, settings))),
+    }
+}
+
+/// The session state whose colour a toast of `kind` borrows, if any.
+fn session_state(kind: Kind) -> Option<SessionState> {
+    match kind {
+        Kind::Attention => Some(SessionState::NeedsAttention),
+        Kind::Failed => Some(SessionState::FailedExit),
+        Kind::Succeeded => Some(SessionState::Succeeded),
+        _ => None,
+    }
+}
+
+/// The `theme.toast` colour of `kind`, a kind no session state colours.
+fn configured(kind: Kind, settings: &ToastColors) -> climon2_core::config::tui::Color {
+    match kind {
+        Kind::Copy => settings.copy,
+        Kind::Overflow => settings.overflow,
+        Kind::Notice => settings.notice,
+        _ => settings.hint,
+    }
+}
+
+/// Draws the shown toast as it looks `showing`, saying `lines`, at `rect`
+/// in its `colour`, its text fading toward the background as `colours`
+/// allow.
+pub(crate) fn render(
+    (showing, lines): (&Showing<'_>, &Lines),
+    rect: Rect,
+    (colour, colours): (Color, &Colours),
+    buffer: &mut Buffer,
+) {
+    let look = look(showing, perimeter(rect));
+    let text = text_colour(look.text, showing, colour, colours);
+    unwiden(rect, buffer);
+    if look.filled {
+        fill(rect, buffer);
+    }
+    let border = Style::new().fg(colour);
+    for index in look.border.clone() {
+        let (x, y) = border_cell(rect, index);
+        buffer.set_string(x, y, glyph(rect, x, y), border);
+    }
+    if let Some(text) = text {
+        write(lines, rect, Style::new().fg(text), buffer);
+    }
+}
+
+/// The colour of the shown toast's text as it looks: the border's, faded
+/// toward the background, or none.
+fn text_colour(
+    text: Text,
+    showing: &Showing<'_>,
+    colour: Color,
+    colours: &Colours,
+) -> Option<Color> {
+    match text {
+        Text::Shown => Some(colour),
+        Text::Faded => colours.faded(colour, faded(showing)),
+        Text::Hidden => None,
+    }
+}
+
+/// How far the shown toast's text has faded, 0 to 1.
+fn faded(showing: &Showing<'_>) -> f64 {
+    let into = showing.elapsed.saturating_sub(showing.schedule.fade);
+    let span = showing.timings.fade.as_secs_f64();
+    if span == 0.0 {
+        return 1.0;
+    }
+    (into.as_secs_f64() / span).min(1.0)
 }
 
 /// What a toast shows at one moment.
@@ -131,23 +299,30 @@ struct Look {
     filled: bool,
 }
 
-/// What a toast with a border of `perimeter` cells shows `elapsed` after
-/// it began, by `schedule`: its border drawn clockwise in [`DRAW`], its
-/// text from then until it fades, faded until the border starts erasing,
-/// and the border erased clockwise in [`ERASE`] for a whole border.
-fn look(elapsed: Duration, schedule: Schedule, perimeter: usize) -> Look {
-    let drawn = share(perimeter, elapsed.min(schedule.erase), DRAW);
-    let erased = share(perimeter, elapsed.saturating_sub(schedule.erase), ERASE);
+/// What a toast with a border of `perimeter` cells shows as `showing`
+/// says: its border drawn clockwise in its border time, its text from
+/// then until it fades, faded until the border starts erasing, and the
+/// border erased clockwise in the same time for a whole border.
+fn look(showing: &Showing<'_>, perimeter: usize) -> Look {
+    let (elapsed, schedule) = (showing.elapsed, &showing.schedule);
+    let span = showing.timings.border;
+    let drawn = share(perimeter, elapsed.min(schedule.erase), span);
+    let erased = share(perimeter, elapsed.saturating_sub(schedule.erase), span);
+    let erased = [erased, 0][usize::from(elapsed < schedule.erase)];
     Look {
         border: erased.min(drawn)..drawn,
-        text: climon2_monitor::toast::text(elapsed, &schedule),
+        text: climon2_monitor::toast::text(elapsed, schedule),
         filled: elapsed < schedule.erase,
     }
 }
 
-/// The cells of `perimeter` that `elapsed` of `span` reaches.
+/// The cells of `perimeter` that `elapsed` of `span` reaches: all of them
+/// once a zero span has begun.
 fn share(perimeter: usize, elapsed: Duration, span: Duration) -> usize {
-    let reached = perimeter as u128 * elapsed.as_nanos() / span.as_nanos();
+    let Some(span) = std::num::NonZeroU128::new(span.as_nanos()) else {
+        return perimeter;
+    };
+    let reached = perimeter as u128 * elapsed.as_nanos() / span;
     usize::try_from(reached)
         .unwrap_or(usize::MAX)
         .min(perimeter)
@@ -161,7 +336,7 @@ fn perimeter(rect: Rect) -> usize {
 
 /// The border cell `index` cells clockwise from `rect`'s top-left corner:
 /// along the top, down the right, back along the bottom and up the left.
-fn border(rect: Rect, index: usize) -> (u16, u16) {
+fn border_cell(rect: Rect, index: usize) -> (u16, u16) {
     let (width, height) = (usize::from(rect.width), usize::from(rect.height));
     let (right, bottom) = (rect.right() - 1, rect.bottom() - 1);
     let offset = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
@@ -180,24 +355,6 @@ fn border(rect: Rect, index: usize) -> (u16, u16) {
 fn glyph(rect: Rect, x: u16, y: u16) -> &'static str {
     let along = |at: u16, start: u16, end: u16| usize::from(at != start) + usize::from(at == end);
     GLYPHS[along(y, rect.y, rect.bottom() - 1)][along(x, rect.x, rect.right() - 1)]
-}
-
-/// Draws `toast` in `rect` as `look` says, yellow.
-fn draw(toast: &Toast, rect: Rect, look: &Look, buffer: &mut Buffer) {
-    let yellow = Style::new().fg(Color::Yellow);
-    unwiden(rect, buffer);
-    if look.filled {
-        fill(rect, buffer);
-    }
-    for index in look.border.clone() {
-        let (x, y) = border(rect, index);
-        buffer.set_string(x, y, glyph(rect, x, y), yellow);
-    }
-    if look.text != Text::Hidden {
-        let faded = usize::from(look.text == Text::Faded);
-        let style = [yellow, yellow.add_modifier(Modifier::DIM)][faded];
-        write(toast, rect, style, buffer);
-    }
 }
 
 /// Blanks each wide character that `rect`'s left edge would cut, so the
@@ -222,10 +379,10 @@ fn fill(rect: Rect, buffer: &mut Buffer) {
     }
 }
 
-/// Writes `toast`'s lines inside `rect`'s border, in `style`, each after
-/// one blank cell and truncated with `…` before the last.
-fn write(toast: &Toast, rect: Rect, style: Style, buffer: &mut Buffer) {
-    let lines = std::iter::once(&toast.label).chain(&toast.hint);
+/// Writes `lines` inside `rect`'s border, in `style`, each after one blank
+/// cell and truncated with `…` before the last.
+fn write(lines: &Lines, rect: Rect, style: Style, buffer: &mut Buffer) {
+    let lines = std::iter::once(&lines.first).chain(&lines.second);
     let room = usize::from(rect.width - PADDING);
     for (y, line) in (rect.y + 1..).zip(lines) {
         buffer.set_stringn(rect.x + 2, y, truncate(line, room), room, style);
@@ -235,48 +392,65 @@ fn write(toast: &Toast, rect: Rect, style: Style, buffer: &mut Buffer) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::palette::{Reply, Slot};
     use climon2_monitor::SessionAt;
-    use climon2_monitor::{News, toast::schedule};
-    use std::time::Instant;
+    use climon2_monitor::toast::{Timings, schedule};
+
+    fn ms(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
 
     fn id(suffix: u8) -> SessionAt {
         let id = format!("00000000-0000-4000-8000-0000000000{suffix:02x}");
         SessionAt::local(id.parse().unwrap())
     }
 
-    fn ms(millis: u64) -> Duration {
-        Duration::from_millis(millis)
+    fn toast(kind: Kind, label: &str) -> Toast {
+        Toast {
+            kind,
+            session: None,
+            label: label.to_owned(),
+            detail: None,
+        }
     }
 
-    const HINT: &str = "Ctrl+] then j: jump to attention";
-
-    /// The rows below the top row of a host `cols` by `rows`.
-    fn area(cols: u16, rows: u16) -> Rect {
-        Rect::new(0, 1, cols, rows - 1)
+    fn said(first: &str) -> Lines {
+        Lines {
+            first: first.to_owned(),
+            second: None,
+        }
     }
 
-    /// `toasts` advanced to `now` as the interface advances them for a
-    /// host whose rows below the top row are `area`.
-    fn frame(toasts: &mut Toasts, now: Instant, area: Rect) {
-        toasts.advance(now, |toast| place(toast, area).is_some());
+    /// `toast` shown `elapsed` after it began, titled as soon as it was
+    /// drawn unless `dismissed` first, at `timings`.
+    fn showing(
+        toast: &Toast,
+        elapsed: u64,
+        dismissed: Option<u64>,
+        timings: Timings,
+    ) -> Showing<'_> {
+        let titled = Some(timings.border).filter(|_| dismissed.is_none());
+        Showing {
+            toast,
+            elapsed: ms(elapsed),
+            schedule: schedule(timings, titled, dismissed.map(ms)),
+            timings,
+        }
     }
 
-    /// How long after it began the shown toast was dismissed, if it was,
-    /// before its title was written.
-    fn dismissed(toasts: &Toasts, now: Instant) -> Option<Duration> {
-        let showing = toasts.showing(now).unwrap();
-        let dismissed = showing.schedule != schedule(None, None);
-        dismissed.then_some(showing.schedule.fade)
+    fn look_at(elapsed: u64, dismissed: Option<u64>, timings: Timings) -> Look {
+        let shown = toast(Kind::Attention, "x");
+        look(&showing(&shown, elapsed, dismissed, timings), 20)
     }
 
-    /// NOT-02 (pure supplement): the accepted timings, at each boundary and
-    /// one before it, for a title written as soon as it is drawn: the
+    /// NOT-02 (pure supplement): at the default timings, at each boundary
+    /// and one before it, for a title written as soon as it is drawn: the
     /// border draws clockwise for 400 ms with no text, the text then holds
     /// for 2,000 ms, fades for 300 ms, and the border erases clockwise for
     /// 400 ms, the inside blank until it starts.
     #[test]
     fn a_toast_draws_holds_fades_and_erases_on_time() {
-        let at = |millis| look(ms(millis), schedule(Some(DRAW), None), 20);
+        let at = |millis| look_at(millis, None, Timings::default());
         let look_of = |border: Range<usize>, text, filled| Look {
             border,
             text,
@@ -293,7 +467,29 @@ mod tests {
         assert_eq!(at(2720), look_of(1..20, Text::Hidden, false));
         assert_eq!(at(3099), look_of(19..20, Text::Hidden, false));
         assert_eq!(at(3100), look_of(20..20, Text::Hidden, false));
-        assert_eq!(schedule(Some(DRAW), None).end, ms(3100));
+    }
+
+    /// NOT-02 (pure supplement, #859): the `tui.animation_ms` timings set
+    /// the steps, and a zero border draws and erases at once.
+    #[test]
+    fn the_timings_come_from_the_settings_and_zero_is_immediate() {
+        let quick = Timings {
+            border: ms(100),
+            hold: ms(1000),
+            fade: ms(0),
+        };
+        assert_eq!(look_at(50, None, quick).border, 0..10);
+        assert_eq!(look_at(1099, None, quick).text, Text::Shown);
+        assert_eq!(look_at(1100, None, quick).text, Text::Hidden);
+        assert_eq!(look_at(1150, None, quick).border, 10..20);
+        let instant = Timings {
+            border: ms(0),
+            ..quick
+        };
+        assert_eq!(look_at(0, None, instant).border, 0..20);
+        assert_eq!(look_at(0, None, instant).text, Text::Shown);
+        assert_eq!(look_at(999, None, instant).border, 0..20);
+        assert_eq!(look_at(1000, None, instant).border, 20..20);
     }
 
     /// NOT-02 (pure supplement): an early dismissal while the border draws
@@ -301,7 +497,7 @@ mod tests {
     /// the text holds fades it at once, then erases.
     #[test]
     fn an_early_dismissal_erases_only_what_was_drawn() {
-        let at = |millis| look(ms(millis), schedule(None, Some(ms(200))), 20);
+        let at = |millis| look_at(millis, Some(200), Timings::default());
         assert_eq!(at(199).border, 0..9);
         assert_eq!(at(200).border, 0..10);
         assert_eq!(at(300).border, 5..10);
@@ -311,65 +507,179 @@ mod tests {
                 .iter()
                 .all(|look| look.text == Text::Hidden)
         );
-        let titled = |dismissed| schedule(Some(DRAW), Some(ms(dismissed)));
-        let held = |millis| look(ms(millis), titled(1000), 20);
-        assert_eq!(held(999).text, Text::Shown);
-        assert_eq!(held(1000).text, Text::Faded);
-        assert_eq!(held(1300).text, Text::Hidden);
     }
 
-    fn hinted(label: &str) -> Toast {
-        Toast {
-            label: label.to_owned(),
-            hint: Some(HINT.to_owned()),
+    fn settings(position: (Vertical, Horizontal)) -> ToastSettings {
+        ToastSettings {
+            position,
+            ..ToastSettings::default()
         }
     }
 
-    fn plain(label: &str) -> Toast {
-        Toast {
-            label: label.to_owned(),
-            hint: None,
+    fn room(viewport: Rect, position: (Vertical, Horizontal)) -> Room<'static> {
+        Room {
+            viewport,
+            settings: settings(position),
+            clear: &[],
         }
     }
 
-    /// NOT-02 (pure supplement): a toast sits flush with the bottom-right
-    /// corner, three rows high or four with its hint, as wide as its widest
-    /// line and padding, at most 40% of the host's width, here 48 and 47
-    /// cells; it needs room for one cell of text and its rows, at each
-    /// limit and one under it.
+    const ALL: [(Vertical, Horizontal); 9] = [
+        (Vertical::Top, Horizontal::Left),
+        (Vertical::Top, Horizontal::Middle),
+        (Vertical::Top, Horizontal::Right),
+        (Vertical::Center, Horizontal::Left),
+        (Vertical::Center, Horizontal::Middle),
+        (Vertical::Center, Horizontal::Right),
+        (Vertical::Bottom, Horizontal::Left),
+        (Vertical::Bottom, Horizontal::Middle),
+        (Vertical::Bottom, Horizontal::Right),
+    ];
+
+    /// TST-01 (pure supplement): in a viewport of 41 by 10 from row 3, a
+    /// 9-cell toast sits at each of the nine spots 1 row and 2 columns
+    /// from the edges, the odd cell of the middle and centre going right
+    /// and down; wide text is cut to 40% of the viewport's width.
     #[test]
-    fn a_toast_sits_bottom_right_at_most_forty_percent_wide() {
-        let label = "Build";
+    fn tst_01_a_toast_sits_at_its_spot_with_its_margin() {
+        let viewport = Rect::new(0, 3, 41, 10);
+        let placed: Vec<_> = ALL
+            .iter()
+            .map(|at| place(&said("Build"), room(viewport, *at)))
+            .collect();
+        let at = |x, y| Some(Rect::new(x, y, 9, 3));
         assert_eq!(
-            place(&plain(label), area(120, 30)),
-            Some(Rect::new(111, 27, 9, 3))
+            placed,
+            [
+                at(2, 4),
+                at(16, 4),
+                at(30, 4),
+                at(2, 6),
+                at(16, 6),
+                at(30, 6),
+                at(2, 9),
+                at(16, 9),
+                at(30, 9),
+            ]
         );
-        assert_eq!(
-            place(&hinted(label), area(120, 30)),
-            Some(Rect::new(84, 26, 36, 4))
-        );
-        let wide = plain(&"w".repeat(60));
-        assert_eq!(place(&wide, area(120, 30)), Some(Rect::new(72, 27, 48, 3)));
-        assert_eq!(place(&wide, area(119, 30)), Some(Rect::new(72, 27, 47, 3)));
-        assert_eq!(place(&wide, area(13, 30)).map(|rect| rect.width), Some(5));
-        assert_eq!(place(&wide, area(12, 30)), None);
-        assert_eq!(place(&hinted(label), area(120, 5)).map(|r| r.y), Some(1));
-        assert_eq!(place(&hinted(label), area(120, 4)), None);
-        assert_eq!(place(&plain(label), area(120, 4)).map(|r| r.y), Some(1));
-        assert_eq!(place(&plain(label), area(120, 3)), None);
+        let wide = said(&"w".repeat(60));
+        let right = room(Rect::new(20, 0, 100, 10), ALL[8]);
+        assert_eq!(place(&wide, right), Some(Rect::new(78, 6, 40, 3)));
+        let mut detail = said("a: copy too large to offer (over 64 KiB)");
+        detail.second = Some("the previous copy is still available".to_owned());
+        let four = place(&detail, room(Rect::new(0, 0, 120, 10), ALL[8]));
+        assert_eq!(four, Some(Rect::new(74, 5, 44, 4)));
     }
 
-    /// NOT-02 (pure supplement): no toast begins where it does not fit; it
-    /// waits until it does.
+    /// TST-02 (pure supplement): a viewport short of the margin shrinks it
+    /// first, then the toast waits: it needs its rows and one cell of
+    /// text, at 40% of the width.
     #[test]
-    fn a_toast_waits_until_it_fits() {
-        let mut toasts = Toasts::new(None);
-        toasts.announce(&id(1), News::Final, "Build".to_owned(), false);
-        let start = Instant::now();
-        frame(&mut toasts, start, area(12, 30));
-        assert!(toasts.shown().is_none());
-        frame(&mut toasts, start, area(13, 30));
-        assert!(toasts.shown().is_some());
+    fn tst_02_the_margin_shrinks_then_the_toast_waits() {
+        let bottom_right =
+            |cols, rows| place(&said("Build"), room(Rect::new(0, 1, cols, rows), ALL[8]));
+        assert_eq!(bottom_right(30, 4), Some(Rect::new(19, 1, 9, 3)));
+        assert_eq!(bottom_right(30, 3), Some(Rect::new(19, 1, 9, 3)));
+        assert_eq!(bottom_right(30, 2), None);
+        let top_left = |cols| place(&said("Build"), room(Rect::new(0, 0, cols, 5), ALL[0]));
+        assert_eq!(top_left(13), Some(Rect::new(2, 1, 5, 3)));
+        assert_eq!(top_left(12), None);
+        assert_eq!(bottom_right(23, 10).map(|rect| rect.x), Some(12));
+    }
+
+    /// TST-03 (pure supplement): a toast whose spot covers a cell it keeps
+    /// clear of moves a row at a time away from its edge: a bottom spot up,
+    /// a top spot down, a centre spot down and then up; with no clear spot
+    /// it waits.
+    #[test]
+    fn tst_03_a_toast_moves_away_from_its_edge_until_clear() {
+        let viewport = Rect::new(0, 0, 40, 12);
+        let kept = |clear: &[Rect], at| {
+            let room = Room {
+                clear,
+                ..room(viewport, at)
+            };
+            place(&said("Build"), room).map(|rect| rect.y)
+        };
+        let row = |y| Rect::new(0, y, 40, 1);
+        assert_eq!(kept(&[row(9)], ALL[8]), Some(6));
+        assert_eq!(kept(&[row(2)], ALL[0]), Some(3));
+        assert_eq!(kept(&[row(5)], ALL[4]), Some(6));
+        let lower = Rect::new(0, 5, 40, 7);
+        assert_eq!(kept(&[lower], ALL[4]), Some(2));
+        assert_eq!(kept(&[lower, row(2)], ALL[4]), None);
+        assert_eq!(kept(&[row(2), row(5), row(8)], ALL[8]), None);
+        assert_eq!(kept(&[Rect::new(0, 9, 5, 1)], ALL[8]), Some(8));
+    }
+
+    /// TST-05 (pure supplement): a session's toast says its label, after
+    /// its name and ` • ` while named (#861), and after its machine and
+    /// `: ` while remote; a copy or notice says its own
+    /// text whatever its session, with any second line.
+    #[test]
+    fn tst_05_a_remote_sessions_toast_names_its_machine() {
+        let mut news = toast(Kind::Failed, "web • npm run dev");
+        news.session = Some(id(1));
+        assert_eq!(
+            lines(&news, (Some("laptop"), None)).first,
+            "laptop: web • npm run dev"
+        );
+        assert_eq!(lines(&news, (None, None)).first, "web • npm run dev");
+        assert_eq!(
+            lines(&news, (Some("laptop"), Some("api"))).first,
+            "laptop: api • web • npm run dev"
+        );
+        let mut copy = toast(Kind::Copy, "a on yak: copy too large");
+        copy.detail = Some("the previous copy is still available".to_owned());
+        assert_eq!(
+            lines(&copy, (Some("yak"), Some("api"))),
+            Lines {
+                first: "a on yak: copy too large".to_owned(),
+                second: Some("the previous copy is still available".to_owned()),
+            }
+        );
+    }
+
+    /// TST-08 (pure supplement): each kind's border colour, from the
+    /// status colours and the `theme.toast` settings, never in a state's
+    /// bold or inverted style; none in monochrome.
+    #[test]
+    fn tst_08_the_border_colour_shows_the_kind() {
+        let theme = Theme::new(None);
+        let mut settings = ToastColors::default();
+        let kinds = [
+            Kind::Attention,
+            Kind::Failed,
+            Kind::Succeeded,
+            Kind::Copy,
+            Kind::Overflow,
+            Kind::Notice,
+            Kind::Hint,
+        ];
+        let colours = kinds.map(|kind| border_colour(kind, theme, &settings));
+        assert_eq!(
+            colours,
+            [
+                Color::Yellow,
+                Color::Red,
+                Color::Green,
+                Color::Cyan,
+                Color::DarkGray,
+                Color::DarkGray,
+                Color::Magenta,
+            ]
+        );
+        settings.notice = climon2_core::config::tui::Color::Rgb(1, 2, 3);
+        assert_eq!(
+            border_colour(Kind::Notice, theme, &settings),
+            Color::Rgb(1, 2, 3)
+        );
+        let mono = Theme::new(Some(std::ffi::OsStr::new("1")));
+        assert!(
+            kinds
+                .iter()
+                .all(|kind| border_colour(*kind, mono, &settings) == Color::Reset)
+        );
     }
 
     /// The text rows of `buffer`.
@@ -382,81 +692,102 @@ mod tests {
             .collect()
     }
 
-    /// `toasts` drawn at `elapsed` on a 20 by 6 host whose rows below the
-    /// top row are all `x`.
-    fn drawn(toasts: &Toasts, start: Instant, elapsed: u64) -> (Buffer, Vec<String>) {
+    /// `shown` drawn `elapsed` after it began, as `colours` know, at the
+    /// bottom-right of a 20 by 6 host all `x`.
+    fn drawn(shown: &Toast, elapsed: u64, colours: &Colours) -> (Buffer, Vec<String>) {
         let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 6));
-        for y in 1..6 {
+        for y in 0..6 {
             buffer.set_string(0, y, "x".repeat(20), Style::new());
         }
-        render(toasts, start + ms(elapsed), area(20, 6), &mut buffer);
+        let showing = showing(shown, elapsed, None, Timings::default());
+        let said = lines(shown, (None, None));
+        let rect = Rect::new(12, 3, 8, 3);
+        render(
+            (&showing, &said),
+            rect,
+            (Color::Yellow, colours),
+            &mut buffer,
+        );
         let text = text(&buffer);
         (buffer, text)
     }
 
-    /// NOT-02 (pure supplement): the toast in its cells, yellow: its border
-    /// clockwise from the top-left corner, its blank inside, its label and
-    /// hint truncated with `…` within the padding, faded dim, and once it
-    /// erases the inside shows what lies beneath.
+    /// NOT-02 and TST-08 (pure supplement): the toast in its cells, in its
+    /// colour: its border clockwise from the top-left corner, its blank
+    /// inside, its label truncated with `…` within the padding, never dim,
+    /// faded to nothing in one step without RGB values, and once it erases
+    /// the inside shows what lies beneath.
     #[test]
-    fn a_toast_draws_its_border_label_and_hint_in_yellow() {
-        let mut toasts = Toasts::new(Some("C-] then j".to_owned()));
-        toasts.announce(&id(1), News::Attention(1), "Long label".to_owned(), false);
-        let start = Instant::now();
-        frame(&mut toasts, start, area(20, 6));
-        assert!(toasts.titled(start, start + DRAW));
-        let (_, early) = drawn(&toasts, start, 100);
+    fn a_toast_draws_its_border_and_label_in_its_colour() {
+        let shown = toast(Kind::Attention, "Long label");
+        let colours = Colours::new(None);
+        let (_, early) = drawn(&shown, 100, &colours);
         assert_eq!(
-            early[1..],
+            early[2..],
             [
                 "xxxxxxxxxxxxxxxxxxxx",
-                "xxxxxxxxxxxx┌────xxx",
-                "xxxxxxxxxxxxx      x",
+                "xxxxxxxxxxxx┌───xxxx",
                 "xxxxxxxxxxxxx      x",
                 "xxxxxxxxxxxxxxxxxxxx",
             ]
         );
-        let (held, shown) = drawn(&toasts, start, 400);
+        let (held, shown_text) = drawn(&shown, 400, &colours);
         assert_eq!(
-            shown[2..],
+            shown_text[3..],
             [
                 "xxxxxxxxxxxx┌──────┐",
                 "xxxxxxxxxxxx│ Lon… │",
-                "xxxxxxxxxxxx│ C-]… │",
                 "xxxxxxxxxxxx└──────┘",
             ]
         );
-        assert_eq!(held[(12, 2)].fg, Color::Yellow);
-        assert_eq!(held[(14, 3)].fg, Color::Yellow);
-        assert_eq!(held[(14, 3)].modifier, Modifier::empty());
-        assert_eq!(held[(13, 3)].fg, Color::Reset);
-        let (faded, _) = drawn(&toasts, start, 2400);
-        assert_eq!(faded[(14, 3)].modifier, Modifier::DIM);
-        assert_eq!(faded[(14, 4)].modifier, Modifier::DIM);
-        let (_, erasing) = drawn(&toasts, start, 2900);
+        assert_eq!(held[(12, 3)].fg, Color::Yellow);
+        assert_eq!(held[(14, 4)].fg, Color::Yellow);
+        assert_eq!(held[(14, 4)].modifier, ratatui::style::Modifier::empty());
+        assert_eq!(held[(13, 4)].fg, Color::Reset);
+        let (_, faded) = drawn(&shown, 2400, &colours);
+        assert_eq!(faded[4], "xxxxxxxxxxxx│      │");
+        let (_, erasing) = drawn(&shown, 2900, &colours);
         assert_eq!(
-            erasing[2..],
+            erasing[3..],
             [
                 "xxxxxxxxxxxxxxxxxxxx",
                 "xxxxxxxxxxxx│xxxxxxx",
-                "xxxxxxxxxxxx│xxxxxxx",
                 "xxxxxxxxxxxx└──────┘",
             ]
         );
-        let mut none = Toasts::new(None);
-        frame(&mut none, start, area(20, 6));
-        let untouched = drawn(&none, start, 500).1;
-        assert!(untouched[1..].iter().all(|row| *row == "x".repeat(20)));
     }
 
-    /// NOT-02 (pure supplement): the border's cells in clockwise order from
-    /// the top-left corner, each with its glyph.
+    /// TST-08 (pure supplement): with the RGB values of the colour and the
+    /// background known, the text fades from its colour toward the
+    /// background over the fade.
+    #[test]
+    fn tst_08_with_rgb_values_the_text_fades_to_the_background() {
+        let mut colours = Colours::new(None);
+        colours.reply(Reply {
+            slot: Slot::Index(3),
+            rgb: [200, 100, 0],
+        });
+        colours.reply(Reply {
+            slot: Slot::Background,
+            rgb: [0, 0, 0],
+        });
+        let shown = toast(Kind::Attention, "Build");
+        let fg = |elapsed| drawn(&shown, elapsed, &colours).0[(14, 4)].fg;
+        assert_eq!(fg(2399), Color::Yellow);
+        assert_eq!(fg(2400), Color::Rgb(200, 100, 0));
+        assert_eq!(fg(2550), Color::Rgb(100, 50, 0));
+        assert_eq!(fg(2699), Color::Rgb(1, 0, 0));
+        assert_eq!(drawn(&shown, 2550, &colours).1[4], "xxxxxxxxxxxx│ Bui… │");
+    }
+
+    /// The border's cells in clockwise order from the top-left corner,
+    /// each with its glyph.
     #[test]
     fn the_border_runs_clockwise_from_the_top_left_corner() {
         let rect = Rect::new(2, 1, 4, 3);
         let cells: Vec<_> = (0..perimeter(rect))
             .map(|index| {
-                let (x, y) = border(rect, index);
+                let (x, y) = border_cell(rect, index);
                 (x, y, glyph(rect, x, y))
             })
             .collect();
@@ -477,26 +808,6 @@ mod tests {
         );
     }
 
-    /// FOC-01 and INP-05 (pure supplement): the shown toast covers a canvas
-    /// that shares a cell with it and none that does not, and only its own
-    /// cells are hits; a toast with no room covers and takes nothing.
-    #[test]
-    fn the_shown_toast_covers_and_takes_only_its_own_cells() {
-        let host = area(120, 30);
-        let canvas = Rect::new(0, 1, 120, 29);
-        let toast = plain("Build");
-        assert!(covers(&toast, canvas, host));
-        assert!(covers(&toast, Rect::new(0, 1, 112, 27), host));
-        assert!(!covers(&toast, Rect::new(0, 1, 111, 29), host));
-        assert!(!covers(&toast, Rect::new(0, 1, 120, 26), host));
-        assert!(hit(&toast, (111, 27), host));
-        assert!(hit(&toast, (119, 29), host));
-        assert!(!hit(&toast, (110, 29), host));
-        assert!(!hit(&toast, (119, 26), host));
-        assert!(!covers(&toast, canvas, area(12, 30)));
-        assert!(!hit(&toast, (11, 29), area(12, 30)));
-    }
-
     /// A report at the host cell `column`, `row` (from 1).
     fn report(code: u16, column: u16, row: u16, released: bool) -> Mouse {
         Mouse {
@@ -507,52 +818,38 @@ mod tests {
         }
     }
 
-    /// INP-05 (pure supplement): outside any gesture, the shown toast takes
-    /// reports that land on it, and a left click it takes dismisses it;
-    /// within a gesture begun before, or off its cells, it takes nothing.
-    /// With no toast shown nothing is taken.
+    /// INP-05 and TST-08 (pure supplement): outside any gesture, the toast
+    /// takes reports that land on it, and a left click it takes dismisses
+    /// it; within a gesture begun before, or off its cells, it takes
+    /// nothing. With no toast drawn nothing is taken. It covers a canvas
+    /// that shares a cell with it.
     #[test]
     fn the_toast_takes_reports_outside_gestures_and_a_click_dismisses_it() {
-        let host = area(120, 30);
-        let click = report(0, 120, 30, false);
-        assert_eq!(take(None, click, true, host), Taken::No);
-        let toast = plain("Build");
-        let shown = Some(&toast);
-        assert_eq!(take(shown, click, false, host), Taken::No);
-        let off = report(0, 111, 30, false);
-        assert_eq!(take(shown, off, true, host), Taken::No);
-        for other in [report(0, 120, 30, true), report(64, 120, 30, false)] {
-            assert_eq!(take(shown, other, true, host), Taken::Kept);
+        let rect = Some(Rect::new(111, 26, 9, 3));
+        let click = report(0, 112, 28, false);
+        assert_eq!(take(None, click, true), Taken::No);
+        assert_eq!(take(rect, click, false), Taken::No);
+        assert_eq!(take(rect, report(0, 111, 28, false), true), Taken::No);
+        for other in [report(0, 120, 29, true), report(64, 120, 29, false)] {
+            assert_eq!(take(rect, other, true), Taken::Kept);
         }
-        let middle = report(2, 112, 28, false);
-        assert_eq!(take(shown, middle, true, host), Taken::Kept);
-        let clicked = take(shown, report(0, 112, 28, false), true, host);
+        let clicked = take(rect, click, true);
         assert_eq!(clicked, Taken::Dismissing);
         assert!(clicked.taken() && Taken::Kept.taken() && !Taken::No.taken());
-        assert_eq!(clicked.asks(), Some(climon2_monitor::Look::Dismiss));
+        assert_eq!(
+            clicked.asks(),
+            Some(climon2_monitor::Look::Toast(
+                climon2_monitor::Toasting::Dismiss
+            ))
+        );
         assert_eq!(Taken::Kept.asks(), None);
         assert_eq!(Taken::No.asks(), None);
-    }
-
-    /// NOT-03 (pure supplement; owner decision on #114): prefix+j and
-    /// Enter dismiss the toast only when it covers their target's canvas,
-    /// which takes its geometry's cells from the top-left below the top
-    /// row, or all of them before it has a geometry.
-    #[test]
-    fn a_toast_is_dismissed_over_a_canvas_it_covers() {
-        let host = area(120, 30);
-        assert_eq!(canvas(host, None), host);
-        assert_eq!(canvas(host, Some((80, 24))), Rect::new(0, 1, 80, 24));
-        let start = Instant::now();
-        let mut toasts = Toasts::new(None);
-        toasts.announce(&id(1), News::Final, "Build".to_owned(), false);
-        frame(&mut toasts, start, host);
-        let toast = toasts.shown().unwrap();
-        assert!(!covers(toast, canvas(host, Some((111, 29))), host));
-        assert!(covers(toast, canvas(host, Some((112, 27))), host));
-        assert_eq!(dismissed(&toasts, start), None);
-        toasts.dismiss(start + ms(600));
-        assert_eq!(dismissed(&toasts, start), Some(ms(600)));
+        let below = Rect::new(0, 1, 120, 29);
+        assert_eq!(canvas(below, None), below);
+        assert_eq!(canvas(below, Some((80, 24))), Rect::new(0, 1, 80, 24));
+        assert!(covers(rect, canvas(below, Some((112, 26)))));
+        assert!(!covers(rect, canvas(below, Some((111, 29)))));
+        assert!(!covers(None, below));
     }
 
     /// TRM-01 (pure supplement): a wide character that the toast's left
@@ -560,14 +857,19 @@ mod tests {
     /// stays.
     #[test]
     fn a_wide_character_cut_by_the_toast_is_blanked() {
-        let mut toasts = Toasts::new(None);
-        toasts.announce(&id(1), News::Final, "Build".to_owned(), false);
-        let start = Instant::now();
-        frame(&mut toasts, start, area(20, 6));
+        let shown = toast(Kind::Notice, "Build");
+        let showing = showing(&shown, 400, None, Timings::default());
         let mut buffer = Buffer::empty(Rect::new(0, 0, 20, 6));
         buffer.set_string(11, 3, "界", Style::new());
         buffer.set_string(11, 4, "a", Style::new());
-        render(&toasts, start + ms(400), area(20, 6), &mut buffer);
+        let rect = Rect::new(12, 3, 8, 3);
+        let colours = Colours::new(None);
+        render(
+            (&showing, &said("Build")),
+            rect,
+            (Color::DarkGray, &colours),
+            &mut buffer,
+        );
         assert_eq!(buffer[(11, 3)].symbol(), " ");
         assert_eq!(buffer[(11, 4)].symbol(), "a");
         assert_eq!(buffer[(12, 3)].symbol(), "┌");

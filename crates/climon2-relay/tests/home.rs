@@ -55,7 +55,11 @@ fn start(home: &Isolation) -> Terminal {
 fn shown_address(screen: &str) -> Option<SocketAddr> {
     let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
     let whole = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
-    let detail = rows.get(1).filter(|_| whole)?;
+    // The address can arrive before the rest of its row (#1010): the row
+    // is whole once it ends with the count of hub monitors remembered.
+    let detail = rows
+        .get(1)
+        .filter(|row| whole && row.ends_with(" remembered"))?;
     detail.trim().split(" · ").next()?.parse().ok()
 }
 
@@ -97,26 +101,11 @@ fn shows_under(terminal: &mut Terminal, status: &str, text: &str, count: usize) 
     });
 }
 
-/// Presses the pair key and gives the PIN once the box shows it whole: it
-/// is read until two reads apart agree.
+/// Presses the pair key and gives the PIN once the box shows it whole.
 fn mint(terminal: &mut Terminal) -> String {
-    terminal.send("p").unwrap();
-    shows(terminal, "│ PIN ");
-    let read = |terminal: &Terminal| {
-        let screen = terminal.screen();
-        let at = screen.find("│ PIN ").unwrap() + "│ PIN ".len();
-        screen[at..at + 9].to_owned()
-    };
-    let mut pin = read(terminal);
-    loop {
-        thread::sleep(Duration::from_millis(100));
-        let again = read(terminal);
-        if again == pin {
-            climon2_test_term::blanket::pin(&pin);
-            return pin;
-        }
-        pin = again;
-    }
+    let pin = climon2_test_term::invitation::mint(terminal, GENEROUS).unwrap();
+    climon2_test_term::blanket::pin(&pin);
+    pin
 }
 
 /// One link connection on a clock that starts with it, as a stand-in hub
@@ -437,9 +426,9 @@ fn home_04_a_redial_supersedes_the_connection_an_on_path_proxy_holds_open() {
     proxy.hold();
     let new = link(relay, &laptop, "laptop", 1);
     assert_eq!(old.ended(), closed(RelayClose::Superseded));
-    let screen = terminal.screen();
-    assert!(screen.contains(" Linked with laptop"), "{screen}");
-    assert!(!screen.contains("link lost"), "{screen}");
+    until(&mut terminal, "still linked", |screen| {
+        screen.contains(" Linked with laptop") && !screen.contains("link lost")
+    });
     assert_eq!(dials(relay, &key(), 1), closed(RelayClose::NotPaired));
 
     let left = Link::Ended(Ended::Left(HubClose::Stopped));

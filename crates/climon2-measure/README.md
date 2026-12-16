@@ -10,7 +10,15 @@ It also measures monitor links' LIM-13
 ([#519](https://github.com/jackgeek/climon2/issues/519); the
 [monitor-link acceptance criteria](../../docs/for-humans/behaviour/monitor-link/acceptance.md)):
 a relay flooded by remote sessions while its hub monitor reads slowly. See
-[The relay flood](#the-relay-flood-lim-07).
+[The relay flood](#the-relay-flood-lim-13). And it measures the TUI redo's
+drawer fades (#860, [#946](https://github.com/jackgeek/climon2/issues/946)):
+see [The drawer fades](#the-drawer-fades-chr-12).
+
+The harness drives the monitor's
+[large sessions drawer](../../docs/for-humans/behaviour/monitor/sessions-drawer.md),
+which replaced the selector, and a hub monitor's links dialog. It finds them
+on the host screen with the readers the packaged suites use
+(`climon2-test-term`'s `drawer` and `dialog`).
 
 ```sh
 cargo xtask dist
@@ -102,13 +110,13 @@ probe tokens are uppercase, so only the terminal's echo can show them.
 | Scenario | What happens in the window (once a second unless stated) |
 |---|---|
 | passive-idle | Nothing; only sampling. |
-| background-output | Input probe on `s001`; selector and Escape every 5 s; every 5 s the next unselected session that has not yet done so reports attention (bell, toast text shown, toast gone), then works again: a monitor toasts each attention episode once. |
+| background-output | Input probe on `s001`; sessions list and Escape every 5 s; every 5 s the next unselected session that has not yet done so reports attention (toast shown, its text shown, toast gone), then works again: a monitor toasts each attention episode once. |
 | cold-warm-loading | The client(s) start, until every session is connected, then exit (prefix+x) or detach, repeatedly; the first start is cold. |
-| restoration-switching | Select the next session through the selector's search and Enter, until its chrome title and restored start line show; selector and Escape every 5 s. |
-| selected-sustained-output | Selector and Escape; at the start a heuristic session `h001` arrives, titled, and falls silent, until its attention toast shows (STA-02). Typed input is not probed: its echo scrolls away between frames. |
-| reconnect-storm | Every 15 s from the fifth: every daemon stopped for 3 s (selector probed meanwhile), then resumed, until typed input echoes (recovery); input probes otherwise. |
+| restoration-switching | Select the next session through the large sessions drawer's search and a click on its row, until the status drawer's top border names it and its restored start line shows; sessions list and Escape every 5 s. |
+| selected-sustained-output | Sessions list and Escape; at the start a heuristic session `h001` arrives, titled, and falls silent, until its attention toast shows (STA-02). Typed input is not probed: its echo scrolls away between frames. |
+| reconnect-storm | Every 15 s from the fifth: every daemon stopped for 3 s (sessions list probed meanwhile), then resumed, until typed input echoes (recovery); input probes otherwise. |
 | continuous-arrivals | Every 2 s a new session `aNNN`, until a client is connected to it (standalone: a new attach for it); input probes. |
-| stalled-newer-starts | A tenth more newer sessions (at least one) are stopped from the start; input probes; selector every 5 s. |
+| stalled-newer-starts | A tenth more newer sessions (at least one) are stopped from the start; input probes; sessions list every 5 s. |
 
 Ten mixed releases are recorded `not run`: no ten-release mixed-version
 fixture exists yet (owner question on #121).
@@ -138,8 +146,10 @@ remote, in place of local ones:
 5. A session daemon sends its display only to the client that controls the
    session, so passive streams carry little. The hub monitor therefore
    starts with the first remote session selected, and so controlled, and
-   every fifth second selects the next remote one through the selector
-   (a switch probe). In the other seconds the selector opens and closes.
+   every fifth second selects the next remote one through the large
+   sessions drawer (a switch probe). Two seconds after each, its links
+   dialog opens and closes (a links-dialog probe). In the other seconds the
+   sessions list opens and closes.
    Typed input is not probed: its echo scrolls away between frames.
 
 A remote session counts as connected as a local one does: while its daemon
@@ -172,6 +182,44 @@ LIM-13 runs on macOS and Linux. Windows skips it, as the owner decided: the
 harness leaves the relay floods out of the matrix there, and `--only LIM-13`
 selects no case.
 
+## The drawer fades (CHR-12)
+
+#860 asks that, at the frame cap, on a 500x200 host with 100 sessions,
+drawer fades stay cheap, and that they are skipped when a frame overruns.
+The monitor paints at most `monitor.limits.ui.fps` frames a second (the
+frame cap). Since #911, once a frame takes longer than that interval while
+a drawer change is under way, the change's fades are skipped until no change
+runs; the monitor's log says `frame overran; fades skipped until the change
+ends` once per change.
+
+After 500x200's relay floods comes one case,
+`CHR-12/500x200/capacity/drawer-fades`, of 100 sessions offered, each
+writing at the background rate (`s001` too, so the cells the drawer covers
+hold text). It runs the monitor three times:
+
+1. on a host that answers the colour queries (grey 200 on black), at the
+   default limits, 30 fps;
+2. the same with the disclosed `{"ui":{"fps":120}}`, the highest cap;
+3. on a host that answers none, at the default limits, where nothing fades:
+   the baseline cost.
+
+Each run selects `s001`, focuses the small drawer with `Ctrl+S`, then once a
+second moves it to large with `/` and back with `Escape`: text fading out,
+the move, text fading in, over session cells that fade as they are covered.
+Each change is a `drawer-change` sample (a designed 350 ms, not a stall),
+timed from its key until its end state shows with nothing faded: the large
+drawer drawn whole, or the small drawer at its resting width. One host row,
+a quarter of the way down, is watched for a faded cell (one drawn in a
+direct colour), and after each change the monitor's log is read for an
+overrun.
+
+Only the first run sets a target: no change may overrun (fades not cheap),
+and some change must show a faded cell. The other runs are recorded with no
+target. `report.md` gives each run a row under "Drawer fades", and
+`report.json` keeps it under each run's `fades`. The skip itself is proven by
+the monitor's pure tests; a measurement from outside cannot see which frame
+overran.
+
 ## What it records
 
 `report.md` declares the environment (OS, architecture, hardware, runner,
@@ -196,10 +244,15 @@ per run. `report.json` keeps every latency sample.
 - **Latency** (`evaluate.rs`), from the probe's keys or trigger to the first
   host bytes or screen state that show the result on an emulated host terminal
   (`climon2-test-term`): input (echo round trip, an upper bound on dispatch),
-  selector, global action (Escape closing it), attention (until the toast's
-  host bell), exit start (prefix+x until the host leaves the alternate
+  sessions list (prefix+g until the large drawer starts to slide in; its
+  designed 150 ms slide is not latency), global action (Escape, until it
+  starts to slide out), links dialog (prefix+l until it is drawn), attention
+  (until the toast starts to show, its top-left corner drawn: the redesigned
+  toast rings its bell only after its 400 ms border draw, so the bell no
+  longer marks it), exit start (prefix+x until the host leaves the alternate
   screen), switch, readiness, arrival, recovery, toast text and toast gone
-  (NOT-02), and the status sampler (STA-02). Input, selector, global action
+  (NOT-02), the status sampler (STA-02) and drawer changes (#860). Input,
+  sessions list, global action, links dialog
   and attention are held to 100 ms at the 99th percentile; any sample of
   250 ms or more, and any try that never completed within 5 s, is a finding
   for diagnosis.
@@ -227,10 +280,13 @@ per run. `report.json` keeps every latency sample.
 | LIM-13 outcome: the relay within its memory total and remote sessions measured; no latency or throughput target | `relay::tests::the_relay_is_held_to_its_memory_total_and_remote_sessions_are_measured`, `the_memory_total_is_read_from_the_relay_limits`, `report::tests::a_relay_flood_is_held_only_to_its_relay_staying_within_relay_limits` |
 | LIM-13 record: the relay's row and JSON, and its streams from its log | `report::tests::the_report_shows_each_relay_beside_its_runs`, `relay::tests::the_relay_log_counts_streams_opened_fallen_behind_and_ended` |
 | LIM-13 slow reading: the forwarder's pace and both directions; the relay's address and PIN read from its screen | `harness::forward::tests::*`, `harness::remote::tests::*` |
-| Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::rows::tests::the_row_to_click_is_the_one_labelled_with_the_title` |
+| Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::drawer::tests::the_row_to_click_is_the_one_labelled_with_the_title`, `a_session_shows_once_the_status_drawer_names_it` |
+| #860's drawer fades (CHR-12 Measure): one case at 500x200 with 100 sessions; three runs; changes end at their end state with nothing faded | `matrix::tests::the_drawer_fades_run_once_at_the_boundary_geometry`, `harness::fades::tests::*` |
+| #860's outcome: no overrun at the default frame cap with colour replies, and some fade shown; other runs recorded without target | `fades::tests::*`, `report::tests::a_fades_run_is_held_to_its_latencies_and_its_fades`, `the_report_shows_each_fades_run` |
+| The monitor logs the first overrun of each drawer change | climon2-monitor-tui `screen::covering::tests::the_first_overrun_of_a_change_is_logged` |
 | Command line | `args::tests::*`; xtask `measure::tests::measure_runs_the_release_harness_with_the_given_flags` |
 | Workflow placement (release candidates and dispatch, three runners, not on pull requests, not gating publication) | `xtask/tests/workflows.rs` |
 
 The measurements themselves (NOT-02, STA-02, LIM-06 and PERF-01 Measure
-cases, and monitor links' LIM-13) are the workflow's reports on the candidate
+cases, monitor links' LIM-13, and CHR-12's drawer fades) are the workflow's reports on the candidate
 artifacts, not workspace tests.

@@ -1,8 +1,8 @@
 //! The session daemon's notification assembly limits, and the memory one
 //! session must be able to hold.
 use super::{
-    ConfigError, Groups, Limits, MILLIS, MONITOR, Named, POSITIVE_32, POSITIVE_64, at_most,
-    first_broken,
+    ConfigError, Groups, Limits, MILLIS, MONITOR, Named, POSITIVE_32, POSITIVE_64, Rule, at_least,
+    at_most, fit,
 };
 use crate::protocol::TerminalSize;
 
@@ -88,34 +88,59 @@ impl Limits {
         self.0.history.max_rows
     }
 
-    /// Refuses limits that cannot hold one session's `mandatory` allocation:
-    /// the total must hold the parser and the session's current model,
-    /// recent page and client library share together, then the client
-    /// budget the model, page and library share, the history total, then
-    /// the per-session history budget, the page. Each total comes before the
-    /// budgets it contains, so a refusal names the limit to raise.
-    pub fn hold(&self, mandatory: MandatoryAllocation) -> Result<(), ConfigError> {
-        let memory = &self.0.memory;
+    /// These limits, fitted to hold one session's `mandatory` allocation
+    /// and an event queue of at least `least_event_bytes`, the least first
+    /// credit a link allows (#862). A total, client budget or history budget
+    /// the file leaves unset rises to hold the allocation, and nothing in the
+    /// allocation is lowered (#970). The total must hold the parser and the
+    /// session's current model, recent page and client library share
+    /// together, then the client budget the model, page and library share,
+    /// the history total, then the per-session history budget, the page.
+    /// Each total comes before the budgets it contains, so a refusal names
+    /// the limit to raise.
+    pub fn hold(
+        &self,
+        mandatory: MandatoryAllocation,
+        least_event_bytes: u64,
+    ) -> Result<Limits, ConfigError> {
+        let held = |groups: &Groups| groups.held(mandatory, least_event_bytes);
+        fit::refit(self.0, self.1.clone(), held)
+            .map(|(groups, fitting)| Limits(groups, fitting))
+            .map_err(ConfigError::Invalid)
+    }
+}
+
+impl Groups {
+    /// The rules [`Limits::hold`] adds, in its order.
+    fn held(&self, mandatory: MandatoryAllocation, least_event_bytes: u64) -> Vec<Rule> {
+        let Self {
+            memory,
+            history,
+            queues,
+            ..
+        } = self;
         let TerminalSize { cols, rows } = mandatory.size;
         let session = format!("a {cols}x{rows} session");
-        let model_and_page = format!(
-            "the current model and recent page of {session}, its client library's share and its clipboard copy"
+        let page_causes = vec![named!(MONITOR, history.max_rows).name];
+        let causes = [page_causes.clone(), self.shared().library_causes(MONITOR)].concat();
+        let model_and_page = Named::sum(
+            format!(
+                "the current model and recent page of {session}, its client library's share and its clipboard copy"
+            ),
+            mandatory.current_model + mandatory.recent_page + self.session_share(),
+            causes.clone(),
         );
-        let with_parser = format!("the parser and {model_and_page}");
-        let recent_page = format!("the recent page of {session}");
-        let model_and_page = Named {
-            value: mandatory.current_model + mandatory.recent_page + self.0.session_share(),
-            name: model_and_page,
-        };
-        let with_parser = Named {
-            name: with_parser,
-            value: mandatory.parser + model_and_page.value,
-        };
-        let recent_page = Named {
-            name: recent_page,
-            value: mandatory.recent_page,
-        };
-        first_broken([
+        let with_parser = Named::sum(
+            format!("the parser and {}", model_and_page.name),
+            mandatory.parser + model_and_page.value,
+            causes,
+        );
+        let recent_page = Named::sum(
+            format!("the recent page of {session}"),
+            mandatory.recent_page,
+            page_causes,
+        );
+        vec![
             at_most(&with_parser, &named!(MONITOR, memory.total_bytes)),
             at_most(&model_and_page, &named!(MONITOR, memory.client_bytes)),
             at_most(&recent_page, &named!(MONITOR, memory.history_bytes_total)),
@@ -123,8 +148,12 @@ impl Limits {
                 &recent_page,
                 &named!(MONITOR, memory.history_bytes_per_session),
             ),
-        ])
-        .map_or(Ok(()), |detail| Err(ConfigError::Invalid(detail)))
+            at_least(
+                &named!(MONITOR, queues.event_bytes),
+                least_event_bytes,
+                "the least first credit a link allows",
+            ),
+        ]
     }
 }
 
@@ -147,7 +176,8 @@ mod tests {
             (lowest.records(), lowest.bytes(), lowest.lifetime_ms()),
             (1, 1, 1)
         );
-        assert!(Assembly::new(u32::MAX, u64::MAX, 3_600_000).is_some());
+        assert!(Assembly::new(u32::MAX, i64::MAX as u64, 3_600_000).is_some());
+        assert_eq!(Assembly::new(1, i64::MAX as u64 + 1, 1), None);
         for (records, bytes, lifetime_ms) in [(0, 1, 1), (1, 0, 1), (1, 1, 0), (1, 1, 3_600_001)] {
             assert_eq!(Assembly::new(records, bytes, lifetime_ms), None);
         }

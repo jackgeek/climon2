@@ -9,7 +9,8 @@ is `.github/workflows/quality.yml`.
 
 ## What runs where
 
-Each platform's gate runs on its own machine, so the three run at once.
+Each platform's gate runs on its own machine, so the selected gates can run
+at once.
 
 | Machine | Runner labels | Gate | What it qualifies |
 | --- | --- | --- | --- |
@@ -17,11 +18,31 @@ Each platform's gate runs on its own machine, so the three run at once.
 | Windows 11 VM on that PC | `self-hosted`, `Windows`, `X64`, `climon2-quality` | `cargo xtask mutate --native-only` | Registered Windows files |
 | 2019 MacBook (Intel) | `self-hosted`, `macOS`, `X64`, `climon2-quality` | `cargo xtask mutate --native-only` | macOS-only source |
 
-Every gate mutates only the source a push changes. On `main` that means the
-push itself, and on any other branch it means the branch's difference from
-`main`. A gate with nothing to mutate passes in a minute. One feature's
-branches are gated differently: see
-[The monitor links feature's branches](#the-monitor-links-features-branches).
+On every push, a GitHub-hosted job selects the machines before asking for
+them. On `main` it compares the push with the previous head. On a topic
+branch it compares the whole branch with its last common commit with
+`main` (the **merge base**), not just the latest push.
+
+- Changes confined to `docs/research/`, `probes/`, `LICENSE` and Markdown
+  outside `docs/for-humans/protocol/` need no private runner. Moving code
+  into an ignored folder still counts at its old path.
+- Other changes need Linux coverage, even a test edit with no mutants.
+  Windows and macOS run only when their registered files change. The
+  selector and `xtask` read the same list, `xtask/src/native-sources.txt`.
+  Editing that list alongside crate source selects both machines because
+  the branch and `main` can disagree on which files are native. Moving the
+  list alone needs no native runner.
+
+If the merge base is more than 100 first-parent commits behind `main`, an
+automatic branch gate stops before reserving hardware. Update the branch
+from `main`, or deliberately run the full comparison with
+`gh workflow run quality.yml --ref BRANCH`. A manual run keeps the original
+merge base and requests all enabled machines. It does not replace the need
+to be [up to date before merging](development.md#merge-readiness).
+
+Two features' branches are gated differently: see
+[The monitor links feature's branches](#the-monitor-links-features-branches)
+and [The TUI redo feature's branches](#the-tui-redo-features-branches).
 
 ## What a gate mutates
 
@@ -136,8 +157,7 @@ gh workflow run quality.yml --ref monitor-links/489-link-crate
 ```
 
 A manual run on `feature/monitor-links` is the full check before the feature
-merges into `main`. When it merges, the push to `main` runs every gate as for
-any other merge.
+merges into `main`. Its merge follows the same selection as other merges.
 
 The script `tools/quality-scope.sh` holds these rules. The workflow's first
 job runs it, and the gates read its answer.
@@ -160,6 +180,36 @@ above gate them. Every platform runs on the pull request that merges
 `feature/monitor-links` into `main`. The script `tools/check-platforms.sh`
 holds these rules, and the workflow's first job runs it.
 
+## The TUI redo feature's branches
+
+The TUI redo ([#845](https://github.com/jackgeek/climon2/issues/845)), the
+rework of the monitor's terminal interface, lands the same way as monitor
+links: on the feature branch `feature/monitor-ui-redo`, through ticket
+branches named `monitor-ui-redo/<ticket>-<slug>`, for example
+`monitor-ui-redo/850-annotations-daemon`. Its pull requests are tested on
+Linux alone, and the pull request that merges the feature branch into `main`
+is tested on every platform (owner decision, 2026-12-11). It has no Stack W:
+a `win-` in a ticket branch's name changes nothing.
+
+The gates on the owner's machines run as follows:
+
+| Branch | On a push | On a manual run |
+| --- | --- | --- |
+| `monitor-ui-redo/*` | No gate | The Linux gate alone. It mutates the branch's difference from `feature/monitor-ui-redo` |
+| `feature/monitor-ui-redo` | No gate | Every gate. Each mutates the branch's difference from `main` |
+
+As for monitor links, one manual run on the top branch of a stack gates every
+ticket branch beneath it, and a manual run on `feature/monitor-ui-redo` is the
+full check before the feature merges into `main`.
+
+In `.github/workflows/check.yml`, a pull request whose base is
+`feature/monitor-ui-redo` or a `monitor-ui-redo/*` branch runs no macOS job
+and no Windows job, whatever the repository variables say and whatever it
+changes, Windows-only code included. Every platform runs on the pull request
+that merges `feature/monitor-ui-redo` into `main`. The scripts
+`tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules
+alongside the monitor links ones.
+
 ## Skipping a squash-merge's gates on main
 
 A pull request's gates run on its branch's push, and they run again on the
@@ -176,19 +226,18 @@ commit has that tree. When it finds one in which every gate passed, the gates
 on `main` are skipped. The run's summary names the tree and the run it relied
 on.
 
-"Every gate" means every gate whose machine the repository variable
-`CLIMON2_OWN_RUNNERS` lists (see [Turning it on](#turning-it-on)). A machine
-it doesn't list runs no gate on the branch or on `main`, so its skipped gate
-doesn't stop the match
+"Every gate" means each gate the push to `main` selects and the repository
+variable `CLIMON2_OWN_RUNNERS` enables (see [Turning it on](#turning-it-on)).
+A skipped Windows job, for example, is fine for a Linux-only change but
+cannot count as a Windows pass
 ([#447](https://github.com/jackgeek/climon2/issues/447)).
 
-`quality.yml` ignores pushes that change only Markdown files, other than the
-protocol's, and `LICENSE`. So a branch whose last push changed only those has
-no run of the merged tree. When no run has the tree, the script asks GitHub
+When no run has the tree, the script asks GitHub
 which pull request the push merged, and takes the latest passed run on that
 pull request's branch. If that run's commit differs from the merged one only
-in files `quality.yml` ignores, and its gates passed, the gates on `main` are
-skipped too.
+in [ignored files](#what-runs-where), and its gates passed, the gates on
+`main` are skipped too. This reuse applies after merging, never to the
+required status on a new pull request head.
 
 The gates on `main` still run in every other case:
 
@@ -211,7 +260,9 @@ older or equal `main`.
 
 Release qualification does not use these machines. It still runs on
 GitHub-hosted runners, from `check.yml`, so its evidence records name a
-known image.
+known image. Its hosted Apple-silicon macOS-only CRAP and mutation job runs
+for release qualification only: pull requests and pushes rely on the MacBook
+for macOS-only source.
 
 The Mac is an Intel machine, while GitHub's macOS gate runs on Apple silicon.
 macOS-only source that differs by architecture is qualified here on x86-64
@@ -222,8 +273,8 @@ only.
 A gate that mutates only what a push changed misses some faults: a mutant
 that survives in code no recent pull request touched, a change in one file
 that weakens the tests of another, and anything a narrowed selection left out.
-So each pull request merged to `main` also mutates one **slice**, a tenth of
-the shipped files, whole. Ten merges in a row mutate every file once
+So each squash-merge to `main` requests one **slice**, a tenth of the shipped
+files, whole. Ten merges in a row request every slice
 ([#452](https://github.com/jackgeek/climon2/issues/452)). The workflow
 `.github/workflows/quality-full.yml` chooses the slice and runs
 `.github/workflows/quality-slice.yml` for it.
@@ -251,83 +302,44 @@ its own.
 
 ### When it runs
 
-On every push to `main`, a job on a GitHub-hosted runner counts the
-squash-merges in `main`'s history with `tools/quality-full-run.py`. A
-squash-merge is a commit on `main` itself, not on a merged branch, whose
-subject ends with its pull request's number, such as `... (#432) (#438)`. The
-merge that takes the count to n mutates slice n mod 10: the 110th mutates
-slice 0, the 111th slice 1. The count needs no stored counter, setting or
-secret. A direct push to `main` adds no squash-merge, so it mutates nothing.
+Twice an hour, `tools/quality-full-run.py` reads `main`'s first-parent
+history. It counts a commit whose subject ends in a pull request number,
+such as `Fix the frame (#438)`, as a squash-merge. The 110th requests
+slice 0, the 111th slice 1, and so on. The count includes documentation
+merges and goes by subject alone, even on a direct push.
 
-The count goes by the subject alone, without asking GitHub whether a pull
-request made the commit. So a direct push whose subject ends with a number in
-that form, such as `Fix the typo (#12)`, counts as a squash-merge and mutates
-the next slice. After a force push to `main`, which may lower the count, only
-the commits the push brought count as added.
+The **Full mutation backlog** issue, opened by GitHub Actions, holds the last
+commit seen and the outstanding slice numbers. Leave it open. Several
+requests for one slice take just one place in the queue. A missed schedule
+loses no merges: the next run reads everything after the saved commit.
+On first use or after a history rewrite removes that commit, it reconstructs
+the requests from the whole history.
 
-Some slices are skipped until their next turn, 10 merges later:
-
-- a push that adds several squash-merges at once mutates only the last one's
-  slice;
-- a slice skipped because the gates stayed busy for 20 hours (see below);
-- a slice whose set-up fails, or that times out or fails before it mutates.
-
-You can also run a pass by hand: under Actions > Full mutation, choose Run
-workflow on `main`, then a slice, or `all`. `all` runs the ten slices one
-after another, each with a slice's time limit, and each waits for idle gates
-before it starts, as a merge's slice does. So gates go between its slices,
-but the whole run can take days, and slices from later merges wait for it for
-up to 20 hours, then are skipped. A manual run doesn't change the rotation. On
-any other branch the workflow does nothing.
+To request a pass by hand, choose Actions > Full mutation > Run workflow
+on `main`, then a slice or `all`. This puts the requested slices first.
+It starts at most one now and leaves the rest for later runs. Each pass
+uses the latest `main` at selection time, pinned to the same commit on every
+machine. A manual request does not change the rotation.
 
 ### How it stays out of the way
 
-The pass never blocks a merge or turns `main` red:
+The rolling pass is not a merge requirement. One scheduler at a time can
+update the backlog, run a slice and report it. The hosted scheduling job
+checks once for queued or running **Quality** jobs and for the current
+`main` push's Quality run. If the gates are busy, the push has not appeared
+or GitHub cannot confirm the machines are idle, the scheduler leaves the
+work pending and exits. No runner sleeps between attempts.
 
-- **It runs after the merge.** It runs on `main`'s push only, never on a
-  branch's, so no pull request waits for it.
-- **It waits for idle gates.** Each machine has one runner, which runs one
-  job at a time. So before a slice asks for the machines, jobs on GitHub's
-  hosted runners wait until no `quality.yml` run, and no older run of the full
-  pass, is queued or in progress. A newer full run doesn't count, so two never
-  wait for each other: the older one goes first. A merge's own `quality.yml`
-  run may not be queued yet when its slice first looks, so when the push runs
-  `quality.yml` at all, the slice also waits until that run has appeared. A
-  hosted job runs for at most 6 hours, so four such jobs wait in turn, 5 hours
-  each.
-  - **Checks.** They look every 5 minutes, with at most two calls to GitHub's
-    API each: one lists the full pass's latest runs, and only if no older one
-    is unfinished, a second lists `quality.yml`'s. Each other full run that is
-    waiting too adds 5 minutes between checks, so several waiting runs don't
-    use up the workflow token's API limit.
-  - **Giving up.** If the gates are still busy after 20 hours, or GitHub's API
-    keeps failing, the slice is skipped, and its comment in the issue says
-    "Skipped ... gates were busy". If a waiting job itself fails, the comment
-    says so instead.
+Before dispatch, the scheduler moves the chosen slice to the back of the
+queue. Only a delivered report with a log and exit status 0 from every
+enabled machine removes it. A cancellation, failure, timeout or missing
+report therefore leaves the slice due without holding up other slices.
+The findings issue is separate from the backlog.
 
-  A gate pushed while a slice runs still waits for it, for up to the slice's
-  time limit.
-- **It never waits in a machine's queue for long.** GitHub fails a job that
-  waits more than 24 hours for a self-hosted runner, which would turn `main`
-  red. A slice asks for a machine only once the gates are idle, so it starts
-  at once unless the machine is offline.
-- **A later merge never cancels it.** Neither workflow has a concurrency group,
-  not even on the job that writes the results, because GitHub keeps only one
-  waiting job per group and cancels the others without saying so. The results
-  need none: each slice writes only its own comment (see below), so reports of
-  different slices never rewrite the same text.
-- **It's short.** A slice's mutation may run for 3 h 45 min on Linux and
-  1 h 45 min on Windows and macOS. Its job ends at 5 h and 2 h 30 min, which
-  leaves time for checkout, set-up and the log's upload. No slice has run on
-  these machines yet, so change these limits in `quality-slice.yml` once some
-  have been timed.
-- **A failed pass doesn't fail its job.** Before anything else, each
-  machine's job records that its set-up hasn't finished. Its checkout and
-  set-up steps, and the pass itself, may fail or time out; the job still
-  passes, and the failure goes to the issue instead. The pass runs only if
-  every set-up step succeeded, and a failed upload of its log counts as a
-  missing log. Every step runs in bash with `pipefail`, so the pass's own exit
-  status is recorded, not that of the `tee` that saves its log.
+A gate pushed after a slice starts can still wait for that machine.
+Mutation has a 3 h 45 min limit on Linux and 1 h 45 min on Windows and
+macOS. The job limits of 5 h and 2 h 30 min also allow for checkout,
+set-up and log upload.
 
 ### Reading the results
 
@@ -349,19 +361,15 @@ or adds it when the slice has none yet, so the issue always holds each
 slice's latest findings, and a clean pass clears its comment. A later pass of
 the same slice simply rewrites it.
 
-What didn't run keeps its earlier result. A skipped slice keeps its comment,
-with a dated note such as "Skipped on 2026-11-28: gates were busy". A machine
-that didn't run keeps its part with a dated "Did not run on ..." note, saying
-whether it isn't in `CLIMON2_OWN_RUNNERS` or its job left no log. Each new
-note replaces the one before. When `CLIMON2_OWN_RUNNERS` lists no machine at
-all, the run's summary says that no pass of the slice ran, not that it found
-nothing.
+A machine that didn't run keeps its part with a dated "Did not run on ..."
+note, saying whether it isn't in `CLIMON2_OWN_RUNNERS` or its job left no
+log. Each new note replaces the one before. A busy scheduler leaves all
+findings untouched.
 
 A pass that needs you opens the issue if none is open, or adds a short
 comment with the run's link, which notifies you, since an edited comment
-doesn't: one with findings, a failure or a missing log, or a slice skipped
-because a waiting job failed. A clean pass, or one skipped because the gates
-were busy, never opens the issue or adds such a notice; it edits its slice's
+doesn't: one with findings, a failure or a missing log. A clean pass
+never opens the issue or adds such a notice; it edits its slice's
 comment quietly. Close the issue once every slice's comment is clean. Each
 machine's whole log is kept with the run, as artifacts
 such as `full-run-linux-3` for slice 3. On the Mac it also holds the evidence
@@ -429,6 +437,23 @@ between runs (`clean: false`), so only the first run builds everything.
 That folder also keeps the files Git ignores or does not track from whichever
 branch ran last, so each gate first removes any `crates/` subfolder with no
 `Cargo.toml`: a leftover one would stop Cargo loading the workspace.
+
+Tests also leave folders in `/tmp` when the gate kills them at their
+timeout, because a killed test cannot remove its own. On the PC `/tmp` keeps
+its files in memory, so these folders used up its memory. So each `cargo
+xtask` run gives its tests one folder of their own in `/tmp`, and removes it
+when the run ends, however its tests ended. A gate that is cancelled cannot
+remove its folder, so every gate runs `cargo xtask clear-test-tmp` before and
+after each run. That command removes only what tests leave, by name, and only
+what is not in use. A run's folder is in use while its run holds the lock in
+it. Anything else is in use until nothing has changed it for an hour. A live
+session touches its runtime folder more often than that. It looks in these
+places:
+
+- **Linux and macOS:** `/tmp` and `$TMPDIR`, taking only the runner
+  account's own entries.
+- **Windows:** the runner account's `%TEMP%`, and the test folders in
+  `%LOCALAPPDATA%\c2t` whose lock no test holds.
 
 ### Omarchy PC
 
@@ -651,7 +676,7 @@ for the daemons, relays and terminals they start. Run that way on the 32-CPU
 Omarchy PC, the suite took eleven minutes with one or two CPUs busy, and a
 gate runs the suite at least seven times.
 
-So on Linux the gate runs its test programs several at once, with
+So the gate runs its test programs several at once, with
 `tools/parallel-tests.py`. The script has Cargo build and start every test
 program as usual, but under a test runner that only notes the program, with
 the folder, environment and arguments Cargo gave it. It then runs the noted
@@ -660,12 +685,28 @@ tests itself. The whole suite then takes about a minute and a half.
 
 | Variable | Usual value | What it sets |
 | --- | --- | --- |
-| `CLIMON2_GATE_TEST_JOBS` | 8 | Test programs at once in the gate's own runs: its tests and its coverage run |
-| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 24 shared among the workers: 12 each for 2 workers, 3 each for 8 | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
+| `CLIMON2_GATE_TEST_JOBS` | 8 on Linux; elsewhere a quarter of the CPUs | Test programs at once in the gate's own runs: its tests and its coverage run |
+| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 24 on Linux, shared among the workers: 12 each for 2 workers, 3 each for 8; elsewhere three quarters of the CPUs, shared the same way | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
 
-Setting either to `0` gives that part of the gate back to `cargo test`. On
-Windows and macOS nothing changes unless a variable is set: neither has been
-measured. `cargo xtask test` alone still uses `cargo test`.
+Setting either to `0` gives that part of the gate back to `cargo test`.
+`cargo xtask test` alone still uses `cargo test`.
+
+The Linux numbers were measured on the 32-CPU PC. The macOS-only and
+Windows-only gates take the same shares of their own machine's CPUs, at
+least one each (#1147). The 16-CPU MacBook, with the 4 workers its runner's
+`.env` sets, runs 4 programs at once in its coverage run and 3 in each
+worker and in the run that measures the stage timeouts. The Windows VM's 8
+workers each run one program at a time unless the VM has more than 21 CPUs,
+as they did before; its coverage run gets a quarter of its CPUs. Set either
+variable in the runner's `.env` or in `quality.yml` to change them. A test
+that fails under this load gets its own issue: the settings stay.
+
+Before this, the native gates ran their test programs one at a time. #1147
+first proposed running only the tests that can reach the changed files,
+chosen by crate dependency. It was rejected: on macOS nearly every test crate
+depends on `climon2-platform` or `climon2-install`, so it would have saved
+about 5% of the coverage run, and on Windows the CLI's tests start the daemon
+and relay programs without depending on their crates, so it was unsafe.
 
 The workers share 24 because more fails tests. With 32, the hub monitor in an
 end-to-end test could not confirm its clients' shutdown inside its ten-second

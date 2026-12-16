@@ -199,6 +199,19 @@ fn pair_named(home: &HomeLayout, address: &str, name: &str, pin: &Pin) -> Result
     links::pair(home, address, Some(name), pin.clone(), greeting)
 }
 
+/// The name this hub suggests for itself: the host name, cut at a
+/// character boundary to the 64 bytes a suggested name may have (P22). It
+/// is worked out here, apart from the link code, so that a longer host name
+/// shows whether climon2 cuts it there: hosted macOS runners have host
+/// names of more than 64 bytes (#1118, as #1038).
+fn suggested_host_name() -> String {
+    let mut name = host_name::get().unwrap();
+    while name.len() > 64 {
+        name.pop();
+    }
+    name
+}
+
 fn pin(typed: &str) -> Pin {
     Pin::parse(typed).unwrap()
 }
@@ -230,7 +243,7 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
     let Invitation::Paired(hub) = seen.paired else {
         panic!("the relay paired: {:?}", seen.paired);
     };
-    assert_eq!(hub.name(), host_name::get().unwrap());
+    assert_eq!(hub.name(), suggested_host_name());
     let Link::Ended(Ended::Closed(HubClose::Disconnected)) = seen.link else {
         panic!("the first link is closed as disconnected: {:?}", seen.link);
     };
@@ -854,6 +867,8 @@ fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
     rename(&home, &["yak"]);
     let mut monitor = common::started(home.root());
     assert_eq!(monitor.relays()[0].state, "Pair again");
+    let value = monitor.relays()[0].value;
+    assert_eq!(value, Some(climon2_monitor::SessionState::PairAgain));
     let identity = relay.identity.clone();
     relay.serve(identity);
     let pin = relay.invitations.mint(now(), &mut System);

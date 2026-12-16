@@ -21,6 +21,24 @@ fn fenced(document: &str, language: &str) -> Vec<String> {
         .collect()
 }
 
+/// The configuration guide's settings block (generated from the config
+/// registry, #1057) with each setting uncommented: every `# key = value`
+/// line that is not part of an example. It loads as every default.
+pub fn documented_settings() -> String {
+    let guide = include_str!("../../../../docs/for-humans/guide/configuration.md");
+    let section = guide.split_once("## Every setting\n").unwrap().1;
+    let block = fenced(section, "toml").swap_remove(0);
+    let mut example = false;
+    let lines = block.lines().map(|line| {
+        example = (example || line.ends_with(" Example:")) && !line.is_empty();
+        match line.strip_prefix("# ") {
+            Some(setting) if !example && setting.contains(" = ") => setting,
+            _ => line,
+        }
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 /// Every JSON example in a Markdown document, in document order.
 pub fn json_examples(document: &str) -> Vec<String> {
     fenced(document, "json")

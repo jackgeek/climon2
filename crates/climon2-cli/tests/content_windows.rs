@@ -31,8 +31,8 @@ climon2_test_term::outside_relay!();
 
 const MODEL: HostModel = HostModel::WindowsTerminal;
 
-/// Replays every recording of `script` to a packaged hub monitor of 120 by
-/// 30 cells showing the session it controls, and holds its terminal to
+/// Replays every recording of `script` to a packaged hub monitor, as wide
+/// as [`Hub`] makes it, showing the session it controls, and holds its terminal to
 /// `expected`.
 fn replayed(script: &str, expected: impl Fn(&mut Shown)) {
     let fixtures: Vec<Fixture> = content::recorded()
@@ -121,6 +121,20 @@ impl Shown {
         }
     }
 
+    /// Waits until the stand-in heard the hub monitor resize the session to
+    /// `rows` by `cols`. A host resize reaches the monitor outside the
+    /// stream of keys, and the test terminal shows its own new size at once,
+    /// so only the resize the monitor sends on is the sign it took it.
+    fn resized(&self, rows: u32, cols: u32) {
+        let geometry = format!("Geometry {{ columns: {cols}, rows: {rows} }}");
+        let what = format!("{}: a resize to {rows}x{cols}", self.name);
+        climon2_test_term::give_up::wait_for(&what, || {
+            let heard = self.heard.lock().unwrap();
+            let resize = |record: &String| record.contains("Resize(") && record.contains(&geometry);
+            heard.iter().any(resize).then_some(())
+        });
+    }
+
     /// Gives the hub monitor time to act on what it was last sent.
     fn settle(&self) {
         thread::sleep(Duration::from_millis(500));
@@ -168,10 +182,17 @@ fn wlnk_06_a_recorded_full_screen_program_takes_clicks_pastes_and_redraws() {
                 shown.terminal.paste("pasted").unwrap();
                 shown.shows("pasted");
                 shown.terminal.resize(31, 100).unwrap();
-                shown.shows("pasted");
+                // `pasted` is on the screen already: the sign of the redraw
+                // is the monitor's resize to 30 by 100, then Edit's status
+                // bar on the new last row, whole only at the new width.
+                shown.resized(30, 100);
+                shown.row(30, &["[Plain Text]", "[tui.txt]"]);
+                shown.row(2, &["pasted"]);
                 return;
             }
             shown.row(0, &["climon2-tui-fixture", "Controlling"]);
+            // What the recorded session printed: the replay plays it as
+            // recorded, whatever size the hub monitor asks for.
             shown.row(1, &["size=29x120 cursor-ok mouse-wait paste-wait"]);
             shown.terminal.send("\x1b[<0;10;5M\x1b[<0;10;5m").unwrap();
             shown.row(1, &["mouse-ok"]);
@@ -191,7 +212,10 @@ fn wlnk_06_a_recorded_sessions_reports_raise_attention() {
         replayed("reports", |shown| {
             shown.shows("reporting");
             shown.shows("reported");
-            shown.row(0, &["Needs attention", "Controlling"]);
+            // As in `climon2-e2e`'s `content`: the status bar may not show
+            // the status beside this recording's long label (#855, too
+            // narrow); the attention report below is what Needs attention
+            // makes the hub monitor send.
             shown.settle();
             let signals = shown.terminal.host_signals();
             let blocked = signals.iter().any(|signal| {
@@ -225,21 +249,21 @@ fn wlnk_06_a_recorded_clipboard_copy_never_writes_the_hub_monitors_clipboard() {
 
 /// Ending: the session's last output stays shown, and it is listed as failed
 /// with its status, 3 on macOS and Linux and `0xC000013A` (3221225786) on
-/// Windows, and as ended.
+/// Windows; its control slot is blank (#855).
 #[test]
 fn wlnk_06_a_recorded_sessions_end_shows_its_status() {
     outside(|| {
         replayed("ending", |shown| {
             shown.shows("ending");
             shown.shows("bye");
-            // The selector writes an exit status in decimal, as for every
-            // status; 0xC000013A is 3221225786, which its column cuts.
+            // An NTSTATUS shows in hexadecimal, and its status slot widens
+            // to show it whole (#658).
             let failed = if shown.windows() {
-                "Failed (exit 32212"
+                "Failed (0xC000013A)"
             } else {
                 "Failed (exit 3)"
             };
-            shown.row(0, &[failed, "Ended"]);
+            shown.row(0, &[failed]);
         });
     });
 }
