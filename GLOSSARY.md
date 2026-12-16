@@ -407,7 +407,8 @@ The browser side of a web monitor, where the user sees and drives sessions.
 _Avoid_: Web client, frontend, web UI
 
 **Holding web view**:
-The one web view of a web monitor that presents a given session and drives it; every other web view that has the session selected shows a placeholder until it takes the session.
+The one web view of a web monitor that presents a session's live terminal, sets its size and sends it input; other web views with that session selected show a placeholder.
+Several web views can read a disconnected or finished session's retained history at once without holding the session.
 _Avoid_: Controller, controlling web view, active web view
 
 **Notification**:
