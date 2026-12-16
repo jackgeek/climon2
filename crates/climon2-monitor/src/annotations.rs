@@ -69,6 +69,9 @@ const REASONS: [&str; 3] = [
     "Not connected",
 ];
 
+/// Why a save failed whose answer its connection did not live to bring.
+const LOST: &str = "the connection was lost";
+
 impl fmt::Display for ReadOnly {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(REASONS[*self as usize])
@@ -76,15 +79,22 @@ impl fmt::Display for ReadOnly {
 }
 
 /// One session's annotations: the values last reported, whether its
-/// connection selected the family, and the changes saved and not yet
-/// reported back.
+/// connection selected the family, and the saves not yet answered.
 #[derive(Clone, Debug, Default)]
 struct Held {
     values: Annotations,
     /// Values were reported at least once.
     known: bool,
     selected: bool,
-    saving: Vec<Change>,
+    saving: Vec<Saving>,
+}
+
+/// A save not yet answered.
+#[derive(Clone, Debug)]
+struct Saving {
+    change: Change,
+    /// The values it brought were reported: the daemon stored it.
+    stored: bool,
 }
 
 /// Every session's annotations.
@@ -110,7 +120,8 @@ impl Store {
     /// `change` was sent for `id`: the values it brings back are this
     /// monitor's own.
     pub(crate) fn saving(&mut self, id: &SessionAt, change: Change) {
-        self.held(id).saving.push(change);
+        let stored = false;
+        self.held(id).saving.push(Saving { change, stored });
     }
 
     /// What `id`'s client reported: a change of values that no save of
@@ -135,10 +146,17 @@ impl Store {
         result: Result<(), String>,
     ) -> Annotated {
         let held = self.held(id);
-        if let Some(at) = held.saving.iter().position(|each| *each == change) {
+        if let Some(at) = held.saving.iter().position(|each| each.change == change) {
             held.saving.remove(at);
         }
         Annotated::Saved { change, result }
+    }
+
+    /// `id`'s connection ended, and no save unanswered on it will be: each
+    /// failed, but for one whose values were reported before the end.
+    pub(crate) fn lost(&mut self, id: &SessionAt) -> Vec<Annotated> {
+        let saving = std::mem::take(&mut self.held(id).saving);
+        saving.into_iter().map(Saving::lost).collect()
     }
 
     /// `id`'s row went for good: what it held goes too.
@@ -151,19 +169,30 @@ impl Store {
     }
 }
 
+impl Saving {
+    /// What it came to when its connection ended before its answer.
+    fn lost(self) -> Annotated {
+        let result = self.stored.then_some(()).ok_or_else(|| LOST.to_owned());
+        Annotated::Saved {
+            change: self.change,
+            result,
+        }
+    }
+}
+
 impl Held {
     /// New values: one of this monitor's saves brought them, when every
     /// field it named now has its value, otherwise another monitor did.
     fn reported(&mut self, values: Annotations) -> Option<Annotated> {
         let changed = Fields::changed(&self.values, &values);
         let known = std::mem::replace(&mut self.known, true);
-        let own = self.saving.iter().position(|change| {
+        let own = self.saving.iter_mut().find(|saving| {
             let mut applied = values.clone();
-            !applied.apply(change)
+            !saving.stored && !applied.apply(&saving.change)
         });
         self.values = values;
-        if let Some(at) = own {
-            self.saving.remove(at);
+        if let Some(own) = own {
+            own.stored = true;
             return None;
         }
         (known && changed.any()).then_some(Annotated::Elsewhere(changed))
@@ -300,5 +329,41 @@ mod tests {
             store.heard(&id(), Annotating::Values(db)),
             Some(Annotated::Elsewhere(renamed))
         );
+    }
+
+    /// ANN-06 (Library supplement, #1203): a lost connection answers every
+    /// save it leaves unanswered, once: one whose values were reported was
+    /// stored, and any other failed; another monitor's change after the
+    /// reported values is still that monitor's.
+    #[test]
+    fn ann_06_a_lost_connection_answers_its_saves() {
+        let mut store = Store::default();
+        store.heard(&id(), Annotating::Values(named("api")));
+        assert_eq!(store.lost(&id()), []);
+        for name in ["web", "db"] {
+            store.saving(&id(), rename(name));
+        }
+        assert_eq!(store.heard(&id(), Annotating::Values(named("web"))), None);
+        let renamed = Fields {
+            name: true,
+            ..Fields::default()
+        };
+        for other in ["api", "web"] {
+            assert_eq!(
+                store.heard(&id(), Annotating::Values(named(other))),
+                Some(Annotated::Elsewhere(renamed)),
+                "{other}"
+            );
+        }
+        let answered = |name, result| Annotated::Saved {
+            change: rename(name),
+            result,
+        };
+        let lost = Err("the connection was lost".to_owned());
+        assert_eq!(
+            store.lost(&id()),
+            [answered("web", Ok(())), answered("db", lost)]
+        );
+        assert_eq!(store.lost(&id()), []);
     }
 }
