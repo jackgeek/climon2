@@ -407,7 +407,8 @@ The browser side of a web monitor, where the user sees and drives sessions.
 _Avoid_: Web client, frontend, web UI
 
 **Holding web view**:
-The one web view of a web monitor that presents a given session and drives it; every other web view that has the session selected shows a placeholder until it takes the session.
+The one web view of a web monitor that presents a session's live terminal, sets its size and sends it input; other web views with that session selected show a placeholder.
+Several web views can read a disconnected or finished session's retained history at once without holding the session.
 _Avoid_: Controller, controlling web view, active web view
 
 **Notification**:
@@ -417,6 +418,14 @@ _Avoid_: Toast, alert, push
 **Push service**:
 The browser vendor's relay that delivers a web monitor's notifications to a device; the browser chooses it, and it can see when a notification is sent but not what it says.
 _Avoid_: Push server, notification provider, transport provider
+
+**Web view connection**:
+The one connection a web view keeps to its web monitor. Its loss is distinct from a session becoming Disconnected, which is the web monitor losing that session.
+_Avoid_: Link, session connection, offline
+
+**Browser ID**:
+The short fixed value that tells one paired browser from another in the list of paired browsers and in a web monitor's records; a paired browser's name can change, and two can share a name.
+_Avoid_: Key fingerprint, key ID, device ID
 
 ## Protocol and plugin concepts
 
