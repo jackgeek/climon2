@@ -16,6 +16,7 @@ climon2-link = { path = "../climon2-link" }
 climon2-platform = { path = "../climon2-platform" }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 tracing = "0.1.44"
+unicode-width = "0.2.3"
 
 [dev-dependencies]
 # Only to read the content fixtures' events (#518).

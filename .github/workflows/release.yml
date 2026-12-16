@@ -101,13 +101,15 @@ jobs:
           if [[ "$RUNNER_LABEL" != macos-15 ]]; then expected=x86_64; fi
           test "$(uname -m)" = "$expected"
       - name: Install test prerequisites
+        if: runner.os == 'Linux'
         run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo apt-get update -qq
-            sudo apt-get install -y clang libclang-dev shellcheck vim less
-          else
-            brew list shellcheck >/dev/null 2>&1 || brew install shellcheck
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y clang libclang-dev shellcheck vim less
+      # macOS takes the pinned release binary: Homebrew has no Intel bottle
+      # and builds GHC from source there (#1128).
+      - name: Install pinned ShellCheck on macOS
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/shellcheck
       - name: Install universal payload targets for install tests
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin

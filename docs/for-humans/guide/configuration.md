@@ -187,6 +187,38 @@ The limits must also fit together:
   colour and note. The relay checks its own `payload.wire_frame_bytes` the
   same way.
 
+Only the limits your file sets can disagree. A limit you leave out starts at
+its default and then moves just far enough to fit the limits you set:
+
+- When a rule compares two limits and you set one, the other follows it, up
+  or down. Set `history_bytes_per_session = 1073741824` and
+  `history_bytes_total` and `client_bytes` rise to 1073741824, then
+  `total_bytes` rises to hold them. Set `total_bytes = 134217728` and
+  `history_bytes_total` falls to 134217728.
+- `transfer.chunk_bytes` and `payload.metadata_record_bytes` fall to fit the
+  normal event space. If you set one of them and leave `event_bytes` out,
+  `event_bytes` rises instead. `progress_bytes` is never lowered to make
+  room.
+- A limit that holds the client library's share or a terminal model (both
+  described below) rises to hold it. Nothing inside them is lowered.
+
+The values you set never change. Your file is still refused when two values
+you set break a rule, when a limit you set is too small for what must fit
+inside it, or when a limit would have to move back the way it came, go past
+its range or drop below 16384 in `event_bytes`. That error names the limit
+that moved, its new value and the setting it moved to fit, for example:
+`monitor.limits.memory.history_bytes_total (1073741824, raised to fit
+monitor.limits.memory.history_bytes_per_session) may not exceed
+monitor.limits.memory.total_bytes (536870912)`.
+
+Because of this, a later climon2 that changes a default never makes your
+limits stop fitting together. A limit you set far from the defaults can
+squeeze the ones you left out to tiny values without an error: set only
+`event_bytes = 65536` and the chunk and metadata record fall to 1 byte. The
+`c2 config` command, being built in
+[#969](https://github.com/jackgeek/climon2/issues/969), will show every limit
+that moved and why.
+
 `memory.client_bytes` is shared, per session, between the client library,
 the session's last clipboard copy and the monitor's copy of the session's
 terminal (its **terminal model**). The library's share is its request and
@@ -206,7 +238,8 @@ latest page. So:
 - `memory.history_bytes_total` and `history_bytes_per_session` must hold that
   history: 12115200 bytes.
 
-The error names the first limit to raise. Limits that only just pass will let
+A limit here that your file leaves out rises to hold the model; one you set
+too small is refused. The error names the first limit to raise. Limits that only just pass will let
 such a session in. But to redraw it next to its current model, the model's
 share of a client's memory needs at least 33932174 bytes (36029326 in the total
 with the parser, plus the library's share and the copy). The monitor redraws whenever the
@@ -222,6 +255,7 @@ The [relay](links.md#run-a-relay) reads one setting of its own,
 
 `relay.limits` takes the names, defaults and checks of `monitor.limits` where a
 field applies to a relay, except that `memory.total_bytes` defaults to 268435456.
+A relay limit you leave out gives way to the ones you set in the same way.
 The [relay's limits](../behaviour/monitor/operational-limits.md#the-relays-limits)
 list which fields apply. The relay reads it once, when it starts.
 The monitor and the other commands ignore it.

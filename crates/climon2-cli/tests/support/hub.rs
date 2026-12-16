@@ -336,10 +336,11 @@ fn holds(row: &str, texts: &[&str]) -> bool {
 }
 
 /// Waits until the large drawer lists exactly one row with each of `wanted`'s
-/// texts, each row's texts in order, and no other row.
-pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
+/// texts, each row's texts in order, and no other row, and gives the rows
+/// of the screen that listed them (#1170).
+pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
     let listed = |screen: &str| {
-        rows(screen).is_some_and(|rows| {
+        rows(screen).filter(|rows| {
             rows.len() == wanted.len()
                 && wanted
                     .iter()
@@ -352,13 +353,13 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) {
     if rows(&terminal.screen()).is_none() {
         terminal.send("\x1dg").unwrap();
     }
-    if terminal.wait_for_screen(TIMEOUT, listed).is_err() {
+    super::found(terminal, listed).unwrap_or_else(|_| {
         panic!(
             "wanted {wanted:?}, listed:\n{}\nLOGS:\n{}",
             terminal.screen(),
             super::evidence()
-        );
-    }
+        )
+    })
 }
 
 /// Waits until the large drawer's strip starts with `said`.

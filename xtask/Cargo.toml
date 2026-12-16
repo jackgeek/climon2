@@ -38,6 +38,9 @@ climon2-fixtures = { path = "../crates/climon2-fixtures" }
 [dev-dependencies]
 # Only so that Cargo builds the second-release fixture's library (#97).
 climon2-second-release = { path = "../crates/climon2-second-release" }
+# A strict YAML 1.2 parser for the workflow files' syntax check (#1111):
+# GitHub rejects a whole workflow over one parse error or duplicate key.
+saphyr-parser = "0.4"
 serde.workspace = true
 syn = { version = "2", default-features = false, features = ["full", "parsing", "visit"] }
 
