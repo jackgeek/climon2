@@ -9,7 +9,7 @@ pub(super) const COLOURS: usize = 15;
 
 /// The colour picker's choice `index`, 0 for none.
 pub(super) fn colour(index: usize) -> Option<Color> {
-    Color::from_number(u32::try_from(index).unwrap_or(0))
+    u32::try_from(index).ok().and_then(Color::from_number)
 }
 
 /// The picker's index of `colour`.
