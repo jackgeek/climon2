@@ -137,6 +137,9 @@ pub enum Streams {
     /// Plays as [`Streams::PLAY`] does, selecting application focus
     /// (`focus-v1`) too.
     Focusing,
+    /// Plays as [`Streams::PLAY`] does, selecting `annotations-v1` too, but
+    /// never answers Set annotations: its link is lost first.
+    Annotating,
 }
 
 impl Streams {
@@ -463,7 +466,19 @@ fn answers(
         (Streams::Withhold, _) => answers(Streams::PLAY, record, generations),
         (Streams::Focusing, _) => {
             let mut answered = answers(Streams::PLAY, record, generations);
-            answered.iter_mut().for_each(focusable);
+            let select = |answer| selecting(answer, "focus-v1");
+            answered.iter_mut().for_each(select);
+            answered
+        }
+        (Streams::Annotating, HubStream::Request(request))
+            if matches!(request.arguments, Arguments::SetAnnotations(_)) =>
+        {
+            Vec::new()
+        }
+        (Streams::Annotating, _) => {
+            let mut answered = answers(Streams::PLAY, record, generations);
+            let select = |answer| selecting(answer, "annotations-v1");
+            answered.iter_mut().for_each(select);
             answered
         }
         (Streams::Refuse(cause), HubStream::Open(_)) => vec![RelayStream::Refused(StreamRefused {
@@ -503,8 +518,8 @@ fn answers(
     }
 }
 
-/// Selects `focus-v1` too, in an answer that opens a client.
-fn focusable(answer: &mut RelayStream) {
+/// Selects `family` too, in an answer that opens a client.
+fn selecting(answer: &mut RelayStream, family: &str) {
     if let RelayStream::Event(Record {
         data:
             Data::Response(Response {
@@ -514,7 +529,7 @@ fn focusable(answer: &mut RelayStream) {
         ..
     }) = answer
     {
-        opened.selected.push("focus-v1".into());
+        opened.selected.push(family.into());
     }
 }
 

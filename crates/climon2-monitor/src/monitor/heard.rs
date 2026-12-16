@@ -210,14 +210,17 @@ impl Monitor {
         opened
     }
 
-    /// `id`'s client ended as `event` says: a remote session the monitor
-    /// controlled while it was selected may be taken back after its relay
-    /// links again (#505).
+    /// `id`'s client ended as `event` says: its unanswered saves are told
+    /// so (#1203), and a remote session the monitor controlled while it was
+    /// selected may be taken back after its relay links again (#505).
     pub(super) fn lost(&mut self, id: &SessionAt, event: &ClientEvent) {
         let selected = self.selected.as_ref() == Some(id);
         let held = matches!(self.control(id), Control::Restoring | Control::Controlling);
         if matches!(event, ClientEvent::Ended) {
             self.reacquire.lost(id, selected, held);
+            for saved in self.annotations.lost(id) {
+                self.events.push(Event::Annotations(id.clone(), saved));
+            }
         }
     }
 

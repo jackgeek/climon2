@@ -5,10 +5,13 @@
 amended by the
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574),
 which moved the editing from a drawer at the bottom of the host into the
-status drawer, and by the owner's answers of 2026-12-11 on that ticket about
-small hosts, chrome off and a host that shrinks while a draft is unsaved. It
-is part of the redesigned monitor interface
-whose design record is [`docs/tui/`](../../../tui/README.md).
+status drawer, by the owner's answers of 2026-12-11 on that ticket about
+small hosts, chrome off and a host that shrinks while a draft is unsaved, and
+by the owner's decision of 2026-12-16
+([#1203](https://github.com/jackgeek/climon2/issues/1203)) that a colour is
+saved the moment it is chosen, with no preview. It is part of the redesigned
+monitor interface whose design record is
+[`docs/tui/`](../../../tui/README.md).
 [Chrome](chrome.md) defines drawers, the status drawer and the status bar,
 chrome on and off and the drawer tint; [keys](keys.md) defines commands, modal
 elements and what session commands act on; [toasts](toasts.md) and the
@@ -25,8 +28,10 @@ family; a client changes them with
 [Set annotations](../../protocol/daemon-client/request-set-annotations.md),
 which also gives the limits. The **annotations editor** is where the user
 edits them: the [status drawer](chrome.md#the-status-drawer), or the status
-bar, grown downward to hold them. Each of its three parts is a **field**; a
-field's **draft** is what the user has typed but not yet saved.
+bar, grown downward to hold them. Each of its three parts is a **field**. The
+**draft** of the name or the note is what the user has typed but not yet
+saved; the colour has no draft, because it is
+[saved as it is chosen](#the-colour-picker).
 
 ## Opening
 
@@ -58,11 +63,12 @@ top, and the fields appear beneath it; an open sessions drawer starts below
 the editor.
 
 **With chrome on**, the fields sit inside the status drawer's rounded border,
-which grows downward around them. The border is in the session's colour, or
-bright black without one, and its title becomes ` annotations: <label> `, the
-label being that session's `name • title`. The border shows only that title:
-the [command-palette hint](chrome.md#the-status-drawer) leaves it while the
-editor is open, and returns when the editor closes.
+which grows downward around them. The border is in the session's stored
+colour, or bright black without one, and its title becomes
+` annotations: <label> `, the label being that session's `name • title`. The
+border shows only that title: the
+[command-palette hint](chrome.md#the-status-drawer) leaves it while the editor
+is open, and returns when the editor closes.
 
 ```text
 ╭─ annotations: api • vim notes.txt ─────────────────────────────────────╮
@@ -113,9 +119,9 @@ keypress. On larger hosts the message line is as the layout above says.
 
 Under 5 rows the editor does not open: its commands are unavailable, as
 [opening](#opening) says. When the host shrinks under 5 rows while the editor
-is open, the editor closes as Escape closes it, saving the focused field, and
-a `Host too small` [notice toast](toasts.md#toasts-not-about-a-session) says
-why.
+is open, the editor closes as Escape closes it, saving the focused name or
+note, and a `Host too small`
+[notice toast](toasts.md#toasts-not-about-a-session) says why.
 
 **A failed save's draft is never lost to a shrinking host.** When the host
 shrinks under 5 rows while the editor holds a draft whose save failed, the
@@ -141,8 +147,20 @@ yellow, blue, magenta, cyan, white, then the bright variant of each. The current
 choice is bracketed and its name follows the swatches.
 
 Left and Up go back, Right and Down go forward, wrapping from bright white to
-none and back. While the user cycles, the editor's border previews the colour;
-nothing is sent until the field is saved. A click on a swatch chooses it.
+none and back. A click on a swatch chooses it.
+
+**Each choice is saved at once.** The bracket moves as the key is pressed or
+the swatch clicked, and the colour is sent then. A choice equal to the stored
+colour sends nothing. There is no preview: the editor's border shows the
+stored colour, so it changes when the session daemon reports the change.
+
+**One colour is sent at a time.** While a colour the monitor sent is
+unanswered, it sends no other; a newer choice waits, replacing any already
+waiting. When the answer comes, the waiting choice is sent, unless it is the
+stored colour by then. Holding an arrow key therefore never floods the daemon.
+Escape closes the editor once the waiting choice is saved too. `exit`, the
+attention jump and a host that shrinks under 5 rows close it at once, so they
+send a waiting choice first.
 
 ## Keys
 
@@ -150,25 +168,28 @@ nothing is sent until the field is saved. A click on a swatch chooses it.
 |---|---|---|
 | Name | Typing, Backspace, Delete, Left, Right, Home, End | Edit the name |
 | | Enter | Saves it and moves to the colour |
-| Colour | Left, Up / Right, Down | Cycle the colour |
-| | Enter | Saves it and moves to the note |
+| Colour | Left, Up / Right, Down | Choose the previous or next colour, and save it |
+| | Enter | Moves to the note |
 | Note | Typing, Backspace, Delete, Left, Right | Edit the note |
 | | Enter | Starts a new line |
 | | Up, Down, Home, End | Move by line, or to the line's start or end |
 | | PageUp, PageDown | Scroll the note |
-| Any | Tab, Shift+Tab | Save the field being left and move to the next or previous |
-| | `Ctrl+R` (Revert field) | Restores the field's value from when it was focused |
-| | Escape | Saves the focused field and closes the editor |
+| Any | Tab, Shift+Tab | Save the name or note being left and move to the next or previous field |
+| | `Ctrl+R` (Revert field) | Restores the field's value from when it was focused; a restored colour is saved at once |
+| | Escape | Saves the focused name or note and closes the editor |
 
-A click on a field focuses it, saving the one being left. A click outside the
-editor does nothing. Of the other commands, only `exit` and the attention jump
-act while it is open: both save the focused field first, then close the editor.
+A click on a field focuses it, saving the name or note being left. A click
+outside the editor does nothing. Of the other commands, only `exit` and the
+attention jump act while it is open: both save the focused name or note first,
+then close the editor.
 
 ## Saving
 
-A field is saved when focus leaves it and when the editor closes. Saving
-sends only that field. A field left unchanged sends nothing. Text is saved
-exactly as typed, with no trimming; a cleared field is saved as unset.
+The name and the note are saved when focus leaves them and when the editor
+closes; the colour is saved [as it is chosen](#the-colour-picker), so leaving
+it sends nothing. Saving sends only that field. A field left unchanged sends
+nothing. Text is saved exactly as typed, with no trimming; a cleared field is
+saved as unset.
 
 **Limits.** A key that would take the name past 64 characters or the note past
 4,096 bytes is ignored, and the message line says
@@ -179,16 +200,26 @@ In a pasted note, CR LF and CR become LF, tabs stay, and other control
 characters are dropped. A tab cannot be typed into the note, because Tab moves
 between fields.
 
-**A failed save** keeps the draft and the focus on that field, and the message
-line shows the error, naming the field, never its value. Escape then shows
-`Not saved. Esc again discards it`; a second Escape closes the editor and
-discards the draft. A host that shrinks under 5 rows never closes the editor
+**A failed save** of the name or note keeps the draft and the focus on that
+field, and the message line shows the error, naming the field, never its
+value. Escape then shows `Not saved. Esc again discards it`; a second Escape
+closes the editor and discards the draft. A host that shrinks under 5 rows never closes the editor
 while such a draft is pending, as [a small host](#layout) says.
 
-**A change from elsewhere.** When the focused field changes on another
+A failed save of the colour puts the picker back on the stored colour, drops a
+choice still waiting, and shows the error the same way. The focus stays where
+it is, and there is nothing to discard: one Escape closes the editor, without
+the warning.
+
+A save whose connection is lost before its answer has failed, unless the
+session daemon had already reported the new value.
+
+**A change from elsewhere.** When the focused name or note changes on another
 monitor, its draft stays and the message line says
 `Changed on another monitor`; saving overwrites the other change, and Revert
-field restores the new value. Fields not being edited update in place.
+field restores the new value. Fields not being edited update in place, and so
+does the colour even while the picker has the focus, with no message: Revert
+field still restores the colour from when the picker got the focus.
 
 ## Read-only
 

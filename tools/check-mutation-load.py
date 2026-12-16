@@ -48,7 +48,7 @@ FAILED_TEST = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. FAILED$", re.M
 FAILURES = re.compile(r"^failures:\n((?:    .+\n)+)", re.MULTILINE)
 FAILED_TARGET = re.compile(r"error: test failed, to rerun pass `(.+)`$", re.MULTILINE)
 # With one test thread, libtest never says this.
-SLOW_TEST = re.compile(r"^test (.+) has been running for over 60 seconds$", re.MULTILINE)
+SLOW_TEST = re.compile(r"\btest (.+) has been running for over 60 seconds$", re.MULTILINE)
 PROGRAM_ENDED = re.compile(rf"^test result: |{FAILED_TARGET.pattern}", re.MULTILINE)
 COPY = ["-cRp"] if sys.platform == "darwin" else ["-a", "--reflink=auto"]
 
@@ -205,20 +205,20 @@ def failing_tests(text):
 
 
 def stuck_tests(text):
-    """Tests that libtest reported running over 60 seconds and that never finished, and,
+    """Tests that libtest reported running over 60 seconds and that never finished, or,
     where one test thread ran them, the test that was running at the end."""
-    stuck = {name for name in SLOW_TEST.findall(text) if not finished(name, text)}
+    slow = set(SLOW_TEST.findall(text))
+    if slow:
+        # Only several threads say so, and they print a test's name once it has ended.
+        # Its result can stand apart from it, behind what another test printed.
+        ended = r"test {}(?: - should panic)? \.\.\. "
+        return {name for name in slow if not re.search(ended.format(re.escape(name)), text)}
     last = None
     for last in ANNOUNCED_TEST.finditer(text):
         pass
     if last and not last[2] and not PROGRAM_ENDED.search(text, last.end()):
-        stuck.add(last[1])
-    return stuck
-
-
-def finished(name, text):
-    """Whether libtest printed a result for the test `name`."""
-    return re.search(rf"test {re.escape(name)} \.\.\. (?:ok|FAILED)$", text, re.MULTILINE)
+        return {last[1]}
+    return set()
 
 
 def report_failures(failed, killed):

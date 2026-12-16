@@ -9,6 +9,7 @@ mod common;
 
 use climon2_core::native;
 use climon2_link::{Cause, HubRecord, HubStream, OpenStream, RelayStream, client};
+use climon2_monitor::annotations::{Annotated, Change, Color};
 use climon2_monitor::{
     Action, Canvas, Choice, Drive, Event, Monitor, Recovery, SessionAt, System as Clock, Verdict,
 };
@@ -97,9 +98,14 @@ fn playing_beside(prepare: impl FnOnce(&std::path::Path)) -> Playing {
 
 /// [`playing_beside`], configured as `config` says.
 fn playing_with(prepare: impl FnOnce(&std::path::Path), config: &str) -> Playing {
+    playing_as(Streams::PLAY, prepare, config)
+}
+
+/// [`playing_with`], its relay answering as `streams` says.
+fn playing_as(streams: Streams, prepare: impl FnOnce(&std::path::Path), config: &str) -> Playing {
     let (directory, root) = home();
     prepare(&root);
-    let relay = TestRelay::answering(Streams::PLAY);
+    let relay = TestRelay::answering(streams);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
@@ -874,6 +880,56 @@ fn str_02_the_monitor_open_asks_for_the_clipboard_and_annotations_families() {
             "annotations-v1"
         ]
     );
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// ANN-06 (Library, #1203): saves still unanswered when their connection is
+/// lost are told so, for an editor that waits for an answer: one whose
+/// values came back was stored, and any other failed.
+#[test]
+fn ann_06_a_lost_connection_answers_the_saves_it_leaves() {
+    let Playing {
+        _directory,
+        mut monitor,
+        served,
+        remote,
+        ..
+    } = playing_as(Streams::Annotating, |_| {}, CONFIG);
+    until(&mut monitor, taking);
+    let clock = Manual::new();
+    let paint = |color| Change::new(None, Some(Some(color)), None).unwrap();
+    for color in [Color::Red, Color::Green] {
+        let save = Action::Annotate(remote.clone(), paint(color));
+        monitor.act(save, climon2_monitor::Clock::now(&clock), &Fake);
+    }
+    let unset = client::AnnotationText {
+        present: 0,
+        value: Vec::new(),
+    };
+    let red = client::Annotations {
+        color: Color::Red.number(),
+        name: unset.clone(),
+        note: unset,
+    };
+    event(&served, client::Data::Annotations(red));
+    until(&mut monitor, |monitor| {
+        monitor.rows()[0].annotations.color == Some(Color::Red)
+    });
+    served.drop_link();
+    let events = until(&mut monitor, |monitor| !shows_view(monitor));
+    let saved: Vec<_> = events
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Annotations(id, annotated) => Some((id, annotated)),
+            _ => None,
+        })
+        .collect();
+    let lost = "the connection was lost".to_owned();
+    let answered = [(Color::Red, Ok(())), (Color::Green, Err(lost))].map(|(color, result)| {
+        let change = paint(color);
+        (remote.clone(), Annotated::Saved { change, result })
+    });
+    assert_eq!(saved, answered);
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
