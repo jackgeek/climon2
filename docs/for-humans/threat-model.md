@@ -12,8 +12,10 @@ for how the page is served by
 [Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014),
 for what the web monitor records by
 [Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132),
-and for its limits by
-[Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134).
+for its limits by
+[Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134),
+and for relays in a web view by
+[Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -436,6 +438,45 @@ use up ever refuses a paired browser.
 
 The limit already stated stands: a flood of traffic that uses up the serving
 machine or the transport is outside the model.
+
+## How relays are managed in a web view
+
+Decided on
+[Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135).
+A web view does for relays what a monitor on the serving machine does: it
+adds a relay, renames it, changes its address, disconnects and reconnects it,
+and forgets it. A paired browser is already trusted with everything, so this
+gives it nothing it did not have. The glossary calls adding a relay a
+[pairing](../../GLOSSARY.md#monitor-links) too; in this document pairing
+always means a browser's.
+
+- Adding a relay takes its **PIN**: a one-time number that the relay shows on
+  its own screen for five minutes.
+- A web view shows a mark for each digit typed, never the digit. It keeps the
+  PIN nowhere in the browser ([THR-10](#thr-10)) and clears the field when
+  its connection to the web monitor is lost.
+- Every change a web view makes to a relay is recorded in the general log
+  with the browser ID of the paired browser that made it. Adding and
+  forgetting a relay are also printed on the serving machine's terminal. The
+  PIN appears in no record ([THR-04](#thr-04)).
+- A session reached through a relay, a
+  [remote session](../../GLOSSARY.md#monitor-links), carries its relay's name
+  as its **machine**. A web view draws the machine in a place that no text
+  from a session or a relay can fill, for every remote session whatever its
+  relay is called, and draws none for a session on the serving machine. So
+  nothing a session calls itself makes it look as if it runs on another
+  machine, and nothing a relay is called makes its sessions look as if they
+  run on this one ([THR-07](#thr-07)).
+- A name, an address, a release, a title or a note that a relay or a session
+  supplies is shown as plain text, cut to the space it has. It cannot change
+  the order of the text beside it ([THR-07](#thr-07)).
+
+One limit is stated: a PIN typed into a web view travels to the web monitor
+over the chosen transport, so a transport provider can see it. A
+[monitor link](../../GLOSSARY.md#monitor-links) itself never carries the PIN.
+A user who does not want the provider to see it adds the relay from a
+terminal that reaches the serving machine without that transport, not from a
+web view and not from a session shown in one.
 
 ## Decisions still open
 
