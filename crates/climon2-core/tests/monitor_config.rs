@@ -546,25 +546,32 @@ fn at(path: &str, value: u64) -> (&str, Value) {
     (path, json!(value))
 }
 
+/// The default `memory.total_bytes`, which the file sets, so that a
+/// limit past it is refused rather than raising it (#970).
+fn total() -> (&'static str, Value) {
+    at("memory.total_bytes", TOTAL)
+}
+
 /// CFG-01 (Contract): each sub-budget fits the total that includes it:
-/// accepted at the limit, refused one past it, naming both settings.
+/// accepted at the limit, refused one past it when the file sets both,
+/// naming both settings.
 #[test]
 fn cfg01_sub_budgets_fit_their_totals() {
     accepted(&[at("memory.client_bytes", TOTAL)]);
     assert!(
-        refused(&[at("memory.client_bytes", TOTAL + 1)]).contains(
+        refused(&[total(), at("memory.client_bytes", TOTAL + 1)]).contains(
             "monitor.limits.memory.client_bytes (603979777) may not exceed monitor.limits.memory.total_bytes (603979776)"
         )
     );
     accepted(&[at("memory.history_bytes_total", TOTAL)]);
     assert!(
-        refused(&[at("memory.history_bytes_total", TOTAL + 1)]).contains(
+        refused(&[total(), at("memory.history_bytes_total", TOTAL + 1)]).contains(
             "monitor.limits.memory.history_bytes_total (603979777) may not exceed monitor.limits.memory.total_bytes (603979776)"
         )
     );
     accepted(&[at("memory.queue_bytes_total", TOTAL)]);
     assert!(
-        refused(&[at("memory.queue_bytes_total", TOTAL + 1)]).contains(
+        refused(&[total(), at("memory.queue_bytes_total", TOTAL + 1)]).contains(
             "monitor.limits.memory.queue_bytes_total (603979777) may not exceed monitor.limits.memory.total_bytes (603979776)"
         )
     );
@@ -576,6 +583,7 @@ fn cfg01_sub_budgets_fit_their_totals() {
     assert!(
         refused(&[
             at("memory.client_bytes", TOTAL),
+            at("memory.history_bytes_total", history_total),
             at("memory.history_bytes_per_session", history_total + 1),
         ])
         .contains(
@@ -585,7 +593,11 @@ fn cfg01_sub_budgets_fit_their_totals() {
     let per_session = 16_777_216;
     accepted(&[at("memory.client_bytes", per_session)]);
     assert!(
-        refused(&[at("memory.client_bytes", per_session - 1)]).contains(
+        refused(&[
+            at("memory.history_bytes_per_session", per_session),
+            at("memory.client_bytes", per_session - 1)
+        ])
+        .contains(
             "monitor.limits.memory.history_bytes_per_session (16777216) may not exceed monitor.limits.memory.client_bytes (16777215)"
         )
     );
@@ -598,7 +610,7 @@ fn cfg01_reservations_fit_the_total() {
     for reservation in ["stack_bytes", "release_bytes"] {
         let path = format!("resources.{reservation}");
         accepted(&[at(&path, TOTAL)]);
-        assert!(refused(&[at(&path, TOTAL + 1)]).contains(&format!(
+        assert!(refused(&[total(), at(&path, TOTAL + 1)]).contains(&format!(
             "monitor.limits.resources.{reservation} (603979777) may not exceed monitor.limits.memory.total_bytes (603979776)"
         )));
     }
@@ -616,7 +628,7 @@ fn cfg01_other_monitor_byte_budgets_fit_the_total() {
         "ui.search_bytes",
     ] {
         accepted(&[at(budget, TOTAL)]);
-        assert!(refused(&[at(budget, TOTAL + 1)]).contains(&format!(
+        assert!(refused(&[total(), at(budget, TOTAL + 1)]).contains(&format!(
             "monitor.limits.{budget} (603979777) may not exceed monitor.limits.memory.total_bytes (603979776)"
         )));
     }
@@ -636,25 +648,29 @@ fn cfg01_daemon_owned_assembly_limits_are_outside_the_total() {
 }
 
 /// CFG-01 (Contract): each client's request and event queues fit both the
-/// aggregate queue budget and the client's own budget.
+/// aggregate queue budget and the client's own budget. The client library's
+/// share holds each queue and is checked first (#970), so a queue past the
+/// client's budget is refused as a share past it.
 #[test]
 fn cfg01_client_queues_fit_the_queue_and_client_budgets() {
     let budget = 67_108_864;
     let roomy_total = at("memory.queue_bytes_total", TOTAL);
     let roomy_client = at("memory.client_bytes", TOTAL);
     let client = at("memory.client_bytes", budget);
+    let queued = at("memory.queue_bytes_total", budget);
     for queue in ["request_bytes", "event_bytes"] {
         let path = format!("queues.{queue}");
         accepted(&[roomy_client.clone(), at(&path, budget)]);
         assert!(
-            refused(&[roomy_client.clone(), at(&path, budget + 1)]).contains(&format!(
+            refused(&[roomy_client.clone(), queued.clone(), at(&path, budget + 1)]).contains(&format!(
                 "monitor.limits.queues.{queue} (67108865) may not exceed monitor.limits.memory.queue_bytes_total (67108864)"
             ))
         );
+        let detail = refused(&[roomy_total.clone(), client.clone(), at(&path, budget + 1)]);
         assert!(
-            refused(&[roomy_total.clone(), client.clone(), at(&path, budget + 1)]).contains(&format!(
-                "monitor.limits.queues.{queue} (67108865) may not exceed monitor.limits.memory.client_bytes (67108864)"
-            ))
+            detail.starts_with("the client library's share (")
+                && detail.ends_with("may not exceed monitor.limits.memory.client_bytes (67108864)"),
+            "{detail}"
         );
     }
 }
@@ -716,7 +732,11 @@ fn cfg01_progress_reserves_leave_room_in_their_event_allowances() {
     )));
     accepted(&[("queues.progress_records", json!(1023))]);
     assert!(
-        refused(&[("queues.progress_records", json!(1024))]).contains(
+        refused(&[
+            ("queues.event_records", json!(1024)),
+            ("queues.progress_records", json!(1024))
+        ])
+        .contains(
             "monitor.limits.queues.progress_records (1024) must be less than monitor.limits.queues.event_records (1024)"
         )
     );
@@ -732,38 +752,46 @@ fn cfg01_progress_reserves_leave_room_in_their_event_allowances() {
 const ORDINARY: &str = "monitor.limits.queues.event_bytes - monitor.limits.queues.progress_bytes";
 
 /// CFG-01 (Contract): the largest chunk fits one request, the ordinary event
-/// capacity beside the progress reserve, and one delivery.
+/// capacity beside the progress reserve, and one delivery; refused when the
+/// file sets both sides.
 #[test]
 fn cfg01_the_largest_chunk_fits_usable_capacity() {
     let chunk = 65_536;
+    let set_chunk = ("transfer.chunk_bytes", json!(chunk));
     accepted(&[("queues.request_bytes", json!(chunk))]);
     assert!(
-        refused(&[("queues.request_bytes", json!(chunk - 1))]).contains(
+        refused(&[set_chunk.clone(), ("queues.request_bytes", json!(chunk - 1))]).contains(
             "monitor.limits.transfer.chunk_bytes (65536) may not exceed monitor.limits.queues.request_bytes (65535)"
         )
     );
     accepted(&[("queues.event_bytes", json!(65_536 + chunk))]);
     assert!(
-        refused(&[("queues.event_bytes", json!(65_536 + chunk - 1))]).contains(&format!(
+        refused(&[
+            set_chunk.clone(),
+            ("queues.event_bytes", json!(65_536 + chunk - 1))
+        ])
+        .contains(&format!(
             "monitor.limits.transfer.chunk_bytes (65536) may not exceed {ORDINARY} (65535)"
         ))
     );
     accepted(&[("transfer.drain_payload_bytes", json!(chunk))]);
     assert!(
-        refused(&[("transfer.drain_payload_bytes", json!(chunk - 1))]).contains(
+        refused(&[set_chunk, ("transfer.drain_payload_bytes", json!(chunk - 1))]).contains(
             "monitor.limits.transfer.chunk_bytes (65536) may not exceed monitor.limits.transfer.drain_payload_bytes (65535)"
         )
     );
 }
 
 /// CFG-01 (Contract): the largest metadata record fits the progress reserve,
-/// the ordinary event capacity and one delivery.
+/// the ordinary event capacity and one delivery; refused when the file sets
+/// both sides.
 #[test]
 fn cfg01_the_largest_record_fits_usable_capacity() {
     let record = 16_384;
+    let set_record = ("payload.metadata_record_bytes", json!(record));
     accepted(&[("queues.progress_bytes", json!(record))]);
     assert!(
-        refused(&[("queues.progress_bytes", json!(record - 1))]).contains(
+        refused(&[set_record.clone(), ("queues.progress_bytes", json!(record - 1))]).contains(
             "monitor.limits.payload.metadata_record_bytes (16384) may not exceed monitor.limits.queues.progress_bytes (16383)"
         )
     );
@@ -775,6 +803,7 @@ fn cfg01_the_largest_record_fits_usable_capacity() {
     assert!(
         refused(&[
             small_chunk.clone(),
+            set_record.clone(),
             ("queues.event_bytes", json!(65_536 + record - 1))
         ])
         .contains(&format!(
@@ -786,22 +815,30 @@ fn cfg01_the_largest_record_fits_usable_capacity() {
         ("transfer.drain_payload_bytes", json!(record)),
     ]);
     assert!(
-        refused(&[small_chunk, ("transfer.drain_payload_bytes", json!(record - 1))]).contains(
+        refused(&[
+            small_chunk,
+            set_record,
+            ("transfer.drain_payload_bytes", json!(record - 1))
+        ])
+        .contains(
             "monitor.limits.payload.metadata_record_bytes (16384) may not exceed monitor.limits.transfer.drain_payload_bytes (16383)"
         )
     );
 }
 
 /// CFG-01 (Contract): the per-client quantum may not exceed the aggregate
-/// background quantum, and the initial retry delay may not exceed its cap.
+/// background quantum, and the initial retry delay may not exceed its cap;
+/// refused when the file sets both.
 #[test]
 fn cfg01_quanta_and_retry_delays_are_ordered() {
     accepted(&[("ui.client_quantum_ms", json!(8))]);
-    assert!(refused(&[("ui.client_quantum_ms", json!(9))]).contains(
+    let background = ("ui.background_quantum_ms", json!(8));
+    assert!(refused(&[background, ("ui.client_quantum_ms", json!(9))]).contains(
         "monitor.limits.ui.client_quantum_ms (9) may not exceed monitor.limits.ui.background_quantum_ms (8)"
     ));
     accepted(&[("retry.initial_ms", json!(30_000))]);
-    assert!(refused(&[("retry.initial_ms", json!(30_001))]).contains(
+    let cap = ("retry.cap_ms", json!(30_000));
+    assert!(refused(&[cap, ("retry.initial_ms", json!(30_001))]).contains(
         "monitor.limits.retry.initial_ms (30001) may not exceed monitor.limits.retry.cap_ms (30000)"
     ));
 }
@@ -833,7 +870,8 @@ const WITH_PARSER: u64 = MODEL_AND_PAGE + 2_097_152;
 /// Whether the limits holding `settings` hold [`LARGEST`].
 fn hold(settings: &[(&str, Value)]) -> Result<(), ConfigError> {
     let text = toml_text(&limits(settings));
-    monitor(&text).unwrap().settings().limits.hold(LARGEST)
+    let config = monitor(&text).unwrap();
+    config.settings().limits.hold(LARGEST, 16_384).map(|_| ())
 }
 
 /// The refusal of limits that cannot hold [`LARGEST`].
@@ -977,7 +1015,7 @@ fn cfg01_exec_validates_the_monitor_section_and_attach_ignores_it() {
             "monitor.limits.history.max_rows must be an integer from 200 to 100000",
         ),
         (
-            "monitor.limits.retry.initial_ms = 30001",
+            "monitor.limits.retry = { initial_ms = 30001, cap_ms = 30000 }",
             "monitor.limits.retry.initial_ms (30001) may not exceed monitor.limits.retry.cap_ms (30000)",
         ),
         (

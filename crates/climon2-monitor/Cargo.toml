@@ -22,6 +22,8 @@ tracing = "0.1.44"
 unicode-width = "0.2.3"
 
 [dev-dependencies]
+# An address that refuses every dial (#1180).
+climon2-test-net = { path = "../climon2-test-net" }
 libc = "0.2.191"
 serde_json.workspace = true
 tempfile = "3.27.0"

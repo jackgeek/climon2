@@ -12,8 +12,8 @@ use crate::{
     layout::HomeLayout,
 };
 pub use limits::{
-    Admission, Assembly, Backoff, Cadence, DiscoveryLimits, Lanes, Limits, MandatoryAllocation,
-    MemoryLimits, ModelLimits, RelayLimits,
+    Admission, Assembly, Backoff, Cadence, DiscoveryLimits, Fitted, Lanes, Limits,
+    MandatoryAllocation, MemoryLimits, ModelLimits, RelayLimits,
 };
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
@@ -148,7 +148,7 @@ impl AttachConfig {
 }
 
 /// The `monitor` section, which `exec` validates too.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct MonitorSettings {
     #[serde(deserialize_with = "table")]
@@ -204,6 +204,18 @@ impl MonitorConfig {
         &self.monitor
     }
 
+    /// This snapshot with its limits fitted to hold one session's
+    /// `mandatory` allocation and an event queue of at least
+    /// `least_event_bytes`, as [`Limits::hold`] says.
+    pub fn hold(
+        mut self,
+        mandatory: MandatoryAllocation,
+        least_event_bytes: u64,
+    ) -> Result<Self, ConfigError> {
+        self.monitor.limits = self.monitor.limits.hold(mandatory, least_event_bytes)?;
+        Ok(self)
+    }
+
     /// The `tui` section: only the terminal interface reads it.
     pub fn tui(&self) -> &TuiSettings {
         &self.tui
@@ -223,7 +235,7 @@ fn key_name<S: Serializer>(key: &impl fmt::Display, serializer: S) -> Result<S::
 
 /// Everything the relay validates before it starts (spec #488): the `relay`
 /// section only. It is read once; nothing reloads it.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelayConfig {
     /// `relay.limits`.
     pub limits: RelayLimits,

@@ -25,8 +25,8 @@ use support::{
 const ESCAPE: &str = "\x1b\x1b[I";
 
 /// Waits until `terminal`'s screen satisfies `shown`, telling each screen
-/// seen on the way for a failure to show.
-fn waits(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) {
+/// seen on the way for a failure to show, and gives that screen (#1170).
+fn waits(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) -> String {
     let mut last = String::new();
     give_up::wait_for(what, || {
         let screen = terminal.screen();
@@ -34,8 +34,8 @@ fn waits(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) {
             eprintln!("{what}:\n{screen}");
             last.clone_from(&screen);
         }
-        shown(&screen).then_some(())
-    });
+        shown(&screen).then_some(screen)
+    })
 }
 
 /// Row `row` of `screen`.
@@ -44,11 +44,11 @@ fn row(screen: &str, row: usize) -> &str {
 }
 
 /// A kept session on `package`'s machine titled `title`, reporting
-/// Running, until `$HOME/finish` exists or five minutes pass.
+/// Running, until `$HOME/finish` exists.
 fn titled(package: &Package, title: &str) {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do sleep 0.05; done"
+         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done"
     );
     kept(package, &script);
 }
@@ -164,7 +164,7 @@ fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
     let script = concat!(
         "printf '\\033]7501;state=working\\033\\\\'; ",
         "printf '\\033]2;Vintage %s\\007' \"${CLIMON2_SECOND_RELEASE_DAEMON:-none}\"; ",
-        "until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 300 ]; do sleep 0.05; done",
+        "until [ -e \"$HOME/finish\" ]; do sleep 0.05; done",
     );
     let cli = format!("{SECOND}/climon2-cli");
     let output = support::scripted(
@@ -179,11 +179,10 @@ fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
     selected(&mut monitor, &format!("Vintage {SECOND}"));
 
     monitor.send("\x1dr").unwrap();
-    waits(&monitor, "read-only with the daemon's reason", |screen| {
+    let screen = waits(&monitor, "read-only with the daemon's reason", |screen| {
         screen.contains("Colour")
             && screen.contains("This session's daemon cannot store a name, colour or note.")
     });
-    let screen = monitor.screen();
     assert!(!screen.contains("Not connected"), "{screen}");
     assert!(!screen.to_lowercase().contains("relay"), "{screen}");
     assert!(!screen.contains('•'), "{screen}");
@@ -331,7 +330,9 @@ fn loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns() {
     waits(&local, "renamed in the gap", |screen| {
         row(screen, 0).contains("gap • Gamma")
     });
-    assert!(row(&monitor.screen(), 0).contains("old • Gamma"));
+    waits(&monitor, "the old name kept", |screen| {
+        row(screen, 0).contains("old • Gamma")
+    });
 
     relay.start_again();
     waits(&monitor, "the new name after the reconnect", |screen| {

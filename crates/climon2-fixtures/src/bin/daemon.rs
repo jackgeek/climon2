@@ -11,11 +11,7 @@ fn field(file: &mut File, bytes: &[u8]) {
 
 fn main() {
     let report_path = std::path::PathBuf::from(std::env::var_os("DAEMON_REPORT").unwrap());
-    std::fs::write(
-        report_path.with_file_name("fixture-pid"),
-        std::process::id().to_string(),
-    )
-    .unwrap();
+    climon2_fixtures::write_pid(report_path.with_file_name("fixture-pid")).unwrap();
     let mut report = File::create(std::env::var_os("DAEMON_REPORT").unwrap()).unwrap();
     field(
         &mut report,
