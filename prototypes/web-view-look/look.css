@@ -453,3 +453,14 @@ body.wide .ov.side-right>h3,body.wide .ov.large>h3{box-sizing:border-box;height:
 .row .n2{font:12px/18px var(--ui);color:var(--fg2)}
 .row.sel .n1{font-weight:600}
 #side .badge{font:500 10px/16px var(--ui);padding:0 6px;border-radius:3px;background:var(--surf3);color:var(--fg2);margin:0;flex:none;vertical-align:0}
+
+/* ================= owner, 2026-12-16: quieter status pills, and climon 1's coloured frame round the terminal ================= */
+/* darker, less vivid fills; Needs attention stays the one solid pill so it still draws the eye */
+.stl.st-Running{background:#223d27;color:#a6d3a0;border-color:#3b6943}
+.stl.st-Needs{background:#a98a3c;color:#1b1503;border-color:#a98a3c}
+.stl.st-Idle,.stl.st-Disconnected,.stl.st-Dialling,.stl.st-Linked{color:#9ba1ae;border-color:#565c68}
+.stl.st-Succeeded{color:#8fb682;border-color:#4d6c45}
+.stl.st-Link,.stl.st-Failed{color:#d58b91;border-color:#7b4349}
+/* the frame: 8 px on a wide screen as climon 1 has, 4 px on a phone where every column counts */
+.termwrap{box-sizing:border-box;border:8px solid transparent}
+body.phone .termwrap{border-width:4px}

@@ -490,6 +490,8 @@ function renderTermExtras(){tw.querySelectorAll('.placeholder,.banner').forEach(
   if(!st.scrolled)tw.querySelectorAll('.live').forEach(e=>e.remove())}
 tw.addEventListener('click',e=>{if(e.target.classList.contains('live')){term.scrollToBottom()}});
 function render(){applyLayout();const s=cur();document.documentElement.style.setProperty('--sc',colVar(s.colour));
+  // the terminal's frame takes the selected session's colour, as in climon 1; with no colour it is there but not seen, so the terminal never changes size
+  tw.style.borderColor=s.colour?colVar(s.colour):'transparent';
   renderBar();renderSide();renderTop();renderStrip();renderTermExtras();
   keyrow.querySelectorAll('.k').forEach(b=>{const m=st.mods[b.dataset.k];b.classList.toggle('m1',m==1||(b.dataset.k=='pfx'&&st.prefix));b.classList.toggle('m2',m==2)});
   document.title=(S.some(x=>x.status=='Needs attention')?'● ':'')+'climon2';
