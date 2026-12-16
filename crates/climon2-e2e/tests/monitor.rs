@@ -5071,6 +5071,13 @@ fn enter_selects_starting_and_unavailable_rows_read_only_until_the_user_acquires
     terminal.send("\r").unwrap();
     read_only_shows(&terminal, "Starting", "", &[NO_CONTENT, "Starting"]);
     terminal.send("kt").unwrap();
+    // Keys are handled in order, so once the drawer opens, `t` was handled
+    // while Slow was still starting. Only then may Slow connect: a `t`
+    // handled after that is a request to take control of it (#1205).
+    terminal.send("\x1dg").unwrap();
+    lists_count(&terminal, 4);
+    terminal.send(ESCAPE).unwrap();
+    drawer_closed(&terminal);
 
     drop(held);
     shows(&mut terminal, &not_controlled_screen("Slow", RUNNING));

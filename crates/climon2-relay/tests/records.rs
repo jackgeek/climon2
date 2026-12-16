@@ -392,7 +392,8 @@ fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
     assert!(daily.contains("uptime_seconds=86"), "{daily}");
     assert!(daily.contains("links=\"listening\""), "{daily}");
     assert!(daily.contains("unauthenticated_connections=1"), "{daily}");
-    let screen = terminal.screen();
+    // The address is shown, and its port can hold any of these digits (#1208).
+    let screen = terminal.screen().replace(&address.to_string(), "");
     for hidden in ["128", "1048576", "still running", "uptime"] {
         assert!(!screen.contains(hidden), "{hidden}:\n{screen}");
     }

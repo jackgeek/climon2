@@ -17,7 +17,7 @@ case $args in
   "pr view"*"--json state "*) if [ -e "$FIX/merged" ]; then echo MERGED; else echo OPEN; fi ;;
   "pr view"*"--json baseRefName "*) echo main ;;
   "pr view"*"--json headRefOid "*) fix head ;;
-  "pr view"*"--json mergeable "*) echo MERGEABLE ;;
+  "pr view"*"--json mergeable "*) fix mergeable || echo MERGEABLE ;;
   "pr view"*"--json headRefName "*) echo topic ;;
   "pr view"*"--json title "*|"pr view"*"--json body "*) echo Change ;;
   "pr view"*) fix pr ;;
@@ -104,6 +104,12 @@ echo '[]' > "$d/fix/statuses"
 land
 check "no readiness status, still pending" "$((code != 3))" "exit $code"
 if [ -e "$d/fix/merged" ]; then check "no readiness status, no merge" 1 "unexpected merge"; fi
+# GitHub tests no pull request that conflicts with main, so its readiness never comes.
+echo CONFLICTING > "$d/fix/mergeable"
+land
+check "a conflict is reported, not waited for" "$((code != 2))" "exit $code"
+check "a conflict is named" "$(grep -qx '#1033: CONFLICTING' <<< "$out"; echo $?)" "not named"
+rm "$d/fix/mergeable"
 printf '[{"context":"climon2/merge-ready","state":"success","creator":{"login":"github-actions[bot]"},"description":"PR #1033 passed against main %s"}]' "$base" > "$d/fix/statuses"
 land
 check "a green merge pins the tested head" "$(grep -q -- "--match-head-commit $head" "$d/fix/merged"; echo $?)" "missing head"
