@@ -487,6 +487,20 @@ _Avoid_: Installer, bootstrap, setup script
 The single exit code climon2 uses for its own failures, chosen by convention to be unlikely to be confused with the command's exit codes.
 _Avoid_: Internal error code, failure code
 
+## Configuration
+
+**Setting**:
+One named value climon2 reads from `config.toml`, identified by its full path, such as `scrollback.max_rows`. A theme style, the status bar's item list and the key bindings map are each one setting.
+_Avoid_: Option, config key, field
+
+**Config registry**:
+The one list of every setting, each with its type, its default, a one-line description, which reads check it and which artefacts are given it.
+_Avoid_: Settings schema, config schema
+
+**Retired setting**:
+A setting climon2 no longer uses. `config.toml` may still set it: any value is accepted and ignored.
+_Avoid_: Removed setting, deprecated setting
+
 ## Testing
 
 **Generic terminal fixture**:
@@ -504,6 +518,14 @@ _Avoid_: Mock library, fake library
 **Link peer stand-in**:
 A clearly labelled, test-only program that speaks the monitor link's bytes as a hub monitor or as a relay, exact or carrying one deliberate defect, and is never shipped.
 _Avoid_: Mock relay, fake hub, malicious peer
+
+**Plugin stand-in**:
+A clearly labelled, test-only transport plugin, a separate program that speaks the plugin contract to its host, exact or carrying one deliberate defect, and never shipped; it stands for every third-party and every hostile plugin.
+_Avoid_: Mock plugin, fake plugin, malicious plugin
+
+**Provider stand-in**:
+A clearly labelled, test-only program that takes the name of the command-line tool a transport plugin drives, plays one scripted run of it and records how it was called and stopped; it is never shipped.
+_Avoid_: Mock provider, fake tailscale, stub
 
 **On-path proxy**:
 A test-only TCP proxy placed between a hub monitor and a relay that can drop, delay, reorder, replay, edit and inject the bytes it carries; it stands for every attacker on the path of a monitor link.

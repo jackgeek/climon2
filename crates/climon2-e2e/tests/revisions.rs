@@ -187,9 +187,9 @@ const RELAYED: &str = "/bin/bash -c until";
 
 /// A kept session of the second-release fixture on `package`'s
 /// machine, made by that release's CLI and served by its daemon, whose
-/// title names the daemon's release for two minutes; its ID.
+/// title names the daemon's release until `$HOME/finish` exists; its ID.
 fn second_release_session(package: &Package) -> String {
-    let script = r#": second; until [ "$SECONDS" -ge 120 ]; do
+    let script = r#": second; until [ -e "$HOME/finish" ]; do
 printf '\033]2;daemon:%s\007' "${CLIMON2_SECOND_RELEASE_DAEMON:-none}"; sleep 0.5; done"#;
     let cli = format!("{SECOND}/climon2-cli");
     let output = scripted(

@@ -389,7 +389,7 @@ fn lim_10_a_flooding_remote_session_never_stalls_the_link() {
     let (hub, relay) = linked(&["yak"]);
     kept(
         &relay.package,
-        "printf '\\033]2;Flood\\007'; until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; \
+        "printf '\\033]2;Flood\\007'; until [ -e \"$HOME/finish\" ]; \
          do head -c 65536 /dev/zero | tr '\\0' x; done",
     );
     watched(&relay.package, "Beta");

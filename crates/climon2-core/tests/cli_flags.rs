@@ -2,6 +2,7 @@
 //! the command table so a command or flag added there is covered here too.
 use climon2_core::{
     cli::{self, CliArgs, CommandArgs, Problem, flags},
+    config::view::{Form, Shown},
     failure::Failure,
     lifetime::Start,
     session::NestedStart,
@@ -270,5 +271,82 @@ fn a_selector_starting_with_a_dash_is_no_flag() {
             parse(&[name, "-f", "-AB-"]),
             parse(&[name, "--force", "-AB-"])
         );
+    }
+}
+
+/// `config` (#1055) takes `--defaults` or `--changed`, never both, `--json`
+/// (#1056), and at most one path, in any order.
+#[test]
+fn config_takes_one_view_and_at_most_one_path() {
+    let written = |form| {
+        move |shown, path: Option<&str>| CliArgs::Config {
+            shown,
+            path: path.map(str::to_owned),
+            form,
+        }
+    };
+    let (config, json) = (written(Form::Text), written(Form::Json));
+    assert_eq!(parse(&["config", "--json"]), Ok(json(Shown::Every, None)));
+    assert_eq!(
+        parse(&["c", "-c", "tui", "-j"]),
+        Ok(json(Shown::Changed, Some("tui")))
+    );
+    assert_eq!(parse(&["config"]), Ok(config(Shown::Every, None)));
+    assert_eq!(
+        parse(&["c", "tui.theme"]),
+        Ok(config(Shown::Every, Some("tui.theme")))
+    );
+    assert_eq!(
+        parse(&["config", "-d", "tui"]),
+        Ok(config(Shown::Defaults, Some("tui")))
+    );
+    assert_eq!(
+        parse(&["config", "tui", "--changed"]),
+        Ok(config(Shown::Changed, Some("tui")))
+    );
+    for args in [
+        &["config", "-d", "-c"][..],
+        &["config", "--changed", "--defaults", "tui"],
+        &["config", "tui", "client"],
+    ] {
+        assert_eq!(parse(args).unwrap_err().problem, Problem::Wrong, "{args:?}");
+    }
+}
+
+/// `config set` takes a path and a value and `config unset` a path
+/// (#1058): exactly those words, and no flag.
+#[test]
+fn config_set_and_unset_take_exactly_their_words() {
+    use climon2_core::config::edit::Change;
+    let change = |path: &str, change| CliArgs::ConfigChange {
+        path: path.to_owned(),
+        change,
+    };
+    assert_eq!(
+        parse(&["config", "set", "scrollback.max_rows", "5"]),
+        Ok(change("scrollback.max_rows", Change::Set("5".to_owned())))
+    );
+    assert_eq!(
+        parse(&["c", "unset", "tui.color"]),
+        Ok(change("tui.color", Change::Unset))
+    );
+    // Only the first word is a verb.
+    assert_eq!(
+        parse(&["config", "unset", "set"]),
+        Ok(change("set", Change::Unset))
+    );
+    for args in [
+        &["config", "set"][..],
+        &["config", "set", "tui.color"],
+        &["config", "set", "tui.color", "auto", "never"],
+        &["config", "unset"],
+        &["config", "unset", "tui.color", "auto"],
+        &["config", "set", "-d", "tui.color"],
+        &["config", "set", "tui.color", "--changed"],
+        &["config", "unset", "--defaults"],
+        &["config", "tui.color", "set"],
+        &["config", "--defaults", "unset", "tui.color"],
+    ] {
+        assert_eq!(parse(args).unwrap_err().problem, Problem::Wrong, "{args:?}");
     }
 }
