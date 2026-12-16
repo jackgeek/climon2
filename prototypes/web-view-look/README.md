@@ -68,3 +68,13 @@ Adwaita Mono (regular, SIL Open Font License), each with its licence beside it.
 the screen shown on every load. The sidebar is headed with the plain text
 `c2`. Add `?nosplash` to skip the load screen, and `?hl=0` to `3` to try the
 other highlights for the wide lists (1, a blue fill, is the default).
+
+## Icons and look
+
+The icons are Fluent UI System Icons (Microsoft, MIT licence). `icons.js` holds
+the path data of the ones used, taken from `@fluentui/react-icons` 2.0.334 as
+installed with climon 1, and `ic(name, size)` in `look.js` draws one inline.
+A product that ships them must ship their licence text too. The last section
+of `look.css`, the polish pass, sets surfaces, spacing and controls in the
+manner of Fluent's dark theme; the terminal's colours and the status colours
+are unchanged.
