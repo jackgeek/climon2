@@ -22,6 +22,12 @@ Run: python3 -m http.server -d prototypes 8139   then open /web-view-look/   (se
 <body>
 <!-- The document's own static message. The script removes it when it starts; it is styled inline
      so that it reads properly even when the stylesheet did not load either. -->
+<!-- The logo over black on every load, as climon 1 shows its own: held 1 s, then faded over 0.6 s.
+     Static HTML and CSS only, so it also clears when the script does not start and the message below must be read. -->
+<style>#splash{position:fixed;inset:0;z-index:1000;background:#000;display:flex;align-items:center;justify-content:center;animation:splashout .6s ease 1s forwards}
+#splash img{max-width:60%;max-height:60%;object-fit:contain}
+@keyframes splashout{to{opacity:0;visibility:hidden}}</style>
+<div id="splash" aria-hidden="true"><img src="logo.webp" alt=""></div>
 <div id="static" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:#14161b;color:#d8dae0;font:16px/1.4 system-ui,sans-serif">
   <div style="font:700 22px ui-monospace,Menlo,Consolas,monospace">climon2</div>
   <div style="font-size:18px;font-weight:600">climon2 could not start in this browser.</div>

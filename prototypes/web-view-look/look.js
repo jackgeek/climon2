@@ -47,6 +47,8 @@ const st={sel:0,mode:'Direct',mods:{Ctrl:0,Alt:0,Shift:0},prefix:false,ov:null,o
  font:isWide()?13:12,fontI:+(Q.get('font')??(V=='D'?1:0))%3,scrolled:false,ann:null,annMsg:'',
  conn:'ok',gone:false,lostFor:0,nextIn:1,attempt:0,trying:false,asof:'',barNote:'',
  nf:{on:false,hide:false,scene:'allow',msg:''},touch:matchMedia('(pointer: coarse) and (hover: none)').matches||Q.has('touch')};
+// The logo over black on every load: held 1 s, faded over 0.6 s, as climon 1 does. Its fade is CSS in index.html, so it needs no script.
+{const sp=document.getElementById('splash');if(sp){if(Q.has('nosplash'))sp.remove();else{sp.addEventListener('animationend',()=>sp.remove());setTimeout(()=>sp.remove(),1700)}}}
 const cur=()=>S[st.sel];
 // The agreed order (session-status.md): needs attention, running, idle, failed, completed, not connected; newest status change first.
 const PRIO=s=>s.down?7:s.status=='Needs attention'?1:s.status=='Running'?3:s.status=='Idle'?4:s.status=='Failed'?5:s.status=='Succeeded'?6:7;
@@ -435,7 +437,7 @@ setInterval(()=>{const c=CONN[st.conn];if(c&&!c.stop){st.lostFor++;if(--st.nextI
 const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''}" data-sel="${i}" style="--rc:${colVar(s.colour||'magenta')};--rc2:${labVar(s.colour)}"><div class="r1">${stl(s)}${badge(s.machine)}</div>${s.name?`<div class="nm"><bdi>${esc(s.name)}</bdi></div>`:''}<div class="tt"><bdi>${esc(s.title)}</bdi></div></div>`).join('');
 function renderSide(){side.className=st.rail?'rail':'';
   side.innerHTML=st.rail?`<button class="xp" data-run="sessions.focus" title="Show sessions">»</button>`+S.map((s,i)=>`<button class="dot ${i==st.sel?'sel':''} ${s.status=='Needs attention'?'att':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${colVar(s.colour)}"></button>`).join('')
-   :`<div class="hd"><span><span class="nm">Climon2</span> <span class="stale">as of ${st.asof}</span></span><span><button data-run="sessions.large" title="Search, all columns">⌕</button> <button data-run="sessions.focus" title="Collapse">«</button></span></div>`+smallRows()}
+   :`<div class="hd"><span><img class="nm" src="wordmark.webp" alt="climon2"> <span class="stale">as of ${st.asof}</span></span><span><button data-run="sessions.large" title="Search, all columns">⌕</button> <button data-run="sessions.focus" title="Collapse">«</button></span></div>`+smallRows()}
 const EXTRA={A:['web.browsers','◫','Browsers'],B:['web.settings','⚙','Settings'],C:['web.notifications','',''],D:['web.settings','⚙','Settings']};
 const tbb=(run,g,w,cls,title)=>`<button class="${cls||''}" data-run="${run}" title="${esc(title||w)}"><span class="g">${g}</span><span class="w"> ${w}</span></button>`;
 function renderTop(){const s=cur(),d=downRelays(),errTxt=s.down?`${s.machine}: ${RELAYS.find(r=>r.name==s.machine)?.reason||'link lost'}`:st.last?'sent '+st.last:'';

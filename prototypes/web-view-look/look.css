@@ -276,5 +276,6 @@ body.wide .ov.pop{top:56px}
 /* when the header is short of room the toolbar keeps its size and drops its words */
 .tb .g{font-size:16px}
 #top.tight .tb .w{display:none}#top.tight .tb button{padding:6px 11px}
-/* owner, 2026-12-16: the sidebar is headed with the product's name, not SESSIONS */
-#side .hd .nm{text-transform:none;letter-spacing:0;font-size:15px;font-weight:700}
+/* owner, 2026-12-16: the sidebar is headed with the logo's climon2 wordmark, not SESSIONS */
+#side .hd .nm{height:26px;display:block}
+.lost #side .hd .nm{opacity:.6}
