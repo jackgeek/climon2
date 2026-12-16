@@ -15,8 +15,9 @@ A **preference** is a choice the user makes in the monitor that it remembers
 between runs. The **preferences file** is
 `<climon2 home>/monitor-preferences.toml`, and the **saved key bindings file**
 is `<climon2 home>/keybindings.toml`. Both are [TOML](https://toml.io/en/v1.0.0)
-files the monitor writes; a user may edit them too. climon2 never writes
-`config.toml`, and the settings there never change these files.
+files the monitor writes; a user may edit them too. climon2 writes
+`config.toml` only when you run `c2 config set` or `c2 config unset`, and the
+settings there never change these files.
 
 ## The preferences file
 

@@ -2,7 +2,7 @@
 //! exits, the final drain, unexpected departures and the hang-up grace,
 //! Kill in its harder cases, PTY write failure and job-control cleanup.
 use super::{
-    assert_closed, assert_killed, clocked, command_final, committed_kill, counter, exited,
+    advance, assert_closed, assert_killed, clocked, command_final, committed_kill, counter, exited,
     interactive::{Attached, geometry, ready_attachment},
     kill, message, monitor, open, peer, raw_frame, request, signalled, status,
     status::Watcher,
@@ -115,6 +115,25 @@ fn late_monitor(session: &Session, result: &CommandResult) -> UnixStream {
     stream
 }
 
+/// HDL-01 (Contract layer, ordinary case), on the controllable clock: a
+/// command that ends before anyone attaches keeps the session for the
+/// five-second initial attach window, then it ends. The daemon knows the
+/// result, as a monitor that leaves at once shows, and the session stays
+/// `starting` with nobody attached one millisecond before the window
+/// closes; at five seconds it ends.
+#[test]
+fn an_unattached_session_ends_after_the_initial_deadline() {
+    let mut session = clocked("early");
+    result_known(&session, &exited(43));
+    advance(&session, 4_999);
+    assert_eq!(
+        crate::advertised_state(&session),
+        (Lifecycle::Starting, 0, false)
+    );
+    advance(&session, 5_000);
+    session.finish();
+}
+
 /// COM-06 (Contract, every opened connection gets exactly one Command
 /// final) and CTL-01 (Contract, watching is not attaching), #259: the
 /// command exits 43 while only passive monitor connections watch, so the
@@ -127,18 +146,18 @@ fn late_monitor(session: &Session, result: &CommandResult) -> UnixStream {
 #[test]
 fn the_initial_deadline_publishes_a_held_result_to_every_monitor_once() {
     let mut session = clocked("script");
-    let started = Instant::now();
     let (mut earlier, _) = monitor(&session, &[]);
     crate::issue(&session, "exit 43");
     assert_eq!(message(&mut earlier), command_final(&exited(43)));
     let (mut later, initial) = Watcher::open(&session);
     assert_eq!(initial, status(StatusState::Failed, 0, None));
+    advance(&session, 4_999);
     assert_eq!(
         crate::advertised_state(&session),
         (Lifecycle::Starting, 0, false)
     );
+    advance(&session, 5_000);
     later.ended(&exited(43), 0);
-    assert!(started.elapsed() >= Duration::from_millis(4500));
     assert_closed(&mut earlier);
     session.finish();
 }

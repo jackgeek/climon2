@@ -6,7 +6,12 @@
 //! attributes answer, which comes last, ends the wait; without it the wait
 //! ends after [`WAIT`]. An answer after the wait turns nothing on.
 use climon2_core::config::tui::{Background, TuiSettings};
-use std::{ffi::OsStr, time::Duration};
+use climon2_monitor::{self as library, Clock};
+use std::{
+    ffi::OsStr,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// How long the monitor waits for the answers without the primary device
 /// attributes answer: not configurable.
@@ -128,6 +133,77 @@ impl Queries {
     }
 }
 
+/// The clock the wait for the host's answers runs on: the system's, or in
+/// a test build the one a packaged scenario moves on (#854).
+pub(crate) fn clock() -> Arc<dyn Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::query_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    Arc::new(library::System)
+}
+
+/// When the monitor's own queries went, on the clock the wait for their
+/// answers runs on.
+pub(crate) struct Asked {
+    clock: Arc<dyn Clock + Send + Sync>,
+    at: Instant,
+}
+
+impl Asked {
+    /// The queries went just now on `clock`.
+    pub(crate) fn now(clock: Arc<dyn Clock + Send + Sync>) -> Self {
+        let at = clock.now();
+        Self { clock, at }
+    }
+
+    /// How long the answers have been waited for.
+    pub(crate) fn waited(&self) -> Duration {
+        self.clock.now().saturating_duration_since(self.at)
+    }
+}
+
+/// How many of the latest host input bytes are kept to find a primary
+/// device attributes answer split across reads: more than any answer holds.
+const KEPT: usize = 64;
+
+/// Whether the host has answered primary device attributes, the last of
+/// the monitor's queries, in the input read so far: once it has, every
+/// other answer has arrived too (#1044).
+#[derive(Debug, Default)]
+pub(crate) struct Attributes {
+    answered: bool,
+    /// The latest bytes read, for an answer split across reads.
+    kept: Vec<u8>,
+}
+
+impl Attributes {
+    /// Takes host input `bytes`, as read after everything read before.
+    pub(crate) fn read(&mut self, bytes: &[u8]) {
+        if self.answered {
+            return;
+        }
+        self.kept.extend_from_slice(bytes);
+        self.answered = attributes(&self.kept);
+        self.kept.drain(..self.kept.len().saturating_sub(KEPT));
+    }
+
+    pub(crate) fn answered(&self) -> bool {
+        self.answered
+    }
+}
+
+/// Whether `bytes` hold a primary device attributes answer: `CSI ?`, digits
+/// and semicolons, then `c`.
+fn attributes(bytes: &[u8]) -> bool {
+    bytes.windows(3).enumerate().any(|(start, window)| {
+        window == b"\x1b[?"
+            && bytes[start + 3..]
+                .iter()
+                .find(|byte| !byte.is_ascii_digit() && **byte != b';')
+                == Some(&b'c')
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +305,30 @@ mod tests {
         assert!(!silent.expire(Duration::from_secs(2)));
         assert_eq!(silent.heard(Answer::Keyboard), b"");
         assert!(!silent.enhanced());
+    }
+
+    /// #1044 (pure supplement): only a complete primary device attributes
+    /// answer counts, whole in one read or split across reads, and it
+    /// stays answered whatever is read after it.
+    #[test]
+    fn primary_device_attributes_are_heard_whole_or_split_across_reads() {
+        let heard = |reads: &[&[u8]]| {
+            let mut attributes = Attributes::default();
+            reads.iter().for_each(|bytes| attributes.read(bytes));
+            attributes.answered()
+        };
+        assert!(heard(&[b"\x1b[?1036;0$y\x1b[?6c"]));
+        assert!(heard(&[b"\x1b[?65;1;9c"]));
+        assert!(heard(&[b"\x1b[?c"]));
+        assert!(heard(&[b"x\x1b[?6", b"2;", b"4c"]));
+        assert!(heard(&[b"\x1b", b"[?", b"6c"]));
+        assert!(heard(&[b"\x1b[?6c", b"\x1b[?u", &[b'x'; 100]]));
+        assert!(heard(&[&[b'x'; 100], b"\x1b[?6", &[], b"c"]));
+        assert!(!heard(&[]));
+        assert!(!heard(&[b"\x1b[?1036;0$y\x1b[?0u"]));
+        assert!(!heard(&[b"\x1b[?6", b"x", b"c"]));
+        assert!(!heard(&[b"\x1b[6c", b"\x1b?6c", b"[?6c"]));
+        assert!(!heard(&[b"\x1b[?6"]));
+        assert!(!heard(&[b"\x1b[?6", &[b'7'; 80], b"c"]));
     }
 }

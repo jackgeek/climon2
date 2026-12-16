@@ -16,6 +16,8 @@ portable-pty = { version = "0.9.0", default-features = false }
 # checks (#515).
 serde_json.workspace = true
 tempfile = "3"
+# An address that refuses every dial (#1178, #1180).
+climon2-test-net = { path = "../climon2-test-net" }
 
 # The product crates with their test hooks, for the Unix PTY host and its
 # suites. The Windows host (src/windows.rs) needs none of them.

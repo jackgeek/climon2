@@ -348,24 +348,26 @@ fn remembered_keys(relay: &RelayHome) -> Vec<String> {
     records.iter().map(key).collect()
 }
 
-/// Selects the one row titled `title` in `terminal`'s large sessions
-/// drawer, until its top row names it. An Enter the drawer did not act on
-/// is tried again from a freshly opened drawer, closed with Escape first.
+/// Selects the one row titled `title` in a freshly opened large sessions
+/// drawer of `terminal`'s, any drawer already open closed with Escape
+/// first, and waits until the drawer has closed and the top row names it.
+/// [`enter`] presses Enter only once the drawer shows the row Running, and
+/// Enter on a listed row always selects it, so the selection is waited
+/// for, however long a loaded machine takes to draw it, and never pressed
+/// again (#1162).
 fn chosen(terminal: &mut Terminal, title: &str) {
     let open = |screen: &str| drawer::large(screen).is_some();
-    for _ in 0..5 {
-        if open(&terminal.screen()) {
-            escape(terminal);
-            drawer::wait_closed(terminal);
-        }
-        enter(terminal, title);
-        let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
-            let top = screen.lines().next().unwrap_or_default();
-            names(top, title) && !open(screen)
-        });
-        if settled.is_ok() {
-            return;
-        }
+    if open(&terminal.screen()) {
+        escape(terminal);
+        drawer::wait_closed(terminal);
+    }
+    enter(terminal, title);
+    let settled = terminal.wait_for_screen(TIMEOUT, |screen| {
+        let top = screen.lines().next().unwrap_or_default();
+        names(top, title) && !open(screen)
+    });
+    if settled.is_ok() {
+        return;
     }
     panic!(
         "{title} never chosen:\n{}\nLOGS:\n{}",

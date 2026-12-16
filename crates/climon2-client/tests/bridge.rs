@@ -832,17 +832,23 @@ impl Peer {
 
     /// Admits `open`: its success, then the Initial metadata.
     fn opened(&mut self, open: &Value) {
-        let opened = json!({
-            "kind": "opened", "connection_id": "00112233-4455-6677-8899-aabbccddeeff",
-            "selected_capabilities": ["daemon-wire-v1"]
-        });
-        self.answer(open, opened);
+        self.admit(open);
         let unavailable = json!({ "available": false, "value": null });
         let metadata = json!({
             "title": unavailable, "status": unavailable, "progress": unavailable,
             "command_result": null
         });
         self.send(0x41, &metadata);
+    }
+
+    /// The Open's success alone: the client is attached and enters raw
+    /// mode on it, without waiting for the Initial metadata.
+    fn admit(&mut self, open: &Value) {
+        let opened = json!({
+            "kind": "opened", "connection_id": "00112233-4455-6677-8899-aabbccddeeff",
+            "selected_capabilities": ["daemon-wire-v1"]
+        });
+        self.answer(open, opened);
     }
 
     /// The hello and the Open, admitted.
@@ -1339,8 +1345,14 @@ fn protocol_error_lost_connection_and_panic_restore_before_one_line_diagnosis() 
         let (home, metadata, listener) = setup();
         let mut pty = Pty::spawn(home.path(), &metadata, (mode == "panic").then_some("panic"));
         let mut peer = Peer::accept(&listener);
-        peer.attach();
-        if mode != "panic" {
+        if mode == "panic" {
+            // The client panics as it enters raw mode, which the Open's
+            // success alone allows: it may have exited, closing the
+            // connection, before an Initial metadata could be written.
+            let open = peer.open();
+            peer.admit(&open);
+        } else {
+            peer.attach();
             peer.begin();
             pty.wait_raw();
         }

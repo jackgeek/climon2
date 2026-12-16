@@ -1,6 +1,13 @@
 //! CLI argument data without terminal, process or environment access.
 use crate::{
-    lifetime::Start, monitor::MonitorArgs, relay::RelayArgs, selector::Selector,
+    config::{
+        edit::Change,
+        view::{Form, Shown},
+    },
+    lifetime::Start,
+    monitor::MonitorArgs,
+    relay::RelayArgs,
+    selector::Selector,
     session::NestedStart,
 };
 use std::{ffi::OsString, fmt, iter::Peekable, vec};
@@ -8,7 +15,9 @@ use std::{ffi::OsString, fmt, iter::Peekable, vec};
 pub mod flags;
 mod help;
 
-use flags::{DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, Reach};
+use flags::{
+    CHANGED, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, Reach,
+};
 pub use help::{Problem, Usage, help};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -37,6 +46,20 @@ pub enum CliArgs {
     /// `--force` releases it while it holds sessions, this host's or another's.
     HomeRelease {
         force: bool,
+    },
+    /// `config`: every setting, or those under `path`, as `shown` says
+    /// (#1055), written as `form` says (#1056). It only reads
+    /// `config.toml`.
+    Config {
+        shown: Shown,
+        path: Option<String>,
+        form: Form,
+    },
+    /// `config set` and `config unset`: one `change` to the setting at
+    /// `path` (#1058). The only commands that write `config.toml`.
+    ConfigChange {
+        path: String,
+        change: Change,
     },
     /// A command the home owner check can refuse, given `--force` as its first
     /// argument: a home another host owns, or whose owner record cannot be read,
@@ -211,7 +234,7 @@ fn no_verbs() -> Vec<&'static Syntax> {
 }
 
 /// Every command, in usage order.
-static SUBCOMMANDS: [Subcommand; 7] = [
+static SUBCOMMANDS: [Subcommand; 8] = [
     Subcommand {
         syntax: Syntax {
             name: "exec",
@@ -303,7 +326,38 @@ static SUBCOMMANDS: [Subcommand; 7] = [
         reach: Reach::Anywhere,
         verbs: || vec![&RELEASE],
     },
+    Subcommand {
+        syntax: Syntax {
+            name: "config",
+            shortcut: "c",
+            operands: "[<path>]",
+            summary: "Show every setting: its value, its default and what it does",
+            flags: &[DEFAULTS, CHANGED, CONFIG_JSON],
+        },
+        parse: parse_config,
+        forcible: false,
+        reach: Reach::Anywhere,
+        verbs: || vec![&SET, &UNSET],
+    },
 ];
+
+/// `config set`: the only command, with `config unset`, that writes
+/// `config.toml`.
+static SET: Syntax = Syntax {
+    name: "set",
+    shortcut: "",
+    operands: "<path> <value>",
+    summary: "Set one setting in config.toml",
+    flags: &[],
+};
+
+static UNSET: Syntax = Syntax {
+    name: "unset",
+    shortcut: "",
+    operands: "<path>",
+    summary: "Remove one setting from config.toml, so its default applies",
+    flags: &[],
+};
 
 /// `home release`: its `--force` releases a home that holds sessions.
 static RELEASE: Syntax = Syntax {
@@ -473,6 +527,73 @@ fn parse_home(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
         None => Ok(CliArgs::Home),
         Some((action, flags)) if action == RELEASE.name => parse_release(flags),
         Some(_) => Err(UsageError),
+    }
+}
+
+/// `config` takes `--defaults` or `--changed`, not both, `--json`, and at
+/// most one table or setting, in any order.
+fn parse_config(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
+    if let Some(change) = config_change(&arguments) {
+        return change;
+    }
+    let (flags, operands): (Vec<_>, Vec<_>) = arguments.into_iter().partition(|argument| {
+        [DEFAULTS, CHANGED, CONFIG_JSON]
+            .iter()
+            .any(|f| argument == f.long)
+    });
+    let given = |flag: Flag| flags.iter().any(|argument| argument == flag.long);
+    let form = [Form::Text, Form::Json][usize::from(given(CONFIG_JSON))];
+    Ok(CliArgs::Config {
+        shown: shown(given(DEFAULTS), given(CHANGED))?,
+        path: config_path(&operands)?,
+        form,
+    })
+}
+
+/// `config set <path> <value>` or `config unset <path>`, when the first
+/// word is one of the two verbs.
+fn config_change(arguments: &[OsString]) -> Option<Result<CliArgs, UsageError>> {
+    let words: Option<Vec<&str>> = arguments.iter().map(|word| word.to_str()).collect();
+    let words = words?;
+    let (verb, operands) = words.split_first()?;
+    let verbs = [SET.name, UNSET.name];
+    verbs.contains(verb).then(|| changed(verb, operands))
+}
+
+/// The change `verb` makes with exactly its `operands`, none of them a
+/// flag, which [`flags::expand`] has made long.
+fn changed(verb: &str, operands: &[&str]) -> Result<CliArgs, UsageError> {
+    let (path, change) = match operands {
+        [path, value] if verb == SET.name => (*path, Change::Set((*value).to_owned())),
+        [path] if verb == UNSET.name => (*path, Change::Unset),
+        _ => return Err(UsageError),
+    };
+    let path = path.to_owned();
+    let flagged = operands.iter().any(|word| word.starts_with("--"));
+    (!flagged)
+        .then_some(CliArgs::ConfigChange { path, change })
+        .ok_or(UsageError)
+}
+
+/// What `--defaults` and `--changed` show; both is wrong.
+fn shown(defaults: bool, changed: bool) -> Result<Shown, UsageError> {
+    match (defaults, changed) {
+        (true, true) => Err(UsageError),
+        (true, false) => Ok(Shown::Defaults),
+        (false, true) => Ok(Shown::Changed),
+        (false, false) => Ok(Shown::Every),
+    }
+}
+
+/// The one table or setting `config` may name, as Unicode.
+fn config_path(operands: &[OsString]) -> Result<Option<String>, UsageError> {
+    match operands {
+        [] => Ok(None),
+        [path] => path
+            .to_str()
+            .map(|path| Some(path.to_owned()))
+            .ok_or(UsageError),
+        _ => Err(UsageError),
     }
 }
 

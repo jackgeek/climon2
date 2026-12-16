@@ -1,0 +1,9 @@
+# ShellCheck for the macOS CI legs (#1128): the official koalaman/shellcheck
+# release archives, shellcheck-v<version>.darwin.<arch>.tar.xz. Homebrew has no
+# Intel bottle, so `brew install shellcheck` built GHC from source there.
+# .github/actions/shellcheck downloads the archive for the runner's
+# architecture, checks it against its hash below and puts the program on PATH.
+# Hashes are SHA-256 in lowercase hex. Linux CI installs ShellCheck with apt.
+version 0.12.0
+darwin.x86_64 31b90f7479ff233e612e5a30b8120bd16194bc7453e9dfdbec40328ad791850a
+darwin.aarch64 4ea9ce683eb2a3350fb87940161b0c2c15e5d98dff3f410860401c9c9664c11a

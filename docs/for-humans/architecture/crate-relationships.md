@@ -25,10 +25,12 @@ flowchart TB
     relay["climon2-relay"]
     platform["climon2-platform"]
     core["climon2-core"]
+    config["climon2-config"]
     vt["climon2-vt"]
     link["climon2-link"]
 
     cli --> core
+    cli --> config
     cli --> discovery
     cli --> platform
     discovery --> core
@@ -41,6 +43,7 @@ flowchart TB
     install --> core
     embed --> core
     embed --> platform
+    monitor --> config
     monitor --> core
     monitor --> discovery
     monitor --> embed
@@ -56,6 +59,8 @@ flowchart TB
     tui --> monitor
     tui --> platform
     platform --> core
+    config --> core
+    config --> vt
 ```
 
 | Crate | Purpose |
@@ -67,6 +72,7 @@ flowchart TB
 | `climon2-install` | The installer: it places a release into a climon2 executable home, atomically on macOS and Linux; on Windows it also adds that home to the user's `PATH`. |
 | `climon2-platform` | The shared platform seams of [ADR 0003](../../adr/0003-platform-and-shell-seams.md): connections, processes, PTYs, terminals, the runtime directory and logging. |
 | `climon2-core` | Platform-neutral session contracts, such as identity, configuration, the hello, metadata and exit status. It parses and applies policy, never performs platform I/O. |
+| `climon2-config` | The checks of `config.toml` that need more than `climon2-core`: the monitor's limits must hold one session's terminal model, so it reads the model's sizes from `climon2-vt`. The monitor library checks its configuration through it, and so does `c2 config`, which keeps the CLI off the monitor library. |
 | `climon2-vt` | The virtual terminal of the session daemon and of the monitor library's per-session models: a pure, platform-neutral adapter around upstream Alacritty that keeps every engine type private. |
 | `climon2-discovery` | Session discovery shared by the CLI, which runs whole passes, and the [monitor](../../../GLOSSARY.md#sessions) and the relay, which run incremental, bounded passes. |
 | `climon2-monitor-tui` | The monitor's terminal interface, with the `climon2-monitor` binary that `c2 monitor` starts: it owns the host terminal, decodes its input into the monitor library's actions and paints what the library offers with Ratatui. |
@@ -126,6 +132,7 @@ in the diagram above and are not repeated here.
 flowchart TB
     subgraph development["Development and test-only crates"]
         test_term["climon2-test-term"]
+        test_net["climon2-test-net"]
         link_peers["climon2-link-peers"]
         e2e["climon2-e2e"]
         fixtures["climon2-fixtures"]
@@ -141,6 +148,7 @@ flowchart TB
         daemon["climon2-daemon"]
         install["climon2-install"]
         tui["climon2-monitor-tui"]
+        monitor["climon2-monitor"]
         embed["climon2-embed"]
         relay["climon2-relay"]
         link["climon2-link"]
@@ -161,6 +169,9 @@ flowchart TB
     test_term --> platform
     test_term --> relay
     relay -.->|"dev, Unix"| test_term
+    test_term --> test_net
+    monitor -.->|"dev"| test_net
+    tui -.->|"dev"| test_net
     link_peers --> core
     link_peers --> embed
     link_peers --> link
@@ -200,6 +211,7 @@ flowchart TB
 | Crate | Purpose |
 | --- | --- |
 | `climon2-test-term` | The real-terminal test harness. It runs shipped executables in isolated real terminals at the process boundary and proves which processes the test owns. |
+| `climon2-test-net` | Network stand-ins for tests: a loopback address that refuses every dial, held so no other test's listener can take it. It depends on no workspace crate, so the monitor library's and its terminal interface's tests can use it, though `climon2-test-term` depends on them. |
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |
