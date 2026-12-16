@@ -58,7 +58,7 @@ impl Monitor {
     /// Applies one thing a relay's link heard at `now`.
     pub(super) fn heard(&mut self, heard: Heard, now: SystemTime) {
         match heard {
-            Heard::Linked { relay, .. } => self.relinked(relay),
+            Heard::Linked { relay, .. } => self.relinked(relay, now),
             Heard::Advertised(relay, advertisement) => {
                 self.advertised(relay, advertisement, now);
             }
@@ -99,10 +99,12 @@ impl Monitor {
     }
 
     /// A new link connection to `relay`: its fresh snapshot starts what it
-    /// still serves, so nothing retries what it held before.
-    pub(super) fn relinked(&mut self, relay: PublicKey) {
-        self.reacquire.relinked(relay);
-        for id in self.registry.relinked(relay) {
+    /// still serves, so nothing retries what it held before. The ends of
+    /// clients that went with the old one may still come (#1163).
+    pub(super) fn relinked(&mut self, relay: PublicKey, now: SystemTime) {
+        let registry::Relinked { held, unheard } = self.registry.relinked(relay, now);
+        self.reacquire.relinked(relay, unheard);
+        for id in held {
             self.supervisor.forget(id);
         }
     }

@@ -604,13 +604,8 @@ fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
             .find(|line| line.starts_with(&row))?;
         days(line).first().map(|day| (*day).to_owned())
     };
-    if monitor
-        .wait_for_screen(TIMEOUT, |screen| linked(screen).is_some())
-        .is_err()
-    {
-        panic!("{row:?} with a day never shown:\n{}", monitor.screen());
-    }
-    let day = linked(&monitor.screen()).unwrap();
+    let day = support::found(monitor, linked)
+        .unwrap_or_else(|_| panic!("{row:?} with a day never shown:\n{}", monitor.screen()));
     monitor.send(ESCAPE).unwrap();
     let closed = |screen: &str| !screen.contains("╭─ links ");
     if monitor.wait_for_screen(TIMEOUT, closed).is_err() {

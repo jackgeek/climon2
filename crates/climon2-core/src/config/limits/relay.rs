@@ -1,9 +1,9 @@
 //! `relay.limits`: the groups the relay shares with the monitor, with its
 //! own memory budgets, checked as the monitor's are.
 use super::{
-    Admission, Deadlines, Discovery, DiscoveryLimits, Memory, Named, POSITIVE_64, Payload, Queues,
-    RELAY, Resources, Retry, Scheduling, Shared, Transfer, at_most, first_broken,
-    library_share_name, out_of_range, table,
+    Admission, Deadlines, Discovery, DiscoveryLimits, Fitted, Fitting, Limited, Memory, Named,
+    POSITIVE_64, Payload, Queues, RELAY, Range, Read, Resources, Retry, Rule, Scheduling, Shared,
+    Transfer, at_most, fit, table,
 };
 use serde::{Deserialize, Serialize};
 
@@ -61,57 +61,74 @@ impl RelayGroups {
             deadlines: self.deadlines,
         }
     }
+}
 
-    /// The first rule these limits break: a setting outside its range, in
-    /// the order of the groups, or else the first of these, in this order:
-    /// the queue total and every other byte budget fit the memory total,
-    /// each client's queues fit the queue total, the client library's whole
-    /// share fits the memory total, then [`Shared::flow`].
-    fn violation(&self) -> Option<String> {
+impl Limited for RelayGroups {
+    const SECTION: &'static str = RELAY;
+
+    fn ranges(&self) -> Vec<(Named, Range)> {
+        let section = RELAY;
+        let memory = &self.memory;
+        [
+            (named!(section, memory.total_bytes), POSITIVE_64),
+            (named!(section, memory.queue_bytes_total), POSITIVE_64),
+        ]
+        .into_iter()
+        .chain(self.shared().ranges(section))
+        .collect()
+    }
+
+    /// In this order: the queue total fits the memory total, and so does the
+    /// client library's whole share, before any queue in the share can fall
+    /// to fit a smaller budget (#970); every other byte budget fits the
+    /// memory total, each client's queues fit the queue total, then
+    /// [`Shared::flow`].
+    fn rules(&self) -> Vec<Rule> {
         let section = RELAY;
         let memory = &self.memory;
         let shared = self.shared();
         let total = named!(section, memory.total_bytes);
         let queued = named!(section, memory.queue_bytes_total);
-        let ranges = [
-            (named!(section, memory.total_bytes), POSITIVE_64),
-            (named!(section, memory.queue_bytes_total), POSITIVE_64),
-        ];
         let queues = &self.queues;
-        let share = Named {
-            name: library_share_name(section),
-            value: shared.library_share(),
-        };
+        let share = Named::sum(
+            super::library_share_name(section),
+            shared.library_share(),
+            shared.library_causes(section),
+        );
         let budgets = [
             at_most(&named!(section, queues.request_bytes), &queued),
             at_most(&named!(section, queues.event_bytes), &queued),
-            at_most(&share, &total),
         ];
-        out_of_range(ranges.into_iter().chain(shared.ranges(section))).or_else(|| {
-            first_broken(
-                [at_most(&queued, &total)]
-                    .into_iter()
-                    .chain(shared.within(section, &total))
-                    .chain(budgets)
-                    .chain(shared.flow(section)),
-            )
-        })
+        [at_most(&queued, &total), at_most(&share, &total)]
+            .into_iter()
+            .chain(shared.within(section, &total))
+            .chain(budgets)
+            .chain(shared.flow(section))
+            .collect()
     }
 }
 
 /// `relay.limits` (spec #488; resolution #412, items 5 and 6): the
 /// monitor's field names, defaults and validation wherever a field
 /// applies, with a 268435456-byte memory total, once every setting is
-/// within its range and consistent with the others.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(try_from = "RelayGroups")]
-pub struct RelayLimits(RelayGroups);
+/// within its range and every limit the file leaves unset has given way to
+/// the limits it sets (#970); and how they gave way.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "Read<RelayGroups>")]
+pub struct RelayLimits(RelayGroups, Fitting);
 
-impl TryFrom<RelayGroups> for RelayLimits {
+impl TryFrom<Read<RelayGroups>> for RelayLimits {
     type Error = String;
 
-    fn try_from(groups: RelayGroups) -> Result<Self, String> {
-        groups.violation().map_or(Ok(Self(groups)), Err)
+    fn try_from(read: Read<RelayGroups>) -> Result<Self, String> {
+        fit::fitted(read).map(|(groups, fitting)| Self(groups, fitting))
+    }
+}
+
+/// The effective values, in the file's own shape.
+impl Serialize for RelayLimits {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
     }
 }
 
@@ -130,6 +147,13 @@ impl RelayLimits {
     /// [`Limits::library`] gives it.
     pub fn library(&self) -> crate::native::Limits {
         self.0.shared().library()
+    }
+
+    /// Each limit the file leaves unset that gave way to a setting it sets
+    /// (#970), with its value in use and the setting it fits, in the order
+    /// of the groups.
+    pub fn fitted(&self) -> Vec<Fitted> {
+        fit::moves(&self.0, &self.1)
     }
 
     /// `memory.queue_bytes_total`: every client's queues together, which

@@ -410,6 +410,14 @@ _Avoid_: Web client, frontend, web UI
 The one web view of a web monitor that presents a given session and drives it; every other web view that has the session selected shows a placeholder until it takes the session.
 _Avoid_: Controller, controlling web view, active web view
 
+**Notification**:
+A message the user's device shows outside the web view, sent by a web monitor through a push service to a paired browser whose web view is not in front. Distinct from a toast, which a monitor draws inside its own interface.
+_Avoid_: Toast, alert, push
+
+**Push service**:
+The browser vendor's relay that delivers a web monitor's notifications to a device; the browser chooses it, and it can see when a notification is sent but not what it says.
+_Avoid_: Push server, notification provider, transport provider
+
 ## Protocol and plugin concepts
 
 **Session ID**:
@@ -474,6 +482,20 @@ _Avoid_: Installer, bootstrap, setup script
 **Climon2 error code**:
 The single exit code climon2 uses for its own failures, chosen by convention to be unlikely to be confused with the command's exit codes.
 _Avoid_: Internal error code, failure code
+
+## Configuration
+
+**Setting**:
+One named value climon2 reads from `config.toml`, identified by its full path, such as `scrollback.max_rows`. A theme style, the status bar's item list and the key bindings map are each one setting.
+_Avoid_: Option, config key, field
+
+**Config registry**:
+The one list of every setting, each with its type, its default, a one-line description, which reads check it and which artefacts are given it.
+_Avoid_: Settings schema, config schema
+
+**Retired setting**:
+A setting climon2 no longer uses. `config.toml` may still set it: any value is accepted and ignored.
+_Avoid_: Removed setting, deprecated setting
 
 ## Testing
 

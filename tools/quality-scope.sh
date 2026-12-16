@@ -55,6 +55,17 @@ if [[ "$REF" == refs/heads/main ]]; then
 else
   base="$(git merge-base "$against" HEAD)"
 fi
-echo "sha=$(git rev-parse "$base")"
+base=$(git rev-parse --verify "$base^{commit}")
+if [[ "$EVENT" == push && -n "$gates" ]]; then
+  gates=$(python3 "$(dirname "$0")/quality_paths.py" "$base")
+  if [[ -n "$gates" && "$REF" != refs/heads/main ]]; then
+    behind=$(git rev-list --first-parent --count "$base..$against")
+    if (( behind > 100 )); then
+      echo "::error::Mutation base $base is $behind main-line commits behind. Update from main or run Quality manually on this branch to qualify the full difference." >&2
+      exit 1
+    fi
+  fi
+fi
+echo "sha=$base"
 echo "gates=$gates"
 echo "windows_after_linux=$windows_after_linux"

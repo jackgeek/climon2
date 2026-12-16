@@ -78,7 +78,7 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
             "echo-until" if raw.is_some() => echo_until(value)?,
             "await-input" => return Err("await-input needs raw mode".into()),
             "exit" => return Ok(value.parse()?),
-            "write-pid" => fs::write(value, std::process::id().to_string())?,
+            "write-pid" => climon2_fixtures::write_pid(value)?,
             "detach" => {
                 let count: usize = value.parse()?;
                 let detached: Vec<_> = script.by_ref().take(count).collect();

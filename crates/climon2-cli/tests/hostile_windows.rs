@@ -25,7 +25,7 @@ use std::{
 };
 use support::{
     TIMEOUT, enter,
-    hub::{Hub, escape, lists, rows},
+    hub::{Hub, escape, lists},
     pair::{RELAYED, RelayHome, host_name, outside},
     remote::{kill_session, shows},
     requests::{Baseline, untouched},
@@ -232,7 +232,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
         let units = broken(&relay);
         assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
         monitor.send("\x1dg").unwrap();
-        lists(
+        let listed = lists(
             &mut monitor,
             &[
                 &["local", ECHO],
@@ -241,11 +241,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
                 &["evil", "HIJACKED-YAK"],
             ],
         );
-        let local_row = rows(&monitor.screen())
-            .unwrap()
-            .into_iter()
-            .find(|row| row.contains(ECHO))
-            .unwrap();
+        let local_row = listed.into_iter().find(|row| row.contains(ECHO)).unwrap();
         assert!(!local_row.contains("Needs attention"), "{local_row}");
         escape(&mut monitor);
         shows(&mut monitor, "Controlling");

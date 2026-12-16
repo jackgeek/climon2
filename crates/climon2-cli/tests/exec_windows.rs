@@ -33,15 +33,17 @@
 use climon2_core::{metadata::SessionMetadata, session::PROMPT};
 use climon2_platform::process;
 use climon2_test_term::{
-    ConPty, Finished, JobShape, Key, Modifiers, Outside, Terminal, end_process, local_app_data,
+    ConPty, Finished, JobShape, Key, Modifiers, Outside, Terminal, end_process, give_up,
+    local_app_data,
 };
 use portable_pty::CommandBuilder;
 use std::{
     fs,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 use windows_sys::Win32::{
     Foundation::{FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
@@ -200,11 +202,11 @@ impl Home {
     /// Waits until `count` clients of session `id` have created their
     /// library instances, as their logs say.
     fn wait_for_client_instances(&self, id: &str, count: usize) {
-        let deadline = Instant::now() + Duration::from_secs(300);
-        while self.session_logs(id).matches(CLIENT_INSTANCE).count() < count {
-            assert!(Instant::now() < deadline, "{}", self.session_logs(id));
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        explained(
+            "the clients' library instances",
+            || (self.session_logs(id).matches(CLIENT_INSTANCE).count() >= count).then_some(()),
+            || self.session_logs(id),
+        );
     }
 
     /// Waits until session `id` has admitted its client, as the client's
@@ -216,11 +218,11 @@ impl Home {
     }
 
     fn wait_for_session_log(&self, id: &str, text: &str) {
-        let deadline = Instant::now() + Duration::from_secs(300);
-        while !self.session_logs(id).contains(text) {
-            assert!(Instant::now() < deadline, "{}", self.session_logs(id));
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        explained(
+            text,
+            || self.session_logs(id).contains(text).then_some(()),
+            || self.session_logs(id),
+        );
     }
 
     /// Every log of session `id`, for a failure message.
@@ -242,11 +244,15 @@ impl Home {
 
     /// Waits until `list` no longer shows a session.
     fn wait_until_ended(&self, install: &Install) {
-        let deadline = Instant::now() + Duration::from_secs(300);
-        while !self.list(install).contains("No climon2 sessions running.") {
-            assert!(Instant::now() < deadline, "{}", self.list(install));
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        explained(
+            "no session to run",
+            || {
+                self.list(install)
+                    .contains("No climon2 sessions running.")
+                    .then_some(())
+            },
+            || self.list(install),
+        );
     }
 
     /// `c2 kill <selector>`, which starts no daemon, so it runs in the
@@ -264,19 +270,10 @@ impl Home {
     /// working directory, once it has.
     fn written_process(&self, name: &str) -> Held {
         let path = self.work().join(name);
-        let deadline = Instant::now() + Duration::from_secs(300);
-        loop {
-            let written = fs::read_to_string(&path).unwrap_or_default();
-            if let Ok(pid) = written.trim().parse() {
-                return Held::open(pid);
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{} was never written",
-                path.display()
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        let pid = give_up::wait_for(&format!("a PID in {}", path.display()), || {
+            fs::read_to_string(&path).ok()?.trim().parse().ok()
+        });
+        Held::open(pid)
     }
 }
 
@@ -950,12 +947,35 @@ const CLIENT_INSTANCE: &str = "client instance created";
 
 /// The ID of the one session in `home`, once it runs.
 fn the_only_session(terminal: &Terminal, home: &Home) -> String {
-    let deadline = Instant::now() + Duration::from_secs(300);
-    while home.sessions().len() != 1 {
-        assert!(Instant::now() < deadline, "{}", terminal.screen());
-        std::thread::sleep(Duration::from_millis(50));
+    explained(
+        "one session",
+        || match home.sessions().as_slice() {
+            [session] => Some(session.session_id.as_str().to_owned()),
+            _ => None,
+        },
+        || terminal.screen(),
+    )
+}
+
+/// What `poll` finds, waited for with [`give_up::wait_for`]; if the wait is
+/// given up, its failure also shows `explain`'s account of where things
+/// stand.
+fn explained<T>(
+    what: &str,
+    poll: impl FnMut() -> Option<T>,
+    explain: impl FnOnce() -> String,
+) -> T {
+    match catch_unwind(AssertUnwindSafe(|| give_up::wait_for(what, poll))) {
+        Ok(found) => found,
+        Err(given_up) => {
+            let message = given_up
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| given_up.downcast_ref::<&str>().copied())
+                .unwrap_or("gave up");
+            panic!("{message}\n{}", explain())
+        }
     }
-    home.sessions()[0].session_id.as_str().to_owned()
 }
 
 /// Waits until one session runs and its client has attached, then releases
@@ -1078,6 +1098,12 @@ fn the_tests_start_exec_outside_the_session_they_run_in() {
 /// size the daemon gave it before any client resizes it. ConPTY applies a
 /// resize apart from input, so Enter waits until the console reports the
 /// new size.
+///
+/// The session is kept (`--keep`, which prompts as an ordinary start does
+/// and reads the size at the same point): an ordinary session nobody
+/// attaches to within five seconds ends (`attach_deadline_windows.rs`), so
+/// a held CLI would end it before a slow PowerShell reports its size
+/// (#1175).
 #[test]
 fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
@@ -1085,7 +1111,7 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     }
     let (install, home) = (Install::new(&[]), Home::new());
     let (seen, hold) = (home.work().join("seen.txt"), home.work().join("hold"));
-    let mut command = nested_command(&install, &home, &[], SIZED_HELD);
+    let mut command = nested_command(&install, &home, &["--keep"], SIZED_HELD);
     command.env("CLIMON2_CLI_HOLD", &hold);
     command.env("CLIMON2_PROMPT_TRACE", hold.with_extension("trace"));
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
@@ -1093,28 +1119,21 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
         .wait_for_text(PROMPT, Duration::from_secs(300))
         .unwrap();
     terminal.resize(40, 120).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(300);
-    loop {
-        let size = console_size(terminal.pid());
-        if size == "120x40" {
-            break;
-        }
-        assert!(Instant::now() < deadline, "the console stays {size}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    give_up::wait_for("the console to report 120x40", || {
+        (console_size(terminal.pid()) == "120x40").then_some(())
+    });
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
-    let size = loop {
-        let text = fs::read_to_string(&seen).unwrap_or_default();
-        if let Some(size) = mode_size(&text) {
-            break size;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "no size seen: {text:?}\n{}",
-            stalled(&mut terminal, &home, &hold)
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let size = explained(
+        "the command's size in seen.txt",
+        || mode_size(&fs::read_to_string(&seen).unwrap_or_default()),
+        || {
+            let text = fs::read_to_string(&seen).unwrap_or_default();
+            format!(
+                "no size seen: {text:?}\n{}",
+                stalled(&mut terminal, &home, &hold)
+            )
+        },
+    );
     assert_eq!(size, "40x120");
     fs::write(&hold, b"").unwrap();
     release_the_only_session(&mut terminal, &home);
@@ -1172,7 +1191,8 @@ fn mode_size(text: &str) -> Option<String> {
 /// client has attached. With the CLI held before its client
 /// (`CLIMON2_CLI_HOLD`), the session runs with no client and its logs show
 /// no attach; once the CLI goes on, the client attaches and the command's
-/// status reaches it.
+/// status reaches it. The session is kept (`--keep`), so a slow runner's
+/// hold outlasting the five-second attach deadline cannot end it (#1175).
 #[test]
 fn a_nested_session_is_released_only_once_its_client_has_attached() {
     if climon2_test_term::rerun_outside(Duration::from_secs(900)) {
@@ -1180,7 +1200,7 @@ fn a_nested_session_is_released_only_once_its_client_has_attached() {
     }
     let (install, home) = (Install::new(&[]), Home::new());
     let hold = home.work().join("hold");
-    let mut command = nested_command(&install, &home, &[], HELD);
+    let mut command = nested_command(&install, &home, &["--keep"], HELD);
     command.env("CLIMON2_CLI_HOLD", &hold);
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
     terminal
@@ -1188,11 +1208,11 @@ fn a_nested_session_is_released_only_once_its_client_has_attached() {
         .unwrap();
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
     let id = the_only_session(&terminal, &home);
-    let deadline = Instant::now() + Duration::from_secs(300);
-    while !hold.with_extension("held").exists() {
-        assert!(Instant::now() < deadline, "{}", terminal.screen());
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    explained(
+        "the CLI to reach its hold",
+        || hold.with_extension("held").exists().then_some(()),
+        || terminal.screen(),
+    );
     assert!(
         !home.session_logs(&id).contains(CLIENT_ATTACHED),
         "{}",

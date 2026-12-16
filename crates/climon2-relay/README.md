@@ -45,8 +45,13 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   on the top row, its detail on the row under it, three panes always
   visible, and a key bar on the last row, which nothing covers. A hub
   monitor's name is at most 64 bytes (`climon2_link::display_name` cuts a
-  longer one), and a row wider than the terminal is cut at its edge, with
-  no mark (#1038).
+  longer one) (#1038). A row wider than its room ends in `…` (U+2026, one
+  cell) in its last cell (#1049; [amendment on
+  #408](https://github.com/jackgeek/climon2/issues/408#issuecomment-7683451522),
+  RT15): the status bar, the detail row and the key bar within the
+  terminal, and each pane's and box's title and lines within its borders,
+  which keep their corners. A wide character is never split: one that
+  would straddle the edge is left out whole.
   `Listening` (green) and `Pairing` (blue, while an invitation is live
   and nobody is linked) show the bound address and how many hub monitors
   are remembered. `Linked with <name>` (cyan) shows the hub monitor's key

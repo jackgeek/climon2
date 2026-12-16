@@ -803,9 +803,9 @@ fn lim_08_invalid_relay_limits_are_a_start_failure() {
             "relay.limits.queues.event_records must be an integer from 1 to 4294967295",
         ),
         (
-            "memory.total_bytes = 1000\nresources.stack_bytes = 1001",
-            "relay.limits.memory.queue_bytes_total (67108864) may not exceed \
-             relay.limits.memory.total_bytes (1000)",
+            "memory.queue_bytes_total = 1000\nqueues.request_bytes = 1001",
+            "relay.limits.queues.request_bytes (1001) may not exceed \
+             relay.limits.memory.queue_bytes_total (1000)",
         ),
         (
             r#"deadlines.leave_ms = "soon""#,

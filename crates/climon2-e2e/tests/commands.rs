@@ -200,16 +200,12 @@ fn no_retired_files(hub: &Package) {
 
 /// A local session in `hub`'s home, which the sessions drawer lists as `local`
 /// while the home remembers a relay, and with no machine column while it
-/// remembers none. The test kills it at its end: the hour only ends a
-/// session that a failed test left, long after any wait has given up.
+/// remembers none. It runs until the test kills it at its end. Its row is
+/// labelled by its command, which starts as [`RELAYED`] says.
 fn local(hub: &Package) -> String {
     kept(
         hub,
-        &[
-            "/bin/bash",
-            "-c",
-            r#"until [ "$SECONDS" -ge 3600 ]; do sleep 0.1; done"#,
-        ],
+        &["/bin/bash", "-c", r#"until false; do sleep 0.1; done"#],
     )
 }
 

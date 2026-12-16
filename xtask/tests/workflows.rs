@@ -7,6 +7,9 @@
 
 use std::{fs, path::Path};
 
+#[path = "workflows/unix.rs"]
+mod unix;
+
 fn workflow(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../.github/workflows")
@@ -238,12 +241,9 @@ fn the_platforms_job_asks_the_platforms_script() {
             .starts_with("needs.platforms.outputs.macos != 'off' && "),
     );
     let linux = "'[\"ubuntu-24.04\"]'";
-    let linux_dist = "'[{\"runner\": \"ubuntu-24.04\", \"platform\": \"linux-x86_64-gnu\"}]'";
     for (name, key, platform, only) in [
         ("macos", "runner", "macos", linux),
         ("neutral", "os", "windows", linux),
-        ("dist", "include", "macos", linux_dist),
-        ("archive", "include", "macos", linux_dist),
     ] {
         let lines = job(&check, name);
         let at = lines
@@ -847,14 +847,16 @@ fn only_a_push_to_main_looks_for_a_passed_run_of_its_tree_on_a_hosted_runner() {
     let quality = workflow("quality.yml");
     let prior = job(&quality, "prior");
     for line in [
-        "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        "    needs: base",
+        "    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.base.outputs.gates != ''",
         "    runs-on: ubuntu-24.04",
         "    continue-on-error: true",
         "      actions: read",
         "      run: ${{ steps.find.outputs.run }}",
         "          GH_TOKEN: ${{ github.token }}",
         "          OWN_RUNNERS: ${{ vars.CLIMON2_OWN_RUNNERS }}",
-        "        run: python3 tools/quality-prior-run.py --repo \"$GITHUB_REPOSITORY\" --tree \"$(git rev-parse \"$GITHUB_SHA^{tree}\")\" --commit \"$GITHUB_SHA\" --own-runners \"$OWN_RUNNERS\"",
+        "          GATES: ${{ needs.base.outputs.gates }}",
+        "        run: python3 tools/quality-prior-run.py --repo \"$GITHUB_REPOSITORY\" --tree \"$(git rev-parse \"$GITHUB_SHA^{tree}\")\" --commit \"$GITHUB_SHA\" --own-runners \"$OWN_RUNNERS\" --gates \"$GATES\"",
     ] {
         assert!(prior.contains(&line), "{line}: {prior:#?}");
     }
@@ -968,11 +970,10 @@ fn the_base_job_asks_the_scope_script() {
 #[test]
 fn the_look_up_requires_every_gate_by_its_job_name() {
     let quality = workflow("quality.yml");
-    let script = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/quality-prior-run.py"),
-    )
-    .unwrap()
-    .replace("\r\n", "\n");
+    let script =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/quality_paths.py"))
+            .unwrap()
+            .replace("\r\n", "\n");
     for name in ["linux", "windows", "macos"] {
         let title = job(&quality, name)[0]
             .strip_prefix("    name: ")

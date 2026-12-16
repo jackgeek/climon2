@@ -41,7 +41,7 @@ fn configure(package: &Package) {
 fn recording(package: &Package) {
     let script = "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Alpha\\007'; \
          stty raw -echo; cat </dev/tty >\"$HOME/got\" & printf RAW; \
-         until [ -e \"$HOME/finish\" ] || [ \"$SECONDS\" -ge 120 ]; do sleep 0.05; done; kill $!";
+         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done; kill $!";
     let args = ["exec", "--detached", "/bin/bash", "-c", script];
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
