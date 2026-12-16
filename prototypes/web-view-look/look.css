@@ -465,8 +465,13 @@ body.wide .ov.side-right>h3,body.wide .ov.large>h3{box-sizing:border-box;height:
 .termwrap{box-sizing:border-box;border:8px solid transparent}
 body.phone .termwrap{border-width:4px}
 
-/* owner, 2026-12-16: in the wide sessions list the machine and the status each have a column of their own, right of the name and title */
-body.wide .ov.large .split .list{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-content:start}
-body.wide .ov.large .it{display:grid;grid-template-columns:subgrid;grid-column:1/-1;column-gap:14px;align-items:center;justify-content:normal}
+/* owner, 2026-12-16: in the wide sessions list the name, the title, the machine and the status each have a column of their own;
+   the annotation is below the list, under a horizontal divider, to leave the columns the full width */
+body.wide .ov.large .split{flex-direction:column}
+body.wide .ov.large .split .list{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr) auto auto;align-content:start}
+body.wide .ov.large .split .pane{flex:none;height:30%;min-height:96px;border-left:0;border-top:1px solid var(--hair)}
+body.wide .ov.large .it{display:grid;grid-template-columns:subgrid;grid-column:1/-1;column-gap:20px;align-items:center;justify-content:normal}
+body.wide .ov.large .it .cn,body.wide .ov.large .it .ct{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.wide .ov.large .it .cn{font-weight:600;max-width:240px}
 body.wide .ov.large .it .cm,body.wide .ov.large .it .cs{display:flex;align-items:center}
 body.wide .ov.large .it .badge{margin:0}
