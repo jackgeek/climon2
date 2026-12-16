@@ -53,7 +53,9 @@ land_one() {
       1) echo "$out"; echo "#$pr: CI fail (see above)"; return 1 ;;
       4) echo "$out"; echo "#$pr: CI infra, reruns used up"; return 4 ;;
       2) echo "$out"; [ -n "$once$dry" ] && { echo "#$pr: CI infra rerun"; return 3; } ;;
-      3) [ -n "$once" ] && { echo "#$pr: CI running: $out"; return 3; } ;;
+      # GitHub never tests a pull request that conflicts, so waiting would not end.
+      3) [ "$(field "$pr" mergeable)" = CONFLICTING ] && { echo "#$pr: CONFLICTING"; return 2; }
+         [ -n "$once" ] && { echo "#$pr: CI running: $out"; return 3; } ;;
       *) echo "#$pr: CI lookup failed: $out"; return 1 ;;
     esac
     sleep 60
