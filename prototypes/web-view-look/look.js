@@ -221,10 +221,10 @@ function listOv(html,items,rowHtml,onPick,onMove){
   setTimeout(fill);return e}
 // The links slot (owner, 2026-12-16; this departs from the terminal monitor's slot as built, which is to change the same way).
 // The first mark is this machine, then one mark per relay in the links dialog's order. Exactly one mark is filled: where the
-// selected session comes from. The name after the marks is that relay's; a session of this machine has no name there.
+// selected session comes from. The name after the marks is that relay's; for a session of this machine it says local.
 // A relay whose link is down has its mark in the Link lost colour. The phone's strip has the same marks without the name.
 const linksMarks=()=>{const m=cur()&&cur().machine,d=downRelays();return `<span title="This machine">${m?'○':'●'}</span>`+RELAYS.map(r=>`<span class="${d.includes(r)?'dn':''}" title="${esc(r.name)}: ${esc(r.state)}">${r.name==m?'●':'○'}</span>`).join('')};
-const linksSlot=()=>{const m=cur()&&cur().machine;return RELAYS.length?`${linksMarks()}${m?` <bdi>${esc(m)}</bdi>`:''}`:''};
+const linksSlot=()=>{const m=cur()&&cur().machine;return RELAYS.length?`${linksMarks()} ${m?`<bdi>${esc(m)}</bdi>`:'local'}`:''};
 const BUILD={
  palette(){return listOv(`${hubTabs('palette')}<input class="q" data-focus placeholder="Type a command" autocomplete="off" spellcheck="false"><div class="list"></div>`,
    ()=>CMDS.map(c=>({id:c[0],text:c[1]})),
