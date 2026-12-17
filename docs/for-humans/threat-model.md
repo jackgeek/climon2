@@ -373,7 +373,8 @@ Decided on
 [Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132).
 The web monitor writes a [general log](../../GLOSSARY.md#sessions) in the
 climon2 home, as every climon2 process does: only the user can read it, it
-has a size cap, and it is deleted after seven days.
+has a size cap, and once the web monitor has ended it is deleted after seven
+days without a new record.
 
 - The log records each pairing and each wrong pairing code, each revocation
   and expiry, each passkey added or used, and each web view that connects and

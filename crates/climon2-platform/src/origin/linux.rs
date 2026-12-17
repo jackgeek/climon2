@@ -29,8 +29,15 @@ pub fn here() -> io::Result<SessionOrigin> {
     current_at(&Sources {
         machine_id: "/etc/machine-id".into(),
         mountinfo: "/proc/self/mountinfo".into(),
-        pid_namespace: "/proc/self/ns/pid".into(),
+        pid_namespace: PID_NAMESPACE.into(),
     })
+}
+
+/// This process's PID namespace.
+const PID_NAMESPACE: &str = "/proc/self/ns/pid";
+
+pub fn pid_namespace() -> io::Result<Option<u64>> {
+    Ok(Some(fs::metadata(PID_NAMESPACE)?.ino()))
 }
 
 /// The origin `sources` describe, read now.

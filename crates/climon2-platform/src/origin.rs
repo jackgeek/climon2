@@ -21,6 +21,12 @@ pub fn current() -> io::Result<SessionOrigin> {
     }
 }
 
+/// The PID namespace this process's pid counts in, without reading the rest
+/// of its origin; none where the system has no PID namespaces.
+pub(crate) fn pid_namespace() -> io::Result<Option<u64>> {
+    native::pid_namespace()
+}
+
 #[cfg(target_os = "linux")]
 #[path = "origin/linux.rs"]
 mod native;

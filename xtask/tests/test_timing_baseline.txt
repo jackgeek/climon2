@@ -159,7 +159,7 @@ crates/climon2-platform/tests/connection_windows.rs real-time 7
 crates/climon2-platform/tests/daemon.rs real-time 13
 crates/climon2-platform/tests/handoff_windows.rs real-time 9
 crates/climon2-platform/tests/home_lock_windows.rs real-time 2
-crates/climon2-platform/tests/logging.rs real-time 6
+crates/climon2-platform/tests/logging.rs real-time 3
 crates/climon2-platform/tests/notifier.rs real-time 1
 crates/climon2-platform/tests/notifier_windows.rs real-time 5
 crates/climon2-platform/tests/private_windows.rs real-time 1
