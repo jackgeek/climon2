@@ -616,9 +616,13 @@ that reaches it, ends the job's processes, and the runner takes the next job.
 
 | Gate | Longest passing run, by 2026-11-25 | Timeout |
 | --- | --- | --- |
-| Linux | 171 min, 287 mutants; the others 4-109 min | 240 min |
-| Windows | 68 min | 120 min |
+| Linux | 171 min, 287 mutants; the others 4-109 min | 720 min |
+| Windows | 68 min | 240 min |
 | macOS | none yet | 120 min |
+
+The Linux limit was 240 minutes until 2026-12-17, when #1257, which combines
+eighteen pull requests and has 893 mutants, reached it without a hang. The
+Windows limit was 120 minutes.
 
 ## Sharing the PC
 
