@@ -87,6 +87,19 @@ impl Process {
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32) };
         (!handle.is_null()).then_some(Self(handle))
     }
+
+    fn times(&self) -> Option<Times> {
+        let mut times = [FILETIME::default(); 4];
+        let [created, exited, kernel, user] = &mut times;
+        // SAFETY: the process is open to query; each time is writable.
+        if unsafe { GetProcessTimes(self.0, created, exited, kernel, user) } == 0 {
+            return None;
+        }
+        Some(Times {
+            started: ticks(*created),
+            cpu: Duration::from_nanos((ticks(*kernel) + ticks(*user)) * 100),
+        })
+    }
 }
 
 impl Drop for Process {
@@ -96,8 +109,29 @@ impl Drop for Process {
     }
 }
 
-fn nanos(time: FILETIME) -> u64 {
-    ((u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)) * 100
+/// When a process started and the processor time it has used.
+struct Times {
+    /// In 100 ns since 1601.
+    started: u64,
+    cpu: Duration,
+}
+
+/// Whether the process `parent` can have started `child`: it started no
+/// later. Windows keeps a dead parent's ID on its children and gives the ID
+/// to a new process, which is then younger than they are (#1213). A start
+/// time that cannot be read, as of a parent that has gone, rules nothing
+/// out.
+pub(super) fn could_be_parent(parent: i32, child: i32) -> bool {
+    let started = |pid| Some(Process::open(pid)?.times()?.started);
+    match (started(parent), started(child)) {
+        (Some(parent), Some(child)) => parent <= child,
+        _ => true,
+    }
+}
+
+/// `time` in its units of 100 ns.
+fn ticks(time: FILETIME) -> u64 {
+    (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
 }
 
 pub(super) fn sample(pid: i32) -> Option<Sample> {
@@ -106,17 +140,12 @@ pub(super) fn sample(pid: i32) -> Option<Sample> {
         .find(|entry| entry.pid == pid)?
         .threads;
     let process = Process::open(pid)?;
-    let mut times = [FILETIME::default(); 4];
-    let [created, exited, kernel, user] = &mut times;
-    // SAFETY: the process is open to query; each time is writable.
-    if unsafe { GetProcessTimes(process.0, created, exited, kernel, user) } == 0 {
-        return None;
-    }
+    let cpu = process.times()?.cpu;
     let mut memory = PROCESS_MEMORY_COUNTERS {
         cb: mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
         ..Default::default()
     };
-    // SAFETY: as above; `memory` is writable for its stated size.
+    // SAFETY: the process is open to query; `memory` is writable for its stated size.
     if unsafe { K32GetProcessMemoryInfo(process.0, &mut memory, memory.cb) } == 0 {
         return None;
     }
@@ -126,7 +155,7 @@ pub(super) fn sample(pid: i32) -> Option<Sample> {
         return None;
     }
     Some(Sample {
-        cpu: Duration::from_nanos(nanos(*kernel) + nanos(*user)),
+        cpu,
         resident: memory.WorkingSetSize as u64,
         threads,
         descriptors: handles,
@@ -143,4 +172,30 @@ pub(super) fn parents() -> Vec<(i32, i32)> {
         .into_iter()
         .map(|entry| (entry.pid, entry.parent))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    /// This process can have started one that started after it, which
+    /// cannot have started this one: a parent ID that says so is reused
+    /// (#1213). A process that cannot be read rules nothing out.
+    #[test]
+    fn only_the_older_process_can_be_the_parent() {
+        let own = std::process::id() as i32;
+        // It reads commands until its input ends.
+        let mut younger = Command::new("cmd")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = younger.id() as i32;
+        let answers = [(own, pid), (pid, own), (-1, own), (own, -1)]
+            .map(|(parent, child)| could_be_parent(parent, child));
+        drop(younger.stdin.take());
+        younger.wait().unwrap();
+        assert_eq!(answers, [true, false, true, true]);
+    }
 }

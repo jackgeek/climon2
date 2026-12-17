@@ -33,6 +33,11 @@ pub const LINK_RATE: u32 = 64 * 1024;
 const SETTLED: Duration = Duration::from_secs(1);
 const ROWS: u16 = 24;
 const COLS: u16 = 120;
+/// The name the hub monitor gives the relay, no wider than the `local` the
+/// large sessions drawer shows beside this machine's sessions: the relay
+/// suggests its host name, which can leave a row no room for its title
+/// (#1214).
+const NAME: &str = "relay";
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 
@@ -186,8 +191,14 @@ fn link(user: &User, hub: &User) -> io::Result<(Terminal, Forwarder)> {
     let forwarder = Forwarder::start(listen, LINK_RATE)?;
     let pin = invitation::mint(&mut terminal, SETUP)?;
     let address = forwarder.address().to_string();
-    hub.piped(&["monitor", "pair", &address], &format!("{pin}\n"))?;
+    hub.piped(&pairing(&address), &format!("{pin}\n"))?;
     Ok((terminal, forwarder))
+}
+
+/// The hub monitor's `c2` arguments that pair it with the relay at
+/// `address`, as [`NAME`].
+pub(super) fn pairing(address: &str) -> [&str; 5] {
+    ["monitor", "pair", address, "--name", NAME]
 }
 
 /// Waits until the relay shows the address it listens on, and gives it.
