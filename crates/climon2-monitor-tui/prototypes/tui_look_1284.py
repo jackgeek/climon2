@@ -104,6 +104,36 @@ def ink(c):
     return "bright-black" if c == "black" else c
 
 
+# The web view's status pills (prototype/web-view-look-1139, look.css): one
+# shape everywhere; Needs attention the one solid pill; Running a quiet green
+# fill; the rest coloured text. (colour, kind): solid | quiet | text.
+WEB_STATE = {
+    "Needs attention": ("yellow", "solid"),
+    "Running": ("green", "quiet"),
+    "Idle": ("white", "text"),
+    "Disconnected": ("white", "text"),
+    "Succeeded": ("green", "text"),
+    "Link lost": ("red", "text"),
+    "Failed (exit 2)": ("red", "text"),
+    "Terminating": ("red", "text"),
+    "Acknowledged": ("cyan", "text"),
+    "Starting": ("bright-black", "text"),
+}
+
+
+def pill(label):
+    return f" {label} "
+
+
+def pill_sgr(label, ui):
+    c, kind = WEB_STATE[label]
+    if kind == "solid":
+        return sgr(c, bold=True, inverted=True)
+    if kind == "quiet" and ui.colours and c in PALETTE:
+        return sgr(c) + ";" + bg_sgr(mix((PALETTE[c], ui.colours[1]), 0.30))
+    return sgr(c)
+
+
 def padded(label):
     return f" {label} " if STATE[label][2] else label
 
@@ -198,7 +228,7 @@ def cut(text, w):
 # ---------------------------------------------------------------- terminal colours (for the tint)
 def query_colours():
     fd = sys.stdin.fileno()
-    os.write(sys.stdout.fileno(), b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b[c")
+    os.write(sys.stdout.fileno(), b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;2;?\x1b\\\x1b[c")
     buf = b""
     while True:
         r, _, _ = select.select([fd], [], [], 1.0)
@@ -213,9 +243,15 @@ def query_colours():
         for h in m.groups()[1:]:
             chans.append(round(int(h, 16) * 255 / (16 ** len(h) - 1)))
         found[m.group(1)] = tuple(chans)
+    m = re.search(rb"\x1b\]4;2;rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)", buf)
+    if m:
+        PALETTE["green"] = tuple(round(int(h, 16) * 255 / (16 ** len(h) - 1)) for h in m.groups())
     if b"10" in found and b"11" in found:
         return found[b"10"], found[b"11"]
     return None
+
+
+PALETTE = {}
 
 
 def mix(colours, amount):
@@ -612,10 +648,10 @@ def header_band(ui, W, dw, s, st):
         hx = 1
     lab = (s["machine"] + ": " if s["machine"] and st["machine_in_header"] else "") + label(s)
     hint = "Ctrl+P: Commands"
-    rest = width(padded(s["status"])) + 2 + len("Controlling") + 2 + len("Direct") + 2
+    rest = width(pill(s["status"])) + 2 + len("Controlling") + 2 + len("Direct") + 2
     room = W - hx - width(hint) - 3 - rest
     x = cv.put(hx, 0, cut(lab, max(4, room)), sgr(ink(s["color"]), bold=True)) + 2
-    x = cv.put(x, 0, padded(s["status"]), state_sgr(s["status"])) + 2
+    x = cv.put(x, 0, pill(s["status"]), pill_sgr(s["status"], ui)) + 2
     x = cv.put(x, 0, "Controlling", "") + 2
     cv.put(x, 0, "Direct", sgr("cyan"))
     cv.put(W - width(hint) - 2, 0, hint, "")
@@ -653,7 +689,8 @@ def drawer_rows(ui, dw, top, bottom, st):
             continue
         sel = n == st["sel"]
         hl = st["focus"] and n == st["hi"]
-        left, right = (2, dw - 3) if sel else (1, dw - 2)  # text's first and last cell
+        # text's first and last cell: a space inside the margin or the frame
+        left, right = (2, dw - 3) if sel else (1, dw - 2)
         tw = right - left + 1
         fill = None
         if hl:
@@ -662,15 +699,14 @@ def drawer_rows(ui, dw, top, bottom, st):
                 if top <= y + k < bottom:
                     cv.put(1, y + k, " " * (dw - 2), fill)
         hx = (";" + fill) if fill else ""
-        lab = padded(s["status"])
-        lw = width(s["status"])
+        lab = pill(s["status"])
+        lw = width(lab)
         first = s["name"] or s["title"]
         first_style = sgr(ink(s["color"]) if st["name_colour"] else "default", bold=True)
         # line 1: name (or title) and the status at the right
         if top <= y < bottom:
             cv.put(left, y, cut(first, tw - lw - 1), first_style + hx)
-            pad = 1 if STATE[s["status"]][2] else 0
-            cv.put(right - lw + 1 - pad, y, lab, state_sgr(s["status"]))
+            cv.put(right - lw + 1, y, lab, pill_sgr(s["status"], ui))
         # line 3: the title (named sessions) and the machine at the right
         if top <= y + 2 < bottom:
             machine = s["machine"] or ""
@@ -714,6 +750,8 @@ def annotations(ui, x, y, w, s):
     cv.put(x + 2, y + 2, cut(s["name"] or "", 16), sgr(ink(s["color"]), bold=True))
     cv.put(x + 18, y + 2, " ]", MUTED)
     cv.put(x, y + 3, "Colour", "")
+    cname = "none" if not s["color"] else s["color"].replace("-", " ")
+    cv.put(x + 20 - width(cname), y + 3, cname, "")
     picks = [None] + PICK_ROW1
     for k, c in enumerate(picks):
         px = x + 1 + 2 * k
