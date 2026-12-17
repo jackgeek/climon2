@@ -2311,6 +2311,7 @@ mod tests {
         },
         wire::Guid,
     };
+    use climon2_link::{HubRecord, HubStream};
     use std::{
         cell::RefCell,
         collections::{BTreeSet, VecDeque},
@@ -3340,12 +3341,32 @@ mod tests {
         adjust: impl FnOnce(&mut Context),
     ) -> Supervised {
         let directory = tempfile::tempdir().unwrap();
-        let home = HomeLayout::resolve(Some(directory.path().as_os_str()), Path::new("/")).unwrap();
         let log = climon2_platform::logging::LogFile::monitor(directory.path()).unwrap();
-        let context = Context {
+        let lanes = (starts, shutdown_ms);
+        let mut context = context(directory.path(), lanes, load, (limits, retry), first);
+        adjust(&mut context);
+        let dispatch = log.dispatch(Some("info")).unwrap();
+        let supervisor = Supervisor::start(context, dispatch).unwrap();
+        Supervised {
+            directory,
+            supervisor,
+            log: log.path().to_owned(),
+        }
+    }
+
+    /// The context of a supervisor over `load` in `home`, with `starts`
+    /// start slots and `shutdown_ms` to shut down in.
+    fn context(
+        home: &Path,
+        (starts, shutdown_ms): (u32, u64),
+        load: Load,
+        (limits, retry): (native::Limits, Backoff),
+        first: Identifiers,
+    ) -> Context {
+        Context {
             load,
-            home,
-            runtime: directory.path().join("run"),
+            home: HomeLayout::resolve(Some(home.as_os_str()), Path::new("/")).unwrap(),
+            runtime: home.join("run"),
             escape: ControlKey::from_byte(0x1d).unwrap(),
             take_control: None,
             limits,
@@ -3365,16 +3386,60 @@ mod tests {
             outside: 0,
             relays: Relays::default(),
             links: crate::remote::Links::new(Amount::default()),
-        };
-        let mut context = context;
-        adjust(&mut context);
-        let dispatch = log.dispatch(Some("info")).unwrap();
-        let supervisor = Supervisor::start(context, dispatch).unwrap();
-        Supervised {
-            directory,
-            supervisor,
-            log: log.path().to_owned(),
         }
+    }
+
+    /// #503, #1236: a stream its relay has not answered is kept until
+    /// `deadlines.start_ms` has passed since it was opened, then closed, and
+    /// its session is retried passively. The test names the time, so no slow
+    /// machine moves it.
+    #[test]
+    fn an_unanswered_start_is_given_up_at_its_deadline_and_not_before() {
+        let relay = PublicKey::from_bytes([7; 32]);
+        let relayed = Arc::new(relayed::Relayed::new().unwrap());
+        relayed.linked();
+        let directory = tempfile::tempdir().unwrap();
+        let limits = native::Limits {
+            start_ms: 1500,
+            ..climon2_core::config::Limits::default().library()
+        };
+        let first = Identifiers::default();
+        let mut context = context(
+            directory.path(),
+            (1, 20_000),
+            fake_library(),
+            (limits, NEVER),
+            first,
+        );
+        context.relays = Relays::new(BTreeMap::from([(relay, Arc::clone(&relayed))]));
+        let shared = Shared {
+            report: mpsc::channel().0,
+            backlog: Arc::default(),
+            reserved: Arc::default(),
+            waits: mpsc::channel().0,
+        };
+        let mut state = super::State::new(context, shared);
+        let session = crate::subject::tests::session(1, *b"2026-11-27T09:30:00.000Z");
+        let subject = Subject::Remote(relay, Box::new(session));
+        let id = subject.at();
+        state.command(Command::Start(Box::new(subject)));
+        state.schedule();
+        let opened = relayed.outgoing();
+        assert!(
+            matches!(&opened[..], [open] if matches!(open.record, HubStream::Open(_))),
+            "{opened:?}"
+        );
+        let deadline = state.instances[&id].started + Duration::from_millis(1500);
+        state.unanswered_starts(deadline - Duration::from_nanos(1));
+        assert_eq!(relayed.outgoing(), [], "closed early");
+        state.unanswered_starts(deadline);
+        let close = HubRecord {
+            stream: opened[0].stream,
+            record: HubStream::Close,
+        };
+        assert_eq!(relayed.outgoing(), [close]);
+        state.internals();
+        assert!(state.retrying.contains_key(&id), "not retried");
     }
 
     impl Supervisor {

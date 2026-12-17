@@ -149,7 +149,7 @@ crates/climon2-monitor/tests/remote.rs real-time 3
 crates/climon2-monitor/tests/shown.rs real-time 3
 crates/climon2-monitor/tests/status.rs real-time 9
 crates/climon2-monitor/tests/store.rs real-time 3
-crates/climon2-monitor/tests/streams.rs real-time 45
+crates/climon2-monitor/tests/streams.rs real-time 27
 crates/climon2-platform/src/daemon.rs real-time 2
 crates/climon2-platform/src/link_socket.rs real-time 10
 crates/climon2-platform/src/waiting/windows.rs real-time 18
