@@ -442,9 +442,9 @@ fn on_a_saved_defaults_view_set_adds_one_line_below_the_commented_one() {
     let file = home.join("config.toml");
     let output = cli(&home, &["config", "set", "scrollback.max_rows", "50000"]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let commented = "# max_rows = 10000\n\n[monitor.limits.memory]";
+    let commented = "# max_rows = 10000\n\n[runtime]";
     assert_eq!(saved.matches(commented).count(), 1, "{saved}");
-    let added = "# max_rows = 10000\nmax_rows = 50000\n\n[monitor.limits.memory]";
+    let added = "# max_rows = 10000\nmax_rows = 50000\n\n[runtime]";
     assert_eq!(
         fs::read_to_string(&file).unwrap(),
         saved.replace(commented, added)

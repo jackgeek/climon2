@@ -187,7 +187,7 @@ impl Startup<'_> {
         (start, force): (Start, bool),
         config: &ExecConfig,
     ) -> Result<Startup<'a>, Error> {
-        let socket = RuntimeDirectory::prepare(home)?.socket_path(id)?;
+        let socket = RuntimeDirectory::configured(home, &config.runtime)?.socket_path(id)?;
         let metadata = home.join("sessions").join(format!("{id}.pty"));
         let cwd = working_directory().map_err(|error| Error::new(126, error))?;
         Ok(Startup {

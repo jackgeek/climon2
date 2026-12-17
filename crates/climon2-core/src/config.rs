@@ -11,7 +11,7 @@ pub mod view;
 
 use crate::{
     keys::{ClientSettings, ControlKey, TakeControlKey},
-    layout::HomeLayout,
+    layout::{HomeLayout, RuntimeLayout},
 };
 pub use limits::{
     Admission, Assembly, Backoff, Cadence, DiscoveryLimits, Fitted, Lanes, Limits,
@@ -21,7 +21,7 @@ use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
     de::{DeserializeOwned, Error as _, MapAccess, Visitor, value::MapAccessDeserializer},
 };
-use std::{fmt, io, marker::PhantomData};
+use std::{fmt, io, marker::PhantomData, path::Path};
 use tui::TuiSettings;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -112,14 +112,36 @@ pub struct ScrollbackSettings {
     pub max_rows: MaxRows,
 }
 
+/// `runtime`. It serializes to its effective values in the file's own shape.
+/// `attach`, `list` and `kill` never read it: they reach a session through
+/// the socket path in its metadata.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RuntimeSettings {
+    /// The folder session sockets are made in, or `None` for the one climon2
+    /// derives from the climon2 home.
+    #[serde(default, deserialize_with = "chosen_directory")]
+    pub directory: Option<RuntimeLayout>,
+}
+
+fn chosen_directory<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<RuntimeLayout>, D::Error> {
+    let path = String::deserialize(deserializer)?;
+    RuntimeLayout::chosen(Path::new(&path))
+        .map(Some)
+        .map_err(|error| D::Error::custom(format!("runtime.directory {error}")))
+}
+
 /// Everything `exec` validates before starting the daemon, and what it
 /// passes on: the client bindings, the daemon's retained history and its
-/// notification assembly limits. It checks the `tui` section too, so a
-/// mistake there shows at the first command that starts a session.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// notification assembly limits, and where the session's socket goes. It
+/// checks the `tui` section too, so a mistake there shows at the first command
+/// that starts a session.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExecConfig {
     pub client: ClientSettings,
     pub scrollback: ScrollbackSettings,
+    pub runtime: RuntimeSettings,
     pub assembly: Assembly,
 }
 
@@ -136,6 +158,7 @@ impl ExecConfig {
         Ok(Self {
             client: file.client.settings(),
             scrollback: file.scrollback,
+            runtime: file.runtime,
             assembly: file.monitor.limits.assembly(),
         })
     }
@@ -158,13 +181,15 @@ pub struct MonitorSettings {
 }
 
 /// Everything the monitor validates before it changes the host terminal (spec
-/// #73): the client bindings, the `monitor` section and the `tui` section.
+/// #73): the client bindings and the `monitor`, `runtime` and `tui` sections.
 /// It is read once; nothing reloads it. `Display` writes the effective
 /// `client` and `monitor` values as JSON in the file's own shape.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct MonitorConfig {
     client: MonitorKeys,
     monitor: MonitorSettings,
+    #[serde(skip)]
+    runtime: RuntimeSettings,
     #[serde(skip)]
     tui: TuiSettings,
 }
@@ -189,6 +214,7 @@ impl MonitorConfig {
                 take_control_key: file.client.take_control_key,
             },
             monitor: file.monitor,
+            runtime: file.runtime,
             tui,
         })
     }
@@ -218,6 +244,11 @@ impl MonitorConfig {
         Ok(self)
     }
 
+    /// The `runtime` section, which every session's client is started with.
+    pub fn runtime(&self) -> &RuntimeSettings {
+        &self.runtime
+    }
+
     /// The `tui` section: only the terminal interface reads it.
     pub fn tui(&self) -> &TuiSettings {
         &self.tui
@@ -236,11 +267,12 @@ fn key_name<S: Serializer>(key: &impl fmt::Display, serializer: S) -> Result<S::
 }
 
 /// Everything the relay validates before it starts (spec #488): the `relay`
-/// section only. It is read once; nothing reloads it.
+/// and `runtime` sections. It is read once; nothing reloads it.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct RelayConfig {
     /// `relay.limits`.
     pub limits: RelayLimits,
+    pub runtime: RuntimeSettings,
 }
 
 /// The least record ceiling link revision 1 allows a Hello to state
@@ -256,11 +288,12 @@ pub const LINK_RECORD_LEAST: u32 = 16_384;
 pub const LINK_CREDIT_LEAST: u64 = 16_384;
 
 impl RelayConfig {
-    /// The `relay` section, refused when its record ceiling is one a link's
-    /// Hello may not state, so every read of it, `c2 config`'s too, refuses
-    /// what the relay refuses (#1056).
+    /// The `relay` and `runtime` sections, refused when the relay's record
+    /// ceiling is one a link's Hello may not state, so every read of it,
+    /// `c2 config`'s too, refuses what the relay refuses (#1056).
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
-        let limits = parse::<RelayFile>(text)?.relay.limits;
+        let file = parse::<RelayFile>(text)?;
+        let limits = file.relay.limits;
         let largest = limits.library().wire_frame_bytes;
         if largest < LINK_RECORD_LEAST {
             return Err(ConfigError::Invalid(format!(
@@ -268,7 +301,10 @@ impl RelayConfig {
                  {LINK_RECORD_LEAST}, the least record ceiling a link allows"
             )));
         }
-        Ok(Self { limits })
+        Ok(Self {
+            limits,
+            runtime: file.runtime,
+        })
     }
 }
 
@@ -321,13 +357,15 @@ struct ExecFile {
     #[serde(default, deserialize_with = "table")]
     scrollback: ScrollbackSettings,
     #[serde(default, deserialize_with = "table")]
+    runtime: RuntimeSettings,
+    #[serde(default, deserialize_with = "table")]
     monitor: MonitorSettings,
     #[serde(default)]
     tui: Option<toml::Value>,
 }
 
-/// Unnamed `scrollback`, `monitor` and `tui` are unknown here, so serde
-/// ignores them entirely.
+/// Unnamed `scrollback`, `runtime`, `monitor` and `tui` are unknown here, so
+/// serde ignores them entirely.
 #[derive(Deserialize)]
 struct AttachFile {
     #[serde(default, deserialize_with = "table")]
@@ -340,6 +378,8 @@ struct MonitorFile {
     #[serde(default, deserialize_with = "table")]
     client: RawClient,
     #[serde(default, deserialize_with = "table")]
+    runtime: RuntimeSettings,
+    #[serde(default, deserialize_with = "table")]
     monitor: MonitorSettings,
     #[serde(default)]
     tui: Option<toml::Value>,
@@ -348,6 +388,8 @@ struct MonitorFile {
 /// Every other section is unknown here, so serde ignores it entirely.
 #[derive(Deserialize)]
 struct RelayFile {
+    #[serde(default, deserialize_with = "table")]
+    runtime: RuntimeSettings,
     #[serde(default, deserialize_with = "table")]
     relay: RelaySettings,
 }

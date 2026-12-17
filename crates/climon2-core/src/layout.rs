@@ -1,12 +1,23 @@
 //! Pure layout rules. Paths documented as canonical must be canonicalized by
 //! the caller; this module never touches the filesystem or repairs permissions.
 use crate::{ContractError, SessionId, VersionName};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     env::consts::{DLL_PREFIX, DLL_SUFFIX},
     ffi::{OsStr, OsString},
     path::{Component, Path, PathBuf},
 };
+
+#[cfg(unix)]
+#[path = "layout/unix.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "layout/windows.rs"]
+mod native;
+
+pub(crate) use native::EXAMPLE_DIRECTORY;
+pub use native::SOCKET_PATH_MAX;
 
 /// The monitor's preferences file's name in a climon2 home (#849).
 pub const MONITOR_PREFERENCES: &str = "monitor-preferences.toml";
@@ -252,10 +263,38 @@ pub fn home_hash8(canonical_home_bytes: &[u8]) -> String {
     hash[..4].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// The most bytes a runtime directory's path may have: a separator, a session
+/// ID and `.sock` follow it in a session socket's path.
+pub const RUNTIME_DIRECTORY_MAX: usize =
+    SOCKET_PATH_MAX - "/00000000-0000-0000-0000-000000000000.sock".len();
+
+/// A runtime directory, by its path alone: whether what is there is safe to
+/// use is the platform's to check.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RuntimeLayout(PathBuf);
 
 impl RuntimeLayout {
+    /// The directory the user chose at `path` (#134), shared by every climon2
+    /// home that names it: a socket is named by its session's ID alone. The
+    /// path loses any trailing separator or `.`, which would have the system
+    /// follow a link at the name instead of finding the link.
+    pub fn chosen(path: &Path) -> Result<Self, ContractError> {
+        if !path.is_absolute() {
+            return Err(ContractError("must be an absolute path".into()));
+        }
+        if path.components().any(|part| part == Component::ParentDir) {
+            return Err(ContractError("must not contain `..`".into()));
+        }
+        let directory: PathBuf = path.components().collect();
+        if directory.as_os_str().as_encoded_bytes().len() > RUNTIME_DIRECTORY_MAX {
+            return Err(ContractError(format!(
+                "must be at most {RUNTIME_DIRECTORY_MAX} bytes, so that a session's socket \
+                 fits the system's limit"
+            )));
+        }
+        Ok(Self(directory))
+    }
+
     /// Platform selects the runtime root; core supplies only naming and bounds.
     /// Unix names the directory `climon2-<uid>-<hash8>`; Windows, which has no
     /// numeric uid and a root of its own, names it `<hash8>`.

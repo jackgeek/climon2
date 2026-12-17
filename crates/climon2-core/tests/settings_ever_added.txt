@@ -124,6 +124,7 @@ relay.limits.scheduling.starts: integer 1 to 4294967295
 relay.limits.transfer.chunk_bytes: integer 1 to 4294967295
 relay.limits.transfer.drain_payload_bytes: integer 1 to 9223372036854775807
 relay.limits.transfer.drain_records: integer 1 to 4294967295
+runtime.directory: absolute path
 scrollback.max_rows: integer 0 to 100000
 tui.animation_ms.drawer_slide: integer 0 to 5000
 tui.animation_ms.drawer_text_fade_in: integer 0 to 5000

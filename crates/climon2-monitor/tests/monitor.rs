@@ -14,7 +14,7 @@ use climon2_monitor::{
     Presence, SessionAt, System, Toasting, Verdict, load, toast::Toast,
 };
 use std::{
-    fs,
+    fs, io,
     path::Path,
     time::{Duration, Instant},
 };
@@ -53,6 +53,11 @@ impl Consumer for Fake {
 /// A monitor on the home at `root`, whose client libraries come from an
 /// empty executable home beside it.
 fn started(root: &Path) -> Monitor {
+    started_with(root, "").unwrap()
+}
+
+/// [`started`] with the configuration `config`, or why it cannot start.
+fn started_with(root: &Path, config: &str) -> io::Result<Monitor> {
     let home = HomeLayout::at(root).unwrap();
     let executables = root.join("executables");
     fs::create_dir_all(&executables).unwrap();
@@ -61,7 +66,7 @@ fn started(root: &Path) -> Monitor {
     Monitor::start(Inputs {
         home,
         load: load::loader(executable),
-        config: MonitorConfig::parse(b"").unwrap(),
+        config: MonitorConfig::parse(config.as_bytes()).unwrap(),
         own: None,
         filter: "info".to_owned(),
         dispatch: log.dispatch(Some("info")).unwrap(),
@@ -69,7 +74,6 @@ fn started(root: &Path) -> Monitor {
         look_clock: std::sync::Arc::new(climon2_monitor::System),
         toasts: climon2_monitor::toast::Timings::default(),
     })
-    .unwrap()
 }
 
 /// A canonical climon2 home of its own.
@@ -123,6 +127,20 @@ fn a_monitor_with_no_session_reports_no_attention_and_leaves_cleanly() {
     assert_eq!(monitor.notice(later), Some(NO_ATTENTION));
     assert_eq!(monitor.notice(at + Duration::from_secs(3)), None);
     assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// #134: the monitor uses the folder `runtime.directory` names, so one that
+/// cannot be made is why it does not start.
+#[test]
+fn a_chosen_runtime_directory_that_cannot_be_made_refuses_the_start() {
+    let (_directory, root) = home();
+    let folder =
+        ["/c2-no-such-folder/run", r"C:\c2-no-such-folder\run"][usize::from(cfg!(windows))];
+    let started = started_with(&root, &format!("runtime.directory = '{folder}'"));
+    let error = started.err().expect("the start is refused");
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    let named = format!("cannot use runtime.directory {folder}: ");
+    assert!(error.to_string().starts_with(&named), "{error}");
 }
 
 /// Session metadata in `home` that discovery cannot judge: nothing listens

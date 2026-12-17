@@ -172,9 +172,10 @@ canonical companions
 from its own canonical version-layout path and generates one v4 GUID. Core
 projects the exact OS-string command environment (a depth overflow is 125
 here, recorded in the general log, which the error names). It then resolves
-the runtime directory and the working directory (126), so a start bound to
-fail is never offered. Then, for a nested start without `--nested` (#139), a detached exec
-prints core's nesting warning to stderr. An exec that attaches instead opens
+the runtime directory, the one `runtime.directory` names included, and the
+working directory (126), so a start bound to fail is never offered. Then, for a
+nested start without `--nested` (#139), a detached exec prints core's
+nesting warning to stderr. An exec that attaches instead opens
 `climon2-platform`'s `terminal::Prompt` on stdin and stdout, both terminals:
 raw, earlier input discarded, the warning and core's `PROMPT` written to
 stdout, so a redirected stderr cannot hide them. It reads one key at a time,

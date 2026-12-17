@@ -211,6 +211,7 @@ fn effective(text: &str) -> Value {
     let relay = RelayConfig::parse(bytes).unwrap();
     let mut report = serde_json::to_value(&monitor).unwrap();
     report["scrollback"] = serde_json::to_value(exec.scrollback).unwrap();
+    report["runtime"] = serde_json::to_value(&exec.runtime).unwrap();
     report["tui"] = serde_json::to_value(monitor.tui()).unwrap();
     report["relay"] = json!({ "limits": relay.limits });
     report
@@ -257,7 +258,7 @@ fn defaults_show_every_live_setting_commented_and_load_as_no_file() {
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
     let set = set.count();
-    assert_eq!(set, registry::settings().len() - 2, "{lines}");
+    assert_eq!(set, registry::settings().len() - 3, "{lines}");
 }
 
 #[test]
