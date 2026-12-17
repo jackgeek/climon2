@@ -102,6 +102,9 @@ mod hooked {
         acknowledged: Option<u64>,
     }
 
+    /// The pause between two looks for the `.hold` file.
+    const PAUSE: Duration = Duration::from_millis(2);
+
     /// `path` with `suffix` appended to its file name.
     fn sibling(path: &Path, suffix: &str) -> PathBuf {
         let mut name = OsString::from(path);
@@ -128,7 +131,7 @@ mod hooked {
         fn turn_starting(&mut self) -> io::Result<()> {
             while sibling(&self.path, ".hold").try_exists()? {
                 fs::write(sibling(&self.path, ".held"), b"")?;
-                std::thread::sleep(crate::session::TICK);
+                std::thread::sleep(PAUSE);
             }
             Ok(())
         }

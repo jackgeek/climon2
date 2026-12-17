@@ -1672,6 +1672,7 @@ fn fixture_child() {
     if mode == "flood" {
         let mut line = String::new();
         io::stdin().read_line(&mut line).unwrap();
+        wait_file(Path::new("flood-released"));
         let bytes = vec![b'x'; 32768];
         for _ in 0..256 {
             io::stdout().write_all(&bytes).unwrap();

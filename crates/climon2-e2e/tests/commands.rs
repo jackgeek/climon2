@@ -792,7 +792,7 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
     // It waits an hour to dial again, so no slow machine sees it link
-    // before the test is done with it.
+    // before the test is done with it: linking again proves the dial.
     let slow = json!({"limits": {"retry":
         {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
     let mut monitor = framed_monitor_with(&hub, slow);
@@ -804,13 +804,10 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
     relay.restart(|_| ());
     says(&hub, "monitor", "why=\"relay stopping\"", 1);
 
-    let edited = Instant::now();
     let named = format!("localhost:{}", relay.listen().port());
     silent(&c2(&hub, &["m", "e", &host_name(), "--address", &named]));
     relay.wait_for(LINKED);
     says(&relay.package, "relay", "linked to ", linked + 1);
-    let waited = edited.elapsed();
-    assert!(waited < Duration::from_secs(15), "{waited:?}");
     assert_eq!(records(&hub)[0]["address"], named);
     leave(monitor);
     relay.stop();
