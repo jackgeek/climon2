@@ -443,21 +443,30 @@ fn an_open_synchronized_update_is_not_released_before_its_deadline() {
 /// (Contract).
 /// #20 over revision 1, saturation: an 8 MiB burst of output to a ready
 /// controller that is not reading yet arrives exactly, in Display chunks
-/// of at most 65,535 bytes, followed by the release, within 15 s, which a
-/// pump of one read per tick cannot meet, while probes stay serviceable.
-/// The whole stream is compared, so terminal noise cannot pass as data.
+/// of at most 65,535 bytes, followed by the release, while probes stay
+/// serviceable. The whole stream is compared, so terminal noise cannot pass
+/// as data.
+///
+/// The `CLIMON2_DAEMON_TICK_HOLD` hook holds the session loop's ticks from
+/// before the burst: no tick ends while the test runs. The burst takes
+/// thousands of reads, so it arrives only from a pump that reads again as
+/// soon as output is waiting; one that reads once per tick stops after its
+/// first read, and the probe goes unanswered.
 #[test]
 fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
-    let mut session = Session::start("flood");
+    let mut session = Session::configured("flood", |command, home| {
+        command.env("CLIMON2_DAEMON_TICK_HOLD", home.join("tick-hold"));
+    });
+    let home = session.directory.path().to_path_buf();
     let mut attached = ready_attachment(&session, &[]);
     let start = attached.display.len();
     attached.typed(b"go\n");
-    let started = Instant::now();
+    fs::write(home.join("tick-hold"), b"").unwrap();
+    fs::write(home.join("flood-released"), b"").unwrap();
     thread::sleep(Duration::from_millis(300));
-    assert!(!session.directory.path().join("flood-finished").exists());
+    assert!(!home.join("flood-finished").exists());
     drop(session.connect());
     attached.ended(&exited(17));
-    let elapsed = started.elapsed();
     let output = &attached.display[start..];
     let mut expected = b"go\r\n".to_vec();
     expected.resize(expected.len() + 8 * 1024 * 1024, b'x');
@@ -472,6 +481,5 @@ fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
         &output[..output.len().min(160)],
         &output[output.len().saturating_sub(160)..]
     );
-    assert!(elapsed < Duration::from_secs(15), "flood took {elapsed:?}");
     session.finish();
 }

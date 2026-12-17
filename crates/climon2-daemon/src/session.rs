@@ -47,7 +47,6 @@ const OUTPUT_CHUNK: usize = 32 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 const ACCEPTS_PER_TICK: usize = 8;
 const INITIAL_TIMEOUT: Duration = Duration::from_secs(5);
-pub(crate) const TICK: Duration = Duration::from_millis(2);
 /// The kill requester standing for a termination signal; never a connection.
 const SIGNAL: ConnectionId = ConnectionId(u64::MAX);
 
@@ -161,6 +160,15 @@ fn session_vt(options: &Options) -> io::Result<Vt> {
     Ok(Vt::new(geometry, config))
 }
 
+/// How long the loop waits for output before its next turn starts anyway.
+fn tick() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    if crate::startup::ticks_held() {
+        return Duration::from_secs(3_600);
+    }
+    Duration::from_millis(2)
+}
+
 /// What a status sample reads: the active viewport's characters and size,
 /// and the application's title.
 fn sample(vt: &Vt) -> Sample {
@@ -249,7 +257,7 @@ fn end_pty(pty: &mut Pty, result: io::Result<()>) -> io::Result<()> {
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn run(&mut self) -> io::Result<()> {
         while !self.tick(Instant::now())? {
-            self.pty.wait_readable(TICK);
+            self.pty.wait_readable(tick());
         }
         Ok(())
     }

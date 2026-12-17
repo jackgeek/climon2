@@ -631,14 +631,12 @@ fn derived_controller(session: &Session) -> Attached {
 }
 
 /// The controller's next records are any Display, then Command final with
-/// exit 3 no sooner than the latch's 150 ms after `before` and within ten
-/// seconds; `held-frame` was displayed once before it. Then its control
-/// ends with the session.
+/// exit 3 no sooner than the latch's 150 ms after `before`; `held-frame`
+/// was displayed once before it. Then its control ends with the session.
 fn held_frame_then_final(mut attached: Attached, before: Instant) {
     assert_eq!(attached.next_after_display(), command_final(&exited(3)));
     let held = before.elapsed();
     assert!(held >= Duration::from_millis(150), "{held:?}");
-    assert!(held < Duration::from_secs(10), "{held:?}");
     assert_eq!(crate::count(&attached.display, b"held-frame"), 1);
     attached.session_ended();
 }

@@ -759,4 +759,6 @@ throttles itself to 58% of its speed. With 16 other busy processes running,
 the flood took 11.3 and 11.8 s with 16 test threads, and 8.5 and 8.7 s with
 4, while the whole suite took 13% longer. Which other work slowed the
 failing gates is not known, and no gate has yet shown that the cap is
-enough.
+enough. The flood test has had no deadline since
+[#1216](https://github.com/jackgeek/climon2/issues/1216), so a slow gate can no
+longer fail it that way.
