@@ -607,7 +607,7 @@ function drawKeyEd(){const e=el('kred');if(e){const a=document.activeElement,was
     else if(!c&&me.parentNode!=g)g.append(me);                              // over a grid's empty part: at its end
     row.classList.toggle('into',me.parentNode==row);more.classList.toggle('into',me.parentNode==more)},{passive:false});
   const end=e=>{if(!d||e.pointerId!=d.id)return;const was=d;d=null;if(!was.on)return;const g=el('krow');if(g)ROW=[...g.querySelectorAll('.kc')].map(x=>x.dataset.k);
-    kpick=null;kdragged=true;setTimeout(()=>kdragged=false,60);drawKeyEd()};
+    const ed=el('kred');if(ed)ed.classList.remove('dragging');kpick=null;kdragged=true;setTimeout(()=>kdragged=false,60);drawKeyEd()};
   document.addEventListener('pointerup',end);document.addEventListener('pointercancel',end)}
 function renderTermExtras(){tw.querySelectorAll('.placeholder,.banner').forEach(e=>e.remove());const s=cur(),b=term.buffer.active;tw.dataset.asof=st.asof;
   if(s.tooLarge)tw.append($(`<div class="placeholder">This session's screen is too large to show here.<div class="dim">It can still be used from a terminal.</div></div>`));
