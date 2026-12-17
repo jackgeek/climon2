@@ -313,5 +313,10 @@ mod tests {
         let held = filled(&allowance, Held::default(), 0, &output(1));
         assert_eq!(held.total.records, 1);
         assert_eq!(requests(&allowance, held), 2);
+        // Nothing held, a third request may use the record's room; the
+        // record then waits for its outcome.
+        assert_eq!(requests(&allowance, Held::default()), 3);
+        assert!(allowance.admits_event(Held::default(), 2, &output(1)));
+        assert!(!allowance.admits_event(Held::default(), 3, &output(1)));
     }
 }
