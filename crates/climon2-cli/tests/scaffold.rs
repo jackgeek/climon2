@@ -89,7 +89,7 @@ fn help_before_execs_command_is_an_unknown_option() {
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
             format!(
-                "climon2: error: unknown option '{flag}' for 'exec'\nusage: c2 exec [-f] [-k] [-d] [-n] [--] <command> [args...]\nRun 'c2 exec --help' for more.\n"
+                "climon2: error: unknown option '{flag}' for 'exec'\nusage: c2 exec [-f] [-k] [-d] [-n] [-N <name>] [-c <color>] [-m <text>] [--] <command> [args...]\nRun 'c2 exec --help' for more.\n"
             ),
             "{flag}"
         );
