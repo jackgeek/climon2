@@ -324,7 +324,7 @@ fn linux_daemon_identity_does_not_depend_on_the_wall_clock_epoch() {
     assert!(!process::is_same_daemon(&metadata).unwrap());
     metadata.daemon_linux_identity.as_mut().unwrap().start_ticks -= 1;
     metadata.daemon_linux_identity.as_mut().unwrap().boot_id =
-        "00000000-0000-0000-0000-000000000000".into();
+        "00000000-0000-0000-0000-000000000000".parse().unwrap();
     assert!(!process::is_same_daemon(&metadata).unwrap());
     metadata.daemon_linux_identity = None;
     assert!(process::is_same_daemon(&metadata).is_err());

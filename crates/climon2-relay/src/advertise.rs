@@ -293,7 +293,7 @@ pub(crate) mod tests {
             daemon_pid: 4242,
             daemon_start_time: 17,
             daemon_linux_identity: Some(LinuxProcessIdentity {
-                boot_id: "0d5c0000-0000-4000-8000-0000000000ee".to_owned(),
+                boot_id: "0d5c0000-0000-4000-8000-0000000000ee".parse().unwrap(),
                 start_ticks: 7,
             }),
             command: command.to_owned(),
