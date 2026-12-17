@@ -156,7 +156,8 @@ fn ann_01_each_field_is_saved_and_shown() {
             && row(screen, 2).starts_with("│ Name")
             && row(screen, 3).starts_with("│ Colour [∅]")
             && row(screen, 3).contains("none")
-            && row(screen, 4).starts_with("│ ───")
+            && row(screen, 4).starts_with("│            ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌ ")
+            && row(screen, 5).starts_with("│ ───")
     });
     terminal.send("api").unwrap();
     shows(&terminal, "the name typed", |screen| {
@@ -166,7 +167,7 @@ fn ann_01_each_field_is_saved_and_shown() {
     shows(&terminal, "the name saved", |screen| {
         labelled(screen, "annotations: api • editee")
     });
-    terminal.send("\x1b[C\x1b[C\x1b[D\x1b[C").unwrap();
+    terminal.send("\x1b[C\x1b[C\x1b[D\x1b[C\x1b[C").unwrap();
     shows(&terminal, "green chosen", |screen| {
         row(screen, 3).contains("[▌]") && row(screen, 3).contains("green")
     });
@@ -176,7 +177,7 @@ fn ann_01_each_field_is_saved_and_shown() {
     terminal.send("\r").unwrap();
     terminal.send("first\rsecond").unwrap();
     shows(&terminal, "two note lines", |screen| {
-        row(screen, 5).starts_with("│ first") && row(screen, 6).starts_with("│ second")
+        row(screen, 6).starts_with("│ first") && row(screen, 7).starts_with("│ second")
     });
     terminal.send(ESCAPE).unwrap();
     shows(&terminal, "the editor closed", |screen| {
@@ -196,8 +197,8 @@ fn ann_01_each_field_is_saved_and_shown() {
     other.send("\x1dn").unwrap();
     shows(&other, "the note stored", |screen| {
         labelled(screen, "annotations: api • editee")
-            && row(screen, 5).starts_with("│ first")
-            && row(screen, 6).starts_with("│ second")
+            && row(screen, 6).starts_with("│ first")
+            && row(screen, 7).starts_with("│ second")
     });
     other.send(ESCAPE).unwrap();
     shows(&other, "the second editor closed", |screen| {
@@ -211,6 +212,46 @@ fn ann_01_each_field_is_saved_and_shown() {
     finished(&package);
 }
 
+/// CHR-10 (Monitor, #1210): a session coloured black has its name and title
+/// in bright black on the status drawer, and its name and the drawer's own
+/// title in the sessions drawer, while both borders and its marker are black;
+/// bright black, one Down from it in the picker, has bright black for all.
+#[test]
+fn chr_10_a_black_session_is_named_in_bright_black() {
+    let package = Package::new();
+    configure(&package);
+    session(&package, "night");
+    let mut terminal = monitor(&package, ROWS);
+    started(&terminal, "night");
+    let (black, gray) = (AnsiColor::Black, AnsiColor::BrightBlack);
+    terminal.send("\x1drapi\r\x1b[C").unwrap();
+    terminal.send(ESCAPE).unwrap();
+    shows(&terminal, "named", |screen| labelled(screen, "api • night"));
+    terminal.send("\x13").unwrap();
+    for lines in [black, gray] {
+        let cells = [
+            (0, 0, "╭", lines),
+            (1, 0, "│", lines),
+            (0, 3, "a", gray),
+            (0, 9, "n", gray),
+            (3, 0, "╭", lines),
+            (3, 3, "s", gray),
+            (4, 1, "▌", lines),
+            (5, 2, "a", gray),
+        ];
+        shows(&terminal, "the text and the lines", |screen| {
+            labelled(screen, "api • night")
+                && cells.iter().all(|(row, column, text, colour)| {
+                    let cell = &terminal.cells(*row)[*column];
+                    cell.text == *text && cell.foreground == Color::Ansi(*colour)
+                })
+        });
+        terminal.send(format!("\x1dc\x1b[B{ESCAPE}")).unwrap();
+    }
+    exited(terminal);
+    finished(&package);
+}
+
 /// Whether the picker in `screen` names its choice `colour`.
 fn chosen(screen: &str, colour: &str) -> bool {
     row(screen, 3)
@@ -218,11 +259,11 @@ fn chosen(screen: &str, colour: &str) -> bool {
         .ends_with(&format!(" {colour}"))
 }
 
-/// ANN-03 and ANN-07 (Monitor, #1203): with the picker focused on two
-/// monitors, each choice on the first, by key past either end and by a
-/// click on a swatch, is saved at once: the second's picker moves to it in
-/// place, with no `Changed on another monitor`, while the first is still in
-/// its picker. Revert field saves the colour the first's picker got the
+/// ANN-03 and ANN-07 (Monitor, #1203, #1210): with the picker focused on two
+/// monitors, each choice on the first, by key past either end of both rows
+/// and between them, and by a click on a swatch of each row, is saved at
+/// once: the second's picker moves to it in place, with no `Changed on
+/// another monitor`, while the first is still in its picker. Revert field saves the colour the first's picker got the
 /// focus with; Enter and Escape change nothing more.
 #[test]
 fn ann_03_each_colour_chosen_is_saved_at_once() {
@@ -246,23 +287,31 @@ fn ann_03_each_colour_chosen_is_saved_at_once() {
         }
     };
     for (key, colour) in [
+        ("\x1b[D", "white"),
+        ("\x1b[B", "bright white"),
+        ("\x1b[C", "bright black"),
         ("\x1b[D", "bright white"),
+        ("\x1b[A", "white"),
         ("\x1b[C", "none"),
-        ("\x1b[B", "red"),
-        ("\x1b[A", "none"),
+        ("\x1b[C", "black"),
+        ("\x1b[A", "bright black"),
+        ("\x1b[B", "black"),
     ] {
         first.send(key).unwrap();
         both(&first, &second, colour);
     }
-    // Cyan is the seventh swatch, 3 cells each, its colour a cell in.
-    click(&mut first, 3, 2 + 7 + 6 * 3 + 1);
+    // Cyan is the eighth swatch, 3 cells each, its colour a cell in, and
+    // bright cyan is under it.
+    click(&mut first, 4, 2 + 7 + 7 * 3 + 1);
+    both(&first, &second, "bright cyan");
+    click(&mut first, 3, 2 + 7 + 7 * 3 + 1);
     both(&first, &second, "cyan");
     shows(&first, "the border in the cyan saved", |_| {
         first.cells(0)[0].foreground == Color::Ansi(AnsiColor::Cyan)
     });
     first.send("\x12").unwrap();
     both(&first, &second, "none");
-    first.send("\x1b[C").unwrap();
+    first.send("\x1b[C\x1b[C").unwrap();
     both(&first, &second, "red");
     first.send(format!("\r{ESCAPE}")).unwrap();
     shows(&first, "closed", |screen| labelled(screen, "painted"));
@@ -304,7 +353,7 @@ fn ann_07_a_change_elsewhere_keeps_the_draft() {
     shows(&first, "the conflict", |screen| {
         row(screen, 2).starts_with("│ Name   mine") && screen.contains("Changed on another monitor")
     });
-    second.send(format!("\x1dc\x1b[C{ESCAPE}")).unwrap();
+    second.send(format!("\x1dc\x1b[C\x1b[C{ESCAPE}")).unwrap();
     shows(&first, "red in place", |screen| {
         row(screen, 3).contains("red")
     });
@@ -387,13 +436,13 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
         labelled(screen, "annotations: clicked") && row(screen, 2).starts_with("│ Name")
     });
     terminal.send("web").unwrap();
-    click(&mut terminal, 6, 10);
+    click(&mut terminal, 7, 10);
     shows(&terminal, "the name saved", |screen| {
         labelled(screen, "annotations: web • clicked")
     });
     // The picker's swatches start 7 cells into the fields, 3 cells each,
-    // the colour a cell in: red is the second.
-    click(&mut terminal, 3, 2 + 7 + 3 + 1);
+    // the colour a cell in: red is the third.
+    click(&mut terminal, 3, 2 + 7 + 2 * 3 + 1);
     shows(&terminal, "red chosen", |screen| {
         row(screen, 3).contains("red")
     });
@@ -412,7 +461,7 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
     });
     other.send("\x1dn").unwrap();
     shows(&other, "the note saved on exit", |screen| {
-        row(screen, 5).starts_with("│ noted")
+        row(screen, 6).starts_with("│ noted")
     });
     other.send(ESCAPE).unwrap();
     shows(&other, "the second editor closed", |screen| {

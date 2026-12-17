@@ -17,13 +17,13 @@ The [monitor](../../../../GLOSSARY.md#sessions) changes a session's
 | Field | Meaning |
 |---|---|
 | `fields` | Which fields to change: a nonzero combination of `CM1_ANNOTATION_NAME` (1), `CM1_ANNOTATION_COLOR` (2) and `CM1_ANNOTATION_NOTE` (4), and no other bit. |
-| `color` | With `CM1_ANNOTATION_COLOR`: `CM1_COLOR_NONE` (0) clears the colour; `CM1_COLOR_RED` to `CM1_COLOR_BRIGHT_WHITE` (1 to 14) set it. Otherwise zero. |
+| `color` | With `CM1_ANNOTATION_COLOR`: `CM1_COLOR_NONE` (0) clears the colour; `CM1_COLOR_BLACK` to `CM1_COLOR_BRIGHT_WHITE` (1 to 16) set it. Otherwise zero. |
 | `name` | With `CM1_ANNOTATION_NAME`: [UTF-8](../TERMS.md#unicode-and-utf-8) text, or empty (null and zero) to clear the name. Otherwise null and zero. |
 | `note` | With `CM1_ANNOTATION_NOTE`: UTF-8 text, or empty to clear the note. Otherwise null and zero. |
 
-The colour values run red, green, yellow, blue, magenta, cyan, white, then the
-bright form of each in the same order. A field outside `fields` stays as it is. The
-values obey the [wire limits](../daemon-client/request-set-annotations.md#values):
+The colour values run black, red, green, yellow, blue, magenta, cyan, white,
+then the bright form of each in the same order. A field outside `fields` stays
+as it is. The values obey the [wire limits](../daemon-client/request-set-annotations.md#values):
 a name of 1 to 64 [Unicode scalar values](../TERMS.md#unicode-scalar-value)
 without control characters, and a note of 1 to 4,096
 [bytes](../TERMS.md#byte) whose only control characters are line feed and
@@ -52,7 +52,7 @@ See [values](README.md#shared-values) and
 
 `submit` checks the shape: a known tag, `fields` nonzero with only the three
 bits, inactive members zero, nonempty buffers readable, text valid UTF-8 and
-within the limits, colour 0 to 14. Anything else is `CM1_INVALID_ARGUMENT`
+within the limits, colour 0 to 16. Anything else is `CM1_INVALID_ARGUMENT`
 (`invalid_argument`), synchronously, with no
 [request ID](../TERMS.md#request-id) consumed. Like other commands,
 the request then waits for the Initial metadata. The Open must have selected

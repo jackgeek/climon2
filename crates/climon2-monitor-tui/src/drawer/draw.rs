@@ -127,14 +127,14 @@ impl SessionsDrawer {
     }
 }
 
-/// The style of a session's name: its colour, or the default without one
-/// (#861).
+/// The style of a session's name: text in its colour, or the default
+/// without one (#861).
 pub(super) fn coloured(
     theme: Theme,
     annotations: &climon2_monitor::annotations::Annotations,
 ) -> Style {
     let colour = annotations.color.map(crate::annotations::draw_colour);
-    colour.map_or(Style::new(), |colour| Style::new().fg(theme.colour(colour)))
+    colour.map_or(Style::new(), |colour| theme.text(colour))
 }
 
 /// The selected session's `▌` on each of its lines, in the drawer's first
@@ -187,8 +187,9 @@ pub(crate) fn empty(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
 
 /// The drawer's frame in `place`: with chrome on, a rounded border in the
 /// selected session's colour, bright black without one (#861), with
-/// ` sessions ` set into its top; with it off, the tint, or a
-/// bright black `│` edge against the session where there is none.
+/// ` sessions ` set into its top as text in the same colour; with it off,
+/// the tint, or a bright black `│` edge against the session where there is
+/// none.
 pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
     let area = place.area;
     let border = look.colour().unwrap_or(BRIGHT_BLACK);
@@ -198,7 +199,8 @@ pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
             .border_type(BorderType::Rounded)
             .border_style(line)
             .render(area, buffer);
-        retitle(area, line, buffer);
+        let title = look.colour().map_or(line, |colour| look.theme.text(colour));
+        retitle(area, (line, title), buffer);
         return;
     }
     match look.tint {
@@ -213,9 +215,10 @@ pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
 }
 
 /// Moves the border's title one cell right, after `╭─`, as the status
-/// drawer sets its label.
-fn retitle(area: Rect, line: Style, buffer: &mut Buffer) {
-    let width = area.width.saturating_sub(2);
-    let top = format!("{:─<width$}", "─ sessions ", width = usize::from(width));
-    buffer.set_stringn(area.x + 1, area.y, top, usize::from(width), line);
+/// drawer sets its label, in the border's `line` style, its text in `title`.
+fn retitle(area: Rect, (line, title): (Style, Style), buffer: &mut Buffer) {
+    let width = usize::from(area.width.saturating_sub(2));
+    let (x, _) = buffer.set_stringn(area.x + 1, area.y, "─", width, line);
+    let room = width.saturating_sub(1);
+    buffer.set_stringn(x, area.y, " sessions ", room, title);
 }

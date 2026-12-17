@@ -248,11 +248,11 @@ fn styled(buffer: &mut Buffer, area: Rect, style: Style, alone: bool) {
 }
 
 impl Status<'_> {
-    /// The label, `width` wide, in the session's colour.
+    /// The label, `width` wide, as text in the session's colour.
     fn label(&self, width: Width, theme: Theme) -> Item {
         let style = self
             .colour
-            .map_or(Style::new(), |colour| Style::new().fg(theme.colour(colour)));
+            .map_or(Style::new(), |colour| theme.text(colour));
         Item {
             style,
             ..Item::new(self.label.as_str(), width).spot(Spot::Label)
@@ -748,6 +748,31 @@ mod tests {
         );
     }
 
+    /// CHR-08 and CHR-10 (pure supplement): in monochrome the whole bar is
+    /// reversed, a coloured session's label too, as it has no colour there.
+    #[test]
+    fn chr_10_in_monochrome_a_coloured_sessions_label_stays_reversed() {
+        let theme = Theme::new(Some(std::ffi::OsStr::new("1")));
+        let area = Rect::new(0, 0, 60, 1);
+        let drawn = |colour| {
+            let status = Status {
+                label: "vim".to_owned(),
+                status: None,
+                colour,
+                ..running()
+            };
+            let mut buffer = Buffer::empty(area);
+            status.bar(&mut buffer, area, (theme, None));
+            buffer
+        };
+        let plain = drawn(None);
+        assert_eq!(plain[(0, 0)].symbol(), "v");
+        assert_eq!(plain[(0, 0)].modifier, Modifier::REVERSED);
+        for colour in [Color::Green, Color::Black, Color::DarkGray] {
+            assert_eq!(drawn(Some(colour)), plain, "{colour:?}");
+        }
+    }
+
     /// CHR-10 (pure supplement): the drawer's border is bright black, and
     /// in monochrome has no colour.
     #[test]
@@ -766,25 +791,57 @@ mod tests {
     }
 
     /// CHR-10 and LNK-07 (pure supplement; chrome.md, "Colour"): the
-    /// drawer's border takes the session's colour, and the control, the
-    /// key mode, the error and the links slot inside it the default
-    /// foreground.
+    /// drawer's border takes the session's colour, black and bright black
+    /// too, and the control, the key mode, the error and the links slot
+    /// inside it the default foreground.
     #[test]
     fn the_drawers_inside_row_is_not_in_the_borders_colour() {
-        let status = Status {
-            error: Some("refused"),
-            links: links(),
-            colour: Some(Color::Green),
-            ..running()
-        };
-        let area = Rect::new(0, 0, 80, 3);
-        let mut buffer = Buffer::empty(area);
-        status.drawer(&mut buffer, area, Theme::new(None));
-        assert_eq!(buffer[(0, 1)].fg, Color::Green);
-        assert_eq!(buffer[(79, 1)].fg, Color::Green);
-        // From the control slot to the links slot's last cell.
-        let inside: Vec<_> = (23..78).map(|x| buffer[(x, 1)].fg).collect();
-        assert_eq!(inside, [Color::Reset; 55]);
+        for colour in [Color::Green, Color::Black, Color::DarkGray] {
+            let status = Status {
+                error: Some("refused"),
+                links: links(),
+                colour: Some(colour),
+                ..running()
+            };
+            let area = Rect::new(0, 0, 80, 3);
+            let mut buffer = Buffer::empty(area);
+            status.drawer(&mut buffer, area, Theme::new(None));
+            assert_eq!(buffer[(0, 1)].fg, colour);
+            assert_eq!(buffer[(79, 1)].fg, colour);
+            // From the control slot to the links slot's last cell.
+            let inside: Vec<_> = (23..78).map(|x| buffer[(x, 1)].fg).collect();
+            assert_eq!(inside, [Color::Reset; 55], "{colour:?}");
+        }
+    }
+
+    /// CHR-10 (pure supplement, #1210): a black session's label is bright
+    /// black, to be read, in the drawer's black border and in the bar; a
+    /// bright black session's label and border are both bright black.
+    #[test]
+    fn chr_10_a_black_sessions_label_is_bright_black_in_a_black_border() {
+        for (colour, line) in [
+            (Color::Black, Color::Black),
+            (Color::DarkGray, Color::DarkGray),
+        ] {
+            let status = Status {
+                colour: Some(colour),
+                ..running()
+            };
+            let area = Rect::new(0, 0, 60, 3);
+            let mut buffer = Buffer::empty(area);
+            status.drawer(&mut buffer, area, Theme::new(None));
+            let cell = |x, y| (buffer[(x, y)].symbol(), buffer[(x, y)].fg);
+            assert_eq!(cell(3, 0), ("a", Color::DarkGray), "the name");
+            assert_eq!(cell(9, 0), ("v", Color::DarkGray), "the title");
+            assert_eq!(cell(0, 0), ("╭", line));
+            assert_eq!(cell(0, 1), ("│", line));
+            let area = Rect::new(0, 0, 60, 1);
+            let mut buffer = Buffer::empty(area);
+            status.bar(&mut buffer, area, (Theme::new(None), Some(Color::Blue)));
+            let text: Vec<_> = (0..4).map(|x| buffer[(x, 0)].fg).collect();
+            assert!(text.contains(&Color::DarkGray), "the bar's label");
+            assert!(!text.contains(&Color::Black), "the bar's label");
+        }
     }
 
     /// CHR-06 (pure supplement; chrome.md, "Mouse"): the drawer and the

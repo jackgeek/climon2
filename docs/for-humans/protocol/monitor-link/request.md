@@ -56,15 +56,15 @@ Input, request 9, generation 3, control period 2, restoration 1, the three
 01 00 00 00 03 6c 73 0d
 ```
 
-A Set annotations that clears the name and sets the colour to cyan (6),
+A Set annotations that clears the name and sets the colour to cyan (7),
 request 12, so the name and the note are both empty:
 
 ```text
 4c 00 00 00 00 00 00 00 0c 00 00 00 03 00 00 00
-06 00 00 00 00 00 00 00 00
+07 00 00 00 00 00 00 00 00
 ```
 
-The tag `4c`, request ID 12, fields 3 (name and colour), colour 6, then an
+The tag `4c`, request ID 12, fields 3 (name and colour), colour 7, then an
 empty name and an empty note. A field left out of the fields still travels,
 as zero or empty.
 

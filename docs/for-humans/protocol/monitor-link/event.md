@@ -120,7 +120,7 @@ Display, generation 3, control period 2, restoration 1, the two bytes `hi`:
   a name of 1 to 64 [Unicode scalar values](../TERMS.md#unicode-scalar-value)
   with no control character, a note of 1 to 4,096
   [bytes](../TERMS.md#byte) whose only control characters are line feed and
-  tab, a colour from 0 to 14, a Present of 0 or 1 with an empty value when
+  tab, a colour from 0 to 16, a Present of 0 or 1 with an empty value when
   0, and valid [UTF-8](../TERMS.md#unicode-and-utf-8). A record that breaks
   any of these, comes before Initial metadata, or arrives on a stream whose
   Open did not select the family is a

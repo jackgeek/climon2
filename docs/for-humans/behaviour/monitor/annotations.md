@@ -6,11 +6,13 @@ amended by the
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574),
 which moved the editing from a drawer at the bottom of the host into the
 status drawer, by the owner's answers of 2026-12-11 on that ticket about
-small hosts, chrome off and a host that shrinks while a draft is unsaved, and
-by the owner's decision of 2026-12-16
+small hosts, chrome off and a host that shrinks while a draft is unsaved, by
+the owner's decision of 2026-12-16
 ([#1203](https://github.com/jackgeek/climon2/issues/1203)) that a colour is
-saved the moment it is chosen, with no preview. It is part of the redesigned
-monitor interface whose design record is
+saved the moment it is chosen, with no preview, and by the owner's decision of
+2026-12-17 ([#1210](https://github.com/jackgeek/climon2/issues/1210)) that a
+session can have any of the 16 ANSI colours, black and bright black included.
+It is part of the redesigned monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md).
 [Chrome](chrome.md) defines drawers, the status drawer and the status bar,
 chrome on and off and the drawer tint; [keys](keys.md) defines commands, modal
@@ -74,7 +76,8 @@ is open, and returns when the editor closes.
 ╭─ annotations: api • vim notes.txt ─────────────────────────────────────╮
 │ Running              Controlling       Direct                          │
 │ Name   api                                                             │
-│ Colour ▌∅ ▌▌▌▌▌▌ ▌▌▌▌▌▌  cyan                                          │
+│ Colour  ∅  ▌  ▌  ▌  ▌  ▌  ▌ [▌] ▌  cyan                                │
+│            ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌                                      │
 │ ─────────────────────────────────────────────────────────────────────  │
 │ Deploys from main.                                                     │
 │ Ask Sam before killing it.                                             │
@@ -86,36 +89,55 @@ is open, and returns when the editor closes.
 1. The status drawer's inside row, as [chrome](chrome.md#the-status-drawer)
    describes it.
 2. `Name`, then the name field, one line.
-3. `Colour`, then the colour picker.
+3. `Colour`, then the colour picker, two lines.
 4. A `─` separator in bright black.
 5. The note, 3 lines, or fewer when the cap below leaves less room, but never
    fewer than one. The editor grows with the note up to half the host's
    height; beyond that the note scrolls inside it.
-6. The message line, only while there is a message; on a 5-row host it takes
-   the note line's place, as [a small host](#layout) says below.
+6. The message line, only while there is a message.
+
+Where rows run short the separator, and then the note line, can give way, as
+[where rows run short](#where-rows-run-short) says.
 
 The labels are in the default foreground, in a 7-cell column.
 
-The half-height cap limits only the note. The status row, `Name`, `Colour`
-and the separator always show, even where they alone take more than half the
-host; the note grows into the space left, up to half the host's height, then
-scrolls.
+The half-height cap limits only the note. The status row, `Name` and both
+lines of `Colour` always show, and so does the separator wherever the host has
+a row for it, even where they alone take more than half the host; the note
+grows into the space left, up to half the host's height, then scrolls.
 
 **With chrome off**, the status bar stays as it is, but for its
 command-palette hint, and the fields sit below it on the drawer
 [tint](chrome.md#chrome-on-and-off), with no frame. Where the tint cannot be
-made, a `─` edge in bright black runs along the bottom of the fields. The
+made, a `─` edge in bright black runs along the bottom of the fields, unless
+the fields already reach the cap, or the limit of a small host below. The
 status bar hides its command-palette hint while the editor is open, as the
 border does with chrome on, because the palette cannot open from inside the
 modal editor; the hint returns when the editor closes.
 
 **On a small host**, under 8 rows, where the status bar shows even with
-chrome on, the editor opens below the bar as it does with chrome off. It
-takes up to the host's height minus one row, and the note shrinks to one line
-that scrolls inside it. On a host of exactly 5 rows the status bar and the
-four field rows fill the host, leaving no row for the message line: a message
-replaces the note line instead, and the note line comes back at the next
-keypress. On larger hosts the message line is as the layout above says.
+chrome on, the editor opens below the bar as it does with chrome off. The note
+shrinks to one line that scrolls inside it. The editor leaves one row of the
+session showing where it can, but the fields come first: it covers the whole
+host at 5 and 6 rows, and at 7 rows while there is a message.
+
+### Where rows run short
+
+The status row, `Name` and both lines of the colour picker always show. When
+the rest does not fit, the separator goes first. If there is still no row for
+a message, the message takes the note line's place. What gave way to a message
+comes back at the next keypress, which clears the message.
+
+| Host | Without a message | With a message |
+|---|---|---|
+| 5 rows | No separator; the note line shows. The whole host is covered. | No separator, and the message replaces the note line. The whole host is covered. |
+| 6 rows | Everything shows. The whole host is covered. | No separator; the note line and the message show. The whole host is covered. |
+| 7 rows | Everything shows. One row of the session is left. | Everything shows. The whole host is covered. |
+| 8 rows, chrome on | Everything shows inside the border. The whole host is covered. | No separator; the note line and the message show. The whole host is covered. |
+| 9 rows, chrome on | Everything shows inside the border. One row of the session is left. | Everything shows. The whole host is covered. |
+
+With chrome off there is no border to fit, so everything shows on every host
+of 7 rows or more. On taller hosts than these nothing gives way.
 
 Under 5 rows the editor does not open: its commands are unavailable, as
 [opening](#opening) says. When the host shrinks under 5 rows while the editor
@@ -128,7 +150,8 @@ shrinks under 5 rows while the editor holds a draft whose save failed, the
 state in which the first Escape only warns (see
 [a failed save](#saving)), the editor does not close: it stays
 open, modal, with the draft, the focus and the message. On a 4-row host it
-shows the status bar, then only the field being edited, then the message line
+shows the status bar, then only the field being edited (both lines of it for
+the colour picker), then the message line
 (`Not saved. Esc again discards it`), which is enough to save again or
 discard. The `Host too small`
 toast is held back while that draft is pending. Under 4 rows the
@@ -142,12 +165,21 @@ failed save's draft, a shrinking host closes the editor as above.
 
 ## The colour picker
 
-The picker shows the 15 choices as swatches in order: none (`∅`), red, green,
-yellow, blue, magenta, cyan, white, then the bright variant of each. The current
-choice is bracketed and its name follows the swatches.
+The picker shows 17 choices as swatches, in two rows:
 
-Left and Up go back, Right and Down go forward, wrapping from bright white to
-none and back. A click on a swatch chooses it.
+- the first row is none (`∅`), then black, red, green, yellow, blue, magenta,
+  cyan and white;
+- the second row is the bright form of each of the eight colours, each under
+  its ordinary one. The place under none is empty.
+
+The current choice is bracketed, whichever row it is in, and its name follows
+the first row's swatches.
+
+Left and Right move along the row and wrap within it: Right from white goes to
+none, and Right from bright white goes to bright black. Up and Down move
+between a colour and its bright form; with two rows, either key changes row.
+On none, Up and Down do nothing, because none has no bright form. A click on a
+swatch chooses it.
 
 **Each choice is saved at once.** The bracket moves as the key is pressed or
 the swatch clicked, and the colour is sent then. A choice equal to the stored
@@ -162,13 +194,36 @@ Escape closes the editor once the waiting choice is saved too. `exit`, the
 attention jump and a host that shrinks under 5 rows close it at once, so they
 send a waiting choice first.
 
+## A black or bright black session
+
+A session's colour paints both text and lines. For a black session, the text
+is bright black, so that it can be read, and the lines and marks are black:
+
+- **Text:** the session's name and title wherever they show in its colour, and
+  a title set into a border in that colour: ` sessions `, the status drawer's
+  label and ` annotations: <label> `.
+- **Lines and marks:** every border and edge that takes the session's colour,
+  and the `▌` that marks the selected session.
+
+The titles ` commands ` and ` links ` are in the default foreground for every
+session, so a black one does not change them.
+
+A bright black session uses bright black for everything. Its borders are then
+the same as those of a session with no colour, which are bright black too.
+
+[The contrast check](chrome.md#colour) applies to the text of both, as it does
+to the bright black status labels: on a host that draws bright black with low
+contrast, that text is in the default foreground. Their lines and marks do not
+change.
+
 ## Keys
 
 | Field | Key | Does |
 |---|---|---|
 | Name | Typing, Backspace, Delete, Left, Right, Home, End | Edit the name |
 | | Enter | Saves it and moves to the colour |
-| Colour | Left, Up / Right, Down | Choose the previous or next colour, and save it |
+| Colour | Left, Right | Choose the previous or next colour in the row, and save it |
+| | Up, Down | Choose the colour's bright form, or the ordinary colour of a bright one, and save it |
 | | Enter | Moves to the note |
 | Note | Typing, Backspace, Delete, Left, Right | Edit the note |
 | | Enter | Starts a new line |

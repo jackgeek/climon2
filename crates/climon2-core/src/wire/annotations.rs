@@ -73,12 +73,13 @@ macro_rules! text_conversions {
 text_conversions!(Name, "name");
 text_conversions!(Note, "note");
 
-/// A session colour, one of fourteen tokens, in the order of the native
-/// interface's `CM1_COLOR_*` values: the seven colours, then the bright
+/// A session colour, one of sixteen tokens, in the order of the native
+/// interface's `CM1_COLOR_*` values: the eight ANSI colours, then the bright
 /// form of each.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Color {
+    Black,
     Red,
     Green,
     Yellow,
@@ -86,6 +87,7 @@ pub enum Color {
     Magenta,
     Cyan,
     White,
+    BrightBlack,
     BrightRed,
     BrightGreen,
     BrightYellow,
@@ -96,7 +98,8 @@ pub enum Color {
 }
 
 /// Every colour with its token, in native order.
-const COLORS: [(Color, &str); 14] = [
+const COLORS: [(Color, &str); 16] = [
+    (Color::Black, "black"),
     (Color::Red, "red"),
     (Color::Green, "green"),
     (Color::Yellow, "yellow"),
@@ -104,6 +107,7 @@ const COLORS: [(Color, &str); 14] = [
     (Color::Magenta, "magenta"),
     (Color::Cyan, "cyan"),
     (Color::White, "white"),
+    (Color::BrightBlack, "bright-black"),
     (Color::BrightRed, "bright-red"),
     (Color::BrightGreen, "bright-green"),
     (Color::BrightYellow, "bright-yellow"),
@@ -123,7 +127,8 @@ impl Color {
         named(&COLORS, token)
     }
 
-    /// Its native number, 1 to 14 (`CM1_COLOR_RED` to `CM1_COLOR_BRIGHT_WHITE`).
+    /// Its native number, 1 to 16 (`CM1_COLOR_BLACK` to
+    /// `CM1_COLOR_BRIGHT_WHITE`).
     pub fn number(self) -> u32 {
         self as u32 + 1
     }

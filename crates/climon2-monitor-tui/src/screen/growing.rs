@@ -247,26 +247,27 @@ mod tests {
         let (_, _, closed) = shot(&mut screen, (start, 0), (None, &colours));
         assert_eq!(rows(&closed)[3], "line0");
         shot(&mut screen, (start, 0), (Some(&editor), &colours));
-        let (half_rows, _, half) = shot(&mut screen, (start, 75), (Some(&editor), &colours));
+        let (half_rows, _, half) = shot(&mut screen, (start, 60), (Some(&editor), &colours));
         let (_, _, open) = shot(&mut screen, (start, 150), (Some(&editor), &colours));
         assert_eq!(half_rows, 7);
         assert_eq!(
             rows(&half)[3],
-            "│ Colour [∅] ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌  non │"
+            "│ Colour [∅] ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌  none                  │"
         );
         assert!(rows(&half)[4].starts_with('╰'), "its bottom border first");
         assert_eq!(rows(&half)[5..7], ["line2", "line3"]);
         let fg = |frame: &Frame, row| frame.buffer[(0, row)].fg;
-        // Rows 3 to 6 are covered: the edge, at row 5, has reached row 5
-        // and come two thirds of the way to row 6.
+        // Rows 3 to 7 are covered: the edge, at row 5, has reached row 5
+        // and come two thirds of the way to row 6 and half to row 7.
         assert_eq!(fg(&half, 5), Color::Rgb(0, 0, 0));
         assert_eq!(fg(&half, 6), Color::Rgb(67, 67, 67));
-        assert_eq!(fg(&half, 7), Color::Reset);
-        assert!(rows(&open)[6].starts_with('╰'));
-        assert_eq!(rows(&open)[7], "line4");
-        assert_eq!(fg(&open, 7), Color::Reset);
+        assert_eq!(fg(&half, 7), Color::Rgb(100, 100, 100));
+        assert_eq!(fg(&half, 8), Color::Reset);
+        assert!(rows(&open)[7].starts_with('╰'));
+        assert_eq!(rows(&open)[8], "line5");
+        assert_eq!(fg(&open, 8), Color::Reset);
         shot(&mut screen, (start, 200), (None, &colours));
-        let (_, _, closing) = shot(&mut screen, (start, 275), (None, &colours));
+        let (_, _, closing) = shot(&mut screen, (start, 290), (None, &colours));
         assert!(rows(&closing)[0].starts_with("╭─ laptop: Paint"));
         assert!(rows(&closing)[4].starts_with('╰'), "{:?}", rows(&closing));
         assert_eq!(fg(&closing, 6), Color::Rgb(67, 67, 67));
@@ -292,7 +293,7 @@ mod tests {
         let editor = Editor::open(id(), Part::Name, &Annotations::default());
         shot(&mut screen, (start, 0), (None, &colours));
         shot(&mut screen, (start, 0), (Some(&editor), &colours));
-        let (_, _, half) = shot(&mut screen, (start, 100), (Some(&editor), &colours));
+        let (_, _, half) = shot(&mut screen, (start, 60), (Some(&editor), &colours));
         let shown = rows(&half);
         assert!(shown[0].starts_with("laptop: Paint"), "{shown:?}");
         assert_eq!(shown[1], " Name");
@@ -300,7 +301,7 @@ mod tests {
         assert_eq!(shown[3..5], ["line2", "line3"]);
         assert_eq!(half.buffer[(0, 4)].fg, Color::Reset);
         let (_, _, open) = shot(&mut screen, (start, 150), (Some(&editor), &colours));
-        assert!(rows(&open)[3].starts_with(" ───"));
-        assert_eq!(rows(&open)[5], "line4");
+        assert!(rows(&open)[4].starts_with(" ───"));
+        assert_eq!(rows(&open)[6], "line5");
     }
 }

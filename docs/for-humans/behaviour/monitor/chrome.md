@@ -63,7 +63,10 @@ theme. Its colours and styles are themed under `tui.theme` in the
 [configuration](../../guide/configuration.md#the-terminal-interface-tui):
 each element takes its setting, and a missing field its default. Drawer
 borders and their titles have no setting: they take the selected session's
-colour, or bright black when it has none.
+colour, or bright black when it has none. The exception is
+[a black session](annotations.md#a-black-or-bright-black-session): its borders
+are black, but the titles set into them are bright black, so that they can be
+read.
 
 - **No dim.** The monitor never draws text dim (SGR 2), which can make it
   unreadable.
@@ -71,13 +74,16 @@ colour, or bright black when it has none.
   and too pale on many light ones, so it draws only lines: separators, the
   borders of a drawer whose session has no colour, the chrome-off edge, and
   the borders of the overflow and notice toasts. Text the user reads uses the
-  default foreground. The one exception is the status labels whose
-  [state](../session-status.md#how-the-labels-are-drawn) is bright black.
+  default foreground. The two exceptions are the status labels whose
+  [state](../session-status.md#how-the-labels-are-drawn) is bright black, and
+  the name and titles of a
+  [black or bright black session](annotations.md#a-black-or-bright-black-session).
 - **The contrast check.** When the terminal reports the colours of bright
   black and the background, and their contrast is below 4.5:1 (the WCAG
-  ratio for normal text), the bright black status labels and the
-  `drawer.separator` lines are drawn in the default foreground instead. This
-  applies only where their colour is left at its default. The first frame
+  ratio for normal text), the bright black status labels, the text of a black
+  or bright black session and the `drawer.separator` lines are drawn in the
+  default foreground instead. For the labels and the separators this applies
+  only where their colour is left at its default. The first frame
   never waits for the reply, so the screen repaints once when it changes
   them.
 - **Monochrome.** With `tui.color` set to `"never"`, or the `NO_COLOR`

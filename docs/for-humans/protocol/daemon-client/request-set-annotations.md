@@ -61,9 +61,10 @@ trims or rewrites a value to make it fit:
   allowed. Carriage return (U+000D) and every other control character are
   rejected. A client converts each carriage return and line feed pair to a
   line feed before sending.
-- **Colour.** One of the fourteen tokens `red`, `green`, `yellow`, `blue`,
-  `magenta`, `cyan`, `white`, `bright-red`, `bright-green`, `bright-yellow`,
-  `bright-blue`, `bright-magenta`, `bright-cyan` and `bright-white`.
+- **Colour.** One of the sixteen tokens `black`, `red`, `green`, `yellow`,
+  `blue`, `magenta`, `cyan`, `white`, `bright-black`, `bright-red`,
+  `bright-green`, `bright-yellow`, `bright-blue`, `bright-magenta`,
+  `bright-cyan` and `bright-white`.
 
 The request is atomic: if any field it names is invalid, nothing changes.
 
