@@ -418,7 +418,7 @@ mod tests {
     use std::time::SystemTime;
     use unicode_width::UnicodeWidthStr;
 
-    fn id(index: usize) -> SessionAt {
+    pub(super) fn id(index: usize) -> SessionAt {
         SessionAt::local(
             format!("00000000-0000-4000-8000-0000000000{index:02x}")
                 .parse()
@@ -428,7 +428,7 @@ mod tests {
 
     /// Rows of `(status, machine, title)`, each Starting, whose label is
     /// not inverted.
-    fn rows(rows: &[(&str, Option<&str>, &str)]) -> Vec<View> {
+    pub(super) fn rows(rows: &[(&str, Option<&str>, &str)]) -> Vec<View> {
         rows.iter()
             .enumerate()
             .map(|(index, (status, machine, label))| View {
@@ -487,7 +487,7 @@ mod tests {
         Routed::Mouse(sgr(report.as_bytes()).unwrap())
     }
 
-    fn lines(buffer: &Buffer) -> Vec<String> {
+    pub(super) fn lines(buffer: &Buffer) -> Vec<String> {
         let area = buffer.area;
         (area.y..area.bottom())
             .map(|y| {
@@ -972,7 +972,10 @@ mod tests {
         };
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
         let shown = lines(&buffer);
-        assert_eq!(shown[2], format!("{:29}│ {:29}│", " Running Alpha", "api"));
+        assert_eq!(
+            shown[2],
+            format!("{:29}│ {:29}│", " Running api • Alpha", "api")
+        );
         assert_eq!(shown[3], format!("{:29}│ {:29}│", "", "x".repeat(29)));
         assert_eq!(
             shown[4],

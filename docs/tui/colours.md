@@ -246,9 +246,9 @@ over `drawer.selected.color` for the `▌` marker.
 background, it uses the default foreground instead.
 
 A session's own [colour](annotations.md#colour), chosen in the annotations
-drawer, paints the drawer borders while it is selected and its name and title;
-it never changes a status label. A black session's text is bright black, its
-lines black.
+drawer, paints its name and, while it is selected, its label in the status
+drawer or status bar and the drawer borders; it never changes a status label.
+A black session's text is bright black, its lines black.
 
 A colour is one of:
 

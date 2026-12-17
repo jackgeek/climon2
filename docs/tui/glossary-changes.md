@@ -118,7 +118,7 @@ A user's short name for a session, shown before its title.
 _Avoid_: Title (what the session's program sets), label (a row's title or command), alias
 
 **Session colour**:
-The colour a user gives a session, painting its name and title and, while it is the selected session, every drawer's border.
+The colour a user gives a session, painting its name and, while it is the selected session, its title in the status drawer or status bar and every drawer's border.
 _Avoid_: Tag, theme colour
 
 **Session note**:
