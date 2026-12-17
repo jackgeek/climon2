@@ -5,15 +5,16 @@
 //! its limit puts back the one it had, with [`restore`], before it starts or
 //! becomes another program. Windows has no soft limit, so nothing is raised
 //! there.
+pub use native::raise;
 #[cfg(unix)]
-pub use unix::{raise, restore};
+pub use native::restore;
 
-/// Windows needs nothing: its limit is the handle table's size.
 #[cfg(windows)]
-pub fn raise(_needed: u64) {}
+#[path = "descriptor_limit/windows.rs"]
+mod native;
 
 #[cfg(unix)]
-mod unix {
+mod native {
     use crate::syscall::checked;
     use std::{io, sync::OnceLock};
 
