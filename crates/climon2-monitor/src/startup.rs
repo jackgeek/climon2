@@ -5,12 +5,13 @@
 use crate::Error;
 use climon2_core::{
     SessionId, VersionName,
-    config::{ConfigSource, MonitorConfig},
+    config::{ConfigSource, Limits, MonitorConfig},
     layout::{ExecutableHome, ExecutableLayout, HomeLayout, VersionBinary},
     protocol::TerminalSize,
 };
+use climon2_embed::admission::{self, Amount};
 use climon2_platform::{enclosing, home, logging::LogFile};
-use climon2_vt::Presentation;
+use climon2_vt::{Parser, Presentation};
 use std::{io, path::Path};
 
 /// A validated start: nothing has touched a consumer's device yet.
@@ -76,6 +77,23 @@ fn configuration(home: &HomeLayout) -> io::Result<MonitorConfig> {
         .map_err(io::Error::other)
 }
 
+/// What the monitor holds outside admission whatever it shows: its one
+/// terminal parser.
+pub(crate) const OUTSIDE: Amount = Amount {
+    bytes: Parser::BYTES as u64,
+    descriptors: 0,
+};
+
+/// The descriptor limit a monitor with `limits` needs, for memory and not
+/// descriptors to decide how many local sessions of one release it connects
+/// (#1256). The program that runs the monitor decides whether to raise its
+/// own; this library never does. Remembered relays are not counted: their
+/// links hold descriptors, but by default also memory that would hold
+/// sessions needing more.
+pub fn descriptors_needed(limits: &Limits) -> u64 {
+    admission::descriptors_needed(&limits.admission(), &limits.library(), OUTSIDE)
+}
+
 /// The session this monitor runs inside, whose row it never shows.
 pub fn own_session() -> Option<SessionId> {
     enclosing::current().map(|session| session.id)
@@ -91,7 +109,15 @@ pub fn baseline(size: TerminalSize) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use climon2_core::config::{LINK_CREDIT_LEAST, LINK_RECORD_LEAST};
+    use climon2_core::config::{LINK_CREDIT_LEAST, LINK_RECORD_LEAST, Limits};
+
+    /// #1256: the default limits admit 97 sessions of one release, which
+    /// take 12 descriptors each beside the release's 12 and a headroom of
+    /// 64.
+    #[test]
+    fn the_default_limits_need_1240_descriptors() {
+        assert_eq!(super::descriptors_needed(&Limits::default()), 1_240);
+    }
 
     /// The leasts `climon2-config` checks the monitor's limits against are
     /// the link's own: a Hello states the least record ceiling and not one

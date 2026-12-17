@@ -16,7 +16,7 @@ use climon2_core::{
     relay::RelayArgs,
 };
 use climon2_link::{PublicKey, Revisions};
-use climon2_platform::{clock, home, logging::LogFile};
+use climon2_platform::{clock, descriptor_limit, home, logging::LogFile};
 use std::{ffi::OsString, io, net::SocketAddr, path::Path};
 
 /// Runs a relay until it is stopped. Arguments exclude argv[0]: the CLI
@@ -68,6 +68,7 @@ fn relay(arguments: RelayArgs, home: &Path, capped: &dyn Fn() -> bool) -> io::Re
             unauthenticated_most = crate::door::UNAUTHENTICATED_MOST,
             "relay started"
         );
+        descriptor_limit::raise(startup.descriptors_needed());
         serve(startup, capped)
     });
     let ending = served.inspect_err(|error| tracing::error!(%error, "relay failed"))?;

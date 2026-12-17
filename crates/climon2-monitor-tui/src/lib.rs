@@ -50,7 +50,7 @@ use climon2_monitor::{
     toast::Toast,
     view::{self as vt, Modes, MouseReporting},
 };
-use climon2_platform::terminal;
+use climon2_platform::{descriptor_limit, terminal};
 use delete::{Asking, Confirmation, Decision};
 use frames::Frames;
 use host::{Ending, Event, Host, Output};
@@ -154,6 +154,8 @@ struct Started {
 fn monitor(started: Started) -> io::Result<u32> {
     tracing::info!(version = %started.startup.version, "monitor started");
     tracing::info!(effective = %started.startup.config, "monitor configuration");
+    let limits = &started.startup.config.settings().limits;
+    descriptor_limit::raise(library::descriptors_needed(limits));
     if let Some(problem) = started.preferences.problem() {
         tracing::warn!(%problem, "monitor preferences unusable");
     }

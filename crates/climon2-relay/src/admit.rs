@@ -134,12 +134,29 @@ impl Admitting {
     /// record), and the descriptor limit less the headroom, the listener
     /// and each connection's socket.
     fn capacity(&self, connections: u64) -> Capacity {
-        let buffers = READ_BYTES + u64::from(self.largest);
-        let held = u64::from(self.settings.descriptor_headroom) + 1 + connections;
+        let outside = self.outside(connections);
+        let held = u64::from(self.settings.descriptor_headroom) + outside.descriptors;
         Capacity {
-            bytes: (self.settings.total_bytes).saturating_sub(buffers.saturating_mul(connections)),
+            bytes: self.settings.total_bytes.saturating_sub(outside.bytes),
             descriptors: (self.descriptors)().saturating_sub(held),
         }
+    }
+
+    /// What the relay holds outside admission with `connections` open: each
+    /// connection's buffers, the listener and each connection's socket.
+    fn outside(&self, connections: u64) -> Amount {
+        let buffers = READ_BYTES + u64::from(self.largest);
+        Amount {
+            bytes: buffers.saturating_mul(connections),
+            descriptors: 1 + connections,
+        }
+    }
+
+    /// The descriptor limit the relay needs, for memory and not descriptors
+    /// to decide how many streams of one release it admits over one
+    /// connection, their clients made with `limits` (#1256).
+    pub(crate) fn descriptors_needed(&self, limits: &native::Limits) -> u64 {
+        admission::descriptors_needed(&self.settings, limits, self.outside(1))
     }
 
     /// Reserves `holdings`, or says what is short.
@@ -352,6 +369,17 @@ mod tests {
                 "not enough file descriptors: 12 needed, 11 available".to_owned()
             ))
         );
+    }
+
+    /// LIM-09 (pure, #1256): the default limits admit 36 streams over one
+    /// connection, which need 12 descriptors each beside the release's 12,
+    /// the connection, the listener and a headroom of 64.
+    #[test]
+    fn lim_09_the_default_limits_need_510_descriptors() {
+        let limits = RelayLimits::default();
+        let library = limits.library();
+        let admitting = Admitting::new(limits.admission(), library.wire_frame_bytes);
+        assert_eq!(admitting.descriptors_needed(&library), 510);
     }
 
     /// LIM-09 (pure): a release reserves its configured amount before it
