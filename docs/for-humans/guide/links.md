@@ -63,6 +63,14 @@ failed is not remembered. With port 0 the port the relay got is what is
 remembered, so after `--listen 0.0.0.0:0` later relays keep that port, and the
 monitors paired with it still reach them.
 
+If the relay finds the remembered addresses but cannot read them, because of
+the file's permissions for example, it leaves the file,
+`links/relay.listen` in the climon2 home, as it is. Without `--listen` it uses
+the default address for that run. With `--listen` it listens on the addresses
+you gave and does not remember them. The events pane on its screen and its log
+say so, with the reason. The next relay that can read the file uses the
+remembered addresses again.
+
 The relay checks the climon2 home as the other commands do, so it takes
 `--force` (`-f`) too (see
 [`--force` and the home owner](#--force-and-the-home-owner)).

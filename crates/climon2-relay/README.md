@@ -27,7 +27,11 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
 - **Arguments.** One flag, `--listen <ip>:<port>`, which may be repeated,
   parsed by `climon2_core::relay`. The flags override the addresses the
   home's last relay listened on (`links/relay.listen`, written once every
-  address is bound, and waited for as a key file is, #1259); with neither, the relay listens on `127.0.0.1:7222`. A listen
+  address is bound, and waited for as a key file is, #1259); with neither, the relay listens on `127.0.0.1:7222`. A
+  `links/relay.listen` that is there and cannot be read is never replaced
+  (#1279): that run uses the default, or the flags' addresses without
+  remembering them, and says so in the events pane and with a warning in the
+  log. An upgrade restart is handed its listeners and does not read it. A listen
   value is an IP literal and a port; a host name or a missing port is a usage
   error. Port 0 lets the system pick, and the screen shows the port bound.
 - **Start.** In order, before the terminal changes: a usage error exits 2
@@ -377,7 +381,7 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | WLNK-03 Relay: a port another socket holds is a start failure, 125, on Windows as everywhere; the exclusive bind itself is `climon2-platform`'s Contract | `tests/relay.rs`: `a_port_in_use_is_a_start_failure` |
 | RLY-01 Relay: the listener is bound at the start and shown; without a terminal, with a port in use or in a home another relay holds, the start fails | `the_relay_listens_shows_the_bound_address_and_stops_from_its_menu`, `the_relay_refuses_to_start_without_a_terminal`, `a_second_relay_in_one_home_fails_naming_the_first_and_two_homes_run_two`, `a_port_in_use_is_a_start_failure` |
 | RLY-02 Relay: each stop and each start failure has its status, and a clean stop names no log | `sigterm_stops_the_relay_with_143`, `a_hangup_signal_stops_the_relay_with_129`, `closed_terminal_input_stops_the_relay_with_129`, `the_relay_refuses_to_start_without_a_terminal`, `a_usage_error_is_2_and_touches_no_home`, `a_port_in_use_is_a_start_failure`, `bad_configuration_is_a_start_failure`, `a_clean_stop_names_no_log_and_the_log_records_the_run` |
-| RLY-03 Relay: the listen addresses from the flags, the remembered addresses or the default, IPv4 and IPv6 together, IPv6 literals included | `the_relay_listens_shows_the_bound_address_and_stops_from_its_menu`, `a_relay_with_no_flag_listens_where_the_last_one_did`, `a_relay_listens_on_an_ipv4_and_an_ipv6_address_together`, `the_default_listen_address_is_loopback_7222`, `an_ipv6_literal_is_listened_on` |
+| RLY-03 Relay: the listen addresses from the flags, the remembered addresses or the default, IPv4 and IPv6 together, IPv6 literals included | `the_relay_listens_shows_the_bound_address_and_stops_from_its_menu`, `a_relay_with_no_flag_listens_where_the_last_one_did`, `a_relay_listens_on_an_ipv4_and_an_ipv6_address_together`, `the_default_listen_address_is_loopback_7222`, `an_ipv6_literal_is_listened_on`, `a_relay_says_that_addresses_it_could_not_read_are_left_alone` |
 | RLY-04 Relay: an unlinked relay's dashboard | `rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes` |
 | RLY-05 Relay: the dashboard's boxes, pairing and forgetting | `rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes`, `sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure` |
 | RLY-06 Relay: a running relay has no control surface but its screen | `rly_06_a_running_relay_has_no_control_surface_but_its_screen` |
