@@ -1,6 +1,6 @@
 # Stream opened — `0x21`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480); the Controlled field was added by the owner's decision on [#505](https://github.com/jackgeek/climon2/issues/505) before link revision 1 shipped. The `climon2-link` crate implements its layout and its order; the relay sends it once a stream's client exists, saying what its latest discovery pass found of the session's controller, and the hub monitor then sends monitor Open, asking for the families a local monitor asks for (#503), and uses Controlled to decide whether to take control back after a reconnect (#505); no released program speaks it yet.**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480); the Controlled field was added by the owner's decision on [#505](https://github.com/jackgeek/climon2/issues/505) before link revision 1 shipped, and the Largest input field by [#1281](https://github.com/jackgeek/climon2/issues/1281). The `climon2-link` crate implements its layout and its order; the relay sends it once a stream's client exists, saying what its latest discovery pass found of the session's controller, and the hub monitor then sends monitor Open, asking for the families a local monitor asks for (#503), and uses Controlled to decide whether to take control back after a reconnect (#505); no released program speaks it yet.**
 The [relay](../../../../GLOSSARY.md#monitor-links) reports that the client
 asked for by [Open stream](stream-open.md) has started. See the
 [overview](../README.md), [glossary](../../../../GLOSSARY.md),
@@ -12,18 +12,20 @@ asked for by [Open stream](stream-open.md) has started. See the
 |---|---|---|
 | Capabilities | `tokens` | The capability list from the client library's description, unchanged. |
 | Controlled | `u8` | 1 when the relay's latest [discovery pass](../../../../GLOSSARY.md#sessions) found the session with a [controller](../../../../GLOSSARY.md#attachment-and-control), or could not tell; 0 when it found none. No other value is allowed. |
+| Largest input | `u32`, at least 1 | The most [bytes](../TERMS.md#byte) that this client accepts in one [Input](request.md). |
 
 ## Example
 
 A library that offers `status-v1`, for a session the relay found with no
-controller:
+controller, whose client accepts 65,536 bytes in one Input:
 
 ```text
 21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d
-76 31 00
+76 31 00 00 01 00 00
 ```
 
-The tag `21`, one token of 9 bytes, `status-v1`, then Controlled 0.
+The tag `21`, one token of 9 bytes, `status-v1`, then Controlled 0 and
+Largest input 65,536.
 
 ## Rules
 
@@ -60,9 +62,20 @@ The tag `21`, one token of 9 bytes, `status-v1`, then Controlled 0.
   session is still its selected one, and Controlled is 0
   ([lifecycle](../../behaviour/monitor/lifecycle.md#remote-sessions-and-link-loss)).
   Otherwise its recovery is passive.
-- A Controlled value other than 0 or 1 breaks the record's layout, which is
+- The hub monitor never puts more than Largest input bytes in one Input on
+  this stream. It splits longer input into ordered Inputs, by this number or
+  by its own limits, whichever is less. The relay takes the number from its
+  own `relay.limits`
+  ([operational limits](../../behaviour/monitor/operational-limits.md#queues-and-transfers)).
+  An Input that is too long is not a violation: the library refuses it, and
+  the relay answers [Request refused](request-refused.md).
+- Largest input says what one Input may hold. It does not promise that the
+  client has room for one at any moment.
+- A Controlled value other than 0 or 1, or a Largest input of 0, breaks the
+  record's layout, which is
   a [protocol violation](README.md#protocol-violations) that ends the link.
 
 Owned by [#196](https://github.com/jackgeek/climon2/issues/196).
+Largest input is owned by [#1281](https://github.com/jackgeek/climon2/issues/1281).
 Selecting `annotations-v1` is owned by
 [#616](https://github.com/jackgeek/climon2/issues/616).

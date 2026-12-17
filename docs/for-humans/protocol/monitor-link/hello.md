@@ -94,4 +94,5 @@ The least Largest record is owned by
 [#616](https://github.com/jackgeek/climon2/issues/616).
 The receive ceiling sharpens "neither end sends limits to the other" in
 [#412](https://github.com/jackgeek/climon2/issues/412): each machine still
-governs its own resources.
+governs its own resources. The Largest input of
+[Stream opened](stream-opened.md) sharpens it in the same way.
