@@ -8,8 +8,11 @@
 //! which attempts a deliberate Leave.
 //!
 //! Everything here runs on the link connection's own thread, between two
-//! steps of the link code; each instance runs on its own owner thread.
+//! steps of the link code; each instance runs on its own owner thread, and
+//! a release's client library first loads on a thread of its own
+//! (`loading.rs`).
 mod behind;
+mod loading;
 pub(crate) mod turns;
 
 use crate::{
@@ -27,7 +30,7 @@ use climon2_core::{
 };
 use climon2_embed::{
     instance::{Cleanup, Drain, Instance as _, Local, Retry, Stop, Terminal},
-    load::{Load, Loaded},
+    load::Loaded,
     owner::{self, Environment, Owner, Role, Signal, Startup},
 };
 use climon2_link::{
@@ -45,12 +48,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) use loading::Library;
+use loading::{Loads, Opening, Release};
+
 /// What every stream's client instance is made from, shared by every
 /// link.
 pub(crate) struct Embedding {
     /// Loads each session's own release's client library, once per
     /// release.
-    pub(crate) load: Load,
+    pub(crate) load: Library,
     /// Where the releases are installed, if the relay runs from one.
     pub(crate) executables: Option<ExecutableHome>,
     pub(crate) home: HomeLayout,
@@ -66,6 +72,16 @@ pub(crate) struct Embedding {
     pub(crate) unsent_bytes: u64,
     /// The library log's filter.
     pub(crate) filter: String,
+}
+
+impl Embedding {
+    /// What gives `version`'s release, on the thread that calls it: loaded,
+    /// once per release, with its reservation held.
+    fn release(&self, version: &VersionName) -> impl FnOnce() -> Release + Send + 'static {
+        let (admitting, load) = (Arc::clone(&self.admitting), Arc::clone(&self.load));
+        let version = version.clone();
+        move || admitting.release(&version, || load(&version))
+    }
 }
 
 /// Where the relay sends what its streams say: its end of the link.
@@ -96,6 +112,8 @@ pub(crate) struct Streams<'a> {
     tell: Sender<Said>,
     told: Receiver<Said>,
     live: BTreeMap<u32, Stream>,
+    /// The streams opened whose release is still loading.
+    loads: Loads,
     /// The stream whose turn at the link's room comes first; none, the
     /// first stream.
     next: Option<u32>,
@@ -147,6 +165,7 @@ impl<'a> Streams<'a> {
             tell,
             told,
             live: BTreeMap::new(),
+            loads: Loads::new(),
             next: None,
             monitor: Arc::default(),
         }
@@ -215,7 +234,8 @@ impl<'a> Streams<'a> {
     }
 
     /// Starts a client for `stream`, from `live` when the session is
-    /// advertised, or refuses the stream.
+    /// advertised, or refuses the stream. One whose release this relay has
+    /// not loaded yet waits for its load.
     fn open(
         &mut self,
         stream: u32,
@@ -223,23 +243,54 @@ impl<'a> Streams<'a> {
         live: Option<Live>,
         outbox: &mut dyn Outbox,
     ) {
-        let started = live
-            .ok_or_else(|| refusal(Cause::NotAdvertised, String::new()))
-            .and_then(|live| self.start(stream, &live, open.generation));
-        match started {
-            Ok(started) => {
-                self.live.insert(stream, started);
-            }
-            Err(refused) => send(outbox, stream, RelayStream::Refused(refused)),
+        let Some(live) = live else {
+            let refused = refusal(Cause::NotAdvertised, String::new());
+            return send(outbox, stream, RelayStream::Refused(refused));
+        };
+        let version = &live.metadata.climon2_version;
+        let loaded = self.embedding.admitting.qualified(version);
+        let release = self.embedding.release(version);
+        let opening = Opening {
+            stream,
+            live,
+            generation: open.generation,
+            reason: None,
+        };
+        if loaded {
+            self.begin(opening, release(), outbox);
+        } else {
+            self.loads.wait(opening, release);
         }
     }
 
-    /// Admits the session's release and its client, then starts the
+    /// Starts the client of `opening`, whose release came to `release`, or
+    /// refuses its stream: whether that gave the link something to send.
+    fn begin(&mut self, opening: Opening, release: Release, outbox: &mut dyn Outbox) -> bool {
+        let stream = opening.stream;
+        match self.start(opening, release) {
+            Ok(started) => {
+                self.live.insert(stream, started);
+                false
+            }
+            Err(refused) => {
+                send(outbox, stream, RelayStream::Refused(refused));
+                true
+            }
+        }
+    }
+
+    /// Admits the client of `opening` from its `release`, then starts the
     /// client's owner thread; what admission reserved for the client is
     /// freed if it cannot start.
-    fn start(&self, stream: u32, live: &Live, generation: u64) -> Result<Stream, StreamRefused> {
+    fn start(&self, opening: Opening, release: Release) -> Result<Stream, StreamRefused> {
+        let Opening {
+            stream,
+            live,
+            generation,
+            reason,
+        } = opening;
         let metadata = &live.metadata;
-        let (loaded, stack) = self.admit(stream, metadata)?;
+        let (loaded, stack) = self.admit(stream, release, &metadata.climon2_version)?;
         let spawned = self.spawn(stream, metadata, generation, &loaded, stack);
         if spawned.is_err() {
             self.embedding.admitting.free(self.key(stream));
@@ -258,7 +309,7 @@ impl<'a> Streams<'a> {
             client: None,
             pending: VecDeque::new(),
             starved: None,
-            reason: None,
+            reason,
             terminal: None,
             stopped: None,
             controls: false,
@@ -270,22 +321,20 @@ impl<'a> Streams<'a> {
         (self.connection, stream)
     }
 
-    /// The session's release, loaded once admission holds its reservation,
-    /// and the stack of a client admission has reserved for, or why the
-    /// stream is refused: out of resources when admission is short.
+    /// The library `release` gave, of `version`, and the stack of a client
+    /// admission has reserved for `stream`, or why the stream is refused:
+    /// out of resources when admission is short.
     fn admit(
         &self,
         stream: u32,
-        metadata: &SessionMetadata,
+        release: Release,
+        version: &VersionName,
     ) -> Result<(Loaded, u64), StreamRefused> {
         let embedding = self.embedding;
-        let version = &metadata.climon2_version;
-        let admitting = &embedding.admitting;
         let refused = |unadmitted| self.unadmitted(version, unadmitted);
-        let loaded = admitting
-            .release(version, || (embedding.load)(version))
-            .map_err(refused)?;
-        let stack = admitting
+        let loaded = release.map_err(refused)?;
+        let stack = embedding
+            .admitting
             .client(self.key(stream), &loaded.requirements, &embedding.limits)
             .map_err(refused)?;
         Ok((loaded, stack))
@@ -387,14 +436,17 @@ impl<'a> Streams<'a> {
     /// `stream` ends for `reason`: its client is asked to stop, now or as
     /// soon as it is published.
     fn end(&mut self, stream: u32, reason: EndReason) {
+        self.loads.end(stream, reason);
         if let Some(live) = self.live.get_mut(&stream) {
             live.reason.get_or_insert(reason);
             live.shut_down();
         }
     }
 
-    /// The link has ended: every stream's client is asked to stop at once.
+    /// The link has ended: every stream's client is asked to stop at once,
+    /// and none starts any more.
     pub(crate) fn close(&mut self) {
+        self.loads.forget();
         for live in self.live.values_mut() {
             live.reason.get_or_insert(EndReason::ClientEnded);
             live.shut_down();
@@ -412,18 +464,20 @@ impl<'a> Streams<'a> {
         open.map(shown).collect()
     }
 
-    /// Whether every stream's owner thread has been joined.
+    /// Whether every stream's owner thread has been joined, and no library
+    /// is loading.
     pub(crate) fn idle(&self) -> bool {
-        self.live.is_empty()
+        self.live.is_empty() && self.loads.idle()
     }
 
-    /// Between two steps of the link: what the owner threads said, then
+    /// Between two steps of the link: the clients whose release has loaded
+    /// start, then what the owner threads said, then
     /// each client's events within its credit, and each stream that is
     /// over ended. Whether that gave the link something to send.
     /// A stream whose events have waited for credit for three quarters of
     /// `deadlines.delivery_stall_ms` by `now` falls behind (#514; L4, LM11).
     pub(crate) fn serve(&mut self, outbox: &mut dyn Outbox, now: Instant) -> bool {
-        let mut sent = false;
+        let mut sent = self.loaded(outbox);
         while let Ok((stream, signal)) = self.told.try_recv() {
             sent |= self.signalled(stream, signal, outbox);
         }
@@ -441,6 +495,16 @@ impl<'a> Streams<'a> {
             }
         }
         self.live.retain(|_, live| live.owner.is_some());
+        sent
+    }
+
+    /// Starts the client of each stream whose release's load has returned,
+    /// or refuses the stream: whether that gave the link something to send.
+    fn loaded(&mut self, outbox: &mut dyn Outbox) -> bool {
+        let mut sent = false;
+        for (opening, release) in self.loads.done() {
+            sent |= self.begin(opening, release, outbox);
+        }
         sent
     }
 
@@ -763,6 +827,7 @@ pub(crate) mod tests {
     use climon2_embed::load::{Loaded, Refusal};
     use climon2_link::client::{Arguments, Data, Display as Shown, Request};
     use climon2_platform::library::{Failure, Functions};
+    use climon2_test_term::give_up::wait_for;
     use std::{
         collections::BTreeMap,
         ptr,
@@ -996,6 +1061,91 @@ pub(crate) mod tests {
             assert_eq!(second.1.on(1), [shown(b"still")]);
             second.0.close();
             served(&mut second.0, &mut second.1, |streams, _| streams.idle());
+        }
+    }
+    mod loading {
+        //! Streams opened while their release's client library loads (#740).
+
+        use super::*;
+
+        /// What a load of the library was called on, and what lets it go.
+        struct Held {
+            begun: Receiver<thread::ThreadId>,
+            go: Sender<()>,
+        }
+
+        /// A relay whose loads each say on which thread they began, and
+        /// return once the test lets them go.
+        fn relay() -> (Relay, Held) {
+            let mut relay = Relay::new(&["2.4.0"]);
+            let (begins, begun) = mpsc::channel();
+            let (go, gone) = mpsc::channel::<()>();
+            let gone = Mutex::new(gone);
+            let load = load();
+            relay.embedding.load = Arc::new(move |version| {
+                begins.send(thread::current().id()).unwrap();
+                let _ = gone.lock().unwrap().recv();
+                load(version)
+            });
+            (relay, Held { begun, go })
+        }
+
+        /// Serves `streams` once.
+        fn served_once(streams: &mut Streams<'_>, link: &mut Link) {
+            let mut once = false;
+            served(streams, link, |_, _| std::mem::replace(&mut once, true));
+        }
+
+        /// STR-02 (#740): the first stream of a release does not hold up the
+        /// link's thread while its library loads, and neither does one that
+        /// is closed or breaks a rule meanwhile: each is answered once the
+        /// library is loaded. From then on the library is only shared, at
+        /// once and on the link's thread.
+        #[test]
+        fn streams_opened_while_the_library_loads_are_answered_once_it_has() {
+            let (relay, held) = relay();
+            let mut streams = Streams::new(&relay.embedding, 0);
+            let mut link = Link::default();
+            let opened_three = vec![open(1, 0x80), open(2, 0x81), open(3, 0x82)];
+            streams.hear(opened_three, advertised, &mut link);
+            let begun = wait_for("the load", || held.begun.try_recv().ok());
+            assert_ne!(begun, thread::current().id());
+            streams.hear(vec![on(2, HubStream::Close)], advertised, &mut link);
+            streams.broken(vec![3]);
+            served_once(&mut streams, &mut link);
+            assert!(link.sent.is_empty(), "{:?}", link.sent);
+            assert!(!streams.idle());
+
+            held.go.send(()).unwrap();
+            served(&mut streams, &mut link, |_, link| has(link, 5));
+            assert_eq!(link.on(1), [opened()]);
+            assert_eq!(link.on(2), [opened(), closed(EndReason::ClientEnded)]);
+            assert_eq!(link.on(3), [opened(), closed(EndReason::StreamViolation)]);
+
+            held.go.send(()).unwrap();
+            streams.hear(vec![open(4, 0x83)], advertised, &mut link);
+            let shared: Vec<_> = held.begun.try_iter().collect();
+            assert_eq!(shared, [thread::current().id()]);
+            streams.close();
+            served(&mut streams, &mut link, |streams, _| streams.idle());
+        }
+
+        /// LOSS-02 (#740): a link that ends while a library loads starts no
+        /// client of it, and is over only once the load has returned.
+        #[test]
+        fn a_link_that_ends_while_the_library_loads_starts_no_client() {
+            let (relay, held) = relay();
+            let mut streams = Streams::new(&relay.embedding, 0);
+            let mut link = Link::default();
+            streams.hear(vec![open(1, 0x84)], advertised, &mut link);
+            wait_for("the load", || held.begun.try_recv().ok());
+            streams.close();
+            served_once(&mut streams, &mut link);
+            assert!(!streams.idle(), "the load is under way");
+            held.go.send(()).unwrap();
+            served(&mut streams, &mut link, |streams, _| streams.idle());
+            assert!(link.sent.is_empty(), "{:?}", link.sent);
+            assert!(logs_of(0x84).is_empty(), "a client was created");
         }
     }
     const GENERATION: u64 = 3;
@@ -1315,9 +1465,9 @@ pub(crate) mod tests {
 
     /// The fake library for release 2.4.0, the one the test sessions run;
     /// any other release is refused as missing.
-    fn load() -> Load {
+    fn load() -> Library {
         let capabilities = capabilities();
-        Box::new(move |version| {
+        Arc::new(move |version| {
             if version.as_str() != "2.4.0" {
                 let message = format!("no library for {version}");
                 return Err(Refusal::Library(Failure::MissingLibrary, message));
@@ -1531,12 +1681,13 @@ pub(crate) mod tests {
         link: &mut Link,
         mut done: impl FnMut(&mut Streams<'_>, &Link) -> bool,
     ) {
-        let deadline = Instant::now() + WAIT;
-        while !done(streams, link) {
-            assert!(Instant::now() < deadline, "sent {:?}", link.sent);
+        wait_for("what the streams send", || {
+            if done(streams, link) {
+                return Some(());
+            }
             serve(streams, link, Instant::now());
-            thread::sleep(Duration::from_millis(2));
-        }
+            None
+        });
     }
 
     /// The requests submitted to `fake`, in order.
@@ -1718,6 +1869,9 @@ pub(crate) mod tests {
             },
         );
         streams.hear(vec![open(4, 4)], advertised, &mut link);
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 4)
+        });
         assert_eq!(
             link.on(1),
             [refused(Cause::NotAdvertised, native::ORIGIN_NONE, "")]
@@ -1738,9 +1892,6 @@ pub(crate) mod tests {
                 "no library for 2.5.0"
             )]
         );
-        served(&mut streams, &mut link, |streams, link| {
-            streams.idle() && has(link, 1)
-        });
         assert_eq!(
             link.on(4),
             [refused(
@@ -1885,6 +2036,7 @@ pub(crate) mod tests {
             Some(uncontrolled(metadata))
         };
         streams.hear(vec![open(1, 5)], older, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
         let [RelayStream::Refused(refused)] = &link.on(1)[..] else {
             panic!("refused");
         };

@@ -1495,7 +1495,10 @@ silence threshold, both fixed by link revision 1, and redials by itself
   first failed dial after a loss, or after the start, is INFO with its
   error, later ones DEBUG only. A refusal is logged when its reason
   changes, an incompatible one with both link revision lists and the
-  machine to upgrade. `links::pair` logs its result, with the relay's
+  machine to upgrade. A link whose thread sent nothing for 6 seconds, or
+  heard nothing for 7.5, leaves one DEBUG record when that silence ends, with
+  `relay`, `gap_ms`, and `doing` and `took_ms`, the slowest thing that thread
+  did meanwhile (#740). `links::pair` logs its result, with the relay's
   name and fingerprint, and never the PIN; `c2 monitor pair` writes it to
   the CLI's general log (`Startup::read_command`). The terminal interface makes its
   log every thread's default, process-wide (`logging.rs`), so a record

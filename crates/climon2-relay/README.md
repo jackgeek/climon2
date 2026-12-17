@@ -101,7 +101,12 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   ended" for each connection closed, and "relay link lost" is written only
   when the last link is lost. Refusals are counted for the hub home and
   the reason, "relay full" among them, apart from violations. A log that reaches its 8 MiB cap is
-  said once in the events pane. Names a hub monitor suggests are logged
+  said once in the events pane. A connection whose thread sent nothing for 6
+  seconds, or heard nothing for 7.5, leaves one DEBUG record when that
+  silence ends: "relay link sent nothing for longer than the keepalive
+  interval" or "relay link heard nothing for much longer than the keepalive
+  interval", with `hub`, `monitor`, `gap_ms`, and `doing` and `took_ms`, the
+  slowest thing that thread did meanwhile (#740). Names a hub monitor suggests are logged
   without control characters. In a test build the minute and the day run
   on a clock moved on by the milliseconds held in the file
   `CLIMON2_RELAY_CLOCK` names (`hooks.rs`). When that file holds `=` and a
@@ -205,6 +210,13 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   session's own release's client library, once per release, from the
   installation the relay runs from, and starts one client instance in the
   hub monitor's generation, with its startup limits from `relay.limits`.
+  A release's first load runs on a thread of its own, one load at a time
+  for each release and link (`streams/loading.rs`): the operating system may
+  check a new library for longer than a link may stay silent, and the
+  connection's thread also sends the link's keepalives (#740). The streams
+  that need the release wait for that load, and a link that ends meanwhile
+  waits for it too but starts no client. Later loads only share the library,
+  on the connection's thread.
   The client logs to
   `logs/<session ID>/library-<stamp>-<pid>-<monitor>-<generation>.log`,
   where `<monitor>` is the first 8 hexadecimal digits of the connection's
@@ -288,7 +300,7 @@ for macOS and Linux only.
 | `authority` | Who may link, and who is linked: the one decision of busy, hold, replaced, superseded and full, the closes it orders, and what the screen shows of the links. |
 | `home` | The hub home that is linked and its linked monitors, told apart by monitor instance: who joins, whom a new connection supersedes, when the relay is full, and who is left when one ends. |
 | `counters` | One link's counters, and the connections that fail before authentication with the daily record. |
-| `logs` | The records about one connection of the hub home, each naming its monitor: link up, link ended, link lost, and an event line's record. |
+| `logs` | The records about one connection of the hub home, each naming its monitor: link up, link ended, link lost, a silence that was too long, and an event line's record. |
 | `repeats` | A refusal or a violation recorded once until its reason changes or a monitor of the hub home links. |
 | `hooks` | Test builds only: the clock the long timers are moved on by. |
 | `streams` | One link's session streams: a client instance per stream, its requests, its events within credit and its run report. |
@@ -367,6 +379,7 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | SEC-05 Relay: eight unauthenticated connections and no more | `sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more` |
 | REV-02 Relay: a hub monitor sharing no link revision is shown as incompatible | `rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible` |
 | LIM-08 Relay: `relay.limits` is read once at the start and logged, and invalid limits are a start failure | `lim_08_relay_limits_are_read_once_at_the_start_and_logged`, `lim_08_invalid_relay_limits_are_a_start_failure` |
+| LOSS-01, the relay's part: a library slow to load does not silence the link, and a silence of the link is recorded once with what its thread was doing | `links::tests::slow::loss_01_a_slow_library_load_does_not_silence_the_link`, `links::tests::slow::a_silence_is_recorded_once_with_what_the_thread_was_doing`, the tests of `streams::tests::loading` (unit) |
 | LOSS-03 Relay: when the link ends every client is asked to leave at once, so a slow one delays no other | `streams::tests::loss_03_a_slow_leave_delays_no_other` (unit) |
 | LOG-02 Relay: the events pane keeps 200 local lines and the log stays UTC | `log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc` |
 | LOG-04 Relay: unauthenticated connections are counted, not recorded | `log_04_unauthenticated_connections_are_counted_not_recorded` |

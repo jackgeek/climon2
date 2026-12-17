@@ -36,6 +36,12 @@ instance. It fills the instance's startup values from its own configuration.
 It answers with [Stream opened](stream-opened.md) or
 [Stream refused](stream-refused.md).
 
+The first load of a release's client library can take long, as the operating
+system may check a library it has not seen before. The relay goes on serving
+the link meanwhile, [keepalives](keepalive.md) included, and answers the
+stream once the load is over
+([#740](https://github.com/jackgeek/climon2/issues/740)).
+
 Opening a stream does not open a connection to the session daemon. The hub
 monitor does that next, with an Open [request](request.md).
 

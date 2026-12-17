@@ -16,7 +16,7 @@
 //! record and then one "relay link ended" for each connection it closed.
 
 use crate::authority::Linked;
-use climon2_link::MonitorInstance;
+use climon2_link::{Lapsed, MonitorInstance};
 
 /// The connection of `monitor` linked as `linked`, in link revision
 /// `revision`: `monitors` of its hub home are linked now (G2).
@@ -47,6 +47,21 @@ pub(crate) fn link_ended(hub: &str, monitor: &MonitorInstance, why: &str, monito
         why,
         monitors,
         "relay link ended"
+    );
+}
+
+/// The connection of `monitor`, of the hub home called `hub`, was silent
+/// one way for longer than its keepalives allow, as `lapsed` says: DEBUG,
+/// once for each silence (#740).
+pub(crate) fn link_lapsed(hub: Option<&str>, monitor: &MonitorInstance, lapsed: Lapsed) {
+    tracing::debug!(
+        hub,
+        monitor = monitor.short(),
+        gap_ms = lapsed.gap_ms,
+        doing = lapsed.doing,
+        took_ms = lapsed.took_ms,
+        "relay {}",
+        lapsed.what
     );
 }
 

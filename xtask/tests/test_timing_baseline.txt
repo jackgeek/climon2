@@ -179,7 +179,7 @@ crates/climon2-platform/tests/waiting.rs real-time 4
 crates/climon2-relay/src/discover.rs real-time 5
 crates/climon2-relay/src/links.rs real-time 59
 crates/climon2-relay/src/run.rs real-time 2
-crates/climon2-relay/src/streams.rs real-time 23
+crates/climon2-relay/src/streams.rs real-time 20
 crates/climon2-relay/src/wire.rs real-time 13
 crates/climon2-relay/tests/home.rs real-time 10
 crates/climon2-relay/tests/records.rs real-time 13

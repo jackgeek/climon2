@@ -31,7 +31,7 @@ pub(crate) type Key = (u64, u32);
 const READ_BYTES: u64 = 16_384;
 
 /// Why a stream's client is not admitted.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Unadmitted {
     /// Admission cannot reserve what it needs now: why.
     Short(String),
@@ -161,10 +161,16 @@ impl Admitting {
         Ok(loaded)
     }
 
+    /// Whether `version`'s release has been loaded and its qualified
+    /// reservation is held: its next load only shares it.
+    pub(crate) fn qualified(&self, version: &VersionName) -> bool {
+        self.state().qualified.contains(version)
+    }
+
     /// Reserves `version`'s configured release reservation, as `holder`,
     /// unless its qualified one is held already.
     fn configured(&self, version: &VersionName, holder: &Holder<Key>) -> Result<(), Unadmitted> {
-        if self.state().qualified.contains(version) {
+        if self.qualified(version) {
             return Ok(());
         }
         self.hold(&[(holder.clone(), admission::configured(&self.settings))])

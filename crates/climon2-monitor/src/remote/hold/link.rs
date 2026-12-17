@@ -22,14 +22,16 @@ impl Linking {
             sent: 0,
             received: 0,
         };
+        let working = || Time::since_start(self.clock.now().saturating_duration_since(self.base));
+        let doing = Doing::new(&working, "dialling");
         let withdrawal = Cell::new(None);
         self.contradicted.set(false);
         let between = |end: &mut HubEnd| {
-            let (next, withdrawn) = self.between(end, relay, &mut linked);
+            let (next, withdrawn) = self.between(end, relay, &mut linked, &doing);
             withdrawal.set(withdrawal.get().or(withdrawn));
             Ok(next)
         };
-        let mut noted = Noted::new(&mut wire);
+        let mut noted = Noted::new(&mut wire, &doing);
         let _ = drive(&mut end, &mut noted, &mut System, between);
         let cause = noted.cause().to_owned();
         let ending = redial::ended(end.opening(), end.link());
@@ -55,10 +57,16 @@ impl Linking {
         end: &mut HubEnd,
         relay: &Relay,
         linked: &mut Option<Linked>,
+        doing: &Doing<'_>,
     ) -> (Next, Option<Withdrawn>) {
         #[cfg(feature = "test-hooks")]
         crate::hooks::link_kept(end.quiet());
+        doing.turn("recording the link");
+        lapsed(end, relay, doing);
+        self.established(end, relay, linked);
+        doing.turn("serving session streams");
         let sent = self.heard(end, relay, linked);
+        doing.turn("following the pairing store");
         let withdrawn = self.withdrawn(relay);
         self.contradicts(relay, withdrawn, linked.is_some());
         let Some((leave, withdrawn)) = self.depart(withdrawn, linked.is_some()) else {
@@ -124,8 +132,8 @@ impl Linking {
         Some((leave, withdrawn))
     }
 
-    /// The link's establishment, once, and what the relay advertised
-    /// since the last step go to the monitor; what the relay sent on
+    /// What the relay advertised since the last step goes to the monitor;
+    /// what the relay sent on
     /// session streams goes to them, and what they have to send goes
     /// out. Whether anything was given to send.
     pub(super) fn heard(
@@ -134,7 +142,6 @@ impl Linking {
         relay: &Relay,
         linked: &mut Option<Linked>,
     ) -> bool {
-        self.established(end, relay, linked);
         let Some(Linked {
             connection,
             ref mut counters,
@@ -219,6 +226,22 @@ impl Linking {
     }
 }
 
+/// Records each silence of the link to `relay` that `end` holds that was
+/// too long, with what its thread was `doing`: DEBUG, once for each (#740).
+fn lapsed(end: &mut HubEnd, relay: &Relay, doing: &Doing<'_>) {
+    for lapse in end.lapses() {
+        let lapsed = doing.lapsed(lapse);
+        tracing::debug!(
+            relay = relay.name,
+            gap_ms = lapsed.gap_ms,
+            doing = lapsed.doing,
+            took_ms = lapsed.took_ms,
+            "relay {}",
+            lapsed.what
+        );
+    }
+}
+
 /// Leaves the connection `end` holds as `leave` says, with a Close or
 /// by dropping it: what it does next. A Close that cannot be sent yet
 /// drops the connection.
@@ -226,5 +249,77 @@ fn closed_or_dropped(end: &mut HubEnd, leave: Leave) -> Next {
     match leave {
         Leave::Close(reason) if end.close(reason).is_ok() => Next::Step,
         _ => Next::Stop,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{linking, waiting};
+    use super::*;
+    use crate::remote::tests::Still;
+    use climon2_link::{End, Input, Introduction, Invitations, RelayEnd};
+
+    const START: Time = Time::since_start(Duration::ZERO);
+
+    /// The hub monitor's end of an established link to a relay that
+    /// remembers it, both stepped at [`START`].
+    fn linked() -> HubEnd {
+        let (own, identity) = ([4; 32], [3; 32]);
+        let (own, identity) = (
+            StaticKey::from_private(own),
+            StaticKey::from_private(identity),
+        );
+        let hello = || climon2_link::Hello::new("9.9.9", "buildbox", 1 << 20).unwrap();
+        let introduction = Introduction::new(*identity.public().as_bytes(), "buildbox").unwrap();
+        let revisions = Revisions::published;
+        let relay = RelayEnd::new(revisions(), Invitations::new(introduction));
+        let mut relay = relay.linking(identity.clone(), vec![own.public()], hello());
+        let mut hub = HubEnd::dialling(revisions(), own, identity.public(), hello());
+        let mut to_hub = Vec::new();
+        while !matches!(hub.link(), Link::Established(_)) {
+            let said = hub.step(START, Input::Bytes(&to_hub), &mut System);
+            assert!(!said.close, "{:?}", hub.link());
+            to_hub = relay
+                .step(START, Input::Bytes(&said.bytes), &mut System)
+                .bytes;
+        }
+        hub
+    }
+
+    /// #740: a link the hub monitor's own thread silenced leaves one DEBUG
+    /// record, with how long nothing was sent and what the thread did
+    /// meanwhile; its later steps leave none.
+    #[test]
+    fn a_silence_is_recorded_once_with_what_the_thread_was_doing() {
+        let (mut linking, _heard, _directory) = linking();
+        let still = Still::new();
+        linking.clock = Arc::clone(&still) as super::super::super::LinkClock;
+        let relay = waiting(false, false);
+        linking.snapshots.publish(vec![relay.clone()]);
+        let began = linking.clock.now();
+        let working = || Time::since_start(linking.clock.now().duration_since(began));
+        let doing = Doing::new(&working, "dialling");
+        let (mut hub, mut up) = (linked(), None);
+        let log = crate::tests::logged(|| {
+            linking.between(&mut hub, &relay, &mut up, &doing);
+            doing.turn("sending");
+            still.advance(Duration::from_secs(7));
+            doing.turn("waiting for bytes");
+            for _ in 0..3 {
+                hub.step(working(), Input::Tick, &mut System);
+                linking.between(&mut hub, &relay, &mut up, &doing);
+            }
+        });
+        let silent: Vec<_> = log
+            .lines()
+            .filter(|line| line.contains("keepalive"))
+            .collect();
+        let [silent] = silent[..] else {
+            panic!("one record of one silence: {log}");
+        };
+        let said = "relay link sent nothing for longer than the keepalive interval \
+                    relay=\"buildbox\" gap_ms=7000 doing=\"sending\" took_ms=7000";
+        assert!(silent.contains("DEBUG"), "{silent}");
+        assert!(silent.ends_with(said), "{silent}");
     }
 }
