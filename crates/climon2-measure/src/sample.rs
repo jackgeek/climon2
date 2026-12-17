@@ -4,7 +4,10 @@
 //! handles are the descriptors), and the window's usage summary.
 //! The parsers and the summary are pure.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 /// One process at one instant.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -121,7 +124,7 @@ const CLIENT_LIBRARY: &str = "libclimon2_client.";
 /// whose executable is `image`.
 pub fn parse_smaps(smaps: &str, image: &str) -> Components {
     let mut components = Components::default();
-    let mut libraries = std::collections::BTreeSet::new();
+    let mut libraries = BTreeSet::new();
     let mut path = String::new();
     for line in smaps.lines() {
         if let Some(kilobytes) = line.strip_prefix("Rss:") {
@@ -179,22 +182,44 @@ pub fn components(pid: i32) -> Option<Components> {
     platform::components(pid)
 }
 
-/// `roots` and every live descendant of them.
+/// `roots` and every live descendant of them, each once.
 pub fn descendants(roots: &[i32]) -> Vec<i32> {
-    let parents = platform::parents();
+    tree(roots, &platform::parents(), could_be_parent)
+}
+
+/// `roots` and all that descends from them by `parents`, each process's
+/// `(pid, parent pid)`: each once, so the walk ends whatever the links, a
+/// loop among them. A link counts only where `could_be_parent`, given the
+/// parent and the child, holds.
+fn tree(
+    roots: &[i32],
+    parents: &[(i32, i32)],
+    could_be_parent: impl Fn(i32, i32) -> bool,
+) -> Vec<i32> {
+    let mut seen = BTreeSet::new();
     let mut found = roots.to_vec();
+    found.retain(|pid| seen.insert(*pid));
     let mut index = 0;
     while let Some(&parent) = found.get(index) {
-        found.extend(
-            parents
-                .iter()
-                .filter(|(_, p)| *p == parent)
-                .map(|(child, _)| *child),
-        );
+        let children = parents
+            .iter()
+            .filter(|(child, named)| *named == parent && could_be_parent(parent, *child))
+            .map(|(child, _)| *child);
+        found.extend(children.filter(|child| seen.insert(*child)));
         index += 1;
     }
     found
 }
+
+/// Unix gives a process whose parent died a new one, so a parent ID always
+/// names the parent.
+#[cfg(unix)]
+fn could_be_parent(_parent: i32, _child: i32) -> bool {
+    true
+}
+
+#[cfg(windows)]
+use platform::could_be_parent;
 
 #[cfg(windows)]
 #[path = "sample/windows.rs"]
@@ -425,6 +450,34 @@ Rss:                  16 kB
                 client_libraries_mapped: 2,
             }
         );
+    }
+
+    /// Windows reuses a dead parent's process ID, so parent links can form
+    /// a loop (#1213): the walk still ends, with each process once.
+    #[test]
+    fn a_loop_of_parent_links_is_walked_once() {
+        let walk = |roots: &[i32], parents: &[(i32, i32)]| tree(roots, parents, |_, _| true);
+        assert_eq!(walk(&[1], &[(1, 3), (2, 1), (3, 2)]), [1, 2, 3]);
+        assert_eq!(walk(&[0], &[(0, 0)]), [0], "its own parent");
+    }
+
+    /// A root that is another root's child, or is given twice, is counted
+    /// once, and so are its own children; a stranger is not counted.
+    #[test]
+    fn a_root_below_another_root_is_counted_once() {
+        let parents = [(2, 1), (3, 2), (9, 8)];
+        assert_eq!(tree(&[1, 2, 1], &parents, |_, _| true), [1, 2, 3]);
+        assert_eq!(tree(&[2, 1], &parents, |_, _| true), [2, 1, 3]);
+    }
+
+    /// A process that started before the one its parent ID names only
+    /// carries a reused ID (#1213): neither it nor its children descend
+    /// from the roots.
+    #[test]
+    fn a_process_older_than_its_parent_is_no_descendant() {
+        let started = BTreeMap::from([(1, 20), (2, 30), (3, 10), (4, 40)]);
+        let older = |parent: i32, child: i32| started[&parent] <= started[&child];
+        assert_eq!(tree(&[1], &[(2, 1), (3, 1), (4, 3)], older), [1, 2]);
     }
 
     /// The sampler reads this very process.

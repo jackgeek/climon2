@@ -1,6 +1,8 @@
 //! The `climon2-measure` binary at its boundary (#121): its command line,
 //! and the measured sessions' workload as a session daemon runs it.
 
+use climon2_measure::sample::descendants;
+use climon2_test_term::give_up::wait_for;
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -46,4 +48,26 @@ fn the_workload_opens_titled_and_working_and_ends_with_its_input() {
         output.stdout,
         b"\x1b]2;s001\x07started s001\n\x1b]7501;state=working:app=climon2-measure\x1b\\"
     );
+}
+
+/// A process this one started is among its descendants, and its own tree
+/// holds only itself.
+#[test]
+fn a_started_process_is_a_descendant_of_this_one() {
+    let mut workload = Command::new(BINARY)
+        .args(["workload", "--title", "s001", "--rate", "0"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = workload.id() as i32;
+    // Windows lists processes from a snapshot that may be a little old.
+    wait_for("the workload among this process's descendants", || {
+        descendants(&[std::process::id() as i32])
+            .contains(&pid)
+            .then_some(())
+    });
+    assert!(!descendants(&[pid]).contains(&(std::process::id() as i32)));
+    drop(workload.stdin.take());
+    assert!(workload.wait().unwrap().success());
 }

@@ -225,18 +225,28 @@ until process exit, and the same pointer on every call:
 - `requirements`: bounded values. Each equals its default `monitor.limits`
   reservation where one exists, plus 1 MiB of instance-local allocation, so a
   default-configured monitor admits the release without raising a reservation.
-  The descriptor counts are the most the measurement job (#121) found on any
-  platform, 9 each on Windows (#388), with its 25% headroom; one set of values
-  serves every platform (#679):
+  One set of values serves every platform (#679):
 
-  | Field | Value | Bound |
-  |---|---:|---|
-  | `release_bytes` | 67,108,864 | `resources.release_bytes` |
-  | `instance_bytes` | 1,048,576 | nonzero, within `memory.client_bytes` |
-  | `owner_stack_bytes` / `worker_stack_bytes` | 2,097,152 each | nonzero, within `resources.stack_bytes` |
-  | `workers` | 2 | `resources.max_workers_per_client` |
-  | `instance_descriptors` | 12 | nonzero, within `resources.descriptors_per_client` |
-  | `load_descriptors` | 12 | `resources.descriptors_per_load` |
+  | Field | Value | Bound | Basis |
+  |---|---:|---|---|
+  | `release_bytes` | 67,108,864 | `resources.release_bytes` | chosen limit |
+  | `instance_bytes` | 1,048,576 | nonzero, within `memory.client_bytes` | chosen limit |
+  | `owner_stack_bytes` / `worker_stack_bytes` | 2,097,152 each | nonzero, within `resources.stack_bytes` | chosen limit |
+  | `workers` | 2 | `resources.max_workers_per_client` | kept above the measured 0 until #1222 lowers it |
+  | `instance_descriptors` | 12 | nonzero, within `resources.descriptors_per_client` | measured: 9 at most, plus 25% |
+  | `load_descriptors` | 12 | `resources.descriptors_per_load` | measured: 9 at most, plus 25% |
+
+  The measurement job (#121) cannot see memory or stack sizes from outside the
+  monitor, so those are chosen, not measured. Its
+  [run for #297](https://github.com/jackgeek/climon2/actions/runs/49946281542)
+  found the same use at every host size:
+
+  | Platform | `workers` | `instance_descriptors` | `load_descriptors` |
+  |---|---:|---:|---:|
+  | Linux x86_64 | 0 | 4 | 0 |
+  | macOS arm64 | 0 | 6 | 0 |
+  | macOS x86_64 | 0 | 6 | 0 |
+  | Windows x86_64 | 0 | 9 | 9 |
 
 - `functions`: all eleven entries; the instance lifecycle below (#85),
   passive monitor connections (#93), control and display (#94), and status,

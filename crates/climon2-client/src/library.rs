@@ -44,10 +44,24 @@ const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 const MIB: u64 = 1024 * 1024;
 
-/// Bounded requirements: the default `monitor.limits` reservations, plus
-/// 1 MiB of instance-local allocation (#297). The descriptors are the
-/// greatest measured use, Windows' 9 each (#388), with the measurement's 25%
-/// headroom, on every platform (#679).
+/// Bounded requirements, one set for every platform (#679): the default
+/// `monitor.limits` reservations, plus 1 MiB of instance-local allocation.
+///
+/// The descriptors are measured: the worst platform's use, Windows' 9, plus
+/// 25% headroom, rounded up to 12. Every host size of the Measure run for #297
+/// (<https://github.com/jackgeek/climon2/actions/runs/49946281542>, `main` at
+/// 3e81046e) gave the same figures:
+///
+/// | Platform | `workers` | `instance_descriptors` | `load_descriptors` |
+/// |---|---|---|---|
+/// | Linux x86_64 | 0 | 4 | 0 |
+/// | macOS arm64 | 0 | 6 | 0 |
+/// | macOS x86_64 | 0 | 6 | 0 |
+/// | Windows x86_64 | 0 | 9 | 9 |
+///
+/// `workers` is kept above the measured 0; #1222 lowers it. The memory and
+/// stack sizes are chosen limits: `climon2-measure` cannot see them from
+/// outside the monitor.
 const REQUIREMENTS: Requirements = Requirements {
     release_bytes: 64 * MIB,
     instance_bytes: MIB,
