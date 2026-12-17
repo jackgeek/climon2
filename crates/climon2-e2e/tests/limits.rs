@@ -14,7 +14,7 @@ use std::{path::Path, thread, time::Duration};
 use support::{
     Package,
     control::*,
-    library::{observe_within, scenario_command},
+    library::{CHARGE, observe_within, scenario_command},
     passive::*,
 };
 
@@ -338,7 +338,7 @@ fn installed_library_reports_descriptor_exhaustion_explicitly() {
 fn installed_library_keeps_the_progress_reserve_from_submitted_work() {
     let package = Package::new();
     let root = root(&package);
-    let reserve = support::library::CHARGE + 1024;
+    let reserve = CHARGE + 1024;
     let cases = [
         json!({ "event_records": 3, "progress_records": 1 }),
         json!({ "event_bytes": 3 * reserve, "progress_bytes": reserve,
@@ -633,4 +633,165 @@ fn assert_restoration(case: &Restoration, records: &[Value], terminal: &Value) {
         (CLIENT_FAILED, RETRY_PASSIVE, LEAVE_NOT_REQUIRED),
         Some((ORIGIN_LIBRARY, "timeout")),
     );
+}
+
+/// A Display of `count` bytes `byte`, too long to spell in hexadecimal.
+fn filled(byte: u8, count: u64) -> Value {
+    let authority = format!("{PERIOD:016x}{:016x}", 2);
+    json!({ "send": { "type": 0x49, "hex": authority, "fill": [byte, count] } })
+}
+
+/// Each Display's first byte and length among `records`.
+fn filling(records: &[Value]) -> Vec<(u8, u64)> {
+    let displays = tagged(records, DISPLAY).into_iter().map(|record| {
+        let bytes = record["presentation"]["bytes"].as_str().unwrap();
+        let first = u8::from_str_radix(&bytes[..2], 16).unwrap();
+        (first, bytes.len() as u64 / 2)
+    });
+    displays.collect()
+}
+
+/// The fake daemon's success for each kind of request a controller sends:
+/// Focus, Ready, Resize and a one-byte Input.
+fn accepting(flood: Vec<Value>) -> Value {
+    let ok = |kind: &str, result: Value| answered(kind, "ok", result, Value::Null);
+    let focused = json!({ "kind": "focus", "changed": true, "focused": true, "accepted_bytes": 3 });
+    let ready = json!({ "kind": "ready", "changed": true, "period": "2", "restoration_id": "2" });
+    let flooding: Vec<Value> = [vec![ok("focus", focused.clone())], flood].concat();
+    json!({
+        "focus_each": [flooding],
+        "focus": [ok("focus", focused)],
+        "ready": [ok("ready", ready)],
+        "resize": [ok("resize", json!({ "kind": "resize_accepted" }))],
+        "input": [ok("input", json!({ "kind": "input_accepted", "accepted_bytes": 1 }))],
+    })
+}
+
+/// LIM-02 Library and Fault (output that waits never refuses a request,
+/// #1227): at the default queue limits, Displays the caller has not drained
+/// fill all the room Display may use, to the byte, and more wait behind
+/// them. A Ready, a Resize, a Focus and Inputs are still accepted, up to
+/// `operations`; the one past it is `queue_full`, its ID not consumed.
+/// Once the caller drains, every Display arrives whole and in order, then
+/// every answer, and the refused request is accepted.
+#[test]
+fn installed_library_accepts_requests_while_display_fills_its_room() {
+    const LONG: u64 = 65_520;
+    let package = Package::new();
+    // 983,040 ordinary bytes less sixteen outcomes of 16,688 are 716,032:
+    // the first Focus's answer, ten long Displays and this one.
+    let last = 716_032 - CHARGE - 10 * (CHARGE + LONG) - CHARGE;
+    let lengths = [[LONG; 10].as_slice(), &[last], &[LONG; 6]].concat();
+    let flood: Vec<(u8, u64)> = (b'a'..).zip(lengths).collect();
+    let peer = attached_peer(accepting(
+        flood
+            .iter()
+            .map(|(byte, count)| filled(*byte, *count))
+            .collect(),
+    ));
+    let mut then = vec![
+        json!({ "do": "submit", "request": focus(2, 1, CURRENT, 1) }),
+        json!({ "do": "await_snapshot", "gauge": "event_records", "value": 12, "as": "full" }),
+        json!({ "do": "submit", "request": ready(3, 1, CURRENT), "as": "3" }),
+        json!({ "do": "submit", "request": resize(4, 1, CURRENT, 90, 25), "as": "4" }),
+        json!({ "do": "submit", "request": focus(5, 1, CURRENT, 0), "as": "5" }),
+    ];
+    let typed = |id: u64| input(id, 1, CURRENT, "6b");
+    then.extend(
+        (6..=18).map(|id| json!({ "do": "submit", "request": typed(id), "as": id.to_string() })),
+    );
+    then.extend([
+        json!({ "do": "submit", "request": typed(19), "as": "over" }),
+        json!({ "do": "snapshot", "as": "outstanding" }),
+        json!({ "do": "drain", "until": { "response": 18 }, "as": "drained" }),
+        json!({ "do": "submit", "request": typed(19), "as": "19" }),
+        json!({ "do": "drain", "until": { "response": 19 } }),
+        json!({ "do": "shutdown" }),
+    ]);
+    // Only the caller ends the wait, however slow the machine is.
+    let patient = json!({ "limits": { "delivery_stall_ms": 600_000, "operation_ms": 600_000 } });
+    let mut plan = Plan::new();
+    plan.add("a", attached("a", peer, patient, &then));
+    let steps = plan.steps.clone();
+    let (report, finishes) = plan.run(&package);
+    for id in 3..=18 {
+        assert_success(labelled(&report, &steps, &id.to_string()));
+    }
+    assert_failure(labelled(&report, &steps, "over"), FULL, "queue_full");
+    let outstanding = &labelled(&report, &steps, "outstanding")["output"];
+    assert_eq!(outstanding["operations"], 16, "{outstanding:#}");
+    assert_eq!(outstanding["event_bytes"], 716_032, "{outstanding:#}");
+    let records = drained(&report, &steps, "drained");
+    assert_eq!(filling(&records), flood);
+    let answers: Vec<_> = tagged(&records, RESPONSE)
+        .iter()
+        .map(|record| record["response"]["request_id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(answers, (2..=18).collect::<Vec<_>>());
+    assert_success(labelled(&report, &steps, "19"));
+    let (_, terminal) = finished(step(&report, finishes[0].1));
+    assert_detached(terminal, 1);
+    assert_all_released(&report["ledger"]);
+}
+
+/// LIM-02 Library and Fault (what waits holds its own room only until it
+/// is released, #1227): with 40 event records, four of them the progress
+/// reserve, and four operations, a flood fills 32 records beside the two
+/// protected ones of a restoration, and the next Display waits. Four Inputs
+/// are accepted and a fifth is `queue_full`. Once everything is drained and
+/// released, a second flood fills exactly as much and leaves as much room.
+#[test]
+fn installed_library_keeps_the_room_of_requests_through_repeated_floods() {
+    let package = Package::new();
+    let flood = |restoration: u64| {
+        let displays = (0..40).map(|_| shown(PERIOD, restoration, "41"));
+        let restored = [begin(PERIOD, restoration), complete(PERIOD, restoration)];
+        restored.into_iter().chain(displays).collect::<Vec<_>>()
+    };
+    let mut then = accepting(flood(3));
+    let again = accepting(flood(4))["focus_each"][0].clone();
+    then["focus_each"].as_array_mut().unwrap().push(again);
+    let mut steps = Vec::new();
+    for (round, first) in [(1, 2), (2, 7)] {
+        let typed = |id: u64| {
+            json!({ "do": "submit", "request": input(id, 1, CURRENT, "6b"),
+                                      "as": id.to_string() })
+        };
+        steps.extend([
+            json!({ "do": "submit", "request": focus(first, 1, CURRENT, 1) }),
+            json!({ "do": "await_snapshot", "gauge": "event_records", "value": 34 }),
+        ]);
+        steps.extend((first + 1..=first + 4).map(typed));
+        steps.extend([
+            json!({ "do": "submit", "request": input(first + 5, 1, CURRENT, "6b"),
+                    "as": format!("over {round}") }),
+            json!({ "do": "snapshot", "as": format!("full {round}") }),
+            json!({ "do": "drain", "until": { "response": first + 4 },
+                    "as": format!("drained {round}") }),
+        ]);
+    }
+    steps.push(json!({ "do": "shutdown" }));
+    let limits = json!({ "limits": {
+        "event_records": 40, "progress_records": 4, "operations": 4,
+        "delivery_stall_ms": 600_000, "operation_ms": 600_000 } });
+    let mut plan = Plan::new();
+    plan.add("a", attached("a", attached_peer(then), limits, &steps));
+    let steps = plan.steps.clone();
+    let (report, finishes) = plan.run(&package);
+    for id in [3, 4, 5, 6, 8, 9, 10, 11] {
+        assert_success(labelled(&report, &steps, &id.to_string()));
+    }
+    for round in [1, 2] {
+        let over = labelled(&report, &steps, &format!("over {round}"));
+        assert_failure(over, FULL, "queue_full");
+        let full = &labelled(&report, &steps, &format!("full {round}"))["output"];
+        assert_eq!(full["event_records"], 34, "{full:#}");
+        assert_eq!(full["operations"], 4, "{full:#}");
+        let records = drained(&report, &steps, &format!("drained {round}"));
+        assert_eq!(tagged(&records, DISPLAY).len(), 40, "{records:#?}");
+        assert_eq!(tagged(&records, RESPONSE).len(), 5, "{records:#?}");
+    }
+    let (_, terminal) = finished(step(&report, finishes[0].1));
+    assert_detached(terminal, 1);
+    assert_all_released(&report["ledger"]);
 }

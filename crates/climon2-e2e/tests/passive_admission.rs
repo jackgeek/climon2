@@ -420,8 +420,9 @@ fn installed_library_holds_daemon_records_while_the_event_queue_is_full() {
         ],
         "leave": [leave_answer("ok", false, Value::Null)],
     });
+    let limits = json!({ "event_records": 4, "progress_records": 1, "operations": 1 });
     let steps = json!([
-        { "do": "create", "peer": peer, "startup": { "limits": { "event_records": 4, "progress_records": 1 } } },
+        { "do": "create", "peer": peer, "startup": { "limits": limits } },
         { "do": "submit", "request": open(1, &REQUIRED, &["title-v1"]) },
         { "do": "run" },
         { "do": "await_snapshot", "gauge": "event_records", "value": 3 },

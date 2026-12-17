@@ -14,13 +14,14 @@
 use super::{REQUIREMENTS, hooks::Worker};
 use super::{
     allocation::Account,
+    allowance::{Allowance, Held, Load},
     connection,
     failure::{
         BUSY, CANCELLED, CLOSED, FULL, Failed, Failure, Fault, INVALID_ARGUMENT,
         INVALID_REQUEST_ID, PANIC, RESOURCE_LIMIT, Retry, TIMEOUT, WRONG_THREAD, require,
     },
     hook,
-    records::{Batch, CHARGE, Event, Response},
+    records::{Batch, Event, Response},
     request::{self, Operation, Submitted},
     startup::{Diagnostics, Paths, Startup},
     stream::Departure,
@@ -112,6 +113,8 @@ struct Measures {
     operations: Gauge<u32>,
     event_bytes: Gauge<u64>,
     event_records: Gauge<u32>,
+    /// The part of those records and bytes that is protected progress.
+    progress: Load,
     deliveries: Gauge<u32>,
     workers: Gauge<u32>,
     descriptors: Gauge<u32>,
@@ -175,9 +178,21 @@ impl Measures {
 
     /// A record enters the event queue, charged until its delivery's
     /// release.
-    fn queue_event(&mut self, charge: u64) {
+    fn queue_event(&mut self, event: &Event) {
         self.event_records.add(1);
-        self.event_bytes.add(charge);
+        self.event_bytes.add(event.load().bytes);
+        self.progress = self.progress.plus(event.progress());
+    }
+
+    /// What the records queued and delivered hold of the event allowance.
+    fn held(&self) -> Held {
+        Held {
+            total: Load {
+                records: self.event_records.current.into(),
+                bytes: self.event_bytes.current,
+            },
+            progress: self.progress,
+        }
     }
 
     /// A delivery of `records` queued records, holding `display` Display
@@ -189,11 +204,12 @@ impl Measures {
         counters.count(|counters| &mut counters.display, display);
     }
 
-    /// A delivery is released, with its records and their charge.
-    fn release(&mut self, records: u32, charge: u64) {
+    /// A delivery is released, with its records and what they held.
+    fn release(&mut self, records: u32, held: Held) {
         self.deliveries.sub(1);
         self.event_records.sub(records);
-        self.event_bytes.sub(charge);
+        self.event_bytes.sub(held.total.bytes);
+        self.progress = self.progress.less(held.progress);
         self.counters.count(|counters| &mut counters.released, 1);
     }
 }
@@ -263,27 +279,6 @@ unsafe impl Send for Evidence {}
 // SAFETY: as above.
 unsafe impl Sync for Evidence {}
 
-/// Which part of the event allowance a record may use (#99): an
-/// outcome, control, status or restoration boundary is protected progress
-/// and may use the progress reserve; ordinary work (Display, Title,
-/// Notification, Progress changed, Geometry, and the outcome room `submit`
-/// reserves) may not.
-#[derive(Clone, Copy)]
-enum Room {
-    Ordinary,
-    Protected,
-}
-
-impl Room {
-    fn of(event: &Event) -> Self {
-        if event.ordinary() {
-            Self::Ordinary
-        } else {
-            Self::Protected
-        }
-    }
-}
-
 /// What the connection does next.
 pub(super) enum Next {
     /// A failure elsewhere ended the stream.
@@ -298,6 +293,7 @@ pub(super) struct Shared {
     session: SessionId,
     generation: u64,
     limits: native::Limits,
+    allowance: Allowance,
     paths: Paths,
     settings: ClientSettings,
     notifier: Notifier,
@@ -367,8 +363,8 @@ pub(super) struct Delivery {
 
 impl Drop for Delivery {
     fn drop(&mut self) {
-        let (records, charge) = (self.batch.len(), self.batch.charge());
-        self.shared.lock().measures.release(records, charge);
+        let (records, held) = (self.batch.len(), self.batch.held());
+        self.shared.lock().measures.release(records, held);
         self.shared.waker.raise();
     }
 }
@@ -425,6 +421,7 @@ pub(super) fn create(startup: Startup, account: Account) -> Result<Handles, Fail
     let shared = Arc::new(Shared {
         session,
         generation,
+        allowance: Allowance::new(&limits),
         limits,
         paths,
         settings,
@@ -596,8 +593,7 @@ impl Shared {
     /// best effort, and the terminal evidence keeps the error regardless.
     fn diagnose(&self, state: &mut State, fault: Fault) {
         let event = Event::Diagnostic(fault);
-        let reserved = u64::from(state.measures.operations.current);
-        if self.events_fit(state, reserved, (1, event.charge()), Room::Protected) {
+        if self.admits(state, &event) {
             self.queue(state, event);
         }
     }
@@ -663,11 +659,12 @@ impl Shared {
 
     /// Whether one more request of `bytes` fits the request queue, the
     /// outstanding operations and, reserved for its outcome, the event
-    /// allowance.
+    /// allowance, where records that wait to be drained leave room for it
+    /// (#1227).
     fn room(&self, state: &State, bytes: u64) -> bool {
         let measures = &state.measures;
         let limits = &self.limits;
-        let operations = u64::from(measures.operations.current) + 1;
+        let operations = measures.operations.current;
         let fits = [
             (
                 u64::from(measures.request_records.current) + 1,
@@ -677,62 +674,17 @@ impl Shared {
                 measures.request_bytes.current.saturating_add(bytes),
                 limits.request_bytes,
             ),
-            (operations, u64::from(limits.operations)),
+            (u64::from(operations) + 1, u64::from(limits.operations)),
         ];
         fits.into_iter().all(|(need, limit)| need <= limit)
-            && self.events_fit(state, operations, (0, 0), Room::Ordinary)
+            && self.allowance.admits_request(measures.held(), operations)
     }
 
-    /// What each outstanding operation reserves for its outcome: a record's
-    /// charge and the largest Response the daemon may send, whose payload
-    /// never exceeds its frame.
-    fn reserve(&self) -> u64 {
-        CHARGE + u64::from(self.limits.metadata_record_bytes)
-    }
-
-    /// Whether the part of the event allowance `room` may use holds every
-    /// queued and delivered record, the outcomes `operations` reserve, and
-    /// `records` more records of `bytes`.
-    fn events_fit(
-        &self,
-        state: &State,
-        operations: u64,
-        (records, bytes): (u64, u64),
-        room: Room,
-    ) -> bool {
+    /// Whether the event allowance has room for `event`.
+    fn admits(&self, state: &State, event: &Event) -> bool {
         let measures = &state.measures;
-        let reserved = operations.saturating_mul(self.reserve());
-        let (record_limit, byte_limit) = self.allowance(room);
-        let fits = [
-            (
-                u64::from(measures.event_records.current) + operations + records,
-                record_limit,
-            ),
-            (
-                measures
-                    .event_bytes
-                    .current
-                    .saturating_add(reserved)
-                    .saturating_add(bytes),
-                byte_limit,
-            ),
-        ];
-        fits.into_iter().all(|(need, limit)| need <= limit)
-    }
-
-    /// The records and bytes of the event allowance `room` may use: all of
-    /// it for protected progress, all but the progress reserve, which create
-    /// keeps smaller than the allowance, for ordinary work (#99).
-    fn allowance(&self, room: Room) -> (u64, u64) {
-        let limits = &self.limits;
-        let all = (u64::from(limits.event_records), limits.event_bytes);
-        match room {
-            Room::Protected => all,
-            Room::Ordinary => (
-                all.0 - u64::from(limits.progress_records),
-                all.1 - limits.progress_bytes,
-            ),
-        }
+        let outstanding = measures.operations.current;
+        (self.allowance).admits_event(measures.held(), outstanding, event)
     }
 
     fn accept(&self, state: &mut State, submitted: Submitted) {
@@ -781,9 +733,7 @@ impl Shared {
     /// gives it back to wait.
     pub(super) fn offer(&self, event: Event) -> Option<Event> {
         let mut state = self.lock();
-        let reserved = u64::from(state.measures.operations.current);
-        let need = (1, event.charge());
-        if !self.events_fit(&state, reserved, need, Room::of(&event)) {
+        if !self.admits(&state, &event) {
             return Some(event);
         }
         self.queue(&mut state, event);
@@ -791,7 +741,7 @@ impl Shared {
     }
 
     fn queue(&self, state: &mut State, event: Event) {
-        state.measures.queue_event(event.charge());
+        state.measures.queue_event(&event);
         state.events.push_back(event);
         self.signal(state);
     }
