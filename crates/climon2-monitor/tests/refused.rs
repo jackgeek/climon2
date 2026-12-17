@@ -1,0 +1,392 @@
+//! #1266 (CTL-05, LIM-02): a Ready, Resize, Focus or Set viewing that the
+//! client library refuses because its operations are full goes to the
+//! session once an answer frees room, as the latest one the session still
+//! needs. A relay made from the link code plays the session's client and
+//! its library: it holds every answer until the test gives it, so the test,
+//! and no load, decides when the operations are full.
+
+mod common;
+
+use climon2_core::{native, protocol::TerminalSize};
+use climon2_link::{HubStream, PublicKey, RelayStream, RequestRefused, client, client::Arguments};
+use climon2_monitor::{
+    Action, Clock, Consumer, Drive, Monitor, Presence, SessionAt, Verdict, annotations::Change,
+    toast::Toast,
+};
+use common::{give_up::wait_for, *};
+use std::cell::Cell;
+
+/// A consumer whose window has focus, presenting the selected session and
+/// giving it room as the test sets them.
+struct Presenting {
+    presence: Cell<Presence>,
+    size: Cell<(u16, u16)>,
+}
+
+impl Consumer for Presenting {
+    fn presence(&self) -> Presence {
+        self.presence.get()
+    }
+
+    fn focused(&self) -> bool {
+        true
+    }
+
+    fn highlighted(&self, _: &[climon2_monitor::View]) -> Option<Option<SessionAt>> {
+        None
+    }
+
+    fn size(&self) -> Option<TerminalSize> {
+        let (cols, rows) = self.size.get();
+        Some(TerminalSize { cols, rows })
+    }
+
+    fn fits(&self, _: &Toast) -> bool {
+        true
+    }
+
+    fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
+        false
+    }
+}
+
+/// A monitor, on a clock that stands still, that remembers one relay whose
+/// played client holds its answers.
+struct Held {
+    /// The monitor's home, which must outlive it.
+    _directory: tempfile::TempDir,
+    monitor: Monitor,
+    consumer: Presenting,
+    clock: Manual,
+    relay: TestRelay,
+    remote: SessionAt,
+    /// The monitor's key for the relay.
+    own: PublicKey,
+    served: Served,
+    /// How many requests the test has looked at.
+    seen: usize,
+    /// How many changes of title the session has made.
+    laps: usize,
+}
+
+impl Held {
+    fn new() -> Self {
+        let (directory, root) = home();
+        let relay = TestRelay::answering(Streams::Holding);
+        let (stored, own) = record(&relay, "buildbox");
+        remember(&root, &[stored]);
+        let served = relay.serve(own.public());
+        let monitor = started_with(&root, CONFIG);
+        served.say(session(1, "vim"));
+        Self {
+            _directory: directory,
+            monitor,
+            consumer: Presenting {
+                presence: Cell::new(Presence::Viewed),
+                size: Cell::new((80, 24)),
+            },
+            clock: Manual::new(),
+            remote: SessionAt::remote(relay.identity.public(), id(1)),
+            relay,
+            own: own.public(),
+            served,
+            seen: 0,
+            laps: 0,
+        }
+    }
+
+    /// One round of the consumer: a step, then a painted frame.
+    fn round(&mut self) {
+        self.monitor.step(&self.clock, &self.consumer);
+        self.monitor.frame(self.clock.now(), &self.consumer);
+        self.monitor.painted(&self.consumer);
+    }
+
+    /// Every request the relay has heard, in order.
+    fn heard(&self) -> Vec<client::Request> {
+        let request = |record: climon2_link::HubRecord| match record.record {
+            HubStream::Request(request) => Some(request),
+            _ => None,
+        };
+        self.served
+            .heard()
+            .into_iter()
+            .filter_map(request)
+            .collect()
+    }
+
+    /// Rounds until the relay has heard another request, which is
+    /// `expected` ([`named`]).
+    fn next(&mut self, expected: &str) -> client::Request {
+        let request = wait_for(expected, || {
+            self.round();
+            self.heard().get(self.seen).cloned()
+        });
+        self.seen += 1;
+        assert_eq!(named(&request), expected);
+        request
+    }
+
+    /// The relay's library had no room for `request`.
+    fn refuse(&self, request: &client::Request) {
+        let refused = RequestRefused {
+            request_id: request.id,
+            code: native::FULL,
+            error: client::Error {
+                origin: native::ORIGIN_LIBRARY,
+                code: "queue_full".into(),
+                message: "the request does not fit".into(),
+            },
+        };
+        self.served.send(1, RelayStream::RequestRefused(refused));
+    }
+
+    /// The session accepted `request`, which frees its room.
+    fn accept(&self, request: &client::Request) {
+        for answer in accepting(request, 1) {
+            self.served.send(1, answer);
+        }
+    }
+
+    /// The monitor has applied everything the relay sent before this, and
+    /// the relay has heard nothing new. On each lap the session changes its
+    /// title, and the monitor shows it and grants its credit back. What the
+    /// monitor sent on the first lap goes to its link at the latest with the
+    /// second's commands, so before the third's credit.
+    fn nothing_sent(&mut self) {
+        for _ in 0..3 {
+            self.lap();
+        }
+        let later = self.heard().split_off(self.seen);
+        assert!(later.is_empty(), "sent before an answer: {later:?}");
+    }
+
+    /// One change of title, each longer than the last so that its credit
+    /// is its own.
+    fn lap(&mut self) {
+        self.laps += 1;
+        let title = "t".repeat(self.laps);
+        let titled = client::Data::Title(client::Title {
+            state: native::VALUE,
+            value: title.as_bytes().to_vec(),
+        });
+        let event = RelayStream::Event(client::Event {
+            generation: 1,
+            data: titled,
+        });
+        let credit = u32::try_from(event.length()).unwrap();
+        self.served.send(1, event);
+        wait_for("the title and its credit", || {
+            self.round();
+            let credited = self.served.heard().into_iter().any(
+                |record| matches!(record.record, HubStream::Credit(amount) if amount == credit),
+            );
+            (credited && self.monitor.rows()[0].label == title).then_some(())
+        });
+        self.round();
+    }
+
+    /// Until the restoration is applied, with neither the Resize nor the
+    /// Ready answered: gives both.
+    fn granted(&mut self) -> (client::Request, client::Request) {
+        self.next("Open");
+        self.next("Take control");
+        (self.next("Resize 80x24"), self.next("Ready"))
+    }
+
+    /// [`Held::granted`], then both answered: gives the Focus and the Set
+    /// viewing that follow, unanswered.
+    fn ready(&mut self) -> (client::Request, client::Request) {
+        let (resize, ready) = self.granted();
+        self.accept(&resize);
+        self.accept(&ready);
+        (self.next("Focus 1"), self.next("Viewing 1"))
+    }
+
+    /// [`Held::ready`], then everything answered.
+    fn settled(&mut self) {
+        let (focus, viewing) = self.ready();
+        self.accept(&focus);
+        self.accept(&viewing);
+        self.nothing_sent();
+    }
+
+    /// The relay drops the link and takes the next one.
+    fn relink(&mut self) {
+        let next = self.relay.serve(self.own);
+        std::mem::replace(&mut self.served, next).drop_link();
+        self.served.say(session(1, "vim"));
+        self.seen = 0;
+    }
+
+    /// Leaves, as a monitor whose sessions ended cleanly does.
+    fn leave(mut self) {
+        assert_eq!(leave(&mut self.monitor), Verdict::Clean);
+    }
+
+    fn act(&mut self, action: Action) {
+        self.monitor.act(action, self.clock.now(), &self.consumer);
+    }
+
+    fn typed(&mut self, bytes: &[u8]) {
+        self.act(Action::Drive(Drive::Input(bytes.to_vec())));
+    }
+
+    /// The selected session's error slot.
+    fn error(&self) -> Option<String> {
+        let rows = self.monitor.rows();
+        let session = self.monitor.session(&rows)?;
+        session.error.map(str::to_owned)
+    }
+
+    /// Gives the session `cols` by `rows`.
+    fn resize(&mut self, cols: u16, rows: u16) {
+        self.consumer.size.set((cols, rows));
+        self.act(Action::Drive(Drive::Resize));
+    }
+}
+
+/// A request as `<name> <value>`.
+fn named(request: &client::Request) -> String {
+    match &request.arguments {
+        Arguments::Open(_) => "Open".into(),
+        Arguments::TakeControl(_) => "Take control".into(),
+        Arguments::Ready(_) => "Ready".into(),
+        Arguments::Resize(resize) => {
+            format!(
+                "Resize {}x{}",
+                resize.geometry.columns, resize.geometry.rows
+            )
+        }
+        Arguments::Focus(flag) => format!("Focus {}", flag.value),
+        Arguments::Viewing(flag) => format!("Viewing {}", flag.value),
+        Arguments::Input(input) => format!("Input {}", input.bytes.escape_ascii()),
+        Arguments::SetAnnotations(_) => "Set annotations".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// CTL-05 and LIM-02 (#1266): a Ready that finds the operations full waits
+/// for an answer, and goes again once one frees room.
+#[test]
+fn a_refused_ready_goes_again_once_an_answer_frees_room() {
+    let mut held = Held::new();
+    let (resize, ready) = held.granted();
+    held.refuse(&ready);
+    held.nothing_sent();
+    held.accept(&resize);
+    held.next("Ready");
+    held.nothing_sent();
+    held.leave();
+}
+
+/// FOC-01 and LIM-02 (#1266): so does a Focus.
+#[test]
+fn a_refused_focus_goes_again_once_an_answer_frees_room() {
+    let mut held = Held::new();
+    let (focus, viewing) = held.ready();
+    held.refuse(&focus);
+    held.nothing_sent();
+    held.accept(&viewing);
+    held.next("Focus 1");
+    held.nothing_sent();
+    held.leave();
+}
+
+/// STA-08 and LIM-02 (#1266): so does a Set viewing, here one that says the
+/// session is no longer viewed.
+#[test]
+fn a_refused_set_viewing_goes_again_once_an_answer_frees_room() {
+    let mut held = Held::new();
+    held.settled();
+    held.consumer.presence.set(Presence::Glanced);
+    let focus = held.next("Focus 0");
+    let viewing = held.next("Viewing 0");
+    held.refuse(&viewing);
+    held.nothing_sent();
+    held.accept(&focus);
+    held.next("Viewing 0");
+    held.nothing_sent();
+    held.leave();
+}
+
+/// CTL-05, COM-03 and LIM-02 (#1266): so does a Resize, as the size the
+/// session has by then, never the one refused. Typing refused beside it is
+/// shown as not sent, and does not go again by itself.
+#[test]
+fn a_refused_resize_goes_again_as_the_latest_size_and_typing_never_does() {
+    let mut held = Held::new();
+    held.settled();
+    held.typed(b"a");
+    let input = held.next("Input a");
+    held.resize(100, 30);
+    let resize = held.next("Resize 100x30");
+    held.typed(b"b");
+    let lost = held.next("Input b");
+    held.refuse(&resize);
+    held.refuse(&lost);
+    held.nothing_sent();
+    assert_eq!(
+        held.error().as_deref(),
+        Some(
+            "Input not sent (1 bytes; earlier input was accepted): \
+             queue_full: the request does not fit"
+        )
+    );
+    held.resize(90, 20);
+    held.nothing_sent();
+    held.accept(&input);
+    held.next("Resize 90x20");
+    held.nothing_sent();
+    held.leave();
+}
+
+/// LIM-02 (#1266): the answer to a save of the session's annotations frees
+/// room too.
+#[test]
+fn the_answer_to_a_save_frees_room_for_a_refused_resize() {
+    let mut held = Held::new();
+    held.settled();
+    let change = Change::new(None, Some(None), None).unwrap();
+    held.act(Action::Annotate(held.remote.clone(), change));
+    let save = held.next("Set annotations");
+    held.resize(100, 30);
+    let resize = held.next("Resize 100x30");
+    held.refuse(&resize);
+    held.nothing_sent();
+    held.accept(&save);
+    held.next("Resize 100x30");
+    held.leave();
+}
+
+/// LIM-02 (#1266): with no other request unanswered, no answer is to come
+/// that frees room, so a refused Resize does not wait: it is shown, and that
+/// size does not go again by itself.
+#[test]
+fn a_refusal_with_nothing_unanswered_is_shown_and_does_not_wait() {
+    let mut held = Held::new();
+    held.settled();
+    held.resize(100, 30);
+    let resize = held.next("Resize 100x30");
+    held.refuse(&resize);
+    held.nothing_sent();
+    let why = "queue_full: the request does not fit";
+    assert_eq!(held.error().as_deref(), Some(why));
+    held.resize(90, 20);
+    held.next("Resize 90x20");
+    held.leave();
+}
+
+/// CTL-05 (#1266): nothing goes again that the session no longer needs:
+/// once its link has ended, the next one starts with Open and control.
+#[test]
+fn nothing_refused_goes_again_over_the_next_link() {
+    let mut held = Held::new();
+    let (_, ready) = held.granted();
+    held.refuse(&ready);
+    held.nothing_sent();
+    held.relink();
+    held.granted();
+    held.nothing_sent();
+    held.leave();
+}

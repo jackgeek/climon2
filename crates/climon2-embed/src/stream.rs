@@ -7,13 +7,16 @@
 //! marker (owner decision on #111), sent after each answer, when the
 //! library may have room again, and before any later input, until the
 //! library accepts it.
-use crate::request::{Authority, Paste, Request};
+use crate::{
+    instance::Declined,
+    request::{Authority, Paste, Request},
+};
 
 const START: &[u8] = b"\x1b[200~";
 const END: &[u8] = b"\x1b[201~";
 
 /// Submits one request to the library: accepted, or why not.
-pub type Submit<'a> = dyn FnMut(Request) -> Result<(), String> + 'a;
+pub type Submit<'a> = dyn FnMut(Request) -> Result<(), Declined> + 'a;
 
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct Stream {
@@ -39,7 +42,7 @@ impl Stream {
         request: Request,
         chunk: usize,
         submit: &mut Submit<'_>,
-    ) -> Option<(Request, String)> {
+    ) -> Option<(Request, Declined)> {
         if let Request::Paste(authority, paste) = request {
             return self.paste(authority, paste, chunk, submit);
         }
@@ -51,7 +54,7 @@ impl Stream {
 
     /// Submits what a truncated paste owes its application, if anything;
     /// whatever the library refuses stays owed.
-    pub fn settle(&mut self, chunk: usize, submit: &mut Submit<'_>) -> Result<(), String> {
+    pub fn settle(&mut self, chunk: usize, submit: &mut Submit<'_>) -> Result<(), Declined> {
         let Some((authority, owed)) = self.owed.take() else {
             return Ok(());
         };
@@ -71,7 +74,7 @@ impl Stream {
         paste: Paste,
         chunk: usize,
         submit: &mut Submit<'_>,
-    ) -> Option<(Request, String)> {
+    ) -> Option<(Request, Declined)> {
         if paste.starts {
             let owed = self.owed.take();
             *self = Self {
@@ -99,7 +102,7 @@ impl Stream {
         paste: &Paste,
         chunk: usize,
         submit: &mut Submit<'_>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Declined> {
         let (start, end) = markers(paste);
         counted(
             &mut self.started,
@@ -134,8 +137,8 @@ fn markers(paste: &Paste) -> (&'static [u8], &'static [u8]) {
 fn counted(
     count: &mut usize,
     bytes: &[u8],
-    result: Result<(), (usize, String)>,
-) -> Result<(), String> {
+    result: Result<(), (usize, Declined)>,
+) -> Result<(), Declined> {
     let (accepted, result) = match result {
         Ok(()) => (bytes.len(), Ok(())),
         Err((sent, why)) => (sent, Err(why)),
@@ -145,7 +148,7 @@ fn counted(
 }
 
 /// Any request but a paste: input in chunks, anything else whole.
-fn plain(request: Request, chunk: usize, submit: &mut Submit<'_>) -> Option<(Request, String)> {
+fn plain(request: Request, chunk: usize, submit: &mut Submit<'_>) -> Option<(Request, Declined)> {
     match request {
         Request::Input(authority, bytes) => input(authority, &bytes, chunk, submit)
             .err()
@@ -162,7 +165,7 @@ fn input(
     bytes: &[u8],
     chunk: usize,
     submit: &mut Submit<'_>,
-) -> Result<(), (usize, String)> {
+) -> Result<(), (usize, Declined)> {
     let mut sent = 0;
     for piece in bytes.chunks(chunk) {
         submit(Request::Input(authority, piece.to_vec())).map_err(|why| (sent, why))?;
@@ -181,6 +184,10 @@ mod tests {
         restoration: 3,
     };
 
+    fn full() -> Declined {
+        Declined::full("full".to_owned())
+    }
+
     /// A fake library that accepts `room` more chunks, recording them, and
     /// then refuses every chunk with `full` until given more room.
     struct Library {
@@ -196,9 +203,9 @@ mod tests {
             }
         }
 
-        fn submit(&mut self, request: Request) -> Result<(), String> {
+        fn submit(&mut self, request: Request) -> Result<(), Declined> {
             if self.room == 0 {
-                return Err("full".to_owned());
+                return Err(full());
             }
             self.room -= 1;
             self.accepted.push(request);
@@ -221,11 +228,11 @@ mod tests {
         stream: &mut Stream,
         library: &mut Library,
         request: Request,
-    ) -> Option<(Request, String)> {
+    ) -> Option<(Request, Declined)> {
         stream.submit(request, 4, &mut |request| library.submit(request))
     }
 
-    fn settle(stream: &mut Stream, library: &mut Library) -> Result<(), String> {
+    fn settle(stream: &mut Stream, library: &mut Library) -> Result<(), Declined> {
         stream.settle(4, &mut |request| library.submit(request))
     }
 
@@ -260,15 +267,15 @@ mod tests {
         );
         assert_eq!(
             send(&mut stream, &mut library, input(b"jk")),
-            Some((input(b"jk"), "full".to_owned()))
+            Some((input(b"jk"), full()))
         );
-        let acquire = Some((Request::Acquire, "full".to_owned()));
+        let acquire = Some((Request::Acquire, full()));
         assert_eq!(send(&mut stream, &mut library, Request::Acquire), acquire);
         library.room = 2;
         assert_eq!(send(&mut stream, &mut library, Request::Acquire), None);
         assert_eq!(
             send(&mut stream, &mut library, input(b"lmnopqrs")),
-            Some((input(b"pqrs"), "full".to_owned()))
+            Some((input(b"pqrs"), full()))
         );
         assert_eq!(library.bytes(), b"abcdefghilmno");
     }
@@ -316,19 +323,19 @@ mod tests {
         let truncated = part(true, true, b"abcdefgh", false);
         assert_eq!(
             send(&mut stream, &mut library, truncated.clone()),
-            Some((truncated, "full".to_owned()))
+            Some((truncated, full()))
         );
         assert_eq!(
             send(&mut stream, &mut library, part(true, false, b"ijk", true)),
             None
         );
-        assert_eq!(settle(&mut stream, &mut library), Err("full".to_owned()));
+        assert_eq!(settle(&mut stream, &mut library), Err(full()));
         assert_eq!(
             send(&mut stream, &mut library, input(b"z")),
-            Some((input(b"z"), "full".to_owned()))
+            Some((input(b"z"), full()))
         );
         library.room = 1;
-        assert_eq!(settle(&mut stream, &mut library), Err("full".to_owned()));
+        assert_eq!(settle(&mut stream, &mut library), Err(full()));
         library.room = 1;
         assert_eq!(settle(&mut stream, &mut library), Ok(()));
         assert_eq!(settle(&mut stream, &mut library), Ok(()));
@@ -436,7 +443,7 @@ mod tests {
         let next = part(true, true, b"x", true);
         assert_eq!(
             send(&mut stream, &mut library, next.clone()),
-            Some((next, "full".to_owned()))
+            Some((next, full()))
         );
         assert_eq!(
             send(&mut stream, &mut library, part(true, false, b"y", true)),

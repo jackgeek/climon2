@@ -8,6 +8,7 @@ use crate::{
     registry::{Answer, ClientEvent, Recovery, Report, Termination, Verdict},
     terminal::{Presentation, Request},
 };
+use climon2_embed::instance::Declined;
 
 /// The allocation one report for `id` holds: the report itself, its
 /// session ID, and the text, bytes or input it carries.
@@ -25,7 +26,7 @@ fn carried(event: &ClientEvent) -> usize {
         | ClientEvent::Answer(
             _,
             Answer {
-                verdict: Verdict::Rejected(text) | Verdict::Uncertain(text),
+                verdict: Verdict::Rejected(Declined { why: text, .. }) | Verdict::Uncertain(text),
                 ..
             },
         )
@@ -42,7 +43,8 @@ fn presented(presentation: &Presentation) -> usize {
     match presentation {
         Presentation::Display(bytes) => bytes.capacity(),
         Presentation::Answered(request, answer) => {
-            requested(request) + answer.as_ref().err().map_or(0, String::capacity)
+            let refused = |declined: &Declined| declined.why.capacity();
+            requested(request) + answer.as_ref().err().map_or(0, refused)
         }
         _ => 0,
     }
@@ -110,7 +112,7 @@ mod tests {
             (ClientEvent::Recovery(Recovery::Rejected(text(13))), 13),
             (ClientEvent::Recovery(Recovery::Gone), 0),
             (
-                ClientEvent::Answer(4, answer(Verdict::Rejected(text(15)))),
+                ClientEvent::Answer(4, answer(Verdict::Rejected(text(15).into()))),
                 15,
             ),
             (
@@ -127,7 +129,7 @@ mod tests {
             (
                 ClientEvent::Presentation(Presentation::Answered(
                     Request::Input(held, Vec::with_capacity(17)),
-                    Err(text(19)),
+                    Err(text(19).into()),
                 )),
                 36,
             ),
