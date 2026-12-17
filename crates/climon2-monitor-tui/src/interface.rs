@@ -232,7 +232,7 @@ impl Interface {
     fn shut_down(&mut self, host: &mut Host, hosting: bool) -> io::Result<()> {
         self.monitor.shut_down();
         let mut hosted = Ok(());
-        while let Some(waiting) = self.monitor.waiting(Instant::now()) {
+        while let Some(waiting) = self.monitor.waiting(library::shutdown_now()) {
             hosted = hosted.and_then(|()| self.exiting(host, hosting, waiting));
             self.monitor.waited();
         }

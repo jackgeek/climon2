@@ -21,9 +21,10 @@ impl Monitor {
         });
     }
 
-    /// One round of a shutdown under way, at `now`: how many sessions it
-    /// still waits for, or none once it is over. Its consumer waits a
-    /// moment its own way, then says so ([`Monitor::waited`]).
+    /// One round of a shutdown under way, at `now` on the shutdown's clock
+    /// ([`crate::shutdown_now`]): how many sessions it still waits for, or
+    /// none once it is over. Its consumer waits a moment its own way, then
+    /// says so ([`Monitor::waited`]).
     pub fn waiting(&mut self, now: Instant) -> Option<usize> {
         let discovered = self.discovery.join();
         let leaving = self.leaving.as_mut()?;

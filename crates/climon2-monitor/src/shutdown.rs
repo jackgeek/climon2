@@ -5,8 +5,19 @@
 //! owner thread's join. None stands in for another.
 
 use crate::{machine::SessionAt, relayed};
+use std::time::Instant;
 
 pub(crate) use climon2_embed::instance::{Leave, Terminal};
+
+/// Now, on the clock the shutdown deadline runs on: the system's, or in a
+/// test build the one a packaged scenario moves (#1224). A consumer steps a
+/// shutdown by it ([`crate::Monitor::waiting`]).
+pub fn now() -> Instant {
+    #[cfg(feature = "test-hooks")]
+    return crate::hooks::shutdown_now();
+    #[cfg(not(feature = "test-hooks"))]
+    Instant::now()
+}
 
 /// What is wrong with `terminal`'s Leave, if anything. A relay session
 /// whose link the relay ended on purpose needs no confirmation of its

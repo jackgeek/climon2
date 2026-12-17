@@ -72,7 +72,7 @@ pub use registry::{LOCAL, News, Offer, Recovery, View, truncate};
 pub use relays::{Offers, Paired, RelayView};
 pub use remote::LinkState;
 pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
-pub use shutdown::Verdict;
+pub use shutdown::{Verdict, now as shutdown_now};
 pub use startup::{Startup, baseline, own_session};
 pub use state::SessionState;
 pub use terminal::{Authority, Control};

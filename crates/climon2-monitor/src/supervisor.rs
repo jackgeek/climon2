@@ -408,7 +408,7 @@ impl Supervisor {
     /// is joined. Instances unconfirmed by the deadline are left, never
     /// destroyed, to the fail-stop.
     pub(crate) fn shut_down(&self) -> Instant {
-        let deadline = Instant::now() + self.shutdown;
+        let deadline = shutdown::now() + self.shutdown;
         let _ = self.commands.send(Command::Shutdown(deadline));
         deadline
     }
@@ -752,7 +752,7 @@ impl State {
     fn begin_shutdown(&mut self) {
         self.stopping = true;
         self.internals();
-        self.poll(Some(Instant::now() + TICK));
+        self.poll(Some(shutdown::now() + TICK));
         for instance in self.instances.values_mut() {
             instance.evidence.current = !matches!(instance.phase, Phase::Done);
         }
@@ -766,7 +766,7 @@ impl State {
     /// a stuck one holds exit no longer than one operation may take.
     fn settle_input(&mut self, deadline: Instant) {
         let bound = Duration::from_millis(self.context.limits.operation_ms.into());
-        let deadline = deadline.min(Instant::now() + bound);
+        let deadline = deadline.min(shutdown::now() + bound);
         while self.input_pending() && before(deadline) {
             self.internals();
             self.poll(Some(deadline));
@@ -1758,7 +1758,7 @@ impl State {
         live.rotate_left(start);
         self.turn += 1;
         let now = Instant::now();
-        let round = now + TICK;
+        let round = shutdown::now() + TICK;
         let bound = deadline.map_or(round, |deadline| deadline.min(round));
         for id in live {
             if self.throttled(&id) {
@@ -2110,6 +2110,8 @@ impl State {
     fn shut_down(mut self, deadline: Instant) -> shutdown::Report {
         self.ask_shutdown();
         while !(self.instances.is_empty() && self.loads.is_empty()) && before(deadline) {
+            #[cfg(feature = "test-hooks")]
+            crate::hooks::shutdown_waits();
             self.internals();
             // Asked before the poll too (#462), so an instance `internals`
             // made live is asked before a poll that may run to the
@@ -2202,9 +2204,10 @@ fn rejected(why: String) -> Answer {
     }
 }
 
-/// Whether `deadline` has not passed yet.
+/// Whether `deadline`, on the shutdown's clock ([`shutdown::now`]), has not
+/// passed yet.
 fn before(deadline: Instant) -> bool {
-    deadline.checked_duration_since(Instant::now()).is_some()
+    deadline.checked_duration_since(shutdown::now()).is_some()
 }
 
 /// Whether a lane of `bound` has room beside the `used` slots it holds.
@@ -2276,7 +2279,7 @@ fn waiting(condition: Option<Condition>) -> ClientEvent {
 /// through its last millisecond; rounded up, it ends under a millisecond
 /// past the deadline, well inside the UI's handover grace.
 fn within(deadline: Instant) -> Duration {
-    let left = TICK.min(deadline.saturating_duration_since(Instant::now()));
+    let left = TICK.min(deadline.saturating_duration_since(shutdown::now()));
     u64::try_from(left.as_nanos().div_ceil(1_000_000)).map_or(TICK, Duration::from_millis)
 }
 
