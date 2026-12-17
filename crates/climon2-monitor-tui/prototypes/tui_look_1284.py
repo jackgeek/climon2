@@ -39,7 +39,7 @@ Keys: Left/Right  variant            Tab   focus in / out of the drawer (Ctrl+S)
       c  chrome on/off   t  pretend the host gave no colour reply (no tint)
       + / -  drawer width   h  hide the bar
   E only: a  annotations editor   d  drawer shown/hidden
-          f  highlight: reverse / tint fill   n  name in its colour or plain
+          f  highlight: brightened (24-bit, the default) / reversed   n  name in its colour or plain
       q  quit
 """
 import os
@@ -694,7 +694,12 @@ def drawer_rows(ui, dw, top, bottom, st):
         tw = right - left + 1
         fill = None
         if hl:
-            fill = REV if st["hl"] == "reverse" else (bg_sgr(ui.strong) if ui.strong else REV)
+            # brighten: a lighter background, the characters keep their own
+            # colours; only where 24-bit colour works and the host told us its
+            # colours, else reverse video as today
+            truecolor = os.environ.get("COLORTERM", "") in ("truecolor", "24bit")
+            bright = st["hl"] == "tint" and ui.strong and truecolor
+            fill = bg_sgr(ui.strong) if bright else REV
             for k in range(3):
                 if top <= y + k < bottom:
                     cv.put(1, y + k, " " * (dw - 2), fill)
@@ -824,7 +829,7 @@ def main():
     colours = query_colours()
     st = {"variant": "E", "chrome": True, "notint": False, "sel": 0, "hi": 2,
           "focus": False, "width": None, "bar": True, "ewidth": 27, "ann": True,
-          "drawer": True, "hl": "reverse", "name_colour": True, "machine_in_header": False}
+          "drawer": True, "hl": "tint", "name_colour": True, "machine_in_header": False}
 
     def draw(*_):
         W, H = os.get_terminal_size()
@@ -834,6 +839,9 @@ def main():
         if st["bar"]:
             mode = "chrome on" if st["chrome"] else ("chrome off, tint" if ui.tint else "chrome off, no tint")
             focus = "keys: drawer" if st["focus"] else "keys: session"
+            if st["variant"] == "E":
+                tc = os.environ.get("COLORTERM", "") in ("truecolor", "24bit") and ui.strong
+                focus += " · highlight " + ("brightened" if st["hl"] == "tint" and tc else "reversed")
             v = st["variant"]
             pill = (f" ◀ {v} {VARIANTS[v][0]} ▶  {mode} · {focus} · {dw} cells"
                     f"  ←→ variant  Tab focus  ↑↓ Enter Esc  c t a d f n +- h q ")
