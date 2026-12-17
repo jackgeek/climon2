@@ -113,7 +113,9 @@ Escape returns); hide the bar; quit.
 - The web view's status pills: one shape, `Needs attention` the one solid
   pill, `Running` a quiet green fill, the rest coloured text; a space between
   a label and the frame.
-- The chosen colour's name at the right of the Colour caption's line.
+- The chosen colour's name at the right of the Colour caption's line, with
+  room between them: the Name and Colour column is 24 cells, so
+  `Colour` and `bright magenta` keep a gap of four.
 - The highlight brightened in 24-bit colour, the status pill included,
   reverse video otherwise; shown only while the element has the keys.
 - Every scroll bar (the note field, the sessions list, the palette, the links
