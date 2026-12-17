@@ -566,8 +566,8 @@ function renderTop(){const s=cur(),d=downRelays(),errTxt=s.down?`${s.machine}: $
 function renderStrip(){const s=cur(),d=downRelays(),c=ctlText(s);
   strip.innerHTML=`<span class="lab" data-run="session.annotations">${labelHtml(s)}</span>${stl(s)}${c&&c!='Controlling'?`<span class="dim">${c}</span>`:''}${st.prefix?'<span class="dim">prefix…</span>':''}<span class="stale">${st.asof}</span>${RELAYS.length?`<button class="lk" data-run="links.open" title="Monitor links">${linksMarks()}</button>`:''}<button class="ic" id="kb" title="Keyboard">${ic('keyboard',22)}</button>`}
 // owner, 2026-12-17: Settings is the last button of the key row, at the far right with the other blue buttons.
-// owner, 2026-12-17: the row's order is a choice the user makes in Settings (a web view preference of this paired browser),
-// not a config.toml setting: a web view never changes config.toml. The prototype keeps it in memory.
+// owner, 2026-12-17: the row's order is a choice the user makes in Settings (a web view preference, one set shared by every
+// paired browser), not a config.toml setting: a web view never changes config.toml. The prototype keeps it in memory.
 const KLAB={'sessions.large':ic('navigation',20),Left:ic('left',18),Down:ic('down',18),Up:ic('up',18),Right:ic('right',18),pfx:'^5',
   'web.composer':ic('compose',20),'web.select':ic('copy',20),'web.font-':ic('fontDec',20),'web.font+':ic('fontInc',20),'web.settings':ic('settings',20)};
 const KNAME={'sessions.large':'Sessions and commands',Left:'Left arrow',Down:'Down arrow',Up:'Up arrow',Right:'Right arrow',pfx:'Prefix',
@@ -580,29 +580,33 @@ const kname=v=>KNAME[v]||v,isCmdKey=v=>v.includes('.');
 function buildKeyrow(){keyrow.innerHTML='';
   for(const v of ROW){const isCmd=isCmdKey(v),b=$(`<button class="k ${isCmd?'cmd':''} ${/font|composer|sessions|settings/.test(v)?'keep':''}" data-k="${esc(v)}" title="${esc(kname(v))}">${KLAB[v]||esc(v)}</button>`);
     b.onclick=()=>{if(['Ctrl','Alt','Shift'].includes(v)){st.mods[v]=(st.mods[v]+1)%3;return render()}if(v=='pfx')return press(']',{Ctrl:true});if(isCmd)return run(v);press(v,takeMods());render()};keyrow.append(b)}}
-// the key row's editor, a tab of Settings. Tap a key, then tap where it should go; a key in the row can also be dragged.
+// the key row's editor, a tab of Settings. Tap a key, then tap where it should go; or drag it along the row, into it or out of it.
 const kchip=v=>`<button class="kc ${isCmdKey(v)?'cmd':''} ${v==kpick?'pick':''}" data-act="kr.tap" data-k="${esc(v)}" title="${esc(kname(v))}" aria-label="${esc(kname(v))}" aria-pressed="${v==kpick}">${KLAB[v]||esc(v)}</button>`;
 function keyEdInner(){const more=ROW_MORE.concat(ROW_DEFAULT).filter(v=>!ROW.includes(v)),p=kpick,inRow=p&&ROW.includes(p),i=ROW.indexOf(p),same=ROW.join()==ROW_DEFAULT.join();
-  return `<div class="sub khint">${p?`<b>${esc(kname(p))}</b> is picked. Tap the place in the row where it should go${inRow?', or use the buttons':''}.`:'Tap a key, then tap where it should go. A key in the row can also be dragged.'}</div>
+  return `<div class="sub khint">${p?`<b>${esc(kname(p))}</b> is picked. Tap the place in the row where it should go${inRow?', or use the buttons':''}.`:'Tap a key, then tap where it should go. Or drag it: along the row, into it, or out of it.'}</div>
    <div class="kgrid" id="krow">${ROW.map(kchip).join('')}</div>
    <div class="kbar"><button class="btn" data-act="kr.left" title="Move left" ${inRow&&i>0?'':'disabled'}>${ic('left',16)}</button><button class="btn" data-act="kr.right" title="Move right" ${inRow&&i<ROW.length-1?'':'disabled'}>${ic('right',16)}</button>${p&&!inRow?`<button class="btn" data-act="kr.in">Add to the row</button>`:`<button class="btn" data-act="kr.out" ${inRow&&!ROW_FIXED.includes(p)?'':'disabled'}>Take out of the row</button>`}<span class="sp"></span><button class="btn" data-act="kr.reset" ${same?'disabled':''}>Default row</button></div>
    ${p&&ROW_FIXED.includes(p)?`<div class="sub">${esc(kname(p))} can move, but stays in the row.</div>`:''}
    <div class="ksub">Not in the row</div>
-   <div class="kgrid">${more.map(kchip).join('')||'<span class="sub" style="grid-column:1/-1">Every key is in the row.</span>'}</div>
-   <div class="sub">This is this browser's own row. Other paired browsers keep theirs.${isWide()&&!st.touch?' The row shows on a touch device and in a narrow window.':''}</div>`}
+   <div class="kgrid" id="kmore">${more.map(kchip).join('')||'<span class="sub" style="grid-column:1/-1">Every key is in the row.</span>'}</div>
+   <div class="sub">Every paired browser has this same row.${isWide()&&!st.touch?' The row shows on a touch device and in a narrow window.':''}</div>`}
 const keyEd=()=>`<div class="kred" id="kred">${keyEdInner()}</div>`;
 // only the editor and the row are drawn again, so the sheet stays where it was scrolled to
 function drawKeyEd(){const e=el('kred');if(e){const a=document.activeElement,was=e.contains(a)?sig(a):null;e.innerHTML=keyEdInner();
     if(was){const n=[...e.querySelectorAll('button:not([disabled])')];(n.find(x=>sig(x)==was)||e.querySelector('.kc.pick')||n[0])?.focus()}}
   buildKeyrow();render()}
+// a drag moves a key within the row, from "Not in the row" into the row, or out of the row (owner, 2026-12-17)
 {let d=null;
-  document.addEventListener('pointerdown',e=>{const c=e.target.closest&&e.target.closest('#krow .kc');if(!c||e.button>0)return;d={id:e.pointerId,k:c.dataset.k,x:e.clientX,y:e.clientY,on:false}});
-  document.addEventListener('pointermove',e=>{if(!d||e.pointerId!=d.id)return;const g=el('krow');if(!g){d=null;return}
-    const me=[...g.children].find(x=>x.dataset.k==d.k);if(!me){d=null;return}
-    if(!d.on){if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<8)return;d.on=true;g.querySelectorAll('.pick').forEach(x=>x.classList.remove('pick'));me.classList.add('drag');g.classList.add('dragging')}
-    e.preventDefault();const t=document.elementFromPoint(e.clientX,e.clientY),c=t&&t.closest&&t.closest('#krow .kc');
-    if(c&&c!=me){const a=[...g.children];g.insertBefore(me,a.indexOf(me)<a.indexOf(c)?c.nextSibling:c)}},{passive:false});
-  const end=e=>{if(!d||e.pointerId!=d.id)return;const was=d;d=null;if(!was.on)return;const g=el('krow');if(g)ROW=[...g.children].map(x=>x.dataset.k);
+  document.addEventListener('pointerdown',e=>{const c=e.target.closest&&e.target.closest('#kred .kc');if(!c||e.button>0)return;d={id:e.pointerId,k:c.dataset.k,x:e.clientX,y:e.clientY,on:false}});
+  document.addEventListener('pointermove',e=>{if(!d||e.pointerId!=d.id)return;const ed=el('kred'),row=el('krow'),more=el('kmore');if(!ed||!row||!more){d=null;return}
+    const me=[...ed.querySelectorAll('.kc')].find(x=>x.dataset.k==d.k);if(!me){d=null;return}
+    if(!d.on){if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<8)return;d.on=true;ed.querySelectorAll('.pick').forEach(x=>x.classList.remove('pick'));me.classList.add('drag');ed.classList.add('dragging')}
+    e.preventDefault();const t=document.elementFromPoint(e.clientX,e.clientY),c=t&&t.closest&&t.closest('#kred .kc'),g=c?c.parentNode:t&&t.closest&&t.closest('#krow,#kmore');
+    if(!g||(g==more&&ROW_FIXED.includes(d.k)))return;                       // the two keys that stay in the row do not leave it
+    if(c&&c!=me){const a=[...g.children];g.insertBefore(me,me.parentNode==g&&a.indexOf(me)<a.indexOf(c)?c.nextSibling:c)}
+    else if(!c&&me.parentNode!=g)g.append(me);                              // over a grid's empty part: at its end
+    row.classList.toggle('into',me.parentNode==row);more.classList.toggle('into',me.parentNode==more)},{passive:false});
+  const end=e=>{if(!d||e.pointerId!=d.id)return;const was=d;d=null;if(!was.on)return;const g=el('krow');if(g)ROW=[...g.querySelectorAll('.kc')].map(x=>x.dataset.k);
     kpick=null;kdragged=true;setTimeout(()=>kdragged=false,60);drawKeyEd()};
   document.addEventListener('pointerup',end);document.addEventListener('pointercancel',end)}
 function renderTermExtras(){tw.querySelectorAll('.placeholder,.banner').forEach(e=>e.remove());const s=cur(),b=term.buffer.active;tw.dataset.asof=st.asof;
@@ -717,7 +721,7 @@ else{
   // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, colour:<token for the selected session>, press:<[Shift+|Ctrl+]Key as a key press on the focused element>, type:<text into focused field>
   const steps=(Q.get('do')||'').split(',').filter(Boolean);let n=0;
   const step=()=>{const s=steps[n++];if(!s){if(steps.length){const a=document.activeElement;document.body.dataset.row=[...keyrow.children].map(x=>x.dataset.k).join(' ');document.body.dataset.kbd=a==cap?'up':a.matches&&a.matches('input,textarea')?'up for '+(a.closest('.ov')?'the sheet':'a field'):'down';document.body.dataset.focusNow=a==document.body||a==cap?'session':(a.closest('#side,#top,#drawer')||{id:a.closest('.ov')?'panel':''}).id+' '+(a.dataset.act||'')+' '+(a.dataset.k||a.dataset.id||'')+' '+(a.title||a.dataset.ann||a.dataset.run||a.className||a.tagName)}return}const [k,...r]=s.split(':'),v=r.join(':');
-    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='slw')document.documentElement.style.setProperty('--slw',v);if(k=='pg')pgAct(v);if(k=='sec')act('br.sec',{k:v});if(k=='see'){const x=el(v);if(x)x.scrollIntoView({block:'start'})}if(k=='kr')act('kr.tap',{k:v});if(k=='kract')act('kr.'+v,{});if(k=='drag'){const [f,t]=v.split('>'),q=x=>[...el('krow').children].find(c=>c.dataset.k==x),pe=(n,c)=>{const r=c.getBoundingClientRect();(n=='pointerdown'?c:document).dispatchEvent(new PointerEvent(n,{bubbles:true,cancelable:true,pointerId:7,clientX:r.left+r.width/2,clientY:r.top+r.height/2}))};q(f).scrollIntoView({block:'center'});pe('pointerdown',q(f));pe('pointermove',q(t));pe('pointermove',q(f));pe('pointerup',q(f))}if(k=='kb')el('kb').click();if(k=='k')keyrow.querySelector(`[data-k="${v}"]`).click();if(k=='close')closeOv();if(k=='rowend'){keyrow.scrollLeft=1e5;const l=keyrow.lastElementChild.getBoundingClientRect(),r=keyrow.getBoundingClientRect();keyrow.dataset.m=[keyrow.scrollWidth,keyrow.clientWidth,Math.round(keyrow.scrollLeft),Math.round(l.right),Math.round(r.right),innerWidth].join('/')}if(k=='press'){const p=v.split('+'),key=p.pop();(document.activeElement||document.body).dispatchEvent(new KeyboardEvent('keydown',{key:({Esc:'Escape',Up:'ArrowUp',Down:'ArrowDown',Left:'ArrowLeft',Right:'ArrowRight'})[key]||key,bubbles:true,cancelable:true,shiftKey:p.includes('Shift'),ctrlKey:p.includes('Ctrl'),altKey:p.includes('Alt')}))}if(k=='colour')act('ann.colour',{i:String(st.sel),c:v});
+    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='slw')document.documentElement.style.setProperty('--slw',v);if(k=='pg')pgAct(v);if(k=='sec')act('br.sec',{k:v});if(k=='see'){const x=el(v);if(x)x.scrollIntoView({block:'start'})}if(k=='kr')act('kr.tap',{k:v});if(k=='kract')act('kr.'+v,{});if(k=='drag'){const [f,t]=v.split('>'),q=x=>[...el('kred').querySelectorAll('.kc')].find(c=>c.dataset.k==x),pe=(n,c)=>{const r=c.getBoundingClientRect();(n=='pointerdown'?c:document).dispatchEvent(new PointerEvent(n,{bubbles:true,cancelable:true,pointerId:7,clientX:r.left+r.width/2,clientY:r.top+r.height/2}))};q(f).scrollIntoView({block:'center'});pe('pointerdown',q(f));pe('pointermove',q(t));pe('pointermove',q(f));pe('pointerup',q(f))}if(k=='kb')el('kb').click();if(k=='k')keyrow.querySelector(`[data-k="${v}"]`).click();if(k=='close')closeOv();if(k=='rowend'){keyrow.scrollLeft=1e5;const l=keyrow.lastElementChild.getBoundingClientRect(),r=keyrow.getBoundingClientRect();keyrow.dataset.m=[keyrow.scrollWidth,keyrow.clientWidth,Math.round(keyrow.scrollLeft),Math.round(l.right),Math.round(r.right),innerWidth].join('/')}if(k=='press'){const p=v.split('+'),key=p.pop();(document.activeElement||document.body).dispatchEvent(new KeyboardEvent('keydown',{key:({Esc:'Escape',Up:'ArrowUp',Down:'ArrowDown',Left:'ArrowLeft',Right:'ArrowRight'})[key]||key,bubbles:true,cancelable:true,shiftKey:p.includes('Shift'),ctrlKey:p.includes('Ctrl'),altKey:p.includes('Alt')}))}if(k=='colour')act('ann.colour',{i:String(st.sel),c:v});
     if(k=='type'){const f=document.activeElement;if(f&&'value' in f){f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}))}}
     if(k=='scenes')el('scb').click();setTimeout(step,200)};
   setTimeout(step,300);

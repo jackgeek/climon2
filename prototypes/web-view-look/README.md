@@ -103,7 +103,8 @@ the row's order.
 ## The key row's editor
 
 Settings has a **Key row** tab (a section of the sheet on a phone). Tap a key,
-then tap where it should go, or drag a key of the row. The buttons move the
+then tap where it should go, or drag it: along the row, into it from "Not in
+the row", or out of it. The buttons move the
 picked key one place, take it out of the row or add it. The sessions button and
 Settings can move but stay in the row. The prototype keeps the row in memory:
 a reload brings the default back.

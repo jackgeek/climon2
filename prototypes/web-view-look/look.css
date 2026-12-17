@@ -574,10 +574,12 @@ body.phone .tabs .x:hover{background:var(--hair);color:var(--fg)}
 .kgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:6px;margin:8px 0 10px}
 .kc{height:44px;padding:0;border-radius:var(--r);background:var(--surf3);color:var(--fg);font:500 13px var(--mono);display:grid;place-items:center;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .kc.cmd{background:#1f3550;color:#cfe4ff}
-#krow .kc{touch-action:none;cursor:grab}
+.kred .kc{touch-action:none;cursor:grab}
 .kc.pick{outline:2px solid var(--fg);outline-offset:1px;background:var(--brandbg);color:#fff}
 .kc.drag{outline:2px solid var(--fg);outline-offset:1px;background:var(--brandbg);color:#fff;transform:scale(1.1);z-index:1;box-shadow:0 6px 16px #000a;cursor:grabbing}
-.kgrid.dragging .kc:not(.drag){opacity:.75}
+.kred.dragging .kc:not(.drag){opacity:.75}
+.kred.dragging .kgrid{border-radius:var(--r);outline:1px dashed var(--line);outline-offset:4px}.kred.dragging .kgrid.into{outline:1px solid var(--brand)}
+#kmore{min-height:44px}
 .kbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .kbar .btn{min-height:40px;min-width:44px;display:inline-grid;place-items:center;grid-auto-flow:column}
 .kbar .btn[disabled]{opacity:.35;pointer-events:none}
