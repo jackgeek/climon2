@@ -246,8 +246,8 @@ Prefix+j: moving to the connected session whose pending attention changed most r
 _Avoid_: Next toast, notification target
 
 **Clipboard copy**:
-Text a session's command asked to put on the clipboard, which the session reports to its monitors by value instead of setting any clipboard; a monitor holds each session's last copy and writes it to the user's clipboard only when the user presses its consent key.
-_Avoid_: Clipboard sync, paste buffer, OSC 52 forwarding, clipboard pass-through
+Text a session's command asked to put on the clipboard, which the session daemon holds instead of setting any clipboard; monitors are told that it changed and how large it is, never its content, and a monitor fetches it to the user's clipboard only when the user runs its copy command.
+_Avoid_: Clipboard sync, clipboard offer, paste buffer, OSC 52 forwarding, clipboard pass-through
 
 **Host attention**:
 Whether any connected session needs attention, which a monitor reports to its host as its own program status, never by forwarding a session's.
