@@ -125,12 +125,22 @@ def pill(label):
     return f" {label} "
 
 
-def pill_sgr(label, ui):
+def pill_sgr(label, ui, bright=False):
+    """A status pill; bright: on the brightened highlight, brightened too."""
     c, kind = WEB_STATE[label]
+    fg, bg = ui.colours if ui.colours else (None, None)
     if kind == "solid":
+        if bright and c in PALETTE:
+            fill = mix((fg, PALETTE[c]), 0.22)
+            return "1;38;2;%d;%d;%d;" % bg + bg_sgr(fill)
         return sgr(c, bold=True, inverted=True)
     if kind == "quiet" and ui.colours and c in PALETTE:
-        return sgr(c) + ";" + bg_sgr(mix((PALETTE[c], ui.colours[1]), 0.30))
+        quiet = mix((PALETTE[c], bg), 0.30)
+        if bright:
+            quiet = mix((fg, quiet), 0.22)
+        return sgr(c) + ";" + bg_sgr(quiet)
+    if bright:
+        return sgr(c) + ";" + bg_sgr(ui.strong)
     return sgr(c)
 
 
@@ -228,7 +238,7 @@ def cut(text, w):
 # ---------------------------------------------------------------- terminal colours (for the tint)
 def query_colours():
     fd = sys.stdin.fileno()
-    os.write(sys.stdout.fileno(), b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;2;?\x1b\\\x1b[c")
+    os.write(sys.stdout.fileno(), b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\\x1b]4;2;?\x1b\\\x1b]4;3;?\x1b\\\x1b[c")
     buf = b""
     while True:
         r, _, _ = select.select([fd], [], [], 1.0)
@@ -243,9 +253,9 @@ def query_colours():
         for h in m.groups()[1:]:
             chans.append(round(int(h, 16) * 255 / (16 ** len(h) - 1)))
         found[m.group(1)] = tuple(chans)
-    m = re.search(rb"\x1b\]4;2;rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)", buf)
-    if m:
-        PALETTE["green"] = tuple(round(int(h, 16) * 255 / (16 ** len(h) - 1)) for h in m.groups())
+    for m in re.finditer(rb"\x1b\]4;([23]);rgb:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)", buf):
+        name = {b"2": "green", b"3": "yellow"}[m.group(1)]
+        PALETTE[name] = tuple(round(int(h, 16) * 255 / (16 ** len(h) - 1)) for h in m.groups()[1:])
     if b"10" in found and b"11" in found:
         return found[b"10"], found[b"11"]
     return None
@@ -711,7 +721,7 @@ def drawer_rows(ui, dw, top, bottom, st):
         # line 1: name (or title) and the status at the right
         if top <= y < bottom:
             cv.put(left, y, cut(first, tw - lw - 1), first_style + hx)
-            cv.put(right - lw + 1, y, lab, pill_sgr(s["status"], ui))
+            cv.put(right - lw + 1, y, lab, pill_sgr(s["status"], ui, bright=bool(fill) and fill != REV))
         # line 3: the title (named sessions) and the machine at the right
         if top <= y + 2 < bottom:
             machine = s["machine"] or ""
