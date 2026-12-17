@@ -88,6 +88,12 @@ setting, off unless set; its name is for the configuration ticket. Add
 `?sessions=<n>` adds made-up sessions up to `n` in all (200 at most), to try a
 long list. Scenes has the choices 7, 25 and 60.
 
+## Another prefix
+
+`?prefix=<key>` tries another prefix, for example `?prefix=Ctrl%2BA`,
+`?prefix=Ctrl%2BSpace` or `?prefix=Ctrl%2B^`. The key row's prefix button and
+every place that names the prefix follow it.
+
 ## Scripted checks
 
 `?do=` runs steps after load, separated by commas, for screenshots and

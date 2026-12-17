@@ -129,13 +129,17 @@ function bytes(k,m){
   let c=k;if(m.Ctrl)c=String.fromCharCode(k.toUpperCase().charCodeAt(0)&31);return (m.Alt?E:'')+c}
 const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.large','Alt+Down':'sessions.next','Alt+Up':'sessions.previous','Ctrl+Y':'clipboard.copy'};
 const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',H:'drawers.toggle','?':'keys.list',L:'links.open',Tab:'focus.next','Shift+Tab':'focus.previous'};
-const PFX='Ctrl+]';
 const keyId=(k,m)=>(m.Ctrl?'Ctrl+':'')+(m.Alt?'Alt+':'')+(k.length==1?k.toUpperCase():k);
-function keysFor(id){const d=Object.keys(DIRECT).filter(k=>DIRECT[k]==id),p=Object.keys(PREFIX).filter(k=>PREFIX[k]==id).map(k=>PFX+' then '+k);
+// PROTOTYPE: ?prefix=<key> tries another prefix (client.escape_prefix): Ctrl+A to Ctrl+Z, Ctrl+[, Ctrl+\, Ctrl+], Ctrl+^, Ctrl+_ or
+// Ctrl+Space. The monitor shows Ctrl+] as Ctrl+5, Ctrl+^ as Ctrl+6 and Ctrl+_ as Ctrl+7 (keys.md, "Showing the prefix"); the key
+// row's button says the same in the short form: ^ and the key.
+const PKEY=(()=>{const p=(Q.get('prefix')||']').replace(/^ctrl[+ ]/i,''),k={'5':']','6':'^','7':'_',space:' '}[p.toLowerCase()]||p;return /^([A-Za-z]|[\]\[\\^_ ])$/.test(k)?k.toUpperCase():']'})();
+const PFX=keyId(PKEY,{Ctrl:true}),PSHOW={']':'5','^':'6','_':'7',' ':'Space'}[PKEY]||PKEY,PFXSHOW='Ctrl+'+PSHOW,PFXLAB='^'+PSHOW;
+function keysFor(id){const d=Object.keys(DIRECT).filter(k=>DIRECT[k]==id),p=Object.keys(PREFIX).filter(k=>PREFIX[k]==id).map(k=>PFXSHOW+' then '+k);
   if(id=='session.take_control')return 'T';if(id.startsWith('links.')&&id!='links.open')return {pair:'P',edit:'E',disconnect:'D',reconnect:'R',forget:'Delete'}[id.slice(6)]+' in the dialog';
-  return (st.mode=='Direct'?d.concat(p):p.concat(d.map(k=>PFX+' then '+k)))[0]||''}
+  return (st.mode=='Direct'?d.concat(p):p.concat(d.map(k=>PFXSHOW+' then '+k)))[0]||''}
 function press(k,m){m=m||{};const id=keyId(k,m);
-  if(st.prefix){st.prefix=false;if(id==PFX)return sendBytes('\x1d');if(PREFIX[id])return run(PREFIX[id]);
+  if(st.prefix){st.prefix=false;if(id==PFX)return sendBytes(bytes(PKEY,{Ctrl:true}));if(PREFIX[id])return run(PREFIX[id]);
     if(DIRECT[id])return st.mode=='Direct'?sendBytes(bytes(k,m)):run(DIRECT[id]);return sendBytes('\x1d'+bytes(k,m))}
   if(id==PFX){st.prefix=true;return render()}
   if(st.mode=='Direct'&&DIRECT[id])return run(DIRECT[id]);
@@ -324,7 +328,7 @@ const BUILD={
    (x,hi,i)=>`<div class="it ${hi?'hi':''}" data-i="${i}" style="--rc:${x.s.colour?colVar(x.s.colour):'var(--fg)'};border-left:3px solid ${x.i==st.sel?colVar(x.s.colour||'magenta'):'transparent'}">${w?`<span class="cn">${x.s.name?`<bdi style="color:${labVar(x.s.colour)}">${esc(x.s.name)}</bdi>`:''}</span><span class="ct"><bdi>${esc(x.s.title)}</bdi></span><span class="cm">${badge(x.s.machine)}</span><span class="cs">${stl(x.s)}</span>`:`<span class="sl" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${stl(x.s)} &nbsp;${labelHtml(x.s)}</span><button class="kk" data-more style="padding:4px 10px">${ic('more',20)}</button>`}</div>`,
    (x,ev)=>{if(ev.target&&ev.target.dataset&&'more' in ev.target.dataset){closeOv(true);return openAnn(x.i)}switchTo(x.i)},
    (x,e)=>{const p=e.querySelector('.pane');if(p)p.innerHTML=`<b style="color:${labVar(x.s.colour)}">${x.s.name?esc(x.s.name):'<i>Unnamed</i>'}</b>\n\n${x.s.note?esc(x.s.note):'<i>No note</i>'}`})},
- keys(){return wrap(`${hubTabs('keys')}<h3>Key bindings<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="mline" style="color:inherit">${st.touch?'View only on a touch device.':'Browser keys · prefix '+PFX+'. (Changing a key is in the #916 prototype.)'}</div><div class="list">${CMDS.filter(c=>!c[0].startsWith('web.')).map(c=>`<div class="it"><span>${esc(c[1])}</span><span class="kk">${esc(keysFor(c[0])||'—')}</span></div>`).join('')}</div>`)},
+ keys(){return wrap(`${hubTabs('keys')}<h3>Key bindings<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="mline" style="color:inherit">${st.touch?'View only on a touch device.':'Browser keys · prefix '+PFXSHOW+'. (Changing a key is in the #916 prototype.)'}</div><div class="list">${CMDS.filter(c=>!c[0].startsWith('web.')).map(c=>`<div class="it"><span>${esc(c[1])}</span><span class="kk">${esc(keysFor(c[0])||'—')}</span></div>`).join('')}</div>`)},
  ann(o){const s=S[o.i];return wrap(`<h3><span class="dim">annotations</span> <span style="color:${labVar(s.colour)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${labelHtml(s)}</span><button class="x" data-act="ov.close" title="Close">${ic('dismiss',16)}</button></h3>${annForm(o.i)}`)},
  composer(o){const e=wrap(`<h3>Compose<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><textarea class="fill" data-focus="always" data-f="text" placeholder="Text to insert, without a trailing Enter" autocomplete="off" spellcheck="false">${esc(st.draft||'')}</textarea>
    ${lost()?'<div class="mline">Not connected. The text is kept; Insert works again once connected.</div>':''}
@@ -586,9 +590,9 @@ function renderStrip(){const s=cur(),d=downRelays(),c=ctlText(s);
 // owner, 2026-12-17: Settings is the last button of the key row, at the far right with the other blue buttons.
 // owner, 2026-12-17: the row's order is a choice the user makes in Settings (a web view preference, one set shared by every
 // paired browser), not a config.toml setting: a web view never changes config.toml. The prototype keeps it in memory.
-const KLAB={'sessions.large':ic('navigation',20),Left:ic('left',18),Down:ic('down',18),Up:ic('up',18),Right:ic('right',18),pfx:'^5',
+const KLAB={'sessions.large':ic('navigation',20),Left:ic('left',18),Down:ic('down',18),Up:ic('up',18),Right:ic('right',18),pfx:esc(PFXLAB),
   'web.composer':ic('compose',20),'web.select':ic('copy',20),'web.font-':ic('fontDec',20),'web.font+':ic('fontInc',20),'web.settings':ic('settings',20)};
-const KNAME={'sessions.large':'Sessions and commands',Left:'Left arrow',Down:'Down arrow',Up:'Up arrow',Right:'Right arrow',pfx:'Prefix',
+const KNAME={'sessions.large':'Sessions and commands',Left:'Left arrow',Down:'Down arrow',Up:'Up arrow',Right:'Right arrow',pfx:'Prefix ('+PFXSHOW+')',
   'web.composer':'Compose','web.select':'Select and copy','web.font-':'Smaller font','web.font+':'Larger font','web.settings':'Settings'};
 const ROW_DEFAULT=['sessions.large','Esc','Tab','Ctrl','Alt','Shift','Left','Down','Up','Right','PgUp','PgDn','Home','End','Del','pfx','web.composer','web.select','web.font-','web.font+','web.settings'];
 const ROW_MORE=['F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12','|','/','-','~',':'];
@@ -597,7 +601,7 @@ let ROW=[...ROW_DEFAULT],kpick=null,kdragged=false;
 const kname=v=>KNAME[v]||v,isCmdKey=v=>v.includes('.');
 function buildKeyrow(){keyrow.innerHTML='';
   for(const v of ROW){const isCmd=isCmdKey(v),b=$(`<button class="k ${isCmd?'cmd':''} ${/font|composer|sessions|settings/.test(v)?'keep':''}" data-k="${esc(v)}" title="${esc(kname(v))}">${KLAB[v]||esc(v)}</button>`);
-    b.onclick=()=>{if(['Ctrl','Alt','Shift'].includes(v)){st.mods[v]=(st.mods[v]+1)%3;return render()}if(v=='pfx')return press(']',{Ctrl:true});if(isCmd)return run(v);press(v,takeMods());render()};keyrow.append(b)}}
+    b.onclick=()=>{if(['Ctrl','Alt','Shift'].includes(v)){st.mods[v]=(st.mods[v]+1)%3;return render()}if(v=='pfx')return press(PKEY,{Ctrl:true});if(isCmd)return run(v);press(v,takeMods());render()};keyrow.append(b)}}
 // the key row's editor, a tab of Settings. Tap a key, then tap where it should go; or drag it along the row, into it or out of it.
 const kchip=v=>`<button class="kc ${isCmdKey(v)?'cmd':''} ${v==kpick?'pick':''}" data-act="kr.tap" data-k="${esc(v)}" title="${esc(kname(v))}" aria-label="${esc(kname(v))}" aria-pressed="${v==kpick}">${KLAB[v]||esc(v)}</button>`;
 function keyEdInner(){const more=ROW_MORE.concat(ROW_DEFAULT).filter(v=>!ROW.includes(v)),p=kpick,inRow=p&&ROW.includes(p),i=ROW.indexOf(p),same=ROW.join()==ROW_DEFAULT.join();
