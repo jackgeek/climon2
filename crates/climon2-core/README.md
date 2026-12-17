@@ -423,6 +423,8 @@ Integration tests call only these public boundaries:
 | #74 monitor executable home and the CLI's own-version monitor | `issue74_monitor_resolves_the_same_layout_as_the_cli` |
 | #84 executable home: absolute and canonical by type; each version's client library in that version's folder | `issue84_executable_home_is_absolute_and_names_each_versions_client_library` |
 | #105, #849 home layout: `monitor-preferences.toml` at the climon2 home's root | `issue105_the_monitor_preference_file_is_in_the_climon2_home` |
+| #974 the preferences registry: every field ever added is kept with its type and at least its values, live or retired, and never reused; defaults and replacements exist; the table in the saved files specification is generated from it | `tests/preferences_registry.rs` |
+| #974 one value of any TOML file changed or added, every other byte kept | `put_changes_or_adds_one_value_of_any_file`, `put_refuses_what_is_not_one_value` (`tests/config_edit.rs`) |
 | #74 `monitor`/`m` take no arguments and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_take_no_arguments_and_mon_is_gone` |
 | commands and verbs: full name or explicit shortcut, never a prefix; shortcuts distinct at each level | `tests/cli_names.rs` |
 | #287 shortcuts are pure synonyms, unique and named in help; `-h` alone is help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |

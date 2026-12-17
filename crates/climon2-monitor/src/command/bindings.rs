@@ -15,10 +15,10 @@ use crate::saved;
 use climon2_core::{
     config::tui::KeySettings,
     keys::{Code, ControlKey, KeyError, TakeControlKey},
-    layout::{HomeLayout, KEYBINDINGS},
+    layout::HomeLayout,
 };
 use std::{
-    fmt, fs, io,
+    fmt, io,
     path::{Path, PathBuf},
 };
 use toml_edit::{Array, DocumentMut, Item, Table, Value};
@@ -275,25 +275,7 @@ fn replace(table: &mut Table, field: &str, mut value: Value) {
 /// The file as a TOML document with a valid version; `None` when there is
 /// no file.
 fn document(path: &Path) -> Result<Option<DocumentMut>, String> {
-    match fs::read(path) {
-        Ok(bytes) => parsed(&bytes).map(Some),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("cannot read {KEYBINDINGS}: {error}")),
-    }
-}
-
-/// `bytes` as a document, if they are TOML with a whole-number `version`
-/// of at least 1.
-fn parsed(bytes: &[u8]) -> Result<DocumentMut, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "not TOML: invalid UTF-8".to_owned())?;
-    let document = text
-        .parse::<DocumentMut>()
-        .map_err(|error| format!("not TOML: {}", error.message().trim_end()))?;
-    let version = document.get("version").and_then(Item::as_integer);
-    match version {
-        Some(version) if version >= 1 => Ok(document),
-        _ => Err("version is missing or not a whole number of at least 1".to_owned()),
-    }
+    Ok(saved::read(path)?.map(|saved| saved.document))
 }
 
 /// The entries `document` saves that hold, in its order, with the first

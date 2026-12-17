@@ -18,6 +18,10 @@
 //! table or under a new header, and with no file the text of a new one is
 //! returned. A table the file writes with dotted keys or inline is not
 //! added to.
+//!
+//! [`put`] makes the same edit to any other TOML file climon2 saves, as the
+//! monitor's preferences file is (#974), with none of `config.toml`'s
+//! checks.
 mod add;
 mod splice;
 mod target;
@@ -79,6 +83,23 @@ pub fn apply(request: &Request<'_>, text: Option<&[u8]>) -> Result<Outcome, Stri
         exists,
     };
     edit.made(&before)
+}
+
+/// `source`, the text of a TOML file, with the value at `keys` now
+/// `value`, a TOML literal, and every other byte as it was. A value the
+/// file does not hold goes on a line of its own, where `c2 config set`
+/// would add it. `None` when `source` is not TOML, `value` is not one
+/// value, or `keys` name a table there.
+pub fn put(source: &str, keys: &[&str], value: &str) -> Option<String> {
+    let before: Table = source.parse().ok()?;
+    let value = target::literal(value)?;
+    let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+    let text = match splice::lookup(&before, &keys) {
+        Some(_) => splice::locate(source, &keys)
+            .map(|place| splice::replaced(source, &place, &value.to_string())),
+        None => Some(Line::new(&keys, &value).added(source)),
+    };
+    text.filter(|text| splice::check(&before, text, &keys, Some(&value)).is_some())
 }
 
 /// The value `request` sets, or `None` when it removes the setting.

@@ -1479,16 +1479,18 @@ fn an_unreadable_or_malformed_preference_file_is_a_notice_toast() {
 /// SET-07 (Monitor, Fault, #859: a temporary file or a preferences file
 /// that cannot be written): a save that fails is a notice toast and logged;
 /// the choice holds for the run but nothing is left behind, and once a save
-/// succeeds a broken file is replaced by a new one. First a directory
-/// occupies the monitor's temporary file, so the save cannot create it;
-/// then a directory in place of the preference file, which is unreadable
-/// and cannot be replaced, so the temporary file the save wrote is removed
+/// succeeds a broken file is replaced by a new one and kept beside it as a
+/// backup (SET-06, #974). First a directory occupies the monitor's temporary
+/// file, so the save cannot create it; then a directory in place of the
+/// preference file, which is unreadable and cannot be kept as a backup, so
+/// it is not replaced and the temporary file the save wrote is removed
 /// again.
 #[test]
 fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
     let package = Package::new();
     fs::write(config_file(&package), QUIET).unwrap();
-    fs::write(preferences_file(&package), "first_run_hint_shown = true\n").unwrap();
+    let broken = "first_run_hint_shown = true\n";
+    fs::write(preferences_file(&package), broken).unwrap();
     let mut terminal = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     notice_shown(&terminal, "Monitor preferences: version is missing");
     let temporary = temporary_file(&package);
@@ -1507,16 +1509,25 @@ fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
     file_says(&package, &saved_mode("direct"));
     terminal.send(b"\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
+    let backup = "monitor-preferences.toml.1.bak";
+    let kept = package.isolation.climon2_home().join(backup);
+    assert_eq!(fs::read_to_string(kept).unwrap(), broken);
 
     fs::remove_file(preferences_file(&package)).unwrap();
     fs::create_dir(preferences_file(&package)).unwrap();
     let mut replaced = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     notice_shown(&replaced, "Monitor preferences: cannot read");
     replaced.send(b"\x1d2").unwrap();
-    notice_shown(&replaced, "Could not save preferences: Is a directory");
+    notice_shown(&replaced, "Could not save preferences: cannot keep a");
     assert_eq!(
         home_entries(&package),
-        ["config.toml", "logs", "monitor-preferences.toml", "owner"]
+        [
+            "config.toml",
+            "logs",
+            "monitor-preferences.toml",
+            backup,
+            "owner"
+        ]
     );
     replaced.send(b"\x1dx").unwrap();
     assert_released(&package, &mut replaced, 0);
