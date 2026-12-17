@@ -138,6 +138,9 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     hub.assert_clean();
 }
 
+/// How often a stand-in that waits on something outside the link looks.
+const POLL: Duration = Duration::from_millis(50);
+
 /// A hub monitor stand-in's byte stream: one loopback connection, and its
 /// clock.
 /// While it is held, the stand-in reads nothing: from when the stream
@@ -147,6 +150,8 @@ struct Dialled<'a> {
     started: Instant,
     opened: &'a Cell<bool>,
     released: Option<Box<dyn FnMut() -> bool + 'a>>,
+    /// The longest one wait for bytes lasts.
+    longest: Duration,
 }
 
 impl<'a> Dialled<'a> {
@@ -160,6 +165,16 @@ impl<'a> Dialled<'a> {
             started: Instant::now(),
             opened,
             released,
+            longest: Duration::MAX,
+        }
+    }
+
+    /// Waits no longer than a poll for bytes, so the stand-in sees promptly
+    /// what changes outside the link.
+    fn polling(self) -> Self {
+        Self {
+            longest: POLL,
+            ..self
         }
     }
 
@@ -191,8 +206,8 @@ impl Carrier for Dialled<'_> {
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         let wait = wait
-            .unwrap_or(Duration::from_millis(50))
-            .max(Duration::from_millis(1));
+            .unwrap_or(POLL)
+            .clamp(Duration::from_millis(1), self.longest);
         if self.held() {
             thread::sleep(wait.min(Duration::from_millis(5)));
             return Err(io::Error::new(io::ErrorKind::TimedOut, "not read yet"));
@@ -530,7 +545,11 @@ impl Typist {
     /// the answers.
     fn run(mut self, mut end: HubEnd, stream: TcpStream, count: usize) -> Vec<(u64, u32)> {
         let opened = Cell::new(false);
-        let mut wire = Dialled::new(stream, &opened, None);
+        // The flood ends seconds before the link's next keepalive would
+        // wake the stand-in, and the session daemon loses a reader that
+        // takes nothing for five seconds: the stand-in looks for the flood's
+        // end at every poll, not only when the link says something.
+        let mut wire = Dialled::new(stream, &opened, None).polling();
         let between = |end: &mut HubEnd| {
             let records = end.records();
             let mut credit: u32 = records.iter().map(|record| self.hear(end, record)).sum();
