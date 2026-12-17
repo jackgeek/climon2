@@ -21,9 +21,7 @@ const ANNOTATIONS: u64 = 16;
 const NAME: u64 = 1;
 const COLOR: u64 = 2;
 const NOTE: u64 = 4;
-const BLACK: u64 = 1;
 const CYAN: u64 = 7;
-const BRIGHT_BLACK: u64 = 9;
 const BRIGHT_WHITE: u64 = 16;
 /// What the fake daemon advertises: its title and annotations families.
 const ADVERTISED: [&str; 8] = [
@@ -269,12 +267,13 @@ fn installed_library_maps_every_colour_to_its_token() {
     package.assert_clean();
 }
 
-/// #1210 Library (a real daemon): a session coloured black and then bright
-/// black reports each as its `CM1_COLOR_*` value, before the success of the
-/// Set that chose it, and an instance opened afterwards gets the last one as
-/// the session's initial annotations.
+/// #1210 Library (a real daemon): a session given each of the sixteen
+/// colours in turn, black and bright black among them, reports each as its
+/// `CM1_COLOR_*` value, before the success of the Set that chose it, and an
+/// instance opened afterwards gets the last one as the session's initial
+/// annotations.
 #[test]
-fn installed_library_sets_black_and_bright_black_on_a_real_daemon() {
+fn installed_library_sets_every_colour_on_a_real_daemon() {
     let package = Package::new();
     let root = root(&package);
     let session = Session::detached(&package, &root);
@@ -309,8 +308,7 @@ fn installed_library_sets_black_and_bright_black_on_a_real_daemon() {
     };
     let steps = [
         opening("first", 1).to_vec(),
-        paint(2, BLACK).to_vec(),
-        paint(3, BRIGHT_BLACK).to_vec(),
+        (1..=16).flat_map(|color| paint(color + 1, color)).collect(),
         opening("second", 2).to_vec(),
         leaving("first").to_vec(),
         leaving("second").to_vec(),
@@ -325,7 +323,8 @@ fn installed_library_sets_black_and_bright_black_on_a_real_daemon() {
         annotations(&records("first opened")),
         [native(0, None, None)]
     );
-    for (id, color) in [(2, BLACK), (3, BRIGHT_BLACK)] {
+    for color in 1..=16 {
+        let id = color + 1;
         let records = records(&format!("set {id}"));
         assert_eq!(records.len(), 2, "{records:#?}");
         assert_eq!(annotations(&records[..1]), [native(color, None, None)]);
@@ -335,7 +334,7 @@ fn installed_library_sets_black_and_bright_black_on_a_real_daemon() {
     let opened = records("second opened");
     let initial = opened.last().unwrap();
     assert_header(initial, ANNOTATIONS, 2);
-    assert_eq!(initial["annotations"], native(BRIGHT_BLACK, None, None));
+    assert_eq!(initial["annotations"], native(BRIGHT_WHITE, None, None));
     for (generation, instance) in [(1, "first"), (2, "second")] {
         let (_, terminal) = finished(labelled(&report, &steps, &format!("{instance} ended")));
         assert_left(terminal, generation);
