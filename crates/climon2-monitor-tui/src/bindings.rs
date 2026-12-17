@@ -974,4 +974,34 @@ pub(crate) mod tests {
         let palette = Command::by_id("palette").unwrap();
         assert_eq!(screen.keymap().keys(palette).len(), 1);
     }
+
+    /// SET-08 (#975): `R` on a command whose entry is ignored, its keys the
+    /// defaults already, removes the entry, and so does `Shift+R`; neither
+    /// has anything to say, and the next start has no problem to show.
+    #[test]
+    fn set08_an_ignored_entry_can_be_reset() {
+        let one: &[&[u8]] = &[b"r"];
+        let all: &[&[u8]] = &[b"R", b"\t", ENTER];
+        for resetting in [one, all] {
+            let home = home();
+            fs_write(
+                &home.layout,
+                "version = 1\n[bindings]\npalette = \"F13\"\n\"some.later\" = \"F13\"\n",
+            );
+            let mut screen = closed(&home.layout);
+            screen.open();
+            assert!(reason(&screen, 200, 40).starts_with("Saved key bindings: palette: "));
+            for key in resetting {
+                screen.input(&bytes(key));
+            }
+            assert_eq!(reason(&screen, 200, 40), "");
+            assert_eq!(
+                std::fs::read_to_string(home.layout.keybindings()).unwrap(),
+                "version = 1\n[bindings]\n\"some.later\" = \"F13\"\n"
+            );
+            let mut again = closed(&home.layout);
+            again.open();
+            assert_eq!(reason(&again, 200, 40), "");
+        }
+    }
 }

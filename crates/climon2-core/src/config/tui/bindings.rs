@@ -3,44 +3,13 @@
 //! make are here: which key a default gives up to a setting, and what the
 //! saved key bindings file changes, belong to the command registry.
 use super::{Section, report};
-use crate::keys::{ControlKey, Key, KeyError};
+use crate::{
+    commands,
+    keys::{ControlKey, Key, KeyError},
+};
 use serde_json::json;
 use std::collections::BTreeMap;
 use toml::Value;
-
-/// Every command ID (docs/tui/keyboard.md, "Commands"). A binding for any
-/// other name is ignored.
-pub const COMMAND_IDS: [&str; 29] = [
-    "palette",
-    "mode.direct",
-    "mode.prefixed",
-    "sessions.focus",
-    "sessions.large",
-    "sessions.next",
-    "sessions.previous",
-    "attention.jump",
-    "clipboard.copy",
-    "session.take_control",
-    "session.delete",
-    "session.annotations",
-    "session.rename",
-    "session.colour",
-    "session.note",
-    "session.revert_field",
-    "session.send_prefix",
-    "session.send_key",
-    "drawers.toggle",
-    "chrome.toggle",
-    "bell.toggle",
-    "keys.list",
-    "links.open",
-    "links.pair",
-    "links.edit",
-    "links.disconnect",
-    "links.reconnect",
-    "links.forget",
-    "exit",
-];
 
 /// Whose key `session.take_control` has: `client.take_control_key`'s.
 const TAKE_CONTROL: &str = "session.take_control";
@@ -93,12 +62,13 @@ impl KeySettings {
     }
 }
 
-/// The keys each command that `bindings` sets is given, in ID order.
+/// The keys each command that `bindings` sets is given, in ID order. A
+/// binding for any other name, a retired command's included, is ignored.
 fn configured(
     bindings: &Section<'_>,
     prefix: ControlKey,
 ) -> Result<BTreeMap<&'static str, Vec<Key>>, String> {
-    let mut ids = COMMAND_IDS;
+    let mut ids = commands::ids().to_vec();
     ids.sort_unstable();
     ids.into_iter()
         .filter_map(|id| {

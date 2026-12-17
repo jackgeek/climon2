@@ -176,7 +176,7 @@ highlighted row's line below shows them in full.
 | Up, Down, PageUp, PageDown | Move the highlight |
 | Enter | Captures a new key for the highlighted command |
 | Delete | Removes one of its keys |
-| `R` | Resets its keys to the default |
+| `R` | Resets its keys to the settings or default, removing its saved entry |
 | `Shift+R` | Resets every command's keys, after a confirmation |
 | Escape | Closes |
 

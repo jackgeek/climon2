@@ -3,11 +3,12 @@
 //! expectation is written here from docs/for-humans/guide/configuration.md
 //! and docs/tui/keyboard.md, never taken from the code under test.
 use climon2_core::{
+    commands,
     config::{
         AttachConfig, ConfigError, ExecConfig, MonitorConfig,
         tui::{
-            Background, COMMAND_IDS, Color, ColorSetting, Horizontal, KeyMode, StatusItem,
-            StatusItemKind, Style, TuiSettings, Vertical, Width,
+            Background, Color, ColorSetting, Horizontal, KeyMode, StatusItem, StatusItemKind,
+            Style, TuiSettings, Vertical, Width,
         },
     },
     keys::Key,
@@ -482,7 +483,7 @@ fn set01_bindings_take_a_key_a_list_or_none() {
         tui(text).keys.bindings["sessions.large"],
         vec![key("ctrl+g"), key("g")]
     );
-    for id in COMMAND_IDS
+    for id in commands::ids()
         .iter()
         .filter(|id| **id != "session.take_control")
     {

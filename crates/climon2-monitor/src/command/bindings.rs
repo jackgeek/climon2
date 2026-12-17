@@ -6,24 +6,25 @@
 //! a bindable key or a list of up to two (#959), that names
 //! `session.take_control`, or that shares a key with another entry is
 //! ignored, with one problem to show, and a saved key that is the prefix
-//! is dropped. A change is written at once: the file is read again, only
-//! the entries that changed change, keeping comments, layout and anything
-//! this release does not know, and a private temporary file is renamed
-//! over it.
+//! is dropped. An entry for a command this release does not know, or has
+//! retired ([`climon2_core::commands`]), is ignored with nothing to show.
+//! A change is written at once: the file is read again, only the entries
+//! that changed change, and every other byte stays, so no release damages
+//! what another wrote (#975). How the file is replaced, what is kept of
+//! one that cannot be read and the rule for `version` are
+//! [`crate::saved`]'s.
 use super::{Command, Key, Keymap, LibraryCommand, keymap::clash};
 use crate::saved;
 use climon2_core::{
-    config::tui::KeySettings,
+    config::{edit, tui::KeySettings},
     keys::{Code, ControlKey, KeyError, TakeControlKey},
     layout::HomeLayout,
 };
-use std::{
-    fmt, io,
-    path::{Path, PathBuf},
-};
-use toml_edit::{Array, DocumentMut, Item, Table, Value};
+use std::{fmt, io, path::PathBuf};
+use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
-/// The version this release writes.
+/// The version of the file this release writes: a new file's, and that of
+/// an older file it changes. A file with a higher version keeps it.
 const VERSION: i64 = 1;
 const TAKE: Command = Command::Library(LibraryCommand::TakeControl);
 const BINDINGS: &str = "bindings";
@@ -39,6 +40,8 @@ pub struct Bindings {
     take_control: TakeControlKey,
     settings: KeySettings,
     saved: Entries,
+    /// The commands whose entries in the file are ignored.
+    ignored: Vec<Command>,
     keymap: Keymap,
 }
 
@@ -53,10 +56,14 @@ impl Bindings {
         settings: &KeySettings,
     ) -> (Self, Option<String>) {
         let path = home.keybindings();
-        let (saved, problem) = match document(&path) {
-            Ok(None) => (Vec::new(), None),
-            Ok(Some(document)) => entries(&document, Key::from(prefix)),
-            Err(problem) => (Vec::new(), Some(format!("{problem}; using defaults"))),
+        let Found {
+            saved,
+            ignored,
+            problem,
+        } = match saved::read(&path) {
+            Ok(None) => Found::default(),
+            Ok(Some(file)) => entries(&file.document, Key::from(prefix)),
+            Err(problem) => Found::unusable(&problem),
         };
         let keymap = Keymap::with_saved(prefix, take_control, settings, &saved);
         let bindings = Self {
@@ -65,6 +72,7 @@ impl Bindings {
             take_control,
             settings: settings.clone(),
             saved,
+            ignored,
             keymap,
         };
         let notice = problem.map(|problem| format!("Saved key bindings: {problem}"));
@@ -151,24 +159,32 @@ impl Bindings {
     }
 
     /// Gives `command` its keys from the settings or the defaults again,
-    /// removing its saved entry.
+    /// removing its entry from the file, one that was ignored included.
     pub fn reset(&mut self, command: Command) -> io::Result<()> {
-        if !self.saved.iter().any(|(each, _)| *each == command) {
+        if !self.entered().contains(&command) {
             return Ok(());
         }
         self.set(command, None);
         self.write(&[command])
     }
 
-    /// Resets every command.
+    /// Resets every command. Entries for commands this release does not
+    /// have stay in the file.
     pub fn reset_all(&mut self) -> io::Result<()> {
-        let changed: Vec<Command> = self.saved.iter().map(|(command, _)| *command).collect();
+        let changed = self.entered();
         if changed.is_empty() {
             return Ok(());
         }
         self.saved.clear();
+        self.ignored.clear();
         self.rebuild();
         self.write(&changed)
+    }
+
+    /// The commands that have an entry in the file, used or ignored.
+    fn entered(&self) -> Vec<Command> {
+        let used = self.saved.iter().map(|(command, _)| *command);
+        used.chain(self.ignored.iter().copied()).collect()
     }
 
     /// `command`'s keys now.
@@ -182,6 +198,7 @@ impl Bindings {
 
     /// Saves `keys` as `command`'s entry, or none, for this run.
     fn set(&mut self, command: Command, keys: Option<Vec<Key>>) {
+        self.ignored.retain(|each| *each != command);
         self.saved.retain(|(each, _)| *each != command);
         self.saved.extend(keys.map(|keys| (command, keys)));
         self.rebuild();
@@ -192,62 +209,67 @@ impl Bindings {
         self.keymap = Keymap::with_saved(prefix, take, &self.settings, &self.saved);
     }
 
-    /// Writes the entries of `changed` as they are now; a missing or broken
-    /// file is started afresh with every entry.
+    /// Writes the entries of `changed` as they are now; a file that is
+    /// missing, or counts as missing, is started afresh with every entry.
     fn write(&self, changed: &[Command]) -> io::Result<()> {
-        let document = match document(&self.path) {
-            Ok(Some(mut document)) => {
-                self.edit(&mut document, changed);
-                document
-            }
-            _ => self.fresh(),
-        };
-        saved::replace(&self.path, document.to_string().as_bytes())?;
+        let change = |text: &str| self.changed(text, changed);
+        saved::save(&self.path, VERSION, change, || self.fresh())?;
         let ids: Vec<&str> = changed.iter().map(|command| command.id()).collect();
         tracing::info!(commands = ?ids, "key bindings saved");
         Ok(())
     }
 
-    /// A new file with every saved entry.
-    fn fresh(&self) -> DocumentMut {
-        let mut document = DocumentMut::new();
-        document.insert("version", toml_edit::value(VERSION));
-        document.insert(BINDINGS, Item::Table(self.table()));
-        document
+    /// A new file's lines after its version: every saved entry.
+    fn fresh(&self) -> String {
+        let lines = self.saved.iter().map(|(command, keys)| {
+            let id = toml_edit::Key::new(command.id());
+            format!("{id} = {}\n", list(keys))
+        });
+        format!("\n[{BINDINGS}]\n{}", lines.collect::<String>())
     }
 
-    fn table(&self) -> Table {
-        let mut table = Table::new();
-        for (command, _) in &self.saved {
-            self.put(&mut table, *command);
-        }
-        table
+    /// The file `text` with the entries of `changed` as they are now.
+    fn changed(&self, text: &str, changed: &[Command]) -> Option<String> {
+        changed.iter().try_fold(text.to_owned(), |text, command| {
+            let saved = self.saved.iter().find(|(each, _)| each == command);
+            let keys = saved.map(|(_, keys)| list(keys));
+            in_place(&text, command.id(), keys.as_ref())
+                .or_else(|| rewritten(&text, command.id(), keys))
+        })
     }
+}
 
-    /// `document` with the entries of `changed` as they are now.
-    fn edit(&self, document: &mut DocumentMut, changed: &[Command]) {
-        replace(document.as_table_mut(), "version", VERSION.into());
-        let Some(table) = document.get_mut(BINDINGS).and_then(Item::as_table_like_mut) else {
-            document.insert(BINDINGS, Item::Table(self.table()));
-            return;
-        };
-        for command in changed {
-            table.remove(command.id());
-        }
-        for command in changed {
-            let keys = self.saved.iter().find(|(each, _)| each == command);
-            if let Some((_, keys)) = keys {
-                table.insert(command.id(), Item::Value(list(keys)));
-            }
-        }
+/// The file `text` with `id`'s entry now `keys`, or gone, and every other
+/// byte as it was; `None` where the file writes `bindings` inline or with
+/// dotted keys, or the entry as a table.
+fn in_place(text: &str, id: &str, keys: Option<&Value>) -> Option<String> {
+    let entry = [BINDINGS, id];
+    match keys {
+        Some(keys) => edit::put(text, &entry, &keys.to_string()),
+        None => edit::remove(text, &entry),
     }
+}
 
-    /// Puts `command`'s saved entry in `table`.
-    fn put(&self, table: &mut Table, command: Command) {
-        if let Some((_, keys)) = self.saved.iter().find(|(each, _)| *each == command) {
-            table.insert(command.id(), Item::Value(list(keys)));
-        }
+/// [`in_place`] for a file written another way than the monitor writes it,
+/// as only a hand can. Every value is kept, but the layout elsewhere may
+/// change.
+fn rewritten(text: &str, id: &str, keys: Option<Value>) -> Option<String> {
+    let mut document: DocumentMut = text.parse().ok()?;
+    let bindings = table(&mut document)?;
+    bindings.remove(id);
+    if let Some(keys) = keys {
+        bindings.insert(id, Item::Value(keys));
     }
+    Some(document.to_string())
+}
+
+/// `document`'s table of entries, a new one in place of anything that is
+/// not a table.
+fn table(document: &mut DocumentMut) -> Option<&mut dyn TableLike> {
+    if !document.get(BINDINGS).is_some_and(Item::is_table_like) {
+        document.insert(BINDINGS, Item::Table(Table::new()));
+    }
+    document.get_mut(BINDINGS)?.as_table_like_mut()
 }
 
 /// `keys` as the file writes them.
@@ -259,69 +281,77 @@ fn list(keys: &[Key]) -> Value {
     Value::Array(array)
 }
 
-/// Puts `value` at `field`, keeping the comments around the old value.
-fn replace(table: &mut Table, field: &str, mut value: Value) {
-    match table.get_mut(field).and_then(Item::as_value_mut) {
-        Some(old) => {
-            *value.decor_mut() = old.decor().clone();
-            *old = value;
+/// What the file holds for the commands this release has.
+#[derive(Default)]
+struct Found {
+    /// The entries that hold, in the file's order.
+    saved: Entries,
+    /// The commands whose entries are ignored.
+    ignored: Vec<Command>,
+    /// The first problem, with what it makes the monitor do.
+    problem: Option<String>,
+}
+
+impl Found {
+    /// Nothing, for `problem` with the file as a whole.
+    fn unusable(problem: &str) -> Self {
+        Self {
+            problem: Some(format!("{problem}; using defaults")),
+            ..Self::default()
         }
-        None => {
-            table.insert(field, Item::Value(value));
-        }
+    }
+
+    /// Ignores the entries of `commands`, for `problem`.
+    fn ignore(&mut self, commands: &[Command], problem: &str) {
+        self.ignored.extend(commands);
+        let ids: Vec<&str> = commands.iter().map(|command| command.id()).collect();
+        let ids = ids.join(" and ");
+        self.problem
+            .get_or_insert_with(|| format!("{problem}; using defaults for {ids}"));
+    }
+
+    /// Adds `command`'s entry, unless it shares a key with one here: then
+    /// both are ignored.
+    fn add(&mut self, command: Command, keys: Vec<Key>) {
+        let clashing = self
+            .saved
+            .iter()
+            .enumerate()
+            .find_map(|(at, (other, held))| {
+                let shared = |key: &&Key| held.contains(key) && clash(command, *other, **key);
+                keys.iter().find(shared).map(|key| (at, *key))
+            });
+        let Some((at, key)) = clashing else {
+            self.saved.push((command, keys));
+            return;
+        };
+        let (other, _) = self.saved.remove(at);
+        let problem = format!("{} and {} both use {key}", other.id(), command.id());
+        self.ignore(&[other, command], &problem);
     }
 }
 
-/// The file as a TOML document with a valid version; `None` when there is
-/// no file.
-fn document(path: &Path) -> Result<Option<DocumentMut>, String> {
-    Ok(saved::read(path)?.map(|saved| saved.document))
-}
-
-/// The entries `document` saves that hold, in its order, with the first
-/// problem: an unknown command is skipped, a bad entry or two that share
-/// a key ignored, and `prefix` dropped from an entry.
-fn entries(document: &DocumentMut, prefix: Key) -> (Entries, Option<String>) {
+/// What `document` holds: an entry for a command this release does not
+/// know, or has retired, is skipped, a bad entry or two that share a key
+/// ignored, and `prefix` dropped from an entry.
+fn entries(document: &DocumentMut, prefix: Key) -> Found {
     let Some(item) = document.get(BINDINGS) else {
-        return (Vec::new(), None);
+        return Found::default();
     };
     let Some(table) = item.as_table_like() else {
-        return (
-            Vec::new(),
-            Some("bindings must be a table; using defaults".to_owned()),
-        );
+        return Found::unusable("bindings must be a table");
     };
-    let mut kept: Entries = Vec::new();
-    let mut problems = Vec::new();
-    for (id, item) in table.iter() {
-        let Some(command) = Command::by_id(id) else {
-            continue;
-        };
+    let mut found = Found::default();
+    let known = table
+        .iter()
+        .filter_map(|(id, item)| Some((Command::by_id(id)?, item)));
+    for (command, item) in known {
         match entry(command, item, prefix) {
-            Ok(keys) => problems.extend(shared(&mut kept, command, keys)),
-            Err(problem) => problems.push(format!("{problem}; using defaults for {id}")),
+            Ok(keys) => found.add(command, keys),
+            Err(problem) => found.ignore(&[command], &problem),
         }
     }
-    (kept, problems.into_iter().next())
-}
-
-/// Adds `command`'s entry to `kept`, unless it shares a key with one
-/// there: then both are ignored, with why.
-fn shared(kept: &mut Entries, command: Command, keys: Vec<Key>) -> Option<String> {
-    let clashing = kept.iter().position(|(other, held)| {
-        keys.iter()
-            .any(|key| held.contains(key) && clash(command, *other, *key))
-    });
-    let Some(at) = clashing else {
-        kept.push((command, keys));
-        return None;
-    };
-    let (other, held) = kept.remove(at);
-    let key = keys.iter().find(|key| held.contains(key)).copied()?;
-    let (first, second) = (other.id(), command.id());
-    Some(format!(
-        "{first} and {second} both use {key}; using defaults for {first} and {second}"
-    ))
+    found
 }
 
 /// The keys one saved entry gives `command`: a key or a list of up to two

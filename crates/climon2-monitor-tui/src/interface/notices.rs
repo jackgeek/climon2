@@ -220,6 +220,29 @@ mod tests {
         home(Some(saved))
     }
 
+    /// SET-08 (Monitor supplement, #975): a saved key bindings file with
+    /// more than one problem raises one notice toast at start-up, naming the
+    /// first; one that only holds what this release does not know raises
+    /// none.
+    #[test]
+    fn set08_the_saved_key_bindings_files_problem_is_one_toast() {
+        let toasts_with = |bindings: &str| {
+            let (_directory, home) = home_with("version = 1\nfirst_run_hint_shown = true\n");
+            std::fs::write(home.join("keybindings.toml"), bindings).unwrap();
+            let runtime = Runtime::prepared(&home);
+            let stopping = Stopping(started_with(&home, b""), runtime);
+            toasts(&stopping.0)
+        };
+        let unknown = "version = 9\nlater = 1\n[bindings]\n\"some.later\" = [\"F13\"]\n";
+        assert_eq!(toasts_with(unknown), []);
+        let problem =
+            "Saved key bindings: exit: invalid key string \"F13\"; using defaults for exit";
+        assert_eq!(
+            toasts_with(&format!("{unknown}exit = \"F13\"\npalette = 3\n")),
+            [(Kind::Notice, problem.to_owned())]
+        );
+    }
+
     /// TST-07 (Monitor supplement): "Toggle bell" turns the bell off and
     /// on, saves it and says `Bell off` and `Bell on`; with it off a toast's
     /// bell is not rung.

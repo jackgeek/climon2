@@ -234,8 +234,8 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
     `show_key_hints`, `animations`, `color` (`ColorSetting::colours` applies
     `NO_COLOR`), the sessions drawer widths, `animation_ms`, `toast`, the
     status bar items, the `theme` (`theme.rs`: colours, styles merged field
-    by field) and the `keys` mode and bindings (`bindings.rs`: the 29
-    command IDs of `COMMAND_IDS`, each bound to a `keys::Key`, a list of up
+    by field) and the `keys` mode and bindings (`bindings.rs`: the
+    command IDs of `commands::ids`, each bound to a `keys::Key`, a list of up
     to two or none; unbindable keys, the prefix and two commands on one key
     are refused).
     `Display` writes every effective value as JSON in the file's own shape.
@@ -435,6 +435,8 @@ Integration tests call only these public boundaries:
 | #105, #849 home layout: `monitor-preferences.toml` at the climon2 home's root | `issue105_the_monitor_preference_file_is_in_the_climon2_home` |
 | #974 the preferences registry: every field ever added is kept with its type and at least its values, live or retired, and never reused; defaults and replacements exist; the table in the saved files specification is generated from it | `tests/preferences_registry.rs` |
 | #974 one value of any TOML file changed or added, every other byte kept | `put_changes_or_adds_one_value_of_any_file`, `put_refuses_what_is_not_one_value` (`tests/config_edit.rs`) |
+| #975 the command ID registry: every command ID ever added is kept, live or retired, and never reused | `tests/command_registry.rs` |
+| #975 one value of any TOML file removed with its line, every other byte kept; a retired command's `tui.keys.bindings` entry can be unset but not set | `remove_takes_one_value_out_of_any_file`, `remove_refuses_what_is_not_a_line_of_its_own` (`tests/config_edit.rs`); `a_retired_commands_keys_can_only_be_removed` (`src/config/edit/target.rs`) |
 | #74 `monitor`/`m` take no arguments and `mon` is gone (INP-01 derived refusal, #287) | `issue74_monitor_and_m_take_no_arguments_and_mon_is_gone` |
 | commands and verbs: full name or explicit shortcut, never a prefix; shortcuts distinct at each level | `tests/cli_names.rs` |
 | #287 shortcuts are pure synonyms, unique and named in help; `-h` alone is help | `shortcuts_parse_exactly_as_their_full_commands`, `every_command_has_its_own_single_letter_shortcut`, `issue29_help_and_version_flags_take_no_arguments` |

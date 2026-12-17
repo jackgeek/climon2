@@ -9,7 +9,7 @@ mod report;
 mod status_bar;
 mod theme;
 
-pub use bindings::{COMMAND_IDS, KeyMode, KeySettings};
+pub use bindings::{KeyMode, KeySettings};
 pub use status_bar::{StatusItem, StatusItemKind};
 pub use theme::{
     Background, BarTheme, Color, DrawerStyles, DrawerTheme, PaletteTheme, StatusStyles, Style,
