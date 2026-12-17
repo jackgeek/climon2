@@ -9,7 +9,7 @@ mod support;
 
 use climon2_test_term::{
     AnsiColor, Color, CursorShape, HostSignal, InputTerminal, Modes, Mouse, MouseButton, Terminal,
-    Underline, Width, bin_path, give_up, runtime_directory,
+    Underline, Width, bin_path, give_up, hook_clock::StillClock, runtime_directory,
 };
 use nix::{
     sys::signal::{Signal, kill},
@@ -6308,69 +6308,41 @@ fn overlaid_by(lines: &[&str], overlay: &str) -> bool {
         .is_some_and(|rest| rest.trim_end() == overlay)
 }
 
-/// REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full
-/// history, reconnecting while scheduled and running, placeholder after the
-/// reconnect), COM-03 and COM-05 (Monitor cases: indeterminate work never
-/// replayed, a fresh attempt sees no old delivery), DSC-05 (Monitor, Fault:
-/// loss keeps the selection) and Enter on disconnected and unconnected
-/// Starting rows (derived scenarios), against a fake daemon: its first
-/// client is granted control by succession in the background and restored,
-/// then selected, so the monitor's Acquire is left unanswered, and the
-/// connection is lost. The row stays selected, Disconnected, its retained
-/// history read-only under exactly `Reconnecting...` while the retry is
-/// scheduled, and still while the retry runs and the row is Starting.
-/// Typed keys reach no session. Once the new client opens, the overlay and
-/// the cache give way to the non-controller placeholder: the second client
-/// was never sent the Acquire, Ready or any input, only its Leave at exit.
-#[test]
-fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
-    const ID: &str = "0d5c0000-0000-4000-8000-0000000000d1";
-    let package = Package::new();
-    without_first_run_toast(&package);
-    // The fake never answers a request: operations wait as long as the
-    // test may.
+/// The session [`lost_while_selected`] loses.
+const LOST: &str = "0d5c0000-0000-4000-8000-0000000000d1";
+
+/// A monitor whose selected session, [`LOST`], titled Kept, just lost its
+/// connection to a fake daemon: its first client was granted control by
+/// succession in the background and restored to two lines, then selected,
+/// so the monitor's Acquire was left unanswered, and the daemon hung up.
+/// The retry comes `retry_ms` later, and the daemon serves it `later`.
+fn lost_while_selected(
+    package: &Package,
+    retry_ms: u32,
+    later: Vec<Act>,
+    ear: &Ear,
+) -> (FakeDaemon, Terminal) {
+    without_first_run_toast(package);
+    // The fake never answers a request, and may hold a client's Open:
+    // both wait as long as the test may.
     limits_config(
-        &package,
+        package,
         json!({
-            "retry": {"initial_ms": 300, "cap_ms": 300, "jitter_percent": 0},
-            "deadlines": {"operation_ms": 600_000},
+            "retry": {"initial_ms": retry_ms, "cap_ms": retry_ms, "jitter_percent": 0},
+            "deadlines": {"start_ms": 600_000, "operation_ms": 600_000},
         }),
     );
-    let home = package.isolation.home();
-    let authority = json!({"period": "1", "restoration_id": "1"});
-    let geometry = json!({"cols": 120, "rows": 29});
-    let mut display = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1].to_vec();
-    display.extend(b"CACHED-LINE\r\nsecond");
-    let first = vec![
-        opened_selecting(false, false),
-        initial_metadata("Kept", None, None),
-        Act::Send(
-            0x46,
-            json!({"period": "1", "restoration_id": "1", "geometry": geometry, "reason": "successor"}),
-        ),
-        Act::Send(
-            0x48,
-            json!({"period": "1", "restoration_id": "1", "geometry": geometry}),
-        ),
-        Act::Raw(0x49, display),
-        Act::Send(0x4a, authority),
-        Act::Await(home.join("drop")),
-        Act::Close,
-    ];
-    let later = vec![
-        Act::Await(home.join("answer")),
-        opened_selecting(false, false),
-        initial_metadata("Kept", None, None),
-    ];
-    let ear = Ear::default();
+    let drop = package.isolation.home().join("drop");
+    let mut first = restored_by_succession("Kept", b"CACHED-LINE\r\nsecond");
+    first.extend([Act::Await(drop.clone()), Act::Close]);
     let fake = FakeDaemon::start(
-        &package,
-        ID,
+        package,
+        LOST,
         "2099-01-01T00:00:00.000Z",
         Turns::answer(vec![first, later]),
-        &ear,
+        ear,
     );
-    let mut terminal = outer(&package, "c2 monitor");
+    let mut terminal = outer(package, "c2 monitor");
     terminal.send("\x1dg").unwrap();
     listed_with(&terminal, "Unavailable", "Kept");
     // Reopened over its row, the large drawer highlights it.
@@ -6378,38 +6350,83 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
     drawer_closed(&terminal);
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Kept");
-    let cached =
-        |lines: &[&str]| lines[1].starts_with("CACHED-LINE") && lines[2].trim_end() == "second";
     read_only_frame(
         &terminal,
         ("Unavailable", "Restoring"),
         "the background restoration",
-        cached,
+        keeps_both_lines,
     );
-    fs::write(home.join("drop"), b"").unwrap();
+    fs::write(drop, b"").unwrap();
+    (fake, terminal)
+}
+
+/// The two lines [`lost_while_selected`] restored are the canvas's first.
+fn keeps_both_lines(lines: &[&str]) -> bool {
+    lines[1].starts_with("CACHED-LINE") && lines[2].trim_end() == "second"
+}
+
+/// REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full
+/// history, reconnecting while scheduled) and DSC-05 (Monitor, Fault: loss
+/// keeps the selection): a selected session that loses its connection
+/// stays selected, Disconnected, its retained history read-only under
+/// exactly `Reconnecting...` while its retry is scheduled. The retry is an
+/// hour away, so the state lasts however slowly the test looks (#1217),
+/// and no second client reaches the daemon before it.
+#[test]
+fn a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled() {
+    let package = Package::new();
+    let ear = Ear::default();
+    let later = vec![Act::Unanswered];
+    let (fake, mut terminal) = lost_while_selected(&package, 3_600_000, later, &ear);
     read_only_frame(
         &terminal,
         ("Disconnected", ""),
         "the retained history, reconnecting",
-        |lines| cached(lines) && overlaid_by(lines, RECONNECTING),
+        |lines| keeps_both_lines(lines) && overlaid_by(lines, RECONNECTING),
     );
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
+    let turns = requests_by_turn(&ear, LOST);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    drop(fake);
+    package.assert_clean();
+}
+
+/// REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full
+/// history, reconnecting while the retry runs, placeholder after the
+/// reconnect), COM-03 and COM-05 (Monitor cases: indeterminate work never
+/// replayed, a fresh attempt sees no old delivery), DSC-05 (Monitor, Fault:
+/// loss keeps the selection) and Enter on an unconnected Starting row
+/// (derived scenario): the retry of a lost connection
+/// ([`lost_while_selected`]) reaches the daemon by itself, which holds its
+/// Open. Meanwhile the row is Starting and stays selected, its retained
+/// history read-only under exactly `Reconnecting...`. Typed keys reach no
+/// session. Once the new client opens, the overlay and the cache give way
+/// to the non-controller placeholder: the second client was never sent the
+/// Acquire, Ready or any input, only its Leave at exit.
+#[test]
+fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
+    let package = Package::new();
+    let answer = package.isolation.home().join("answer");
+    let later = vec![
+        Act::Hold(answer.clone()),
+        opened_selecting(false, false),
+        initial_metadata("Kept", None, None),
+    ];
+    let ear = Ear::default();
+    let (fake, mut terminal) = lost_while_selected(&package, 300, later, &ear);
     // The retry's client is held at its Open, still Starting.
-    let deadline = Instant::now() + TIMEOUT;
-    while heard(&ear, Heard::Served).len() < 2 {
-        assert!(
-            Instant::now() < deadline,
-            "the retry never reached the daemon"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    give_up::wait_for("the retry to reach the daemon", || {
+        (heard(&ear, Heard::Served).len() == 2).then_some(())
+    });
     read_only_frame(
         &terminal,
         ("Starting", ""),
         "the retained history while the retry is held",
-        |lines| cached(lines) && overlaid_by(lines, RECONNECTING),
+        |lines| keeps_both_lines(lines) && overlaid_by(lines, RECONNECTING),
     );
     terminal.send("typed\r").unwrap();
-    fs::write(home.join("answer"), b"").unwrap();
+    fs::write(answer, b"").unwrap();
     read_only_frame(
         &terminal,
         ("Unavailable", NOT_CONTROLLING),
@@ -6423,7 +6440,7 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
     );
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
-    let turns = requests_by_turn(&ear, ID);
+    let turns = requests_by_turn(&ear, LOST);
     assert_eq!(turns.len(), 2, "{turns:?}");
     // The first client was held in its acts until it was lost; the second
     // was sent nothing but its Leave at exit: no Acquire, Ready or input.
@@ -6722,15 +6739,15 @@ fn a_contained_panic_is_retried_on_its_own_row() {
 /// mandatory allocation (#167): a session's model may hold 16,966,087
 /// bytes, its client budget less the library's share and the held copy
 /// (#476); quick, unjittered
-/// retries; and operations the fakes never answer, and deliveries a loaded
-/// host applies slowly, waiting as long as a test may.
+/// retries; and starts and operations the fakes leave unanswered, and
+/// deliveries a loaded host applies slowly, waiting as long as a test may.
 fn tight_model(package: &Package) {
     limits_config(
         package,
         json!({
             "memory": {"client_bytes": MODEL_AND_PAGE},
             "retry": {"initial_ms": 300, "cap_ms": 300, "jitter_percent": 0},
-            "deadlines": {"operation_ms": 600_000, "delivery_stall_ms": 600_000},
+            "deadlines": {"start_ms": 600_000, "operation_ms": 600_000, "delivery_stall_ms": 600_000},
         }),
     );
 }
@@ -6781,8 +6798,11 @@ fn restored_by_succession(title: &str, text: &[u8]) -> Vec<Act> {
 /// refused restoration never shown, under exactly
 /// `Reconnecting...`, its top row's error slot says the model is over its
 /// 16,966,087-byte limit, and its client is retried passively in a new
-/// instance, which opens to the non-controller placeholder. The other
-/// session's client goes on: its later title reaches the large drawer.
+/// instance. The daemon holds that instance's Open until the test has seen
+/// the dropped session, so however slowly the test looks, the retry has not
+/// replaced it (#1218); then it opens to the non-controller placeholder.
+/// The other session's client goes on: its later title reaches the large
+/// drawer.
 #[test]
 fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried() {
     const ID: &str = "0d5c0000-0000-4000-8000-0000000000e1";
@@ -6804,6 +6824,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
         first.push(display_of(2, marks.as_bytes()));
     }
     let later = vec![
+        Act::Hold(home.join("answer")),
         opened_selecting(false, false),
         initial_metadata("Bloated", None, None),
     ];
@@ -6859,6 +6880,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
         "the model's limit is its share: {reasons}"
     );
     fs::write(home.join("retitle"), b"").unwrap();
+    fs::write(home.join("answer"), b"").unwrap();
     read_only_frame(
         &terminal,
         ("Unavailable", NOT_CONTROLLING),
@@ -10041,6 +10063,12 @@ fn exit_leaves_every_client_and_records_each_kind_of_evidence_alone() {
     package.assert_clean();
 }
 
+/// What the monitor logs once it found its shutdown deadline not yet passed
+/// `at` milliseconds into a shutdown on a clock standing still.
+fn shutdown_kept(at: u64) -> String {
+    format!("test hook: shutdown kept at {at} ms on a clock standing still")
+}
+
 /// EXT-02 (Monitor, Fault; #118) and LIB-06 (Monitor, Fault: a stall
 /// beyond the cleanup budget): a daemon that never answers the Leave, with
 /// `deadlines.leave_ms` far beyond a four-second `deadlines.shutdown_ms`,
@@ -10050,7 +10078,11 @@ fn exit_leaves_every_client_and_records_each_kind_of_evidence_alone() {
 /// does not give up before the deadline, then restores and clears the
 /// host and fail-stops with the climon2 error code and one diagnostic
 /// naming the session and exactly what is unconfirmed: no join, release or
-/// destroy is claimed.
+/// destroy is claimed. With test hooks the deadline runs on a clock the
+/// test moves (#1224): exits repeated as shutdown begins and a millisecond
+/// before the deadline are read while the clock stands still, and it ends a
+/// millisecond past the deadline. A release archive has no such clock:
+/// there the exit is not repeated, and only not giving up early is shown.
 #[test]
 fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     const HELD: &str = "0d5c0000-0000-4000-8000-0000000000e2";
@@ -10058,7 +10090,9 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     without_first_run_toast(&package);
     limits_config(
         &package,
-        json!({"deadlines": {"leave_ms": 600_000, "shutdown_ms": 4000}}),
+        json!({"deadlines": {
+            "leave_ms": 600_000, "shutdown_ms": 4000, "final_host_ms": 60_000,
+        }}),
     );
     let ear = Ear::default();
     let fake = FakeDaemon::start(
@@ -10068,37 +10102,20 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
         opening("Held", vec![Act::Unanswered]),
         &ear,
     );
-    let mut terminal = outer(&package, "c2 monitor");
+    let file = package.isolation.home().join("shutdown-clock");
+    let clock = (!archive()).then(|| StillClock::stopped(file.clone()));
+    let hook = format!("CLIMON2_MONITOR_SHUTDOWN_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     until_served(&ear, 1);
-    let monitor = Pid::from_raw(monitor_process(&package).0);
     let started = Instant::now();
     terminal.send("\x1dx").unwrap();
-    terminal
-        .wait_for_text("Exiting: waiting for 1 session", TIMEOUT)
-        .unwrap();
-    let repeat = |terminal: &mut Terminal| {
-        for signal in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
-            kill(monitor, signal).unwrap();
-        }
-        terminal.send("\x1dx").unwrap();
-    };
-    repeat(&mut terminal);
-    // At least two seconds still pass with no exit, so the deadline is not
-    // cut short; then repeats come again, two seconds before it.
-    assert!(
-        terminal
-            .wait_for_bytes(DONE, Duration::from_secs(2))
-            .is_err()
-    );
-    let repeated = started.elapsed();
-    assert!(repeated < Duration::from_millis(3500), "{repeated:?}");
-    repeat(&mut terminal);
-    terminal.wait_for_bytes(DONE, TIMEOUT).unwrap();
-    let took = started.elapsed();
-    assert!(took >= Duration::from_secs(4), "{took:?}");
-    // A deadline restarted by the later repeats would end four seconds
-    // after them.
-    assert!(took < repeated + Duration::from_secs(4), "{took:?}");
+    if let Some(clock) = clock {
+        repeated_to_the_deadline(&package, &mut terminal, &clock);
+    } else {
+        terminal.wait_for_bytes(DONE, TIMEOUT).unwrap();
+        let took = started.elapsed();
+        assert!(took >= Duration::from_secs(4), "{took:?}");
+    }
     assert_diagnosed_after_release(
         &mut terminal,
         &format!(
@@ -10116,6 +10133,38 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     );
     drop(fake);
     package.assert_clean();
+}
+
+/// Repeats the exit of a monitor whose four-second shutdown runs on
+/// `clock`, at its start and a millisecond before its deadline, then moves
+/// the clock a millisecond past the deadline and waits for its end.
+fn repeated_to_the_deadline(package: &Package, terminal: &mut Terminal, clock: &StillClock) {
+    terminal
+        .wait_for_text("Exiting: waiting for 1 session", TIMEOUT)
+        .unwrap();
+    let monitor = monitor_process(package).0;
+    let repeat = |terminal: &mut Terminal| {
+        for signal in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
+            kill(Pid::from_raw(monitor), signal).unwrap();
+        }
+        read_alone(terminal, monitor, b"\x1dx");
+    };
+    repeat(terminal);
+    clock.set(3999);
+    let kept = |at| monitor_log(package).contains(&shutdown_kept(at));
+    let ended = |terminal: &Terminal| contains(&terminal.received(), DONE);
+    give_up::wait_for("the deadline checked before it", || {
+        assert!(!ended(terminal), "the monitor gave up before its deadline");
+        kept(3999).then_some(())
+    });
+    // The second read comes after the exit screen's own look at the clock.
+    repeat(terminal);
+    repeat(terminal);
+    clock.set(4001);
+    give_up::wait_for("the fail-stop at the deadline", || {
+        assert!(!kept(4001), "a repeated exit restarted the deadline");
+        ended(terminal).then_some(())
+    });
 }
 
 /// EXT-02 and LIB-06 (Monitor, Fault; #118; hooked library only): a

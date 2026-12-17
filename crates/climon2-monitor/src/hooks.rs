@@ -4,6 +4,7 @@ use climon2_platform::hook_clock::{self, HookClock};
 use std::{
     cell::Cell,
     io,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -85,6 +86,25 @@ pub fn link_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
 pub fn query_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
     let clock = HookClock::named_by("CLIMON2_MONITOR_QUERY_CLOCK");
     std::sync::Arc::new(Moved::new(clock))
+}
+
+/// Now on the clock the shutdown deadline runs on in a test build, as the
+/// file `CLIMON2_MONITOR_SHUTDOWN_CLOCK` names says, read as [`link_clock`]
+/// reads its file. The supervisor and the terminal interface's exit screen
+/// keep the same deadline, so they read one clock, with one origin.
+pub(crate) fn shutdown_now() -> Instant {
+    static CLOCK: OnceLock<Moved> = OnceLock::new();
+    let clock =
+        CLOCK.get_or_init(|| Moved::new(HookClock::named_by("CLIMON2_MONITOR_SHUTDOWN_CLOCK")));
+    crate::Clock::now(clock)
+}
+
+/// The shutdown deadline had not passed at the reading of its clock this
+/// thread last took. On a clock that stands still the log says so, once
+/// for each reading.
+pub(crate) fn shutdown_waits() {
+    let still = READ.get().and_then(|(_, still)| still);
+    hook_clock::kept("shutdown", still);
 }
 
 /// The system's clock, as a hook file says.
@@ -207,6 +227,26 @@ mod tests {
         assert_eq!(later - origin, Duration::from_millis(14_999));
         assert_eq!(stood(later), Some(Duration::from_millis(14_999)));
         assert_eq!(stood(origin), None, "not the reading it last gave");
+    }
+
+    /// No unit test sets `CLIMON2_MONITOR_SHUTDOWN_CLOCK`, so the shutdown's
+    /// clock is the system's, which never stands still.
+    #[test]
+    fn without_the_variable_the_shutdowns_clock_runs() {
+        let now = shutdown_now();
+        assert_eq!(stood(now), None);
+        assert!(shutdown_now() >= now);
+    }
+
+    /// A shutdown deadline that has not passed at a reading of a clock
+    /// standing still is said once for that reading.
+    #[test]
+    fn a_shutdown_that_waits_on_a_standstill_is_said_once() {
+        let (clock, _file, _folder) = holding("=3999");
+        let now = clock.now();
+        shutdown_waits();
+        let again = hook_clock::kept_line("shutdown", stood(now));
+        assert_eq!(again, None, "said by shutdown_waits");
     }
 
     /// A step at a reading that stands still, which leaves its link
