@@ -299,6 +299,9 @@ by Open; no new frozen-hello field or plugin negotiation is introduced.
 `annotations-v1` is advertised and selected the same way. Without it, no
 Annotations changed follows Initial metadata, the Open's selected
 capabilities show annotations unavailable, and a client shows them read-only.
+The optional hello field [`annotations`](hello-reply.md#optional-fields) is a
+snapshot for a reader that opens no connection state, and does not stand in
+for the family.
 
 ## Correlation and context
 

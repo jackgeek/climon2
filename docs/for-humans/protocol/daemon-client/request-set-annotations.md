@@ -37,6 +37,10 @@ untouched. Null clears the field. An empty `name` or `note` clears it too: the
 daemon stores and reports it as null, so each field has exactly one unset
 form. An empty `color` is not a token and is rejected.
 
+A session may already have annotations before any request: those
+[`c2 exec`](../../guide/commands.md#naming-a-session) was given, checked by
+the same rules ([#600](https://github.com/jackgeek/climon2/issues/600)).
+
 ```json
 {"request_id":"12","name":"api server","color":"cyan"}
 ```
@@ -75,8 +79,10 @@ Break; it changes no existing code. Set annotations requires the optional
 core [capability](../../../../GLOSSARY.md#sessions) `annotations-v1`,
 advertised in the existing [hello](../../../../GLOSSARY.md#sessions)
 capability array and selected by [Open](request-open.md). The family depends
-on no other family. There is no new hello field, release-number inference or
-extension negotiation. A session whose daemon lacks `annotations-v1` stays
+on no other family. It needs no hello field of its own, release-number
+inference or extension negotiation; the hello reply's
+[`annotations`](hello-reply.md#optional-fields) is only a snapshot for readers
+that open nothing. A session whose daemon lacks `annotations-v1` stays
 usable; its annotations are only unavailable.
 
 Any connection whose Open selected `annotations-v1` may send it:

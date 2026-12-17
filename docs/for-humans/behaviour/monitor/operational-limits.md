@@ -492,7 +492,11 @@ escaping take 4,398 bytes; 8,494 bytes is reached when
 feed and tab of a full note. A value over its bound is rejected, never
 clamped or truncated. Annotations travel in their own record, never inside
 Initial metadata, so they add nothing to that record, and every annotations
-record fits the default `payload.metadata_record_bytes` alone. The session
+record fits the default `payload.metadata_record_bytes` alone. The bounds are
+the same for annotations given to `c2 exec`, for those in a
+[hello reply](../../protocol/daemon-client/hello-reply.md#optional-fields),
+which takes at most the same 8,494 bytes for them, and for a change
+([#600](https://github.com/jackgeek/climon2/issues/600)). The session
 daemon and the client library never log annotation values, as they never
 log titles.
 
