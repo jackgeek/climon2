@@ -530,3 +530,13 @@ body.phone .annf textarea{min-height:88px}
 body.phone .swt button.on,body.phone .swt button.no.on{box-shadow:0 0 0 2px var(--surf2,#1e2127),0 0 0 4px #fff}
 /* owner, 2026-12-17: the place under "no colour" is empty, so each bright colour is under its ordinary one */
 .annf .swt button:nth-child(9){grid-column-start:2}
+/* owner, 2026-12-17: all 16 ANSI colours: none, then eight, and the eight bright ones under them */
+:root{--black:#000000;--bblack:#5c6370;--black-t:#7a808c;--bblack-t:#969dab}
+.annf .acol{width:290px}
+.annf .swt{grid-template-columns:repeat(9,26px)}
+body.phone .annf .swt{grid-template-columns:repeat(9,30px)}
+body.phone .swt button{width:30px;height:30px}
+.annf .swt button:nth-child(9){grid-column-start:auto}
+.annf .swt button:nth-child(10){grid-column-start:2}
+.swt button.blk{box-shadow:inset 0 0 0 1px #6b7280}
+.swt button.blk.on{box-shadow:inset 0 0 0 1px #6b7280,0 0 0 2px var(--tint),0 0 0 4px #fff}

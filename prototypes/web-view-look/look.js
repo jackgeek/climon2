@@ -42,7 +42,9 @@ const BROWSERS=[
  {id:'77e0b5d1',name:'Firefox on Linux',paired:'2026-12-01',views:0,lastUsed:'2026-12-15',addr:ADDRS[1],notif:'off'},
 ];
 const PASSKEYS=[{name:'iCloud Keychain',added:'2026-12-09',used:'2026-12-12'}];
-const COLOURS=['','red','green','yellow','blue','magenta','cyan','white','bred','bgreen','byellow','bblue','bmagenta','bcyan','bwhite'];
+// owner, 2026-12-17: all 16 ANSI colours. Black and bright black are new: the daemon and the terminal monitor have fourteen today.
+const COLOURS=['','black','red','green','yellow','blue','magenta','cyan','white','bblack','bred','bgreen','byellow','bblue','bmagenta','bcyan','bwhite'];
+const BR=new Set(['bblack','bred','bgreen','byellow','bblue','bmagenta','bcyan','bwhite']),cname=c=>!c?'none':BR.has(c)?'bright '+c.slice(1):c;
 const FONTS=[['System','ui-monospace,Menlo,Consolas,monospace'],['JetBrains Mono','"JetBrains Mono",monospace'],['Adwaita Mono','"Adwaita Mono",monospace']];
 
 const forced=Q.get('layout');
@@ -63,7 +65,7 @@ const clock=()=>new Date().toTimeString().slice(0,8);
 const stClass=s=>'st-'+(s.down?'Link':s.status.split(' ')[0]);
 const badge=m=>m?`<span class="badge"><bdi>${esc(m)}</bdi></span>`:'';
 const colVar=c=>c?`var(--${c})`:'var(--line)';
-const labVar=c=>c?`var(--${c})`:'var(--fg)';
+const labVar=c=>c?`var(--${c}${c=='black'||c=='bblack'?'-t':''})`:'var(--fg)';   // a name in black could not be read on a dark screen: its text has a lighter grey
 // owner, 2026-12-16: the wide header has no machine pill; the links slot at its right names the selected session's relay
 const labelBare=s=>`${s.name?`<bdi style="color:${labVar(s.colour)}">${esc(s.name)}</bdi> • `:''}<bdi class="t">${esc(s.title)}</bdi>`;
 const labelHtml=s=>`${badge(s.machine)}${s.name?`<bdi style="color:${labVar(s.colour)}">${esc(s.name)}</bdi> • `:''}<bdi class="t">${esc(s.title)}</bdi>`;
@@ -285,7 +287,7 @@ function annForm(i){const s=S[i];
   // with Revert at its right while the field has the focus; the message line takes room only while it has a message
   return `<div class="annf"><div class="acol">
      <div class="fld"><div class="cap"><label>Name</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><input data-ann="name" data-i="${i}" maxlength="64" value="${esc(s.name)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
-     <div class="fld"><div class="cap"><label>Colour</label><span>${s.colour||'none'}</span></div><div class="f swt">${COLOURS.map(c=>`<button data-act="ann.colour" data-c="${c}" data-i="${i}" title="${c||'none'}" class="${c==s.colour?'on':''} ${c?'':'no'}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':ic('none',16)}</button>`).join('')}</div></div></div>
+     <div class="fld"><div class="cap"><label>Colour</label><span>${cname(s.colour)}</span></div><div class="f swt">${COLOURS.map(c=>`<button data-act="ann.colour" data-c="${c}" data-i="${i}" title="${cname(c)}" class="${c==s.colour?'on':''} ${c?'':'no'} ${c=='black'?'blk':''}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':ic('none',16)}</button>`).join('')}</div></div></div>
      <div class="fld note"><div class="cap"><label>Note</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><textarea data-ann="note" data-i="${i}" autocomplete="off" spellcheck="false">${esc(st.annDraft&&st.annDraft.i==i&&st.annDraft.note!=null?st.annDraft.note:s.note)}</textarea></div><div class="mline">${esc(st.annMsg)}</div></div></div>`}
 function openAnn(i){st.annMsg='';if(isWide()){st.ann={i};drawDrawer();render();const f=drawer.querySelector('input');if(f)f.focus()}else openOv('ann',{i})}
 function drawDrawer(){if(!st.ann){drawer.className='';drawer.innerHTML='';return}const s=S[st.ann.i];drawer.className='open';drawer.style.setProperty('--sc',colVar(s.colour));
@@ -600,10 +602,10 @@ else{
   if(window.visualViewport){visualViewport.addEventListener('resize',resize);visualViewport.addEventListener('scroll',resize)}
   addEventListener('resize',resize);resort();resize();show();setFont(st.fontI);
   if(PAGE[PAGESTATE=='refused'?'pair':PAGESTATE])showPage(PAGESTATE=='refused'?'pair':PAGESTATE);
-  // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, type:<text into focused field>
+  // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, colour:<token for the selected session>, type:<text into focused field>
   const steps=(Q.get('do')||'').split(',').filter(Boolean);let n=0;
   const step=()=>{const s=steps[n++];if(!s)return;const [k,...r]=s.split(':'),v=r.join(':');
-    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='slw')document.documentElement.style.setProperty('--slw',v);if(k=='pg')pgAct(v);
+    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='slw')document.documentElement.style.setProperty('--slw',v);if(k=='pg')pgAct(v);if(k=='colour')act('ann.colour',{i:String(st.sel),c:v});
     if(k=='type'){const f=document.activeElement;if(f&&'value' in f){f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}))}}
     if(k=='scenes')el('scb').click();setTimeout(step,200)};
   setTimeout(step,300);
