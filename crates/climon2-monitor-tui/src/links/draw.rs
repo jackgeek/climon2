@@ -531,10 +531,7 @@ impl Naming {
     fn parts(&self, prefix: ControlKey) -> Parts {
         let paired = &self.paired;
         let mut parts = vec![
-            text(format!(
-                "Paired. The relay suggests the name {}.",
-                paired.suggested
-            )),
+            text(format!("Paired. Suggested name: {}.", paired.suggested)),
             text(format!("Its key fingerprint is {}:", paired.fingerprint)),
             text("compare it with the relay's screen."),
             field("Name", &self.name, true),

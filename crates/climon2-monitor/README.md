@@ -1208,10 +1208,10 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Links dialog's key bar (#474, item 4) | `p Pair` (`p Pair again` for a relay that forgot this monitor), `d Disconnect`, `r Reconnect`, `e Edit`, `Del Forget` (`Del (fn+⌫) Forget` on macOS), `Esc Close` (`<prefix> then <prefix> Close` with Ctrl+[ as the prefix), each only while it applies | the terminal interface's `links/draw.rs` |
 | Links dialog with no relays (#474, item 5) | `No relays are remembered.`, `A relay serves another machine's sessions to this monitor.`, `To pair with one, run c2 relay on that machine and press p there`, `for a PIN, then press p here and type the relay's address and PIN.` | `links/draw.rs` |
 | Links dialog's pair form (#474, items 6, 7 and 10), titled `Pair with a relay`, or `Pair again` | `Address  <typed>`, `PIN      <one • per character typed>`, `Pair again with <relay> at <address>`, `Pairing with the relay at <address>...`, `<Enter> Pair  Tab Next field  <Esc> Cancel`; refusals `type the address that reaches the relay`, `a PIN is 8 digits; hyphens and spaces are ignored`, `a pairing is already under way`, and the pairing's own: `cannot reach the relay at <address>: <error>`, `the relay at <address> has no link invitation open`, `pairing with the relay at <address> failed: <why>` | `links/forms.rs`, `links.rs`, `remote/pairing.rs` |
-| Links dialog's naming form (#474, items 8 and 9), titled `Name the relay` | `Paired. The relay suggests the name <name>.`, `Its key fingerprint is <fingerprint>:`, `compare it with the relay's screen.`, `Name  <typed>`, `<Enter> Keep this name  <Esc> Keep <name remembered>` | `links/draw.rs` |
+| Links dialog's naming form (#474, items 8 and 9), titled `Name the relay` | `Paired. Suggested name: <name>.`, `Its key fingerprint is <fingerprint>:`, `compare it with the relay's screen.`, `Name  <typed>`, `<Enter> Keep this name  <Esc> Keep <name remembered>` | `links/draw.rs` |
 | Links dialog's edit form (#474, item 11), titled `Edit the relay` | `Name     <typed>`, `Address  <typed>`, `<Enter> Save  Tab Next field  <Esc> Cancel` | `links/draw.rs` |
 | Links dialog's forget confirmation (#474, item 13), titled `Forget the relay`, Cancel focused | `Forget <relay>?`, `Its link closes now if one is up, its sessions leave the list,`, `and linking with it again needs a new PIN.`, `[ Cancel ]`, `[ Forget ]` | `links/draw.rs` |
-| Links dialog, a change refused (#474, items 9 and 11) | `another relay is already named <name>`, `a relay needs a name`, `a relay needs an address`, `this relay is no longer remembered`, or the store's own error | `links.rs` |
+| Links dialog, a change refused (#474, items 9 and 11) | `another relay is already named <name>`, `a relay needs a name`, `a relay cannot be named local: that name is this machine's`, `a relay needs an address`, `this relay is no longer remembered`, or the store's own error | `links.rs` |
 | Links dialog, a relay paired with again, and `c2 monitor pair` on success (CM15) | `paired with <relay> (key fingerprint <fingerprint>)` | `relays.rs` |
 
 ## Pairing with a relay (#501)
@@ -1234,9 +1234,9 @@ In order:
 3. Once paired, it dials the first pinned-key link, and closes it with
    "hub monitor disconnected" as soon as it is established (ST15).
 4. Only then does it record the relay, connected, under the name the relay
-   suggested without control characters, and report its name and key
-   fingerprint. An earlier record of the same relay is replaced, keeping
-   the user's name for it (P14, P16, P20, CM14).
+   suggested, made [usable](#link-commands-and-more-than-one-process-513),
+   and report its name and key fingerprint. An earlier record of the same
+   relay is replaced, keeping the user's name for it (P14, P16, P20, CM14).
 
 Each failure is an `Unpaired` that names the address: unreachable, no link
 invitation open, pairing failed (wrong PIN or interference), no shared link
@@ -1608,17 +1608,22 @@ per home holds its links (the storage resolution of #407, items 13-15).
   links dialog's change by key (`links::edit`, `links::disconnect`): only
   its record changes, nothing is dialled, and each returns once
   `relays.json` is written. `edit` changes the name, the address or both.
-  A name is taken without surrounding spaces as a display name, and is
-  refused when empty or another relay's; an address is taken without
+  `links/name.rs` alone decides what a usable name is, for every path that
+  names a relay (#1199): a display name without surrounding spaces that is
+  neither empty nor `local`, this machine's name in the machine column, in
+  any letter case. It judges the name as it shows, ignoring characters that
+  take no cell. An edit is refused a name that is not usable, or that is
+  another relay's. An address is taken without
   surrounding spaces, refused when empty, and resolved at each dial.
   `reconnect` refuses a relay that forgot this monitor and says to pair
   again. A change to the stored values changes nothing and succeeds.
 - **Pairing by command** (`links.rs`). `pair --name` names the relay, taken
-  as an edit takes it; a `--name` another relay has, an empty one, and a
-  store already holding 64 relays, unless pairing again with one of them, fail before
-  anything is dialled. With no `--name`, a suggested name another relay
-  has gets the first free suffix (`-2`, `-3`, shortened to stay within 64
-  bytes), and `Paired::taken` names the one it could not have.
+  as an edit takes it; a `--name` an edit would refuse, and a store already
+  holding 64 relays, unless pairing again with one of them, fail before
+  anything is dialled. With no `--name`, a suggested name that is not usable
+  becomes `relay`, and one another relay has gets the first free suffix
+  (`-2`, `-3`, shortened to stay within 64 bytes), and `Paired::suggested`
+  is the one it could not have.
 - **One writer.** Every change to `relays.json`, from any thread of any
   process of the home, holds the lock on `links/relays.lock`
   (`home_lock::wait`), so none loses another's change.

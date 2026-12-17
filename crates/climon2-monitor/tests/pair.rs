@@ -952,6 +952,39 @@ fn pair_09_a_suggested_name_already_taken_gets_the_first_free_suffix() {
     assert_eq!((again.name.as_str(), again.known), ("buildbox-2", true));
 }
 
+/// PAIR-09 (#1199): a relay that suggests `local`, which is what the
+/// monitor calls this machine, or a name of which nothing shows, is
+/// remembered as `relay`, with the first free suffix when another relay
+/// has that. It is then taken as the name suggested, so that the naming
+/// form offers one that can be kept.
+#[test]
+fn pair_09_a_suggested_name_no_relay_can_have_becomes_relay() {
+    let (_directory, home) = home();
+    let suggested = [
+        "local",
+        " LOCAL\x07 ",
+        "lo\u{200b}cal",
+        "",
+        " \x07 ",
+        "\u{200b}",
+    ];
+    let expected = [
+        "relay", "relay-2", "relay-3", "relay-4", "relay-5", "relay-6",
+    ];
+    for (sent, name) in suggested.into_iter().zip(expected) {
+        let (mut relay, pin) = invited(sent);
+        let paired = pair(&home, &relay.address.to_string(), &pin).unwrap();
+        relay.seen();
+        assert_eq!(
+            (paired.name.as_str(), paired.suggested.as_str()),
+            (name, "relay"),
+            "{sent:?}"
+        );
+    }
+    let names: Vec<_> = relays(&home).into_iter().map(|relay| relay.name).collect();
+    assert_eq!(names, expected);
+}
+
 /// CM12, R16: a suffix keeps the name within 64 bytes, shortening the
 /// suggested name, never a character in half.
 #[test]
@@ -1014,6 +1047,11 @@ fn pair_09_a_name_in_use_or_unfit_fails_before_anything_is_dialled() {
     );
     let refused = pair_named(&home, &address, " \t ", &pin).unwrap_err();
     assert_eq!(refused.to_string(), "a relay needs a name");
+    let refused = pair_named(&home, &address, "Local", &pin).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "a relay cannot be named local: that name is this machine's"
+    );
     // Taken as an edit takes it: spaces and control characters go first.
     let refused = pair_named(&home, &address, " build\x07box ", &pin).unwrap_err();
     assert_eq!(

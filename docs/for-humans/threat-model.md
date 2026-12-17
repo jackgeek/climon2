@@ -115,7 +115,7 @@ Each of these must be powerless without a credential:
 | Anyone on the network path outside the chosen transport | Read and alter traffic there. |
 | Other OS users, on the serving machine and on a device running an SSH forward | Connect to local ports, and take over a port the web monitor has stopped using. |
 | Hostile pages in the user's browser | Send requests to the web monitor from another site. This includes neighbouring origins: other people's tunnels under the provider's domain, and other local web applications on `localhost`. |
-| A malicious relay | Supply any output, title, session name, note or machine name for its own sessions. |
+| A malicious relay | Supply any output, title, session name or note for its own sessions, and any machine name but `local`, which the monitor [keeps for this machine](behaviour/monitor/links-dialog.md#the-names-a-relay-can-have). |
 
 Everything a session or a relay supplies is untrusted input to the web view.
 

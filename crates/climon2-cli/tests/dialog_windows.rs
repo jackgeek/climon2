@@ -156,7 +156,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         monitor
             .send(format!("{} {}\r", &digits[..4], &digits[4..]))
             .unwrap();
-        let suggests = format!("Paired. The relay suggests the name {host}.");
+        let suggests = format!("Paired. Suggested name: {host}.");
         shows(&mut monitor, LINKS, &["Name the relay", &suggests]);
         let print = relay_print(&hub, 1);
         let print_line = format!("Its key fingerprint is {print}:");

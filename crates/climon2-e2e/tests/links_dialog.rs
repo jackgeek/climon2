@@ -390,7 +390,17 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
         ],
     );
     assert_eq!(names(&hub), ["yak", "pi"], "nothing is written");
-    types(&mut monitor, "\x7f\x7fbox\r");
+    types(&mut monitor, "\x7f\x7fLocal\r");
+    shows(
+        &mut monitor,
+        LINKS,
+        &[
+            "Edit the relay",
+            "a relay cannot be named local: that name is this machine's",
+        ],
+    );
+    assert_eq!(names(&hub), ["yak", "pi"], "nothing is written");
+    types(&mut monitor, "\x7f\x7f\x7f\x7f\x7fbox\r");
     row(&mut monitor, &["box", "Linked"]);
     assert!(!monitor.screen().contains("Edit the relay"));
     assert_eq!(names(&hub), ["box", "pi"]);
@@ -500,7 +510,7 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         &mut monitor,
         &format!("{} {}\r", &digits[..4], &digits[4..]),
     );
-    let suggests = format!("Paired. The relay suggests the name {host}.");
+    let suggests = format!("Paired. Suggested name: {host}.");
     shows(&mut monitor, LINKS, &["Name the relay", &suggests]);
     let print = relay_print(&hub, 1);
     let print_line = format!("Its key fingerprint is {print}:");

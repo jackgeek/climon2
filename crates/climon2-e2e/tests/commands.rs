@@ -259,6 +259,10 @@ fn cmd_03_each_command_changes_the_store_and_the_running_monitor_acts() {
         &c2(&hub, &["m", "e", "yak", "--name", &host]),
         &format!("climon2: error: another relay is already named {host}\n"),
     );
+    refused(
+        &c2(&hub, &["m", "e", "yak", "--name", "Local"]),
+        "climon2: error: a relay cannot be named local: that name is this machine's\n",
+    );
     assert_eq!(records(&hub)[0]["name"], "yak");
     let usage = c2(&hub, &["m", "e", "yak"]);
     assert_eq!(usage.status.code(), Some(2), "{usage:?}");
@@ -850,6 +854,16 @@ fn pair_09_the_command_takes_a_free_suffix_and_checks_before_dialling() {
     refused(
         &named,
         &format!("climon2: error: another relay is already named {host}\n"),
+    );
+    let local = piped(
+        &hub,
+        &["m", "p", &address, "--name", "Local"],
+        "12345678\n",
+        &[],
+    );
+    refused(
+        &local,
+        "climon2: error: a relay cannot be named local: that name is this machine's\n",
     );
     let mut file = links_file(&hub, "relays.json").unwrap();
     let template = file["relays"][0].clone();
