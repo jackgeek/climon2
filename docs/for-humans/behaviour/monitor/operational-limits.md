@@ -463,8 +463,8 @@ waiting output instead. At the default limits:
 | The whole allowance | 1,048,576 | 1,024 |
 
 Output that does not fit its part waits, in order, in the connection and the
-session daemon, and nothing is lost. A request is still refused when the request queue or the
-operations are full. An outcome that waits behind output, undrained, uses the
+session daemon, and nothing is lost. A request is still refused when the
+request queue or the operations are full. An outcome that waits behind output, undrained, uses the
 last part, then the room kept for outcomes. So a request can also be refused
 when more outcomes wait undrained than fit: beside a full queue of output that
 takes 16 of them at the default limits.
@@ -494,7 +494,7 @@ the progress deadline explicitly fails the affected connection.
 Discarding obsolete paints is different from discarding required records.
 
 Do not add an unbounded pending-input queue. Visibly reject unaccepted input when
-submit is full, as output that waits never makes it, distinguishing already-accepted earlier chunks. Continue global
+submit is full, distinguishing already-accepted earlier chunks. Continue global
 prefix/selector/exit parsing. Selection/control/restoration changes never
 redirect stale buffered input to another client or make it automatically replay.
 [Selected-only input/resize](../../protocol/terminal-integration.md) and restoration/
