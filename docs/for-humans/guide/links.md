@@ -39,6 +39,12 @@ how many hub monitors it remembers. The keys are single letters:
 | `f` | Forget a hub monitor |
 | `s` | Stop the relay |
 
+Stopping a relay closes its links and lets go of the sessions it was showing,
+which keep running. That takes a moment. If something on the machine holds it
+up, the relay gives up after 30 seconds, ends anyway and says so in its log.
+A session it had not let go of by then may end, as when a relay is killed.
+The same holds when it restarts for an upgrade.
+
 The first relay in a climon2 home listens on `127.0.0.1:7222`, which only
 that machine can reach. To let other machines connect, choose an address they
 can reach with `--listen <ip>:<port>` (`-l`). The address must be an IP

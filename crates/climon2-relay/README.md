@@ -292,6 +292,16 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
 - **Stop.** `s` stops it with status 0, SIGTERM with 143, and a closing
   terminal (SIGHUP, or its input closing) with 129. Each stop restores the
   terminal and names no log. The listener and the lock go with the process.
+- **A stop's limit** (#1275, `stop.rs`). A relay that stops or restarts
+  waits at most 30 seconds, for all its links together, for their library
+  loads to return and their clients to leave; longer only if `relay.limits`
+  gives a client longer to end. It logs `relay waits for its links to end`,
+  and, once it gives up, a warning with how many loads and clients had not
+  ended. It joins none of their threads. A relay that gave up ends with
+  `_exit` (`TerminateProcess` on Windows), as glibc's exit handlers wait for
+  the lock that a load under way holds; an upgrade's exec needs no such care.
+  A link that ends while the relay goes on is still waited for without a
+  limit, as admission counts what it holds.
 
 On Windows it refuses to start (`windows.rs`): monitor links are specified
 for macOS and Linux only.
@@ -310,6 +320,7 @@ for macOS and Linux only.
 | `logs` | The records about one connection of the hub home, each naming its monitor: link up, link ended, link lost, a silence that was too long, and an event line's record. |
 | `repeats` | A refusal or a violation recorded once until its reason changes or a monitor of the hub home links. |
 | `hooks` | Test builds only: the clock the long timers are moved on by. |
+| `stop` | How long a relay that stops waits for its links, what it logs when it gives up, and how its process then ends. |
 | `streams` | One link's session streams: a client instance per stream, its requests, its events within credit and its run report. |
 | `records` | Each record a client delivers as the Event that carries it, and each Request as the native request it asks for. |
 | `discover` | Discovery passes for one link, on a thread of their own, reporting each outcome and each pass's end. |
@@ -341,7 +352,7 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   screen controls it.
 - Unit tests in `start.rs`, `host.rs`, `keys.rs`, `screen.rs`, `panes.rs`,
   `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `unix.rs`,
-  `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`,
+  `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`, `stop.rs`,
   `authority.rs`, `upgrade.rs` and `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
   code with the relay over loopback, feeds each link's discovery to check
   what it advertises, opens and closes a session stream, supersedes one
@@ -358,7 +369,8 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   `climon2-e2e/tests/loss.rs`, its authority scenarios in
   `climon2-e2e/tests/authority.rs`, its upgrade restart scenarios in
   `climon2-e2e/tests/upgrade.rs`, and its dashboard scenarios while
-  linked in `climon2-e2e/tests/dashboard.rs`.
+  linked in `climon2-e2e/tests/dashboard.rs`. `climon2-e2e/tests/relay_stop.rs`
+  stops and restarts a relay whose library load never returns (Linux).
 - `tests/windows.rs` checks the refusal on Windows.
 - The CLI's hand-off is tested in `climon2-cli/tests/relay.rs`.
 
@@ -390,6 +402,7 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | LOSS-03 Relay: when the link ends every client is asked to leave at once, so a slow one delays no other | `streams::tests::loss_03_a_slow_leave_delays_no_other` (unit) |
 | LOG-02 Relay: the events pane keeps 200 local lines and the log stays UTC; a line from an earlier day shows its date, which the unit tests prove because no packaged test can wait for a midnight | `log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc`; `links::tests::log_02_an_event_line_of_an_earlier_day_shows_its_date`, `authority::shown::tests::event_lines_are_stamped_in_local_time_when_shown`, `moments::tests::an_event_line_shows_its_local_time_and_its_date_once_a_day_has_passed` (unit) |
 | LOG-04 Relay: unauthenticated connections are counted, not recorded | `log_04_unauthenticated_connections_are_counted_not_recorded` |
+| #1275: one limit for a whole stop or restart, what the warning counts, and how a relay that gave up ends | `stop::tests`, `links::tests::slow::{a_load_that_never_returns_holds_up_no_stop, clients_that_never_leave_hold_up_no_restart, an_acceptor_that_never_stops_holds_up_no_restart}` (unit); `climon2-e2e`'s `relay_stop.rs` |
 | LOG-05 Relay: the start, the daily record and the stop are logged | `log_05_the_start_the_daily_record_and_the_stop_are_logged` |
 | HOME-04 Relay and Fault: 8 monitors of one hub home link, a ninth is refused as relay full until one leaves, a redial at 8 supersedes, and the checks run in order; a redial supersedes the connection an on-path proxy holds open and silent, which closes with reason 9 | `tests/home.rs`: `home_04_the_relay_links_eight_monitors_of_a_hub_home_and_refuses_a_ninth`, `home_04_a_redial_supersedes_the_connection_an_on_path_proxy_holds_open`; `home::tests` and `links::tests::several` (unit) |
 | HOME-05, the relay's part: one `relay.limits` budget for every linked monitor, a refusal reaching its own monitor only, and each connection advertised its own 128 sessions | `streams::tests::several::home_05_one_budget_is_shared_and_a_refusal_reaches_its_monitor_only`, `links::tests::several::home_05_each_linked_monitor_is_advertised_its_own_128_sessions` (unit) |

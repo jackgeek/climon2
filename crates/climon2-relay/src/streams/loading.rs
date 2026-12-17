@@ -115,6 +115,11 @@ impl Loads {
     pub(super) fn idle(&self) -> bool {
         self.waiting.is_empty()
     }
+
+    /// How many loads are under way.
+    pub(super) fn under_way(&self) -> usize {
+        self.waiting.len()
+    }
 }
 
 /// A load whose thread gave no result, and `why`: a later one may succeed.

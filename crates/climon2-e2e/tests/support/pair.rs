@@ -269,6 +269,12 @@ impl RelayHome {
         Self::started_in(package, &["relay", "--listen", "127.0.0.1:0"])
     }
 
+    /// As [`RelayHome::start_private`], with `env` set for the relay.
+    pub fn start_private_with(env: &[(&str, &str)]) -> Self {
+        let args = ["relay", "--listen", "127.0.0.1:0"];
+        Self::launched(Package::private(), &args, env)
+    }
+
     fn started(args: &[&str]) -> Self {
         Self::started_in(Package::new(), args)
     }

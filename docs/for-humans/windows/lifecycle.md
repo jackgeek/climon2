@@ -226,6 +226,12 @@ names only those two and the console's standard handles, and names them in
 never closes and no second `c2 relay` can start in the home, then waits as
 every parent below does, reading no input and drawing nothing. Each upgrade
 adds one more waiting relay; the owner accepted that chain on 2026-11-28.
+A relay that gave up on a library load or a client before it restarted
+([operational limits](../behaviour/monitor/operational-limits.md#the-relays-limits),
+"Stopping") still holds it while it waits, until it is done or the relay ends.
+A relay that gave up ends itself with `TerminateProcess`, so that it never
+waits for the loader lock, which a load under way holds
+([#1275](https://github.com/jackgeek/climon2/issues/1275)).
 
 Each waiting parent:
 
