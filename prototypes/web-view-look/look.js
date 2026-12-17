@@ -114,10 +114,10 @@ cap.addEventListener('input',()=>{const v=cap.value;cap.value=' ';if(v.length<1)
 function typed(str){if(st.ov)return;if((st.mods.Ctrl||st.mods.Alt||st.prefix)&&[...str].length==1){press(str,takeMods());return render()}sendBytes(str.replace(/\n/g,'\r'))}
 
 // ---------------------------------------------------------------- keys and routing
-const SPECIAL={Esc:'\x1b',Tab:'\t',Enter:'\r',Bksp:'\x7f',Up:'A',Down:'B',Right:'C',Left:'D',Home:'H',End:'F',PgUp:'5~',PgDn:'6~',Del:'3~'};
+const SPECIAL={Esc:'\x1b',Tab:'\t',Enter:'\r',Bksp:'\x7f',Up:'A',Down:'B',Right:'C',Left:'D',Home:'H',End:'F',PgUp:'5~',PgDn:'6~',Del:'3~',F1:'11~',F2:'12~',F3:'13~',F4:'14~',F5:'15~',F6:'17~',F7:'18~',F8:'19~',F9:'20~',F10:'21~',F11:'23~',F12:'24~'};
 function bytes(k,m){
   if(k in SPECIAL){const v=SPECIAL[k];if(v.length==1&&v<' '||v=='\x7f')return (m.Alt?E:'')+v;
-    const mod=1+(m.Shift?1:0)+(m.Alt?2:0)+(m.Ctrl?4:0);if(v.endsWith('~'))return E+'['+v[0]+(mod>1?';'+mod:'')+'~';return E+'['+(mod>1?'1;'+mod:'')+v}
+    const mod=1+(m.Shift?1:0)+(m.Alt?2:0)+(m.Ctrl?4:0);if(v.endsWith('~'))return E+'['+v.slice(0,-1)+(mod>1?';'+mod:'')+'~';return E+'['+(mod>1?'1;'+mod:'')+v}
   let c=k;if(m.Ctrl)c=String.fromCharCode(k.toUpperCase().charCodeAt(0)&31);return (m.Alt?E:'')+c}
 const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.large','Alt+Down':'sessions.next','Alt+Up':'sessions.previous','Ctrl+Y':'clipboard.copy'};
 const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',H:'drawers.toggle','?':'keys.list',L:'links.open',Tab:'focus.next','Shift+Tab':'focus.previous'};
@@ -420,8 +420,8 @@ function openBrowsers(sec){openOv('browsers',{sec:sec||'this',cls:SET&&isWide()?
 function buildBrowsers(o){const w=isWide(),others=BROWSERS.filter(b=>!b.me),stale=`<span class="stale">as of ${st.asof}</span>`;
   if(V=='A')return wrap(`<h3>Browsers ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="list"><div class="sect">This browser</div>${meCard(true)}
      <div class="sect">Other paired browsers</div>${w?brTable(o,others):brCards(o,others)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`);
-  if(SET){const secs=[['this','This browser'],['notif','Notifications'],['browsers','Paired browsers'],['passkeys','Passkeys']];
-    const body={this:()=>meCard(false),notif:()=>notifRows(),browsers:()=>brCards(o,others)+pairBtn,passkeys:()=>pkRows()+`<div class="btns left"><button class="btn needs-conn" data-act="pk.add">Add a passkey</button></div>`};
+  if(SET){const secs=[['this','This browser'],['notif','Notifications'],['keyrow','Key row'],['browsers','Paired browsers'],['passkeys','Passkeys']];
+    const body={this:()=>meCard(false),notif:()=>notifRows(),keyrow:()=>keyEd(),browsers:()=>brCards(o,others)+pairBtn,passkeys:()=>pkRows()+`<div class="btns left"><button class="btn needs-conn" data-act="pk.add">Add a passkey</button></div>`};
     if(w)return wrap(`<h3>Settings ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="tabs">${secs.map(([k,l])=>`<button class="${k==o.sec?'on':''}" ${k==o.sec?'data-focus':''} data-act="br.sec" data-k="${k}">${l}</button>`).join('')}</div><div class="list">${body[o.sec]()}</div>`);
     return wrap(`${V=='B'?hubTabs('browsers'):`<h3>Settings ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3>`}<div class="list">${secs.map(([k,l])=>`<div class="sect">${l}</div>${body[k]()}`).join('')}</div>`)}
   return wrap(`<h3>Paired browsers ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="list">${w?brTable(o,BROWSERS):brCards(o,BROWSERS)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`)}
@@ -472,6 +472,12 @@ const ACT={
  'br.hi':d=>{st.ov.opt.hi=+d.i;drawOv()},
  'br.open':d=>{const o=st.ov.opt;o.open=o.open==d.id?null:d.id;drawOv()},
  'br.sec':d=>{st.ov.opt.sec=d.k;drawOv()},
+ 'kr.tap':d=>{if(kdragged)return;const v=d.k;if(kpick==v)kpick=null;else if(kpick&&ROW.includes(v)){const to=ROW.indexOf(v);ROW=ROW.filter(x=>x!=kpick);ROW.splice(to,0,kpick);kpick=null}else kpick=v;drawKeyEd()},
+ 'kr.left':()=>{const i=ROW.indexOf(kpick);if(i>0){ROW.splice(i,1);ROW.splice(i-1,0,kpick)}drawKeyEd()},
+ 'kr.right':()=>{const i=ROW.indexOf(kpick);if(i>=0&&i<ROW.length-1){ROW.splice(i,1);ROW.splice(i+1,0,kpick)}drawKeyEd()},
+ 'kr.out':()=>{if(kpick&&!ROW_FIXED.includes(kpick))ROW=ROW.filter(x=>x!=kpick);kpick=null;drawKeyEd()},
+ 'kr.in':()=>{if(kpick&&!ROW.includes(kpick))ROW.push(kpick);drawKeyEd()},
+ 'kr.reset':()=>{ROW=[...ROW_DEFAULT];kpick=null;drawKeyEd()},
  'br.rename':d=>{const b=BROWSERS.find(x=>x.id==d.id);b.name=b.name.endsWith(' (renamed)')?b.name.slice(0,-10):b.name+' (renamed)';redraw()},
  'br.nfoff':d=>{BROWSERS.find(x=>x.id==d.id).notif='off';redraw()},
  'br.revoke':d=>{const b=BROWSERS.find(x=>x.id==d.id);confirmBox(`Revoke ${b.name}?`,'It is disconnected at once. To use climon2 there again it must be paired again.','Revoke',()=>{BROWSERS.splice(BROWSERS.indexOf(b),1);redraw();toast({kind:'announce',html:`Revoked: <bdi>${esc(b.name)}</bdi> <code>${b.id}</code>, by <bdi>${esc(me().name)}</bdi>`})})},
@@ -488,7 +494,7 @@ const ACT={
  'bar.reload':()=>{st.barNote='prototype: the page would reload now';renderBar();setTimeout(()=>{st.barNote='';renderBar()},2200)},
  'bar.reconnect':()=>setConn('ok'),
 };
-function act(name,d,b){if(!st.ov&&/^(link\.|copy\.|pair\.(entered|approve|cancel)|br\.(hi|open|sec))/.test(name))return;if(ACT[name])ACT[name](d||{},b)}
+function act(name,d,b){if(!st.ov&&/^(link\.|copy\.|pair\.(entered|approve|cancel)|br\.(hi|open|sec)|kr\.)/.test(name))return;if(ACT[name])ACT[name](d||{},b)}
 function redraw(){if(st.ov)drawOv();else render()}
 document.addEventListener('click',e=>{const t=e.target;if(t.closest('#proto,#scen,#state'))return;
   const a=t.closest('[data-act]');if(a){e.stopPropagation();return act(a.dataset.act,a.dataset,a)}
@@ -559,10 +565,46 @@ function renderTop(){const s=cur(),d=downRelays(),errTxt=s.down?`${s.machine}: $
   top_.style.display=st.hidden&&isWide()?'none':'';side.style.display=st.hidden&&isWide()?'none':'';}
 function renderStrip(){const s=cur(),d=downRelays(),c=ctlText(s);
   strip.innerHTML=`<span class="lab" data-run="session.annotations">${labelHtml(s)}</span>${stl(s)}${c&&c!='Controlling'?`<span class="dim">${c}</span>`:''}${st.prefix?'<span class="dim">prefix…</span>':''}<span class="stale">${st.asof}</span>${RELAYS.length?`<button class="lk" data-run="links.open" title="Monitor links">${linksMarks()}</button>`:''}<button class="ic" id="kb" title="Keyboard">${ic('keyboard',22)}</button>`}
-// owner, 2026-12-17: Settings is the last button of the key row, at the far right with the other blue buttons
-function buildKeyrow(){const keys=[[ic('navigation',20),'sessions.large'],'Esc','Tab','Ctrl','Alt','Shift',[ic('left',18),'Left'],[ic('down',18),'Down'],[ic('up',18),'Up'],[ic('right',18),'Right'],'PgUp','PgDn','Home','End','Del',['^5','pfx'],[ic('compose',20),'web.composer'],[ic('copy',20),'web.select'],[ic('fontDec',20),'web.font-'],[ic('fontInc',20),'web.font+'],[ic('settings',20),'web.settings']];
-  for(const x of keys){const lab=Array.isArray(x)?x[0]:x,v=Array.isArray(x)?x[1]:x,isCmd=v.includes('.'),b=$(`<button class="k ${isCmd?'cmd':''} ${/font|composer|sessions|settings/.test(v)?'keep':''}" data-k="${v}">${lab}</button>`);
+// owner, 2026-12-17: Settings is the last button of the key row, at the far right with the other blue buttons.
+// owner, 2026-12-17: the row's order is a choice the user makes in Settings (a web view preference of this paired browser),
+// not a config.toml setting: a web view never changes config.toml. The prototype keeps it in memory.
+const KLAB={'sessions.large':ic('navigation',20),Left:ic('left',18),Down:ic('down',18),Up:ic('up',18),Right:ic('right',18),pfx:'^5',
+  'web.composer':ic('compose',20),'web.select':ic('copy',20),'web.font-':ic('fontDec',20),'web.font+':ic('fontInc',20),'web.settings':ic('settings',20)};
+const KNAME={'sessions.large':'Sessions and commands',Left:'Left arrow',Down:'Down arrow',Up:'Up arrow',Right:'Right arrow',pfx:'Prefix',
+  'web.composer':'Compose','web.select':'Select and copy','web.font-':'Smaller font','web.font+':'Larger font','web.settings':'Settings'};
+const ROW_DEFAULT=['sessions.large','Esc','Tab','Ctrl','Alt','Shift','Left','Down','Up','Right','PgUp','PgDn','Home','End','Del','pfx','web.composer','web.select','web.font-','web.font+','web.settings'];
+const ROW_MORE=['F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12','|','/','-','~',':'];
+const ROW_FIXED=['sessions.large','web.settings'];          // these two can move but not leave: they are the phone's way to everything else
+let ROW=[...ROW_DEFAULT],kpick=null,kdragged=false;
+const kname=v=>KNAME[v]||v,isCmdKey=v=>v.includes('.');
+function buildKeyrow(){keyrow.innerHTML='';
+  for(const v of ROW){const isCmd=isCmdKey(v),b=$(`<button class="k ${isCmd?'cmd':''} ${/font|composer|sessions|settings/.test(v)?'keep':''}" data-k="${esc(v)}" title="${esc(kname(v))}">${KLAB[v]||esc(v)}</button>`);
     b.onclick=()=>{if(['Ctrl','Alt','Shift'].includes(v)){st.mods[v]=(st.mods[v]+1)%3;return render()}if(v=='pfx')return press(']',{Ctrl:true});if(isCmd)return run(v);press(v,takeMods());render()};keyrow.append(b)}}
+// the key row's editor, a tab of Settings. Tap a key, then tap where it should go; a key in the row can also be dragged.
+const kchip=v=>`<button class="kc ${isCmdKey(v)?'cmd':''} ${v==kpick?'pick':''}" data-act="kr.tap" data-k="${esc(v)}" title="${esc(kname(v))}" aria-label="${esc(kname(v))}" aria-pressed="${v==kpick}">${KLAB[v]||esc(v)}</button>`;
+function keyEdInner(){const more=ROW_MORE.concat(ROW_DEFAULT).filter(v=>!ROW.includes(v)),p=kpick,inRow=p&&ROW.includes(p),i=ROW.indexOf(p),same=ROW.join()==ROW_DEFAULT.join();
+  return `<div class="sub khint">${p?`<b>${esc(kname(p))}</b> is picked. Tap the place in the row where it should go${inRow?', or use the buttons':''}.`:'Tap a key, then tap where it should go. A key in the row can also be dragged.'}</div>
+   <div class="kgrid" id="krow">${ROW.map(kchip).join('')}</div>
+   <div class="kbar"><button class="btn" data-act="kr.left" title="Move left" ${inRow&&i>0?'':'disabled'}>${ic('left',16)}</button><button class="btn" data-act="kr.right" title="Move right" ${inRow&&i<ROW.length-1?'':'disabled'}>${ic('right',16)}</button>${p&&!inRow?`<button class="btn" data-act="kr.in">Add to the row</button>`:`<button class="btn" data-act="kr.out" ${inRow&&!ROW_FIXED.includes(p)?'':'disabled'}>Take out of the row</button>`}<span class="sp"></span><button class="btn" data-act="kr.reset" ${same?'disabled':''}>Default row</button></div>
+   ${p&&ROW_FIXED.includes(p)?`<div class="sub">${esc(kname(p))} can move, but stays in the row.</div>`:''}
+   <div class="ksub">Not in the row</div>
+   <div class="kgrid">${more.map(kchip).join('')||'<span class="sub" style="grid-column:1/-1">Every key is in the row.</span>'}</div>
+   <div class="sub">This is this browser's own row. Other paired browsers keep theirs.${isWide()&&!st.touch?' The row shows on a touch device and in a narrow window.':''}</div>`}
+const keyEd=()=>`<div class="kred" id="kred">${keyEdInner()}</div>`;
+// only the editor and the row are drawn again, so the sheet stays where it was scrolled to
+function drawKeyEd(){const e=el('kred');if(e){const a=document.activeElement,was=e.contains(a)?sig(a):null;e.innerHTML=keyEdInner();
+    if(was){const n=[...e.querySelectorAll('button:not([disabled])')];(n.find(x=>sig(x)==was)||e.querySelector('.kc.pick')||n[0])?.focus()}}
+  buildKeyrow();render()}
+{let d=null;
+  document.addEventListener('pointerdown',e=>{const c=e.target.closest&&e.target.closest('#krow .kc');if(!c||e.button>0)return;d={id:e.pointerId,k:c.dataset.k,x:e.clientX,y:e.clientY,on:false}});
+  document.addEventListener('pointermove',e=>{if(!d||e.pointerId!=d.id)return;const g=el('krow');if(!g){d=null;return}
+    const me=[...g.children].find(x=>x.dataset.k==d.k);if(!me){d=null;return}
+    if(!d.on){if(Math.hypot(e.clientX-d.x,e.clientY-d.y)<8)return;d.on=true;g.querySelectorAll('.pick').forEach(x=>x.classList.remove('pick'));me.classList.add('drag');g.classList.add('dragging')}
+    e.preventDefault();const t=document.elementFromPoint(e.clientX,e.clientY),c=t&&t.closest&&t.closest('#krow .kc');
+    if(c&&c!=me){const a=[...g.children];g.insertBefore(me,a.indexOf(me)<a.indexOf(c)?c.nextSibling:c)}},{passive:false});
+  const end=e=>{if(!d||e.pointerId!=d.id)return;const was=d;d=null;if(!was.on)return;const g=el('krow');if(g)ROW=[...g.children].map(x=>x.dataset.k);
+    kpick=null;kdragged=true;setTimeout(()=>kdragged=false,60);drawKeyEd()};
+  document.addEventListener('pointerup',end);document.addEventListener('pointercancel',end)}
 function renderTermExtras(){tw.querySelectorAll('.placeholder,.banner').forEach(e=>e.remove());const s=cur(),b=term.buffer.active;tw.dataset.asof=st.asof;
   if(s.tooLarge)tw.append($(`<div class="placeholder">This session's screen is too large to show here.<div class="dim">It can still be used from a terminal.</div></div>`));
   else if(s.down)tw.append($(`<div class="banner">Reconnecting... <span class="dim">Read-only history</span></div>`));
@@ -674,8 +716,8 @@ else{
   if(PAGE[PAGESTATE=='refused'?'pair':PAGESTATE])showPage(PAGESTATE=='refused'?'pair':PAGESTATE);
   // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, colour:<token for the selected session>, press:<[Shift+|Ctrl+]Key as a key press on the focused element>, type:<text into focused field>
   const steps=(Q.get('do')||'').split(',').filter(Boolean);let n=0;
-  const step=()=>{const s=steps[n++];if(!s){if(steps.length){const a=document.activeElement;document.body.dataset.kbd=a==cap?'up':a.matches&&a.matches('input,textarea')?'up for '+(a.closest('.ov')?'the sheet':'a field'):'down';document.body.dataset.focusNow=a==document.body||a==cap?'session':(a.closest('#side,#top,#drawer')||{id:a.closest('.ov')?'panel':''}).id+' '+(a.dataset.act||'')+' '+(a.dataset.k||a.dataset.id||'')+' '+(a.title||a.dataset.ann||a.dataset.run||a.className||a.tagName)}return}const [k,...r]=s.split(':'),v=r.join(':');
-    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='slw')document.documentElement.style.setProperty('--slw',v);if(k=='pg')pgAct(v);if(k=='kb')el('kb').click();if(k=='k')keyrow.querySelector(`[data-k="${v}"]`).click();if(k=='close')closeOv();if(k=='rowend'){keyrow.scrollLeft=1e5;const l=keyrow.lastElementChild.getBoundingClientRect(),r=keyrow.getBoundingClientRect();keyrow.dataset.m=[keyrow.scrollWidth,keyrow.clientWidth,Math.round(keyrow.scrollLeft),Math.round(l.right),Math.round(r.right),innerWidth].join('/')}if(k=='press'){const p=v.split('+'),key=p.pop();(document.activeElement||document.body).dispatchEvent(new KeyboardEvent('keydown',{key:({Esc:'Escape',Up:'ArrowUp',Down:'ArrowDown',Left:'ArrowLeft',Right:'ArrowRight'})[key]||key,bubbles:true,cancelable:true,shiftKey:p.includes('Shift'),ctrlKey:p.includes('Ctrl'),altKey:p.includes('Alt')}))}if(k=='colour')act('ann.colour',{i:String(st.sel),c:v});
+  const step=()=>{const s=steps[n++];if(!s){if(steps.length){const a=document.activeElement;document.body.dataset.row=[...keyrow.children].map(x=>x.dataset.k).join(' ');document.body.dataset.kbd=a==cap?'up':a.matches&&a.matches('input,textarea')?'up for '+(a.closest('.ov')?'the sheet':'a field'):'down';document.body.dataset.focusNow=a==document.body||a==cap?'session':(a.closest('#side,#top,#drawer')||{id:a.closest('.ov')?'panel':''}).id+' '+(a.dataset.act||'')+' '+(a.dataset.k||a.dataset.id||'')+' '+(a.title||a.dataset.ann||a.dataset.run||a.className||a.tagName)}return}const [k,...r]=s.split(':'),v=r.join(':');
+    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='slw')document.documentElement.style.setProperty('--slw',v);if(k=='pg')pgAct(v);if(k=='sec')act('br.sec',{k:v});if(k=='see'){const x=el(v);if(x)x.scrollIntoView({block:'start'})}if(k=='kr')act('kr.tap',{k:v});if(k=='kract')act('kr.'+v,{});if(k=='drag'){const [f,t]=v.split('>'),q=x=>[...el('krow').children].find(c=>c.dataset.k==x),pe=(n,c)=>{const r=c.getBoundingClientRect();(n=='pointerdown'?c:document).dispatchEvent(new PointerEvent(n,{bubbles:true,cancelable:true,pointerId:7,clientX:r.left+r.width/2,clientY:r.top+r.height/2}))};q(f).scrollIntoView({block:'center'});pe('pointerdown',q(f));pe('pointermove',q(t));pe('pointermove',q(f));pe('pointerup',q(f))}if(k=='kb')el('kb').click();if(k=='k')keyrow.querySelector(`[data-k="${v}"]`).click();if(k=='close')closeOv();if(k=='rowend'){keyrow.scrollLeft=1e5;const l=keyrow.lastElementChild.getBoundingClientRect(),r=keyrow.getBoundingClientRect();keyrow.dataset.m=[keyrow.scrollWidth,keyrow.clientWidth,Math.round(keyrow.scrollLeft),Math.round(l.right),Math.round(r.right),innerWidth].join('/')}if(k=='press'){const p=v.split('+'),key=p.pop();(document.activeElement||document.body).dispatchEvent(new KeyboardEvent('keydown',{key:({Esc:'Escape',Up:'ArrowUp',Down:'ArrowDown',Left:'ArrowLeft',Right:'ArrowRight'})[key]||key,bubbles:true,cancelable:true,shiftKey:p.includes('Shift'),ctrlKey:p.includes('Ctrl'),altKey:p.includes('Alt')}))}if(k=='colour')act('ann.colour',{i:String(st.sel),c:v});
     if(k=='type'){const f=document.activeElement;if(f&&'value' in f){f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}))}}
     if(k=='scenes')el('scb').click();setTimeout(step,200)};
   setTimeout(step,300);

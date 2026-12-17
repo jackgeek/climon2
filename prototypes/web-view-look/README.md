@@ -92,6 +92,22 @@ control that has the keyboard (write `%2B` for `+`, as in
 `press:Ctrl%2B]`). When the steps end, `<body data-focus-now>` names that
 control. `?hold` and `?nosplash` keep the page still for a screenshot.
 
+For the phone's keyboard and key row: `kb` taps the keyboard button,
+`k:<button>` taps a key row button, `close` closes the sheet, and
+`<body data-kbd>` then says whether a field has the cursor. For the key row's
+editor in Settings: `sec:keyrow` opens its tab, `kr:<key>` taps a key,
+`kract:left|right|out|in|reset` presses a button, `drag:<key>><key>` drags one
+key onto another, `see:<id>` scrolls to an element, and `<body data-row>` holds
+the row's order.
+
+## The key row's editor
+
+Settings has a **Key row** tab (a section of the sheet on a phone). Tap a key,
+then tap where it should go, or drag a key of the row. The buttons move the
+picked key one place, take it out of the row or add it. The sessions button and
+Settings can move but stay in the row. The prototype keeps the row in memory:
+a reload brings the default back.
+
 ## Icons and look
 
 The icons are Fluent UI System Icons (Microsoft, MIT licence). `icons.js` holds
