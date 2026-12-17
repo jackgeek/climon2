@@ -358,12 +358,21 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   cutting a UTF-8 character; only an incomplete, so far valid character at the
   end is held back. The Windows console needs it, because it decodes each
   write on its own (#321).
+- `enclosing` (#681) holds the names of the session variables and reads them.
+  `Enclosing::read(environment, is_own)` is the session a process is inside:
+  the one `CLIMON2_SESSION_ID` names, if `is_own` finds the `SessionTerminal`
+  in `CLIMON2_SESSION_TERMINAL` (`<daemon PID>:<daemon start>:<device>`) to
+  be the process's own; a malformed depth means 1. `climon2-platform`'s
+  `enclosing` supplies `is_own`, and everything but the relay asks there.
+  `inherited_depth` and `inherited_id` need no terminal: they say how many
+  sessions the environment came through and which was last. Only the relay
+  decides by them.
 - `session::SessionEnvironment::for_session`: preserves inherited OS-string
-  values except the replaced keys: the two session variables,
-  `TERM=xterm-256color` and `COLORTERM=truecolor` are always set, and any
-  inherited `CLIMON2_CLIENT_STARTUP` is dropped. Nonempty enclosing session ID
-  means nested; malformed enclosing
-  depth means 1. `depth` is nonzero; an increment beyond u32 returns
+  values except the replaced keys: the session's ID, depth and inherited
+  depth, `TERM=xterm-256color` and `COLORTERM=truecolor` are always set, and
+  any inherited `CLIMON2_CLIENT_STARTUP` and `CLIMON2_SESSION_TERMINAL` are
+  dropped. The caller gives the enclosing session, if any, which makes the new
+  one nested. `depth` is nonzero; an increment beyond u32 returns
   `DepthOverflow`. `nested_warning` contains exact stderr text without newline.
   `ordinal` handles English teen/century exceptions. `notice(start,
   nested)` is what exec shows before it starts the session (#139): `Quiet` at
@@ -443,7 +452,8 @@ Integration tests call only these public boundaries:
 | SET-01 (Contract, #849): every `tui` setting at its limits; each listed fault refused with its message, the first error only; bindings take a key, a list or none | `set01_every_setting_accepts_its_limits`, `set01_each_fault_is_refused_with_the_listed_message`, `set01_only_the_first_error_is_reported`, `set01_bindings_take_a_key_a_list_or_none`, `the_status_bar_items_are_read_in_order`, `the_status_bar_items_refuse_bad_entries_by_position` |
 | SET-02 (Contract and Docs, #849): every default is the documented one and the guide's settings block spells them out; unknown names are ignored and styles merge field by field; `NO_COLOR` means never but an invalid `color` still fails | `set02_every_default_is_the_documented_one`, `set02_the_guide_documents_every_tui_default`, `set02_unknown_names_are_ignored_and_styles_merge_field_by_field`, `set02_no_color_means_never_but_an_invalid_color_still_fails` |
 | SET-04 (Contract, #849, start-up part): unbindable keys, the prefix, more than two keys, invalid key strings and two commands on one key fail at start-up; an unknown command ID shares no key | `set04_faulty_bindings_fail_at_start_up`, `set04_an_unknown_command_shares_no_key` |
-| #29 recovered argv/environment/depth/ordinal rules | `issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_errors`, `issue29_help_and_version_flags_take_no_arguments`, `issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_identity`, `projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope`, `issue29_nested_depth_defaults_malformed_enclosing_to_one_and_replaces_empty_term`, `issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow` |
+| #29 recovered argv/environment/depth/ordinal rules | `issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_errors`, `issue29_help_and_version_flags_take_no_arguments`, `issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_identity`, `projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope`, `issue29_a_nested_session_is_one_deeper_and_replaces_empty_term`, `enclosing::tests::a_missing_or_malformed_depth_is_one`, `issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow` |
+| #681 a process is inside the session its environment names only on that session's terminal; the inherited depth counts the others | `src/enclosing.rs` unit tests, `only_the_inherited_depth_counts_a_session_the_process_is_outside` |
 | #139 `--nested`/`-n` beside `--keep` and `--detached`; the nested-start notice; the prompt's answer and exit statuses | `exec_nested_option_is_a_leading_option_beside_keep_and_detached`, `only_a_warned_nested_start_warns_and_only_one_that_attaches_asks`, `the_prompt_answers_on_the_first_enter_or_ctrl_c_and_maps_to_exit_statuses` |
 | Kept sessions (#73/#78, #423): `exec --keep [--]` and `exec --detached [--]`, both meaning `--detached`, literal `exec -- --keep` | `exec_keep_and_detached_select_the_start_and_double_dash_keeps_them_literal` |
 | #423 a start's lifetime policy and whether exec attaches; the daemon's `--lifetime` spellings | `lifetime::tests::a_start_gives_the_lifetime_policy_and_whether_exec_attaches`, `lifetime::tests::each_lifetime_parses_from_its_name_and_nothing_else_does` (unit) |

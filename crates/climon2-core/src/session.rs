@@ -1,6 +1,10 @@
 //! Session environment is a pure projection of exact inherited OS strings.
 use crate::{
     SessionId,
+    enclosing::{
+        DEPTH_VARIABLE, Enclosing, ID_VARIABLE, INHERITED_DEPTH_VARIABLE, TERMINAL_VARIABLE,
+        inherited_depth,
+    },
     exit::{INTERRUPTED, TERMINAL_GONE},
     lifetime::Start,
 };
@@ -30,26 +34,33 @@ pub struct SessionEnvironment {
 }
 
 impl SessionEnvironment {
-    /// A nonempty enclosing session ID indicates nesting. The session variables
-    /// and the command's terminal identity (`TERM=xterm-256color`,
-    /// `COLORTERM=truecolor`) replace any inherited value, the client startup
-    /// envelope is dropped, and everything else passes through exactly.
+    /// The environment of session `id`'s command, started inside `enclosing`.
+    /// The session variables and the command's terminal identity
+    /// (`TERM=xterm-256color`, `COLORTERM=truecolor`) replace any inherited
+    /// value, the enclosing session's terminal and the client startup
+    /// envelope are dropped, and everything else passes through exactly. The
+    /// daemon adds the new session's own terminal.
     pub fn for_session(
         id: &SessionId,
         inherited: &[(OsString, OsString)],
+        enclosing: Option<&Enclosing>,
     ) -> Result<Self, DepthOverflow> {
-        let enclosing = enclosing_depth(inherited);
         let depth = NonZeroU32::MIN
-            .checked_add(enclosing.unwrap_or(0))
+            .checked_add(enclosing.map_or(0, |session| session.depth.get()))
             .ok_or(DepthOverflow)?;
-        let nested_warning = nested_warning(inherited);
+        let nested_warning = enclosing.map(nested_warning);
+        let handed_down = inherited_depth(inherited).saturating_add(1);
         let mut values: Vec<_> = inherited
             .iter()
             .filter(|(key, _)| !is_replaced_key(key))
             .cloned()
             .collect();
-        values.push(("CLIMON2_SESSION_ID".into(), id.as_str().into()));
-        values.push(("CLIMON2_SESSION_DEPTH".into(), depth.to_string().into()));
+        values.push((ID_VARIABLE.into(), id.as_str().into()));
+        values.push((DEPTH_VARIABLE.into(), depth.to_string().into()));
+        values.push((
+            INHERITED_DEPTH_VARIABLE.into(),
+            handed_down.to_string().into(),
+        ));
         values.extend(
             TERMINAL_IDENTITY
                 .iter()
@@ -187,9 +198,11 @@ fn retried(input: io::Result<Input>) -> io::Result<Option<Input>> {
 pub const TERMINAL_IDENTITY: [(&str, &str); 2] =
     [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
 
-const REPLACED_KEYS: [&str; 5] = [
-    "CLIMON2_SESSION_ID",
-    "CLIMON2_SESSION_DEPTH",
+const REPLACED_KEYS: [&str; 7] = [
+    ID_VARIABLE,
+    DEPTH_VARIABLE,
+    TERMINAL_VARIABLE,
+    INHERITED_DEPTH_VARIABLE,
     "TERM",
     "COLORTERM",
     crate::startup_envelope::ENVIRONMENT_VARIABLE,
@@ -199,53 +212,19 @@ fn is_replaced_key(key: &OsStr) -> bool {
     REPLACED_KEYS.iter().any(|replaced| key == *replaced)
 }
 
-fn lookup<'a>(environment: &'a [(OsString, OsString)], key: &str) -> Option<&'a OsStr> {
-    environment
-        .iter()
-        .rev()
-        .find(|(name, _)| name == key)
-        .map(|(_, value)| value.as_os_str())
-}
-
-/// The nesting warning for an environment inside a session, without a
-/// trailing newline: what `exec` shows before a nested start. None at top
-/// level.
-pub fn nested_warning(environment: &[(OsString, OsString)]) -> Option<String> {
-    enclosing_depth(environment).map(|value| {
-        format!(
-            "Starting climon2 session nested for the {} time",
-            ordinal(value)
-        )
-    })
-}
-
-/// Which session an environment is within, by depth, without a trailing
-/// newline: what bare `c2` shows beside its usage error. None at top level.
-pub fn within_session(environment: &[(OsString, OsString)]) -> Option<String> {
-    enclosing_depth(environment).map(|value| format!("Within {} climon2 session", ordinal(value)))
-}
-
-/// The depth of the session that `environment` runs in, or none outside a
-/// session: a nonempty `CLIMON2_SESSION_ID` is a session, at the depth
-/// `CLIMON2_SESSION_DEPTH` gives, otherwise depth 1.
-pub fn enclosing_depth(environment: &[(OsString, OsString)]) -> Option<u32> {
-    let id = lookup(environment, "CLIMON2_SESSION_ID")?;
-    if id.is_empty() {
-        return None;
-    }
-    Some(
-        lookup(environment, "CLIMON2_SESSION_DEPTH")
-            .and_then(parse_depth)
-            .unwrap_or(1),
+/// The nesting warning, without a trailing newline: what `exec` shows before
+/// a start inside `enclosing`.
+fn nested_warning(enclosing: &Enclosing) -> String {
+    format!(
+        "Starting climon2 session nested for the {} time",
+        ordinal(enclosing.depth.get())
     )
 }
 
-fn parse_depth(value: &OsStr) -> Option<u32> {
-    let text = value.to_str()?;
-    if !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    text.parse::<NonZeroU32>().ok().map(NonZeroU32::get)
+/// Which session a process is within, by depth, without a trailing newline:
+/// what bare `c2` shows beside its usage error.
+pub fn within_session(enclosing: &Enclosing) -> String {
+    format!("Within {} climon2 session", ordinal(enclosing.depth.get()))
 }
 
 const ORDINAL_SUFFIXES: [&str; 10] = ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"];

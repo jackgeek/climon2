@@ -509,13 +509,20 @@ pub fn outer_with(
     (rows, cols): (u16, u16),
     options: Options,
 ) -> Terminal {
+    let shell = outer_shell(package, bash, command);
+    Terminal::spawn_with(shell, rows, cols, options).unwrap()
+}
+
+/// The shell [`outer`] hosts, for a test to add to first.
+#[allow(dead_code)]
+pub fn outer_shell(package: &Package, bash: &Path, command: &str) -> CommandBuilder {
     let mut shell = package.command(bash);
     shell.args(["--noprofile", "--norc", "-c"]);
     shell.arg(format!(
         "stty -g > ~/before; {command}; s=$?; stty -g > ~/after; \
          printf 'OUTER-DONE=%s\\n' \"$s\" > /dev/tty; IFS= read -r line; printf 'TYPED=%s\\n' \"$line\" > /dev/tty"
     ));
-    Terminal::spawn_with(shell, rows, cols, options).unwrap()
+    shell
 }
 
 /// What the host was asked besides the monitor's own start-up queries

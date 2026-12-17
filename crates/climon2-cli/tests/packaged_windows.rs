@@ -30,7 +30,11 @@
 //! (`climon2_test_term::rerun_outside`), where `c2 exec`'s daemon can leave
 //! its host as it does under a real terminal.
 #![cfg(windows)]
-use climon2_core::{metadata::SessionMetadata, session::PROMPT};
+use climon2_core::{
+    enclosing::{DEPTH_VARIABLE, ID_VARIABLE, SessionTerminal, TERMINAL_VARIABLE},
+    metadata::SessionMetadata,
+    session::PROMPT,
+};
 use climon2_platform::process;
 use climon2_test_term::{
     ConPty, HostModel, HostSettings, JobShape, Key, Modifiers, Options, Terminal, controlled_pwsh,
@@ -530,9 +534,10 @@ fn nested_pwsh_sessions_are_both_listed_leave_the_outer_job_and_route_exit_statu
     assert!(home.sessions().is_empty());
 }
 
-/// The Windows form of the self-attach scenario: the session's command sees
-/// `CLIMON2_SESSION_ID`, so `c2 attach` to it is refused with 125 and the
-/// session carries on undisturbed.
+/// The Windows form of the self-attach scenario: on the session's own
+/// console, `c2 attach` to it is refused with 125 and the session carries on
+/// undisturbed. A console that only inherited the session's variables, as
+/// one of an editor started in the session, attaches to it (#681).
 #[test]
 fn a_session_attaching_to_itself_is_refused_with_125_and_carries_on() {
     if rerun_outside(OUTSIDE) {
@@ -574,7 +579,21 @@ fn a_session_attaching_to_itself_is_refused_with_125_and_carries_on() {
     wait(&mut terminal, &home, "still-2");
     let [still] = home.sessions().try_into().unwrap();
     assert_eq!(still.session_id, session.session_id);
-    enter(&mut terminal, "exit 0");
+
+    let inherited = SessionTerminal {
+        daemon_pid: session.daemon_pid,
+        daemon_started: session.daemon_start_time,
+        device: 0,
+    };
+    let id = session.session_id.as_str();
+    let mut command = home.c2(&package, &borrowed(&attach_arguments(id)));
+    command.env(ID_VARIABLE, id);
+    command.env(DEPTH_VARIABLE, "1");
+    command.env(TERMINAL_VARIABLE, inherited.to_string());
+    let mut elsewhere = Terminal::spawn(command, 30, 120).unwrap();
+    wait(&mut elsewhere, &home, "still-2");
+    enter(&mut elsewhere, "exit 0");
+    assert_eq!(elsewhere.wait_exit(TIMEOUT).unwrap(), 0);
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
     drop(terminal);
     assert!(home.sessions().is_empty());

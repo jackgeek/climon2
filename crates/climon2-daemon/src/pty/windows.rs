@@ -12,12 +12,14 @@
 //! the leader's PID (#326).
 use crate::{args::Options, startup::Failure};
 use climon2_core::{
+    enclosing::{ID_VARIABLE, TERMINAL_VARIABLE},
     protocol::TerminalSize,
     session::TERMINAL_IDENTITY,
     wire::{CommandResult, Family},
 };
 use climon2_platform::{
     command::{self, Refusal},
+    enclosing,
     pty::{self, ConPty, Hosted},
 };
 use std::{ffi::OsString, io, path::PathBuf, process::Command, time::Duration};
@@ -34,8 +36,15 @@ pub(crate) struct Pty {
 impl Pty {
     pub fn spawn(options: &Options, _startup: ExecListener) -> Result<Self, Failure> {
         let opened = pseudoconsole(options)?;
+        let terminal = enclosing::terminal(NO_DEVICE)
+            .map_err(|_| Failure::own("cannot identify the command's pseudoconsole"))?
+            .to_string();
         let hosted = opened
-            .start(&resolved(options)?, &options.cwd, &environment(options))
+            .start(
+                &resolved(options)?,
+                &options.cwd,
+                &environment(options, &terminal),
+            )
             .map_err(|error| {
                 tracing::error!(%error, "the command cannot start");
                 Failure::launch(126)
@@ -156,11 +165,15 @@ fn own_folder() -> Result<PathBuf, Failure> {
     Ok(executable.with_file_name(""))
 }
 
-/// The terminal identity and the session ID, set in the daemon's own
-/// environment before the command starts.
-fn environment(options: &Options) -> Vec<(&'static str, &str)> {
+/// A console has no device number.
+const NO_DEVICE: u32 = 0;
+
+/// The terminal identity, the session ID and the session's `terminal`, set
+/// in the daemon's own environment before the command starts.
+fn environment<'a>(options: &'a Options, terminal: &'a str) -> Vec<(&'static str, &'a str)> {
     let mut environment: Vec<(&str, &str)> = TERMINAL_IDENTITY.to_vec();
-    environment.push(("CLIMON2_SESSION_ID", options.id.as_str()));
+    environment.push((ID_VARIABLE, options.id.as_str()));
+    environment.push((TERMINAL_VARIABLE, terminal));
     environment
 }
 

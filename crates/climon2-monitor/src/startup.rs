@@ -9,7 +9,7 @@ use climon2_core::{
     layout::{ExecutableHome, ExecutableLayout, HomeLayout, VersionBinary},
     protocol::TerminalSize,
 };
-use climon2_platform::{home, logging::LogFile};
+use climon2_platform::{enclosing, home, logging::LogFile};
 use climon2_vt::Presentation;
 use std::{io, path::Path};
 
@@ -76,14 +76,9 @@ fn configuration(home: &HomeLayout) -> io::Result<MonitorConfig> {
         .map_err(io::Error::other)
 }
 
-/// The monitor's own enclosing session, if it runs inside one.
+/// The session this monitor runs inside, whose row it never shows.
 pub fn own_session() -> Option<SessionId> {
-    let value = std::env::var_os("CLIMON2_SESSION_ID")?;
-    let parsed = value.to_str().and_then(|text| text.parse().ok());
-    if parsed.is_none() {
-        tracing::warn!("CLIMON2_SESSION_ID is not a session ID; no row is this monitor");
-    }
-    parsed
+    enclosing::current().map(|session| session.id)
 }
 
 /// The documented normal-shell baseline (terminal contract, #63) for a

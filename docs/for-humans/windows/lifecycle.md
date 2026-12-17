@@ -112,7 +112,8 @@ process:
   pseudoconsole. Without it, the command takes the daemon's `NUL` handles,
   reads end-of-file and exits at once.
 - Before the call, the daemon sets `TERM=xterm-256color`,
-  `COLORTERM=truecolor` and `CLIMON2_SESSION_ID` in its own environment and
+  `COLORTERM=truecolor`, `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_TERMINAL`
+  in its own environment and
   calls `SetConsoleCtrlHandler(NULL, FALSE)`, so an inherited "ignore Ctrl+C"
   cannot reach the command. The command inherits that environment and gets
   the session's working directory.
@@ -402,9 +403,27 @@ readiness report carries only 125, 126 and 127.
 
 ## Self-attach and nested sessions
 
-The daemon sets `CLIMON2_SESSION_ID` for the command, as on Unix, so the
-existing refusal of a session attaching to itself works unchanged. Nested
-sessions work through breakaway from the session job.
+The daemon sets `CLIMON2_SESSION_ID` for the command, as on Unix. Every
+program started from the session inherits it, so it proves nothing alone: an
+editor started there passes it to every terminal it opens
+([#681](https://github.com/jackgeek/climon2/issues/681)). A process is inside
+the session only when it is attached to the session's own pseudoconsole.
+
+A pseudoconsole has no name that a process on it can read. Instead the daemon
+sets `CLIMON2_SESSION_TERMINAL` to its own PID and creation time, and the
+process checks two things:
+
+- the process with that PID and creation time still runs;
+- a process that the daemon started is attached to this process's console:
+  `GetConsoleProcessList` gives the attached processes, and a Toolhelp
+  snapshot gives each one's parent.
+
+The session's command is such a process, and it stays attached until the
+session ends. Its limit: if the command itself leaves the console with
+`FreeConsole` and runs on, whatever it left there counts as outside the
+session.
+
+Nested sessions work through breakaway from the session job.
 
 ## Sign-out and shutdown
 

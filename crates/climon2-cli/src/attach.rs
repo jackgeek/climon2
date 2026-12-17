@@ -10,8 +10,8 @@ use climon2_core::{
     selector::Selector,
     startup_envelope::StartupEnvelope,
 };
-use climon2_platform::terminal;
-use std::{ffi::OsStr, io, path::Path, process::Command};
+use climon2_platform::{enclosing, terminal};
+use std::{io, path::Path, process::Command};
 
 /// Returns only on failure: success hands this process over to the client.
 pub fn run(home: &Path, selector: Selector) -> Result<u32, Error> {
@@ -60,7 +60,7 @@ fn attach_config(home: &Path) -> Result<AttachConfig, Error> {
 }
 
 fn reject_self_attach(id: &climon2_core::SessionId) -> Result<(), Error> {
-    if std::env::var_os("CLIMON2_SESSION_ID").as_deref() == Some(OsStr::new(id.as_str())) {
+    if enclosing::current().is_some_and(|session| session.id == *id) {
         return Err(Error::new(
             125,
             format!("cannot attach to the current session {}", id),

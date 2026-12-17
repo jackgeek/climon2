@@ -977,13 +977,16 @@ fn warm_the_client(install: &Install, home: &Home, id: &str) {
     );
 }
 
-/// `c2 exec <options> -- <HELD>` inside session `outer`, in a pseudoconsole
+/// The session a test starts another inside.
+const OUTER: &str = "0d5c0000-0000-4000-8000-000000000001";
+
+/// `c2 exec <options> -- <HELD>` inside session [`OUTER`], in a pseudoconsole
 /// of its own, with this home, in its working directory.
 fn nested_cli(install: &Install, home: &Home, options: &[&str]) -> Terminal {
     Terminal::spawn(nested_command(install, home, options, HELD), 24, 100).unwrap()
 }
 
-/// `c2 exec <options> -- <command>` inside session `outer`, with this home, in
+/// `c2 exec <options> -- <command>` inside session [`OUTER`], with this home, in
 /// its working directory.
 fn nested_command(
     install: &Install,
@@ -999,7 +1002,7 @@ fn nested_command(
     command.args(held);
     command.env("CLIMON2_HOME", home.home());
     command.env("LOCALAPPDATA", home.local());
-    command.env("CLIMON2_SESSION_ID", "outer");
+    climon2_test_term::inside_session(&mut command, OUTER, "1");
     command.cwd(home.work());
     command
 }

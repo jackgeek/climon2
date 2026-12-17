@@ -8,8 +8,9 @@ On Windows (#317) the PTY is `src/pty/windows.rs`, a registered native file
 over `climon2-platform`'s `pty` seam: the command runs in a pseudoconsole of
 the bundled ConPTY, `conpty.dll` loaded from the daemon's own folder beside
 `OpenConsole.exe` (either missing fails startup with 125), inside a session
-job. `TERM`, `COLORTERM` and `CLIMON2_SESSION_ID` are set in the daemon's
-environment first. The command is resolved through the session's `PATH`
+job. `TERM`, `COLORTERM`, `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_TERMINAL`
+(`climon2-platform`'s `enclosing::terminal`, #681) are set in the daemon's
+environment first; on Unix the daemon adds only the last, to the command's. The command is resolved through the session's `PATH`
 and `PATHEXT` by `climon2-platform`'s `command` seam (#322): one not found is
 127, as on Unix, and one that cannot start, a refused batch argument or an
 unusable working directory, such as one over 260 characters, is 126; there

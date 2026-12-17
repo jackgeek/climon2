@@ -65,12 +65,15 @@ impl Terminal {
         cols: u16,
         options: Options,
     ) -> io::Result<Self> {
-        let command = crate::ownership::prepare(with_shell(command));
+        let mut command = crate::ownership::prepare(with_shell(command));
         let pair = {
             let _allocation = climon2_platform::pty::allocation()?;
             portable_pty::native_pty_system().openpty(pty_size(rows, cols)?)
         }
         .map_err(io::Error::other)?;
+        let path = pair.master.tty_name().expect("a PTY has a name");
+        let terminal = climon2_platform::process::Terminal::from_path(&path)?;
+        crate::inside::host(&mut command, terminal.device())?;
         let input = pair.master.try_clone_reader().map_err(io::Error::other)?;
         let writer: Writer = Arc::new(Mutex::new(
             pair.master.take_writer().map_err(io::Error::other)?,

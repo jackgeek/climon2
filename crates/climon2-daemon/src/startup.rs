@@ -188,7 +188,7 @@ fn daemon_origin() -> Option<climon2_core::metadata::SessionOrigin> {
 }
 
 fn inherited_depth() -> NonZeroU32 {
-    std::env::var("CLIMON2_SESSION_DEPTH")
+    std::env::var(climon2_core::enclosing::DEPTH_VARIABLE)
         .ok()
         .and_then(|depth| depth.parse().ok())
         .unwrap_or(NonZeroU32::MIN)

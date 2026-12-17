@@ -476,6 +476,7 @@ records every clipboard store it is asked for.
 | 6.1.4 client SIGKILL uses the daemon leave policy | `killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing` (`tests/packaged.rs`) |
 | 6.1.5 kill of detached and attached sessions | `installed_kill_ends_detached_and_attached_sessions` |
 | 6.1.6 self-attach refused without disturbing the session | `installed_self_attach_is_refused_without_disturbing_the_session` |
+| #681 a terminal that only inherited a session's variables is outside it: the monitor lists it, `attach` attaches and `exec` is at depth 1 without a warning, while the relay still refuses | `tests/enclosing.rs` |
 | 6.1.7 invalid configuration refused before a session exists; rebound keys | `installed_invalid_config_is_refused_before_a_session_exists`, `installed_config_rebinds_the_client_keys` |
 | #134 `runtime.directory`: sessions started before and after a change stay reachable; two homes sharing a folder keep to their own sockets; an unsafe or too long folder is refused by `exec`, the monitor and the relay | `tests/runtime_directory.rs` |
 | 6.1.8 `scrollback.max_rows` bounds restored history with a notice; CFG-01 (exec case) the monitor's `history.max_rows` never changes it | `installed_scrollback_max_rows_bounds_restored_history` |

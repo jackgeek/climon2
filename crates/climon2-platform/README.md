@@ -253,6 +253,18 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Kill, rejects 0, 1 (launchd) and out-of-range IDs, so `kill(0)`/`kill(-1)`
   are unreachable, and tolerates a nonexistent group. A unit test checks the
   refusal without sending a signal: under a mutant it would reach `kill(-1)`.
+- `enclosing::current() -> Option<Enclosing>` is the session this process runs
+  inside (#681): the one check behind the monitor's hidden row, `c2 attach`'s
+  refusal of its own session, `c2 exec`'s nesting and bare `c2`'s notice.
+  `within(environment)` is the same for an environment in hand, and
+  `terminal(device)` is how a daemon names its session's terminal in
+  `CLIMON2_SESSION_TERMINAL`. The named daemon must still run (by PID and
+  start ticks on Linux, by PID and start time elsewhere), so a reused terminal
+  number proves nothing. Then, on macOS and Linux, the named device must be
+  this process's controlling terminal or where its standard output goes; on
+  Windows, a child of the daemon must be attached to this process's console.
+  A check that fails is logged and counts as outside. On Linux, so does a
+  process in another PID namespace, which cannot see the daemon.
 - `process::Terminal::from_path(path)` identifies a terminal (a PTY slave) by
   its character device number; anything else is refused.
 - `process::TerminalSession::new(leader, terminal)` is the session a command

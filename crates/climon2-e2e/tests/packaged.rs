@@ -264,6 +264,11 @@ fn installed_generic_fixture_preserves_runtime_contract_and_log_privacy() {
         environment.remove("CLIMON2_SESSION_DEPTH"),
         Some(json!("1"))
     );
+    assert_eq!(
+        environment.remove("CLIMON2_SESSION_INHERITED_DEPTH"),
+        Some(json!("1"))
+    );
+    assert!(environment.remove("CLIMON2_SESSION_TERMINAL").is_some());
     // Plan 1.17: the command's terminal identity is fixed, not inherited.
     assert_eq!(environment.remove("COLORTERM"), Some(json!("truecolor")));
     assert_eq!(environment.remove("TERM"), Some(json!("xterm-256color")));

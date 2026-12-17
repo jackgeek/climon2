@@ -5,11 +5,19 @@
 //! the give-up limits ([`give_up::session_limits`], #1226, #1247).
 
 use crate::give_up;
+use climon2_core::enclosing::{
+    DEPTH_VARIABLE, ID_VARIABLE, INHERITED_DEPTH_VARIABLE, TERMINAL_VARIABLE,
+};
 use portable_pty::CommandBuilder;
 use std::process::Command;
 
-/// The variables that tell `c2 exec` it runs inside a session.
-pub const SESSION_VARIABLES: [&str; 2] = ["CLIMON2_SESSION_ID", "CLIMON2_SESSION_DEPTH"];
+/// The variables a session's command inherits about it.
+pub const SESSION_VARIABLES: [&str; 4] = [
+    ID_VARIABLE,
+    DEPTH_VARIABLE,
+    TERMINAL_VARIABLE,
+    INHERITED_DEPTH_VARIABLE,
+];
 
 /// The log filter a session's command inherits. Tests wait for debug-level
 /// log lines such as "client attached", so a filter inherited from the
@@ -85,6 +93,8 @@ mod tests {
                 (OsStr::new("CLIMON2_LOG"), None),
                 (OsStr::new("CLIMON2_SESSION_DEPTH"), None),
                 (OsStr::new("CLIMON2_SESSION_ID"), None),
+                (OsStr::new("CLIMON2_SESSION_INHERITED_DEPTH"), None),
+                (OsStr::new("CLIMON2_SESSION_TERMINAL"), None),
             ]
         );
     }

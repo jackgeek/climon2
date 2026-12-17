@@ -8,7 +8,7 @@ use climon2_core::{
     wire::{Advertisement, FrameLimit, FrameLimits},
 };
 use climon2_platform::{process, runtime};
-use climon2_test_term::{Isolation, Terminal, bin_path, copy_executable};
+use climon2_test_term::{Isolation, Terminal, bin_path, copy_executable, inside_session};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -126,7 +126,7 @@ fn attach_in_terminal(
     let mut command = isolation.command(cli);
     command.args(["attach", selector]);
     if let Some(id) = session {
-        command.env("CLIMON2_SESSION_ID", id.as_str());
+        inside_session(&mut command, id.as_str(), "1");
     }
     let mut terminal = Terminal::spawn(command, 24, 200).unwrap();
     let status = terminal.wait_exit(Duration::from_secs(30)).unwrap();

@@ -718,7 +718,7 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    /// `own` is this monitor's enclosing session (`CLIMON2_SESSION_ID`).
+    /// `own` is the session this monitor runs inside.
     pub(crate) fn new(own: Option<SessionId>) -> Self {
         Self {
             own,

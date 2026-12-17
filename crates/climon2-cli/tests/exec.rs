@@ -1,8 +1,12 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use climon2_core::session::PROMPT;
+use climon2_core::{
+    enclosing::{SessionTerminal, TERMINAL_VARIABLE},
+    session::PROMPT,
+};
 use climon2_test_term::{
-    TempHome, Terminal, bin_path, copy_executable, daemon_clock, give_up, runtime_directory,
+    TempHome, Terminal, bin_path, copy_executable, daemon_clock, give_up, inside_session,
+    runtime_directory,
 };
 use portable_pty::CommandBuilder;
 use std::{
@@ -447,6 +451,18 @@ fn fixture_runtime_environment(layout: &Layout) -> std::collections::BTreeMap<St
     actual
 }
 
+/// The session's terminal, as the environment in a fixture's report names it.
+fn named_terminal(report: &serde_json::Value) -> OsString {
+    let hexed = report["env"][hex(OsStr::new(TERMINAL_VARIABLE))]
+        .as_str()
+        .unwrap();
+    let bytes = (0..hexed.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hexed[at..at + 2], 16).unwrap())
+        .collect();
+    OsString::from_vec(bytes)
+}
+
 /// #29/#36, plan 1.17: exact OS strings, cwd, whole inherited environment, a
 /// replaced TERM/COLORTERM identity and no client startup envelope.
 #[test]
@@ -478,6 +494,9 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     ]);
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(&report_path).unwrap()).unwrap();
+    let terminal_name = named_terminal(&report);
+    let named: SessionTerminal = terminal_name.to_str().unwrap().parse().unwrap();
+    assert_eq!(named.daemon_pid, metadata.daemon_pid);
     assert_eq!(report["argv"], expected_args);
     assert_eq!(report["cwd"], hex(layout.directory.path().as_os_str()));
     assert_eq!(report["cols"], 97);
@@ -499,6 +518,8 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
         ("SHELL", "".into()),
         ("CLIMON2_SESSION_ID", metadata.session_id.as_str().into()),
         ("CLIMON2_SESSION_DEPTH", "1".into()),
+        ("CLIMON2_SESSION_INHERITED_DEPTH", "1".into()),
+        ("CLIMON2_SESSION_TERMINAL", terminal_name),
         ("FIXTURE_REPORT_PATH", report_path.as_os_str().to_owned()),
         ("FIXTURE_REPORT_RELEASE", release.as_os_str().to_owned()),
     ]
@@ -559,8 +580,7 @@ fn nested_warning_uses_exact_ordinal_and_overflow_never_spawns() {
         ("112", "112th"),
     ] {
         let mut command = layout.command();
-        command.env("CLIMON2_SESSION_ID", "outer");
-        command.env("CLIMON2_SESSION_DEPTH", depth);
+        inside_session(&mut command, OUTER, depth);
         command.arg("exec");
         command.arg(layout.fixture());
         command.args(["exit", "0"]);
@@ -577,8 +597,7 @@ fn nested_warning_uses_exact_ordinal_and_overflow_never_spawns() {
         layout.clean();
     }
     let mut command = layout.command();
-    command.env("CLIMON2_SESSION_ID", "outer");
-    command.env("CLIMON2_SESSION_DEPTH", "4294967295");
+    inside_session(&mut command, OUTER, "4294967295");
     command.arg("exec");
     command.arg(layout.fixture());
     command.arg("hold");
@@ -1325,12 +1344,15 @@ fn wait_until_held(hold: &Path) {
     });
 }
 
+/// The session a test starts another inside.
+const OUTER: &str = "0d5c0000-0000-4000-8000-000000000001";
+
 const NESTED_WARNING: &str = "Starting climon2 session nested for the 1st time";
 
-/// `c2 exec [options] <fixture> hold` inside session `outer`, in a terminal.
+/// `c2 exec [options] <fixture> hold` inside session [`OUTER`], in a terminal.
 fn nested_exec(layout: &Layout, options: &[&str]) -> Terminal {
     let mut command = layout.command();
-    command.env("CLIMON2_SESSION_ID", "outer");
+    inside_session(&mut command, OUTER, "1");
     command.arg("exec");
     command.args(options);
     command.arg(layout.fixture());
@@ -1406,7 +1428,7 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     let directory = layout.directory.path();
     let (report, release) = (directory.join("report"), directory.join("release"));
     let mut command = layout.command();
-    command.env("CLIMON2_SESSION_ID", "outer");
+    inside_session(&mut command, OUTER, "1");
     command.env("CLIMON2_CLI_HOLD", &release);
     command.env("FIXTURE_REPORT_PATH", &report);
     command.env("FIXTURE_REPORT_RELEASE", directory.join("release-report"));
@@ -1450,7 +1472,7 @@ fn neither_a_top_level_nor_a_deliberate_nested_start_warns_or_waits() {
     layout.clean();
 }
 
-/// #139: a nested detached start, which needs no terminal and clears no
+/// #139: a nested detached start, which reads no terminal and clears no
 /// screen, warns on stderr without waiting; `--nested` silences it.
 #[test]
 fn a_nested_detached_start_warns_without_waiting_unless_deliberate() {
@@ -1461,21 +1483,19 @@ fn a_nested_detached_start_warns_without_waiting_unless_deliberate() {
         (&["-n", "--detached"], String::new()),
         (&["--keep", "--detached"], format!("{NESTED_WARNING}\n")),
     ] {
-        let output = layout
-            .process()
-            .env("CLIMON2_SESSION_ID", "outer")
-            .env("PATH", "/usr/bin:/bin")
-            .env("CLIMON2_TEST_ID", layout.marker())
-            .arg("exec")
-            .args(options)
-            .arg(layout.fixture())
-            .args(["exit", "0"])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(0), "{options:?} {output:?}");
+        let errors = layout.directory.path().join("errors");
+        let mut terminal = nested_shell(
+            &layout,
+            r#"cli=$0 fixture=$1 errors=$2; shift 2; "$cli" exec "$@" "$fixture" exit 0 </dev/null >/dev/null 2>"$errors""#,
+            &[
+                &[errors.as_os_str()],
+                &options.iter().map(OsStr::new).collect::<Vec<_>>()[..],
+            ]
+            .concat(),
+        );
+        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0, "{options:?}");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
+            fs::read_to_string(&errors).unwrap(),
             expected,
             "{options:?}"
         );
@@ -1483,12 +1503,12 @@ fn a_nested_detached_start_warns_without_waiting_unless_deliberate() {
     }
 }
 
-/// `/bin/sh -c <script> <cli> <fixture> [extra]` inside session `outer`, in
+/// `/bin/sh -c <script> <cli> <fixture> [extra]` inside session [`OUTER`], in
 /// a terminal, in the layout's directory.
 fn nested_shell(layout: &Layout, script: &str, extra: &[&OsStr]) -> Terminal {
     let mut command = CommandBuilder::new("/bin/sh");
     layout.configure(&mut command);
-    command.env("CLIMON2_SESSION_ID", "outer");
+    inside_session(&mut command, OUTER, "1");
     command.args(["-c", script]);
     command.arg(layout.cli());
     command.arg(layout.fixture());

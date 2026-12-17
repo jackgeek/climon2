@@ -252,7 +252,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   time when it reported one, otherwise when the monitor learned it. A final
   outcome survives disconnection and is never replaced; a daemon status
   outlives its connection only as stale detail, which neither labels nor
-  sorts the row. The monitor's own enclosing session (`CLIMON2_SESSION_ID`)
+  sorts the row. The monitor's own enclosing session (the one whose terminal
+  it runs in: `climon2-platform`'s `enclosing::current`, #681)
   never gets a row or a client (owner decision on #110): it is not listed at
   all. A live session with no client gets exactly one client request.
   Discovery never changes a client's connection. A session proven gone
