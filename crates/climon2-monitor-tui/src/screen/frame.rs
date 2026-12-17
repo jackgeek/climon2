@@ -689,16 +689,26 @@ pub(super) mod tests {
     /// annotations editor open as `editing`.
     pub(in crate::screen) fn framed_in(
         screen: &mut Screen,
+        shown: (&Model, &crate::drawer::SessionsDrawer, &[View]),
+        now: Instant,
+        look: (&crate::theme::Colours, Option<Editing<'_>>),
+    ) -> Frame {
+        framed_toasting(screen, shown, now, look, &Toasts::default())
+    }
+
+    /// [`framed_in`], `toasts` showing over it.
+    fn framed_toasting(
+        screen: &mut Screen,
         (model, drawer, rows): (&Model, &crate::drawer::SessionsDrawer, &[View]),
         now: Instant,
         (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
+        toasts: &Toasts,
     ) -> Frame {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
         let id = status::links_slot::tests::on(1);
         let relays = [status::links_slot::tests::relay(1, "laptop", None)];
-        let toasts = Toasts::default();
         let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let bindings = crate::bindings::tests::closed(&layout);
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
@@ -723,7 +733,7 @@ pub(super) mod tests {
             progress: None,
             late: false,
             notice: None,
-            toasts: &toasts,
+            toasts,
             colours,
             now,
             session: Some(Session {
@@ -744,6 +754,44 @@ pub(super) mod tests {
             editing,
         };
         screen.frame(&scene)
+    }
+
+    /// TST-05 (pure supplement): a session's toast names its row's machine
+    /// while that is remote, and no machine while it is this one.
+    #[test]
+    fn tst_05_a_toast_names_a_remote_rows_machine_only() {
+        let toasted = |machine: &str| {
+            let timings = climon2_monitor::toast::Timings {
+                border: std::time::Duration::ZERO,
+                hold: std::time::Duration::from_secs(5),
+                fade: std::time::Duration::ZERO,
+            };
+            let mut toasts = Toasts::new(timings);
+            let news = climon2_monitor::News::Final { succeeded: false };
+            toasts.announce(&id(), news, "web".to_owned(), false);
+            let now = instant();
+            toasts.advance(now, |_| true);
+            let row = View {
+                id: id(),
+                status: "Failed".into(),
+                state: SessionState::Idle,
+                machine: Some(machine.to_owned()),
+                label: "web".into(),
+                since: std::time::SystemTime::UNIX_EPOCH,
+                annotations: Default::default(),
+            };
+            let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+            let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+            let colours = crate::theme::Colours::new(None);
+            let shown = (&model(60, 7, b""), &closed, std::slice::from_ref(&row));
+            let frame = framed_toasting(&mut screen, shown, now, (&colours, None), &toasts);
+            (0..10).map(|y| text(&frame.buffer, y)).collect::<String>()
+        };
+        let remote = toasted("pi");
+        assert!(remote.contains("pi: web"), "{remote}");
+        let local = toasted(climon2_monitor::LOCAL);
+        assert!(local.contains("web"), "{local}");
+        assert!(!local.contains(": web"), "{local}");
     }
 
     pub(in crate::screen) fn text(buffer: &Buffer, row: u16) -> String {

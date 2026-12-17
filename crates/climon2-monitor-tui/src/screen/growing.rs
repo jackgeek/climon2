@@ -88,7 +88,9 @@ impl Growing {
 
     /// The rows the editor shows at `now`.
     fn shown(&self, now: Instant) -> u16 {
-        let open = self.seen.unwrap_or(0);
+        // `observe` has always seen the rows first; zero is spelled without a
+        // literal, as any other default is equivalent.
+        let open = self.seen.unwrap_or_default();
         self.change
             .as_ref()
             .map_or(open, |change| change.timeline.shown(now))
@@ -303,5 +305,59 @@ mod tests {
         let (_, _, open) = shot(&mut screen, (start, 150), (Some(&editor), &colours));
         assert!(rows(&open)[4].starts_with(" ───"));
         assert_eq!(rows(&open)[6], "line5");
+    }
+
+    /// #911 (pure supplement): after a frame that overran while the editor
+    /// opens, its covered rows no longer fade, though the host's colours
+    /// are known.
+    #[test]
+    fn an_overrun_frame_stops_the_editors_fade() {
+        let start = instant();
+        let colours = replied();
+        let mut screen = chromed();
+        let editor = Editor::open(id(), Part::Name, &Annotations::default());
+        shot(&mut screen, (start, 0), (None, &colours));
+        shot(&mut screen, (start, 0), (Some(&editor), &colours));
+        screen.overran(Duration::from_secs(1));
+        let (_, _, half) = shot(&mut screen, (start, 60), (Some(&editor), &colours));
+        assert_eq!(half.buffer[(0, 6)].fg, Color::Reset);
+    }
+
+    /// #911 (pure supplement): an editor closed the instant it opened
+    /// slides nothing, so a frame that overrans then does not stop the
+    /// fade of its next opening.
+    #[test]
+    fn an_editor_closed_as_it_opens_leaves_no_slide() {
+        let start = instant();
+        let colours = replied();
+        let mut screen = chromed();
+        let editor = Editor::open(id(), Part::Name, &Annotations::default());
+        shot(&mut screen, (start, 0), (None, &colours));
+        shot(&mut screen, (start, 0), (Some(&editor), &colours));
+        shot(&mut screen, (start, 0), (None, &colours));
+        screen.overran(Duration::from_secs(1));
+        shot(&mut screen, (start, 10), (Some(&editor), &colours));
+        let (_, _, half) = shot(&mut screen, (start, 70), (Some(&editor), &colours));
+        assert_eq!(half.buffer[(0, 6)].fg, Color::Rgb(67, 67, 67));
+    }
+
+    /// Colours with the host's replies, so covered rows fade.
+    fn replied() -> Colours {
+        let mut colours = Colours::new(None);
+        for (slot, rgb) in [(Slot::Foreground, [200; 3]), (Slot::Background, [0; 3])] {
+            colours.reply(Reply { slot, rgb });
+        }
+        colours
+    }
+
+    /// A 60x10 host with chrome on whose drawers slide over 150 ms.
+    fn chromed() -> Screen {
+        let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+        screen.chrome(Chrome {
+            on: true,
+            hidden: false,
+        });
+        screen.slide_time(TIMES.slide);
+        screen
     }
 }

@@ -403,7 +403,7 @@ mod tests {
         let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
         screen.chrome(ON);
         screen.slide_time(TIMES.slide);
-        screen.text_fades(TIMES.out, TIMES.into);
+        screen.text_fades((TIMES.out, TIMES.into));
         screen
     }
 
@@ -662,7 +662,7 @@ mod tests {
         assert_eq!(closing.fg((30, 3)), Color::Rgb(67, 67, 67), "fades again");
         shot(&mut screen, &drawer, (start, 300), &colours);
         screen.slide_time(Duration::ZERO);
-        screen.text_fades(Duration::ZERO, Duration::ZERO);
+        screen.text_fades((Duration::ZERO, Duration::ZERO));
         drawer.enlarge(&rows(), None);
         let at_once = shot(&mut screen, &drawer, (start, 300), &colours);
         assert_eq!(at_once.edge(3), Some(39));
@@ -678,6 +678,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let log = climon2_platform::logging::LogFile::monitor(directory.path()).unwrap();
         let dispatch = log.dispatch(Some("info")).unwrap();
+        apart();
         let start = instant();
         let colours = replied();
         let (mut screen, mut drawer) = (screen(), drawer(false));
@@ -697,5 +698,15 @@ mod tests {
             .collect();
         assert_eq!(skipped.len(), 1, "{logged}");
         assert!(skipped[0].contains("took_ms=41"), "{logged}");
+    }
+
+    /// Keeps tracing from deciding a callsite's interest by one thread's
+    /// dispatcher alone: while only one is registered, a callsite another
+    /// test's thread meets first takes that thread's interest, none, and
+    /// keeps it; with two registered, every one is asked.
+    fn apart() {
+        static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+        SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+        tracing::callsite::rebuild_interest_cache();
     }
 }

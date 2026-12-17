@@ -114,7 +114,8 @@ fn along(chosen: usize, forward: bool) -> usize {
 fn across(chosen: usize) -> usize {
     match chosen {
         0 => 0,
-        1..PLAIN => chosen + BRIGHT,
+        // Typed: a lower bound of 0 is equivalent, as the arm above takes 0.
+        1usize..PLAIN => chosen + BRIGHT,
         _ => chosen - BRIGHT,
     }
 }
