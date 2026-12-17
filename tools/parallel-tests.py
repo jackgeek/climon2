@@ -33,6 +33,16 @@ where the file already has one. Where `CLIMON2_TEST_PROGRAM_TIMEOUTS` names a fi
 timeouts by those names, a program that outlives its own is killed and has failed, with
 exit status 124.
 
+Without that file, as in the gate's own runs, every program has the same timeout, LIMIT.
+Only a hung program reaches it, which would otherwise hold the gate, unnamed, until the
+job's own limit (#1269).
+
+A program killed at its timeout is ended with everything it started, and what it wrote
+is printed with the names of its tests that had started and not ended. Where the system
+shows a process's environment, on Linux and macOS, a process whose own starter has ended
+is ended too, known by the variable MARK, the one thing a program is given that Cargo
+does not give it. On Windows, such a process is left to this script's caller.
+
 Where `CLIMON2_TEST_UNIT_BUDGET` gives a number of seconds, a passing unit-test program
 (one whose `Running` line says `unittests`) that took longer is reported as slow, with
 its slowest tests, found by running it once more with libtest's times. The gate asks for
@@ -46,6 +56,9 @@ itself.
 """
 
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import suppress
+import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -65,10 +78,29 @@ PRIVATE = (
     "CLIMON2_TEST_JOBS", "CLIMON2_TESTS_ABANDON", "CLIMON2_TEST_PROGRAM_TIMES",
     "CLIMON2_TEST_PROGRAM_TIMEOUTS", "CLIMON2_TEST_UNIT_BUDGET",
 )
+# The seconds a program may take where the caller gave no timeouts. The slowest took 194 s
+# on the Windows VM, the slowest runner (2026-12-17), and a hung test gives itself up after
+# 300 s; the Windows job ends after 7200 s.
+LIMIT = 1200.0
+# In the environment of a test program and of what it starts, which program that is.
+MARK = "PARALLEL_TESTS_PROGRAM"
+MARKS = itertools.count(1)
 # One passed test with libtest's time for it, as `--report-time` prints it.
 TIMED_TEST = re.compile(r"^test (.+) \.\.\. ok <([0-9.]+)s>$", re.MULTILINE)
 # How many of a slow program's tests are named.
 SLOWEST = 3
+# libtest's line before its first test. A program with a harness of its own has none, and
+# may run its tests again when asked to list them.
+LIBTEST = re.compile(r"^running \d+ tests?$", re.MULTILINE)
+# A test as `--list` names it.
+LISTED_TEST = re.compile(r"^(\S+): test$", re.MULTILINE)
+# A test's line in libtest's output, and its result where that follows at once. On one
+# thread the line begins when the test does; on several it comes whole once the test ends.
+TEST_LINE = re.compile(
+    r"\btest (\S+)(?: - should panic)? \.\.\.(?: (ok|FAILED|ignored)\b)?"
+)
+# How long a program may take to list its tests.
+LISTING_TIMEOUT = 60.0
 # A test program killed at its timeout exits as `timeout` does.
 TIMED_OUT = 124
 # Cargo's line before it starts a test program: what the program tests, and its path.
@@ -194,34 +226,132 @@ def slow_report(program, heading, seconds, budget):
     return f"{said}; its slowest: {slowest}" if slowest else said
 
 
+def test_threads(program):
+    """How many tests `program` runs at once, as libtest decides it."""
+    for argument, following in itertools.zip_longest(program.command, program.command[1:]):
+        if argument == "--test-threads":
+            return int(following)
+        if argument.startswith("--test-threads="):
+            return int(argument.split("=", 1)[1])
+    return int(program.environment.get("RUST_TEST_THREADS") or os.cpu_count() or 1)
+
+
+def unfinished(program, output):
+    """What to say of the tests of `program`, killed after it wrote `output`, that had
+    started and not ended. libtest starts its tests in the order it lists them, as many at
+    once as it has threads, so they are the first of those that had not ended."""
+    if not LIBTEST.search(output):
+        return "It does not say which of its tests had started."
+    try:
+        listing = subprocess.run(
+            [*program.command, "--list"], cwd=program.folder, env=program.environment,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=LISTING_TIMEOUT, text=True, errors="replace",
+        ).stdout
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"Its tests could not be listed: {error}"
+    lines = TEST_LINE.findall(output)
+    # A test's own output can part its line from its result: only the last line's test can
+    # still be running without one.
+    ended = {test for test, _ in lines[:-1]} | {test for test, result in lines if result}
+    left = [test for test in LISTED_TEST.findall(listing) if test not in ended]
+    if not left:
+        return "All its tests had ended."
+    started = ", ".join(left[:test_threads(program)])
+    return f"Its tests that had started and not ended: {started}"
+
+
+def processes():
+    """`test-mutation.py`, which knows how to list and kill processes on every system."""
+    path = Path(__file__).with_name("test-mutation.py")
+    spec = importlib.util.spec_from_file_location("test_mutation", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def marked(mark):
+    """The live processes whose environment holds `mark`, where the system shows it."""
+    variable = f"{MARK}={mark}"
+    if sys.platform == "linux":
+        found = set()
+        for entry in Path("/proc").iterdir():
+            if entry.name.isdigit():
+                # It has ended, or is another user's.
+                with suppress(OSError):
+                    if variable.encode() in (entry / "environ").read_bytes().split(b"\0"):
+                        found.add(int(entry.name))
+        return found
+    if os.name == "nt":
+        return set()
+    listing = subprocess.run(
+        ["ps", "-axwwE", "-o", "pid=,command="], stdout=subprocess.PIPE, text=True,
+        errors="replace",
+    ).stdout
+    lines = (line.split() for line in listing.splitlines())
+    return {int(line[0]) for line in lines if variable in line and line[0].isdigit()}
+
+
+def end(process, mark):
+    """Kills `process`, a test program given `mark`, with everything it started, and waits
+    until all it can find of that is gone."""
+    known = processes()
+    doomed = {process.pid} | known.belonging(known.processes(), process.pid, ())
+    for _ in range(known.SWEEP_ROUNDS):
+        for pid in doomed:
+            known.kill(pid)
+        process.wait()
+        # A dying process can start another.
+        doomed = marked(mark)
+        if not doomed:
+            return
+        time.sleep(known.SWEEP_PAUSE)
+    print(f"Processes {sorted(doomed)} outlived their test program.", file=sys.stderr)
+
+
+def run_contained(program, output, timeout):
+    """Runs `program` with its output in the file `output` and returns its exit status:
+    TIMED_OUT once it outlives `timeout` seconds, when it is ended with everything it
+    started."""
+    mark = f"{os.getpid()}-{next(MARKS)}"
+    process = subprocess.Popen(
+        program.command, cwd=program.folder, env={**program.environment, MARK: mark},
+        stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+    )
+    try:
+        return process.wait(timeout)
+    except subprocess.TimeoutExpired:
+        end(process, mark)
+        return TIMED_OUT
+
+
 def run_program(program, heading, timeout=None, times=None):
     """Runs one test program as Cargo would have, prints its output whole under
     `heading`, and returns its exit status: TIMED_OUT once it outlives `timeout`
-    seconds, when it is killed. A passing program's seconds go in `times`, if given,
-    and a unit-test program over the caller's budget is reported as slow."""
+    seconds, when it is killed and its unfinished tests are named. A passing program's
+    seconds go in `times`, if given, and a unit-test program over the caller's budget is
+    reported as slow."""
     started = time.monotonic()
     with tempfile.TemporaryFile() as output:
-        try:
-            code = subprocess.run(
-                program.command, cwd=program.folder, env=program.environment,
-                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                timeout=timeout,
-            ).returncode
-        except subprocess.TimeoutExpired:
-            code = TIMED_OUT
+        code = run_contained(program, output, timeout)
         seconds = time.monotonic() - started
         if code == 0 and times is not None:
             times[named(program, heading)] = seconds
         slow = slow_report(program, heading, seconds, unit_budget()) if code == 0 else None
+        output.seek(0)
+        written = output.read()
+        killed = None
+        if code == TIMED_OUT:
+            tests = unfinished(program, written.decode(errors="replace").replace("\r", ""))
+            killed = (
+                f"\nKilled `{named(program, heading)}`: "
+                f"it outlived its {timeout:.1f}s program timeout\n{tests}"
+            )
         with PRINTING:
             print(heading, flush=True)
-            output.seek(0)
-            sys.stdout.buffer.write(output.read())
-            if code == TIMED_OUT:
-                print(
-                    f"Killed `{named(program, heading)}`: "
-                    f"it outlived its {timeout:.1f}s program timeout"
-                )
+            sys.stdout.buffer.write(written)
+            if killed is not None:
+                print(killed)
             if slow is not None:
                 print(slow)
             if code:
@@ -255,9 +385,12 @@ def run_all(runs, jobs, keep_going, abandon):
 
 
 def program_timeouts():
-    """Each program's timeout by its name, where the caller gave them."""
+    """What gives a program's timeout by its name: the caller's timeouts, where it gave
+    them, and otherwise the one limit for every program."""
     path = os.environ.get("CLIMON2_TEST_PROGRAM_TIMEOUTS")
-    return {} if path is None else json.loads(Path(path).read_text())
+    if path is not None:
+        return json.loads(Path(path).read_text()).get
+    return lambda _: LIMIT
 
 
 def note_times(times):
@@ -281,12 +414,12 @@ def main(arguments):
         code, programs, headings = listed(cargo, rest, notes)
     if code:
         return code
-    timeouts, times = program_timeouts(), {}
+    timeout_of, times = program_timeouts(), {}
 
     def run(program):
         fallback = f"     Running {program.command[0]}"
         heading = headings.get(Path(program.command[0]).name, fallback)
-        return run_program(program, heading, timeouts.get(named(program, heading)), times)
+        return run_program(program, heading, timeout_of(named(program, heading)), times)
 
     runs = [(lambda program=program: run(program)) for program in programs]
     passed = run_all(
