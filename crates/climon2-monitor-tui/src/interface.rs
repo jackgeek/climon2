@@ -490,7 +490,7 @@ impl Interface {
             theme: device.colours.theme(),
             mode: self.mode,
             machine: machine(&rows, self.monitor.selected()),
-            links_slot: screen::links(&relays, self.monitor.store_notice().is_some()),
+            store_notice: self.monitor.store_notice().is_some(),
             tint: device.colours.tint(device.background),
             editing: device
                 .editor

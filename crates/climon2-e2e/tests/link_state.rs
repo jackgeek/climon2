@@ -13,7 +13,11 @@
 mod support;
 
 use climon2_link::{Advertisement, Link, Next, RelayClose, RelayEnd, RelayRecord, Session};
-use climon2_test_term::Terminal;
+use climon2_test_term::{
+    AnsiColor, Color, Mouse, MouseButton, Terminal,
+    dialog::{LINKS, boxed},
+    give_up::wait_for,
+};
 use std::{
     fs,
     sync::{
@@ -27,8 +31,8 @@ use support::{
     Package, TIMEOUT, kill_session,
     library::archive,
     pair::{
-        RelayHome, disconnect, host_name, hub_monitor, hub_monitor_in, kept, leave, links_file,
-        lists, pair, pair_piped, rename, strip,
+        RelayHome, disconnect, framed_monitor, host_name, hub_monitor, hub_monitor_in, kept, leave,
+        links, links_file, lists, pair, pair_piped, rename, strip,
     },
     proxy::Proxy,
     remote::{RELAYED, logged, shows},
@@ -273,6 +277,141 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     yak.start_again();
     kill_session(&yak.package, &sleeping);
     yak.stop();
+    hub.assert_clean();
+}
+
+/// The colours of the marks `slot` starts with, while the status drawer's
+/// inside row on `monitor` ends with that links slot, and the column of its
+/// first mark.
+fn slot(monitor: &Terminal, slot: &str) -> Option<(usize, Vec<Color>)> {
+    let row = monitor.cells(1);
+    let text: Vec<&str> = row.iter().map(|cell| cell.text.as_str()).collect();
+    let before = text
+        .concat()
+        .strip_suffix(&format!("   {slot} │"))?
+        .chars()
+        .count();
+    let marks = row[before + 3..].iter();
+    let colours = marks
+        .take_while(|cell| ["●", "○"].contains(&cell.text.as_str()))
+        .map(|cell| cell.foreground);
+    Some((before + 3, colours.collect()))
+}
+
+/// Waits until the status drawer on `monitor` ends with the links slot
+/// `wanted`, its marks in `colours`; gives the column it starts at.
+fn slotted(monitor: &Terminal, wanted: &str, colours: &[Color]) -> usize {
+    wait_for(&format!("the links slot {wanted:?} in {colours:?}"), || {
+        let (column, drawn) = slot(monitor, wanted)?;
+        (drawn == colours).then_some(column)
+    })
+}
+
+/// Selects the one row `text` finds from a freshly opened large drawer.
+fn selects(monitor: &mut Terminal, text: &str) {
+    monitor.send("\x1dg").unwrap();
+    support::drawer::wait_open(monitor);
+    monitor.send(text).unwrap();
+    lists(monitor, &[&[text]]);
+    monitor.send("\r").unwrap();
+}
+
+/// LNK-07 at the Monitor and Fault layers: the status drawer has no links
+/// slot while no relay is remembered. With three, a session of this
+/// machine selected fills the first mark and shows `local`, and one of
+/// each relay fills that relay's and shows its name. Once one relay cuts
+/// its link its mark is in the Link lost colour, filled or not, and once
+/// the user disconnects another that one's is not. While the pairing store
+/// is damaged `changes not followed` follows the name. A click on the slot
+/// opens the links dialog.
+#[test]
+fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
+    let hub = Package::new();
+    let local = kept(&hub, &["/bin/sleep", "122"]);
+    let mut monitor = framed_monitor(&hub);
+    lists(&mut monitor, &[&["/bin/sleep 122"]]);
+    selects(&mut monitor, "sleep 122");
+    let closed = |screen: &str| !support::drawer::any(screen) && screen.contains("Direct");
+    monitor.wait_for_screen(TIMEOUT, closed).unwrap();
+    assert!(!monitor.row(1).contains(['●', '○']), "{}", monitor.screen());
+    leave(monitor);
+
+    let cut = Arc::new(AtomicBool::new(false));
+    let held = cutting(advertised(1, "held-cmd"), &cut);
+    paired(&hub, &held);
+    let laptop = StandInRelay::advertising(vec![advertised(2, "laptop-cmd")]);
+    paired(&hub, &laptop);
+    let gone = StandInRelay::advertising(vec![advertised(3, "gone-cmd")]);
+    paired(&hub, &gone);
+    rename(&hub, &["held", "laptop", "gone"]);
+    let mut monitor = framed_monitor(&hub);
+    lists(
+        &mut monitor,
+        &[
+            &["local", "/bin/sleep 122"],
+            &["held", "held-cmd"],
+            &["laptop", "laptop-cmd"],
+            &["gone", "gone-cmd"],
+        ],
+    );
+    monitor.send("\x1b\x1b[I").unwrap();
+    let plain = [Color::Default; 4];
+    for (text, wanted) in [
+        ("sleep 122", "●○○○ local"),
+        ("laptop-cmd", "○○●○ laptop"),
+        ("gone-cmd", "○○○● gone"),
+        ("held-cmd", "○●○○ held"),
+    ] {
+        selects(&mut monitor, text);
+        slotted(&monitor, wanted, &plain);
+    }
+
+    cut.store(true, Ordering::Relaxed);
+    disconnect(&hub, 2, true);
+    let lost = [
+        Color::Default,
+        Color::Ansi(AnsiColor::Red),
+        Color::Default,
+        Color::Default,
+    ];
+    slotted(&monitor, "○●○○ held", &lost);
+    monitor.send("\x1dg").unwrap();
+    support::drawer::wait_open(&mut monitor);
+    lists(
+        &mut monitor,
+        &[
+            &["local", "/bin/sleep 122"],
+            &["On hold", "held", "held-cmd"],
+            &["laptop", "laptop-cmd"],
+            &["Disconnected", "gone", "gone-cmd"],
+        ],
+    );
+    monitor.send("\x1b\x1b[I").unwrap();
+    selects(&mut monitor, "gone-cmd");
+    slotted(&monitor, "○○○● gone", &lost);
+    selects(&mut monitor, "sleep 122");
+    let column = slotted(&monitor, "●○○○ local", &lost);
+
+    let store = links(&hub).join("relays.json");
+    let good = fs::read(&store).unwrap();
+    fs::write(&store, "damaged").unwrap();
+    slotted(&monitor, "●○○○ local changes not followed", &lost);
+    fs::write(&store, good).unwrap();
+    slotted(&monitor, "●○○○ local", &lost);
+
+    for action in [Mouse::Press, Mouse::Release] {
+        monitor.mouse(action(MouseButton::Left), 1, column).unwrap();
+    }
+    let dialog = |screen: &str| boxed(screen, LINKS).is_some();
+    if monitor.wait_for_screen(TIMEOUT, dialog).is_err() {
+        panic!("the click opened no dialog:\n{}", monitor.screen());
+    }
+
+    leave(monitor);
+    held.finish();
+    laptop.finish();
+    gone.finish();
+    kill_session(&hub, &local);
     hub.assert_clean();
 }
 

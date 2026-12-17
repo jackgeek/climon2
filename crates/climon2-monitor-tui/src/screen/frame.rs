@@ -131,7 +131,11 @@ impl Screen {
         let status = Status {
             label: NO_SELECTION.to_owned(),
             mode: mode_name(scene.mode),
-            links: scene.links_slot.clone(),
+            links: LinksSlot::new(
+                scene.relays,
+                scene.session.as_ref().map(|session| session.id),
+                scene.store_notice,
+            ),
             hint: self.hint(scene.mode),
             items: self.items.as_deref(),
             ..Status::default()
@@ -630,7 +634,7 @@ pub(super) mod tests {
             theme: Theme::new(None),
             mode: KeyMode::Direct,
             machine: None,
-            links_slot: None,
+            store_notice: false,
             tint: None,
             editing: None,
         };
@@ -689,7 +693,8 @@ pub(super) mod tests {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let id = id();
+        let id = links_slot::tests::on(1);
+        let relays = [links_slot::tests::relay(1, "laptop", None)];
         let toasts = Toasts::default();
         let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let bindings = crate::bindings::tests::closed(&layout);
@@ -705,7 +710,7 @@ pub(super) mod tests {
                 border: None,
             },
             links: &links,
-            relays: &[],
+            relays: &relays,
             rows,
             drawer,
             selected: None,
@@ -731,7 +736,7 @@ pub(super) mod tests {
             theme: Theme::new(None),
             mode: KeyMode::Direct,
             machine: Some("laptop"),
-            links_slot: Some("●".to_owned()),
+            store_notice: false,
             tint: None,
             editing,
         };
@@ -763,7 +768,7 @@ pub(super) mod tests {
             text(&frame.buffer, 0),
             "╭─ laptop: Paint ─────────────────────── Ctrl+P: commands ─╮"
         );
-        assert!(text(&frame.buffer, 1).ends_with("● │"));
+        assert!(text(&frame.buffer, 1).ends_with("○● │"));
         assert!(text(&frame.buffer, 2).starts_with("╰──"));
         assert_eq!(text(&frame.buffer, 3).trim_end(), "top");
         assert_eq!(frame.cursor.map(|cursor| cursor.row), Some(4));
