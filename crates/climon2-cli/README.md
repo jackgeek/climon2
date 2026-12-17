@@ -288,7 +288,12 @@ version folder's client library (#100), whose ten-second `kill_ms` runs from
 submitting the Kill and reports an expiry with the same message. The CLI cannot
 see when its client has started, so the backstop is the client's twenty-second
 start-up bound (launch, library load and instance creation, which a virus scan
-of a cold first launch slows) plus `kill_ms` (#470). Ordinary attach goes through the same
+of a cold first launch slows) plus `kill_ms` (#470). Both failures read the
+same but for the log they name: the client's names its session's log folder,
+the CLI's the general log. With `test-hooks` only, `CLIMON2_CLI_KILL_MS=N` in
+kill's environment gives N milliseconds for the thirty seconds, and
+`CLIMON2_CLIENT_KILL_MS=N` for the client's ten
+(`climon2_platform::daemon::{cli_kill,client_kill}`, #1260). Ordinary attach goes through the same
 library (#101). The exec tests' private installation therefore carries the
 library beside the client, and a test that wraps the real client keeps it as
 `climon2-client` in a folder of its release, beside that library.
@@ -308,7 +313,9 @@ hook), so a client that a loaded machine starts late still finds its session
 (#1189). Its daemons also have the tests' give-up limit to become ready
 (`CLIMON2_DAEMON_STARTUP_MS`, a test hook, #1226); only
 `never_ready_daemon_is_killed_at_its_real_five_second_deadline` keeps the
-product's five seconds:
+product's five seconds. Its kills have that limit too, both in the CLI and in
+the client (`CLIMON2_CLI_KILL_MS` and `CLIMON2_CLIENT_KILL_MS`, #1260); the
+two tests of those limits each keep the product's for the one they test:
 
 - `exec_rejects_non_tty_before_creating_a_session`,
   `exec_requires_both_stdin_and_stdout_ttys_but_not_stderr`
@@ -343,9 +350,8 @@ product's five seconds:
 - `kill_terminates_a_detached_session_silently_after_cleanup`,
   `kill_while_attached_gives_the_client_the_signal_status`,
   `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper`,
-  `kill_through_a_slow_starting_client_is_still_confirmed`,
   `a_client_that_never_starts_is_stopped_at_the_backstop` (#470; a shell
-  script stands in for the client and starts the real one late or never)
+  script stands in for the client)
 - `attach_overwrites_an_inherited_kill_envelope`
 - `a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon`
   (uses `CLIMON2_CLI_HOLD`; also LIM-01, exec-provided assembly limits: a
@@ -422,7 +428,7 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | DSC-06 (CLI part): `list` discovery, stale cleanup, probing, ordering and output are unchanged after discovery moved into `climon2-discovery` | `tests/list.rs`: `malformed_metadata_is_hidden_warned_and_never_deleted`, `stale_cleanup_requires_connection_refusal_and_proven_dead_identity`, `uncertain_linux_daemon_identity_is_warned_and_metadata_is_retained` (Linux), `already_missing_stale_socket_does_not_report_cleanup_failure`, `gone_pid_is_stale_but_wrong_or_malformed_hello_never_is`, `list_args_fit_the_real_stdout_terminal_width`, `live_daemon_list_preserves_the_controlling_session_and_json_arguments`, `failed_hello_retains_artifacts_under_a_single_two_second_deadline`, `stalled_partial_hello_does_not_block_past_the_discovery_deadline`, `stale_metadata_cannot_unlink_a_regular_file_as_a_socket`, `frozen_probes_are_concurrent_and_sort_newest_first`, `malformed_hello_extensions_are_logged_and_the_session_stays_live` |
 | DSC-06 (CLI part): `attach` and `kill` select exactly one live session and refuse the sessions they cannot serve, as before | `tests/attach.rs`: `a_selector_must_match_exactly_one_live_session`, `a_session_without_attach_capabilities_is_refused`, `a_session_cannot_attach_to_itself`, `attach_needs_a_terminal`, `a_session_of_an_uninstalled_version_names_that_version`, `kill_selects_exactly_one_live_session`, `kill_refuses_an_older_session_without_capabilities`, `kill_of_an_uninstalled_version_names_that_version_and_ignores_config`, `attach_validates_only_the_client_configuration` |
 | DSC-06 (CLI part): `attach` and `kill` of real sessions, with their statuses and cleanup, are unchanged | `tests/exec.rs`: `packaged_client_can_detach_and_reattach_to_a_live_session`, `kill_terminates_a_detached_session_silently_after_cleanup`, `kill_while_attached_gives_the_client_the_signal_status`, `attach_overwrites_an_inherited_kill_envelope`, `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper` |
-| #470: a client that starts later than the old ten-second deadline still confirms the kill; one that never starts is stopped and reaped at the thirty-second backstop with 125 | `tests/exec.rs`: `kill_through_a_slow_starting_client_is_still_confirmed`, `a_client_that_never_starts_is_stopped_at_the_backstop` |
+| #470: a client that starts later than the old ten-second deadline still confirms the kill; one that never starts is stopped and reaped at the thirty-second backstop with 125 | `src/kill.rs`, on a clock the test moves: `a_helper_that_starts_late_still_has_all_of_its_own_ten_seconds`, `a_helper_still_running_at_thirty_seconds_is_stopped_and_reaped`; `tests/exec.rs`: `a_client_that_never_starts_is_stopped_at_the_backstop` |
 | #600 (exec): the session has its name, colour and note from the start, detached or nested, and they are in no metadata, log or command environment; a bad value is refused before anything starts; a daemon that cannot take them fails the start | `tests/exec/annotations.rs`; `packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size` (`tests/exec.rs`); on Windows `a_session_starts_with_the_annotations_exec_is_given` (`tests/exec_windows.rs`) |
 | #600 (list): NAME, and `name`, `color` and `note` in JSON, come from the one hello reply; no control sequence reaches the terminal, and a session that does not answer takes no other's name away | `tests/list.rs`: `list_names_each_session_and_prints_no_control_sequence`, `list_json_adds_the_name_color_and_note_or_null`, `list_names_sessions_from_the_hello_reply_alone` |
 | DSC-06 (CLI part): the general log keeps each probe diagnostic, once per session, with its level, target and errno | `tests/list.rs`: `every_probe_diagnostic_is_logged_once_with_its_errno` |
