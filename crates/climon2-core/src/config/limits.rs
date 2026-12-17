@@ -75,7 +75,6 @@ struct Memory {
     client_bytes: u64,
     history_bytes_per_session: u64,
     history_bytes_total: u64,
-    queue_bytes_total: u64,
 }
 
 impl Default for Memory {
@@ -85,7 +84,6 @@ impl Default for Memory {
             client_bytes: 67_174_400,
             history_bytes_per_session: 16_777_216,
             history_bytes_total: 268_435_456,
-            queue_bytes_total: 67_108_864,
         }
     }
 }

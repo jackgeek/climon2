@@ -440,7 +440,6 @@ total_bytes = {total_bytes}
 client_bytes = 36_200_000
 history_bytes_total = 16_777_216
 history_bytes_per_session = 16_777_216
-queue_bytes_total = 33_554_432
 "
     );
     let mut monitor = started_with(&root, &config);

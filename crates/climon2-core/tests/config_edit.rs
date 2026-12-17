@@ -319,26 +319,28 @@ fn the_two_settings_that_are_not_one_line_are_refused_by_both_verbs() {
 }
 
 /// #1283: the limits nothing used, deleted before the first release, are no
-/// settings; the monitor's of the same names, where it has them, still are.
+/// settings; the other section's of the same names, where it has them, still
+/// are.
 #[test]
 fn a_deleted_limit_is_neither_set_nor_unset() {
-    for (field, the_monitors) in [
-        ("discovery.stall_ms", false),
-        ("payload.assembly_records", true),
-        ("payload.assembly_bytes", true),
-        ("scheduling.loads", true),
-        ("scheduling.starts", true),
-        ("scheduling.newer_start_burst", true),
-        ("deadlines.load_ms", true),
-        ("deadlines.final_host_ms", true),
-        ("deadlines.assembly_ms", true),
+    for (field, kept_by) in [
+        ("memory.queue_bytes_total", "relay"),
+        ("discovery.stall_ms", "neither"),
+        ("payload.assembly_records", "monitor"),
+        ("payload.assembly_bytes", "monitor"),
+        ("scheduling.loads", "monitor"),
+        ("scheduling.starts", "monitor"),
+        ("scheduling.newer_start_burst", "monitor"),
+        ("deadlines.load_ms", "monitor"),
+        ("deadlines.final_host_ms", "monitor"),
+        ("deadlines.assembly_ms", "monitor"),
     ] {
         for section in ["monitor", "relay"] {
             let path = format!("{section}.limits.{field}");
-            let text = format!("{path} = 7\n");
-            let changed = set(&text, &path, "8");
-            if section == "monitor" && the_monitors {
-                assert_eq!(written(changed), text.replace('7', "8"));
+            let text = format!("{path} = 2000000\n");
+            let changed = set(&text, &path, "3000000");
+            if section == kept_by {
+                assert_eq!(written(changed), text.replace('2', "3"));
                 continue;
             }
             for refused in [changed, unset(&text, &path)] {

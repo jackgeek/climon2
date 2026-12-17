@@ -271,7 +271,6 @@ impl Limited for Groups {
                 POSITIVE_64,
             ),
             (named!(section, memory.history_bytes_total), POSITIVE_64),
-            (named!(section, memory.queue_bytes_total), POSITIVE_64),
             (named!(section, history.max_rows), HISTORY_ROWS),
         ];
         let after = [
@@ -297,13 +296,11 @@ impl Limited for Groups {
         before.into_iter().chain(shared).chain(after).collect()
     }
 
-    /// In this order: the client, history and queue budgets fit the total,
-    /// and the client library's whole share fits the client's budget, before
-    /// any queue in the share can fall to fit a smaller budget (#970); then
+    /// In this order: the client and history budgets fit the total, and the
+    /// client library's whole share fits the client's budget (#970); then
     /// reservations and every other monitor byte budget fit the totals that
-    /// include them (each client's queues fit both the aggregate queue
-    /// budget and the client's own; the daemon's notification assembly
-    /// limits are not monitor budgets); then [`Shared::flow`]; the
+    /// include them (each client's queues fit the client's own; the daemon's
+    /// notification assembly limits are not monitor budgets); then [`Shared::flow`]; the
     /// per-client quantum fits the aggregate one; the initial retry delay
     /// fits its cap.
     fn rules(&self) -> Vec<Rule> {
@@ -320,7 +317,6 @@ impl Limited for Groups {
         let client = named!(section, memory.client_bytes);
         let per_session = named!(section, memory.history_bytes_per_session);
         let history = named!(section, memory.history_bytes_total);
-        let queued = named!(section, memory.queue_bytes_total);
         let request = named!(section, queues.request_bytes);
         let events = named!(section, queues.event_bytes);
         let share = Named::sum(
@@ -334,15 +330,12 @@ impl Limited for Groups {
         let totals = [
             at_most(&client, &total),
             at_most(&history, &total),
-            at_most(&queued, &total),
             at_most(&share, &client),
         ];
         let budgets = [
             at_most(&named!(section, ui.search_bytes), &total),
             at_most(&per_session, &history),
             at_most(&per_session, &client),
-            at_most(&request, &queued),
-            at_most(&events, &queued),
             at_most(&request, &client),
             at_most(&events, &client),
         ];

@@ -189,8 +189,7 @@ An illustrative override is:
         "total_bytes": 603979776,
         "client_bytes": 67174400,
         "history_bytes_per_session": 16777216,
-        "history_bytes_total": 268435456,
-        "queue_bytes_total": 67108864
+        "history_bytes_total": 268435456
       },
       "history": { "max_rows": 10000 },
       "retry": {
@@ -232,9 +231,8 @@ documented order, and the first broken rule is mended, until none is broken:
 The file is refused when two values it sets break a rule, when a ceiling it
 sets is too low for what must fit inside it (the refusal names the least
 value that works), and when a limit would have to move back the way it
-moved, leave its range or drop below a fixed least value such as the 16384
-bytes a link needs in `queues.event_bytes`. The last refusal names the moved
-limit, its moved value and the setting that moved it, for example
+moved or leave its range. The last refusal names the moved limit, its moved
+value and the setting that moved it, for example
 `monitor.limits.memory.history_bytes_total (1073741824, raised to fit
 monitor.limits.memory.history_bytes_per_session) may not exceed
 monitor.limits.memory.total_bytes (536870912)`.
@@ -254,7 +252,6 @@ from the defaults can squeeze unset limits to useless values without an error.
 | `memory.client_bytes` | 67174400 (64 MiB per client/session, including its monitor model, plus the 64 KiB held clipboard copy, #476) |
 | `memory.history_bytes_per_session` | 16777216 (16 MiB) |
 | `memory.history_bytes_total` | 268435456 (256 MiB) |
-| `memory.queue_bytes_total` | 67108864 (64 MiB) |
 | `history.max_rows` | 10000 |
 | `resources.stack_bytes` | 2097152 (2 MiB per owner/worker thread) |
 | `resources.max_workers_per_client` | 2 |
@@ -457,12 +454,12 @@ Record headers, auxiliary allocations and retained capacity count against byte
 allowances; transfer payload maxima do not waive overhead. A drain stops before
 either record or payload ceiling, never splits a metadata record, and never
 splits a display/input chunk inside a required encoding boundary.
-The aggregate queue budget includes UI queues and all client deliveries; per-client
-limits do not imply unconditional aggregate capacity. The monitor does not
-enforce its `memory.queue_bytes_total` as an aggregate yet. It only holds each
-client's queues to it, so a total below the default queues lowers the ones the
-file leaves unset
-([#1283](https://github.com/jackgeek/climon2/issues/1283)).
+Per-client limits do not imply unconditional aggregate capacity. The monitor has
+no setting for the queues of all its clients together: the owner removed
+`monitor.limits.memory.queue_bytes_total` on 2026-12-17, before the first release
+([#1283](https://github.com/jackgeek/climon2/issues/1283)). Each client's queues
+fit inside `memory.client_bytes`, and admission reserves every client's queues
+within `memory.total_bytes`.
 
 Reserve space for mandatory outcomes/control/status/restoration-boundary progress
 before accepting ordinary work. The reserve is not an alternate stream and
@@ -818,11 +815,12 @@ the one number a link states is the largest record each end accepts, its own
 `payload.wire_frame_bytes`.
 
 `relay.limits` uses the field names, defaults and validation of
-`monitor.limits` wherever a field applies, and nothing else:
+`monitor.limits` wherever a field applies, one field of its own,
+`memory.queue_bytes_total`, and nothing else:
 
 | Group | Fields | Difference from `monitor.limits` |
 |---|---|---|
-| `memory` | `total_bytes`, `queue_bytes_total` | `total_bytes` defaults to 268435456 (256 MiB). |
+| `memory` | `total_bytes`, `queue_bytes_total` | `total_bytes` defaults to 268435456 (256 MiB). Only the relay has `queue_bytes_total`, 67108864 (64 MiB) by default. |
 | `resources` | every field | None. |
 | `queues` | every field | None. |
 | `transfer` | every field | None. |
@@ -845,18 +843,17 @@ it. Neither do the fields the table leaves out: how long a relay takes to
 stop is no setting of its own (see "Stopping" below), only its admission
 bounds the releases it loads and the clients it starts, and the session
 daemon assembles notifications within the limits `exec` gave it. The owner
-removed them
-on 2026-12-17, before the first release
+removed them on 2026-12-17, before the first release
 ([#1278](https://github.com/jackgeek/climon2/issues/1278),
 [#1283](https://github.com/jackgeek/climon2/issues/1283)). Like any unknown
 field they are ignored, whatever they hold. A refusal
 names the setting by its `relay.limits` path. The rules between settings are
-the monitor's where both settings exist: the queue total and every other
-byte budget fit `memory.total_bytes`, each client's queues fit
-`memory.queue_bytes_total`, and the rules between queues, transfers and
+the monitor's where both settings exist: every byte budget fits
+`memory.total_bytes`, and the rules between queues, transfers and
 payloads hold; the client library's share (its queues, one wire frame and
 its 1,048,576-byte instance allocation) fits `memory.total_bytes`, as the
-relay has no client budget.
+relay has no client budget. The relay's own `memory.queue_bytes_total` fits
+`memory.total_bytes` too, and each client's queues fit it.
 
 The relay reads the section once, at its start, and logs
 the effective values on its "relay started" line. A changed file takes effect

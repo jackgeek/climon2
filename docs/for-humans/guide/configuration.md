@@ -56,8 +56,6 @@ Linux and macOS print; Windows prints one of its own.
 # history_bytes_per_session = 16777216
 # Most memory every session's local history may use together, in bytes. 1 to 9223372036854775807.
 # history_bytes_total = 268435456
-# Most memory every client's queues may use together, in bytes. 1 to 9223372036854775807.
-# queue_bytes_total = 67108864
 
 [monitor.limits.history]
 # Rows of local history the monitor keeps for each session. 200 to 100000.
@@ -536,14 +534,14 @@ Each limit is a whole number in this range:
 The limits must also fit together:
 
 - These must each fit inside `memory.total_bytes`: `memory.client_bytes`,
-  `history_bytes_total`, `queue_bytes_total`, the `resources.stack_bytes` and
+  `history_bytes_total`, the `resources.stack_bytes` and
   `release_bytes` reserves, and every monitor byte limit not already inside a
   smaller total (`transfer.drain_payload_bytes`, `discovery.batch_bytes`,
   `discovery.metadata_file_bytes` and `ui.search_bytes`).
 - `history_bytes_per_session` must fit inside both `history_bytes_total` and
   `client_bytes`.
-- `queues.request_bytes` and `event_bytes` must each fit inside both
-  `memory.queue_bytes_total` and `memory.client_bytes`.
+- `queues.request_bytes` and `event_bytes` must each fit inside
+  `memory.client_bytes`.
 - `payload.assembly_bytes` and `assembly_records` limit how the daemon builds
   notifications. They are not monitor memory, so no monitor total includes
   them.
@@ -579,8 +577,8 @@ its default and then moves just far enough to fit the limits you set:
 
 The values you set never change. Your file is still refused when two values
 you set break a rule, when a limit you set is too small for what must fit
-inside it, or when a limit would have to move back the way it came, go past
-its range or drop below 16384 in `event_bytes`. That error names the limit
+inside it, or when a limit would have to move back the way it came or go past
+its range. That error names the limit
 that moved, its new value and the setting it moved to fit, for example:
 `monitor.limits.memory.history_bytes_total (1073741824, raised to fit
 monitor.limits.memory.history_bytes_per_session) may not exceed
@@ -627,6 +625,9 @@ The [relay](links.md#run-a-relay) reads one setting of its own,
 
 `relay.limits` takes the names, defaults and checks of `monitor.limits` where a
 field applies to a relay, except that `memory.total_bytes` defaults to 268435456.
+It has one limit of its own, `memory.queue_bytes_total`: it must fit inside
+`memory.total_bytes`, and `queues.request_bytes` and `event_bytes` must each fit
+inside it.
 A relay limit you leave out gives way to the ones you set in the same way.
 The [relay's limits](../behaviour/monitor/operational-limits.md#the-relays-limits)
 list which fields apply. The relay reads it once, when it starts.
