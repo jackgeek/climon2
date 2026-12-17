@@ -318,6 +318,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   in the environment the `Command` gives the daemon replaces the five seconds
   (`daemon::STARTUP_MS`, #1226); `daemon::ATTACH_MS` beside it names the session
   daemon's hook for its first client's five seconds (#1247).
+  `daemon::{cli_kill,client_kill}` give the limits of `c2 kill` and of its
+  client back unchanged; with `test-hooks` only, `CLIMON2_CLI_KILL_MS` and
+  `CLIMON2_CLIENT_KILL_MS` in the process's environment replace them (#1260).
   `wait_ready(&[metadata, socket])` returns
   `Readiness::{Ready,Failed { code, message }}`; failure/EOF/timeout kills and
   reaps the daemon, then removes the supplied paths in order. Dropping a pending

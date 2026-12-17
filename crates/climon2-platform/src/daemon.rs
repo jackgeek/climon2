@@ -35,6 +35,19 @@ pub const STARTUP_MS: &str = "CLIMON2_DAEMON_STARTUP_MS";
 #[cfg(feature = "test-hooks")]
 pub const ATTACH_MS: &str = "CLIMON2_DAEMON_ATTACH_MS";
 
+/// Test hook: a variable in the environment of `c2 kill` that gives the
+/// milliseconds it waits for its client, in place of the CLI's thirty
+/// seconds (#1260).
+#[cfg(feature = "test-hooks")]
+pub const CLI_KILL_MS: &str = "CLIMON2_CLI_KILL_MS";
+
+/// Test hook: a variable in the environment of `c2 kill` that gives the
+/// milliseconds its client waits for the Kill's answer, in place of the
+/// client's ten seconds (#1260). Apart from [`CLI_KILL_MS`], so that a test
+/// of one limit keeps the other long.
+#[cfg(feature = "test-hooks")]
+pub const CLIENT_KILL_MS: &str = "CLIMON2_CLIENT_KILL_MS";
+
 /// How long the daemon `_command` starts has to become ready.
 fn startup_timeout(_command: &Command) -> Duration {
     #[cfg(feature = "test-hooks")]
@@ -44,12 +57,34 @@ fn startup_timeout(_command: &Command) -> Duration {
     STARTUP_TIMEOUT
 }
 
-/// The time that `value`, what [`STARTUP_MS`] or [`ATTACH_MS`] holds, gives
-/// when it is a number.
+/// The time that `value`, what a variable such as [`STARTUP_MS`] holds,
+/// gives when it is a number.
 #[cfg(feature = "test-hooks")]
 pub fn hooked_timeout(value: Option<&std::ffi::OsStr>) -> Option<Duration> {
     let milliseconds = value?.to_str()?.parse().ok()?;
     Some(Duration::from_millis(milliseconds))
+}
+
+/// How long `c2 kill` waits for its client: `limit`, unless a test hook
+/// replaces it (`CLI_KILL_MS`).
+pub fn cli_kill(limit: Duration) -> Duration {
+    #[cfg(feature = "test-hooks")]
+    let limit = hooked_limit(CLI_KILL_MS, limit);
+    limit
+}
+
+/// How long the client of `c2 kill` waits for the Kill's answer: `limit`,
+/// unless a test hook replaces it (`CLIENT_KILL_MS`).
+pub fn client_kill(limit: Duration) -> Duration {
+    #[cfg(feature = "test-hooks")]
+    let limit = hooked_limit(CLIENT_KILL_MS, limit);
+    limit
+}
+
+/// The time `variable` gives in this process's environment, or `limit`.
+#[cfg(feature = "test-hooks")]
+fn hooked_limit(variable: &str, limit: Duration) -> Duration {
+    hooked_timeout(std::env::var_os(variable).as_deref()).unwrap_or(limit)
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -132,6 +167,20 @@ fn decode_message(
 #[cfg(all(test, feature = "test-hooks"))]
 mod tests {
     use super::*;
+
+    /// #1260: a limit of this process gives way to a number in its own
+    /// environment alone. Cargo sets both of these for a test.
+    #[test]
+    fn only_a_number_in_the_environment_replaces_a_limit() {
+        let limit = Duration::from_secs(10);
+        let major: u64 = env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap();
+        assert_eq!(
+            hooked_limit("CARGO_PKG_VERSION_MAJOR", limit),
+            Duration::from_millis(major)
+        );
+        assert_eq!(hooked_limit("CARGO_PKG_NAME", limit), limit);
+        assert_eq!(hooked_limit("CLIMON2_NO_SUCH_VARIABLE", limit), limit);
+    }
 
     /// #1226: only a number in the daemon's own environment replaces the
     /// five seconds.

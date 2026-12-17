@@ -23,8 +23,7 @@ const PAUSE: Duration = Duration::from_millis(10);
 /// a daemon the test starts itself. A release archive has no such hook, and a
 /// test of the five seconds themselves removes the variable.
 pub fn daemon_startup() -> (&'static str, String) {
-    let milliseconds = LIMIT.as_millis().to_string();
-    (climon2_platform::daemon::STARTUP_MS, milliseconds)
+    given(climon2_platform::daemon::STARTUP_MS)
 }
 
 /// [`daemon_startup`] for the next limit a slow machine meets: how long a
@@ -32,14 +31,31 @@ pub fn daemon_startup() -> (&'static str, String) {
 /// A session whose daemon has a clock the test moves needs it not: there the
 /// five seconds pass only when the test says so.
 pub fn first_attach() -> (&'static str, String) {
-    let milliseconds = LIMIT.as_millis().to_string();
-    (climon2_platform::daemon::ATTACH_MS, milliseconds)
+    given(climon2_platform::daemon::ATTACH_MS)
 }
 
-/// Every limit of a starting session that a slow machine can run into, for
-/// the environment of each session a test starts.
-pub fn session_limits() -> [(&'static str, String); 2] {
-    [daemon_startup(), first_attach()]
+/// [`daemon_startup`] for `c2 kill` (#1260): how long the CLI waits for its
+/// client, start-up included, thirty seconds in the product. It goes in the
+/// environment of `c2 kill`.
+pub fn cli_kill() -> (&'static str, String) {
+    given(climon2_platform::daemon::CLI_KILL_MS)
+}
+
+/// [`cli_kill`] for how long the client then waits for the Kill's answer,
+/// ten seconds in the product.
+pub fn client_kill() -> (&'static str, String) {
+    given(climon2_platform::daemon::CLIENT_KILL_MS)
+}
+
+/// Every limit that a slow machine can run into as a session starts or
+/// `c2 kill` ends it, for the environment of each command a test runs.
+pub fn session_limits() -> [(&'static str, String); 4] {
+    [daemon_startup(), first_attach(), cli_kill(), client_kill()]
+}
+
+/// `variable` with [`LIMIT`], in the milliseconds it takes.
+fn given(variable: &'static str) -> (&'static str, String) {
+    (variable, LIMIT.as_millis().to_string())
 }
 
 /// What `poll` finds, polled until it finds something.
@@ -85,10 +101,12 @@ mod tests {
     }
 
     #[test]
-    fn a_session_has_five_minutes_to_start_and_five_for_its_first_client() {
+    fn each_limit_of_a_session_is_five_minutes() {
         let expected = [
             ("CLIMON2_DAEMON_STARTUP_MS", "300000".to_owned()),
             ("CLIMON2_DAEMON_ATTACH_MS", "300000".to_owned()),
+            ("CLIMON2_CLI_KILL_MS", "300000".to_owned()),
+            ("CLIMON2_CLIENT_KILL_MS", "300000".to_owned()),
         ];
         assert_eq!(session_limits(), expected);
     }
