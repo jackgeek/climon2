@@ -468,7 +468,6 @@ The scenarios are in the [acceptance matrix](../for-humans/behaviour/monitor/acc
 
 These open tickets change nothing a user sees in the TUI, or only its documentation, but a redesign should know them:
 
-- #1222 (no memory reserved for client library workers) shows no new monitor string; it only changes how many rows wait as `Awaiting resources`.
 - The web monitor map (#229) requires feature parity in both directions between this TUI and the web view; #238 and #239 may later add rules for a TUI and a web monitor running together.
 - The 2026-11-29 slow-link decision on #488 is not built; until it is, reopens can time out and exit can take the whole `deadlines.shutdown_ms` on a slow link.
 

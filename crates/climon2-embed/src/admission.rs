@@ -461,6 +461,30 @@ mod tests {
         );
     }
 
+    /// A release that needs no workers reserves none, whatever worker stack
+    /// it states, and is admitted where no worker is allowed (#1222).
+    #[test]
+    fn an_instance_without_workers_reserves_no_worker_stack() {
+        let none_allowed = Admission {
+            max_workers_per_client: 0,
+            ..SETTINGS
+        };
+        for worker_stack_bytes in [0, 2500, u64::MAX] {
+            let workerless = Requirements {
+                worker_stack_bytes,
+                workers: 0,
+                ..REQUIREMENTS
+            };
+            assert_eq!(
+                instance(&none_allowed, &workerless, &limits(160)),
+                Ok(Instance {
+                    amount: amount(160 + 3000, 8),
+                    owner_stack: 3000,
+                })
+            );
+        }
+    }
+
     /// Qualified workers up to `max_workers_per_client` are admitted and one
     /// more is rejected; a library share that holds the queues, one frame
     /// and the qualified instance allocation exactly is admitted and one

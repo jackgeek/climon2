@@ -22,8 +22,8 @@ since [#318](https://github.com/jackgeek/climon2/issues/318),
 `climon2_client.dll` on Windows) returns revision 1's description and rejects
 other revisions as specified below. Of the requirements it reports, the two
 descriptor counts are measured, with headroom; the memory and stack sizes are
-chosen limits, and the worker count is kept above the measured 0 until
-[#1222](https://github.com/jackgeek/climon2/issues/1222) lowers it
+chosen limits; and the worker count is 0, because the library starts no worker
+([#1222](https://github.com/jackgeek/climon2/issues/1222))
 ([values and evidence](../../../../crates/climon2-client/README.md),
 [#297](https://github.com/jackgeek/climon2/issues/297)). All eleven [function-table](../TERMS.md#function-table) calls follow
 the rules below, with one gap: snapshot reports no shared-release allocation.
@@ -366,6 +366,9 @@ never raised. The monitor implements this
 itself checks only that the requirements are present: each one an instance
 needs is nonzero (local allocation, owner stack and instance descriptors, and
 a worker stack whenever workers are required), and `reserved` is zero.
+`workers` may be zero, as the shipped library's is: such a release needs no
+worker stack, so the caller reserves none and ignores `worker_stack_bytes`, and
+a `max_workers` of zero is enough for it.
 Release resources count once and remain until exit.
 The shipped library reports the same requirements on every platform, large
 enough for the one that needs most

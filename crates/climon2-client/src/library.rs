@@ -44,8 +44,9 @@ const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 const MIB: u64 = 1024 * 1024;
 
-/// Bounded requirements, one set for every platform (#679): the default
-/// `monitor.limits` reservations, plus 1 MiB of instance-local allocation.
+/// Bounded requirements, one set for every platform (#679): within the
+/// default `monitor.limits` reservations, plus 1 MiB of instance-local
+/// allocation.
 ///
 /// The descriptors are measured: the worst platform's use, Windows' 9, plus
 /// 25% headroom, rounded up to 12. Every host size of the Measure run for #297
@@ -59,19 +60,35 @@ const MIB: u64 = 1024 * 1024;
 /// | macOS x86_64 | 0 | 6 | 0 |
 /// | Windows x86_64 | 0 | 9 | 9 |
 ///
-/// `workers` is kept above the measured 0; #1222 lowers it. The memory and
-/// stack sizes are chosen limits: `climon2-measure` cannot see them from
-/// outside the monitor.
+/// No worker is started: a connection runs on its instance's owner thread, so
+/// embedders reserve no worker stack (#1222). [`requirements`] adds the worker
+/// a `test-hooks` fault starts, whose stack `worker_stack_bytes` is. The
+/// memory and stack sizes are chosen limits: `climon2-measure` cannot see them
+/// from outside the monitor.
 const REQUIREMENTS: Requirements = Requirements {
     release_bytes: 64 * MIB,
     instance_bytes: MIB,
     owner_stack_bytes: 2 * MIB,
     worker_stack_bytes: 2 * MIB,
-    workers: 2,
+    workers: 0,
     instance_descriptors: 12,
     load_descriptors: 12,
     reserved: 0,
 };
+
+/// What this process's library needs: [`REQUIREMENTS`], and the one worker
+/// that `run` starts when a `test-hooks` fault asks for it. A hooked build
+/// without such a fault states what a release does.
+fn requirements() -> Requirements {
+    #[cfg(feature = "test-hooks")]
+    let workers = hooks::worker().map_or(REQUIREMENTS.workers, |_| 1);
+    #[cfg(not(feature = "test-hooks"))]
+    let workers = REQUIREMENTS.workers;
+    Requirements {
+        workers,
+        ..REQUIREMENTS
+    }
+}
 
 struct Immutable<T>(T);
 
@@ -94,7 +111,7 @@ static DESCRIPTION: LazyLock<Immutable<Description>> = LazyLock::new(|| {
             data: CAPABILITIES.0.as_ptr(),
             count: CAPABILITIES.0.len() as u64,
         },
-        requirements: REQUIREMENTS,
+        requirements: requirements(),
         functions: Interface {
             create: Some(create),
             run: Some(run),

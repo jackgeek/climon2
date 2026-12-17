@@ -232,7 +232,7 @@ until process exit, and the same pointer on every call:
   | `release_bytes` | 67,108,864 | `resources.release_bytes` | chosen limit |
   | `instance_bytes` | 1,048,576 | nonzero, within `memory.client_bytes` | chosen limit |
   | `owner_stack_bytes` / `worker_stack_bytes` | 2,097,152 each | nonzero, within `resources.stack_bytes` | chosen limit |
-  | `workers` | 2 | `resources.max_workers_per_client` | kept above the measured 0 until #1222 lowers it |
+  | `workers` | 0 | `resources.max_workers_per_client` | measured: none is started (#1222) |
   | `instance_descriptors` | 12 | nonzero, within `resources.descriptors_per_client` | measured: 9 at most, plus 25% |
   | `load_descriptors` | 12 | `resources.descriptors_per_load` | measured: 9 at most, plus 25% |
 
@@ -247,6 +247,11 @@ until process exit, and the same pointer on every call:
   | macOS arm64 | 0 | 6 | 0 |
   | macOS x86_64 | 0 | 6 | 0 |
   | Windows x86_64 | 0 | 9 | 9 |
+
+  With `test-hooks`, a fault that makes `run` start a worker (below) also
+  makes the description state one worker, so the library never starts a worker
+  that its host did not reserve. Without such a fault a hooked build states
+  what a release does, so tests of admission see the shipped figures.
 
 - `functions`: all eleven entries; the instance lifecycle below (#85),
   passive monitor connections (#93), control and display (#94), and status,
@@ -380,7 +385,8 @@ aborts the whole embedding process at the same points, a native crash
 nothing contains (#118); `worker` makes
 `run` start a worker that ends with its stream, `stall-cleanup` one whose
 cleanup never ends, and `joined-worker` one that briefly holds a block of
-`chunk_bytes` and ends, and that `run` joins before going on;
+`chunk_bytes` and ends, and that `run` joins before going on, and with each
+of the three the description's `workers` is 1 (#1222);
 `counters:<input>,<display>,<drained>,<released>` starts each new
 instance's snapshot counters at those values, and `wire-ids:<last>` makes
 each new connection's first wire request ID `last` plus one, both to
@@ -635,6 +641,7 @@ private target directory and checks.
 | Scenario | Named test |
 |---|---|
 | LIB-01 Library: absolute exact-release load, one stable description | `installed_library_describes_revision_one_with_its_version_identity` (`climon2-e2e/tests/library.rs`) |
+| LIB-02 Fault (the three worker hooks, #1222): the description states the worker a fault starts, and none otherwise | `installed_library_states_the_worker_a_fault_starts` (`climon2-e2e/tests/library.rs`) |
 | LIB-01 Library: with copies named by `current`, in the working directory and on ambient search paths, the absolute path maps the requested file (the loader's lookup, which no library change can alter); the library answers from its own image with its own release | `installed_library_loads_by_absolute_version_path_whatever_current_cwd_and_search_paths` (`climon2-e2e`) |
 | LIB-02 Library: a misplaced copy describes its compiled-in release, so the shared loader refuses it as the wrong release | `installed_library_of_another_release_or_none_is_refused_without_substitution` (`climon2-e2e`) |
 | LIB-02 Library: unsupported revisions and null output storage | `installed_library_rejects_other_revisions_without_a_description` (`climon2-e2e`) |
@@ -643,6 +650,7 @@ private target directory and checks.
 | LIB-03 Library: a failed create returns no handles and leaves no descriptor: null arguments, a mismatched release, the generation, native paths | `installed_library_create_rejects_invalid_identity_and_paths_without_handles` (`instance.rs`) |
 | LIB-03 Library: client keys, log path and filter | `installed_library_create_rejects_invalid_settings_and_diagnostics_without_handles` (`instance.rs`) |
 | LIB-03 Library: limits it cannot honour, each at its bound, including `drain_payload_bytes` below `metadata_record_bytes` or `chunk_bytes`; no descriptor left for the notification and waker descriptors or for the log file, one more is enough | `installed_library_create_rejects_limits_it_cannot_honour_and_exhausted_descriptors` (`instance.rs`) |
+| LIB-03 and LIM-01 Library, Fault (`worker` hook, #1222): a `max_workers` below the one worker it needs refused, one at it accepted | `installed_library_create_refuses_fewer_workers_than_it_needs` (`instance.rs`) |
 | LIB-03 Library and Fault: caller startup memory scrambled and unmapped after create; lossless native paths; two instances' homes, settings and logs stay their own | `installed_library_instances_keep_their_own_copies_paths_settings_and_logs` (`instance.rs`) |
 | LIB-03 Library and Fault: environment, working directory, signals and standard streams unchanged | `installed_library_leaves_environment_cwd_signals_and_streams_unchanged` (`instance.rs`) |
 | LIB-04 Library and Fault, Linux `eventfd`: the descriptor stays borrowed and counted once; in a scheduled race, polling sees the stream end while the handle is used before shutdown and after the end, and every call succeeds | `installed_library_notification_descriptor_is_borrowed_and_safe_to_poll_racing_the_end` (`instance.rs`) |

@@ -9224,9 +9224,9 @@ fn a_stalled_release_load_is_reported_and_never_holds_up_the_monitor() {
 }
 
 /// What one client instance reserves by default: its library's share of
-/// `memory.client_bytes` (3,407,872 bytes), and its owner's and two
-/// workers' 2 MiB stacks.
-const INSTANCE: u64 = 3_407_872 + 3 * 2_097_152;
+/// `memory.client_bytes` (3,407,872 bytes), and its owner's 2 MiB stack.
+/// The release needs no workers (#1222).
+const INSTANCE: u64 = 3_407_872 + 2_097_152;
 /// The monitor's parser and one release's 64 MiB reservation.
 const RELEASE_AND_PARSER: u64 = 2_097_152 + 67_108_864;
 
@@ -9312,7 +9312,7 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
         "{screen}"
     );
     enter_on(&mut terminal, gamma);
-    let short = "not enough memory: 9699328 bytes needed, 0 bytes available";
+    let short = "not enough memory: 5505024 bytes needed, 0 bytes available";
     let top = session_top_row(
         usize::from(WIDE),
         &format!("fake {gamma} | {short}"),
@@ -9350,17 +9350,43 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
     package.assert_clean();
 }
 
-/// Relaxed qualification and LIM-01 (Monitor; #120): with
-/// `resources.max_workers_per_client` at 1, below the release's qualified
-/// two workers, the session is rejected explicitly and for good before any
-/// client is created (no library log), never by raising the limit.
+/// LIM-01 (Monitor; #1222): with `resources.max_workers_per_client` at
+/// zero the release, which needs no workers, gets its client.
 #[test]
-fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
+fn a_release_without_workers_is_admitted_where_none_is_allowed() {
     let package = Package::new();
     without_first_run_toast(&package);
     limits_config(
         &package,
-        json!({"resources": {"max_workers_per_client": 1}}),
+        json!({"resources": {"max_workers_per_client": 0}}),
+    );
+    let ear = Ear::default();
+    let id = fake_id(0xb6);
+    let created = "2026-01-01T00:00:01.000Z";
+    let fake = FakeDaemon::start(&package, id, created, idle("Steady"), &ear);
+    let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
+    top_row_starts(&terminal, "Steady ");
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
+    drop(fake);
+    package.assert_clean();
+}
+
+/// Relaxed qualification and LIM-01 (Monitor, Fault; #120; hooked library
+/// only): with `resources.max_workers_per_client` at zero, below the one
+/// worker a library with the `worker` fault needs, the session is rejected
+/// explicitly and for good before any client is created (no library log),
+/// never by raising the limit.
+#[test]
+fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    without_first_run_toast(&package);
+    limits_config(
+        &package,
+        json!({"resources": {"max_workers_per_client": 0}}),
     );
     let ear = Ear::default();
     let id = fake_id(0xb7);
@@ -9371,17 +9397,18 @@ fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
         idle("Never"),
         &ear,
     );
-    let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
+    let hooked = "CLIMON2_LIBRARY_FAULT=worker c2 monitor";
+    let mut terminal = outer_sized(&package, hooked, WIDE);
     whole_frame_shows(&terminal, "the row", |screen| {
         screen.contains("No session selected.")
     });
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, id);
-    let why = "the release needs 2 worker threads for each client; \
-               monitor.limits.resources.max_workers_per_client allows 1";
+    let why = "the release needs 1 worker threads for each client; \
+               monitor.limits.resources.max_workers_per_client allows 0";
     top_row_starts(
         &terminal,
-        &format!("fake {id} | the release needs 2 worker"),
+        &format!("fake {id} | the release needs 1 worker"),
     );
     whole_frame_shows(&terminal, "not reconnecting", |screen| {
         screen.contains(&format!("Not reconnecting: {why}"))
