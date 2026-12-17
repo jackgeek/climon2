@@ -151,6 +151,12 @@ fn general_logs_are_named_and_headed_by_their_roles() {
             )),
             "{header}"
         );
+        // #482: which process that pid was. Only Linux has the last two.
+        assert!(header.contains(" started="), "{header}");
+        for linux in [" boot=", " pid_namespace="] {
+            let named = header.contains(linux);
+            assert_eq!(named, cfg!(target_os = "linux"), "{header}");
+        }
         assert_mode(log.path(), 0o600);
     }
 }
