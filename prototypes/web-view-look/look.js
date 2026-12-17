@@ -142,6 +142,8 @@ document.addEventListener('keydown',e=>{
   if(!k)return;
   if(document.getElementById('back2')){if(k=='Esc'){e.preventDefault();closeConfirm()}return}
   if(st.ov){if(st.ovKey&&st.ovKey(e,k,inField)){e.preventDefault();return}
+    if(k=='Tab'&&ovEl){const f=stops(ovEl);if(f.length){e.preventDefault();const i=f.indexOf(document.activeElement);f[i<0?(e.shiftKey?f.length-1:0):(i+(e.shiftKey?-1:1)+f.length)%f.length].focus()}return}   // Tab stays inside an open panel
+    if((k=='Enter'||k==' ')&&t.getAttribute&&t.getAttribute('role')=='button'&&t.tagName!='BUTTON'){e.preventDefault();t.click();return}
     if(k=='Esc'){e.preventDefault();act('ov.esc')}return}
   if(st.prefix&&k=='Tab'){e.preventDefault();st.prefix=false;run(e.shiftKey?'focus.previous':'focus.next');render();return}   // the prefix took the Tab: it never reaches the session
   if(inChrome(t)){chromeKey(e,k,t,inField);return}
@@ -261,12 +263,19 @@ function switchTo(i){if(lost())return;closeOv(true);st.sel=i;const s=S[i];if(liv
 let ovEl=null,backEl=null;
 function closeOv(quiet){if(ovEl)ovEl.remove();if(backEl)backEl.remove();ovEl=backEl=null;st.ov=null;st.ovKey=null;if(!quiet){render();focusInput()}}
 function openOv(kind,opt){closeOv(true);st.ov={kind,opt:Object.assign({f:{}},opt||{})};drawOv()}
-function drawOv(){if(!st.ov)return;const {kind,opt}=st.ov;if(ovEl)ovEl.remove();if(backEl)backEl.remove();st.ovKey=null;opt.lock=false;
+const sig=x=>x?[x.tagName,x.dataset.act,x.dataset.run,x.dataset.id,x.dataset.k,x.dataset.f,x.dataset.i].join('|'):'';
+function drawOv(){if(!st.ov)return;const {kind,opt}=st.ov;
+  // a redraw keeps the keyboard on the control that had it (a tab, a card, a switch), found again by what it does
+  const pa=document.activeElement,was=ovEl&&ovEl.contains(pa)?{i:stops(ovEl).indexOf(pa),s:sig(pa)}:null;
+  if(ovEl)ovEl.remove();if(backEl)backEl.remove();st.ovKey=null;opt.lock=false;
   backEl=$('<div id="back"></div>');if(opt.clear)backEl.style.background='none';
   ovEl=BUILD[kind](opt);ovEl.classList.add('ov',kind);if(opt.cls)ovEl.classList.add(...opt.cls.split(' '));
   backEl.onmousedown=e=>{e.preventDefault();if(!opt.lock)closeOv()};        // web view rule: a tap outside closes; a form does not close
   ovEl.style.setProperty('--sc',colVar(cur()&&cur().colour));app.append(backEl,ovEl);render();
-  const f=ovEl.querySelector('[data-focus]');if(f&&(isWide()||f.dataset.focus=='always'))f.focus()}
+  // anything in a panel that a click works on can take the keyboard: Tab reaches it, Enter or Space presses it
+  ovEl.querySelectorAll('[data-act],[data-run]').forEach(x=>{if(!/^(BUTTON|INPUT|SELECT|TEXTAREA|TR)$/.test(x.tagName)&&!x.classList.contains('it')){x.tabIndex=0;x.setAttribute('role','button')}});
+  const f=ovEl.querySelector('[data-focus]');if(f&&(isWide()||f.dataset.focus=='always'))f.focus();
+  if(was&&was.i>=0){const n=stops(ovEl),same=n[was.i]&&sig(n[was.i])==was.s?n[was.i]:n.find(x=>sig(x)==was.s);if(same)same.focus();else if(!f&&n.length)(n[was.i]||n[n.length-1]).focus()}}
 const wrap=h=>$(`<div>${h}</div>`);
 const hubTabs=on=>isWide()?'':`<div class="tabs">${[['large','Sessions'],['palette','Commands'],['keys','Keys']].concat(V=='B'?[['browsers','Browser']]:[]).map(([k,l])=>`<button class="${k==on?'on':''}" data-ov="${k}">${l}</button>`).join('')}</div>`;
 function listOv(html,items,rowHtml,onPick,onMove){
@@ -409,7 +418,7 @@ function buildBrowsers(o){const w=isWide(),others=BROWSERS.filter(b=>!b.me),stal
      <div class="sect">Other paired browsers</div>${w?brTable(o,others):brCards(o,others)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`);
   if(SET){const secs=[['this','This browser'],['notif','Notifications'],['browsers','Paired browsers'],['passkeys','Passkeys']];
     const body={this:()=>meCard(false),notif:()=>notifRows(),browsers:()=>brCards(o,others)+pairBtn,passkeys:()=>pkRows()+`<div class="btns left"><button class="btn needs-conn" data-act="pk.add">Add a passkey</button></div>`};
-    if(w)return wrap(`<h3>Settings ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="tabs">${secs.map(([k,l])=>`<button class="${k==o.sec?'on':''}" data-act="br.sec" data-k="${k}">${l}</button>`).join('')}</div><div class="list">${body[o.sec]()}</div>`);
+    if(w)return wrap(`<h3>Settings ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="tabs">${secs.map(([k,l])=>`<button class="${k==o.sec?'on':''}" ${k==o.sec?'data-focus':''} data-act="br.sec" data-k="${k}">${l}</button>`).join('')}</div><div class="list">${body[o.sec]()}</div>`);
     return wrap(`${V=='B'?hubTabs('browsers'):`<h3>Settings ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3>`}<div class="list">${secs.map(([k,l])=>`<div class="sect">${l}</div>${body[k]()}`).join('')}</div>`)}
   return wrap(`<h3>Paired browsers ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="list">${w?brTable(o,BROWSERS):brCards(o,BROWSERS)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`)}
 function buildPair(o){o.lock=true;o.step=o.step||'code';o.left=o.left??120;o.addr=o.addr||0;
@@ -660,7 +669,7 @@ else{
   if(PAGE[PAGESTATE=='refused'?'pair':PAGESTATE])showPage(PAGESTATE=='refused'?'pair':PAGESTATE);
   // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, colour:<token for the selected session>, press:<[Shift+|Ctrl+]Key as a key press on the focused element>, type:<text into focused field>
   const steps=(Q.get('do')||'').split(',').filter(Boolean);let n=0;
-  const step=()=>{const s=steps[n++];if(!s){if(steps.length){const a=document.activeElement;document.body.dataset.focusNow=a==document.body||a==cap?'session':(a.closest('#side,#top,#drawer,.ov')||{}).id+' '+(a.title||a.dataset.ann||a.dataset.run||a.className||a.tagName)}return}const [k,...r]=s.split(':'),v=r.join(':');
+  const step=()=>{const s=steps[n++];if(!s){if(steps.length){const a=document.activeElement;document.body.dataset.focusNow=a==document.body||a==cap?'session':(a.closest('#side,#top,#drawer')||{id:a.closest('.ov')?'panel':''}).id+' '+(a.dataset.act||'')+' '+(a.dataset.k||a.dataset.id||'')+' '+(a.title||a.dataset.ann||a.dataset.run||a.className||a.tagName)}return}const [k,...r]=s.split(':'),v=r.join(':');
     if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='slw')document.documentElement.style.setProperty('--slw',v);if(k=='pg')pgAct(v);if(k=='press'){const p=v.split('+'),key=p.pop();(document.activeElement||document.body).dispatchEvent(new KeyboardEvent('keydown',{key:({Esc:'Escape',Up:'ArrowUp',Down:'ArrowDown',Left:'ArrowLeft',Right:'ArrowRight'})[key]||key,bubbles:true,cancelable:true,shiftKey:p.includes('Shift'),ctrlKey:p.includes('Ctrl'),altKey:p.includes('Alt')}))}if(k=='colour')act('ann.colour',{i:String(st.sel),c:v});
     if(k=='type'){const f=document.activeElement;if(f&&'value' in f){f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}))}}
     if(k=='scenes')el('scb').click();setTimeout(step,200)};

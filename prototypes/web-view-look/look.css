@@ -557,3 +557,7 @@ body.phone:not(.zoomok){touch-action:pan-x pan-y}
 body.phone.zoomok textarea{font-size:16px}   /* with zoom allowed, no field is small enough to make an iPhone zoom in by itself */
 body.phone input:not([type=checkbox]),body.phone select,body.phone textarea:not([readonly]),#cap{font-size:16px}
 body.phone .ov textarea.fill:not([readonly]){font-size:16px;line-height:1.4}
+
+/* owner, 2026-12-17: the keyboard in a panel. Tab reaches every control and stays inside the panel; a ring shows where it is */
+.ov button:focus-visible,.ov [role=button]:focus-visible,.ov input[type=checkbox]:focus-visible{outline:2px solid var(--brand);outline-offset:-2px;border-radius:var(--r)}
+.ov .card .ch:focus-visible{outline-offset:-2px}
