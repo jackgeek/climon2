@@ -1,7 +1,7 @@
-//! How an instance's event allowance is shared (#93, #99, #1227). Queued and
-//! delivered records and the outcomes that accepted requests still await use
-//! one allowance, `event_records` and `event_bytes`, and two parts of it are
-//! kept for what must not wait behind output:
+//! How an instance's event allowance is shared (#93, #99, #1227, #1267).
+//! Queued and delivered records and the outcomes that accepted requests still
+//! await use one allowance, `event_records` and `event_bytes`, and two parts
+//! of it are kept for what must not wait behind output:
 //!
 //! - the progress reserve, for protected progress;
 //! - room for the outcomes of `operations` requests, which no record may
@@ -11,6 +11,13 @@
 //! The outcomes' room is kept only as far as the largest record still fits
 //! beside it: under limits too small for both, waiting output leaves room
 //! for fewer requests, but can always go on.
+//!
+//! No limits may leave a record that can never fit (#1267), since the
+//! library reads nothing while one waits. So one outcome and one record of
+//! metadata always fit side by side: where the limits hold too little for
+//! both, first the progress reserve gives way, then the largest metadata
+//! record. A request is accepted only while such a record still fits beside
+//! every outcome, and a larger record is cut to the room there is.
 
 use super::records::{CHARGE, Event};
 use climon2_core::{native, wire::Clipboard};
@@ -56,6 +63,14 @@ impl Load {
         self.each(count, u64::saturating_mul)
     }
 
+    fn least(self, other: Self) -> Self {
+        self.each(other, u64::min)
+    }
+
+    fn most(self, other: Self) -> Self {
+        self.each(other, u64::max)
+    }
+
     fn within(self, limit: Self) -> bool {
         self.records <= limit.records && self.bytes <= limit.bytes
     }
@@ -83,9 +98,9 @@ pub(super) struct Allowance {
     all: Load,
     /// The progress reserve, inside `all`.
     progress: Load,
-    /// What one request reserves for its outcome: a record's charge and the
-    /// largest Response the daemon may send, whose payload never exceeds its
-    /// frame.
+    /// What one request reserves for its outcome, which is also the largest
+    /// record of metadata: a record's charge and the largest frame the
+    /// daemon may send it in, whose size its payload never exceeds.
     outcome: Load,
     /// The room kept for outcomes, inside `all` and outside the progress
     /// reserve.
@@ -94,7 +109,7 @@ pub(super) struct Allowance {
 
 impl Allowance {
     /// The allowance of `limits`, whose progress reserve create keeps
-    /// smaller than its event allowance.
+    /// smaller than its event allowance, so it holds at least two records.
     pub(super) fn new(limits: &native::Limits) -> Self {
         let all = Load {
             records: limits.event_records.into(),
@@ -104,21 +119,40 @@ impl Allowance {
             records: limits.progress_records.into(),
             bytes: limits.progress_bytes,
         };
-        let outcome = Load::record(limits.metadata_record_bytes.into());
+        let half = (all.bytes / 2).saturating_sub(CHARGE);
+        let outcome = Load::record(half.min(limits.metadata_record_bytes.into()));
         let beside = all.less(progress).less(largest(limits));
-        let outcomes = outcome.times(limits.operations.into());
         Self {
             all,
-            progress,
+            progress: progress.least(all.less(outcome.times(2))),
             outcome,
-            outcomes: outcomes.each(beside, u64::min),
+            outcomes: outcome.times(limits.operations.into()).least(beside),
         }
     }
 
+    /// The most bytes a daemon's frame may have, but a Display's or a
+    /// Clipboard's: `metadata_record_bytes`, or less where the allowance
+    /// could not hold one beside an outcome.
+    pub(super) fn metadata(&self) -> u64 {
+        self.outcome.bytes - CHARGE
+    }
+
+    /// The most bytes a record may own to fit, once nothing is held, beside
+    /// the outcomes of the requests `outstanding`.
+    pub(super) fn largest(&self, outstanding: u32) -> u64 {
+        let outcomes = self.reserved(outstanding).most(self.outcomes);
+        let room = self.all.less(self.progress).less(outcomes);
+        room.bytes.saturating_sub(CHARGE)
+    }
+
     /// Whether the outcome of one more request fits beside what is `held`
-    /// and the outcomes of the requests `outstanding`.
+    /// and the outcomes of the requests `outstanding`, and leaves room for a
+    /// record of metadata once nothing is held: the outcomes come only after
+    /// the records the daemon sent before them (#1267).
     pub(super) fn admits_request(&self, held: Held, outstanding: u32) -> bool {
-        self.fits(held, self.outcome.times(u64::from(outstanding) + 1))
+        let reserved = self.reserved(outstanding).plus(self.outcome);
+        let next = reserved.plus(self.outcome);
+        self.fits(held, reserved) && self.fits(Held::default(), next)
     }
 
     /// Whether `event` fits beside what is `held` and the outcomes of the
@@ -126,24 +160,28 @@ impl Allowance {
     /// outside it and the room kept for outcomes.
     pub(super) fn admits_event(&self, held: Held, outstanding: u32, event: &Event) -> bool {
         let held = held.with(event);
-        let reserved = self.outcome.times(outstanding.into());
+        let reserved = self.reserved(outstanding);
         let protected = event.progress() != Load::default();
         if protected && held.progress.within(self.progress) {
             return self.fits(held, reserved);
         }
-        self.fits(held, reserved.each(self.outcomes, u64::max))
+        self.fits(held, reserved.most(self.outcomes))
+    }
+
+    fn reserved(&self, outstanding: u32) -> Load {
+        self.outcome.times(outstanding.into())
     }
 
     /// Whether the allowance holds what is `held` and `reserved` for
     /// outcomes, beside whatever of the progress reserve is unused.
     fn fits(&self, held: Held, reserved: Load) -> bool {
-        let progress = held.progress.each(self.progress, u64::max);
+        let progress = held.progress.most(self.progress);
         let other = held.total.less(held.progress);
         other.plus(reserved).plus(progress).within(self.all)
     }
 }
 
-/// The largest record the library queues: a Display of `chunk_bytes`, a
+/// The largest record the limits ask for: a Display of `chunk_bytes`, a
 /// Clipboard, which one delivery must hold, or one of at most
 /// `metadata_record_bytes`.
 fn largest(limits: &native::Limits) -> Load {
@@ -157,11 +195,15 @@ mod tests {
     use super::{
         super::{
             failure::{CANCELLED, Fault},
-            records::{Metadata, Response, Title},
+            records::{Content, Metadata, Presentation, Report, Response, Screen, Title},
         },
         *,
     };
-    use climon2_core::config;
+    use climon2_core::{
+        config,
+        wire::{AuthorityIds, Counter},
+    };
+    use serde_json::{Value, json};
 
     /// A request's outcome at the default `metadata_record_bytes`.
     const OUTCOME: u64 = CHARGE + 16_384;
@@ -259,7 +301,8 @@ mod tests {
     /// LIM-02 (#1227): an outcome that waits to be drained holds no more
     /// than its request reserved, and nothing of the progress reserve:
     /// beside a full queue each takes one record of the outcomes' room, and
-    /// with output gone, requests use the room it left.
+    /// with output gone, requests use the room it left, but for one record's
+    /// (#1267).
     #[test]
     fn an_outcome_waits_in_the_room_its_request_reserved() {
         let allowance = Allowance::new(&defaults());
@@ -269,7 +312,7 @@ mod tests {
         assert_eq!(requests(&allowance, held), 13);
         assert!(!allowance.admits_event(held, 0, &output(1)));
         assert!(allowance.admits_event(held, 13, &progress(0)));
-        let most = (1_048_576 - 65_536) / OUTCOME;
+        let most = (1_048_576 - 65_536) / OUTCOME - 1;
         assert_eq!(u64::from(requests(&allowance, Held::default())), most);
     }
 
@@ -313,10 +356,152 @@ mod tests {
         let held = filled(&allowance, Held::default(), 0, &output(1));
         assert_eq!(held.total.records, 1);
         assert_eq!(requests(&allowance, held), 2);
-        // Nothing held, a third request may use the record's room; the
-        // record then waits for its outcome.
-        assert_eq!(requests(&allowance, Held::default()), 3);
+        // Nothing held, the record still keeps its room (#1267).
+        assert_eq!(requests(&allowance, Held::default()), 2);
         assert!(allowance.admits_event(Held::default(), 2, &output(1)));
         assert!(!allowance.admits_event(Held::default(), 3, &output(1)));
+    }
+
+    /// The client library's limits from a `monitor.limits` section, and from
+    /// the same `relay.limits`, which must agree but for `client_bytes`.
+    fn configured(section: &Value) -> native::Limits {
+        let monitor: config::Limits = serde_json::from_value(section.clone()).unwrap();
+        let relay: config::RelayLimits = serde_json::from_value(section.clone()).unwrap();
+        let relayed = Allowance::new(&relay.library());
+        let allowance = Allowance::new(&monitor.library());
+        for outstanding in 0..20 {
+            assert_eq!(
+                relayed.largest(outstanding),
+                allowance.largest(outstanding),
+                "{section}"
+            );
+        }
+        monitor.library()
+    }
+
+    /// LIM-02 (#1267): whatever limits `config.toml` accepts, beside every
+    /// number of requests that may be outstanding, and once nothing is held,
+    /// the largest record of each kind the library then queues fits: a
+    /// Display or a copy cut to `largest`, and ordinary or protected
+    /// metadata of `metadata` bytes. The first request is always accepted.
+    #[test]
+    fn the_largest_record_fits_under_every_limit_the_file_accepts() {
+        for (queues, chunk, metadata) in [
+            (json!({}), 65_536, 16_384),
+            // The chunk, then the metadata record, fills all that the
+            // progress reserve leaves.
+            (
+                json!({ "event_bytes": 131_072, "progress_bytes": 65_536 }),
+                65_536,
+                16_384,
+            ),
+            (
+                json!({ "event_bytes": 32_768, "progress_bytes": 16_384 }),
+                16_384,
+                16_384,
+            ),
+            // The least a link allows in `event_bytes`.
+            (
+                json!({ "event_bytes": 16_384, "progress_bytes": 16_383 }),
+                1,
+                1,
+            ),
+            (
+                json!({ "event_bytes": 16_384, "progress_bytes": 8192 }),
+                8192,
+                8192,
+            ),
+            // The least records.
+            (
+                json!({ "event_records": 2, "progress_records": 1 }),
+                65_536,
+                16_384,
+            ),
+        ] {
+            let limits = configured(&json!({
+                "queues": queues,
+                "transfer": { "chunk_bytes": chunk },
+                "payload": { "metadata_record_bytes": metadata },
+            }));
+            let allowance = Allowance::new(&limits);
+            let empty = Held::default();
+            let most = requests(&allowance, empty).min(limits.operations);
+            assert!(most > 0, "{queues}");
+            for outstanding in 0..=most {
+                let fits = |event| allowance.admits_event(empty, outstanding, &event);
+                let largest = allowance.largest(outstanding) as usize;
+                let whole = allowance.metadata() as usize;
+                assert!(largest >= whole, "{queues} {outstanding}");
+                assert!(whole > 0, "{queues}");
+                assert!(fits(output(largest)), "{queues} {outstanding}");
+                assert!(!fits(output(largest + 1)), "{queues} {outstanding}");
+                assert!(fits(output(whole)), "{queues} {outstanding}");
+                assert!(fits(progress(whole)), "{queues} {outstanding}");
+            }
+        }
+    }
+
+    /// #1267: a Display larger than the room is split in order under its
+    /// authority, a larger copy is reported as too large, and whatever fits,
+    /// to the byte, stays whole.
+    #[test]
+    fn a_record_is_cut_to_the_room_there_is() {
+        let one = Counter::new(1).unwrap();
+        let ids = AuthorityIds {
+            period: one,
+            restoration_id: one,
+        };
+        let display = |bytes: &[u8]| {
+            Event::Presentation(Presentation::Screen(Screen::Display(ids, bytes.into())))
+        };
+        assert_eq!(display(b"abcde").fitted(5), [display(b"abcde")]);
+        let parts = [display(b"ab"), display(b"cd"), display(b"e")];
+        assert_eq!(display(b"abcde").fitted(2), parts);
+
+        let copy = |bytes: Option<&[u8]>| {
+            let content = Content::Clipboard(bytes.map(Box::from));
+            Event::Metadata(Metadata::Report(Report::Content(content)))
+        };
+        assert_eq!(copy(Some(b"abc")).fitted(3), [copy(Some(b"abc"))]);
+        assert_eq!(copy(Some(b"abc")).fitted(2), [copy(None)]);
+    }
+
+    /// LIM-02 (#1267): the sizes the allowance gives records, by hand. At
+    /// the default limits nothing is cut: a record may own far more than any
+    /// setting allows. A chunk as large as all the progress reserve leaves
+    /// is cut by the 304 bytes a record costs, and by each outcome
+    /// outstanding. Only when two metadata records do not fit side by side
+    /// is the largest of them less than its setting.
+    #[test]
+    fn only_limits_too_small_for_a_record_cut_it() {
+        let sized = |event_bytes, progress_bytes, metadata_record_bytes| {
+            Allowance::new(&native::Limits {
+                event_bytes,
+                progress_bytes,
+                metadata_record_bytes,
+                ..defaults()
+            })
+        };
+        let normal = Allowance::new(&defaults());
+        assert_eq!(normal.metadata(), 16_384);
+        assert_eq!(normal.largest(0), 716_032 - CHARGE);
+        assert_eq!(normal.largest(16), 716_032 - CHARGE);
+
+        let chunk = sized(131_072, 65_536, 16_384);
+        assert_eq!(chunk.metadata(), 16_384);
+        assert_eq!(chunk.largest(0), 65_232);
+        assert_eq!(chunk.largest(1), 65_232 - OUTCOME);
+        assert_eq!(chunk.largest(2), 65_232 - 2 * OUTCOME);
+        assert_eq!(requests(&chunk, Held::default()), 2);
+
+        let two = 2 * OUTCOME;
+        assert_eq!(sized(two, 16_384, 16_384).metadata(), 16_384);
+        assert_eq!(sized(two - 2, 16_384, 16_384).metadata(), 16_383);
+        // The progress reserve gives way only below two such records.
+        let reserve = |event_bytes| sized(event_bytes, 20_000, 16_384).progress.bytes;
+        assert_eq!(reserve(two + 20_001), 20_000);
+        assert_eq!(reserve(two + 20_000), 20_000);
+        assert_eq!(reserve(two + 19_999), 19_999);
+        assert_eq!(reserve(two), 0);
     }
 }

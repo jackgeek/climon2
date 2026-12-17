@@ -687,6 +687,18 @@ impl Shared {
         (self.allowance).admits_event(measures.held(), outstanding, event)
     }
 
+    /// The most bytes a metadata record's frame may have (#1267).
+    pub(super) fn largest_metadata(&self) -> u64 {
+        self.allowance.metadata()
+    }
+
+    /// The most bytes a waiting record may own to fit once every record
+    /// before it is released, beside the outcomes outstanding now (#1267).
+    pub(super) fn largest_record(&self) -> u64 {
+        let outstanding = self.lock().measures.operations.current;
+        self.allowance.largest(outstanding)
+    }
+
     fn accept(&self, state: &mut State, submitted: Submitted) {
         state.last_request = submitted.id;
         let input = submitted.input();
