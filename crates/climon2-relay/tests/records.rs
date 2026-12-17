@@ -183,10 +183,13 @@ fn until_events(terminal: &mut Terminal, count: usize) -> Vec<String> {
 }
 
 /// Mints an invitation and cancels it with Escape, which leaves an event
-/// line, `cancels` times.
+/// line, `cancels` times. The pair box of an invitation that has just paired
+/// goes first: taken for the new one, it would have Escape sent so soon that
+/// the relay reads both keys at once, and acts on the first alone.
 // Only LOG-02, which is Unix-only, uses it.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn mint_and_cancel(terminal: &mut Terminal, cancels: usize) {
+    hides(terminal, "│ PIN ");
     for _ in 0..cancels {
         terminal.send("p").unwrap();
         shows(terminal, "│ PIN ");
