@@ -9,8 +9,10 @@
 //! controller behind, so it goes unseen and control is taken back. Local
 //! sessions always recover passively. At most one session waits: the one
 //! selected when its link ended. The end of a client that went with its
-//! link can be heard after its relay has linked again (#1163); it counts
-//! as heard before the relink.
+//! link can be heard later than the link's end, even after its relay has
+//! linked again (#1163). Whichever end is heard first settles which session
+//! was selected, so every selection change after it counts (#737); the
+//! client's own end settles whether the monitor controlled it.
 
 use crate::machine::{Machine, SessionAt};
 use climon2_link::PublicKey;
@@ -20,8 +22,8 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub(crate) struct Reacquire {
     held: Option<Held>,
-    /// Sessions whose client went with a link that has since been
-    /// replaced, its end not heard yet.
+    /// Sessions whose client went with a link that has ended, the
+    /// client's own end not heard yet.
     unheard: BTreeSet<SessionAt>,
 }
 
@@ -34,7 +36,7 @@ struct Held {
 /// How far the session has come since its link ended.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    /// Its client ended while the monitor controlled it.
+    /// Its link or its client ended while it was selected.
     Lost,
     /// Its relay has linked again.
     Relinked,
@@ -44,21 +46,38 @@ enum Stage {
 }
 
 impl Reacquire {
+    /// A link ended while `selected` was the selection, and the clients of
+    /// `open` went with it, their own ends not heard yet. The selected one
+    /// of them waits. Saying again that the link has ended changes nothing.
+    pub(crate) fn unlinked(&mut self, open: Vec<SessionAt>, selected: Option<&SessionAt>) {
+        for id in open {
+            let selected = selected == Some(&id);
+            if self.unheard.insert(id.clone()) && selected {
+                self.wait(&id);
+            }
+        }
+    }
+
     /// The client of `id` ended, while it was `selected` or not, and while
-    /// the monitor `controlled` it or not. Only a remote session selected
-    /// and controlled may be taken back; any other end of the one waiting
-    /// leaves it waiting. An end its relay's relink came before has
-    /// already been relinked past.
+    /// the monitor `controlled` it or not. Only a session selected and
+    /// controlled may be taken back; any other end of the one waiting
+    /// leaves it waiting. Once its link's end was heard, that settled
+    /// whether it waits, and only control is still to be known.
     pub(crate) fn lost(&mut self, id: &SessionAt, selected: bool, controlled: bool) {
-        let relinked = self.unheard.remove(id);
-        let Machine::Relay(relay) = id.machine else {
-            return;
-        };
-        if selected && controlled {
+        if self.unheard.remove(id) {
+            self.held.take_if(|held| held.id == *id && !controlled);
+        } else if selected && controlled {
+            self.wait(id);
+        }
+    }
+
+    /// `id` waits to be taken back, if it is a remote session.
+    fn wait(&mut self, id: &SessionAt) {
+        if let Machine::Relay(relay) = id.machine {
             self.held = Some(Held {
                 id: id.clone(),
                 relay,
-                stage: Stage::lost(relinked),
+                stage: Stage::Lost,
             });
         }
     }
@@ -68,24 +87,22 @@ impl Reacquire {
         self.held = None;
     }
 
-    /// `relay` has linked again, before the ends of the clients of
-    /// `unheard` that went with its old link were heard.
-    pub(crate) fn relinked(&mut self, relay: PublicKey, unheard: Vec<SessionAt>) {
-        self.unheard.extend(unheard);
+    /// `relay` has linked again.
+    pub(crate) fn relinked(&mut self, relay: PublicKey) {
         if let Some(held) = self.held.as_mut().filter(|held| held.relay == relay) {
             held.stage = held.stage.after_relink();
         }
     }
 
     /// The relay found `id` `controlled` or not when it started its client.
-    /// A session found with one, or found before a reconnect, is not taken
-    /// back.
+    /// A session found with one, found before a reconnect, or whose old
+    /// client never said it ended under control, is not taken back.
     pub(crate) fn found(&mut self, id: &SessionAt, controlled: bool) {
-        self.unheard.remove(id);
+        let ended = !self.unheard.remove(id);
         let Some(held) = self.held.as_mut().filter(|held| held.id == *id) else {
             return;
         };
-        if held.stage == Stage::Relinked && !controlled {
+        if ended && held.stage == Stage::Relinked && !controlled {
             held.stage = Stage::Free;
         } else {
             self.held = None;
@@ -101,12 +118,6 @@ impl Reacquire {
 }
 
 impl Stage {
-    /// Where a session lost now stands: past its relay's relink when that
-    /// came first.
-    fn lost(relinked: bool) -> Self {
-        [Self::Lost, Self::Relinked][usize::from(relinked)]
-    }
-
     /// A relink moves a lost session on, and nothing else.
     fn after_relink(self) -> Self {
         [self, Self::Relinked][usize::from(self == Self::Lost)]
@@ -137,7 +148,7 @@ mod tests {
     fn relinked() -> Reacquire {
         let mut reacquire = Reacquire::default();
         reacquire.lost(&remote(1), true, true);
-        reacquire.relinked(relay(1), Vec::new());
+        reacquire.relinked(relay(1));
         reacquire
     }
 
@@ -166,7 +177,7 @@ mod tests {
         for (id, selected, controlled) in lost {
             let mut reacquire = Reacquire::default();
             reacquire.lost(&id, selected, controlled);
-            reacquire.relinked(relay(1), Vec::new());
+            reacquire.relinked(relay(1));
             reacquire.found(&id, false);
             assert!(!reacquire.opened(&id), "{id:?} {selected} {controlled}");
         }
@@ -189,7 +200,7 @@ mod tests {
         let mut before_relink = Reacquire::default();
         before_relink.lost(&remote(1), true, true);
         before_relink.moved();
-        before_relink.relinked(relay(1), Vec::new());
+        before_relink.relinked(relay(1));
         before_relink.found(&remote(1), false);
         assert!(!before_relink.opened(&remote(1)));
 
@@ -206,9 +217,9 @@ mod tests {
     fn only_its_own_relays_reconnect_counts() {
         let mut no_relink = Reacquire::default();
         no_relink.lost(&remote(1), true, true);
-        no_relink.relinked(relay(2), Vec::new());
+        no_relink.relinked(relay(2));
         no_relink.found(&remote(1), false);
-        no_relink.relinked(relay(1), Vec::new());
+        no_relink.relinked(relay(1));
         no_relink.found(&remote(1), false);
         assert!(!no_relink.opened(&remote(1)));
     }
@@ -221,44 +232,67 @@ mod tests {
         reacquire.found(&remote(2), true);
         reacquire.lost(&remote(2), false, true);
         reacquire.found(&remote(1), false);
-        reacquire.relinked(relay(1), Vec::new());
+        reacquire.relinked(relay(1));
         assert!(reacquire.opened(&remote(1)));
+    }
+
+    /// The session's link ended while it was selected, its client's end
+    /// not heard yet.
+    fn unlinked() -> Reacquire {
+        let mut reacquire = Reacquire::default();
+        reacquire.unlinked(vec![remote(2), remote(1)], Some(&remote(1)));
+        reacquire
     }
 
     /// LOSS-06 (#1163): the relay links again before the end of the
     /// selected session's old client is heard. That end, heard after the
     /// relink, still leaves the session to be taken back once its new
-    /// client finds it free and opens; only for a session selected and
-    /// controlled.
+    /// client finds it free and opens; only for a session controlled then.
     #[test]
     fn loss_06_an_old_end_heard_after_the_relink_is_still_taken_back() {
-        let mut reacquire = Reacquire::default();
-        reacquire.relinked(relay(1), vec![remote(1)]);
-        reacquire.lost(&remote(1), true, true);
-        reacquire.found(&remote(1), false);
-        assert!(reacquire.opened(&remote(1)));
-
-        for (selected, controlled) in [(false, true), (true, false)] {
-            let mut reacquire = Reacquire::default();
-            reacquire.relinked(relay(1), vec![remote(1)]);
-            reacquire.lost(&remote(1), selected, controlled);
+        for controlled in [true, false] {
+            let mut reacquire = unlinked();
+            reacquire.relinked(relay(1));
+            reacquire.lost(&remote(2), false, false);
+            reacquire.lost(&remote(1), true, controlled);
             reacquire.found(&remote(1), false);
-            assert!(!reacquire.opened(&remote(1)), "{selected} {controlled}");
+            assert_eq!(reacquire.opened(&remote(1)), controlled);
         }
     }
 
-    /// An old end is relinked past once only: the new client's own end is
-    /// a loss of its own, which waits for the next relink, even when the
-    /// old client's end was never heard as one.
+    /// LOSS-06 (#737): the selection is settled when the link ends. A
+    /// session selected only since, or again, is not taken back, even when
+    /// the link's end is said again.
+    #[test]
+    fn loss_06_a_session_selected_since_its_link_ended_is_not_taken_back() {
+        let mut again = unlinked();
+        again.moved();
+        again.unlinked(vec![remote(1)], Some(&remote(1)));
+        let mut since = Reacquire::default();
+        since.unlinked(vec![remote(1)], Some(&remote(2)));
+        since.moved();
+        for mut reacquire in [again, since] {
+            reacquire.lost(&remote(1), true, true);
+            reacquire.relinked(relay(1));
+            reacquire.found(&remote(1), false);
+            assert!(!reacquire.opened(&remote(1)));
+        }
+    }
+
+    /// A link's end settles the selection for the clients that went with it
+    /// only: the new client's own end is a loss of its own, which waits for
+    /// the next relink, and a session whose old client never said it ended
+    /// under control is not taken back.
     #[test]
     fn only_the_old_clients_end_is_relinked_past() {
         for old_end_heard in [true, false] {
-            let mut reacquire = Reacquire::default();
-            reacquire.relinked(relay(1), vec![remote(1)]);
+            let mut reacquire = unlinked();
+            reacquire.relinked(relay(1));
             if old_end_heard {
-                reacquire.lost(&remote(1), false, false);
+                reacquire.lost(&remote(1), true, false);
             }
             reacquire.found(&remote(1), false);
+            assert!(!reacquire.opened(&remote(1)), "{old_end_heard}");
             reacquire.lost(&remote(1), true, true);
             reacquire.found(&remote(1), false);
             assert!(!reacquire.opened(&remote(1)), "{old_end_heard}");
