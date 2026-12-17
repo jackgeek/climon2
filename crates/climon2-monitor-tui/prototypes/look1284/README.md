@@ -1,0 +1,180 @@
+# PROTOTYPE: the whole TUI in the web view's look
+
+Throwaway, never merged. The shared terminal prototype of
+[Chart the TUI improvements drawn from the web view prototype](https://github.com/jackgeek/climon2/issues/1284).
+It answers: what does the redesigned terminal monitor look like, everywhere,
+when it borrows the web view's look as far as a character grid allows? It
+is to the TUI what `prototypes/web-view-look` on `prototype/web-view-look-1139`
+is to the web view.
+
+The look is variant E: the owner's mockup of 2026-12-17 and every change
+agreed on it since, as
+[Shape the small sessions drawer's row and its highlight](https://github.com/jackgeek/climon2/issues/1285#issuecomment-7824586034)
+records. Behaviour follows the agreed specification in
+`docs/for-humans/behaviour/monitor/` and the design record in `docs/tui/`.
+Where the spec and the look disagree, the look wins; where neither settles
+something, the web view's answer is used and listed below.
+
+## Run
+
+```sh
+python3 crates/climon2-monitor-tui/prototypes/tui_look_1284.py
+```
+
+Python 3, standard library only, in a terminal. It asks the terminal for its
+colours at start (OSC 10, 11 and the 16 palette entries), as the monitor
+does; with `COLORTERM=truecolor` (or `24bit`) and a reply it draws the tint,
+the brightened highlight and the quiet `Running` fill in RGB.
+
+Headless checks, from `crates/climon2-monitor-tui/prototypes`:
+
+```sh
+python3 -m look1284.check                      # every scenario at 7 sizes, chrome on and off
+python3 -m look1284.check dump large 117 31    # print one scenario's screen as text
+python3 -m look1284.check dump ann 60 14 off
+```
+
+## Real and fake
+
+Real: the key routing (the prefix, Direct and Prefixed modes, commands while
+a modal element is open), every command and its availability, the palette's
+matching, the sessions search, the drawers' keys, the annotations editor's
+fields, picker and saving rules, the links dialog's table and forms, the key
+bindings screen with capture, confirmations, toasts with their queue and
+bell, the mouse (SGR), bracketed paste, small hosts.
+
+Fake: every session, relay, address, PIN and fingerprint; the sessions'
+output; a shell that echoes what is typed and answers Enter (`ls`, `date`,
+`echo …`, `clear`); pairing (any 8-digit PIN works, `00000000` has no
+invitation open, `11111111` fails, an address containing `unreachable` is
+unreachable); nothing is saved to disk.
+
+## Keys
+
+The monitor's own keys, with the default prefix `Ctrl+]` (shown `Ctrl+5`):
+
+| Key | Does |
+|---|---|
+| `Ctrl+P`, prefix `P` | Command palette (every command, unavailable ones with their reason) |
+| `Ctrl+S` | Opens the small sessions drawer with the keys in it; again: keys into it; again: closes it |
+| `Ctrl+G`, prefix `G`, `/` in the drawer | Sessions list (the large drawer) with its search |
+| `Alt+Down` / `Alt+Up`, prefix `Down` / `Up` | Next and previous session |
+| prefix `J` | Jump to the session needing attention |
+| `Ctrl+Y` | Copy session clipboard (a stub: a cyan toast) |
+| `T` on the placeholder | Take control |
+| prefix `K` | Delete session (Cancel, then Terminate and remove, or Remove) |
+| prefix `D`, `R`, `C`, `N` | Annotations editor on the name, name, colour, note |
+| `Ctrl+R` in the editor | Revert field |
+| prefix prefix | Send one prefix to the session |
+| prefix `H` | Hide all drawers |
+| prefix `?` | Key bindings (Enter captures a key, Delete removes one, `R` resets, `Shift+R` resets all) |
+| prefix `L` | Links dialog (`P` pair, `E` edit, `D` disconnect, `R` reconnect, `Delete` forget) |
+| prefix `1`, `2` | Direct and Prefixed key modes |
+| prefix `X` | Exit (the exit screen, then quits) |
+
+In the sessions drawer: Up, Down, PageUp, PageDown, Home, End move the
+highlight; Enter switches; Escape gives the keys back; `+` and `-` change the
+width; Delete deletes. Typed characters never reach a session there.
+
+Mouse: a click on a row switches; on the label opens the annotations
+editor; on the hint opens the palette; on the links slot opens the links
+dialog; `⌕` opens the sessions list and `≪` hides the drawer; dragging the
+drawer's right edge changes its width; the wheel scrolls the drawer without
+moving the highlight, and scrolls a session back into its history (the
+control slot reads `History`; `logs` shows `Older history is not shown` at
+the top); a click on a toast dismisses it.
+
+## The prototype menu
+
+`F12` (or `Ctrl+\`) opens it. F-keys cannot be bound in the monitor, so it
+never takes a key the monitor uses. The bar at the bottom right says
+`F12 prototype`.
+
+Scenes: a session needs attention; laptop's link is lost and comes back; a
+session ends; the selected session is deleted elsewhere; annotations change
+on another monitor; a new session appears; another monitor takes control;
+five events at once (the overflow toast); the next annotations save fails;
+yak no longer remembers this home (`Pair again`); the pairing store cannot
+be read.
+
+Look: chrome on and off; pretend the host gave no colour reply (no tint, the
+reverse-video highlight and status bar, the `│` edge); highlight brightened
+or reversed; names in their colour or plain; key hints on and off; pretend
+host sizes (80x24, 60x14, 40x10, 30x6, 20x4, 12x3) drawn in the corner of the
+real one; the old row variants A to D for comparison (Left and Right switch,
+Escape returns); hide the bar; quit.
+
+## What the owner asked for, and where it is
+
+- Variant E's look everywhere: the band with `c2 ⌕ ≪` and the header, the
+  half-block frame round the session in its colour with a cell of padding,
+  three-line rows, the selected row framed like a tab joined to the session's
+  frame, the annotations editor under the session.
+- The web view's status pills: one shape, `Needs attention` the one solid
+  pill, `Running` a quiet green fill, the rest coloured text; a space between
+  a label and the frame.
+- The chosen colour's name at the right of the Colour caption's line.
+- The highlight brightened in 24-bit colour, the status pill included,
+  reverse video otherwise; shown only while the element has the keys.
+- Every scroll bar (the note field, the sessions list, the palette, the links
+  table, the key bindings, a session scrolled into its history) draws its
+  thumb with the eighth blocks `▁▂▃▄▅▆▇█`, so its ends land on eighths of a
+  cell: a lower block in the thumb's colour for its top end, the
+  complementary lower block in the track's colour on the thumb (reverse
+  video) for its bottom end. The track is quiet (an RGB mix where known,
+  bright black otherwise), the thumb the default foreground, at least a cell
+  tall; with nothing to scroll only the track shows. This replaces the
+  mockup's `▲ █ ▒ ▼`.
+
+## Left as the prototype has it
+
+Not settled by the spec, E or the web view; free to change.
+
+1. Panels (sessions list, palette, key bindings, links, confirmations) use
+   E's half-block frame in the selected session's colour, with a bold heading
+   inside instead of a title set into a rounded border. Chrome off: no frame,
+   on the tint.
+2. The sessions list keeps the spec's layout (search first, list on the left,
+   the highlighted row's annotations on the right from 60 inner cells, the
+   links strip last) in E's style: the name in its colour, then the title,
+   the machine, and the status pill at the right; `▶` in the session's colour
+   marks the selected session; under about 90 cells the name and title share
+   a column.
+3. The header drops the links slot first, then the error, before the
+   palette hint, so the mockup's `Ctrl+P: Commands` stays at its width; the
+   spec drops from the end of its list (the hint first).
+4. The links slot is #1139's: this machine's mark, then one per relay, the
+   filled one where the selected session comes from, red while down, then the
+   relay's name or `local`. No machine in the label.
+5. The annotations editor's `Revert` is `Ctrl+R: Revert field` at the right
+   of its heading, shown only once the focused field has changed. Its message
+   line is under the fields and takes a row only while it has a message. On a
+   host under 16 rows, or with under 60 cells beside the drawer, it is compact
+   (one row each, a one-line note); with under 40 cells beside the drawer it
+   takes the full width.
+6. Banners over a session: `Reconnecting... · Read-only history`,
+   `The session has ended: read-only history`, `Session no longer exists`,
+   `Older history is not shown`, reversed, on its top row, as the web view
+   places them.
+7. The placeholder has no take-control line (the spec drops it with key
+   hints); `T` still takes control.
+8. Acknowledgement waits for 2 s of viewing, so `Needs attention` can be seen
+   on the selected session at start.
+9. The copy is a stub with reason `Nothing copied in this session` for
+   sessions that hold no copy; the toast says the size and the session.
+10. Toasts have rounded borders in their colour, bottom right of the
+    viewport, held 5 s, no animation.
+11. The key bindings screen says `Legacy keys` (the prototype reads no kitty
+    protocol) and marks Alt with an arrow with `⁺`; capture covers the
+    prefix, F-keys, Tab, Enter, Backspace, Ctrl+Alt and take control, and
+    asks before taking another command's key.
+12. The sessions drawer's `≪` hides the drawer (the web view's collapse).
+13. A switch acquires with `Acquiring`, then `Restoring`, for about 0.7 s.
+
+## Missing or rough
+
+No animations (slides, fades, the toast border's fade); no saved
+preferences or key bindings; the search, palette and fields take a paste as
+one line but no kitty keyboard protocol; the contrast check for bright black
+is not done; `tui.status_bar.items` is not read; the first-run toast always
+shows.

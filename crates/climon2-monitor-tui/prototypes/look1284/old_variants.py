@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""PROTOTYPE, throw away. Not monitor code. Never merged.
+"""PROTOTYPE, throw away. The first version of this prototype, kept so the
+prototype menu (F12, v) can show the old row variants A to D. Never merged.
 
 The shared terminal prototype for the map "Chart the TUI improvements drawn
 from the web view prototype" (#1284). Each look ticket of that map adds to

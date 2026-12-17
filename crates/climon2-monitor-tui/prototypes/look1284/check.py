@@ -187,6 +187,55 @@ def main():
     frame(a)
     keys(a, ("mouse", 0, 3, 7, True))
     assert a.sel == a.sessions[1].sid, "click on the second row"
+    # the palette over the links dialog runs a relay command on its relay
+    a = make()
+    keys(a, P, "l", "down", "ctrl+p", *list("disconnect"), "enter")
+    assert a.relays["laptop"].state == "Disconnected", a.relays["laptop"].state
+    # the attention jump selects the session and dismisses its toast
+    a = make()
+    keys(a, "alt+down")
+    a.scene("attention")
+    frame(a)
+    target = [s for s in a.sessions if a.status(s) == "Needs attention" and s.sid != a.sel]
+    keys(a, P, "j")
+    assert a.sel in [t.sid for t in target] or a.status(a.cur()) == "Needs attention"
+    assert not any(t.get("sid") == a.sel for t in a.toasts)
+    # dragging the drawer's border changes its width
+    a = make()
+    frame(a)
+    keys(a, ("mouse", 0, 26, 10, True), ("mouse", 32, 33, 10, True), ("mouse", 0, 33, 10, False))
+    assert a.dwidth == 34, a.dwidth
+    # the wheel over the drawer scrolls without moving the highlight
+    a = make()
+    keys(a, "ctrl+s")
+    hi = a.hi
+    keys(a, ("mouse", 65, 3, 10, True))
+    assert a.hi == hi and a.dscroll == 4, (a.hi, hi, a.dscroll)
+    # five events: three toasts and the overflow toast
+    a = make()
+    a.toasts = []
+    a.scene("overflow")
+    assert [t["kind"] for t in a.toasts][-1] == "overflow", a.toasts
+    # an attention toast rings the bell once, when drawn
+    a = make()
+    a.toasts = []
+    keys(a, "alt+down")
+    a.scene("attention")
+    frame(a)
+    frame(a)
+    assert a.bell_out == 1, a.bell_out
+    # the colour picker: Left/Right wrap within a row, Up/Down to the bright form
+    a = make()
+    keys(a, P, "c")
+    assert a.ann["colour"] == "cyan"
+    keys(a, "right", "right", "right")
+    assert a.ann["colour"] == "black", a.ann["colour"]
+    keys(a, "down")
+    assert a.ann["colour"] == "bright-black"
+    keys(a, "left")
+    assert a.ann["colour"] == "bright-white"
+    keys(a, "right", "up")
+    assert a.ann["colour"] == "black"
     print("ok: %d screens rendered and driven" % n)
 
 
