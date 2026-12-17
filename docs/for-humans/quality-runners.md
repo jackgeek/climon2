@@ -683,6 +683,24 @@ the folder, environment and arguments Cargo gave it. It then runs the noted
 programs at once, each exactly as noted. Cargo still runs the documentation
 tests itself. The whole suite then takes about a minute and a half.
 
+A test program that hangs is ended after 20 minutes, and the gate fails
+(#1269). The slowest program took 194 seconds on the Windows VM, the slowest
+runner, and a hung test normally gives itself up after five minutes, so only
+a program that would never end gets there. The log then holds what the program
+wrote, its name, and the tests that had started and not ended:
+
+```text
+Killed `climon2-relay unittests src/lib.rs`: it outlived its 1200.0s program timeout
+Its tests that had started and not ended: links::tests::a_test, links::tests::another
+```
+
+Everything the program started is ended with it. To find a process whose own
+starter has already ended, the script gives each program one variable that
+Cargo does not, `PARALLEL_TESTS_PROGRAM`, which what it starts inherits. On
+Windows, where other processes' variables are not easily read, such a process
+is left to the runner's clean-up at the end of the job. The mutation stage measures a shorter timeout
+for each program, and uses that instead.
+
 | Variable | Usual value | What it sets |
 | --- | --- | --- |
 | `CLIMON2_GATE_TEST_JOBS` | 8 on Linux; elsewhere a quarter of the CPUs | Test programs at once in the gate's own runs: its tests and its coverage run |

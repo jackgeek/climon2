@@ -82,17 +82,21 @@ fn kind_problem(attributes: u32) -> Option<&'static str> {
     None
 }
 
-/// Replaces `path` with the written `temporary`, retrying while a holder
-/// refuses it.
+/// Replaces `path` with the written `temporary`, retrying while a holder of
+/// either refuses it.
 pub(super) fn replace(written: File, temporary: &Path, path: &Path) -> io::Result<()> {
-    let renamer = OpenOptions::new()
-        .access_mode(DELETE)
-        .share_mode(SHARE_ALL)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(temporary)?;
-    drop(written);
-    retry::replace(&mut retry::Real(path), || {
-        fallback(posix_rename(&renamer, path), || move_file(temporary, path))
+    let mut written = Some(written);
+    let open = || {
+        let renamer = OpenOptions::new()
+            .access_mode(DELETE)
+            .share_mode(SHARE_ALL)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(temporary)?;
+        drop(written.take());
+        Ok(renamer)
+    };
+    retry::replace_with(&mut retry::Real(path), open, |renamer| {
+        fallback(posix_rename(renamer, path), || move_file(temporary, path))
     })
 }
 
@@ -206,6 +210,41 @@ mod tests {
             let outcome = fallback(first, || panic!("no fallback"));
             assert_eq!(outcome.map_err(|error| error.raw_os_error()), expected);
         }
+    }
+
+    /// ADR 0013, decision 4 (#1268): a program that opened the new file
+    /// without delete sharing, as a scanner may, is waited for. Here it lets
+    /// go at the retry's first rest.
+    #[test]
+    fn a_holder_of_the_new_file_is_waited_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let (new, key) = (folder.path().join("new"), folder.path().join("key"));
+        fs::write(&new, b"new key").unwrap();
+        fs::write(&key, b"old key").unwrap();
+        let written = OpenOptions::new()
+            .write(true)
+            .share_mode(SHARE_ALL)
+            .open(&new)
+            .unwrap();
+        let holder = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&new)
+            .unwrap();
+        let mut holder = Some(holder);
+        super::super::hook::stand_still(move |_| {
+            drop(holder.take());
+            std::time::Duration::from_millis(1)
+        });
+
+        replace(written, &new, &key).unwrap();
+
+        assert_eq!(fs::read(&key).unwrap(), b"new key");
+        assert_eq!(
+            super::super::hook::now(),
+            Some(std::time::Duration::from_millis(1)),
+            "refused once"
+        );
     }
 
     /// The fallback the POSIX rename never needs on NTFS, run on its own.

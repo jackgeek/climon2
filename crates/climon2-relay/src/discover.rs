@@ -117,6 +117,7 @@ mod tests {
     use crate::advertise::tests::{id, metadata};
     use climon2_core::hello::{Advertised, HelloExtensions};
     use climon2_discovery::{Cleanup, Uncertainty};
+    use climon2_test_term::give_up::wait_for;
     use std::{fs, time::Instant};
 
     #[test]
@@ -270,8 +271,10 @@ mod tests {
         let root = fs::canonicalize(folder.path()).unwrap();
         let home = HomeLayout::at(&root).unwrap();
         let passing = thread::spawn(move || passes(&home, &scan(&limits()), &report, &stopped));
-        assert_eq!(heard.recv().unwrap(), Heard::Passed { complete: true });
+        let first = wait_for("the first pass", || heard.try_recv().ok());
+        assert_eq!(first, Heard::Passed { complete: true });
         drop(stop);
+        wait_for("the passes to stop", || passing.is_finished().then_some(()));
         passing.join().unwrap();
         assert!(
             heard
@@ -290,6 +293,7 @@ mod tests {
         let home = HomeLayout::at(&root).unwrap();
         drop(heard);
         let passing = thread::spawn(move || passes(&home, &scan(&limits()), &report, &stopped));
+        wait_for("the passes to stop", || passing.is_finished().then_some(()));
         passing.join().unwrap();
     }
 }

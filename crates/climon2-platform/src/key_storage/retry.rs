@@ -90,6 +90,22 @@ pub(super) fn replace(
     retry(waiting, held, attempt)
 }
 
+/// Replaces a key file with `rename` on the new file that `open` opens, as
+/// [`replace`] does: a holder of the new file refuses the open as one of the
+/// old file refuses the rename, and one limit covers both. The new file is
+/// opened once.
+pub(super) fn replace_with<F>(
+    waiting: &mut impl Waiting,
+    mut open: impl FnMut() -> io::Result<F>,
+    mut rename: impl FnMut(&F) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut opened = None;
+    replace(waiting, || {
+        let file = opened.take().map_or_else(&mut open, Ok)?;
+        rename(opened.insert(file))
+    })
+}
+
 /// Runs `attempt` until it succeeds, fails in a way `refused` does not put
 /// down to a holder, or the limit has passed since the first try. The limit
 /// is asked for at each refusal: a test may start to refuse the file, which
@@ -291,6 +307,59 @@ mod tests {
         let refused = replace(&mut clock, || Err(io::Error::other("no code")));
         assert_eq!(refused.unwrap_err().raw_os_error(), None);
         assert_eq!(clock.rests, 0);
+    }
+
+    /// ADR 0013, decision 4 (#1268): a holder of the new file refuses its
+    /// open, and is waited for as one of the old file is, within the same
+    /// second. The file is opened once, however often the rename is refused.
+    #[test]
+    fn a_replace_waits_one_second_for_a_holder_of_either_file() {
+        for (opens_refused, renames_refused) in [(0, 2), (2, 0), (3, 4)] {
+            let mut clock = Moved::new();
+            let (mut opens, mut renames) = (0, 0);
+            let open = || {
+                opens += 1;
+                if opens <= opens_refused {
+                    return Err(io::Error::from_raw_os_error(SHARING_VIOLATION));
+                }
+                Ok("the new file")
+            };
+            let rename = |file: &&str| {
+                assert_eq!(*file, "the new file");
+                renames += 1;
+                if renames <= renames_refused {
+                    return refuse();
+                }
+                Ok(())
+            };
+            replace_with(&mut clock, open, rename).expect("both holders let go");
+            assert_eq!((opens, renames), (opens_refused + 1, renames_refused + 1));
+            assert_eq!(clock.rests, opens_refused + renames_refused);
+        }
+
+        let mut clock = Moved::new();
+        let mut tries = 0;
+        let open = || {
+            tries += 1;
+            if tries <= 50 {
+                return Err(io::Error::from_raw_os_error(SHARING_VIOLATION));
+            }
+            Ok(())
+        };
+        let refused = replace_with(&mut clock, open, |()| refuse());
+        assert_eq!(refused.unwrap_err().raw_os_error(), Some(ACCESS_DENIED));
+        assert_eq!(clock.passed(), RETRY_FOR, "one second for both");
+
+        let mut clock = Moved::new();
+        let open = || Err::<(), _>(io::Error::from_raw_os_error(SHARING_VIOLATION));
+        let refused = replace_with(&mut clock, open, |()| panic!("nothing is open"));
+        assert_eq!(refused.unwrap_err().raw_os_error(), Some(SHARING_VIOLATION));
+        assert_eq!(clock.passed(), RETRY_FOR);
+
+        let mut clock = Moved::new();
+        let absent = || Err::<(), _>(io::Error::from_raw_os_error(2));
+        assert!(replace_with(&mut clock, absent, |()| Ok(())).is_err());
+        assert_eq!(clock.rests, 0, "no holder explains an absent file");
     }
 
     /// What refuses every replace, as a holder does.

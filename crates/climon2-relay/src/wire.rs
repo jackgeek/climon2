@@ -132,9 +132,10 @@ impl Wire {
     /// said before it lingers.
     #[cfg(test)]
     pub(crate) fn send_waiting(&mut self) {
-        while !self.unsent.waiting().is_empty() {
+        climon2_test_term::give_up::wait_for("the socket to take what waits", || {
             self.flush().unwrap();
-        }
+            self.unsent.waiting().is_empty().then_some(())
+        });
     }
 
     /// Hands the socket what waits, as far as it takes it at once.
