@@ -107,18 +107,38 @@ MUTED = sgr("bright-black")
 REV = "7"
 
 # ---------------------------------------------------------------- data
+# The owner's mockup (2026-12-17) first, as the web view prototype has them,
+# then a few more to cover black, Unicode, a long machine name and Failed.
+G, B_, M_, Y_ = "32", "34", "35", "33"
 SESSIONS = [
-    dict(name="api", title="vim notes.txt", status="Needs attention", color="cyan", machine=None),
-    dict(name=None, title="make test", status="Failed (exit 2)", color=None, machine=None),
-    dict(name="web", title="npm run dev", status="Running", color="magenta", machine="laptop"),
-    dict(name=None, title="cargo build --release --workspace", status="Succeeded", color=None, machine=None),
-    dict(name="ops", title="htop", status="Idle", color="black", machine="buildbox"),
-    dict(name=None, title="ssh deploy@prod", status="Link lost", color=None, machine="buildbox"),
-    dict(name="データベース", title="psql prod", status="Acknowledged", color="green", machine=None),
-    dict(name=None, title="tail -f app.log", status="Disconnected", color=None, machine=None),
+    dict(name="api", title="vim notes.txt", status="Needs attention", color="cyan", machine="laptop",
+         note="The api is currently under development",
+         lines=[("$ ls", ""), ([("src", B_), ("  ", ""), ("docs", B_), ("  Cargo.toml  README.md", "")], None),
+                ("$ cargo build", ""), ([("   ", ""), ("Compiling", G), (" climon2-web v0.1.0", "")], None),
+                ([("    ", ""), ("Finished", G), (" dev profile in 4.2s", "")], None), ("$ ", "")]),
+    dict(name=None, title="cargo test --workspace", status="Running", color=None, machine=None, note="",
+         lines=[([("   ", ""), ("Compiling", G), (" climon2-vt v0.1.0", "")], None),
+                ([("     ", ""), ("Running", G), (" unittests src/lib.rs", "")], None), ("", ""),
+                ("running 412 tests", ""), ("." * 60, "")]),
+    dict(name="web", title="npm run dev", status="Running", color="magenta", machine="laptop", note="Port 5173.",
+         lines=[([("  ", ""), ("VITE", M_), (" v6.0.1  ready in 212 ms", "")], None), ("", ""),
+                ("  ➜  Local:   http://localhost:5173/", "")]),
+    dict(name="dash", title="btop", status="Running", color="blue", machine=None, note="",
+         lines=[(" cpu ▁▂▃▅▇▅▃▂▁▂▃▅▆▇█▇▆▅▃ 38%", ""), (" mem ████████░░░░░░░░ 41%", "")]),
+    dict(name="logs", title="tail -f server.log", status="Idle", color="yellow", machine=None,
+         note="Long scrollback: scroll to the top to see the cut.",
+         lines=[([("12:0%d:%02d " % (i % 10, i % 60), "90"), ("WARN" if i % 17 == 0 else "INFO", Y_ if i % 17 == 0 else G),
+                  (" request %d handled in %dms" % (1000 + i, (i * 7) % 93), "")], None) for i in range(200, 240)]),
+    dict(name="deploy", title="./deploy.sh staging", status="Succeeded", color="green", machine=None, note="",
+         lines=[("Uploading… done", ""), ("Migrating… done", ""), ("Deployed staging in 48s", G)]),
+    dict(name=None, title="make all", status="Link lost", color=None, machine="buildbox", note="",
+         lines=[("$ make all", ""), ("cc -O2 -c main.c", ""), ("cc -O2 -c vt.c", "")]),
+    dict(name="データベース", title="psql prod", status="Acknowledged", color="black", machine=None, note="",
+         lines=[("prod=# select count(*) from sessions;", ""), (" count ", ""), ("-------", ""), ("  4096", "")]),
     dict(name="tests", title="pytest -x tests/integration/test_relay_failover.py", status="Starting",
-         color="bright-yellow", machine="a-very-long-machine-name"),
-    dict(name=None, title="watch -n1 df -h", status="Terminating", color="red", machine=None),
+         color="bright-yellow", machine="a-very-long-machine-name", note="", lines=[]),
+    dict(name=None, title="make test", status="Failed (exit 2)", color="red", machine=None, note="",
+         lines=[("make: *** [test] Error 2", "31")]),
 ]
 
 SESSION_TEXT = [
@@ -483,6 +503,7 @@ VARIANTS = {
     "B": ("Web view row: edge on the right, cue over the session", rows_b),
     "C": ("Coloured gutter, fill highlight, cue in the frame", rows_c),
     "D": ("One line per row, status mark, dimmed session", rows_d),
+    "E": ("The owner's mockup: the web view's look", None),
 }
 ORDER = list(VARIANTS)
 
@@ -548,6 +569,200 @@ def screen_small(ui, W, H, st):
     return dw
 
 
+# ---------------------------------------------------------------- E: the owner's mockup
+PICK_ROW1 = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+PICK_ROW2 = ["bright-" + c for c in PICK_ROW1]
+DRAWER_CUE = "Keys go to the sessions drawer · Esc returns to the session"
+
+
+def frame_colour(s):
+    return ink(s["color"]) if s["color"] else "bright-black"
+
+
+def draw_content(cv, x, y, w, h, s):
+    lines = s["lines"][-h:] if len(s["lines"]) > h else s["lines"]
+    for i, line in enumerate(lines):
+        text, style = line
+        parts = text if isinstance(text, list) else [(text, style)]
+        cx = x
+        for t, st in parts:
+            t = t[: max(0, x + w - cx)]
+            cx = cv.put(cx, y + i, t, st)
+
+
+def header_band(ui, W, dw, s, st):
+    """One band: the drawer's heading, then the header beside it."""
+    cv = ui.cv
+    if st["drawer"]:
+        cv.put(1, 0, "c2", "1")
+        cv.put(dw - 4, 0, "⌕", "")
+        cv.put(dw - 2, 0, "≪", "")
+        hx = dw + 1
+    else:
+        hx = 1
+    lab = (s["machine"] + ": " if s["machine"] and st["machine_in_header"] else "") + label(s)
+    hint = "Ctrl+P: Commands"
+    rest = width(padded(s["status"])) + 2 + len("Controlling") + 2 + len("Direct") + 2
+    room = W - hx - width(hint) - 3 - rest
+    x = cv.put(hx, 0, cut(lab, max(4, room)), sgr(ink(s["color"]), bold=True)) + 2
+    x = cv.put(x, 0, padded(s["status"]), state_sgr(s["status"])) + 2
+    x = cv.put(x, 0, "Controlling", "") + 2
+    cv.put(x, 0, "Direct", sgr("cyan"))
+    cv.put(W - width(hint) - 2, 0, hint, "")
+    if not ui.chrome:
+        if ui.tint:
+            cv.under(0, 0, W, 1, ui.tint)
+        else:
+            cv.add(0, 0, W, 1, REV)
+
+
+def drawer_rows(ui, dw, top, bottom, st):
+    """The small drawer as the mockup draws it: three lines a row, a rule
+    between rows, the selected row framed in its colour like a tab joined to
+    the session's frame, the highlight only while the drawer has the keys."""
+    cv = ui.cv
+    pitch = 4
+    ih = bottom - top
+    target = st["hi"] if st["focus"] else st["sel"]
+    scroll = st.get("escroll", 0)
+    t0, t1 = target * pitch, target * pitch + 3
+    if t0 < scroll:
+        scroll = t0
+    if t1 > scroll + ih:
+        scroll = t1 - ih
+    st["escroll"] = scroll = max(0, scroll)
+    # the rule under the band, then one after each row
+    cv.put(0, top - 1, "─" * dw, MUTED)
+    for n, s in enumerate(SESSIONS):
+        y = top + n * pitch - scroll
+        if y + 3 >= top and y + 3 < bottom:
+            cv.put(0, y + 3, "─" * dw, MUTED)
+    for n, s in enumerate(SESSIONS):
+        y = top + n * pitch - scroll
+        if y + 3 < top or y >= bottom:
+            continue
+        sel = n == st["sel"]
+        hl = st["focus"] and n == st["hi"]
+        left, right = (2, dw - 3) if sel else (1, dw - 2)  # text's first and last cell
+        tw = right - left + 1
+        fill = None
+        if hl:
+            fill = REV if st["hl"] == "reverse" else (bg_sgr(ui.strong) if ui.strong else REV)
+            for k in range(3):
+                if top <= y + k < bottom:
+                    cv.put(1, y + k, " " * (dw - 2), fill)
+        hx = (";" + fill) if fill else ""
+        lab = padded(s["status"])
+        lw = width(s["status"])
+        first = s["name"] or s["title"]
+        first_style = sgr(ink(s["color"]) if st["name_colour"] else "default", bold=True)
+        # line 1: name (or title) and the status at the right
+        if top <= y < bottom:
+            cv.put(left, y, cut(first, tw - lw - 1), first_style + hx)
+            pad = 1 if STATE[s["status"]][2] else 0
+            cv.put(right - lw + 1 - pad, y, lab, state_sgr(s["status"]))
+        # line 3: the title (named sessions) and the machine at the right
+        if top <= y + 2 < bottom:
+            machine = s["machine"] or ""
+            title = s["title"] if s["name"] else ""
+            if machine:
+                m = cut(machine, max(4, tw - (width(title) + 1 if title else 0)))
+                cv.put(right - width(m) + 1, y + 2, m, sgr("bright-black") + hx)
+                title = cut(title, tw - width(m) - 1) if title else ""
+            else:
+                title = cut(title, tw)
+            if title:
+                cv.put(left, y + 2, title, sgr("default", bold=sel) + hx)
+        if sel:
+            c = frame_colour(s)
+            fc = sgr(c)
+            if top - 1 <= y - 1 < bottom:
+                cv.put(0, y - 1, "▄" * dw, fc)
+            if top <= y + 3 < bottom:
+                cv.put(0, y + 3, "▀" * dw, fc)
+            for k in range(3):
+                if top <= y + k < bottom:
+                    cv.put(0, y + k, "█", fc)
+                    cv.put(dw - 1, y + k, "█", fc)
+            if top <= y + 1 < bottom:
+                cv.put(1, y + 1, "▶", fc + hx)
+                cv.put(dw - 2, y + 1, "◀", fc + hx)
+    if not ui.chrome:
+        if ui.tint:
+            cv.under(0, top - 1, dw, bottom - top + 1, ui.tint)
+
+
+def annotations(ui, x, y, w, s):
+    """The annotations editor under the session, as the mockup draws it."""
+    cv = ui.cv
+    cv.put(x, y, "Annotations", "1")
+    cv.put(x + 13, y, cut(label(s), w - 13), sgr(ink(s["color"]), bold=True))
+    nx = x + 21
+    cv.put(x, y + 1, "Name", "")
+    cv.put(nx, y + 1, "Note", "")
+    cv.put(x, y + 2, "[ ", MUTED)
+    cv.put(x + 2, y + 2, cut(s["name"] or "", 16), sgr(ink(s["color"]), bold=True))
+    cv.put(x + 18, y + 2, " ]", MUTED)
+    cv.put(x, y + 3, "Colour", "")
+    picks = [None] + PICK_ROW1
+    for k, c in enumerate(picks):
+        px = x + 1 + 2 * k
+        cv.put(px, y + 4, "∅" if c is None else "█", "" if c is None else sgr(c))
+        if c == s["color"]:
+            cv.put(px - 1, y + 4, "[", "1")
+            cv.put(px + 1, y + 4, "]", "1")
+    for k, c in enumerate(PICK_ROW2):
+        px = x + 3 + 2 * k
+        cv.put(px, y + 5, "█", sgr(c))
+        if c == s["color"]:
+            cv.put(px - 1, y + 5, "[", "1")
+            cv.put(px + 1, y + 5, "]", "1")
+    nw = x + w - nx - 1  # the scroll bar takes the last cell
+    note = s["note"].split("\n") if s["note"] else []
+    for k, bar in enumerate("▲█▒▼"):
+        cv.put(nx, y + 2 + k, "[ ", MUTED)
+        cv.put(nx + 2, y + 2 + k, cut(note[k], nw - 4) if k < len(note) else "", "")
+        cv.put(nx + nw - 2, y + 2 + k, " ]", MUTED)
+        cv.put(nx + nw, y + 2 + k, bar, MUTED)
+
+
+def screen_e(ui, W, H, st):
+    cv = ui.cv
+    s = SESSIONS[st["sel"]]
+    dw = max(12, min(W - 10, st["ewidth"])) if st["drawer"] else 0
+    header_band(ui, W, dw, s, st)
+    ann_h = 6 if st["ann"] else 0
+    bottom = H - ann_h - 1  # the session frame's bottom row
+    c = frame_colour(s)
+    fc = sgr(c)
+    if ui.chrome:
+        cv.put(dw, 1, "▄" * (W - dw), fc)
+        cv.put(dw, bottom, "▀" * (W - dw), fc)
+        for yy in range(2, bottom):
+            cv.put(dw, yy, "█", fc)
+            cv.put(W - 1, yy, "█", fc)
+        sx, sy, sw, sh = dw + 2, 3, W - dw - 4, bottom - 4
+    else:
+        sx, sy, sw, sh = dw + 1, 1, W - dw - 1, H - ann_h - 1
+    draw_content(cv, sx, sy, sw, sh, s)
+    if st["drawer"]:
+        drawer_rows(ui, dw, 2, H, st)
+        if not ui.chrome and not ui.tint:
+            for yy in range(1, H):
+                if cv.cells[yy][dw - 1][0] == " ":
+                    cv.put(dw - 1, yy, "│", MUTED)
+    if st["ann"]:
+        annotations(ui, dw + 2, H - ann_h, W - dw - 2, s)
+    if st["focus"] and st["drawer"]:
+        cue = " " + cut(DRAWER_CUE, W - dw - 6) + " "
+        cx = dw + (W - dw - width(cue)) // 2
+        if ui.chrome:
+            cv.put(cx, bottom, cue, sgr(c, inverted=True))
+        else:
+            cv.put(cx, H - ann_h - 1, cue, sgr("default", bold=True, inverted=True))
+    return dw
+
+
 # ---------------------------------------------------------------- main loop
 def main():
     if not sys.stdin.isatty():
@@ -559,20 +774,21 @@ def main():
     out.write("\x1b[?1049h\x1b[?25l")
     out.flush()
     colours = query_colours()
-    st = {"variant": "A", "chrome": True, "notint": False, "sel": 0, "hi": 2,
-          "focus": True, "width": None, "bar": True}
+    st = {"variant": "E", "chrome": True, "notint": False, "sel": 0, "hi": 2,
+          "focus": False, "width": None, "bar": True, "ewidth": 27, "ann": True,
+          "drawer": True, "hl": "reverse", "name_colour": True, "machine_in_header": False}
 
     def draw(*_):
         W, H = os.get_terminal_size()
         cv = Canvas(W, H)
         ui = Ui(cv, st, colours)
-        dw = screen_small(ui, W, H, st)
+        dw = (screen_e if st["variant"] == "E" else screen_small)(ui, W, H, st)
         if st["bar"]:
             mode = "chrome on" if st["chrome"] else ("chrome off, tint" if ui.tint else "chrome off, no tint")
             focus = "keys: drawer" if st["focus"] else "keys: session"
             v = st["variant"]
             pill = (f" ◀ {v} {VARIANTS[v][0]} ▶  {mode} · {focus} · {dw} cells"
-                    f"  ←→ variant  Tab focus  ↑↓ Enter Esc  c t +- h q ")
+                    f"  ←→ variant  Tab focus  ↑↓ Enter Esc  c t a d f n +- h q ")
             pill = cut(pill, W)
             cv.put(max(0, (W - width(pill)) // 2), H - 1, pill, "1;97;45")
         out.write(cv.render())
@@ -595,6 +811,8 @@ def main():
                     step = -1 if key == b"\x1b[A" else 1
                     st["hi"] = max(0, min(len(SESSIONS) - 1, st["hi"] + step))
             elif key in (b"\t", b"\x13"):
+                if not st["drawer"]:
+                    st["drawer"] = True
                 if not st["focus"]:
                     st["hi"] = st["sel"]
                 st["focus"] = not st["focus"]
@@ -608,10 +826,23 @@ def main():
                 st["chrome"] = not st["chrome"]
             elif key == b"t":
                 st["notint"] = not st["notint"]
+            elif key in (b"+", b"=") and st["variant"] == "E":
+                st["ewidth"] = min(W - 10, st["ewidth"] + 1)
+            elif key == b"-" and st["variant"] == "E":
+                st["ewidth"] = max(12, st["ewidth"] - 1)
             elif key in (b"+", b"="):
                 st["width"] = min(W - 10, (st["width"] or W * 20 // 100) + 1)
             elif key == b"-":
                 st["width"] = max(8, (st["width"] or W * 20 // 100) - 1)
+            elif key == b"a":
+                st["ann"] = not st["ann"]
+            elif key == b"d":
+                st["drawer"] = not st["drawer"]
+                st["focus"] = st["focus"] and st["drawer"]
+            elif key == b"f":
+                st["hl"] = "tint" if st["hl"] == "reverse" else "reverse"
+            elif key == b"n":
+                st["name_colour"] = not st["name_colour"]
             elif key == b"h":
                 st["bar"] = not st["bar"]
             draw()
