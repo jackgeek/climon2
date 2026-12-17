@@ -102,7 +102,8 @@ Where a name shows:
 - **Small sessions drawer:** an extra line after the status line holds the name, in the
   session's colour and cut with `…`, so a named session takes four lines.
 - **Large sessions drawer:** the label column shows `name • title`, with
-  U+2022 between them.
+  U+2022 between them, the name in the session's colour. When it is too long
+  for the list it is cut at its end with `…`, so the title is cut first.
 - **Status drawer border and the chrome-off status bar:** `name • title`; when
   space runs short the title is cut first, so the name survives.
 
@@ -132,10 +133,10 @@ The colour paints:
   session colour the borders are bright black. There is no theme setting for
   borders: they always follow the session;
 - the session's own name in the sessions drawer, whichever session is
-  selected: on the small drawer's name line, and in the annotations the large
-  one shows of the highlighted row. Its title there stays in the default
-  foreground, which keeps the list calm, so an unnamed session's colour does
-  not show in its text;
+  selected: on the small drawer's name line, and in the large one's list and
+  the annotations it shows of the highlighted row. Its title there stays in
+  the default foreground, which keeps the list calm, so an unnamed session's
+  colour does not show in its text;
 - the whole label, name and title, in the status drawer and the chrome-off
   status bar. Where the bar is in reverse video, a coloured session's label is
   drawn in its colour without the reverse video, so that it can still be told

@@ -247,6 +247,47 @@ fn annotations_given_to_exec_are_listed_and_shown() {
     finished(&package);
 }
 
+/// DRW-02 (Monitor, #1270): the large sessions drawer lists a named session
+/// as `name • title`, the name alone in its colour, beside the annotations
+/// and on a host too narrow to show them; an unnamed one by its title.
+#[test]
+fn drw_02_the_large_drawer_lists_names_wide_and_narrow() {
+    let package = Package::new();
+    configure(&package);
+    session_with(&package, "titled", &["--name", "api", "--color", "green"]);
+    session(&package, "plain");
+    for (cols, annotated) in [(COLS, true), (50, false)] {
+        let mut command = package.command("c2");
+        command.arg("monitor");
+        let mut terminal = Terminal::spawn(command, ROWS, cols).unwrap();
+        shows(&terminal, "a session selected", |screen| {
+            screen.contains("titled") || screen.contains("plain")
+        });
+        terminal.send("\x07").unwrap();
+        let named = "Running  api • titled";
+        shows(&terminal, "the name and the title", |screen| {
+            let Some(large) = support::drawer::large(screen) else {
+                return false;
+            };
+            let Some(at) = large.rows.iter().position(|(_, text)| text == named) else {
+                return false;
+            };
+            let cells = terminal.cells(large.rows[at].0);
+            // An inverted status has a space each side, then the column's own.
+            let name = large.columns.0 + " Running  ".len();
+            let green =
+                |cell: &climon2_test_term::Cell| cell.foreground == Color::Ansi(AnsiColor::Green);
+            large.texts().contains(&"Running  plain".to_owned())
+                && large.pane.is_empty() != annotated
+                && cells[name..name + 3].iter().all(green)
+                && !cells[name + 3..large.columns.1].iter().any(green)
+        });
+        terminal.send(ESCAPE).unwrap();
+        exited(terminal);
+    }
+    finished(&package);
+}
+
 /// CHR-10 (Monitor, #1210): a session coloured black has its name and title
 /// in bright black on the status drawer, and its name and the drawer's own
 /// title in the sessions drawer, while both borders and its marker are black;
