@@ -277,7 +277,7 @@ function drawOv(){if(!st.ov)return;const {kind,opt}=st.ov;
   const f=ovEl.querySelector('[data-focus]');if(f&&(isWide()||f.dataset.focus=='always'))f.focus();
   if(was&&was.i>=0){const n=stops(ovEl),same=n[was.i]&&sig(n[was.i])==was.s?n[was.i]:n.find(x=>sig(x)==was.s);if(same)same.focus();else if(!f&&n.length)(n[was.i]||n[n.length-1]).focus()}}
 const wrap=h=>$(`<div>${h}</div>`);
-const hubTabs=on=>isWide()?'':`<div class="tabs">${[['large','Sessions'],['palette','Commands'],['keys','Keys']].concat(V=='B'?[['browsers','Browser']]:[]).map(([k,l])=>`<button class="${k==on?'on':''}" data-ov="${k}">${l}</button>`).join('')}</div>`;
+const hubTabs=on=>isWide()?'':`<div class="tabs">${[['large','Sessions'],['palette','Commands'],['keys','Keys']].concat(V=='B'?[['browsers','Browser']]:[]).map(([k,l])=>`<button class="${k==on?'on':''}" data-ov="${k}">${l}</button>`).join('')}<button class="x" data-act="ov.close" title="Close">${ic('dismiss',16)}</button></div>`;   // owner, 2026-12-17: the phone's sheet has a close button too, at the right of its tabs
 function listOv(html,items,rowHtml,onPick,onMove){
   const e=wrap(html),q=e.querySelector('.q'),list=e.querySelector('.list');let idx=0,shown=[];
   const fill=()=>{const w=q.value.toLowerCase();shown=items().filter(x=>x.text.toLowerCase().includes(w));idx=Math.min(idx,Math.max(0,shown.length-1));
