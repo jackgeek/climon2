@@ -11,6 +11,7 @@
 //! its owner thread is joined. What cannot be admitted is refused: the
 //! relay never waits for room or retries, and only open streams consume
 //! its admission.
+use crate::home;
 use climon2_core::{VersionName, config::Admission, native};
 use climon2_embed::{
     admission::{self, Amount, Capacity, Holder, Ledger},
@@ -153,10 +154,14 @@ impl Admitting {
     }
 
     /// The descriptor limit the relay needs, for memory and not descriptors
-    /// to decide how many streams of one release it admits over one
-    /// connection, their clients made with `limits` (#1256).
+    /// to decide how many streams of one release it admits, their clients
+    /// made with `limits`, however many monitors are linked (#1256).
     pub(crate) fn descriptors_needed(&self, limits: &native::Limits) -> u64 {
-        admission::descriptors_needed(&self.settings, limits, self.outside(1))
+        (1..=home::MOST as u64)
+            .map(|linked| {
+                admission::descriptors_needed(&self.settings, limits, self.outside(linked))
+            })
+            .fold(0, u64::max)
     }
 
     /// Reserves `holdings`, or says what is short.
@@ -371,15 +376,25 @@ mod tests {
         );
     }
 
-    /// LIM-09 (pure, #1256): the default limits admit 36 streams over one
-    /// connection, which need 12 descriptors each beside the release's 12,
-    /// the connection, the listener and a headroom of 64.
+    /// LIM-09 (pure, #1256): the default limits admit 36 streams with one
+    /// or two monitors linked, and fewer with more. They need 12 descriptors
+    /// each beside the release's 12, the two connections, the listener and a
+    /// headroom of 64. With room for one connection's buffers fewer, one
+    /// monitor linked needs the most.
     #[test]
-    fn lim_09_the_default_limits_need_510_descriptors() {
+    fn lim_09_the_default_limits_need_511_descriptors() {
         let limits = RelayLimits::default();
         let library = limits.library();
-        let admitting = Admitting::new(limits.admission(), library.wire_frame_bytes);
-        assert_eq!(admitting.descriptors_needed(&library), 510);
+        let needed = |settings| {
+            Admitting::new(settings, library.wire_frame_bytes).descriptors_needed(&library)
+        };
+        let settings = limits.admission();
+        assert_eq!(needed(settings), 511);
+        let fewer = Admission {
+            total_bytes: settings.total_bytes - BUFFERS,
+            ..settings
+        };
+        assert_eq!(needed(fewer), 510);
     }
 
     /// LIM-09 (pure): a release reserves its configured amount before it

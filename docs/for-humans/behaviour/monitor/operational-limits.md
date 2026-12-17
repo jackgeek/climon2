@@ -327,7 +327,7 @@ and the relay each raise their own when they start
 
 - **How far.** To what their configured limits need for memory, not
   descriptors, to run out first: by default 1,240 for the monitor's 97
-  sessions and 510 for the relay's 36 streams. A limit already that high
+  sessions and 511 for the relay's 36 streams. A limit already that high
   stays. Raising `memory.total_bytes` raises the need with it.
 - **What can hold it lower.** The hard limit (`ulimit -Hn`) and, on macOS,
   the kernel's `kern.maxfilesperproc`. The soft limit then rises as far as

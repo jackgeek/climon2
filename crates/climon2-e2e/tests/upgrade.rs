@@ -151,7 +151,7 @@ fn issue1256_an_upgrade_restart_starts_from_the_users_descriptor_limit() {
     restarted(&mut relay, pid, " Listening");
 
     let log = logged(&relay.package, "relay-");
-    let raised = "descriptor limit needed=510 from=256 to=510";
+    let raised = "descriptor limit needed=511 from=256 to=511";
     assert_eq!(log.matches(raised).count(), 2, "{log}");
     assert_eq!(log.matches("descriptor limit").count(), 2, "{log}");
 
