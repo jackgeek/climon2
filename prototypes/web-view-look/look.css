@@ -528,3 +528,5 @@ body.phone .annf .acol{width:auto}
 body.phone .swt button{width:32px;height:32px;border-radius:7px}
 body.phone .annf textarea{min-height:88px}
 body.phone .swt button.on,body.phone .swt button.no.on{box-shadow:0 0 0 2px var(--surf2,#1e2127),0 0 0 4px #fff}
+/* owner, 2026-12-17: the place under "no colour" is empty, so each bright colour is under its ordinary one */
+.annf .swt button:nth-child(9){grid-column-start:2}
