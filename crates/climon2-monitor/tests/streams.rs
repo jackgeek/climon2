@@ -11,7 +11,8 @@ use climon2_core::native;
 use climon2_link::{Cause, HubRecord, HubStream, OpenStream, RelayStream, client};
 use climon2_monitor::annotations::{Annotated, Change, Color};
 use climon2_monitor::{
-    Action, Canvas, Choice, Drive, Event, Monitor, Recovery, SessionAt, System as Clock, Verdict,
+    Action, Canvas, Choice, Drive, Event, Look, Monitor, Recovery, SessionAt, System as Clock,
+    Toasting, Verdict,
 };
 use common::*;
 use std::{
@@ -869,6 +870,31 @@ fn toasted(monitor: &mut Monitor) -> (String, Option<String>) {
     (shown.label.clone(), shown.detail.clone())
 }
 
+/// Runs rounds until `monitor` has heard every record sent to it so far,
+/// gathering their events. A link keeps its records in order, so once the
+/// title sent here shows, everything sent before it was heard.
+fn heard_all(served: &Served, monitor: &mut Monitor, title: &str) -> Vec<Event> {
+    let state = native::VALUE;
+    let value = title.as_bytes().to_vec();
+    event(served, client::Data::Title(client::Title { state, value }));
+    until(monitor, |monitor| monitor.rows()[0].label == title)
+}
+
+/// What every toast queued in `monitor` says, in turn, and the events of
+/// showing them. Each is dismissed at `now`, a time before it began, so it
+/// goes at once and the next one begins: no real time passes.
+fn all_toasts(monitor: &mut Monitor, now: Instant) -> (Vec<String>, Vec<Event>) {
+    let (mut said, mut events) = (Vec::new(), Vec::new());
+    while let Some(toast) = monitor.toasts().shown() {
+        said.push(format!("{} {:?}", toast.label, toast.detail));
+        assert!(said.len() < 5, "more than a queue holds: {said:?}");
+        let dismiss = Action::Look(Look::Toast(Toasting::Dismiss));
+        events.extend(monitor.act(dismiss, now, &Fake));
+        monitor.frame(now, &Fake);
+    }
+    (said, events)
+}
+
 /// STR-02 (C11) and STR-08 (AN1): a hub monitor asks for `clipboard-v1`
 /// and `annotations-v1` over a link, as it does for a local session, so the
 /// relay's client reports copies and annotations.
@@ -1011,11 +1037,7 @@ fn str_07_a_too_large_remote_copy_keeps_the_previous_one() {
     copying(&served, native::COPIED, b"first");
     toasted(&mut monitor);
     copying(&served, native::COPIED, &[b'x'; 65_537]);
-    until(&mut monitor, |monitor| {
-        let shown = monitor.toasts().shown();
-        shown.is_some_and(|toast| toast.label.contains("copied 5 B"))
-    });
-    monitor.toasts().shown().unwrap();
+    heard_all(&served, &mut monitor, "sent after the copies");
     let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
     assert_eq!(sent, [Event::Clipboard(b"first"[..].into())]);
     assert_eq!(leave(&mut monitor), Verdict::Clean);
@@ -1066,6 +1088,7 @@ fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
         ..
     } = playing_with(|_| {}, CONFIG);
     until(&mut monitor, taking);
+    let now = Instant::now();
     let mut events = Vec::new();
     let mut sizes = vec![1, 2, 100, 65_535, 65_536, 65_537, 200_000];
     sizes.extend([1, 65_536]);
@@ -1076,18 +1099,14 @@ fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
         copying(&served, native::COPIED, b"");
         copying(&served, 3, SECRET);
         copying(&served, native::COPY_TOO_LARGE, SECRET);
-        // The title is sent last, so once it shows, every copy was heard.
-        let title = format!("copied {turn}");
-        let value = title.clone().into_bytes();
-        let state = native::VALUE;
-        event(&served, client::Data::Title(client::Title { state, value }));
-        events.extend(until(&mut monitor, |monitor| {
-            if let Some(toast) = monitor.toasts().shown() {
-                let text = format!("{} {:?}", toast.label, toast.detail);
-                assert!(!text.contains("SECRET"), "{text}");
-            }
-            monitor.rows()[0].label == title
-        }));
+        events.extend(heard_all(&served, &mut monitor, &format!("turn {turn}")));
+        // The queue holds three toasts and drops what comes after, so each
+        // turn's are read before the next: the copy and the too-large one.
+        let (said, shown) = all_toasts(&mut monitor, now);
+        events.extend(shown);
+        assert_eq!(said.len(), 2, "{said:?}");
+        let told = said.iter().any(|text| text.contains("SECRET"));
+        assert!(!told, "{said:?}");
     }
     assert!(
         !events
@@ -1095,7 +1114,7 @@ fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
             .any(|event| matches!(event, Event::Clipboard(_))),
         "nothing is written unasked"
     );
-    let sent = monitor.act(Action::Choose(Choice::Copy), Instant::now(), &Fake);
+    let sent = monitor.act(Action::Choose(Choice::Copy), now, &Fake);
     assert!(matches!(&sent[..], [Event::Clipboard(_)]), "{sent:?}");
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
