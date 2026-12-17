@@ -140,6 +140,33 @@ fn a_native_change_requires_its_archive_and_a_trusted_gate_for_the_same_head() {
     assert_eq!(publish(data)["state"], "failure");
 }
 
+/// #1262: the Windows gate waits for the Linux gate and is skipped when that did
+/// not pass. Neither the run's result nor, should GitHub ever call such a run a
+/// success, the skipped job itself counts as a pass.
+#[test]
+fn a_windows_gate_skipped_because_the_linux_gate_did_not_pass_is_never_a_pass() {
+    for linux in ["failure", "cancelled"] {
+        for run_result in [linux, "success"] {
+            let mut data = checked("crates/climon2-platform/src/pty/windows.rs");
+            let mut quality = run("quality", 3);
+            quality["conclusion"] = json!(run_result);
+            data[runs_path()]["workflow_runs"]
+                .as_array_mut()
+                .unwrap()
+                .push(quality);
+            data[jobs_path(3)] = jobs(&[
+                "Select the gates and the changed-source mutation base",
+                "Linux CRAP and mutation / own hardware",
+                "Windows-only CRAP and mutation / own hardware",
+            ]);
+            data[jobs_path(3)]["jobs"][1]["conclusion"] = json!(linux);
+            data[jobs_path(3)]["jobs"][2]["conclusion"] = json!("skipped");
+            let state = publish(data)["state"].clone();
+            assert_eq!(state, "failure", "Linux {linux}, run {run_result}");
+        }
+    }
+}
+
 #[test]
 fn tested_markdown_requires_checks_even_though_it_does_not_select_mutation() {
     let path = "docs/for-humans/guide/commands.md";

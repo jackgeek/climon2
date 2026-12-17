@@ -9,8 +9,23 @@ is `.github/workflows/quality.yml`.
 
 ## What runs where
 
-Each platform's gate runs on its own machine, so the selected gates can run
-at once.
+Each platform's gate runs on its own machine. The Linux and macOS gates of a
+run start at once. The Windows gate waits for the run's Linux gate, because
+its machine is a VM on the same PC
+([#1262](https://github.com/jackgeek/climon2/issues/1262)):
+
+| The run's Linux gate | The run's Windows gate |
+| --- | --- |
+| Passed | Runs |
+| Failed, timed out or was cancelled | Skipped |
+| Not part of the run | Runs, with nothing to wait for |
+
+So a Windows result comes later than it would alone, and not at all when the
+Linux gate fails (owner decision, 2026-12-17). A skipped Windows gate is never
+taken for a pass: the run it belongs to has failed or was cancelled, and
+[merge readiness](development.md#merge-readiness) needs the Windows job itself
+to have succeeded whenever a change selects it. Rerunning the failed jobs of
+such a run runs the Windows gate too, once the Linux gate passes.
 
 | Machine | Runner labels | Gate | What it qualifies |
 | --- | --- | --- | --- |
@@ -138,15 +153,9 @@ These branches are gated as follows (owner decisions, 2026-11-27 and
 
 | Branch | On a push | On a manual run |
 | --- | --- | --- |
-| `monitor-links/win-*` | No gate | The Linux gate, then the Windows gate if the Linux gate passed. Each mutates the branch's difference from `feature/monitor-links` |
+| `monitor-links/win-*` | No gate | The Linux gate and the Windows gate. Each mutates the branch's difference from `feature/monitor-links` |
 | Any other `monitor-links/*` | No gate | The Linux gate alone. It mutates the branch's difference from `feature/monitor-links` |
 | `feature/monitor-links` | No gate | Every gate. Each mutates the branch's difference from `main` |
-
-On a Stack W branch the Windows gate starts only once the Linux gate has
-passed, so the two never share the PC at once (see
-[Sharing the PC](#sharing-the-pc)), and a failed Linux gate costs no Windows
-run. The job that runs it, `windows-after-linux`, waits for the Linux job and
-otherwise runs exactly as the Windows job does.
 
 A push runs no gate because a gate per push would mutate again, on every push,
 all the source the feature has changed so far. Instead, one manual run on the
@@ -623,12 +632,14 @@ that reaches it, ends the job's processes, and the runner takes the next job.
 ## Sharing the PC
 
 The Linux gate and the Windows gate run on the same PC, the Windows one
-inside the VM, and they run at the same time, except on a Stack W branch,
-where the Windows gate waits for the Linux one. So the workflow limits their
-mutation workers, set in `quality.yml`: two on Linux, eight on Windows. Linux
-had four until 2026-12-02, when its workers began to run several test
-programs at once (see [Test programs at once](#test-programs-at-once)); what
-follows is how the counts were first found.
+inside the VM. One run's two gates never overlap, because the
+[Windows gate waits](#what-runs-where). Two different branches' gates still
+can: while one branch's Windows gate runs, the Linux runner is free to take
+the next branch's Linux gate. So the workflow limits their mutation workers,
+set in `quality.yml`: two on Linux, eight on Windows. Linux had four until
+2026-12-02, when its workers began to run several test programs at once (see
+[Test programs at once](#test-programs-at-once)); what follows is how the
+counts were first found, with both gates running at once.
 
 How many is a trade-off. With 6 workers each, with 2 build jobs and 2 test
 threads per worker, end-to-end tests missed their deadlines on both gates.

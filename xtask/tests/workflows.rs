@@ -7,6 +7,8 @@
 
 use std::{fs, path::Path};
 
+#[path = "workflows/gate_order.rs"]
+mod gate_order;
 #[path = "workflows/unix.rs"]
 mod unix;
 
@@ -595,9 +597,8 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
             "{name} must clear leftover mutation workers"
         );
     }
-    // The Linux and Windows gates share the owner's PC: four mutation workers on
-    // Linux (owner decision, 2026-11-23) and eight on Windows, whose VM has had
-    // 30 GB since 2026-12-02.
+    // The Linux and Windows gates share the owner's PC, and two branches' gates can
+    // overlap: two mutation workers on Linux and eight on Windows (2026-12-02).
     assert!(job(&quality, "linux").contains(&"      CLIMON2_MUTATION_WORKERS: \"2\""));
     assert!(job(&quality, "windows").contains(&"      CLIMON2_NATIVE_MUTATION_WORKERS: \"8\""));
     for name in ["linux", "windows"] {
@@ -884,16 +885,16 @@ fn gates_skip_only_when_main_found_a_passed_run_of_its_tree() {
     let quality = workflow("quality.yml");
     for name in ["linux", "windows", "macos"] {
         let lines = job(&quality, name);
-        assert!(
-            lines.contains(&"    needs: [base, prior]"),
-            "{name}: {lines:#?}"
-        );
-        // The Windows gate stands aside when it must wait for the Linux gate.
-        let ordered = if name == "windows" {
-            " && needs.base.outputs.windows_after_linux != 'true'"
+        // The Windows gate waits for the Linux gate too (workflows/gate_order.rs).
+        let (needs, ordered) = if name == "windows" {
+            (
+                "    needs: [base, prior, linux]",
+                " && (needs.linux.result == 'success' || needs.linux.result == 'skipped')",
+            )
         } else {
-            ""
+            ("    needs: [base, prior]", "")
         };
+        assert!(lines.contains(&needs), "{name}: {lines:#?}");
         assert_eq!(
             condition(&lines),
             format!(
@@ -905,48 +906,6 @@ fn gates_skip_only_when_main_found_a_passed_run_of_its_tree() {
             "{name}"
         );
     }
-}
-
-/// #544 (owner decision, 2026-11-28): a manual run on a Stack W ticket branch
-/// runs the Windows gate only after the Linux gate has passed, never at
-/// once, when the scope script says so (xtask/tests/quality_scope.rs). The
-/// Windows job then stands aside for one that needs the Linux job and starts
-/// only when it passed (owner decision on #554, 2026-11-28), on the same
-/// machine with the same settings and steps.
-#[test]
-fn stack_w_runs_the_windows_gate_after_the_linux_gate() {
-    let quality = workflow("quality.yml");
-    let base = job(&quality, "base");
-    let output = "      windows_after_linux: ${{ steps.base.outputs.windows_after_linux }}";
-    assert!(base.contains(&output), "{base:#?}");
-    let windows = job(&quality, "windows");
-    for line in [
-        "    env: &windows-gate-env",
-        "    steps: &windows-gate-steps",
-    ] {
-        assert!(windows.contains(&line), "{line}: {windows:#?}");
-    }
-    let after = job(&quality, "windows-after-linux");
-    for line in [
-        "    name: Windows-only CRAP and mutation after Linux / own hardware",
-        "    needs: [base, prior, linux]",
-        "    runs-on: [self-hosted, Windows, X64, climon2-quality]",
-        "    timeout-minutes: 120",
-        "        shell: bash",
-        "    env: *windows-gate-env",
-        "    steps: *windows-gate-steps",
-    ] {
-        assert!(after.contains(&line), "{line}: {after:#?}");
-    }
-    assert_eq!(
-        condition(&after),
-        "!cancelled() && needs.base.result == 'success' \
-         && contains(needs.base.outputs.gates, 'windows') \
-         && contains(vars.CLIMON2_OWN_RUNNERS, 'windows') \
-         && needs.prior.outputs.run == '' \
-         && needs.base.outputs.windows_after_linux == 'true' \
-         && needs.linux.result == 'success'"
-    );
 }
 
 /// #488: one script decides which gates a run has and what they mutate
