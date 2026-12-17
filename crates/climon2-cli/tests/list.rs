@@ -323,10 +323,9 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
         .socket_path(&id)
         .unwrap();
     let mut command = std::process::Command::new(bin_path("climon2-daemon"));
-    let (startup, limit) = give_up::daemon_startup();
     command
         .env_clear()
-        .env(startup, limit)
+        .envs(give_up::session_limits())
         .env("HOME", isolation.home())
         .env("TERM", "xterm-256color")
         .env("PATH", "/usr/bin:/bin")

@@ -27,6 +27,21 @@ pub fn daemon_startup() -> (&'static str, String) {
     (climon2_platform::daemon::STARTUP_MS, milliseconds)
 }
 
+/// [`daemon_startup`] for the next limit a slow machine meets: how long a
+/// session waits for its first client, five seconds in the product (#1247).
+/// A session whose daemon has a clock the test moves needs it not: there the
+/// five seconds pass only when the test says so.
+pub fn first_attach() -> (&'static str, String) {
+    let milliseconds = LIMIT.as_millis().to_string();
+    (climon2_platform::daemon::ATTACH_MS, milliseconds)
+}
+
+/// Every limit of a starting session that a slow machine can run into, for
+/// the environment of each session a test starts.
+pub fn session_limits() -> [(&'static str, String); 2] {
+    [daemon_startup(), first_attach()]
+}
+
 /// What `poll` finds, polled until it finds something.
 ///
 /// # Panics
@@ -70,9 +85,12 @@ mod tests {
     }
 
     #[test]
-    fn a_daemon_has_five_minutes_to_start() {
-        let expected = ("CLIMON2_DAEMON_STARTUP_MS", "300000".to_owned());
-        assert_eq!(daemon_startup(), expected);
+    fn a_session_has_five_minutes_to_start_and_five_for_its_first_client() {
+        let expected = [
+            ("CLIMON2_DAEMON_STARTUP_MS", "300000".to_owned()),
+            ("CLIMON2_DAEMON_ATTACH_MS", "300000".to_owned()),
+        ];
+        assert_eq!(session_limits(), expected);
     }
 
     #[test]

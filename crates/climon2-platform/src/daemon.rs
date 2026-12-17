@@ -28,6 +28,13 @@ const MAX_MESSAGE: usize = 4096;
 #[cfg(feature = "test-hooks")]
 pub const STARTUP_MS: &str = "CLIMON2_DAEMON_STARTUP_MS";
 
+/// Test hook: a variable in a session daemon's environment that gives the
+/// milliseconds a session waits for its first client, in place of the
+/// daemon's five seconds (#1247). Apart from [`STARTUP_MS`], so that a test
+/// of one limit keeps the other long.
+#[cfg(feature = "test-hooks")]
+pub const ATTACH_MS: &str = "CLIMON2_DAEMON_ATTACH_MS";
+
 /// How long the daemon `_command` starts has to become ready.
 fn startup_timeout(_command: &Command) -> Duration {
     #[cfg(feature = "test-hooks")]
@@ -37,7 +44,8 @@ fn startup_timeout(_command: &Command) -> Duration {
     STARTUP_TIMEOUT
 }
 
-/// The time that `value`, what [`STARTUP_MS`] holds, gives when it is a number.
+/// The time that `value`, what [`STARTUP_MS`] or [`ATTACH_MS`] holds, gives
+/// when it is a number.
 #[cfg(feature = "test-hooks")]
 pub fn hooked_timeout(value: Option<&std::ffi::OsStr>) -> Option<Duration> {
     let milliseconds = value?.to_str()?.parse().ok()?;

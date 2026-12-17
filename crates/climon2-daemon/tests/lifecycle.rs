@@ -3,7 +3,7 @@ use climon2_core::{
     protocol::{HelloReply, HelloRequest, read_frame, write_frame},
 };
 use climon2_platform::{daemon, process, runtime::RuntimeDirectory};
-use climon2_test_term::TempHome;
+use climon2_test_term::{TempHome, give_up};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -168,6 +168,13 @@ impl Session {
         send_hello(&mut stream);
         receive_hello(&mut stream);
         stream
+    }
+
+    /// Ends a session whose command still runs by SIGTERM, for a test that
+    /// attaches nothing, then as [`Self::finish`].
+    fn terminate(&mut self) {
+        assert_eq!(unsafe { libc::kill(self.pid as i32, libc::SIGTERM) }, 0);
+        self.finish();
     }
 
     fn finish(&mut self) {
@@ -409,8 +416,7 @@ impl Prepared {
             });
         command.env("DAEMON_FIXTURE_MODE", mode).env_remove("SHELL");
         command.env("DAEMON_REPORT", home.join("report"));
-        let (startup, limit) = climon2_test_term::give_up::daemon_startup();
-        command.env(startup, limit);
+        command.envs(give_up::session_limits());
         configure(&mut command, &home);
         (
             Self {
@@ -588,23 +594,25 @@ fn holds(pid: u32, target: &Path) -> bool {
 /// and on Linux its PID namespace, as this process reads its own.
 #[test]
 fn issue133_a_daemon_records_its_origin() {
-    let mut session = Session::start("early");
+    let mut session = Session::start("exit");
     let bytes = fs::read(&session.metadata).unwrap();
     let metadata =
         climon2_core::metadata::SessionMetadata::from_json(&session.metadata, &bytes).unwrap();
     let here = climon2_platform::origin::current().unwrap();
     assert_eq!(metadata.daemon_origin, Some(here));
-    session.finish();
+    session.terminate();
 }
 
 /// A session started like `c2 exec --detached` would start it. Its fixture
 /// ends itself after two minutes, so a test killed before it ends its session
 /// cannot leave that session running forever.
 fn kept(mode: &str) -> Session {
-    Session::configured(mode, |command, _| {
-        *command = replace_option(command, "--lifetime", "kept");
-        command.env("DAEMON_FIXTURE_LIFE", "120");
-    })
+    Session::configured(mode, |command, _| keep(command))
+}
+
+fn keep(command: &mut Command) {
+    *command = replace_option(command, "--lifetime", "kept");
+    command.env("DAEMON_FIXTURE_LIFE", "120");
 }
 
 /// Appends one command for [`follow_script`] and waits for the fixture to
@@ -932,13 +940,13 @@ fn issue133_a_daemon_refuses_a_home_another_host_owns() {
 #[test]
 fn issue133_a_forced_daemon_uses_a_home_another_host_owns() {
     const FOREIGN: &str = r#"{"machine_id":"another-machine","pid_namespace":1}"#;
-    let mut session = Session::configured("early", |command, home| {
+    let mut session = Session::configured("exit", |command, home| {
         fs::write(home.join("owner"), FOREIGN).unwrap();
         command.args(["--home-owner", "forced"]);
     });
     assert!(session.metadata.exists());
     let owner = session.directory.path().join("owner");
-    session.finish();
+    session.terminate();
     assert_eq!(fs::read_to_string(owner).unwrap(), FOREIGN);
 }
 
@@ -1075,7 +1083,7 @@ fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
         let allocation = climon2_platform::pty::allocation().unwrap();
         // The daemon's own deadline, which other tests lengthen.
         let unhooked = |command: &mut Command, _: &Path| {
-            command.env_remove(climon2_test_term::give_up::daemon_startup().0);
+            command.env_remove(give_up::daemon_startup().0);
         };
         let (prepared, mut command) = Prepared::new("ignore-hup", unhooked, false);
         let startup_socket = prepared.startup_socket.clone();
@@ -1197,7 +1205,7 @@ fn controlled_panic_is_captured_and_never_ready_ends_at_the_readiness_deadline()
                 command.env("CLIMON2_DAEMON_FAULT", fault);
                 if fault == "never-ready" {
                     // The product's own deadline, which other tests lengthen.
-                    command.env_remove(climon2_test_term::give_up::daemon_startup().0);
+                    command.env_remove(give_up::daemon_startup().0);
                 }
             },
             false,

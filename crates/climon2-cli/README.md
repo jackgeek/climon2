@@ -93,7 +93,9 @@ built first (`cargo test -p climon2-daemon --test windows`), and the client
 binary and library (`cargo test -p climon2-client --test library_windows`).
 `tests/attach_deadline_windows.rs` (#323), with the same version folder,
 proves that an ordinary session nobody attaches to within five seconds ends,
-while the `CLIMON2_CLI_HOLD` test hook holds `exec` before its client. It is
+while the `CLIMON2_CLI_HOLD` test hook holds `exec` before its client. It
+removes the harness's `CLIMON2_DAEMON_ATTACH_MS`, which gives every other
+test's session five minutes (#1247). It is
 a test binary of its own so that it never runs beside `exec_windows.rs`'s
 kill tests.
 `tests/monitor_windows.rs` drives the monitor on Windows (#327): without
