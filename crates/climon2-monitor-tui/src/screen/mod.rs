@@ -28,7 +28,6 @@ mod editing;
 mod fade;
 mod frame;
 mod growing;
-mod links_slot;
 mod slide;
 mod status;
 mod top;
@@ -36,7 +35,6 @@ mod top;
 use canvas::*;
 pub(crate) use editing::Editing;
 use frame::*;
-use links_slot::LinksSlot;
 use slide::shifted;
 pub(crate) use status::Spot;
 use status::Status;
@@ -613,12 +611,6 @@ impl Screen {
         self.painted = frame;
         self.titled = titling;
         Some(bytes)
-    }
-
-    /// The newest frame drawn, which waits for the host.
-    #[cfg(test)]
-    pub(crate) fn drawn(&self) -> &Buffer {
-        &self.next.as_ref().unwrap().0.buffer
     }
 }
 

@@ -75,7 +75,7 @@ impl Screen {
         below: Rect,
     ) -> Option<HostCursor> {
         if self.desire().is_none() {
-            top_row(buffer, Rect::new(0, 0, self.size.cols, 1), TOO_SMALL);
+            top_row(buffer, TOO_SMALL);
             return None;
         }
         self.status(scene, buffer, below.y);
@@ -131,7 +131,7 @@ impl Screen {
         let status = Status {
             label: NO_SELECTION.to_owned(),
             mode: mode_name(scene.mode),
-            links: LinksSlot::new(
+            links: status::LinksSlot::new(
                 scene.relays,
                 scene.session.as_ref().map(|session| session.id),
                 scene.store_notice,
@@ -572,12 +572,12 @@ pub(super) mod tests {
 
     /// What a host `cols` by 4 receives of `model`'s session in one frame:
     /// whether its keypad is in application mode, and the cursor, under the
-    /// large sessions drawer or the key bindings screen when they are open.
+    /// large sessions drawer, the key bindings screen or the command palette
+    /// when they are open.
     fn received(
         cols: u16,
         model: &Model,
-        large: bool,
-        screen_open: bool,
+        [large, screen_open, palette_open]: [bool; 3],
     ) -> (bool, Option<HostCursor>) {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
@@ -596,7 +596,10 @@ pub(super) mod tests {
         if screen_open {
             bindings.open();
         }
-        let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
+        let mut palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
+        if palette_open {
+            palette.open(climon2_monitor::command::Context::default());
+        }
         let scene = Scene {
             palette: &palette,
             palette_look: crate::command_palette::Look {
@@ -693,8 +696,8 @@ pub(super) mod tests {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let id = links_slot::tests::on(1);
-        let relays = [links_slot::tests::relay(1, "laptop", None)];
+        let id = status::links_slot::tests::on(1);
+        let relays = [status::links_slot::tests::relay(1, "laptop", None)];
         let toasts = Toasts::default();
         let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let bindings = crate::bindings::tests::closed(&layout);
@@ -843,10 +846,12 @@ pub(super) mod tests {
             row: 2,
             style: 0,
         });
-        assert_eq!(received(10, &session, false, false), (true, cursor));
-        assert_eq!(received(10, &session, true, false), (false, None));
-        assert_eq!(received(10, &session, false, true), (false, None));
-        assert_eq!(received(4, &session, false, false), (false, None));
+        assert_eq!(received(10, &session, [false; 3]), (true, cursor));
+        assert_eq!(received(10, &session, [true, false, false]), (false, None));
+        assert_eq!(received(10, &session, [false, true, false]), (false, None));
+        assert_eq!(received(4, &session, [false; 3]), (false, None));
+        // The palette has a cursor of its own.
+        assert!(!received(10, &session, [false, false, true]).0);
     }
 
     /// TRM-01 (pure supplement): synchronized updates. While the session's
@@ -889,6 +894,8 @@ pub(super) mod tests {
             .feed(&mut parser, b"\x1b[?2026h\x1b[2J\x1b[Hne")
             .unwrap();
         assert_eq!(view(&mut screen, &model, &id(), 6), old);
+        // The host shrinks while the update is open.
+        assert_eq!(view(&mut screen, &model, &id(), 5).0, ["ne", ""]);
         let other = SessionAt::local("00000000-0000-4000-8000-000000000002".parse().unwrap());
         let half = (
             vec!["ne".to_owned(), String::new()],

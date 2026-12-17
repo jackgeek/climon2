@@ -1,14 +1,14 @@
 //! The links slot of the status drawer and the status bar (chrome.md, "The
 //! links slot"): which machine the selected session comes from. Pure.
 use super::*;
-use climon2_monitor::{LOCAL, Machine, RelayView, SessionState};
+use climon2_monitor::{LOCAL, Machine, RelayView};
 
 /// What the slot ends with while the store notice holds.
 const NOT_FOLLOWED: &str = " changes not followed";
 
 /// The links slot, while the home remembers a relay.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct LinksSlot {
+pub(in crate::screen) struct LinksSlot {
     /// This machine's mark, then each relay's, in the links dialog's order.
     marks: Vec<Mark>,
     /// What follows the marks, each part after a space: the name of the
@@ -29,7 +29,7 @@ impl LinksSlot {
     /// The slot of a monitor that remembers `relays` and shows the session
     /// `selected`, its store notice holding if `notice`; none without a
     /// relay.
-    pub(super) fn new(
+    pub(in crate::screen) fn new(
         relays: &[RelayView],
         selected: Option<&SessionAt>,
         notice: bool,
@@ -91,9 +91,9 @@ fn down(relay: &RelayView) -> bool {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::super::tests::id;
+pub(in crate::screen) mod tests {
     use super::*;
+    use crate::screen::tests::id;
     use climon2_core::config::tui::{StatusItem, StatusItemKind, Width};
     use climon2_monitor::{Offers, PublicKey};
 
