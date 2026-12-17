@@ -1,0 +1,1123 @@
+"""PROTOTYPE: drawing every screen of the monitor in variant E's look."""
+from . import app as A
+from .keys import show
+from .term import (BOLD, HOST, ITALIC, MUTED, REV, Canvas, bg_sgr, cut, fg_sgr, ink, mix, palette_rgb,
+                   scrollbar, sgr, tail, width, wrap)
+
+# The web view's status pills (prototype/web-view-look-1139, look.css): one
+# shape everywhere; Needs attention the one solid pill; Running a quiet green
+# fill; the rest coloured text. Labels the web view never draws keep the
+# terminal's colour from session-status.md. (colour, kind)
+WEB_STATE = {
+    "Needs attention": ("yellow", "solid"),
+    "Running": ("green", "quiet"),
+    "Idle": ("white", "text"),
+    "Disconnected": ("white", "text"),
+    "Dialling": ("white", "text"),
+    "Pair again": ("white", "text"),
+    "Succeeded": ("green", "text"),
+    "Link lost": ("red", "text"),
+    "Unavailable": ("red", "text"),
+    "Terminating": ("red", "text"),
+    "Acknowledged": ("cyan", "text"),
+    "Starting": ("bright-black", "text"),
+    "Awaiting resources": ("bright-black", "text"),
+    "On hold": ("bright-black", "text"),
+    "Relay full": ("bright-black", "text"),
+    "Removing": ("bright-black", "text"),
+    "Upgrade": ("magenta", "text"),
+    "Linked": ("default", "text"),
+}
+
+
+def state_of(label):
+    if label.startswith("Failed"):
+        return ("red", "text")
+    return WEB_STATE.get(label, ("default", "text"))
+
+
+class Ui:
+    def __init__(self, app, cv):
+        self.app, self.cv = app, cv
+        self.chrome = app.chrome
+        known = HOST["fg"] and HOST["bg"] and not app.notint
+        self.colours = (HOST["fg"], HOST["bg"]) if known else None
+        self.tint = mix(HOST["fg"], HOST["bg"], 0.08) if known else None
+        self.strong = mix(HOST["fg"], HOST["bg"], 0.22) if known else None
+        self.bright = bool(app.hl_bright and self.strong and HOST["truecolor"])
+        self.hits = []
+
+    def hit(self, x, y, w, h, action, layer=0):
+        self.hits.append((x, y, x + w, y + h, action, layer))
+
+    def hl_fill(self):
+        return bg_sgr(self.strong) if self.bright else REV
+
+
+def pill(label):
+    return f" {label} "
+
+
+def pill_sgr(ui, label, bright=False):
+    c, kind = state_of(label)
+    if kind == "solid":
+        rgb = palette_rgb(c)
+        if bright and rgb and ui.colours:
+            return "1;" + fg_sgr(ui.colours[1]) + ";" + bg_sgr(mix(ui.colours[0], rgb, 0.22))
+        return sgr(c, bold=True, inverted=True)
+    if kind == "quiet":
+        rgb = palette_rgb(c)
+        if ui.colours and rgb:
+            quiet = mix(rgb, ui.colours[1], 0.30)
+            if bright:
+                quiet = mix(ui.colours[0], quiet, 0.22)
+            return sgr(c) + ";" + bg_sgr(quiet)
+    if bright:
+        return sgr(c) + ";" + bg_sgr(ui.strong)
+    return sgr(c)
+
+
+def frame_colour(s):
+    return ink(s.color) if s and s.color else "bright-black"
+
+
+# ---------------------------------------------------------------- layout
+def layout(app):
+    W, H = app.size()
+    L = dict(W=W, H=H)
+    L["too_small"] = H < 4 or W < 5
+    L["band"] = not app.hidden_all
+    L["top"] = 1 if L["band"] else 0
+    show_drawer = app.drawer == "small" and not app.hidden_all
+    dw = max(12, min(W - 10, app.dwidth)) if show_drawer else 0
+    if show_drawer and W - 10 < 12:
+        dw = max(8, W - 10)
+    L["dw"] = dw
+    L["frame"] = app.chrome and H >= 8 and not app.hidden_all
+    ann_h = 0
+    if app.ann:
+        compact = H < 16 or W - dw < 60
+        ann_h = 4 if compact else 6
+        if app.ann["msg"]:
+            ann_h += 1
+        ann_h = min(ann_h, max(1, H - L["top"] - 1))
+        L["compact"] = compact
+    L["ann_h"] = ann_h
+    if L["frame"]:
+        bottom = H - ann_h - 1
+        L["fbottom"] = bottom
+        L["session"] = (dw + 2, L["top"] + 2, W - dw - 4, max(0, bottom - L["top"] - 3))
+    else:
+        L["session"] = (dw, L["top"], W - dw, max(0, H - ann_h - L["top"]))
+    L["viewport"] = (dw, L["top"], W - dw, H - L["top"])
+    return L
+
+
+# ---------------------------------------------------------------- the band: heading and header
+def links_slot(app, s):
+    """#1139 item 26: this machine, then one mark per relay; the filled mark is
+    where the selected session comes from; red when its link is down; then
+    the relay's name, or local."""
+    if not app.relays:
+        return []
+    m = s.machine if s else None
+    parts = [("○" if m else "●", "")]
+    for r in app.relays.values():
+        down = r.state not in ("Linked", "Disconnected")
+        parts.append(("●" if r.name == m else "○", sgr("red") if down else ""))
+    parts.append((" " + (m or "local"), ""))
+    return parts
+
+
+def band(ui, L):
+    app, cv = ui.app, ui.cv
+    W = L["W"]
+    s = app.cur()
+    dw = L["dw"]
+    cv.fill(0, 0, W, 1)
+    if dw:
+        cv.put(1, 0, "c2", BOLD)
+        cv.put(dw - 4, 0, "⌕", "")
+        cv.put(dw - 2, 0, "≪", "")
+        ui.hit(dw - 5, 0, 3, 1, ("large",))
+        ui.hit(dw - 2, 0, 2, 1, ("collapse",))
+        hx = dw + 1
+    else:
+        hx = 1
+    hint = app.palette_hint() if app.key_hints and not app.ann else ""
+    slot = links_slot(app, s)
+    if not s:
+        cv.put(hx, 0, cut("No session selected", W - hx - 2), "")
+        finish_band(ui, L)
+        return
+    # the bar's list: label, status, control, key mode, error, links, hint;
+    # when the row cannot fit them, items drop from the end first
+    st = app.status(s)
+    items = [("status", [(pill(st), pill_sgr(ui, st))])]
+    ctl = app.control_text(s)
+    if ctl:
+        items.append(("control", [(ctl, "")]))
+    items.append(("mode", [("Direct" if app.mode == "direct" else "Prefixed", "")]))
+    if app.notice:
+        items.append(("error", [(app.notice[0], sgr("yellow"))]))
+    if slot:
+        items.append(("links", slot))
+    if hint:
+        items.append(("hint", [(hint, "")]))
+    lab = s.label()
+    room = W - 1 - hx
+
+    def need(its):
+        return width(lab) + sum(sum(width(t) for t, _ in parts) + 2 for _, parts in its)
+    # E's band shows the mockup's hint before the links slot: the links slot
+    # goes first, then the error, then from the end
+    for drop in ("links", "error"):
+        if need(items) > room:
+            items = [it for it in items if it[0] != drop]
+    while items and need(items) > room:
+        items.pop()
+    x = hx
+    lab_t = cut(lab, max(1, room - sum(sum(width(t) for t, _ in p) + 2 for _, p in items)))
+    ui.hit(x, 0, width(lab_t), 1, ("annotate",))
+    x = cv.put(x, 0, lab_t, sgr(ink(s.color), bold=True)) + 2
+    right_items = [it for it in items if it[0] in ("links", "hint")]
+    for name, parts in items:
+        if name in ("links", "hint"):
+            continue
+        for t, stl in parts:
+            x = cv.put(x, 0, t, stl)
+        x += 2
+    rx = W - 1
+    for name, parts in reversed(right_items):
+        w_ = sum(width(t) for t, _ in parts)
+        rx -= w_
+        ui.hit(rx, 0, w_, 1, ("links",) if name == "links" else ("palette",))
+        xx = rx
+        for t, stl in parts:
+            xx = cv.put(xx, 0, t, stl)
+        rx -= 3
+    finish_band(ui, L)
+
+
+def finish_band(ui, L):
+    if not ui.chrome or not L["frame"]:
+        if ui.tint:
+            ui.cv.under(0, 0, L["W"], 1, ui.tint)
+        elif not ui.chrome:
+            ui.cv.add(0, 0, L["W"], 1, REV)
+
+
+# ---------------------------------------------------------------- the session
+def session_frame(ui, L, colour):
+    cv = ui.cv
+    dw, W, top, bottom = L["dw"], L["W"], L["top"], L["fbottom"]
+    fc = sgr(colour)
+    cv.put(dw, top, "▄" * (W - dw), fc)
+    cv.put(dw, bottom, "▀" * (W - dw), fc)
+    for yy in range(top + 1, bottom):
+        cv.put(dw, yy, "█", fc)
+        cv.put(W - 1, yy, "█", fc)
+
+
+def centred(cv, x, y, w, h, lines):
+    y0 = y + max(0, (h - len(lines)) // 2)
+    for i, (t, st) in enumerate(lines):
+        t = cut(t, w)
+        cv.put(x + max(0, (w - width(t)) // 2), y0 + i, t, st)
+
+
+def banner(cv, x, y, w, text, style=REV):
+    t = cut(" " + text + " ", w)
+    cv.put(x + max(0, (w - width(t)) // 2), y, t, style)
+
+
+def session_body(ui, L):
+    app, cv = ui.app, ui.cv
+    sx, sy, sw, sh = L["session"]
+    s = app.cur()
+    if sw <= 0 or sh <= 0:
+        return
+    ui.hit(sx, sy, sw, sh, ("session",))
+    if not app.sessions:
+        centred(cv, sx, sy, sw, sh, [("No sessions to show.", "")])
+        return
+    if not s:
+        centred(cv, sx, sy, sw, sh, [("No session selected.", "")])
+        return
+    if s.acquiring:
+        return  # acquiring shows nothing
+    if s.kind == "toolarge":
+        centred(cv, sx, sy, sw, sh, [("This session's screen is too large to show here.", ""),
+                                     ("It can still be used from a terminal.", "")])
+        return
+    if s.kind == "waiting":
+        centred(cv, sx, sy, sw, sh, [("No terminal content is available.", "")])
+        return
+    if s.kind == "shell" and s.ctl != "here":
+        text = "This session is being viewed elsewhere." if s.viewed_elsewhere else \
+            "This session is not controlled here."
+        centred(cv, sx, sy, sw, sh, [(text, "")])
+        return
+    lines = s.lines
+    total = len(lines)
+    end = total - s.scroll
+    start = max(0, end - sh)
+    shown = lines[start:end]
+    for i, line in enumerate(shown):
+        x = sx
+        for t, st in line:
+            t = cut(t, sx + sw - x) if width(t) > sx + sw - x else t
+            x = cv.put(x, sy + i, t, st)
+        if s.takes_input() and start + i == total - 1 and not s.scroll:
+            x = cv.put(x, sy + i, tail(s.input, max(0, sx + sw - x - 1)), "")
+            if x < sx + sw:
+                cv.put(x, sy + i, " ", REV)  # the cursor
+    # banners: read-only history, and the cut at the top of the history
+    if s.gone:
+        banner(cv, sx, sy, sw, "Session no longer exists")
+    elif s.kind == "down":
+        r = app.relays.get(s.machine)
+        if r and r.state in ("Disconnected", "Pair again"):
+            banner(cv, sx, sy, sw, "Not reconnecting: %s: %s · Read-only history" % (r.name, r.reason or "disconnected here"))
+        else:
+            banner(cv, sx, sy, sw, "Reconnecting... · Read-only history")
+    elif s.kind == "final":
+        banner(cv, sx, sy, sw, "The session has ended: read-only history")
+    elif s.machine and app.status(s) == "Link lost":
+        banner(cv, sx, sy, sw, "Reconnecting... · Read-only history")
+    if s.cut and start == 0 and total > sh:
+        banner(cv, sx, sy, sw, "Older history is not shown")
+    if s.scroll:
+        scrollbar(cv, sx + sw - 1 + (1 if L["frame"] else 0), sy, sh, total, sh, start)
+
+
+# ---------------------------------------------------------------- the small drawer (variant E)
+def drawer(ui, L):
+    """Three lines a row on a four-line pitch, a rule between rows, the
+    selected row framed in its colour like a tab joined to the session's
+    frame, the highlight only while the drawer has the keys."""
+    app, cv = ui.app, ui.cv
+    dw = L["dw"]
+    top, bottom = L["top"] + 1, L["H"]
+    pitch = 4
+    scroll = app.dscroll
+    cv.fill(0, L["top"], dw, L["H"] - L["top"])
+    cv.put(0, top - 1, "─" * dw, MUTED)
+    for n, s in enumerate(app.sessions):
+        y = top + n * pitch - scroll
+        if top <= y + 3 < bottom:
+            cv.put(0, y + 3, "─" * dw, MUTED)
+    focused = app.focus == "drawer" and not app.modal()
+    for n, s in enumerate(app.sessions):
+        y = top + n * pitch - scroll
+        if y + 3 < top or y >= bottom:
+            continue
+        ui.hit(0, max(top, y), dw - 1, min(3, bottom - y), ("row", s.sid))
+        sel = s.sid == app.sel
+        hl = focused and s.sid == app.hi
+        left, right = (2, dw - 3) if sel else (1, dw - 2)
+        tw = right - left + 1
+        fill = None
+        if hl:
+            fill = ui.hl_fill()
+            for k in range(3):
+                if top <= y + k < bottom:
+                    cv.put(1, y + k, " " * (dw - 2), fill)
+        hx = (";" + fill) if fill else ""
+        st = app.status(s)
+        lab = pill(st)
+        lw = width(lab)
+        first = s.name or s.title
+        first_style = sgr(ink(s.color) if app.name_colour else "default", bold=True)
+        if top <= y < bottom:
+            cv.put(left, y, cut(first, tw - lw - 1), first_style + hx)
+            cv.put(right - lw + 1, y, lab, pill_sgr(ui, st, bright=bool(fill) and fill != REV))
+        if top <= y + 2 < bottom:
+            machine = s.machine or ""
+            title = s.title if s.name else ""
+            if machine:
+                m = cut(machine, max(4, tw - (width(title) + 1 if title else 0)))
+                cv.put(right - width(m) + 1, y + 2, m, sgr("bright-black") + hx)
+                title = cut(title, tw - width(m) - 1) if title else ""
+            else:
+                title = cut(title, tw)
+            if title:
+                cv.put(left, y + 2, title, sgr("default", bold=sel) + hx)
+        if sel:
+            fc = sgr(frame_colour(s))
+            if top - 1 <= y - 1 < bottom:
+                cv.put(0, y - 1, "▄" * dw, fc)
+            if top <= y + 3 < bottom:
+                cv.put(0, y + 3, "▀" * dw, fc)
+            for k in range(3):
+                if top <= y + k < bottom:
+                    cv.put(0, y + k, "█", fc)
+                    cv.put(dw - 1, y + k, "█", fc)
+            if top <= y + 1 < bottom:
+                cv.put(1, y + 1, "▶", fc + hx)
+                cv.put(dw - 2, y + 1, "◀", fc + hx)
+    ui.hit(dw - 1, L["top"], 2, L["H"] - L["top"], ("border",), layer=0)
+    if not ui.chrome or not L["frame"]:
+        if ui.tint:
+            cv.under(0, top - 1, dw, bottom - top + 1, ui.tint)
+        else:
+            for yy in range(top - 1, bottom):
+                if cv.cells[yy][dw - 1][0] == " ":
+                    cv.put(dw - 1, yy, "│", MUTED)
+
+
+# ---------------------------------------------------------------- panels (E style)
+def panel(ui, x, y, w, h, title, colour, layer=1):
+    """A modal panel: E's half-block frame in the selected session's colour,
+    with chrome on; with chrome off no frame, on the drawer tint."""
+    cv = ui.cv
+    cv.fill(x, y, w, h)
+    ui.hit(x, y, w, h, ("inside",), layer)
+    if ui.chrome:
+        fc = sgr(colour)
+        cv.put(x, y, "▄" * w, fc)
+        cv.put(x, y + h - 1, "▀" * w, fc)
+        for yy in range(y + 1, y + h - 1):
+            cv.put(x, yy, "█", fc)
+            cv.put(x + w - 1, yy, "█", fc)
+        ix, iy, iw, ih = x + 2, y + 1, w - 4, h - 2
+    else:
+        ix, iy, iw, ih = x + 1, y, w - 2, h
+    if title:
+        cv.put(ix, iy, cut(title, iw), BOLD)
+        iy, ih = iy + 1, ih - 1
+    return ix, iy, iw, ih
+
+
+def finish_panel(ui, x, y, w, h):
+    if ui.chrome:
+        return
+    if ui.tint:
+        ui.cv.under(x, y, w, h, ui.tint)
+    else:
+        ui.cv.put(x, y + h - 1, "─" * w, MUTED)
+
+
+def rule(ui, x, y, w):
+    ui.cv.put(x, y, "─" * w, MUTED)
+
+
+def field(cv, x, y, w, text, cur=None, focused=False, style="", mask=False):
+    """A one-line field: [ text ] with the cursor shown while focused."""
+    br = BOLD if focused else MUTED
+    cv.put(x, y, "[ ", br)
+    cv.put(x + w - 2, y, " ]", br)
+    inner = w - 4
+    shown = "•" * len(text) if mask else text
+    if cur is None:
+        cur = len(shown)
+    before = tail(shown[:cur], max(0, inner - 1))
+    after = shown[cur:]
+    xx = cv.put(x + 2, y, before, style)
+    if focused:
+        ch = after[:1] or " "
+        cv.put(xx, y, ch, REV)
+        xx += width(ch)
+        after = after[1:]
+    room = x + 2 + inner - xx
+    if room > 0:
+        cv.put(xx, y, cut(after, room), style)
+
+
+def placeholder(cv, x, y, text):
+    cv.put(x, y, text, ITALIC)
+
+
+# ---------------------------------------------------------------- the large drawer
+def large(ui, L):
+    app, cv = ui.app, ui.cv
+    W, H = L["W"], L["H"]
+    top = L["top"]
+    lw = max(L["dw"], W * 80 // 100, min(W, 40))
+    s = app.cur()
+    x, y, w, h = 0, top, min(W, lw), H - top
+    ix, iy, iw, ih = panel(ui, x, y, w, h, "Sessions", frame_colour(s), layer=2)
+    Lg = app.large
+    cv.put(ix, iy, "Search ", "")
+    if Lg["q"]:
+        field(cv, ix + 7, iy, iw - 7, Lg["q"], Lg["cur"], True)
+    else:
+        cv.put(ix + 7, iy, "[ ", BOLD)
+        cv.put(ix + 9, iy, " ", REV)
+        placeholder(cv, ix + 10, iy, "Type to search sessions")
+        cv.put(ix + iw - 2, iy, " ]", BOLD)
+    rule(ui, ix - (1 if ui.chrome else 0), iy + 1, iw + (2 if ui.chrome else 0))
+    rows = app.large_rows()
+    list_y = iy + 2
+    list_h = ih - 4  # rule above the strip, the strip
+    split = iw >= 60
+    lw_list = iw - max(24, iw * 30 // 100) if split else iw
+    # columns: name, title, machine (while a relay is remembered), status at the right
+    machw = (max([width(r.machine or "") for r in rows] + [5]) + 2) if app.relays else 0
+    statw = max([width(pill(app.status(r))) for r in rows] + [8])
+    namew = min(13, max([width(r.name or "") for r in rows] + [4]) + 2)
+    machw = min(machw, 11)
+    titlew = lw_list - 2 - namew - machw - statw - 1
+    if titlew < 10 and machw:
+        machw = 0
+        titlew = lw_list - 2 - namew - statw - 1
+    merged = titlew < 10  # too narrow for a name column: name • title in one
+    if merged:
+        namew = 0
+        titlew = lw_list - 2 - statw - 1
+    ids = [r.sid for r in rows]
+    hi = Lg["hi"]
+    if hi in ids and Lg.get("seen") != (hi, Lg["q"]):
+        Lg["seen"] = (hi, Lg["q"])
+        i = ids.index(hi)
+        if i < Lg["scroll"]:
+            Lg["scroll"] = i
+        if i >= Lg["scroll"] + list_h:
+            Lg["scroll"] = i - list_h + 1
+    Lg["scroll"] = max(0, min(Lg["scroll"], max(0, len(rows) - list_h)))
+    Lg["list_h"] = list_h
+    for n, r in enumerate(rows[Lg["scroll"]:Lg["scroll"] + list_h]):
+        yy = list_y + n
+        h_ = r.sid == hi
+        fill = ui.hl_fill() if h_ else None
+        hx = (";" + fill) if fill else ""
+        if fill:
+            cv.put(ix, yy, " " * lw_list, fill)
+        ui.hit(ix, yy, lw_list, 1, ("lrow", r.sid), layer=2)
+        if r.sid == app.sel:
+            cv.put(ix, yy, "▶", sgr(frame_colour(r)) + hx)
+        xx = ix + 2
+        nst = sgr(ink(r.color) if app.name_colour else "default", bold=True) + hx
+        if merged:
+            if r.name:
+                e = cv.put(xx, yy, cut(r.name, titlew), nst)
+                cv.put(e, yy, cut(" • " + r.title, max(0, xx + titlew - e)), sgr("default", bold=r.sid == app.sel) + hx)
+            else:
+                cv.put(xx, yy, cut(r.title, titlew), sgr("default", bold=r.sid == app.sel) + hx)
+        else:
+            if r.name:
+                cv.put(xx, yy, cut(r.name, namew - 1), nst)
+            cv.put(xx + namew, yy, cut(r.title, titlew), sgr("default", bold=r.sid == app.sel) + hx)
+        if machw:
+            cv.put(xx + namew + titlew + 1, yy, cut(r.machine or "", machw - 1), sgr("bright-black") + hx)
+        st = app.status(r)
+        cv.put(ix + lw_list - width(pill(st)), yy, pill(st), pill_sgr(ui, st, bright=bool(fill) and fill != REV))
+    if not rows:
+        placeholder(cv, ix + 2, list_y, "No session matches")
+    if len(rows) > list_h:
+        scrollbar(cv, ix + lw_list, list_y, list_h, len(rows), list_h, Lg["scroll"])
+    if split:
+        dx = ix + lw_list + 1
+        for yy in range(list_y, list_y + list_h):
+            cv.put(dx, yy, "│", MUTED)
+        cv.put(dx, iy + 1, "┬", MUTED)
+        cv.put(dx, list_y + list_h, "┴", MUTED)
+        px, pw = dx + 2, iw - lw_list - 3
+        t = app.by(hi)
+        if t:
+            if t.name:
+                cv.put(px, list_y, cut(t.name, pw), sgr(ink(t.color), bold=True))
+            else:
+                cv.put(px, list_y, "Unnamed", ITALIC)
+            if not t.annotations:
+                for k, ln in enumerate(wrap("This session's daemon cannot store a name, colour or note.", pw)):
+                    cv.put(px, list_y + 2 + k, ln, "")
+            elif t.note:
+                lines = wrap(t.note, pw)
+                room = list_h - 2
+                for k, ln in enumerate(lines[:room]):
+                    last = k == room - 1 and len(lines) > room
+                    cv.put(px, list_y + 2 + k, cut(ln + ("…" if last else ""), pw), "")
+            else:
+                cv.put(px, list_y + 2, "No note", ITALIC)
+    # the links strip, last
+    rule(ui, ix - (1 if ui.chrome else 0), list_y + list_h, iw + (2 if ui.chrome else 0))
+    if split:
+        cv.put(ix + lw_list + 1, list_y + list_h, "┴", MUTED)
+    xx = ix
+    sy = list_y + list_h + 1
+    if app.relays:
+        xx = cv.put(xx, sy, "Links ", BOLD)
+        for r in app.relays.values():
+            xx = cv.put(xx, sy, r.name + " ", "")
+            xx = cv.put(xx, sy, r.state, pill_sgr(ui, r.state) if r.state != "Linked" else "")
+            if r.state not in ("Linked",) and r.reason:
+                xx = cv.put(xx, sy, cut(": %s, %s" % (r.reason, r.next) if r.next else ": " + r.reason,
+                                        max(0, ix + iw - xx)), "")
+            xx += 3
+    finish_panel(ui, x, y, w, h)
+
+
+# ---------------------------------------------------------------- annotations editor (E, under the session)
+def annotations(ui, L):
+    app, cv = ui.app, ui.cv
+    a = app.ann
+    s = app.by(a["sid"])
+    W, H = L["W"], L["H"]
+    dw = L["dw"] if L["W"] - L["dw"] >= 40 else 0  # narrow: the editor takes the full width
+    ah = L["ann_h"]
+    y = H - ah
+    x = dw + 2
+    w = W - dw - 2
+    cv.fill(dw, y, W - dw, ah)
+    ui.hit(dw, y, W - dw, ah, ("inside",), layer=2)
+    colour = a["colour"]
+    name_style = sgr(ink(colour), bold=True)
+    f = a["field"]
+    ro = bool(a["ro"])
+    changed = app.ann_value(f) != a["at_focus"]
+    keep = []
+    if not L.get("compact"):
+        cv.put(x, y, "Annotations", BOLD)
+        cv.put(x + 13, y, cut(s.label() if s else "", w - 13 - 22), sgr(ink(colour), bold=True))
+        if changed and not ro:
+            hint = "Ctrl+R: Revert field"
+            cv.put(W - 2 - width(hint), y, hint, "")
+        nx = x + 21
+        cv.put(x, y + 1, "Name", BOLD if f == 0 else "")
+        cv.put(nx, y + 1, "Note", BOLD if f == 2 else "")
+        field(cv, x, y + 2, 20, a["name"], a["name_cur"], f == 0 and not ro, name_style)
+        ui.hit(x, y + 2, 20, 1, ("afield", 0), layer=2)
+        keep.append((x, y + 2, 20, 1) if f == 0 else None)
+        cv.put(x, y + 3, "Colour", BOLD if f == 1 else "")
+        cname = "none" if not colour else colour.replace("-", " ")
+        cv.put(x + 20 - width(cname), y + 3, cname, "")
+        picker(ui, x, y + 4, a, f == 1 and not ro)
+        note_rows = 4
+        nw = W - 1 - nx  # the scroll bar takes the last cell
+        note_box(ui, nx, y + 2, nw, note_rows, a, f == 2 and not ro)
+        msg_y = y + 6
+    else:
+        # a small host: one row each, labels inline, the note one line
+        cv.put(x, y, "Name", BOLD if f == 0 else "")
+        fw = max(8, min(22, w - 9))
+        field(cv, x + 7, y, fw, a["name"], a["name_cur"], f == 0 and not ro, name_style)
+        ui.hit(x + 7, y, fw, 1, ("afield", 0), layer=2)
+        cname = "none" if not colour else colour.replace("-", " ")
+        if x + 7 + fw + 2 + width(cname) < W:
+            cv.put(x + 7 + fw + 2, y, cname, "")
+        cv.put(x, y + 1, "Colour", BOLD if f == 1 else "")
+        picker(ui, x + 6, y + 1, a, f == 1 and not ro)
+        cv.put(x, y + 3, "Note", BOLD if f == 2 else "")
+        note_box(ui, x + 7, y + 3, max(6, W - 1 - x - 7), 1, a, f == 2 and not ro)
+        msg_y = y + 4
+    if a["msg"] and msg_y < H:
+        style = sgr("yellow") if not a["ro"] else ""
+        cv.put(x, msg_y, cut(a["msg"], w - 2), style)
+    if not ui.chrome or not L["frame"]:
+        if ui.tint:
+            cv.under(dw, y, W - dw, ah, ui.tint)
+        else:
+            cv.put(dw, y - 1, "─" * (W - dw), MUTED)
+
+
+def picker(ui, x, y, a, focused):
+    cv = ui.cv
+    for k, c in enumerate(A.PICK_ROW1):
+        px = x + 1 + 2 * k
+        cv.put(px, y, "∅" if c is None else "█", "" if c is None else sgr(c))
+        ui.hit(px, y, 1, 1, ("colour", c), layer=2)
+        if c == a["colour"]:
+            br = BOLD if focused else ""
+            cv.put(px - 1, y, "[", br)
+            cv.put(px + 1, y, "]", br)
+    for k, c in enumerate(A.PICK_ROW2[1:]):
+        px = x + 3 + 2 * k
+        cv.put(px, y + 1, "█", sgr(c))
+        ui.hit(px, y + 1, 1, 1, ("colour", c), layer=2)
+        if c == a["colour"]:
+            br = BOLD if focused else ""
+            cv.put(px - 1, y + 1, "[", br)
+            cv.put(px + 1, y + 1, "]", br)
+    ui.hit(x, y, 18, 2, ("afield", 1), layer=1)
+
+
+def note_box(ui, nx, y, nw, rows, a, focused):
+    cv = ui.cv
+    app = ui.app
+    inner = nw - 4
+    lines = []
+    for para in a["note"].split("\n"):
+        lines.append(para)
+    _, (cl, cc) = app.ann_lines()
+    sc = a["note_scroll"]
+    if focused:
+        if cl < sc:
+            sc = cl
+        if cl >= sc + rows:
+            sc = cl - rows + 1
+    sc = max(0, min(sc, max(0, len(lines) - rows)))
+    a["note_scroll"] = sc
+    ui.hit(nx, y, nw, rows, ("afield", 2), layer=2)
+    br = BOLD if focused else MUTED
+    for k in range(rows):
+        li = sc + k
+        cv.put(nx, y + k, "[ ", br)
+        cv.put(nx + nw - 2, y + k, " ]", br)
+        if li < len(lines):
+            text = lines[li]
+            if focused and li == cl:
+                before = tail(text[:cc], max(0, inner - 1))
+                xx = cv.put(nx + 2, y + k, before, "")
+                ch = text[cc:cc + 1] or " "
+                cv.put(xx, y + k, ch, REV)
+                cv.put(xx + width(ch), y + k, cut(text[cc + 1:], max(0, nx + 2 + inner - xx - width(ch))), "")
+            else:
+                cv.put(nx + 2, y + k, cut(text, inner), "")
+    scrollbar(cv, nx + nw, y, rows, max(len(lines), rows), rows, sc)
+
+
+# ---------------------------------------------------------------- the command palette
+def palette(ui, L):
+    app, cv = ui.app, ui.cv
+    W, H = L["W"], L["H"]
+    P = app.palette
+    ents = app.palette_entries()
+    n = min(12, len(ents))
+    w = max(30, W * 60 // 100)
+    w = min(w, W)
+    h = n + 4 + (2 if ui.chrome else 0)
+    h = min(h, H - L["top"])
+    x = (W - w) // 2
+    y = L["top"]
+    s = app.cur()
+    ix, iy, iw, ih = panel(ui, x, y, w, h, "Commands", frame_colour(s), layer=3)
+    field(cv, ix, iy, iw, P["q"], P["cur"], True) if P["q"] else (
+        cv.put(ix, iy, "[ ", BOLD), cv.put(ix + 2, iy, " ", REV), placeholder(cv, ix + 3, iy, "Type a command"),
+        cv.put(ix + iw - 2, iy, " ]", BOLD))
+    ui.keep = (ix, iy, iw, 1)
+    rule(ui, ix - (1 if ui.chrome else 0), iy + 1, iw + (2 if ui.chrome else 0))
+    list_h = ih - 2
+    hi = P["hi"]
+    if hi < P.get("scroll", 0):
+        P["scroll"] = hi
+    if hi >= P.get("scroll", 0) + list_h:
+        P["scroll"] = hi - list_h + 1
+    sc = P.get("scroll", 0)
+    bar = len(ents) > list_h
+    lw = iw - (1 if bar else 0)
+    for k, (cid, name, idx, _) in enumerate(ents[sc:sc + list_h]):
+        yy = iy + 2 + k
+        why = app.unavailable(cid)
+        hl = sc + k == hi
+        fill = ui.hl_fill() if hl else None
+        hx = (";" + fill) if fill else ""
+        if fill:
+            cv.put(ix, yy, " " * lw, fill)
+        ui.hit(ix, yy, lw, 1, ("pentry", sc + k), layer=3)
+        base = ITALIC if why else ""
+        right = why or app.keys_of(cid)
+        nmax = lw - width(right) - 2
+        for i, ch in enumerate(cut(name, nmax)):
+            st = (sgr("yellow", bold=True) if i in idx else base) if not why else base
+            cv.put(ix + i, yy, ch, (st + hx) if st else (fill or ""))
+        cv.put(ix + lw - width(right), yy, right, (base + hx) if base else (fill or ""))
+    if not ents:
+        placeholder(cv, ix, iy + 2, "No command matches")
+    if bar:
+        scrollbar(cv, ix + iw - 1, iy + 2, list_h, len(ents), list_h, sc)
+    finish_panel(ui, x, y, w, h)
+
+
+# ---------------------------------------------------------------- key bindings screen
+def keys_screen(ui, L):
+    app, cv = ui.app, ui.cv
+    W, H = L["W"], L["H"]
+    K = app.keys
+    rows = app.key_rows()
+    w = min(W, max(40, W * 80 // 100))
+    h = min(len(rows) + 6 + (2 if ui.chrome else 0), H - L["top"] - (0 if H < 10 else 1))
+    x = (W - w) // 2
+    y = L["top"]
+    ix, iy, iw, ih = panel(ui, x, y, w, h, "Key bindings", frame_colour(app.cur()), layer=2)
+    cv.put(ix, iy, "Legacy keys    Prefix: %s" % show(A.PREFIX), "")
+    c1 = max(width(app.name_of(c[0])) for c in A.COMMANDS) + 2
+    src = 9
+    c2 = (iw - 1 - c1 - src) // 2
+    c3 = iw - 1 - c1 - src - c2
+    cv.put(ix, iy + 1, "Command".ljust(c1) + "Direct".ljust(c2) + "Prefixed".ljust(c3) + "Source", BOLD)
+    list_y, list_h = iy + 2, ih - 3
+    sel = app.key_sel()
+    flat = [i for i, r in enumerate(rows) if r[1] == sel][0]
+    sc = K["scroll"]
+    if flat < sc:
+        sc = max(0, flat - 1)
+    if flat >= sc + list_h:
+        sc = flat - list_h + 1
+    K["scroll"] = sc
+    lw = iw - 1
+    for k, (head, cid) in enumerate(rows[sc:sc + list_h]):
+        yy = list_y + k
+        if head:
+            cv.put(ix, yy, head, BOLD)
+            continue
+        hl = cid == sel
+        fill = ui.hl_fill() if hl else None
+        if fill:
+            cv.put(ix, yy, " " * lw, fill)
+        d = ", ".join(spell_mode(app, b, "direct") for b in app.bindings[cid][:2]) or "-"
+        p = ", ".join(spell_mode(app, b, "prefixed") for b in app.bindings[cid][:2]) or "-"
+        mark = " ⁺" if any(b in ("alt+down", "alt+up") for b in app.bindings[cid]) else ""
+        line = app.name_of(cid).ljust(c1) + cut(d + mark, c2 - 1).ljust(c2) + cut(p, c3 - 1).ljust(c3) + app.source(cid)
+        cv.put(ix, yy, cut(line, lw), fill or "")
+    scrollbar(cv, ix + iw - 1, list_y, list_h, len(rows), list_h, sc)
+    by = iy + ih - 1
+    if K["capture"]:
+        text = "Press the new key for %s · Esc cancels" % app.name_of(sel)
+        if K["msg"]:
+            text = K["msg"] + " · press another key"
+        cv.put(ix, by, cut(text, iw), sgr("yellow", bold=True))
+        ui.keep = (ix, by, iw, 1)
+    elif K["msg"]:
+        cv.put(ix, by, cut(K["msg"], iw), sgr("yellow"))
+    else:
+        alt = any(b.startswith("alt+") for b in app.bindings[sel])
+        text = ("⁺ Alt with an arrow: may not work on macOS unless Option sends Alt   " if alt else "") + \
+            "Enter: change   Delete: remove   R: reset   Shift+R: reset all"
+        full = ", ".join(app.spell(b) for b in app.bindings[sel])
+        cv.put(ix, by, cut(full + "   " + text if full else text, iw), "")
+    finish_panel(ui, x, y, w, h)
+
+
+def spell_mode(app, b, mode):
+    was = app.mode
+    app.mode = mode
+    try:
+        return app.spell(b)
+    finally:
+        app.mode = was
+
+
+# ---------------------------------------------------------------- links dialog
+def links_dialog(ui, L):
+    app, cv = ui.app, ui.cv
+    W, H = L["W"], L["H"]
+    Lk = app.links
+    rs = app.relay_list()
+    w = min(W, max(40, W * 80 // 100))
+    x = (W - w) // 2
+    y = L["top"]
+    F = Lk["form"]
+    if F:
+        body = len(F["fields"]) * 2 + 3 + (2 if F["kind"] == "name" else 0)
+    else:
+        body = max(1, len(rs)) + 1 + 2 + 1 + (1 if Lk["msg"] else 0) + (2 if app.key_hints else 0)
+    h = min(body + 1 + (2 if ui.chrome else 0), H - L["top"] - (0 if H < 10 else 1))
+    ix, iy, iw, ih = panel(ui, x, y, w, h, "Links", frame_colour(app.cur()), layer=2)
+    if F:
+        return links_form(ui, L, F, ix, iy, iw, ih, x, y, w, h)
+    cols = [("NAME", 12), ("STATE", 13), ("VERSION", 10), ("ADDRESS", 22), ("LAST LINKED", 12)]
+    xx = ix
+    for t, cw_ in cols:
+        cv.put(xx, iy, t, BOLD)
+        xx += cw_
+    table_h = max(1, ih - 4 - (1 if Lk["msg"] else 0) - (2 if app.key_hints else 0))
+    if not rs:
+        for k, ln in enumerate(wrap("A relay offers another machine's sessions here. To pair one, run c2 relay "
+                                    "on the other machine and press p there for a PIN, then press P here.", iw)[:table_h]):
+            cv.put(ix, iy + 1 + k, ln, "")
+    sc = Lk["scroll"]
+    if Lk["hi"] < sc:
+        sc = Lk["hi"]
+    if Lk["hi"] >= sc + table_h:
+        sc = Lk["hi"] - table_h + 1
+    Lk["scroll"] = sc
+    lw = iw - (1 if len(rs) > table_h else 0)
+    for k, r in enumerate(rs[sc:sc + table_h]):
+        yy = iy + 1 + k
+        hl = sc + k == Lk["hi"]
+        fill = ui.hl_fill() if hl else None
+        hx = (";" + fill) if fill else ""
+        if fill:
+            cv.put(ix, yy, " " * lw, fill)
+        ui.hit(ix, yy, lw, 1, ("relay", sc + k), layer=2)
+        xx = ix
+        vals = [r.name, None, r.version, r.addr, r.last]
+        for (t, cw_), v in zip(cols, vals):
+            if v is None:
+                st = (pill_sgr(ui, r.state, bright=bool(fill) and fill != REV) if r.state != "Linked"
+                      else (fill or ""))
+                cv.put(xx, yy, cut(r.state, cw_ - 1), st)
+            else:
+                cv.put(xx, yy, cut(v, cw_ - 1), fill or "")
+            xx += cw_
+    if len(rs) > table_h:
+        scrollbar(cv, ix + iw - 1, iy + 1, table_h, len(rs), table_h, sc)
+    yy = iy + 1 + table_h
+    rule(ui, ix - (1 if ui.chrome else 0), yy, iw + (2 if ui.chrome else 0))
+    r = app.relay_hi()
+    if r:
+        detail = "Fingerprint %s · paired %s" % (r.fp, r.paired)
+        if r.state not in ("Linked",) and r.reason:
+            detail += " · %s: %s" % (r.state, r.reason) + (", " + r.next if r.next else "")
+        cv.put(ix, yy + 1, cut(detail, iw), "")
+    yy += 2
+    if Lk["msg"]:
+        cv.put(ix, yy, cut(Lk["msg"], iw), sgr("yellow"))
+        yy += 1
+    if app.key_hints:
+        rule(ui, ix - (1 if ui.chrome else 0), yy, iw + (2 if ui.chrome else 0))
+        bar = []
+        for cid, word in (("links.pair", "Pair again" if r and r.state == "Pair again" else "Pair"),
+                          ("links.disconnect", "Disconnect"), ("links.reconnect", "Reconnect"),
+                          ("links.edit", "Edit"), ("links.forget", "Forget")):
+            if not app.unavailable(cid):
+                key = app.bindings[cid][0].split(" ", 1)[1] if app.bindings[cid] else ""
+                bar.append(("Del" if key == "delete" else key.upper()) + " " + word)
+        bar.append("Esc Close")
+        cv.put(ix, yy + 1, cut("  ".join(bar), iw), "")
+    finish_panel(ui, x, y, w, h)
+
+
+def links_form(ui, L, F, ix, iy, iw, ih, x, y, w, h):
+    cv = ui.cv
+    title = {"pair": "Pair again with %s" % F.get("relay") if F.get("again") else "Pair a relay",
+             "edit": "Edit %s" % F.get("relay"), "name": "Name the new relay"}[F["kind"]]
+    cv.put(ix, iy, title, BOLD)
+    yy = iy + 1
+    if F["kind"] == "name":
+        cv.put(ix, yy, "Compare with the relay's screen: fingerprint %s" % F["fp"], "")
+        yy += 2
+    for i, (lab, val) in enumerate(F["fields"]):
+        focused = i == F["focus"] and not F["busy"]
+        if F.get("again") and lab == "Address":
+            cv.put(ix, yy, "Address".ljust(9) + val, "")
+        else:
+            cv.put(ix, yy, lab.ljust(9), BOLD if focused else "")
+            field(cv, ix + 9, yy, min(40, iw - 9), val, F["cur"][i], focused, mask=(lab == "PIN"))
+            if focused:
+                ui.keep = (ix + 9, yy, min(40, iw - 9), 1)
+        yy += 2
+    if F["busy"]:
+        cv.put(ix, yy, "Pairing… every key but exit waits until it ends", sgr("cyan"))
+    elif F["msg"]:
+        cv.put(ix, yy, cut(F["msg"], iw), sgr("yellow"))
+    else:
+        cv.put(ix, yy, "Enter: %s   Tab: next field   Esc: back" % ("pair" if F["kind"] == "pair" else "save"), "")
+    finish_panel(ui, x, y, w, h)
+
+
+# ---------------------------------------------------------------- confirmation
+def confirmation(ui, L):
+    app, cv = ui.app, ui.cv
+    W, H = L["W"], L["H"]
+    C = app.confirm
+    btns = ["[ %s ]" % b for b in C["buttons"]]
+    need = max([width(C["title"])] + [width(b) for b in C["body"]] + [sum(width(b) + 2 for b in btns)]) + 6
+    w = min(W, max(36, need))
+    h = min(H, len(C["body"]) + 5 + (2 if ui.chrome else 0))
+    x = (W - w) // 2
+    y = max(0, (H - h) // 2)
+    t = app.by(C.get("sid")) if C.get("sid") else None
+    ix, iy, iw, ih = panel(ui, x, y, w, h, None, frame_colour(t or app.cur()), layer=4)
+    cv.put(ix, iy, cut(C["title"], iw), BOLD)
+    for k, ln in enumerate(C["body"]):
+        cv.put(ix, iy + 2 + k, cut(ln, iw), "")
+    by = iy + ih - 1
+    bx = ix + iw - sum(width(b) + 2 for b in btns) + 2
+    for i, b in enumerate(btns):
+        st = (sgr("default", bold=True, inverted=True)) if i == C["focus"] else ""
+        ui.hit(bx, by, width(b), 1, ("button", i), layer=4)
+        bx = cv.put(bx, by, b, st) + 2
+    ui.confirm_box = (x, y, w, h)
+    finish_panel(ui, x, y, w, h)
+
+
+# ---------------------------------------------------------------- toasts
+def toasts(ui, L):
+    app, cv = ui.app, ui.cv
+    if not app.toasts:
+        return None
+    t = app.toasts[0]
+    vx, vy, vw, vh = L["viewport"]
+    text_w = sum(width(p[0]) for p in t["parts"])
+    w = min(text_w + 4, max(10, vw * 40 // 100))
+    mr, mc = 1, 2
+    while vw < w + 2 * mc and mc > 0:
+        mc -= 1
+    while vh < 3 + 2 * mr and mr > 0:
+        mr -= 1
+    if vw < w or vh < 3:
+        return None
+    x = vx + vw - w - mc
+    y = vy + vh - 3 - mr
+    keeps = [k for k in (getattr(ui, "keep", None), getattr(ui, "confirm_box", None)) if k]
+
+    def clash(yy):
+        for kx, ky, kw, kh in keeps:
+            if x < kx + kw and kx < x + w and yy < ky + kh and ky < yy + 3:
+                return True
+        return False
+    while clash(y) and y > vy:
+        y -= 1
+    if clash(y):
+        return None
+    b = sgr(t["colour"])
+    cv.fill(x, y, w, 3)
+    cv.put(x, y, "╭" + "─" * (w - 2) + "╮", b)
+    cv.put(x, y + 1, "│", b)
+    cv.put(x + w - 1, y + 1, "│", b)
+    cv.put(x, y + 2, "╰" + "─" * (w - 2) + "╯", b)
+    tx = x + 2
+    for text, st in t["parts"]:
+        if st.startswith("name:"):
+            c = st[5:] or None
+            st = sgr(ink(c), bold=True)
+        room = x + w - 2 - tx
+        if room <= 0:
+            break
+        tx = cv.put(tx, y + 1, cut(text, room), st)
+    ui.hit(x, y, w, 3, ("toast",), layer=9)
+    return t
+
+
+# ---------------------------------------------------------------- prototype menu and bar
+MENU = [
+    ("Scenes", None),
+    ("1", "A session needs attention", "attention"),
+    ("2", "laptop's link is lost / comes back", "link"),
+    ("3", "A session ends", "ends"),
+    ("4", "The selected session is deleted elsewhere", "deleted"),
+    ("5", "Annotations change on another monitor (api)", "annotated"),
+    ("6", "A new session appears", "new"),
+    ("7", "Another monitor takes control of the selected session", "elsewhere"),
+    ("8", "Five events at once (overflow toast)", "overflow"),
+    ("9", "The next annotations save fails", "savefail"),
+    ("0", "yak no longer remembers this home (Pair again) / back", "pairagain"),
+    ("s", "The pairing store cannot be read", "store"),
+    ("Look", None),
+    ("c", "Chrome on / off", "chrome"),
+    ("t", "Pretend the host gave no colour reply", "notint"),
+    ("h", "Highlight: brightened / reversed", "hl"),
+    ("n", "Names in their colour / plain", "namecol"),
+    ("k", "Key hints on / off", "hints"),
+    ("z", "Pretend host size: full, 80x24, 60x14, 40x10, 30x6, 20x4, 12x3", "size"),
+    ("v", "Compare the old row variants A to D", "old"),
+    ("b", "Hide / show the prototype bar", "bar"),
+    ("q", "Quit the prototype", "quit"),
+]
+
+
+def menu(ui, W, H):
+    cv = ui.cv
+    lines = []
+    for item in MENU:
+        if item[1] is None:
+            lines.append((item[0], None))
+        else:
+            lines.append(("%s  %s" % (item[0], item[1]), item))
+    w = min(W, max(width(t) for t, _ in lines) + 4)
+    h = min(H, len(lines) + 3)
+    x, y = (W - w) // 2, max(0, (H - h) // 2)
+    st = "97;45"
+    cv.fill(x, y, w, h, st)
+    cv.put(x + 1, y, cut("PROTOTYPE MENU · F12 or Esc closes", w - 2), st + ";1")
+    cv.put(x + 1, y + h - 1, cut(getattr(ui.app, "status_line", ""), w - 2), st)
+    for k, (t, item) in enumerate(lines[:h - 3]):
+        cv.put(x + 2, y + 2 + k, cut(t, w - 3), st + (";1" if item is None else ""))
+
+
+def proto_bar(ui, W, H, L):
+    app = ui.app
+    if not app.bar:
+        return
+    look = "chrome on" if app.chrome else ("chrome off, tint" if ui.tint else "chrome off, no tint")
+    hl = "brightened" if ui.bright else "reversed"
+    where = "keys: " + ("drawer" if app.focus == "drawer" else "session")
+    m = app.modal()
+    if m:
+        where = "keys: " + {"ann": "annotations", "large": "sessions list", "palette": "palette",
+                            "keys": "key bindings", "links": "links", "confirm": "confirmation"}[m]
+    pend = " · prefix…" if app.prefix_pending else (" · next key → session" if app.send_next else "")
+    size = " · host %dx%d" % app.fake_size if app.fake_size else ""
+    app.status_line = "%s · highlight %s · %s%s%s" % (look, hl, where, pend, size)
+    text = " F12 prototype%s " % (pend + size)
+    ui.cv.put(max(0, W - width(text)), H - 1, text, "1;97;45")
+
+
+# ---------------------------------------------------------------- the whole screen
+def render(app):
+    W, H = app.W, app.H
+    cv = Canvas(W, H)
+    ui = Ui(app, cv)
+    fw, fh = app.size()
+    sub = Canvas(fw, fh) if app.fake_size else cv
+    sui = Ui(app, sub) if app.fake_size else ui
+    draw(sui, app)
+    if app.fake_size:
+        for y in range(min(H, fh)):
+            for x in range(min(W, fw)):
+                cv.cells[y][x] = sub.cells[y][x]
+        for y in range(H):
+            if y < fh and fw < W:
+                cv.put(fw, y, "┊", "95")
+        if fh < H:
+            cv.put(0, fh, "┈" * min(W, fw + 1), "95")
+        ui.hits = sui.hits
+    if app.menu:
+        menu(ui, W, H)
+    proto_bar(ui, W, H, None)
+    return cv, ui
+
+
+def draw(ui, app):
+    cv = ui.cv
+    L = layout(app)
+    W, H = L["W"], L["H"]
+    if app.exiting:
+        n = len(app.sessions)
+        centred(cv, 0, 0, W, H, [("Exiting: waiting for %d session%s" % (n, "" if n == 1 else "s"), "")])
+        return
+    if L["too_small"]:
+        cv.put(0, 0, cut("Terminal too small", W), "")
+        return
+    if app.old:
+        from . import old_variants as O
+        st = {"variant": app.old, "chrome": app.chrome, "notint": app.notint, "sel": 0, "hi": 2,
+              "focus": True, "width": None, "bar": False}
+        oui = O.Ui(O.Canvas(W, H), st, ui.colours)
+        O.screen_small(oui, W, H, st)
+        cv.cells = oui.cv.cells
+        cv.put(0, H - 2, cut(" Old variant %s: %s · Left/Right switch · Esc back " % (app.old, O.VARIANTS[app.old][0]), W),
+               "1;97;45")
+        return
+    s = app.cur()
+    preview = app.ann["colour"] if app.ann and app.ann["sid"] == app.sel else (s.color if s else None)
+    colour = ink(preview) if preview else "bright-black"
+    if L["band"]:
+        band(ui, L)
+    if L["frame"]:
+        session_frame(ui, L, colour)
+    session_body(ui, L)
+    if L["dw"]:
+        drawer(ui, L)
+    if app.ann:
+        annotations(ui, L)
+        if app.ann["field"] == 0 and not L.get("compact"):
+            ui.keep = (L["dw"] + 2, H - L["ann_h"] + 2, 20, 1)
+        else:
+            ui.keep = (L["dw"] + 2, H - L["ann_h"], W - L["dw"] - 2, L["ann_h"])
+    if app.large:
+        large(ui, L)
+    if app.links:
+        links_dialog(ui, L)
+    if app.keys:
+        keys_screen(ui, L)
+    if app.palette:
+        palette(ui, L)
+    if app.confirm:
+        confirmation(ui, L)
+    if app.focus == "drawer" and L["dw"] and not app.modal() and L["frame"]:
+        cue = " Keys go to the sessions drawer · Esc returns to the session "
+        cue = " " + cut(cue.strip(), W - L["dw"] - 6) + " "
+        cx = L["dw"] + (W - L["dw"] - width(cue)) // 2
+        cv.put(cx, L["fbottom"], cue, sgr(colour, inverted=True))
+    elif app.focus == "drawer" and L["dw"] and not app.modal():
+        sx, sy, sw, sh = L["session"]
+        cue = " " + cut("Keys go to the sessions drawer · Esc returns to the session", sw - 4) + " "
+        cv.put(sx + (sw - width(cue)) // 2, sy + sh - 1, cue, sgr("default", bold=True, inverted=True))
+    t = toasts(ui, L)
+    if t and not t.get("rang"):
+        t["rang"] = True
+        if app.bell:
+            app.bell_out += 1
