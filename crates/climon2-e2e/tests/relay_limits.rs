@@ -24,7 +24,8 @@ use std::{
     fs,
     io::{self, Read, Write},
     net::TcpStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    process::Stdio,
     thread,
     time::{Duration, Instant},
 };
@@ -530,7 +531,7 @@ fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
 /// it asks.
 struct Typist {
     session: [u8; 16],
-    /// Written once control is restored, for the session to start its flood.
+    /// Written once Ready is answered, for the session to start its flood.
     go: PathBuf,
     /// There once the session has written all of its flood.
     flooded: PathBuf,
@@ -594,37 +595,44 @@ impl Typist {
                 0
             }
             RelayStream::Event(event) => {
-                self.event(&event.data);
+                self.event(end, &event.data);
                 u32::try_from(record.length()).unwrap()
             }
             other => panic!("{other:?} after {:?}", self.answers),
         }
     }
 
-    fn event(&mut self, data: &client::Data) {
+    /// Hears one event. Once control is restored it asks Ready, as request
+    /// 3, at once, so the session daemon's Ready deadline never waits on
+    /// the flood, and only once Ready is answered starts the flood, so
+    /// Ready is never outstanding beside the Inputs.
+    fn event(&mut self, end: &mut HubEnd, data: &client::Data) {
         match data {
             client::Data::RestorationComplete(barrier) => {
-                self.authority = Some(client::Authority {
+                let authority = client::Authority {
                     generation: 1,
                     period: barrier.period,
                     restoration_id: barrier.restoration_id,
-                });
-                fs::write(&self.go, b"").unwrap();
+                };
+                let ready = client::Arguments::Ready(authority.clone());
+                end.send(&asking(3, ready)).unwrap();
+                self.authority = Some(authority);
             }
             client::Data::Response(response) => {
+                if response.request_id == 3 {
+                    fs::write(&self.go, b"").unwrap();
+                }
                 self.answers.push((response.request_id, response.outcome));
             }
             _ => {}
         }
     }
 
-    /// Asks Ready and fifteen Inputs, as requests 3 to 18.
+    /// Asks sixteen Inputs, as requests 4 to 19.
     fn ask(&mut self, end: &mut HubEnd) {
         self.asked = true;
         let authority = self.authority.clone().expect("control is restored");
-        let ready = client::Arguments::Ready(authority.clone());
-        end.send(&asking(3, ready)).unwrap();
-        for id in 4..=18 {
+        for id in 4..=19 {
             let typed = client::Input {
                 authority: authority.clone(),
                 bytes: b"k".to_vec(),
@@ -636,14 +644,22 @@ impl Typist {
 }
 
 /// LIM-02 at the Fault layer (#1227): output that waits for a slow link
-/// never makes the relay refuse a request. While the stand-in's stream has
-/// no credit, the session it controls writes 4 MB, all of which its daemon
-/// takes, so its client on the relay holds all the output it may. The
-/// stand-in then sends a Ready and fifteen Inputs, every operation the
-/// relay's default limits allow, and only after them the credit: each is
-/// answered, and none is refused.
+/// never makes the relay refuse a request. The stand-in takes control and
+/// confirms Ready. While its stream has no credit, the session it controls
+/// writes 4 MB, all of which its daemon takes, so its client on the relay
+/// holds all the output it may. The stand-in then sends sixteen Inputs,
+/// every operation the relay's default limits allow, and only after them
+/// the credit: each request is answered, and none is refused.
+/// The relay's client reads nothing from the session daemon until that
+/// credit, so the daemon's test hook keeps a reader that takes nothing for
+/// ten minutes, not five seconds (#1296): how slow the machine runs never
+/// decides the outcome. In a test build only: a release archive has no
+/// hook, and its daemon would race the stand-in.
 #[test]
 fn lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request() {
+    if support::library::archive() {
+        return;
+    }
     let patient = json!({"delivery_stall_ms": 600_000, "operation_ms": 600_000});
     let mut relay = RelayHome::start_configured(&relay_limits(json!({"deadlines": patient})));
     let file = |name: &str| relay.package.isolation.home().join(name);
@@ -654,7 +670,7 @@ fn lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request() {
         go.display(),
         flooded.display()
     );
-    let flood = kept(&relay.package, &["/bin/bash", "-c", &script]);
+    let flood = patiently_kept(&relay.package, &script);
     let hub = Package::new();
     pair(&hub, &mut relay);
     let typist = Typist {
@@ -667,17 +683,31 @@ fn lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request() {
     };
     let end = dialling(&hub);
     let stream = TcpStream::connect(relay.listen()).unwrap();
-    let playing = thread::spawn(move || typist.run(end, stream, 18));
+    let playing = thread::spawn(move || typist.run(end, stream, 19));
     give_up::wait_for("every request's answer", || {
         playing.is_finished().then_some(())
     });
     let answers = playing.join().unwrap();
     let accepted = |id| (id, climon2_core::native::OK);
-    assert_eq!(answers, (1..=18).map(accepted).collect::<Vec<_>>());
+    assert_eq!(answers, (1..=19).map(accepted).collect::<Vec<_>>());
 
     kill_session(&relay.package, &flood);
     relay.stop();
     hub.assert_clean();
+}
+
+/// A kept session of `package`'s that runs `script` in bash, as [`kept`]
+/// starts one, whose daemon loses a reader only after ten minutes without
+/// progress (`CLIMON2_DAEMON_NO_PROGRESS_MS`, a test hook): its full ID.
+fn patiently_kept(package: &Package, script: &str) -> String {
+    let args = ["exec", "--detached", "/bin/bash", "-c", script];
+    let patient = [("CLIMON2_DAEMON_NO_PROGRESS_MS", Path::new("600000"))];
+    let output = support::scripted_with(package, "c2", &args, Stdio::piped(), &patient);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
 }
 
 /// ADV-06 at the Relay and Pair layers (LM3, RT2; the owner's decision of

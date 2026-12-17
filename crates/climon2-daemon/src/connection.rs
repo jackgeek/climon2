@@ -14,6 +14,21 @@ use std::{
 
 const WRITE_WINDOW: usize = 16 * 1024 * 1024;
 const NO_PROGRESS: Duration = Duration::from_secs(5);
+/// How long a reader with queued output may take none of it before it is
+/// lost: five seconds, or with `test-hooks` the milliseconds
+/// `CLIMON2_DAEMON_NO_PROGRESS_MS` gives, so a test whose reader waits on
+/// purpose cannot lose it because the machine is slow.
+fn no_progress() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    if let Some(millis) = std::env::var("CLIMON2_DAEMON_NO_PROGRESS_MS")
+        .ok()
+        .and_then(|text| text.parse().ok())
+    {
+        return Duration::from_millis(millis);
+    }
+    NO_PROGRESS
+}
+
 /// Diagnostic text of every Fatal error; its code says what failed.
 const FATAL_MESSAGE: &str = "connection-fatal revision-1 failure";
 
@@ -113,7 +128,7 @@ impl Connection {
     }
 
     pub fn stalled(&self, now: Instant) -> bool {
-        !self.available() && super::passed(self.last_progress + NO_PROGRESS, now)
+        !self.available() && super::passed(self.last_progress + no_progress(), now)
     }
 
     pub fn should_close(&self) -> bool {

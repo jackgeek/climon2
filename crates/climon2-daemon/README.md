@@ -764,6 +764,11 @@ arrive only if the loop reads again as soon as output is waiting.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
 reaches their exhaustion.
+`CLIMON2_DAEMON_NO_PROGRESS_MS=N` loses a reader with queued output only after
+N milliseconds without progress, instead of five seconds, so a test whose
+reader waits on purpose never races the machine's speed (LIM-02's relayed
+flood, #1296); `the_no_progress_test_hook_sets_when_a_stalled_monitor_is_lost`
+shows that at 0 ms a monitor that reads nothing during a flood is lost.
 These fault
 branches and the extra generic fixture binary are absent from ordinary release
 builds. The ignored libtest function is a subprocess fixture, not a skipped
