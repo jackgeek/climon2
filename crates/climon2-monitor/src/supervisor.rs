@@ -3187,7 +3187,8 @@ mod tests {
     }
 
     /// The fake library as its load hands it over, with the shipped
-    /// library's requirements.
+    /// library's requirements and two workers, which the shipped one does
+    /// not need (#1222), so that their stacks are reserved here too.
     const FAKE_LIBRARY: Loaded = Loaded {
         functions: &FAKE,
         requirements: native::Requirements {
@@ -5727,8 +5728,7 @@ mod tests {
         assert_eq!(log.matches(once).count(), 1, "{log}");
     }
 
-    /// What one instance of the fake (the shipped library's requirements)
-    /// reserves by default: the library's share of `memory.client_bytes`,
+    /// What one instance of the fake reserves by default: the library's share of `memory.client_bytes`,
     /// its owner's and two workers' 2 MiB stacks.
     const INSTANCE: u64 = 3_407_872 + 3 * (2 << 20);
     /// What its release reserves once loaded: 64 MiB.

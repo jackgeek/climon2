@@ -391,6 +391,26 @@ mod tests {
         assert!(again.is_ok(), "{:?}", again.err());
     }
 
+    /// LIM-09 (pure; #1222): a client whose release needs no workers
+    /// reserves no worker's stack, so the room for one client with a worker
+    /// is one worker's stack more than it needs.
+    #[test]
+    fn lim_09_a_client_without_workers_reserves_no_worker_stack() {
+        let mut workerless = requirements();
+        workerless.workers = 0;
+        let limits = RelayLimits::default().library();
+        let exact = admitting(CLIENT - 2 * MIB);
+        assert_eq!(exact.client((0, 1), &workerless, &limits), Ok(2 * MIB));
+        let short = admitting(CLIENT - 2 * MIB - 1);
+        let Err(Unadmitted::Short(why)) = short.client((0, 1), &workerless, &limits) else {
+            panic!("a client is admitted in less than it needs");
+        };
+        assert_eq!(
+            why,
+            "not enough memory: 5505024 bytes needed, 5505023 bytes available"
+        );
+    }
+
     /// LIM-09 (pure): a release whose requirements the limits never admit
     /// is refused, not short.
     #[test]

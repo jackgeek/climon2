@@ -311,7 +311,7 @@ fn home_01_two_monitors_of_one_home_each_drive_a_remote_session() {
 const ROOM_FOR_ONE_CLIENT: u64 = {
     const MIB: u64 = 1 << 20;
     let release = 64 * MIB;
-    let client = 262_144 + 3 * MIB + 3 * 2 * MIB;
+    let client = 262_144 + 3 * MIB + 2 * MIB;
     let connection = 16_384 + MIB;
     release + 2 * connection + client + client / 2
 };

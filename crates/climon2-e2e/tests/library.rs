@@ -9,12 +9,17 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_core::{
+    config::{Admission, Limits, RelayLimits},
+    native::{self, Requirements},
+};
+use climon2_embed::admission::{self, Amount, Capacity, Holder, Ledger};
 use climon2_test_term::{copy_executable, output_within};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 use support::{
     LIBRARY, Package, TIMEOUT,
-    library::{VERSION, home, host, library, observe},
+    library::{VERSION, archive, home, host, library, observe},
 };
 
 const SUCCESS: u64 = 0;
@@ -80,7 +85,7 @@ fn installed_library_describes_revision_one_with_its_version_identity() {
 /// (docs/for-humans/behaviour/monitor/operational-limits.md), so a default-configured monitor
 /// admits the release without raising a reservation. Resources every
 /// instance needs (owner stack, local allocation, notification descriptor)
-/// are nonzero; workers need stacks.
+/// are nonzero; workers need stacks, and a release starts none (#1222).
 fn assert_within_default_reservations(requirements: &Value) {
     let field = |name: &str| requirements[name].as_u64().unwrap();
     assert!(field("release_bytes") <= 64 * MIB, "{requirements}");
@@ -92,17 +97,142 @@ fn assert_within_default_reservations(requirements: &Value) {
         (1..=2 * MIB).contains(&field("owner_stack_bytes")),
         "{requirements}"
     );
-    assert!(field("workers") <= 2, "{requirements}");
-    let worker_stack = if field("workers") == 0 { 0 } else { 1 };
-    assert!(
-        (worker_stack..=2 * MIB).contains(&field("worker_stack_bytes")),
-        "{requirements}"
-    );
+    assert_eq!(field("workers"), 0, "{requirements}");
+    assert!(field("worker_stack_bytes") <= 2 * MIB, "{requirements}");
     // Windows' measured 9 each (#388) with 25% headroom, which the default
     // reservations hold, on every platform (#679).
     assert_eq!(field("instance_descriptors"), 12, "{requirements}");
     assert_eq!(field("load_descriptors"), 12, "{requirements}");
     assert_eq!(field("reserved"), 0, "{requirements}");
+}
+
+/// The requirements `package`'s installed library describes, with `fault`
+/// selecting the hooked library's `CLIMON2_LIBRARY_FAULT`.
+fn described(package: &Package, fault: Option<&str>) -> Requirements {
+    let mut command = host(&home(package), VERSION, package.isolation.home());
+    if let Some(fault) = fault {
+        command.env("CLIMON2_LIBRARY_FAULT", fault);
+    }
+    let report = observe(command);
+    let requirements = &report["description"]["requirements"];
+    let field = |name: &str| requirements[name].as_u64().unwrap();
+    let count = |name: &str| u32::try_from(field(name)).unwrap();
+    Requirements {
+        release_bytes: field("release_bytes"),
+        instance_bytes: field("instance_bytes"),
+        owner_stack_bytes: field("owner_stack_bytes"),
+        worker_stack_bytes: field("worker_stack_bytes"),
+        workers: count("workers"),
+        instance_descriptors: count("instance_descriptors"),
+        load_descriptors: count("load_descriptors"),
+        reserved: count("reserved"),
+    }
+}
+
+/// How many sessions of one release with `requirements` fit `settings`,
+/// each client created with `limits`, beside what the program holds
+/// `outside` admission and within an operating system's limit of
+/// `descriptors`; and what the next one is short of.
+fn admitted(
+    settings: &Admission,
+    limits: &native::Limits,
+    requirements: &Requirements,
+    outside: Amount,
+    descriptors: u64,
+) -> (u32, String) {
+    let headroom = u64::from(settings.descriptor_headroom);
+    let capacity = Capacity {
+        bytes: settings.total_bytes - outside.bytes,
+        descriptors: descriptors - headroom - outside.descriptors,
+    };
+    let mut ledger = Ledger::<u32>::default();
+    let release = Holder::Release(VERSION.parse().unwrap());
+    let shared = admission::qualified(settings, requirements);
+    ledger.hold(&[(release, shared)], capacity).unwrap();
+    let client = admission::instance(settings, requirements, limits).unwrap();
+    for sessions in 0.. {
+        let held = ledger.hold(&[(Holder::Instance(sessions), client.amount)], capacity);
+        if let Err(short) = held {
+            assert!(ledger.bytes() <= capacity.bytes);
+            return (sessions, short);
+        }
+    }
+    unreachable!("some session is refused")
+}
+
+/// LIM-04 (#1222): how many sessions the installed library's requirements
+/// let the default limits admit, and which limit the next one meets, beside
+/// the same library needing the two workers it reserved before. Everything
+/// reserved stays within `memory.total_bytes`. Memory is short first,
+/// unless the monitor's soft descriptor limit is below what 97 sessions
+/// take, as a limit of 1,024 is.
+#[test]
+fn default_limits_admit_97_sessions_where_reserved_workers_admitted_55() {
+    const PLENTY: u64 = 1 << 20;
+    let package = Package::new();
+    let now = described(&package, None);
+    let before = Requirements { workers: 2, ..now };
+
+    // The monitor holds its parser beside its reservations.
+    let parser = Amount {
+        bytes: 2 * MIB,
+        descriptors: 0,
+    };
+    let limits = Limits::default();
+    let monitor = |requirements: &Requirements, descriptors: u64| {
+        let (settings, library) = (limits.admission(), limits.library());
+        admitted(&settings, &library, requirements, parser, descriptors)
+    };
+    let memory = |needed: u64, available: u64| {
+        format!("not enough memory: {needed} bytes needed, {available} bytes available")
+    };
+    assert_eq!(monitor(&before, PLENTY), (55, memory(9_699_328, 1_310_720)));
+    assert_eq!(monitor(&now, PLENTY), (97, memory(5_505_024, 786_432)));
+    // 64 of headroom, 12 for the release and 12 for each session.
+    assert_eq!(monitor(&now, 64 + 12 + 97 * 12).0, 97);
+    let descriptors = "not enough file descriptors: 12 needed, 0 available";
+    assert_eq!(
+        monitor(&now, 64 + 12 + 97 * 12 - 12),
+        (96, descriptors.into())
+    );
+    assert_eq!(monitor(&before, 1024).0, 55);
+    assert_eq!(monitor(&now, 1024), (79, descriptors.into()));
+
+    // A relay holds its listener and, for one hub monitor, the connection's
+    // socket, one read and its largest record.
+    let link = Amount {
+        bytes: 16_384 + MIB,
+        descriptors: 2,
+    };
+    let limits = RelayLimits::default();
+    let relay = |requirements: &Requirements| {
+        let (settings, library) = (limits.admission(), limits.library());
+        admitted(&settings, &library, requirements, link, PLENTY)
+    };
+    assert_eq!(relay(&before), (20, memory(9_699_328, 6_275_072)));
+    assert_eq!(relay(&now), (36, memory(5_505_024, 2_080_768)));
+    package.assert_clean();
+}
+
+/// LIB-02 Fault (#1222; hooked library only): a process whose fault makes
+/// `run` start a worker is told of that one worker, and one with any other
+/// fault of none, so the library never starts a worker it did not state.
+#[test]
+fn installed_library_states_the_worker_a_fault_starts() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    for (fault, workers) in [
+        ("worker", 1),
+        ("stall-cleanup", 1),
+        ("joined-worker", 1),
+        ("wire-ids:1", 0),
+    ] {
+        let stated = described(&package, Some(fault)).workers;
+        assert_eq!(stated, workers, "{fault}");
+    }
+    package.assert_clean();
 }
 
 /// LIB-02 Library case (unsupported revision): any revision other than 1 is

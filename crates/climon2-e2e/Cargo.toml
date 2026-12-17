@@ -11,7 +11,8 @@ workspace = true
 [dev-dependencies]
 base64 = "0.22.1"
 climon2-core = { path = "../climon2-core" }
-# Only for monitor Open's families, which the content capture asks for (#518).
+# Only for monitor Open's families, which the content capture asks for (#518),
+# and the admission rule, to count what the default limits admit (#1222).
 climon2-embed = { path = "../climon2-embed" }
 climon2-fixtures = { path = "../climon2-fixtures" }
 climon2-install = { path = "../climon2-install" }
