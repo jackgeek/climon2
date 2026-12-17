@@ -108,13 +108,18 @@ impl User {
     /// A new user of `candidate`, with `limits` as its `monitor.limits`, or
     /// the defaults.
     pub fn new(candidate: &Candidate, limits: Option<&Value>) -> io::Result<Self> {
+        Self::of(candidate.home.path(), limits)
+    }
+
+    /// A new user of the `c2` installed in `executables`.
+    pub(super) fn of(executables: &Path, limits: Option<&Value>) -> io::Result<Self> {
         let local = Local::new()?;
         let directory = tempfile::Builder::new()
             .prefix("c2u-")
             .tempdir_in(local.temp_root())?;
         let user = Self {
             directory,
-            executables: candidate.home.path().to_owned(),
+            executables: executables.to_owned(),
             local,
         };
         fs::create_dir(user.climon2_home())?;
