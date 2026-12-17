@@ -211,6 +211,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `daemon_linux_identity` (boot ID plus start ticks) on Linux. Linux's epoch
   conversion is clock-sensitive and is not stale-cleanup authority.
   Missing stable identity makes Linux cleanup fail safely, retaining metadata.
+  A kernel boot ID that is not a canonical GUID is an error (#178), as any other
+  unreadable identity: a session does not start, and no process counts as gone.
 - `origin::current() -> io::Result<SessionOrigin>`, in its own module with a
   native file per OS (`src/origin/{linux,macos,windows}.rs`), is where this
   process runs (#133): on Linux the PID namespace as the inode of
@@ -771,6 +773,9 @@ On Linux x86_64,
 `procfs_reaping::process_reaped_between_procfs_open_and_read_is_absent` traces
 an owned helper to reap its target between the real procfs open and read.
 It exercises the public identity API without replacing procfs or mocking I/O.
+`issue178_a_kernel_boot_id_that_is_not_a_canonical_guid_is_an_error`, inline in
+`src/process/linux.rs`, gives the parser other boot ID texts, which no kernel
+writes.
 
 `tests/daemon.rs`: `issue19_an_inherited_readiness_pipe_closes_on_exec`,
 `issue19_a_readiness_descriptor_that_is_not_open_is_refused`,

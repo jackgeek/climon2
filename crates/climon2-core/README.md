@@ -135,8 +135,9 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   `NonZeroU32` expresses format version/depth; future versions are accepted.
   `from_json` validates the `.pty` filename and matching GUID.
   The optional Linux `daemon_linux_identity` (`LinuxProcessIdentity`) is
-  additive; `from_json` refuses a record whose `boot_id` fails the
-  canonical-GUID rule that `SessionId` and `Guid` share.
+  additive; its `boot_id` is a `BootId`, which holds only what the
+  canonical-GUID rule that `SessionId` and `Guid` share accepts, so `from_json`
+  refuses any other.
   The optional `daemon_origin` (`SessionOrigin`, #133) records where the
   daemon was created, for diagnostics: an optional `MachineId` (non-empty
   ASCII letters, digits and hyphens) and, on Linux, an optional PID namespace
