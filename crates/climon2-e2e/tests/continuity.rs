@@ -1067,24 +1067,27 @@ fn installed_interrupted_paste_is_closed_once_without_stale_payload() {
 
 /// Section 6.1.13: a restoration prefix larger than 16 MiB reaches a healthy
 /// host completely and in order, and numbered output produced during the
-/// restoration is neither lost nor duplicated.
+/// restoration is neither lost nor duplicated. Each row of the history is
+/// 465 bytes of plain text, which the script writes in 16 by repeating its
+/// last character (`CSI b`), so the history is produced from little output.
 #[test]
 fn installed_large_restoration_is_complete_and_ordered() {
-    const ROWS_PRODUCED: u32 = 80_000;
+    const ROWS_PRODUCED: u32 = 37_000;
     const LIVE: u32 = 3_000;
-    const SLOW: Duration = Duration::from_secs(120);
+    /// More bytes than the live rows and the prompt after them take.
+    const LIVE_BYTES: u64 = 64 * 1024;
     let Some(bash) = controlled_bash() else {
         return;
     };
     let package = Package::new();
-    configure(&package, "scrollback.max_rows = 100000\n");
+    configure(&package, "scrollback.max_rows = 50000\n");
     let mut first = exec_bash(&package, &bash);
     prove_readiness(&mut first, "first");
     first
         .send(format!(
             "echo $((6*7))-producer-ready; until [ -e ~/go ]; do sleep 0.05; done; \
-             awk 'BEGIN {{ for (i = 1; i <= {ROWS_PRODUCED}; i++) {{ printf \"%06d\", i; \
-             for (j = 0; j < 73; j++) printf \"€\"; printf \"\\n\" }} }}'; : > ~/done; \
+             awk 'BEGIN {{ for (i = 1; i <= {ROWS_PRODUCED}; i++) \
+             printf \"%06d€\\033[152b\\n\", i }}'; : > ~/done; \
              until [ -e ~/live ]; do sleep 0.01; done; \
              for i in $(seq 1 {LIVE}); do echo live-$i; done; echo LIVE-$((2+2))\n"
         ))
@@ -1094,30 +1097,29 @@ fn installed_large_restoration_is_complete_and_ordered() {
     detach(&mut first, &id);
     drop(first);
     fs::write(package.isolation.home().join("go"), "").unwrap();
-    let done = package.isolation.home().join("done");
-    let deadline = Instant::now() + SLOW;
-    while !done.exists() {
-        assert!(Instant::now() < deadline, "production timed out");
-        thread::sleep(Duration::from_millis(50));
-    }
+    wait_file(&package.isolation.home().join("done"));
 
     let options = Options {
-        history: 100_000,
+        history: 50_000,
         ..Options::default()
     };
     let mut command = package.command("c2");
     command.args(["attach", &id]);
-    let mut second = Terminal::spawn_with(command, ROWS, 80, options).unwrap();
+    let mut second = Terminal::spawn_with(command, ROWS, COLS, options).unwrap();
+    // The first restored rows: nearly all of the restoration is still to come.
+    second.wait_for_text("€", TIMEOUT).unwrap();
     fs::write(package.isolation.home().join("live"), "").unwrap();
-    second.wait_for_text("\nLIVE-4", SLOW).unwrap();
+    second.wait_for_text("\nLIVE-4", TIMEOUT).unwrap();
     second.wait_for_input_ready(TIMEOUT).unwrap();
 
+    let received = second.received_total();
+    assert!(received > 16 * 1024 * 1024 + LIVE_BYTES, "{received}");
     let lines = lines(&second);
     let produced: Vec<u32> = lines
         .iter()
         .filter(|line| line.chars().nth(6) == Some('€'))
         .map(|line| {
-            assert_eq!(line.chars().count(), 79, "{line}");
+            assert_eq!(line.chars().count(), 159, "{line}");
             line[..6].parse().unwrap()
         })
         .collect();
@@ -1128,7 +1130,6 @@ fn installed_large_restoration_is_complete_and_ordered() {
         produced.first()
     );
     assert_eq!(numbered(&second, "live-"), (1..=LIVE).collect::<Vec<_>>());
-    // `live` was created as the client started, so LIVE-4 may be restored output.
     prove_readiness(&mut second, "second");
     second.send("exit 0\n").unwrap();
     assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 0);

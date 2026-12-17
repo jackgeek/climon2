@@ -729,7 +729,10 @@ held pass by creating `<path>` with its extension replaced by `.held`; a test
 releases frames it wrote on several connections into one pass
 (`a_held_session_loop_reads_no_frame_until_released` shows a held loop reads
 nothing: a request stays unanswered through two held passes, then is answered
-once the hold is removed).
+once the hold is removed). `CLIMON2_DAEMON_TICK_HOLD=<path>` makes every tick
+of the session loop last an hour while `<path>` exists, so only output from the
+command, or its end, starts the next turn: the saturation test's 8 MiB then
+arrive only if the loop reads again as soon as output is waiting.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
 reaches their exhaustion.

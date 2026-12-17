@@ -71,7 +71,10 @@ The harness runs the same cases on Windows (#388), with these differences:
   connection adds three to its daemon. The first daemon to make a home's
   runtime folder holds more handles than those after it, so each daemon's
   own count before any client is its baseline there, and a daemon started
-  later is judged by the mode. The monitor's and a client's own counts are
+  later is judged by the mode. A child keeps its dead parent's process ID,
+  which Windows then gives to a new process, so a process that started before
+  the one its parent ID names is no descendant of it (#1213).
+  The monitor's and a client's own counts are
   the last process of the chain the launcher starts and waits for: `c2.exe`,
   the CLI, then the monitor or the client.
 - **Stopping** a daemon is `NtSuspendProcess`, resuming it
@@ -134,7 +137,9 @@ remote, in place of local ones:
    `s001`..., are local and write at the background rate.
 2. That user runs `c2 relay --listen 127.0.0.1:0` at the default
    `relay.limits`. The case's hub monitor pairs with it as `c2 monitor pair`
-   does, with the PIN its pair box shows.
+   does, with the PIN its pair box shows, and names it `relay`: the host name
+   it suggests can be 64 bytes long, which leaves the sessions drawer's rows
+   no room for the titles the harness finds sessions by (#1214).
 3. The hub monitor dials a loopback forwarder in the harness rather than the
    relay. The forwarder carries the hub monitor's bytes at once and the
    relay's at 65536 B/s, a quarter of one remote session's output, with a
@@ -275,12 +280,14 @@ per run. `report.json` keeps every latency sample.
 | PERF-01 qualified requirements: 25% headroom at the limit and one past | `evaluate::tests::a_requirement_needs_25_percent_headroom_below_the_embedded_value` |
 | PERF-01 Measure case record: a miss is a failed case for disposition; defaults that cannot admit | `report::tests::a_missed_target_fails_the_case_and_standalone_runs_set_none`, `defaults_admitting_fewer_than_offered_are_a_finding_for_exact_populations_only`, `the_report_lists_failed_cases_for_disposition_and_every_run` |
 | PERF-01 sampling and attributable components | `sample::tests::usage_sums_processor_time_and_each_ticks_resident_memory`, `a_stat_line_yields_processor_ticks_threads_and_resident_pages`, `smaps_attributes_resident_memory_to_its_components`, `the_running_process_samples_itself` |
+| PERF-01 process trees: each process once, whatever the parent links; a reused parent ID on Windows | `sample::tests::a_loop_of_parent_links_is_walked_once`, `a_root_below_another_root_is_counted_once`, `a_process_older_than_its_parent_is_no_descendant`; `sample::platform::tests::only_the_older_process_can_be_the_parent` (Windows); `a_started_process_is_a_descendant_of_this_one` (`tests/binary.rs`) |
 | PERF-01 workload rates; NOT-02 and STA-02 triggers | `workload::tests::*` |
 | LIM-13 cases: two relay floods per geometry, half their sessions remote, at their fixed rates | `matrix::tests::each_geometry_floods_a_relay_from_10_sessions_and_its_largest_population`, `output_scenarios_write_at_their_fixed_rates_and_the_rest_are_silent` |
 | LIM-13 outcome: the relay within its memory total and remote sessions measured; no latency or throughput target | `relay::tests::the_relay_is_held_to_its_memory_total_and_remote_sessions_are_measured`, `the_memory_total_is_read_from_the_relay_limits`, `report::tests::a_relay_flood_is_held_only_to_its_relay_staying_within_relay_limits` |
 | LIM-13 record: the relay's row and JSON, and its streams from its log | `report::tests::the_report_shows_each_relay_beside_its_runs`, `relay::tests::the_relay_log_counts_streams_opened_fallen_behind_and_ended` |
 | LIM-13 slow reading: the forwarder's pace and both directions; the relay's address and PIN read from its screen | `harness::forward::tests::*`, `harness::remote::tests::*` |
 | Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::drawer::tests::the_row_to_click_is_the_one_labelled_with_the_title`, `a_session_shows_once_the_status_drawer_names_it` |
+| Finding a remote session at 80 and 200 columns, however long the relay's host name | `harness::drawer::tests::a_relayed_session_is_found_whatever_the_relays_host_name` |
 | #860's drawer fades (CHR-12 Measure): one case at 500x200 with 100 sessions; three runs; changes end at their end state with nothing faded | `matrix::tests::the_drawer_fades_run_once_at_the_boundary_geometry`, `harness::fades::tests::*` |
 | #860's outcome: no overrun at the default frame cap with colour replies, and some fade shown; other runs recorded without target | `fades::tests::*`, `report::tests::a_fades_run_is_held_to_its_latencies_and_its_fades`, `the_report_shows_each_fades_run` |
 | The monitor logs the first overrun of each drawer change | climon2-monitor-tui `screen::covering::tests::the_first_overrun_of_a_change_is_logged` |

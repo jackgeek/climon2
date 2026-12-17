@@ -147,6 +147,7 @@ pub(super) fn select(terminal: &mut Terminal, title: &str, silent: bool) -> io::
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::remote::pairing;
 
     /// A large drawer at 56x9, chrome on: the search `s001`, then the rows
     /// it matches. The stalled session n001's label is its command line,
@@ -175,6 +176,57 @@ mod tests {
         assert_eq!(listed(&large, "n001"), Some((6, 2)));
         assert_eq!(listed(&large, "s00"), None);
         assert_eq!(listed(&large, "s002"), None);
+    }
+
+    /// A hosted macOS runner's host name, which a relay suggests as its
+    /// own name, cut to the 64 bytes a name may have.
+    const HOST: &str = "sat12-bq146-09b00aaa-5690-44f9-8cd0-dc9e6111a8ff-227162DB0022.lo";
+
+    /// The machine the drawer names for a relay the hub monitor paired with
+    /// by `arguments`: the name they choose, or the one the relay suggests.
+    fn machine<'a>(arguments: &[&'a str]) -> &'a str {
+        let name = arguments.iter().position(|argument| *argument == "--name");
+        name.map_or(HOST, |at| arguments[at + 1])
+    }
+
+    /// A hub monitor's large drawer whose list is `list` cells wide, as the
+    /// Measure run of #1214 showed it: the status column as wide as the
+    /// widest status, the machine column as wide as the widest machine, then
+    /// the title, each row cut to the list with `…`.
+    fn hub_drawer(list: usize, relay: &str) -> String {
+        let rows = [
+            ("Awaiting resources", relay, "r010"),
+            (" Running ", relay, "r006"),
+            (" Running ", "local", "s001"),
+        ];
+        let column = relay.len().max("local".len());
+        let pane = "─".repeat(31);
+        let mut lines = vec![
+            format!("╭{}╮", "─".repeat(list + 32)),
+            format!("│ {:<1$}│", "r006", list + 31),
+            format!("├{}┬{pane}┤", "─".repeat(list)),
+        ];
+        lines.extend(rows.map(|(status, machine, title)| {
+            let mut row = format!(" {status:<18} {machine:<column$} {title}");
+            if row.chars().count() > list {
+                row = row.chars().take(list - 1).chain(['…']).collect();
+            }
+            format!("│{row:<list$}│{:31}│", "")
+        }));
+        lines.push(format!("╰{}┴{pane}╯", "─".repeat(list)));
+        lines.join("\n")
+    }
+
+    /// LIM-13 (#1214): however long the relay's host name is, its sessions'
+    /// rows show their whole titles, at 80 columns (a list of 30 cells) and
+    /// at 200 (one of 78), even with the widest status beside them.
+    #[test]
+    fn a_relayed_session_is_found_whatever_the_relays_host_name() {
+        for list in [30, 78] {
+            let screen = hub_drawer(list, machine(&pairing("127.0.0.1:7222")));
+            let large = large(&screen).expect("drawn whole");
+            assert_eq!(listed(&large, "r006"), Some((4, 2)), "{screen}");
+        }
     }
 
     /// The status drawer's top border names the selected session, a remote

@@ -251,6 +251,14 @@ pub(crate) fn held() -> bool {
     true
 }
 
+/// `CLIMON2_DAEMON_TICK_HOLD=<path>`: while `<path>` exists a tick of the
+/// session loop lasts an hour, so only the command's output, or its end,
+/// starts the next turn.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn ticks_held() -> bool {
+    std::env::var_os("CLIMON2_DAEMON_TICK_HOLD").is_some_and(|hold| PathBuf::from(hold).exists())
+}
+
 /// `CLIMON2_DAEMON_ISSUED=<period>,<restoration>`: the session starts as if
 /// these were the control period and restoration ID issued last, so a test
 /// reaches their exhaustion.

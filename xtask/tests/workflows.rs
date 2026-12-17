@@ -45,9 +45,18 @@ fn measurement_runs_only_on_dispatch_and_release_candidate_calls() {
     let measure = workflow("measure.yml");
     assert_eq!(triggers(&measure), ["workflow_dispatch", "workflow_call"]);
     let check = workflow("check.yml");
-    assert!(
-        !check.contains("measure"),
-        "checks on pull requests never measure"
+    let named: Vec<&str> = check
+        .lines()
+        .map(str::trim_start)
+        .filter(|line| line.contains("measure") && !line.starts_with('#'))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "- name: Test the measurement harness",
+            "run: cargo test --locked -p climon2-measure --no-fail-fast"
+        ],
+        "checks on pull requests test the harness on Windows and never measure"
     );
 }
 
