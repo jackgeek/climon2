@@ -477,6 +477,31 @@ make it refuse a request before its operations are full. At the other default
 limits that happens below 398,384 bytes of `queues.event_bytes` or 49
 `queues.event_records`.
 
+What the monitor does with a request refused for want of room depends on the
+request ([#1266](https://github.com/jackgeek/climon2/issues/1266); owner
+decision, 2026-12-17):
+
+| Refused request | What the monitor does |
+|---|---|
+| Ready | Submits it again, unless its control period or restoration is over. |
+| Resize | Submits the size the session should have by then. |
+| Focus, Set viewing | Submits the value by then, if it differs from the one the daemon has. |
+| Input | Shows how much was not sent, and never sends it by itself. |
+| Any other | Shows the refusal. |
+
+It tries again when the session answers another request, because that answer
+frees room. No timer starts a try. A try that is refused waits for the next
+answer. Each try carries the authority that the monitor holds at that moment,
+and the end of the connection ends the wait. The first four requests show no
+error while they wait. If no other request is unanswered, no answer will free
+room, so the monitor shows the refusal and does not wait. That can happen only
+under limits far below the defaults.
+
+Typing accepted after a refused Resize can therefore reach the session before
+the new size does. For a session on another machine, the relay's refusal is
+handled in the same way. So is the monitor's own limit on unanswered requests,
+`queues.request_records` plus `queues.operations`.
+
 Full/malformed/unsupported submissions are synchronous explicit rejections and
 retain no caller ownership; they create no later outcome. Locally rejected
 [request IDs](../../protocol/TERMS.md#request-id) are not consumed. Accepted requests receive exactly one response
