@@ -162,7 +162,8 @@ status drawer, centred, 80% of the host width and up to the host's height
 minus 4, titled ` key bindings `. Its header line shows `Enhanced keys` or
 `Legacy keys` for this host, and the actual prefix. Each row shows a command's
 name, its keys in Direct mode, its keys in Prefixed mode, and where they come
-from: `default`, `settings` or `saved`, under bold headings. The relay
+from, under bold headings: `default`, `saved`, or `settings` for a
+take-control key that `client.take_control_key` sets. The relay
 commands are under the heading `Links dialog`; their key acts in the dialog
 without the prefix, so the Direct and Prefixed columns show the same key. A key that needs the kitty protocol,
 or that browsers keep for themselves, carries a marker; the highlighted row

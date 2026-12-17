@@ -47,6 +47,7 @@ climon2 changes `config.toml` only when the user runs `c2 config set` or `c2 con
 
 - A hand-set limit far from the defaults can squeeze the limits the file leaves unset to useless values with no error. `c2 config` shows every limit that moved.
 - A release that drops a setting from its loader also adds a retired entry for it in the config registry; the committed list keeps its line.
+- The rules bind from the first release. Before it, the developer may delete a setting outright: `tui.keys.bindings` was deleted on 2026-12-17, with its line in the committed list, when key bindings left `config.toml` for the saved key bindings file ([#1274](https://github.com/jackgeek/climon2/issues/1274)). `client.escape_prefix` and `client.take_control_key` are the only keys the file holds.
 
 ## The monitor's other saved files
 

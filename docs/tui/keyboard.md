@@ -5,7 +5,8 @@ bindings. Decided with the owner on 2026-11-29.
 
 The **prefix** is `client.escape_prefix` (default `Ctrl+]`, shown as `Ctrl+5`:
 see [Showing the prefix](#showing-the-prefix)). A **command** is
-anything the TUI can do; each has a stable ID used in settings, a name shown in
+anything the TUI can do; each has a stable ID used in the saved key bindings
+file, a name shown in
 the palette, and up to two keys.
 
 ## Two key modes
@@ -212,8 +213,8 @@ same key. Likewise `Ctrl+^` is shown as `Ctrl+6` and `Ctrl+_` as `Ctrl+7`.
 
 ### Keys that cannot be bound
 
-These belong to the terminal or shell and are refused everywhere, in settings
-and on the key bindings screen, with the reason (for example "Ctrl+I is Tab"):
+These belong to the terminal or shell and are refused everywhere, in the
+saved key bindings file and on the key bindings screen, with the reason (for example "Ctrl+I is Tab"):
 `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+\`, `Ctrl+H` (Backspace), `Ctrl+I` (Tab),
 `Ctrl+J` and `Ctrl+M` (Enter), and `Ctrl+[` (Escape).
 
@@ -241,7 +242,8 @@ session is not viewed while it is open.
 ## Key bindings screen
 
 `keys.list` opens a list of every command with its keys in both modes and where
-each key comes from: default, settings, or saved. Its header says
+each key comes from: default or saved, or settings for a take-control key
+`client.take_control_key` sets. Its header says
 `Enhanced keys` or `Legacy keys` for this terminal. It replaces today's key
 introduction.
 
@@ -260,7 +262,10 @@ To remap:
    "Reset all" restores every command's, after its own confirmation.
 
 Remaps are saved in `<climon2 home>/keybindings.toml`, which the TUI writes and
-which overrides `tui.keys.bindings` command by command. climon2 never writes
+which replaces a command's default keys. It is the only place a command's keys
+are saved: `config.toml` holds only the prefix and the take-control key (owner,
+2026-12-17, [#1274](https://github.com/jackgeek/climon2/issues/1274); the
+`tui.keys.bindings` setting first designed here is gone). The TUI never writes
 `config.toml`. The relay's TUI reads the same file. Reset removes the saved
 entry.
 
@@ -284,11 +289,19 @@ as once its title has been drawn, not after its hold.
 
 ## Settings
 
+`config.toml` holds the starting key mode:
+
 ```toml
 [tui.keys]
 mode = "direct"
+```
 
-[tui.keys.bindings]
+`keybindings.toml` holds the keys:
+
+```toml
+version = 1
+
+[bindings]
 "sessions.large" = ["Ctrl+G", "G"]
 "clipboard.copy" = "Ctrl+Y"
 "session.delete" = []
@@ -303,7 +316,7 @@ letters as a prefix command, and `Ctrl` or `Alt` with the named navigation
 keys; `Ctrl+Alt` is refused as AltGr on Windows, and `Alt+Shift+O` because it
 looks like the start of another key. On xterm the TUI turns on Alt sending
 Escape ([host queries](terminal-queries.md#alt-sends-escape)). The full vocabulary, the
-layering of defaults, settings and saved keys, and every error message are in
+layering of defaults and saved keys, and every error message are in
 the [configuration guide](../for-humans/guide/configuration.md#the-terminal-interface-tui);
 the saved file is in
 [the files the monitor saves](../for-humans/behaviour/monitor/saved-files.md).

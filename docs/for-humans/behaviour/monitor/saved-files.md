@@ -58,13 +58,15 @@ version = 1
 ```
 
 `bindings` maps a command ID, in quotes, to a key or a list of up to two
-keys, written as in the settings; `[]` means no keys. A single key, such as
+keys, written as the
+[configuration guide](../../guide/configuration.md#the-terminal-interface-tui)
+says; `[]` means no keys. This file is the only place a command's keys are
+saved: `config.toml` holds only the escape prefix and the take-control key. A single key, such as
 `"links.open" = "Ctrl+L"`, is the same as a list of that one key,
 `["Ctrl+L"]`. The key bindings screen adds or
 changes a command's entry when a key is captured or deleted, and removes it
-when the command is reset. A saved entry replaces the command's keys from the
-settings and defaults, and takes its keys from any other command that had
-them.
+when the command is reset. A saved entry replaces the command's default keys, and takes its keys
+from any other command that had them.
 
 ## Versions
 
@@ -81,7 +83,7 @@ is saved.
 - In the preferences file, a field with the wrong type or a value out of
   range takes its default; the other fields are kept.
 - In the saved key bindings file, an entry is ignored, and its command keeps
-  its keys from the settings or defaults, when it is not a key or a list of up
+  its default keys, when it is not a key or a list of up
   to two keys, holds a key that is not valid or cannot be bound, names
   `session.take_control`, or shares a key with another saved entry. A saved
   key that is the current prefix is dropped from its entry.
@@ -89,8 +91,7 @@ is saved.
 Each file with a problem shows one notice toast at start-up, naming the first
 problem: `Monitor preferences: <problem>; using defaults`, or
 `Saved key bindings: <problem>; using defaults for <command>`. The key
-bindings screen shows an ignored entry's command with the source `settings` or
-`default`.
+bindings screen shows an ignored entry's command with the source `default`.
 
 ## Writing
 
