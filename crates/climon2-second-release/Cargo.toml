@@ -34,5 +34,10 @@ climon2-platform = { path = "../climon2-platform" }
 libc = "0.2.191"
 tracing = "0.1.44"
 
+# `--all-targets` also compiles the shared library source's unit tests, which
+# use it.
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true
