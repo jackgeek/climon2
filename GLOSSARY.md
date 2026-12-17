@@ -419,6 +419,10 @@ _Avoid_: Toast, alert, push
 The browser vendor's relay that delivers a web monitor's notifications to a device; the browser chooses it, and it can see when a notification is sent but not what it says.
 _Avoid_: Push server, notification provider, transport provider
 
+**Screen reader mode**:
+A web view preference, off unless the user turns it on, under which the visible rows of the shown session are also given to assistive technology as a list of text rows. New output is not spoken in either state.
+_Avoid_: Accessibility mode, accessible mode, screen reader support
+
 **Web view connection**:
 The one connection a web view keeps to its web monitor. Its loss is distinct from a session becoming Disconnected, which is the web monitor losing that session.
 _Avoid_: Link, session connection, offline
