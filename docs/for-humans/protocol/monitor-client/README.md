@@ -20,9 +20,12 @@ shipped [client library](../../../../GLOSSARY.md#sessions)
 (`libclimon2_client.dylib` on macOS, `libclimon2_client.so` on Linux, and,
 since [#318](https://github.com/jackgeek/climon2/issues/318),
 `climon2_client.dll` on Windows) returns revision 1's description and rejects
-other revisions as specified below. Its requirements are still the provisional
-bounded values; replacing them with measured ones is
-[#297](https://github.com/jackgeek/climon2/issues/297). All eleven [function-table](../TERMS.md#function-table) calls follow
+other revisions as specified below. Of the requirements it reports, the two
+descriptor counts are measured, with headroom; the memory and stack sizes are
+chosen limits, and the worker count is kept above the measured 0 until
+[#1222](https://github.com/jackgeek/climon2/issues/1222) lowers it
+([values and evidence](../../../../crates/climon2-client/README.md),
+[#297](https://github.com/jackgeek/climon2/issues/297)). All eleven [function-table](../TERMS.md#function-table) calls follow
 the rules below, with one gap: snapshot reports no shared-release allocation.
 Snapshot's instance allocation counts every block the library's allocator
 holds for work on that instance, its diagnostics, workers, queued requests,
@@ -364,7 +367,9 @@ itself checks only that the requirements are present: each one an instance
 needs is nonzero (local allocation, owner stack and instance descriptors, and
 a worker stack whenever workers are required), and `reserved` is zero.
 Release resources count once and remain until exit.
-Each platform's library reports that platform's qualified requirements. On
+The shipped library reports the same requirements on every platform, large
+enough for the one that needs most
+([#679](https://github.com/jackgeek/climon2/issues/679)). On
 Linux the [notification descriptor](../TERMS.md#pollable-notification-descriptor) is one `eventfd`, created close-on-exec and
 nonblocking; it stays readable until the library clears it and counts once in
 `instance_descriptors`. On macOS it is the read end of a close-on-exec pipe,
