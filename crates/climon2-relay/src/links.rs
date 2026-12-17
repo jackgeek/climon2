@@ -2636,6 +2636,20 @@ mod tests {
         assert_eq!(event.len(), "00:00:00 invitation expired".len());
     }
 
+    /// LOG-02 (R5): the screen shows each event line as of now, so one from
+    /// an earlier day, here in the middle of 1971, has its date.
+    #[test]
+    fn log_02_an_event_line_of_an_earlier_day_shows_its_date() {
+        const MIDDLE_OF_1971: u64 = 545 * 86_400;
+        let relay = running();
+        let mut authority = relay.links.authority.lock();
+        authority.event(MIDDLE_OF_1971, "noted");
+        drop(authority);
+        let [event] = relay.links.shown().events.try_into().unwrap();
+        assert!(event.starts_with("1971-"), "{event}");
+        assert_eq!(event.len(), "1971-06-30 00:00:00 noted".len(), "{event}");
+    }
+
     /// X8: a stopped relay listens no more.
     #[test]
     fn dropping_the_links_closes_the_listener() {

@@ -21,7 +21,8 @@ use std::{
 };
 
 const RELAY: &str = env!("CARGO_BIN_EXE_climon2-relay");
-const TIMEOUT: Duration = Duration::from_secs(20);
+/// Only ends a hung test: no test fails for being slow.
+const TIMEOUT: Duration = Duration::from_secs(300);
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 
@@ -203,81 +204,82 @@ fn now() -> u64 {
         .as_secs()
 }
 
-/// A time zone whose midnight comes `ahead` seconds from `wall`, as `TZ`
-/// spells it: POSIX counts its offset west of UTC.
+/// How far ahead of UTC a time zone is whose midnight is at least six hours
+/// after `wall`, in seconds, and that zone as `TZ` spells it: POSIX counts
+/// its offset west of UTC. It is never UTC itself.
 // Only LOG-02, which is Unix-only, uses it.
 #[cfg_attr(not(unix), allow(dead_code))]
-fn midnight_in(wall: u64, ahead: u64) -> String {
-    let local = (86_400 - ahead) as i64;
-    let mut ahead_of_utc = local - (wall % 86_400) as i64;
-    if ahead_of_utc > 12 * 3600 {
-        ahead_of_utc -= 86_400;
+fn far_from_midnight(wall: u64) -> (i64, &'static str) {
+    const SIX_HOURS: i64 = 6 * 3600;
+    if wall % 86_400 < 12 * 3600 {
+        (SIX_HOURS, "LOG-06")
+    } else {
+        (-SIX_HOURS, "LOG+06")
     }
-    if ahead_of_utc <= -12 * 3600 {
-        ahead_of_utc += 86_400;
-    }
-    let west = -ahead_of_utc;
-    let (sign, west) = (if west < 0 { '-' } else { '+' }, west.unsigned_abs());
-    format!(
-        "LOG{sign}{:02}:{:02}:{:02}",
-        west / 3600,
-        west / 60 % 60,
-        west % 60
-    )
+}
+
+/// The time of day `seconds` after the Unix epoch, as `HH:MM:SS`.
+// Only LOG-02, which is Unix-only, uses it.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn time_of_day(seconds: u64) -> String {
+    let day = seconds % 86_400;
+    format!("{:02}:{:02}:{:02}", day / 3600, day / 60 % 60, day % 60)
 }
 
 /// LOG-02 (R4-5): every events-pane line is also an INFO record. The pane
-/// stamps each line with the relay machine's local time, and with the date
-/// once the line is from an earlier day; it keeps the last 200 lines and
-/// starts empty on every start. The log stays UTC. The relay's zone is
-/// given through the POSIX `TZ` variable, which Windows ignores; the
-/// stamping itself is shared code, with unit tests of its own.
+/// stamps each line of today with the relay machine's local time alone; it
+/// keeps the last 200 lines and starts empty on every start. The log stays
+/// UTC. The relay's zone is given through the POSIX `TZ` variable, which
+/// Windows ignores; the stamping itself is shared code. Its unit tests
+/// prove the date a line shows once its day has passed, where the time is a
+/// parameter: no midnight comes here, however slow the machine is (#1240).
 #[cfg(unix)]
 #[test]
 fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
     let home = Isolation::new();
-    let midnight = now() + 12;
-    let zone = midnight_in(midnight - 12, 12);
+    let before = now();
+    let (ahead, zone) = far_from_midnight(before);
     // Tall enough for the events pane, the lower half, to show 237 lines.
-    let mut terminal = start(&home, 480, &[("TZ", &zone)]);
-    listening(&mut terminal);
-    mint_and_cancel(&mut terminal, 2);
-    assert!(now() < midnight, "too slow to start before midnight");
-    while now() <= midnight {
-        thread::sleep(Duration::from_millis(100));
+    let mut terminal = start(&home, 480, &[("TZ", zone)]);
+    let address = listening(&mut terminal);
+    // The oldest line is unlike the rest, so that it can be seen to go.
+    let pin = mint(&mut terminal);
+    let run = pair_with(address, &pin, &key(), "oldest");
+    assert!(matches!(run, PairingRun::Paired(_)), "{run:?}");
+    mint_and_cancel(&mut terminal, 199);
+    let full = |screen: &str| {
+        let shown = events(screen);
+        shown.len() == 200 && shown[0].contains(" paired with oldest ")
+    };
+    if terminal.wait_for_screen(TIMEOUT, full).is_err() {
+        panic!("not 200 events: {:#?}", events(&terminal.screen()));
     }
     mint_and_cancel(&mut terminal, 1);
-    let shown = until_events(&mut terminal, 3);
-    let dated = |line: &str| line.len() > 20 && line.as_bytes()[4] == b'-';
-    assert!(shown[..2].iter().all(|line| dated(line)), "{shown:#?}");
-    assert!(shown[0][11..].starts_with("23:59:"), "{shown:#?}");
-    assert!(shown[2].starts_with("00:00:0"), "{shown:#?}");
+    let shown = until_events(&mut terminal, 200);
+    let log = until_logged(&home, "event=\"invitation cancelled\"", 200);
+    let after = now();
 
-    mint_and_cancel(&mut terminal, 200);
-    let newest =
-        |screen: &str| cancelled(screen, 200) && events(screen).iter().all(|line| !dated(line));
-    if terminal.wait_for_screen(TIMEOUT, newest).is_err() {
-        panic!("the oldest go first: {:#?}", events(&terminal.screen()));
+    let local = |wall: u64| time_of_day(wall.checked_add_signed(ahead).unwrap());
+    let today = local(before)..=local(after);
+    for line in &shown {
+        let (time, event) = line.split_at(8);
+        assert_eq!(event, " invitation cancelled", "only the time: {line}");
+        assert!(today.contains(&time.to_owned()), "{line}: {today:?}");
     }
-    let log = until_logged(&home, "event=\"invitation cancelled\"", 203);
-    let records: Vec<_> = log
-        .lines()
-        .filter(|line| line.contains("cancelled"))
-        .collect();
-    assert!(records.iter().all(|line| line.contains(" INFO ")), "{log}");
-    // The log's time is UTC whatever the zone: a record written after the
-    // local midnight still has UTC's time of day.
-    let utc = |line: &str| {
-        let time = &line[11..19];
-        let parts: Vec<u64> = time.split(':').map(|part| part.parse().unwrap()).collect();
-        parts[0] * 3600 + parts[1] * 60 + parts[2]
-    };
-    let last = records.last().unwrap();
-    assert!(last[..30].contains('Z'), "{last}");
-    assert!(utc(last).abs_diff(now() % 86_400) < 120, "{last}");
+    let records: Vec<_> = log.lines().filter(|line| line.contains("event=")).collect();
+    assert_eq!(records.len(), 201, "{log}");
+    // The log's time is UTC whatever the zone.
+    let date = climon2_core::calendar::date;
+    let utc = |wall: u64| format!("{}T{}", date(wall), time_of_day(wall));
+    let written = utc(before)..=utc(after);
+    for record in records {
+        assert!(record.contains(" INFO "), "{record}");
+        assert!(written.contains(&record[..19].to_owned()), "{record}");
+        assert!(record[19..30].contains('Z'), "{record}");
+    }
 
     stop(&mut terminal);
-    let mut terminal = start(&home, 40, &[("TZ", &zone)]);
+    let mut terminal = start(&home, 40, &[("TZ", zone)]);
     listening(&mut terminal);
     assert_eq!(events(&terminal.screen()), Vec::<String>::new());
     stop(&mut terminal);
