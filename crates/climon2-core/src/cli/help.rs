@@ -90,6 +90,14 @@ impl Problem {
         match self {
             Self::NoCommand => "no command given".to_owned(),
             Self::UnknownCommand(name) => format!("unknown command '{name}'"),
+            named => named.in_arguments(r#for),
+        }
+    }
+
+    /// What was wrong with the arguments of the command `r#for` names. A
+    /// flag's value is named by its flag alone.
+    fn in_arguments(&self, r#for: &str) -> String {
+        match self {
             Self::MissingValue(flag) => flag.missing_value(),
             Self::Annotation(invalid) => invalid.message().to_owned(),
             named => format!("{}{for}", named.mistake()),
