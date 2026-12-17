@@ -169,7 +169,10 @@ function chromeKey(e,k,t,inField){const id=keyId(k,{Ctrl:e.ctrlKey,Alt:e.altKey}
   const all=areas().flatMap(stops),go=d=>{const i=all.indexOf(t);all[(i+d+all.length)%all.length].focus()};
   if(k=='Tab'){e.preventDefault();go(e.shiftKey?-1:1);return}
   const sw=t.closest('.swt'),row=t.classList.contains('row')||t.classList.contains('dot');
-  if(sw&&/^(Left|Right|Up|Down)$/.test(k)){e.preventDefault();const b=[...sw.querySelectorAll('button')],n=b[(b.indexOf(t)+(k=='Left'||k=='Up'?-1:1)+b.length)%b.length];
+  if(sw&&/^(Left|Right|Up|Down)$/.test(k)){e.preventDefault();const b=[...sw.querySelectorAll('button')],i=b.indexOf(t),h=(b.length+1)/2,top=i<h,
+      // two rows: none and the eight colours, and under them the eight bright ones. Left and Right wrap within the row;
+      // Up and Down go between a colour and its bright form, and do nothing on "none", which has no bright form
+      j=k=='Left'||k=='Right'?(top?(i+(k=='Left'?-1:1)+h)%h:h+(i-h+(k=='Left'?-1:1)+h-1)%(h-1)):i==0?0:top?i+h-1:i-(h-1),n=b[j];if(j==i)return;
     act('ann.colour',{i:n.dataset.i,c:n.dataset.c});const on=drawer.querySelector('.swt .on');if(on)on.focus();return}
   if(row&&(k=='Up'||k=='Down')){e.preventDefault();const r=[...side.querySelectorAll('.row,.dot')];r[(r.indexOf(t)+(k=='Up'?-1:1)+r.length)%r.length].focus();return}
   if(k=='Enter'&&(sw||t.dataset.ann=='name')){e.preventDefault();go(1);return}                     // Enter in the name or on the colour moves on
