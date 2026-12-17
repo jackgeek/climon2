@@ -474,8 +474,7 @@ fn memory([total, client, history, per_session]: [u64; 4]) -> String {
             "total_bytes": total,
             "client_bytes": client,
             "history_bytes_total": history,
-            "history_bytes_per_session": per_session,
-            "queue_bytes_total": 1_048_576
+            "history_bytes_per_session": per_session
         },
         "resources": {"release_bytes": 1_048_576}
     }}}))
@@ -593,7 +592,7 @@ const EFFECTIVE: &str = r#"{
   "client": {"escape_prefix": "Ctrl+]", "take_control_key": "Ctrl+A"},
   "monitor": {
     "limits": {
-      "memory": {"total_bytes": 603979776, "client_bytes": 67174400, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
+      "memory": {"total_bytes": 603979776, "client_bytes": 67174400, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456},
       "history": {"max_rows": 200},
       "resources": {"stack_bytes": 2097152, "max_workers_per_client": 2, "descriptors_per_client": 12, "descriptors_per_load": 12, "descriptor_headroom": 64, "release_bytes": 67108864},
       "queues": {"request_bytes": 262144, "request_records": 64, "event_bytes": 1048576, "event_records": 1024, "progress_bytes": 65536, "progress_records": 32, "deliveries": 8, "operations": 16},

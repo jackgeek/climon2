@@ -1,8 +1,8 @@
 //! `relay.limits`: the limits the relay shares with the monitor, with its
 //! own memory budgets, checked as the monitor's are.
 use super::{
-    Admission, Discovery, DiscoveryLimits, Fitted, Fitting, Limited, Memory, Named, POSITIVE_64,
-    Queues, RELAY, Range, Read, Resources, Retry, Rule, Shared, SharedDeadlines, SharedPayload,
+    Admission, Discovery, DiscoveryLimits, Fitted, Fitting, Limited, Named, POSITIVE_64, Queues,
+    RELAY, Range, Read, Resources, Retry, Rule, Shared, SharedDeadlines, SharedPayload,
     SharedScheduling, Transfer, at_most, fit, table,
 };
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ impl Default for RelayMemory {
     fn default() -> Self {
         Self {
             total_bytes: 268_435_456,
-            queue_bytes_total: Memory::default().queue_bytes_total,
+            queue_bytes_total: 67_108_864,
         }
     }
 }

@@ -8,15 +8,15 @@ use crate::config::limits::{
 };
 
 /// What the monitor alone is handed: what its limits return.
-const MONITOR: Given = Given::To(&[Artefact::Monitor]);
+const MONITOR: Given = &[Artefact::Monitor];
 /// What the relay alone is handed: what its limits return.
-const RELAY: Given = Given::To(&[Artefact::Relay]);
+const RELAY: Given = &[Artefact::Relay];
 /// What the session daemon is handed for assembling notifications.
-const ASSEMBLY: Given = Given::To(&[Artefact::Cli, Artefact::SessionDaemon, Artefact::Monitor]);
+const ASSEMBLY: Given = &[Artefact::Cli, Artefact::SessionDaemon, Artefact::Monitor];
 
 /// The monitor's own groups before the shared ones: `memory` and
 /// `history`.
-pub(super) const MONITOR_FIRST: [Setting; 6] = [
+pub(super) const MONITOR_FIRST: [Setting; 5] = [
     Setting::integer(
         "monitor.limits.memory.total_bytes",
         POSITIVE_64,
@@ -45,13 +45,6 @@ pub(super) const MONITOR_FIRST: [Setting; 6] = [
         "Most memory every session's local history may use together, in bytes.",
     )
     .to(MONITOR),
-    Setting::integer(
-        "monitor.limits.memory.queue_bytes_total",
-        POSITIVE_64,
-        67_108_864,
-        "Most memory every client's queues may use together, in bytes.",
-    )
-    .to(Given::NotYetUsed),
     Setting::integer(
         "monitor.limits.history.max_rows",
         HISTORY_ROWS,
@@ -338,7 +331,7 @@ macro_rules! shared {
 pub(super) const MONITOR_SHARED: [Setting; 45] = shared!(
     "monitor.limits",
     MONITOR,
-    Given::To(&[Artefact::ClientLibrary, Artefact::Monitor]),
+    &[Artefact::ClientLibrary, Artefact::Monitor],
     payload: [
         Setting::integer(
             "monitor.limits.payload.assembly_records",
@@ -491,7 +484,7 @@ pub(super) const RELAY_MEMORY: [Setting; 2] = [
 pub(super) const RELAY_SHARED: [Setting; 36] = shared!(
     "relay.limits",
     RELAY,
-    Given::To(&[Artefact::ClientLibrary, Artefact::Relay]),
+    &[Artefact::ClientLibrary, Artefact::Relay],
     payload: [],
     scheduling: [],
     deadlines: []

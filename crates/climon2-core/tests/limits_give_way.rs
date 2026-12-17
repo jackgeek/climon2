@@ -64,12 +64,11 @@ const SHARED: [(&str, (u64, u64)); 36] = [
 ];
 
 /// The monitor's own settings, with their ranges.
-const MONITOR_ONLY: [(&str, (u64, u64)); 23] = [
+const MONITOR_ONLY: [(&str, (u64, u64)); 22] = [
     ("memory.total_bytes", BYTES64),
     ("memory.client_bytes", BYTES64),
     ("memory.history_bytes_per_session", BYTES64),
     ("memory.history_bytes_total", BYTES64),
-    ("memory.queue_bytes_total", BYTES64),
     ("history.max_rows", (200, 100_000)),
     ("payload.assembly_records", COUNT32),
     ("payload.assembly_bytes", BYTES64),
@@ -98,12 +97,16 @@ const RELAY_ONLY: [(&str, (u64, u64)); 2] = [
 
 /// Every rule between two limits the monitor and the relay share, as
 /// (smaller, larger, whether the smaller must be strictly less).
-const SHARED_RULES: [(&str, &str, bool); 8] = [
+const SHARED_RULES: [(&str, &str, bool); 5] = [
     ("resources.stack_bytes", "memory.total_bytes", false),
     ("resources.release_bytes", "memory.total_bytes", false),
     ("transfer.drain_payload_bytes", "memory.total_bytes", false),
     ("discovery.batch_bytes", "memory.total_bytes", false),
     ("discovery.metadata_file_bytes", "memory.total_bytes", false),
+];
+
+/// The relay's own rules between two limits.
+const RELAY_RULES: [(&str, &str, bool); 3] = [
     ("queues.request_bytes", "memory.queue_bytes_total", false),
     ("queues.event_bytes", "memory.queue_bytes_total", false),
     ("memory.queue_bytes_total", "memory.total_bytes", false),
@@ -181,7 +184,7 @@ impl Section {
     fn rules(self) -> Vec<(&'static str, &'static str, bool)> {
         let own: &[_] = match self {
             Self::Monitor => &MONITOR_RULES,
-            Self::Relay => &[],
+            Self::Relay => &RELAY_RULES,
         };
         own.iter()
             .chain(&SHARED_RULES)
@@ -577,45 +580,42 @@ fn unset_budgets_rise_to_hold_the_terminal_model() {
     );
 }
 
-/// #970, #862: the monitor's event queue never falls below 16,384 bytes,
-/// the least first credit a link allows: one that would have to is
-/// refused, naming the setting that lowered it.
+/// #862: the monitor's event queue may not be set below 16,384 bytes, the
+/// least first credit a link allows.
 #[test]
-fn an_event_queue_lowered_below_the_least_credit_is_refused() {
-    let text = "monitor.limits.memory.queue_bytes_total = 10000";
+fn an_event_queue_below_the_least_credit_is_refused() {
+    let text = "monitor.limits.queues.event_bytes = 10000";
     assert_eq!(
         held(text, 12_115_200),
         Err(ConfigError::Invalid(
-            "monitor.limits.queues.event_bytes (10000, lowered to fit \
-             monitor.limits.memory.queue_bytes_total) must be at least 16384, the least \
+            "monitor.limits.queues.event_bytes (10000) must be at least 16384, the least \
              first credit a link allows"
                 .to_owned()
         ))
     );
 }
 
-/// #1283: the monitor's queue total is no unused limit. Below the default
-/// queues it lowers them, and so a client budget too small for a session
-/// beside the default queues holds one.
+/// #1283: the monitor's `memory.queue_bytes_total`, deleted before the first
+/// release, moves no limit. A client budget that held a session only because
+/// the total lowered the queues is refused, naming the budget and the bytes
+/// needed; with the queues themselves set as low it holds one.
 #[test]
-fn the_monitors_queue_total_lets_a_small_client_budget_hold_a_session() {
-    let small = "monitor.limits.memory.client_bytes = 20000000";
-    let needed = 12_115_200 + 4_850_887 + 3_407_872 + 65_536;
-    let refused = held(small, 12_115_200).unwrap_err().to_string();
-    assert!(
-        refused.contains(&format!("({needed}) may not exceed")),
-        "{refused}"
-    );
-    let total = "monitor.limits.memory.queue_bytes_total";
-    let queued = 262_144;
-    assert_eq!(
-        held(&format!("{small}\n{total} = {queued}"), 12_115_200),
-        Ok(vec![fitted(
-            "monitor.limits.queues.event_bytes",
-            queued,
-            total
-        )])
-    );
+fn a_deleted_queue_total_no_longer_lets_a_small_client_budget_hold_a_session() {
+    let small = "monitor.limits.memory.client_bytes = 20000000\n";
+    for queued in ["", "monitor.limits.memory.queue_bytes_total = 262144"] {
+        assert_eq!(
+            held(&format!("{small}{queued}"), 12_115_200),
+            Err(ConfigError::Invalid(
+                "the current model and recent page of a 500x200 session, its client \
+                 library's share and its clipboard copy (20439495) may not exceed \
+                 monitor.limits.memory.client_bytes (20000000)"
+                    .to_owned()
+            )),
+            "{queued}"
+        );
+    }
+    let lowered = format!("{small}monitor.limits.queues.event_bytes = 262144");
+    assert_eq!(held(&lowered, 12_115_200), Ok(Vec::new()));
 }
 
 /// #970 Tests: the relay's limits give way as the monitor's do: a queue

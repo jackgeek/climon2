@@ -73,12 +73,11 @@ const ROWS: Kind = Kind {
 };
 
 /// Every `monitor.limits` setting, in its group, with its range.
-const FIELDS: [(&str, Kind); 59] = [
+const FIELDS: [(&str, Kind); 58] = [
     ("memory.total_bytes", BYTES64),
     ("memory.client_bytes", BYTES64),
     ("memory.history_bytes_per_session", BYTES64),
     ("memory.history_bytes_total", BYTES64),
-    ("memory.queue_bytes_total", BYTES64),
     ("history.max_rows", ROWS),
     ("resources.stack_bytes", BYTES64),
     ("resources.max_workers_per_client", WORKERS),
@@ -159,8 +158,7 @@ fn defaults() -> Value {
                     "total_bytes": 603_979_776,
                     "client_bytes": 67_174_400,
                     "history_bytes_per_session": 16_777_216,
-                    "history_bytes_total": 268_435_456,
-                    "queue_bytes_total": 67_108_864
+                    "history_bytes_total": 268_435_456
                 },
                 "history": {"max_rows": 10_000},
                 "resources": {
@@ -352,7 +350,7 @@ fn cfg01_hints_moved_to_tui_and_bell_is_not_read() {
 /// CFG-01 (Contract): every setting accepts the lower limit of its range,
 /// except where the rules between settings forbid it: each event allowance
 /// must exceed its progress reserve, so its smallest valid value is 2, and
-/// the event bytes must fit the aggregate queue, client and total budgets;
+/// the event bytes must fit the client and total budgets;
 /// the client budget, and the total containing it, must hold the client
 /// library's share: one request byte, two event bytes, a one-byte frame and
 /// its 1,048,576-byte instance allocation (#119), and the session's
@@ -363,9 +361,7 @@ fn cfg01_every_setting_accepts_the_lower_limit_of_its_range() {
         .iter()
         .map(|(path, kind)| match *path {
             "memory.total_bytes" | "memory.client_bytes" => (*path, json!(1_114_116)),
-            "queues.event_bytes" | "queues.event_records" | "memory.queue_bytes_total" => {
-                (*path, json!(2))
-            }
+            "queues.event_bytes" | "queues.event_records" => (*path, json!(2)),
             _ => (*path, json!(kind.min)),
         })
         .collect();
@@ -526,9 +522,11 @@ fn cfg01_unknown_and_unrelated_settings_are_ignored() {
     "#;
     assert_eq!(effective(text), defaults());
     // Deleted before the first release (#1283).
-    for value in ["7", "0", "3600001", "\"x\"", "[]"] {
-        let text = format!("monitor.limits.discovery.stall_ms = {value}");
-        assert_eq!(effective(&text), defaults(), "{text}");
+    for path in ["memory.queue_bytes_total", "discovery.stall_ms"] {
+        for value in ["7", "700000000", "0", "-1", "\"x\"", "[]"] {
+            let text = format!("monitor.limits.{path} = {value}");
+            assert_eq!(effective(&text), defaults(), "{text}");
+        }
     }
 }
 
@@ -572,12 +570,6 @@ fn cfg01_sub_budgets_fit_their_totals() {
     assert!(
         refused(&[total(), at("memory.history_bytes_total", TOTAL + 1)]).contains(
             "monitor.limits.memory.history_bytes_total (603979777) may not exceed monitor.limits.memory.total_bytes (603979776)"
-        )
-    );
-    accepted(&[at("memory.queue_bytes_total", TOTAL)]);
-    assert!(
-        refused(&[total(), at("memory.queue_bytes_total", TOTAL + 1)]).contains(
-            "monitor.limits.memory.queue_bytes_total (603979777) may not exceed monitor.limits.memory.total_bytes (603979776)"
         )
     );
     let history_total = 268_435_456;
@@ -652,26 +644,19 @@ fn cfg01_daemon_owned_assembly_limits_are_outside_the_total() {
     ]);
 }
 
-/// CFG-01 (Contract): each client's request and event queues fit both the
-/// aggregate queue budget and the client's own budget. The client library's
+/// CFG-01 (Contract): each client's request and event queues fit the
+/// client's own budget, with no other total (#1283). The client library's
 /// share holds each queue and is checked first (#970), so a queue past the
 /// client's budget is refused as a share past it.
 #[test]
-fn cfg01_client_queues_fit_the_queue_and_client_budgets() {
+fn cfg01_client_queues_fit_the_client_budget() {
     let budget = 67_108_864;
-    let roomy_total = at("memory.queue_bytes_total", TOTAL);
     let roomy_client = at("memory.client_bytes", TOTAL);
     let client = at("memory.client_bytes", budget);
-    let queued = at("memory.queue_bytes_total", budget);
     for queue in ["request_bytes", "event_bytes"] {
         let path = format!("queues.{queue}");
-        accepted(&[roomy_client.clone(), at(&path, budget)]);
-        assert!(
-            refused(&[roomy_client.clone(), queued.clone(), at(&path, budget + 1)]).contains(&format!(
-                "monitor.limits.queues.{queue} (67108865) may not exceed monitor.limits.memory.queue_bytes_total (67108864)"
-            ))
-        );
-        let detail = refused(&[roomy_total.clone(), client.clone(), at(&path, budget + 1)]);
+        accepted(&[roomy_client.clone(), at(&path, budget + 1)]);
+        let detail = refused(&[client.clone(), at(&path, budget + 1)]);
         assert!(
             detail.starts_with("the client library's share (")
                 && detail.ends_with("may not exceed monitor.limits.memory.client_bytes (67108864)"),
@@ -698,7 +683,6 @@ fn lim01_the_client_library_share_fits_the_client_budget() {
     let overflowing = [
         ("memory.total_bytes", json!(MAX64)),
         ("memory.client_bytes", json!(MAX64 - 1)),
-        ("memory.queue_bytes_total", json!(MAX64)),
         ("queues.event_bytes", json!(MAX64 - 1)),
     ];
     let share = MAX64 - 1 + 262_144 + 1_048_576 + 1_048_576 + 65_536;
@@ -722,7 +706,6 @@ fn cfg01_progress_reserves_leave_room_in_their_event_allowances() {
     let largest_allowance = [
         ("memory.total_bytes", json!(MAX64)),
         ("memory.client_bytes", json!(MAX64)),
-        ("memory.queue_bytes_total", json!(MAX64)),
         ("transfer.chunk_bytes", json!(1)),
         ("payload.metadata_record_bytes", json!(1)),
         ("queues.event_bytes", json!(LARGEST_EVENTS)),
@@ -891,7 +874,6 @@ fn total_of(total: u64) -> Vec<(&'static str, Value)> {
         "memory.total_bytes",
         "memory.client_bytes",
         "memory.history_bytes_total",
-        "memory.queue_bytes_total",
         "resources.release_bytes",
     ]
     .into_iter()

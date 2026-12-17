@@ -423,10 +423,11 @@ empty = {}
 }
 
 /// #1278, #1283: the limits deleted before the first release, which nothing
-/// used. Most are still the monitor's.
+/// used. Most are still settings of the other section.
 #[test]
 fn a_deleted_limit_is_listed_as_no_setting_whatever_it_holds() {
     for path in [
+        "monitor.limits.memory.queue_bytes_total",
         "monitor.limits.discovery.stall_ms",
         "relay.limits.payload.assembly_records",
         "relay.limits.payload.assembly_bytes",
@@ -448,6 +449,7 @@ fn a_deleted_limit_is_listed_as_no_setting_whatever_it_holds() {
     }
     let full = every("");
     for own in [
+        "# queue_bytes_total = 67108864\n",
         "# shutdown_ms = 10000\n",
         "# load_ms = 10000\n",
         "# loads = 2\n",
