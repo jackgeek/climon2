@@ -3430,7 +3430,9 @@ mod tests {
             "{opened:?}"
         );
         let deadline = state.instances[&id].started + Duration::from_millis(1500);
-        state.unanswered_starts(deadline - Duration::from_nanos(1));
+        // A nanosecond would not do: Windows takes times closer than a step of
+        // its clock for equal.
+        state.unanswered_starts(deadline - Duration::from_millis(1));
         assert_eq!(relayed.outgoing(), [], "closed early");
         state.unanswered_starts(deadline);
         let close = HubRecord {
