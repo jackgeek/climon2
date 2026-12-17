@@ -24,6 +24,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     net::TcpStream,
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -267,6 +268,54 @@ fn key(hex: &Value) -> [u8; 32] {
     key
 }
 
+/// The link end of a stand-in that plays the hub monitor `hub` paired as.
+fn dialling(hub: &Package) -> HubEnd {
+    let file = support::pair::links_file(hub, "relays.json").unwrap();
+    let record = &file["relays"][0];
+    let own = StaticKey::from_private(key(&record["private_key"]));
+    let relay_key = PublicKey::from_bytes(key(&record["relay_public_key"]));
+    let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
+    HubEnd::dialling(Revisions::published(), own, relay_key, hello)
+}
+
+/// Open stream for `session`, as stream 1, with `credit`.
+fn opening(session: [u8; 16], credit: u32) -> HubRecord {
+    HubRecord {
+        stream: 1,
+        record: HubStream::Open(OpenStream {
+            session,
+            generation: 1,
+            credit,
+        }),
+    }
+}
+
+/// Request `id` on stream 1.
+fn asking(id: u64, arguments: client::Arguments) -> HubRecord {
+    HubRecord {
+        stream: 1,
+        record: HubStream::Request(client::Request { id, arguments }),
+    }
+}
+
+/// What a stand-in asks once its stream has opened: monitor Open, as
+/// request 1, then control, as request 2.
+fn controlling() -> [HubRecord; 2] {
+    let open = client::Open {
+        mode: 1,
+        geometry: client::Geometry {
+            columns: 0,
+            rows: 0,
+        },
+        required: vec!["daemon-wire-v1".into(), "monitor-v1".into()],
+        optional: Vec::new(),
+    };
+    [
+        asking(1, client::Arguments::Open(open)),
+        asking(2, client::Arguments::TakeControl(1)),
+    ]
+}
+
 /// LIM-11 at the Fault layer (L4, LM11): a link peer stand-in plays the
 /// hub monitor `hub` paired as and takes control of `flood`, which floods,
 /// reading everything the relay sends but granting no credit past the
@@ -289,12 +338,7 @@ fn stand_in(
     flood: &str,
     reading: Reading,
 ) -> (Vec<RelayStream>, Duration) {
-    let file = support::pair::links_file(hub, "relays.json").unwrap();
-    let record = &file["relays"][0];
-    let own = StaticKey::from_private(key(&record["private_key"]));
-    let relay_key = PublicKey::from_bytes(key(&record["relay_public_key"]));
-    let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
-    let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
+    let mut end = dialling(hub);
     let session = flood.parse::<climon2_core::SessionId>().unwrap().bytes();
     let stream = TcpStream::connect(relay.listen()).unwrap();
     if reading.stalls {
@@ -320,45 +364,13 @@ fn stand_in(
                     if advertised.id == session && asked.is_none() =>
                 {
                     asked = Some(Instant::now());
-                    let open = OpenStream {
-                        session,
-                        generation: 1,
-                        credit: reading.credit,
-                    };
-                    end.send(&HubRecord {
-                        stream: 1,
-                        record: HubStream::Open(open),
-                    })
-                    .unwrap();
+                    end.send(&opening(session, reading.credit)).unwrap();
                 }
                 RelayRecord::Stream { stream: 1, record } => {
                     if let RelayStream::Opened(_) = record {
-                        let monitor = HubStream::Request(client::Request {
-                            id: 1,
-                            arguments: client::Arguments::Open(client::Open {
-                                mode: 1,
-                                geometry: client::Geometry {
-                                    columns: 0,
-                                    rows: 0,
-                                },
-                                required: vec!["daemon-wire-v1".into(), "monitor-v1".into()],
-                                optional: Vec::new(),
-                            }),
-                        });
-                        end.send(&HubRecord {
-                            stream: 1,
-                            record: monitor,
-                        })
-                        .unwrap();
-                        let control = HubStream::Request(client::Request {
-                            id: 2,
-                            arguments: client::Arguments::TakeControl(1),
-                        });
-                        end.send(&HubRecord {
-                            stream: 1,
-                            record: control,
-                        })
-                        .unwrap();
+                        for request in controlling() {
+                            end.send(&request).unwrap();
+                        }
                         opened.set(true);
                     }
                     if let (RelayStream::Event(_), true) = (&record, reading.grants) {
@@ -492,6 +504,157 @@ fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
         String::from_utf8_lossy(&still.stdout).contains(&flood),
         "the session ended: {still:?}"
     );
+
+    kill_session(&relay.package, &flood);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// A hub monitor stand-in that takes control of the session `flood` and
+/// grants no credit past the stream's first 16 KiB until it has asked all
+/// it asks.
+struct Typist {
+    session: [u8; 16],
+    /// Written once control is restored, for the session to start its flood.
+    go: PathBuf,
+    /// There once the session has written all of its flood.
+    flooded: PathBuf,
+    authority: Option<client::Authority>,
+    asked: bool,
+    /// Every answer so far, as its request's ID and its outcome.
+    answers: Vec<(u64, u32)>,
+}
+
+impl Typist {
+    /// Drives `end` over `stream` until `count` requests are answered:
+    /// the answers.
+    fn run(mut self, mut end: HubEnd, stream: TcpStream, count: usize) -> Vec<(u64, u32)> {
+        let opened = Cell::new(false);
+        let mut wire = Dialled::new(stream, &opened, None);
+        let between = |end: &mut HubEnd| {
+            let records = end.records();
+            let mut credit: u32 = records.iter().map(|record| self.hear(end, record)).sum();
+            if !self.asked && self.flooded.exists() {
+                self.ask(end);
+                credit += 1 << 20;
+            }
+            if self.asked && credit > 0 {
+                let record = HubStream::Credit(credit);
+                end.send(&HubRecord { stream: 1, record }).unwrap();
+            }
+            if self.answers.len() == count {
+                return Ok(Next::Stop);
+            }
+            Ok([Next::Wait, Next::Step][usize::from(credit > 0)])
+        };
+        drive(&mut end, &mut wire, &mut Seeded(1), between).unwrap();
+        self.answers
+    }
+
+    /// Hears one record: the credit it used.
+    fn hear(&mut self, end: &mut HubEnd, record: &RelayRecord) -> u32 {
+        match record {
+            RelayRecord::Advertisement(Advertisement::Session(advertised))
+                if advertised.id == self.session =>
+            {
+                // A later advertisement of the same session changes nothing.
+                let _ = end.send(&opening(self.session, 16_384));
+            }
+            RelayRecord::Stream { record, .. } => return self.streamed(end, record),
+            _ => {}
+        }
+        0
+    }
+
+    fn streamed(&mut self, end: &mut HubEnd, record: &RelayStream) -> u32 {
+        match record {
+            RelayStream::Opened(_) => {
+                for request in controlling() {
+                    end.send(&request).unwrap();
+                }
+                0
+            }
+            RelayStream::Event(event) => {
+                self.event(&event.data);
+                u32::try_from(record.length()).unwrap()
+            }
+            other => panic!("{other:?} after {:?}", self.answers),
+        }
+    }
+
+    fn event(&mut self, data: &client::Data) {
+        match data {
+            client::Data::RestorationComplete(barrier) => {
+                self.authority = Some(client::Authority {
+                    generation: 1,
+                    period: barrier.period,
+                    restoration_id: barrier.restoration_id,
+                });
+                fs::write(&self.go, b"").unwrap();
+            }
+            client::Data::Response(response) => {
+                self.answers.push((response.request_id, response.outcome));
+            }
+            _ => {}
+        }
+    }
+
+    /// Asks Ready and fifteen Inputs, as requests 3 to 18.
+    fn ask(&mut self, end: &mut HubEnd) {
+        self.asked = true;
+        let authority = self.authority.clone().expect("control is restored");
+        let ready = client::Arguments::Ready(authority.clone());
+        end.send(&asking(3, ready)).unwrap();
+        for id in 4..=18 {
+            let typed = client::Input {
+                authority: authority.clone(),
+                bytes: b"k".to_vec(),
+            };
+            end.send(&asking(id, client::Arguments::Input(typed)))
+                .unwrap();
+        }
+    }
+}
+
+/// LIM-02 at the Fault layer (#1227): output that waits for a slow link
+/// never makes the relay refuse a request. While the stand-in's stream has
+/// no credit, the session it controls writes 4 MB, all of which its daemon
+/// takes, so its client on the relay holds all the output it may. The
+/// stand-in then sends a Ready and fifteen Inputs, every operation the
+/// relay's default limits allow, and only after them the credit: each is
+/// answered, and none is refused.
+#[test]
+fn lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request() {
+    let patient = json!({"delivery_stall_ms": 600_000, "operation_ms": 600_000});
+    let mut relay = RelayHome::start_configured(&relay_limits(json!({"deadlines": patient})));
+    let file = |name: &str| relay.package.isolation.home().join(name);
+    let (go, flooded) = (file("go"), file("flooded"));
+    let script = format!(
+        "until [ -e {} ]; do sleep 0.05; done; \
+         head -c 4000000 /dev/zero | tr '\\0' x; touch {}; sleep 1000",
+        go.display(),
+        flooded.display()
+    );
+    let flood = kept(&relay.package, &["/bin/bash", "-c", &script]);
+    let hub = Package::new();
+    pair(&hub, &mut relay);
+    let typist = Typist {
+        session: flood.parse::<climon2_core::SessionId>().unwrap().bytes(),
+        go,
+        flooded,
+        authority: None,
+        asked: false,
+        answers: Vec::new(),
+    };
+    let end = dialling(&hub);
+    let stream = TcpStream::connect(relay.listen()).unwrap();
+    let playing = thread::spawn(move || typist.run(end, stream, 18));
+    give_up::wait_for("every request's answer", || {
+        playing.is_finished().then_some(())
+    });
+    let answers = playing.join().unwrap();
+    let accepted = |id| (id, climon2_core::native::OK);
+    assert_eq!(answers, (1..=18).map(accepted).collect::<Vec<_>>());
 
     kill_session(&relay.package, &flood);
     relay.stop();
