@@ -301,6 +301,29 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Ready byte, or Failed byte + big-endian code/UTF-8 length + message (4096-byte
   maximum, codes 125/126/127). Failure messages must contain no command content.
 
+## Logs
+
+- `logging::LogFile` opens each general log and each session's role logs as a
+  new private file, never reopened. Its first line is the header: the time,
+  `role=`, `pid=`, `version=`, and which process that pid was (#482):
+  `started=`, in clock ticks since boot on Linux and microseconds since the
+  Unix epoch elsewhere, and on Linux `boot=`, the boot ID, and
+  `pid_namespace=`. A process keeps all of these when it becomes another
+  program by exec. What it cannot read about itself is left out.
+- `logging::prune(home, now)` deletes the logs last written more than seven
+  days before `now`, in a climon2 home this host owns. A general log goes
+  only once its process has ended; a session's folder only once the session
+  has no metadata, every file in it is that old and no process named in one
+  still runs. Age alone cannot tell, because a sleeping machine or a quiet
+  process writes nothing (`src/logging/writer.rs`):
+  - a pid that another process has now, by its start, does not keep a log;
+  - a log whose process cannot be looked up, or that cannot be read, is kept;
+  - so is one from another PID namespace until the machine restarts;
+  - a log that names no process, as the client library's does not, goes by
+    its age.
+
+  It never waits, and a failure is only logged.
+
 ## Terminal
 
 - `terminal::require_ttys()` checks stdin/stdout; `input()` duplicates stdin
@@ -622,6 +645,13 @@ console events and close wait.
 `issue18_home_is_created_then_canonicalized_and_socket_is_private_and_authenticated`,
 `issue311_a_private_file_is_new_owner_only_and_never_a_symlink`,
 `issue312_a_new_file_keeps_the_umask_and_never_replaces_a_file`.
+
+`tests/logging.rs` sets each log's time and the time `prune` is given (#482):
+`general_logs_are_pruned_only_after_exactly_seven_days`,
+`a_running_process_keeps_its_logs_however_long_they_are_quiet`,
+`a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one`, on Linux
+`a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts` and, on
+Unix, `a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`.
 
 `tests/connection.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
 `issue311_only_a_missing_or_refusing_socket_says_nobody_listens`. The unit tests

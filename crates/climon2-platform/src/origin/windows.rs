@@ -51,3 +51,8 @@ fn machine_guid() -> io::Result<String> {
     let text = String::from_utf16_lossy(&units);
     Ok(text.trim_end_matches('\0').to_owned())
 }
+
+/// Windows has no PID namespaces.
+pub fn pid_namespace() -> io::Result<Option<u64>> {
+    Ok(None)
+}

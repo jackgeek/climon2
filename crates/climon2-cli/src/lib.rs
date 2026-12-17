@@ -157,11 +157,16 @@ fn logged(
     in_home(|home| forced(home, force), command)
 }
 
-/// The owner check, forgiving what `--force` skips.
+/// The owner check, forgiving what `--force` skips; then, in a home that
+/// passed it, the old logs are pruned. Whether another host's process still
+/// runs, and so writes its log, cannot be told here (#482).
 fn forced(home: &Path, force: bool) -> Result<(), Refusal> {
-    if let Some(refusal) = climon2_core::owner::forgive(owner::check(home), force)? {
-        tracing::warn!(%refusal, "--force uses this climon2 home without claiming it");
-        eprintln!("{}", climon2_core::owner::forced_warning(&refusal));
+    match climon2_core::owner::forgive(owner::check(home), force)? {
+        Some(refusal) => {
+            tracing::warn!(%refusal, "--force uses this climon2 home without claiming it");
+            eprintln!("{}", climon2_core::owner::forced_warning(&refusal));
+        }
+        None => logging::prune(home, SystemTime::now()),
     }
     Ok(())
 }
@@ -190,7 +195,6 @@ fn in_home(
     tracing::dispatcher::with_default(&dispatch, || {
         // Before anything else touches the home.
         check(&home).map_err(|refusal| Error::new(125, refusal).logged(general.path()))?;
-        logging::prune(&home, SystemTime::now());
         command(&home, &general, filter.as_deref()).map_err(|error| error.logged(general.path()))
     })
 }

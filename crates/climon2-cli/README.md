@@ -37,7 +37,9 @@ the daemon it started (`daemon::stop`), as Unix stops it with signals.
 session and the session version's client command.
 Every command that uses a climon2 home checks its owner first, in `logged`,
 before it prunes logs or starts, attaches, lists or kills anything (ADR 0014,
-#133). A home another machine or container owns exits 125 with the refusal,
+#133). Only a home that passes the check has its logs pruned: under `--force`,
+and for `home` and `home release`, another host's process may still write one,
+which cannot be told from here (#482). A home another machine or container owns exits 125 with the refusal,
 unless `--force` was given (`CliArgs::Forced`; among `exec`'s options, in any
 order with exec's other options, and first for the others). The owner
 check runs before `exec`'s nested-session prompt. With `--force` a foreign or unreadable
@@ -59,7 +61,8 @@ another host is kept`, debug) and keeps it. `tests/owner.rs` (every OS):
 `issue133_home_release_removes_any_owner_so_the_next_command_claims_the_home`,
 `issue133_home_release_removes_a_bad_or_linked_record_itself`,
 `issue133_a_non_owner_releases_a_home_with_sessions_only_with_force`,
-`issue133_the_owner_releases_only_once_its_sessions_have_ended` and, on Unix,
+`issue133_the_owner_releases_only_once_its_sessions_have_ended`,
+`issue482_only_the_host_that_owns_a_home_deletes_its_old_logs` and, on Unix,
 `issue133_home_release_is_refused_while_sessions_run_here`.
 `tests/list_windows.rs` proves `list` with no sessions, the reclaim of a
 stale session whose daemon has exited, the sessions it keeps, and a live
@@ -165,7 +168,7 @@ whose key started nothing can say whether the key reached the prompt. On Unix `c
 Windows the CLI's dev-dependency on itself does. Release builds never do.
 
 Home is resolved, created and canonicalized once. Common dispatch opens the
-general log and prunes old logs before any command. Exec reads and validates the
+general log, and prunes old logs in a home this host owns, before any command. Exec reads and validates the
 whole `config.toml`, its `monitor` section included, then, unless detached,
 checks stdin and stdout TTYs, all before any session side effect. It resolves
 canonical companions

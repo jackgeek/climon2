@@ -160,4 +160,7 @@ arguments or environment values.
   change that.
 - Each session log is capped at 8 MiB.
 - Every client run writes its own session log.
-- Logs of finished sessions older than seven days are deleted.
+- A log is deleted once nothing has been written to it for seven days and its
+  session, or the `c2` process that wrote it, has ended. A monitor or a relay
+  that is still running keeps its log however long it has been quiet. The next
+  `c2` command that uses the climon2 home deletes the old logs.

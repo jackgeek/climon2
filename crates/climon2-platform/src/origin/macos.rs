@@ -26,3 +26,8 @@ pub fn here() -> io::Result<SessionOrigin> {
         pid_namespace: None,
     })
 }
+
+/// macOS has no PID namespaces.
+pub fn pid_namespace() -> io::Result<Option<u64>> {
+    Ok(None)
+}

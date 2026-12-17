@@ -31,6 +31,38 @@ const TICK: Duration = Duration::from_nanos(1);
 #[cfg(windows)]
 const TICK: Duration = Duration::from_nanos(100);
 
+/// When the logs of a retention test were last written.
+fn written() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_232_245)
+}
+
+const SEVEN_DAYS: Duration = Duration::from_secs(604_800);
+
+/// The log at `path` was last written at [`written`].
+fn quiet(path: &Path) {
+    filetime::set_file_mtime(path, filetime::FileTime::from_system_time(written())).unwrap();
+}
+
+/// The log at `path`, last written at [`written`] by a process whose header
+/// said `to` where this process's says `field`.
+fn rewritten(path: &Path, field: &str, to: impl FnOnce(&str) -> String) {
+    let text = fs::read_to_string(path).unwrap();
+    let start = text.find(&format!(" {field}=")).expect(field) + 1;
+    let length = text[start..].find([' ', '\n']).unwrap();
+    let (_, value) = text[start..start + length].split_once('=').unwrap();
+    let text = [&text[..start], &*to(value), &text[start + length..]].concat();
+    fs::write(path, text).unwrap();
+    quiet(path);
+}
+
+/// The log at `path`, last written at [`written`] by a process that has
+/// ended, whose pid this process has now: one that started a moment before.
+fn ended(path: &Path) {
+    rewritten(path, "started", |started| {
+        format!("started={}", started.parse::<u64>().unwrap() - 1)
+    });
+}
+
 fn id() -> SessionId {
     "12345678-1234-4234-8234-123456789abc".parse().unwrap()
 }
@@ -191,36 +223,39 @@ fn each_monitor_library_instance_logs_apart_by_its_generation() {
 #[test]
 fn pruning_retains_live_recent_and_unknown_artifacts() {
     let home = tempfile::tempdir().unwrap();
+    let now = written() + SEVEN_DAYS + TICK;
     let old = LogFile::session(home.path(), &id(), Role::Cli, None, None).unwrap();
     let general = LogFile::general(home.path()).unwrap();
-    let ancient = filetime::FileTime::from_unix_time(1, 0);
-    filetime::set_file_mtime(old.path(), ancient).unwrap();
-    filetime::set_file_mtime(general.path(), ancient).unwrap();
+    ended(old.path());
+    ended(general.path());
     fs::create_dir(home.path().join("sessions")).unwrap();
     let metadata = home.path().join("sessions").join(format!("{}.pty", id()));
     fs::write(&metadata, b"preserve even invalid metadata").unwrap();
     let unknown = home.path().join("logs").join("not-a-session");
     fs::create_dir(&unknown).unwrap();
     fs::write(unknown.join("old"), b"keep").unwrap();
-    prune(home.path(), SystemTime::now());
+    prune(home.path(), now);
     assert!(old.path().exists());
     assert!(metadata.exists());
     assert!(!general.path().exists());
     assert!(unknown.exists());
     fs::remove_file(metadata).unwrap();
     let recent = LogFile::session(home.path(), &id(), Role::Client, None, None).unwrap();
-    prune(home.path(), SystemTime::now());
+    ended(recent.path());
+    let later = filetime::FileTime::from_system_time(written() + TICK);
+    filetime::set_file_mtime(recent.path(), later).unwrap();
+    prune(home.path(), now);
     assert!(
         old.path().exists(),
         "newest role file protects the entire session"
     );
-    filetime::set_file_mtime(recent.path(), ancient).unwrap();
-    prune(home.path(), SystemTime::now());
+    quiet(recent.path());
+    prune(home.path(), now);
     assert!(!old.path().parent().unwrap().exists());
 }
 
-/// #25, #74: general logs, the monitor's included, are kept for exactly seven
-/// days and pruned one clock tick later.
+/// #25, #74: the general logs of ended processes, the monitor's included,
+/// are kept for exactly seven days and pruned one clock tick later.
 #[test]
 fn general_logs_are_pruned_only_after_exactly_seven_days() {
     let home = tempfile::tempdir().unwrap();
@@ -229,20 +264,124 @@ fn general_logs_are_pruned_only_after_exactly_seven_days() {
         LogFile::monitor(home.path()).unwrap(),
         LogFile::relay(home.path()).unwrap(),
     ];
-    let written = SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_232_245);
     for log in &logs {
-        filetime::set_file_mtime(log.path(), filetime::FileTime::from_system_time(written))
-            .unwrap();
+        ended(log.path());
     }
-    let seven_days = Duration::from_secs(604_800);
-    prune(home.path(), written + seven_days);
+    prune(home.path(), written() + SEVEN_DAYS);
     for log in &logs {
         assert!(log.path().exists(), "{:?} pruned at the limit", log.path());
     }
-    prune(home.path(), written + seven_days + TICK);
+    prune(home.path(), written() + SEVEN_DAYS + TICK);
     for log in &logs {
         assert!(!log.path().exists(), "{:?} kept past the limit", log.path());
     }
+}
+
+/// #482: a running process keeps its general log however long it has been
+/// quiet, whether it had nothing to say or its machine slept; so does a
+/// session's folder one of whose logs a running process writes, such as the
+/// client of a session that has ended.
+#[test]
+fn a_running_process_keeps_its_logs_however_long_they_are_quiet() {
+    let home = tempfile::tempdir().unwrap();
+    let session = |role| LogFile::session(home.path(), &id(), role, None, None).unwrap();
+    let logs = [
+        LogFile::general(home.path()).unwrap(),
+        LogFile::monitor(home.path()).unwrap(),
+        LogFile::relay(home.path()).unwrap(),
+        session(Role::Cli),
+        session(Role::Client),
+    ];
+    for log in &logs {
+        quiet(log.path());
+    }
+    ended(logs[3].path());
+    prune(home.path(), written() + 100 * SEVEN_DAYS);
+    for log in &logs {
+        assert!(log.path().exists(), "{:?} pruned", log.path());
+    }
+}
+
+/// #482: a log whose header does not say when its process started, which
+/// a process that cannot read it leaves, is kept while its pid runs. One
+/// that names no process, as a client library's does not, goes by its age.
+#[test]
+fn a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one() {
+    let home = tempfile::tempdir().unwrap();
+    let [unstarted, unnamed] = [(); 2].map(|()| LogFile::general(home.path()).unwrap());
+    rewritten(unstarted.path(), "started", |_| String::new());
+    fs::write(unnamed.path(), "client instance created\n").unwrap();
+    quiet(unnamed.path());
+    prune(home.path(), written() + SEVEN_DAYS + TICK);
+    assert!(unstarted.path().exists());
+    assert!(!unnamed.path().exists());
+}
+
+/// #482: a pid says nothing about a process of another PID namespace, so
+/// its log is kept until the machine has restarted since, which ended it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts() {
+    let home = tempfile::tempdir().unwrap();
+    let [elsewhere, restarted] = [(); 2].map(|()| LogFile::general(home.path()).unwrap());
+    for log in [&elsewhere, &restarted] {
+        ended(log.path());
+        rewritten(log.path(), "pid_namespace", |_| "pid_namespace=1".into());
+    }
+    let boot = "boot=00000000-0000-4000-8000-000000000001";
+    rewritten(restarted.path(), "boot", |_| boot.into());
+    prune(home.path(), written() + SEVEN_DAYS + TICK);
+    assert!(elsewhere.path().exists());
+    assert!(!restarted.path().exists());
+}
+
+/// #482: the logs a process wrote before it became another program by exec,
+/// as the CLI becomes the monitor and a relay its upgrade, are kept until
+/// that process ends. Unix only: Windows has no exec.
+#[cfg(unix)]
+#[test]
+fn a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends() {
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::process::CommandExt,
+        process::{Command, Stdio},
+    };
+    const CHILD: &str = "CLIMON2_LOG_EXEC_CHILD";
+    if let Some(home) = std::env::var_os(CHILD) {
+        LogFile::general(Path::new(&home)).unwrap();
+        let error = Command::new("/bin/sh")
+            .args(["-c", "echo became; read -r line"])
+            .exec();
+        panic!("{error}");
+    }
+    let home = tempfile::tempdir().unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends",
+            "--nocapture",
+        ])
+        .env(CHILD, home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let became = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .any(|line| line.unwrap().ends_with("became"));
+    assert!(became, "the child never became another program");
+    let general = home.path().join("logs/general");
+    let log = fs::read_dir(general).unwrap().next().unwrap().unwrap();
+    quiet(&log.path());
+    let now = written() + SEVEN_DAYS + TICK;
+    prune(home.path(), now);
+    let kept = log.path().exists();
+    // Its input ends, so it does.
+    drop(child.stdin.take());
+    child.wait().unwrap();
+    assert!(kept, "a running process lost the log it wrote before exec");
+    prune(home.path(), now);
+    assert!(!log.path().exists(), "an ended process kept its log");
 }
 
 /// #25/#26: invalid metadata entries still protect their logs from pruning.
