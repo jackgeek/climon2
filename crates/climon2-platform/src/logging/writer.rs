@@ -95,16 +95,16 @@ impl Writer {
 /// space: the header's pid comes before them.
 impl fmt::Display for Writer {
     fn fmt(&self, text: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(start) = &self.start {
-            write!(text, " started={}", start.started)?;
-        }
-        if let Some(boot) = self.boot() {
-            write!(text, " boot={boot}")?;
-        }
-        if let Some(namespace) = self.pid_namespace {
-            write!(text, " pid_namespace={namespace}")?;
-        }
-        Ok(())
+        let started = self.start.as_ref().map(|start| start.started.to_string());
+        let namespace = self.pid_namespace.map(|namespace| namespace.to_string());
+        [
+            ("started", started.as_deref()),
+            ("boot", self.boot()),
+            ("pid_namespace", namespace.as_deref()),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| (name, value)))
+        .try_for_each(|(name, value)| write!(text, " {name}={value}"))
     }
 }
 
