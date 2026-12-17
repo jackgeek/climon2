@@ -1752,11 +1752,13 @@ fn archive() -> bool {
     env::var_os("CLIMON2_E2E_ARCHIVE").is_some()
 }
 
-/// The status a real session whose title or screen changed shows once it
-/// has settled. Hooked daemons read the status clock [`kept`] gives
-/// them, which nothing advances, so it stays Idle. A release archive's
-/// daemon has no such hook: its heuristic sees the change, and ten quiet
-/// seconds later requests attention, which stays without user input.
+/// The status a real session whose title changed shows once it has
+/// settled. Hooked daemons read the status clock [`kept`] gives them, which
+/// nothing advances, so it stays Idle. A release archive's daemon has no
+/// such hook: its heuristic sees the change, and ten quiet seconds later
+/// requests attention, which stays without user input. Only a title is sure
+/// to be seen there: a resize, as when the monitor takes the session, can
+/// hide characters printed beside it (#1231).
 fn settled() -> &'static str {
     if archive() { "Needs attention" } else { "Idle" }
 }
@@ -2649,22 +2651,25 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
         );
         thread::sleep(Duration::from_millis(20));
     }
+    // The session that starts the nested one prints its ID, then reports
+    // `clear`, so it stays Idle on any clock. Left to a release archive's
+    // heuristic it would ask for attention or not by chance: the monitor
+    // may take it, and so resize it, just as it prints the ID (#1231).
     let nested = format!(
-        "c2 exec --detached /bin/bash -c {}",
-        quote(Path::new(&working(&titled_hold("Nested 日本"))))
+        "c2 exec --detached /bin/bash -c {}; {}",
+        quote(Path::new(&working(&titled_hold("Nested 日本")))),
+        report("clear")
     );
     kept(&package, &nested, "finish");
     let mut terminal = outer(&package, "c2 exec /bin/bash -c 'c2 monitor'");
     // Initial selection takes one of the kept pair: never the
     // monitor's own session, nor the session controlled elsewhere, which
     // stays Idle with the oldest change time below them on any clock.
-    // Which of the pair depends on the clock (#996): a release archive's
-    // daemon moves the kept session that started the nested one to Needs
-    // attention ten quiet seconds after its output, and once that comes
-    // before collection ends it sorts first and is taken. Its label, the
-    // command, is wider than the bar alone, so the bar cuts it with `…`
-    // and drops every slot after it (CHR-15); its control shows in the
-    // listing instead.
+    // Which of the pair depends on the machine (#996): the nested one,
+    // Running, sorts first, but if collection ends before it has started,
+    // the one that started it is taken. That one's label, the command, is
+    // wider than the bar alone, so the bar cuts it with `…` and drops every
+    // slot after it (CHR-15); its control shows in the listing instead.
     let outer_kept = "c2 exec --detached";
     let took_outer = std::cell::Cell::new(false);
     whole_frame_shows(&terminal, "an initial selection", |screen| {
@@ -2686,12 +2691,10 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     }
     terminal.send("\x1dg").unwrap();
     // The host's screen text follows each wide character with its covered cell.
-    // The kept session that started the nested one never reported,
-    // so its status is the daemon's own: [`settled`].
     for (status, title) in [
         (RUNNING, "Nested 日 本 "),
         ("Idle", "Elsewhere"),
-        (settled(), "/bin/bash -c c2 exec --detached"),
+        ("Idle", "/bin/bash -c c2 exec --detached"),
     ] {
         shows_row(&mut terminal, &row(status, title));
     }
@@ -5618,6 +5621,78 @@ fn real_sessions_show_their_effective_status_and_final_outcomes_in_order() {
     assert_eq!(terminal.title().as_deref(), Some(TITLE));
     finish_sessions(&package, "finish");
     package.assert_clean();
+}
+
+/// Moves a hooked daemon's `clock` to `to` milliseconds after [`T0`] from
+/// `from`, 1,500 ms at a time: no wait between samples is longer, so each
+/// step takes one.
+fn sampled(clock: &Path, from: u64, to: u64) {
+    for millis in (from..=to).step_by(1_500).skip(1) {
+        set_clock(clock, T0 + millis);
+    }
+}
+
+/// STA-01, STA-02 and FOC-01 (Monitor, initial selection; #1231): taking a
+/// session, which resizes it, never clears or acknowledges the attention it
+/// asked for, nor stops a working one asking ten quiet seconds later. The
+/// one output that asks for nothing is what it printed between the same
+/// two samples as that resize: the sample after it only takes a new
+/// baseline, so the session stays Idle for good. A new title, which no
+/// resize hides and which follows any status on the same connection, shows
+/// that each status was the last. The daemon's status clock is a test hook,
+/// which release archives lack, so this returns early in archive mode.
+#[test]
+fn a_session_the_monitor_takes_asks_for_attention_unless_the_resize_hid_its_output() {
+    if archive() {
+        return;
+    }
+    // Its output is printed at 13,000 ms and, when it is, first sampled at
+    // 14,500 ms.
+    for (taken_at, taken, settled) in [
+        (26_500, "Needs attention", "Needs attention"),
+        (14_500, "Running", "Needs attention"),
+        (13_000, "Idle", "Idle"),
+    ] {
+        let package = Package::new();
+        without_first_run_toast(&package);
+        let at = clock(&package, Some(1_000));
+        // The daemon answers the cursor position query once it has read
+        // what came before it.
+        let read =
+            |step: u32| format!("printf '\\033[6n'; read -rsdR; : > \"$HOME/Asker.read.{step}\"");
+        let steps = [
+            format!("stty -echo; {}; {}", report("clear"), read(1)),
+            format!("printf Ready; {}", read(2)),
+            "printf '\\033]2;Asker 2\\007'".to_owned(),
+        ];
+        let steps = steps.each_ref().map(String::as_str);
+        kept_on(&package, &stepped("Asker", &steps), "finish", Some(&at));
+        let take = |number: u32| {
+            step(&package, "Asker", number);
+            let read = package
+                .isolation
+                .home()
+                .join(format!("Asker.read.{number}"));
+            give_up::wait_for("the daemon to read the step", || {
+                read.exists().then_some(())
+            });
+        };
+        // The report's ten seconds of grace leave the title no activity.
+        take(1);
+        sampled(&at, 1_000, 13_000);
+        take(2);
+        sampled(&at, 13_000, taken_at);
+
+        let mut terminal = outer(&package, "c2 monitor");
+        top_row_is(&mut terminal, &controlled("Asker", taken));
+        sampled(&at, taken_at, taken_at + 30_000);
+        step(&package, "Asker", 3);
+        top_row_is(&mut terminal, &controlled("Asker 2", settled));
+        terminal.send("\x1dx").unwrap();
+        support::assert_released(&package, &mut terminal, 0);
+        finish_sessions(&package, "finish");
+        package.assert_clean();
+    }
 }
 
 /// A wire UTC time `seconds` into 2027-01-15T08:00.
