@@ -5,10 +5,12 @@
 //! becomes another program by exec, so the logs it wrote before are still
 //! its own.
 use crate::{origin, private, process};
+use climon2_core::metadata::BootId;
 use std::{
     fmt,
     io::{self, BufRead, BufReader, Read},
     path::Path,
+    str::FromStr,
 };
 
 /// More than any header's length: a log is read no further for one.
@@ -21,7 +23,7 @@ struct Start {
     /// microseconds since the Unix epoch.
     started: u64,
     /// The boot ID of the machine's run the ticks count in; Linux only.
-    boot: Option<String>,
+    boot: Option<BootId>,
 }
 
 impl Start {
@@ -63,11 +65,11 @@ impl Writer {
 
     /// The process a log's `header` names, if it names one.
     fn named(header: &str) -> Option<Self> {
-        let boot = field(header, "boot").map(str::to_owned);
+        let boot = field(header, "boot");
         Some(Self {
-            pid: number(header, "pid")?,
-            start: number(header, "started").map(|started| Start { started, boot }),
-            pid_namespace: number(header, "pid_namespace"),
+            pid: field(header, "pid")?,
+            start: field(header, "started").map(|started| Start { started, boot }),
+            pid_namespace: field(header, "pid_namespace"),
         })
     }
 
@@ -80,8 +82,8 @@ impl Writer {
         Ok(Start::of(self.pid)?.is_some_and(|found| self.started(&found)))
     }
 
-    fn boot(&self) -> Option<&str> {
-        self.start.as_ref()?.boot.as_deref()
+    fn boot(&self) -> Option<&BootId> {
+        self.start.as_ref()?.boot.as_ref()
     }
 
     /// Whether the process that has this pid now, which started as `found`
@@ -99,7 +101,7 @@ impl fmt::Display for Writer {
         let namespace = self.pid_namespace.map(|namespace| namespace.to_string());
         [
             ("started", started.as_deref()),
-            ("boot", self.boot()),
+            ("boot", self.boot().map(BootId::as_str)),
             ("pid_namespace", namespace.as_deref()),
         ]
         .into_iter()
@@ -108,15 +110,13 @@ impl fmt::Display for Writer {
     }
 }
 
-/// The value of `<name>=<value>` in `header`.
-fn field<'a>(header: &'a str, name: &str) -> Option<&'a str> {
+/// The value of `<name>=<value>` in `header`, when it is valid.
+fn field<T: FromStr>(header: &str, name: &str) -> Option<T> {
     header
         .split_whitespace()
-        .find_map(|word| word.strip_prefix(name)?.strip_prefix('='))
-}
-
-fn number<T: std::str::FromStr>(header: &str, name: &str) -> Option<T> {
-    field(header, name)?.parse().ok()
+        .find_map(|word| word.strip_prefix(name)?.strip_prefix('='))?
+        .parse()
+        .ok()
 }
 
 /// Whether the process that writes the log at `path` may still run. A log
