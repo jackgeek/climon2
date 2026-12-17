@@ -393,6 +393,8 @@ struct Row {
     /// Whether a client was ever connected: such a row outlives its
     /// session.
     connected: bool,
+    /// When its last connection was lost, unless a client connected since.
+    lost: Option<SystemTime>,
     /// The latest nonempty daemon title.
     title: Option<String>,
     /// The latest daemon status: current while connected, otherwise stale
@@ -419,6 +421,7 @@ impl Row {
             connection,
             since: now,
             connected: false,
+            lost: None,
             title: None,
             status: None,
             ended: None,
@@ -480,13 +483,30 @@ impl Row {
     fn connect(&mut self, connection: Connection, now: SystemTime) {
         if matches!(connection, Connection::Connected { .. }) {
             self.connected = true;
+            self.lost = None;
             self.status = None;
             self.recovery = None;
         }
         if self.connection.entered(&connection) {
             self.since = now;
+            if connection == Connection::Disconnected {
+                self.lost = Some(now);
+            }
         }
         self.connection = connection;
+        self.settle();
+    }
+
+    /// A row whose connection was lost and whose session is proven gone
+    /// keeps Disconnected since that loss (glossary, Not-connected row
+    /// labels), whatever a passive retry's client showed or shows later.
+    fn settle(&mut self) {
+        let gone = self.recovery == Some(Recovery::Gone);
+        let connected = matches!(self.connection, Connection::Connected { .. });
+        if let Some(lost) = self.lost.filter(|_| gone && !connected) {
+            self.connection = Connection::Disconnected;
+            self.since = lost;
+        }
     }
 
     /// Why the row waits, for the top row's error slot: resource-blocked,
@@ -631,6 +651,7 @@ impl Row {
         if self.recovery != Some(Recovery::Gone) {
             self.recovery = Some(recovery);
         }
+        self.settle();
     }
 
     /// Discovery proved the session gone: a row not connected and not
@@ -638,7 +659,7 @@ impl Row {
     fn gone(&mut self) {
         let connected = matches!(self.connection, Connection::Connected { .. });
         if !connected && self.ended.is_none() {
-            self.recovery = Some(Recovery::Gone);
+            self.recover(Recovery::Gone);
         }
     }
 
@@ -1705,6 +1726,45 @@ mod tests {
                 "Starting|connected"
             ]
         );
+    }
+
+    /// Not-connected row labels (glossary) and DRW-07 (#1294): a row that was
+    /// connected keeps Disconnected with its history once its session is
+    /// proven gone, since its connection was lost, whether a passive retry's
+    /// client failed before or after the proof, or the proof came from a
+    /// retry's library. Before the proof a retry shows as it runs.
+    #[test]
+    fn a_lost_row_proven_gone_is_disconnected_whichever_the_monitor_learns_first() {
+        let unavailable = || ClientEvent::Unavailable("no daemon".into());
+        fn stale(registry: &mut Registry, _: &SessionAt, at: SystemTime) {
+            let session = metadata(&id(1), "2026-11-13T10:00:00.000Z", "lost", &[]);
+            registry.discovered(session, Found::Stale, at);
+        }
+        fn vanished(registry: &mut Registry, lost: &SessionAt, at: SystemTime) {
+            registry.client(lost, ClientEvent::Recovery(Recovery::Gone), at);
+        }
+        type Proof = fn(&mut Registry, &SessionAt, SystemTime);
+        let proofs: [Proof; 2] = [stale, vanished];
+        for proof in proofs {
+            for proven_first in [false, true] {
+                let mut registry = Registry::new(None);
+                let lost = opened(&mut registry, (1, "lost"), true, 1);
+                registry.client(&lost, ClientEvent::Ended, at(3));
+                registry.client(&lost, ClientEvent::Starting, at(4));
+                if proven_first {
+                    proof(&mut registry, &lost, at(5));
+                    registry.client(&lost, unavailable(), at(6));
+                } else {
+                    registry.client(&lost, unavailable(), at(5));
+                    assert_eq!(shown(&registry), ["Unavailable|lost"]);
+                    proof(&mut registry, &lost, at(6));
+                }
+                assert_eq!(shown(&registry), ["Disconnected|lost"]);
+                assert_eq!(registry.rows()[0].since, at(3));
+                assert_eq!(registry.kind(&lost), Some(Kind::Retained));
+                assert_eq!(registry.recovery(&lost), Some(&Recovery::Gone));
+            }
+        }
     }
 
     /// Enter (spec #73, Session registry; #108, #110, pure supplement): a

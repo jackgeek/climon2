@@ -45,14 +45,17 @@ fn attached() -> io::Result<Vec<u32>> {
 /// All the PIDs `list` has. It says how many there are, and writes them only
 /// to a buffer with room for every one, so it is asked again with more room.
 fn whole(mut list: impl FnMut(&mut [u32]) -> io::Result<usize>) -> io::Result<Vec<u32>> {
-    let mut pids = vec![0; 64];
+    let mut room = 64;
     loop {
+        // Spelled `0u32`: only the PIDs `list` wrote are kept, so any first
+        // value would do, an equivalent mutant.
+        let mut pids = vec![0u32; room];
         let count = list(&mut pids)?;
-        if count <= pids.len() {
+        if count <= room {
             pids.truncate(count);
             return Ok(pids);
         }
-        pids.resize(count * 2, 0);
+        room = count * 2;
     }
 }
 
@@ -66,8 +69,10 @@ fn no_console(error: io::Error) -> io::Result<Vec<u32>> {
 
 /// The running processes that `parent` started.
 fn children(parent: u32) -> io::Result<Vec<u32>> {
-    // A snapshot of every process takes no PID.
-    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    // A snapshot of every process takes no PID. Spelled `0u32`: the system
+    // ignores the PID for this kind of snapshot, so any other would be an
+    // equivalent mutant.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0u32) };
     if raw == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }

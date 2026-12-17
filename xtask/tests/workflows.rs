@@ -656,11 +656,12 @@ fn own_hardware_gates_remove_crate_folders_without_a_manifest() {
 
 /// A hung gate must not hold its machine, whose one runner every push shares, for GitHub's
 /// six hours (#401). Each job fails at a timeout with a clear margin over its platform's
-/// longest passing gate: 171 min on Linux and 68 min on Windows by 2026-11-25.
+/// longest passing gate: 171 min on Linux and 68 min on Windows by 2026-11-25. Linux has
+/// more since #1257, whose 893 mutants did not finish in 240 min.
 #[test]
 fn own_hardware_gates_time_out() {
     let quality = workflow("quality.yml");
-    for (name, minutes) in [("linux", 240), ("windows", 120), ("macos", 120)] {
+    for (name, minutes) in [("linux", 720), ("windows", 240), ("macos", 120)] {
         let line = format!("    timeout-minutes: {minutes}");
         assert!(job(&quality, name).contains(&line.as_str()), "{name}");
     }

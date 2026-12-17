@@ -106,8 +106,10 @@ jobs:
     runs-on: [self-hosted, Linux, X64, climon2-quality]
     # A hung gate holds the only Linux runner, so every other push waits on it
     # (#401). The longest passing Linux gate took 171 min (287 mutants,
-    # 2026-11-24); the others took 4-109 min.
-    timeout-minutes: 240
+    # 2026-11-24); the others took 4-109 min. #1257, with 893 mutants, had not
+    # finished after 240 min (2026-12-17). A test program that hangs ends at
+    # its own limit long before this one (#1269).
+    timeout-minutes: 720
     env:
       CLIMON2_MUTATION_BASE: ${{ needs.base.outputs.sha }}
       # Two workers, which share 24 test programs at once: 12 each, and so 12 in
@@ -174,8 +176,9 @@ jobs:
       && needs.prior.outputs.run == ''
       && (needs.linux.result == 'success' || needs.linux.result == 'skipped')
     runs-on: [self-hosted, Windows, X64, climon2-quality]
-    # The longest passing Windows gate took 68 min (2026-11-23) (#401).
-    timeout-minutes: 120
+    # The longest passing Windows gate took 68 min (2026-11-23) (#401). #1257
+    # combines eighteen pull requests, so it has more mutants than any before.
+    timeout-minutes: 240
     defaults:
       run:
         shell: bash

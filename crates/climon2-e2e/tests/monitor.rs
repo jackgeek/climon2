@@ -3156,6 +3156,11 @@ fn drw_06_async_updates_clear_the_highlight_and_enter_pins_the_highlighted_sessi
 fn drw_07_enter_pins_the_highlighted_session_while_it_is_lost() {
     let package = Package::new();
     without_first_run_toast(&package);
+    // Gamma's passive retries fail before discovery proves it gone.
+    limits_config(
+        &package,
+        json!({"retry": {"initial_ms": 50, "cap_ms": 50, "jitter_percent": 0}}),
+    );
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
     kept(&package, &watched("Beta"), "finish");
@@ -6645,10 +6650,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
         if lines.len() != usize::from(ROWS) {
             return false;
         }
-        let top = [gone("Disconnected"), gone("Unavailable")];
-        top.iter().any(|top| lines[0] == top)
-            && history(&lines, "line12")
-            && overlaid_by(&lines, GONE)
+        lines[0] == gone("Disconnected") && history(&lines, "line12") && overlaid_by(&lines, GONE)
     });
     let monitor = monitor_process(&package).0;
     let logs = instances(&package, &lost, monitor);
