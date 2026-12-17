@@ -132,7 +132,11 @@ links dialog. An
 inverted label is drawn with one space on each side in the same style
 (` Running `), so a column of labels is two cells wider than its longest
 label. The
-session's title and other columns keep the default colours.
+session's title and other columns keep the default colours. One other thing
+takes a state's colour, without its style: in the status drawer's
+[links slot](../for-humans/behaviour/monitor/chrome.md#the-links-slot), the
+mark of a relay whose link is down is in the colour of `Link lost`
+([#1211](https://github.com/jackgeek/climon2/issues/1211)).
 
 ### Bright black is for lines
 

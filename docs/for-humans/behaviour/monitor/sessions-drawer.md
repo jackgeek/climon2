@@ -100,8 +100,9 @@ bold. Link-down labels (`Link lost`, `On hold`, `Relay full`, `Upgrade`,
 `Disconnected`, `Dialling`) and the pending Delete labels (`Terminating`, then `Removing`)
 show in the status position in both layouts. The small layout has no links
 status strip: a down relay still shows in its rows' labels, in the status
-drawer's error slot while one of its sessions is selected, in the status
-drawer's [links slot](chrome.md#the-links-slot), and in the large drawer.
+drawer's error slot while one of its sessions is selected, in the colour of
+its mark in the status drawer's [links slot](chrome.md#the-links-slot), and in
+the large drawer.
 `Relay full` is drawn as `On hold` is, in its own setting (ST-19 in the
 [label colours](../session-status.md#how-the-labels-are-drawn)).
 

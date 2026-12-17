@@ -3,7 +3,7 @@
 //! command palette's hint, in their default layout. Pure.
 use super::*;
 use climon2_core::config::tui::{StatusItem, StatusItemKind, Width as SetWidth};
-use climon2_monitor::{RelayView, SessionState};
+use climon2_monitor::SessionState;
 
 /// Between two items of a row: three spaces.
 const GAP: u16 = 3;
@@ -26,7 +26,7 @@ pub(super) struct Status<'a> {
     pub(super) mode: &'a str,
     pub(super) error: Option<&'a str>,
     /// The links slot, while a relay is remembered.
-    pub(super) links: Option<String>,
+    pub(super) links: Option<LinksSlot>,
     /// The command palette's hint, while key hints are on.
     pub(super) hint: Option<&'a str>,
     /// `tui.status_bar.items`: what shows, in what order and how wide, or
@@ -56,6 +56,9 @@ struct Item {
     text: String,
     style: Style,
     width: Width,
+    /// The styles of the marks it starts with, one cell each, over its
+    /// own: the links slot's.
+    marks: Vec<Style>,
     /// What a click on it does, if anything.
     spot: Option<Spot>,
 }
@@ -89,6 +92,7 @@ impl Item {
             text: text.into(),
             style: Style::new(),
             width,
+            marks: Vec::new(),
             spot: None,
         }
     }
@@ -175,13 +179,29 @@ fn needs(items: &[Item]) -> u16 {
     })
 }
 
-/// Draws `items` on the row `area`, as [`fit`] places them, each in its
-/// own style over the row's. A status label's cells take only its state's
+/// `items` for a row `width` cells wide: where the links slot does not fit
+/// whole, the items after it go, and then it gives up what follows its
+/// marks, unless the setting gives its width (chrome.md, "Too narrow").
+fn narrowed(mut items: Vec<Item>, width: u16) -> Vec<Item> {
+    let slot = |item: &Item| !item.marks.is_empty() && item.width == Width::Natural;
+    if let Some(at) = items.iter().position(slot)
+        && needs(&items[..=at]) > width
+    {
+        items.truncate(at + 1);
+        let item = &mut items[at];
+        item.text = item.text.chars().take(item.marks.len()).collect();
+    }
+    items
+}
+
+/// Draws `items` on the row `area`, as [`narrowed`] and [`fit`] place them,
+/// each in its own style over the row's. A status label's cells take only its state's
 /// style when `alone` (on a reversed row), and that style over the row's
 /// otherwise. Returns where each item a click acts on was drawn.
-fn draw(buffer: &mut Buffer, area: Rect, items: &[Item], alone: bool) -> Vec<(Spot, Rect)> {
+fn draw(buffer: &mut Buffer, area: Rect, items: Vec<Item>, alone: bool) -> Vec<(Spot, Rect)> {
+    let items = narrowed(items, area.width);
     let mut spots = Vec::new();
-    for (index, x, cells) in fit(items, area.width) {
+    for (index, x, cells) in fit(&items, area.width) {
         let item = &items[index];
         // The error is clipped; any other item is cut with `…`.
         let text = match item.width {
@@ -192,9 +212,28 @@ fn draw(buffer: &mut Buffer, area: Rect, items: &[Item], alone: bool) -> Vec<(Sp
         let (end, _) = buffer.set_stringn(x, area.y, &text, cells.into(), Style::new());
         let area = Rect::new(x, area.y, end - x, 1);
         styled(buffer, area, item.style, alone);
+        marked(buffer, area, (&text, &item.marks), alone);
         spots.extend(item.spot.map(|spot| (spot, area)));
     }
     spots
+}
+
+/// Gives each mark that `text`, drawn in `area`, starts with its own style
+/// of `marks`; the `…` of a cut is no mark.
+fn marked(buffer: &mut Buffer, area: Rect, (text, marks): (&str, &[Style]), alone: bool) {
+    let drawn = text.chars().take_while(|mark| *mark != '…');
+    for ((_, style), x) in drawn.zip(marks).zip(area.x..) {
+        styled(
+            buffer,
+            Rect {
+                x,
+                width: 1,
+                ..area
+            },
+            *style,
+            alone,
+        );
+    }
 }
 
 /// Gives the cells `area` of an item `style`: restyled alone on a reversed
@@ -259,12 +298,7 @@ impl Status<'_> {
                 StatusItemKind::Error,
                 Some(natural(self.error.unwrap_or_default())),
             ),
-            (
-                StatusItemKind::Links,
-                self.links
-                    .as_deref()
-                    .map(|links| natural(links).spot(Spot::Links)),
-            ),
+            (StatusItemKind::Links, self.links(theme)),
             (
                 StatusItemKind::Label,
                 Some(self.label(Width::Natural, theme)),
@@ -300,9 +334,17 @@ impl Status<'_> {
             Item::new(self.mode, Width::Cells(MODE_SLOT)),
             Item::new(self.error.unwrap_or_default(), Width::Rest),
         ];
-        let links = self.links.clone();
-        slots.extend(links.map(|links| Item::new(links, Width::Natural).spot(Spot::Links)));
+        slots.extend(self.links(theme));
         slots
+    }
+
+    /// The links slot at its content's width, while a relay is remembered.
+    fn links(&self, theme: Theme) -> Option<Item> {
+        let slot = self.links.as_ref()?;
+        Some(Item {
+            marks: slot.styles(theme),
+            ..Item::new(slot.text(), Width::Natural).spot(Spot::Links)
+        })
     }
 
     /// The status bar on the row `area`: the label, the slots and the
@@ -318,7 +360,7 @@ impl Status<'_> {
         buffer.set_style(area, base);
         if let Some(listed) = self.items {
             let items = self.listed(listed, area.width, theme);
-            return draw(buffer, area, &items, tint.is_none());
+            return draw(buffer, area, items, tint.is_none());
         }
         let mut items = vec![self.label(Width::Natural, theme)];
         items.extend(self.slots(theme));
@@ -326,7 +368,7 @@ impl Status<'_> {
             .hint
             .map(|hint| Item::new(hint, Width::Natural).spot(Spot::Hint));
         items.extend(hint);
-        draw(buffer, area, &items, tint.is_none())
+        draw(buffer, area, items, tint.is_none())
     }
 
     /// The three-row status drawer in `area`: a rounded border in the
@@ -371,11 +413,14 @@ impl Status<'_> {
         let titles = Rect::new(area.x + 2, top, width.saturating_sub(4), 1);
         let mut spots = self.titles(buffer, titles, theme);
         let inside = Rect::new(area.x + 2, middle, width.saturating_sub(4), 1);
+        // The border's colour is for lines: what the row says takes the
+        // default foreground (chrome.md, "Colour").
+        buffer.set_style(inside, Style::reset());
         let slots = match self.items {
             Some(listed) => self.listed(&within(listed, false), inside.width, theme),
             None => self.slots(theme),
         };
-        spots.extend(draw(buffer, inside, &slots, false));
+        spots.extend(draw(buffer, inside, slots, false));
         spots
     }
 
@@ -466,36 +511,16 @@ fn reserved(width: SetWidth, row: u16) -> u16 {
 /// Bright black, palette index 8, for lines.
 const BRIGHT_BLACK: Color = Color::DarkGray;
 
-/// The links slot while the home remembers a relay (chrome.md, "The links
-/// slot"): a mark per relay, `●` while linked and `○` while not; while any
-/// link is down, the first such relay's name and how many more are down;
-/// and while the store notice holds, that changes are not followed.
-pub(crate) fn links(relays: &[RelayView], notice: bool) -> Option<String> {
-    if relays.is_empty() {
-        return None;
-    }
-    let mut slot: String = relays
-        .iter()
-        .map(|relay| ["○", "●"][usize::from(relay.value.is_none())])
-        .collect();
-    let mut down = relays.iter().filter(|relay| relay.down.is_some());
-    if let Some(first) = down.next() {
-        slot.push(' ');
-        slot.push_str(&first.name);
-        let more = down.count();
-        if more > 0 {
-            slot.push_str(&format!(" +{more}"));
-        }
-    }
-    if notice {
-        slot.push_str(" changes not followed");
-    }
-    Some(slot)
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::links_slot::tests::{on, relay};
     use super::*;
+
+    /// The links slot of a monitor with one relay, `yak`, whose session is
+    /// selected: `○● yak`.
+    fn links() -> Option<LinksSlot> {
+        LinksSlot::new(&[relay(1, "yak", None)], Some(&on(1)), false)
+    }
 
     /// The text of each row of `buffer`.
     fn rows(buffer: &Buffer) -> Vec<String> {
@@ -596,7 +621,7 @@ mod tests {
     fn too_narrow_a_drawer_drops_the_hint_then_cuts_the_label() {
         let status = Status {
             error: Some("connection refused"),
-            links: Some("●○".to_owned()),
+            links: links(),
             ..running()
         };
         let top = |width| drawer(&status, width).remove(0);
@@ -607,12 +632,16 @@ mod tests {
         assert_eq!(top(9), "╭─ ap… ─╮");
         let inside = |width| drawer(&status, width).remove(1);
         assert_eq!(
-            inside(77),
-            "│  Running             Controlling       Direct     connection refused   ●○ │"
+            inside(81),
+            "│  Running             Controlling       Direct     connection refused   ○● yak │"
+        );
+        assert_eq!(
+            inside(60),
+            "│  Running             Controlling       Direct     ○● yak │"
         );
         assert_eq!(
             inside(56),
-            "│  Running             Controlling       Direct     ●○ │"
+            "│  Running             Controlling       Direct     ○● │"
         );
         assert_eq!(
             inside(55),
@@ -636,16 +665,16 @@ mod tests {
     fn the_status_bar_shows_the_same_slots_on_one_row() {
         let status = Status {
             label: "vim".to_owned(),
-            links: Some("●".to_owned()),
+            links: links(),
             ..running()
         };
         assert_eq!(
-            bar(&status, 80),
-            "vim    Running             Controlling       Direct         ●   Ctrl+P: commands"
+            bar(&status, 84),
+            "vim    Running             Controlling       Direct        ○● yak   Ctrl+P: commands"
         );
         assert_eq!(
             bar(&status, 70),
-            "vim    Running             Controlling       Direct                  ●"
+            "vim    Running             Controlling       Direct             ○● yak"
         );
         let unlinked = Status {
             label: "vim".to_owned(),
@@ -736,6 +765,28 @@ mod tests {
         }
     }
 
+    /// CHR-10 and LNK-07 (pure supplement; chrome.md, "Colour"): the
+    /// drawer's border takes the session's colour, and the control, the
+    /// key mode, the error and the links slot inside it the default
+    /// foreground.
+    #[test]
+    fn the_drawers_inside_row_is_not_in_the_borders_colour() {
+        let status = Status {
+            error: Some("refused"),
+            links: links(),
+            colour: Some(Color::Green),
+            ..running()
+        };
+        let area = Rect::new(0, 0, 80, 3);
+        let mut buffer = Buffer::empty(area);
+        status.drawer(&mut buffer, area, Theme::new(None));
+        assert_eq!(buffer[(0, 1)].fg, Color::Green);
+        assert_eq!(buffer[(79, 1)].fg, Color::Green);
+        // From the control slot to the links slot's last cell.
+        let inside: Vec<_> = (23..78).map(|x| buffer[(x, 1)].fg).collect();
+        assert_eq!(inside, [Color::Reset; 55]);
+    }
+
     /// CHR-06 (pure supplement; chrome.md, "Mouse"): the drawer and the
     /// bar say where the label, the links slot and the hint were drawn, the
     /// parts a click acts on; a part not drawn has no spot.
@@ -743,7 +794,7 @@ mod tests {
     fn the_label_links_and_hint_are_where_they_were_drawn() {
         let status = Status {
             label: "vim".to_owned(),
-            links: Some("●○".to_owned()),
+            links: links(),
             ..running()
         };
         let area = Rect::new(0, 0, 80, 3);
@@ -754,17 +805,17 @@ mod tests {
             [
                 (Spot::Label, Rect::new(2, 0, 5, 1)),
                 (Spot::Hint, Rect::new(60, 0, 18, 1)),
-                (Spot::Links, Rect::new(76, 1, 2, 1)),
+                (Spot::Links, Rect::new(72, 1, 6, 1)),
             ]
         );
-        let row = Rect::new(0, 0, 80, 1);
+        let row = Rect::new(0, 0, 84, 1);
         let spots = status.bar(&mut Buffer::empty(row), row, (Theme::new(None), None));
         assert_eq!(
             spots,
             [
                 (Spot::Label, Rect::new(0, 0, 3, 1)),
-                (Spot::Links, Rect::new(59, 0, 2, 1)),
-                (Spot::Hint, Rect::new(64, 0, 16, 1)),
+                (Spot::Links, Rect::new(59, 0, 6, 1)),
+                (Spot::Hint, Rect::new(68, 0, 16, 1)),
             ]
         );
         let narrow = Rect::new(0, 0, 10, 1);
@@ -912,44 +963,5 @@ mod tests {
         };
         assert_eq!(drawer(&status, 30)[0], "╭─ vim ─── Ctrl+P: commands ─╮");
         assert_eq!(drawer(&status, 29)[0], "╭──────── Ctrl+P: commands ─╮");
-    }
-
-    fn relay(name: &str, linked: bool, down: bool) -> RelayView {
-        RelayView {
-            relay: climon2_monitor::PublicKey::from_bytes([1; 32]),
-            name: name.to_owned(),
-            state: ["Disconnected", "Linked"][usize::from(linked)],
-            value: (!linked).then_some(SessionState::LinkDisconnected),
-            release: None,
-            address: String::new(),
-            last_linked: String::new(),
-            fingerprint: String::new(),
-            paired: String::new(),
-            down: down.then(|| "lost".to_owned()),
-            offers: climon2_monitor::Offers::default(),
-        }
-    }
-
-    /// CHR-13 and LNK-07 (pure supplement; chrome.md, "The links slot"):
-    /// none without a relay; a mark per relay; the first down relay's name
-    /// and how many more are down, never a relay its user disconnected; and
-    /// the store notice.
-    #[test]
-    fn the_links_slot_marks_each_relay_and_names_the_first_down() {
-        assert_eq!(links(&[], true), None);
-        let relays = [
-            relay("laptop", true, false),
-            relay("yak", false, true),
-            relay("off", false, false),
-            relay("zebu", false, true),
-            relay("gnu", false, true),
-        ];
-        assert_eq!(links(&relays[..1], false).as_deref(), Some("●"));
-        assert_eq!(links(&relays[..3], false).as_deref(), Some("●○○ yak"));
-        assert_eq!(links(&relays, false).as_deref(), Some("●○○○○ yak +2"));
-        assert_eq!(
-            links(&relays[2..3], true).as_deref(),
-            Some("○ changes not followed")
-        );
     }
 }

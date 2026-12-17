@@ -28,6 +28,7 @@ mod editing;
 mod fade;
 mod frame;
 mod growing;
+mod links_slot;
 mod slide;
 mod status;
 mod top;
@@ -35,9 +36,10 @@ mod top;
 use canvas::*;
 pub(crate) use editing::Editing;
 use frame::*;
+use links_slot::LinksSlot;
 use slide::shifted;
+pub(crate) use status::Spot;
 use status::Status;
-pub(crate) use status::{Spot, links};
 use top::*;
 pub(crate) use top::{error, labelled, named};
 
@@ -172,8 +174,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) mode: KeyMode,
     /// The selected session's machine, while it is remote.
     pub(crate) machine: Option<&'a str>,
-    /// The links slot, while the home remembers a relay.
-    pub(crate) links_slot: Option<String>,
+    /// Whether the store notice holds, which the links slot says.
+    pub(crate) store_notice: bool,
     /// The drawers' background with chrome off, if it can be made.
     pub(crate) tint: Option<Color>,
     /// The annotations editor, while it is open (#861).
@@ -611,6 +613,12 @@ impl Screen {
         self.painted = frame;
         self.titled = titling;
         Some(bytes)
+    }
+
+    /// The newest frame drawn, which waits for the host.
+    #[cfg(test)]
+    pub(crate) fn drawn(&self) -> &Buffer {
+        &self.next.as_ref().unwrap().0.buffer
     }
 }
 
