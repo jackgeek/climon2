@@ -120,7 +120,7 @@ function bytes(k,m){
     const mod=1+(m.Shift?1:0)+(m.Alt?2:0)+(m.Ctrl?4:0);if(v.endsWith('~'))return E+'['+v[0]+(mod>1?';'+mod:'')+'~';return E+'['+(mod>1?'1;'+mod:'')+v}
   let c=k;if(m.Ctrl)c=String.fromCharCode(k.toUpperCase().charCodeAt(0)&31);return (m.Alt?E:'')+c}
 const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.large','Alt+Down':'sessions.next','Alt+Up':'sessions.previous','Ctrl+Y':'clipboard.copy'};
-const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',H:'drawers.toggle','?':'keys.list',L:'links.open'};
+const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',H:'drawers.toggle','?':'keys.list',L:'links.open',Tab:'focus.next','Shift+Tab':'focus.previous'};
 const PFX='Ctrl+]';
 const keyId=(k,m)=>(m.Ctrl?'Ctrl+':'')+(m.Alt?'Alt+':'')+(k.length==1?k.toUpperCase():k);
 function keysFor(id){const d=Object.keys(DIRECT).filter(k=>DIRECT[k]==id),p=Object.keys(PREFIX).filter(k=>PREFIX[k]==id).map(k=>PFX+' then '+k);
@@ -143,9 +143,47 @@ document.addEventListener('keydown',e=>{
   if(document.getElementById('back2')){if(k=='Esc'){e.preventDefault();closeConfirm()}return}
   if(st.ov){if(st.ovKey&&st.ovKey(e,k,inField)){e.preventDefault();return}
     if(k=='Esc'){e.preventDefault();act('ov.esc')}return}
+  if(st.prefix&&k=='Tab'){e.preventDefault();st.prefix=false;run(e.shiftKey?'focus.previous':'focus.next');render();return}   // the prefix took the Tab: it never reaches the session
+  if(inChrome(t)){chromeKey(e,k,t,inField);return}
   if(inField){if(k=='Esc'){e.preventDefault();t.blur();if(st.ann)closeDrawer()}return}
   if(e.ctrlKey&&k.toLowerCase()=='v')return;
   e.preventDefault();press(k,takeMods(e));render()},true);
+// ---------------------------------------------------------------- keyboard focus: in the session, or in the chrome
+// owner, 2026-12-17 (a proposal to try; the promise is for the accessibility ticket). The keyboard is in one of two places.
+// In the session every key goes to the session, Tab too; the prefix then Tab leaves it for the first area of the chrome.
+// In the chrome (side panel, header, annotations drawer) Tab and Shift+Tab move through every control and wrap, never
+// entering the session; arrows move inside a list or the colour picker; Esc goes back to the session. Nothing typed in
+// the chrome reaches the session.
+const FOC='button:not([tabindex="-1"]):not(:disabled),input,textarea,select,[tabindex="0"]';
+const areas=()=>[side,top_,drawer].filter(a=>a.offsetParent!==null&&stops(a).length);
+const stops=a=>[...a.querySelectorAll(FOC)].filter(x=>x.offsetParent!==null);
+const inChrome=t=>!!(t&&t.closest&&t!=document.body&&t!=cap&&t.closest('#side,#top,#drawer'));
+function focusSession(){const a=document.activeElement;if(a&&a!=document.body)a.blur();focusInput()}
+function focusArea(d){const A=areas(),a=document.activeElement,i=A.findIndex(x=>x.contains(a)),n=i<0?(d>0?0:A.length-1):i+d;
+  if(n<0||n>=A.length)return focusSession();const f=stops(A[n]);(f.find(x=>x.matches('.row.sel,input'))||f[0]).focus()}   // the side panel at its selected row, the drawer at the name
+function chromeKey(e,k,t,inField){const id=keyId(k,{Ctrl:e.ctrlKey,Alt:e.altKey});
+  if(st.prefix){e.preventDefault();st.prefix=false;if(PREFIX[id])run(PREFIX[id]);render();return}
+  if(id==PFX){e.preventDefault();st.prefix=true;render();return}
+  if(st.mode=='Direct'&&DIRECT[id]){e.preventDefault();run(DIRECT[id]);render();return}
+  if(k=='Esc'){e.preventDefault();if(t.closest('#drawer'))closeDrawer();focusSession();return}
+  const all=areas().flatMap(stops),go=d=>{const i=all.indexOf(t);all[(i+d+all.length)%all.length].focus()};
+  if(k=='Tab'){e.preventDefault();go(e.shiftKey?-1:1);return}
+  const sw=t.closest('.swt'),row=t.classList.contains('row')||t.classList.contains('dot');
+  if(sw&&/^(Left|Right|Up|Down)$/.test(k)){e.preventDefault();const b=[...sw.querySelectorAll('button')],n=b[(b.indexOf(t)+(k=='Left'||k=='Up'?-1:1)+b.length)%b.length];
+    act('ann.colour',{i:n.dataset.i,c:n.dataset.c});const on=drawer.querySelector('.swt .on');if(on)on.focus();return}
+  if(row&&(k=='Up'||k=='Down')){e.preventDefault();const r=[...side.querySelectorAll('.row,.dot')];r[(r.indexOf(t)+(k=='Up'?-1:1)+r.length)%r.length].focus();return}
+  if(k=='Enter'&&(sw||t.dataset.ann=='name')){e.preventDefault();go(1);return}                     // Enter in the name or on the colour moves on
+  if((k=='Enter'||k==' ')&&t.tagName!='BUTTON'&&!inField){e.preventDefault();t.click();if(row){const r=side.querySelector('.row.sel,.dot.sel');if(r)r.focus()}return}}
+// a redraw of an area keeps the focus on the control that had it
+function keep(root,fn){const a=document.activeElement,i=root.contains(a)?stops(root).indexOf(a):-1,all=i<0&&root.contains(a)?[...root.querySelectorAll('.row,.dot,.swt button')].indexOf(a):-1;
+  fn();if(i>=0){const f=stops(root);(f[i]||f[f.length-1])?.focus()}else if(all>=0)root.querySelectorAll('.row,.dot,.swt button')[all]?.focus()}
+// a mouse click on a control of the chrome does not move the keyboard there: after a click on a button, typing still goes
+// to the session (or stays in the field that had it). A click in the terminal takes the keyboard back to the session.
+document.addEventListener('mousedown',e=>{const t=e.target;if(!t.closest)return;
+  if(t.closest('.termwrap')&&inChrome(document.activeElement)){if(document.activeElement.closest('#drawer .annf'))document.activeElement.blur();else focusSession();return}
+  if(t.closest('#side,#top,#drawer')&&!/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))e.preventDefault()},true);
+document.addEventListener('focusin',()=>document.body.classList.toggle('chromefocus',inChrome(document.activeElement)));
+document.addEventListener('focusout',()=>setTimeout(()=>document.body.classList.toggle('chromefocus',inChrome(document.activeElement))));
 document.addEventListener('paste',e=>{if(st.ov||e.target!=document.body&&e.target!=cap)return;const t=e.clipboardData.getData('text');if(t){e.preventDefault();sendBytes(t.replace(/\n/g,'\r'))}});
 
 // ---------------------------------------------------------------- commands
@@ -157,15 +195,16 @@ const CMDS=[
  ['drawers.toggle','Hide all drawers'],['chrome.toggle','Toggle chrome'],['bell.toggle','Toggle bell'],['keys.list','Key bindings'],
  ['links.open','Monitor links'],['links.pair','Pair relay'],['links.edit','Edit relay'],['links.disconnect','Disconnect relay'],['links.reconnect','Reconnect relay'],['links.forget','Forget relay'],
  ['exit','Exit the monitor'],
+ ['focus.next','Focus next area (web view)'],['focus.previous','Focus previous area (web view)'],
  ['web.composer','Compose text (web view)'],['web.select','Select and copy (web view)'],['web.font+','Larger font (web view)'],['web.font-','Smaller font (web view)'],
  ['web.settings','Settings (web view)'],['web.browsers','Paired browsers (web view)'],['web.pair','Pair a browser (web view)'],['web.notifications','Notifications (web view)'],['web.passkey','Add a passkey (web view)'],['web.forget','Forget this browser (web view)'],
 ];
 const cmdName=id=>(CMDS.find(c=>c[0]==id)||[])[1];
-const OFFLINE_OK=['palette','keys.list','web.composer','web.font+','web.font-','session.annotations','drawers.toggle','web.settings','web.browsers','web.notifications'];
+const OFFLINE_OK=['focus.next','focus.previous','palette','keys.list','web.composer','web.font+','web.font-','session.annotations','drawers.toggle','web.settings','web.browsers','web.notifications'];
 function unavailable(id){const s=cur();
   if(id=='chrome.toggle')return 'A web view has no chrome to switch';
   if(id=='exit')return 'A web view cannot stop the web monitor';
-  if(id=='drawers.toggle'&&!isWide())return 'Wide screens only';
+  if((id=='drawers.toggle'||id.startsWith('focus.'))&&!isWide())return 'Wide screens only';
   if(lost()&&!OFFLINE_OK.includes(id))return 'Not connected';
   if(id=='session.take_control'&&(s.ctl||!live(s)))return 'Not on the placeholder';
   if(id.startsWith('links.')&&id!='links.open'&&!(st.ov&&st.ov.kind=='links'))return 'Open the links dialog first';
@@ -175,6 +214,7 @@ function run(id){
   const n=S.length;
   switch(id){
    case 'palette':return openOv('palette');
+   case 'focus.next':return focusArea(1);case 'focus.previous':return focusArea(-1);
    case 'mode.direct':st.mode='Direct';break;case 'mode.prefixed':st.mode='Prefixed';break;
    case 'sessions.focus':if(isWide()){st.rail=!st.rail;break}return openOv('large');
    case 'sessions.large':return openOv('large');
@@ -287,7 +327,7 @@ function annForm(i){const s=S[i];
   // with Revert at its right while the field has the focus; the message line takes room only while it has a message
   return `<div class="annf"><div class="acol">
      <div class="fld"><div class="cap"><label>Name</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><input data-ann="name" data-i="${i}" maxlength="64" value="${esc(s.name)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
-     <div class="fld"><div class="cap"><label>Colour</label><span>${cname(s.colour)}</span></div><div class="f swt">${COLOURS.map(c=>`<button data-act="ann.colour" data-c="${c}" data-i="${i}" title="${cname(c)}" class="${c==s.colour?'on':''} ${c?'':'no'} ${c=='black'?'blk':''}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':ic('none',16)}</button>`).join('')}</div></div></div>
+     <div class="fld"><div class="cap"><label>Colour</label><span>${cname(s.colour)}</span></div><div class="f swt">${COLOURS.map(c=>`<button data-act="ann.colour" data-c="${c}" data-i="${i}" tabindex="${c==s.colour?0:-1}" title="${cname(c)}" class="${c==s.colour?'on':''} ${c?'':'no'} ${c=='black'?'blk':''}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':ic('none',16)}</button>`).join('')}</div></div></div>
      <div class="fld note"><div class="cap"><label>Note</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><textarea data-ann="note" data-i="${i}" autocomplete="off" spellcheck="false">${esc(st.annDraft&&st.annDraft.i==i&&st.annDraft.note!=null?st.annDraft.note:s.note)}</textarea></div><div class="mline">${esc(st.annMsg)}</div></div></div>`}
 function openAnn(i){st.annMsg='';if(isWide()){st.ann={i};drawDrawer();render();const f=drawer.querySelector('input');if(f)f.focus()}else openOv('ann',{i})}
 function drawDrawer(){if(!st.ann){drawer.className='';drawer.innerHTML='';return}const s=S[st.ann.i];drawer.className='open';drawer.style.setProperty('--sc',colVar(s.colour));
@@ -479,15 +519,15 @@ setInterval(()=>{const c=CONN[st.conn];if(c&&!c.stop){st.lostFor++;if(--st.nextI
 // A side panel row in the manner of climon 1: two lines of plain text and the session's colour as an edge accent.
 // Line 1 is the name, or the title of a session with no name, with the status at the right. Line 2 is the title of a named
 // session, with the machine at the right. Every row has both lines, so every row is the same height.
-const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''} ${s.colour?'col':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${s.colour?colVar(s.colour):'transparent'}"><div class="r1"><span class="n1"><bdi>${esc(s.name||s.title)}</bdi></span>${stl(s)}</div><div class="r2"><span class="n2"><bdi>${s.name?esc(s.title):''}</bdi></span>${badge(s.machine)}</div></div>`).join('');
+const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''} ${s.colour?'col':''}" data-sel="${i}" tabindex="${i==st.sel?0:-1}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${s.colour?colVar(s.colour):'transparent'}"><div class="r1"><span class="n1"><bdi>${esc(s.name||s.title)}</bdi></span>${stl(s)}</div><div class="r2"><span class="n2"><bdi>${s.name?esc(s.title):''}</bdi></span>${badge(s.machine)}</div></div>`).join('');
 function renderSide(){side.className=st.rail?'rail':'';
   side.innerHTML=st.rail?`<button class="xp" data-run="sessions.focus" title="Show sessions">${ic('expand',22)}</button>`+S.map((s,i)=>`<button class="dot ${i==st.sel?'sel':''} ${s.status=='Needs attention'?'att':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${colVar(s.colour)}"></button>`).join('')
    :`<div class="hd"><span><span class="nm">c2</span> <span class="stale">as of ${st.asof}</span></span><span><button data-run="sessions.large" title="Search, all columns">${ic('search',22)}</button><button data-run="sessions.focus" title="Collapse">${ic('collapse',22)}</button></span></div>`+smallRows()}
 const EXTRA={A:['web.browsers',ic('globe',24),'Browsers'],B:['web.settings',ic('settings',24),'Settings'],C:['web.notifications','',''],D:['web.settings',ic('settings',24),'Settings']};
 const tbb=(run,g,w,cls,title)=>`<button class="${cls||''}" data-run="${run}" title="${esc(title||w)}"><span class="g">${g}</span></button>`;
 function renderTop(){const s=cur(),d=downRelays(),errTxt=s.down?`${s.machine}: ${RELAYS.find(r=>r.name==s.machine)?.reason||'link lost'}`:st.last?'sent '+st.last:'';
-  top_.innerHTML=`<span class="lab" data-run="session.annotations" title="Edit annotations">${labelBare(s)}</span>${stl(s)}<span>${ctlText(s)}</span><span>${st.mode}${st.prefix?' · prefix…':''}</span><span class="stale">as of ${st.asof}</span><span class="err"><bdi>${esc(errTxt)}</bdi></span>
-   <span class="grp">${RELAYS.length?`<span class="links" data-run="links.open" title="Monitor links">${linksSlot()}</span>`:''}<span class="tb">${tbb('palette',ic('commands',24),'Commands','','Commands: '+keysFor('palette'))}${tbb('web.composer',ic('compose',24),'Compose')}${tbb('web.select',ic('copy',24),'Copy','act')}<button data-run="web.font-" title="Smaller font"><span class="g">${ic('fontDec',24)}</span></button><button data-run="web.font+" title="Larger font"><span class="g">${ic('fontInc',24)}</span></button>${tbb('keys.list',ic('keyboard',24),'Keys')}${V=='C'?`<button class="${st.nf.on?'on':''}" data-run="web.notifications" title="Notifications"><span class="g">${st.nf.on?ic('alert',24):ic('alertOff',24)}</span></button>`:tbb(EXTRA[V][0],EXTRA[V][1],EXTRA[V][2])}</span></span>`;
+  top_.innerHTML=`<span class="lab" data-run="session.annotations" title="Edit annotations" tabindex="0" role="button">${labelBare(s)}</span>${stl(s)}<span>${ctlText(s)}</span><span>${st.mode}${st.prefix?' · prefix…':''}</span><span class="stale">as of ${st.asof}</span><span class="err"><bdi>${esc(errTxt)}</bdi></span>
+   <span class="grp">${RELAYS.length?`<span class="links" data-run="links.open" title="Monitor links" tabindex="0" role="button">${linksSlot()}</span>`:''}<span class="tb">${tbb('palette',ic('commands',24),'Commands','','Commands: '+keysFor('palette'))}${tbb('web.composer',ic('compose',24),'Compose')}${tbb('web.select',ic('copy',24),'Copy','act')}<button data-run="web.font-" title="Smaller font"><span class="g">${ic('fontDec',24)}</span></button><button data-run="web.font+" title="Larger font"><span class="g">${ic('fontInc',24)}</span></button>${tbb('keys.list',ic('keyboard',24),'Keys')}${V=='C'?`<button class="${st.nf.on?'on':''}" data-run="web.notifications" title="Notifications"><span class="g">${st.nf.on?ic('alert',24):ic('alertOff',24)}</span></button>`:tbb(EXTRA[V][0],EXTRA[V][1],EXTRA[V][2])}</span></span>`;
   top_.style.display=st.hidden&&isWide()?'none':'';side.style.display=st.hidden&&isWide()?'none':'';}
 function renderStrip(){const s=cur(),d=downRelays(),c=ctlText(s);
   strip.innerHTML=`<span class="lab" data-run="session.annotations">${labelHtml(s)}</span>${stl(s)}${c&&c!='Controlling'?`<span class="dim">${c}</span>`:''}${st.prefix?'<span class="dim">prefix…</span>':''}<span class="stale">${st.asof}</span>${RELAYS.length?`<button class="lk" data-run="links.open" title="Monitor links">${linksMarks()}</button>`:''}<button class="ic" id="kb" title="Keyboard">${ic('keyboard',22)}</button>`}
@@ -503,6 +543,7 @@ function renderTermExtras(){tw.querySelectorAll('.placeholder,.banner').forEach(
   if(st.scrolled&&!tw.querySelector('.live'))tw.append($('<button class="chip live" style="right:auto;left:50%;transform:translateX(-50%)">↓ Live</button>'));
   if(!st.scrolled)tw.querySelectorAll('.live').forEach(e=>e.remove())}
 tw.addEventListener('click',e=>{if(e.target.classList.contains('live')){term.scrollToBottom()}});
+{const rs=renderSide,rt=renderTop,dd=drawDrawer;renderSide=()=>keep(side,rs);renderTop=()=>keep(top_,rt);drawDrawer=()=>keep(drawer,dd)}
 function render(){applyLayout();const s=cur();document.documentElement.style.setProperty('--sc',colVar(s.colour));
   // the terminal's frame takes the selected session's colour, as in climon 1; with no colour it is there but not seen, so the terminal never changes size
   tw.style.borderColor=s.colour?colVar(s.colour):'transparent';
@@ -602,10 +643,10 @@ else{
   if(window.visualViewport){visualViewport.addEventListener('resize',resize);visualViewport.addEventListener('scroll',resize)}
   addEventListener('resize',resize);resort();resize();show();setFont(st.fontI);
   if(PAGE[PAGESTATE=='refused'?'pair':PAGESTATE])showPage(PAGESTATE=='refused'?'pair':PAGESTATE);
-  // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, colour:<token for the selected session>, type:<text into focused field>
+  // ?do=a,b,c runs steps after load, for screenshots: conn:lost30, run:<command>, act:<action>, ev:<event>, nf:<scene>, sel:<n>, colour:<token for the selected session>, press:<[Shift+|Ctrl+]Key as a key press on the focused element>, type:<text into focused field>
   const steps=(Q.get('do')||'').split(',').filter(Boolean);let n=0;
-  const step=()=>{const s=steps[n++];if(!s)return;const [k,...r]=s.split(':'),v=r.join(':');
-    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='slw')document.documentElement.style.setProperty('--slw',v);if(k=='pg')pgAct(v);if(k=='colour')act('ann.colour',{i:String(st.sel),c:v});
+  const step=()=>{const s=steps[n++];if(!s){if(steps.length){const a=document.activeElement;document.body.dataset.focusNow=a==document.body||a==cap?'session':(a.closest('#side,#top,#drawer,.ov')||{}).id+' '+(a.title||a.dataset.ann||a.dataset.run||a.className||a.tagName)}return}const [k,...r]=s.split(':'),v=r.join(':');
+    if(k=='conn')setConn(v);if(k=='run')run(v);if(k=='act')act(v,{i:'0',id:'0d3e77c4',k:'browsers'});if(k=='ev')EVENTS[v]();if(k=='nf'){st.nf.scene=v;redraw()}if(k=='sel')switchTo(+v);if(k=='key'&&st.ovKey)st.ovKey({},v);if(k=='slw')document.documentElement.style.setProperty('--slw',v);if(k=='pg')pgAct(v);if(k=='press'){const p=v.split('+'),key=p.pop();(document.activeElement||document.body).dispatchEvent(new KeyboardEvent('keydown',{key:({Esc:'Escape',Up:'ArrowUp',Down:'ArrowDown',Left:'ArrowLeft',Right:'ArrowRight'})[key]||key,bubbles:true,cancelable:true,shiftKey:p.includes('Shift'),ctrlKey:p.includes('Ctrl'),altKey:p.includes('Alt')}))}if(k=='colour')act('ann.colour',{i:String(st.sel),c:v});
     if(k=='type'){const f=document.activeElement;if(f&&'value' in f){f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}))}}
     if(k=='scenes')el('scb').click();setTimeout(step,200)};
   setTimeout(step,300);
