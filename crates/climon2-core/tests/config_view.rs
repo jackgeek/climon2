@@ -422,17 +422,39 @@ empty = {}
     assert!(changed.ends_with(lists), "{changed}");
 }
 
-/// #1278: only the monitor has `deadlines.shutdown_ms`.
+/// #1278, #1283: the limits deleted before the first release, which nothing
+/// used. Most are still the monitor's.
 #[test]
-fn a_relays_shutdown_limit_is_listed_as_no_setting_whatever_it_holds() {
-    for value in ["5000", "\"x\""] {
-        let full = every(&format!("relay.limits.deadlines.shutdown_ms = {value}\n"));
-        let unknown = "\n# In config.toml but not settings, so ignored:\n\
-                       #   relay.limits.deadlines.shutdown_ms";
-        assert!(full.contains(unknown), "{full}");
-        assert!(full.starts_with(&format!("# {FILE} sets 0 of")), "{full}");
-        assert_eq!(full.matches("# shutdown_ms = 10000\n").count(), 1);
+fn a_deleted_limit_is_listed_as_no_setting_whatever_it_holds() {
+    for path in [
+        "monitor.limits.discovery.stall_ms",
+        "relay.limits.payload.assembly_records",
+        "relay.limits.payload.assembly_bytes",
+        "relay.limits.scheduling.loads",
+        "relay.limits.scheduling.starts",
+        "relay.limits.scheduling.newer_start_burst",
+        "relay.limits.discovery.stall_ms",
+        "relay.limits.deadlines.load_ms",
+        "relay.limits.deadlines.shutdown_ms",
+        "relay.limits.deadlines.final_host_ms",
+        "relay.limits.deadlines.assembly_ms",
+    ] {
+        for value in ["5000", "\"x\""] {
+            let full = every(&format!("{path} = {value}\n"));
+            let unknown = format!("\n# In config.toml but not settings, so ignored:\n#   {path}");
+            assert!(full.contains(&unknown), "{full}");
+            assert!(full.starts_with(&format!("# {FILE} sets 0 of")), "{full}");
+        }
     }
+    let full = every("");
+    for own in [
+        "# shutdown_ms = 10000\n",
+        "# load_ms = 10000\n",
+        "# loads = 2\n",
+    ] {
+        assert_eq!(full.matches(own).count(), 1, "{own}");
+    }
+    assert!(!full.contains("# stall_ms"), "{full}");
 }
 
 fn view_of(path: Option<&str>, text: &str) -> String {

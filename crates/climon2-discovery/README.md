@@ -84,7 +84,7 @@ pub fn Continuation::pass(&mut self, home: &HomeLayout, scan: &Scan, report: imp
   `Progress::Complete`, possibly with no batch: a completed empty pass.
 - It always retains stale metadata: monitor discovery never deletes anything.
 
-`discovery.stall_ms` is not applied yet: probes are bounded by their own
+No limit bounds a pass that makes no progress: probes are bounded by their own
 deadline, and a stalled listing or read cannot be interrupted.
 
 ## Metadata limits (decision for #77)

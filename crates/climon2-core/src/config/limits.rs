@@ -176,7 +176,8 @@ impl Default for Transfer {
     }
 }
 
-/// Frame, record, text and notification-assembly ceilings.
+/// The monitor's frame, record and text ceilings, and the session daemon's
+/// notification assembly limits, which `exec` passes on.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct Payload {
@@ -203,7 +204,38 @@ impl Default for Payload {
     }
 }
 
-/// Concurrent probes, release loads and client starts.
+impl Payload {
+    /// The ceilings the relay's limits share.
+    fn shared(&self) -> SharedPayload {
+        SharedPayload {
+            wire_frame_bytes: self.wire_frame_bytes,
+            metadata_record_bytes: self.metadata_record_bytes,
+            title_bytes: self.title_bytes,
+            notification_title_bytes: self.notification_title_bytes,
+            notification_body_bytes: self.notification_body_bytes,
+        }
+    }
+}
+
+/// The ceilings the monitor and the relay share: every one the client
+/// library is made with.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+struct SharedPayload {
+    wire_frame_bytes: u32,
+    metadata_record_bytes: u32,
+    title_bytes: u32,
+    notification_title_bytes: u32,
+    notification_body_bytes: u32,
+}
+
+impl Default for SharedPayload {
+    fn default() -> Self {
+        Payload::default().shared()
+    }
+}
+
+/// The monitor's concurrent probes, release loads and client starts.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct Scheduling {
@@ -224,12 +256,34 @@ impl Default for Scheduling {
     }
 }
 
+impl Scheduling {
+    /// The bound the relay's limits share.
+    fn shared(&self) -> SharedScheduling {
+        SharedScheduling {
+            probes: self.probes,
+        }
+    }
+}
+
+/// The one scheduling bound the monitor and the relay share: discovery's
+/// probes. The lanes of loads and starts are the monitor's.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+struct SharedScheduling {
+    probes: u32,
+}
+
+impl Default for SharedScheduling {
+    fn default() -> Self {
+        Scheduling::default().shared()
+    }
+}
+
 /// Discovery passes and the metadata they read.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct Discovery {
     pass_ms: u32,
-    stall_ms: u32,
     batch_records: u32,
     batch_bytes: u64,
     metadata_file_bytes: u64,
@@ -240,7 +294,6 @@ impl Default for Discovery {
     fn default() -> Self {
         Self {
             pass_ms: 30_000,
-            stall_ms: 5000,
             batch_records: 128,
             batch_bytes: 1_048_576,
             metadata_file_bytes: 262_144,
@@ -290,7 +343,6 @@ impl Deadlines {
     /// The deadlines the relay's limits share.
     fn shared(&self) -> SharedDeadlines {
         SharedDeadlines {
-            load_ms: self.load_ms,
             start_ms: self.start_ms,
             operation_ms: self.operation_ms,
             kill_ms: self.kill_ms,
@@ -299,18 +351,15 @@ impl Deadlines {
             delivery_stall_ms: self.delivery_stall_ms,
             leave_ms: self.leave_ms,
             cleanup_ms: self.cleanup_ms,
-            final_host_ms: self.final_host_ms,
-            assembly_ms: self.assembly_ms,
         }
     }
 }
 
-/// The deadlines the monitor and the relay share: all but the monitor's
-/// `shutdown_ms`, as a relay's limit on stopping is no setting (#1278).
+/// The deadlines the monitor and the relay share: every one the client
+/// library is made with. A relay's limit on stopping is no setting (#1278).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct SharedDeadlines {
-    load_ms: u32,
     start_ms: u32,
     operation_ms: u32,
     kill_ms: u32,
@@ -319,8 +368,6 @@ struct SharedDeadlines {
     delivery_stall_ms: u32,
     leave_ms: u32,
     cleanup_ms: u32,
-    final_host_ms: u32,
-    assembly_ms: u32,
 }
 
 impl Default for SharedDeadlines {
@@ -654,16 +701,17 @@ pub use fit::Fitted;
 use fit::{Fitting, Limited, Named, Read, Rule, at_least, at_most, below};
 pub use relay::RelayLimits;
 
-/// The groups the monitor's limits and the relay's share, with the same
+/// The limits the monitor's section and the relay's share, with the same
 /// field names, defaults and validation (resolution #412, item 5): what
-/// each client library instance is made from, and its discovery.
+/// each client library instance is made from, its admission and discovery.
+/// The relay has no other limit but its memory budgets (#1283).
 #[derive(Clone, Copy)]
 struct Shared {
     resources: Resources,
     queues: Queues,
     transfer: Transfer,
-    payload: Payload,
-    scheduling: Scheduling,
+    payload: SharedPayload,
+    scheduling: SharedScheduling,
     discovery: Discovery,
     deadlines: SharedDeadlines,
 }

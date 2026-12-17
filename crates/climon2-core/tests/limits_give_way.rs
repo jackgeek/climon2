@@ -24,7 +24,7 @@ const WORKERS: (u64, u64) = (0, MAX32);
 const MILLIS: (u64, u64) = (1, 3_600_000);
 
 /// Every setting the monitor and the relay share, with its range.
-const SHARED: [(&str, (u64, u64)); 45] = [
+const SHARED: [(&str, (u64, u64)); 36] = [
     ("resources.stack_bytes", BYTES64),
     ("resources.max_workers_per_client", WORKERS),
     ("resources.descriptors_per_client", COUNT32),
@@ -47,19 +47,12 @@ const SHARED: [(&str, (u64, u64)); 45] = [
     ("payload.title_bytes", COUNT32),
     ("payload.notification_title_bytes", COUNT32),
     ("payload.notification_body_bytes", COUNT32),
-    ("payload.assembly_records", COUNT32),
-    ("payload.assembly_bytes", BYTES64),
     ("scheduling.probes", COUNT32),
-    ("scheduling.loads", COUNT32),
-    ("scheduling.starts", COUNT32),
-    ("scheduling.newer_start_burst", COUNT32),
     ("discovery.pass_ms", MILLIS),
-    ("discovery.stall_ms", MILLIS),
     ("discovery.batch_records", COUNT32),
     ("discovery.batch_bytes", BYTES64),
     ("discovery.metadata_file_bytes", BYTES64),
     ("discovery.metadata_depth", COUNT32),
-    ("deadlines.load_ms", MILLIS),
     ("deadlines.start_ms", MILLIS),
     ("deadlines.operation_ms", MILLIS),
     ("deadlines.kill_ms", MILLIS),
@@ -68,19 +61,25 @@ const SHARED: [(&str, (u64, u64)); 45] = [
     ("deadlines.delivery_stall_ms", MILLIS),
     ("deadlines.leave_ms", MILLIS),
     ("deadlines.cleanup_ms", MILLIS),
-    ("deadlines.final_host_ms", MILLIS),
-    ("deadlines.assembly_ms", MILLIS),
 ];
 
 /// The monitor's own settings, with their ranges.
-const MONITOR_ONLY: [(&str, (u64, u64)); 15] = [
+const MONITOR_ONLY: [(&str, (u64, u64)); 23] = [
     ("memory.total_bytes", BYTES64),
     ("memory.client_bytes", BYTES64),
     ("memory.history_bytes_per_session", BYTES64),
     ("memory.history_bytes_total", BYTES64),
     ("memory.queue_bytes_total", BYTES64),
     ("history.max_rows", (200, 100_000)),
+    ("payload.assembly_records", COUNT32),
+    ("payload.assembly_bytes", BYTES64),
+    ("scheduling.loads", COUNT32),
+    ("scheduling.starts", COUNT32),
+    ("scheduling.newer_start_burst", COUNT32),
+    ("deadlines.load_ms", MILLIS),
     ("deadlines.shutdown_ms", MILLIS),
+    ("deadlines.final_host_ms", MILLIS),
+    ("deadlines.assembly_ms", MILLIS),
     ("retry.initial_ms", MILLIS),
     ("retry.cap_ms", MILLIS),
     ("retry.jitter_percent", (0, 50)),
@@ -592,6 +591,30 @@ fn an_event_queue_lowered_below_the_least_credit_is_refused() {
              first credit a link allows"
                 .to_owned()
         ))
+    );
+}
+
+/// #1283: the monitor's queue total is no unused limit. Below the default
+/// queues it lowers them, and so a client budget too small for a session
+/// beside the default queues holds one.
+#[test]
+fn the_monitors_queue_total_lets_a_small_client_budget_hold_a_session() {
+    let small = "monitor.limits.memory.client_bytes = 20000000";
+    let needed = 12_115_200 + 4_850_887 + 3_407_872 + 65_536;
+    let refused = held(small, 12_115_200).unwrap_err().to_string();
+    assert!(
+        refused.contains(&format!("({needed}) may not exceed")),
+        "{refused}"
+    );
+    let total = "monitor.limits.memory.queue_bytes_total";
+    let queued = 262_144;
+    assert_eq!(
+        held(&format!("{small}\n{total} = {queued}"), 12_115_200),
+        Ok(vec![fitted(
+            "monitor.limits.queues.event_bytes",
+            queued,
+            total
+        )])
     );
 }
 

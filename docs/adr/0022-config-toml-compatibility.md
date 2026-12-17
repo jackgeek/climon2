@@ -47,7 +47,7 @@ climon2 changes `config.toml` only when the user runs `c2 config set` or `c2 con
 
 - A hand-set limit far from the defaults can squeeze the limits the file leaves unset to useless values with no error. `c2 config` shows every limit that moved.
 - A release that drops a setting from its loader also adds a retired entry for it in the config registry; the committed list keeps its line.
-- The rules bind from the first release. Before it, the developer may delete a setting outright, with its line in the committed list: `relay.limits.deadlines.shutdown_ms` was deleted on 2026-12-17, because the relay accepted it and did nothing with it ([#1278](https://github.com/jackgeek/climon2/issues/1278)). The monitor's `monitor.limits.deadlines.shutdown_ms` stays.
+- The rules bind from the first release. Before it, the developer may delete a setting outright, with its line in the committed list: `relay.limits.deadlines.shutdown_ms` was deleted on 2026-12-17, because the relay accepted it and did nothing with it ([#1278](https://github.com/jackgeek/climon2/issues/1278)). The monitor's `monitor.limits.deadlines.shutdown_ms` stays. Ten more limits that nothing used were deleted the same way ([#1283](https://github.com/jackgeek/climon2/issues/1283)): `discovery.stall_ms` of both sections, and the relay's `payload.assembly_records`, `payload.assembly_bytes`, `scheduling.loads`, `scheduling.starts`, `scheduling.newer_start_burst`, `deadlines.load_ms`, `deadlines.final_host_ms` and `deadlines.assembly_ms`.
 
 ## The monitor's other saved files
 
