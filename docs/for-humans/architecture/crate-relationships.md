@@ -197,6 +197,7 @@ flowchart TB
     xtask -.->|"dev, Windows"| install
     xtask -->|"Windows"| test_term
     xtask --> platform
+    xtask -.->|"dev, Unix"| platform
     xtask -.->|"dev, Unix"| fixtures
     xtask -.->|"dev"| second
     e2e -.->|"dev"| second
@@ -353,6 +354,12 @@ consume the package as dev-dependencies only so that Cargo builds its
 `cdylib`; no code links it. Their tests find both artifacts through
 `climon2-fixtures`' `second_release` module, a dev-dependency of each. The
 developer accepted this package on 2026-11-15 ([decision on #97](https://github.com/jackgeek/climon2/issues/97#issuecomment-6892644920); [ADR 0004](../../adr/0004-crate-layout-and-dependency-direction.md)).
+
+**Current (#1264):** `xtask` gains a `dev` edge to `platform`, on Unix only, to
+build the `test-hooks` feature into it: the tests of the gate's runner include
+the harness's `give_up.rs` as a file, and that names two of the feature's
+variables. On Unix, the `xtask` that `cargo xtask` runs never has the feature: its
+normal edge to `platform` does not turn it on.
 
 **Current (#319):** `xtask` consumes `core` and `platform` on every platform.
 Its edge to `install` and its `dev` edge to `climon2-fixtures`, whose
