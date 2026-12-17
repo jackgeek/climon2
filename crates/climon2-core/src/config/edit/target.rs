@@ -139,7 +139,7 @@ impl Target {
 }
 
 /// `argument` as one TOML value, when it is one and nothing more.
-fn literal(argument: &str) -> Option<Value> {
+pub(super) fn literal(argument: &str) -> Option<Value> {
     let mut table: Table = format!("value = {argument}").parse().ok()?;
     let value = table.remove("value")?;
     table.is_empty().then_some(value)

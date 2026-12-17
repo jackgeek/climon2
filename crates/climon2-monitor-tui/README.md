@@ -28,8 +28,9 @@ stdin and stdout are terminals, entering and releasing the host, decoding the
 host's input (the client escape prefix, key bindings, SGR mouse reports,
 bracketed pastes and focus reports) into the library's actions, the
 sessions drawers (`src/drawer.rs`, `src/drawer/large.rs`, #857, #858), the key introduction, the preferences file
-(`src/preferences.rs`: `monitor-preferences.toml`, written with `toml_edit` so
-a user's comments and unknown fields stay, #849), the
+(`src/preferences.rs`: `monitor-preferences.toml`, whose fields are
+`climon2-core`'s preferences registry and whose writes keep every byte but the
+changed value, #849, #974), the
 links dialog's table, forms and keys (`src/links/`, #512), where a
 toast sits and what it covers, painting with Ratatui at most `ui.fps` frames
 a second, writing the host attention reports, the bell (unless the saved

@@ -212,11 +212,14 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   runs as (`climon2_platform::process::start_time` finds none; a failed check
   keeps the file), and the one with its own pid, which only an earlier process
   with that pid can have left. Those of running processes stay: they may still
-  be saving. The file, edited with `toml_edit` so its comments and unknown
-  fields stay, with `version = 1` and the one changed field (a missing file
+  be saving. The file, with the one field changed, its `version` raised only if
+  it is lower than this release's and every other byte kept (a missing file
   gets every current value), then goes to its own
   `monitor-preferences.toml.<pid>.tmp`, created afresh (`create_new`, mode
-  0600, so private under any umask) and synced, then renamed over the file.
+  0600, so private under any umask) and synced, then renamed over the file. A
+  file that counts as missing but is there is first kept beside it as
+  `monitor-preferences.toml.<n>.bak`, and is not replaced when that fails
+  (`saved.rs`, #974).
   The preference file itself is therefore always whole, and a save interrupted
   before its rename leaves its temporary file only until a later save in the
   same climon2 home, once its process has ended. A failed save removes what it
@@ -1134,8 +1137,9 @@ The general log records `monitor started version=<folder>`, then
 file's shape, then `monitor preference unusable problem=<reason>` if the
 preference file could not be used, `monitor preference saved
 suppressed=<bool>` or `monitor preference not saved problem=<reason>` for each
-save, the shutdown evidence above, `shutdown work unfinished work=<what>`,
-and `monitor stopped status=<n>` or `monitor failed error=<diagnostic>`,
+save, `unusable saved file kept as a backup backup=<name>` for each file that
+counted as missing and was kept, the shutdown evidence above,
+`shutdown work unfinished work=<what>`, and `monitor stopped status=<n>` or `monitor failed error=<diagnostic>`,
 never terminal content or input.
 
 With `test-hooks` only, `CLIMON2_MONITOR_FAULT=draw` makes drawing fail,
@@ -2190,7 +2194,11 @@ library through its own interface.
 | SET-04, SET-05 (Monitor, #859; was HLP-01's Don't show again): a choice saved per climon2 home, a new file of version 1 and every current value, mode 0600 under umask 000, by rename (a hard link keeps the old bytes), nothing left behind, a file already under the temporary name replaced; restarts and another home | `preferences_are_saved_privately_and_atomically_per_home` (e2e) |
 | SET-05 (Monitor; derived scenario: a save interrupted before its rename): saving first removes the temporary files of processes no longer running and keeps those of running processes and any other file | `saving_removes_temporary_files_that_ended_processes_left_behind` (e2e) |
 | SET-06 (Monitor, #859; derived scenario: unreadable or broken preferences file): defaults, a notice toast and the log naming the problem, the file never rewritten implicitly | `an_unreadable_or_malformed_preference_file_is_a_notice_toast` (e2e) |
-| SET-07 (Monitor, Fault, #859): a save that cannot create its temporary file or replace the preference file is a notice toast and logged, keeps the choice for the run only and leaves nothing behind; a later successful save replaces a broken file | `a_failing_save_is_a_notice_toast_and_saves_nothing` (e2e) |
+| SET-07 (Monitor, Fault, #859): a save that cannot create its temporary file or replace the preference file is a notice toast and logged, keeps the choice for the run only and leaves nothing behind; a later successful save replaces a broken file and keeps it as a backup | `a_failing_save_is_a_notice_toast_and_saves_nothing` (e2e) |
+| SET-06 (Library, Fault, #974): what cannot be kept as a backup is not replaced, and a replacement that fails leaves no backup | `set06_a_file_that_cannot_be_kept_is_not_replaced`, `set06_a_failed_replacement_leaves_no_backup` (`src/saved.rs`) |
+| SET-07 (Library, #974): a write raises a lower version and never lowers a higher one; a change that cannot be made writes nothing | `set07_a_write_never_lowers_the_version`, `set07_a_change_that_cannot_be_made_leaves_the_file` (`src/saved.rs`) |
+| SET-06 (Monitor supplement, #974): a file that counts as missing, unreadable ones included, is kept as a new backup before a save replaces it; a folder there is not replaced; an older file takes newer fields' defaults; unknown and retired fields give no notice | `set06_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set06_a_file_that_cannot_be_opened_is_kept_as_a_backup`, `set06_without_a_backup_the_file_is_not_replaced`, `set06_an_older_file_takes_the_defaults_of_newer_fields`, `set06_an_unknown_or_retired_field_is_ignored` (`../climon2-monitor-tui/src/preferences.rs`) |
+| SET-07 (Monitor supplement, #974): a later release's version, fields and value survive a write byte for byte; the reader and the writer take exactly the registry's fields, values and defaults | `set07_a_later_releases_file_survives_a_write_byte_for_byte`, `the_readers_fields_and_defaults_are_the_registrys`, `every_value_the_registry_allows_is_read_and_written` (`../climon2-monitor-tui/src/preferences.rs`) |
 | KEY-03 (Monitor, over the empty monitor): with Ctrl+[ as the prefix, Escape cannot close the key bindings screen and prefix+x still exits | `with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_still_exits` (e2e) |
 | TST-01 to TST-06, TST-08, NOT-02 (Library and pure supplement, #859): kinds and sessions; every kind in one queue with the overflow toast; identical notices merged; a requeued toast shown again first without a second bell; only attention and final outcomes ring; the consumer's timings, zero immediate; the nine spots with their margin, odd cells right and down, 40% wide; the margin shrinking, then waiting; moving a row at a time clear of kept cells, centre down then up; a remote session's machine; border colours by kind, never bold or inverted; the text fading to the background with RGB values, otherwise in one step | `tst_06_every_kind_shares_the_queue_and_only_session_news_rings`, `tst_06_an_identical_notice_is_not_queued_twice`, `tst_04_a_requeued_toast_shows_again_first_without_a_second_bell`, `the_timings_are_the_consumers` (`src/toast.rs`); `tst_01_a_toast_sits_at_its_spot_with_its_margin`, `tst_02_the_margin_shrinks_then_the_toast_waits`, `tst_03_a_toast_moves_away_from_its_edge_until_clear`, `tst_05_a_remote_sessions_toast_names_its_machine`, `tst_08_the_border_colour_shows_the_kind`, `tst_08_with_rgb_values_the_text_fades_to_the_background`, `the_timings_come_from_the_settings_and_zero_is_immediate` (`../climon2-monitor-tui/src/toast.rs`); `attention_episodes_and_finals_learned_while_running_are_announced` (`src/registry.rs`) |
 | KEY-10, TST-07, CHR-04, CHR-05 (Monitor supplement, #859): the first-run toast once per home, spelled for the key mode, saved once its title is written, none with hints off; Toggle bell saves, says Bell on or off and silences the bell, named with its state in the palette; Drawers hidden at start, Chrome on or off while hidden, and each error-slot notice once while hidden | `key_10_the_first_run_toast_shows_once_while_hints_are_on`, `tst_07_toggle_bell_saves_the_choice_and_says_it`, `chr_05_while_hidden_notices_are_toasts` (`../climon2-monitor-tui/src/interface/notices.rs`); `tst_07_toggle_bell_names_the_bells_state` (`../climon2-monitor-tui/src/command_palette.rs`) |

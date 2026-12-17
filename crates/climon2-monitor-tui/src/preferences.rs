@@ -3,22 +3,25 @@
 //! the monitor remembers between runs. It is read once, at start-up; a
 //! missing file means nothing is saved, and a broken file or field falls
 //! back to its default with one problem to show. A choice is written only
-//! when it changes: the file is read again, only that field changes, keeping
-//! comments, layout and anything this release does not know, and a private
-//! temporary file is renamed over it, so two monitors on one home keep each
-//! other's other choices.
+//! when it changes: the file is read again, only that field changes, and
+//! every other byte stays, so two monitors on one home keep each other's
+//! other choices and no release damages what another wrote.
+//!
+//! The fields are the preferences registry's ([`climon2_core::preferences`],
+//! #974); how a file is read and replaced, what is kept of one that cannot
+//! be read and the rule for `version` are [`climon2_monitor::saved`]'s.
 use climon2_core::{
-    config::tui::KeyMode,
-    layout::{HomeLayout, MONITOR_PREFERENCES},
+    config::{edit, tui::KeyMode},
+    layout::HomeLayout,
+    preferences::{self, Field, Kind},
 };
+use climon2_monitor::saved::{self, Saved};
 use std::{
-    fs, io,
+    io,
+    ops::RangeInclusive,
     path::{Path, PathBuf},
 };
-use toml_edit::{DocumentMut, Item, Table, Value};
-
-/// The version this release writes.
-const VERSION: i64 = 1;
+use toml_edit::{DocumentMut, Value};
 
 /// Whether the sessions drawer is open small.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -116,48 +119,56 @@ impl Choices {
     }
 }
 
-const KEY_MODES: [(&str, KeyMode); 2] =
-    [("direct", KeyMode::Direct), ("prefixed", KeyMode::Prefixed)];
-const DRAWERS: [(&str, SessionsDrawer); 2] = [
-    ("hidden", SessionsDrawer::Hidden),
-    ("small", SessionsDrawer::Small),
+/// Each choice the file writes as a string: its field, the string and the
+/// choice.
+const TEXTS: [(&str, &str, Choice); 4] = [
+    ("key_mode", "direct", Choice::KeyMode(KeyMode::Direct)),
+    ("key_mode", "prefixed", Choice::KeyMode(KeyMode::Prefixed)),
+    (
+        "sessions_drawer",
+        "hidden",
+        Choice::SessionsDrawer(SessionsDrawer::Hidden),
+    ),
+    (
+        "sessions_drawer",
+        "small",
+        Choice::SessionsDrawer(SessionsDrawer::Small),
+    ),
 ];
-
-/// The least width of the small sessions drawer, in cells.
-const LEAST_WIDTH: i64 = 8;
 
 impl Choice {
     fn field(self) -> &'static str {
         match self {
-            Self::KeyMode(_) => "key_mode",
-            Self::SessionsDrawer(_) => "sessions_drawer",
+            Self::KeyMode(_) | Self::SessionsDrawer(_) => self.text().0,
             Self::SmallWidth(_) => "small_width",
-            Self::Switch(switch, _) => named(&SWITCHES, switch),
+            Self::Switch(switch, _) => switch.field(),
         }
     }
 
     fn value(self) -> Value {
         match self {
-            Self::KeyMode(mode) => named(&KEY_MODES, mode).into(),
-            Self::SessionsDrawer(drawer) => named(&DRAWERS, drawer).into(),
+            Self::KeyMode(_) | Self::SessionsDrawer(_) => self.text().1.into(),
             Self::SmallWidth(cells) => i64::from(cells).into(),
             Self::Switch(_, on) => on.into(),
         }
     }
+
+    /// The field and the string of a choice in [`TEXTS`].
+    fn text(self) -> (&'static str, &'static str) {
+        TEXTS
+            .iter()
+            .find_map(|(field, text, choice)| (*choice == self).then_some((*field, *text)))
+            .unwrap_or_default()
+    }
 }
 
-fn named<T: PartialEq>(names: &[(&'static str, T)], value: T) -> &'static str {
-    names
-        .iter()
-        .find_map(|(name, named)| (*named == value).then_some(*name))
-        .unwrap_or_default()
-}
-
-fn choice<T: Copy>(names: &[(&str, T)], value: &Value) -> Option<T> {
-    let text = value.as_str()?;
-    names
-        .iter()
-        .find_map(|(name, chosen)| (*name == text).then_some(*chosen))
+impl Switch {
+    fn field(self) -> &'static str {
+        SWITCHES
+            .iter()
+            .find_map(|(field, switch)| (*switch == self).then_some(*field))
+            .unwrap_or_default()
+    }
 }
 
 /// The preferences file and what it saves.
@@ -170,9 +181,9 @@ pub(crate) struct Preferences {
 impl Preferences {
     pub(crate) fn read(home: &HomeLayout) -> Self {
         let path = home.monitor_preferences();
-        let (choices, problem) = match saved(&path) {
+        let (choices, problem) = match saved::read(&path) {
             Ok(None) => (Choices::default(), None),
-            Ok(Some(document)) => read(&document),
+            Ok(Some(saved)) => read(&saved, preferences::fields()),
             Err(problem) => (Choices::default(), Some(problem)),
         };
         Self {
@@ -211,130 +222,88 @@ impl Preferences {
     }
 }
 
-/// The file as a TOML document with a valid version; `None` when there is
-/// no file.
-fn saved(path: &Path) -> Result<Option<DocumentMut>, String> {
-    match fs::read(path) {
-        Ok(bytes) => document(&bytes).map(Some),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("cannot read {MONITOR_PREFERENCES}: {error}")),
-    }
-}
-
-/// `bytes` as a preferences document, if they are TOML with a whole-number
-/// `version` of at least 1.
-fn document(bytes: &[u8]) -> Result<DocumentMut, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "not TOML: invalid UTF-8".to_owned())?;
-    let document = text
-        .parse::<DocumentMut>()
-        .map_err(|error| format!("not TOML: {}", error.message().trim_end()))?;
-    let version = document.get("version").and_then(Item::as_integer);
-    match version {
-        Some(version) if version >= 1 => Ok(document),
-        _ => Err("version is missing or not a whole number of at least 1".to_owned()),
-    }
-}
-
-/// A preference's name, what it must be, and how its value reads.
-type Field = (
-    &'static str,
-    &'static str,
-    Box<dyn Fn(&Value) -> Option<Choice>>,
-);
-
-/// Every preference this release knows, in the order a new file lists them.
-fn fields() -> Vec<Field> {
-    let mut fields: Vec<Field> = vec![
-        (
-            "key_mode",
-            "\"direct\" or \"prefixed\"",
-            Box::new(|value| choice(&KEY_MODES, value).map(Choice::KeyMode)),
-        ),
-        (
-            "sessions_drawer",
-            "\"hidden\" or \"small\"",
-            Box::new(|value| choice(&DRAWERS, value).map(Choice::SessionsDrawer)),
-        ),
-        (
-            "small_width",
-            "a whole number from 8 to 65535",
-            Box::new(small_width),
-        ),
-    ];
-    fields.extend(SWITCHES.map(|(field, switch)| -> Field {
-        let parse = move |value: &Value| value.as_bool().map(|on| Choice::Switch(switch, on));
-        (field, "true or false", Box::new(parse))
-    }));
-    fields
-}
-
-fn small_width(value: &Value) -> Option<Choice> {
-    let cells = value.as_integer().filter(|cells| *cells >= LEAST_WIDTH)?;
-    u16::try_from(cells).ok().map(Choice::SmallWidth)
-}
-
-/// Each field `document` holds, its default where it is wrong, with the
-/// first wrong field's problem.
-fn read(document: &DocumentMut) -> (Choices, Option<String>) {
+/// Each of `fields` that `saved` holds, its default where it is wrong, with
+/// the first wrong field's problem. Any other field is ignored: one a later
+/// release added, or one climon2 no longer uses.
+fn read(saved: &Saved, fields: &[Field]) -> (Choices, Option<String>) {
     let mut choices = Choices::default();
     let mut problem = None;
-    for (field, expected, parse) in fields() {
-        let Some(item) = document.get(field) else {
+    for field in fields {
+        let Some(item) = saved.document.get(field.name) else {
             continue;
         };
-        match item.as_value().and_then(&*parse) {
+        match item.as_value().and_then(|value| chosen(field, value)) {
             Some(read) => choices = choices.with(read),
             None => {
-                problem.get_or_insert_with(|| format!("{field} must be {expected}"));
+                problem.get_or_insert_with(|| format!("{} must be {}", field.name, field.kind));
             }
         }
     }
     (choices, problem)
 }
 
-/// The file with `choice` changed in it, or a new file with every one of
-/// `choices` when it is missing or broken.
-fn changed(path: &Path, choice: Choice, choices: Choices) -> DocumentMut {
-    let Ok(Some(mut document)) = saved(path) else {
-        let mut document = DocumentMut::new();
-        document.insert("version", toml_edit::value(VERSION));
-        for choice in choices.all() {
-            set(document.as_table_mut(), choice);
-        }
-        return document;
-    };
-    replace(document.as_table_mut(), "version", VERSION.into());
-    set(document.as_table_mut(), choice);
-    document
-}
-
-fn set(table: &mut Table, choice: Choice) {
-    replace(table, choice.field(), choice.value());
-}
-
-/// Puts `value` at `field`, keeping the comments around the old value.
-fn replace(table: &mut Table, field: &str, mut value: Value) {
-    match table.get_mut(field).and_then(Item::as_value_mut) {
-        Some(old) => {
-            *value.decor_mut() = old.decor().clone();
-            *old = value;
-        }
-        None => {
-            table.insert(field, Item::Value(value));
-        }
+/// The choice `value` is for `field`, if the registry allows it there.
+fn chosen(field: &Field, value: &Value) -> Option<Choice> {
+    match field.kind {
+        Kind::Choice(_) => value.as_str().and_then(|text| named(field.name, text)),
+        Kind::Integer { min, max } => value.as_integer().and_then(|n| width(min..=max, n)),
+        Kind::Boolean => value.as_bool().and_then(|on| switched(field.name, on)),
     }
 }
 
-/// Writes the file with `choice` changed, replacing it by rename.
+/// The choice of a width of `cells`, if it is in `range`.
+fn width(range: RangeInclusive<i64>, cells: i64) -> Option<Choice> {
+    let cells = range.contains(&cells).then_some(cells)?;
+    u16::try_from(cells).ok().map(Choice::SmallWidth)
+}
+
+/// The choice `text` is for the field `name`.
+fn named(name: &str, text: &str) -> Option<Choice> {
+    TEXTS
+        .iter()
+        .find_map(|(field, named, choice)| ((*field, *named) == (name, text)).then_some(*choice))
+}
+
+/// The choice of `on` for the field `name`.
+fn switched(name: &str, on: bool) -> Option<Choice> {
+    SWITCHES
+        .iter()
+        .find_map(|(field, switch)| (*field == name).then_some(Choice::Switch(*switch, on)))
+}
+
+/// Writes the file with `choice` changed in it, or a new file with every
+/// one of `choices` when it is missing or counts as missing.
 fn save(path: &Path, choice: Choice, choices: Choices) -> io::Result<()> {
-    let document = changed(path, choice, choices);
-    climon2_monitor::saved::replace(path, document.to_string().as_bytes())
+    let change = |text: &str| changed(text, choice);
+    saved::save(path, preferences::VERSION, change, || fresh(choices))
+}
+
+/// A new file's lines after its version: every one of `choices`.
+fn fresh(choices: Choices) -> String {
+    let line = |choice: Choice| format!("{} = {}\n", choice.field(), choice.value());
+    choices.all().into_iter().map(line).collect()
+}
+
+/// The file `text` with `choice` changed in it and every other byte as it
+/// was. A field written as a table, as only a mistake by hand can, is first
+/// taken out; that alone may change the layout around it.
+fn changed(text: &str, choice: Choice) -> Option<String> {
+    let put = |text: &str| edit::put(text, &[choice.field()], &choice.value().to_string());
+    put(text).or_else(|| {
+        let mut document: DocumentMut = text.parse().ok()?;
+        document.remove(choice.field())?;
+        put(&document.to_string())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsString;
+    use climon2_core::{layout::MONITOR_PREFERENCES, preferences::FieldDefault};
+    use std::{ffi::OsString, fs};
+
+    #[cfg(unix)]
+    include!("../../climon2-platform/tests/support/unreadable.rs");
 
     struct Home {
         _directory: tempfile::TempDir,
@@ -587,21 +556,8 @@ mod tests {
         assert_eq!(home.read().choices().small_width, None);
     }
 
-    /// Later versions only add fields: any version is read and unknown
-    /// fields ignored.
-    #[test]
-    fn a_later_version_is_read() {
-        let home = home();
-        home.write("version = 7\nbell = false\nfuture = { x = 1 }\n");
-        let preferences = home.read();
-        assert_eq!(
-            (preferences.choices().bell, preferences.problem()),
-            (false, None)
-        );
-    }
-
-    /// SET-07: a write changes only its field, keeping comments, layout and
-    /// unknown keys, and makes the version this release's.
+    /// SET-07: a write changes only its field, keeping comments, layout,
+    /// unknown keys and a later release's version.
     #[test]
     fn set07_a_write_keeps_comments_layout_and_unknown_keys() {
         let home = home();
@@ -612,14 +568,318 @@ mod tests {
         preferences.choose(Choice::Switch(Switch::Bell, false));
         assert_eq!(
             home.text(),
-            "# Mine.\nversion = 1   # three\nbell   =   false # ring\nfuture = \"kept\"\n\n[later]\nx = 1\n"
+            "# Mine.\nversion = 3   # three\nbell   =   false # ring\nfuture = \"kept\"\n\n[later]\nx = 1\n"
         );
         home.write(text);
         home.read().choose(Choice::Switch(Switch::Chrome, false));
         assert_eq!(
             home.text(),
-            "# Mine.\nversion = 1   # three\nchrome = false\n\n[later]\nx = 1\n"
+            "# Mine.\nversion = 3   # three\nchrome = false\n\n[later]\nx = 1\n"
         );
+    }
+
+    /// A later release's file: a higher version, fields and a table this
+    /// release does not know, and a value it does not know in a field it
+    /// does; `<>` is where a write adds `bell`.
+    const LATER: &str = "# Mine.\nversion = 9 # nine\nsessions_drawer = 'floating' # later\n\ttips.seen = [ 'x',\n  'y' ]\nchrome   =   false # off\ntips.next = 1\n<>\n[later]\nbell = 'another'\nz.b = 1\na = 2\nz.a = 1\n";
+
+    /// `text` with LF or CRLF endings, with and without a byte order mark
+    /// and a final newline.
+    fn shapes(text: &str) -> Vec<String> {
+        let mut shapes = Vec::new();
+        for ending in ["\n", "\r\n"] {
+            for mark in ["", "\u{feff}"] {
+                let whole = format!("{mark}{}", text.replace('\n', ending));
+                shapes.push(whole.trim_end().to_owned());
+                shapes.push(whole);
+            }
+        }
+        shapes
+    }
+
+    /// SET-07: a later release's file loads, and its version, unknown
+    /// fields and unknown value survive a write of another field, byte for
+    /// byte outside the line that changed.
+    #[test]
+    fn set07_a_later_releases_file_survives_a_write_byte_for_byte() {
+        let before = shapes(&LATER.replace("<>", ""));
+        let off = shapes(&LATER.replace("<>", "").replace("=   false", "=   true"));
+        let added = shapes(&LATER.replace("<>", "bell = false\n"));
+        for (at, text) in before.iter().enumerate() {
+            let home = home();
+            home.write(text);
+            let mut preferences = home.read();
+            let loaded = Choices {
+                chrome: false,
+                ..Choices::default()
+            };
+            assert_eq!(preferences.choices(), loaded, "{text:?}");
+            assert_eq!(
+                preferences.problem(),
+                Some(
+                    "Monitor preferences: sessions_drawer must be \"hidden\" or \"small\"; using defaults"
+                )
+            );
+            preferences.choose(Choice::Switch(Switch::Chrome, true));
+            assert_eq!(preferences.problem(), None);
+            assert_eq!(home.text(), off[at]);
+            home.write(text);
+            home.read().choose(Choice::Switch(Switch::Bell, false));
+            assert_eq!(home.text(), added[at]);
+        }
+    }
+
+    /// The names in the climon2 home beside the preferences file, sorted.
+    fn beside(home: &Home) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(home.layout.root())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name != MONITOR_PREFERENCES)
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// SET-06: a file that counts as missing is kept as a backup before a
+    /// save replaces it, and a later backup never overwrites an earlier
+    /// one. Starting the monitor makes none.
+    #[test]
+    fn set06_a_file_that_counts_as_missing_is_kept_as_a_backup() {
+        let home = home();
+        let broken: [&[u8]; 3] = [b"bell = ", b"bell = false\n", b"version = 1\n\xff"];
+        for bytes in broken {
+            fs::write(home.layout.monitor_preferences(), bytes).unwrap();
+            let backups = beside(&home);
+            let mut preferences = home.read();
+            assert_eq!(beside(&home), backups);
+            preferences.choose(Choice::Switch(Switch::Chrome, false));
+            assert_eq!(preferences.problem(), None);
+            preferences.choose(Choice::Switch(Switch::Chrome, true));
+            assert_eq!(home.read().problem(), None);
+        }
+        let names = [1, 2, 3].map(|number| format!("{MONITOR_PREFERENCES}.{number}.bak"));
+        assert_eq!(beside(&home), names);
+        for (name, bytes) in names.iter().zip(broken) {
+            assert_eq!(fs::read(home.layout.root().join(name)).unwrap(), bytes);
+        }
+    }
+
+    /// SET-06: a file this user cannot open is kept too.
+    #[cfg(unix)]
+    #[test]
+    fn set06_a_file_that_cannot_be_opened_is_kept_as_a_backup() {
+        let home = home();
+        home.write("version = 9\nlater = 1\n");
+        let Some(unreadable) = make_unreadable(&home.layout.monitor_preferences()) else {
+            return;
+        };
+        let mut preferences = home.read();
+        let problem = preferences.problem().unwrap().to_owned();
+        assert!(problem.contains("cannot read"), "{problem}");
+        preferences.choose(Choice::Switch(Switch::Chrome, false));
+        assert_eq!(preferences.problem(), None);
+        assert!(!home.read().choices().chrome);
+        drop(unreadable);
+        assert_eq!(beside(&home), [format!("{MONITOR_PREFERENCES}.1.bak")]);
+        let backup = home.layout.root().join(&beside(&home)[0]);
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+        fs::set_permissions(&backup, mode).unwrap();
+        assert_eq!(
+            fs::read_to_string(backup).unwrap(),
+            "version = 9\nlater = 1\n"
+        );
+    }
+
+    /// SET-06: what cannot be kept as a backup is not replaced, and the
+    /// save fails with the usual notice. No folder can be linked.
+    #[test]
+    fn set06_without_a_backup_the_file_is_not_replaced() {
+        let home = home();
+        fs::create_dir(home.layout.monitor_preferences()).unwrap();
+        let mut preferences = home.read();
+        preferences.choose(Choice::Switch(Switch::Chrome, false));
+        assert!(!preferences.choices().chrome);
+        let problem = preferences.problem().unwrap();
+        assert!(
+            problem.starts_with(
+                "Could not save preferences: cannot keep a backup of monitor-preferences.toml: "
+            ),
+            "{problem}"
+        );
+        assert!(home.layout.monitor_preferences().is_dir());
+        assert_eq!(beside(&home), Vec::<String>::new());
+    }
+
+    /// SET-06: a file from before a field existed loads with that field's
+    /// default, and nothing to say.
+    #[test]
+    fn set06_an_older_file_takes_the_defaults_of_newer_fields() {
+        for choice in EVERY_CHOICE {
+            let home = home();
+            home.write(&format!(
+                "version = 1\n{} = {}\n",
+                choice.field(),
+                choice.value()
+            ));
+            let preferences = home.read();
+            let expected = Choices::default().with(choice);
+            assert_eq!(
+                (preferences.choices(), preferences.problem()),
+                (expected, None)
+            );
+        }
+    }
+
+    /// `choices` as each field's name and value; `None` where the file holds
+    /// none. Naming every member, it does not compile until a new one is
+    /// given its field here.
+    fn flat(choices: Choices) -> Vec<(&'static str, Option<String>)> {
+        let Choices {
+            key_mode,
+            sessions_drawer,
+            small_width,
+            chrome,
+            drawers_hidden,
+            bell,
+            first_run_hint_shown,
+        } = choices;
+        let value = |choice: Choice| choice.value().to_string();
+        vec![
+            (
+                "key_mode",
+                key_mode.map(|mode| value(Choice::KeyMode(mode))),
+            ),
+            (
+                "sessions_drawer",
+                Some(value(Choice::SessionsDrawer(sessions_drawer))),
+            ),
+            (
+                "small_width",
+                small_width.map(|cells| value(Choice::SmallWidth(cells))),
+            ),
+            ("chrome", Some(chrome.to_string())),
+            ("drawers_hidden", Some(drawers_hidden.to_string())),
+            ("bell", Some(bell.to_string())),
+            (
+                "first_run_hint_shown",
+                Some(first_run_hint_shown.to_string()),
+            ),
+        ]
+    }
+
+    /// #974: the fields the reader fills and their defaults are the
+    /// registry's, no more and no fewer.
+    #[test]
+    fn the_readers_fields_and_defaults_are_the_registrys() {
+        let listed: Vec<_> = preferences::fields()
+            .iter()
+            .map(|field| {
+                let default = match field.default {
+                    FieldDefault::Text(text) => Some(format!("\"{text}\"")),
+                    FieldDefault::Boolean(on) => Some(on.to_string()),
+                    FieldDefault::Setting(_) => None,
+                };
+                (field.name, default)
+            })
+            .collect();
+        assert_eq!(flat(Choices::default()), listed);
+    }
+
+    /// Values of `kind`, as TOML: every one, or a range's ends.
+    fn values(kind: Kind) -> Vec<String> {
+        match kind {
+            Kind::Choice(names) => names.iter().map(|name| format!("\"{name}\"")).collect(),
+            Kind::Integer { min, max } => vec![min.to_string(), max.to_string()],
+            Kind::Boolean => vec!["true".to_owned(), "false".to_owned()],
+        }
+    }
+
+    /// #974: the reader takes every value the registry allows a field, for
+    /// that field alone, and the writer writes it back the same.
+    #[test]
+    fn every_value_the_registry_allows_is_read_and_written() {
+        for field in preferences::fields() {
+            for value in values(field.kind) {
+                let home = home();
+                let line = format!("{} = {value}\n", field.name);
+                home.write(&format!("version = 1\n{line}"));
+                let preferences = home.read();
+                assert_eq!(preferences.problem(), None, "{line}");
+                let mut expected = flat(Choices::default());
+                let at = expected.iter_mut().find(|(name, _)| *name == field.name);
+                at.unwrap().1 = Some(value);
+                assert_eq!(flat(preferences.choices()), expected, "{line}");
+                assert!(fresh(preferences.choices()).contains(&line), "{line}");
+            }
+        }
+    }
+
+    /// #974: the strings the reader takes are the registry's, no more.
+    #[test]
+    fn the_readers_strings_are_the_registrys() {
+        let listed = preferences::fields().iter().flat_map(|field| {
+            let names = match field.kind {
+                Kind::Choice(names) => names,
+                Kind::Integer { .. } | Kind::Boolean => &[],
+            };
+            names.iter().map(|name| (field.name, *name))
+        });
+        let read = TEXTS.iter().map(|(field, text, _)| (*field, *text));
+        assert_eq!(read.collect::<Vec<_>>(), listed.collect::<Vec<_>>());
+    }
+
+    /// One value of each TOML type.
+    const EVERY_TOML_TYPE: [&str; 10] = [
+        "\"loud\"",
+        "9223372036854775807",
+        "1.5",
+        "false",
+        "1979-05-27T07:32:00Z",
+        "1979-05-27T07:32:00",
+        "1979-05-27",
+        "07:32:00",
+        "[1, \"a\"]",
+        "{ a = 1 }",
+    ];
+
+    /// SET-06: a field the registry does not list as live is ignored with
+    /// no problem whatever it holds: a later release's, as the first here,
+    /// and one climon2 retired, as each of today's would be then.
+    #[test]
+    fn set06_an_unknown_or_retired_field_is_ignored() {
+        let retired = preferences::retired().iter().map(|field| field.name);
+        let names = preferences::fields().iter().map(|field| field.name);
+        for gone in ["later"].into_iter().chain(names).chain(retired) {
+            let live: Vec<Field> = preferences::fields()
+                .iter()
+                .filter(|field| field.name != gone)
+                .copied()
+                .collect();
+            for value in EVERY_TOML_TYPE {
+                let home = home();
+                home.write(&format!("version = 1\n{gone} = {value}\n"));
+                let saved = saved::read(&home.layout.monitor_preferences());
+                let read = read(&saved.unwrap().unwrap(), &live);
+                assert_eq!(read, (Choices::default(), None), "{gone} = {value}");
+            }
+        }
+    }
+
+    /// SET-07: a choice written as a table, which no release does, is
+    /// replaced by the choice; what else the file holds stays.
+    #[test]
+    fn set07_a_choice_written_as_a_table_is_replaced() {
+        for table in ["[bell]\nx = 1\n", "[[bell]]\nx = 1\n", "[bell.x]\ny = 1\n"] {
+            let home = home();
+            home.write(&format!("version = 2 # two\n\n{table}\n[later]\nx = 1\n"));
+            let mut preferences = home.read();
+            preferences.choose(Choice::Switch(Switch::Bell, false));
+            assert_eq!(preferences.problem(), None);
+            assert_eq!(
+                home.text(),
+                "version = 2 # two\nbell = false\n\n[later]\nx = 1\n"
+            );
+        }
     }
 
     /// SET-07: two monitors on one home each change only their own field,
