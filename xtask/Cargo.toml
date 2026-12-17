@@ -34,6 +34,9 @@ climon2-install = { path = "../crates/climon2-install" }
 # The fixtures' stand-ins are Unix programs.
 [target.'cfg(unix)'.dev-dependencies]
 climon2-fixtures = { path = "../crates/climon2-fixtures" }
+# With its test hooks, whose variables the harness's give_up.rs names: the
+# gate runner's tests, Unix tests, include that file (#1264).
+climon2-platform = { path = "../crates/climon2-platform", features = ["test-hooks"] }
 
 [dev-dependencies]
 # Only so that Cargo builds the second-release fixture's library (#97).
