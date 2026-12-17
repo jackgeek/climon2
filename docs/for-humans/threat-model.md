@@ -495,7 +495,7 @@ another release, and are untrusted like everything else a session supplies.
 - The web monitor checks every name, note and colour it receives against the
   limits a session daemon applies, before any browser sees it. One that fails
   is shown as not set.
-- A colour reaches the page only as one of fourteen known names. Anything
+- A colour reaches the page only as one of sixteen known names. Anything
   else is no colour.
 - A web view shows a name and a note as plain text wherever they appear. They
   cannot change the order of the text beside them, and an address written in

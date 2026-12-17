@@ -1,6 +1,7 @@
 //! Library layer and Fault (`annotations-v1`, #607): a session's
 //! annotations through the installed client library's frozen C ABI, against
-//! the host's fake daemon peer, which sends what a real daemon never would.
+//! the host's fake daemon peer, which sends what a real daemon never would,
+//! and, for the two colours of #1210, against a real session daemon.
 //! Expected values come from the native header and the Set annotations and
 //! Annotations pages, never from another run of the library.
 
@@ -8,15 +9,22 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Package, control::labelled, library::CHARGE, passive::*};
+use support::{
+    Package,
+    control::{Session, assert_ok, labelled},
+    library::CHARGE,
+    passive::*,
+};
 
 const ANNOTATIONS_RESULT: u64 = 13;
 const ANNOTATIONS: u64 = 16;
 const NAME: u64 = 1;
 const COLOR: u64 = 2;
 const NOTE: u64 = 4;
-const CYAN: u64 = 6;
-const BRIGHT_WHITE: u64 = 14;
+const BLACK: u64 = 1;
+const CYAN: u64 = 7;
+const BRIGHT_BLACK: u64 = 9;
+const BRIGHT_WHITE: u64 = 16;
 /// What the fake daemon advertises: its title and annotations families.
 const ADVERTISED: [&str; 8] = [
     "attach",
@@ -191,10 +199,156 @@ fn installed_library_maps_annotations_exactly() {
     package.assert_clean();
 }
 
+/// The sixteen colour tokens, in the order of the native `CM1_COLOR_*`
+/// values 1 to 16.
+const TOKENS: [&str; 16] = [
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "bright-black",
+    "bright-red",
+    "bright-green",
+    "bright-yellow",
+    "bright-blue",
+    "bright-magenta",
+    "bright-cyan",
+    "bright-white",
+];
+
+/// #1210 Library (exact native mapping of the colours): a Set of each
+/// `CM1_COLOR_*` value from 1 to 16 reaches the daemon as its token, and
+/// the Annotations changed holding that token arrives as the same value.
+#[test]
+fn installed_library_maps_every_colour_to_its_token() {
+    let package = Package::new();
+    let root = root(&package);
+    let answers = TOKENS.map(|token| {
+        let painted = changed(Value::Null, json!(token), Value::Null);
+        vec![painted, stored(true)]
+    });
+    let fake = peer(
+        &ANNOTATING,
+        vec![initial(json!("t")), unset()],
+        answers.to_vec(),
+    );
+    let mut steps = vec![
+        json!({ "do": "create", "peer": fake }),
+        json!({ "do": "submit", "request": open(1, &REQUIRED, &ASKED) }),
+        json!({ "do": "run" }),
+        json!({ "do": "drain", "until": { "tag": ANNOTATIONS } }),
+    ];
+    for color in 1..=16 {
+        let request = set(color + 1, COLOR, color, Value::Null, Value::Null);
+        steps.extend([
+            json!({ "do": "submit", "request": request }),
+            json!({ "do": "drain", "until": { "response": color + 1 },
+                    "as": format!("colour {color}") }),
+        ]);
+    }
+    steps.extend([
+        json!({ "do": "shutdown" }),
+        json!({ "do": "finish", "as": "finished" }),
+    ]);
+    let report = script(&package, &root, json!(steps));
+    for color in 1..=16 {
+        let drained = labelled(&report, &steps, &format!("colour {color}"));
+        let records = drained["records"].as_array().unwrap();
+        assert_eq!(annotations(records), [native(color, None, None)]);
+        assert_ok(records.last().unwrap(), 1, color + 1, ANNOTATIONS_RESULT);
+    }
+    let sent = TOKENS.map(|token| json!({ "color": token }));
+    assert_eq!(sets_received(&report), sent);
+    let (_, terminal) = finished(labelled(&report, &steps, "finished"));
+    assert_left(terminal, 1);
+    assert_all_released(&report["ledger"]);
+    package.assert_clean();
+}
+
+/// #1210 Library (a real daemon): a session coloured black and then bright
+/// black reports each as its `CM1_COLOR_*` value, before the success of the
+/// Set that chose it, and an instance opened afterwards gets the last one as
+/// the session's initial annotations.
+#[test]
+fn installed_library_sets_black_and_bright_black_on_a_real_daemon() {
+    let package = Package::new();
+    let root = root(&package);
+    let session = Session::detached(&package, &root);
+    let on = |instance: &str, mut step: Value| {
+        step["instance"] = json!(instance);
+        step
+    };
+    let opening = |instance: &str, generation: u64| {
+        [
+            json!({ "do": "create", "startup": session.startup(&package, generation) }),
+            json!({ "do": "submit", "request": open(1, &REQUIRED, &ASKED) }),
+            json!({ "do": "run" }),
+            json!({ "do": "drain", "until": { "tag": ANNOTATIONS },
+                    "as": format!("{instance} opened") }),
+        ]
+        .map(|step| on(instance, step))
+    };
+    let paint = |id: u64, color: u64| {
+        let request = set(id, COLOR, color, Value::Null, Value::Null);
+        [
+            json!({ "do": "submit", "request": request }),
+            json!({ "do": "drain", "until": { "response": id }, "as": format!("set {id}") }),
+        ]
+        .map(|step| on("first", step))
+    };
+    let leaving = |instance: &str| {
+        [
+            json!({ "do": "shutdown" }),
+            json!({ "do": "finish", "as": format!("{instance} ended") }),
+        ]
+        .map(|step| on(instance, step))
+    };
+    let steps = [
+        opening("first", 1).to_vec(),
+        paint(2, BLACK).to_vec(),
+        paint(3, BRIGHT_BLACK).to_vec(),
+        opening("second", 2).to_vec(),
+        leaving("first").to_vec(),
+        leaving("second").to_vec(),
+    ]
+    .concat();
+    let report = script(&package, &root, json!(steps));
+    let records = |label: &str| {
+        let drained = labelled(&report, &steps, label);
+        drained["records"].as_array().unwrap().clone()
+    };
+    assert_eq!(
+        annotations(&records("first opened")),
+        [native(0, None, None)]
+    );
+    for (id, color) in [(2, BLACK), (3, BRIGHT_BLACK)] {
+        let records = records(&format!("set {id}"));
+        assert_eq!(records.len(), 2, "{records:#?}");
+        assert_eq!(annotations(&records[..1]), [native(color, None, None)]);
+        let result = assert_ok(&records[1], 1, id, ANNOTATIONS_RESULT);
+        assert_eq!(*result, json!({ "changed": 1 }));
+    }
+    let opened = records("second opened");
+    let initial = opened.last().unwrap();
+    assert_header(initial, ANNOTATIONS, 2);
+    assert_eq!(initial["annotations"], native(BRIGHT_BLACK, None, None));
+    for (generation, instance) in [(1, "first"), (2, "second")] {
+        let (_, terminal) = finished(labelled(&report, &steps, &format!("{instance} ended")));
+        assert_left(terminal, generation);
+    }
+    assert_all_released(&report["ledger"]);
+    session.end();
+    package.assert_clean();
+}
+
 /// #607 Library (local rejection): `submit` refuses each malformed Set
 /// annotations synchronously with `invalid_argument`, retaining nothing: no
 /// field, an unknown bit, a colour or text outside the mask, a colour past
-/// 14, a name of 65 characters or with a control character or invalid
+/// 16, a name of 65 characters or with a control character or invalid
 /// UTF-8, a note of 4,097 bytes or with a carriage return, an empty but
 /// nonnull buffer, and a null one with a length. A name of 64 four-byte characters, the brightest
 /// colour and a note of 4,096 bytes are accepted, and cancelled by
@@ -212,7 +366,7 @@ fn installed_library_rejects_malformed_set_annotations_locally() {
         set(2, NAME, CYAN, json!("a"), none.clone()),
         set(2, COLOR, CYAN, json!("a"), none.clone()),
         set(2, COLOR, CYAN, none.clone(), json!("a")),
-        set(2, COLOR, 15, none.clone(), none.clone()),
+        set(2, COLOR, 17, none.clone(), none.clone()),
         set(2, NAME, 0, long_name, none.clone()),
         set(2, NAME, 0, json!("a\tb"), none.clone()),
         set(2, NAME, 0, json!({ "hex": "61ff" }), none.clone()),

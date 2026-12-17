@@ -13,7 +13,8 @@ The TUI uses the terminal's own colours, so it follows the user's theme:
 It never uses index 0 as "the background colour": only some themes (Omarchy's,
 for one) map index 0 to the background. Defaults use no other bright variant
 (9 to 15), no 256-colour index and no RGB value. A user may choose any of them
-in the [settings](#settings).
+in the [settings](#settings), and any of the 16 for a session's own
+[colour](annotations.md#colour).
 
 ## Resting colours and moving colours
 
@@ -143,6 +144,10 @@ and notice toasts' borders. Text the user reads (machine names, field labels,
 table headings, reasons, the palette's key column) uses the default
 foreground; headings are bold, and an unavailable palette entry is italic.
 
+A black or bright black session's name and titles are the exception: they are
+bright black text ([colour](annotations.md#colour)), and take the check below
+as the state labels do.
+
 The state labels left bright black (`Starting`, `Awaiting resources`,
 `Disconnected`, `On hold`, `Relay full`, `Pair again`, `Removing`) are text. When the TUI knows the RGB
 values of bright black and the background, it checks their contrast ratio.
@@ -238,7 +243,8 @@ background, it uses the default foreground instead.
 
 A session's own [colour](annotations.md#colour), chosen in the annotations
 drawer, paints the drawer borders while it is selected and its name and title;
-it never changes a status label.
+it never changes a status label. A black session's text is bright black, its
+lines black.
 
 A colour is one of:
 

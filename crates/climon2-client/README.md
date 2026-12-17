@@ -590,7 +590,7 @@ fail it with transport `invalid_record`.
 `CM1_SET_ANNOTATIONS` is checked at `submit`
 (`src/library/request/annotations.rs`): a nonzero mask of the three field
 bits, members outside it zero, a name or note in it null and zero to clear
-or nonempty UTF-8 within its bound, a colour 0 to 14; anything else is
+or nonempty UTF-8 within its bound, a colour 0 to 16; anything else is
 `CM1_INVALID_ARGUMENT`. It names no generation, waits for the initial
 barrier, is rejected `unsupported_capability` without `annotations-v1`
 selected, and goes to the daemon with only the named members. Its success

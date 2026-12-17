@@ -209,11 +209,11 @@ fn styled(buffer: &mut Buffer, area: Rect, style: Style, alone: bool) {
 }
 
 impl Status<'_> {
-    /// The label, `width` wide, in the session's colour.
+    /// The label, `width` wide, as text in the session's colour.
     fn label(&self, width: Width, theme: Theme) -> Item {
         let style = self
             .colour
-            .map_or(Style::new(), |colour| Style::new().fg(theme.colour(colour)));
+            .map_or(Style::new(), |colour| theme.text(colour));
         Item {
             style,
             ..Item::new(self.label.as_str(), width).spot(Spot::Label)
@@ -733,6 +733,36 @@ mod tests {
             assert_eq!(buffer[(0, 0)].fg, colour);
             assert_eq!(buffer[(39, 1)].fg, colour);
             assert_eq!(buffer[(5, 0)].fg, Color::Reset, "the label");
+        }
+    }
+
+    /// CHR-10 (pure supplement, #1210): a black session's label is bright
+    /// black, to be read, in the drawer's black border and in the bar; a
+    /// bright black session's label and border are both bright black.
+    #[test]
+    fn chr_10_a_black_sessions_label_is_bright_black_in_a_black_border() {
+        for (colour, line) in [
+            (Color::Black, Color::Black),
+            (Color::DarkGray, Color::DarkGray),
+        ] {
+            let status = Status {
+                colour: Some(colour),
+                ..running()
+            };
+            let area = Rect::new(0, 0, 60, 3);
+            let mut buffer = Buffer::empty(area);
+            status.drawer(&mut buffer, area, Theme::new(None));
+            let cell = |x, y| (buffer[(x, y)].symbol(), buffer[(x, y)].fg);
+            assert_eq!(cell(3, 0), ("a", Color::DarkGray), "the name");
+            assert_eq!(cell(9, 0), ("v", Color::DarkGray), "the title");
+            assert_eq!(cell(0, 0), ("╭", line));
+            assert_eq!(cell(0, 1), ("│", line));
+            let area = Rect::new(0, 0, 60, 1);
+            let mut buffer = Buffer::empty(area);
+            status.bar(&mut buffer, area, (Theme::new(None), Some(Color::Blue)));
+            let text: Vec<_> = (0..4).map(|x| buffer[(x, 0)].fg).collect();
+            assert!(text.contains(&Color::DarkGray), "the bar's label");
+            assert!(!text.contains(&Color::Black), "the bar's label");
         }
     }
 

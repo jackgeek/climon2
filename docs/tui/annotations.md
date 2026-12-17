@@ -4,7 +4,8 @@ A session's **annotations** are its name, colour and note. The annotations
 editor lets the user name a session, give it a colour and write a note about
 it, to remember what the session is for. Decided with the owner on
 2026-11-29; where the editor sits was amended by the
-[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) on 2026-12-11.
+[owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) on 2026-12-11,
+and the colours by the owner's decision of 2026-12-17 ([#1210](https://github.com/jackgeek/climon2/issues/1210)).
 
 ## Where they live
 
@@ -57,14 +58,15 @@ no bottom drawer.
   resizing it; the session is not viewed while it is open.
 - Spans the full host width at the top. The status row stays at the top, with
   the fields beneath it. An open sessions drawer starts below it.
-- As tall as the status row, the name line, the colour line, the separator and
-  the note need, plus its border; it grows with the note up to half the host's
+- As tall as the status row, the name line, the two colour lines, the
+  separator and the note need, plus its border; it grows with the note up to half the host's
   height, then the note scrolls inside it. The cap limits only the note: the
-  status row, name, colour and separator always show. On a host under 8 rows
-  it takes up to the host's height minus one row, and the note is one line
-  that scrolls; on a 5-row host a message replaces the note line until the
-  next keypress, as there is no row for the message line. Under 5 rows it does
-  not open: Edit annotations, Rename, Colour and Note are unavailable with the
+  status row, name and both colour lines always show. On a host under 8 rows
+  the note is one line that scrolls. Where rows run short the separator goes
+  first, then a message takes the note line's place until the next keypress;
+  the editor may then cover the whole host
+  ([what shows at each height](../for-humans/behaviour/monitor/annotations.md#where-rows-run-short)).
+  Under 5 rows it does not open: Edit annotations, Rename, Colour and Note are unavailable with the
   reason `Host too small`. A host that shrinks under 5 rows while it is open
   closes it as Escape does, saving the focused name or note, and a
   `Host too small` notice toast says why. A draft whose save failed is never
@@ -106,13 +108,16 @@ An unnamed session looks as it does today.
 
 ### Colour
 
-None, or one of red, green, yellow, blue, magenta, cyan and white, or the
-bright variant of any of them: fourteen colours and none (white and bright
-white added on the look prototype, #615). Black and bright black are left out
-because they vanish on one theme or another. The colour field is
-a **colour picker**: the arrow keys cycle through none and the fourteen colours
-in this order (owner decision, 2026-11-30). It shows the fifteen choices as
-swatches, wraps at both ends, and saves each choice at once; the editor's
+None, or one of the 16 ANSI colours: black, red, green, yellow, blue, magenta,
+cyan and white, or the bright form of any of them. White and bright white were
+added on the look prototype (#615). Black and bright black were first left out
+because they vanish on one theme or another; the owner reopened that on
+2026-12-17 ([#1210](https://github.com/jackgeek/climon2/issues/1210)), so that
+the TUI and the web view offer the same colours. The colour field is a **colour
+picker** of seventeen choices in two rows: none and the eight colours, then the
+bright form of each under it. Left and Right move along a row and wrap within
+it; Up and Down move between a colour and its bright form, and do nothing on
+none. It saves each choice at once; the editor's
 border shows the stored colour, with no preview, and Enter or Tab only moves
 on (owner decision, 2026-12-16,
 [#1203](https://github.com/jackgeek/climon2/issues/1203), so that the TUI and
@@ -130,7 +135,12 @@ The colour paints:
 - the selected session's `▌` marker, which is magenta when there is no session
   colour.
 
-It never changes a status label, which keeps its
+A black session's text is bright black, so that it can be read, while its
+borders, edges and marks are black; a bright black session uses bright black
+for everything
+([the rule](../for-humans/behaviour/monitor/annotations.md#a-black-or-bright-black-session)).
+
+The colour never changes a status label, which keeps its
 [state colour](colours.md#session-state-colours).
 
 ### Note

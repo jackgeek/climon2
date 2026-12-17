@@ -4,6 +4,7 @@
 //! the operational limits.
 mod support;
 
+use climon2_core::native::*;
 use climon2_core::wire::{
     Annotations, AnnotationsChanged, Change, Color, ControlRecord, FatalCode, Frame, Invalid, Name,
     Note, Request, ServerMessage, SetAnnotations,
@@ -94,11 +95,12 @@ fn a_note_is_one_to_4096_bytes_with_only_line_feed_and_tab() {
     }
 }
 
-/// #607 (codec case): the fourteen colour tokens, case-sensitive, in the
-/// native order 1 to 14; 0 and 15 are no colour number.
+/// #607 and #1210 (codec case): the sixteen colour tokens, case-sensitive,
+/// in the native order 1 to 16; 0 and 17 are no colour number.
 #[test]
-fn the_fourteen_colours_have_their_tokens_and_native_numbers() {
+fn the_sixteen_colours_have_their_tokens_and_native_numbers() {
     let tokens = [
+        "black",
         "red",
         "green",
         "yellow",
@@ -106,6 +108,7 @@ fn the_fourteen_colours_have_their_tokens_and_native_numbers() {
         "magenta",
         "cyan",
         "white",
+        "bright-black",
         "bright-red",
         "bright-green",
         "bright-yellow",
@@ -120,14 +123,71 @@ fn the_fourteen_colours_have_their_tokens_and_native_numbers() {
         assert_eq!(color.number(), index as u32 + 1);
         assert_eq!(Color::from_number(index as u32 + 1), Some(color));
     }
-    assert_eq!(Color::from_number(1), Some(Color::Red));
-    assert_eq!(Color::from_number(14), Some(Color::BrightWhite));
-    for number in [0, 15, u32::MAX] {
+    assert_eq!(Color::from_number(1), Color::from_token("black"));
+    assert_eq!(Color::from_number(16), Some(Color::BrightWhite));
+    for number in [0, 17, u32::MAX] {
         assert_eq!(Color::from_number(number), None);
     }
-    for token in ["", "Red", "RED", "bright red", "black", "brightred"] {
+    for token in ["", "Red", "RED", "bright red", "brightblack", "grey"] {
         assert_eq!(Color::from_token(token), None, "{token:?}");
     }
+}
+
+/// #1210 (native interface): every `CM1_COLOR_*` value, none first, then the
+/// eight ANSI colours and their bright forms in the same order, is the
+/// number of the colour its token names; none is no colour.
+#[test]
+fn every_native_colour_value_is_its_tokens_number() {
+    let native = [
+        (COLOR_NONE, None),
+        (COLOR_BLACK, Some("black")),
+        (COLOR_RED, Some("red")),
+        (COLOR_GREEN, Some("green")),
+        (COLOR_YELLOW, Some("yellow")),
+        (COLOR_BLUE, Some("blue")),
+        (COLOR_MAGENTA, Some("magenta")),
+        (COLOR_CYAN, Some("cyan")),
+        (COLOR_WHITE, Some("white")),
+        (COLOR_BRIGHT_BLACK, Some("bright-black")),
+        (COLOR_BRIGHT_RED, Some("bright-red")),
+        (COLOR_BRIGHT_GREEN, Some("bright-green")),
+        (COLOR_BRIGHT_YELLOW, Some("bright-yellow")),
+        (COLOR_BRIGHT_BLUE, Some("bright-blue")),
+        (COLOR_BRIGHT_MAGENTA, Some("bright-magenta")),
+        (COLOR_BRIGHT_CYAN, Some("bright-cyan")),
+        (COLOR_BRIGHT_WHITE, Some("bright-white")),
+    ];
+    for (number, (value, token)) in (0u32..).zip(native) {
+        assert_eq!(value, number, "{token:?}");
+        assert_eq!(Color::from_number(value).map(Color::token), token);
+    }
+}
+
+/// #1210 (codec case): a Set annotations of each of the two new colours
+/// asks for it, and the Annotations changed that reports it reads back the
+/// same; a token that names no colour is still refused both ways.
+#[test]
+fn black_and_bright_black_are_set_and_read_back() {
+    for token in ["black", "bright-black"] {
+        let body = format!(r#"{{"request_id":"1","color":"{token}"}}"#);
+        let request = set(&body).unwrap();
+        let change = request.change().unwrap();
+        let color = change.color().flatten().unwrap();
+        assert_eq!(color.token(), token);
+        assert_eq!(SetAnnotations::new(counter(1), &change), request);
+        let mut stored = Annotations::default();
+        assert!(stored.apply(&change));
+        let report = format!(r#"{{"name":null,"color":"{token}","note":null}}"#);
+        assert_eq!(
+            AnnotationsChanged(stored).to_frame().body(),
+            report.as_bytes()
+        );
+        assert_eq!(changed(&report).unwrap().color, Some(color));
+    }
+    let unknown = r#"{"request_id":"1","color":"grey"}"#;
+    assert_eq!(set(unknown).unwrap().change(), Err(Invalid::Color));
+    let unknown = r#"{"name":null,"color":"grey","note":null}"#;
+    assert_eq!(changed(unknown), Err(FatalCode::InvalidRecord));
 }
 
 /// #607 (DOC-01): the published Set annotations requests round trip: the
@@ -295,7 +355,7 @@ fn a_malformed_annotations_changed_is_invalid_record() {
         r#"{"name":"","color":null,"note":null}"#.to_owned(),
         r#"{"name":null,"color":null,"note":""}"#.into(),
         r#"{"name":null,"color":"","note":null}"#.into(),
-        r#"{"name":null,"color":"black","note":null}"#.into(),
+        r#"{"name":null,"color":"grey","note":null}"#.into(),
         format!(r#"{{"name":"{long_name}","color":null,"note":null}}"#),
         format!(r#"{{"name":null,"color":null,"note":"{long_note}"}}"#),
         r#"{"name":"a\tb","color":null,"note":null}"#.into(),

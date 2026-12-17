@@ -53,13 +53,28 @@ impl Theme {
         [Color::Reset, colour][usize::from(self.colour)]
     }
 
+    /// The colour of text in `colour`: bright black is the default
+    /// foreground once the host shows it unreadable (chrome.md, "The
+    /// contrast check").
+    fn readable(self, colour: Color) -> Color {
+        let unreadable = self.muted && colour == BRIGHT_BLACK;
+        self.colour([colour, Color::Reset][usize::from(unreadable)])
+    }
+
+    /// Text in the colour of a session coloured `colour`: a black session's
+    /// is bright black, to be read (#1210). Its lines and marks take
+    /// [`Theme::colour`] instead.
+    pub(crate) fn text(self, colour: Color) -> Style {
+        let shown = [colour, BRIGHT_BLACK][usize::from(colour == Color::Black)];
+        Style::new().fg(self.readable(shown))
+    }
+
     /// The style of `state`'s label: its colour, bold and inverted as the
     /// state table gives them.
     pub(crate) fn status(self, state: SessionState) -> Style {
         let (colour, modifier) = drawn(state);
-        let readable = [colour, Color::Reset][usize::from(self.muted && colour == BRIGHT_BLACK)];
         Style::new()
-            .fg(self.colour(readable))
+            .fg(self.readable(colour))
             .add_modifier(modifier)
     }
 

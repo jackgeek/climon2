@@ -162,6 +162,34 @@ mod tests {
         assert!(picker.trim_end_matches(['│', ' ']).ends_with(" green"));
     }
 
+    /// ANN-02 and CHR-10 (pure supplement, #1210): on a black session the
+    /// editor's title, its label included, is bright black, to be read, in a
+    /// black border all the way round.
+    #[test]
+    fn chr_10_a_black_sessions_editor_has_a_readable_title_in_a_black_border() {
+        let values = Annotations {
+            color: Some(Colour::Black),
+            ..Annotations::default()
+        };
+        let editor = Editor::open(id(), Part::Name, &values);
+        let frame = at_rest(&editor, &values);
+        let cell = |x, y| (frame.buffer[(x, y)].symbol(), frame.buffer[(x, y)].fg);
+        let top: String = (0..80).map(|x| cell(x, 0).0).collect();
+        assert!(top.starts_with("╭─ annotations: Paint ─"), "{top}");
+        for x in (3..14).chain(16..21) {
+            assert_eq!(cell(x, 0).1, Color::DarkGray, "the title at {x}");
+        }
+        for (x, y, symbol) in [
+            (0, 0, "╭"),
+            (40, 0, "─"),
+            (0, 3, "│"),
+            (79, 3, "│"),
+            (0, 7, "╰"),
+        ] {
+            assert_eq!(cell(x, y), (symbol, Color::Black), "{x}, {y}");
+        }
+    }
+
     /// ANN-04 (pure supplement): at rest the host's cursor is in the name
     /// being edited.
     #[test]

@@ -51,8 +51,57 @@ mod tests {
     use super::super::tests::{PLACE, click, drawn, id, letters, lines};
     use super::super::{Asked, SessionsDrawer};
     use super::*;
-    use crate::drawer::Width;
-    use ratatui::{layout::Rect, style::Color};
+    use crate::{
+        drawer::{Look, Width},
+        palette::{Reply, Slot},
+        theme::Colours,
+    };
+    use ratatui::{buffer::Buffer, layout::Rect, style::Color};
+
+    /// CHR-09 and CHR-10 (pure supplement, #1210): a black session's name
+    /// and the drawer's title are bright black, to be read, and its border
+    /// and marker are black; a bright black session has bright black for
+    /// all four. On a host whose bright black is unreadable the text of
+    /// both takes the default foreground, and the lines do not change.
+    #[test]
+    fn chr_10_a_black_sessions_text_is_bright_black_and_its_lines_black() {
+        use climon2_monitor::annotations::{Color as Colour, Name};
+        let mut rows = letters(1);
+        rows[0].annotations.name = Name::new("api".to_owned());
+        let drawer = SessionsDrawer::new(true, Width::Cells(20));
+        let unreadable = [(Slot::Index(8), [0x30; 3]), (Slot::Background, [0; 3])];
+        for (replies, text) in [
+            (&unreadable[..0], Color::DarkGray),
+            (&unreadable, Color::Reset),
+        ] {
+            let mut colours = Colours::new(None);
+            for (slot, rgb) in replies.iter().copied() {
+                colours.reply(Reply { slot, rgb });
+            }
+            for (colour, line) in [
+                (Colour::Black, Color::Black),
+                (Colour::BrightBlack, Color::DarkGray),
+            ] {
+                rows[0].annotations.color = Some(colour);
+                let look = Look {
+                    rows: &rows,
+                    theme: colours.theme(),
+                    tint: None,
+                    selected: Some(&rows[0].id),
+                    strip: None,
+                };
+                let mut buffer = Buffer::empty(PLACE.area);
+                drawer.render(&look, PLACE, &mut buffer);
+                let cell = |x, y| (buffer[(x, y)].symbol(), buffer[(x, y)].fg);
+                assert_eq!(cell(2, 3), ("a", text), "the name");
+                assert_eq!(cell(3, 1), ("s", text), "the drawer's title");
+                assert_eq!(cell(1, 2), ("▌", line), "the marker");
+                assert_eq!(cell(0, 1), ("╭", line), "the border's corner");
+                assert_eq!(cell(1, 1), ("─", line), "the border before the title");
+                assert_eq!(cell(12, 1), ("─", line), "the border after the title");
+            }
+        }
+    }
 
     /// DRW-02 (pure supplement, #861): a named session's row adds its name
     /// in its colour, cut with `…`, between its status and its title, so it
