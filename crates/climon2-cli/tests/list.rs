@@ -783,9 +783,25 @@ fn malformed_hello_extensions_are_logged_and_the_session_stays_live() {
     assert!(found.extensions.annotations.is_malformed());
 }
 
+/// Section 1.11, DSC-06 (CLI part): well-formed hello data logs no warning.
+#[test]
+fn well_formed_hello_extensions_are_not_logged() {
+    let (found, log) = listed_with(r#""capabilities":["state-v1"]"#);
+    assert!(!found.extensions.capabilities.is_malformed());
+    assert!(!log.contains("malformed hello extensions"), "{log}");
+}
+
 /// The one session listed, its hello reply carrying the malformed
 /// `extension`, which the general log mentions.
 fn logged_as_malformed(extension: &str) -> LiveSession {
+    let (found, log) = listed_with(extension);
+    assert!(log.contains("malformed hello extensions"), "{log}");
+    found
+}
+
+/// The one session listed, its hello reply carrying `extension`, and the
+/// general log's warnings from listing it.
+fn listed_with(extension: &str) -> (LiveSession, String) {
     use climon2_core::protocol::{Frame, read_frame, write_frame};
     let extension = extension.to_owned();
     let home = TempHome::from(tempfile::tempdir().unwrap());
@@ -809,13 +825,9 @@ fn logged_as_malformed(extension: &str) -> LiveSession {
     .unwrap();
     worker.join().unwrap();
     assert_eq!(found.len(), 1);
-    assert!(
-        fs::read_to_string(log.path())
-            .unwrap()
-            .contains("malformed hello extensions")
-    );
+    let logged = fs::read_to_string(log.path()).unwrap_or_default();
     fs::remove_file(metadata.socket_path.as_str()).unwrap();
-    found.remove(0)
+    (found.remove(0), logged)
 }
 
 /// #37: shell-safe arguments are shown bare, and an empty argument as `''`.

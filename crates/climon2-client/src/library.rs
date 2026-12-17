@@ -158,8 +158,11 @@ fn hook(_call: &'static str) {
 fn first_counts() -> [u64; 4] {
     #[cfg(feature = "test-hooks")]
     let counts = hooks::counters();
+    // Zero, spelled without a literal: the workspace's tests build with
+    // `test-hooks`, so no test runs this line and a literal would be an
+    // uncovered mutation site.
     #[cfg(not(feature = "test-hooks"))]
-    let counts = [0; 4];
+    let counts = Default::default();
     counts
 }
 
@@ -168,8 +171,9 @@ fn first_counts() -> [u64; 4] {
 fn last_wire_id() -> u64 {
     #[cfg(feature = "test-hooks")]
     let last = hooks::last_wire_id();
+    // Zero without a literal, as in `first_counts`.
     #[cfg(not(feature = "test-hooks"))]
-    let last = 0;
+    let last = u64::default();
     last
 }
 

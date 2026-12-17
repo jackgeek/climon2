@@ -250,13 +250,15 @@ mod tests {
     }
 
     /// SET-07: a write raises a lower version to the one given, and never
-    /// lowers a higher one, even one written another way.
+    /// lowers a higher one, even one written another way; the same version
+    /// written another way stays as it is.
     #[test]
     fn set07_a_write_never_lowers_the_version() {
         for (before, after) in [
             ("version = 1 # v\r\n", "version = 2 # v\r\nx = 1\r\n"),
             ("version = 2 # v\n", "version = 2 # v\nx = 1\n"),
             ("version = 0x7 # v\n", "version = 0x7 # v\nx = 1\n"),
+            ("version = 0x2 # v\n", "version = 0x2 # v\nx = 1\n"),
         ] {
             let (_folder, path) = holding(before);
             let add = |text: &str| edit::put(text, &["x"], "1");

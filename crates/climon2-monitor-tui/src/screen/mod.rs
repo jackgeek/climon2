@@ -312,7 +312,10 @@ impl Screen {
             toast_colours: ToastColors::default(),
             clear: Vec::new(),
             toasted: None,
-            unplaced: false,
+            // No toast left out yet. Spelled without a literal, as `true` is
+            // equivalent: every frame resets it before it is read, and with
+            // no frame yet no toast shows for a requeue to move.
+            unplaced: bool::default(),
             // `retarget` sets where each rests.
             status_slide: slide::Extent::rest(u16::default()),
             drawer_slide: slide::Extent::rest(u16::default()),

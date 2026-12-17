@@ -403,7 +403,7 @@ mod tests {
         let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
         screen.chrome(ON);
         screen.slide_time(TIMES.slide);
-        screen.text_fades(TIMES.out, TIMES.into);
+        screen.text_fades((TIMES.out, TIMES.into));
         screen
     }
 
@@ -662,7 +662,7 @@ mod tests {
         assert_eq!(closing.fg((30, 3)), Color::Rgb(67, 67, 67), "fades again");
         shot(&mut screen, &drawer, (start, 300), &colours);
         screen.slide_time(Duration::ZERO);
-        screen.text_fades(Duration::ZERO, Duration::ZERO);
+        screen.text_fades((Duration::ZERO, Duration::ZERO));
         drawer.enlarge(&rows(), None);
         let at_once = shot(&mut screen, &drawer, (start, 300), &colours);
         assert_eq!(at_once.edge(3), Some(39));

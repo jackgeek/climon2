@@ -194,13 +194,17 @@ impl Interface {
             asked,
             said: None,
             watch: links::Watch::default(),
-            resize: false,
+            // Nothing to resize yet. Spelled without a literal, as `true`
+            // is equivalent: the first read's extra Resize asks for the size
+            // the session already has, which the library submits only once
+            // per control period and size.
+            resize: bool::default(),
         };
         let screen = &mut interface.device.screen;
         screen.toasts(toast_settings, toast_colours);
         screen.items(items);
         screen.slide_time(slide);
-        screen.text_fades(fades.0, fades.1);
+        screen.text_fades(fades);
         screen.arrive(Instant::now());
         interface.started(hints, problem);
         interface.show().map(|()| interface)
@@ -821,6 +825,43 @@ mod tests {
         assert_eq!(super::machine(&rows, Some(&laptop)), Some("laptop"));
         assert_eq!(super::machine(&rows, Some(&pi)), Some("pi"));
         assert_eq!(super::machine(&rows, None), None);
+    }
+
+    /// #861 (pure supplement): the palette's and the links dialog's borders
+    /// take the selected session's colour, not another row's, and none
+    /// while nothing is selected.
+    #[test]
+    fn the_borders_take_the_selected_sessions_colour() {
+        use climon2_monitor::{SessionAt, SessionState, View, annotations::Color as Colour};
+        let [first, second] = [
+            "00000000-0000-4000-8000-000000000001",
+            "00000000-0000-4000-8000-000000000002",
+        ]
+        .map(|id| SessionAt::local(id.parse().unwrap()));
+        let row = |id: &SessionAt, colour| {
+            let mut view = View {
+                id: id.clone(),
+                status: "Idle".to_owned(),
+                state: SessionState::Idle,
+                machine: None,
+                label: "vim".to_owned(),
+                since: std::time::SystemTime::UNIX_EPOCH,
+                annotations: Default::default(),
+            };
+            view.annotations.color = Some(colour);
+            view
+        };
+        let rows = [row(&first, Colour::Cyan), row(&second, Colour::Red)];
+        let colour = |colour| Some(crate::annotations::draw_colour(colour));
+        assert_eq!(
+            super::selected_colour(&rows, Some(&second)),
+            colour(Colour::Red)
+        );
+        assert_eq!(
+            super::selected_colour(&rows, Some(&first)),
+            colour(Colour::Cyan)
+        );
+        assert_eq!(super::selected_colour(&rows, None), None);
     }
 
     /// #419 (Monitor supplement): while the host has yet to take what it

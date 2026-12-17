@@ -158,4 +158,19 @@ mod tests {
         assert_eq!(PLACE.visible(&rows, 0), 1);
         assert_eq!(PLACE.visible(&rows, 1), 2);
     }
+
+    /// A list too short for any row still shows one, so scrolling to the
+    /// end rests on the last row; a list of no rows rests at its start.
+    #[test]
+    fn a_list_shorter_than_a_row_shows_one_row() {
+        let rows = letters(3);
+        let short = Place {
+            area: Rect::new(0, 1, 20, 3),
+            bordered: true,
+        };
+        assert_eq!(short.list().height, 1);
+        assert_eq!(short.visible(&rows, 0), 1);
+        assert_eq!(short.last_top(&rows), 2);
+        assert_eq!(PLACE.last_top(&[]), 0);
+    }
 }
