@@ -28,6 +28,13 @@ const SHARING_VIOLATION: i32 = 32;
 /// `ERROR_LOCK_VIOLATION`.
 const LOCK_VIOLATION: i32 = 33;
 
+/// `ERROR_INVALID_FUNCTION`.
+const INVALID_FUNCTION: i32 = 1;
+/// `ERROR_NOT_SUPPORTED`.
+const NOT_SUPPORTED: i32 = 50;
+/// `ERROR_INVALID_PARAMETER`.
+const INVALID_PARAMETER: i32 = 87;
+
 /// The clock a retry runs on, its rest between two tries, and its limit.
 pub(super) trait Waiting {
     /// The time now, counted from any fixed moment.
@@ -83,27 +90,45 @@ pub(super) fn read<T>(
 
 /// Replaces a key file with `attempt` until it goes through, fails for a
 /// reason a holder does not explain, or its limit has passed.
-pub(super) fn replace(
-    waiting: &mut impl Waiting,
-    attempt: impl FnMut() -> io::Result<()>,
-) -> io::Result<()> {
+fn replace(waiting: &mut impl Waiting, attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     retry(waiting, held, attempt)
 }
 
-/// Replaces a key file with `rename` on the new file that `open` opens, as
-/// [`replace`] does: a holder of the new file refuses the open as one of the
-/// old file refuses the rename, and one limit covers both. The new file is
-/// opened once.
-pub(super) fn replace_with<F>(
+/// Replaces a key file with the new file `written`, as [`replace`] does.
+/// `rename` goes by the handle that wrote the file, so there is no second
+/// open for a holder to refuse. Once the file system has refused that as
+/// unsupported, the file is closed and `move_closed`, which goes by name,
+/// is tried instead, within the same limit.
+///
+/// It is closed first because Microsoft documents that an ordinary rename
+/// fails for a file with open handles (`FILE_RENAME_INFORMATION`, "Special
+/// rules for renaming open files"), and does not say how `MoveFileExW` opens
+/// the file. From then on another program of the same user can hold the new
+/// file without delete sharing, and is waited for as any holder is.
+pub(super) fn replace_written<F>(
     waiting: &mut impl Waiting,
-    mut open: impl FnMut() -> io::Result<F>,
+    written: F,
     mut rename: impl FnMut(&F) -> io::Result<()>,
+    mut move_closed: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut opened = None;
+    let mut open = Some(written);
     replace(waiting, || {
-        let file = opened.take().map_or_else(&mut open, Ok)?;
-        rename(opened.insert(file))
+        if let Some(written) = &open {
+            match rename(written) {
+                Err(error) if unsupported(&error) => open = None,
+                outcome => return outcome,
+            }
+        }
+        move_closed()
     })
+}
+
+/// How a file system without POSIX-semantics renames refuses one.
+fn unsupported(error: &io::Error) -> bool {
+    let refusals = [INVALID_FUNCTION, NOT_SUPPORTED, INVALID_PARAMETER];
+    error
+        .raw_os_error()
+        .is_some_and(|code| refusals.contains(&code))
 }
 
 /// Runs `attempt` until it succeeds, fails in a way `refused` does not put
@@ -309,57 +334,84 @@ mod tests {
         assert_eq!(clock.rests, 0);
     }
 
-    /// ADR 0013, decision 4 (#1268): a holder of the new file refuses its
-    /// open, and is waited for as one of the old file is, within the same
-    /// second. The file is opened once, however often the rename is refused.
-    #[test]
-    fn a_replace_waits_one_second_for_a_holder_of_either_file() {
-        for (opens_refused, renames_refused) in [(0, 2), (2, 0), (3, 4)] {
-            let mut clock = Moved::new();
-            let (mut opens, mut renames) = (0, 0);
-            let open = || {
-                opens += 1;
-                if opens <= opens_refused {
-                    return Err(io::Error::from_raw_os_error(SHARING_VIOLATION));
-                }
-                Ok("the new file")
-            };
-            let rename = |file: &&str| {
-                assert_eq!(*file, "the new file");
-                renames += 1;
-                if renames <= renames_refused {
-                    return refuse();
-                }
-                Ok(())
-            };
-            replace_with(&mut clock, open, rename).expect("both holders let go");
-            assert_eq!((opens, renames), (opens_refused + 1, renames_refused + 1));
-            assert_eq!(clock.rests, opens_refused + renames_refused);
+    /// The written file of a replace: whether it is still open, for a test to
+    /// see after it was handed over.
+    struct Written<'a>(&'a std::cell::Cell<bool>);
+
+    impl Drop for Written<'_> {
+        fn drop(&mut self) {
+            self.0.set(false);
         }
+    }
 
+    /// Replaces a key file where the rename gives the outcomes in `renames`
+    /// and then the move those in `moves`, each an error code or success, in
+    /// order and all of them: the outcome's code, and the rests it took.
+    fn replace_giving(renames: &[Option<i32>], moves: &[Option<i32>]) -> (Option<i32>, u32) {
+        let outcome = |code: Option<i32>| code.map_or(Ok(()), |code| Err(os_error(code)));
+        let open = std::cell::Cell::new(true);
+        let (mut renames, mut moves) = (renames.iter(), moves.iter());
         let mut clock = Moved::new();
-        let mut tries = 0;
-        let open = || {
-            tries += 1;
-            if tries <= 50 {
-                return Err(io::Error::from_raw_os_error(SHARING_VIOLATION));
-            }
-            Ok(())
-        };
-        let refused = replace_with(&mut clock, open, |()| refuse());
-        assert_eq!(refused.unwrap_err().raw_os_error(), Some(ACCESS_DENIED));
-        assert_eq!(clock.passed(), RETRY_FOR, "one second for both");
+        let replaced = replace_written(
+            &mut clock,
+            Written(&open),
+            |written| {
+                assert!(written.0.get(), "renamed on the handle that wrote it");
+                outcome(*renames.next().expect("no more renames"))
+            },
+            || {
+                assert!(!open.get(), "moved only once the written file is closed");
+                outcome(*moves.next().expect("no more moves"))
+            },
+        );
+        assert_eq!((renames.len(), moves.len()), (0, 0), "every try was made");
+        assert!(!open.get(), "closed when the replace is over");
+        let code = replaced
+            .err()
+            .map(|error| error.raw_os_error().expect("a code"));
+        (code, clock.rests)
+    }
 
-        let mut clock = Moved::new();
-        let open = || Err::<(), _>(io::Error::from_raw_os_error(SHARING_VIOLATION));
-        let refused = replace_with(&mut clock, open, |()| panic!("nothing is open"));
-        assert_eq!(refused.unwrap_err().raw_os_error(), Some(SHARING_VIOLATION));
-        assert_eq!(clock.passed(), RETRY_FOR);
+    fn os_error(code: i32) -> io::Error {
+        io::Error::from_raw_os_error(code)
+    }
 
-        let mut clock = Moved::new();
-        let absent = || Err::<(), _>(io::Error::from_raw_os_error(2));
-        assert!(replace_with(&mut clock, absent, |()| Ok(())).is_err());
-        assert_eq!(clock.rests, 0, "no holder explains an absent file");
+    /// ADR 0013, decision 4 (#1277): the new file is renamed on the handle
+    /// that wrote it, again while a holder refuses, and never moved by name.
+    #[test]
+    fn a_written_file_is_renamed_on_its_own_handle() {
+        assert_eq!(replace_giving(&[None], &[]), (None, 0));
+        let refused_twice = [Some(SHARING_VIOLATION), Some(ACCESS_DENIED), None];
+        assert_eq!(replace_giving(&refused_twice, &[]), (None, 2));
+        for other in [2, 31, 34, 51, 86] {
+            assert_eq!(replace_giving(&[Some(other)], &[]), (Some(other), 0));
+        }
+        let always = [Some(LOCK_VIOLATION); 101];
+        assert_eq!(replace_giving(&always, &[]), (Some(LOCK_VIOLATION), 100));
+    }
+
+    /// ADR 0013, decision 4 (#1277): only a file system without the rename
+    /// gets the move, with the written file closed first. The move is tried
+    /// again for a holder, within the same second, and the rename is not.
+    #[test]
+    fn a_file_system_without_the_rename_gets_the_move_of_a_closed_file() {
+        for unsupported in [INVALID_FUNCTION, NOT_SUPPORTED, INVALID_PARAMETER] {
+            assert_eq!(replace_giving(&[Some(unsupported)], &[None]), (None, 0));
+        }
+        let renames = [Some(ACCESS_DENIED), Some(INVALID_PARAMETER)];
+        let moves = [Some(ACCESS_DENIED), Some(SHARING_VIOLATION), None];
+        assert_eq!(replace_giving(&renames, &moves), (None, 3));
+        let always = [Some(ACCESS_DENIED); 100];
+        assert_eq!(
+            replace_giving(&renames, &always),
+            (Some(ACCESS_DENIED), 100),
+            "one second for both"
+        );
+        assert_eq!(
+            replace_giving(&renames[1..], &[Some(INVALID_PARAMETER)]),
+            (Some(INVALID_PARAMETER), 0),
+            "the move has no fallback"
+        );
     }
 
     /// What refuses every replace, as a holder does.

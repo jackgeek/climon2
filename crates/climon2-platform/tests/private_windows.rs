@@ -7,7 +7,7 @@ use climon2_platform::{logging, private};
 use std::{
     ffi::OsStr,
     fs, io,
-    os::windows::fs::{symlink_dir, symlink_file},
+    os::windows::fs::{OpenOptionsExt, symlink_dir, symlink_file},
     path::Path,
     process::Command,
     time::{Duration, SystemTime},
@@ -60,6 +60,23 @@ fn a_created_file_carries_exactly_the_private_descriptor() {
     drop(private::create_new_file(&path).unwrap());
 
     assert_eq!(descriptor(&path), private_descriptor(FILE));
+}
+
+/// ADR 0013, decision 4 (#1277): only the key store's new files are opened
+/// with delete access, which would refuse every program that does not share
+/// it.
+#[test]
+fn a_created_file_can_be_held_without_delete_sharing() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("daemon.log");
+    let _created = private::create_private_file(&path).unwrap();
+
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0x1 | 0x2)
+        .open(&path);
+
+    assert!(held.is_ok(), "{held:?}");
 }
 
 #[test]
