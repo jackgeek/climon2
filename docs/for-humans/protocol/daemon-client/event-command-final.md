@@ -134,13 +134,14 @@ is still granted.
 While the session goes on after Command final, it holds the result. An
 ordinary session whose command exits before anything attached, for example,
 holds it for its initial attachment and stays `starting` until its
-five-second initial-attachment deadline. However the session then ends, the
+five-second initial-attachment deadline, or until the daemon gets SIGTERM on
+Unix ([#1253](https://github.com/jackgeek/climon2/issues/1253)). However the session then ends, the
 daemon sends Command final with the held result to every connection still
 open that has not received one: each that opened after the result was final,
 and so learned it only from its Initial metadata, gets it as the session
 ends, with the final status if it selected `status-v1`. That covers the
-initial-attachment deadline, a [Kill](request-kill.md) during the hold, and
-an attachment that arrived after the exit confirming Ready, which receives
+initial-attachment deadline, SIGTERM or a [Kill](request-kill.md) during the
+hold, and an attachment that arrived after the exit confirming Ready, which receives
 it before its control ends with the session. A connection that was open when
 the result became final already received its Command final and gets no
 second one, so every opened connection gets exactly one, never none and
