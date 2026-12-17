@@ -20,7 +20,10 @@ Use the [overview](../README.md), [glossary](../../../../GLOSSARY.md) and
 nonempty exact binary bytes, at most the instance's `chunk_bytes`
 [limit](README.md#startup-limits-and-resources) per request; more is
 `CM1_INVALID_ARGUMENT` at `submit`, so longer input is split into ordered
-requests. See [header](client-v1.h),
+requests. The bytes and `sizeof(cm1_request)` must also fit `request_bytes`
+together. Otherwise `submit` is `CM1_FULL` however empty the queue is, so a
+caller splits by the lesser of the two
+([#1281](https://github.com/jackgeek/climon2/issues/1281)). See [header](client-v1.h),
 [values](README.md#shared-values) and [Input mapping](README.md#requests-and-result-mapping).
 
 ```c

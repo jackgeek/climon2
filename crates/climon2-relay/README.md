@@ -241,7 +241,8 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   First admission (`admit.rs`) reserves the release and the client within
   `memory.total_bytes` and the descriptor limit; a stream it cannot admit is
   refused as out of resources. Stream opened passes the
-  library's capabilities on. A session that is not advertised, a missing
+  library's capabilities on, and says the largest Input `relay.limits` allow
+  its client, by which the hub monitor cuts its input (#1281). A session that is not advertised, a missing
   version folder, a library that fails to load or a client that cannot be
   created refuses the stream with that cause. Each request is submitted as
   it arrives, a refusal answered Request refused with the library's code.

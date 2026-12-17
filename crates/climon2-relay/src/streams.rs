@@ -40,6 +40,7 @@ use climon2_link::{
 };
 use std::{
     collections::{BTreeMap, VecDeque},
+    num::NonZeroU32,
     path::PathBuf,
     sync::{
         Arc, OnceLock,
@@ -130,6 +131,8 @@ struct Stream {
     /// Whether the latest pass found the session with a controller when
     /// the stream was opened (#505).
     controlled: bool,
+    /// The most bytes of one Input its client accepts (#1281).
+    largest_input: NonZeroU32,
     owner: Option<Owner>,
     /// The handles, once published and until released.
     client: Option<Local<Event>>,
@@ -305,6 +308,7 @@ impl<'a> Streams<'a> {
             generation,
             capabilities: loaded.capabilities,
             controlled: live.controlled,
+            largest_input: self.embedding.limits.largest_input(),
             owner: Some(owner),
             client: None,
             pending: VecDeque::new(),
@@ -552,13 +556,15 @@ impl Stream {
     }
 
     /// The client's handles exist: Stream opened goes out with the
-    /// library's capabilities and whether the session had a controller,
-    /// and a stream already ended stops it.
+    /// library's capabilities, whether the session had a controller and the
+    /// largest Input the client accepts, and a stream already ended stops
+    /// it.
     fn published(&mut self, stream: u32, client: Local<Event>, outbox: &mut dyn Outbox) -> bool {
         self.client = Some(client);
         let opened = StreamOpened {
             capabilities: self.capabilities.to_vec(),
             controlled: self.controlled,
+            largest_input: self.largest_input,
         };
         send(outbox, stream, RelayStream::Opened(opened));
         if self.reason.is_some() {
@@ -1812,7 +1818,27 @@ pub(crate) mod tests {
         RelayStream::Opened(StreamOpened {
             capabilities: vec!["monitor-v1".into(), "status-v1".into()],
             controlled,
+            largest_input: NonZeroU32::new(65_536).unwrap(),
         })
+    }
+
+    /// #1281: Stream opened says how many bytes of one Input fit the
+    /// client's own limits with what a request costs.
+    #[test]
+    fn stream_opened_says_the_largest_input_the_relays_limits_allow() {
+        let mut relay = Relay::new(&["2.4.0"]);
+        relay.embedding.limits.chunk_bytes = 1024;
+        relay.embedding.limits.request_bytes = 1024;
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x43)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        let [RelayStream::Opened(opened)] = &link.on(1)[..] else {
+            panic!("{:?}", link.on(1));
+        };
+        assert_eq!(opened.largest_input.get(), 960);
+        streams.close();
+        served(&mut streams, &mut link, |streams, _| streams.idle());
     }
 
     /// LOSS-06 (#505): Stream opened says whether the relay's latest pass

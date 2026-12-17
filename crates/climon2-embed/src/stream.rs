@@ -1,6 +1,7 @@
 //! One instance's application input as its library receives it (#109,
-//! #111): pure. Input goes in chunks of at most `chunk_bytes`, in order,
-//! until the library refuses one. A paste's parts follow one another, with
+//! #111): pure. Input goes in chunks no larger than the library can accept
+//! (`native::Limits::largest_input`, #1281), in order, until it refuses
+//! one. A paste's parts follow one another, with
 //! the application's paste markers around them when it had bracketed paste
 //! on; once one is refused, the rest of that paste is discarded, and an
 //! application that received part of a bracketed paste is owed its end

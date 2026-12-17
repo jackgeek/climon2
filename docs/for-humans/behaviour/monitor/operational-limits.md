@@ -549,6 +549,27 @@ refuse them, and the default limits never need it:
 These rules hold for `relay.limits` as well, since the relay uses the same
 library.
 
+Nor is input cut into chunks that can never be sent
+([#1281](https://github.com/jackgeek/climon2/issues/1281)).
+Each request costs `queues.request_bytes` 64 bytes beside the bytes it
+carries. The checks on the file leave these out, so they accept a
+`transfer.chunk_bytes` as large as `queues.request_bytes`. The monitor adapts:
+
+- **One input request** carries at most `transfer.chunk_bytes`, or
+  `queues.request_bytes` less 64 bytes if that is less. This holds for typing,
+  pastes and the markers around a paste. At the default limits it is 65,536
+  bytes.
+- **On a remote session** the relay's client has limits of its own, so the
+  relay says [how much one input request may carry](../../protocol/monitor-link/README.md).
+  The hub monitor uses the lesser of that and its own.
+- **Requests that cannot be split** are refused when they do not fit, with the
+  reason shown. The largest is a save of a name and a note: 4,416 bytes at
+  most, with its cost. The monitor's first request to a session needs 309
+  bytes, so no session connects below that.
+
+A chunk that fits can still find the queue full of earlier requests. It is then
+refused, as any request is.
+
 Full/malformed/unsupported submissions are synchronous explicit rejections and
 retain no caller ownership; they create no later outcome. Locally rejected
 [request IDs](../../protocol/TERMS.md#request-id) are not consumed. Accepted requests receive exactly one response
@@ -810,9 +831,11 @@ sessions; the [monitor link behaviour](../monitor-link/README.md) describes
 it. It reads its own `relay.limits` section of the same `config.toml`
 ([#514](https://github.com/jackgeek/climon2/issues/514); resolution
 [#412](https://github.com/jackgeek/climon2/issues/412), items 5 to 8). Each
-machine governs its own resources: neither end sends the other a limit, and
-the one number a link states is the largest record each end accepts, its own
-`payload.wire_frame_bytes`.
+machine governs its own resources. A link states only what an end can accept,
+so that the other never sends more: the largest record each end accepts, its
+own `payload.wire_frame_bytes`, and the most input the relay's client for a
+session accepts in one request
+([#1281](https://github.com/jackgeek/climon2/issues/1281)).
 
 `relay.limits` uses the field names, defaults and validation of
 `monitor.limits` wherever a field applies, one field of its own,

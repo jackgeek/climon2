@@ -407,6 +407,9 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   `CM1_SUCCESS` is `SUCCESS`, `final` is `r#final`); `BOOTSTRAP` names the
   frozen `climon2_client_get_interface` symbol and `Bootstrap` is its type.
   They are plain data: core never dereferences or validates a native record.
+  `REQUEST_COST` is what the interface says a request costs `request_bytes`
+  beside its bytes, the one place that cost is written: the client library
+  charges it, and `Limits::largest_input` leaves room for it (#1281).
 
 ## Specification tests
 

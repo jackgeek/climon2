@@ -74,6 +74,9 @@ as zero or empty.
   hub monitor's [Close stream](stream-close.md).
 - The relay submits requests in the order they arrive. It never invents,
   repeats, reorders or drops one.
+- An Input holds at most the Largest input that the stream's
+  [Stream opened](stream-opened.md) stated. The hub monitor splits longer
+  input before it sends it.
 - A request the library accepts is answered by a Response
   [event](event.md). One it does not accept is answered by
   [Request refused](request-refused.md).

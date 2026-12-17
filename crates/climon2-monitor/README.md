@@ -193,7 +193,9 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   keypad keys (SS3) as its keypad mode (DECKPAM) expects; the host keypad is
   put in application mode while the selected, uncovered session asks for it,
   so its keypad keys are distinct. The supervisor submits input in chunks of
-  at most `transfer.chunk_bytes`, in order, and stops at the first refusal;
+  at most `transfer.chunk_bytes`, or less where a chunk would not fit
+  `queues.request_bytes` with the request's cost or the relay of a remote
+  session accepts less (#1281), in order, and stops at the first refusal;
   the top row then shows `Input not sent (N bytes; earlier input was
   accepted): <why>`, N counting the refused chunk and every byte after it.
 - Every other key goes to the key introduction while it is open, otherwise
@@ -787,7 +789,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   the large sessions drawer's search takes the paste as one line (#113), the key
   introduction discards it. A paste a modal covers part-way is cut (below),
   and the search ignores the rest of it, which it never saw begin. The supervisor submits a paste's parts as input in
-  chunks of at most `transfer.chunk_bytes`, its markers in chunks of their
+  chunks of the same size as typing, its markers in chunks of their
   own; once the library refuses one (owner decision
   on #111), the top row's error slot says `Paste truncated`, the rest of
   that paste is discarded, and an application that received any of its
@@ -2267,6 +2269,7 @@ library through its own interface.
 | INP-03, COM-03, COM-04 (pure supplement; owner decision on #111): input in chunks with every unsent byte carried; a paste exact between markers only when bracketed; a truncated paste reported once, its rest discarded, its application owed exactly the rest of the start marker and the end marker, paid when the library has room and before later input | `input_goes_in_chunks_and_a_refusal_carries_every_unsent_byte`, `a_paste_is_exact_between_the_markers_only_when_bracketed`, `a_truncated_bracketed_paste_owes_its_end_marker_and_discards_the_rest`, `a_truncated_paste_owes_only_what_its_application_lacks`, `a_paste_truncated_after_one_byte_of_its_start_marker_owes_the_rest`, `a_new_paste_waits_behind_what_an_earlier_one_owes` (`../climon2-embed/src/stream.rs`); `a_refused_paste_shows_that_it_was_truncated` (`src/terminal.rs`) |
 | FOC-01, FOC-02 (pure supplement): Focus once per desire under ready authority, a newly ready restoration's current desire once, none without `focus-v1`, control or a running command; `focus-v1` lasts until the client ends; Open says whether `focus-v1` was selected; Focus and paste parts as their native requests | `focus_follows_each_new_desire_under_ready_authority_once`, `focus_support_lasts_until_the_client_ends` (`src/terminal.rs`), `opening_says_whether_focus_and_status_were_selected` (`src/supervisor/client.rs`), `focus_and_paste_parts_become_their_native_requests` (`../climon2-embed/src/instance.rs`) |
 | COM-04, EXT-03 (pure input-router supplement): typed bytes reach an application exactly | `typed_bytes_reach_the_application_exactly` (`../climon2-monitor-tui/src/router/encode.rs`) |
+| COM-04 (#1281): at a `request_bytes` too small for a chunk with its cost, typing, pastes and their markers go in chunks that fit; a remote session's typing is cut to the lesser of what its relay accepts and the monitor's own limits | `input_and_a_pastes_markers_go_in_chunks_that_fit_with_their_cost` (`src/supervisor.rs`), `str_01_typing_is_cut_to_what_both_the_relay_and_the_monitor_allow` (`tests/streams.rs`), `a_paste_of_a_chunk_as_large_as_the_request_queue_is_cut_to_fit` (e2e) |
 | COM-03, COM-04 (pure supplement): chunks of at most `chunk_bytes`; the first refusal carries every unsent byte and consumes no request ID; a refusal is shown | `input_is_submitted_in_chunks_and_a_refusal_carries_every_unsent_byte` (`src/supervisor.rs`), `refused_input_shows_what_was_not_sent` (`src/terminal.rs`) |
 | REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full history; `Reconnecting...` while scheduled and while running; the placeholder after the reconnect), COM-03 and COM-05 (Monitor: indeterminate work never replayed, a fresh attempt sent nothing old), DSC-05 (Monitor, Fault: loss keeps the selection), Enter on disconnected and unconnected Starting rows (derived) (#116) | `a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled`, `a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect` (e2e, Fault peers) |
 | REC-02 (Monitor: full history, no history), REC-01 (Monitor: a gone daemon and a known outcome stop retry), HDL-01 (Monitor case: `c2 kill` from another terminal), COM-06 (Monitor), DSC-05 (Monitor: every row final or gone, discovery continues), Enter on final rows (derived), global actions from the read-only screens (#116) | `killed_and_ended_sessions_stay_read_only_and_are_never_retried` (e2e) |

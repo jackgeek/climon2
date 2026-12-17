@@ -27,7 +27,7 @@ use climon2_embed::{
 };
 use climon2_link::{
     Advertisement, Cause, HubRecord, HubStream, OpenStream, PublicKey, RelayStream, StreamEnded,
-    StreamRefused,
+    StreamOpened, StreamRefused,
     client::{self, Arguments, Event},
 };
 use climon2_platform::notifier::Notifier;
@@ -38,6 +38,7 @@ pub(crate) use loss::{Loss, ended_by_relay};
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
+    num::NonZeroU32,
     sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
 };
 
@@ -357,7 +358,7 @@ impl Relayed {
         record: RelayStream,
     ) {
         let refused = match record {
-            RelayStream::Opened(opened) => return self.opened(state, key, opened.controlled),
+            RelayStream::Opened(opened) => return self.opened(state, key, &opened),
             RelayStream::Refused(refused) => refused,
             other => unreachable!("{other:?} does not answer a stream"),
         };
@@ -368,17 +369,17 @@ impl Relayed {
     }
 
     /// The relay answered `key`'s stream Stream opened, saying whether it
-    /// found the session `controlled`: that is the first thing drained,
-    /// its first request goes out, and its client is published.
+    /// found the session with a controller: that is the first thing
+    /// drained, its first request goes out, and its client is published.
     fn opened(
         self: &Arc<Self>,
         mut state: MutexGuard<'_, State>,
         key: (u64, u32),
-        controlled: bool,
+        opened: &StreamOpened,
     ) {
         let live = state.streams.get_mut(&key).expect("a live stream");
         live.opened = true;
-        live.items.push_back(Item::Controlled(controlled));
+        live.items.push_back(Item::Controlled(opened.controlled));
         self.notifier.set(true);
         let request = first(live.kill_only);
         let (generation, read) = (live.generation, live.read);
@@ -392,6 +393,7 @@ impl Relayed {
             relayed: Arc::clone(self),
             key,
             generation,
+            largest_input: opened.largest_input,
             read,
         }));
     }
@@ -537,10 +539,18 @@ pub(crate) struct Remote {
     relayed: Arc<Relayed>,
     key: (u64, u32),
     generation: u64,
+    /// What Stream opened said the client accepts in one Input.
+    largest_input: NonZeroU32,
     read: Reader<ClientEvent>,
 }
 
 impl Remote {
+    /// The most bytes the relay says its client accepts in one Input
+    /// (#1281).
+    pub(crate) fn largest_input(&self) -> NonZeroU32 {
+        self.largest_input
+    }
+
     /// Queues `request` on the stream while it is live on the established
     /// connection.
     fn send(&self, request: client::Request) -> Result<(), String> {
@@ -790,7 +800,7 @@ mod tests {
     //! from the protocol's record pages.
     use super::*;
     use climon2_link::{
-        EndReason, RequestRefused, StreamOpened,
+        EndReason, RequestRefused,
         client::{Barrier, Data, Display, Error},
     };
     use std::{sync::mpsc, time::Duration};
@@ -965,6 +975,7 @@ mod tests {
         RelayStream::Opened(StreamOpened {
             capabilities: vec!["status-v1".into()],
             controlled,
+            largest_input: NonZeroU32::MAX,
         })
     }
 
