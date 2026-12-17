@@ -719,6 +719,31 @@ mod tests {
         );
     }
 
+    /// CHR-08 and CHR-10 (pure supplement): in monochrome the whole bar is
+    /// reversed, a coloured session's label too, as it has no colour there.
+    #[test]
+    fn chr_10_in_monochrome_a_coloured_sessions_label_stays_reversed() {
+        let theme = Theme::new(Some(std::ffi::OsStr::new("1")));
+        let area = Rect::new(0, 0, 60, 1);
+        let drawn = |colour| {
+            let status = Status {
+                label: "vim".to_owned(),
+                status: None,
+                colour,
+                ..running()
+            };
+            let mut buffer = Buffer::empty(area);
+            status.bar(&mut buffer, area, (theme, None));
+            buffer
+        };
+        let plain = drawn(None);
+        assert_eq!(plain[(0, 0)].symbol(), "v");
+        assert_eq!(plain[(0, 0)].modifier, Modifier::REVERSED);
+        for colour in [Color::Green, Color::Black, Color::DarkGray] {
+            assert_eq!(drawn(Some(colour)), plain, "{colour:?}");
+        }
+    }
+
     /// CHR-10 (pure supplement): the drawer's border is bright black, and
     /// in monochrome has no colour.
     #[test]

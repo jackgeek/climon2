@@ -63,10 +63,12 @@ impl Theme {
 
     /// Text in the colour of a session coloured `colour`: a black session's
     /// is bright black, to be read (#1210). Its lines and marks take
-    /// [`Theme::colour`] instead.
+    /// [`Theme::colour`] instead. In monochrome it has no style, so that a
+    /// reversed status bar stays reversed under it.
     pub(crate) fn text(self, colour: Color) -> Style {
         let shown = [colour, BRIGHT_BLACK][usize::from(colour == Color::Black)];
-        Style::new().fg(self.readable(shown))
+        let text = Style::new().fg(self.readable(shown));
+        [Style::new(), text][usize::from(self.colour)]
     }
 
     /// The style of `state`'s label: its colour, bold and inverted as the
