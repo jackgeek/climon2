@@ -471,6 +471,71 @@ fn a_kept_session_runs_detached_until_its_command_exits_with_its_full_status() {
     assert!(home.sessions().is_empty());
 }
 
+/// #134: a session keeps the folder it started in when `runtime.directory`
+/// changes, and two homes that name one folder list and clean up only their
+/// own sessions there, a killed daemon's socket included.
+#[test]
+fn homes_that_choose_one_folder_reach_and_clean_up_only_their_own_sessions() {
+    let install = Install::new(&[]);
+    let (first, second) = (Home::new(), Home::new());
+    let place = local_app_data();
+    let shared = place.path().join("run");
+    let before = session_id(&first.exec(&install, HELD));
+    for home in [&first, &second] {
+        fs::create_dir_all(home.home()).unwrap();
+        let config = format!("runtime.directory = '{}'\n", shared.display());
+        fs::write(home.home().join("config.toml"), config).unwrap();
+    }
+    let stale = session_id(&first.exec(&install, HELD));
+    let theirs = session_id(&second.exec(&install, HELD));
+    let socket = |id: &str| shared.join(format!("{id}.sock"));
+    let there = |id: &str| socket(id).symlink_metadata().is_ok();
+    assert!(!there(&before) && there(&stale) && there(&theirs));
+    let listed = first.list(&install);
+    assert!(listed.contains(&before) && listed.contains(&stale));
+    assert!(!listed.contains(&theirs), "{listed}");
+
+    let sessions = first.sessions().into_iter();
+    let mut killed = sessions.filter(|session| session.session_id.as_str() == stale);
+    let pid = killed.next().unwrap().daemon_pid;
+    let daemon = Held::open(pid);
+    end_process(pid);
+    assert!(daemon.exit_code(Duration::from_secs(300)).is_some());
+    let listed = second.list(&install);
+    assert!(listed.contains(&theirs) && !listed.contains(&stale));
+    assert!(there(&stale), "another home's stale socket is left alone");
+    let listed = first.list(&install);
+    assert!(listed.contains(&before) && !listed.contains(&stale));
+    assert!(!there(&stale), "its own home cleans it up");
+    assert!(there(&theirs));
+
+    for home in [&first, &second] {
+        fs::write(home.work().join("release"), b"").unwrap();
+        home.wait_until_ended(&install);
+    }
+    assert!(!there(&theirs));
+}
+
+/// #134: `exec` refuses a chosen folder made by hand, which others may
+/// reach, with 125 and starts nothing.
+#[test]
+fn exec_exits_125_when_the_chosen_folder_is_not_private() {
+    let (install, home) = (Install::new(&[]), Home::new());
+    let place = local_app_data();
+    let shared = place.path().join("run");
+    fs::create_dir(&shared).unwrap();
+    fs::create_dir_all(home.home()).unwrap();
+    let config = format!("runtime.directory = '{}'\n", shared.display());
+    fs::write(home.home().join("config.toml"), config).unwrap();
+    let finished = home.exec(&install, HELD);
+    assert_eq!(finished.status, 125, "{finished:?}");
+    assert!(finished.stdout.is_empty(), "{finished:?}");
+    let named = format!("cannot use runtime.directory {}: unsafe", shared.display());
+    assert!(finished.stderr.contains(&named), "{finished:?}");
+    assert!(home.sessions().is_empty());
+    assert_eq!(fs::read_dir(&shared).unwrap().count(), 0);
+}
+
 /// The tests' own clean-up: an install, once dropped, leaves nothing it
 /// started running, even a daemon its home no longer knows about.
 #[test]

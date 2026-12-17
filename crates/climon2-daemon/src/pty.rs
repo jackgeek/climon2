@@ -317,13 +317,14 @@ pub(crate) struct ExecListener {
 }
 
 impl ExecListener {
+    /// Beside the session's socket, in the directory [`Resources::prepare`]
+    /// found private.
+    ///
+    /// [`Resources::prepare`]: super::startup::Resources::prepare
     pub fn bind(options: &Options) -> Result<Self, Failure> {
-        let runtime = runtime::RuntimeDirectory::prepare(&options.home)
-            .map_err(|_| Failure::own("cannot prepare command startup runtime"))?;
-        let path = runtime
-            .socket_path(&options.id)
-            .map_err(|_| Failure::own("cannot locate command startup socket"))?
-            .with_extension("exec");
+        let path = options
+            .socket
+            .with_file_name(format!("{}.exec", options.id));
         let listener =
             runtime::bind(&path).map_err(|_| Failure::own("cannot bind command startup socket"))?;
         let startup = Self {

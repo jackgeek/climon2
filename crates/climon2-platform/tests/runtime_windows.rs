@@ -6,7 +6,11 @@
 //! Tests that need their own `LOCALAPPDATA` run again in a child process with
 //! it set, so no test changes this process's environment.
 #![cfg(windows)]
-use climon2_core::{failure::Failure, layout::home_hash8};
+use climon2_core::{
+    config::RuntimeSettings,
+    failure::Failure,
+    layout::{RuntimeLayout, home_hash8},
+};
 use climon2_platform::{connection, runtime};
 use std::{
     ffi::{OsStr, OsString},
@@ -311,4 +315,79 @@ fn powershell(script: &str, environment: &[(&str, &OsStr)]) -> String {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// #134: what `config.toml` naming `path` prepares.
+fn chosen(home: &Path, path: &Path) -> io::Result<runtime::RuntimeDirectory> {
+    let settings = RuntimeSettings {
+        directory: Some(RuntimeLayout::chosen(path).unwrap()),
+    };
+    runtime::RuntimeDirectory::configured(home, &settings)
+}
+
+/// #134: the folder `config.toml` chooses is created with the private
+/// descriptor, however its separators are written, and serves every home
+/// that names it; without one, a home gets its own.
+#[test]
+fn a_chosen_folder_is_created_private_and_used_again() {
+    let folder = climon2_test_term::local_app_data();
+    let run = folder.path().join("run");
+    let parent = tempfile::tempdir().unwrap();
+    let home = canonical_home(parent.path());
+
+    let directory = chosen(&home, &run).unwrap();
+    assert_eq!(directory.path(), run);
+    assert_eq!(descriptor(&run), private_descriptor("OICI"));
+    let socket = directory.socket_path(&ID.parse().unwrap()).unwrap();
+    let _listener = runtime::bind(&socket).unwrap();
+    assert_eq!(dacl(&socket), inherited_private_dacl());
+    let slashes = format!("{}/", run.display().to_string().replace('\\', "/"));
+    let again = chosen(&home, Path::new(&slashes)).unwrap();
+    assert_eq!(again.path().as_os_str(), run.as_os_str());
+    assert!(socket.symlink_metadata().is_ok(), "the socket stays");
+
+    let own = runtime::RuntimeDirectory::configured(&home, &RuntimeSettings::default()).unwrap();
+    assert_eq!(own.path(), local_app_data().join("c2").join(hash_of(&home)));
+    fs::remove_dir(own.path()).unwrap();
+}
+
+/// #134: a folder made by hand, which others may reach, a junction to a
+/// private folder and a folder whose parent is missing are refused by name,
+/// and nothing is repaired or made.
+#[test]
+fn an_unsafe_chosen_folder_is_refused_and_left_as_it_is() {
+    let folder = climon2_test_term::local_app_data();
+    let at = |name: &str| folder.path().join(name);
+    let parent = tempfile::tempdir().unwrap();
+    let home = canonical_home(parent.path());
+    fs::create_dir(at("hand")).unwrap();
+    let inherited = descriptor(&at("hand"));
+    chosen(&home, &at("safe")).unwrap();
+    let made = Command::new("cmd.exe")
+        .args(["/D", "/C", "mklink", "/J"])
+        .args([&at("link"), &at("safe")])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+
+    for (name, problem) in [
+        ("hand", "not exactly the private owner and DACL"),
+        ("link", "not a plain directory"),
+        ("link\\", "not a plain directory"),
+    ] {
+        let error = chosen(&home, &at(name)).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        let path = at(name.trim_end_matches('\\'));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "cannot use runtime.directory {0}: unsafe runtime directory {0}: {problem}",
+                path.display()
+            )
+        );
+    }
+    assert_eq!(descriptor(&at("hand")), inherited);
+    let error = chosen(&home, &at("none\\run")).err().unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    assert!(!at("none").exists());
 }

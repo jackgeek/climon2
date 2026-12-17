@@ -55,7 +55,8 @@ fn keys(path: &str) -> Vec<String> {
     path.split('.').map(str::to_owned).collect()
 }
 
-/// A setting with a default; the two without one are not one line.
+/// A setting that is one line of the file: every one but the status bar
+/// items and the key bindings.
 fn live(setting: &Setting, file: &str) -> Result<Target, String> {
     let path = setting.path;
     match (setting.default, setting.kind) {
@@ -64,6 +65,12 @@ fn live(setting: &Setting, file: &str) -> Result<Target, String> {
             tail: format!("; the default, {}, applies.", view::default_text(default)),
             unset: format!("the default, {}", view::default_text(default)),
             reading: Ok(reading(kind)),
+        }),
+        (_, Kind::Directory) => Ok(Target {
+            keys: keys(path),
+            tail: "; climon2 makes a folder for this climon2 home.".to_owned(),
+            unset: "a folder climon2 makes for this climon2 home".to_owned(),
+            reading: Ok(Reading::Text),
         }),
         (_, Kind::KeyBindings) => Err(format!(
             "{path} holds a line for each command. Name one command: {path}.<command ID>."
@@ -111,6 +118,7 @@ fn reading(kind: Kind) -> Reading {
         Kind::Choice(_)
         | Kind::ControlKey
         | Kind::TakeControlKey
+        | Kind::Directory
         | Kind::Color
         | Kind::Background => Reading::Text,
     }
