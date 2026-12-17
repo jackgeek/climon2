@@ -64,6 +64,12 @@ validated_string!(
     Guid,
     validate_guid
 );
+validated_string!(
+    /// Linux's `/proc/sys/kernel/random/boot_id`: one GUID for each boot, so a
+    /// process's start ticks name it only within that boot (ADR 0005).
+    BootId,
+    validate_guid
+);
 validated_string!(VersionName, validate_version);
 validated_string!(
     /// A machine's stable identity, which survives reboots (#133): Linux's
@@ -130,7 +136,7 @@ fn windows_absolute(value: &str) -> bool {
 
 /// A lowercase canonical hyphenated GUID: the one rule for session IDs, wire
 /// GUIDs and the Linux boot ID in session metadata.
-pub(crate) fn validate_guid(value: &str) -> Result<(), ContractError> {
+fn validate_guid(value: &str) -> Result<(), ContractError> {
     let guid = uuid::Uuid::parse_str(value).map_err(|_| ContractError("invalid GUID".into()))?;
     if guid.hyphenated().to_string() != value {
         return Err(ContractError(

@@ -1,7 +1,7 @@
 //! ADR 0005 frozen, write-once record. File permissions, atomic publication,
 //! liveness and deletion belong to platform/callers, not to this pure parser.
-pub use crate::identity::{MachineId, MetadataPath};
-use crate::{ContractError, SessionId, Timestamp, VersionName, identity::validate_guid};
+pub use crate::identity::{BootId, MachineId, MetadataPath};
+use crate::{ContractError, SessionId, Timestamp, VersionName};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::{OsStr, OsString},
@@ -39,14 +39,8 @@ impl DisplayCommand {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LinuxProcessIdentity {
-    pub boot_id: String,
+    pub boot_id: BootId,
     pub start_ticks: u64,
-}
-
-impl LinuxProcessIdentity {
-    fn validate(&self) -> Result<(), ContractError> {
-        validate_guid(&self.boot_id).map_err(|_| ContractError("invalid Linux boot ID".into()))
-    }
 }
 
 /// Where a process runs (#133): its machine and, on Linux, its PID namespace.
@@ -120,7 +114,6 @@ impl SessionMetadata {
         let id = metadata_session_id(filename)?;
         let metadata: Self = crate::json::from_object(bytes)
             .map_err(|_| ContractError("invalid session metadata JSON or field".into()))?;
-        metadata.validate_linux_identity()?;
         if metadata.session_id != id {
             return Err(ContractError(
                 "metadata session ID does not match filename".into(),
@@ -131,14 +124,6 @@ impl SessionMetadata {
 
     pub fn to_json(&self) -> Result<Vec<u8>, serde_json::Error> {
         serde_json::to_vec(self)
-    }
-
-    fn validate_linux_identity(&self) -> Result<(), ContractError> {
-        self.daemon_linux_identity
-            .as_ref()
-            .map(LinuxProcessIdentity::validate)
-            .transpose()
-            .map(|_| ())
     }
 }
 
