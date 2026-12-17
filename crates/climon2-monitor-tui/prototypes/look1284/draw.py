@@ -549,6 +549,8 @@ def large(ui, L):
 
 
 # ---------------------------------------------------------------- annotations editor (E, under the session)
+ANN_COL = 24  # the Name and Colour column's width
+
 def annotations(ui, L):
     app, cv = ui.app, ui.cv
     a = app.ann
@@ -573,15 +575,18 @@ def annotations(ui, L):
         if changed and not ro:
             hint = "Ctrl+R: Revert field"
             cv.put(W - 2 - width(hint), y, hint, "")
-        nx = x + 21
+        # the Name and Colour column: room for "Colour" and the longest
+        # colour name ("bright magenta") with a clear gap between them
+        col = ANN_COL
+        nx = x + col + 2
         cv.put(x, y + 1, "Name", BOLD if f == 0 else "")
         cv.put(nx, y + 1, "Note", BOLD if f == 2 else "")
-        field(cv, x, y + 2, 20, a["name"], a["name_cur"], f == 0 and not ro, name_style)
-        ui.hit(x, y + 2, 20, 1, ("afield", 0), layer=2)
-        keep.append((x, y + 2, 20, 1) if f == 0 else None)
+        field(cv, x, y + 2, col, a["name"], a["name_cur"], f == 0 and not ro, name_style)
+        ui.hit(x, y + 2, col, 1, ("afield", 0), layer=2)
+        keep.append((x, y + 2, col, 1) if f == 0 else None)
         cv.put(x, y + 3, "Colour", BOLD if f == 1 else "")
         cname = "none" if not colour else colour.replace("-", " ")
-        cv.put(x + 20 - width(cname), y + 3, cname, "")
+        cv.put(x + col - width(cname), y + 3, cname, "")
         picker(ui, x, y + 4, a, f == 1 and not ro)
         note_rows = 4
         nw = W - 1 - nx  # the scroll bar takes the last cell
