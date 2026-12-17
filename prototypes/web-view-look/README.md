@@ -21,6 +21,13 @@ status without a fill (all variants), and the sessions in the agreed order.
 | C | Floats over the top edge, nothing moves; a frame round the page; says how long it has been lost | Everything grey, with an `as of` time | No panel: a bell in the toolbar, the rest are commands | Looks like the terminal | Tab with a mark |
 | D | **The owner's pick (2026-12-16), and the default.** Wide: C's floating bar and frame, saying when the last update was. Phone: A's bar on top | Wide: B's hatched sidebar, the rest dimmed. Phone: dimmed | B's Settings panel; on a phone a Settings sheet, not a fourth tab | A's card | B's filled chip |
 
+Variant D then took a long run of changes from the owner on 2026-12-16 and 17,
+and is what the ticket's closing comment records: the side panel's rows and
+heading, the header and its folding, the links marks, the Settings panel, the
+annotations editor and its 16 colours, the rectangle selection in the copy
+panel, where the keyboard is (the session or the rest of the page), and no
+zoom on a phone. Variants A, B and C were not kept up with those changes.
+
 The pill's **Scenes** puts the page into a state: every close reason of the
 connection, what happens when notifications are turned on, events (a session
 toast, a link toast, a browser paired, the session taken elsewhere), and the
@@ -75,6 +82,15 @@ The phone layout cannot be pinched or double-tapped to zoom, and does not zoom
 in when a field takes the focus. Whether it can is to be a `config.toml`
 setting, off unless set; its name is for the configuration ticket. Add
 `?zoom=on` to try the layout with zoom allowed.
+
+## Scripted checks
+
+`?do=` runs steps after load, separated by commas, for screenshots and
+checks: `run:<command>`, `act:<action>`, `sel:<n>`, `conn:<state>`,
+`colour:<token>`, `type:<text>`, and `press:<key>` for a key press on the
+control that has the keyboard (write `%2B` for `+`, as in
+`press:Ctrl%2B]`). When the steps end, `<body data-focus-now>` names that
+control. `?hold` and `?nosplash` keep the page still for a screenshot.
 
 ## Icons and look
 
