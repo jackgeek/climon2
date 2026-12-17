@@ -69,7 +69,7 @@ use climon2_embed::load::{Load, Loaded, Refusal};
 use climon2_embed::{
     admission::{self, Amount, Capacity, Holder, Ledger},
     backlog::Backlog,
-    instance::{Drain, Instance as Client_, KILL_ID, Local, Retry, Stop},
+    instance::{Declined, Drain, Instance as Client_, KILL_ID, Local, Retry, Stop},
     owner::{self, Environment, Role, Signal, Startup},
     stack,
     stall::Stalls,
@@ -127,7 +127,7 @@ impl Client_ for Client {
         }
     }
 
-    fn submit(&self, request_id: u64, request: &Request) -> Result<(), String> {
+    fn submit(&self, request_id: u64, request: &Request) -> Result<(), Declined> {
         match self {
             Self::Local(local) => local.submit(request_id, request),
             Self::Remote(remote) => remote.submit(request_id, request),
@@ -628,6 +628,20 @@ struct Instance {
     evidence: Evidence,
 }
 
+impl Instance {
+    /// Why a request was not accepted, as its sender may act on it: a want
+    /// of room lasts unless another request still awaits the answer that
+    /// frees some. Every answer that frees room comes after the refusal,
+    /// from the library and over a link alike (#1266).
+    fn declined(&self, declined: Declined) -> Declined {
+        let mut pending = self.pending.values();
+        if pending.any(|pending| matches!(pending, Pending::Request(_))) {
+            return declined;
+        }
+        declined.lasting()
+    }
+}
+
 struct State {
     context: Arc<Context>,
     report: Sender<(SessionAt, ClientEvent)>,
@@ -971,7 +985,9 @@ impl State {
     fn verdict(&self, id: &SessionAt, verdict: Verdict) -> Kill {
         match verdict {
             Verdict::Accepted => Kill::Answered,
-            Verdict::Rejected(why) => self.unkilled(id, Termination::Refused(why), Kill::Refused),
+            Verdict::Rejected(declined) => {
+                self.unkilled(id, Termination::Refused(declined.why), Kill::Refused)
+            }
             Verdict::Uncertain(why) => {
                 self.unkilled(id, Termination::Unconfirmed(why), Kill::Unconfirmed)
             }
@@ -1105,10 +1121,10 @@ impl State {
         let mut stream = self.stream(id);
         let refused = stream.submit(request, chunk, &mut |request| self.submit_one(id, request));
         self.restore(id, stream);
-        if let Some((request, why)) = refused {
+        if let Some((request, declined)) = refused {
             self.tell(
                 id,
-                ClientEvent::Presentation(Presentation::Answered(request, Err(why))),
+                ClientEvent::Presentation(Presentation::Answered(request, Err(declined))),
             );
         }
     }
@@ -1140,7 +1156,7 @@ impl State {
     /// Submits one request and enters it in the pending ledger once the
     /// library accepts it. A request refused, here or by the library,
     /// consumes no request ID.
-    fn submit_one(&mut self, id: &SessionAt, request: Request) -> Result<(), String> {
+    fn submit_one(&mut self, id: &SessionAt, request: Request) -> Result<(), Declined> {
         let capacity = self.ledger;
         let open = self.instances.get_mut(id).and_then(|instance| {
             let Phase::Open(live) = &instance.phase else {
@@ -1149,15 +1165,17 @@ impl State {
             Some((live.clone(), instance))
         });
         let Some((live, instance)) = open else {
-            return Err("the session's client is not connected".to_owned());
+            return Err("the session's client is not connected".into());
         };
         if instance.pending.len() >= capacity {
-            return Err("too many requests are awaiting their answers".to_owned());
+            let why = "too many requests are awaiting their answers".to_owned();
+            return Err(instance.declined(Declined::full(why)));
         }
         let Some(request_id) = instance.next else {
-            return Err("the client's request IDs are exhausted".to_owned());
+            return Err("the client's request IDs are exhausted".into());
         };
-        live.client.submit(request_id, &request)?;
+        let submitted = live.client.submit(request_id, &request);
+        submitted.map_err(|declined| instance.declined(declined))?;
         instance.next = request_id.checked_add(1);
         instance
             .pending
@@ -1168,13 +1186,14 @@ impl State {
     /// A request's answer goes to the session's terminal as its request, a
     /// Kill's to its Delete.
     fn answer(&mut self, id: &SessionAt, request_id: u64, answer: Answer) {
-        let pending = self
-            .instances
-            .get_mut(id)
-            .map(|instance| &mut instance.pending);
-        match pending.and_then(|pending| pending.remove(&request_id)) {
+        let Some(instance) = self.instances.get_mut(id) else {
+            return;
+        };
+        match instance.pending.remove(&request_id) {
             Some(Pending::Request(request)) => {
-                let answered = Presentation::Answered(request, answer.result());
+                let result = answer.result();
+                let result = result.map_err(|declined| instance.declined(declined));
+                let answered = Presentation::Answered(request, result);
                 self.report(id, ClientEvent::Presentation(answered));
                 self.settle(id);
             }
@@ -2199,7 +2218,7 @@ impl State {
 /// A request refused before it was sent, with why.
 fn rejected(why: String) -> Answer {
     Answer {
-        verdict: Verdict::Rejected(why),
+        verdict: Verdict::Rejected(why.into()),
         ended: None,
     }
 }
@@ -4374,7 +4393,7 @@ mod tests {
         for request in requests {
             supervisor.request(&id, request.clone());
             let answer = if matches!(request, Asked::Ready(_)) {
-                Err("stale".to_owned())
+                Err("stale".into())
             } else {
                 Ok(())
             };
@@ -4497,6 +4516,35 @@ mod tests {
         );
     }
 
+    /// LIM-02 (#1266): a request the library has no room for may wait for
+    /// an answer only while another request awaits one: not beside an
+    /// unanswered Kill alone, whose answer goes to its Delete.
+    #[test]
+    fn a_request_without_room_waits_only_for_another_requests_answer() {
+        let id = session(7, 2);
+        let script = Script {
+            refused_submits: 1,
+            kills: Killing::Ignores,
+            ..Script::default()
+        };
+        let Supervised {
+            mut supervisor,
+            directory: _home,
+            ..
+        } = opened_with(&id, script);
+        supervisor.remove(metadata(&id, "2026-11-13T10:00:00.000Z"), true);
+        supervisor.request(&id, Asked::Acquire);
+        let lasting = Err("full: the request queue is full".into());
+        let refused = presented(Presentation::Answered(Asked::Acquire, lasting));
+        assert_eq!(next(&supervisor), (id.clone(), refused));
+        supervisor.stop();
+        assert_eq!(
+            submitted(&id),
+            [(native::KILL, OPEN_ID + 1, Vec::new())],
+            "the Kill was pending"
+        );
+    }
+
     /// Client supervisor (#108; core-v1 "bounded pending ledger"): the ledger
     /// holds at most the requests the instance may have accepted (its queued
     /// request records plus its operations); one more is refused at once, never
@@ -4518,7 +4566,9 @@ mod tests {
         }
         let refused = presented(Presentation::Answered(
             Asked::Acquire,
-            Err("too many requests are awaiting their answers".into()),
+            Err(Declined::full(
+                "too many requests are awaiting their answers".to_owned(),
+            )),
         ));
         assert_eq!(next(&supervisor), (id.clone(), refused));
         supervisor.stop();
@@ -4569,7 +4619,7 @@ mod tests {
         reports.sort_by_key(|(_, event)| format!("{event:?}"));
         let mut expected = [
             answered(b"xyz", Ok(())),
-            answered(b"Fghij", Err("full: no room".to_owned())),
+            answered(b"Fghij", Err(Declined::full("full: no room".to_owned()))),
         ];
         expected.sort_by_key(|(_, event)| format!("{event:?}"));
         assert_eq!(reports, expected);

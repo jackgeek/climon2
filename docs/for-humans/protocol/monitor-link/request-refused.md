@@ -33,5 +33,8 @@ Request 9 refused because the library's request queue was full (code 5):
   event.
 - It needs no credit and is always sendable.
 - The stream carries on.
+- A hub monitor may submit again what was refused as full once the session
+  answers another request. The relay sends that answer after the refusal, and
+  the new request has a new ID.
 
 Owned by [#480](https://github.com/jackgeek/climon2/issues/480).

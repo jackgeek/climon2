@@ -437,7 +437,9 @@ accepted for forwarding. Newly enabled reporting emits current known state once;
 new readiness synchronizes latest local state without replaying old requests.
 The monitor coalesces Focus and Set viewing per session: while one of a kind is
 unanswered it sends no other, then sends the latest desired state once if it
-differs from the last sent; Acknowledge still goes once per explicit action.
+differs from the last sent; one refused because the client library had no room
+counts as not sent, and waits until [an answer frees some](monitor/operational-limits.md#queues-and-transfers).
+Acknowledge still goes once per explicit action.
 Missing library/daemon focus support keeps the session usable with an explicit
 limitation. These are [terminal focus semantics](../protocol/terminal-integration.md#host-focus-and-application-focus),
 not another attention detector.

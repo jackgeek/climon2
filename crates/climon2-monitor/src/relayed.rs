@@ -21,7 +21,7 @@ mod record;
 use crate::registry::ClientEvent;
 use climon2_core::{SessionId, native};
 use climon2_embed::{
-    instance::{self, Cleanup, Drain, Instance, KILL_ID, OPEN_ID, Reader, Retry, Stop},
+    instance::{self, Cleanup, Declined, Drain, Instance, KILL_ID, OPEN_ID, Reader, Retry, Stop},
     owner::{OPTIONAL, REQUIRED},
     request::Request,
 };
@@ -219,7 +219,7 @@ enum Item {
     Controlled(bool),
     Event(Event, u32),
     /// A request the relay's library did not accept: its ID and why.
-    Refused(u64, String),
+    Refused(u64, Declined),
 }
 
 enum Ended {
@@ -342,7 +342,8 @@ impl Relayed {
             RelayStream::Event(event) => self.queue(state, key, Item::Event(event, length)),
             RelayStream::RequestRefused(refused) => {
                 let why = refused_why(&refused.error);
-                self.queue(state, key, Item::Refused(refused.request_id, why));
+                let declined = Declined::of(refused.code, why);
+                self.queue(state, key, Item::Refused(refused.request_id, declined));
             }
         }
     }
@@ -616,8 +617,9 @@ impl Instance for Remote {
         });
     }
 
-    fn submit(&self, request_id: u64, request: &Request) -> Result<(), String> {
-        self.send(record::request(request_id, request, self.generation))
+    fn submit(&self, request_id: u64, request: &Request) -> Result<(), Declined> {
+        self.send(record::request(request_id, request, self.generation))?;
+        Ok(())
     }
 
     fn kill(&self, request_id: u64) -> Result<(), String> {
@@ -649,7 +651,7 @@ impl Remote {
         match item {
             Item::Controlled(controlled) => vec![ClientEvent::Controlled(controlled)],
             Item::Event(event, _) => record::read(&event, |record| (self.read)(id, record)),
-            Item::Refused(request_id, why) => vec![refusal(request_id, why)],
+            Item::Refused(request_id, declined) => vec![refusal(request_id, declined)],
         }
     }
 
@@ -666,14 +668,14 @@ impl Remote {
 /// What a request the relay's library refused reports: monitor Open's
 /// refusal makes the client unavailable, as a local Open's would; any
 /// other request is answered refused without effect.
-fn refusal(request_id: u64, why: String) -> ClientEvent {
+fn refusal(request_id: u64, declined: Declined) -> ClientEvent {
     if request_id == OPEN_ID {
-        return ClientEvent::Unavailable(why);
+        return ClientEvent::Unavailable(declined.why);
     }
     ClientEvent::Answer(
         request_id,
         crate::registry::Answer {
-            verdict: crate::registry::Verdict::Rejected(why),
+            verdict: crate::registry::Verdict::Rejected(declined),
             ended: None,
         },
     )
@@ -1250,7 +1252,7 @@ mod tests {
             panic!("a refusal");
         };
         let rejected = crate::registry::Answer {
-            verdict: crate::registry::Verdict::Rejected("full: queue full".into()),
+            verdict: crate::registry::Verdict::Rejected(Declined::full("full: queue full".into())),
             ended: None,
         };
         assert_eq!(events, [ClientEvent::Answer(7, rejected)]);
@@ -1312,7 +1314,7 @@ mod tests {
         remote.shutdown();
         remote.shutdown();
         assert_eq!(relayed.outgoing(), [record(1, HubStream::Close)]);
-        let refused = Err(NOT_CONNECTED.to_owned());
+        let refused = Err(NOT_CONNECTED.into());
         assert_eq!(remote.submit(7, &Request::Acquire), refused);
         assert!(matches!(remote.drain(&id()), Drain::Events(_)));
         assert!(
@@ -1339,7 +1341,7 @@ mod tests {
         assert!(relayed.outgoing().is_empty(), "a drained end is not closed");
         assert_eq!(
             remote.submit(8, &Request::Acquire),
-            Err(NOT_CONNECTED.to_owned())
+            Err(NOT_CONNECTED.into())
         );
         relayed.lost(connection, Loss::Lost);
         assert!(told.quiet(), "a drained end is not lost again");

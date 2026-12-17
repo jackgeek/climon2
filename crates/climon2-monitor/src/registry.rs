@@ -13,6 +13,7 @@ use crate::{
     terminal::Presentation,
 };
 use climon2_core::{SessionId, metadata::SessionMetadata};
+use climon2_embed::instance::Declined;
 use climon2_link::{PublicKey, Session};
 use std::{
     borrow::Cow,
@@ -86,17 +87,18 @@ pub(crate) struct Answer {
 pub(crate) enum Verdict {
     Accepted,
     /// Refused without effect, with why.
-    Rejected(String),
+    Rejected(Declined),
     /// Failed or indeterminate: it may have had effects, with why.
     Uncertain(String),
 }
 
 impl Answer {
     /// Accepted, or why not: what a request other than Kill learns.
-    pub(crate) fn result(self) -> Result<(), String> {
+    pub(crate) fn result(self) -> Result<(), Declined> {
         match self.verdict {
             Verdict::Accepted => Ok(()),
-            Verdict::Rejected(why) | Verdict::Uncertain(why) => Err(why),
+            Verdict::Rejected(declined) => Err(declined),
+            Verdict::Uncertain(why) => Err(why.into()),
         }
     }
 }

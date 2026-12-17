@@ -207,7 +207,7 @@ fn answer(response: &native::Response) -> Answer {
     let why = || text(response.error.message);
     let verdict = match response.outcome {
         native::OK => Verdict::Accepted,
-        native::REJECTED => Verdict::Rejected(why()),
+        native::REJECTED => Verdict::Rejected(why().into()),
         _ => Verdict::Uncertain(why()),
     };
     Answer {

@@ -31,7 +31,7 @@ pub trait Instance {
     fn shutdown(&self);
 
     /// Submits `request` as `request_id` under the opened generation.
-    fn submit(&self, request_id: u64, request: &Request) -> Result<(), String>;
+    fn submit(&self, request_id: u64, request: &Request) -> Result<(), Declined>;
 
     /// Submits a Kill of the instance's session as `request_id`, requiring
     /// nothing beyond core support, as `c2 kill` does (#117).
@@ -208,6 +208,51 @@ pub struct Refused {
     pub error: Error,
 }
 
+/// Why a request was not accepted.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Declined {
+    pub why: String,
+    /// There was no room for it (`CM1_FULL`), and an answer still awaited
+    /// frees some: the same request may be accepted after it (#1266).
+    pub full: bool,
+}
+
+impl Declined {
+    /// What a call that failed with `code` says of its request.
+    pub fn of(code: u32, why: String) -> Self {
+        Self {
+            why,
+            full: code == native::FULL,
+        }
+    }
+
+    /// No room for it yet.
+    pub fn full(why: String) -> Self {
+        Self::of(native::FULL, why)
+    }
+
+    /// The same refusal when no answer is to come that frees room.
+    pub fn lasting(self) -> Self {
+        Self {
+            full: false,
+            ..self
+        }
+    }
+}
+
+/// Anything but a want of room.
+impl From<String> for Declined {
+    fn from(why: String) -> Self {
+        Self { why, full: false }
+    }
+}
+
+impl From<&str> for Declined {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
+}
+
 /// Whether an instance's workers were cleaned up, from its run's result
 /// and report (#118): a relay passes the report's word on (#503).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -263,11 +308,12 @@ impl<E> Instance for Local<E> {
         unsafe { (self.functions.shutdown)(self.control) };
     }
 
-    fn submit(&self, request_id: u64, request: &Request) -> Result<(), String> {
+    fn submit(&self, request_id: u64, request: &Request) -> Result<(), Declined> {
         let request = native_request(request_id, request, self.generation);
         // SAFETY: a live communication handle and a complete request whose
         // input bytes outlive the call, which copies them.
-        checked(unsafe { (self.functions.submit)(self.communication, &request) })
+        let call = unsafe { (self.functions.submit)(self.communication, &request) };
+        checked(call).map_err(|why| Declined::of(call.code, why))
     }
 
     fn kill(&self, request_id: u64) -> Result<(), String> {
@@ -923,6 +969,18 @@ mod tests {
         assert_eq!(checked(call(native::SUCCESS)), Ok(()));
         for code in [native::BUSY, native::INTERNAL_ERROR, u32::MAX] {
             assert_eq!(checked(call(code)), Err("busy: still in use".into()));
+        }
+    }
+
+    /// Only a want of room is one, and no longer once no answer is to
+    /// come that frees it; each keeps why.
+    #[test]
+    fn only_a_request_that_found_no_room_may_be_accepted_after_an_answer() {
+        let of = |code| Declined::of(code, "why".to_owned());
+        assert!(of(native::FULL).full);
+        assert_eq!(Declined::full("why".to_owned()), of(native::FULL));
+        for declined in [of(native::CLOSED), of(native::FULL).lasting(), "why".into()] {
+            assert_eq!((declined.why.as_str(), declined.full), ("why", false));
         }
     }
 

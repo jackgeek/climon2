@@ -144,7 +144,8 @@ impl Monitor {
         }
     }
 
-    /// Control and display go to the session's terminal, a confirmed
+    /// Control, display and every request's answer go to the session's
+    /// terminal, a save's answer to its consumer too, a confirmed
     /// Delete's end dismisses its row (#117), and every other event goes to
     /// [`Monitor::beside`].
     pub(super) fn report(
@@ -155,13 +156,10 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         match event {
-            ClientEvent::Presentation(Presentation::Answered(
-                Request::Annotate(change),
-                result,
-            )) => {
-                self.saved(id, change, result);
+            ClientEvent::Presentation(presentation) => {
+                self.saved(id, &presentation);
+                self.present(id, presentation, consumer);
             }
-            ClientEvent::Presentation(presentation) => self.present(id, presentation, consumer),
             ClientEvent::Removed => self.dismiss(id),
             event => self.beside(id, event, now, consumer),
         }

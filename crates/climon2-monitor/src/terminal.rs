@@ -6,12 +6,15 @@
 //! selected controller) are its outputs. The model never answers queries
 //! and nothing here writes to the host.
 use climon2_core::protocol::TerminalSize;
+pub(crate) use climon2_embed::instance::Declined;
 pub use climon2_embed::request::Authority;
 pub(crate) use climon2_embed::request::{Paste, Request};
 use climon2_vt::{Geometry, Limits, Model, Parser, Rejected, view::View};
 
 mod acquiring;
+mod report;
 use acquiring::Acquiring;
+use report::Report;
 
 /// Why the daemon revoked this monitor's control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,7 +43,7 @@ pub(crate) enum Presentation {
     /// The command's final result is known: the view freezes here.
     Final,
     /// A request was answered: accepted, or why not.
-    Answered(Request, Result<(), String>),
+    Answered(Request, Result<(), Declined>),
     /// The client opened with application focus (`focus-v1`) selected.
     Focusable,
     /// The client opened with `status-v1` selected: viewing and
@@ -53,7 +56,7 @@ pub(crate) enum Presentation {
 /// How a refusal of `request` is shown: refused input says how much was not
 /// sent, and that the input before it was accepted; a refused paste that
 /// it was cut short (owner decision on #111).
-fn refusal(request: &Request, error: String) -> String {
+fn refusal(request: &Request, Declined { why: error, .. }: Declined) -> String {
     match request {
         Request::Input(_, unsent) => format!(
             "Input not sent ({} bytes; earlier input was accepted): {error}",
@@ -62,6 +65,17 @@ fn refusal(request: &Request, error: String) -> String {
         Request::Paste(..) => PASTE_TRUNCATED.to_owned(),
         _ => error,
     }
+}
+
+/// Whether `request`, refused as `declined` says, goes again once an
+/// answer frees room (owner decision on #1266): Ready, and the latest
+/// Resize, Focus and Set viewing. Input never goes again by itself.
+fn waits(request: &Request, declined: &Declined) -> bool {
+    let again = matches!(
+        request,
+        Request::Ready(_) | Request::Resize(..) | Request::Focus(..) | Request::Viewing(..)
+    );
+    declined.full && again
 }
 
 const PASTE_TRUNCATED: &str = "Paste truncated";
@@ -108,12 +122,22 @@ enum Phase {
     /// this period, is the last coherent frame.
     Restoring,
     Applied {
-        ready: bool,
+        ready: Readiness,
         painted: bool,
     },
     /// A Display arrived at a geometry the model does not have: it is never
     /// reflowed in place, only replaced by the next restoration.
     Stale,
+}
+
+/// Where an applied restoration's Ready stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Readiness {
+    /// Submitted, and not accepted.
+    Submitted,
+    /// Refused for want of room: it goes again once an answer frees some.
+    Waiting,
+    Accepted,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -133,36 +157,25 @@ impl Held {
     /// accepted, painted or not; Restoring before that.
     fn control(self) -> Control {
         match self.phase {
-            Phase::Applied { ready: true, .. } => Control::Controlling,
+            Phase::Applied {
+                ready: Readiness::Accepted,
+                ..
+            } => Control::Controlling,
             _ => Control::Restoring,
         }
     }
-}
 
-/// A state the monitor reports to the daemon (application focus, viewing),
-/// coalesced (owner decision on #114, 2026-11-17): while one report is
-/// unanswered no other is submitted, so however often the desire changes
-/// the library's operation queue holds at most one of each kind, and the
-/// latest desire goes once that answer arrives.
-#[derive(Clone, Copy, Debug, Default)]
-struct Report {
-    /// The value last submitted, with the authority it was submitted under.
-    sent: Option<(Authority, bool)>,
-    /// The last submitted report is not yet answered.
-    unanswered: bool,
-}
-
-impl Report {
-    /// Submits `wanted` when it is `due` and no report is unanswered.
-    fn submit(&mut self, due: bool, wanted: (Authority, bool)) -> bool {
-        let submitted = due && !self.unanswered;
-        if submitted {
-            *self = Self {
-                sent: Some(wanted),
-                unanswered: true,
-            };
+    /// Moves the applied restoration's Ready on, if it stands at `from`:
+    /// whether it did.
+    fn readied(&mut self, from: Readiness, to: Readiness) -> bool {
+        let Phase::Applied { ready, .. } = &mut self.phase else {
+            return false;
+        };
+        let stood = *ready == from;
+        if stood {
+            *ready = to;
         }
-        submitted
+        stood
     }
 }
 
@@ -176,6 +189,10 @@ pub(crate) struct Terminal {
     /// frozen view shows, which it does only if the control period held then
     /// had applied a restoration.
     finished: Option<bool>,
+    /// A request was refused for want of room, and none was answered since:
+    /// until one is, no Ready waiting, Resize, Focus or Set viewing goes
+    /// (#1266). The supervisor says so only while an answer is to come.
+    full: bool,
     /// The latest failure to show, until the next applied restoration.
     error: Option<String>,
     /// The client opened with `focus-v1`, until it ends.
@@ -214,6 +231,7 @@ impl Terminal {
             held: None,
             acquiring: Acquiring::No,
             finished: None,
+            full: false,
             error: None,
             focusable: false,
             focused: Report::default(),
@@ -236,7 +254,8 @@ impl Terminal {
     }
 
     /// Applies one report, feeding Display through the monitor's one shared
-    /// `parser` (#166); returns Ready once a restoration is applied.
+    /// `parser` (#166); returns Ready once a restoration is applied, and
+    /// again if it was refused for want of room and an answer frees some.
     pub(crate) fn present(
         &mut self,
         parser: &mut Parser,
@@ -244,16 +263,16 @@ impl Terminal {
     ) -> Option<Request> {
         match presentation {
             Presentation::Complete => return self.complete(),
+            Presentation::Answered(request, answer) => return self.answered(request, answer),
             Presentation::Display(bytes) => self.display(parser, &bytes),
             other => self.reported(other),
         }
         None
     }
 
-    /// An answer, `focus-v1` support, or a change of control.
+    /// `focus-v1` or `status-v1` support, or a change of control.
     fn reported(&mut self, presentation: Presentation) {
         match presentation {
-            Presentation::Answered(request, answer) => self.answered(request, answer),
             Presentation::Focusable => self.focusable = true,
             Presentation::Viewable => self.viewable = true,
             other => self.control_changed(other),
@@ -323,7 +342,7 @@ impl Terminal {
         let model = self.model.as_mut()?;
         (held.phase == Phase::Restoring && model.apply()).then(|| {
             held.phase = Phase::Applied {
-                ready: false,
+                ready: Readiness::Submitted,
                 painted: false,
             };
             held.live = true;
@@ -342,15 +361,30 @@ impl Terminal {
     /// An answer: Ready accepted, or a refusal shown as the error. A
     /// refusal of work under a superseded authority, or of an Acquire the
     /// end of the connection gave up, is expected after a race and not
-    /// shown; a Resize refused so is sent again under the current one.
-    fn answered(&mut self, request: Request, answer: Result<(), String>) {
+    /// shown; a Resize refused so is sent again under the current one. One
+    /// that waits for room ([`waits`]) is not shown either. Returns the
+    /// Ready that waited, once any answer but a want of room frees some.
+    fn answered(&mut self, request: Request, answer: Result<(), Declined>) -> Option<Request> {
+        self.full = answer.as_ref().is_err_and(|declined| declined.full);
         let current = self.current(&request);
         self.settled(&request);
-        match (answer, current) {
-            (Ok(()), _) => self.accepted(&request),
-            (Err(error), true) => self.error = Some(refusal(&request, error)),
-            (Err(_), false) => self.superseded(&request),
+        match answer {
+            Ok(()) => self.accepted(&request),
+            Err(declined) if current && !waits(&request, &declined) => {
+                self.error = Some(refusal(&request, declined));
+            }
+            Err(_) => self.unsent(&request),
         }
+        self.ready_again()
+    }
+
+    /// The Ready that waited for room, once there may be some, for the
+    /// restoration still applied.
+    fn ready_again(&mut self) -> Option<Request> {
+        let open = !self.full && self.finished.is_none();
+        let held = self.held.as_mut().filter(|_| open)?;
+        let waited = held.readied(Readiness::Waiting, Readiness::Submitted);
+        waited.then_some(Request::Ready(held.authority))
     }
 
     /// An answered Acquire is no longer awaited, and an answered Focus or
@@ -378,20 +412,39 @@ impl Terminal {
             | Request::Acknowledge(authority) => {
                 self.held.is_some_and(|held| held.authority == authority)
             }
-            // Its answer goes to the session's annotations, never here.
+            // Its refusal is told to its consumer, never shown here.
             Request::Annotate(_) => false,
         }
     }
 
-    /// A superseded Resize is sent again under the current authority, a
-    /// superseded viewing report again if the current viewing differs from
-    /// the daemon's, and an Acknowledge a newer restoration of its control
-    /// period superseded (a resize brings one) is owed again.
-    fn superseded(&mut self, request: &Request) {
-        match (request, self.held.as_mut()) {
-            (Request::Resize(..), Some(held)) => held.resized = None,
-            (Request::Viewing(..), _) => self.viewed.sent = None,
-            (Request::Acknowledge(authority), Some(held)) => {
+    /// `request` had no effect, superseded or for want of room: the latest
+    /// focus or viewing goes again if it differs from what the daemon was
+    /// told before.
+    fn unsent(&mut self, request: &Request) {
+        match request {
+            Request::Focus(..) => self.focused.unsent(),
+            Request::Viewing(..) => self.viewed.unsent(),
+            other => self.unheld(other),
+        }
+    }
+
+    /// [`Terminal::unsent`] of a request the control held decides: the
+    /// latest size goes again under the current authority, the Ready of the
+    /// restoration still applied waits for room, and an Acknowledge a newer
+    /// restoration of its control period superseded (a resize brings one)
+    /// is owed again.
+    fn unheld(&mut self, request: &Request) {
+        let Some(held) = self.held.as_mut() else {
+            return;
+        };
+        match request {
+            Request::Resize(_, size) => {
+                held.resized = held.resized.filter(|latest| latest != size);
+            }
+            Request::Ready(authority) if held.authority == *authority => {
+                held.readied(Readiness::Submitted, Readiness::Waiting);
+            }
+            Request::Acknowledge(authority) => {
                 self.unacknowledged = held.authority.same_period(*authority);
             }
             _ => {}
@@ -400,16 +453,10 @@ impl Terminal {
 
     /// Ready accepted for the restoration still applied.
     fn accepted(&mut self, request: &Request) {
-        let Some(held) = self.held.as_mut() else {
-            return;
-        };
-        if let (&Request::Ready(authority), Phase::Applied { painted, .. }) = (request, held.phase)
-            && authority == held.authority
+        if let (Request::Ready(authority), Some(held)) = (request, self.held.as_mut())
+            && held.authority == *authority
         {
-            held.phase = Phase::Applied {
-                ready: true,
-                painted,
-            };
+            held.readied(Readiness::Submitted, Readiness::Accepted);
         }
     }
 
@@ -436,6 +483,7 @@ impl Terminal {
             self.error = self.error.take().filter(|_| open);
             self.dropped &= open;
             // An ended client's answers never come.
+            self.full &= open;
             self.focused.unanswered &= open;
             self.viewed.unanswered &= open;
         }
@@ -483,9 +531,11 @@ impl Terminal {
 
     /// The Resize to submit for `desire`, while this is the selected
     /// controller and the host has room: once per period and desire, so a
-    /// grant (a new period) always gets one.
+    /// grant (a new period) always gets one. One refused for want of room
+    /// goes again, as the desire is then, once an answer frees some.
     pub(crate) fn resize(&mut self, desire: TerminalSize) -> Option<Request> {
-        let held = self.held.as_mut().filter(|_| self.finished.is_none())?;
+        let open = !self.full && self.finished.is_none();
+        let held = self.held.as_mut().filter(|_| open)?;
         (held.resized != Some(desire)).then(|| {
             held.resized = Some(desire);
             Request::Resize(held.authority, desire)
@@ -497,7 +547,7 @@ impl Terminal {
     pub(crate) fn input(&self) -> Option<Authority> {
         let held = self.held.filter(|_| self.finished.is_none())?;
         let ready = Phase::Applied {
-            ready: true,
+            ready: Readiness::Accepted,
             painted: true,
         };
         (held.phase == ready).then_some(held.authority)
@@ -513,8 +563,8 @@ impl Terminal {
             .held
             .filter(|_| self.focusable && self.finished.is_none())?;
         let wanted = (held.authority, desired);
-        let ready = matches!(held.phase, Phase::Applied { ready: true, .. });
-        let due = ready && self.focused.sent != Some(wanted);
+        let ready = held.control() == Control::Controlling;
+        let due = ready && !self.full && self.focused.sent != Some(wanted);
         self.focused
             .submit(due, wanted)
             .then_some(Request::Focus(held.authority, desired))
@@ -529,7 +579,7 @@ impl Terminal {
         let held = self
             .held
             .filter(|_| self.viewable && self.finished.is_none())?;
-        let due = self.viewed_in(held) != desired;
+        let due = !self.full && self.viewed_in(held) != desired;
         self.viewed
             .submit(due, (held.authority, desired))
             .then_some(Request::Viewing(held.authority, desired))
@@ -573,7 +623,7 @@ impl Terminal {
         let cut = self.cut?;
         let held = self.held.filter(|held| held.authority.same_period(cut));
         self.cut = held.and(self.cut);
-        let held = held.filter(|held| matches!(held.phase, Phase::Applied { ready: true, .. }))?;
+        let held = held.filter(|held| held.control() == Control::Controlling)?;
         self.cut = None;
         Some(Request::Paste(held.authority, Paste::end()))
     }
@@ -668,15 +718,18 @@ impl Terminal {
 }
 
 #[cfg(test)]
+mod waiting;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    const LIMITS: Limits = Limits {
+    pub(super) const LIMITS: Limits = Limits {
         bytes: 64 << 20,
         history_rows: 1000,
     };
 
-    fn authority(period: u64, restoration: u64) -> Authority {
+    pub(super) fn authority(period: u64, restoration: u64) -> Authority {
         Authority {
             generation: 1,
             period,
@@ -684,7 +737,7 @@ mod tests {
         }
     }
 
-    fn geometry(cols: u16, rows: u16) -> Geometry {
+    pub(super) fn geometry(cols: u16, rows: u16) -> Geometry {
         Geometry::for_host(cols, rows).unwrap()
     }
 
@@ -711,7 +764,7 @@ mod tests {
 
     /// A terminal granted period 2 at 10x3 that applied restoration 3
     /// holding `text`; Ready for it has been returned.
-    fn restored(text: &[u8]) -> Terminal {
+    pub(super) fn restored(text: &[u8]) -> Terminal {
         let mut parser = Parser::new();
         let mut terminal = Terminal::new(LIMITS);
         let held = authority(2, 3);
@@ -1316,7 +1369,7 @@ mod tests {
             ends: true,
         };
         for (held, answer) in [
-            (authority(2, 2), Err("stale".to_owned())),
+            (authority(2, 2), Err("stale".into())),
             (authority(2, 3), Ok(())),
         ] {
             let refused = Request::Paste(held, part.clone());
@@ -1324,7 +1377,7 @@ mod tests {
             assert_eq!(terminal.error(), None);
         }
         let refused = Request::Paste(authority(2, 3), part);
-        let answer = Err("full: the request does not fit".to_owned());
+        let answer = Err("full: the request does not fit".into());
         terminal.present(&mut parser, Presentation::Answered(refused, answer));
         assert_eq!(terminal.error(), Some("Paste truncated"));
     }
@@ -1552,9 +1605,9 @@ mod tests {
         );
         assert_eq!(terminal.viewing(true), None, "true was last submitted");
         assert_eq!(terminal.viewing(false), Some(Request::Viewing(held, false)));
-        let refused = Err("queue_full".to_owned());
+        let refused = Err("refused".into());
         terminal.present(&mut parser, answered(Request::Focus(held, false), refused));
-        assert_eq!(terminal.error(), Some("queue_full"));
+        assert_eq!(terminal.error(), Some("refused"));
         assert_eq!(terminal.focus(false), None, "false was last submitted");
         assert_eq!(terminal.focus(true), Some(Request::Focus(held, true)));
     }
@@ -1618,7 +1671,7 @@ mod tests {
         ready_under(&mut terminal, &mut parser, again);
         assert_eq!(terminal.focus(true), None);
         assert_eq!(terminal.viewing(true), None);
-        let stale = || Err("stale".to_owned());
+        let stale = || Err("stale".into());
         terminal.present(&mut parser, answered(Request::Focus(held, true), stale()));
         terminal.present(&mut parser, answered(Request::Viewing(held, true), stale()));
         assert_eq!(terminal.error(), None);
