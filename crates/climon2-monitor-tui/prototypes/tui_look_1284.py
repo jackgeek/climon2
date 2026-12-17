@@ -22,6 +22,14 @@ Variants of the small drawer's row (Left/Right switch):
   D  One line per row: colour bar, a status mark, name or title; the label
      itself moves to the status drawer. Focus dims the session and the hint
      slot says where keys go.
+  E  The owner's mockup (2026-12-17), the default: as close to the web view
+     as a character grid gets. One band (the drawer's heading `c2 ⌕ ≪`, then
+     the header); the session in a half-block frame of its colour with a
+     cell of padding; three-line rows on a four-line pitch, the status and
+     the machine at the right; the selected row framed in its colour with
+     ▶ ◀, joined to the session's frame like a tab; the annotations editor
+     under the session. While the drawer has the keys the highlighted row is
+     filled and the session frame's bottom edge says where keys go.
 
 Run:  python3 crates/climon2-monitor-tui/prototypes/tui_look_1284.py
 
@@ -30,6 +38,8 @@ Keys: Left/Right  variant            Tab   focus in / out of the drawer (Ctrl+S)
       Enter       switch to the highlighted row   Esc  focus back to the session
       c  chrome on/off   t  pretend the host gave no colour reply (no tint)
       + / -  drawer width   h  hide the bar
+  E only: a  annotations editor   d  drawer shown/hidden
+          f  highlight: reverse / tint fill   n  name in its colour or plain
       q  quit
 """
 import os
