@@ -94,6 +94,10 @@ Its code is in two registered Windows files, which the Windows quality gate
 holds to CRAP 5 and zero surviving mutants: `src/windows.rs` (options, the
 lock, staging, the version folder, the launcher and `current`) and
 `src/user_path/windows.rs` (the user `PATH` and its record in the registry).
+The renames that swap two version folders, with their retry and their undoing
+(#1280), are in `src/swap.rs`, whose tests run on every platform. It has a
+retry of its own because ADR 0004 lets this crate depend on `climon2-core`
+alone, and the key store's is in `climon2-platform`.
 The library exports `run`, `LAUNCHER` (`c2.exe`) and `version_files()`, the
 version folder's files, which xtask's Windows dist tests against its zip.
 
@@ -103,7 +107,11 @@ version folder's files, which xtask's Windows dist tests against its zip.
   place. An identical installed folder is kept. A different one is renamed
   aside, replaced and deleted, unless one of its `.exe` files cannot be
   opened for writing, which Windows refuses for a running program: then the
-  install fails with 125 and nothing changes.
+  install fails with 125 and nothing changes. A rename another program refuses
+  is tried again for up to a second; if the new folder still cannot go in, the
+  old one goes back, or stays in `.climon2-install-replaced-<version>` in the
+  home, which the error names (#1280). That folder is outside the staging
+  folder, so no clean-up deletes it before a version folder is in place.
 - `c2.exe` is replaced unless identical; one Windows will not replace, such as
   a running one, is kept, with one line on standard output saying so.
 - `current` is written last, by renaming a staged file over it.
