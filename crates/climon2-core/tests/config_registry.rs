@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What every read of `text` reports, merged in the file's own shape:
-/// `exec` for `scrollback`, the monitor for `client`, `monitor` and `tui`,
+/// `exec` for `scrollback` and `runtime`, the monitor for `client`, `monitor` and `tui`,
 /// and the relay for `relay.limits`.
 fn effective(text: &str) -> Result<Value, String> {
     let bytes = text.as_bytes();
@@ -41,6 +41,7 @@ fn effective(text: &str) -> Result<Value, String> {
     let relay = RelayConfig::parse(bytes).map_err(|error| format!("relay: {error}"))?;
     let mut report = serde_json::to_value(&monitor).unwrap();
     report["scrollback"] = serde_json::to_value(exec.scrollback).unwrap();
+    report["runtime"] = serde_json::to_value(&exec.runtime).unwrap();
     report["tui"] = serde_json::to_value(monitor.tui()).unwrap();
     report["relay"] = json!({ "limits": relay.limits });
     Ok(report)
@@ -162,7 +163,7 @@ fn others(setting: &Setting) -> Vec<String> {
         Kind::Color | Kind::Background => vec![quoted("#123456")],
         Kind::Style => vec!["{ color = \"#123456\", italic = true }".to_owned()],
         Kind::Border => vec!["{ color = \"#123456\" }".to_owned()],
-        Kind::StatusItems | Kind::KeyBindings => Vec::new(),
+        Kind::Directory | Kind::StatusItems | Kind::KeyBindings => Vec::new(),
     }
 }
 
@@ -226,6 +227,7 @@ fn listed_kind(kind: Kind) -> String {
         Kind::Background => "background".to_owned(),
         Kind::Style => "style".to_owned(),
         Kind::Border => "border".to_owned(),
+        Kind::Directory => "absolute path".to_owned(),
         Kind::StatusItems => "status bar items".to_owned(),
         Kind::KeyBindings => "key bindings".to_owned(),
     }
@@ -546,8 +548,8 @@ fn a_wrong_checked_by_is_a_fault() {
 /// What each artefact is handed when `text` is the file, in a form that
 /// compares: the CLI the configuration `exec` and `attach` read; the
 /// client its startup envelope from each; the client library the monitor's
-/// and the relay's `cm1_limits` and the take-control key; the session
-/// daemon its start arguments; the monitor what its configuration and its
+/// and the relay's `cm1_limits`, the take-control key and the runtime
+/// directory; the session daemon its start arguments; the monitor what its configuration and its
 /// limits' accessors return; the relay what its limits' accessors return.
 fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
     let bytes = text.as_bytes();
@@ -580,6 +582,7 @@ fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
             relay.limits.queue_bytes_total(),
             relay.limits.discovery(),
             relay.limits.admission(),
+            &relay.runtime,
         )
     );
     Ok(BTreeMap::from([
@@ -591,16 +594,19 @@ fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
         (
             Artefact::ClientLibrary,
             format!(
-                "{:?} {:?} {}",
+                "{:?} {:?} {} {:?} {:?}",
                 limits.library(),
                 relay.limits.library(),
-                monitor.take_control_key()
+                monitor.take_control_key(),
+                monitor.runtime(),
+                relay.runtime
             ),
         ),
         (
             Artefact::SessionDaemon,
             format!(
-                "--scrollback-max-rows {} --assembly-records {} --assembly-bytes {} --assembly-ms {}",
+                "--socket {:?} --scrollback-max-rows {} --assembly-records {} --assembly-bytes {} --assembly-ms {}",
+                exec.runtime,
                 exec.scrollback.max_rows.get(),
                 exec.assembly.records(),
                 exec.assembly.bytes(),
@@ -610,10 +616,11 @@ fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
         (
             Artefact::Monitor,
             format!(
-                "{} {} {:?} {accessors}",
+                "{} {} {:?} {:?} {accessors}",
                 monitor.escape_prefix(),
                 monitor.take_control_key(),
-                monitor.tui()
+                monitor.tui(),
+                monitor.runtime()
             ),
         ),
         (Artefact::Relay, relay_accessors),

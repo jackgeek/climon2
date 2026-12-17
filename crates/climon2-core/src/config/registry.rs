@@ -110,6 +110,8 @@ pub enum Kind {
     Border,
     /// A list of tables, each an `item` and an optional `width`.
     StatusItems,
+    /// An absolute path a session's socket fits under.
+    Directory,
     /// A table from command ID to a key, a list of up to two keys, or `[]`.
     KeyBindings,
 }
@@ -186,9 +188,10 @@ const EXEC_AND_MONITOR: &[Read] = &[Read::Exec, Read::Monitor];
 
 /// Every table's settings with the reads that check that table.
 static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
-    let tables: [(&'static [Read], &[Setting]); 10] = [
+    let tables: [(&'static [Read], &[Setting]); 11] = [
         (&[Read::Exec, Read::Attach, Read::Monitor], &CLIENT),
         (&[Read::Exec], &SCROLLBACK),
+        (&[Read::Exec, Read::Monitor, Read::Relay], &RUNTIME),
         (EXEC_AND_MONITOR, &limits::MONITOR_FIRST),
         (EXEC_AND_MONITOR, &limits::MONITOR_SHARED),
         (EXEC_AND_MONITOR, &limits::MONITOR_LAST),
@@ -241,6 +244,26 @@ const SCROLLBACK: [Setting; 1] = [Setting::integer(
     "Rows of history a session keeps for redrawing; 0 keeps none.",
 )
 .to(Given::To(&[Artefact::Cli, Artefact::SessionDaemon]))];
+
+/// The example is a path of this platform's, so `c2 config` shows one the
+/// loader accepts.
+const RUNTIME: [Setting; 1] = [Setting {
+    path: "runtime.directory",
+    kind: Kind::Directory,
+    default: SettingDefault::Unset {
+        meaning: "climon2 makes a folder for each climon2 home.",
+        example: crate::layout::EXAMPLE_DIRECTORY,
+    },
+    description: "The folder session sockets are made in, as an absolute path; only you may have access to it.",
+    checked_by: &[],
+    given_to: Given::To(&[
+        Artefact::Cli,
+        Artefact::ClientLibrary,
+        Artefact::SessionDaemon,
+        Artefact::Monitor,
+        Artefact::Relay,
+    ]),
+}];
 
 /// Every setting, in the order of the commented `config.toml`.
 pub fn settings() -> &'static [Setting] {

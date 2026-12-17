@@ -1,6 +1,6 @@
 //! The runtime directory and AF_UNIX sockets on Windows (#316; ADR 0003,
-//! "Windows I/O and transport"). The directory is
-//! `%LOCALAPPDATA%\c2\<hash8>`, prepared with the private descriptor; the
+//! "Windows I/O and transport"). climon2's own directory is
+//! `%LOCALAPPDATA%\c2\<hash8>`; it or the one the user chose is prepared with the private descriptor; the
 //! socket file inherits its DACL. Sockets go through socket2. A socket file
 //! is an NTFS reparse point tagged `IO_REPARSE_TAG_AF_UNIX`, which std reports
 //! as a regular file, so a stale socket is recognised by that tag.
@@ -67,9 +67,6 @@ impl AsSocket for SocketListener {
         self.0.as_socket()
     }
 }
-
-/// `sun_path` holds 108 bytes of UTF-8 with its NUL.
-pub(super) const SOCKET_PATH_MAX: usize = 107;
 
 /// `%LOCALAPPDATA%\c2`, created when missing and not checked: only the
 /// directory in it is private. Windows has no numeric uid to name it by.

@@ -39,6 +39,7 @@ use climon2_core::{
 use climon2_discovery::{Batch, Incomplete, Outcome, Progress};
 use climon2_embed::{admission, load::Load};
 use climon2_link::{Advertisement, PublicKey};
+use climon2_platform::runtime::RuntimeDirectory;
 use climon2_vt::{
     Limits, Parser,
     view::{self as vt, Modes},
@@ -815,7 +816,7 @@ fn context(
     (relays, links): (Relays, Links),
 ) -> io::Result<Context> {
     let limits = &config.settings().limits;
-    let runtime = climon2_platform::runtime::RuntimeDirectory::prepare(home.root())?;
+    let runtime = RuntimeDirectory::configured(home.root(), config.runtime())?;
     let lanes = limits.lanes();
     Ok(Context {
         load,

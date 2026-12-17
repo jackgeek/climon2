@@ -1,7 +1,12 @@
 //! Private runtime directories and bounded AF_UNIX sockets (#18; Windows #316).
-//! The directory's name and its socket-path budget are decided here; where it
-//! lives, the socket types and how a stale socket is recognised are native.
-use climon2_core::{SessionId, layout::RuntimeLayout};
+//! Whether the user chose the directory or climon2 names it is decided here;
+//! where climon2 puts its own, the socket types and how a stale socket is
+//! recognised are native.
+use climon2_core::{
+    SessionId,
+    config::RuntimeSettings,
+    layout::{RuntimeLayout, SOCKET_PATH_MAX},
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -39,6 +44,29 @@ pub fn canonical_home(path: &Path) -> io::Result<PathBuf> {
 pub struct RuntimeDirectory(RuntimeLayout);
 
 impl RuntimeDirectory {
+    /// The directory every program that makes or uses sockets prepares: the
+    /// one `settings` names, else climon2's own for `home` (#134). Each is
+    /// created private when it is missing and refused, never repaired, when
+    /// it is not a private directory of this user's.
+    pub fn configured(home: &Path, settings: &RuntimeSettings) -> io::Result<Self> {
+        match &settings.directory {
+            Some(layout) => Self::chosen(layout),
+            None => Self::prepare(home),
+        }
+    }
+
+    /// The directory the user chose. The directory above it must exist:
+    /// climon2 creates only the one it can answer for.
+    fn chosen(layout: &RuntimeLayout) -> io::Result<Self> {
+        crate::private::private_directory(layout.directory()).map_err(|error| {
+            let directory = layout.directory().display();
+            let refusal = format!("cannot use runtime.directory {directory}: {error}");
+            io::Error::new(error.kind(), refusal)
+        })?;
+        Ok(Self(layout.clone()))
+    }
+
+    /// climon2's own directory for `home`, whatever `config.toml` says.
     /// `home` is the result of the invocation's single `canonical_home` call.
     pub fn prepare(home: &Path) -> io::Result<Self> {
         let (root, uid) = native::runtime_root()?;
@@ -53,7 +81,7 @@ impl RuntimeDirectory {
 
     pub fn socket_path(&self, id: &SessionId) -> io::Result<PathBuf> {
         self.0
-            .socket_path(id, native::SOCKET_PATH_MAX)
+            .socket_path(id, SOCKET_PATH_MAX)
             .map_err(io::Error::other)
     }
 }
@@ -75,10 +103,9 @@ fn test_temp_root(given: Option<std::ffi::OsString>) -> PathBuf {
 
 /// A socket path the platform's budget admits, checked before binding.
 fn within_budget(path: &Path) -> io::Result<()> {
-    if path.as_os_str().as_encoded_bytes().len() > native::SOCKET_PATH_MAX {
+    if path.as_os_str().as_encoded_bytes().len() > SOCKET_PATH_MAX {
         return Err(io::Error::other(format!(
-            "socket path exceeds {} bytes",
-            native::SOCKET_PATH_MAX
+            "socket path exceeds {SOCKET_PATH_MAX} bytes"
         )));
     }
     Ok(())
@@ -105,9 +132,6 @@ mod unix {
     pub(crate) fn into_stream(socket: socket2::Socket) -> SocketStream {
         std::os::fd::OwnedFd::from(socket).into()
     }
-
-    /// The conservative socket-path budget on both Unix platforms.
-    pub(super) const SOCKET_PATH_MAX: usize = 103;
 
     /// [`temp_root`] and the effective uid, which names the directory.
     pub(super) fn runtime_root() -> io::Result<(PathBuf, Option<u32>)> {

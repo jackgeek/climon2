@@ -56,9 +56,40 @@ More seams may emerge after the first release. Everything else counts as platfor
 
 Clients reach daemons over AF_UNIX stream sockets on every OS, Windows 11 included (through socket2; build 26100 or newer, per the [Windows platform contract](https://github.com/jackgeek/climon2/issues/212)). Named pipes are not used, so session metadata keeps a socket path.
 
+## A runtime directory the user chooses
+
+Requested in [Configure the runtime directory in config.toml](https://github.com/jackgeek/climon2/issues/134); the owner fixed its name, `runtime.directory`, and that it applies on every platform (2026-12-17). Without the setting each climon2 home has a runtime directory of its own, whose location is under [Linux implementation](#linux-implementation), which macOS shares, and [Windows I/O and transport](#windows-io-and-transport).
+
+- **The directory itself, not a root to put one in.** Sockets go straight into
+  the directory the user names, so what is checked is what they named, and the
+  path keeps as many bytes as it can. Every home that names it shares it. A
+  socket is named by its session's ID and is found, and cleaned up, only
+  through the metadata in its own home; nothing lists the directory. So two
+  homes never reach or remove each other's sockets.
+- **The same checks as the default.** It is created private when missing, and
+  otherwise must be a real directory, owned by the user and private: no group or
+  other permissions on Unix, exactly the private descriptor on Windows. Anything else is
+  refused, never repaired. `exec`, the monitor and the relay check it as they
+  start, and the daemon checks it again before it binds.
+- **The directories above it are not checked,** as those above `logs` and
+  `sessions` are not, and a missing one is not created. The defaults sit where
+  no other ordinary user can replace them; a chosen directory is only as safe
+  as the place the user puts it, and the configuration guide says so. On Unix
+  the peer check still refuses another user's process at either end of a
+  connection. On Windows nothing stands behind the directory.
+- **The path is checked with the rest of `config.toml`:** absolute, without
+  `..`, and short enough for a session socket's path to fit the platform's own
+  limit, which leaves 61 bytes on Unix and 65 on Windows. A trailing separator
+  or `.` is dropped, so that a link in the directory's place is seen as a link.
+- **Sessions keep the socket path in their metadata.** `attach`, `list` and
+  `kill` never read the setting, so a session stays reachable after it
+  changes, and a mistake in it never cuts the user off from a running session.
+
 ## Linux implementation
 
-- Keep `/tmp/climon2-<uid>-<hash8>`, not `$XDG_RUNTIME_DIR`: the latter is
+- Keep `/tmp/climon2-<uid>-<hash8>` as the default (see
+  [A runtime directory the user chooses](#a-runtime-directory-the-user-chooses)),
+  not `$XDG_RUNTIME_DIR`: the latter is
   optional and tied to login lifetime. Ubuntu 24.04's systemd-tmpfiles 255
   exempts live Unix sockets discovered through `/proc/net/unix`; the earlier
   claim that it unconditionally removes bound sockets after ten days was
@@ -118,7 +149,8 @@ Decided in [Define Windows I/O and transport architecture](https://github.com/ja
 - **End of output.** The daemon releases the pseudoconsole
   (`ConptyReleasePseudoConsole`) after starting the command. `ERROR_BROKEN_PIPE`
   on the output pipe replaces Unix `EIO`.
-- **Runtime directory.** `%LOCALAPPDATA%\c2\<hash8>\<uuid>.sock`, where
+- **Runtime directory.** By default
+  `%LOCALAPPDATA%\c2\<hash8>\<uuid>.sock`, where
   `<hash8>` is the climon2 home hash as on Unix and there is no uid segment.
   `%TEMP%` is rejected because Disk Cleanup runs daily and deletes week-old
   files and directories there, and Storage Sense deletes temp files not in use.
@@ -126,7 +158,7 @@ Decided in [Define Windows I/O and transport architecture](https://github.com/ja
   is 77 bytes plus the profile folder name, within AF_UNIX's 107 usable bytes.
   Over budget, `exec` fails with 125. Core's runtime layout takes the uid as
   optional, so Unix names do not change.
-- **Access control.** The `<hash8>` directory is created with the private
+- **Access control.** The `<hash8>` directory, or the one the user chose, is created with the private
   descriptor (see Private files and folders): its owner is set explicitly to
   the current user's SID, and its protected DACL holds one ACE, that SID with
   full control. Setting the owner explicitly is an amendment from
