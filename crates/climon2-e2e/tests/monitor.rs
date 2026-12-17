@@ -9497,7 +9497,8 @@ fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
 /// release's 12 and two clients' 12 each fill it: two sessions start and a
 /// third is resource-blocked, saying so. Raising the running monitor's
 /// limit to exactly 112 admits it, and it shows the not-controlled
-/// placeholder (#400).
+/// placeholder (#400). The monitor raises its own soft limit at its start
+/// (#1256), so the test lowers it to 100 once two sessions have started.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
@@ -9516,11 +9517,13 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
         FakeDaemon::start(&package, one, "2026-01-01T00:00:01.000Z", idle("One"), &ear),
         FakeDaemon::start(&package, two, "2026-01-01T00:00:02.000Z", idle("Two"), &ear),
     ];
-    let mut terminal = outer_sized(&package, "ulimit -Sn 100; c2 monitor", WIDE);
+    let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
     top_row_starts(&terminal, "One ");
     terminal.send("\x1dg").unwrap();
     listed_with(&terminal, STATUS, "One");
     listed_with(&terminal, STATUS, "Two");
+    let (pid, _) = monitor_process(&package);
+    soft_descriptor_limit(pid, 100);
     fakes.push(FakeDaemon::start(
         &package,
         three,
@@ -9532,22 +9535,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
     enter_on(&mut terminal, three);
     let short = "not enough file descriptors: 12 needed, 0 available";
     top_row_starts(&terminal, &format!("fake {three} | {short}"));
-    let (pid, _) = monitor_process(&package);
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: prlimit reads the monitor's limit into `limit` only.
-    assert_eq!(
-        unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, std::ptr::null(), &mut limit) },
-        0
-    );
-    limit.rlim_cur = 112;
-    // SAFETY: prlimit sets only the monitor's soft limit, keeping its hard one.
-    assert_eq!(
-        unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, &limit, std::ptr::null_mut()) },
-        0
-    );
+    soft_descriptor_limit(pid, 112);
     let top = session_top_row(
         usize::from(WIDE),
         "Three",
@@ -9561,6 +9549,27 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
     support::assert_released(&package, &mut terminal, 0);
     drop(fakes);
     package.assert_clean();
+}
+
+/// Sets process `pid`'s soft descriptor limit to `soft`, keeping its hard
+/// one.
+#[cfg(target_os = "linux")]
+fn soft_descriptor_limit(pid: i32, soft: u64) {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: prlimit reads the process's limit into `limit` only.
+    assert_eq!(
+        unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, std::ptr::null(), &mut limit) },
+        0
+    );
+    limit.rlim_cur = soft;
+    // SAFETY: prlimit sets only the process's soft limit, keeping its hard one.
+    assert_eq!(
+        unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, &limit, std::ptr::null_mut()) },
+        0
+    );
 }
 
 /// Forward Delete, as a host sends it (`CSI 3 ~`).
