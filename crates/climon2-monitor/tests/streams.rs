@@ -800,8 +800,10 @@ fn loss_06_a_session_controlled_since_the_drop_recovers_passively() {
 
 /// LOSS-06 through the library: when another row is selected at the
 /// drop, or the selection moves away and back during the gap, the
-/// session is not taken back. The other row is a local session whose
-/// daemon cannot be judged, which Enter selects without acquiring.
+/// session is not taken back. The selection moves as soon as the row says
+/// its link is lost, which can be before the session's client has ended
+/// (#737). The other row is a local session whose daemon cannot be judged,
+/// which Enter selects without acquiring.
 #[test]
 fn loss_06_a_selection_change_leaves_recovery_passive() {
     for away_and_back in [false, true] {
@@ -823,10 +825,6 @@ fn loss_06_a_selection_change_leaves_recovery_passive() {
         served.drop_link();
         until(&mut monitor, |monitor| !running(monitor));
         if away_and_back {
-            // The row says its link is lost as soon as the link ends, which can be
-            // before the session's client has ended. The selection moves during the
-            // gap only once both have happened: the history shows then, not the view.
-            until(&mut monitor, |monitor| !shows_view(monitor));
             monitor.act(select(&local), Instant::now(), &Fake);
             monitor.act(select(&remote), Instant::now(), &Fake);
         }

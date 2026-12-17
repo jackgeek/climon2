@@ -89,6 +89,7 @@ impl Monitor {
         redialled: bool,
         now: SystemTime,
     ) {
+        self.unlinked(relay);
         let reason = format!("{}: {}", self.remote.name(&relay), ending.why);
         let recovery = if redialled {
             Recovery::Retrying(reason)
@@ -98,13 +99,22 @@ impl Monitor {
         self.registry.down(relay, &recovery, ending.label, now);
     }
 
+    /// The link to `relay` that its open clients came over has ended: they
+    /// went with it, though their own ends may still come, even after the
+    /// next link (#1163). A selection change counts from here on (#737).
+    pub(super) fn unlinked(&mut self, relay: PublicKey) {
+        let mut open = self.registry.held(relay);
+        open.retain(|id| self.registry.connected(id));
+        self.reacquire.unlinked(open, self.selected.as_ref());
+    }
+
     /// A new link connection to `relay`: its fresh snapshot starts what it
-    /// still serves, so nothing retries what it held before. The ends of
-    /// clients that went with the old one may still come (#1163).
+    /// still serves, so nothing retries what it held before. The old one
+    /// has ended, if nothing said so yet.
     pub(super) fn relinked(&mut self, relay: PublicKey, now: SystemTime) {
-        let registry::Relinked { held, unheard } = self.registry.relinked(relay, now);
-        self.reacquire.relinked(relay, unheard);
-        for id in held {
+        self.unlinked(relay);
+        self.reacquire.relinked(relay);
+        for id in self.registry.relinked(relay, now) {
             self.supervisor.forget(id);
         }
     }
@@ -273,6 +283,215 @@ impl Monitor {
             self.initial.started(id, clock.now());
             self.supervisor
                 .start_client(Subject::Local(Box::new(metadata)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Presence, consumer::Consumer, redial, terminal::Authority, toast::Toast};
+    use climon2_core::{layout::ExecutableHome, protocol::TerminalSize};
+    use climon2_embed::load;
+
+    const RELAY: PublicKey = PublicKey::from_bytes([1; 32]);
+    const AT: SystemTime = SystemTime::UNIX_EPOCH;
+
+    /// A consumer with room for 80 by 24 that views the selected session.
+    struct Viewing;
+
+    impl Consumer for Viewing {
+        fn presence(&self) -> Presence {
+            Presence::Viewed
+        }
+
+        fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
+            None
+        }
+
+        fn focused(&self) -> bool {
+            true
+        }
+
+        fn size(&self) -> Option<TerminalSize> {
+            Some(TerminalSize { cols: 80, rows: 24 })
+        }
+
+        fn fits(&self, _: &Toast) -> bool {
+            true
+        }
+
+        fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
+            false
+        }
+    }
+
+    fn id(last: u8) -> SessionId {
+        format!("0d5c0000-0000-4000-8000-0000000000{last:02x}")
+            .parse()
+            .unwrap()
+    }
+
+    fn remote(last: u8) -> SessionAt {
+        SessionAt::remote(RELAY, id(last))
+    }
+
+    /// A monitor that is never stepped: it hears only what a test tells
+    /// it, in the order the test tells it.
+    fn monitor(home: &std::path::Path) -> Monitor {
+        let executables = home.join("executables");
+        std::fs::create_dir_all(&executables).unwrap();
+        Monitor::start(Inputs {
+            home: HomeLayout::at(home).unwrap(),
+            load: load::loader(ExecutableHome::new(&executables).unwrap()),
+            config: MonitorConfig::parse(b"").unwrap(),
+            own: None,
+            filter: "off".to_owned(),
+            dispatch: tracing::Dispatch::none(),
+            link_clock: Arc::new(System),
+            look_clock: Arc::new(System),
+            toasts: Timings::default(),
+        })
+        .unwrap()
+    }
+
+    /// The relay advertises both its sessions.
+    fn advertises(monitor: &mut Monitor) {
+        for last in [1, 2] {
+            let session = climon2_link::Session {
+                id: id(last).bytes(),
+                encoding: 1,
+                command: b"vim".to_vec(),
+                arguments: Vec::new(),
+                working_directory: b"/home/sam".to_vec(),
+                depth: 1,
+                created_at: *b"2026-11-27T09:30:00.000Z",
+                release: "2.4.0".to_owned(),
+            };
+            let advertised = Advertisement::Session(session);
+            monitor.heard(Heard::Advertised(RELAY, advertised), AT);
+        }
+    }
+
+    /// The client of `last` says `event`.
+    fn says(monitor: &mut Monitor, last: u8, event: ClientEvent) {
+        monitor.report(&remote(last), event, AT, &Viewing);
+    }
+
+    /// A fresh client of `last` opens, its relay having found the session
+    /// with no controller.
+    fn opens(monitor: &mut Monitor, last: u8) {
+        says(monitor, last, ClientEvent::Controlled(false));
+        says(monitor, last, ClientEvent::Opened { status: false });
+    }
+
+    /// Selects `last`, and asks for control of it while its row is
+    /// connected, as Enter does.
+    fn selects(monitor: &mut Monitor, last: u8) {
+        monitor.choose(remote(last));
+        if monitor.registry.connected(&remote(last)) {
+            monitor.acquire(&remote(last), &Viewing);
+        }
+    }
+
+    /// Control of `last` is granted.
+    fn granted(monitor: &mut Monitor, last: u8) {
+        let authority = Authority {
+            generation: 1,
+            period: 1,
+            restoration: 1,
+        };
+        let geometry = climon2_vt::Geometry::for_host(80, 24).unwrap();
+        let granted = Presentation::Granted(authority, geometry);
+        says(monitor, last, ClientEvent::Presentation(granted));
+    }
+
+    /// What can come between the loss of a link and the session's return.
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        /// The relay's rows say its link is lost.
+        Down,
+        /// They say it is dialled, its loss and that dial heard together.
+        Dialling,
+        /// The user selects the relay's other session, then this one again.
+        AwayAndBack,
+        /// The end of the session's old client is heard.
+        Ended,
+        /// The relay links again and advertises its sessions afresh.
+        Relinked,
+    }
+
+    fn take(monitor: &mut Monitor, step: Step) {
+        match step {
+            Step::Down => monitor.down(RELAY, redial::LOST, true, AT),
+            Step::Dialling => monitor.dialling(&RELAY),
+            Step::AwayAndBack => {
+                selects(monitor, 2);
+                selects(monitor, 1);
+            }
+            Step::Ended => says(monitor, 1, ClientEvent::Ended),
+            Step::Relinked => {
+                monitor.relinked(RELAY, AT);
+                advertises(monitor);
+            }
+        }
+    }
+
+    /// Whether the monitor takes control back by itself of the session it
+    /// controlled and had selected, once `steps` have come in their order
+    /// and the session's new client opens.
+    fn taken_back(steps: &[Step]) -> bool {
+        let home = tempfile::tempdir().unwrap();
+        let mut monitor = monitor(&std::fs::canonicalize(home.path()).unwrap());
+        advertises(&mut monitor);
+        opens(&mut monitor, 1);
+        opens(&mut monitor, 2);
+        selects(&mut monitor, 1);
+        granted(&mut monitor, 1);
+        assert_eq!(monitor.control(&remote(1)), Control::Restoring);
+        for step in steps {
+            take(&mut monitor, *step);
+        }
+        assert_eq!(monitor.control(&remote(1)), Control::NotControlling);
+        opens(&mut monitor, 1);
+        assert_eq!(monitor.selected(), Some(&remote(1)));
+        monitor.control(&remote(1)) == Control::Acquiring
+    }
+
+    /// LOSS-06 (#737): a selection moved away and back after the link
+    /// ended leaves recovery passive, also before the end of the session's
+    /// old client is heard, whichever way the link's end is heard.
+    #[test]
+    fn loss_06_a_selection_moved_before_the_clients_end_is_a_change() {
+        use Step::*;
+        for steps in [
+            [Down, AwayAndBack, Ended, Relinked],
+            [Dialling, AwayAndBack, Ended, Relinked],
+            [Down, AwayAndBack, Relinked, Ended],
+            [Down, Relinked, AwayAndBack, Ended],
+            [Down, Ended, AwayAndBack, Relinked],
+        ] {
+            assert!(!taken_back(&steps), "{steps:?}");
+        }
+        assert!(!taken_back(&[Relinked, AwayAndBack, Ended]));
+    }
+
+    /// LOSS-06 (#737, #1163): with nothing but the link ended, the session
+    /// is taken back, in whichever order the link's end, the client's end
+    /// and the relink are heard, and however often the link's end is.
+    #[test]
+    fn loss_06_an_unmoved_selection_is_taken_back_in_any_order() {
+        use Step::*;
+        for steps in [
+            [Down, Ended, Relinked].as_slice(),
+            &[Ended, Down, Relinked],
+            &[Down, Relinked, Ended],
+            &[Relinked, Ended],
+            &[Down, Dialling, Down, Ended, Relinked],
+            &[Down, Ended, Dialling, Down, Relinked],
+            &[Down, Ended, Relinked, Down, Relinked],
+        ] {
+            assert!(taken_back(steps), "{steps:?}");
         }
     }
 }

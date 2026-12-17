@@ -192,7 +192,10 @@ by itself only when all three hold:
    whether the relay's latest discovery pass found the session with a
    controller, from the session daemon's own hello reply.
 3. The session is still the hub monitor's selected session, and the
-   selection has not changed in between, even to another row and back.
+   selection has not changed since the link ended, even to another row and
+   back. The end of the session's old client can reach the monitor later
+   than the end of the link; a change between the two counts
+   ([#737](https://github.com/jackgeek/climon2/issues/737)).
 
 It then sends one Acquire once the new client is open, as Enter does.
 Otherwise recovery is passive: the session's row reconnects, and while it

@@ -1541,16 +1541,22 @@ the link code that say which instance each Hello stated, and the two
 
 The one exception to passive recovery, for remote sessions only (L9;
 resolution #198, item 9). `reacquire.rs`, pure, holds at most one session:
-the remote one selected and controlled when its client ended. Its
-relay's next link, then a new client whose Stream opened says the relay
-found it with no controller (`ClientEvent::Controlled(false)`, drained
-first, `relayed.rs`), lets the monitor send one Acquire once that client
-is open. Any selection change in between, a client found controlled, or
-one opened without a reconnect, as after a stream fell behind, leaves
-recovery passive. A client that took control and left again during the
-gap is not seen, and control is taken back (owner decision, 2026-11-28).
+the remote one selected when its link ended, if the monitor still
+controlled it when its client ended. The monitor hears the two ends in
+either order, and the client's even after the next link (#1163). The first
+one heard settles the selection, so a selection moved away and back between
+them is a change (#737): `Monitor::unlinked` says the link has ended once
+its rows leave the linked state, or at the next link if that is heard
+first. Its relay's next link, then a new client whose Stream opened says
+the relay found it with no controller (`ClientEvent::Controlled(false)`,
+drained first, `relayed.rs`), lets the monitor send one Acquire once that
+client is open. Any selection change in between, a client found controlled,
+or one opened without a reconnect, as after a stream fell behind, leaves
+recovery passive. A client that took control and left again during the gap
+is not seen, and control is taken back (owner decision, 2026-11-28).
 Local sessions never take part. `tests/streams.rs` proves LOSS-06 through
-the library; the Pair layer is in `climon2-e2e/tests/loss.rs`.
+the library and `src/monitor/heard.rs` each order of those ends; the Pair
+layer is in `climon2-e2e/tests/loss.rs`.
 
 ## Link state in the large sessions drawer (#511)
 
@@ -2291,6 +2297,7 @@ library through its own interface.
 | STR-08 (Pair, #862): the hub monitor reads and saves a relay's session's name, colour and note, which a monitor on the relay's machine shows; cleared fields are unset there | `str_08_a_remote_sessions_annotations_are_read_and_saved` (e2e, `tests/annotations_link.rs`) |
 | STR-09 (Pair, #862): while the hub monitor edits a relay's session's note, another monitor's save keeps the draft with `Changed on another monitor` and its rename shows in place; the hub monitor's later save wins | `str_09_two_monitors_editing_one_remote_session_last_save_wins` (e2e, `tests/annotations_link.rs`) |
 | STR-10 (Monitor, Pair, Fault, #943): behind a packaged relay, a session of the second-release fixture, whose daemon withholds `annotations-v1`, is read-only in the hub monitor's editor with `This session's daemon cannot store a name, colour or note.`, no reason of the relay's own and no value it was never sent; typing changes nothing | `str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only` (e2e, `tests/annotations_link.rs`) |
+| LOSS-06 (Monitor, #505, #737, #1163): control held at the drop is taken back, in whichever order the link's end, the client's end and the relink are heard; not of a session uncontrolled at the drop or controlled since, nor after any selection change since the link ended, even away and back before the client's end is heard | the `loss_06_` tests of `tests/streams.rs`; `loss_06_a_selection_moved_before_the_clients_end_is_a_change`, `loss_06_an_unmoved_selection_is_taken_back_in_any_order` (`src/monitor/heard.rs`); the `loss_06_` tests of `src/reacquire.rs` |
 | LOSS-10 (Pair, Fault, #862): a lost link keeps the last values read-only, `Not connected: changes not saved` for a draft and `Not connected` afresh; a change made in the gap arrives with the new stream's first Annotations record | `loss_10_a_lost_link_keeps_the_last_values_read_only_until_it_returns` (e2e, `tests/annotations_link.rs`) |
 | LIM-14 (Monitor, #862): `payload.wire_frame_bytes` or `queues.event_bytes` below 16,384 is refused at start, naming the setting; at 16,384 the hub monitor links and the largest annotations record crosses both ways | `lim_14_a_ceiling_or_event_queue_below_16384_is_refused_at_start` (`src/startup.rs`); `installed_monitor_refuses_every_invalid_configuration_before_the_terminal_changes` (e2e, `tests/monitor.rs`); `lim_14_the_largest_annotations_record_crosses_at_the_least_ceilings` (e2e, `tests/annotations_link.rs`) |
 | HOS-06 (Library, #862): an Annotations record breaking a limit, before Initial metadata, or on a stream whose Open did not select `annotations-v1` ends only its stream, reported once, and is never read; one at the limits is read | the `hos_06_` tests of `src/relayed/checked.rs` |
