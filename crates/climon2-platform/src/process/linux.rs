@@ -1,5 +1,5 @@
 use super::unix::{ProcessList, pid};
-use climon2_core::metadata::{LinuxProcessIdentity, SessionMetadata};
+use climon2_core::metadata::{BootId, LinuxProcessIdentity, SessionMetadata};
 use std::{fs, io, num::NonZeroU32};
 
 struct Identity {
@@ -32,11 +32,21 @@ pub fn linux_identity(value: u32) -> io::Result<Option<LinuxProcessIdentity>> {
     if info.zombie {
         return Ok(None);
     }
-    let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
     Ok(Some(LinuxProcessIdentity {
-        boot_id: boot_id.trim().to_owned(),
+        boot_id: boot_id()?,
         start_ticks: info.ticks,
     }))
+}
+
+fn boot_id() -> io::Result<BootId> {
+    parse_boot_id(&fs::read_to_string("/proc/sys/kernel/random/boot_id")?)
+}
+
+/// The boot ID in the kernel's text, which ends in a newline. Any other form
+/// leaves the process identity unreadable: readers would refuse a record that
+/// held it (#178).
+fn parse_boot_id(text: &str) -> io::Result<BootId> {
+    text.trim().parse().map_err(io::Error::other)
 }
 
 pub fn is_same_daemon(metadata: &SessionMetadata) -> io::Result<bool> {
@@ -177,13 +187,35 @@ fn matches(info: Identity, kind: ProcessList, which: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProcessList, listed_pids, outside};
+    use super::{ProcessList, listed_pids, outside, parse_boot_id};
 
     fn own() -> (u32, i32, u32) {
         let pid = std::process::id();
         let session = unsafe { libc::getsid(0) };
         let group = unsafe { libc::getpgid(0) };
         (pid, session, group.unsigned_abs())
+    }
+
+    /// #178: a boot ID that is not a canonical GUID is an unreadable process
+    /// identity, so a daemon refuses to start its session and no stale check
+    /// takes a process for gone by it.
+    #[test]
+    fn issue178_a_kernel_boot_id_that_is_not_a_canonical_guid_is_an_error() {
+        let canonical = "d56f4c51-46d4-48b3-aeb5-68aa95558389";
+        assert_eq!(
+            parse_boot_id(&format!("{canonical}\n")).unwrap().as_str(),
+            canonical
+        );
+        for text in [
+            "",
+            "\n",
+            "not-a-boot-id\n",
+            "D56F4C51-46D4-48B3-AEB5-68AA95558389\n",
+            "d56f4c5146d448b3aeb568aa95558389\n",
+            "{d56f4c51-46d4-48b3-aeb5-68aa95558389}\n",
+        ] {
+            assert!(parse_boot_id(text).is_err(), "{text:?}");
+        }
     }
 
     #[test]

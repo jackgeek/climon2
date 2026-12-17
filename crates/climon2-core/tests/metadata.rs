@@ -52,7 +52,7 @@ fn adr0005_linux_boot_ids_accept_exactly_the_canonical_guids_session_ids_accept(
         SessionMetadata::from_json(Path::new(FILE), &serde_json::to_vec(&record).unwrap())
             .ok()
             .and_then(|metadata| metadata.daemon_linux_identity)
-            .map(|identity| identity.boot_id)
+            .map(|identity| String::from(identity.boot_id))
     };
     let session_id = |value: &str| value.parse::<SessionId>().ok().map(String::from);
     let wire_guid = |value: &str| value.parse::<Guid>().ok().map(String::from);
