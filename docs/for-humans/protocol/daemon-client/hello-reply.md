@@ -65,10 +65,34 @@ after any later departure, including an unexpected loss. In both cases
 `detached` means the session keeps running without a client. No lifecycle
 value was added for kept sessions.
 
+`annotations` is the session's current
+[annotations](../../../../GLOSSARY.md#annotations), a snapshot like `state`
+([#600](https://github.com/jackgeek/climon2/issues/600)):
+
+| Annotations field | Type | Meaning |
+|---|---|---|
+| `name` | String or null | The session's name. |
+| `color` | Colour token or null | The session's colour. |
+| `note` | String or null | The session's note. |
+
+Null means not set, and so does a missing member. Every value obeys the
+limits of [Set annotations](request-set-annotations.md#values). A reader checks
+them and takes the object whole or not at all: one value that breaks a limit,
+such as a name with a control character, makes `annotations` unusable. Unknown
+members are ignored. The daemon always sends the object with all three
+members, so a session started with
+[`c2 exec --name`](../../guide/commands.md#naming-a-session) carries its name
+from its first reply.
+
+The field serves a reader that needs one look and then leaves, as `c2 list`
+does: it opens nothing, and needs neither a capability nor a matching release.
+A client that stays connected uses `annotations-v1` instead, whose
+[Annotations changed](event-annotations-changed.md) also carries each change.
+
 ## Acceptance and failures
 
 Unknown optional reply fields are ignored. Malformed required fields fail the
-handshake. Malformed optional [capabilities](../../../../GLOSSARY.md)/state are reported as unusable to
+handshake. Malformed optional [capabilities](../../../../GLOSSARY.md), state or annotations are reported as unusable to
 the caller for diagnostics, independently of other optional fields; they never
 make an otherwise matching session stale. They are not silently treated as
 valid support.
@@ -98,13 +122,13 @@ The [approved contract](https://github.com/jackgeek/climon2/issues/67) adds
 32-bit integer limits counting type plus body, not the four-byte prefix.
 The entire advertisement must fit inside frozen hello's existing limit.
 A daemon that speaks revision 1 still sends the frozen tokens and `state`,
-as in this complete reply.
+and sends [`annotations`](#optional-fields), as in this complete reply.
 These example numbers are **illustrative advertisements, not agreed defaults**;
 [Operational limits](../../behaviour/monitor/operational-limits.md#configuration-and-communication-of-limits)
 assigns configurable local ceilings and how they interact with this advertisement.
 
 ```json
-{"session_id":"550e8400-e29b-41d4-a716-446655440000","climon2_version":"1.2.3","protocol":1,"capabilities":["attach","kill","state-v1","client-startup-v1","daemon-wire-v1","monitor-v1","title-v1","status-v1","notification-v1","progress-v1","focus-v1"],"state":{"lifecycle":"attached","attachments":2,"controlled":true},"daemon_wire_v1":{"max_request_frame_bytes":1048576,"max_server_frame_bytes":1048576}}
+{"session_id":"550e8400-e29b-41d4-a716-446655440000","climon2_version":"1.2.3","protocol":1,"capabilities":["attach","kill","state-v1","client-startup-v1","daemon-wire-v1","monitor-v1","title-v1","status-v1","notification-v1","progress-v1","focus-v1"],"state":{"lifecycle":"attached","attachments":2,"controlled":true},"daemon_wire_v1":{"max_request_frame_bytes":1048576,"max_server_frame_bytes":1048576},"annotations":{"name":"api server","color":"cyan","note":null}}
 ```
 
 Missing/malformed advertisement makes revision 1 unavailable, not the session
@@ -138,11 +162,13 @@ The [#63 amendment](../terminal-integration.md) adds optional core `focus-v1`
 in the same capability array, selecting [Focus](request-focus.md) through Open.
 Missing support is a visible application-focus limitation without blocking an
 otherwise usable session; it is not a plugin extension or release-number claim.
-No new hello field, required field change, or frozen limit change is introduced.
+That amendment introduces no new hello field, required field change, or frozen
+limit change.
 The [#326 amendment](request-break.md) adds optional core `break-v1` in the
 same way, selecting [Break](request-break.md) through Open.
 The [#476 amendment](event-clipboard.md) adds optional core `clipboard-v1`
 the same way, selecting [Clipboard](event-clipboard.md) records through Open.
 The [#607 amendment](request-set-annotations.md) adds optional core
 `annotations-v1` in the same way, selecting Set annotations and Annotations
-changed through Open.
+changed through Open. The [`annotations`](#optional-fields) field is separate:
+it is no part of the family, and neither implies the other.

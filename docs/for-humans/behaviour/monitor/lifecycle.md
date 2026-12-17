@@ -359,6 +359,14 @@ session the same way, then attaches to it as `c2 attach` would; if that attach
 fails, it reports the failure, says the session is still running and names it. A later command outcome is the session's outcome, not the
 already-returned CLI's status. Creation failure must be reported truthfully.
 
+`c2 exec` may give any session, kept or ordinary, its
+[annotations](../../../../GLOSSARY.md#annotations) with `--name`, `--color`
+and `--note` ([#600](https://github.com/jackgeek/climon2/issues/600)). They are
+part of creation: a value the [session daemon](../../../../GLOSSARY.md#sessions)
+would refuse is a usage error before anything starts, and a session daemon
+that cannot take them fails creation, so a session never runs without the
+annotations asked for. The first client or monitor to connect sees them.
+
 Kept is an explicit, durable per-session
 [lifetime policy](../../../../GLOSSARY.md#sessions) chosen at creation: zero clients are
 allowed from startup and throughout that session's lifetime, including after the

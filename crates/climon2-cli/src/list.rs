@@ -1,4 +1,8 @@
-use climon2_core::{layout::HomeLayout, metadata::SessionMetadata};
+use climon2_core::{
+    layout::HomeLayout,
+    metadata::SessionMetadata,
+    wire::{Annotations, Name},
+};
 use climon2_discovery::{Cleanup, MetadataLimits, Options, Outcome, StaleMetadata, Uncertainty};
 use climon2_platform::presentation;
 use std::{io, io::Write, path::Path};
@@ -17,7 +21,9 @@ pub fn run(home: &Path, as_json: bool) -> io::Result<()> {
     io::stdout().lock().write_all(output.as_bytes())
 }
 
-/// The metadata objects, unchanged, each with the advertised `state` or `null`.
+/// The metadata objects, unchanged, each with the advertised `state` or `null`,
+/// and the session's `name`, `color` and `note`, each `null` when not set or
+/// not known.
 pub fn json(sessions: &[LiveSession]) -> io::Result<String> {
     let entries = sessions
         .iter()
@@ -35,6 +41,11 @@ fn json_entry(session: &LiveSession) -> io::Result<serde_json::Value> {
             "controlled": state.controlled(),
         })
     });
+    let annotations = session.extensions.annotations.valid();
+    let Annotations { name, color, note } = annotations.cloned().unwrap_or_default();
+    entry["name"] = serde_json::to_value(name)?;
+    entry["color"] = serde_json::to_value(color)?;
+    entry["note"] = serde_json::to_value(note)?;
     Ok(entry)
 }
 
@@ -111,7 +122,12 @@ fn log_unproven(uncertainty: &Uncertainty) {
 
 fn warn_if_malformed(session: &LiveSession) {
     let extensions = &session.extensions;
-    if extensions.capabilities.is_malformed() || extensions.state.is_malformed() {
+    let malformed = [
+        extensions.capabilities.is_malformed(),
+        extensions.state.is_malformed(),
+        extensions.annotations.is_malformed(),
+    ];
+    if malformed.contains(&true) {
         tracing::warn!(session = %session.metadata.session_id, "malformed hello extensions");
     }
 }
@@ -171,12 +187,17 @@ fn local_created(metadata: &SessionMetadata) -> io::Result<String> {
     presentation::local_datetime(&metadata.created_at)
 }
 
-const HEADERS: [&str; 6] = [
-    "SESSION", "CREATED", "VERSION", "STATE", "CLIENTS", "COMMAND",
+const HEADERS: [&str; 7] = [
+    "SESSION", "CREATED", "VERSION", "STATE", "CLIENTS", "NAME", "COMMAND",
 ];
 
+/// The session's name, when its daemon reports one.
+fn name(session: &LiveSession) -> Option<&Name> {
+    session.extensions.annotations.valid()?.name.as_ref()
+}
+
 /// The padded columns before ARGS.
-fn cells(session: &LiveSession) -> io::Result<[String; 6]> {
+fn cells(session: &LiveSession) -> io::Result<[String; 7]> {
     let metadata = &session.metadata;
     let state = session.state();
     Ok([
@@ -187,11 +208,12 @@ fn cells(session: &LiveSession) -> io::Result<[String; 6]> {
             state.lifecycle().name().to_owned()
         }),
         state.map_or("-".to_owned(), |state| state.attachments().to_string()),
+        name(session).map_or("-".to_owned(), |name| escaped(name.as_str())),
         escaped(&metadata.command),
     ])
 }
 
-fn widths(rows: &[[String; 6]]) -> [usize; 6] {
+fn widths(rows: &[[String; 7]]) -> [usize; 7] {
     let mut widths = HEADERS.map(str::len);
     for row in rows {
         for (width, cell) in widths.iter_mut().zip(row) {
@@ -202,7 +224,7 @@ fn widths(rows: &[[String; 6]]) -> [usize; 6] {
 }
 
 /// Each cell padded to its column, then the separator before ARGS.
-fn prefix(cells: &[impl AsRef<str>], widths: &[usize; 6]) -> String {
+fn prefix(cells: &[impl AsRef<str>], widths: &[usize; 7]) -> String {
     let mut line = String::new();
     for (cell, width) in cells.iter().zip(widths) {
         let cell = cell.as_ref();

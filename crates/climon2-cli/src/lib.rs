@@ -24,6 +24,7 @@ use climon2_core::{
     relay::RelayArgs,
     selector::Selector,
     session::NestedStart,
+    wire::Annotations,
 };
 use climon2_platform::{
     home,
@@ -81,7 +82,7 @@ fn home_command(arguments: &CliArgs) -> Option<ownership::Action> {
 /// The subcommands that need a home this host owns; help and version are
 /// answered here.
 enum Work {
-    Exec(Start, NestedStart, CommandArgs),
+    Exec(Start, NestedStart, Annotations, CommandArgs),
     List { json: bool },
     Handoff(Handoff),
 }
@@ -100,8 +101,9 @@ fn work(arguments: CliArgs) -> Result<Work, Answered> {
         CliArgs::Exec {
             start,
             nested,
+            annotations,
             command,
-        } => Ok(Work::Exec(start, nested, command)),
+        } => Ok(Work::Exec(start, nested, annotations, command)),
         CliArgs::List { json } => Ok(Work::List { json }),
         other => handoff(other).map(Work::Handoff),
     }

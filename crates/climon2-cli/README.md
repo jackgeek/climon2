@@ -201,6 +201,12 @@ or 80x24 when stdin is not a terminal (only possible for detached exec). It
 is taken as the daemon starts, after any nested prompt, so for a nested
 start it is the size when Enter answers the prompt (#437).
 
+`--name`, `--color` and `--note` (#600) are checked by core's parser, with the
+check the daemon applies to Set annotations, so a bad value is a usage error
+before any of this. `exec` hands them to the daemon in the
+`CLIMON2_SESSION_ANNOTATIONS` environment variable, and the daemon fails its
+startup when it cannot use them. Nothing logs them or writes them to metadata.
+
 Daemon startup uses the exact private interface documented in
 `../climon2-daemon/README.md`, including `--scrollback-max-rows` and the
 notification assembly limits (`--assembly-records`, `--assembly-bytes`,
@@ -233,13 +239,16 @@ failed` (debug, `errno=`), `refused connection belongs to a live daemon`
 (debug), `daemon identity is uncertain` (warn, `errno=`; Linux also warns when
 the daemon's stable identity is unavailable) and `stale session cleanup failed`
 (warn, `errno=`); then `malformed hello extensions` (warn, `session=`) for each
-live session whose capabilities or state are malformed.
+live session whose capabilities, state or annotations are malformed.
 
 The parent-owned list interface is `list::run(home: &Path, json: bool) ->
 io::Result<()>`, called after common logging/pruning. Columns are SESSION,
 CREATED, VERSION, STATE and CLIENTS (from the daemon's hello extensions,
-`unknown` when not advertised or malformed, which is logged), COMMAND and ARGS;
-`--json` adds a `state` object or `null`.
+`unknown` when not advertised or malformed, which is logged), NAME (from the
+same hello reply, `-` when there is none, escaped as COMMAND is), COMMAND and
+ARGS; `--json` adds a `state` object or `null`, and `name`, `color` and
+`note`, each a string or `null` (#600). The names cost no second exchange, no
+configuration and no client.
 
 Attach discovers live sessions and resolves an exact ID or unique prefix (1 to
 32 hex digits; none or several matches is 125). It then requires the daemon's
@@ -414,6 +423,8 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | DSC-06 (CLI part): `attach` and `kill` select exactly one live session and refuse the sessions they cannot serve, as before | `tests/attach.rs`: `a_selector_must_match_exactly_one_live_session`, `a_session_without_attach_capabilities_is_refused`, `a_session_cannot_attach_to_itself`, `attach_needs_a_terminal`, `a_session_of_an_uninstalled_version_names_that_version`, `kill_selects_exactly_one_live_session`, `kill_refuses_an_older_session_without_capabilities`, `kill_of_an_uninstalled_version_names_that_version_and_ignores_config`, `attach_validates_only_the_client_configuration` |
 | DSC-06 (CLI part): `attach` and `kill` of real sessions, with their statuses and cleanup, are unchanged | `tests/exec.rs`: `packaged_client_can_detach_and_reattach_to_a_live_session`, `kill_terminates_a_detached_session_silently_after_cleanup`, `kill_while_attached_gives_the_client_the_signal_status`, `attach_overwrites_an_inherited_kill_envelope`, `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper` |
 | #470: a client that starts later than the old ten-second deadline still confirms the kill; one that never starts is stopped and reaped at the thirty-second backstop with 125 | `tests/exec.rs`: `kill_through_a_slow_starting_client_is_still_confirmed`, `a_client_that_never_starts_is_stopped_at_the_backstop` |
+| #600 (exec): the session has its name, colour and note from the start, detached or nested, and they are in no metadata, log or command environment; a bad value is refused before anything starts; a daemon that cannot take them fails the start | `tests/exec/annotations.rs`; `packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size` (`tests/exec.rs`); on Windows `a_session_starts_with_the_annotations_exec_is_given` (`tests/exec_windows.rs`) |
+| #600 (list): NAME, and `name`, `color` and `note` in JSON, come from the one hello reply; no control sequence reaches the terminal, and a session that does not answer takes no other's name away | `tests/list.rs`: `list_names_each_session_and_prints_no_control_sequence`, `list_json_adds_the_name_color_and_note_or_null`, `list_names_sessions_from_the_hello_reply_alone` |
 | DSC-06 (CLI part): the general log keeps each probe diagnostic, once per session, with its level, target and errno | `tests/list.rs`: `every_probe_diagnostic_is_logged_once_with_its_errno` |
 | WIN-01 Contract (docs/for-humans/windows/qualification.md): closing the host ends an attached ordinary session's client with 129 and the session with it, leaves a kept session running, and a detached session survives and reattaches, under both host models | `tests/packaged_windows.rs`: `closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it`, `closing_the_host_of_a_kept_sessions_client_leaves_the_session_running`, `a_detached_session_survives_its_host_closing_and_reattaches`; `tests/host_models_windows.rs`: `closing_a_vs_code_host_hangs_up_its_ordinary_session`, `a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored` |
 | WIN-02 Contract: `c2 kill` ends every attached client of a `pwsh`, `powershell` or `cmd.exe` session with the shell's measured close status, and the client of a vim or Microsoft Edit session with the app's (vim `0x1`, Edit `0xC000013A`) | `tests/packaged_windows.rs`: `kill_ends_every_attached_client_with_the_shells_close_status`; `tests/fullscreen_windows.rs`: `kill_ends_an_apps_attached_client_with_the_apps_close_status` |

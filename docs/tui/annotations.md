@@ -167,6 +167,7 @@ focused.
 
 ## Out of scope
 
-`c2 exec` options to set these at start (`--name`, `--colour`, `--note`) and a
-name column in `c2 list` are left to [#600](https://github.com/jackgeek/climon2/issues/600), so the TUI
-does not depend on the command line.
+The command line: `c2 exec` sets these at start (`--name`, `--color`,
+`--note`) and `c2 list` shows the name, as
+[#600](https://github.com/jackgeek/climon2/issues/600) decided. The TUI does not
+depend on it.

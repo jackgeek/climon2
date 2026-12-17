@@ -50,7 +50,17 @@ value is an invalid invocation. Core's `lifetime::Lifetime` owns both spellings.
 All tokens after `--` are untouched OS-string command arguments. The CLI
 resolves home/socket/version, computes the session environment, and supplies
 initial terminal dimensions. The daemon does not reconstruct runtime values
-from display metadata or modify the inherited command environment.
+from display metadata or modify the inherited command environment, but for
+`CLIMON2_SESSION_ANNOTATIONS`.
+
+`CLIMON2_SESSION_ANNOTATIONS`, when set, holds the
+[annotations](../../GLOSSARY.md#annotations) the session starts with, as the
+JSON object of an Annotations changed (#600). It is in the environment and not
+an option because other users of the machine can read a process's arguments.
+The daemon takes it out of its environment before it starts any thread
+(`startup::annotations`), so the command never sees it. A value that is not a
+whole valid object fails startup with 125 and `cannot set the session's name,
+colour or note`, before anything is created.
 
 Use `platform::daemon::spawn(command, |command, fd| { ... })`. Append
 `--readiness-fd FD`, then `-- COMMAND ARG...`, **inside that closure**: options
@@ -170,7 +180,8 @@ to 65,536, or too large. Reads, primary-only, empty and invalid writes
 report nothing (`clipboard::copy`), and the daemon logs only a copy's size.
 The daemon holds the session's
 [annotations](../../GLOSSARY.md#annotations), its name, colour and note, in
-memory for the session's life (ADR 0015, #850). A connection that selected
+memory for the session's life (ADR 0015, #850), starting with any
+`c2 exec` was given (#600). Every hello reply carries their current value. A connection that selected
 `annotations-v1` gets an
 [Annotations changed](../../docs/for-humans/protocol/daemon-client/event-annotations-changed.md)
 with the current value right after its Initial metadata, before any grant,
@@ -772,3 +783,4 @@ before it ends its session cannot leave that session running forever.
 | HDL-01 Kill with zero clients, confirmed after cleanup | `kill_ends_a_kept_session_with_zero_clients` |
 | HDL-01 ordinary leave policy unchanged | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`, `an_unattached_session_ends_after_the_initial_deadline` |
 | Startup policy: a missing or unknown `--lifetime` is an invalid invocation | `repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations`; `args::tests::daemon_requires_a_known_lifetime` (unit) |
+| #600: a session starts with the annotations it is handed, in hello and after Initial metadata, and one that cannot use them fails its startup and leaves no file | `a_session_starts_with_the_annotations_it_is_handed_and_hello_reports_them`, `a_daemon_that_cannot_use_its_starting_annotations_fails_its_startup` |

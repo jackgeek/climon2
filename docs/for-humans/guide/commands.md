@@ -9,6 +9,7 @@ c2 exec bash --noprofile --norc
 c2 exec vim
 c2 exec --keep vim
 c2 exec --detached make test
+c2 exec --name api --color cyan npm run dev
 c2 attach 3f2a9c1e
 c2 kill 3f2a9c1e
 c2 list
@@ -34,7 +35,7 @@ Every command has a one-letter shortcut that works exactly like the full name.
 
 | Command | Shortcut | Options and arguments |
 | --- | --- | --- |
-| `exec` | `e` | `[-f] [-k] [-d] [-n] [--] <command> [args...]` |
+| `exec` | `e` | `[-f] [-k] [-d] [-n] [-N <name>] [-c <color>] [-m <text>] [--] <command> [args...]` |
 | `attach` | `a` | `[-f] <session-id>` |
 | `kill` | `k` | `[-f] <session-id>` |
 | `list` | `l` | `[-f] [-j]` |
@@ -69,6 +70,9 @@ given more than once, each time with its own value.
 | `exec` | `-k, --keep` | Keep the session after its command ends |
 | `exec` | `-d, --detached` | Start the session without attaching (implies --keep) |
 | `exec` | `-n, --nested` | Start a nested session without a warning |
+| `exec` | `-N, --name <name>` | Name the session |
+| `exec` | `-c, --color <color>` | Colour the session: black, red, green, yellow, blue, magenta, cyan or white, or bright- and one of them, such as bright-red |
+| `exec` | `-m, --note <text>` | Write a note about the session |
 | `attach` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `kill` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `list` | `-f, --force` | Use the climon2 home even if another host owns it |
@@ -88,6 +92,7 @@ given more than once, each time with its own value.
 ```sh
 c2 e vim
 c2 e -d make test
+c2 e -d -N api -c cyan make test
 c2 a 3f2a9c1e
 c2 l -j
 c2 r -l 0.0.0.0:7222
@@ -173,7 +178,8 @@ belongs to the session, not to this `c2` call.
 The session starts at the size of the terminal on stdin, or 80x24 if there is
 none. After that, the client in control sets its size, as in any session.
 
-`--keep`, `--detached`, `--nested` and `--force` go before the command, in any
+`--keep`, `--detached`, `--nested`, `--force` and the options that
+[name a session](#naming-a-session) go before the command, in any
 order. Any other option there, such as `-z`, is a usage error (status 2).
 `--` separates climon2's options from your command:
 `c2 exec -- --keep` runs a command named `--keep`.
@@ -354,15 +360,59 @@ Terminal settings (termios) are restored exactly.
 | 129 | The client's terminal went away, or `exec`'s while it waited to start a nested session |
 | 130 | Ctrl+C (SIGINT, signal 2) ended the client, or cancelled a nested session before it started |
 
+## Naming a session
+
+A session can have a name, a colour and a note, its
+[annotations](../../../GLOSSARY.md#annotations). Set any of them as it starts:
+
+```sh
+c2 exec --name "api server" --color cyan npm run dev
+id=$(c2 exec --detached --name build --note "Ask Sam before killing it." make)
+```
+
+`c2 list` shows the name, and a [monitor](monitor.md) shows all three and can
+change them while the session runs. They last as long as the session.
+
+- **`--name`** is up to 64 characters, with no control characters, so it is
+  one line.
+- **`--color`** is `black`, `red`, `green`, `yellow`, `blue`, `magenta`,
+  `cyan` or `white`, or one of them after `bright-`, such as `bright-red`.
+- **`--note`** is up to 4,096 bytes of UTF-8. It may hold line breaks and
+  tabs, but no other control characters.
+
+An empty name or note, as in `--name ""`, is the same as none. An empty colour
+is refused.
+
+climon2 checks all three before it starts anything. A value it cannot accept
+is a usage error (status 2): no session starts, and nothing is asked or
+created.
+
+```text
+$ c2 exec --color teal make
+climon2: error: color is not a colour token
+usage: c2 exec [-f] [-k] [-d] [-n] [-N <name>] [-c <color>] [-m <text>] [--] <command> [args...]
+Run 'c2 exec --help' for more.
+```
+
+The session has them from the moment it starts. If they cannot be set, `exec`
+says so and exits 125, and your command does not run.
+
+Your command does not see the values in its environment, and climon2 writes
+them to no file or log of its own. Like any argument you type, they are in
+your shell's history, and other users of the computer may be able to read them
+while `c2` runs. Keep secrets out of them.
+
 ## Listing
 
 `c2 list` shows live sessions, newest first, in these columns: SESSION,
-CREATED, VERSION, STATE, CLIENTS, COMMAND and ARGS.
+CREATED, VERSION, STATE, CLIENTS, NAME, COMMAND and ARGS.
 
 - STATE is `starting`, `attached`, `detached` or `terminating`. It is
   `unknown` for a session that does not report it. A kept session is never
   `starting`: it is `detached` whenever no client is attached.
 - CLIENTS counts attached clients, or shows `-` when unknown.
+- NAME is the session's [name](#naming-a-session), or `-` when it has none or
+  does not report it.
 
 A monitor can watch a session without attaching to it (a **passive**
 connection). That does not count as attaching. It never adds to CLIENTS or
@@ -372,7 +422,9 @@ attached client.
 
 `c2 list --json` prints an array of objects, one per session. Each has a
 `state` key holding `{"lifecycle": …, "attachments": …, "controlled": …}`, or
-`null` when the session does not report a valid state.
+`null` when the session does not report a valid state. Each also has `name`,
+`color` and `note` keys: the session's [annotations](#naming-a-session) as
+text, or `null` for each one that is not set or not known.
 
 Each session is attached and killed through the client of its own climon2
 version, so that version must still be installed. Older sessions that do not

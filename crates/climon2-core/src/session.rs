@@ -37,9 +37,10 @@ impl SessionEnvironment {
     /// The environment of session `id`'s command, started inside `enclosing`.
     /// The session variables and the command's terminal identity
     /// (`TERM=xterm-256color`, `COLORTERM=truecolor`) replace any inherited
-    /// value, the enclosing session's terminal and the client startup
-    /// envelope are dropped, and everything else passes through exactly. The
-    /// daemon adds the new session's own terminal.
+    /// value; the enclosing session's terminal, the client startup envelope
+    /// and another session's starting annotations are dropped, and everything
+    /// else passes through exactly. The daemon adds the new session's own
+    /// terminal.
     pub fn for_session(
         id: &SessionId,
         inherited: &[(OsString, OsString)],
@@ -198,7 +199,7 @@ fn retried(input: io::Result<Input>) -> io::Result<Option<Input>> {
 pub const TERMINAL_IDENTITY: [(&str, &str); 2] =
     [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
 
-const REPLACED_KEYS: [&str; 7] = [
+const REPLACED_KEYS: [&str; 8] = [
     ID_VARIABLE,
     DEPTH_VARIABLE,
     TERMINAL_VARIABLE,
@@ -206,6 +207,7 @@ const REPLACED_KEYS: [&str; 7] = [
     "TERM",
     "COLORTERM",
     crate::startup_envelope::ENVIRONMENT_VARIABLE,
+    crate::wire::STARTUP_VARIABLE,
 ];
 
 fn is_replaced_key(key: &OsStr) -> bool {

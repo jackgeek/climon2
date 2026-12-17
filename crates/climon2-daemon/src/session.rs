@@ -138,7 +138,7 @@ pub(crate) fn serve(
         status,
         assembler: Assembler::new(options.assembly),
         progress: Tracker::default(),
-        annotations: Annotations::default(),
+        annotations: options.annotations.clone(),
     }
     .run();
     end_pty(pty, result)
@@ -402,7 +402,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         };
         self.queue_frame(
             id,
-            advertise_revision1(&reply, state, &wire::advertisement())?,
+            advertise_revision1(&reply, state, &wire::advertisement(), &self.annotations)?,
         );
         Ok(())
     }

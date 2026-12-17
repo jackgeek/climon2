@@ -9,6 +9,7 @@ use crate::{
     relay::RelayArgs,
     selector::Selector,
     session::NestedStart,
+    wire::{Annotations, Invalid},
 };
 use std::{ffi::OsString, fmt, iter::Peekable, vec};
 
@@ -16,7 +17,8 @@ pub mod flags;
 mod help;
 
 use flags::{
-    CHANGED, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, Reach,
+    CHANGED, COLOR, CONFIG_JSON, DEFAULTS, DETACHED, FORCE, Flag, JSON, KEEP, LISTEN, NESTED, NOTE,
+    Reach, SESSION_NAME,
 };
 pub use help::{Problem, Usage, help};
 
@@ -31,6 +33,8 @@ pub enum CliArgs {
     Exec {
         start: Start,
         nested: NestedStart,
+        /// `--name`, `--color` and `--note`: what the session starts with.
+        annotations: Annotations,
         command: CommandArgs,
     },
     List {
@@ -153,7 +157,7 @@ impl Syntax {
     }
 }
 
-type Parser = fn(Vec<OsString>) -> Result<CliArgs, UsageError>;
+type Parser = fn(Vec<OsString>) -> Result<CliArgs, Problem>;
 
 /// A command: how it is written, its parser, whether it takes `--force`
 /// first (attach, kill, list, monitor and relay, which the home owner check
@@ -200,12 +204,12 @@ impl Subcommand {
         let expanded = flags::expand(&options, &[flags::HELP], self.reach, arguments)
             .map_err(|error| Usage::new(Some(self), Problem::from(error)))?;
         self.parse_forcible(expanded)
-            .map_err(|_| Usage::new(Some(self), Problem::Wrong))
+            .map_err(|problem| Usage::new(Some(self), problem))
     }
 
     /// `--force` only as the first argument, once: a second is the command's
     /// own, as `exec`'s options are.
-    fn parse_forcible(&self, arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
+    fn parse_forcible(&self, arguments: Vec<OsString>) -> Result<CliArgs, Problem> {
         match arguments.split_first() {
             Some((first, rest)) if self.forcible && first == FORCE.long => {
                 (self.parse)(rest.to_vec()).map(|command| forced(command, true))
@@ -241,7 +245,7 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             shortcut: "e",
             operands: "[--] <command> [args...]",
             summary: "Run a command in a new session",
-            flags: &[FORCE, KEEP, DETACHED, NESTED],
+            flags: &EXEC_FLAGS,
         },
         parse: parse_exec,
         forcible: false,
@@ -256,7 +260,7 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             summary: "Attach to a session",
             flags: &[FORCE],
         },
-        parse: |arguments| parse_selector(arguments, CliArgs::Attach),
+        parse: |arguments| Ok(parse_selector(arguments, CliArgs::Attach)?),
         forcible: true,
         reach: Reach::BeforeOperand,
         verbs: no_verbs,
@@ -269,7 +273,7 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             summary: "End a session",
             flags: &[FORCE],
         },
-        parse: |arguments| parse_selector(arguments, CliArgs::Kill),
+        parse: |arguments| Ok(parse_selector(arguments, CliArgs::Kill)?),
         forcible: true,
         reach: Reach::BeforeOperand,
         verbs: no_verbs,
@@ -282,7 +286,7 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             summary: "List sessions",
             flags: &[FORCE, JSON],
         },
-        parse: parse_list,
+        parse: |arguments| Ok(parse_list(arguments)?),
         forcible: true,
         reach: Reach::Anywhere,
         verbs: no_verbs,
@@ -295,7 +299,7 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             summary: "Start the monitor, or manage its links to relays",
             flags: &[FORCE],
         },
-        parse: |arguments| MonitorArgs::parse(arguments).map(CliArgs::Monitor),
+        parse: |arguments| Ok(CliArgs::Monitor(MonitorArgs::parse(arguments)?)),
         forcible: true,
         reach: Reach::Anywhere,
         verbs: crate::monitor::verbs,
@@ -308,7 +312,7 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             summary: "Run a relay that monitors on other machines can link to",
             flags: &[FORCE, LISTEN],
         },
-        parse: |arguments| RelayArgs::parse(arguments).map(CliArgs::Relay),
+        parse: |arguments| Ok(CliArgs::Relay(RelayArgs::parse(arguments)?)),
         forcible: true,
         reach: Reach::Anywhere,
         verbs: no_verbs,
@@ -321,7 +325,7 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             summary: "Show the climon2 home and the host that owns it",
             flags: &[],
         },
-        parse: parse_home,
+        parse: |arguments| Ok(parse_home(arguments)?),
         forcible: false,
         reach: Reach::Anywhere,
         verbs: || vec![&RELEASE],
@@ -334,7 +338,7 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             summary: "Show every setting: its value, its default and what it does",
             flags: &[DEFAULTS, CHANGED, CONFIG_JSON],
         },
-        parse: parse_config,
+        parse: |arguments| Ok(parse_config(arguments)?),
         forcible: false,
         reach: Reach::Anywhere,
         verbs: || vec![&SET, &UNSET],
@@ -410,19 +414,20 @@ fn help_on(remaining: &[OsString]) -> Result<CliArgs, Usage> {
     }
 }
 
-fn parse_exec(arguments: Vec<OsString>) -> Result<CliArgs, UsageError> {
+fn parse_exec(arguments: Vec<OsString>) -> Result<CliArgs, Problem> {
     let mut args = arguments.into_iter().peekable();
-    let options = exec_options(&mut args)?;
+    let options = ExecOptions::read(&mut args);
     let exec = CliArgs::Exec {
-        start: start(&options),
-        nested: if options.contains(&ExecOption::Nested) {
+        start: options.start(),
+        nested: if options.has(NESTED) {
             NestedStart::Deliberate
         } else {
             NestedStart::Warned
         },
+        annotations: options.annotations().map_err(Problem::Annotation)?,
         command: command(args)?,
     };
-    Ok(forced(exec, options.contains(&ExecOption::Force)))
+    Ok(forced(exec, options.has(FORCE)))
 }
 
 /// `command`, given `--force` or not (ADR 0014).
@@ -434,61 +439,62 @@ fn forced(command: CliArgs, force: bool) -> CliArgs {
     }
 }
 
-/// `--detached` implies `--keep`, so with both it is `--detached` alone.
-fn start(options: &[ExecOption]) -> Start {
-    if options.contains(&ExecOption::Detached) {
-        Start::Detached
-    } else if options.contains(&ExecOption::Keep) {
-        Start::Kept
-    } else {
-        Start::Ordinary
-    }
-}
-
 /// exec's options. `--force` (ADR 0014) is one of them, so it goes in any
 /// order with the others, as the other commands' only option it comes first.
-#[derive(Clone, Copy, PartialEq)]
-enum ExecOption {
-    Keep,
-    Detached,
-    Nested,
-    Force,
-}
+const EXEC_FLAGS: [Flag; 7] = [FORCE, KEEP, DETACHED, NESTED, SESSION_NAME, COLOR, NOTE];
 
-/// Each of exec's options, by its flag: [`flags::expand`] has already made
-/// every short form long.
-const EXEC_OPTIONS: [(Flag, ExecOption); 4] = [
-    (KEEP, ExecOption::Keep),
-    (DETACHED, ExecOption::Detached),
-    (NESTED, ExecOption::Nested),
-    (FORCE, ExecOption::Force),
-];
+/// The options exec was given, each with its value when it takes one.
+struct ExecOptions(Vec<(Flag, Option<OsString>)>);
 
-impl ExecOption {
-    fn of(arg: &OsString) -> Option<Self> {
-        EXEC_OPTIONS
-            .iter()
-            .find(|(flag, _)| arg == flag.long)
-            .map(|(_, option)| *option)
-    }
-}
-
-/// exec's leading options, in any order, each at most once: a repeated
-/// option is the command. Any other flag before the command is a usage
-/// error; `--` ends the options, so a command can still start with `-`.
-fn exec_options(
-    args: &mut Peekable<vec::IntoIter<OsString>>,
-) -> Result<Vec<ExecOption>, UsageError> {
-    let mut options = Vec::new();
-    while let Some(arg) = args.peek() {
-        match ExecOption::of(arg) {
-            Some(option) if !options.contains(&option) => options.push(option),
-            None if is_flag(arg) => return Err(UsageError),
-            _ => break,
+impl ExecOptions {
+    /// exec's leading options, in any order, each once: [`flags::expand`]
+    /// has already made every short form long, refused any other flag before
+    /// the command, put `--` before a repeated one and found every value.
+    fn read(args: &mut Peekable<vec::IntoIter<OsString>>) -> Self {
+        let mut given = Vec::new();
+        while let Some(flag) = args.peek().and_then(exec_flag) {
+            args.next();
+            given.push((flag, flag.value.and_then(|_| args.next())));
         }
-        args.next();
+        Self(given)
     }
-    Ok(options)
+
+    fn has(&self, flag: Flag) -> bool {
+        self.0.iter().any(|(given, _)| *given == flag)
+    }
+
+    /// `--detached` implies `--keep`, so with both it is `--detached` alone.
+    fn start(&self) -> Start {
+        if self.has(DETACHED) {
+            Start::Detached
+        } else if self.has(KEEP) {
+            Start::Kept
+        } else {
+            Start::Ordinary
+        }
+    }
+
+    /// `--name`, `--color` and `--note`. A note's CR LF pairs become line
+    /// feeds, as the wire asks of every client.
+    fn annotations(&self) -> Result<Annotations, Invalid> {
+        let name = self.text(SESSION_NAME, Invalid::Name)?;
+        let color = self.text(COLOR, Invalid::Color)?;
+        let note = self.text(NOTE, Invalid::Note)?;
+        Annotations::given(name, color, note.map(|note| note.replace("\r\n", "\n")))
+    }
+
+    /// `flag`'s value, `invalid` when it is not Unicode.
+    fn text(&self, flag: Flag, invalid: Invalid) -> Result<Option<String>, Invalid> {
+        let given = self.0.iter().find(|(given, _)| *given == flag);
+        let value = given.and_then(|(_, value)| value.as_ref());
+        value
+            .map(|value| value.to_str().map(str::to_owned).ok_or(invalid))
+            .transpose()
+    }
+}
+
+fn exec_flag(arg: &OsString) -> Option<Flag> {
+    EXEC_FLAGS.into_iter().find(|flag| arg == flag.long)
 }
 
 /// A `-` and at least one character more, other than `--`: a lone `-` is a

@@ -6,6 +6,7 @@ use climon2_core::{
     monitor::{Edit, Link, MonitorArgs, Verb},
     selector::Selector,
     session::*,
+    wire::Annotations,
 };
 use std::ffi::{OsStr, OsString};
 
@@ -37,6 +38,7 @@ fn issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_erro
         start: Start::Ordinary,
         nested: NestedStart::Warned,
         command,
+        ..
     } = CliArgs::parse(args.map(OsString::from)).unwrap()
     else {
         panic!("exec")
@@ -50,6 +52,7 @@ fn issue29_exec_list_attach_and_kill_parse_exact_arguments_and_reject_usage_erro
         start: Start::Ordinary,
         nested: NestedStart::Warned,
         command: literal,
+        ..
     } = CliArgs::parse(["exec", "--", "-command", ""].map(OsString::from)).unwrap()
     else {
         panic!("exec")
@@ -108,6 +111,7 @@ fn exec_keep_and_detached_select_the_start_and_double_dash_keeps_them_literal() 
     let exec = |start, command: &str, args: &[&str]| CliArgs::Exec {
         start,
         nested: NestedStart::Warned,
+        annotations: Annotations::default(),
         command: CommandArgs {
             command: command.into(),
             args: args.iter().map(OsString::from).collect(),
@@ -704,6 +708,7 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
         CliArgs::Exec {
             start: Start::Ordinary,
             nested: NestedStart::Warned,
+            annotations: Annotations::default(),
             command: CommandArgs {
                 command: "--force".into(),
                 args: vec!["cmd".into()],
@@ -715,6 +720,7 @@ fn issue133_force_is_an_option_of_every_command_the_owner_check_can_refuse() {
     let deliberate = |start| CliArgs::Exec {
         start,
         nested: NestedStart::Deliberate,
+        annotations: Annotations::default(),
         command: CommandArgs {
             command: "cmd".into(),
             args: vec![],
@@ -801,7 +807,8 @@ fn issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_iden
 }
 
 /// Plan 1.17: the command's terminal identity replaces any inherited value and
-/// the client startup envelope never reaches the daemon or the command.
+/// neither the client startup envelope nor inherited starting annotations reach
+/// the daemon or the command.
 #[test]
 fn projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope() {
     let id = "550e8400-e29b-41d4-a716-446655440000".parse().unwrap();
@@ -818,6 +825,11 @@ fn projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope(
             ("COLORTERM", "second"),
             ("CLIMON2_CLIENT_STARTUP", "second"),
             ("CLIMON2_SESSION_TERMINAL", "1:2:3"),
+            // #600: another session's starting annotations.
+            (
+                "CLIMON2_SESSION_ANNOTATIONS",
+                r#"{"name":"outer","color":null,"note":null}"#,
+            ),
             ("TERM_PROGRAM", "kept"),
             ("Z", "2"),
         ]);
@@ -1025,6 +1037,7 @@ fn exec_nested_option_is_a_leading_option_beside_keep_and_detached() {
     let exec = |start, nested, command: &str, args: &[&str]| CliArgs::Exec {
         start,
         nested,
+        annotations: Annotations::default(),
         command: CommandArgs {
             command: command.into(),
             args: args.iter().map(OsString::from).collect(),
@@ -1074,7 +1087,10 @@ fn exec_nested_option_is_a_leading_option_beside_keep_and_detached() {
             assert_eq!(parse(&args).unwrap_err().exit_code(), 2, "{args:?}");
         }
     }
-    assert!(cli::help(Some("e")).contains("[-f] [-k] [-d] [-n] [--] <command>"));
+    assert!(
+        cli::help(Some("e"))
+            .contains("[-f] [-k] [-d] [-n] [-N <name>] [-c <color>] [-m <text>] [--] <command>")
+    );
 }
 
 /// #139: only a warned nested start shows anything: the warning, and for a

@@ -1,5 +1,8 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "exec/annotations.rs"]
+mod annotations;
+
 use climon2_core::{
     enclosing::{SessionTerminal, TERMINAL_VARIABLE},
     session::PROMPT,
@@ -464,7 +467,9 @@ fn named_terminal(report: &serde_json::Value) -> OsString {
 }
 
 /// #29/#36, plan 1.17: exact OS strings, cwd, whole inherited environment, a
-/// replaced TERM/COLORTERM identity and no client startup envelope.
+/// replaced TERM/COLORTERM identity and no client startup envelope. The
+/// session's own starting annotations (#600), and any inherited, reach neither
+/// its command nor a log.
 #[test]
 fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     let layout = Layout::new();
@@ -474,12 +479,13 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     command.env("TERM", "vt100");
     command.env("COLORTERM", "");
     command.env("CLIMON2_CLIENT_STARTUP", "inherited startup input");
+    command.env("CLIMON2_SESSION_ANNOTATIONS", "inherited annotations");
     command.env("SHELL", "");
     let report_path = layout.directory.path().join("runtime-report.json");
     command.env("FIXTURE_REPORT_PATH", &report_path);
     let release = layout.directory.path().join("release-report");
     command.env("FIXTURE_REPORT_RELEASE", &release);
-    command.args(["exec"]);
+    command.args(["exec", "--name", "named-by-its-user", "--note", "noted"]);
     command.arg(layout.fixture());
     command.args(["report", "", "--looks-like-option", "literal $ ; ' \""]);
     command.arg(&odd);
@@ -542,6 +548,8 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
         assert!(contents.contains(&format!("role={role}")));
         assert!(!contents.contains("SECRET_VALUE"));
         assert!(!contents.contains("looks-like-option"));
+        assert!(!contents.contains("named-by-its-user"));
+        assert!(!contents.contains("noted"));
     }
     let general = fs::read_dir(layout.home().join("logs/general"))
         .unwrap()
@@ -1168,7 +1176,7 @@ fn unconfirming_session(layout: &Layout) -> climon2_core::metadata::SessionMetad
     use climon2_core::{
         hello::{Lifecycle, SessionState, advertise_revision1},
         protocol::{HelloReply, PROTOCOL_VERSION, read_frame, write_frame},
-        wire::{Advertisement, FrameLimit, FrameLimits},
+        wire::{Advertisement, Annotations, FrameLimit, FrameLimits},
     };
     let home = climon2_platform::runtime::canonical_home(&layout.home()).unwrap();
     let id: climon2_core::SessionId = "12345678-1234-4234-8234-123456789abc".parse().unwrap();
@@ -1212,7 +1220,8 @@ fn unconfirming_session(layout: &Layout) -> climon2_core::metadata::SessionMetad
             let mut socket = socket.unwrap();
             if read_frame(&mut socket).is_ok() {
                 let state = SessionState::new(Lifecycle::Detached, 0, false).unwrap();
-                let hello = advertise_revision1(&reply, state, &revision1).unwrap();
+                let hello = advertise_revision1(&reply, state, &revision1, &Annotations::default())
+                    .unwrap();
                 let _ = write_frame(&mut socket, &hello);
             }
             held.push(socket);

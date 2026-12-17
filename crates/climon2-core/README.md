@@ -370,9 +370,10 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
 - `session::SessionEnvironment::for_session`: preserves inherited OS-string
   values except the replaced keys: the session's ID, depth and inherited
   depth, `TERM=xterm-256color` and `COLORTERM=truecolor` are always set, and
-  any inherited `CLIMON2_CLIENT_STARTUP` and `CLIMON2_SESSION_TERMINAL` are
-  dropped. The caller gives the enclosing session, if any, which makes the new
-  one nested. `depth` is nonzero; an increment beyond u32 returns
+  any inherited `CLIMON2_CLIENT_STARTUP`, `CLIMON2_SESSION_TERMINAL` and
+  `CLIMON2_SESSION_ANNOTATIONS` are dropped. The caller gives the enclosing
+  session, if any, which makes the new one nested. `depth` is nonzero; an
+  increment beyond u32 returns
   `DepthOverflow`. `nested_warning` contains exact stderr text without newline.
   `ordinal` handles English teen/century exceptions. `notice(start,
   nested)` is what exec shows before it starts the session (#139): `Quiet` at
