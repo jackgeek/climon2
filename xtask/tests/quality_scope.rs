@@ -5,8 +5,8 @@
 //! runs the Linux gate alone against the feature branch; a manual run on the
 //! feature branch runs every gate against main (owner decisions, 2026-11-27).
 //! A manual run on a Stack W ticket branch (`monitor-links/win-*`) runs the
-//! Linux gate and then, once it has passed, the Windows gate, both against
-//! the feature branch (owner decisions, 2026-11-28). The TUI redo feature's
+//! Linux and the Windows gate, both against the feature branch (owner
+//! decisions, 2026-11-28). The TUI redo feature's
 //! branches (`feature/monitor-ui-redo` and `monitor-ui-redo/*`, #845) are
 //! gated the same way, with no Windows exception (owner decision, 2026-12-11).
 #![cfg(unix)]
@@ -83,15 +83,8 @@ fn repo() -> Repo {
     }
 }
 
-/// The script's `sha`, `gates` and `windows_after_linux` outputs with `head`
-/// checked out.
-fn scope(
-    repo: &Repo,
-    head: &str,
-    event: &str,
-    branch: &str,
-    before: &str,
-) -> (String, String, String) {
+/// The script's `sha` and `gates` outputs with `head` checked out.
+fn scope(repo: &Repo, head: &str, event: &str, branch: &str, before: &str) -> (String, String) {
     let output = run_scope(repo, head, event, branch, before);
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
@@ -106,7 +99,7 @@ fn scope(
             .unwrap_or_else(|| panic!("no {key} in {stdout}"))
             .to_owned()
     };
-    (value("sha"), value("gates"), value("windows_after_linux"))
+    (value("sha"), value("gates"))
 }
 
 fn run_scope(
@@ -128,9 +121,9 @@ fn run_scope(
         .unwrap()
 }
 
-/// Outputs for a run whose gates run at once, or not at all.
-fn parallel(sha: &str, gates: &str) -> (String, String, String) {
-    (sha.to_owned(), gates.to_owned(), "false".to_owned())
+/// Outputs for a run that mutates `gates` against `sha`.
+fn outputs(sha: &str, gates: &str) -> (String, String) {
+    (sha.to_owned(), gates.to_owned())
 }
 
 #[test]
@@ -152,7 +145,7 @@ fn automatic_gates_use_the_whole_branch_and_only_request_relevant_machines() {
     ] {
         let head = commit(dir, path);
         let outcome = scope(&repo, &head, "push", "research/example", &before);
-        assert_eq!(outcome, parallel(&repo.main, gates), "{path}");
+        assert_eq!(outcome, outputs(&repo.main, gates), "{path}");
         before = head;
     }
 }
@@ -162,13 +155,13 @@ fn moving_the_registry_without_editing_shipped_source_needs_no_native_worker() {
     let repo = repo();
     let head = commit(repo.dir.path(), "xtask/src/native-sources.txt");
     let selected = scope(&repo, &head, "push", "ci/registry", &repo.ticket);
-    assert_eq!(selected, parallel(&repo.main, "linux"));
+    assert_eq!(selected, outputs(&repo.main, "linux"));
     let new_body = commit(
         repo.dir.path(),
         "crates/climon2-platform/src/new/windows.rs",
     );
     let selected = scope(&repo, &new_body, "push", "ci/registry", &head);
-    assert_eq!(selected, parallel(&repo.main, ALL));
+    assert_eq!(selected, outputs(&repo.main, ALL));
 }
 
 #[test]
@@ -182,7 +175,7 @@ fn a_push_to_the_features_branches_runs_no_gate() {
         (&repo.ticket, "monitor-ui-redo/win-850-annotations"),
         (&repo.feature, "feature/monitor-ui-redo"),
     ] {
-        let (_, gates, _) = scope(&repo, head, "push", branch, &repo.main);
+        let (_, gates) = scope(&repo, head, "push", branch, &repo.main);
         assert_eq!(gates, "", "{branch}");
     }
 }
@@ -197,11 +190,11 @@ fn a_manual_run_on_a_ticket_branch_runs_linux_against_the_feature_branch() {
         "monitor-links/489-link-crate",
         "",
     );
-    assert_eq!(outcome, parallel(&repo.feature, "linux"));
+    assert_eq!(outcome, outputs(&repo.feature, "linux"));
 }
 
 #[test]
-fn a_manual_run_on_a_stack_w_branch_runs_linux_then_windows_against_the_feature_branch() {
+fn a_manual_run_on_a_stack_w_branch_runs_linux_and_windows_against_the_feature_branch() {
     let repo = repo();
     let outcome = scope(
         &repo,
@@ -210,12 +203,7 @@ fn a_manual_run_on_a_stack_w_branch_runs_linux_then_windows_against_the_feature_
         "monitor-links/win-544-windows-ci",
         "",
     );
-    let expected = (
-        repo.feature.clone(),
-        "linux,windows".to_owned(),
-        "true".to_owned(),
-    );
-    assert_eq!(outcome, expected);
+    assert_eq!(outcome, outputs(&repo.feature, "linux,windows"));
 }
 
 #[test]
@@ -228,7 +216,7 @@ fn a_manual_run_on_the_feature_branch_runs_every_gate_against_main() {
         "feature/monitor-links",
         "",
     );
-    assert_eq!(outcome, parallel(&repo.main, ALL));
+    assert_eq!(outcome, outputs(&repo.main, ALL));
 }
 
 #[test]
@@ -240,7 +228,7 @@ fn a_manual_run_on_a_tui_redo_ticket_branch_runs_linux_against_its_feature_branc
         "monitor-ui-redo/win-850-annotations",
     ] {
         let outcome = scope(&repo, &repo.ticket, "workflow_dispatch", branch, "");
-        assert_eq!(outcome, parallel(&repo.feature, "linux"), "{branch}");
+        assert_eq!(outcome, outputs(&repo.feature, "linux"), "{branch}");
     }
 }
 
@@ -254,7 +242,7 @@ fn a_manual_run_on_the_tui_redo_feature_branch_runs_every_gate_against_main() {
         "feature/monitor-ui-redo",
         "",
     );
-    assert_eq!(outcome, parallel(&repo.main, ALL));
+    assert_eq!(outcome, outputs(&repo.main, ALL));
 }
 
 #[test]
@@ -273,7 +261,7 @@ fn other_branches_select_against_main_and_manual_runs_allow_every_gate() {
         ] {
             let outcome = scope(&repo, &repo.ticket, event, branch, &repo.feature);
             let gates = if event == "push" { "linux" } else { ALL };
-            assert_eq!(outcome, parallel(&repo.main, gates), "{event} {branch}");
+            assert_eq!(outcome, outputs(&repo.main, gates), "{event} {branch}");
         }
     }
 }
@@ -282,11 +270,11 @@ fn other_branches_select_against_main_and_manual_runs_allow_every_gate() {
 fn main_selects_against_the_commit_before_the_push() {
     let repo = repo();
     let outcome = scope(&repo, &repo.main, "push", "main", &repo.first);
-    assert_eq!(outcome, parallel(&repo.first, "linux"));
+    assert_eq!(outcome, outputs(&repo.first, "linux"));
     // A push that created the branch, or a manual run, names no commit before it.
     for before in ["", "0000000000000000000000000000000000000000"] {
         let outcome = scope(&repo, &repo.main, "push", "main", before);
-        assert_eq!(outcome, parallel(&repo.first, "linux"), "{before:?}");
+        assert_eq!(outcome, outputs(&repo.first, "linux"), "{before:?}");
     }
 }
 
@@ -310,6 +298,6 @@ fn stale_branches_require_an_explicit_run_with_the_original_merge_base() {
     }
     assert_eq!(
         scope(&repo, &repo.ticket, "workflow_dispatch", "fix/topic", ""),
-        parallel(&repo.main, ALL)
+        outputs(&repo.main, ALL)
     );
 }

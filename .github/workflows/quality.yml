@@ -1,7 +1,7 @@
 name: Quality
 
 # CRAP and mutation on the owner's own machines (docs/for-humans/quality-runners.md),
-# one platform each, in parallel:
+# one platform each:
 #
 #   Linux shared and Linux-only source   self-hosted, Linux,   X64, climon2-quality
 #   Windows-only source                  self-hosted, Windows, X64, climon2-quality
@@ -12,11 +12,13 @@ name: Quality
 # here. They run on push instead, which only people with write access can do, and
 # GitHub shows each result on the pull request whose head is that commit.
 #
+# The Linux and Windows gates share one PC, so a run's Windows gate starts only
+# once its Linux gate has passed, and not at all when that failed (owner
+# decision, 2026-12-17, #1262). The macOS gate waits for neither.
+#
 # The base job asks tools/quality-scope.sh which gates a run has. A push to one
 # of the monitor links or TUI redo feature's branches has none; a manual run
-# there gates a stack of ticket branches from its top (#488, #845). On a Stack W top that is the
-# Linux gate and then the Windows gate, which the windows-after-linux job runs
-# once the Linux gate has passed, never at once (#544).
+# there gates a stack of ticket branches from its top (#488, #845).
 #
 # A job runs only while its platform is listed in the repository variable
 # CLIMON2_OWN_RUNNERS (for example "linux,windows,macos"), so a push never waits
@@ -54,14 +56,12 @@ jobs:
     outputs:
       sha: ${{ steps.base.outputs.sha }}
       gates: ${{ steps.base.outputs.gates }}
-      windows_after_linux: ${{ steps.base.outputs.windows_after_linux }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # Which gates this run has, the commit they mutate against, and whether
-      # the Windows gate waits for the Linux one. A push to one of the monitor
-      # links feature's branches has none (#488).
+      # Which gates this run has and the commit they mutate against. A push to
+      # one of the monitor links feature's branches has none (#488).
       - id: base
         env:
           EVENT: ${{ github.event_name }}
@@ -159,16 +159,20 @@ jobs:
         continue-on-error: true
         run: cargo xtask clear-test-tmp
 
+  # Waits for the Linux gate, which shares its PC (#1262). A Linux gate that
+  # failed or was cancelled leaves this one skipped, which merge readiness never
+  # takes for a pass. `skipped` is a run that has no Linux gate to wait for: the
+  # Linux job's other conditions are this job's too.
   windows:
     name: Windows-only CRAP and mutation / own hardware
-    needs: [base, prior]
+    needs: [base, prior, linux]
     if: >-
       !cancelled()
       && needs.base.result == 'success'
       && contains(needs.base.outputs.gates, 'windows')
       && contains(vars.CLIMON2_OWN_RUNNERS, 'windows')
       && needs.prior.outputs.run == ''
-      && needs.base.outputs.windows_after_linux != 'true'
+      && (needs.linux.result == 'success' || needs.linux.result == 'skipped')
     runs-on: [self-hosted, Windows, X64, climon2-quality]
     # The longest passing Windows gate took 68 min (2026-11-23) (#401).
     timeout-minutes: 120
@@ -178,13 +182,12 @@ jobs:
     # The runner's .env supplies CLIMON2_QUALITY_PYTHON, CLIMON2_TEST_CONPTY_CACHE
     # and the second account the cross-account test logs on as
     # (CLIMON2_SECOND_ACCOUNT, CLIMON2_SECOND_ACCOUNT_PASSWORD).
-    # windows-after-linux runs the same settings and steps.
-    env: &windows-gate-env
+    env:
       CLIMON2_MUTATION_BASE: ${{ needs.base.outputs.sha }}
-      # Shares the owner's PC with the Linux gate. Two from 2026-11-23, when the
-      # VM had 16 GB and three workers ran it critically low. It has 30 GB now:
-      # eight left 18 GB free and took the gate from 21 to 19 minutes
-      # (2026-12-02, docs/for-humans/quality-runners.md).
+      # Shares the owner's PC with other branches' Linux gates. Two from
+      # 2026-11-23, when the VM had 16 GB and three workers ran it critically
+      # low. It has 30 GB now: eight left 18 GB free and took the gate from 21
+      # to 19 minutes (2026-12-02, docs/for-humans/quality-runners.md).
       CLIMON2_NATIVE_MUTATION_WORKERS: "8"
       # Each worker's Cargo gets 4 build jobs and 4 test threads.
       CLIMON2_MUTATION_WORKER_JOBS: "4"
@@ -193,7 +196,7 @@ jobs:
       # miss their deadlines (owner decision, 2026-11-23).
       CARGO_BUILD_JOBS: "4"
       RUST_TEST_THREADS: "4"
-    steps: &windows-gate-steps
+    steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -228,29 +231,6 @@ jobs:
         if: always()
         continue-on-error: true
         run: cargo xtask clear-test-tmp
-
-  # The Windows gate on a Stack W top (#544; owner decisions, 2026-11-28): it
-  # starts only once the Linux gate has passed, so the two never share the PC
-  # at once and a failed Linux gate costs no Windows run. Otherwise as the
-  # windows job.
-  windows-after-linux:
-    name: Windows-only CRAP and mutation after Linux / own hardware
-    needs: [base, prior, linux]
-    if: >-
-      !cancelled()
-      && needs.base.result == 'success'
-      && contains(needs.base.outputs.gates, 'windows')
-      && contains(vars.CLIMON2_OWN_RUNNERS, 'windows')
-      && needs.prior.outputs.run == ''
-      && needs.base.outputs.windows_after_linux == 'true'
-      && needs.linux.result == 'success'
-    runs-on: [self-hosted, Windows, X64, climon2-quality]
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
-    env: *windows-gate-env
-    steps: *windows-gate-steps
 
   macos:
     name: macOS-only CRAP and mutation / own hardware
