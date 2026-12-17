@@ -20,6 +20,7 @@ use climon2_platform::process;
 use std::{
     collections::BTreeSet,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread,
 };
 
 /// Names a session stream's client across the relay's connections: its
@@ -31,7 +32,7 @@ pub(crate) type Key = (u64, u32);
 const READ_BYTES: u64 = 16_384;
 
 /// Why a stream's client is not admitted.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Unadmitted {
     /// Admission cannot reserve what it needs now: why.
     Short(String),
@@ -77,6 +78,20 @@ impl Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         self.admitting.state().connections -= 1;
+    }
+}
+
+/// A release while it loads. If the load panics, what was reserved for it
+/// is freed, unless another link has loaded the release meanwhile.
+struct Loading<'a>(&'a Admitting, &'a VersionName);
+
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        let Self(admitting, version) = *self;
+        if thread::panicking() && !admitting.qualified(version) {
+            let holder = Holder::Release(version.clone());
+            admitting.state().ledger.free(&holder);
+        }
     }
 }
 
@@ -141,7 +156,8 @@ impl Admitting {
     /// reservation is held, and qualified once its reservation is raised to
     /// what its requirements need. A release already qualified is only
     /// loaded. A refused load whose handle was never opened frees its
-    /// reservation; any other keeps it, as the handle stays.
+    /// reservation; any other keeps it, as the handle stays. A load that
+    /// panics frees it too ([`Loading`]).
     pub(crate) fn release(
         &self,
         version: &VersionName,
@@ -149,7 +165,10 @@ impl Admitting {
     ) -> Result<Loaded, Unadmitted> {
         let holder = Holder::Release(version.clone());
         self.configured(version, &holder)?;
-        let loaded = load().map_err(|refusal| {
+        let loading = Loading(self, version);
+        let loaded = load();
+        drop(loading);
+        let loaded = loaded.map_err(|refusal| {
             if !refusal.opened() {
                 self.state().ledger.free(&holder);
             }
@@ -161,10 +180,16 @@ impl Admitting {
         Ok(loaded)
     }
 
+    /// Whether `version`'s release has been loaded and its qualified
+    /// reservation is held: its next load only shares it.
+    pub(crate) fn qualified(&self, version: &VersionName) -> bool {
+        self.state().qualified.contains(version)
+    }
+
     /// Reserves `version`'s configured release reservation, as `holder`,
     /// unless its qualified one is held already.
     fn configured(&self, version: &VersionName, holder: &Holder<Key>) -> Result<(), Unadmitted> {
-        if self.state().qualified.contains(version) {
+        if self.qualified(version) {
             return Ok(());
         }
         self.hold(&[(holder.clone(), admission::configured(&self.settings))])
@@ -202,6 +227,7 @@ mod tests {
     use super::*;
     use climon2_core::config::RelayLimits;
     use climon2_platform::library::{Failure, Functions};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
 
     const MIB: u64 = 1 << 20;
 
@@ -374,6 +400,50 @@ mod tests {
             matches!(next.err(), Some(Unadmitted::Short(_))),
             "2.6.0 holds its own"
         );
+    }
+
+    /// LIM-09 (pure, #740): a release whose load panicked frees its
+    /// reservation, unless another link has loaded it meanwhile.
+    #[test]
+    fn lim_09_a_release_whose_load_panicked_frees_its_reservation() {
+        let panics = |admitting: &Admitting, meanwhile: &dyn Fn()| {
+            let load = || {
+                meanwhile();
+                panic!("a load that panics")
+            };
+            let release = || admitting.release(&version("2.4.0"), load);
+            assert!(catch_unwind(AssertUnwindSafe(release)).is_err());
+        };
+        let freed = admitting(RELEASE);
+        panics(&freed, &|| ());
+        let next = freed.release(&version("2.5.0"), || loaded(requirements()));
+        assert!(next.is_ok(), "2.4.0 holds nothing");
+
+        let kept = admitting(RELEASE);
+        panics(&kept, &|| {
+            let other = kept.release(&version("2.4.0"), || loaded(requirements()));
+            assert!(other.is_ok());
+        });
+        let next = kept.release(&version("2.5.0"), || loaded(requirements()));
+        assert!(
+            matches!(next.err(), Some(Unadmitted::Short(_))),
+            "2.4.0 is loaded and holds its own"
+        );
+    }
+
+    /// A thread that panicked while it held the admission's lock stops no
+    /// other from using it.
+    #[test]
+    fn a_panic_under_the_lock_leaves_admission_usable() {
+        let admitting = admitting(RELEASE);
+        let panics = || {
+            let _state = admitting.state();
+            panic!("under the lock")
+        };
+        assert!(catch_unwind(AssertUnwindSafe(panics)).is_err());
+        assert!(admitting.state.is_poisoned());
+        let release = admitting.release(&version("2.4.0"), || loaded(requirements()));
+        assert!(release.is_ok());
     }
 
     /// LIM-09 (pure): a qualified release is never reserved below its

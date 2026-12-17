@@ -6,7 +6,7 @@ mod samples;
 mod support;
 mod wire;
 
-use climon2_link::{Ended, HubStream, Input, Link, Time};
+use climon2_link::{Ended, HubStream, Input, Lapse, Link, Time};
 use samples::{LATER, from_hub, linked_hub, linked_relay, relay_streaming};
 use std::time::Duration;
 use support::Harness;
@@ -181,4 +181,83 @@ fn loss_01_a_hub_monitor_says_how_long_it_had_heard_nothing() {
     let (mut hub, _stand_in) = linked_hub();
     step(&mut hub, 7 * SECOND, Input::Tick);
     assert_eq!(hub.quiet(), Some(6 * SECOND));
+}
+
+/// #740: an end whose caller steps it late sends its keepalive late, and
+/// says so once, with how long it had sent nothing. The relay sent its
+/// Hello at 1 second: a keepalive less than a second late is not worth a
+/// record, and one a second late is.
+#[test]
+fn a_keepalive_a_second_late_is_told_once_with_the_time_nothing_was_sent() {
+    for (stepped, told) in [
+        (7 * SECOND - NANOSECOND, vec![]),
+        (7 * SECOND, vec![Lapse::Sent(6 * SECOND)]),
+    ] {
+        let (mut relay, mut stand_in) = linked_relay();
+        let late = step(&mut relay, stepped, Input::Tick);
+        assert_eq!(stand_in.open(&late.bytes), [KEEPALIVE]);
+        assert_eq!(relay.lapses(), told);
+        step(&mut relay, stepped, Input::Tick);
+        assert_eq!(relay.lapses(), [], "told once");
+    }
+}
+
+/// #740: an end that hears nothing for much longer than the keepalive
+/// interval says so once the next unit comes, with the whole gap: not
+/// while the quiet lasts, however often it is stepped, and not for a quiet
+/// shorter than 7.5 seconds. The hub monitor heard the stand-in's Hello at
+/// 1 second, and sends its own keepalives in time throughout.
+#[test]
+fn a_long_quiet_is_told_once_when_the_next_unit_comes() {
+    let quiet = Duration::from_millis(7500);
+    for (gap, told) in [
+        (quiet - NANOSECOND, vec![]),
+        (quiet, vec![Lapse::Heard(quiet)]),
+        (10 * SECOND, vec![Lapse::Heard(10 * SECOND)]),
+    ] {
+        let (mut hub, mut stand_in) = linked_hub();
+        for ticked in [5 * SECOND, 6 * SECOND] {
+            step(&mut hub, ticked, Input::Tick);
+        }
+        let comes = SECOND + gap;
+        step(&mut hub, comes - NANOSECOND, Input::Tick);
+        assert_eq!(hub.lapses(), [], "the quiet goes on");
+        for expected in [told, vec![]] {
+            let keepalive = stand_in.unit(0, 0, &[]);
+            step(&mut hub, comes, Input::Bytes(&keepalive));
+            assert_eq!(hub.lapses(), expected, "after {gap:?}");
+        }
+    }
+}
+
+/// #740: a link that ends while it is quiet tells the quiet so far: one
+/// lost to silence, and one whose byte stream closes after both ways were
+/// silent for too long.
+#[test]
+fn a_link_that_ends_tells_the_silence_it_ended_in() {
+    let (mut relay, _) = linked_relay();
+    for at in [6 * SECOND, 11 * SECOND, 16 * SECOND] {
+        step(&mut relay, at, Input::Tick);
+    }
+    assert_eq!(*relay.link(), Link::Ended(Ended::Lost));
+    assert_eq!(relay.lapses(), [Lapse::Heard(15 * SECOND)]);
+
+    let (mut relay, _) = linked_relay();
+    step(&mut relay, 11 * SECOND, Input::Closed);
+    let both = [Lapse::Sent(10 * SECOND), Lapse::Heard(10 * SECOND)];
+    assert_eq!(relay.lapses(), both);
+}
+
+/// #740: an idle link whose ends step at their deadlines tells nothing, nor
+/// does a link before it is established, however long that takes.
+#[test]
+fn a_healthy_link_tells_no_silence() {
+    let (hub, relay) = paired();
+    let mut harness = Harness::new(hub, relay);
+    harness.advance(20 * SECOND);
+    harness.run();
+    harness.advance(600 * SECOND);
+    assert!(matches!(harness.hub.link(), Link::Established(_)));
+    assert_eq!(harness.hub.lapses(), []);
+    assert_eq!(harness.relay.lapses(), []);
 }

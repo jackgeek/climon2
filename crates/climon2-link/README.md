@@ -335,6 +335,8 @@ that chose a revision for a link connection, to the
 - `quiet()` gives how long an established link had heard no unit at its
   last step, and nothing while it is not established. Only a test build's
   hook reads it, to say when the link last heard a unit (#807).
+- `lapses()` takes the silences that were too long and have ended since the
+  last call, described [below](#keepalive-and-a-lost-link).
 
 Every framing, Hello or Close rule broken is a protocol violation: the end
 sends Close with "protocol violation" and closes. A unit that does not
@@ -450,6 +452,17 @@ stream at once and sends nothing more, not even Close. Every unit that
 decrypts resets that time, so a long record that arrives slowly keeps the
 link; bytes that have not formed a whole unit do not. Each output names the
 earlier of the two moments as its deadline, unless it has units queued.
+
+A caller whose thread is busy elsewhere steps its end late, and its
+keepalive goes out late (#740). An end tells its caller of each silence that
+was longer than keepalives allow, once, when it ends, through `lapses()`:
+`Lapse::Sent` when it had sent nothing for 6 seconds or more, and
+`Lapse::Heard` when it had heard nothing for 7.5 seconds or more. A link
+that ends ends its silences. The caller's thread tells a `Doing` each time it
+turns to something else, and `Noted` does so for sending, waiting and
+stepping. `Doing::lapsed` then words the caller's log record: which silence,
+how long, and the slowest thing the thread did meanwhile that took a second
+or more, or "nothing slow" when the silence was not this thread's doing.
 
 ## Violations
 
@@ -641,6 +654,7 @@ curve arithmetic made them take half a minute.
 | LIM-10, the Link-layer parts: credit counts the bytes of Event records and nothing else, the relay holds no Event past its credit, and advertisement never waits for it | `tests/credit.rs`: the `lim_10_` tests |
 | LIM-12, the Link-layer parts: a per-stream breach ends only that stream; an oversized unit, a record past the ceiling, an advertisement flood and too many unprocessed stream-0 records close the link with "protocol violation" | `tests/violations.rs`: the `lim_12_` tests |
 | LOSS-01: a keepalive after 5 seconds of sending nothing, a lost link after 15 seconds of receiving no unit, each unit resetting that time and unauthenticated bytes not, with the time supplied | `tests/liveness.rs`: the `loss_01_` tests |
+| LOSS-01: each silence longer than keepalives allow told once, with its length, and what the thread did meanwhile | `tests/liveness.rs`: `a_keepalive_a_second_late_is_told_once_with_the_time_nothing_was_sent`, `a_long_quiet_is_told_once_when_the_next_unit_comes`, `a_link_that_ends_tells_the_silence_it_ended_in`, `a_healthy_link_tells_no_silence`; the tests of `src/doing.rs` |
 | SEC-08: climon2's frozen vectors for the hybrid handshake, computed by an independent reference, and the frozen vector binding the opening exchange into the handshake | `src/noise.rs`: `sec_08_the_handshake_gives_the_module_level_frozen_vector`, `sec_08_both_ends_finish_with_the_vectors_handshake_hash`; `tests/handshake.rs`: `sec_08_a_link_connection_gives_climon2s_frozen_bytes`, `sec_08_a_bad_encapsulation_key_ends_the_connection_with_no_reply`, `sec_08_an_altered_ciphertext_fails_the_dial_on_the_payloads_tag`; `tests/ml_kem_acvp.rs`: the `sec_08_` tests, `ml-kem` against NIST's ML-KEM-768 cases; `crates/climon2-link-peers/tests/handshake_vectors.rs`: the `sec_08_` tests, the peers' handshake against the same vectors |
 | SEC-08, for pairing: the published CPace vectors and climon2's frozen key schedule and pairing connection | `src/pairing/cpace.rs` and `src/pairing/keys.rs`: the `sec_08_` tests; `tests/pairing_vectors.rs` |
 | REV-07: every protocol transcript of every published link revision, replayed to each end, which reproduces its recorded bytes exactly | `tests/transcripts.rs`: the `rev_07_` tests; `tests/handshake.rs` and `tests/pairing_vectors.rs`: the `rev_07_` tests, which check the transcripts hold the frozen vectors' bytes |

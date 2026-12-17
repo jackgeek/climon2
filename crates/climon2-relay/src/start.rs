@@ -280,7 +280,10 @@ fn embedding(home: &HomeLayout, config: &RelayConfig) -> io::Result<Embedding> {
     let limits = &config.limits;
     let library = limits.library();
     Ok(Embedding {
-        load: executables.clone().map_or_else(uninstalled, load::loader),
+        load: executables
+            .clone()
+            .map_or_else(uninstalled, load::loader)
+            .into(),
         executables,
         home: home.clone(),
         runtime: runtime.path().to_owned(),

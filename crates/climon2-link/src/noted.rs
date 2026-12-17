@@ -4,11 +4,12 @@
 //! ends its link as lost too. [`Noted`] carries a [`Carrier`] and keeps the
 //! first failure of its byte stream, so an end that logs a lost link can
 //! say which it was: the other end closed the connection, the system
-//! failed it, or the connection held and the link code ended it.
+//! failed it, or the connection held and the link code ended it. It also
+//! tells the thread's [`Doing`] when [`drive`] sends, waits and steps.
 //!
 //! [`drive`]: crate::drive
 
-use crate::{Carrier, Time};
+use crate::{Carrier, Doing, Time};
 use std::{io, time::Duration};
 
 /// Why a link with no failure of its byte stream was lost.
@@ -20,14 +21,16 @@ pub const CLOSED: &str = "the other end closed the connection";
 /// A carrier, and the first failure of its byte stream.
 pub struct Noted<'a, C: Carrier> {
     carrier: &'a mut C,
+    doing: &'a Doing<'a>,
     failure: Option<String>,
 }
 
 impl<'a, C: Carrier> Noted<'a, C> {
-    /// `carrier`, with no failure yet.
-    pub fn new(carrier: &'a mut C) -> Self {
+    /// `carrier`, with no failure yet, driven by the thread of `doing`.
+    pub fn new(carrier: &'a mut C, doing: &'a Doing<'a>) -> Self {
         Self {
             carrier,
+            doing,
             failure: None,
         }
     }
@@ -48,10 +51,12 @@ impl<'a, C: Carrier> Noted<'a, C> {
 
 impl<C: Carrier> Carrier for Noted<'_, C> {
     fn now(&mut self) -> Time {
+        self.doing.turn("stepping the link");
         self.carrier.now()
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.doing.turn("sending");
         let sent = self.carrier.send(bytes);
         if let Err(error) = &sent {
             self.failed(|| format!("sending failed: {error}"));
@@ -60,6 +65,7 @@ impl<C: Carrier> Carrier for Noted<'_, C> {
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
+        self.doing.turn("waiting for bytes");
         let received = self.carrier.receive(buffer, wait);
         match &received {
             Ok(0) => self.failed(|| CLOSED.to_owned()),
@@ -75,7 +81,8 @@ impl<C: Carrier> Carrier for Noted<'_, C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::VecDeque;
+    use crate::Lapse;
+    use std::{cell::Cell, collections::VecDeque};
 
     /// A carrier that gives each send and receive the outcome queued for
     /// it, and counts the bytes it was given.
@@ -104,6 +111,11 @@ mod tests {
         }
     }
 
+    /// A clock standing still.
+    fn clock() -> Time {
+        Time::since_start(Duration::from_secs(7))
+    }
+
     fn error(kind: io::ErrorKind, text: &str) -> io::Error {
         io::Error::new(kind, text)
     }
@@ -117,7 +129,8 @@ mod tests {
             receives: VecDeque::from([Ok(3), Err(error(io::ErrorKind::TimedOut, "late"))]),
             ..Scripted::default()
         };
-        let mut noted = Noted::new(&mut scripted);
+        let doing = Doing::new(&clock, "nothing yet");
+        let mut noted = Noted::new(&mut scripted, &doing);
         let mut buffer = [0; 4];
 
         assert_eq!(noted.now(), Time::since_start(Duration::from_secs(7)));
@@ -146,7 +159,8 @@ mod tests {
             receives: VecDeque::from([Ok(1), Err(error(io::ErrorKind::TimedOut, "late"))]),
             ..Scripted::default()
         };
-        let mut noted = Noted::new(&mut scripted);
+        let doing = Doing::new(&clock, "nothing yet");
+        let mut noted = Noted::new(&mut scripted, &doing);
         assert_eq!(noted.cause(), UNFAILED);
         let mut buffer = [0; 4];
 
@@ -166,7 +180,8 @@ mod tests {
             receives: receives.into(),
             ..Scripted::default()
         };
-        let mut noted = Noted::new(&mut scripted);
+        let doing = Doing::new(&clock, "nothing yet");
+        let mut noted = Noted::new(&mut scripted, &doing);
         let mut buffer = [0; 4];
         for _ in 0..sending {
             let _ = noted.send(b"a");
@@ -191,5 +206,66 @@ mod tests {
             cause(vec![Err(reset())], vec![Ok(0)]),
             "sending failed: reset by peer"
         );
+    }
+
+    /// A carrier each of whose calls takes as long as the test says.
+    struct Slow<'a> {
+        at: &'a Cell<Duration>,
+        step: Duration,
+        send: Duration,
+        receive: Duration,
+    }
+
+    impl Slow<'_> {
+        fn take(&self, time: Duration) {
+            self.at.set(self.at.get() + time);
+        }
+    }
+
+    impl Carrier for Slow<'_> {
+        fn now(&mut self) -> Time {
+            self.take(self.step);
+            Time::since_start(self.at.get())
+        }
+
+        fn send(&mut self, _: &[u8]) -> io::Result<()> {
+            self.take(self.send);
+            Ok(())
+        }
+
+        fn receive(&mut self, _: &mut [u8], _: Option<Duration>) -> io::Result<usize> {
+            self.take(self.receive);
+            Ok(1)
+        }
+    }
+
+    /// What the record of a lapse says the thread did, after it stepped,
+    /// sent and received once, each for so many seconds.
+    fn did(step: u64, send: u64, receive: u64) -> (&'static str, u64) {
+        let at = Cell::new(Duration::ZERO);
+        let clock = || Time::since_start(at.get());
+        let doing = Doing::new(&clock, "nothing yet");
+        let mut slow = Slow {
+            at: &at,
+            step: Duration::from_secs(step),
+            send: Duration::from_secs(send),
+            receive: Duration::from_secs(receive),
+        };
+        let mut noted = Noted::new(&mut slow, &doing);
+        noted.now();
+        noted.send(b"a").unwrap();
+        noted.receive(&mut [0], None).unwrap();
+        doing.turn("logging");
+        let lapsed = doing.lapsed(Lapse::Heard(Duration::from_secs(60)));
+        (lapsed.doing, lapsed.took_ms)
+    }
+
+    /// #740: the thread is said to step the link, to send or to wait for
+    /// bytes while it does.
+    #[test]
+    fn a_noted_carrier_says_what_the_thread_does() {
+        assert_eq!(did(3, 1, 1), ("stepping the link", 3000));
+        assert_eq!(did(1, 3, 1), ("sending", 3000));
+        assert_eq!(did(1, 1, 3), ("waiting for bytes", 3000));
     }
 }
