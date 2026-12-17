@@ -99,6 +99,8 @@ editor in Settings: `sec:keyrow` opens its tab, `kr:<key>` taps a key,
 `kract:left|right|out|in|reset` presses a button, `drag:<key>><key>` drags one
 key onto another, `see:<id>` scrolls to an element, and `<body data-row>` holds
 the row's order.
+`wheel:<deltaY>` turns the mouse wheel over an open list, and
+`<body data-hi>` names the highlighted row.
 
 ## The key row's editor
 
