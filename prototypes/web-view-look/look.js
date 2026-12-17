@@ -193,8 +193,12 @@ document.addEventListener('focusin',()=>document.body.classList.toggle('chromefo
 document.addEventListener('focusout',()=>setTimeout(()=>document.body.classList.toggle('chromefocus',inChrome(document.activeElement))));
 // owner, 2026-12-17: the phone layout cannot be pinched to zoom: the zoomed page hung off the screen. An iPhone ignores
 // user-scalable=no, so the pinch gesture itself is refused, with touch-action in the style sheet for the browsers that honour it.
-for(const g of ['gesturestart','gesturechange','gestureend'])document.addEventListener(g,e=>{if(!isWide())e.preventDefault()},{passive:false});
-document.addEventListener('touchmove',e=>{if(!isWide()&&e.touches.length>1)e.preventDefault()},{passive:false});
+// owner, 2026-12-17: whether a phone can be pinched to zoom is a config.toml setting, off unless set (its name is for the
+// configuration ticket). The prototype stands in for it with ?zoom=on.
+const ZOOM=Q.get('zoom')=='on';document.body.classList.toggle('zoomok',ZOOM);
+if(ZOOM)document.querySelector('meta[name=viewport]').content='width=device-width, initial-scale=1, interactive-widget=resizes-content';
+for(const g of ['gesturestart','gesturechange','gestureend'])document.addEventListener(g,e=>{if(!ZOOM&&!isWide())e.preventDefault()},{passive:false});
+document.addEventListener('touchmove',e=>{if(!ZOOM&&!isWide()&&e.touches.length>1)e.preventDefault()},{passive:false});
 document.addEventListener('paste',e=>{if(st.ov||e.target!=document.body&&e.target!=cap)return;const t=e.clipboardData.getData('text');if(t){e.preventDefault();sendBytes(t.replace(/\n/g,'\r'))}});
 
 // ---------------------------------------------------------------- commands

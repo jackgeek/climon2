@@ -69,6 +69,13 @@ the screen shown on every load. The sidebar is headed with the plain text
 `c2`. Add `?nosplash` to skip the load screen, and `?hl=0` to `3` to try the
 other highlights for the wide lists (1, a blue fill, is the default).
 
+## Zoom on a phone
+
+The phone layout cannot be pinched or double-tapped to zoom, and does not zoom
+in when a field takes the focus. Whether it can is to be a `config.toml`
+setting, off unless set; its name is for the configuration ticket. Add
+`?zoom=on` to try the layout with zoom allowed.
+
 ## Icons and look
 
 The icons are Fluent UI System Icons (Microsoft, MIT licence). `icons.js` holds

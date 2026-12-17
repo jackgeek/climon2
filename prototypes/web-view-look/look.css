@@ -553,6 +553,7 @@ body.wide.chromefocus .termwrap:after{content:"Keys go to the panel · Esc retur
 
 /* owner, 2026-12-17: no pinch or double-tap zoom in the phone layout, and no zoom when a field takes the focus: an iPhone
    zooms in on a field whose text is under 16px, which pushed the Compose and Copy sheets off the screen */
-body.phone{touch-action:pan-x pan-y}
+body.phone:not(.zoomok){touch-action:pan-x pan-y}
+body.phone.zoomok textarea{font-size:16px}   /* with zoom allowed, no field is small enough to make an iPhone zoom in by itself */
 body.phone input:not([type=checkbox]),body.phone select,body.phone textarea:not([readonly]),#cap{font-size:16px}
 body.phone .ov textarea.fill:not([readonly]){font-size:16px;line-height:1.4}
