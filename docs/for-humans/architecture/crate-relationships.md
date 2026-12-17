@@ -111,7 +111,7 @@ flowchart TB
 
 | Crate | Purpose |
 | --- | --- |
-| `climon2-web` | Planned. The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs: it serves the web view to browsers over HTTP and WebSocket and invokes the same actions. |
+| `climon2-web` | Planned. The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs: it serves the web view to browsers over HTTP and WebSocket and invokes the same actions. It also holds the page itself, written in TypeScript and compiled into the executable. |
 | `climon2-relay`, `climon2-monitor`, `climon2-link`, `climon2-embed`, `climon2-discovery`, `climon2-platform`, `climon2-core`, `climon2-vt` | Exist today; described under the first diagram. |
 
 The plan keeps Ratatui in `climon2-monitor-tui` and `climon2-relay` only, and
@@ -121,6 +121,12 @@ re-exports its read-only views; both hold for the crates built so far.
 it forwards terminal bytes for the browser to interpret and keeps no model of
 its own ([ADR 0012](../../adr/0012-browser-as-disposable-renderer.md)).
 The edges to `core` and `platform` are expected, not yet fixed.
+
+Building `climon2-web` will need Bun, which bundles the page
+([ADR 0021](../../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
+Its browser tests will need Node and Playwright, which no crate depends on
+and no release holds
+([web monitor acceptance criteria](../behaviour/web-monitor/README.md)).
 
 ## Development and test-only crates
 

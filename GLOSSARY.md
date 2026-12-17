@@ -532,6 +532,22 @@ _Avoid_: Mock plugin, fake plugin, malicious plugin
 A clearly labelled, test-only program that takes the name of the command-line tool a transport plugin drives, plays one scripted run of it and records how it was called and stopped; it is never shipped.
 _Avoid_: Mock provider, fake tailscale, stub
 
+**Browser stand-in**:
+A clearly labelled, test-only program that speaks a web monitor's protocol as a browser would, exact or carrying one deliberate defect, and is never shipped; it stands for every visitor and every faulty or hostile client.
+_Avoid_: Mock browser, fake client, headless browser
+
+**Transport stand-in**:
+A clearly labelled, test-only HTTPS front on the same machine that gives a web monitor a public address and can drop, stall or alter what it carries; it is never shipped.
+_Avoid_: Fake tunnel, mock ngrok, reverse proxy
+
+**Push service stand-in**:
+A clearly labelled, test-only program that receives a web monitor's notifications, decrypts them with its own code and answers as a push service may; it is never shipped.
+_Avoid_: Mock push server, fake FCM
+
+**Impostor stand-in**:
+A clearly labelled, test-only program that answers at a web monitor's address while the web monitor is stopped, and serves the pages of hostile sites; it is never shipped.
+_Avoid_: Fake server, attacker, evil server
+
 **On-path proxy**:
 A test-only TCP proxy placed between a hub monitor and a relay that can drop, delay, reorder, replay, edit and inject the bytes it carries; it stands for every attacker on the path of a monitor link.
 _Avoid_: Man in the middle, network simulator

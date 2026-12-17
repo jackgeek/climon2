@@ -1,8 +1,8 @@
 # Behaviour
 
 Agreed specifications of what climon2 does: how a session reports its status,
-how the monitor presents, manages and limits sessions, and how monitor links
-and transport plugins are qualified.
+how the monitor presents, manages and limits sessions, and how monitor links,
+transport plugins and the web monitor are qualified.
 
 **Audience:** Contributors.
 
@@ -22,3 +22,4 @@ present it. Each specification here opens with how much of it is implemented.
 | [monitor/](monitor/README.md) | The monitor's selector, lifecycle, operational limits and acceptance criteria. |
 | [monitor-link/](monitor-link/README.md) | Monitor links between machines: the acceptance criteria. |
 | [transport-plugin/](transport-plugin/README.md) | Transport plugins, the optional programs that make the web monitor or a relay reachable: the acceptance criteria. |
+| [web-monitor/](web-monitor/README.md) | The web monitor, which shows sessions in the user's browsers: the acceptance criteria. |
