@@ -703,7 +703,10 @@ this section.
   room themselves. The library keeps less room only under limits that could
   not also hold one record of the largest size: one record's charge plus the
   greatest of `chunk_bytes`, `metadata_record_bytes` and the lesser of
-  65,536 and `drain_payload_bytes`.
+  65,536 and `drain_payload_bytes`. Nor does it accept a request whose
+  outcome would leave no room for one more record of
+  `metadata_record_bytes`, even with nothing waiting
+  ([#1267](https://github.com/jackgeek/climon2/issues/1267)).
 - **Records.** A record is charged to `event_bytes` twice `sizeof(cm1_record)`, for the
   `cm1_record` and the library's own copy it points into, plus the bytes it
   owns once: copied text and token arrays. It is charged from its queueing
@@ -724,6 +727,16 @@ this section.
   `chunk_bytes`: the library delivers it as `CM1_DISPLAY` records of at most
   `chunk_bytes` bytes each, in order, under its authority
   ([#94](https://github.com/jackgeek/climon2/issues/94)).
+- **Records under small limits.** Create accepts limits whose event room,
+  `event_bytes` less `progress_bytes`, cannot hold the largest record and its
+  charge. No record then waits for room that can never come
+  ([#1267](https://github.com/jackgeek/climon2/issues/1267)). A Display
+  arrives as records smaller than `chunk_bytes`, and a Clipboard copy that
+  cannot fit as `CM1_COPY_TOO_LARGE`. Where that event room cannot hold two
+  records of `metadata_record_bytes`, the progress reserve gives way. Where
+  `event_bytes` cannot, a frame must fit half of it less one record's charge,
+  or it fails the connection with library `resource_limit`.
+  `effective_limits` still equals the accepted snapshot.
 - **Backpressure.** While a record waits for event room the library reads
   nothing, so no answer behind it can arrive, and `operation_ms` and
   `leave_ms` do not expire. Instead `delivery_stall_ms` bounds the wait,

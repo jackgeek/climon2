@@ -18,7 +18,7 @@ by value. Use the [overview](../README.md),
 
 | Field | Value |
 |---|---|
-| `kind` | `CM1_COPIED` (1): a copy, whose bytes follow; or `CM1_COPY_TOO_LARGE` (2): a write too large to offer, with no bytes. |
+| `kind` | `CM1_COPIED` (1): a copy, whose bytes follow; or `CM1_COPY_TOO_LARGE` (2): a write too large to offer, or too large for the instance's event allowance, with no bytes. |
 | `reserved` | Zero. |
 | `bytes` | For a copy, its 1 to 65,536 bytes exactly as the command's base64 decoded: binary, never text, possibly not [UTF-8](../TERMS.md#unicode-and-utf-8). For too large, null and zero. |
 
@@ -45,7 +45,12 @@ replayed: a later Open learns no earlier copy.
 
 The library asks for `clipboard-v1` only when one delivery can hold the
 largest copy: with `drain_payload_bytes` below 65,536 an optional
-`clipboard-v1` is not requested. A copy is charged its record and its
+`clipboard-v1` is not requested. A copy that `event_bytes` could never hold
+beside its record's charge, the progress reserve and the outcomes of
+outstanding requests arrives as `CM1_COPY_TOO_LARGE`
+([limits](README.md#implemented-behavior),
+[#1267](https://github.com/jackgeek/climon2/issues/1267)); the default limits
+hold every copy. A copy is charged its record and its
 bytes. A record does not grant screen or input access, and it puts nothing
 on any clipboard: a monitor writes a copy to its own host only after its
 consent key ([monitor to host](../monitor-host/README.md)).

@@ -467,7 +467,12 @@ its reserve before it uses any other room. Room for the outcomes of
 it, so output that waits to be drained never makes `submit` refuse. With the
 default limits that leaves waiting output 716,032 bytes and 976 records.
 Under limits that cannot also hold the largest record, less is kept, so that
-an empty queue always takes any one record.
+an empty queue always takes any one record. Nothing is read while a record
+waits, so one that could never fit would end the connection (#1267). Under
+limits that small, the oldest waiting record is therefore cut to the room
+beside the outstanding outcomes (a Display split, a copy reported too large),
+`submit` leaves room for one metadata record, and the progress reserve, then
+the largest metadata frame, gives way until two such records fit.
 
 A wire violation, a closed or broken socket, a daemon Fatal error or an
 exceeded limit ends the connection: a diagnostic when it fits the event
