@@ -33,6 +33,11 @@ American Standard Code for Information Interchange, a seven-bit character encodi
 Slowing a sender when the receiver cannot keep up, so pending data stays bounded.
 It is not permission to silently drop required messages.
 
+## base64url
+
+A way to write [bytes](#byte) as letters, digits, `-` and `_`, defined in
+RFC 4648. climon2 writes it without the trailing `=` padding.
+
 ## Baseline
 
 The required common protocol behavior that compatible participants agree to
@@ -134,6 +139,12 @@ Representable values do not determine operational sizing or clamping policy.
 
 Whether an interface can supply a value, distinct from a supported value being
 unset or empty. The owning interface specifies its explicit representation.
+
+## ECDSA
+
+A digital signature scheme on an elliptic curve. The holder of a private key
+signs, and anyone with the matching public key can check the signature but not
+make one.
 
 ## ELF
 
@@ -306,6 +317,12 @@ commands. The core interpretation and notification/progress relay, which the
 session daemon and client library implement ([#92](https://github.com/jackgeek/climon2/issues/92), [#98](https://github.com/jackgeek/climon2/issues/98)), are
 specified by the [session-status revision](../behaviour/session-status.md), not a plugin
 decoder contract.
+
+## Passkey
+
+A sign-in key kept by a device or password manager and used through the
+browser's WebAuthn interface, after the device has checked its user, for
+example by fingerprint. It works only at the host name it was made for.
 
 ## Payload
 

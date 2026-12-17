@@ -233,7 +233,14 @@ and recorded in
   wrong guesses, typed or scanned as a QR code.
 - Each pairing is confirmed where it was started by comparing a **check
   number**: a short number derived from the new key that both sides show.
-  Someone who saw or phished the code cannot complete the pairing.
+  Someone who only saw the code cannot complete the pairing. The place that
+  approves also shows the address the new browser used.
+- **Stated limit:** the check number protects a user whose new browser is
+  showing climon2's own page. It does not protect one who types a code into a
+  look-alike page at another address and then approves. The user should scan
+  the QR code, or check the address before typing a code.
+- What a browser signs names the address its page was loaded from, so a
+  signature made at one address is worth nothing at another.
 - A pairing started in a paired browser belongs to that browser, not to one
   page of it. It survives a lost connection, any page of that browser can
   confirm it, and it is cancelled once that browser has been away from the
@@ -420,7 +427,10 @@ use up ever refuses a paired browser.
   and is answered from memory.
 - A connection that has not presented a credential has 10 seconds to finish,
   and none is held open longer. A browser waiting for its pairing to be
-  approved asks again every few seconds.
+  approved asks again every few seconds. A passkey may take its user longer
+  than that, so the web monitor holds nothing for one in progress: it
+  recognises its own challenge when it comes back, for two minutes and for
+  the one key that asked.
 - At most 64 connections at once have not yet presented a credential. When all
   are in use, the newest takes the place of the oldest, so a paired browser
   that connects is not turned away.
