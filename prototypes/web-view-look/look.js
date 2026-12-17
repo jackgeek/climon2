@@ -271,11 +271,14 @@ const sig=x=>x?[x.tagName,x.dataset.act,x.dataset.run,x.dataset.id,x.dataset.k,x
 function drawOv(){if(!st.ov)return;const {kind,opt}=st.ov;
   // a redraw keeps the keyboard on the control that had it (a tab, a card, a switch), found again by what it does
   const pa=document.activeElement,was=ovEl&&ovEl.contains(pa)?{i:stops(ovEl).indexOf(pa),s:sig(pa)}:null;
+  const ot=ovEl&&ovEl.querySelector('.tabs.scroll'),tsl=ot?ot.scrollLeft:null;
   if(ovEl)ovEl.remove();if(backEl)backEl.remove();st.ovKey=null;opt.lock=false;
   backEl=$('<div id="back"></div>');if(opt.clear)backEl.style.background='none';
   ovEl=BUILD[kind](opt);ovEl.classList.add('ov',kind);if(opt.cls)ovEl.classList.add(...opt.cls.split(' '));
   backEl.onmousedown=e=>{e.preventDefault();if(!opt.lock)closeOv()};        // web view rule: a tap outside closes; a form does not close
   ovEl.style.setProperty('--sc',colVar(cur()&&cur().colour));app.append(backEl,ovEl);render();
+  {const nt=ovEl.querySelector('.tabs.scroll'),on=nt&&nt.querySelector('.on');if(nt){if(tsl!=null)nt.scrollLeft=tsl;   // the strip stays where it was scrolled to, and shows the chosen tab whole
+    if(on){const a=on.offsetLeft,b=a+on.offsetWidth;if(a<nt.scrollLeft)nt.scrollLeft=Math.max(0,a-8);else if(b>nt.scrollLeft+nt.clientWidth)nt.scrollLeft=b-nt.clientWidth+8}}}
   // anything in a panel that a click works on can take the keyboard: Tab reaches it, Enter or Space presses it
   ovEl.querySelectorAll('[data-act],[data-run]').forEach(x=>{if(!/^(BUTTON|INPUT|SELECT|TEXTAREA|TR)$/.test(x.tagName)&&!x.classList.contains('it')){x.tabIndex=0;x.setAttribute('role','button')}});
   const f=ovEl.querySelector('[data-focus]');if(f&&(isWide()||f.dataset.focus=='always'))f.focus();
@@ -423,6 +426,8 @@ function buildBrowsers(o){const w=isWide(),others=BROWSERS.filter(b=>!b.me),stal
   if(SET){const secs=[['this','This browser'],['notif','Notifications'],['keyrow','Key row'],['browsers','Paired browsers'],['passkeys','Passkeys']];
     const body={this:()=>meCard(false),notif:()=>notifRows(),keyrow:()=>keyEd(),browsers:()=>brCards(o,others)+pairBtn,passkeys:()=>pkRows()+`<div class="btns left"><button class="btn needs-conn" data-act="pk.add">Add a passkey</button></div>`};
     if(w)return wrap(`<h3>Settings ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="tabs">${secs.map(([k,l])=>`<button class="${k==o.sec?'on':''}" ${k==o.sec?'data-focus':''} data-act="br.sec" data-k="${k}">${l}</button>`).join('')}</div><div class="list">${body[o.sec]()}</div>`);
+    // owner, 2026-12-17: on a phone the sheet shows one tab at a time, so it is clear where one ends; the strip of tabs scrolls sideways as the key row does
+    if(V!='B'){if(!body[o.sec])o.sec='this';return wrap(`<h3>Settings ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="tabs scroll">${secs.map(([k,l])=>`<button class="${k==o.sec?'on':''}" data-act="br.sec" data-k="${k}">${l}</button>`).join('')}</div><div class="list">${body[o.sec]()}</div>`)}
     return wrap(`${V=='B'?hubTabs('browsers'):`<h3>Settings ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3>`}<div class="list">${secs.map(([k,l])=>`<div class="sect">${l}</div>${body[k]()}`).join('')}</div>`)}
   return wrap(`<h3>Paired browsers ${stale}<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="list">${w?brTable(o,BROWSERS):brCards(o,BROWSERS)}<div class="sect">Passkeys</div>${pkRows()}</div>${pairBtn}`)}
 function buildPair(o){o.lock=true;o.step=o.step||'code';o.left=o.left??120;o.addr=o.addr||0;
@@ -585,7 +590,7 @@ const kchip=v=>`<button class="kc ${isCmdKey(v)?'cmd':''} ${v==kpick?'pick':''}"
 function keyEdInner(){const more=ROW_MORE.concat(ROW_DEFAULT).filter(v=>!ROW.includes(v)),p=kpick,inRow=p&&ROW.includes(p),i=ROW.indexOf(p),same=ROW.join()==ROW_DEFAULT.join();
   return `<div class="sub khint">${p?`<b>${esc(kname(p))}</b> is picked. Tap the place in the row where it should go${inRow?', or use the buttons':''}.`:'Tap a key, then tap where it should go. Or drag it: along the row, into it, or out of it.'}</div>
    <div class="kgrid" id="krow">${ROW.map(kchip).join('')}</div>
-   <div class="kbar"><button class="btn" data-act="kr.left" title="Move left" ${inRow&&i>0?'':'disabled'}>${ic('left',16)}</button><button class="btn" data-act="kr.right" title="Move right" ${inRow&&i<ROW.length-1?'':'disabled'}>${ic('right',16)}</button>${p&&!inRow?`<button class="btn" data-act="kr.in">Add to the row</button>`:`<button class="btn" data-act="kr.out" ${inRow&&!ROW_FIXED.includes(p)?'':'disabled'}>Take out of the row</button>`}<span class="sp"></span><button class="btn" data-act="kr.reset" ${same?'disabled':''}>Default row</button></div>
+   <div class="kbar"><button class="btn" data-act="kr.left" title="Move left" ${inRow&&i>0?'':'disabled'}>${ic('left',16)}</button><button class="btn" data-act="kr.right" title="Move right" ${inRow&&i<ROW.length-1?'':'disabled'}>${ic('right',16)}</button>${p&&!inRow?`<button class="btn" data-act="kr.in">Add to the row</button>`:`<button class="btn" data-act="kr.out" ${inRow&&!ROW_FIXED.includes(p)?'':'disabled'}>Take out of the row</button>`}<span class="sp"></span><button class="btn" data-act="kr.reset" ${same?'disabled':''}>Reset key row</button></div>
    ${p&&ROW_FIXED.includes(p)?`<div class="sub">${esc(kname(p))} can move, but stays in the row.</div>`:''}
    <div class="ksub">Not in the row</div>
    <div class="kgrid" id="kmore">${more.map(kchip).join('')||'<span class="sub" style="grid-column:1/-1">Every key is in the row.</span>'}</div>

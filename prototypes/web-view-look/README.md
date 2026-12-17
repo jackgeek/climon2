@@ -102,7 +102,8 @@ the row's order.
 
 ## The key row's editor
 
-Settings has a **Key row** tab (a section of the sheet on a phone). Tap a key,
+Settings has a **Key row** tab. On a phone the Settings sheet shows one tab at
+a time, and its strip of tabs scrolls sideways. Tap a key,
 then tap where it should go, or drag it: along the row, into it from "Not in
 the row", or out of it. The buttons move the
 picked key one place, take it out of the row or add it. The sessions button and
