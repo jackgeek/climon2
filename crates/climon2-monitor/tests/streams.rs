@@ -29,7 +29,7 @@ fn round(monitor: &mut Monitor) -> Vec<Event> {
 
 /// Runs rounds until `done` holds of `monitor`, gathering their events.
 fn until(monitor: &mut Monitor, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + GENEROUS;
     let mut events = Vec::new();
     while !done(monitor) {
         assert!(Instant::now() < deadline, "rows {:?}", monitor.rows());
@@ -365,13 +365,13 @@ fn str_04_a_refused_stream_is_a_failed_start_retried_as_its_cause_says() {
         let mut monitor = started(&root);
         served.say(session(1, "vim"));
         until_rows(&mut monitor, &["Unavailable|buildbox|vim"]);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            round(&mut monitor);
-            thread::sleep(Duration::from_millis(20));
+        if retried {
+            until(&mut monitor, |_| opened(&served.heard()).len() > 1);
+        } else {
+            settle(&mut monitor);
+            let opened = opened(&served.heard()).len();
+            assert_eq!(opened, 1, "{cause:?}");
         }
-        let opened = opened(&served.heard()).len();
-        assert_eq!(opened > 1, retried, "{cause:?}: {opened} streams");
         assert_eq!(leave(&mut monitor), Verdict::Clean);
     }
 }
@@ -379,7 +379,7 @@ fn str_04_a_refused_stream_is_a_failed_start_retried_as_its_cause_says() {
 /// LIM-09 through the library (LM7): a stream the relay refuses as out of
 /// resources leaves the row `Awaiting resources`, saying why, and is
 /// opened again at the monitor's admission rate (`retry.admission_ms`),
-/// not after a passive retry's backoff.
+/// not after a passive retry's backoff, which is an hour here.
 #[test]
 fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     let (_directory, root) = home();
@@ -388,27 +388,23 @@ fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     remember(&root, &[stored]);
     let served = relay.serve(own.public());
     let config =
-        "monitor.limits.retry = { initial_ms = 30000, cap_ms = 30000, admission_ms = 200 }";
+        "monitor.limits.retry = { initial_ms = 3600000, cap_ms = 3600000, admission_ms = 200 }";
     let mut monitor = started_with(&root, config);
+    let since = Instant::now();
     served.say(session(1, "vim"));
     until_rows(&mut monitor, &["Awaiting resources|buildbox|vim"]);
-    let since = Instant::now();
-    let deadline = since + WAIT;
-    while opened(&served.heard()).len() < 4 {
-        assert!(Instant::now() < deadline, "{:?}", monitor.rows());
-        round(&mut monitor);
+    until(&mut monitor, |monitor| {
+        let rows = monitor.rows();
         assert!(
-            !monitor.rows().iter().any(|row| row.status == "Unavailable"),
-            "{:?}",
-            monitor.rows()
+            !rows.iter().any(|row| row.status == "Unavailable"),
+            "{rows:?}"
         );
-        thread::sleep(Duration::from_millis(20));
-    }
-    assert!(
-        since.elapsed() >= Duration::from_millis(400),
-        "{:?}",
-        since.elapsed()
-    );
+        opened(&served.heard()).len() >= 4
+    });
+    // Counted from before the first of the four streams, so however slow
+    // the machine is, three admission waits have passed.
+    let took = since.elapsed();
+    assert!(took >= Duration::from_millis(600), "{took:?}");
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
@@ -522,49 +518,70 @@ fn lim_11_a_stream_fallen_behind_is_reopened_by_the_passive_retry() {
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
-/// A relay that never answers Open stream holds neither a start slot nor
-/// the monitor's exit: after `deadlines.start_ms` the stream is closed and
-/// retried, and a monitor that stops gives up the one waiting.
+/// A monitor with `limits` that remembers one relay, which answers no Open
+/// stream and advertises `id(1)`, once it has opened a stream to it.
+fn unanswered(limits: &str) -> Playing {
+    let config = format!("[monitor.limits]\n{limits}");
+    let mut playing = playing_as(Streams::Ignore, |_| {}, &config);
+    until(&mut playing.monitor, |_| {
+        !opened(&playing.served.heard()).is_empty()
+    });
+    playing
+}
+
+/// Where `heard` holds `stream`'s Close, if it does.
+fn closed(heard: &[HubRecord], stream: u32) -> Option<usize> {
+    let close = HubRecord {
+        stream,
+        record: HubStream::Close,
+    };
+    heard.iter().position(|record| *record == close)
+}
+
+/// A relay that has not answered Open stream keeps the stream while
+/// `deadlines.start_ms`, an hour here, has not passed, and does not hold
+/// the monitor's exit: a monitor that stops gives up the stream waiting.
+///
+/// Nothing here races a timer (#1236). The supervisor looks for late
+/// streams each round before it opens any, and a link carries its records
+/// in order, so a second session's Open stream shows that the supervisor
+/// looked at the first stream and kept it. The moment of the deadline is
+/// `an_unanswered_start_is_given_up_at_its_deadline_and_not_before`'s
+/// (`src/supervisor.rs`).
 #[test]
-fn an_unanswered_stream_is_given_up_after_the_start_deadline_and_at_exit() {
-    let (_directory, root) = home();
-    let relay = TestRelay::answering(Streams::Ignore);
-    let (stored, own) = record(&relay, "buildbox");
-    remember(&root, &[stored]);
-    let served = relay.serve(own.public());
-    let config = "[monitor.limits]
-retry = { initial_ms = 200, cap_ms = 200 }
-deadlines.start_ms = 1500
-";
-    let mut monitor = started_with(&root, config);
-    served.say(session(1, "vim"));
-    let deadline = Instant::now() + WAIT;
-    while opened(&served.heard()).is_empty() {
-        assert!(Instant::now() < deadline, "no stream was opened");
-        round(&mut monitor);
-        thread::sleep(Duration::from_millis(20));
-    }
-    let opened_at = Instant::now();
-    while opened_at.elapsed() < Duration::from_millis(1000) {
-        round(&mut monitor);
-        thread::sleep(Duration::from_millis(20));
-    }
-    let early = served.heard();
-    assert!(
-        !early.iter().any(|record| record.record == HubStream::Close),
-        "closed before the deadline: {early:?}"
-    );
-    let deadline = Instant::now() + WAIT;
-    while opened(&served.heard()).len() < 2 {
-        assert!(Instant::now() < deadline, "{:?}", served.heard());
-        round(&mut monitor);
-        thread::sleep(Duration::from_millis(20));
-    }
+fn an_unanswered_stream_is_kept_before_its_start_deadline_and_given_up_at_exit() {
+    // An exit that waits for the stream lasts five minutes, then fails.
+    let Playing {
+        _directory,
+        mut monitor,
+        served,
+        ..
+    } = unanswered("deadlines = { start_ms = 3600000, shutdown_ms = 300000 }");
+    served.say(session(2, "top"));
+    until(&mut monitor, |_| opened(&served.heard()).len() >= 2);
     let heard = served.heard();
-    let first_close = heard
-        .iter()
-        .position(|record| record.stream == 1 && record.record == HubStream::Close);
-    assert!(first_close.is_some(), "{heard:?}");
+    assert_eq!(closed(&heard, 1), None, "closed early: {heard:?}");
+    assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// A relay that never answers Open stream does not hold a start slot: after
+/// `deadlines.start_ms` the stream is closed, and the session is retried on
+/// a new one.
+#[test]
+fn an_unanswered_stream_is_closed_and_retried_after_its_start_deadline() {
+    let Playing {
+        _directory,
+        mut monitor,
+        served,
+        ..
+    } = unanswered("deadlines.start_ms = 50\nretry = { initial_ms = 50, cap_ms = 50 }");
+    until(&mut monitor, |_| opened(&served.heard()).len() >= 2);
+    let heard = served.heard();
+    let again = heard.iter().position(|record| record.stream == 2);
+    let close = closed(&heard, 1);
+    assert!(close.is_some() && close < again, "{heard:?}");
+    let streams = opened(&heard);
+    assert_eq!(streams[1].1.session, streams[0].1.session);
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
@@ -1052,22 +1069,25 @@ fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
     let mut events = Vec::new();
     let mut sizes = vec![1, 2, 100, 65_535, 65_536, 65_537, 200_000];
     sizes.extend([1, 65_536]);
-    for size in sizes {
+    for (turn, size) in sizes.into_iter().enumerate() {
         let mut bytes = vec![b'x'; size];
         bytes[..SECRET.len().min(size)].copy_from_slice(&SECRET[..SECRET.len().min(size)]);
         copying(&served, native::COPIED, &bytes);
         copying(&served, native::COPIED, b"");
         copying(&served, 3, SECRET);
         copying(&served, native::COPY_TOO_LARGE, SECRET);
-        let deadline = Instant::now() + Duration::from_millis(60);
-        while Instant::now() < deadline {
-            events.extend(round(&mut monitor));
+        // The title is sent last, so once it shows, every copy was heard.
+        let title = format!("copied {turn}");
+        let value = title.clone().into_bytes();
+        let state = native::VALUE;
+        event(&served, client::Data::Title(client::Title { state, value }));
+        events.extend(until(&mut monitor, |monitor| {
             if let Some(toast) = monitor.toasts().shown() {
                 let text = format!("{} {:?}", toast.label, toast.detail);
                 assert!(!text.contains("SECRET"), "{text}");
             }
-            thread::sleep(Duration::from_millis(5));
-        }
+            monitor.rows()[0].label == title
+        }));
     }
     assert!(
         !events

@@ -13,12 +13,18 @@
 //! nothing is moved.
 use climon2_link::MonitorInstance;
 use climon2_platform::hook_clock::{self, HookClock};
-use std::{sync::OnceLock, time::Duration};
+use std::{cell::Cell, sync::OnceLock, time::Duration};
 
 /// The relay's hook clock.
 fn clock() -> &'static HookClock {
     static CLOCK: OnceLock<HookClock> = OnceLock::new();
     CLOCK.get_or_init(|| HookClock::named_by("CLIMON2_RELAY_CLOCK"))
+}
+
+thread_local! {
+    /// How far past its origin the clock stood when this thread last read
+    /// it for the long timers, if it stood still.
+    static LONG: Cell<Option<Duration>> = const { Cell::new(None) };
 }
 
 /// The time the relay's long timers run on while this process's clock
@@ -28,7 +34,17 @@ pub(crate) fn long_time(system: Duration) -> Duration {
 }
 
 fn long(clock: &HookClock, system: Duration) -> Duration {
-    clock.read(system).time
+    let reading = clock.read(system);
+    LONG.set(reading.still);
+    reading.time
+}
+
+/// This thread evaluated the long timers at the time [`long_time`] last
+/// gave it, and has written every record then due. On a clock that stands
+/// still the log says so, once for each reading: no record comes after the
+/// line until the clock is moved or another connection fails (#1237).
+pub(crate) fn long_kept() {
+    hook_clock::kept("long timers", LONG.get());
 }
 
 /// The time the calling thread steps its connection's link at while this
@@ -110,6 +126,37 @@ mod tests {
         link_kept(Some(SECOND), None);
         let again = hook_clock::link_kept_line(hook_clock::stepped(), Some(SECOND));
         assert_eq!(again, None, "said by link_kept");
+    }
+
+    /// The long timers' thread says once, for each reading of a clock that
+    /// stands still, that it evaluated them there, and nothing of a clock
+    /// that runs (#1237).
+    #[test]
+    fn evaluated_long_timers_are_said_once_for_each_reading_that_stands_still() {
+        let (running, _folder) = holding("60000");
+        let (clock, folder) = holding("=59999");
+        let log = crate::tests::logged(|| {
+            long(&running, SECOND);
+            long_kept();
+            for text in ["=59999", "=59999", "=60000"] {
+                std::fs::write(folder.path().join("clock"), text).unwrap();
+                long(&clock, SECOND);
+                long_kept();
+            }
+        });
+        let said: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.split_once("test hook: "))
+            .map(|(_, said)| said)
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "long timers kept at 59999 ms on a clock standing still",
+                "long timers kept at 60000 ms on a clock standing still",
+            ],
+            "{log}"
+        );
     }
 
     /// The line a link's thread says of what it kept names the monitor

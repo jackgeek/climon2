@@ -457,6 +457,8 @@ fn accept(listeners: &[LinkListener], stopping: &AtomicBool, relay: &Arc<Relay>)
         connections.retain(|connection: &JoinHandle<()>| !connection.is_finished());
         let links = || relay.authority.lock().described();
         relay.unauthenticated().tick(moved(), links);
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::long_kept();
     }
     for connection in connections {
         let _ = connection.join();
