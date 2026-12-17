@@ -215,7 +215,8 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   check a new library for longer than a link may stay silent, and the
   connection's thread also sends the link's keepalives (#740). The streams
   that need the release wait for that load, and a link that ends meanwhile
-  waits for it too but starts no client. Later loads only share the library,
+  waits for it too but starts no client. A load that panics refuses its
+  streams, as one that no thread could start does. Later loads only share the library,
   on the connection's thread.
   The client logs to
   `logs/<session ID>/library-<stamp>-<pid>-<monitor>-<generation>.log`,

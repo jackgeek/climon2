@@ -12,6 +12,7 @@ use climon2_link::EndReason;
 use std::{
     collections::BTreeMap,
     io,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
         mpsc::{self, Receiver, Sender},
@@ -68,18 +69,20 @@ impl Loads {
         self.waiting.insert(version.clone(), vec![opening]);
         let (tell, loading) = (self.tell.clone(), version.clone());
         let spawned = thread::Builder::new().name("load".into()).spawn(move || {
-            let _ = tell.send((loading, load()));
+            let release = catch_unwind(AssertUnwindSafe(load));
+            let release = release.unwrap_or_else(|_| failed("loading it panicked".into()));
+            let _ = tell.send((loading, release));
         });
         self.spawned(version, spawned);
     }
 
     /// The thread that loads `version` started, or none could: then the
     /// load has failed. Nothing joins the thread, whose last act is to say
-    /// what the load came to: the link's thread never waits for it.
+    /// what the load came to, even if it panicked: the link's thread never
+    /// waits for it.
     fn spawned(&self, version: VersionName, spawned: io::Result<JoinHandle<()>>) {
         if let Err(error) = spawned {
-            let refusal = Refusal::Thread(error.to_string());
-            let _ = self.tell.send((version, Err(Unadmitted::Refused(refusal))));
+            let _ = self.tell.send((version, failed(error.to_string())));
         }
     }
 
@@ -114,10 +117,16 @@ impl Loads {
     }
 }
 
+/// A load whose thread gave no result, and `why`: a later one may succeed.
+fn failed(why: String) -> Release {
+    Err(Unadmitted::Refused(Refusal::Thread(why)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::advertise::tests::metadata;
+    use climon2_embed::instance::Retry;
     use climon2_test_term::give_up::wait_for;
 
     /// Stream `stream` on a session of release 2.4.0.
@@ -200,6 +209,25 @@ mod tests {
             assert!(loads.done().is_empty(), "its stream was forgotten");
             loads.idle().then_some(())
         });
+    }
+
+    /// A load whose thread panicked has failed as one that no thread could
+    /// start: its stream may be tried again, and nothing is loading.
+    #[test]
+    fn a_load_that_panicked_has_failed() {
+        let mut loads = Loads::new();
+        loads.wait(opening(1), || panic!("a load that panics"));
+        let done = wait_for("the load's failure", || {
+            let done = loads.done();
+            (!done.is_empty()).then_some(done)
+        });
+        let [(opening, Err(Unadmitted::Refused(refusal)))] = &done[..] else {
+            panic!("one stream is refused");
+        };
+        assert_eq!(opening.stream, 1);
+        assert_eq!(*refusal, Refusal::Thread("loading it panicked".into()));
+        assert_eq!(refusal.retry(), Retry::Passive);
+        assert!(loads.idle());
     }
 
     /// When no thread can start to load a release, its load has failed.

@@ -1067,6 +1067,7 @@ pub(crate) mod tests {
         //! Streams opened while their release's client library loads (#740).
 
         use super::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
 
         /// What a load of the library was called on, and what lets it go.
         struct Held {
@@ -1146,6 +1147,32 @@ pub(crate) mod tests {
             served(&mut streams, &mut link, |streams, _| streams.idle());
             assert!(link.sent.is_empty(), "{:?}", link.sent);
             assert!(logs_of(0x84).is_empty(), "a client was created");
+        }
+
+        /// STR-04 (#740): a load that panics refuses its stream and leaves
+        /// nothing loading. The link goes on, and its next stream of that
+        /// release loads it again.
+        #[test]
+        fn a_load_that_panics_refuses_its_stream_and_the_link_goes_on() {
+            let mut relay = Relay::new(&["2.4.0"]);
+            let (load, panicked) = (load(), AtomicBool::new(false));
+            relay.embedding.load = Arc::new(move |version| {
+                assert!(panicked.swap(true, Ordering::Relaxed), "the first load");
+                load(version)
+            });
+            let mut streams = Streams::new(&relay.embedding, 0);
+            let mut link = Link::default();
+            streams.hear(vec![open(1, 0x85)], advertised, &mut link);
+            served(&mut streams, &mut link, |_, link| has(link, 1));
+            let failed = refusal(Cause::LibraryFailed, "loading it panicked".into());
+            assert_eq!(link.on(1), [RelayStream::Refused(failed)]);
+            assert!(streams.idle());
+
+            streams.hear(vec![open(2, 0x86)], advertised, &mut link);
+            served(&mut streams, &mut link, |_, link| has(link, 1));
+            assert_eq!(link.on(2), [opened()]);
+            streams.close();
+            served(&mut streams, &mut link, |streams, _| streams.idle());
         }
     }
     const GENERATION: u64 = 3;
