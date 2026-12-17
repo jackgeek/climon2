@@ -318,6 +318,40 @@ fn the_two_settings_that_are_not_one_line_are_refused_by_both_verbs() {
     assert_eq!(unset("", "tui.keys.bindings"), Err(bindings.to_owned()));
 }
 
+/// #1283: the limits nothing used, deleted before the first release, are no
+/// settings; the monitor's of the same names, where it has them, still are.
+#[test]
+fn a_deleted_limit_is_neither_set_nor_unset() {
+    for (field, the_monitors) in [
+        ("discovery.stall_ms", false),
+        ("payload.assembly_records", true),
+        ("payload.assembly_bytes", true),
+        ("scheduling.loads", true),
+        ("scheduling.starts", true),
+        ("scheduling.newer_start_burst", true),
+        ("deadlines.load_ms", true),
+        ("deadlines.final_host_ms", true),
+        ("deadlines.assembly_ms", true),
+    ] {
+        for section in ["monitor", "relay"] {
+            let path = format!("{section}.limits.{field}");
+            let text = format!("{path} = 7\n");
+            let changed = set(&text, &path, "8");
+            if section == "monitor" && the_monitors {
+                assert_eq!(written(changed), text.replace('7', "8"));
+                continue;
+            }
+            for refused in [changed, unset(&text, &path)] {
+                let refused = refused.unwrap_err();
+                assert!(
+                    refused.starts_with(&format!("{path} is not a setting.")),
+                    "{refused}"
+                );
+            }
+        }
+    }
+}
+
 /// #1278: the monitor alone has a limit on shutting its clients down. A
 /// line that gives the relay one is kept, as any name climon2 does not know.
 #[test]

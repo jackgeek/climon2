@@ -779,6 +779,7 @@ fn lim_08_relay_limits_are_read_once_at_the_start_and_logged() {
         "[relay.limits]
 memory = { total_bytes = 300000000, client_bytes = 0 }
 deadlines.leave_ms = 1234
+scheduling.loads = 0
 history.max_rows = 1
 ui.fps = 0
 ",
@@ -797,7 +798,14 @@ ui.fps = 0
         "{recorded}"
     );
     assert!(recorded.contains(r#""leave_ms":1234,"#), "{recorded}");
-    for absent in ["client_bytes", "history", "max_rows", "\"ui\"", "fps"] {
+    for absent in [
+        "client_bytes",
+        "\"loads\"",
+        "history",
+        "max_rows",
+        "\"ui\"",
+        "fps",
+    ] {
         assert!(!recorded.contains(absent), "{absent}: {recorded}");
     }
 

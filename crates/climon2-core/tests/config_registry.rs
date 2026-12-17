@@ -15,7 +15,7 @@
 //! - Each entry's "checked by" (#1054) is exactly the reads that refuse a
 //!   value of the wrong type for it, naming it, and its "given to" exactly
 //!   the artefacts whose handed value a file that sets it alone changes:
-//!   at least one, or none for a setting recorded as not yet used.
+//!   at least one, or none for the one setting recorded as not yet used.
 //!
 //! When limits give way (#1052), a file that sets one limit may move
 //! another: [`changed_paths`] is the one place the second test compares.
@@ -724,29 +724,17 @@ fn a_wrong_given_to_is_a_fault() {
     assert_eq!(given_fault(&recorded), None);
 }
 
-/// The owner's decision on #1054: these limits are checked at load and
-/// handed to nothing yet, and no other setting is recorded so.
+/// One limit is checked at load and handed to nothing: the monitor's queue
+/// total, whose value only moves other limits (#1283). No other setting is
+/// recorded so.
 #[test]
-fn exactly_the_limits_not_yet_used_are_recorded_so() {
-    let unused: BTreeSet<&str> = registry::settings()
+fn only_the_monitors_queue_total_is_recorded_as_not_yet_used() {
+    let unused: Vec<&str> = registry::settings()
         .iter()
         .filter(|setting| setting.given_to == Given::NotYetUsed)
         .map(|setting| setting.path)
         .collect();
-    let expected = BTreeSet::from([
-        "monitor.limits.memory.queue_bytes_total",
-        "monitor.limits.discovery.stall_ms",
-        "relay.limits.payload.assembly_records",
-        "relay.limits.payload.assembly_bytes",
-        "relay.limits.scheduling.loads",
-        "relay.limits.scheduling.starts",
-        "relay.limits.scheduling.newer_start_burst",
-        "relay.limits.discovery.stall_ms",
-        "relay.limits.deadlines.load_ms",
-        "relay.limits.deadlines.final_host_ms",
-        "relay.limits.deadlines.assembly_ms",
-    ]);
-    assert_eq!(unused, expected);
+    assert_eq!(unused, ["monitor.limits.memory.queue_bytes_total"]);
 }
 
 /// #1054: a limit that moves another limit is credited only with the

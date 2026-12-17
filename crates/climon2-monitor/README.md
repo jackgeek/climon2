@@ -239,9 +239,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   `climon2_discovery::Continuation`: the first pass at once, each later one a
   second after the previous one ended, so passes never overlap, bounded by
   `scheduling.probes` and `monitor.limits.discovery` (`pass_ms`,
-  `batch_records`, `batch_bytes`, `metadata_file_bytes`, `metadata_depth`;
-  `discovery.stall_ms` is not applied: an open owner question on #120). The pass deadline runs from the
-  pass's start once it has reached an entry or started a probe. Opening the
+  `batch_records`, `batch_bytes`, `metadata_file_bytes`, `metadata_depth`).
+  The pass deadline runs from the pass's start once it has reached an entry or started a probe. Opening the
   large sessions drawer requests nothing of discovery, so it can neither start a pass
   early nor overlap one. Each batch reaches the UI thread as it is probed. It never deletes metadata.
   Invalid metadata is logged and adds no row; an incomplete pass shows
@@ -706,10 +705,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   probe starts, even of a loaded release; running clients, the large sessions drawer and
   exit carry on. Whether to keep threads ready for that is an open owner
   question on #120.
-- **Not yet:** `discovery.stall_ms` is not applied; mandatory identity
-  exhaustion has no coordinated failure (#118's fail-stop does not cover
-  it); model
-  growth, renderer, search, toast and identity state are not reserved at
+- **Not yet:** mandatory identity exhaustion has no coordinated failure
+  (#118's fail-stop does not cover it); model growth, renderer, search, toast and identity state are not reserved at
   admission; and the operating system's thread limit is met only as a
   failed thread start (Unavailable, retried passively).
 
@@ -2373,8 +2370,8 @@ host, which leaves the session viewed (pure supplement only, `a_toast_is_dismiss
 copy (a host manual check), INP-04's disconnect case in the middle of a
 paste or gesture (the selection stays on the lost session, so nothing
 else could receive the rest, and a reconnect replays none of it),
-`discovery.stall_ms` and mandatory identity exhaustion's coordinated failure
-(#120's open questions; #118's fail-stop does not cover the latter), new clients of a loaded
+mandatory identity exhaustion's coordinated failure
+(#120's open question; #118's fail-stop does not cover it), new clients of a loaded
 release during a stalled load on glibc (#120's open question), and the universal archive's runtime on both architectures, which
 only CI builds (`dist`) and executes (`archive` on arm64, release
 qualification on both).

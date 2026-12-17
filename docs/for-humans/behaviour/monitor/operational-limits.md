@@ -56,7 +56,7 @@ most once per `retry.admission_ms`; rejects qualified workers above
 past `deadlines.load_ms` (see the
 [monitor README](../../../../crates/climon2-monitor/README.md#admission-and-fair-scheduling-120)
 for what it does not yet do). The monitor also bounds discovery by
-`scheduling.probes` and the `discovery` limits except `stall_ms`
+`scheduling.probes` and the `discovery` limits
 ([#106](https://github.com/jackgeek/climon2/issues/106)), the selector's
 search by `ui.search_bytes`
 ([#113](https://github.com/jackgeek/climon2/issues/113)), initial selection
@@ -458,7 +458,11 @@ allowances; transfer payload maxima do not waive overhead. A drain stops before
 either record or payload ceiling, never splits a metadata record, and never
 splits a display/input chunk inside a required encoding boundary.
 The aggregate queue budget includes UI queues and all client deliveries; per-client
-limits do not imply unconditional aggregate capacity.
+limits do not imply unconditional aggregate capacity. The monitor does not
+enforce its `memory.queue_bytes_total` as an aggregate yet. It only holds each
+client's queues to it, so a total below the default queues lowers the ones the
+file leaves unset
+([#1283](https://github.com/jackgeek/climon2/issues/1283)).
 
 Reserve space for mandatory outcomes/control/status/restoration-boundary progress
 before accepting ordinary work. The reserve is not an alternate stream and
@@ -636,7 +640,6 @@ log titles.
 | `scheduling.starts` | 8 client starts |
 | `scheduling.newer_start_burst` | 8 |
 | `discovery.pass_ms` | 30000 |
-| `discovery.stall_ms` | 5000 |
 | `discovery.batch_records` | 128 |
 | `discovery.batch_bytes` | 1048576 |
 | `discovery.metadata_file_bytes` | 262144 |
@@ -823,10 +826,10 @@ the one number a link states is the largest record each end accepts, its own
 | `resources` | every field | None. |
 | `queues` | every field | None. |
 | `transfer` | every field | None. |
-| `payload` | every field | `wire_frame_bytes` must be at least 16384, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
-| `scheduling` | every field | None. |
+| `payload` | every field but `assembly_records` and `assembly_bytes` | `wire_frame_bytes` must be at least 16384, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
+| `scheduling` | `probes` | None. |
 | `discovery` | every field | None. |
-| `deadlines` | every field but `shutdown_ms` | None. |
+| `deadlines` | every field but `load_ms`, `shutdown_ms`, `final_host_ms` and `assembly_ms` | None. |
 
 The least record ceiling, and the least first credit of a session stream,
 are 16,384 bytes, so every link carries the largest annotations record,
@@ -838,10 +841,14 @@ credits each stream its whole `queues.event_bytes`, so it also refuses a
 The relay has no terminal models, history or interface of the monitor's
 kind, so `memory.client_bytes`, `memory.history_bytes_per_session`,
 `memory.history_bytes_total`, `history`, `retry` and `ui` do not exist for
-it. Neither does `deadlines.shutdown_ms`, as how long a relay takes to stop
-is no setting of its own (see "Stopping" below); the owner removed it on
-2026-12-17, before the first release
-([#1278](https://github.com/jackgeek/climon2/issues/1278)). Like any unknown
+it. Neither do the fields the table leaves out: how long a relay takes to
+stop is no setting of its own (see "Stopping" below), only its admission
+bounds the releases it loads and the clients it starts, and the session
+daemon assembles notifications within the limits `exec` gave it. The owner
+removed them
+on 2026-12-17, before the first release
+([#1278](https://github.com/jackgeek/climon2/issues/1278),
+[#1283](https://github.com/jackgeek/climon2/issues/1283)). Like any unknown
 field they are ignored, whatever they hold. A refusal
 names the setting by its `relay.limits` path. The rules between settings are
 the monitor's where both settings exist: the queue total and every other
@@ -913,7 +920,6 @@ What the relay does within these limits:
   A link that ends while the relay goes on is waited for without a limit:
   what has not ended still uses the memory and descriptors that admission
   counts.
-  `deadlines.load_ms` changes none of this.
 - **Sending.** A link connection never waits for a hub monitor that reads
   nothing. What its socket does not take at once waits, at most
   `memory.queue_bytes_total` bytes, since it is the clients' events on their

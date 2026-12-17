@@ -156,19 +156,12 @@ impl Shared {
                 named!(section, payload.notification_body_bytes),
                 POSITIVE_32,
             ),
-            (named!(section, payload.assembly_records), POSITIVE_32),
-            (named!(section, payload.assembly_bytes), POSITIVE_64),
             (named!(section, scheduling.probes), POSITIVE_32),
-            (named!(section, scheduling.loads), POSITIVE_32),
-            (named!(section, scheduling.starts), POSITIVE_32),
-            (named!(section, scheduling.newer_start_burst), POSITIVE_32),
             (named!(section, discovery.pass_ms), MILLIS),
-            (named!(section, discovery.stall_ms), MILLIS),
             (named!(section, discovery.batch_records), POSITIVE_32),
             (named!(section, discovery.batch_bytes), POSITIVE_64),
             (named!(section, discovery.metadata_file_bytes), POSITIVE_64),
             (named!(section, discovery.metadata_depth), POSITIVE_32),
-            (named!(section, deadlines.load_ms), MILLIS),
             (named!(section, deadlines.start_ms), MILLIS),
             (named!(section, deadlines.operation_ms), MILLIS),
             (named!(section, deadlines.kill_ms), MILLIS),
@@ -177,8 +170,6 @@ impl Shared {
             (named!(section, deadlines.delivery_stall_ms), MILLIS),
             (named!(section, deadlines.leave_ms), MILLIS),
             (named!(section, deadlines.cleanup_ms), MILLIS),
-            (named!(section, deadlines.final_host_ms), MILLIS),
-            (named!(section, deadlines.assembly_ms), MILLIS),
         ]
     }
 
@@ -235,14 +226,14 @@ impl Shared {
 }
 
 impl Groups {
-    /// The groups the relay's limits share.
+    /// The limits the relay's section shares.
     pub(super) fn shared(&self) -> Shared {
         Shared {
             resources: self.resources,
             queues: self.queues,
             transfer: self.transfer,
-            payload: self.payload,
-            scheduling: self.scheduling,
+            payload: self.payload.shared(),
+            scheduling: self.scheduling.shared(),
             discovery: self.discovery,
             deadlines: self.deadlines.shared(),
         }
@@ -265,6 +256,8 @@ impl Limited for Groups {
         let Self {
             memory,
             history,
+            payload,
+            scheduling,
             deadlines,
             retry,
             ui,
@@ -282,7 +275,15 @@ impl Limited for Groups {
             (named!(section, history.max_rows), HISTORY_ROWS),
         ];
         let after = [
+            (named!(section, payload.assembly_records), POSITIVE_32),
+            (named!(section, payload.assembly_bytes), POSITIVE_64),
+            (named!(section, scheduling.loads), POSITIVE_32),
+            (named!(section, scheduling.starts), POSITIVE_32),
+            (named!(section, scheduling.newer_start_burst), POSITIVE_32),
+            (named!(section, deadlines.load_ms), MILLIS),
             (named!(section, deadlines.shutdown_ms), MILLIS),
+            (named!(section, deadlines.final_host_ms), MILLIS),
+            (named!(section, deadlines.assembly_ms), MILLIS),
             (named!(section, retry.initial_ms), MILLIS),
             (named!(section, retry.cap_ms), MILLIS),
             (named!(section, retry.jitter_percent), PERCENT),

@@ -73,7 +73,7 @@ const ROWS: Kind = Kind {
 };
 
 /// Every `monitor.limits` setting, in its group, with its range.
-const FIELDS: [(&str, Kind); 60] = [
+const FIELDS: [(&str, Kind); 59] = [
     ("memory.total_bytes", BYTES64),
     ("memory.client_bytes", BYTES64),
     ("memory.history_bytes_per_session", BYTES64),
@@ -109,7 +109,6 @@ const FIELDS: [(&str, Kind); 60] = [
     ("scheduling.starts", COUNT32),
     ("scheduling.newer_start_burst", COUNT32),
     ("discovery.pass_ms", MILLIS),
-    ("discovery.stall_ms", MILLIS),
     ("discovery.batch_records", COUNT32),
     ("discovery.batch_bytes", BYTES64),
     ("discovery.metadata_file_bytes", BYTES64),
@@ -199,7 +198,6 @@ fn defaults() -> Value {
                 "scheduling": {"probes": 8, "loads": 2, "starts": 8, "newer_start_burst": 8},
                 "discovery": {
                     "pass_ms": 30_000,
-                    "stall_ms": 5000,
                     "batch_records": 128,
                     "batch_bytes": 1_048_576,
                     "metadata_file_bytes": 262_144,
@@ -527,6 +525,11 @@ fn cfg01_unknown_and_unrelated_settings_are_ignored() {
         ui = { theme = [] }
     "#;
     assert_eq!(effective(text), defaults());
+    // Deleted before the first release (#1283).
+    for value in ["7", "0", "3600001", "\"x\"", "[]"] {
+        let text = format!("monitor.limits.discovery.stall_ms = {value}");
+        assert_eq!(effective(&text), defaults(), "{text}");
+    }
 }
 
 /// The detail of the cross-field rule that refuses `settings`.
