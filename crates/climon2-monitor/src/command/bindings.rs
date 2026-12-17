@@ -13,7 +13,6 @@
 use super::{Command, Key, Keymap, LibraryCommand, keymap::clash};
 use crate::saved;
 use climon2_core::{
-    config::tui::KeySettings,
     keys::{Code, ControlKey, KeyError, TakeControlKey},
     layout::{HomeLayout, KEYBINDINGS},
 };
@@ -31,26 +30,24 @@ const BINDINGS: &str = "bindings";
 /// Each saved entry: a command and exactly its keys.
 type Entries = Vec<(Command, Vec<Key>)>;
 
-/// Every command's keys, from the defaults, the settings and the saved
-/// key bindings file, and that file.
+/// Every command's keys, from the defaults, the take-control setting and
+/// the saved key bindings file, and that file.
 pub struct Bindings {
     path: PathBuf,
     prefix: ControlKey,
     take_control: TakeControlKey,
-    settings: KeySettings,
     saved: Entries,
     keymap: Keymap,
 }
 
 impl Bindings {
-    /// The keys with the escape `prefix`, the take-control key and the
-    /// `tui.keys` setting, with `home`'s saved key bindings over them, and
-    /// the notice for the file's first problem, if it has one.
+    /// The keys with the escape `prefix` and the take-control key, with
+    /// `home`'s saved key bindings over them, and the notice for the file's
+    /// first problem, if it has one.
     pub fn load(
         home: &HomeLayout,
         prefix: ControlKey,
         take_control: TakeControlKey,
-        settings: &KeySettings,
     ) -> (Self, Option<String>) {
         let path = home.keybindings();
         let (saved, problem) = match document(&path) {
@@ -58,12 +55,11 @@ impl Bindings {
             Ok(Some(document)) => entries(&document, Key::from(prefix)),
             Err(problem) => (Vec::new(), Some(format!("{problem}; using defaults"))),
         };
-        let keymap = Keymap::with_saved(prefix, take_control, settings, &saved);
+        let keymap = Keymap::with_saved(prefix, take_control, &saved);
         let bindings = Self {
             path,
             prefix,
             take_control,
-            settings: settings.clone(),
             saved,
             keymap,
         };
@@ -150,8 +146,7 @@ impl Bindings {
         self.write(&[command])
     }
 
-    /// Gives `command` its keys from the settings or the defaults again,
-    /// removing its saved entry.
+    /// Gives `command` its default keys again, removing its saved entry.
     pub fn reset(&mut self, command: Command) -> io::Result<()> {
         if !self.saved.iter().any(|(each, _)| *each == command) {
             return Ok(());
@@ -189,7 +184,7 @@ impl Bindings {
 
     fn rebuild(&mut self) {
         let (prefix, take) = (self.prefix, self.take_control);
-        self.keymap = Keymap::with_saved(prefix, take, &self.settings, &self.saved);
+        self.keymap = Keymap::with_saved(prefix, take, &self.saved);
     }
 
     /// Writes the entries of `changed` as they are now; a missing or broken

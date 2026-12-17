@@ -1,23 +1,17 @@
 //! What a path given to `c2 config set` or `unset` names, and how the
 //! value on the command line is read for it. The registry's type decides:
-//! a text setting takes the argument as typed, a number, a true-or-false
-//! setting and a style take a TOML literal, and `tui.keys.bindings.<command
-//! ID>` takes a key or a TOML list of keys.
+//! a text setting takes the argument as typed, and a number, a true-or-false
+//! setting and a style take a TOML literal.
 use crate::config::{
     registry::{self, Kind, Retired, Setting, SettingDefault},
-    tui::COMMAND_IDS,
     view,
 };
 use toml::{Table, Value};
 
-/// The table of one line per command ID.
-const BINDINGS: &str = "tui.keys.bindings";
-
 /// One line of `config.toml` that `set` and `unset` may change.
 #[derive(Debug)]
 pub(super) struct Target {
-    /// Its keys from the top of the file. A command ID is one key, dots
-    /// and all.
+    /// Its keys from the top of the file.
     pub(super) keys: Vec<String>,
     /// How a sentence saying the file leaves it unset ends.
     pub(super) tail: String,
@@ -45,10 +39,7 @@ pub(super) fn of(path: &str, file: &str) -> Result<Target, String> {
         return live(setting, file);
     }
     let retired = registry::retired().iter().find(|r| r.path == path);
-    retired
-        .map(gone)
-        .or_else(|| binding(path))
-        .ok_or_else(|| view::not_a_setting(path))
+    retired.map(gone).ok_or_else(|| view::not_a_setting(path))
 }
 
 fn keys(path: &str) -> Vec<String> {
@@ -56,7 +47,7 @@ fn keys(path: &str) -> Vec<String> {
 }
 
 /// A setting that is one line of the file: every one but the status bar
-/// items and the key bindings.
+/// items.
 fn live(setting: &Setting, file: &str) -> Result<Target, String> {
     let path = setting.path;
     match (setting.default, setting.kind) {
@@ -72,9 +63,6 @@ fn live(setting: &Setting, file: &str) -> Result<Target, String> {
             unset: "a folder climon2 makes for this climon2 home".to_owned(),
             reading: Ok(Reading::Text),
         }),
-        (_, Kind::KeyBindings) => Err(format!(
-            "{path} holds a line for each command. Name one command: {path}.<command ID>."
-        )),
         _ => Err(format!(
             "{path} is more than one line, so `c2 config` cannot change it. Edit {file} by hand."
         )),
@@ -95,25 +83,11 @@ fn gone(retired: &Retired) -> Target {
     }
 }
 
-/// One command's keys, when `path` names a command ID the loader knows.
-fn binding(path: &str) -> Option<Target> {
-    let id = path.strip_prefix(BINDINGS)?.strip_prefix('.')?;
-    COMMAND_IDS.contains(&id).then(|| Target {
-        keys: keys(BINDINGS).into_iter().chain([id.to_owned()]).collect(),
-        tail: "; the command's default keys apply.".to_owned(),
-        unset: "the command's default keys".to_owned(),
-        reading: Ok(Reading::Either(Value::is_array)),
-    })
-}
-
 fn reading(kind: Kind) -> Reading {
     match kind {
-        Kind::Integer { .. }
-        | Kind::Boolean
-        | Kind::Style
-        | Kind::Border
-        | Kind::StatusItems
-        | Kind::KeyBindings => Reading::Literal,
+        Kind::Integer { .. } | Kind::Boolean | Kind::Style | Kind::Border | Kind::StatusItems => {
+            Reading::Literal
+        }
         Kind::Width { .. } => Reading::Either(Value::is_integer),
         Kind::Choice(_)
         | Kind::ControlKey

@@ -364,10 +364,7 @@ impl Router {
 mod tests {
     use super::{Begin, Key, Pasted, Routed, Router};
     use crate::mouse::Mouse;
-    use climon2_core::{
-        config::tui::KeySettings,
-        keys::{ControlKey, TakeControlKey},
-    };
+    use climon2_core::keys::{ControlKey, TakeControlKey};
     use climon2_monitor::{
         command::{Command, ConsumerCommand, KeyMode, Keymap, LibraryCommand},
         view::{Modes, MouseEncoding, MouseReporting},
@@ -391,7 +388,7 @@ mod tests {
     pub(super) fn moded(prefix: &str, mode: KeyMode) -> Router {
         let prefix = ControlKey::from_name(prefix).unwrap();
         let take = TakeControlKey::from_name("t").unwrap();
-        let keymap = Keymap::new(prefix, take, &KeySettings::default());
+        let keymap = Keymap::new(prefix, take);
         Router::new(prefix, keymap, mode)
     }
 
@@ -496,15 +493,11 @@ mod tests {
         assert_eq!(router.read(b"\x1dx"), [EXIT]);
         let prefix = ControlKey::from_name("Ctrl+]").unwrap();
         let take = TakeControlKey::from_name("t").unwrap();
-        let settings = KeySettings {
-            bindings: [(
-                "exit",
-                vec![climon2_monitor::command::Key::parse("Q").unwrap()],
-            )]
-            .into(),
-            ..KeySettings::default()
-        };
-        router.rebind(Keymap::new(prefix, take, &settings));
+        let saved = [(
+            Command::Consumer(ConsumerCommand::Exit),
+            vec![climon2_monitor::command::Key::parse("Q").unwrap()],
+        )];
+        router.rebind(Keymap::with_saved(prefix, take, &saved));
         assert_eq!(router.read(b"\x1dq"), [EXIT]);
     }
 

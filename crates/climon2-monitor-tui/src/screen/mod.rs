@@ -656,16 +656,13 @@ fn keypad_mode(painted: bool, next: bool) -> &'static [u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use climon2_core::{
-        config::tui::KeySettings,
-        keys::{ControlKey, TakeControlKey},
-    };
+    use climon2_core::keys::{ControlKey, TakeControlKey};
 
     /// The default keys with `take` the take-control key.
     pub(super) fn keymap(take: &str) -> Keymap {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let take = TakeControlKey::from_name(take).unwrap();
-        Keymap::new(prefix, take, &KeySettings::default())
+        Keymap::new(prefix, take)
     }
     use climon2_vt::{Geometry, Limits, Model, Parser};
 

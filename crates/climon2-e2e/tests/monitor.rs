@@ -422,8 +422,8 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
             "config.toml is invalid: tui.status_bar.items[2].item: \"label\" is listed twice",
         ),
         (
-            "tui.keys.bindings.palette = \"Ctrl+]\"",
-            "config.toml is invalid: tui.keys.bindings.palette: Ctrl+] is the prefix",
+            "tui.keys.mode = \"both\"",
+            "config.toml is invalid: tui.keys.mode must be \"direct\" or \"prefixed\"",
         ),
     ] {
         fs::write(&config, text).unwrap();
@@ -441,7 +441,7 @@ fn installed_monitor_refuses_every_invalid_configuration_before_the_terminal_cha
     let diagnostic = refusal(&mut exec);
     assert!(
         diagnostic.starts_with(
-            "climon2: error: config.toml is invalid: tui.keys.bindings.palette: Ctrl+] is the prefix"
+            "climon2: error: config.toml is invalid: tui.keys.mode must be \"direct\" or \"prefixed\""
         ),
         "{diagnostic:?}"
     );

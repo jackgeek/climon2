@@ -1,16 +1,13 @@
-//! #849: the `tui` section of `config.toml` (SET-01, SET-02 and SET-04's
-//! start-up refusals, and the amended CFG-01, Contract layer). Every
+//! #849: the `tui` section of `config.toml` (SET-01, SET-02 and the
+//! amended CFG-01, Contract layer). Every
 //! expectation is written here from docs/for-humans/guide/configuration.md
 //! and docs/tui/keyboard.md, never taken from the code under test.
-use climon2_core::{
-    config::{
-        AttachConfig, ConfigError, ExecConfig, MonitorConfig,
-        tui::{
-            Background, COMMAND_IDS, Color, ColorSetting, Horizontal, KeyMode, StatusItem,
-            StatusItemKind, Style, TuiSettings, Vertical, Width,
-        },
+use climon2_core::config::{
+    AttachConfig, ConfigError, ExecConfig, MonitorConfig,
+    tui::{
+        Background, Color, ColorSetting, Horizontal, KeyMode, StatusItem, StatusItemKind, Style,
+        TuiSettings, Vertical, Width,
     },
-    keys::Key,
 };
 use std::ffi::OsStr;
 
@@ -38,10 +35,6 @@ fn refusal(text: &str) -> String {
     detail
 }
 
-fn key(text: &str) -> Key {
-    Key::parse(text).unwrap()
-}
-
 const fn style(color: Color, bold: bool, inverted: bool, italic: bool) -> Style {
     Style {
         color,
@@ -63,7 +56,7 @@ fn set02_every_default_is_the_documented_one() {
     for text in [
         "",
         "[tui]",
-        "[tui.theme]\n[tui.theme.status]\n[tui.keys.bindings]\n[tui.toast.margin]",
+        "[tui.theme]\n[tui.theme.status]\n[tui.keys]\n[tui.toast.margin]",
     ] {
         assert_eq!(tui(text), defaults, "{text}");
     }
@@ -95,7 +88,6 @@ fn set02_every_default_is_the_documented_one() {
     );
     assert_eq!(defaults.status_bar, None);
     assert_eq!(defaults.keys.mode, KeyMode::Direct);
-    assert!(defaults.keys.bindings.is_empty());
     let (yellow, red, green, blue, magenta, cyan, grey) = (
         ansi(3),
         ansi(1),
@@ -416,8 +408,10 @@ fn set01_only_the_first_error_is_reported() {
     assert_eq!(refusal(text), "tui.show_key_hints must be true or false");
 }
 
-/// SET-02: unknown fields, statuses and command IDs are ignored, whatever
-/// their value, and a style's missing fields keep their defaults.
+/// SET-02: unknown fields and statuses are ignored, whatever their value,
+/// and a style's missing fields keep their defaults. No command's keys are
+/// a setting, so `tui.keys.bindings` is as unknown as any other name: keys
+/// no command may have, and values that are no keys, are not read.
 #[test]
 fn set02_unknown_names_are_ignored_and_styles_merge_field_by_field() {
     let text = r#"
@@ -426,14 +420,20 @@ fn set02_unknown_names_are_ignored_and_styles_merge_field_by_field() {
         [tui.theme.status]
         sleeping = { color = "nope" }
         running = { bold = true, future = 1 }
+        [tui.keys]
+        future = 1
         [tui.keys.bindings]
-        "no.such.command" = "Ctrl+C"
-        "also.unknown" = 5
+        palette = "Ctrl+]"
+        exit = "Ctrl+C"
+        "session.delete" = "Ctrl+C"
+        "session.take_control" = 5
     "#;
     let settings = tui(text);
     let mut expected = TuiSettings::default();
     expected.theme.status.running.bold = true;
     assert_eq!(settings, expected);
+    assert_eq!(tui("tui.keys.bindings = []"), TuiSettings::default());
+    assert!(ExecConfig::parse(text.as_bytes()).is_ok());
 }
 
 /// SET-02: `NO_COLOR` set to anything nonempty is `"never"`; an invalid
@@ -446,119 +446,6 @@ fn set02_no_color_means_never_but_an_invalid_color_still_fails() {
     assert!(!auto.colours(Some(OsStr::new("1"))));
     assert!(!tui("tui.color = \"never\"").color.colours(None));
     refusal("tui.color = \"Never\"");
-}
-
-/// The keys the settings give each command, in order.
-fn bindings(text: &str) -> Vec<(&'static str, Vec<String>)> {
-    tui(text)
-        .keys
-        .bindings
-        .into_iter()
-        .map(|(id, keys)| (id, keys.iter().map(ToString::to_string).collect()))
-        .collect()
-}
-
-/// SET-01, SET-03 (settings only): a command takes a key, a list of up to
-/// two keys or `[]`; spellings of one key are one key.
-#[test]
-fn set01_bindings_take_a_key_a_list_or_none() {
-    let text = r#"
-        [tui.keys.bindings]
-        "clipboard.copy" = "ctrl+y"
-        "sessions.large" = ["Ctrl+G", "G"]
-        "session.delete" = []
-        "exit" = ["shift+ctrl+q", "Ctrl+Shift+Q"]
-    "#;
-    assert_eq!(
-        bindings(text),
-        vec![
-            ("clipboard.copy", vec!["Ctrl+Y".to_owned()]),
-            ("exit", vec!["Ctrl+Shift+Q".to_owned()]),
-            ("session.delete", vec![]),
-            ("sessions.large", vec!["Ctrl+G".to_owned(), "G".to_owned()]),
-        ]
-    );
-    assert_eq!(
-        tui(text).keys.bindings["sessions.large"],
-        vec![key("ctrl+g"), key("g")]
-    );
-    for id in COMMAND_IDS
-        .iter()
-        .filter(|id| **id != "session.take_control")
-    {
-        let text = format!("tui.keys.bindings.\"{id}\" = \"Alt+Q\"");
-        assert_eq!(bindings(&text), vec![(*id, vec!["Alt+Q".to_owned()])]);
-    }
-}
-
-/// SET-01 and SET-04: each faulty binding is refused at start-up with the
-/// listed message.
-#[test]
-fn set04_faulty_bindings_fail_at_start_up() {
-    for (text, expected) in [
-        (
-            r#"tui.keys.bindings.exit = "Ctrl+F1""#,
-            r#"tui.keys.bindings.exit: invalid key string "Ctrl+F1""#,
-        ),
-        (
-            r#"tui.keys.bindings.exit = "Ctrl+C""#,
-            "tui.keys.bindings.exit: Ctrl+C cannot be bound: Ctrl+C is interrupt",
-        ),
-        (
-            r#"tui.keys.bindings.exit = ["Q", "Ctrl+Shift+Z"]"#,
-            "tui.keys.bindings.exit: Ctrl+Shift+Z cannot be bound: Ctrl+Z is suspend",
-        ),
-        (
-            r#"tui.keys.bindings.palette = "Ctrl+]""#,
-            "tui.keys.bindings.palette: Ctrl+] is the prefix",
-        ),
-        (
-            r#"tui.keys.bindings.palette = "ctrl+5""#,
-            "tui.keys.bindings.palette: Ctrl+] is the prefix",
-        ),
-        (
-            "[client]\nescape_prefix = \"Ctrl+P\"\n[tui.keys.bindings]\npalette = [\"P\", \"Ctrl+P\"]",
-            "tui.keys.bindings.palette: Ctrl+P is the prefix",
-        ),
-        (
-            "[tui.keys.bindings]\nexit = \"Ctrl+E\"\npalette = [\"P\", \"ctrl+e\"]",
-            "tui.keys.bindings.exit and tui.keys.bindings.palette both use Ctrl+E",
-        ),
-        (
-            r#"tui.keys.bindings."session.take_control" = "T""#,
-            "tui.keys.bindings.session.take_control: set client.take_control_key instead",
-        ),
-        (
-            r#"tui.keys.bindings."session.take_control" = []"#,
-            "tui.keys.bindings.session.take_control: set client.take_control_key instead",
-        ),
-        (
-            r#"tui.keys.bindings.palette = ["P", "Q", "R"]"#,
-            "tui.keys.bindings.palette has more than two keys",
-        ),
-        (
-            "tui.keys.bindings.palette = 1",
-            "tui.keys.bindings.palette must be a key or a list of up to two keys",
-        ),
-        (
-            r#"tui.keys.bindings.palette = ["P", 1]"#,
-            "tui.keys.bindings.palette must be a key or a list of up to two keys",
-        ),
-        (
-            "tui.keys.bindings = []",
-            "tui.keys.bindings must be a table",
-        ),
-    ] {
-        assert_eq!(refusal(text), expected, "{text}");
-    }
-}
-
-/// SET-04: a key the settings give one command may not go to another, but
-/// unknown commands are ignored before any key is compared.
-#[test]
-fn set04_an_unknown_command_shares_no_key() {
-    let text = "[tui.keys.bindings]\nexit = \"Ctrl+E\"\n\"later.command\" = \"Ctrl+E\"";
-    assert_eq!(bindings(text), vec![("exit", vec!["Ctrl+E".to_owned()])]);
 }
 
 /// `tui.status_bar.items`: entries in order, with optional widths.

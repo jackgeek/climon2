@@ -133,14 +133,15 @@ fn unset_keeps_the_comment_lines_above_and_an_emptied_header() {
 
 #[test]
 fn unset_removes_every_line_of_a_value_written_over_several() {
-    let text = "[tui.keys.bindings]\npalette = [\n  \"Ctrl+P\", # one\n  \"Ctrl+R\",\n] # two\nexit = \"Ctrl+Q\"\n";
+    let path = "tui.theme.status.running";
+    let text = "[tui.theme.status]\nrunning = {\n  color = \"red\", # one\n  bold = true,\n} # two\nidle = { bold = true }\n";
     assert_eq!(
-        written(unset(text, "tui.keys.bindings.palette")),
-        "[tui.keys.bindings]\nexit = \"Ctrl+Q\"\n"
+        written(unset(text, path)),
+        "[tui.theme.status]\nidle = { bold = true }\n"
     );
     assert_eq!(
-        written(set(text, "tui.keys.bindings.palette", "Ctrl+T")),
-        "[tui.keys.bindings]\npalette = \"Ctrl+T\" # two\nexit = \"Ctrl+Q\"\n"
+        written(set(text, path, "{ italic = true }")),
+        "[tui.theme.status]\nrunning = { italic = true } # two\nidle = { bold = true }\n"
     );
 }
 
@@ -249,37 +250,11 @@ fn a_width_takes_cells_as_a_number_or_a_percentage_as_typed() {
 }
 
 #[test]
-fn one_commands_keys_are_set_by_its_command_id() {
-    let path = "tui.keys.bindings.clipboard.copy";
-    let text = "[tui.keys.bindings]\n\"clipboard.copy\" = \"Ctrl+Y\" # copy\n";
+fn a_setting_in_a_table_written_inline_is_still_found() {
+    let inline = "[tui]\nkeys = { mode = \"direct\", later = 1 } # mine\n";
     assert_eq!(
-        written(set(text, path, "Ctrl+U")),
-        "[tui.keys.bindings]\n\"clipboard.copy\" = \"Ctrl+U\" # copy\n"
-    );
-    let two = set(text, path, "[\"Ctrl+U\", \"Ctrl+Y\"]").unwrap();
-    assert_eq!(
-        two.text.as_deref(),
-        Some("[tui.keys.bindings]\n\"clipboard.copy\" = [\"Ctrl+U\", \"Ctrl+Y\"] # copy\n")
-    );
-    // A key that is also a TOML literal is still a key.
-    assert_eq!(
-        written(set(text, path, "5")),
-        "[tui.keys.bindings]\n\"clipboard.copy\" = \"5\" # copy\n"
-    );
-    let three = set(text, path, "[\"Ctrl+U\", \"Ctrl+Y\", \"F5\"]").unwrap_err();
-    assert!(
-        three.contains("tui.keys.bindings.clipboard.copy"),
-        "{three}"
-    );
-    assert_eq!(
-        unset(text, path).unwrap().lines[0],
-        format!("{path} removed from {FILE}; the command's default keys apply.")
-    );
-    // Written inline, the table is still found.
-    let inline = "[tui.keys]\nbindings = { \"clipboard.copy\" = \"Ctrl+Y\", exit = \"Ctrl+Q\" }\n";
-    assert_eq!(
-        written(set(inline, path, "Ctrl+U")),
-        inline.replace("Ctrl+Y", "Ctrl+U")
+        written(set(inline, "tui.keys.mode", "prefixed")),
+        inline.replace("direct", "prefixed")
     );
 }
 
@@ -288,13 +263,13 @@ fn a_path_that_is_no_setting_is_refused_by_both_verbs() {
     let near = "scrollbak.max_rows is not a setting. Did you mean scrollback.max_rows?";
     assert_eq!(set("", "scrollbak.max_rows", "5"), Err(near.to_owned()));
     assert_eq!(unset("", "scrollbak.max_rows"), Err(near.to_owned()));
-    // A command ID the loader does not know, a line a newer climon2 may
-    // have written, is never removed; nor is a table.
-    let newer = "[tui.keys.bindings]\n\"future.command\" = \"F9\"\n";
+    // No command's keys are a setting, and a line a newer climon2 may have
+    // written is never removed; nor is a table.
+    let newer = "[scrollback]\n[tui.keys.bindings]\npalette = \"Ctrl+P\"\n";
     for path in [
-        "tui.keys.bindings.future.command",
-        "tui.keys.bindingsexit",
-        "tui.keys.bindings.",
+        "tui.keys.bindings.palette",
+        "tui.keys.bindings",
+        "tui.keys.",
         "scrollback",
     ] {
         let refused = unset(newer, path).unwrap_err();
@@ -306,16 +281,13 @@ fn a_path_that_is_no_setting_is_refused_by_both_verbs() {
 }
 
 #[test]
-fn the_two_settings_that_are_not_one_line_are_refused_by_both_verbs() {
+fn the_setting_that_is_not_one_line_is_refused_by_both_verbs() {
     let items = format!(
         "tui.status_bar.items is more than one line, so `c2 config` cannot change it. \
          Edit {FILE} by hand."
     );
     assert_eq!(set("", "tui.status_bar.items", "[]"), Err(items.clone()));
     assert_eq!(unset("", "tui.status_bar.items"), Err(items));
-    let bindings = "tui.keys.bindings holds a line for each command. Name one command: \
-                    tui.keys.bindings.<command ID>.";
-    assert_eq!(unset("", "tui.keys.bindings"), Err(bindings.to_owned()));
 }
 
 #[test]

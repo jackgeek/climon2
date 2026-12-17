@@ -5,10 +5,7 @@
 
 mod common;
 
-use climon2_core::{
-    config::tui::{COMMAND_IDS, KeySettings},
-    keys::{ControlKey, TakeControlKey},
-};
+use climon2_core::keys::{ControlKey, TakeControlKey};
 use climon2_monitor::{
     Action, Choice,
     command::{
@@ -27,16 +24,48 @@ fn key(text: &str) -> Key {
     Key::parse(text).unwrap_or_else(|error| panic!("{text}: {error:?}"))
 }
 
-fn keymap_with(prefix: &str, bindings: &[(&'static str, &[&str])]) -> Keymap {
-    let settings = KeySettings {
-        mode: KeyMode::Direct,
-        bindings: bindings
-            .iter()
-            .map(|(id, keys)| (*id, keys.iter().map(|text| key(text)).collect()))
-            .collect(),
-    };
+/// Every command ID, in the palette's order (docs/tui/keyboard.md,
+/// "Commands"): the names the saved key bindings file uses.
+const COMMAND_IDS: [&str; 29] = [
+    "palette",
+    "mode.direct",
+    "mode.prefixed",
+    "sessions.focus",
+    "sessions.large",
+    "sessions.next",
+    "sessions.previous",
+    "attention.jump",
+    "clipboard.copy",
+    "session.take_control",
+    "session.delete",
+    "session.annotations",
+    "session.rename",
+    "session.colour",
+    "session.note",
+    "session.revert_field",
+    "session.send_prefix",
+    "session.send_key",
+    "drawers.toggle",
+    "chrome.toggle",
+    "bell.toggle",
+    "keys.list",
+    "links.open",
+    "links.pair",
+    "links.edit",
+    "links.disconnect",
+    "links.reconnect",
+    "links.forget",
+    "exit",
+];
+
+/// The keys with the escape prefix `prefix` and the saved entries `saved`.
+fn keymap_with(prefix: &str, saved: &[(&str, &[&str])]) -> Keymap {
+    let saved: Vec<(Command, Vec<Key>)> = saved
+        .iter()
+        .map(|(id, keys)| (command(id), keys.iter().map(|text| key(text)).collect()))
+        .collect();
     let take = TakeControlKey::from_name("t").unwrap();
-    Keymap::new(ControlKey::from_name(prefix).unwrap(), take, &settings)
+    Keymap::with_saved(ControlKey::from_name(prefix).unwrap(), take, &saved)
 }
 
 fn keymap() -> Keymap {
@@ -84,7 +113,7 @@ fn vocabulary() -> Vec<Key> {
 }
 
 /// KEY-13: every command is in the palette's list, once, with the ID
-/// settings use; and every key that works everywhere runs a registered
+/// the saved key bindings file uses; and every key that works everywhere runs a registered
 /// command that has that key, in either mode, with or without the prefix.
 #[test]
 fn key_13_every_key_that_works_everywhere_runs_a_registered_command() {
@@ -270,14 +299,14 @@ fn key_02_a_letter_names_its_key_and_shift_is_another_binding() {
     );
 }
 
-/// SET-04 (the registry's part): a setting takes its key from another
-/// command's default, and its keys are the setting's; a key in one element
+/// SET-04 (the registry's part): a saved entry takes its key from another
+/// command's default, and its keys are the entry's; a key in one element
 /// is not taken by a command whose keys act elsewhere.
 #[test]
-fn a_setting_takes_its_key_from_a_default() {
+fn a_saved_entry_takes_its_key_from_a_default() {
     let keymap = keymap_with("Ctrl+]", &[("bell.toggle", &["Ctrl+G", "B"])]);
     assert_eq!(shown(&keymap, "bell.toggle"), ["Ctrl+G", "B"]);
-    assert_eq!(keymap.keys(command("bell.toggle"))[0].1, Source::Settings);
+    assert_eq!(keymap.keys(command("bell.toggle"))[0].1, Source::Saved);
     assert_eq!(shown(&keymap, "sessions.large"), ["G"]);
     assert_eq!(
         keymap.resolve(DIRECT, false, key("Ctrl+G")),
@@ -319,7 +348,6 @@ fn an_elements_own_keys_act_only_inside_it() {
     let shifted = Keymap::new(
         ControlKey::from_name("Ctrl+]").unwrap(),
         TakeControlKey::from_name("Ctrl+T").unwrap(),
-        &KeySettings::default(),
     );
     assert_eq!(shown(&shifted, "session.take_control"), ["Ctrl+T"]);
     assert_eq!(

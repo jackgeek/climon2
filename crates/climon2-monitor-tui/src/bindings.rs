@@ -425,7 +425,7 @@ impl KeyBindings {
             ),
             State::ResettingAll(reset) => (
                 " Reset all ",
-                "Reset every command's keys to the settings and defaults?".to_owned(),
+                "Reset every command's keys to their defaults?".to_owned(),
                 "[ Reset all ]",
                 *reset,
             ),
@@ -537,20 +537,20 @@ fn confirmed(key: &HostKey, confirming: bool) -> Answer {
 pub(crate) mod tests {
     use super::*;
     use climon2_core::{
-        config::tui::KeySettings,
         keys::{ControlKey, TakeControlKey},
         layout::HomeLayout,
     };
 
     /// A closed screen over `home`'s bindings with the default prefix.
     pub(crate) fn closed(home: &HomeLayout) -> KeyBindings {
+        taking(home, "t")
+    }
+
+    /// [`closed`], with `take` the take-control key.
+    fn taking(home: &HomeLayout, take: &str) -> KeyBindings {
         let prefix = ControlKey::from_name("Ctrl+]").unwrap();
-        let take = TakeControlKey::from_name("t").unwrap();
-        let settings = KeySettings {
-            bindings: [("exit", vec![Key::parse("Ctrl+O").unwrap()])].into(),
-            ..KeySettings::default()
-        };
-        let (bindings, problem) = Bindings::load(home, prefix, take, &settings);
+        let take = TakeControlKey::from_name(take).unwrap();
+        let (bindings, problem) = Bindings::load(home, prefix, take);
         KeyBindings::new(bindings, problem)
     }
 
@@ -657,9 +657,18 @@ pub(crate) mod tests {
         let lines = drawn(&screen, 100, 50);
         let trimmed: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
         let exit = row_of(&trimmed, "Exit the monitor");
+        assert!(exit.ends_with(" default   │"), "{exit}");
+        let take = row_of(&trimmed, "Take control");
+        assert!(take.contains(" T ") && take.contains("default"), "{take}");
+        // Only take control's key comes from a setting.
+        let mut set = taking(&home.layout, "Ctrl+T");
+        set.open();
+        let lines: Vec<String> = drawn(&set, 100, 50);
+        let lines: Vec<String> = lines.iter().map(|line| line.trim().to_owned()).collect();
+        let take = row_of(&lines, "Take control");
         assert!(
-            exit.contains("Ctrl+O ") && exit.contains("settings"),
-            "{exit}"
+            take.contains("Ctrl+T") && take.contains("settings"),
+            "{take}"
         );
         let copy = row_of(&trimmed, "Copy session clipboard");
         assert!(
@@ -810,7 +819,7 @@ pub(crate) mod tests {
         assert!(!screen.input(&bytes(b"R")));
         let lines = drawn(&screen, 100, 40).join("\n");
         assert!(
-            lines.contains("Reset every command's keys to the settings and defaults?"),
+            lines.contains("Reset every command's keys to their defaults?"),
             "{lines}"
         );
         assert!(lines.contains("[ Cancel ]  [ Reset all ]"), "{lines}");
