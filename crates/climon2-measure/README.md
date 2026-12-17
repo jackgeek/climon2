@@ -121,6 +121,19 @@ probe tokens are uppercase, so only the terminal's echo can show them.
 | continuous-arrivals | Every 2 s a new session `aNNN`, until a client is connected to it (standalone: a new attach for it); input probes. |
 | stalled-newer-starts | A tenth more newer sessions (at least one) are stopped from the start; input probes; sessions list every 5 s. |
 
+Limits that do not admit every session leave the rest listed as `Awaiting
+resources`, labelled by their command lines and with nothing to show. Such a
+run switches only among the admitted sessions and asks only those for
+attention. A new session would not be admitted either, so its arrival and the
+status sampler are not probed. `report.md` then says `not measured` with the
+probes left out, in that run's outcome, whatever the case's outcome is: at
+capacity, admitting fewer is expected and is no finding (#1220).
+
+A switch can stop at the drawer opening, its search, the session's row, the
+session showing after the click, or the drawer closing, each given 5 s.
+`report.md` says how many stopped at each step, and `report.json` keeps each
+session and step under the run's `gaps`.
+
 Ten mixed releases are recorded `not run`: no ten-release mixed-version
 fixture exists yet (owner question on #121).
 
@@ -287,6 +300,8 @@ per run. `report.json` keeps every latency sample.
 | LIM-13 record: the relay's row and JSON, and its streams from its log | `report::tests::the_report_shows_each_relay_beside_its_runs`, `relay::tests::the_relay_log_counts_streams_opened_fallen_behind_and_ended` |
 | LIM-13 slow reading: the forwarder's pace and both directions; the relay's address and PIN read from its screen | `harness::forward::tests::*`, `harness::remote::tests::*` |
 | Selecting a session by its title, even while a stalled session whose command line also matches the search is selected | `harness::drawer::tests::the_row_to_click_is_the_one_labelled_with_the_title`, `a_session_shows_once_the_status_drawer_names_it` |
+| Switching only among admitted sessions, and closing the drawer after a try that stopped | `harness::tests::only_admitted_sessions_are_probed`, `harness::drawer::tests::a_switch_that_stops_closes_the_drawer` |
+| Probes left out, and switches that stopped, in the report | `report::tests::a_probe_left_out_at_capacity_is_reported_as_not_measured`, `gaps::tests::switches_that_stopped_are_summed_by_step` |
 | Finding a remote session at 80 and 200 columns, however long the relay's host name | `harness::drawer::tests::a_relayed_session_is_found_whatever_the_relays_host_name` |
 | #860's drawer fades (CHR-12 Measure): one case at 500x200 with 100 sessions; three runs; changes end at their end state with nothing faded | `matrix::tests::the_drawer_fades_run_once_at_the_boundary_geometry`, `harness::fades::tests::*` |
 | #860's outcome: no overrun at the default frame cap with colour replies, and some fade shown; other runs recorded without target | `fades::tests::*`, `report::tests::a_fades_run_is_held_to_its_latencies_and_its_fades`, `the_report_shows_each_fades_run` |

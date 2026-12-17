@@ -21,15 +21,7 @@ impl Bench {
     pub fn qualify(&self, case: &Case) -> io::Result<Qualification> {
         // Sessions no client ever sees, in a home of their own, give the
         // descriptors a daemon holds without a client.
-        let unseen = Fleet {
-            user: User::new(&self.candidate, None)?,
-            sessions: Vec::new(),
-            stalled: Vec::new(),
-            baseline: Baseline::default(),
-            notes: Vec::new(),
-            attended: 0,
-            remote: None,
-        };
+        let unseen = Fleet::of(User::new(&self.candidate, None)?, Baseline::default());
         // Two: on Windows the first daemon in a home holds more handles
         // than those after it, and the fleet's daemons all come after the
         // monitor; the mode's tie goes to the fewer (#388).
@@ -40,15 +32,7 @@ impl Bench {
         let mode = Baseline::of(&daemons).mode;
         let baseline = Baseline::from_counts(&[(0, mode)], false);
         unseen.user.end(&sessions);
-        let mut fleet = Fleet {
-            user: User::new(&self.candidate, None)?,
-            sessions: Vec::new(),
-            stalled: Vec::new(),
-            baseline,
-            notes: Vec::new(),
-            attended: 0,
-            remote: None,
-        };
+        let mut fleet = Fleet::of(User::new(&self.candidate, None)?, baseline);
         let mut terminal = self.spawn(case, &fleet, &["monitor"])?;
         terminal.wait_for_text("No sessions to show.", SETUP)?;
         let mut counts = Vec::new();
@@ -59,8 +43,9 @@ impl Bench {
                 fleet.sessions.push(session);
             }
             let daemons = fleet.daemons();
-            let (count, _) = connected(&fleet.baseline, &daemons, target as u32, Instant::now());
-            if count < target as u32 {
+            let (held, _) = connected(&fleet.baseline, &daemons, target as u32, Instant::now());
+            let count = held.len();
+            if count < target {
                 return Err(io::Error::other(format!(
                     "{count} of {target} sessions connected"
                 )));

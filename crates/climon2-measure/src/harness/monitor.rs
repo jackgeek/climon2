@@ -5,7 +5,7 @@
 
 use super::candidate::Session;
 use super::{
-    Bench, Fleet, Measured, PREFIX, PROBE, Probes, SETUP, STORM, Tokens, ask, connected,
+    Bench, Fleet, Measured, PREFIX, PROBE, Probes, SETUP, STORM, Tokens, admitted, ask, connected,
     disconnected,
     drawer::{select, sessions_list, switch},
     host, input, ready_for_input, remote,
@@ -51,8 +51,10 @@ impl Bench {
         let spawned = Instant::now();
         let mut terminal = self.spawn(case, fleet, &["monitor"])?;
         let live = fleet.live();
-        let (admitted, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
+        let ready;
+        (fleet.admitted, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
         probes.record(Probe::Readiness, Some(ready));
+        fleet.full = fleet.admitted.len() < live.len();
         let baseline = &fleet.baseline;
         let remote_admitted = fleet.remote.as_mut().map(|remote| remote.settle(baseline));
         let remote = fleet.remote.as_ref();
@@ -108,7 +110,7 @@ impl Bench {
         probes.record(Probe::ExitStart, exit(&mut terminal));
         let sampled = sampler.finish();
         Ok(Measured {
-            admitted: Some(admitted),
+            admitted: Some(fleet.admitted.len() as u32),
             fades: None,
             relay: relay.map(|relayed| Relayed {
                 usage: sample::usage(&sampled.relays),
@@ -139,23 +141,31 @@ impl Bench {
                 if second % 5 == 1 {
                     sessions_list(terminal, probes);
                 }
-                if second % 5 == 3
-                    && let Some(session) = fleet.unattended()
-                {
-                    attention(terminal, &session, probes)?;
+                if second % 5 == 3 {
+                    match fleet.unattended() {
+                        Some(session) => attention(terminal, &session, probes)?,
+                        None if fleet.full && fleet.attended == 0 => {
+                            probes.leave_out(Probe::Attention);
+                        }
+                        None => {}
+                    }
                 }
             }
             Scenario::SustainedOutput => {
-                if second == 0 {
+                if fleet.full {
+                    probes.leave_out(Probe::Sampler);
+                } else if second == 0 {
                     let sampled = status_sampler(self, fleet, sampler, terminal)?;
                     probes.record(Probe::Sampler, sampled);
                 }
                 sessions_list(terminal, probes);
             }
             Scenario::Switching => {
-                let target = &fleet.sessions[second as usize % fleet.sessions.len()];
-                let switched = switch(terminal, &target.title, true, probes);
-                probes.record(Probe::Switch, switched);
+                let targets = admitted(&fleet.sessions, &fleet.admitted);
+                match targets.get(second as usize % targets.len().max(1)) {
+                    Some(target) => switch(terminal, &target.title, true, probes),
+                    None => probes.leave_out(Probe::Switch),
+                }
                 if second % 5 == 4 {
                     sessions_list(terminal, probes);
                 }
@@ -210,7 +220,7 @@ impl Bench {
             let mut terminal = self.spawn(case, fleet, &["monitor"])?;
             sampler.add_client(host::pid(&terminal));
             let (count, ready) = connected(&fleet.baseline, &live, live.len() as u32, spawned);
-            admitted = count;
+            admitted = count.len() as u32;
             readiness.push(ready);
             probes.record(Probe::Readiness, Some(ready));
             components = sample::components(host::client(&terminal)).or(components);
@@ -344,8 +354,8 @@ pub(super) fn new_arrival(
 
 /// From `start` until a client is connected to `session`.
 pub(super) fn arrival(baseline: &Baseline, session: &Session, start: Instant) -> Option<Duration> {
-    let (count, began) = connected(baseline, &[session.daemon], 1, start);
-    (count == 1).then_some(began)
+    let (held, began) = connected(baseline, &[session.daemon], 1, start);
+    (!held.is_empty()).then_some(began)
 }
 
 fn arrive(
@@ -357,6 +367,10 @@ fn arrive(
 ) -> io::Result<()> {
     let start = Instant::now();
     let session = new_arrival(bench, fleet, sampler, second)?;
-    probes.record(Probe::Arrival, arrival(&fleet.baseline, &session, start));
+    if fleet.full {
+        probes.leave_out(Probe::Arrival);
+    } else {
+        probes.record(Probe::Arrival, arrival(&fleet.baseline, &session, start));
+    }
     Ok(())
 }

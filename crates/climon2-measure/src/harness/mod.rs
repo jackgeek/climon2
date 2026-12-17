@@ -32,6 +32,7 @@ use crate::{
     evaluate::Latencies,
     evaluate::Probe,
     fades::Fades,
+    gaps::Gaps,
     matrix::{Case, Population, Releases, Scenario, selected},
     relay::Relayed,
     report::{Mode, Outcome, Qualification, Record, Report, Run, outcome},
@@ -132,17 +133,26 @@ impl Tokens {
     }
 }
 
-/// One run's latencies by probe.
+/// One run's latencies by probe, and what it did not measure.
 #[derive(Default)]
-struct Probes(BTreeMap<Probe, Latencies>);
+struct Probes {
+    latencies: BTreeMap<Probe, Latencies>,
+    gaps: Gaps,
+}
 
 impl Probes {
     fn record(&mut self, probe: Probe, latency: Option<Duration>) {
-        let latencies = self.0.entry(probe).or_default();
+        let latencies = self.latencies.entry(probe).or_default();
         match latency {
             Some(latency) => latencies.samples.push(latency),
             None => latencies.timeouts += 1,
         }
+    }
+
+    /// `probe` cannot be measured: the monitor has admitted no session for
+    /// it.
+    fn leave_out(&mut self, probe: Probe) {
+        self.gaps.left_out.insert(probe);
     }
 }
 
@@ -182,16 +192,16 @@ fn ask(session: &Session, line: &str) -> io::Result<()> {
 }
 
 /// Polls until `expected` of `daemons` hold a client's connection, or none
-/// more for [`SETTLE`]: how many, and when since `start` (the clients'
+/// more for [`SETTLE`]: which, and when since `start` (the clients'
 /// spawning) the last of them connected.
 fn connected(
     baseline: &Baseline,
     daemons: &[i32],
     expected: u32,
     start: Instant,
-) -> (u32, Duration) {
+) -> (Vec<i32>, Duration) {
     let mut streaks = Streaks::default();
-    let (mut count, mut last, mut changed) = (0, Duration::ZERO, Duration::ZERO);
+    let (mut most, mut last, mut changed) = (Vec::new(), Duration::ZERO, Duration::ZERO);
     loop {
         let at = start.elapsed();
         streaks.observe(
@@ -199,13 +209,13 @@ fn connected(
             daemons.iter().map(|&pid| (pid, baseline.connected(pid))),
         );
         let held = streaks.held(at);
-        if held.len() as u32 > count {
-            count = held.len() as u32;
+        if held.len() > most.len() {
+            most = held.iter().map(|(daemon, _)| *daemon).collect();
             last = held.iter().map(|(_, began)| *began).max().unwrap_or(last);
             changed = at;
         }
-        if count >= expected || at >= SETUP || at >= changed + SETTLE {
-            return (count, last);
+        if most.len() as u32 >= expected || at >= SETUP || at >= changed + SETTLE {
+            return (most, last);
         }
         thread::sleep(Duration::from_millis(10));
     }
@@ -252,6 +262,14 @@ fn collect(directory: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
+/// The `sessions` whose daemon is among the `admitted`. A monitor lists
+/// every session, but one it has not admitted has no title, only a command
+/// line, and neither restores nor shows a toast (#1220).
+fn admitted<'a>(sessions: &'a [Session], admitted: &[i32]) -> Vec<&'a Session> {
+    let admitted = |session: &&Session| admitted.contains(&session.daemon);
+    sessions.iter().filter(admitted).collect()
+}
+
 /// Sleeps until `at`, if it is still ahead.
 fn until(at: Instant) {
     thread::sleep(at.saturating_duration_since(Instant::now()));
@@ -263,6 +281,11 @@ struct Fleet {
     sessions: Vec<Session>,
     /// Newer sessions stalled from the start.
     stalled: Vec<i32>,
+    /// The daemons the monitor had connected to once it was ready.
+    admitted: Vec<i32>,
+    /// It had not admitted every session by then, so it has no room for a
+    /// new one.
+    full: bool,
     baseline: Baseline,
     notes: Vec<String>,
     attended: usize,
@@ -278,6 +301,8 @@ impl Fleet {
             user,
             sessions: Vec::new(),
             stalled: Vec::new(),
+            admitted: Vec::new(),
+            full: false,
             baseline,
             notes: Vec::new(),
             attended: 0,
@@ -303,12 +328,11 @@ impl Fleet {
             .collect()
     }
 
-    /// The next session with an attention FIFO that has not yet reported
-    /// attention: a monitor toasts each attention episode once.
+    /// The next admitted session with an attention FIFO that has not yet
+    /// reported attention: a monitor toasts each attention episode once.
     fn unattended(&mut self) -> Option<Session> {
-        let session = self
-            .sessions
-            .iter()
+        let session = admitted(&self.sessions, &self.admitted)
+            .into_iter()
             .filter(|session| session.attention.is_some())
             .nth(self.attended)?
             .clone();
@@ -518,7 +542,8 @@ impl Bench {
             clients: sample::usage(&measured.sampled.clients),
             daemons: sample::usage(&measured.sampled.daemons),
             components: measured.components,
-            latencies: probes.0,
+            latencies: probes.latencies,
+            gaps: probes.gaps,
             display_bytes: measured.display_bytes,
             backlog_max: Some(measured.sampled.backlog_max),
             relay: measured.relay,
@@ -618,4 +643,32 @@ fn write(out: &Path, report: &Report) -> io::Result<()> {
         serde_json::to_string_pretty(&report.to_json()).map_err(io::Error::other)?,
     )?;
     fs::write(out.join("report.md"), report.to_markdown())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With 55 of 100 sessions admitted, only those are there to be
+    /// switched to (#1220): in their own order, whatever the order their
+    /// clients connected in.
+    #[test]
+    fn only_admitted_sessions_are_probed() {
+        let session = |daemon: i32| Session {
+            id: String::new(),
+            title: format!("s{daemon:03}"),
+            daemon,
+            attention: None,
+        };
+        let sessions: Vec<Session> = (1..=4).map(session).collect();
+        let titles = |daemons: &[i32]| -> Vec<&str> {
+            let probed = admitted(&sessions, daemons);
+            probed
+                .iter()
+                .map(|session| session.title.as_str())
+                .collect()
+        };
+        assert_eq!(titles(&[4, 1, 9]), ["s001", "s004"]);
+        assert!(titles(&[]).is_empty());
+    }
 }

@@ -169,12 +169,14 @@ pub(super) fn step(remote: &Remote, terminal: &mut Terminal, probes: &mut Probes
     if second % 5 == 2 {
         return links::dialog(terminal, probes);
     }
+    if targets.is_empty() {
+        probes.leave_out(Probe::Switch);
+    }
     if !second.is_multiple_of(5) || targets.is_empty() {
         return sessions_list(terminal, probes);
     }
     let next = (second / 5 + 1) as usize % targets.len();
-    let switched = switch(terminal, &targets[next].title, false, probes);
-    probes.record(Probe::Switch, switched);
+    switch(terminal, &targets[next].title, false, probes);
 }
 
 /// `user`'s relay, started, and `hub` paired with it through a new

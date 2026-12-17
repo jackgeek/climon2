@@ -186,7 +186,7 @@ impl Bench {
         let components = sample::components(host::client(&terminal));
         probes.record(Probe::ExitStart, super::monitor::exit(&mut terminal));
         Ok(Measured {
-            admitted: Some(admitted),
+            admitted: Some(admitted.len() as u32),
             relay: None,
             fades: Some(fades),
             sampled: sampler.finish(),
