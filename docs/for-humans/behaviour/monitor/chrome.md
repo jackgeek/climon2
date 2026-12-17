@@ -219,6 +219,11 @@ slot as in the status drawer, and the palette hint on the right. While the
 because the palette cannot open from inside it; the hint returns when the
 editor closes.
 
+On a bar in reverse video, the cells of a coloured session's label are not in
+reverse video: they take the session's colour alone, as a status label's cells
+take its state's style. Without colour (see [Monochrome](#colour)) the label is in
+reverse video with the rest of the bar.
+
 ### Choosing the items
 
 The setting `tui.status_bar.items` in the

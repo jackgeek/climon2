@@ -5,7 +5,9 @@ editor lets the user name a session, give it a colour and write a note about
 it, to remember what the session is for. Decided with the owner on
 2026-11-29; where the editor sits was amended by the
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) on 2026-12-11,
-and the colours by the owner's decision of 2026-12-17 ([#1210](https://github.com/jackgeek/climon2/issues/1210)).
+the colours by the owner's decision of 2026-12-17 ([#1210](https://github.com/jackgeek/climon2/issues/1210)),
+and where a colour shows in the sessions drawer and the status bar by another
+of the same day ([#1250](https://github.com/jackgeek/climon2/issues/1250)).
 
 ## Where they live
 
@@ -129,9 +131,15 @@ The colour paints:
   editor and the palette while the session is the selected one. With no
   session colour the borders are bright black. There is no theme setting for
   borders: they always follow the session;
-- the session's own name and title in the small and large sessions drawers,
-  whichever session is selected;
-- the label in the status drawer and the chrome-off status bar;
+- the session's own name in the sessions drawer, whichever session is
+  selected: on the small drawer's name line, and in the annotations the large
+  one shows of the highlighted row. Its title there stays in the default
+  foreground, which keeps the list calm, so an unnamed session's colour does
+  not show in its text;
+- the whole label, name and title, in the status drawer and the chrome-off
+  status bar. Where the bar is in reverse video, a coloured session's label is
+  drawn in its colour without the reverse video, so that it can still be told
+  from the rest of the bar; in monochrome it stays in reverse video;
 - the selected session's `▌` marker, which is magenta when there is no session
   colour.
 
