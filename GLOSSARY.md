@@ -109,7 +109,7 @@ One enumeration of the session metadata in a climon2 home, probing each session 
 _Avoid_: Scan, refresh, poll
 
 **Runtime directory**:
-The private, per-user directory holding the sockets that clients use to reach session daemons, one per climon2 home.
+The private, per-user directory holding the sockets that clients use to reach session daemons: one for each climon2 home, unless the user chooses one, which several homes may share.
 _Avoid_: Socket dir, run dir, temp dir
 
 **Session log**:

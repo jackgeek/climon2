@@ -109,19 +109,19 @@ impl Startup {
             arguments,
             own,
             restarted: false,
-            limits: config.limits,
+            config,
         };
         start.claimed(home, &addresses, crate::native::handed(environment))
     }
 }
 
 /// What a start is told: its arguments, the session it runs in, whether a
-/// relay restarting for an upgrade started it, and `relay.limits`.
+/// relay restarting for an upgrade started it, and the configuration.
 struct Start {
     arguments: RelayArgs,
     own: Option<SessionId>,
     restarted: bool,
-    limits: RelayLimits,
+    config: RelayConfig,
 }
 
 impl Start {
@@ -169,7 +169,7 @@ impl Start {
         listen: impl FnOnce() -> io::Result<(Vec<LinkListener>, Vec<SocketAddr>)>,
     ) -> io::Result<Startup> {
         let (identity, remembered) = keys(&home, self.restarted)?;
-        let embedding = embedding(&home, &self.limits)?;
+        let embedding = embedding(&home, &self.config)?;
         let (listeners, addresses) = listen()?;
         Startup {
             listeners,
@@ -180,7 +180,7 @@ impl Start {
             home,
             own: self.own,
             embedding,
-            limits: self.limits,
+            limits: self.config.limits,
             arguments: self.arguments,
         }
         .noted()
@@ -257,8 +257,8 @@ fn own_session(environment: &[(OsString, OsString)]) -> Option<SessionId> {
     id.to_str()?.parse().ok()
 }
 
-/// The one configuration snapshot: the `relay` section. Nothing reads the
-/// file again.
+/// The one configuration snapshot: what the relay reads of the file. Nothing
+/// reads the file again.
 fn configuration(home: &HomeLayout) -> io::Result<RelayConfig> {
     ConfigSource::read(home)
         .and_then(|source| source.relay())
@@ -274,14 +274,15 @@ fn lock(home: &HomeLayout) -> io::Result<Held> {
 }
 
 /// What each session stream's client is made from: the releases
-/// installed beside the relay, the home's runtime directory, prepared now,
-/// the default client keys and `limits`.
-fn embedding(home: &HomeLayout, limits: &RelayLimits) -> io::Result<Embedding> {
-    let runtime = runtime::RuntimeDirectory::prepare(home.root())?;
+/// installed beside the relay, the runtime directory `config` chooses for the
+/// home, prepared now, the default client keys and its limits.
+fn embedding(home: &HomeLayout, config: &RelayConfig) -> io::Result<Embedding> {
+    let runtime = runtime::RuntimeDirectory::configured(home.root(), &config.runtime)?;
     let executables = home::executable_layout(VersionBinary::Relay)?
         .ok()
         .map(|layout| layout.home());
     let keys = ClientSettings::default();
+    let limits = &config.limits;
     let library = limits.library();
     Ok(Embedding {
         load: executables.clone().map_or_else(uninstalled, load::loader),
@@ -687,6 +688,22 @@ mod tests {
         let text = refusal(Startup::in_home(any_port(), home.path(), &[]));
         assert!(text.starts_with("config.toml is invalid: "), "{text}");
         assert!(!home.path().join("links").exists());
+    }
+
+    /// #134: the relay uses the folder `runtime.directory` names, so one that
+    /// cannot be made refuses the start, and the home is free again.
+    #[test]
+    fn a_chosen_runtime_directory_that_cannot_be_made_refuses_the_start() {
+        let home = home();
+        let folder =
+            [r"C:\c2-no-such-folder\run", "/c2-no-such-folder/run"][usize::from(cfg!(unix))];
+        let config = home.path().join("config.toml");
+        fs::write(&config, format!("runtime.directory = '{folder}'")).unwrap();
+        let text = refusal(Startup::in_home(any_port(), home.path(), &[]));
+        let named = format!("cannot use runtime.directory {folder}: ");
+        assert!(text.starts_with(&named), "{text}");
+        fs::remove_file(config).unwrap();
+        Startup::in_home(any_port(), home.path(), &[]).unwrap();
     }
 
     #[test]

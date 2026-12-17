@@ -24,9 +24,10 @@ one setting in the file or remove one, run `c2 config set` or
 
 This is what `c2 config --defaults` prints after its three header lines,
 which name the climon2 version that printed it. Each setting has its
-description and allowed values above it. The status bar items and the key
-bindings have no single default, so each shows what leaving it out does and
-an example instead.
+description and allowed values above it. The runtime directory, the status
+bar items and the key bindings have no single default, so each shows what
+leaving it out does and an example instead. The example folder is the one
+Linux and macOS print; Windows prints one of its own.
 
 <!-- The settings below are generated from the config registry. -->
 
@@ -40,6 +41,11 @@ an example instead.
 [scrollback]
 # Rows of history a session keeps for redrawing; 0 keeps none. 0 to 100000.
 # max_rows = 10000
+
+[runtime]
+# The folder session sockets are made in, as an absolute path; only you may have access to it.
+# Unset: climon2 makes a folder for each climon2 home. Example:
+# directory = "/home/you/.c2-run"
 
 [monitor.limits.memory]
 # Most memory the monitor tracks in all, in bytes. 1 to 9223372036854775807.
@@ -484,6 +490,37 @@ rows of normal-screen history a session keeps for redrawing. It is set when the
 session starts; attaching never changes it. 0 keeps no history, but the screen
 itself is still redrawn.
 
+**Runtime directory.** A session listens on a socket, a file that `c2` and
+the monitor connect to. `runtime.directory` is the folder those sockets are
+made in. Leave it out and climon2 makes a folder for each climon2 home:
+`/tmp/climon2-<user ID>-<hash>` on Linux and macOS, and
+`%LOCALAPPDATA%\c2\<hash>` on Windows, where the hash stands for the home's
+path.
+
+- **The path** must be absolute, without `..`, and at most 61 bytes long (65
+  on Windows), so that a socket's name still fits after it. climon2 expands
+  neither `~` nor variables in the file.
+- **Let climon2 make the folder.** When it is missing, climon2 creates it so
+  that only you have access; the folder above it must exist. A folder that is
+  already there must be a real folder, not a link, that you own and no other
+  user may open. On Windows it must have exactly the permissions climon2 gives
+  it, which a folder you make yourself does not. climon2 refuses any other
+  folder and never changes it.
+- **Choose a place that other users cannot change.** climon2 checks the folder
+  itself, not the folders above it. Someone who can rename or replace one of
+  those can cut you off from your sessions, and on Windows, where the folder's
+  permissions are the only protection, could do more.
+- **Choose a place that lasts.** A session whose socket is deleted keeps
+  running, but nothing can reach it and `c2 list` no longer shows it. So avoid
+  `$XDG_RUNTIME_DIR` (usually `/run/user/<user ID>`): Linux may not provide
+  it, and normally deletes it when you log out, while a session started with
+  `--keep` or `--detached` lives on.
+- **Changing it moves nothing.** A session keeps the folder it started in, and
+  `list`, `attach` and `kill` still reach it there. Only sessions you start
+  afterwards use the new folder.
+- **Two climon2 homes may name the same folder.** Each still lists and cleans
+  up only its own sessions.
+
 **Key hints.** When `tui.show_key_hints` (default true) is false, the
 [monitor](monitor.md) hides the key hints it adds on its own. It never hides a
 binding or text from an app. Hints appear in the empty screen, the top row,
@@ -621,8 +658,10 @@ The monitor and the other commands ignore it.
 
 `exec` checks the whole file, `tui` included, before it starts the
 session, so a mistake shows up at the first `c2` command that starts one.
-`attach` checks only `client`. The monitor checks `client`, `monitor` and
-`tui`. The relay reads `relay`. `list` and `kill` do not read the file.
+`attach` checks only `client`. The monitor checks `client`, `runtime`,
+`monitor` and `tui`. The relay checks `runtime` and `relay`. `list` and
+`kill` do not read the file. `exec`, the monitor and the relay also check the
+folder `runtime.directory` names; `c2 config` checks only its path.
 
 Any error exits 125 before anything starts. Errors include: bad TOML,
 repeated keys, wrong types, bad key names, two bindings on one key, values out of range, limits that do
@@ -651,8 +690,8 @@ and `exec` already check every setting below, but today's monitor acts only
 on `show_key_hints`. The relay's interface will share them. Their defaults
 are under [Every setting](#every-setting).
 
-**Who reads it.** The monitor checks `client`, `monitor` and `tui`. `exec`
-checks the whole file, `tui` included, so a mistake shows up at the
+**Who reads it.** The monitor checks `client`, `runtime`, `monitor` and `tui`.
+`exec` checks the whole file, `tui` included, so a mistake shows up at the
 first `c2` command that starts a session. `attach` checks only
 `client`. As elsewhere in the file, a missing field takes its default, a name
 climon2 does not know is ignored (a status or command ID included), and any

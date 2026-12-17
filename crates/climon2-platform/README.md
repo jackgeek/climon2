@@ -27,10 +27,12 @@ dispatch or shell-specific logic.
   the climon2 home is `.climon2` in `USERPROFILE`, still overridden by
   `CLIMON2_HOME`, and the default executable home is `climon2` in
   `LOCALAPPDATA`.
-- `RuntimeDirectory::prepare(&canonical_home)` creates/checks the core-derived
-  `/tmp/climon2-<euid>-<hash8>` directory. `path()` and
+- `RuntimeDirectory::configured(&canonical_home, &settings)` creates/checks the
+  directory `runtime.directory` names (#134), or else the home's own, as
+  `RuntimeDirectory::prepare(&canonical_home)` does: the core-derived
+  `/tmp/climon2-<euid>-<hash8>`. Every program calls `configured`. `path()` and
   `socket_path(&SessionId)` expose its paths; the socket limit is 103 bytes
-  (107 on Windows, where the directory is `%LOCALAPPDATA%r<hash8>`).
+  (107 on Windows, where the home's own is `%LOCALAPPDATA%\c2\<hash8>`).
   The directory is never deleted.
 - `private` (ADR 0003, "Private files and folders") holds every create of a
   file climon2 makes and every check of a folder it manages; `runtime`,

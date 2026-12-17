@@ -3,7 +3,10 @@
 //! values above its line. Values the file sets are written as the file
 //! writes them; defaults as the registry holds them.
 use super::Found;
-use crate::config::registry::{Kind, Setting, SettingDefault, Value as Default};
+use crate::{
+    config::registry::{Kind, Setting, SettingDefault, Value as Default},
+    layout::RUNTIME_DIRECTORY_MAX,
+};
 use toml::Value;
 
 /// Tables whose deeper settings are written with dotted keys under their
@@ -80,7 +83,9 @@ const STYLE: &str =
 fn setting_lines(setting: &Setting, key: &str, found: &Found) -> Vec<String> {
     match setting.default {
         SettingDefault::Value(default) => valued(setting, key, &written(default), found),
-        SettingDefault::Unset { meaning, example } => unset(setting, meaning, example, found),
+        SettingDefault::Unset { meaning, example } => {
+            unset(setting, key, (meaning, example), found)
+        }
     }
 }
 
@@ -105,15 +110,20 @@ fn valued(setting: &Setting, key: &str, default: &str, found: &Found) -> Vec<Str
 
 /// A setting with no single default: live when the file sets it, else
 /// what leaving it unset does and a commented example.
-fn unset(setting: &Setting, meaning: &str, example: &str, found: &Found) -> Vec<String> {
+fn unset(
+    setting: &Setting,
+    key: &str,
+    (meaning, example): (&str, &str),
+    found: &Found,
+) -> Vec<String> {
     let mut lines = vec![format!("# {}", setting.description)];
     lines.extend(invalid(setting, found));
     match found.value(setting) {
-        Some(value) => lines.extend(spelled(setting, value)),
+        Some(value) => lines.extend(spelled(setting, key, value)),
         None => {
             lines.push(format!("# Unset: {meaning} Example:"));
             let example = example_value(example);
-            lines.extend(spelled(setting, &example).map(|line| format!("# {line}")));
+            lines.extend(spelled(setting, key, &example).map(|line| format!("# {line}")));
         }
     }
     lines
@@ -136,11 +146,13 @@ fn example_value(example: &str) -> Value {
 }
 
 /// The lines that write `value` for a setting with no default: one
-/// `[[...]]` table per status bar item, or one line per command ID.
-fn spelled(setting: &Setting, value: &Value) -> impl Iterator<Item = String> {
+/// `[[...]]` table per status bar item, one line per command ID, or the one
+/// line of `key`.
+fn spelled(setting: &Setting, key: &str, value: &Value) -> impl Iterator<Item = String> {
     let lines = match setting.kind {
         Kind::StatusItems => items(setting.path, value),
-        _ => entries(value),
+        Kind::KeyBindings => entries(value),
+        _ => vec![format!("{key} = {value}")],
     };
     lines.into_iter()
 }
@@ -189,6 +201,7 @@ const COLOURS: &str = "a colour name, \"color(N)\" or \"#rrggbb\"";
 /// value says as much.
 pub(super) fn allowed(kind: Kind) -> Option<String> {
     ranged(kind)
+        .or_else(|| sized(kind))
         .or_else(|| keyed(kind))
         .or_else(|| coloured(kind))
 }
@@ -197,6 +210,15 @@ fn ranged(kind: Kind) -> Option<String> {
     match kind {
         Kind::Integer { min, max } => Some(format!("{min} to {max}.")),
         Kind::Choice(choices) => Some(format!("{}.", one_of(choices))),
+        _ => None,
+    }
+}
+
+fn sized(kind: Kind) -> Option<String> {
+    match kind {
+        Kind::Directory => Some(format!(
+            "An absolute path of at most {RUNTIME_DIRECTORY_MAX} bytes."
+        )),
         Kind::Width { least } => Some(format!("At least {least} cells, or \"1%\" to \"100%\".")),
         _ => None,
     }

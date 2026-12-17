@@ -30,9 +30,12 @@ has a shell as the user.
 Two other boundaries have their own records and are not repeated here:
 
 - **Session daemons** listen on sockets in a directory only the user can
-  open. On Linux and macOS each daemon also checks that every connection
-  comes from the same OS user; on Windows the directory's access control is
-  the only barrier
+  open, whether climon2 chose the directory or the user did with
+  `runtime.directory`: climon2 creates it private, and refuses to use one that
+  another user owns or can open. It does not check the directories above it, so
+  a user who chooses one must put it where no other user can replace it. On
+  Linux and macOS each daemon also checks that every connection comes from the
+  same OS user; on Windows the directory's access control is the only barrier
   ([ADR 0003](../adr/0003-platform-and-shell-seams.md)).
 - **Monitor links** between machines treat the network as hostile and encrypt
   end to end ([monitor link protocol](protocol/monitor-link/README.md), threat
