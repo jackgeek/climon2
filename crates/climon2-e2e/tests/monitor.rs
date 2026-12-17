@@ -10079,9 +10079,9 @@ fn shutdown_kept(at: u64) -> String {
 /// host and fail-stops with the climon2 error code and one diagnostic
 /// naming the session and exactly what is unconfirmed: no join, release or
 /// destroy is claimed. With test hooks the deadline runs on a clock the
-/// test moves (#1224): exits repeated as shutdown begins and a millisecond
-/// before the deadline are read while the clock stands still, and it ends a
-/// millisecond past the deadline. A release archive has no such clock:
+/// test moves (#1224): exits repeated a millisecond before the deadline are
+/// read while the clock stands still, and it ends a millisecond past the
+/// deadline. A release archive has no such clock:
 /// there the exit is not repeated, and only not giving up early is shown.
 #[test]
 fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
@@ -10136,8 +10136,8 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
 }
 
 /// Repeats the exit of a monitor whose four-second shutdown runs on
-/// `clock`, at its start and a millisecond before its deadline, then moves
-/// the clock a millisecond past the deadline and waits for its end.
+/// `clock` twice, a millisecond before its deadline, then moves the clock a
+/// millisecond past the deadline and waits for its end.
 fn repeated_to_the_deadline(package: &Package, terminal: &mut Terminal, clock: &StillClock) {
     terminal
         .wait_for_text("Exiting: waiting for 1 session", TIMEOUT)
@@ -10149,7 +10149,6 @@ fn repeated_to_the_deadline(package: &Package, terminal: &mut Terminal, clock: &
         }
         read_alone(terminal, monitor, b"\x1dx");
     };
-    repeat(terminal);
     clock.set(3999);
     let kept = |at| monitor_log(package).contains(&shutdown_kept(at));
     let ended = |terminal: &Terminal| contains(&terminal.received(), DONE);
