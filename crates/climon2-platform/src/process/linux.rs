@@ -32,17 +32,20 @@ pub fn linux_identity(value: u32) -> io::Result<Option<LinuxProcessIdentity>> {
     if info.zombie {
         return Ok(None);
     }
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
     Ok(Some(LinuxProcessIdentity {
-        boot_id: boot_id(&boot)?,
+        boot_id: boot_id()?,
         start_ticks: info.ticks,
     }))
+}
+
+fn boot_id() -> io::Result<BootId> {
+    parse_boot_id(&fs::read_to_string("/proc/sys/kernel/random/boot_id")?)
 }
 
 /// The boot ID in the kernel's text, which ends in a newline. Any other form
 /// leaves the process identity unreadable: readers would refuse a record that
 /// held it (#178).
-fn boot_id(text: &str) -> io::Result<BootId> {
+fn parse_boot_id(text: &str) -> io::Result<BootId> {
     text.trim().parse().map_err(io::Error::other)
 }
 
@@ -184,7 +187,7 @@ fn matches(info: Identity, kind: ProcessList, which: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProcessList, boot_id, listed_pids, outside};
+    use super::{ProcessList, listed_pids, outside, parse_boot_id};
 
     fn own() -> (u32, i32, u32) {
         let pid = std::process::id();
@@ -200,7 +203,7 @@ mod tests {
     fn issue178_a_kernel_boot_id_that_is_not_a_canonical_guid_is_an_error() {
         let canonical = "d56f4c51-46d4-48b3-aeb5-68aa95558389";
         assert_eq!(
-            boot_id(&format!("{canonical}\n")).unwrap().as_str(),
+            parse_boot_id(&format!("{canonical}\n")).unwrap().as_str(),
             canonical
         );
         for text in [
@@ -211,7 +214,7 @@ mod tests {
             "d56f4c5146d448b3aeb568aa95558389\n",
             "{d56f4c51-46d4-48b3-aeb5-68aa95558389}\n",
         ] {
-            assert!(boot_id(text).is_err(), "{text:?}");
+            assert!(parse_boot_id(text).is_err(), "{text:?}");
         }
     }
 
