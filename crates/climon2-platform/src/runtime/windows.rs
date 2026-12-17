@@ -1,7 +1,7 @@
 //! The runtime directory and AF_UNIX sockets on Windows (#316; ADR 0003,
 //! "Windows I/O and transport"). climon2's own directory is
-//! `%LOCALAPPDATA%\c2\<hash8>`; it or the one the user chose is prepared with the private descriptor; the
-//! socket file inherits its DACL. Sockets go through socket2. A socket file
+//! `%LOCALAPPDATA%\c2\<hash8>`; it, or the one the user chose, is prepared
+//! with the private descriptor; the socket file inherits its DACL. Sockets go through socket2. A socket file
 //! is an NTFS reparse point tagged `IO_REPARSE_TAG_AF_UNIX`, which std reports
 //! as a regular file, so a stale socket is recognised by that tag.
 use socket2::{Domain, SockAddr, Socket, Type};

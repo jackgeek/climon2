@@ -201,6 +201,7 @@ const COLOURS: &str = "a colour name, \"color(N)\" or \"#rrggbb\"";
 /// value says as much.
 pub(super) fn allowed(kind: Kind) -> Option<String> {
     ranged(kind)
+        .or_else(|| sized(kind))
         .or_else(|| keyed(kind))
         .or_else(|| coloured(kind))
 }
@@ -209,6 +210,12 @@ fn ranged(kind: Kind) -> Option<String> {
     match kind {
         Kind::Integer { min, max } => Some(format!("{min} to {max}.")),
         Kind::Choice(choices) => Some(format!("{}.", one_of(choices))),
+        _ => None,
+    }
+}
+
+fn sized(kind: Kind) -> Option<String> {
+    match kind {
         Kind::Directory => Some(format!(
             "An absolute path of at most {RUNTIME_DIRECTORY_MAX} bytes."
         )),

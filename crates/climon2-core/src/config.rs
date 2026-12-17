@@ -134,8 +134,9 @@ fn chosen_directory<'de, D: Deserializer<'de>>(
 
 /// Everything `exec` validates before starting the daemon, and what it
 /// passes on: the client bindings, the daemon's retained history and its
-/// notification assembly limits, and where the session's socket goes. It checks the `tui` section too, so a
-/// mistake there shows at the first command that starts a session.
+/// notification assembly limits, and where the session's socket goes. It
+/// checks the `tui` section too, so a mistake there shows at the first command
+/// that starts a session.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExecConfig {
     pub client: ClientSettings,
@@ -287,9 +288,9 @@ pub const LINK_RECORD_LEAST: u32 = 16_384;
 pub const LINK_CREDIT_LEAST: u64 = 16_384;
 
 impl RelayConfig {
-    /// The `relay` and `runtime` sections, refused when its record ceiling is one a link's
-    /// Hello may not state, so every read of it, `c2 config`'s too, refuses
-    /// what the relay refuses (#1056).
+    /// The `relay` and `runtime` sections, refused when the relay's record
+    /// ceiling is one a link's Hello may not state, so every read of it,
+    /// `c2 config`'s too, refuses what the relay refuses (#1056).
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         let file = parse::<RelayFile>(text)?;
         let limits = file.relay.limits;
@@ -363,8 +364,8 @@ struct ExecFile {
     tui: Option<toml::Value>,
 }
 
-/// Unnamed `scrollback`, `runtime`, `monitor` and `tui` are unknown here, so serde
-/// ignores them entirely.
+/// Unnamed `scrollback`, `runtime`, `monitor` and `tui` are unknown here, so
+/// serde ignores them entirely.
 #[derive(Deserialize)]
 struct AttachFile {
     #[serde(default, deserialize_with = "table")]
