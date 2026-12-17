@@ -5,6 +5,7 @@
 use crate::{host::Ending, start, upgrade::Restart};
 use climon2_core::layout::ExecutableHome;
 use climon2_platform::{
+    descriptor_limit,
     handover::{self, Handover},
     home_lock::Held,
     link_socket::LinkListener,
@@ -51,7 +52,10 @@ pub(crate) fn restarted(
         );
         return Ok(ending);
     }
-    let handed = handover.and_then(|handover| handover.pass(&mut command));
+    // The new relay raises the user's own limit, not this one's (#1256).
+    let handed = handover
+        .and_then(|handover| handover.pass(&mut command))
+        .and_then(|()| descriptor_limit::restore());
     eprintln!("climon2: relay restarting into climon2 {into} for an upgrade");
     Err(exec(command, handed, &into))
 }

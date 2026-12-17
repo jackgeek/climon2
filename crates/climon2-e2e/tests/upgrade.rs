@@ -138,6 +138,28 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
     hub.assert_clean();
 }
 
+/// #1256: a relay raises its soft descriptor limit to what its limits need,
+/// and the relay it restarts into for an upgrade starts from the limit the
+/// first one's shell gave it, which it reads and raises afresh. So the
+/// launcher, the CLI and the new relay inherit the user's limit, never the
+/// raised one.
+#[test]
+fn issue1256_an_upgrade_restart_starts_from_the_users_descriptor_limit() {
+    let mut relay = RelayHome::start_private_limited(256);
+    let pid = relay.pid();
+    install_second_release(&relay.package);
+    restarted(&mut relay, pid, " Listening");
+
+    let log = logged(&relay.package, "relay-");
+    let raised = "descriptor limit needed=511 from=256 to=511";
+    assert_eq!(log.matches(raised).count(), 2, "{log}");
+    assert_eq!(log.matches("descriptor limit").count(), 2, "{log}");
+
+    relay.press_stop();
+    assert_eq!(relay.exited().0, 0);
+    relay.finish();
+}
+
 /// REV-08 (X17, RT9): with an invitation live the relay waits, still
 /// linked and still the old version, and says what it will restart into;
 /// once the invitation is used up it restarts, and the hub monitor links

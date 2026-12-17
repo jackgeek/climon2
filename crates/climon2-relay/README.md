@@ -42,7 +42,11 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   in `links/relay-identity.json` on its first start) and binds every
   listener once, all or none. Each failure is a
   start failure: status 125, with the reason and the log's name on stderr. A
-  second relay in the same home is refused and names the running one.
+  second relay in the same home is refused and names the running one. Once
+  started, on macOS and Linux, it raises its own soft descriptor limit to
+  what `relay.limits` needs, as far as the hard limit allows, and logs it
+  (#1256). The upgrade restart puts the original limit back before the
+  launcher replaces the relay, so the new relay starts from its user's limit.
 - **Screen.** The dashboard (#408): a coloured status bar naming the state
   on the top row, its detail on the row under it, three panes always
   visible, and a key bar on the last row, which nothing covers. A hub

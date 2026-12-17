@@ -11,6 +11,7 @@
 //! its owner thread is joined. What cannot be admitted is refused: the
 //! relay never waits for room or retries, and only open streams consume
 //! its admission.
+use crate::home;
 use climon2_core::{VersionName, config::Admission, native};
 use climon2_embed::{
     admission::{self, Amount, Capacity, Holder, Ledger},
@@ -134,12 +135,33 @@ impl Admitting {
     /// record), and the descriptor limit less the headroom, the listener
     /// and each connection's socket.
     fn capacity(&self, connections: u64) -> Capacity {
-        let buffers = READ_BYTES + u64::from(self.largest);
-        let held = u64::from(self.settings.descriptor_headroom) + 1 + connections;
+        let outside = self.outside(connections);
+        let held = u64::from(self.settings.descriptor_headroom) + outside.descriptors;
         Capacity {
-            bytes: (self.settings.total_bytes).saturating_sub(buffers.saturating_mul(connections)),
+            bytes: self.settings.total_bytes.saturating_sub(outside.bytes),
             descriptors: (self.descriptors)().saturating_sub(held),
         }
+    }
+
+    /// What the relay holds outside admission with `connections` open: each
+    /// connection's buffers, the listener and each connection's socket.
+    fn outside(&self, connections: u64) -> Amount {
+        let buffers = READ_BYTES + u64::from(self.largest);
+        Amount {
+            bytes: buffers.saturating_mul(connections),
+            descriptors: 1 + connections,
+        }
+    }
+
+    /// The descriptor limit the relay needs, for memory and not descriptors
+    /// to decide how many streams of one release it admits, their clients
+    /// made with `limits`, however many monitors are linked (#1256).
+    pub(crate) fn descriptors_needed(&self, limits: &native::Limits) -> u64 {
+        (1..=home::MOST as u64)
+            .map(|linked| {
+                admission::descriptors_needed(&self.settings, limits, self.outside(linked))
+            })
+            .fold(0, u64::max)
     }
 
     /// Reserves `holdings`, or says what is short.
@@ -352,6 +374,27 @@ mod tests {
                 "not enough file descriptors: 12 needed, 11 available".to_owned()
             ))
         );
+    }
+
+    /// LIM-09 (pure, #1256): the default limits admit 36 streams with one
+    /// or two monitors linked, and fewer with more. They need 12 descriptors
+    /// each beside the release's 12, the two connections, the listener and a
+    /// headroom of 64. With room for one connection's buffers fewer, one
+    /// monitor linked needs the most.
+    #[test]
+    fn lim_09_the_default_limits_need_511_descriptors() {
+        let limits = RelayLimits::default();
+        let library = limits.library();
+        let needed = |settings| {
+            Admitting::new(settings, library.wire_frame_bytes).descriptors_needed(&library)
+        };
+        let settings = limits.admission();
+        assert_eq!(needed(settings), 511);
+        let fewer = Admission {
+            total_bytes: settings.total_bytes - BUFFERS,
+            ..settings
+        };
+        assert_eq!(needed(fewer), 510);
     }
 
     /// LIM-09 (pure): a release reserves its configured amount before it

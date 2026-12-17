@@ -5,6 +5,7 @@
 
 use super::{Package, TIMEOUT, scripted};
 use climon2_test_term::{Terminal, process_command};
+use portable_pty::CommandBuilder;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -284,13 +285,29 @@ impl RelayHome {
         Self::launched(Package::new(), &args, env)
     }
 
+    /// As [`RelayHome::start_private`], from a shell whose soft limit on
+    /// open descriptors is `soft`.
+    pub fn start_private_limited(soft: u32) -> Self {
+        let package = Package::private();
+        let mut shell = package.command("/bin/sh");
+        let relay = format!("ulimit -Sn {soft} && exec c2 relay --listen 127.0.0.1:0");
+        shell.args(["-c", &relay]);
+        Self::shown(package, shell)
+    }
+
     fn launched(package: Package, args: &[&str], env: &[(&str, &str)]) -> Self {
-        let session = kept_session(&package);
         let mut relay = package.command("c2");
         relay.args(args);
         for (name, value) in env {
             relay.env(name, value);
         }
+        Self::shown(package, relay)
+    }
+
+    /// The home whose relay the command `relay` starts, once the relay
+    /// shows the address it listens on.
+    fn shown(package: Package, relay: CommandBuilder) -> Self {
+        let session = kept_session(&package);
         let mut terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
         let listen = listening(&mut terminal);
         Self {

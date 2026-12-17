@@ -228,6 +228,15 @@ impl Startup {
         &self.addresses
     }
 
+    /// The descriptor limit this relay needs, as
+    /// [`Admitting::descriptors_needed`] counts it.
+    pub(crate) fn descriptors_needed(&self) -> u64 {
+        let Embedding {
+            admitting, limits, ..
+        } = &self.embedding;
+        admitting.descriptors_needed(limits)
+    }
+
     /// The effective `relay.limits`.
     pub(crate) fn limits(&self) -> &RelayLimits {
         &self.limits
@@ -782,6 +791,15 @@ mod tests {
             fs::remove_file(&path).unwrap();
             Startup::in_home(any_port(), home.path(), &[]).expect("the refused start left no lock");
         }
+    }
+
+    /// #1256: a relay with the default limits needs 511 descriptors, for
+    /// the 36 streams they admit.
+    #[test]
+    fn a_relay_with_the_default_limits_needs_511_descriptors() {
+        let home = home();
+        let startup = Startup::in_home(any_port(), home.path(), &[]).unwrap();
+        assert_eq!(startup.descriptors_needed(), 511);
     }
 
     /// STO-02 (#778, item 1): an unreadable store refuses the start with
