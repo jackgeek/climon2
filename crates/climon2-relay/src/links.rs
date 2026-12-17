@@ -979,12 +979,15 @@ impl Randomness for System {
 
 #[cfg(test)]
 mod tests {
+    mod bounded;
+
     use super::*;
     use crate::advertise::{
         Found,
         tests::{id, live},
     };
     use crate::authority::State;
+    use bounded::{Refusals, Stopping, drive};
     use climon2_link::Carrier;
     use climon2_link::{HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayStream};
     use climon2_platform::link_socket;
@@ -1047,6 +1050,17 @@ mod tests {
             assert_eq!(warned.len(), 1, "{warned:?}");
             assert!(warned[0].contains("WARN"), "{warned:?}");
             assert!(warned[0].contains("hub-monitors.json"), "{warned:?}");
+        }
+
+        /// #1268: a test whose relay cannot record a pairing fails there and
+        /// says so. PAIR-08 and HOME-06 waited for ever for a new pairing to
+        /// replace the old links.
+        #[test]
+        #[should_panic(expected = "the store refused a write")]
+        fn a_test_whose_pairing_is_not_recorded_fails_at_once() {
+            let relay = running();
+            refuse_writes(&relay);
+            relay.pair(relay.mint(), "laptop");
         }
 
         /// STO-09: a refused write while pairing still fails the pairing. The hub
@@ -1681,8 +1695,9 @@ mod tests {
         files: KeyStore,
         identity: StaticKey,
         address: std::net::SocketAddr,
-        links: Links,
+        links: Stopping,
         fed: Fed,
+        refused: Refusals,
     }
 
     fn running() -> Running {
@@ -1705,6 +1720,7 @@ mod tests {
         found: impl FnOnce(Sessions) -> Sessions,
     ) -> Running {
         let folder = tempfile::tempdir().unwrap();
+        let refused = Refusals::of(folder.path());
         let files = KeyStore::open(&folder.path().join("links")).unwrap();
         let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let address = listener.local_address().unwrap();
@@ -1729,8 +1745,9 @@ mod tests {
             files,
             identity,
             address,
-            links,
+            links: Stopping::new(links),
             fed,
+            refused,
         }
     }
 
@@ -1756,12 +1773,14 @@ mod tests {
         }
 
         /// A hub monitor named `name` pairs with `pin`; its key, and the
-        /// relay it paired with.
+        /// relay it paired with. A relay that could not record the pairing
+        /// fails the test here, not where it waits for what pairing does.
         fn pair(&self, pin: Pin, name: &str) -> (StaticKey, PairingRun) {
             let own = key();
             let introduction = Introduction::new(*own.public().as_bytes(), name).unwrap();
             let mut hub = HubEnd::pair(Revisions::published(), pin, introduction);
             drive(&mut hub, &mut self.dial(), &mut System, |_| Ok(Next::Wait)).unwrap();
+            self.refused.none();
             (own, hub.pairing().clone())
         }
 
@@ -2485,6 +2504,7 @@ mod tests {
         let (own, _) = relay.pair(relay.mint(), "laptop");
         let (mut first, mut past) = (None, None);
         let held = || {
+            relay.refused.none();
             first = first.or(relay.remembered()[0].last_linked_at);
             let Some(at) = first else {
                 return false;
