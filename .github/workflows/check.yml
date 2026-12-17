@@ -325,6 +325,11 @@ jobs:
       - name: Test the link peers
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-link-peers --no-fail-fast
+      # The PERF-01 harness's own tests, its Windows process sampling among
+      # them (#1213); the measurements themselves are the Measure workflow's.
+      - name: Test the measurement harness
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-measure --no-fail-fast
       # The relay's own tests on Windows, its fixture replay (#518) among
       # them; this builds the climon2-relay.exe the packaged relay tests run
       # (relay_windows.rs, #548).
