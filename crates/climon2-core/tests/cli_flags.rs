@@ -6,6 +6,7 @@ use climon2_core::{
     failure::Failure,
     lifetime::Start,
     session::NestedStart,
+    wire::{Annotations, Color, Invalid},
 };
 use std::ffi::OsString;
 
@@ -17,6 +18,7 @@ fn exec(start: Start, nested: NestedStart, command: &str, args: &[&str]) -> CliA
     CliArgs::Exec {
         start,
         nested,
+        annotations: Annotations::default(),
         command: CommandArgs {
             command: command.into(),
             args: args.iter().map(OsString::from).collect(),
@@ -30,6 +32,8 @@ fn around(command: &str, flag: &flags::Flag) -> (&'static [&'static str], &'stat
     match (command, flag.long) {
         (_, "--help") => (&[], &[]),
         ("home", _) => (&["release"], &[]),
+        ("exec", "--name" | "--note") => (&[], &["text", "cmd"]),
+        ("exec", "--color") => (&[], &["red", "cmd"]),
         ("exec", _) => (&[], &["cmd"]),
         ("attach" | "kill", _) => (&[], &["01234567"]),
         ("monitor", "--json") => (&["list"], &[]),
@@ -349,4 +353,113 @@ fn config_set_and_unset_take_exactly_their_words() {
     ] {
         assert_eq!(parse(args).unwrap_err().problem, Problem::Wrong, "{args:?}");
     }
+}
+
+/// The annotations `exec` reads from `options`, before a command.
+fn annotated(options: &[&str]) -> Result<Annotations, cli::Usage> {
+    let args = [&["exec"], options, &["cmd"]].concat();
+    match parse(&args)?.unforced().0 {
+        CliArgs::Exec { annotations, .. } => Ok(annotations),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// #600: `--name`, `--color` and `--note` go before the command, in any
+/// order with exec's other options and at the end of a cluster; one left
+/// out is unset. A value that starts with `-` is still the value, and after
+/// the command none of them is climon2's.
+#[test]
+fn exec_reads_the_annotations_a_session_starts_with() {
+    let expected = |name: Option<&str>, color, note: Option<&str>| {
+        Annotations::given(name.map(str::to_owned), color, note.map(str::to_owned)).unwrap()
+    };
+    let cyan = || Some(Color::Cyan.token().to_owned());
+    for (options, annotations) in [
+        (&[][..], Annotations::default()),
+        (
+            &["--name", "api server", "--color", "cyan", "--note", "a\nb"],
+            expected(Some("api server"), cyan(), Some("a\nb")),
+        ),
+        (
+            &["--note", "n", "-d", "--name", "--keep", "-c", "cyan", "-n"],
+            expected(Some("--keep"), cyan(), Some("n")),
+        ),
+        (&["-kN", "api"], expected(Some("api"), None, None)),
+        (&["--name", "", "--note", ""], Annotations::default()),
+        (&["--note", "a\r\nb"], expected(None, None, Some("a\nb"))),
+    ] {
+        assert_eq!(annotated(options).unwrap(), annotations, "{options:?}");
+    }
+    let CliArgs::Exec {
+        annotations,
+        command,
+        ..
+    } = parse(&["e", "--name", "a", "cmd", "--name", "b"]).unwrap()
+    else {
+        panic!("exec")
+    };
+    assert_eq!(annotations, expected(Some("a"), None, None));
+    assert_eq!(command.args, ["--name", "b"]);
+}
+
+/// #600: a value the daemon would refuse is a usage error, so nothing has
+/// started. It says which value is wrong, in the daemon's words, and never
+/// repeats the value.
+#[test]
+fn exec_refuses_a_bad_annotation_in_the_daemons_words() {
+    for (options, invalid) in [
+        (["--name", "a\u{1b}[31mb"], Invalid::Name),
+        (["--color", "Secret"], Invalid::Color),
+        (["--color", ""], Invalid::Color),
+        (["--note", "a\rb"], Invalid::Note),
+    ] {
+        let usage = annotated(&options).unwrap_err();
+        assert_eq!(usage.problem, Problem::Annotation(invalid), "{options:?}");
+        assert_eq!(usage.to_string(), invalid.message());
+        assert_eq!(usage.command(), Some("exec"));
+        assert_eq!(usage.exit_code(), 2);
+    }
+    assert_eq!(
+        parse(&["exec", "--name"]).unwrap_err().to_string(),
+        "option '--name' needs a value <name>"
+    );
+    assert_eq!(
+        parse(&["exec", "--name", "api"]).unwrap_err().problem,
+        Problem::Wrong
+    );
+}
+
+/// #600: an annotation that is not Unicode cannot be stored as given, so it
+/// is refused, not altered.
+#[cfg(unix)]
+#[test]
+fn exec_refuses_an_annotation_that_is_not_unicode() {
+    use std::os::unix::ffi::OsStringExt;
+    for (option, invalid) in [
+        ("--name", Invalid::Name),
+        ("--color", Invalid::Color),
+        ("--note", Invalid::Note),
+    ] {
+        let args = [
+            "exec".into(),
+            option.into(),
+            OsString::from_vec(vec![b'a', 0xff]),
+            "cmd".into(),
+        ];
+        let usage = CliArgs::parse(args).unwrap_err();
+        assert_eq!(usage.problem, Problem::Annotation(invalid));
+    }
+}
+
+/// #600: exec's help names all sixteen colours, the bright ones by rule.
+#[test]
+fn exec_help_names_the_colours() {
+    let help = cli::help(Some("exec"));
+    let line = help.lines().find(|line| line.contains("--color")).unwrap();
+    for number in 1..=16 {
+        let token = Color::from_number(number).unwrap().token();
+        let named = token.strip_prefix("bright-").unwrap_or(token);
+        assert!(line.contains(named), "{token}: {line}");
+    }
+    assert!(line.contains("bright-"), "{line}");
 }

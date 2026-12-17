@@ -33,6 +33,8 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> u8 {
 }
 
 fn run_session(arguments: Vec<OsString>) -> u8 {
+    // The daemon has started no thread yet.
+    let annotations = unsafe { startup::annotations() };
     let (options, mut readiness) = match invocation(arguments) {
         Ok(invocation) => invocation,
         Err(_) => {
@@ -40,7 +42,13 @@ fn run_session(arguments: Vec<OsString>) -> u8 {
             return 125;
         }
     };
-    let result = logged(&options, &mut readiness);
+    let result = annotations.and_then(|annotations| {
+        let options = args::Options {
+            annotations,
+            ..options
+        };
+        logged(&options, &mut readiness)
+    });
     report(result, &mut readiness)
 }
 

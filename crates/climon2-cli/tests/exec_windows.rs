@@ -548,6 +548,46 @@ fn dropping_an_install_ends_every_process_still_running_from_it() {
     assert!(daemon.exit_code(Duration::from_secs(300)).is_some());
 }
 
+/// #600: a session starts with the name, colour and note `exec` is given,
+/// which `list` shows and its command's environment does not hold. A value the
+/// daemon would refuse is a usage error, and starts nothing.
+#[test]
+fn a_session_starts_with_the_annotations_exec_is_given() {
+    let (install, home) = (Install::new(&[]), Home::new());
+    let started = |name: &str, command: &[&str]| {
+        home.outside(&install)
+            .args([
+                "exec",
+                "--detached",
+                "--color",
+                "cyan",
+                "--note",
+                "Ask Sam.",
+            ])
+            .args(["--name", name, "--"])
+            .args(command)
+            .run(Duration::from_secs(300))
+            .unwrap()
+    };
+    let refused = started("a\tb", HELD);
+    assert_eq!(refused.status, 2, "{refused:?}");
+    let message = "climon2: error: name is not 1 to 64 characters without control characters";
+    assert!(refused.stderr.starts_with(message), "{refused:?}");
+    assert!(home.sessions().is_empty());
+
+    session_id(&started("api server", HELD));
+    let listed = home.list(&install);
+    assert!(listed.contains("  api server  "), "{listed}");
+    fs::write(home.work().join("release"), b"").unwrap();
+    home.wait_until_ended(&install);
+
+    let command = "echo [%CLIMON2_SESSION_ANNOTATIONS%]> seen.txt";
+    session_id(&started("api", &["cmd", "/d", "/c", command]));
+    home.wait_until_ended(&install);
+    let seen = fs::read_to_string(home.work().join("seen.txt")).unwrap();
+    assert!(seen.contains("[%CLIMON2_SESSION_ANNOTATIONS%]"), "{seen}");
+}
+
 #[test]
 fn the_command_sees_the_terminal_identity_and_its_session_at_the_fallback_size() {
     let (install, home) = (Install::new(&[]), Home::new());

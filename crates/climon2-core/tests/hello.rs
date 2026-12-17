@@ -4,7 +4,7 @@
 use climon2_core::{
     hello::*,
     protocol::*,
-    wire::{Advertisement, Family, FrameLimit, FrameLimits},
+    wire::{Advertisement, Annotations, Family, FrameLimit, FrameLimits},
 };
 use serde_json::{Value, json};
 
@@ -53,12 +53,13 @@ fn core_only() -> Advertisement {
 #[test]
 fn the_daemon_reply_leads_with_the_frozen_tokens_and_a_state_beside_the_mandatory_reply() {
     let snapshot = state(Lifecycle::Attached, 2, true).unwrap();
-    let frame = advertise_revision1(&reply(), snapshot, &core_only()).unwrap();
+    let frame =
+        advertise_revision1(&reply(), snapshot, &core_only(), &Annotations::default()).unwrap();
     assert_eq!(frame.type_code(), 0x01);
     assert_eq!(
         std::str::from_utf8(frame.body()).unwrap(),
         format!(
-            r#"{{"session_id":"{ID}","climon2_version":"1.2.3","protocol":1,"capabilities":["attach","kill","state-v1","client-startup-v1","daemon-wire-v1"],"state":{{"lifecycle":"attached","attachments":2,"controlled":true}},"daemon_wire_v1":{{"max_request_frame_bytes":1048576,"max_server_frame_bytes":1048576}}}}"#
+            r#"{{"session_id":"{ID}","climon2_version":"1.2.3","protocol":1,"capabilities":["attach","kill","state-v1","client-startup-v1","daemon-wire-v1"],"state":{{"lifecycle":"attached","attachments":2,"controlled":true}},"daemon_wire_v1":{{"max_request_frame_bytes":1048576,"max_server_frame_bytes":1048576}},"annotations":{{"name":null,"color":null,"note":null}}}}"#
         )
     );
     let extensions = HelloExtensions::from_body(frame.body());
@@ -87,6 +88,7 @@ fn absent_extensions_grant_nothing_and_are_not_malformed() {
                 capabilities: Advertised::Absent,
                 state: Advertised::Absent,
                 daemon_wire_v1: Advertised::Absent,
+                annotations: Advertised::Absent,
             }
         );
     }
@@ -205,7 +207,8 @@ fn state_lifecycles_have_their_frozen_names() {
             "lifecycle": name, "attachments": attachments, "controlled": controlled, "future": 1
         }}));
         assert_eq!(parsed.state, Advertised::Valid(snapshot), "{name}");
-        let frame = advertise_revision1(&reply(), snapshot, &core_only()).unwrap();
+        let frame =
+            advertise_revision1(&reply(), snapshot, &core_only(), &Annotations::default()).unwrap();
         assert_eq!(
             HelloExtensions::from_body(frame.body()).state,
             Advertised::Valid(snapshot)
@@ -419,15 +422,82 @@ fn revision1_support_is_advertised_beside_the_frozen_tokens_and_state() {
         [Family::StatusV1, Family::MonitorV1],
         frame_limits(65_536, 1_048_576),
     );
-    let frame = advertise_revision1(&reply(), snapshot, &advertisement).unwrap();
+    let frame =
+        advertise_revision1(&reply(), snapshot, &advertisement, &Annotations::default()).unwrap();
     assert_eq!(
         std::str::from_utf8(frame.body()).unwrap(),
         format!(
-            r#"{{"session_id":"{ID}","climon2_version":"1.2.3","protocol":1,"capabilities":["attach","kill","state-v1","client-startup-v1","daemon-wire-v1","monitor-v1","status-v1"],"state":{{"lifecycle":"attached","attachments":1,"controlled":true}},"daemon_wire_v1":{{"max_request_frame_bytes":65536,"max_server_frame_bytes":1048576}}}}"#
+            r#"{{"session_id":"{ID}","climon2_version":"1.2.3","protocol":1,"capabilities":["attach","kill","state-v1","client-startup-v1","daemon-wire-v1","monitor-v1","status-v1"],"state":{{"lifecycle":"attached","attachments":1,"controlled":true}},"daemon_wire_v1":{{"max_request_frame_bytes":65536,"max_server_frame_bytes":1048576}},"annotations":{{"name":null,"color":null,"note":null}}}}"#
         )
     );
     let extensions = HelloExtensions::from_body(frame.body());
     assert_eq!(extensions.daemon_wire_v1, Advertised::Valid(advertisement));
     assert_eq!(extensions.state, Advertised::Valid(snapshot));
     assert_eq!(HelloReply::from_frame(&frame).unwrap(), reply());
+}
+
+/// #600: the reply carries the session's current annotations, so `c2 list`
+/// names a session of any version without another exchange. The largest, a
+/// name and a note whose every character JSON escapes, fit its frame.
+#[test]
+fn the_daemon_reply_carries_the_sessions_annotations() {
+    let snapshot = state(Lifecycle::Detached, 0, false).unwrap();
+    for (name, color, note) in [
+        (
+            Some("api server"),
+            Some("cyan"),
+            Some("Deploys\nfrom main."),
+        ),
+        (Some("api"), None, None),
+        (
+            Some(&*"\"".repeat(64)),
+            Some("bright-magenta"),
+            Some(&*"\n".repeat(4_096)),
+        ),
+    ] {
+        let text = |value: Option<&str>| value.map(str::to_owned);
+        let annotations = Annotations::given(text(name), text(color), text(note)).unwrap();
+        let frame = advertise_revision1(&reply(), snapshot, &core_only(), &annotations).unwrap();
+        let body: Value = serde_json::from_slice(frame.body()).unwrap();
+        assert_eq!(
+            body["annotations"],
+            json!({"name": name, "color": color, "note": note})
+        );
+        let extensions = HelloExtensions::from_body(frame.body());
+        assert_eq!(extensions.annotations, Advertised::Valid(annotations));
+        assert_eq!(HelloReply::from_frame(&frame).unwrap(), reply());
+    }
+}
+
+/// #600: the reply's annotations are read as its other optional data is: a
+/// member this version does not know is ignored, and a missing member, a
+/// wrong type or a value the daemon would refuse, such as one with a control
+/// sequence, makes them unusable and nothing else.
+#[test]
+fn annotations_in_a_reply_are_valid_whole_or_unusable() {
+    let valid = json!({"name": "api", "color": null, "note": null, "future": 1});
+    let api = Annotations::given(Some("api".to_owned()), None, None).unwrap();
+    assert_eq!(
+        with(json!({ "annotations": valid })).annotations,
+        Advertised::Valid(api)
+    );
+    for unusable in [
+        json!(null),
+        json!(["api", null, null]),
+        json!({"name": "api", "color": null}),
+        json!({"name": 7, "color": null, "note": null}),
+        json!({"name": "", "color": null, "note": null}),
+        json!({"name": "a\u{1b}[31m", "color": null, "note": null}),
+        json!({"name": "a\u{9b}31m", "color": null, "note": null}),
+        json!({"name": "api", "color": "grey", "note": null}),
+        json!({"name": "api", "color": null, "note": "a\rb"}),
+    ] {
+        let extensions = with(json!({
+            "annotations": unusable,
+            "capabilities": ["state-v1"],
+            "state": {"lifecycle": "detached", "attachments": 0, "controlled": false},
+        }));
+        assert_eq!(extensions.annotations, Advertised::Malformed, "{unusable}");
+        assert!(extensions.state.valid().is_some(), "{unusable}");
+    }
 }

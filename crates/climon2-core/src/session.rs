@@ -33,7 +33,8 @@ impl SessionEnvironment {
     /// A nonempty enclosing session ID indicates nesting. The session variables
     /// and the command's terminal identity (`TERM=xterm-256color`,
     /// `COLORTERM=truecolor`) replace any inherited value, the client startup
-    /// envelope is dropped, and everything else passes through exactly.
+    /// envelope and another session's starting annotations are dropped, and
+    /// everything else passes through exactly.
     pub fn for_session(
         id: &SessionId,
         inherited: &[(OsString, OsString)],
@@ -187,12 +188,13 @@ fn retried(input: io::Result<Input>) -> io::Result<Option<Input>> {
 pub const TERMINAL_IDENTITY: [(&str, &str); 2] =
     [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
 
-const REPLACED_KEYS: [&str; 5] = [
+const REPLACED_KEYS: [&str; 6] = [
     "CLIMON2_SESSION_ID",
     "CLIMON2_SESSION_DEPTH",
     "TERM",
     "COLORTERM",
     crate::startup_envelope::ENVIRONMENT_VARIABLE,
+    crate::wire::STARTUP_VARIABLE,
 ];
 
 fn is_replaced_key(key: &OsStr) -> bool {

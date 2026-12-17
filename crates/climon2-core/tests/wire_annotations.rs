@@ -413,3 +413,92 @@ fn a_change_replaces_the_fields_it_names_by_value() {
     assert!(!annotations.apply(&cleared));
     assert_eq!(Change::new(None, None, None), None);
 }
+
+fn given(
+    name: Option<&str>,
+    color: Option<&str>,
+    note: Option<&str>,
+) -> Result<Annotations, Invalid> {
+    let text = |value: Option<&str>| value.map(str::to_owned);
+    Annotations::given(text(name), text(color), text(note))
+}
+
+/// #600: the annotations a session starts with are checked as Set
+/// annotations checks them, at the same bounds and with the same refusals;
+/// a value left out is unset, and so is an empty name or note.
+#[test]
+fn the_annotations_a_session_starts_with_are_checked_as_set_annotations_are() {
+    assert_eq!(given(None, None, None), Ok(Annotations::default()));
+    assert_eq!(
+        given(Some("api server"), Some("cyan"), Some("a\nb\tc")),
+        Ok(Annotations {
+            name: Some(name("api server")),
+            color: Some(Color::Cyan),
+            note: Some(note("a\nb\tc")),
+        })
+    );
+    let texts = [
+        "".to_owned(),
+        "x".repeat(64),
+        "x".repeat(65),
+        "x".repeat(4_096),
+        "x".repeat(4_097),
+        "a\nb".to_owned(),
+        "a\r\nb".to_owned(),
+        "\u{1b}[31m".to_owned(),
+        "\u{9b}31m".to_owned(),
+        "red".to_owned(),
+        "Red".to_owned(),
+    ];
+    for text in &texts {
+        let field = serde_json::to_string(text).unwrap();
+        for (member, started) in [
+            ("name", given(Some(text), None, None)),
+            ("color", given(None, Some(text), None)),
+            ("note", given(None, None, Some(text))),
+        ] {
+            let request = set(&format!(r#"{{"request_id":"1","{member}":{field}}}"#)).unwrap();
+            let stored = request.change().map(|change| {
+                let mut annotations = Annotations::default();
+                annotations.apply(&change);
+                annotations
+            });
+            assert_eq!(started, stored, "{member} {text:?}");
+        }
+    }
+    assert_eq!(given(Some(""), None, Some("")), Ok(Annotations::default()));
+    let long = "x".repeat(4_097);
+    assert_eq!(given(Some("a\tb"), None, None), Err(Invalid::Name));
+    assert_eq!(given(None, Some(""), None), Err(Invalid::Color));
+    assert_eq!(given(None, None, Some(&long)), Err(Invalid::Note));
+}
+
+/// #600: `exec` hands a new daemon its annotations in one environment
+/// variable, and nothing when there are none; the daemon reads back the same
+/// values, and refuses anything that is not a whole valid set.
+#[test]
+fn a_new_daemon_reads_the_annotations_exec_hands_it() {
+    let read = |value: &str| Annotations::started(Some(std::ffi::OsStr::new(value)));
+    assert_eq!(Annotations::default().handed_over(), None);
+    assert_eq!(Annotations::started(None), Some(Annotations::default()));
+    for annotations in [
+        given(Some("é \"api\" 😀"), None, None),
+        given(None, Some("bright-black"), None),
+        given(Some("api"), Some("cyan"), Some("a\nb\t\\")),
+    ] {
+        let annotations = annotations.unwrap();
+        let (variable, value) = annotations.handed_over().unwrap();
+        assert_eq!(variable, "CLIMON2_SESSION_ANNOTATIONS");
+        assert_eq!(read(&value), Some(annotations));
+    }
+    for value in [
+        "",
+        "api",
+        "[]",
+        r#"{"name":"api"}"#,
+        r#"{"name":"a\tb","color":null,"note":null}"#,
+        r#"{"name":null,"color":"grey","note":null}"#,
+    ] {
+        assert_eq!(read(value), None, "{value}");
+    }
+}

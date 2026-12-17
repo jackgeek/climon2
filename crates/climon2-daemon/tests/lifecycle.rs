@@ -526,13 +526,18 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
         .count()
 }
 
-fn advertised_state(session: &Session) -> (Lifecycle, u32, bool) {
+/// What the session's hello reply advertises now.
+fn advertised(session: &Session) -> HelloExtensions {
     let mut probe = UnixStream::connect(&session.socket).unwrap();
     probe
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
     send_hello(&mut probe);
-    let extensions = HelloExtensions::from_body(read_frame(&mut probe).unwrap().body());
+    HelloExtensions::from_body(read_frame(&mut probe).unwrap().body())
+}
+
+fn advertised_state(session: &Session) -> (Lifecycle, u32, bool) {
+    let extensions = advertised(session);
     let capabilities = extensions.capabilities.valid().unwrap();
     assert!(capabilities.supports_attach() && capabilities.supports_kill());
     assert!(capabilities.supports_state());
@@ -1002,6 +1007,29 @@ fn repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations() {
     for configure in cases {
         let (prepared, readiness, status) = unsupervised("early", configure, false);
         assert_eq!(readiness, b"");
+        assert_eq!(status.code(), Some(125));
+        assert_startup_files_removed(&prepared);
+    }
+}
+
+/// #600: a daemon that cannot use the annotations `exec` hands it starts no session without
+/// them: it reports the failure, which `exec` shows, leaves no file and exits 125.
+#[test]
+fn a_daemon_that_cannot_use_its_starting_annotations_fails_its_startup() {
+    type Configure = fn(&mut Command, &Path);
+    let cases: [Configure; 2] = [
+        |command, _| {
+            command.env("CLIMON2_SESSION_ANNOTATIONS", "api");
+        },
+        |command, _| {
+            let name = r#"{"name":"a\tb","color":null,"note":null}"#;
+            command.env("CLIMON2_SESSION_ANNOTATIONS", name);
+        },
+    ];
+    for configure in cases {
+        let (prepared, readiness, status) = unsupervised("early", configure, false);
+        let message = "cannot set the session's name, colour or note";
+        assert_eq!(readiness, failed_readiness(125, message));
         assert_eq!(status.code(), Some(125));
         assert_startup_files_removed(&prepared);
     }

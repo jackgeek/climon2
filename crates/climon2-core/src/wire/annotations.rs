@@ -10,6 +10,7 @@ use crate::{
     names::{name, named},
 };
 use serde::{Deserialize, Deserializer, Serialize};
+use std::ffi::OsStr;
 
 /// The most Unicode scalar values a name holds.
 pub const NAME_SCALARS: usize = 64;
@@ -185,7 +186,43 @@ impl From<Object<AnnotationsFields>> for Annotations {
     }
 }
 
+/// The environment variable in which `exec` hands a new session's daemon
+/// the annotations it starts with (#600): not an argument, which other users
+/// of the machine can read. It never reaches the session's command.
+pub const STARTUP_VARIABLE: &str = "CLIMON2_SESSION_ANNOTATIONS";
+
 impl Annotations {
+    /// The annotations a session starts with, each text checked as the
+    /// daemon checks that field of a Set annotations: the first invalid one
+    /// is refused, and an empty name or note is unset.
+    pub fn given(
+        name: Option<String>,
+        color: Option<String>,
+        note: Option<String>,
+    ) -> Result<Self, Invalid> {
+        Ok(Self {
+            name: edit(&name.map(Some), Name::new, Invalid::Name)?.flatten(),
+            color: colour(&color.map(Some))?.flatten(),
+            note: edit(&note.map(Some), Note::new, Invalid::Note)?.flatten(),
+        })
+    }
+
+    /// [`STARTUP_VARIABLE`] with these annotations, when any is set.
+    pub fn handed_over(&self) -> Option<(&'static str, String)> {
+        let set = *self != Self::default();
+        set.then(|| serde_json::to_string(self).expect("annotations always serialize"))
+            .map(|value| (STARTUP_VARIABLE, value))
+    }
+
+    /// What [`STARTUP_VARIABLE`]'s value hands over, none when it is not
+    /// set. `None` when it is not a whole valid set of annotations.
+    pub fn started(value: Option<&OsStr>) -> Option<Self> {
+        value.map_or_else(
+            || Some(Self::default()),
+            |value| serde_json::from_str(value.to_str()?).ok(),
+        )
+    }
+
     /// Applies `change`: each field it names is replaced, and the others
     /// stay. Whether a stored value changed, by value.
     pub fn apply(&mut self, change: &Change) -> bool {

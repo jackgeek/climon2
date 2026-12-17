@@ -2,11 +2,14 @@
 //! short hint a usage error prints. Both are drawn from the command table
 //! and the flags, so they never disagree with what the parser takes.
 use super::{
-    Subcommand, Syntax,
+    Subcommand, Syntax, UsageError,
     flags::{self, Flag, FlagError},
     subcommand, subcommands,
 };
-use crate::failure::{Failure, Hint};
+use crate::{
+    failure::{Failure, Hint},
+    wire::Invalid,
+};
 use std::fmt::{self, Write};
 
 /// A usage error: what was wrong, and with which command, if one was named.
@@ -25,6 +28,8 @@ pub enum Problem {
     UnknownFlag(String),
     /// A flag that takes a value, given without one.
     MissingValue(Flag),
+    /// An annotation `exec` was given that the session daemon would refuse.
+    Annotation(Invalid),
     /// Flags the command takes, but not in a form it accepts.
     Wrong,
 }
@@ -35,6 +40,12 @@ impl From<FlagError> for Problem {
             FlagError::Unknown(flag) => Self::UnknownFlag(flag),
             FlagError::MissingValue(flag) => Self::MissingValue(flag),
         }
+    }
+}
+
+impl From<UsageError> for Problem {
+    fn from(UsageError: UsageError) -> Self {
+        Self::Wrong
     }
 }
 
@@ -80,6 +91,7 @@ impl Problem {
             Self::NoCommand => "no command given".to_owned(),
             Self::UnknownCommand(name) => format!("unknown command '{name}'"),
             Self::MissingValue(flag) => flag.missing_value(),
+            Self::Annotation(invalid) => invalid.message().to_owned(),
             named => format!("{}{for}", named.mistake()),
         }
     }

@@ -46,6 +46,26 @@ pub const NESTED: Flag = Flag {
     repeatable: false,
     help: "Start a nested session without a warning",
 };
+/// `exec`'s `--name`; `-n` is its `--nested`.
+pub const SESSION_NAME: Flag = Flag {
+    short: 'N',
+    help: "Name the session",
+    ..NAME
+};
+pub const COLOR: Flag = Flag {
+    long: "--color",
+    short: 'c',
+    value: Some("<color>"),
+    repeatable: false,
+    help: "Colour the session: black, red, green, yellow, blue, magenta, cyan or white, or bright- and one of them, such as bright-red",
+};
+pub const NOTE: Flag = Flag {
+    long: "--note",
+    short: 'm',
+    value: Some("<text>"),
+    repeatable: false,
+    help: "Write a note about the session",
+};
 pub const JSON: Flag = Flag {
     long: "--json",
     short: 'j',

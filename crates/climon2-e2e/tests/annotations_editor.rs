@@ -42,6 +42,11 @@ fn configure(package: &Package) {
 /// byte it receives to `$HOME/<title>.got` and its sizes to
 /// `$HOME/<title>.sizes`. It ends once `$HOME/finish` exists.
 fn session(package: &Package, title: &str) {
+    session_with(package, title, &[]);
+}
+
+/// Like [`session`], started with `options` of `c2 exec`.
+fn session_with(package: &Package, title: &str, options: &[&str]) {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007'; \
          stty raw -echo; cat </dev/tty >\"$HOME/{title}.got\" & p=; \
@@ -49,7 +54,8 @@ fn session(package: &Package, title: &str) {
          s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
          echo \"$s\" >> \"$HOME/{title}.sizes\"; p=$s; fi; sleep 0.05; done"
     );
-    let args = ["exec", "--detached", "/bin/bash", "-c", &script];
+    let command = ["--detached", "/bin/bash", "-c", &script];
+    let args = [&["exec"], options, &command].concat();
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
@@ -208,6 +214,35 @@ fn ann_01_each_field_is_saved_and_shown() {
     // to record any resize: there was none.
     assert_eq!(sizes(&package, "editee").len(), before, "never resized");
     exited(other);
+    exited(terminal);
+    finished(&package);
+}
+
+/// #600: a session `c2 exec` started with a name, a colour and a note has
+/// them in `c2 list` and in the first monitor to attach, as if a monitor had
+/// set them.
+#[test]
+fn annotations_given_to_exec_are_listed_and_shown() {
+    let package = Package::new();
+    configure(&package);
+    let given = ["--name", "api", "--color", "green", "--note", "Ask Sam."];
+    session_with(&package, "started", &given);
+    let listed = package.list();
+    let annotations = ["name", "color", "note"].map(|key| listed[0][key].as_str().unwrap());
+    assert_eq!(annotations, ["api", "green", "Ask Sam."]);
+    let mut terminal = monitor(&package, ROWS);
+    started(&terminal, "api • started");
+    shows(&terminal, "the green border", |_| {
+        terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Green)
+    });
+    terminal.send("\x1dn").unwrap();
+    shows(&terminal, "the note", |screen| {
+        row(screen, 6).starts_with("│ Ask Sam.")
+    });
+    terminal.send(ESCAPE).unwrap();
+    shows(&terminal, "the editor closed", |screen| {
+        labelled(screen, "api • started")
+    });
     exited(terminal);
     finished(&package);
 }

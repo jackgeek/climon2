@@ -2159,7 +2159,7 @@ fn hello(
     use climon2_core::{
         hello::{Lifecycle, SessionState, advertise_revision1},
         protocol::{HelloReply, write_frame},
-        wire::{Advertisement, FrameLimit, FrameLimits},
+        wire::{Advertisement, Annotations, FrameLimit, FrameLimits},
     };
     let reply = HelloReply {
         session_id: id.parse().unwrap(),
@@ -2172,7 +2172,13 @@ fn hello(
         max_server_frame_bytes: limit,
     };
     let state = SessionState::new(Lifecycle::Detached, 0, false).unwrap();
-    let hello = advertise_revision1(&reply, state, &Advertisement::new(families, limits)).unwrap();
+    let hello = advertise_revision1(
+        &reply,
+        state,
+        &Advertisement::new(families, limits),
+        &Annotations::default(),
+    )
+    .unwrap();
     write_frame(connection, &hello).is_ok()
 }
 

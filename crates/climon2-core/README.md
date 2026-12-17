@@ -361,7 +361,7 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
 - `session::SessionEnvironment::for_session`: preserves inherited OS-string
   values except the replaced keys: the two session variables,
   `TERM=xterm-256color` and `COLORTERM=truecolor` are always set, and any
-  inherited `CLIMON2_CLIENT_STARTUP` is dropped. Nonempty enclosing session ID
+  inherited `CLIMON2_CLIENT_STARTUP` or `CLIMON2_SESSION_ANNOTATIONS` is dropped. Nonempty enclosing session ID
   means nested; malformed enclosing
   depth means 1. `depth` is nonzero; an increment beyond u32 returns
   `DepthOverflow`. `nested_warning` contains exact stderr text without newline.

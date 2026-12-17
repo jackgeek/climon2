@@ -125,6 +125,7 @@ mod tests {
             capabilities: Advertised::Absent,
             state: Advertised::Absent,
             daemon_wire_v1: Advertised::Absent,
+            annotations: Advertised::Absent,
         };
         let live = Outcome::Live(LiveSession {
             metadata: metadata(1, "vim"),
