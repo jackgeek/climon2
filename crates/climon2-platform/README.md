@@ -59,7 +59,9 @@ dispatch or shell-specific logic.
   `CREATE_NEW | FILE_FLAG_OPEN_REPARSE_POINT`, so any existing name,
   including a dangling link, is refused and nothing is created at a link's
   target; a name holding a NUL is refused. `create_private_file` is the same
-  function, as Windows has no umask. `private_directory` creates the folder
+  function, as Windows has no umask. Only the key store's new files are also
+  opened with `DELETE` access, by `create_renamable_file`, which no other crate
+  can call (#1277). `private_directory` creates the folder
   when missing, then opens the name itself and requires a directory that is
   not a reparse point of any tag and whose owner and DACL read back exactly as
   the private descriptor; otherwise it fails with the "unsafe runtime
@@ -131,9 +133,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   (`src/key_storage/windows.rs`, ADR 0013) it is opened as itself with
   `FILE_FLAG_OPEN_REPARSE_POINT`, must be a plain file, not a reparse point,
   holding exactly the private descriptor, and is replaced by a
-  POSIX-semantics rename (`FileRenameInfoEx`), which goes through while
-  climon2's readers hold the file with delete sharing. Where the file system
-  has no such rename it falls back to `MoveFileExW` with write-through. A
+  POSIX-semantics rename (`FileRenameInfoEx`) on the handle that created and
+  wrote the new file, which goes through while climon2's readers hold the old
+  one with delete sharing. Where the file system has no such rename the new
+  file is closed and moved by `MoveFileExW` with write-through. A
   replace a holder refuses is retried for up to a second, then fails naming
   the file, and the temporary file is removed. A read a holder refuses is
   retried for the same second, for every caller. A holder's refusal is the
