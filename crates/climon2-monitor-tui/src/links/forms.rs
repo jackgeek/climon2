@@ -475,7 +475,7 @@ mod tests {
         let form = in_form(&lines, "Name the relay");
         let print = paired(false).fingerprint;
         for line in [
-            "Paired. The relay suggests the name buildbox.".to_owned(),
+            "Paired. Suggested name: buildbox.".to_owned(),
             format!("Its key fingerprint is {print}:"),
             "Name    buildbox".to_owned(),
             "Enter Keep this name  Esc Keep buildbox-2".to_owned(),

@@ -105,6 +105,9 @@ of a command line, so it stays out of your shell history.
 
 Without `--name`, the relay is called by the host name it suggests; if another
 relay already has that name, the monitor adds a number, such as `buildbox-2`.
+No relay can be called `local`, in any letter case, because the monitor lists
+this machine's own sessions under that name. `--name local` is refused, and a
+relay that suggests `local`, or no name at all, is called `relay`.
 
 Pairing the same relay again (for a relay that forgot this monitor, which shows
 `Pair again`) needs only the name or address: `c2 monitor pair buildbox`.
