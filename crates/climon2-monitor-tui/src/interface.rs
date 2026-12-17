@@ -202,7 +202,6 @@ impl Interface {
         screen.slide_time(slide);
         screen.text_fades(fades.0, fades.1);
         screen.arrive(Instant::now());
-        let problem = problem.map(|problem| format!("Saved key bindings: {problem}"));
         interface.started(hints, problem);
         interface.show().map(|()| interface)
     }

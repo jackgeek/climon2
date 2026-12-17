@@ -6,7 +6,8 @@
 mod common;
 
 use climon2_core::{
-    config::tui::{COMMAND_IDS, KeySettings},
+    commands,
+    config::tui::KeySettings,
     keys::{ControlKey, TakeControlKey},
 };
 use climon2_monitor::{
@@ -90,7 +91,7 @@ fn vocabulary() -> Vec<Key> {
 fn key_13_every_key_that_works_everywhere_runs_a_registered_command() {
     let all: Vec<Command> = Command::all().collect();
     let ids: Vec<&str> = all.iter().map(|command| command.id()).collect();
-    assert_eq!(ids, COMMAND_IDS);
+    assert_eq!(ids, commands::ids());
     assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
     for each in &all {
         assert_eq!(Command::by_id(each.id()), Some(*each));
@@ -112,6 +113,37 @@ fn key_13_every_key_that_works_everywhere_runs_a_registered_command() {
             }
         }
     }
+}
+
+/// KEY-13 (#975): the keyboard documentation's table lists exactly the
+/// registered commands, in order, with each one's ID, name and default
+/// keys.
+#[test]
+fn key_13_the_keyboard_documentation_lists_every_command() {
+    let page = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/tui/keyboard.md");
+    let page = std::fs::read_to_string(page).unwrap();
+    let mut lines = page.lines();
+    let heading = "| ID | Name | Default keys |";
+    assert!(lines.any(|line| line == heading), "no {heading}");
+    let rows = lines.skip(1).take_while(|line| line.starts_with('|'));
+    let documented: Vec<(String, String, Vec<String>)> = rows
+        .map(|row| {
+            let cells: Vec<&str> = row.trim_matches('|').split('|').map(str::trim).collect();
+            let [id, name, keys] = cells[..] else {
+                panic!("{row}")
+            };
+            let keys = keys.split('`').skip(1).step_by(2).map(str::to_owned);
+            (id.replace('`', ""), name.to_owned(), keys.collect())
+        })
+        .collect();
+    let keymap = keymap();
+    let registered: Vec<_> = Command::all()
+        .map(|each| {
+            let keys = shown(&keymap, each.id());
+            (each.id().to_owned(), each.name().to_owned(), keys)
+        })
+        .collect();
+    assert_eq!(documented, registered);
 }
 
 /// KEY-11: every default Ctrl key is on the browser-safe list; the other

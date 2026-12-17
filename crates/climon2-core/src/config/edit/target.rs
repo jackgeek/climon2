@@ -3,10 +3,12 @@
 //! a text setting takes the argument as typed, a number, a true-or-false
 //! setting and a style take a TOML literal, and `tui.keys.bindings.<command
 //! ID>` takes a key or a TOML list of keys.
-use crate::config::{
-    registry::{self, Kind, Retired, Setting, SettingDefault},
-    tui::COMMAND_IDS,
-    view,
+use crate::{
+    commands,
+    config::{
+        registry::{self, Kind, Setting, SettingDefault},
+        view,
+    },
 };
 use toml::{Table, Value};
 
@@ -46,8 +48,8 @@ pub(super) fn of(path: &str, file: &str) -> Result<Target, String> {
     }
     let retired = registry::retired().iter().find(|r| r.path == path);
     retired
-        .map(gone)
-        .or_else(|| binding(path))
+        .map(|retired| gone(path, keys(path), &view::since(retired)))
+        .or_else(|| binding(path, commands::retired()))
         .ok_or_else(|| view::not_a_setting(path))
 }
 
@@ -81,25 +83,30 @@ fn live(setting: &Setting, file: &str) -> Result<Target, String> {
     }
 }
 
-/// A retired setting: `unset` removes it, and `set` refuses it.
-fn gone(retired: &Retired) -> Target {
-    let path = retired.path;
+/// What climon2 no longer uses, `since` as [`view::since`] says it:
+/// `unset` removes it, and `set` refuses it.
+fn gone(path: &str, keys: Vec<String>, since: &str) -> Target {
     Target {
-        keys: keys(path),
+        keys,
         tail: "; climon2 no longer uses it.".to_owned(),
         unset: "not used".to_owned(),
         reading: Err(format!(
-            "{path} is no longer used ({}), so it cannot be set.",
-            view::since(retired)
+            "{path} is no longer used ({since}), so it cannot be set."
         )),
     }
 }
 
-/// One command's keys, when `path` names a command ID the loader knows.
-fn binding(path: &str) -> Option<Target> {
+/// One command's keys, when `path` names a live command or one of the
+/// `retired`.
+fn binding(path: &str, retired: &[commands::Retired]) -> Option<Target> {
     let id = path.strip_prefix(BINDINGS)?.strip_prefix('.')?;
-    COMMAND_IDS.contains(&id).then(|| Target {
-        keys: keys(BINDINGS).into_iter().chain([id.to_owned()]).collect(),
+    let keys = keys(BINDINGS).into_iter().chain([id.to_owned()]).collect();
+    if let Some(retired) = retired.iter().find(|retired| retired.id == id) {
+        let since = view::since_release(retired.retired_in, retired.replaced_by);
+        return Some(gone(path, keys, &since));
+    }
+    commands::ids().contains(&id).then(|| Target {
+        keys,
         tail: "; the command's default keys apply.".to_owned(),
         unset: "the command's default keys".to_owned(),
         reading: Ok(Reading::Either(Value::is_array)),
@@ -143,4 +150,32 @@ pub(super) fn literal(argument: &str) -> Option<Value> {
     let mut table: Table = format!("value = {argument}").parse().ok()?;
     let value = table.remove("value")?;
     table.is_empty().then_some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #975: a retired command's keys are treated as a retired setting is:
+    /// `unset` removes them, and `set` refuses them. No command has been
+    /// retired yet, so the one here is made up.
+    #[test]
+    fn a_retired_commands_keys_can_only_be_removed() {
+        let retired = [commands::Retired {
+            id: "session.kill",
+            retired_in: "0.1.0",
+            replaced_by: Some("session.delete"),
+        }];
+        let path = "tui.keys.bindings.session.kill";
+        assert!(binding(path, &[]).is_none());
+        let target = binding(path, &retired).unwrap();
+        assert_eq!(target.keys, ["tui", "keys", "bindings", "session.kill"]);
+        assert_eq!(
+            target.value(path, "Q"),
+            Err(format!(
+                "{path} is no longer used (since climon2 0.1.0; session.delete replaced it), \
+                 so it cannot be set."
+            ))
+        );
+    }
 }

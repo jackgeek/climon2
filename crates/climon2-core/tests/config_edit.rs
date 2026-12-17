@@ -5,7 +5,7 @@
 //! and a final newline, in each form of table.
 use climon2_core::config::{
     ConfigError, ExecConfig, MonitorConfig,
-    edit::{Change, Outcome, Request, apply, put},
+    edit::{Change, Outcome, Request, apply, put, remove},
 };
 
 const FILE: &str = "/home/me/.climon2/config.toml";
@@ -668,5 +668,39 @@ fn put_refuses_what_is_not_one_value() {
         ("a = { x = 1 }\n", &["a", "y"], "1"),
     ] {
         assert_eq!(put(text, keys, value), None, "{text:?}");
+    }
+}
+
+/// #975: the same edit removes one value with its line, keeping every other
+/// byte, in every shape; a value that is not there changes nothing.
+#[test]
+fn remove_takes_one_value_out_of_any_file() {
+    let before = "# mine\nversion = 3\nb.y = 1\nb.x = 1\n\n[bindings]\n# keys\n\
+                  'some.copy' = [ 'Q',\n  'U' ] # two\nexit = 'Q'\n[later]\nx = 1\n";
+    for (keys, gone) in [
+        (
+            &["bindings", "some.copy"][..],
+            "'some.copy' = [ 'Q',\n  'U' ] # two\n",
+        ),
+        (&["bindings", "exit"], "exit = 'Q'\n"),
+        (&["b", "y"], "b.y = 1\n"),
+        (&["bindings", "some", "copy"], ""),
+        (&["missing"], ""),
+    ] {
+        for (text, wanted) in shapes(before).iter().zip(shapes(&before.replace(gone, ""))) {
+            assert_eq!(remove(text, keys).as_ref(), Some(&wanted), "{text:?}");
+        }
+    }
+}
+
+/// #975: nothing is removed that cannot be removed alone.
+#[test]
+fn remove_refuses_what_is_not_a_line_of_its_own() {
+    for (text, keys) in [
+        ("a = ", &["a"][..]),
+        ("[a]\nx = 1\n", &["a"]),
+        ("a = { x = 1 }\n", &["a", "x"]),
+    ] {
+        assert_eq!(remove(text, keys), None, "{text:?}");
     }
 }
