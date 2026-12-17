@@ -1,14 +1,94 @@
-//! Test hook, compiled only with `test-hooks`, which release builds never
-//! enable (ADR 0004): the clock a thread's key store retries run on, stood
+//! Test hooks, compiled only with `test-hooks`, which release builds never
+//! enable (ADR 0004), for the key store's retry. Only Windows retries
+//! (`retry.rs`), so only its key store reads them. The hooks themselves are
+//! the same on every platform, and every platform's tests prove them.
+//!
+//! **The limit** ([`limit`]). On a busy machine a scanner can hold a key file
+//! for longer than the retry's second, which must fail no test about
+//! something else (#1258). So in a test build a retry lasts five minutes,
+//! for every thread of every process, with nothing for a test to ask for. It
+//! keeps the user's second where the test is what refuses the file, so that
+//! waiting cannot help:
+//!
+//! - on a thread whose clock its test stood still;
+//! - for a file the test says it refuses: with [`refusing`] in its own
+//!   process, and with [`REFUSED`] in the environment of a command;
+//! - where a folder stands at the key file's name, which no scanner causes.
+//!
+//! **The clock** ([`stand_still`]): the one a thread's retries run on, stood
 //! still and moved by that thread's test. A test of a real holder then
 //! proves the retry's second, or lets the holder go within it, without
 //! measuring real time or racing a sleep (#798).
-//!
-//! Only Windows retries (`retry.rs`), so only its key store reads this
-//! clock. The clock itself is the same on every platform, and every
-//! platform's tests prove it.
 
-use std::{cell::RefCell, time::Duration};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+/// How long a retry lasts in a test build: the limit that ends a hung test
+/// (`climon2_test_term::give_up`).
+const GIVE_UP: Duration = Duration::from_secs(300);
+
+/// A variable in a command's environment that names the key file its test
+/// refuses it.
+pub const REFUSED: &str = "CLIMON2_KEY_FILE_REFUSED";
+
+/// The key files this process's tests refuse, one entry for each
+/// [`Refusing`].
+static REFUSING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn refusals() -> MutexGuard<'static, Vec<PathBuf>> {
+    REFUSING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Says, for as long as it is kept, that this process's test refuses a key
+/// file.
+#[derive(Debug)]
+pub struct Refusing(PathBuf);
+
+impl Drop for Refusing {
+    fn drop(&mut self) {
+        let mut refusals = refusals();
+        if let Some(at) = refusals.iter().position(|path| *path == self.0) {
+            refusals.swap_remove(at);
+        }
+    }
+}
+
+/// The test is about to refuse the key file at `path`: while the result is
+/// kept, a retry of that file on any thread of this process lasts the user's
+/// second.
+pub fn refusing(path: &Path) -> Refusing {
+    let path = resolved(path);
+    refusals().push(path.clone());
+    Refusing(path)
+}
+
+/// `path` with its folder resolved, so that two spellings of one key file
+/// compare equal. The file itself may refuse to be opened.
+fn resolved(path: &Path) -> PathBuf {
+    let folder = path.parent().and_then(|folder| folder.canonicalize().ok());
+    match (folder, path.file_name()) {
+        (Some(folder), Some(name)) => folder.join(name),
+        _ => path.to_owned(),
+    }
+}
+
+/// How long a retry of the key file at `path` lasts in place of the user's
+/// second; `None` keeps the second.
+pub fn limit(path: &Path) -> Option<Duration> {
+    let scanner = now().is_none() && !path.is_dir() && !refused(path);
+    scanner.then_some(GIVE_UP)
+}
+
+/// Whether a test says it refuses the key file at `path`.
+fn refused(path: &Path) -> bool {
+    let path = resolved(path);
+    let told = std::env::var_os(REFUSED).map(|named| resolved(Path::new(&named)));
+    told.as_ref() == Some(&path) || refusals().contains(&path)
+}
 
 /// A clock that stands still between a retry's rests.
 struct Still {
@@ -64,7 +144,7 @@ pub fn rest() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::{fs, process::Command, rc::Rc};
 
     const MILLISECOND: Duration = Duration::from_millis(1);
 
@@ -116,5 +196,93 @@ mod tests {
         assert!(rest());
         assert_eq!(*first.borrow(), Some(1));
         assert_eq!(now(), Some(Duration::MAX), "the latest time, not a panic");
+    }
+
+    /// #1258: the limit is five minutes, for a file that is there and for
+    /// one that is not.
+    #[test]
+    fn a_key_file_no_test_refuses_is_waited_for_five_minutes() {
+        let folder = tempfile::tempdir().unwrap();
+        let key = folder.path().join("key");
+        assert_eq!(limit(&key), Some(Duration::from_secs(300)));
+        fs::write(&key, b"secret key").unwrap();
+        assert_eq!(limit(&key), Some(Duration::from_secs(300)));
+    }
+
+    /// A clock stood still keeps the second, so the tests of the second
+    /// prove the user's.
+    #[test]
+    fn a_thread_whose_clock_stands_still_keeps_the_second() {
+        stand_still(|_| Duration::ZERO);
+        assert_eq!(limit(Path::new("key")), None);
+    }
+
+    /// A folder at the key file's name never goes away by itself.
+    #[test]
+    fn a_folder_at_a_key_files_name_keeps_the_second() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(limit(folder.path()), None);
+    }
+
+    /// A refused file keeps the second on every thread, however its path is
+    /// spelled, until the last refusal of it is dropped; no other file does.
+    #[test]
+    fn a_file_a_test_refuses_keeps_the_second_on_every_thread() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir(folder.path().join("inner")).unwrap();
+        let key = folder.path().join("key");
+        let spelled = folder.path().join("inner").join("..").join("key");
+        let seen = || std::thread::scope(|scope| scope.spawn(|| limit(&key)).join().unwrap());
+
+        let first = refusing(&spelled);
+        assert_eq!(seen(), None);
+        let second = refusing(&key);
+        assert!(limit(&folder.path().join("other")).is_some());
+        drop(first);
+        assert_eq!(seen(), None, "refused a second time");
+        drop(second);
+        assert!(seen().is_some());
+    }
+
+    /// A path whose folder does not resolve stands as it is spelled.
+    #[test]
+    fn a_refused_file_in_a_missing_folder_keeps_the_second() {
+        let folder = tempfile::tempdir().unwrap();
+        let missing = folder.path().join("missing");
+        let _refusing = refusing(&missing.join("key"));
+        assert_eq!(limit(&missing.join("key")), None);
+        assert!(limit(&missing.join("other")).is_some());
+    }
+
+    /// Where the test below has its child look.
+    const LOOK: &str = "CLIMON2_TEST_KEY_FILE";
+
+    /// The child of the test below, and nothing in an ordinary run: fails
+    /// when the file it looks at does not keep the second.
+    #[test]
+    fn child_keeps_the_second() {
+        if let Some(path) = std::env::var_os(LOOK) {
+            assert_eq!(limit(Path::new(&path)), None);
+        }
+    }
+
+    /// A command keeps the second for the file its environment names, and
+    /// for no other.
+    #[test]
+    fn a_command_keeps_the_second_for_the_file_its_environment_names() {
+        let folder = tempfile::tempdir().unwrap();
+        let (key, other) = (folder.path().join("key"), folder.path().join("other"));
+        let keeps = |path: &Path| {
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["child_keeps_the_second", "--test-threads=1"])
+                .envs([(REFUSED, key.as_path()), (LOOK, path)])
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&child.stdout).into_owned();
+            assert!(said.contains("running 1 test"), "{said}");
+            child.status.success()
+        };
+        assert!(keeps(&key));
+        assert!(!keeps(&other));
     }
 }

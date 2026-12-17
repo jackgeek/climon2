@@ -143,7 +143,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
   every platform on a clock they move. In a test build on Windows,
   `key_storage::hook` stands a thread's retry clock still, so the tests of a
   real holder prove the same bound, and a holder that lets go within it,
-  without measuring real time.
+  without measuring real time. With `test-hooks` only, a retry on any other
+  thread lasts five minutes, in a test's own process and in every command it
+  runs, so a scanner that holds a file for longer than a second fails no test
+  about something else (#1258). A test that itself refuses a file keeps the
+  second for it: `hook::refusing` says so in its own process, and
+  `CLIMON2_KEY_FILE_REFUSED=<path>` (`hook::REFUSED`) in a command's
+  environment. `make_unreadable` (`tests/support/unreadable.rs`) does the
+  first and gives the second (`told`). A folder at a key file's name keeps it
+  too. A binary of a release archive has the second alone.
   `KeyStore` implements `climon2_core::pairing::KeyFiles`, so the pairing
   store (#500) reads and replaces its three files through it.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every

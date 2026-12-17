@@ -8,8 +8,6 @@
 //! (`retry.rs`). Windows cannot flush a folder, so nothing more makes the
 //! rename durable.
 
-#[cfg(feature = "test-hooks")]
-use super::hook;
 use super::{Unsound, retry};
 use std::{
     fs::{File, OpenOptions},
@@ -49,38 +47,19 @@ pub(super) fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// The process's own clock, resting on the calling thread. In a test build
-/// a thread's test may stand it still and move it (`key_storage/hook.rs`).
-struct Real;
-
-impl retry::Waiting for Real {
-    fn now(&self) -> std::time::Duration {
-        #[cfg(feature = "test-hooks")]
-        if let Some(stood) = hook::now() {
-            return stood;
-        }
-        crate::clock::monotonic()
-    }
-
-    fn pause(&mut self, rest: std::time::Duration) {
-        #[cfg(feature = "test-hooks")]
-        if hook::rest() {
-            return;
-        }
-        std::thread::sleep(rest);
-    }
-}
-
 /// Nothing at a name is seen to be no key file before it opens: a link or
 /// a folder opens as itself, and is found wrong then.
 pub(super) fn never_opens(_path: &Path) -> Option<&'static str> {
     None
 }
 
-/// Looks at a key file with `look`, again for up to a second while a
-/// holder refuses the open or the read (ADR 0013, decision 3).
-pub(super) fn patiently<T>(look: impl FnMut() -> Result<T, Unsound>) -> Result<T, Unsound> {
-    retry::read(&mut Real, look)
+/// Looks at the key file at `path` with `look`, again for up to a second
+/// while a holder refuses the open or the read (ADR 0013, decision 3).
+pub(super) fn patiently<T>(
+    path: &Path,
+    look: impl FnMut() -> Result<T, Unsound>,
+) -> Result<T, Unsound> {
+    retry::read(&mut retry::Real(path), look)
 }
 
 /// What makes the opened key file damaged before it is read, if anything.
@@ -112,7 +91,7 @@ pub(super) fn replace(written: File, temporary: &Path, path: &Path) -> io::Resul
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(temporary)?;
     drop(written);
-    retry::replace(&mut Real, || {
+    retry::replace(&mut retry::Real(path), || {
         fallback(posix_rename(&renamer, path), || move_file(temporary, path))
     })
 }

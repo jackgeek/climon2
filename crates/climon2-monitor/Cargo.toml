@@ -29,7 +29,10 @@ libc = "0.2.191"
 serde_json.workspace = true
 tempfile = "3.27.0"
 
+# The key store's test hooks, so that a scanner that holds a key file for
+# more than a second fails no test (#1258). Only Windows retries.
 [target.'cfg(windows)'.dev-dependencies]
+climon2-platform = { path = "../climon2-platform", features = ["test-hooks"] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [lints]

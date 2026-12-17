@@ -7,9 +7,14 @@
 //!
 //! Only Windows retries. The rules are here, apart from the Windows calls,
 //! so that every platform's tests prove them on a clock they move.
+//!
+//! The second is the user's. A test build waits minutes instead, unless the
+//! test itself refuses the file (`key_storage/hook.rs`).
 
 use super::Unsound;
-use std::{io, time::Duration};
+#[cfg(feature = "test-hooks")]
+use super::hook;
+use std::{io, path::Path, time::Duration};
 
 /// How long a read or a replace that a holder refuses is retried.
 const RETRY_FOR: Duration = Duration::from_secs(1);
@@ -23,16 +28,50 @@ const SHARING_VIOLATION: i32 = 32;
 /// `ERROR_LOCK_VIOLATION`.
 const LOCK_VIOLATION: i32 = 33;
 
-/// The clock a retry runs on, and its rest between two tries.
+/// The clock a retry runs on, its rest between two tries, and its limit.
 pub(super) trait Waiting {
     /// The time now, counted from any fixed moment.
     fn now(&self) -> Duration;
     /// Lets `rest` pass.
     fn pause(&mut self, rest: Duration);
+    /// How long after its first try the retry gives up, as things stand now.
+    fn limit(&self) -> Duration;
+}
+
+/// What a retry of the key file at this path waits on: the process's own
+/// clock, resting on the calling thread. In a test build a thread's test may
+/// stand that clock still and move it, and the limit is the hook's.
+pub(super) struct Real<'a>(pub(super) &'a Path);
+
+impl Waiting for Real<'_> {
+    fn now(&self) -> Duration {
+        #[cfg(feature = "test-hooks")]
+        if let Some(stood) = hook::now() {
+            return stood;
+        }
+        crate::clock::monotonic()
+    }
+
+    fn pause(&mut self, rest: Duration) {
+        #[cfg(feature = "test-hooks")]
+        if hook::rest() {
+            return;
+        }
+        std::thread::sleep(rest);
+    }
+
+    fn limit(&self) -> Duration {
+        let Self(_path) = self;
+        #[cfg(feature = "test-hooks")]
+        if let Some(longer) = hook::limit(_path) {
+            return longer;
+        }
+        RETRY_FOR
+    }
 }
 
 /// Looks at a key file with `look` until it gives contents, absence or
-/// damage, fails for a reason a holder does not explain, or a second has
+/// damage, fails for a reason a holder does not explain, or its limit has
 /// passed: then the look's own error stands.
 pub(super) fn read<T>(
     waiting: &mut impl Waiting,
@@ -43,7 +82,7 @@ pub(super) fn read<T>(
 }
 
 /// Replaces a key file with `attempt` until it goes through, fails for a
-/// reason a holder does not explain, or a second has passed.
+/// reason a holder does not explain, or its limit has passed.
 pub(super) fn replace(
     waiting: &mut impl Waiting,
     attempt: impl FnMut() -> io::Result<()>,
@@ -52,19 +91,26 @@ pub(super) fn replace(
 }
 
 /// Runs `attempt` until it succeeds, fails in a way `refused` does not put
-/// down to a holder, or [`RETRY_FOR`] has passed since the first try.
+/// down to a holder, or the limit has passed since the first try. The limit
+/// is asked for at each refusal: a test may start to refuse the file, which
+/// shortens it, after the retry began.
 fn retry<T, E>(
     waiting: &mut impl Waiting,
     refused: impl Fn(&E) -> bool,
     mut attempt: impl FnMut() -> Result<T, E>,
 ) -> Result<T, E> {
-    let deadline = waiting.now().saturating_add(RETRY_FOR);
+    let started = waiting.now();
     loop {
         match attempt() {
-            Err(error) if refused(&error) && waiting.now() < deadline => waiting.pause(RETRY_EVERY),
+            Err(error) if refused(&error) && !over(waiting, started) => waiting.pause(RETRY_EVERY),
             outcome => return outcome,
         }
     }
+}
+
+/// Whether the limit of a retry that began at `started` has passed.
+fn over(waiting: &impl Waiting, started: Duration) -> bool {
+    waiting.now() >= started.saturating_add(waiting.limit())
 }
 
 /// Access denied, a sharing violation or a lock violation: what a holder
@@ -83,16 +129,23 @@ mod tests {
     const START: Duration = Duration::from_secs(7);
     const MILLISECOND: Duration = Duration::from_millis(1);
 
-    /// A clock only its own rests move, and how many rests it took.
+    /// A clock only its own rests move, how many rests it took, and the
+    /// limit it gives after that many.
     struct Moved {
         now: Duration,
         rests: u32,
+        limit: fn(u32) -> Duration,
     }
 
     impl Moved {
+        /// A clock with the product's limit.
         fn new() -> Self {
+            Self::limited(|_| RETRY_FOR)
+        }
+
+        fn limited(limit: fn(u32) -> Duration) -> Self {
             let (now, rests) = (START, 0);
-            Self { now, rests }
+            Self { now, rests, limit }
         }
 
         /// How long has passed on this clock.
@@ -109,6 +162,10 @@ mod tests {
         fn pause(&mut self, rest: Duration) {
             self.now += rest;
             self.rests += 1;
+        }
+
+        fn limit(&self) -> Duration {
+            (self.limit)(self.rests)
         }
     }
 
@@ -135,6 +192,9 @@ mod tests {
             }
             fn pause(&mut self, rest: Duration) {
                 self.0.borrow_mut().pause(rest);
+            }
+            fn limit(&self) -> Duration {
+                self.0.borrow().limit()
             }
         }
         let look = || {
@@ -231,5 +291,65 @@ mod tests {
         let refused = replace(&mut clock, || Err(io::Error::other("no code")));
         assert_eq!(refused.unwrap_err().raw_os_error(), None);
         assert_eq!(clock.rests, 0);
+    }
+
+    /// What refuses every replace, as a holder does.
+    fn refuse() -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(ACCESS_DENIED))
+    }
+
+    /// #1258: a longer limit holds to its end, and one that a test shortens
+    /// while the retry runs ends it at the shorter one.
+    #[test]
+    fn a_retry_goes_by_the_limit_as_it_stands_at_each_refusal() {
+        let minutes = |_| Duration::from_secs(300);
+        let mut clock = Moved::limited(minutes);
+        assert!(replace(&mut clock, refuse).is_err());
+        assert_eq!(clock.passed(), Duration::from_secs(300));
+
+        let shortened = |rests| Duration::from_secs(if rests < 5 { 300 } else { 1 });
+        let mut clock = Moved::limited(shortened);
+        assert!(replace(&mut clock, refuse).is_err());
+        assert_eq!(clock.passed(), Duration::from_secs(1));
+    }
+
+    /// #1258: in a test build a key file nobody's test refuses is waited for
+    /// five minutes, and one the test itself refuses for the user's second.
+    #[test]
+    fn a_test_build_waits_minutes_unless_the_test_refuses_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let (ours, other) = (folder.path().join("ours"), folder.path().join("other"));
+        let refusal = hook::refusing(&ours);
+        assert_eq!(Real(&ours).limit(), Duration::from_secs(1));
+        assert_eq!(Real(&other).limit(), Duration::from_secs(300));
+        drop(refusal);
+        assert_eq!(Real(&ours).limit(), Duration::from_secs(300));
+    }
+
+    /// ADR 0013, decision 4, on the clock and the limit the Windows key
+    /// store uses: with that clock stood still, a replace is tried again
+    /// 999 ms on, and has failed a millisecond later.
+    #[test]
+    fn a_retry_on_a_clock_stood_still_keeps_the_second() {
+        hook::stand_still(|nth| Duration::from_millis(if nth == 1 { 999 } else { 1 }));
+        let mut tries = 0;
+        let refused = replace(&mut Real(Path::new("key")), || {
+            tries += 1;
+            refuse()
+        });
+        assert!(refused.is_err());
+        assert_eq!(tries, 3);
+        assert_eq!(hook::now(), Some(Duration::from_secs(1)));
+    }
+
+    /// With no clock stood still a retry runs on the process's own, and
+    /// rests on it.
+    #[test]
+    fn a_retry_runs_on_the_processs_clock() {
+        let before = crate::clock::monotonic();
+        let mut real = Real(Path::new("key"));
+        real.pause(RETRY_EVERY);
+        let now = real.now();
+        assert!(before + MILLISECOND < now && now <= crate::clock::monotonic());
     }
 }

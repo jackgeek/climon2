@@ -48,10 +48,17 @@ fn installed(root: &Path) -> PathBuf {
 }
 
 /// The monitor installed at `monitor`, its home `root/home`, run with
-/// `args` and `stdin`.
-fn run_in(monitor: &Path, root: &Path, args: &[&str], stdin: &str) -> Output {
+/// `args` and `stdin`, and told that the test refuses it `unreadable`.
+fn run_in(
+    monitor: &Path,
+    root: &Path,
+    args: &[&str],
+    stdin: &str,
+    unreadable: Option<&key_files::Unreadable>,
+) -> Output {
     let mut command = Command::new(monitor);
     command.args(args).env_clear();
+    command.envs(unreadable.and_then(key_files::Unreadable::told));
     // Windows needs its own folder named to start a process at all.
     for kept in ["SystemRoot", "LLVM_PROFILE_FILE"] {
         command.envs(std::env::var_os(kept).map(|value| (kept, value)));
@@ -109,7 +116,7 @@ fn sto_02_an_unreadable_store_fails_every_link_command_naming_the_file_and_the_e
         &["f", "buildbox"],
         &["pair", &address],
     ] {
-        let output = run_in(&monitor, &root, args, "1234-5678\n");
+        let output = run_in(&monitor, &root, args, "1234-5678\n", Some(&unreadable));
         assert_eq!(output.status.code(), Some(125), "{args:?}: {output:?}");
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(said.starts_with(&expected), "{args:?}: {output:?}");
@@ -119,6 +126,6 @@ fn sto_02_an_unreadable_store_fails_every_link_command_naming_the_file_and_the_e
     assert!(listener.accept().is_err(), "nothing was dialled");
     drop(unreadable);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), REMEMBERED);
-    let output = run_in(&monitor, &root, &["l"], "");
+    let output = run_in(&monitor, &root, &["l"], "", None);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }

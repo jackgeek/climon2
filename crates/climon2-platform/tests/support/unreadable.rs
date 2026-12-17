@@ -33,14 +33,24 @@ mod unix {
         fs::set_permissions(path, fs::Permissions::from_mode(0o000)).expect("no access");
         Some(Unreadable(path.to_owned()))
     }
+
+    impl Unreadable {
+        /// What a command that reads the file is told in its environment:
+        /// nothing, as no read is tried again here.
+        #[allow(dead_code)]
+        pub fn told(&self) -> Option<(&'static str, std::path::PathBuf)> {
+            None
+        }
+    }
 }
 
 #[cfg(windows)]
 mod windows {
+    use climon2_platform::key_storage::hook;
     use std::{
         fs::{File, OpenOptions},
         os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
-        path::Path,
+        path::{Path, PathBuf},
     };
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_DISPOSITION_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -49,12 +59,27 @@ mod windows {
 
     /// A key file no open reaches, for as long as this is kept: the handle
     /// that marked it for deletion. Dropped, it takes the mark off, so the
-    /// file stays and its test's folder can go.
-    pub struct Unreadable(File);
+    /// file stays and its test's folder can go. Until then this process's
+    /// retries of the file last the user's one second, and not the minutes a
+    /// test build gives a scanner (#1258).
+    pub struct Unreadable {
+        marked: File,
+        path: PathBuf,
+        _refusing: hook::Refusing,
+    }
+
+    impl Unreadable {
+        /// What a command that reads the file is told in its environment,
+        /// so that its retries last one second too.
+        #[allow(dead_code)]
+        pub fn told(&self) -> Option<(&'static str, PathBuf)> {
+            Some((hook::REFUSED, self.path.clone()))
+        }
+    }
 
     impl Drop for Unreadable {
         fn drop(&mut self) {
-            mark_for_deletion(&self.0, false);
+            mark_for_deletion(&self.marked, false);
         }
     }
 
@@ -73,8 +98,13 @@ mod windows {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .open(path)
             .expect("the key file opens for deletion");
-        mark_for_deletion(&file, true);
-        Some(Unreadable(file))
+        let unreadable = Unreadable {
+            marked: file,
+            path: path.to_owned(),
+            _refusing: hook::refusing(path),
+        };
+        mark_for_deletion(&unreadable.marked, true);
+        Some(unreadable)
     }
 
     /// Marks the file `file` holds for deletion when its last handle
