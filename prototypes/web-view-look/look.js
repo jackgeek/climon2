@@ -58,6 +58,14 @@ const st={sel:0,mode:'Direct',mods:{Ctrl:0,Alt:0,Shift:0},prefix:false,ov:null,o
 const cur=()=>S[st.sel];
 // The agreed order (session-status.md): needs attention, running, idle, failed, completed, not connected; newest status change first.
 const PRIO=s=>s.down?7:s.status=='Needs attention'?1:s.status=='Running'?3:s.status=='Idle'?4:s.status=='Failed'?5:s.status=='Succeeded'?6:7;
+// PROTOTYPE: ?sessions=<n> adds made-up sessions up to n in all (Scenes has the choices), to try a long list
+const MANY=Math.min(200,+Q.get('sessions')||0);
+{const T=['htop','ssh db-replica','psql orders','docker compose up','kubectl logs -f api','pytest -x','npm test -- --watch','tail -f access.log','rsync -av photos/ nas:','ffmpeg -i talk.mov talk.mp4','terraform plan','redis-cli monitor','claude','git rebase -i main','python train.py --epochs 40','./backup.sh nightly','journalctl -fu nginx','cargo clippy --workspace','make test','node server.js'],
+  N=['db','','worker','','infra','queue','','ml','backup','','proxy','lint'],CO=['','red','green','yellow','blue','magenta','cyan','white','bred','bgreen','byellow','bblue','bmagenta','bcyan','black','bblack'],
+  STS=['Running','Running','Idle','Running','Needs attention','Idle','Succeeded','Failed','Running','Idle'],M=[undefined,undefined,undefined,'laptop',undefined,'laptop',undefined];
+  for(let i=S.length;i<MANY;i++){const k=i-7,st_=STS[k%STS.length],nm=N[k%N.length],fin=st_=='Succeeded'||st_=='Failed';
+    S.push({name:nm?nm+(k>=N.length?'-'+(1+Math.floor(k/N.length)):''):'',colour:nm?CO[1+k%(CO.length-1)]:'',title:T[k%T.length]+(k>=T.length?' #'+(1+Math.floor(k/T.length)):''),status:st_,ctl:!fin,final:fin,machine:M[k%M.length],note:k%5==0?'A made-up session, number '+(i+1)+'.':'',
+      buf:`$ ${T[k%T.length]}\r\n${fin?(st_=='Failed'?C(31,'exited with status 1'):C(32,'done')):'…'}\r\n`})}}
 let tick=0;S.forEach((s,i)=>s.ts=-i);
 function resort(){const c=S[st.sel],a=st.ann&&S[st.ann.i];S.sort((x,y)=>PRIO(x)-PRIO(y)||y.ts-x.ts);st.sel=Math.max(0,S.indexOf(c));if(a)st.ann.i=S.indexOf(a)}
 const setStatus=(s,v)=>{s.status=v;s.ts=++tick;resort()};
@@ -705,6 +713,7 @@ const SCENES=[
  ['Events',[['t.session','Session toast'],['t.link','Link toast'],['t.paired','Browser paired'],['t.taken','Session taken elsewhere'],['t.changed','Annotation changed elsewhere']],k=>EVENTS[k]()],
  ['Pages',[['pair','Pairing page'],['refused','Refused credential'],['nostart','Script did not start'],['insecure','Not a secure page'],['manifest','Home Screen'],['','Back to the web view']],k=>go({state:k||null}),()=>PAGESTATE],
  ['Layout',[['','By width'],['phone','Phone'],['wide','Wide']],k=>go({layout:k||null}),()=>forced||''],
+ ['Sessions',[['','7 sessions'],['25','25 sessions'],['60','60 sessions']],k=>go({sessions:k||null}),()=>Q.get('sessions')||''],
 ];
 const EVENTS={
  't.session':()=>{const i=S.findIndex((s,j)=>j!=st.sel&&live(s));const s=S[i];setStatus(s,'Needs attention');toast({kind:'attention',html:labelHtml(s),s});render()},

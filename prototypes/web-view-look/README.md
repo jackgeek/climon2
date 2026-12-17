@@ -83,6 +83,11 @@ in when a field takes the focus. Whether it can is to be a `config.toml`
 setting, off unless set; its name is for the configuration ticket. Add
 `?zoom=on` to try the layout with zoom allowed.
 
+## A long list of sessions
+
+`?sessions=<n>` adds made-up sessions up to `n` in all (200 at most), to try a
+long list. Scenes has the choices 7, 25 and 60.
+
 ## Scripted checks
 
 `?do=` runs steps after load, separated by commas, for screenshots and
