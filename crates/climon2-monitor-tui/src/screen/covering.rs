@@ -678,6 +678,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let log = climon2_platform::logging::LogFile::monitor(directory.path()).unwrap();
         let dispatch = log.dispatch(Some("info")).unwrap();
+        apart();
         let start = instant();
         let colours = replied();
         let (mut screen, mut drawer) = (screen(), drawer(false));
@@ -697,5 +698,15 @@ mod tests {
             .collect();
         assert_eq!(skipped.len(), 1, "{logged}");
         assert!(skipped[0].contains("took_ms=41"), "{logged}");
+    }
+
+    /// Keeps tracing from deciding a callsite's interest by one thread's
+    /// dispatcher alone: while only one is registered, a callsite another
+    /// test's thread meets first takes that thread's interest, none, and
+    /// keeps it; with two registered, every one is asked.
+    fn apart() {
+        static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+        SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+        tracing::callsite::rebuild_interest_cache();
     }
 }
