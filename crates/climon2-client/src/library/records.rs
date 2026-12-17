@@ -4,6 +4,7 @@
 //! delivery.
 
 use super::{
+    allowance::{Held, Load},
     failure::{Fault, bytes},
     families::Selection,
 };
@@ -593,10 +594,20 @@ impl Event {
         }
     }
 
-    /// What the record costs the event allowance: the record and every
-    /// buffer it owns.
-    pub(super) fn charge(&self) -> u64 {
-        CHARGE + self.payload()
+    /// What the record takes of the event allowance.
+    pub(super) fn load(&self) -> Load {
+        Load::record(self.payload())
+    }
+
+    /// What the record may take of the progress reserve: all of it for
+    /// protected progress, nothing for ordinary work, nor for an outcome,
+    /// which has the room its request reserved (#1227).
+    pub(super) fn progress(&self) -> Load {
+        if self.ordinary() || matches!(self, Self::Response(_)) {
+            Load::default()
+        } else {
+            self.load()
+        }
     }
 
     /// What it does to a restoration under way (#99): a beginning starts
@@ -616,8 +627,8 @@ impl Event {
     /// Whether it is ordinary work, which may not use the progress reserve
     /// (#99): a Display, Title changed, Notification, Progress changed,
     /// Clipboard, Geometry or an annotations change (#607). Every other
-    /// record is protected progress.
-    pub(super) fn ordinary(&self) -> bool {
+    /// record but an outcome is protected progress.
+    fn ordinary(&self) -> bool {
         matches!(
             self,
             Self::Metadata(
@@ -734,9 +745,13 @@ impl Batch {
         (self.records.as_ptr(), self.records.len() as u64)
     }
 
-    /// What the batch costs the event allowance, record by record.
-    pub(super) fn charge(&self) -> u64 {
-        self.events.iter().map(Event::charge).sum()
+    /// What the batch's records take of the event allowance, and of the
+    /// progress reserve.
+    pub(super) fn held(&self) -> Held {
+        let held = Held::default();
+        self.events
+            .iter()
+            .fold(held, |held, event| held.with(event))
     }
 
     pub(super) fn len(&self) -> u32 {

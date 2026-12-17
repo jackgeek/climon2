@@ -466,6 +466,39 @@ cannot overtake earlier terminal bytes. Enforce both bytes and records; releasin
 neither a delivery nor its payload cannot be hidden by repeated drains.
 Independent shutdown control remains callable even when ordinary queues are full.
 
+Output that waits to be drained never makes `submit` refuse a request
+([#1227](https://github.com/jackgeek/climon2/issues/1227); owner decision,
+2026-12-17). The client library keeps room in the event allowance for the
+outcomes of `queues.operations` requests, which no waiting record may take.
+Each outcome is one record of 304 bytes plus `payload.metadata_record_bytes`.
+The library reserves this room inside the allowance, as it does the progress
+reserve, so it costs a client no memory and changes neither the number of
+sessions that the [memory limits](#memory-history-and-admission) admit nor the
+number of [streams a relay admits](#the-relays-limits). It takes the room from
+waiting output instead. At the default limits:
+
+| Part of the event allowance | Bytes | Records |
+|---|---:|---:|
+| Progress reserve | 65,536 | 32 |
+| Kept for the outcomes of 16 requests | 267,008 | 16 |
+| Left for waiting output and outcomes not yet drained | 716,032 | 976 |
+| The whole allowance | 1,048,576 | 1,024 |
+
+Output that does not fit its part waits, in order, in the connection and the
+session daemon, and nothing is lost. A request is still refused when the
+request queue or the operations are full. An outcome that waits behind output, undrained, uses the
+last part, then the room kept for outcomes. So a request can also be refused
+when more outcomes wait undrained than fit: beside a full queue of output that
+takes 16 of them at the default limits.
+
+The largest record must always fit beside the kept room: 304 bytes plus the
+greatest of `transfer.chunk_bytes`, `payload.metadata_record_bytes` and one
+clipboard copy (65,536 bytes, or `transfer.drain_payload_bytes` if less). Under
+limits too small for both, the library keeps less room, and waiting output can
+make it refuse a request before its operations are full. At the other default
+limits that happens below 398,384 bytes of `queues.event_bytes` or 49
+`queues.event_records`.
+
 Full/malformed/unsupported submissions are synchronous explicit rejections and
 retain no caller ownership; they create no later outcome. Locally rejected
 [request IDs](../../protocol/TERMS.md#request-id) are not consumed. Accepted requests receive exactly one response

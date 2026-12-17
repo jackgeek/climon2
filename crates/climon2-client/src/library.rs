@@ -21,6 +21,7 @@ use std::{
 };
 
 mod allocation;
+mod allowance;
 mod connection;
 mod failure;
 mod families;
