@@ -469,7 +469,8 @@ setInterval(()=>{const c=CONN[st.conn];if(c&&!c.stop){st.lostFor++;if(--st.nextI
 
 // When the header folds its buttons onto a second row it grows; the side panel's heading and the headings of the panels docked
 // to the top take the same height, so their lines stay on one pixel row.
-new ResizeObserver(()=>{const h=top_.offsetHeight;if(h){document.documentElement.style.setProperty('--bandH',h+'px');top_.classList.toggle('two',h>70)}}).observe(top_);
+// Nothing here may change the header's own size, or the observer would loop: it only copies the height, after the frame, when it changed.
+{let last=0,q=0;new ResizeObserver(()=>{if(q)return;q=requestAnimationFrame(()=>{q=0;const h=top_.offsetHeight;if(h&&h!=last){last=h;document.documentElement.style.setProperty('--bandH',h+'px')}})}).observe(top_)}
 // ---------------------------------------------------------------- render
 // A side panel row in the manner of climon 1: two lines of plain text and the session's colour as an edge accent.
 // Line 1 is the name, or the title of a session with no name, with the status at the right. Line 2 is the title of a named

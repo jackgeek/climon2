@@ -494,4 +494,4 @@ body.wide .ov.side-right>h3 .x,body.wide .ov.large>h3 .x{margin-top:12px;margin-
 /* owner, 2026-12-16: the links slot and the buttons fold onto the second row together: the links slot at its left, the buttons at its right */
 #top .grp{display:flex;align-items:center;gap:12px;flex:1 0 auto}
 #top .err{flex:9999 1 0}
-#top.two .links{margin-left:-8px}
+#top .links{margin-left:-8px} /* always, folded or not: a rule that held only when folded changed the width and made the fold flip back and forth */
