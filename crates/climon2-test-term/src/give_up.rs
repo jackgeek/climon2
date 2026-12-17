@@ -16,6 +16,17 @@ const LIMIT: Duration = Duration::from_secs(300);
 /// The pause between two polls.
 const PAUSE: Duration = Duration::from_millis(10);
 
+/// The variable, and its value, that give a session daemon the same limit to
+/// become ready, in place of the product's five seconds: one that a loaded
+/// machine starts late is no failure of a test about something else (#1226).
+/// It goes in the environment of `c2 exec`, which passes it on, or in that of
+/// a daemon the test starts itself. A release archive has no such hook, and a
+/// test of the five seconds themselves removes the variable.
+pub fn daemon_startup() -> (&'static str, String) {
+    let milliseconds = LIMIT.as_millis().to_string();
+    (climon2_platform::daemon::STARTUP_MS, milliseconds)
+}
+
 /// What `poll` finds, polled until it finds something.
 ///
 /// # Panics
@@ -56,6 +67,12 @@ mod tests {
             (polls.get() == 3).then_some("found")
         });
         assert_eq!((found, polls.get()), ("found", 3));
+    }
+
+    #[test]
+    fn a_daemon_has_five_minutes_to_start() {
+        let expected = ("CLIMON2_DAEMON_STARTUP_MS", "300000".to_owned());
+        assert_eq!(daemon_startup(), expected);
     }
 
     #[test]

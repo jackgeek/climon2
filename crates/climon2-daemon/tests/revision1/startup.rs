@@ -310,6 +310,8 @@ fn runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata() {
         );
         expected.insert(b"SECRET_ENVIRONMENT".to_vec(), b"private-\xfe".to_vec());
         expected.insert(b"CLIMON2_LOG".to_vec(), b"trace".to_vec());
+        let (startup, limit) = climon2_test_term::give_up::daemon_startup();
+        expected.insert(startup.into(), limit.into());
         if let Some(shell) = &shell {
             expected.insert(b"SHELL".to_vec(), shell.as_os_str().as_bytes().to_vec());
         }

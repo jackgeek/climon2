@@ -294,7 +294,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `Command::pre_exec(setsid)`, inherited pipe, null stdin/stdout, and the caller's
   stderr configuration. No PTY-command environment is changed.
 - `PendingDaemon::{id,wait_ready}` exposes the PID and enforces an absolute real
-  five-second deadline. `wait_ready(&[metadata, socket])` returns
+  five-second deadline. With `test-hooks` only, `CLIMON2_DAEMON_STARTUP_MS`
+  in the environment the `Command` gives the daemon replaces the five seconds
+  (`daemon::STARTUP_MS`, #1226). `wait_ready(&[metadata, socket])` returns
   `Readiness::{Ready,Failed { code, message }}`; failure/EOF/timeout kills and
   reaps the daemon, then removes the supplied paths in order. Dropping a pending
   startup also kills/reaps it; callers that want file cleanup must call
@@ -503,7 +505,7 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   readiness pipe, whose handle value it gets as `--readiness-fd`. A spawn
   refused in a job, or a daemon still in one, fails ("cannot leave the job")
   and the daemon is ended. The readiness reply is the same bytes as on Unix,
-  read on a thread of its own until `STARTUP_TIMEOUT`.
+  read on a thread of its own until the same deadline.
   `ReadinessWriter::from_inherited` takes the handle value and clears its
   inheritance.
 - `src/pty/windows.rs`: `ConPty::load` loads `conpty.dll` by full path from

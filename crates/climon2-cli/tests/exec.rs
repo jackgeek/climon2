@@ -121,6 +121,8 @@ impl Layout {
         command.env("PATH", "/usr/bin:/bin");
         command.env("CLIMON2_TEST_ID", self.marker());
         command.env("CLIMON2_DAEMON_CLOCK", self.daemon_clock());
+        let (startup, limit) = give_up::daemon_startup();
+        command.env(startup, limit);
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             command.env("LLVM_PROFILE_FILE", profile);
         }
@@ -129,8 +131,10 @@ impl Layout {
 
     fn process(&self) -> Command {
         let mut command = climon2_test_term::process_command(self.cli());
+        let (startup, limit) = give_up::daemon_startup();
         command
             .env_clear()
+            .env(startup, limit)
             .env("HOME", self.directory.path())
             .env("CLIMON2_HOME", self.home());
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
@@ -478,7 +482,9 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     assert_eq!(report["cwd"], hex(layout.directory.path().as_os_str()));
     assert_eq!(report["cols"], 97);
     assert_eq!(report["rows"], 31);
+    let (startup, limit) = give_up::daemon_startup();
     let mut expected_environment: std::collections::BTreeMap<_, _> = [
+        (startup, OsString::from(limit)),
         ("HOME", layout.directory.path().as_os_str().to_owned()),
         ("CLIMON2_HOME", layout.home().into_os_string()),
         ("PATH", "/usr/bin:/bin".into()),
@@ -736,6 +742,8 @@ fn never_ready_daemon_is_killed_at_its_real_five_second_deadline() {
     let pid_path = layout.directory.path().join("command-pid");
     let mut command = layout.command();
     command.env("CLIMON2_DAEMON_FAULT", "never-ready");
+    // The product's own five seconds, which the other tests lengthen.
+    command.env_remove(give_up::daemon_startup().0);
     command.env("FIXTURE_PID_PATH", &pid_path);
     command.arg("exec");
     command.arg(layout.fixture());
@@ -768,7 +776,8 @@ fn unexecutable_client_after_ready_cleans_daemon_and_command() {
     if let Ok(pid) = fs::read_to_string(pid_path) {
         assert_eq!(unsafe { libc::kill(pid.parse().unwrap(), 0) }, -1);
     }
-    assert!(terminal.screen().contains("Permission denied"));
+    let screen = terminal.screen();
+    assert!(screen.contains("Permission denied"), "{screen}");
     layout.clean();
 }
 
