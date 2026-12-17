@@ -177,7 +177,6 @@ impl Shared {
             (named!(section, deadlines.delivery_stall_ms), MILLIS),
             (named!(section, deadlines.leave_ms), MILLIS),
             (named!(section, deadlines.cleanup_ms), MILLIS),
-            (named!(section, deadlines.shutdown_ms), MILLIS),
             (named!(section, deadlines.final_host_ms), MILLIS),
             (named!(section, deadlines.assembly_ms), MILLIS),
         ]
@@ -245,7 +244,7 @@ impl Groups {
             payload: self.payload,
             scheduling: self.scheduling,
             discovery: self.discovery,
-            deadlines: self.deadlines,
+            deadlines: self.deadlines.shared(),
         }
     }
 
@@ -266,6 +265,7 @@ impl Limited for Groups {
         let Self {
             memory,
             history,
+            deadlines,
             retry,
             ui,
             ..
@@ -282,6 +282,7 @@ impl Limited for Groups {
             (named!(section, history.max_rows), HISTORY_ROWS),
         ];
         let after = [
+            (named!(section, deadlines.shutdown_ms), MILLIS),
             (named!(section, retry.initial_ms), MILLIS),
             (named!(section, retry.cap_ms), MILLIS),
             (named!(section, retry.jitter_percent), PERCENT),

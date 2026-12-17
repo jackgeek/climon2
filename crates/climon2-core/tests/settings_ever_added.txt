@@ -86,7 +86,6 @@ relay.limits.deadlines.load_ms: integer 1 to 3600000
 relay.limits.deadlines.operation_ms: integer 1 to 3600000
 relay.limits.deadlines.restoration_stall_ms: integer 1 to 3600000
 relay.limits.deadlines.restoration_total_ms: integer 1 to 3600000
-relay.limits.deadlines.shutdown_ms: integer 1 to 3600000
 relay.limits.deadlines.start_ms: integer 1 to 3600000
 relay.limits.discovery.batch_bytes: integer 1 to 9223372036854775807
 relay.limits.discovery.batch_records: integer 1 to 4294967295

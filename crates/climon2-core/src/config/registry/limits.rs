@@ -372,13 +372,6 @@ macro_rules! shared {
             )
             .to($library),
             Setting::integer(
-                concat!($prefix, ".deadlines.shutdown_ms"),
-                MILLIS,
-                10_000,
-                "Milliseconds every client may take to shut down.",
-            )
-            .to($lanes),
-            Setting::integer(
                 concat!($prefix, ".deadlines.final_host_ms"),
                 MILLIS,
                 1000,
@@ -396,7 +389,7 @@ macro_rules! shared {
     };
 }
 
-pub(super) const MONITOR_SHARED: [Setting; 46] = shared!(
+pub(super) const MONITOR_SHARED: [Setting; 45] = shared!(
     "monitor.limits",
     MONITOR,
     Given::To(&[Artefact::ClientLibrary, Artefact::Monitor]),
@@ -404,8 +397,16 @@ pub(super) const MONITOR_SHARED: [Setting; 46] = shared!(
     MONITOR
 );
 
-/// The monitor's own groups after the shared ones: `retry` and `ui`.
-pub(super) const MONITOR_LAST: [Setting; 8] = [
+/// The monitor's own settings after the shared groups: the last of its
+/// `deadlines`, then `retry` and `ui`.
+pub(super) const MONITOR_LAST: [Setting; 9] = [
+    Setting::integer(
+        "monitor.limits.deadlines.shutdown_ms",
+        MILLIS,
+        10_000,
+        "Milliseconds every client may take to shut down.",
+    )
+    .to(MONITOR),
     Setting::integer(
         "monitor.limits.retry.initial_ms",
         MILLIS,
@@ -482,7 +483,7 @@ pub(super) const RELAY_MEMORY: [Setting; 2] = [
     .to(RELAY),
 ];
 
-pub(super) const RELAY_SHARED: [Setting; 46] = shared!(
+pub(super) const RELAY_SHARED: [Setting; 45] = shared!(
     "relay.limits",
     RELAY,
     Given::To(&[Artefact::ClientLibrary, Artefact::Relay]),

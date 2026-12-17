@@ -162,12 +162,12 @@ Linux and macOS print; Windows prints one of its own.
 # leave_ms = 5000
 # Milliseconds a client instance may take to clean up. 1 to 3600000.
 # cleanup_ms = 10000
-# Milliseconds every client may take to shut down. 1 to 3600000.
-# shutdown_ms = 10000
 # Milliseconds after shutdown for the last restoration and diagnostics. 1 to 3600000.
 # final_host_ms = 1000
 # Milliseconds a session daemon keeps a notification it is assembling. 1 to 3600000.
 # assembly_ms = 5000
+# Milliseconds every client may take to shut down. 1 to 3600000.
+# shutdown_ms = 10000
 
 [monitor.limits.retry]
 # Milliseconds before the first passive retry. 1 to 3600000.
@@ -294,8 +294,6 @@ Linux and macOS print; Windows prints one of its own.
 # leave_ms = 5000
 # Milliseconds a client instance may take to clean up. 1 to 3600000.
 # cleanup_ms = 10000
-# Milliseconds every client may take to shut down. 1 to 3600000.
-# shutdown_ms = 10000
 # Milliseconds after shutdown for the last restoration and diagnostics. 1 to 3600000.
 # final_host_ms = 1000
 # Milliseconds a session daemon keeps a notification it is assembling. 1 to 3600000.

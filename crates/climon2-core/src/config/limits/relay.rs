@@ -1,9 +1,9 @@
 //! `relay.limits`: the groups the relay shares with the monitor, with its
 //! own memory budgets, checked as the monitor's are.
 use super::{
-    Admission, Deadlines, Discovery, DiscoveryLimits, Fitted, Fitting, Limited, Memory, Named,
-    POSITIVE_64, Payload, Queues, RELAY, Range, Read, Resources, Retry, Rule, Scheduling, Shared,
-    Transfer, at_most, fit, table,
+    Admission, Discovery, DiscoveryLimits, Fitted, Fitting, Limited, Memory, Named, POSITIVE_64,
+    Payload, Queues, RELAY, Range, Read, Resources, Retry, Rule, Scheduling, Shared,
+    SharedDeadlines, Transfer, at_most, fit, table,
 };
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +27,8 @@ impl Default for RelayMemory {
 }
 
 /// Every group of `relay.limits` as read, before its settings are checked.
-/// The monitor's history, retry and UI groups do not exist for the relay.
+/// The monitor's history, retry and UI groups, and its `shutdown_ms`
+/// deadline, do not exist for the relay.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct RelayGroups {
@@ -46,7 +47,7 @@ struct RelayGroups {
     #[serde(deserialize_with = "table")]
     discovery: Discovery,
     #[serde(deserialize_with = "table")]
-    deadlines: Deadlines,
+    deadlines: SharedDeadlines,
 }
 
 impl RelayGroups {

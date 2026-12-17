@@ -722,7 +722,7 @@ the one number a link states is the largest record each end accepts, its own
 | `payload` | every field | `wire_frame_bytes` must be at least 16384, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
 | `scheduling` | every field | None. |
 | `discovery` | every field | None. |
-| `deadlines` | every field | None. |
+| `deadlines` | every field but `shutdown_ms` | None. |
 
 The least record ceiling, and the least first credit of a session stream,
 are 16,384 bytes, so every link carries the largest annotations record,
@@ -734,7 +734,11 @@ credits each stream its whole `queues.event_bytes`, so it also refuses a
 The relay has no terminal models, history or interface of the monitor's
 kind, so `memory.client_bytes`, `memory.history_bytes_per_session`,
 `memory.history_bytes_total`, `history`, `retry` and `ui` do not exist for
-it; like any unknown field they are ignored, whatever they hold. A refusal
+it. Neither does `deadlines.shutdown_ms`, as how long a relay takes to stop
+is no setting of its own (see "Stopping" below); the owner removed it on
+2026-12-17, before the first release
+([#1278](https://github.com/jackgeek/climon2/issues/1278)). Like any unknown
+field they are ignored, whatever they hold. A refusal
 names the setting by its `relay.limits` path. The rules between settings are
 the monitor's where both settings exist: the queue total and every other
 byte budget fit `memory.total_bytes`, each client's queues fit
@@ -805,7 +809,7 @@ What the relay does within these limits:
   A link that ends while the relay goes on is waited for without a limit:
   what has not ended still uses the memory and descriptors that admission
   counts.
-  `deadlines.load_ms` and `deadlines.shutdown_ms` change none of this.
+  `deadlines.load_ms` changes none of this.
 - **Sending.** A link connection never waits for a hub monitor that reads
   nothing. What its socket does not take at once waits, at most
   `memory.queue_bytes_total` bytes, since it is the clients' events on their

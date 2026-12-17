@@ -318,6 +318,29 @@ fn the_two_settings_that_are_not_one_line_are_refused_by_both_verbs() {
     assert_eq!(unset("", "tui.keys.bindings"), Err(bindings.to_owned()));
 }
 
+/// #1278: the monitor alone has a limit on shutting its clients down. A
+/// line that gives the relay one is kept, as any name climon2 does not know.
+#[test]
+fn the_relay_has_no_shutdown_limit_to_set_or_unset() {
+    let path = "relay.limits.deadlines.shutdown_ms";
+    let text = "[relay.limits.deadlines]\nshutdown_ms = 5000\nleave_ms = 4000\n";
+    for refused in [set(text, path, "6000"), unset(text, path)] {
+        let refused = refused.unwrap_err();
+        assert!(
+            refused.starts_with(&format!("{path} is not a setting.")),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        written(set(text, "relay.limits.deadlines.leave_ms", "3000")),
+        text.replace("4000", "3000")
+    );
+    assert_eq!(
+        written(set(text, "monitor.limits.deadlines.shutdown_ms", "6000")),
+        format!("{text}\n[monitor.limits.deadlines]\nshutdown_ms = 6000\n")
+    );
+}
+
 #[test]
 fn set_refuses_a_retired_setting_and_unset_removes_it() {
     let text = "[monitor]\nbell = \"any value\" # old\nshow_key_hints = true\n";
