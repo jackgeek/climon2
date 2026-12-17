@@ -958,8 +958,7 @@ fn ctrl_c_during_kill_interrupts_the_client_and_kill_exits_with_its_status() {
     let mut killing = hosted_cli(&install, &home, &["kill", &id[..8]]);
     // The client submits the Kill as soon as its library instance exists. A
     // second later the kill is still waiting out the hang-up's five-second
-    // grace, as long as the CLI and the client started within the rest of
-    // kill's ten seconds, which count from before the client starts (#450).
+    // grace (#450).
     home.wait_for_client_instances(&id, 2);
     std::thread::sleep(Duration::from_secs(1));
     killing.press(Key::Char('c'), Modifiers::CTRL).unwrap();

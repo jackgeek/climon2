@@ -2,7 +2,7 @@
 //! from inside one inherits the variables that name it, and `c2 exec` would
 //! then warn that it starts nested and wait at the prompt for Enter. A slow
 //! machine must not fail the session they start either, so the session gets
-//! the give-up limits ([`give_up::session_limits`], #1226, #1247).
+//! the give-up limits ([`give_up::session_limits`], #1226, #1247, #1260).
 
 use crate::give_up;
 use climon2_core::enclosing::{
@@ -82,20 +82,20 @@ mod tests {
         command.env("CLIMON2_LOG", "info");
         command.env("CLIMON2_HOME", "home");
         process_outside_any_session(&mut command);
-        let [(startup, limit), (attach, attach_limit)] = give_up::session_limits();
-        let envs: Vec<_> = command.get_envs().collect();
-        assert_eq!(
-            envs,
-            [
-                (OsStr::new(attach), Some(OsStr::new(&attach_limit))),
-                (OsStr::new(startup), Some(OsStr::new(&limit))),
-                (OsStr::new("CLIMON2_HOME"), Some(OsStr::new("home"))),
-                (OsStr::new("CLIMON2_LOG"), None),
-                (OsStr::new("CLIMON2_SESSION_DEPTH"), None),
-                (OsStr::new("CLIMON2_SESSION_ID"), None),
-                (OsStr::new("CLIMON2_SESSION_INHERITED_DEPTH"), None),
-                (OsStr::new("CLIMON2_SESSION_TERMINAL"), None),
-            ]
-        );
+        let limits = give_up::session_limits();
+        let mut expected = vec![
+            (OsStr::new("CLIMON2_HOME"), Some(OsStr::new("home"))),
+            (OsStr::new("CLIMON2_LOG"), None),
+            (OsStr::new("CLIMON2_SESSION_DEPTH"), None),
+            (OsStr::new("CLIMON2_SESSION_ID"), None),
+            (OsStr::new("CLIMON2_SESSION_INHERITED_DEPTH"), None),
+            (OsStr::new("CLIMON2_SESSION_TERMINAL"), None),
+        ];
+        for (name, limit) in &limits {
+            expected.push((OsStr::new(name), Some(OsStr::new(limit))));
+        }
+        // As `get_envs` gives them: sorted by name.
+        expected.sort();
+        assert_eq!(command.get_envs().collect::<Vec<_>>(), expected);
     }
 }

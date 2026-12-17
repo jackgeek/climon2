@@ -15,6 +15,7 @@ use climon2_core::{
     native::{self, Call, Communication, Control, Created, Drained as Out, Instance, RunReport},
 };
 use climon2_platform::{
+    daemon,
     library::{Functions, Library, Loader},
     logging::library_log_name,
     native_path::NativePath,
@@ -64,6 +65,16 @@ pub(crate) const LIMITS: native::Limits = native::Limits {
     start_ms: 10_000,
     reserved: 0,
 };
+
+/// [`LIMITS`], with the `kill_ms` a test may give in its place
+/// ([`daemon::client_kill`]).
+fn limits() -> native::Limits {
+    let kill = daemon::client_kill(Duration::from_millis(LIMITS.kill_ms.into()));
+    native::Limits {
+        kill_ms: kill.as_millis().try_into().unwrap_or(LIMITS.kill_ms),
+        ..LIMITS
+    }
+}
 
 /// The only instance an executable creates is its first connection
 /// generation.
@@ -153,7 +164,7 @@ impl Startup {
                 },
                 filter: bytes(self.filter.as_bytes()),
             },
-            limits: LIMITS,
+            limits: limits(),
         }
     }
 }
