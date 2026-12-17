@@ -503,7 +503,7 @@ tests, which speak no post-hello protocol:
   hook-only startup faults; a never-ready daemon ends when the launcher's
   readiness wait times out (the wait's kind of failure shows it, not a
   stopwatch), a panic before that as a closed pipe. The CLI's
-  `never_ready_daemon_is_killed_after_real_five_seconds` proves the five
+  `never_ready_daemon_is_killed_at_its_real_five_second_deadline` proves the five
   seconds.
 - `exec_helper_confirms_launch_failure_codes_and_exits_with_them` drives the
   private `--exec-command` helper directly: 127 for a missing command in a
@@ -697,6 +697,12 @@ stop it, so nothing is left to discard.
 With `test-hooks` only, `CLIMON2_DAEMON_FAULT=panic|never-ready` injects named
 pre-command startup faults. Their test checks capped panic capture, real
 five-second startup timeout and absence of spawned command/files.
+`CLIMON2_DAEMON_STARTUP_MS=N` in the daemon's environment gives it N
+milliseconds to become ready, in place of the launcher's five seconds, and its
+command N to start, in place of its own four (#1226). The harness's
+`give_up::daemon_startup` sets it to the give-up limit for every session the
+tests start but those that test the two deadlines, so a slow start fails no
+test of something else.
 `CLIMON2_DAEMON_FAULT=pty-write` makes every PTY write fail, an authoritative
 session failure: the controller receives the hung-up command's Command
 final, its release bytes, then Control revoked (`session_ending`).

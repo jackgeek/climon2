@@ -16,6 +16,8 @@ use std::{
 };
 
 const OBSERVE_JOBS: Duration = Duration::from_millis(100);
+/// How long a command has to start, inside the launcher's five seconds.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(4);
 
 pub(crate) struct Pty {
     master: Option<Box<dyn MasterPty + Send>>,
@@ -310,6 +312,19 @@ fn size(value: climon2_core::protocol::TerminalSize) -> PtySize {
     }
 }
 
+/// [`COMMAND_TIMEOUT`], or the time the test hook that replaces the launcher's
+/// five seconds gives (`climon2_platform::daemon::STARTUP_MS`).
+fn command_timeout() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    {
+        use climon2_platform::daemon::{STARTUP_MS, hooked_timeout};
+        if let Some(timeout) = hooked_timeout(std::env::var_os(STARTUP_MS).as_deref()) {
+            return timeout;
+        }
+    }
+    COMMAND_TIMEOUT
+}
+
 pub(crate) struct ExecListener {
     listener: runtime::SocketListener,
     path: PathBuf,
@@ -330,7 +345,7 @@ impl ExecListener {
         let startup = Self {
             listener,
             path,
-            deadline: Instant::now() + Duration::from_secs(4),
+            deadline: Instant::now() + command_timeout(),
         };
         startup
             .listener

@@ -290,8 +290,10 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
 #[test]
 fn loss_08_an_address_edit_by_command_dials_at_once() {
     support::pair::outside(|| {
+        // It waits an hour to dial again, so no slow machine sees it link
+        // before the test is done with it: linking again proves the dial.
         let slow = json!({"limits": {"retry":
-                {"initial_ms": 30000, "cap_ms": 30000, "jitter_percent": 0}}});
+                {"initial_ms": 3_600_000, "cap_ms": 3_600_000, "jitter_percent": 0}}});
         let Some((hub, mut relay)) = linked(slow) else {
             return;
         };
@@ -304,15 +306,12 @@ fn loss_08_an_address_edit_by_command_dials_at_once() {
         relay.restart(|| ());
         says(&hub.home, "monitor", "why=\"relay stopping\"", 1);
 
-        let edited = Instant::now();
         let named = format!("localhost:{}", relay.listen().port());
         let output = hub.c2(&["m", "e", "yak", "--address", &named], "");
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert!(output.stdout.is_empty() && output.stderr.is_empty());
         relay.wait_for(LINKED);
         says(&relay.home, "relay", "linked to ", linked + 1);
-        let waited = edited.elapsed();
-        assert!(waited < Duration::from_secs(15), "{waited:?}");
         let relays = links_file(&hub.home, "relays.json").unwrap();
         assert_eq!(relays["relays"][0]["address"], named.as_str());
         hub.leave(monitor);

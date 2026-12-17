@@ -19,7 +19,9 @@ use climon2_platform::{
     daemon::{self, Readiness},
     process, runtime,
 };
-use climon2_test_term::{Isolation, TempHome, bin_path, exit_within, hello_peer};
+use climon2_test_term::{
+    Isolation, TempHome, bin_path, daemon_clock, exit_within, give_up, hello_peer,
+};
 use std::{
     fs,
     io::{self, Read},
@@ -215,8 +217,15 @@ impl Daemon {
             .socket_path(&id)
             .unwrap();
         let mut command = Command::new(bin_path("climon2-daemon"));
+        let (startup, limit) = give_up::daemon_startup();
+        // Still, so the session waits for its first client while another
+        // daemon starts.
+        let clock = isolation.home().join(format!("daemon-clock-{id}"));
+        daemon_clock::stand_still(&clock);
         command
             .env_clear()
+            .env(startup, limit)
+            .env("CLIMON2_DAEMON_CLOCK", clock)
             .env("HOME", isolation.home())
             .env("TERM", "xterm-256color")
             .env("PATH", "/usr/bin:/bin")

@@ -2,9 +2,12 @@
 //! by exec, on Windows by one `CreateProcessW` (#317,
 //! docs/for-humans/windows/lifecycle.md, "Starting the daemon"). The readiness reply is
 //! the same bytes on both.
+use climon2_core::protocol::STARTUP_TIMEOUT;
 use std::{
     fs::File,
     io::{self, Write},
+    process::Command,
+    time::Duration,
 };
 
 pub use native::*;
@@ -17,6 +20,29 @@ use unix as native;
 mod native;
 
 const MAX_MESSAGE: usize = 4096;
+
+/// Test hook: a variable in a starting daemon's environment that gives the
+/// milliseconds it has to become ready, in place of [`STARTUP_TIMEOUT`], and
+/// that it gives its command to start, so that a slow machine cannot fail a
+/// test of something else (#1226).
+#[cfg(feature = "test-hooks")]
+pub const STARTUP_MS: &str = "CLIMON2_DAEMON_STARTUP_MS";
+
+/// How long the daemon `_command` starts has to become ready.
+fn startup_timeout(_command: &Command) -> Duration {
+    #[cfg(feature = "test-hooks")]
+    if let Some((_, value)) = _command.get_envs().find(|(name, _)| *name == STARTUP_MS) {
+        return hooked_timeout(value).unwrap_or(STARTUP_TIMEOUT);
+    }
+    STARTUP_TIMEOUT
+}
+
+/// The time that `value`, what [`STARTUP_MS`] holds, gives when it is a number.
+#[cfg(feature = "test-hooks")]
+pub fn hooked_timeout(value: Option<&std::ffi::OsStr>) -> Option<Duration> {
+    let milliseconds = value?.to_str()?.parse().ok()?;
+    Some(Duration::from_millis(milliseconds))
+}
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Readiness {
@@ -95,11 +121,31 @@ fn decode_message(
     Ok(Readiness::Failed { code, message })
 }
 
+#[cfg(all(test, feature = "test-hooks"))]
+mod tests {
+    use super::*;
+
+    /// #1226: only a number in the daemon's own environment replaces the
+    /// five seconds.
+    #[test]
+    fn only_a_number_replaces_the_startup_timeout() {
+        let mut command = Command::new("climon2-daemon");
+        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
+        command.env("ANOTHER", "1");
+        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
+        command.env(STARTUP_MS, "soon");
+        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
+        command.env(STARTUP_MS, "300000");
+        assert_eq!(startup_timeout(&command), Duration::from_secs(300));
+        command.env_remove(STARTUP_MS);
+        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix {
-    use super::{Readiness, ReadinessWriter};
+    use super::{Readiness, ReadinessWriter, startup_timeout};
     use crate::waiting::{self, Interest, Watch};
-    use climon2_core::protocol::STARTUP_TIMEOUT;
     use std::{
         fs::File,
         io::{self, Read},
@@ -140,7 +186,7 @@ mod unix {
         );
         command.stdin(Stdio::null()).stdout(Stdio::null());
         detach_on_exec(&mut command, descriptor);
-        let started = Instant::now();
+        let deadline = Instant::now() + startup_timeout(&command);
         crate::process::before_fork();
         let child = command.spawn()?;
         drop(writer);
@@ -148,7 +194,7 @@ mod unix {
             pid: child.id(),
             child: Some(child),
             reader,
-            started,
+            deadline,
         })
     }
 
@@ -207,7 +253,7 @@ mod unix {
         /// Present until the daemon is ready or aborted; dropping kills and reaps it.
         child: Option<Child>,
         reader: File,
-        started: Instant,
+        deadline: Instant,
     }
 
     impl PendingDaemon {
@@ -218,7 +264,7 @@ mod unix {
         /// Supply metadata then socket as cleanup paths. Success leaves the
         /// daemon running; every failure kills/reaps it before deleting files.
         pub fn wait_ready(mut self, cleanup: &[&Path]) -> io::Result<Readiness> {
-            let result = read_readiness(&mut self.reader, self.started + STARTUP_TIMEOUT);
+            let result = read_readiness(&mut self.reader, self.deadline);
             if matches!(result, Ok(Readiness::Ready)) {
                 // A ready daemon runs on: dropping its handle neither kills nor reaps it.
                 self.child.take();

@@ -409,6 +409,8 @@ impl Prepared {
             });
         command.env("DAEMON_FIXTURE_MODE", mode).env_remove("SHELL");
         command.env("DAEMON_REPORT", home.join("report"));
+        let (startup, limit) = climon2_test_term::give_up::daemon_startup();
+        command.env(startup, limit);
         configure(&mut command, &home);
         (
             Self {
@@ -1071,7 +1073,11 @@ fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
         // Holding the allocation lock keeps the daemon from spawning its helper until the
         // socket is gone, or this silent connection is first in its backlog.
         let allocation = climon2_platform::pty::allocation().unwrap();
-        let (prepared, mut command) = Prepared::new("ignore-hup", |_, _| {}, false);
+        // The daemon's own deadline, which other tests lengthen.
+        let unhooked = |command: &mut Command, _: &Path| {
+            command.env_remove(climon2_test_term::give_up::daemon_startup().0);
+        };
+        let (prepared, mut command) = Prepared::new("ignore-hup", unhooked, false);
         let startup_socket = prepared.startup_socket.clone();
         let (finished, until_finished) = mpsc::channel::<()>();
         let interloper = thread::spawn(move || {
@@ -1189,6 +1195,10 @@ fn controlled_panic_is_captured_and_never_ready_ends_at_the_readiness_deadline()
             "exit",
             |command, _| {
                 command.env("CLIMON2_DAEMON_FAULT", fault);
+                if fault == "never-ready" {
+                    // The product's own deadline, which other tests lengthen.
+                    command.env_remove(climon2_test_term::give_up::daemon_startup().0);
+                }
             },
             false,
             false,

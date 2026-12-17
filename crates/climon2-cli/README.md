@@ -289,7 +289,10 @@ resizes it (#437).
 `tests/exec.rs` drives copied real sibling binaries in a version install layout.
 Its session daemons' turn clock stands still (`CLIMON2_DAEMON_CLOCK`, a test
 hook), so a client that a loaded machine starts late still finds its session
-(#1189); the daemon's readiness deadline stays real:
+(#1189). Its daemons also have the tests' give-up limit to become ready
+(`CLIMON2_DAEMON_STARTUP_MS`, a test hook, #1226); only
+`never_ready_daemon_is_killed_at_its_real_five_second_deadline` keeps the
+product's five seconds:
 
 - `exec_rejects_non_tty_before_creating_a_session`,
   `exec_requires_both_stdin_and_stdout_ttys_but_not_stderr`

@@ -117,6 +117,8 @@ impl Isolation {
         command.env("CLIMON2_HOME", self.climon2_home());
         command.env("CLIMON2_TEST_ISOLATION", self.id());
         command.env("TERM", "xterm-256color");
+        let (startup, limit) = crate::give_up::daemon_startup();
+        command.env(startup, limit);
         if let Some(profile) = env::var_os("LLVM_PROFILE_FILE") {
             command.env("LLVM_PROFILE_FILE", profile);
         }

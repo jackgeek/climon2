@@ -314,7 +314,7 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
         },
     };
     use climon2_platform::daemon::{self, Readiness};
-    use climon2_test_term::{Isolation, bin_path};
+    use climon2_test_term::{Isolation, bin_path, give_up};
     let isolation = Isolation::new();
     let home = runtime::canonical_home(&isolation.climon2_home()).unwrap();
     let id: SessionId = "12345678-1234-4234-8234-123456789aff".parse().unwrap();
@@ -323,8 +323,10 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
         .socket_path(&id)
         .unwrap();
     let mut command = std::process::Command::new(bin_path("climon2-daemon"));
+    let (startup, limit) = give_up::daemon_startup();
     command
         .env_clear()
+        .env(startup, limit)
         .env("HOME", isolation.home())
         .env("TERM", "xterm-256color")
         .env("PATH", "/usr/bin:/bin")
