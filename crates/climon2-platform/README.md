@@ -296,7 +296,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
 - `PendingDaemon::{id,wait_ready}` exposes the PID and enforces an absolute real
   five-second deadline. With `test-hooks` only, `CLIMON2_DAEMON_STARTUP_MS`
   in the environment the `Command` gives the daemon replaces the five seconds
-  (`daemon::STARTUP_MS`, #1226). `wait_ready(&[metadata, socket])` returns
+  (`daemon::STARTUP_MS`, #1226); `daemon::ATTACH_MS` beside it names the session
+  daemon's hook for its first client's five seconds (#1247).
+  `wait_ready(&[metadata, socket])` returns
   `Readiness::{Ready,Failed { code, message }}`; failure/EOF/timeout kills and
   reaps the daemon, then removes the supplied paths in order. Dropping a pending
   startup also kills/reaps it; callers that want file cleanup must call

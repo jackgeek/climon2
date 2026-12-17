@@ -141,7 +141,7 @@ impl Outside {
     }
 
     /// Removes the inherited [`SESSION_VARIABLES`](super::SESSION_VARIABLES),
-    /// and gives a daemon it starts the give-up limit to become ready, as
+    /// and gives a session it starts the give-up limits, as
     /// [`outside_any_session`](super::outside_any_session) does for a
     /// command in a terminal.
     pub fn outside_any_session(mut self) -> Self {
@@ -150,8 +150,9 @@ impl Outside {
                 .iter()
                 .any(|session| name.eq_ignore_ascii_case(session))
         });
-        let (startup, limit) = crate::give_up::daemon_startup();
-        self.env(startup, limit)
+        crate::give_up::session_limits()
+            .into_iter()
+            .fold(self, |run, (name, limit)| run.env(name, limit))
     }
 
     pub fn cwd(mut self, cwd: impl AsRef<Path>) -> Self {

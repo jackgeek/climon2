@@ -1,8 +1,8 @@
 //! A test's commands start outside any climon2 session (#437). A test run
 //! from inside one inherits the variables that name it, and `c2 exec` would
 //! then warn that it starts nested and wait at the prompt for Enter. A slow
-//! machine must not fail the session they start either, so its daemon gets
-//! the give-up limit to become ready ([`give_up::daemon_startup`], #1226).
+//! machine must not fail the session they start either, so the session gets
+//! the give-up limits ([`give_up::session_limits`], #1226, #1247).
 
 use crate::give_up;
 use portable_pty::CommandBuilder;
@@ -17,14 +17,15 @@ pub const SESSION_VARIABLES: [&str; 2] = ["CLIMON2_SESSION_ID", "CLIMON2_SESSION
 pub const LOG_VARIABLE: &str = "CLIMON2_LOG";
 
 /// Removes [`SESSION_VARIABLES`] and [`LOG_VARIABLE`] from what `command`
-/// inherits, and gives a daemon it starts the give-up limit to become ready.
+/// inherits, and gives a session it starts the give-up limits.
 /// A test that means to start nested sets them again afterwards.
 pub fn outside_any_session(command: &mut CommandBuilder) {
     for name in SESSION_VARIABLES.into_iter().chain([LOG_VARIABLE]) {
         command.env_remove(name);
     }
-    let (startup, limit) = give_up::daemon_startup();
-    command.env(startup, limit);
+    for (name, limit) in give_up::session_limits() {
+        command.env(name, limit);
+    }
 }
 
 /// [`outside_any_session`] for a process run without a terminal, which
@@ -40,8 +41,7 @@ pub fn process_outside_any_session(command: &mut Command) -> &mut Command {
     for name in SESSION_VARIABLES.into_iter().chain([LOG_VARIABLE]) {
         command.env_remove(name);
     }
-    let (startup, limit) = give_up::daemon_startup();
-    command.env(startup, limit);
+    command.envs(give_up::session_limits());
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
 }
 
@@ -62,8 +62,9 @@ mod tests {
         assert_eq!(command.get_env("CLIMON2_SESSION_DEPTH"), None);
         assert_eq!(command.get_env("CLIMON2_LOG"), None);
         assert_eq!(command.get_env("CLIMON2_HOME"), Some("home".as_ref()));
-        let (startup, limit) = give_up::daemon_startup();
-        assert_eq!(command.get_env(startup), Some(limit.as_ref()));
+        for (name, limit) in give_up::session_limits() {
+            assert_eq!(command.get_env(name), Some(limit.as_ref()));
+        }
     }
 
     #[test]
@@ -73,11 +74,12 @@ mod tests {
         command.env("CLIMON2_LOG", "info");
         command.env("CLIMON2_HOME", "home");
         process_outside_any_session(&mut command);
-        let (startup, limit) = give_up::daemon_startup();
+        let [(startup, limit), (attach, attach_limit)] = give_up::session_limits();
         let envs: Vec<_> = command.get_envs().collect();
         assert_eq!(
             envs,
             [
+                (OsStr::new(attach), Some(OsStr::new(&attach_limit))),
                 (OsStr::new(startup), Some(OsStr::new(&limit))),
                 (OsStr::new("CLIMON2_HOME"), Some(OsStr::new("home"))),
                 (OsStr::new("CLIMON2_LOG"), None),

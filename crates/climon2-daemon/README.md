@@ -545,7 +545,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Long home and executable paths and a 103-byte session socket | `long_paths_and_a_maximum_length_session_socket_serve_a_controller` |
 | Exact argv, cwd and environment, absent/empty/non-UTF-8 SHELL, logging filter and log privacy | `runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata` (test hooks) |
 | Startup failures and invalid invocations | none needed: they speak no post-hello protocol (above) |
-| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule` |
+| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline` |
 | HUP, INT and PIPE ignored by the daemon | `the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on` |
 | Concurrent probes, the absolute two-second hello deadline and a second attach | `probes_and_an_unfinished_hello_never_hold_a_revision1_controller` |
 | Exact exit and signal delivery | `command_final_reports_each_exit_and_signal_once` |
@@ -700,9 +700,12 @@ pre-command startup faults. Their test checks capped panic capture, real
 five-second startup timeout and absence of spawned command/files.
 `CLIMON2_DAEMON_STARTUP_MS=N` in the daemon's environment gives it N
 milliseconds to become ready, in place of the launcher's five seconds, and its
-command N to start, in place of its own four (#1226). The harness's
-`give_up::daemon_startup` sets it to the give-up limit for every session the
-tests start but those that test the two deadlines, so a slow start fails no
+command N to start, in place of its own four (#1226).
+`CLIMON2_DAEMON_ATTACH_MS=N` there makes an ordinary session wait N
+milliseconds for its first client, in place of five seconds (#1247); it is a
+variable of its own, so a test of one limit keeps the other long. The harness's
+`give_up::session_limits` sets both to the give-up limit for every session the
+tests start but those that test the deadlines, so a slow start fails no
 test of something else.
 `CLIMON2_DAEMON_FAULT=pty-write` makes every PTY write fail, an authoritative
 session failure: the controller receives the hung-up command's Command
@@ -710,8 +713,8 @@ final, its release bytes, then Control revoked (`session_ending`).
 `CLIMON2_DAEMON_FAULT=pty-write-partial` makes every PTY write take at most one
 byte after a 5 ms pause, forcing the partial writes the ordering tests need.
 `CLIMON2_DAEMON_CLOCK=PATH` replaces the turn clock that the status detector
-and the five-second initial attach window read (every other daemon deadline
-stays real): PATH holds
+and the initial attach window read (every other daemon deadline stays real):
+PATH holds
 milliseconds, read as both the monotonic reading and the UTC time since the
 Unix epoch, at the start of every turn, and once a turn that read a new
 value ends, the daemon writes the value to `PATH.ack`, so a test knows that
@@ -760,7 +763,7 @@ before it ends its session cannot leave that session running forever.
 | Scenario | Named test |
 |---|---|
 | HDL-01 zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_kept_session_advertises_detached_and_outlives_the_initial_attach_window` |
-| HDL-01 command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting` | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
+| HDL-01 command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting`, with the tests' five-minute window for both | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
 | HDL-01 no initial attach hold, pure decision: only an unattached ordinary session keeps an early exit until its initial deadline | `session::tests::only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline` (unit) |
 | HDL-01 survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
 | HDL-01 and CTL-04 kept-session succession over revision-1 attachments: the last attachment's loss promotes a registered monitor (`successor`), and the promoted monitor's own loss leaves the session detached; its command still reaches a later attachment | `a_kept_session_promotes_a_monitor_and_outlives_its_loss` |

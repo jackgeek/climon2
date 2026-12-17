@@ -11,15 +11,21 @@
 mod support;
 
 use climon2_core::session::PROMPT;
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, give_up};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, process::Output};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::{Output, Stdio},
+};
 use support::{
-    Package, TIMEOUT, detach, kill_session, scripted, scripted_to, type_until, wait_file,
+    Package, TIMEOUT, detach, kill_session, scripted, scripted_to, scripted_with, type_until,
+    wait_file,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -287,11 +293,21 @@ fn installed_detached_exec_that_cannot_print_the_guid_leaves_the_session_running
 /// initial attach window, after its only attached client is killed and after
 /// a client deliberately detaches, staying `detached` each time; then CLI kill
 /// ends it. The daemon answers the first listing only once serving, so that
-/// window, had the session one, would close within five seconds of it.
+/// window, had the session one, would close within five seconds of it: the
+/// session's environment holds the product's window, which other tests
+/// lengthen (`give_up::first_attach`).
 #[test]
 fn installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach() {
     let package = Package::new();
-    let output = scripted(&package, "c2", &detached_args(&alive_after_go()));
+    // No number, so the hook leaves the five seconds as they are.
+    let five_seconds = (give_up::first_attach().0, Path::new(""));
+    let output = scripted_with(
+        &package,
+        "c2",
+        &detached_args(&alive_after_go()),
+        Stdio::piped(),
+        &[five_seconds],
+    );
     let id = created(&package, &output);
     assert_eq!(listed_state(&package, &id), detached());
     outlast_the_initial_attach_window(&package);
