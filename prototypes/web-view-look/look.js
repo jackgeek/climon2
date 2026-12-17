@@ -158,8 +158,12 @@ const FOC='button:not([tabindex="-1"]):not(:disabled),input,textarea,select,[tab
 const areas=()=>[side,top_,drawer].filter(a=>a.offsetParent!==null&&stops(a).length);
 const stops=a=>[...a.querySelectorAll(FOC)].filter(x=>x.offsetParent!==null);
 const inChrome=t=>!!(t&&t.closest&&t!=document.body&&t!=cap&&t.closest('#side,#top,#drawer'));
-function focusSession(){const a=document.activeElement;if(a&&a!=document.body)a.blur();focusInput()}
-function focusArea(d){const A=areas(),a=document.activeElement,i=A.findIndex(x=>x.contains(a)),n=i<0?(d>0?0:A.length-1):i+d;
+function focusSession(){const a=document.activeElement;if(a&&a!=document.body)a.blur();if(st.annAuto&&st.ann)closeDrawer();focusInput()}
+function focusArea(d){
+  // owner, 2026-12-17: leaving the session for the chrome opens the annotations drawer, so Tab reaches it; a drawer opened
+  // this way closes again when the keyboard goes back to the session. One the user opened stays as it was.
+  if(!inChrome(document.activeElement)&&!st.ann&&isWide()){st.annMsg='';st.ann={i:st.sel};st.annAuto=true;drawDrawer();render()}
+  const A=areas(),a=document.activeElement,i=A.findIndex(x=>x.contains(a)),n=i<0?(d>0?0:A.length-1):i+d;
   if(n<0||n>=A.length)return focusSession();const f=stops(A[n]);(f.find(x=>x.matches('.row.sel,input'))||f[0]).focus()}   // the side panel at its selected row, the drawer at the name
 function chromeKey(e,k,t,inField){const id=keyId(k,{Ctrl:e.ctrlKey,Alt:e.altKey});
   if(st.prefix){e.preventDefault();st.prefix=false;if(PREFIX[id])run(PREFIX[id]);render();return}
@@ -183,7 +187,7 @@ function keep(root,fn){const a=document.activeElement,i=root.contains(a)?stops(r
 // a mouse click on a control of the chrome does not move the keyboard there: after a click on a button, typing still goes
 // to the session (or stays in the field that had it). A click in the terminal takes the keyboard back to the session.
 document.addEventListener('mousedown',e=>{const t=e.target;if(!t.closest)return;
-  if(t.closest('.termwrap')&&inChrome(document.activeElement)){if(document.activeElement.closest('#drawer .annf'))document.activeElement.blur();else focusSession();return}
+  if(t.closest('.termwrap')&&inChrome(document.activeElement)){focusSession();return}
   if(t.closest('#side,#top,#drawer')&&!/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))e.preventDefault()},true);
 document.addEventListener('focusin',()=>document.body.classList.toggle('chromefocus',inChrome(document.activeElement)));
 document.addEventListener('focusout',()=>setTimeout(()=>document.body.classList.toggle('chromefocus',inChrome(document.activeElement))));
@@ -332,10 +336,10 @@ function annForm(i){const s=S[i];
      <div class="fld"><div class="cap"><label>Name</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><input data-ann="name" data-i="${i}" maxlength="64" value="${esc(s.name)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
      <div class="fld"><div class="cap"><label>Colour</label><span>${cname(s.colour)}</span></div><div class="f swt">${COLOURS.map(c=>`<button data-act="ann.colour" data-c="${c}" data-i="${i}" tabindex="${c==s.colour?0:-1}" title="${cname(c)}" class="${c==s.colour?'on':''} ${c?'':'no'} ${c=='black'?'blk':''}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':ic('none',16)}</button>`).join('')}</div></div></div>
      <div class="fld note"><div class="cap"><label>Note</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><textarea data-ann="note" data-i="${i}" autocomplete="off" spellcheck="false">${esc(st.annDraft&&st.annDraft.i==i&&st.annDraft.note!=null?st.annDraft.note:s.note)}</textarea></div><div class="mline">${esc(st.annMsg)}</div></div></div>`}
-function openAnn(i){st.annMsg='';if(isWide()){st.ann={i};drawDrawer();render();const f=drawer.querySelector('input');if(f)f.focus()}else openOv('ann',{i})}
+function openAnn(i){st.annMsg='';st.annAuto=false;if(isWide()){st.ann={i};drawDrawer();render();const f=drawer.querySelector('input');if(f)f.focus()}else openOv('ann',{i})}
 function drawDrawer(){if(!st.ann){drawer.className='';drawer.innerHTML='';return}const s=S[st.ann.i];drawer.className='open';drawer.style.setProperty('--sc',colVar(s.colour));
   drawer.innerHTML=`<div class="grip" title="Drag to change the height"></div><div class="annh"><span class="dim">annotations</span><span style="color:${labVar(s.colour)};font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${labelHtml(s)}</span><button class="x" data-act="ann.close" title="Close (Esc)">${ic('dismiss',16)}</button></div>${annForm(st.ann.i)}`}
-function closeDrawer(){st.ann=null;drawDrawer();render()}
+function closeDrawer(){st.ann=null;st.annAuto=false;drawDrawer();render()}
 app.addEventListener('focusout',e=>{const t=e.target;if(!t.dataset||!t.dataset.ann)return;const s=S[+t.dataset.i],k=t.dataset.ann;if(!s||t.value==s[k])return;
   if(lost()){st.annDraft={i:+t.dataset.i,[k]:t.value};st.annMsg=(k=='name'?'Name':'Note')+': Not saved'}else{s[k]=t.value;st.annMsg='';st.annDraft=null}
   const m=(t.closest('#drawer')||ovEl||app).querySelector('.mline');if(m)m.textContent=st.annMsg;render()});
