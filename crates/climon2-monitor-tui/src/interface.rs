@@ -311,18 +311,14 @@ impl Interface {
         let rows = self.monitor.rows();
         self.device.machines = rows
             .iter()
-            .filter_map(|row| {
-                let machine = row
-                    .machine
-                    .as_deref()
-                    .filter(|machine| *machine != library::LOCAL);
+            .map(|row| {
+                let machine = remote(row).map(str::to_owned);
                 let name = row
                     .annotations
                     .name
                     .as_ref()
                     .map(|name| name.as_str().to_owned());
-                let any = machine.is_some() || name.is_some();
-                any.then(|| (row.id.clone(), machine.map(str::to_owned), name))
+                (row.id.clone(), machine, name)
             })
             .collect();
         self.device.drawer.update(&rows);
@@ -604,8 +600,6 @@ fn text_fades(tui: &climon2_core::config::tui::TuiSettings) -> (Duration, Durati
     )
 }
 
-/// The machine of the selected session, `selected`, as `rows` show it,
-/// while it is remote: a local session's label names no machine.
 /// The selected session's colour as drawn, which the palette's and the
 /// links dialog's borders take (#861).
 fn selected_colour(
@@ -616,11 +610,16 @@ fn selected_colour(
     row.annotations.color.map(crate::annotations::draw_colour)
 }
 
+/// The machine of the selected session, `selected`, as `rows` show it,
+/// while it is remote: a local session's label names no machine.
 fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Option<&'a str> {
-    let row = rows.iter().find(|row| Some(&row.id) == selected)?;
-    row.machine
-        .as_deref()
-        .filter(|machine| *machine != library::LOCAL)
+    remote(rows.iter().find(|row| Some(&row.id) == selected)?)
+}
+
+/// The machine of the session `row` shows, while it is remote.
+fn remote(row: &View) -> Option<&str> {
+    let machine = row.machine.as_deref();
+    machine.filter(|machine| *machine != library::LOCAL)
 }
 
 impl Interface {
@@ -796,6 +795,32 @@ mod tests {
         let set = b"[tui.animation_ms]\ndrawer_text_fade_out = 40\ndrawer_text_fade_in = 70\n";
         assert_eq!(fades(set), (40, 70));
         assert_eq!(fades(STILL), (0, 0));
+    }
+
+    /// CHR-01 (pure supplement): with the local sessions' rows naming this
+    /// machine, as they do beside remote ones, the selected session's label
+    /// is given its own row's machine while that is remote, and none while
+    /// it is this machine or nothing is selected.
+    #[test]
+    fn chr_01_only_a_remote_sessions_label_is_given_its_machine() {
+        use climon2_monitor::{LOCAL, PublicKey, SessionAt, SessionState, View};
+        let local = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
+        let [laptop, pi] = [1, 2]
+            .map(|byte| SessionAt::remote(PublicKey::from_bytes([byte; 32]), local.id.clone()));
+        let row = |id: &SessionAt, machine: &str| View {
+            id: id.clone(),
+            status: "Idle".to_owned(),
+            state: SessionState::Idle,
+            machine: Some(machine.to_owned()),
+            label: "vim".to_owned(),
+            since: std::time::SystemTime::UNIX_EPOCH,
+            annotations: Default::default(),
+        };
+        let rows = [row(&local, LOCAL), row(&laptop, "laptop"), row(&pi, "pi")];
+        assert_eq!(super::machine(&rows, Some(&local)), None);
+        assert_eq!(super::machine(&rows, Some(&laptop)), Some("laptop"));
+        assert_eq!(super::machine(&rows, Some(&pi)), Some("pi"));
+        assert_eq!(super::machine(&rows, None), None);
     }
 
     /// #419 (Monitor supplement): while the host has yet to take what it

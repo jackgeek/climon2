@@ -5,6 +5,10 @@ use super::*;
 use climon2_core::config::tui::{StatusItem, StatusItemKind, Width as SetWidth};
 use climon2_monitor::SessionState;
 
+pub(super) mod links_slot;
+
+pub(super) use links_slot::LinksSlot;
+
 /// Between two items of a row: three spaces.
 const GAP: u16 = 3;
 /// The key-mode slot's width.
@@ -104,12 +108,12 @@ impl Item {
         }
     }
 
-    /// The cells it needs to fit; a `Rest` item needs none.
-    fn needs(&self) -> u16 {
+    /// The cells it needs to fit, unless it takes the rest.
+    fn needs(&self) -> Option<u16> {
         match self.width {
-            Width::Cells(cells) => cells,
-            Width::Natural => cells(&self.text),
-            Width::Rest => 0,
+            Width::Cells(cells) => Some(cells),
+            Width::Natural => Some(cells(&self.text)),
+            Width::Rest => None,
         }
     }
 }
@@ -123,34 +127,28 @@ fn cells(text: &str) -> u16 {
 /// at a time, until the rest fit, three spaces apart; when the first alone
 /// does not fit it is cut to the row (chrome.md, "Too narrow"). Items
 /// before a `Rest` item go from the left edge, items after it against the
-/// right edge, and the `Rest` item takes what lies between, unless that is
-/// nothing.
+/// right edge, and the `Rest` item takes what lies between, if anything.
 fn fit(items: &[Item], width: u16) -> Vec<(usize, u16, u16)> {
     let items = &items[..kept(items, width)];
     let rest = items.iter().position(|item| item.width == Width::Rest);
     let (left, right) = items.split_at(rest.unwrap_or(items.len()));
     let mut placed = Vec::new();
     let mut x = 0;
-    for (index, item) in left.iter().enumerate() {
-        let cells = item.needs().min(width.saturating_sub(x));
+    for (index, needs) in left.iter().filter_map(Item::needs).enumerate() {
+        let cells = needs.min(width.saturating_sub(x));
         placed.push((index, x, cells));
         x += cells + GAP;
     }
     let mut end = width;
-    let right = right.iter().enumerate().skip(1).rev();
     let mut after = Vec::new();
-    for (offset, item) in right {
-        let cells = item.needs();
+    for (offset, item) in right.iter().enumerate().rev() {
+        // The `Rest` item itself, the first, needs none.
+        let Some(cells) = item.needs() else { continue };
         end -= cells;
         after.push((left.len() + offset, end, cells));
         end = end.saturating_sub(GAP);
     }
-    if let Some(rest) = rest {
-        let room = end.saturating_sub(x);
-        if room > 0 {
-            placed.push((rest, x, room));
-        }
-    }
+    placed.extend(rest.map(|rest| (rest, x, end.saturating_sub(x))));
     placed.extend(after.into_iter().rev());
     placed
 }
@@ -168,11 +166,7 @@ fn kept(items: &[Item], width: u16) -> usize {
 /// The cells `items` need, three spaces apart: a `Rest` item needs none,
 /// nor a gap of its own.
 fn needs(items: &[Item]) -> u16 {
-    let sized: Vec<u16> = items
-        .iter()
-        .filter(|item| item.width != Width::Rest)
-        .map(Item::needs)
-        .collect();
+    let sized: Vec<u16> = items.iter().filter_map(Item::needs).collect();
     let gaps = u16::try_from(sized.len().saturating_sub(1)).unwrap_or(u16::MAX);
     sized.iter().fold(gaps.saturating_mul(GAP), |sum, cells| {
         sum.saturating_add(*cells)
@@ -195,10 +189,9 @@ fn narrowed(mut items: Vec<Item>, width: u16) -> Vec<Item> {
 }
 
 /// Draws `items` on the row `area`, as [`narrowed`] and [`fit`] place them,
-/// each in its own style over the row's. A status label's cells take only its state's
-/// style when `alone` (on a reversed row), and that style over the row's
-/// otherwise. Returns where each item a click acts on was drawn.
-fn draw(buffer: &mut Buffer, area: Rect, items: Vec<Item>, alone: bool) -> Vec<(Spot, Rect)> {
+/// each in its own style. Returns where each item a click acts on was
+/// drawn.
+fn draw(buffer: &mut Buffer, area: Rect, items: Vec<Item>) -> Vec<(Spot, Rect)> {
     let items = narrowed(items, area.width);
     let mut spots = Vec::new();
     for (index, x, cells) in fit(&items, area.width) {
@@ -211,8 +204,8 @@ fn draw(buffer: &mut Buffer, area: Rect, items: Vec<Item>, alone: bool) -> Vec<(
         let x = area.x + x;
         let (end, _) = buffer.set_stringn(x, area.y, &text, cells.into(), Style::new());
         let area = Rect::new(x, area.y, end - x, 1);
-        styled(buffer, area, item.style, alone);
-        marked(buffer, area, (&text, &item.marks), alone);
+        styled(buffer, area, item.style);
+        marked(buffer, area, (&text, &item.marks));
         spots.extend(item.spot.map(|spot| (spot, area)));
     }
     spots
@@ -220,27 +213,24 @@ fn draw(buffer: &mut Buffer, area: Rect, items: Vec<Item>, alone: bool) -> Vec<(
 
 /// Gives each mark that `text`, drawn in `area`, starts with its own style
 /// of `marks`; the `…` of a cut is no mark.
-fn marked(buffer: &mut Buffer, area: Rect, (text, marks): (&str, &[Style]), alone: bool) {
+fn marked(buffer: &mut Buffer, area: Rect, (text, marks): (&str, &[Style])) {
     let drawn = text.chars().take_while(|mark| *mark != '…');
     for ((_, style), x) in drawn.zip(marks).zip(area.x..) {
-        styled(
-            buffer,
-            Rect {
-                x,
-                width: 1,
-                ..area
-            },
-            *style,
-            alone,
-        );
+        let mark = Rect {
+            x,
+            width: 1,
+            ..area
+        };
+        styled(buffer, mark, *style);
     }
 }
 
-/// Gives the cells `area` of an item `style`: restyled alone on a reversed
-/// row, where an item with a style of its own replaces the row's, and
-/// patched over the row's style otherwise.
-fn styled(buffer: &mut Buffer, area: Rect, style: Style, alone: bool) {
-    if alone && style != Style::new() {
+/// Gives the cells `area` of an item `style` over the row's. On a reversed
+/// row a style of its own, such as a status label's, replaces the row's.
+fn styled(buffer: &mut Buffer, area: Rect, style: Style) {
+    let row = buffer.cell(area.as_position());
+    let reversed = row.is_some_and(|cell| cell.modifier.contains(Modifier::REVERSED));
+    if reversed && style != Style::new() {
         theme::restyle(buffer, area, style);
     } else {
         buffer.set_style(area, style);
@@ -360,7 +350,7 @@ impl Status<'_> {
         buffer.set_style(area, base);
         if let Some(listed) = self.items {
             let items = self.listed(listed, area.width, theme);
-            return draw(buffer, area, items, tint.is_none());
+            return draw(buffer, area, items);
         }
         let mut items = vec![self.label(Width::Natural, theme)];
         items.extend(self.slots(theme));
@@ -368,7 +358,7 @@ impl Status<'_> {
             .hint
             .map(|hint| Item::new(hint, Width::Natural).spot(Spot::Hint));
         items.extend(hint);
-        draw(buffer, area, items, tint.is_none())
+        draw(buffer, area, items)
     }
 
     /// The three-row status drawer in `area`: a rounded border in the
@@ -410,9 +400,9 @@ impl Status<'_> {
         for (y, text) in edges {
             buffer.set_stringn(area.x, y, text, width.into(), line);
         }
-        let titles = Rect::new(area.x + 2, top, width.saturating_sub(4), 1);
-        let mut spots = self.titles(buffer, titles, theme);
-        let inside = Rect::new(area.x + 2, middle, width.saturating_sub(4), 1);
+        let within_edges = |y| Rect::new(area.x + 2, y, width.saturating_sub(4), 1);
+        let mut spots = self.titles(buffer, within_edges(top), theme);
+        let inside = within_edges(middle);
         // The border's colour is for lines: what the row says takes the
         // default foreground (chrome.md, "Colour").
         buffer.set_style(inside, Style::reset());
@@ -420,7 +410,7 @@ impl Status<'_> {
             Some(listed) => self.listed(&within(listed, false), inside.width, theme),
             None => self.slots(theme),
         };
-        spots.extend(draw(buffer, inside, slots, false));
+        spots.extend(draw(buffer, inside, slots));
         spots
     }
 
@@ -432,9 +422,12 @@ impl Status<'_> {
         let listed = self
             .items
             .map_or_else(|| BORDER_ITEMS.to_vec(), |listed| within(listed, true));
-        let spaced = |item: Item| Item {
-            width: Width::Cells(item.needs().saturating_add(2)),
-            ..item
+        let spaced = |item: Item| {
+            let padded = |cells: u16| Width::Cells(cells.saturating_add(2));
+            Item {
+                width: item.needs().map_or(item.width, padded),
+                ..item
+            }
         };
         let mut items: Vec<Item> = self
             .listed(&listed, area.width, theme)
@@ -513,7 +506,7 @@ const BRIGHT_BLACK: Color = Color::DarkGray;
 
 #[cfg(test)]
 mod tests {
-    use super::super::links_slot::tests::{on, relay};
+    use super::links_slot::tests::{on, relay};
     use super::*;
 
     /// The links slot of a monitor with one relay, `yak`, whose session is

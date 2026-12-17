@@ -242,8 +242,8 @@ struct Device {
     colours: theme::Colours,
     /// `tui.theme.drawer.background`, the drawers' tint with chrome off.
     background: climon2_core::config::tui::Background,
-    /// The machine of each remote session, which its toasts name (#859),
-    /// and the name of each named one (#861).
+    /// Each session's machine, while it is remote, which its toasts name
+    /// (#859), and its name, if it has one (#861).
     machines: Vec<(library::SessionAt, Option<String>, Option<String>)>,
     /// The annotations editor, while it is open (#861).
     editor: Option<annotations::Editor>,

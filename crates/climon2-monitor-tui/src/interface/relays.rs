@@ -119,7 +119,8 @@ mod tests {
     #[test]
     fn lnk_07_a_relay_its_user_disconnected_is_not_drawn_as_down() {
         use climon2_platform::private::{create_private_file, private_directory};
-        use ratatui::style::Color;
+        use climon2_vt::view::{Ansi, Colour, Content, Screen};
+        use climon2_vt::{Geometry, Limits, Model, Parser};
         use std::io::Write;
         let directory = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(directory.path()).unwrap();
@@ -144,10 +145,27 @@ mod tests {
             rows: 12,
         };
         interface.handle(Event::Resize(wide)).unwrap();
-        let buffer = interface.device.screen.drawn();
-        let slot = |x: u16| (buffer[(x, 1)].symbol(), buffer[(x, 1)].fg);
-        let marks = [Color::Reset, Color::Reset, Color::Red].map(|colour| ("○", colour));
-        assert_eq!([95, 96, 97].map(slot), marks);
-        assert_eq!(slot(94).0, " ");
+        assert!(interface.hand_on().unwrap());
+        // What a terminal shows once it has taken the frame.
+        let limits = Limits {
+            bytes: 64 << 20,
+            history_rows: 0,
+        };
+        let mut host = Model::new(Geometry::for_host(100, 12).unwrap(), limits).unwrap();
+        let frame = interface.output.pending();
+        host.feed(&mut Parser::new(), frame).unwrap();
+        let view = host.view();
+        let (Screen::Normal { rows, .. } | Screen::Alternate { rows }) = view.screen();
+        let cells: Vec<_> = rows.get(1).unwrap().cells().skip(94).take(4).collect();
+        let shown: Vec<_> = cells
+            .iter()
+            .map(|cell| match cell.content {
+                Content::Narrow(glyph) => (glyph.character, cell.foreground),
+                _ => ('?', cell.foreground),
+            })
+            .collect();
+        let up = ('○', Colour::Default);
+        let lost = ('○', Colour::Ansi(Ansi::Red));
+        assert_eq!(shown, [(' ', Colour::Default), up, up, lost]);
     }
 }
