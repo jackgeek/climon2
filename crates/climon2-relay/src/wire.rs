@@ -54,6 +54,16 @@ impl LinkClock {
         self.moved(clock::monotonic())
     }
 
+    /// The time now as a stopping relay's wait for its links is timed
+    /// (#1275): what the relay's long timers run on, so that a packaged
+    /// scenario can wait it out.
+    pub(crate) fn stopping(&self) -> Duration {
+        let system = clock::monotonic();
+        #[cfg(feature = "test-hooks")]
+        let system = crate::hooks::long_time(system);
+        self.moved(system).elapsed()
+    }
+
     /// `system` as a unit test moved it.
     fn moved(&self, system: Duration) -> Time {
         #[cfg(test)]

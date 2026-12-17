@@ -249,7 +249,7 @@ impl Default for Discovery {
     }
 }
 
-/// Progress deadlines.
+/// The monitor's progress deadlines.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct Deadlines {
@@ -283,6 +283,49 @@ impl Default for Deadlines {
             final_host_ms: 1000,
             assembly_ms: 5000,
         }
+    }
+}
+
+impl Deadlines {
+    /// The deadlines the relay's limits share.
+    fn shared(&self) -> SharedDeadlines {
+        SharedDeadlines {
+            load_ms: self.load_ms,
+            start_ms: self.start_ms,
+            operation_ms: self.operation_ms,
+            kill_ms: self.kill_ms,
+            restoration_stall_ms: self.restoration_stall_ms,
+            restoration_total_ms: self.restoration_total_ms,
+            delivery_stall_ms: self.delivery_stall_ms,
+            leave_ms: self.leave_ms,
+            cleanup_ms: self.cleanup_ms,
+            final_host_ms: self.final_host_ms,
+            assembly_ms: self.assembly_ms,
+        }
+    }
+}
+
+/// The deadlines the monitor and the relay share: all but the monitor's
+/// `shutdown_ms`, as a relay's limit on stopping is no setting (#1278).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default)]
+struct SharedDeadlines {
+    load_ms: u32,
+    start_ms: u32,
+    operation_ms: u32,
+    kill_ms: u32,
+    restoration_stall_ms: u32,
+    restoration_total_ms: u32,
+    delivery_stall_ms: u32,
+    leave_ms: u32,
+    cleanup_ms: u32,
+    final_host_ms: u32,
+    assembly_ms: u32,
+}
+
+impl Default for SharedDeadlines {
+    fn default() -> Self {
+        Deadlines::default().shared()
     }
 }
 
@@ -622,5 +665,5 @@ struct Shared {
     payload: Payload,
     scheduling: Scheduling,
     discovery: Discovery,
-    deadlines: Deadlines,
+    deadlines: SharedDeadlines,
 }

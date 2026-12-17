@@ -24,7 +24,7 @@ const WORKERS: (u64, u64) = (0, MAX32);
 const MILLIS: (u64, u64) = (1, 3_600_000);
 
 /// Every setting the monitor and the relay share, with its range.
-const SHARED: [(&str, (u64, u64)); 46] = [
+const SHARED: [(&str, (u64, u64)); 45] = [
     ("resources.stack_bytes", BYTES64),
     ("resources.max_workers_per_client", WORKERS),
     ("resources.descriptors_per_client", COUNT32),
@@ -68,19 +68,19 @@ const SHARED: [(&str, (u64, u64)); 46] = [
     ("deadlines.delivery_stall_ms", MILLIS),
     ("deadlines.leave_ms", MILLIS),
     ("deadlines.cleanup_ms", MILLIS),
-    ("deadlines.shutdown_ms", MILLIS),
     ("deadlines.final_host_ms", MILLIS),
     ("deadlines.assembly_ms", MILLIS),
 ];
 
 /// The monitor's own settings, with their ranges.
-const MONITOR_ONLY: [(&str, (u64, u64)); 14] = [
+const MONITOR_ONLY: [(&str, (u64, u64)); 15] = [
     ("memory.total_bytes", BYTES64),
     ("memory.client_bytes", BYTES64),
     ("memory.history_bytes_per_session", BYTES64),
     ("memory.history_bytes_total", BYTES64),
     ("memory.queue_bytes_total", BYTES64),
     ("history.max_rows", (200, 100_000)),
+    ("deadlines.shutdown_ms", MILLIS),
     ("retry.initial_ms", MILLIS),
     ("retry.cap_ms", MILLIS),
     ("retry.jitter_percent", (0, 50)),

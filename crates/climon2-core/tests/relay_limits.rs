@@ -32,7 +32,7 @@ const MILLIS: Kind = Kind {
 };
 
 /// Every `relay.limits` setting, in its group, with its range.
-const FIELDS: [(&str, Kind); 48] = [
+const FIELDS: [(&str, Kind); 47] = [
     ("memory.total_bytes", BYTES64),
     ("memory.queue_bytes_total", BYTES64),
     ("resources.stack_bytes", BYTES64),
@@ -78,7 +78,6 @@ const FIELDS: [(&str, Kind); 48] = [
     ("deadlines.delivery_stall_ms", MILLIS),
     ("deadlines.leave_ms", MILLIS),
     ("deadlines.cleanup_ms", MILLIS),
-    ("deadlines.shutdown_ms", MILLIS),
     ("deadlines.final_host_ms", MILLIS),
     ("deadlines.assembly_ms", MILLIS),
 ];
@@ -146,7 +145,6 @@ fn defaults() -> Value {
             "delivery_stall_ms": 5000,
             "leave_ms": 5000,
             "cleanup_ms": 10_000,
-            "shutdown_ms": 10_000,
             "final_host_ms": 1000,
             "assembly_ms": 5000
         }
@@ -346,11 +344,16 @@ fn lim02_null_wrong_types_and_duplicates_are_errors() {
     }
 }
 
-/// LIM-08 (LM5): the monitor's fields for terminal models, history and the
-/// UI do not exist for the relay, so they are ignored as any unknown field
-/// is, whatever their value; so is an unknown field.
+/// LIM-08 (LM5): the monitor's fields for terminal models, history, the UI
+/// and its own shutdown (#1278) do not exist for the relay, so they are
+/// ignored as any unknown field is, whatever their value; so is an unknown
+/// field.
 #[test]
 fn lim02_fields_that_exist_only_for_the_monitor_are_ignored() {
+    for shutdown in ["10000", "0", "3600001", "-1", "\"x\"", "[]", "{ x = 1 }"] {
+        let text = format!("relay.limits.deadlines.shutdown_ms = {shutdown}");
+        assert_eq!(effective(&text), defaults(), "{text}");
+    }
     let text = r#"
         [relay.limits]
         memory = { client_bytes = 0, history_bytes_per_session = "x", history_bytes_total = [] }

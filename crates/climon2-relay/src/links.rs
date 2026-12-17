@@ -7,7 +7,8 @@
 //! its hub monitor opens runs a client instance (#503). When a link ends,
 //! every stream's client is stopped, cleaned up and joined before its
 //! connection's thread ends: each attempts a deliberate Leave, so no
-//! session ends because a link ended (#198).
+//! session ends because a link ended (#198). A relay that stops waits for
+//! those threads, but not for ever (`stop.rs`, #1275).
 //!
 //! The remembered hub monitors have one writer at a time: [`Remembered`]
 //! holds them behind one lock, with the store they are written to. So does
@@ -16,7 +17,7 @@
 //! must close, and why (#506). When the relay restarts for an upgrade,
 //! every link closes as "restarting for an upgrade" and every connection's
 //! thread ends, its clients left, before the listener is handed back
-//! (#509).
+//! (#509), or the relay gives up on those that have not ended.
 
 use crate::{
     admit::Connection,
@@ -26,6 +27,7 @@ use crate::{
     discover::{Discovery, Heard},
     door::{Door, Place},
     logs,
+    stop::{self, Connected, Patience, StillRunning},
     streams::{
         Embedding, Outbox, Streams,
         turns::{self, Paced},
@@ -55,8 +57,9 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
     },
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -282,16 +285,21 @@ pub(crate) struct Links {
     remembered: Remembered,
     authority: Consent,
     stopping: Arc<AtomicBool>,
-    /// Gives the listeners back once it has stopped accepting.
-    acceptor: Option<JoinHandle<Vec<LinkListener>>>,
+    /// Gives what it accepted with, and on, once it has stopped accepting.
+    acceptor: Option<Receiver<Accepted>>,
+    /// How long a stop waits for the connections to end.
+    limit: Duration,
+    /// The connections' clock, which the tests move on.
+    clock: LinkClock,
     /// What the tests read of the connections that failed before
     /// authentication.
     #[cfg(test)]
     unauthenticated: Arc<Mutex<Unauthenticated>>,
-    /// The connections' clock, which the tests move on.
-    #[cfg(test)]
-    clock: LinkClock,
 }
+
+/// The listeners, and the connections whose threads had not ended when
+/// their acceptor stopped.
+type Accepted = (Vec<LinkListener>, Vec<Connected>);
 
 impl Links {
     /// Starts accepting on `listeners`. `identity` is the relay's identity
@@ -313,6 +321,7 @@ impl Links {
         let authority = Consent(Arc::new(Mutex::new(Authority::starting(remembered.held()))));
         let unauthenticated = Arc::new(Mutex::new(Unauthenticated::new(moved())));
         let clock = LinkClock::default();
+        let limit = stop::limit(&embedding.limits);
         let relay = Arc::new(Relay {
             identity,
             hello: largest(name, embedding.limits.wire_frame_bytes),
@@ -328,9 +337,10 @@ impl Links {
         });
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
-        let acceptor = thread::spawn(move || {
-            accept(&listeners, &stop, &relay);
-            listeners
+        let (accepted, acceptor) = mpsc::channel();
+        thread::spawn(move || {
+            let connections = accept(&listeners, &stop, &relay);
+            let _ = accepted.send((listeners, connections));
         });
         Self {
             invitations,
@@ -338,10 +348,10 @@ impl Links {
             authority,
             stopping,
             acceptor: Some(acceptor),
+            limit,
+            clock,
             #[cfg(test)]
             unauthenticated,
-            #[cfg(test)]
-            clock,
         }
     }
 
@@ -406,18 +416,33 @@ impl Links {
     /// The relay restarts for an upgrade (#509): every link closes as
     /// "restarting for an upgrade", a connection with no link yet just
     /// ends, and once every connection's thread has ended, each stream's
-    /// client left, the listeners come back, still bound. A dial made
-    /// meanwhile waits in its listener's queue.
+    /// client left, or the relay has given up on it, the listeners come
+    /// back, still bound. A dial made meanwhile waits in its listener's
+    /// queue.
     pub(crate) fn restart(mut self) -> io::Result<Vec<LinkListener>> {
         self.authority.lock().restart();
+        self.end()
+            .ok_or_else(|| io::Error::other("the relay's acceptor failed"))
+    }
+
+    /// Stops accepting and waits for every connection's thread to end, or
+    /// gives up on it (#1275); the listeners, unless the acceptor failed
+    /// or the relay's links were ended before.
+    fn end(&mut self) -> Option<Vec<LinkListener>> {
+        let acceptor = self.acceptor.take()?;
         self.stopping.store(true, Ordering::Relaxed);
-        let acceptor = self
-            .acceptor
-            .take()
-            .expect("the acceptor runs until stopped");
-        acceptor
-            .join()
-            .map_err(|_| io::Error::other("the relay's acceptor failed"))
+        let patience = Patience::new(&self.clock, self.limit);
+        let mut accepted = Err(TryRecvError::Empty);
+        let ended = patience.wait(|| {
+            accepted = acceptor.try_recv();
+            !matches!(accepted, Err(TryRecvError::Empty))
+        });
+        if !ended {
+            tracing::warn!("relay ends without waiting longer for its acceptor");
+        }
+        let (listeners, connections) = accepted.ok()?;
+        patience.end(connections);
+        Some(listeners)
     }
 
     /// Records the hold, for the upgrade restart to keep (#509).
@@ -437,38 +462,34 @@ fn largest(name: &str, largest: u32) -> Hello {
 impl Drop for Links {
     /// Every link closes as "relay stopping", and the listener closes once
     /// the acceptor has seen the relay stop and every connection's thread
-    /// has ended.
+    /// has ended, or the relay has given up on it. After a restart there is
+    /// nothing left to end.
     fn drop(&mut self) {
         self.authority.lock().stop();
-        self.stopping.store(true, Ordering::Relaxed);
-        if let Some(acceptor) = self.acceptor.take() {
-            let _ = acceptor.join();
-        }
+        self.end();
     }
 }
 
 /// Accepts on every one of `listeners` until the relay stops, giving each
-/// connection a thread, then waits for every connection's thread to end.
-fn accept(listeners: &[LinkListener], stopping: &AtomicBool, relay: &Arc<Relay>) {
+/// connection a thread; the connections whose threads have not ended.
+fn accept(listeners: &[LinkListener], stopping: &AtomicBool, relay: &Arc<Relay>) -> Vec<Connected> {
     let mut connections = Vec::new();
     while !stopping.load(Ordering::Relaxed) {
         let next = LinkListener::accept_any(listeners, ACCEPT_TICK);
         connections.extend(accepted(next, relay));
-        connections.retain(|connection: &JoinHandle<()>| !connection.is_finished());
+        connections.retain(|connection: &Connected| !connection.ended());
         let links = || relay.authority.lock().described();
         relay.unauthenticated().tick(moved(), links);
         #[cfg(feature = "test-hooks")]
         crate::hooks::long_kept();
     }
-    for connection in connections {
-        let _ = connection.join();
-    }
+    connections
 }
 
 /// Gives an accepted connection its thread while a place is free for a
 /// connection that has not authenticated, and closes it at once, with
 /// nothing sent, while none is; rests after the listener failed.
-fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
+fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Connected> {
     match accepted {
         Ok(stream) => admitted(stream, relay),
         Err(error) => {
@@ -486,7 +507,7 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Join
 /// it is already gone and its peer's address cannot be read any more, it
 /// closes at once, with nothing sent, and is counted as unauthenticated
 /// (R8).
-fn admitted(stream: LinkStream, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
+fn admitted(stream: LinkStream, relay: &Arc<Relay>) -> Option<Connected> {
     let address = stream.peer_address().ok();
     let (Some(place), Some(address)) = (relay.door.enter(), address) else {
         relay.unauthenticated().failed(address);
@@ -494,9 +515,12 @@ fn admitted(stream: LinkStream, relay: &Arc<Relay>) -> Option<JoinHandle<()>> {
     };
     let relay = Arc::clone(relay);
     let admitted = relay.embedding.admitting.connection();
-    Some(thread::spawn(move || {
-        connection(stream, address, &relay, &admitted, place);
-    }))
+    let running = StillRunning::default();
+    let said = running.clone();
+    let thread = thread::spawn(move || {
+        connection(stream, address, &relay, &admitted, place, &said);
+    });
+    Some(Connected { thread, running })
 }
 
 /// How long to rest after a failed accept: not at all when nothing arrived
@@ -507,14 +531,18 @@ fn rest(error: &io::Error) -> Option<Duration> {
 
 /// Runs the relay's end of one connection from `address` to its end, then
 /// stops every session stream's client and waits until each is cleaned up
-/// and joined. `admitted` holds the connection's socket and buffers in
-/// admission, and `place` its place until its link is established.
+/// and joined, however long that takes: what has not ended still holds what
+/// admission counts for it. `running` says all along what that is, for a
+/// relay that stops (#1275). `admitted` holds the connection's socket and
+/// buffers in admission, and `place` its place until its link is
+/// established.
 fn connection(
     stream: LinkStream,
     address: SocketAddr,
     relay: &Relay,
     admitted: &Connection,
     mut place: Place,
+    running: &StillRunning,
 ) {
     let number = relay.connections.fetch_add(1, Ordering::Relaxed);
     let remembered = relay.remembered.keys();
@@ -555,6 +583,7 @@ fn connection(
             counters: &mut held.counters,
         };
         let sent = stream_sessions(heard, &mut counted, &mut streams, advertising.as_ref());
+        running.still(streams.running());
         doing.turn("asking the relay's consent");
         held.sessions(&relay.authority, serving(advertising.as_ref(), &streams));
         Ok(ordered(end, &relay.authority, number).unwrap_or([next, Next::Step][usize::from(sent)]))
@@ -576,6 +605,7 @@ fn connection(
     held.counted(&end, &wire, relay);
     streams.close();
     while !streams.idle() {
+        running.still(streams.running());
         streams.serve(&mut Over, Instant::now());
         thread::sleep(TICK);
     }
@@ -991,7 +1021,7 @@ mod tests {
     use climon2_link::Carrier;
     use climon2_link::{HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayStream};
     use climon2_platform::link_socket;
-    use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+    use std::{sync::mpsc::Sender, thread::JoinHandle};
 
     const WAIT: Duration = Duration::from_secs(20);
 
@@ -1600,6 +1630,104 @@ mod tests {
             wait_for("the stream to open", || stream_opened.try_recv().ok());
             drop(relay.links);
             assert_eq!(hub.join().unwrap(), closed(RelayClose::Stopping));
+        }
+
+        /// Restarts `relay`, or else stops it: once each of `hubs` has heard
+        /// its link close, the links' clock is moved on until the relay has
+        /// ended. The restart's listeners.
+        fn ended_in_time(
+            mut relay: Running,
+            hubs: Vec<HubDriver>,
+            restart: bool,
+        ) -> io::Result<Vec<LinkListener>> {
+            let links = relay.links.taken();
+            let clock = links.clock.clone();
+            let stopping = Arc::clone(&links.stopping);
+            let ending = thread::spawn(move || {
+                if restart {
+                    return links.restart();
+                }
+                drop(links);
+                Ok(Vec::new())
+            });
+            let why = [RelayClose::Stopping, RelayClose::Restarting][usize::from(restart)];
+            for hub in hubs {
+                assert_eq!(hub.join().unwrap(), closed(why));
+            }
+            // The acceptor has gone once only the links and the test hold this.
+            wait_for("the acceptor to stop", || {
+                (Arc::strong_count(&stopping) == 2).then_some(())
+            });
+            assert!(!ending.is_finished(), "nothing has let it end");
+            wait_for("the relay to give up on its links", || {
+                clock.move_on(Duration::from_secs(1));
+                ending.is_finished().then_some(())
+            });
+            ending.join().unwrap()
+        }
+
+        /// The relay's log says once that it ended with `links` links, for
+        /// which `loads` libraries were loading and `clients` clients had
+        /// not left.
+        fn gave_up(links: usize, loads: usize, clients: usize) {
+            let left = format!("limit_ms=30000 links={links} loads={loads} clients={clients}");
+            let said = "relay ends without waiting longer for its links";
+            assert_eq!(records(&["WARN", said, &left]), 1, "{left}");
+        }
+
+        /// #1275: a library load that never returns keeps no relay from
+        /// stopping. It gives up after the limit and says so, and its
+        /// listener closes.
+        #[test]
+        fn a_load_that_never_returns_holds_up_no_stop() {
+            crate::tests::everywhere();
+            let (relay, load) = loading();
+            let (own, _) = relay.pair(relay.mint(), "laptop");
+            let (opened, _unopened) = mpsc::channel();
+            let hub = held_open(&relay, own, 0x26, opened, relay.dial());
+            wait_for("the load to begin", || load.begun.try_recv().ok());
+            let address = relay.address;
+            ended_in_time(relay, vec![hub], false).unwrap();
+            assert!(link_socket::dial(address, WAIT).is_err());
+            gave_up(1, 1, 0);
+        }
+
+        /// #1275: clients that never leave keep no relay from restarting:
+        /// one limit holds for every link, and the listener comes back
+        /// still bound.
+        #[test]
+        fn clients_that_never_leave_hold_up_no_restart() {
+            crate::tests::everywhere();
+            let relay = running();
+            relay.links.clock.stand_still();
+            let (own, _) = relay.pair(relay.mint(), "laptop");
+            let hubs = [0x27, 0x28].map(|session| {
+                crate::streams::tests::never_leaves(session);
+                let (opened, stream_opened) = mpsc::channel();
+                let hub = held_open(&relay, own.clone(), session, opened, relay.dial());
+                wait_for("the stream to open", || stream_opened.try_recv().ok());
+                hub
+            });
+            let address = relay.address;
+            let restarted = ended_in_time(relay, hubs.into(), true);
+            let [listener] = restarted.unwrap().try_into().unwrap();
+            assert_eq!(listener.local_address().unwrap(), address);
+            gave_up(2, 0, 2);
+        }
+
+        /// #1275: an acceptor that does not stop keeps no relay from
+        /// ending, but there is no listener to restart with.
+        #[test]
+        fn an_acceptor_that_never_stops_holds_up_no_restart() {
+            crate::tests::everywhere();
+            let mut relay = running();
+            relay.links.clock.stand_still();
+            let (_stuck, acceptor) = mpsc::channel();
+            relay.links.given(acceptor);
+            let failed = ended_in_time(relay, Vec::new(), true).err().unwrap();
+            assert_eq!(failed.to_string(), "the relay's acceptor failed");
+            let said = "relay ends without waiting longer for its acceptor";
+            assert_eq!(records(&["WARN", said]), 1);
         }
 
         /// How many records of the relay's log say all of `said`.
@@ -2864,6 +2992,7 @@ mod tests {
     /// A hub monitor with `own` links over `wire`, opens a stream on session
     /// `session` once it is advertised, says so on `opened` once the stream
     /// is, and drives the link until the relay ends it; how the link ended.
+    /// Its monitor instance is the session's, so two link side by side.
     fn held_open(
         relay: &Running,
         own: StaticKey,
@@ -2872,12 +3001,14 @@ mod tests {
         mut wire: impl Carrier + Send + 'static,
     ) -> HubDriver {
         let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
+        let hello = hello.from_monitor(MonitorInstance::from_bytes([session; 16]));
         let mut hub = HubEnd::dialling(Revisions::published(), own, relay.identity.public(), hello);
         let fed = relay.fed.clone();
+        let before = fed.started();
         thread::spawn(move || {
             let mut feeding = true;
             let between = |hub: &mut HubEnd| {
-                if feeding && fed.started() > 0 {
+                if feeding && fed.started() > before {
                     fed.feed(Heard::Found(live(session, "vim")));
                     feeding = false;
                 }

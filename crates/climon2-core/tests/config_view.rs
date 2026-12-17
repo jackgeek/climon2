@@ -422,6 +422,19 @@ empty = {}
     assert!(changed.ends_with(lists), "{changed}");
 }
 
+/// #1278: only the monitor has `deadlines.shutdown_ms`.
+#[test]
+fn a_relays_shutdown_limit_is_listed_as_no_setting_whatever_it_holds() {
+    for value in ["5000", "\"x\""] {
+        let full = every(&format!("relay.limits.deadlines.shutdown_ms = {value}\n"));
+        let unknown = "\n# In config.toml but not settings, so ignored:\n\
+                       #   relay.limits.deadlines.shutdown_ms";
+        assert!(full.contains(unknown), "{full}");
+        assert!(full.starts_with(&format!("# {FILE} sets 0 of")), "{full}");
+        assert_eq!(full.matches("# shutdown_ms = 10000\n").count(), 1);
+    }
+}
+
 fn view_of(path: Option<&str>, text: &str) -> String {
     view(Shown::Every, path, Some(text)).unwrap()
 }

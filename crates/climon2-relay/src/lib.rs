@@ -41,6 +41,7 @@ mod repeats;
 mod run;
 mod screen;
 mod start;
+mod stop;
 mod streams;
 mod unsent;
 mod upgrade;
@@ -50,6 +51,7 @@ mod wire;
 /// restored, with its exit status.
 pub use climon2_core::failure::Failure as Error;
 pub use run::run;
+pub use stop::leave;
 
 /// What a piece of the relay writes to its log, for its tests (#515): the
 /// records a closure makes on this thread, at every level, as the relay's

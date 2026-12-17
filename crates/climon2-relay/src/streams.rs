@@ -470,6 +470,12 @@ impl<'a> Streams<'a> {
         self.live.is_empty() && self.loads.idle()
     }
 
+    /// How many libraries are loading, and how many streams' clients have
+    /// not been joined.
+    pub(crate) fn running(&self) -> [usize; 2] {
+        [self.loads.under_way(), self.live.len()]
+    }
+
     /// Between two steps of the link: the clients whose release has loaded
     /// start, then what the owner threads said, then
     /// each client's events within its credit, and each stream that is
@@ -1678,6 +1684,18 @@ pub(crate) mod tests {
     fn logs_of(last: u8) -> Vec<String> {
         let id = crate::advertise::tests::id(last).bytes();
         world().logs.get(&id).cloned().unwrap_or_default()
+    }
+
+    /// The client of the session `last` names never leaves.
+    pub(crate) fn never_leaves(last: u8) {
+        let leave_waits = true;
+        script(
+            last,
+            Script {
+                leave_waits,
+                ..Script::default()
+            },
+        );
     }
 
     fn script(last: u8, script: Script) {

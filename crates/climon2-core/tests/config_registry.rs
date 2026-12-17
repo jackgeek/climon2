@@ -743,7 +743,6 @@ fn exactly_the_limits_not_yet_used_are_recorded_so() {
         "relay.limits.scheduling.newer_start_burst",
         "relay.limits.discovery.stall_ms",
         "relay.limits.deadlines.load_ms",
-        "relay.limits.deadlines.shutdown_ms",
         "relay.limits.deadlines.final_host_ms",
         "relay.limits.deadlines.assembly_ms",
     ]);

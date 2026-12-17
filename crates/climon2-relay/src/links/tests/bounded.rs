@@ -4,7 +4,7 @@
 //! as every other wait of a test is, and [`Refusals`] adds to a failed
 //! test's output which writes its relay's store refused.
 
-use crate::links::Links;
+use crate::links::{Accepted, Links};
 use climon2_link::{Carrier, HubEnd, Next, Randomness};
 use climon2_platform::link_socket::LinkListener;
 use climon2_test_term::give_up::wait_for;
@@ -16,6 +16,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::Receiver,
     },
     thread::{self, JoinHandle},
 };
@@ -79,6 +80,16 @@ pub(super) struct Stopping(Option<Links>);
 impl Stopping {
     pub(super) fn new(links: Links) -> Self {
         Self(Some(links))
+    }
+
+    /// The links, whose end is now the test's to give up on.
+    pub(super) fn taken(&mut self) -> Links {
+        self.0.take().expect("links until they stop")
+    }
+
+    /// The links end once `acceptor` gives what it accepted.
+    pub(super) fn given(&mut self, acceptor: Receiver<Accepted>) {
+        self.0.as_mut().expect("links until they stop").acceptor = Some(acceptor);
     }
 
     pub(super) fn restart(mut self) -> io::Result<Vec<LinkListener>> {
