@@ -237,6 +237,22 @@ fn set08_a_broken_file_counts_as_missing() {
     }
 }
 
+/// SET-08: a file with a version and no `bindings` changes no key and is no
+/// mistake; a captured key adds the table and leaves the rest as it was.
+#[test]
+fn set08_a_file_without_bindings_changes_no_key() {
+    let home = home();
+    home.write("version = 1\nlater = \"kept\"\n");
+    let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+    assert_eq!(notice, None);
+    assert_eq!(shown(&bindings, "exit"), keys(&["X"], Source::Default));
+    bindings.bind(command("exit"), key("Q")).unwrap();
+    assert_eq!(
+        home.text(),
+        "version = 1\nlater = \"kept\"\n\n[bindings]\nexit = [\"X\", \"Q\"]\n"
+    );
+}
+
 /// KEY-08 and SET-08: a captured key, a deleted key and a reset are saved
 /// at once and survive a restart; a reset removes the entry; comments,
 /// layout and unknown entries survive; the file is user-only.
