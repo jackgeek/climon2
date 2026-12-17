@@ -26,6 +26,22 @@ pub fn start_time(value: u32) -> io::Result<Option<u64>> {
     started_micros(&info).map(Some)
 }
 
+/// When the process started, in a unit that tells it apart from a later one
+/// with its PID; `None` when it's gone.
+pub fn stable_start(value: u32) -> io::Result<Option<u64>> {
+    start_time(value)
+}
+
+/// `NODEV` (`<sys/param.h>`): the process has no controlling terminal.
+const NO_DEVICE: u32 = u32::MAX;
+
+/// The device number of the process's controlling terminal; `None` when it
+/// has none or is gone.
+pub fn controlling_device(value: u32) -> io::Result<Option<u32>> {
+    let terminal = bsd_info(pid(value)?)?.map(|info| info.e_tdev);
+    Ok(terminal.filter(|device| *device != NO_DEVICE))
+}
+
 fn bsd_info(pid: i32) -> io::Result<Option<libc::proc_bsdinfo>> {
     let mut info = MaybeUninit::<libc::proc_bsdinfo>::uninit();
     let size = i32::try_from(size_of::<libc::proc_bsdinfo>()).map_err(io::Error::other)?;

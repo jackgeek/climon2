@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 climon2-core = { path = "../climon2-core" }
+climon2-platform = { path = "../climon2-platform" }
 alacritty_terminal = { version = "0.26.0", default-features = false }
 portable-pty = { version = "0.9.0", default-features = false }
 # Only to read the private keys in a home's key files, for the blanket
@@ -29,7 +30,6 @@ climon2-install = { path = "../climon2-install", features = ["test-hooks"] }
 climon2-monitor-tui = { path = "../climon2-monitor-tui", features = ["test-hooks"] }
 climon2-relay = { path = "../climon2-relay", features = ["test-hooks"] }
 nix = { version = "0.31", features = ["signal", "process", "term", "fs", "user"] }
-climon2-platform = { path = "../climon2-platform" }
 
 # Windows: only the CLI's test hooks, for the hand-off hold
 # (CLIMON2_CLI_HOLD) that the Windows exec tests use, and SHA-256 for the

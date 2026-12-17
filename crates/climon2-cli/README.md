@@ -174,7 +174,8 @@ projects the exact OS-string command environment (a depth overflow is 125
 here, recorded in the general log, which the error names). It then resolves
 the runtime directory, the one `runtime.directory` names included, and the
 working directory (126), so a start bound to fail is never offered. Then, for a
-nested start without `--nested` (#139), a detached exec prints core's
+nested start (by the same `enclosing` check) without `--nested` (#139), a
+detached exec prints core's
 nesting warning to stderr. An exec that attaches instead opens
 `climon2-platform`'s `terminal::Prompt` on stdin and stdout, both terminals:
 raw, earlier input discarded, the warning and core's `PROMPT` written to
@@ -238,7 +239,8 @@ CREATED, VERSION, STATE and CLIENTS (from the daemon's hello extensions,
 Attach discovers live sessions and resolves an exact ID or unique prefix (1 to
 32 hex digits; none or several matches is 125). It then requires the daemon's
 `attach` and `client-startup-v1` capabilities, refuses self-attachment
-(`cannot attach to the current session`) and non-TTY use
+(`cannot attach to the current session`), when `climon2-platform`'s
+`enclosing::current` says it runs inside that session (#681), and non-TTY use
 (`c2 attach needs a terminal`), validates only the `client` configuration,
 and replaces the CLI with the version-matched client carrying an `attach`
 envelope, overwriting any inherited one.
@@ -353,6 +355,8 @@ The `monitor`/`m` hand-off is proven through the installed launcher, `c2`, by `c
 `installed_monitor_and_m_open_the_same_monitor` (ENT-01),
 `installed_monitor_arguments_are_a_usage_error` (derived argument refusal) and
 `missing_installed_monitor_fails_naming_its_version`.
+`tests/enclosing.rs` (#681) checks, through bare `c2`, that only a process on
+the session's own terminal is inside it, on every platform.
 `tests/scaffold.rs` checks the exact help and version output, each usage
 error's problem line and hint, and that help anywhere but alone after a
 command is an unknown option.

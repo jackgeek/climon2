@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod cli;
 pub mod config;
 pub mod diagnostics;
+pub mod enclosing;
 pub mod exit;
 pub mod failure;
 pub mod hello;

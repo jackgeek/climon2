@@ -1,7 +1,7 @@
 use crate::{args::Options, startup::Failure};
-use climon2_core::{exit::ExitStatus, wire::CommandResult};
+use climon2_core::{enclosing::TERMINAL_VARIABLE, exit::ExitStatus, wire::CommandResult};
 use climon2_platform::{
-    peer, process, runtime,
+    enclosing, peer, process, runtime,
     waiting::{self, Interest, Watch},
 };
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -32,7 +32,7 @@ pub(crate) struct Pty {
 impl Pty {
     pub fn spawn(options: &Options, startup: ExecListener) -> Result<Self, Failure> {
         let (pair, terminal) = open_pair(options.size)?;
-        let pid = start_command(pair.slave.as_ref(), options, &startup.path)?;
+        let pid = start_command(pair.slave.as_ref(), options, &startup.path, terminal)?;
         drop(pair.slave);
         let pty = Self::from_master(pair.master, pid, terminal)?;
         tracing::debug!(command_pid = pid, "command terminal created");
@@ -233,8 +233,12 @@ fn start_command(
     slave: &dyn portable_pty::SlavePty,
     options: &Options,
     startup_path: &std::path::Path,
+    terminal: process::Terminal,
 ) -> Result<u32, Failure> {
-    let command = command_builder(options, startup_path)?;
+    let mut command = command_builder(options, startup_path)?;
+    let terminal = enclosing::terminal(terminal.device())
+        .map_err(|_| Failure::own("cannot identify command terminal"))?;
+    command.env(TERMINAL_VARIABLE, terminal.to_string());
     spawn_child(slave, command, options)
 }
 

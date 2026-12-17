@@ -238,9 +238,9 @@ Linux support adds native bodies inside `climon2-platform`, not another
 workspace crate or runtime dependency edge. The test harness consumes those
 same Unix seams on Linux and macOS; Linux's ownership exec adapter is a
 test-only executable of the existing harness crate. On Windows the harness
-builds with `core` and the CLI alone: its edges to the client, daemon,
-installer, monitor terminal interface, relay and `platform` are Unix-only until those crates build on
-Windows. Its
+builds with `core`, the CLI and `platform`, which names the console a test's
+command is hosted on (#681): its edges to the client, daemon, installer,
+monitor terminal interface and relay are Unix-only. Its
 Windows host (#320) is described in
 [Windows host and shell qualification](../windows/qualification.md#host-models).
 On Windows, `platform`'s tests consume the harness too, to host commands in

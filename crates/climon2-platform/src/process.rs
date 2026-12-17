@@ -21,11 +21,15 @@ mod unix {
     #[cfg(target_os = "linux")]
     use super::linux::listed_pids;
     #[cfg(target_os = "linux")]
-    pub use super::linux::{is_same_daemon, linux_identity, start_time};
+    pub use super::linux::{
+        controlling_device, is_same_daemon, linux_identity, stable_start, start_time,
+    };
     #[cfg(target_os = "macos")]
     use super::macos::listed_pids;
     #[cfg(target_os = "macos")]
-    pub use super::macos::{before_fork, is_same_daemon, linux_identity, start_time};
+    pub use super::macos::{
+        before_fork, controlling_device, is_same_daemon, linux_identity, stable_start, start_time,
+    };
     use climon2_core::{exit::ExitStatus, protocol::HANGUP_GRACE};
     use std::{
         io,
@@ -170,7 +174,19 @@ mod unix {
     impl Terminal {
         /// Only a character device names a terminal; anything else is refused.
         pub fn from_path(path: &Path) -> io::Result<Self> {
-            let metadata = std::fs::metadata(path)?;
+            Self::described(&std::fs::metadata(path)?)
+        }
+
+        /// The terminal `file` is open on; refused as [`Self::from_path`] does.
+        pub fn from_file(file: &std::fs::File) -> io::Result<Self> {
+            Self::described(&file.metadata()?)
+        }
+
+        pub fn device(self) -> u32 {
+            self.0
+        }
+
+        fn described(metadata: &std::fs::Metadata) -> io::Result<Self> {
             if !metadata.file_type().is_char_device() {
                 return Err(io::Error::other("not a terminal device"));
             }

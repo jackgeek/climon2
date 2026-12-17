@@ -217,6 +217,24 @@ c2 exec --nested vim
 c2 e -n --detached make test
 ```
 
+**What counts as inside.** A command runs inside a session when its terminal
+is the one climon2 made for that session. So these count as outside it, even
+though they were started from it:
+
+- a terminal that another program opened, such as a terminal in an editor you
+  started with `code .`;
+- a shell in tmux, or in any other program that gives it a terminal of its
+  own, even one that shows inside the session;
+- a command with no terminal at all.
+
+There `exec` gives no warning, and the session it starts is at depth 1.
+`c2 attach` and `c2 monitor` treat the session like any other, so they can
+show a session inside itself: from tmux in a session, don't attach to that
+session or open it in a monitor.
+
+`c2 relay` is stricter. It refuses to start wherever its environment came
+through more than one session, whatever terminal it runs in.
+
 **Detach** by pressing the **escape prefix**, Ctrl+], then `d`. The session
 keeps running, with no time limit. The client prints this to stderr and
 exits 0:
@@ -240,7 +258,8 @@ digit. Case and hyphens do not matter.
 - A badly formed `<session>` is a usage error (status 2).
 - No match, or more than one, fails with 125. If the start of an ID matches
   more than one session, every match is listed.
-- You cannot attach to the session you are running inside.
+- You cannot attach to the session you are running inside (see
+  [What counts as inside](#sessions)).
 
 Each time you attach or take control, climon2 first pushes what is on your
 screen up into your terminal's own scrollback. Then it redraws the session: its

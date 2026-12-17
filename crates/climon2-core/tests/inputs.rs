@@ -1,6 +1,7 @@
 //! #29 recovered baseline / #17: exact argv and inherited session environment.
 use climon2_core::{
     cli::{self, CliArgs, CommandArgs},
+    enclosing::Enclosing,
     lifetime::Start,
     monitor::{Edit, Link, MonitorArgs, Verb},
     selector::Selector,
@@ -17,6 +18,14 @@ fn environment(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
 
 fn value<'a>(env: &'a SessionEnvironment, name: &str) -> &'a OsStr {
     &env.values.iter().find(|(key, _)| key == name).unwrap().1
+}
+
+/// A session at `depth`, as the one a new session starts inside.
+fn enclosing(depth: u32) -> Enclosing {
+    Enclosing {
+        id: "0d5c0000-0000-4000-8000-000000000001".parse().unwrap(),
+        depth: depth.try_into().unwrap(),
+    }
 }
 
 /// #29: exec keeps its OS arguments literally, list, attach and kill parse
@@ -778,11 +787,12 @@ fn issue29_top_level_ignores_stray_depth_and_sets_session_vars_and_terminal_iden
         ("TOKEN", "literal\n日本語"),
         ("CLIMON2_HOME", "unchanged"),
     ]);
-    let env = SessionEnvironment::for_session(&id, &inherited).unwrap();
+    let env = SessionEnvironment::for_session(&id, &inherited, None).unwrap();
     assert_eq!(env.depth.get(), 1);
     assert_eq!(env.nested_warning, None);
     assert_eq!(value(&env, "CLIMON2_SESSION_ID"), id.as_str());
     assert_eq!(value(&env, "CLIMON2_SESSION_DEPTH"), "1");
+    assert_eq!(value(&env, "CLIMON2_SESSION_INHERITED_DEPTH"), "1");
     assert_eq!(value(&env, "TERM"), "xterm-256color");
     assert_eq!(value(&env, "COLORTERM"), "truecolor");
     assert_eq!(value(&env, "TOKEN"), "literal\n日本語");
@@ -807,10 +817,11 @@ fn projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope(
             ("TERM", "second"),
             ("COLORTERM", "second"),
             ("CLIMON2_CLIENT_STARTUP", "second"),
+            ("CLIMON2_SESSION_TERMINAL", "1:2:3"),
             ("TERM_PROGRAM", "kept"),
             ("Z", "2"),
         ]);
-        let env = SessionEnvironment::for_session(&id, &inherited).unwrap();
+        let env = SessionEnvironment::for_session(&id, &inherited, None).unwrap();
         let keys: Vec<_> = env
             .values
             .iter()
@@ -824,6 +835,7 @@ fn projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope(
                 "Z",
                 "CLIMON2_SESSION_ID",
                 "CLIMON2_SESSION_DEPTH",
+                "CLIMON2_SESSION_INHERITED_DEPTH",
                 "TERM",
                 "COLORTERM"
             ],
@@ -836,38 +848,50 @@ fn projected_environment_replaces_term_and_colorterm_and_drops_startup_envelope(
 }
 
 #[test]
-fn issue29_nested_depth_defaults_malformed_enclosing_to_one_and_replaces_empty_term() {
+fn issue29_a_nested_session_is_one_deeper_and_replaces_empty_term() {
     let id = "550e8400-e29b-41d4-a716-446655440000".parse().unwrap();
-    for malformed in ["", "no", "0", "-1", " 2", "+2", "4294967296"] {
+    let inherited = environment(&[
+        ("CLIMON2_SESSION_ID", "outer"),
+        ("CLIMON2_SESSION_DEPTH", "1"),
+        ("TERM", ""),
+    ]);
+    let env = SessionEnvironment::for_session(&id, &inherited, Some(&enclosing(1))).unwrap();
+    assert_eq!(env.depth.get(), 2);
+    assert_eq!(value(&env, "CLIMON2_SESSION_DEPTH"), "2");
+    assert_eq!(value(&env, "CLIMON2_SESSION_INHERITED_DEPTH"), "2");
+    assert_eq!(value(&env, "TERM"), "xterm-256color");
+    assert_eq!(
+        env.nested_warning.as_deref(),
+        Some("Starting climon2 session nested for the 1st time")
+    );
+}
+
+/// #681: a session started outside every session is at depth 1 with no
+/// warning, whatever its environment came through; only the inherited depth,
+/// which the relay refuses by, still counts that.
+#[test]
+fn only_the_inherited_depth_counts_a_session_the_process_is_outside() {
+    let id = "550e8400-e29b-41d4-a716-446655440000".parse().unwrap();
+    for (depth, inherited_depth) in [("1", "2"), ("2", "3"), ("4294967295", "4294967295")] {
         let inherited = environment(&[
             ("CLIMON2_SESSION_ID", "outer"),
-            ("CLIMON2_SESSION_DEPTH", malformed),
-            ("TERM", ""),
+            ("CLIMON2_SESSION_DEPTH", depth),
         ]);
-        let env = SessionEnvironment::for_session(&id, &inherited).unwrap();
-        assert_eq!(env.depth.get(), 2, "{malformed}");
-        assert_eq!(value(&env, "TERM"), "xterm-256color");
+        let env = SessionEnvironment::for_session(&id, &inherited, None).unwrap();
+        assert_eq!(env.depth.get(), 1);
+        assert_eq!(env.nested_warning, None);
+        assert_eq!(value(&env, "CLIMON2_SESSION_DEPTH"), "1");
         assert_eq!(
-            env.nested_warning.as_deref(),
-            Some("Starting climon2 session nested for the 1st time")
+            value(&env, "CLIMON2_SESSION_INHERITED_DEPTH"),
+            inherited_depth
         );
     }
-    let env =
-        SessionEnvironment::for_session(&id, &environment(&[("CLIMON2_SESSION_ID", "outer")]))
-            .unwrap();
-    assert_eq!(env.depth.get(), 2);
-    let env = SessionEnvironment::for_session(
-        &id,
-        &environment(&[("CLIMON2_SESSION_ID", ""), ("CLIMON2_SESSION_DEPTH", "7")]),
-    )
-    .unwrap();
-    assert_eq!(env.depth.get(), 1);
 }
 
 #[test]
 fn issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow() {
     let id = "550e8400-e29b-41d4-a716-446655440000".parse().unwrap();
-    for (enclosing, ordinal) in [
+    for (depth, ordinal) in [
         (1, "1st"),
         (2, "2nd"),
         (3, "3rd"),
@@ -883,23 +907,15 @@ fn issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow()
         (113, "113th"),
         (4_294_967_294, "4294967294th"),
     ] {
-        let inherited = environment(&[
-            ("CLIMON2_SESSION_ID", "outer"),
-            ("CLIMON2_SESSION_DEPTH", &enclosing.to_string()),
-        ]);
-        let env = SessionEnvironment::for_session(&id, &inherited).unwrap();
-        assert_eq!(env.depth.get(), enclosing + 1);
+        let env = SessionEnvironment::for_session(&id, &[], Some(&enclosing(depth))).unwrap();
+        assert_eq!(env.depth.get(), depth + 1);
         assert_eq!(
             env.nested_warning.unwrap(),
             format!("Starting climon2 session nested for the {ordinal} time")
         );
     }
-    let inherited = environment(&[
-        ("CLIMON2_SESSION_ID", "outer"),
-        ("CLIMON2_SESSION_DEPTH", "4294967295"),
-    ]);
     assert_eq!(
-        SessionEnvironment::for_session(&id, &inherited).unwrap_err(),
+        SessionEnvironment::for_session(&id, &[], Some(&enclosing(u32::MAX))).unwrap_err(),
         DepthOverflow
     );
     assert_eq!(ordinal(0), "0th");
@@ -1067,15 +1083,8 @@ fn exec_nested_option_is_a_leading_option_beside_keep_and_detached() {
 #[test]
 fn only_a_warned_nested_start_warns_and_only_one_that_attaches_asks() {
     let id = "550e8400-e29b-41d4-a716-446655440000".parse().unwrap();
-    let top = SessionEnvironment::for_session(&id, &[]).unwrap();
-    let nested = SessionEnvironment::for_session(
-        &id,
-        &environment(&[
-            ("CLIMON2_SESSION_ID", "outer"),
-            ("CLIMON2_SESSION_DEPTH", "2"),
-        ]),
-    )
-    .unwrap();
+    let top = SessionEnvironment::for_session(&id, &[], None).unwrap();
+    let nested = SessionEnvironment::for_session(&id, &[], Some(&enclosing(2))).unwrap();
     let warning = "Starting climon2 session nested for the 2nd time";
     for start in [Start::Ordinary, Start::Kept, Start::Detached] {
         for nesting in [NestedStart::Warned, NestedStart::Deliberate] {

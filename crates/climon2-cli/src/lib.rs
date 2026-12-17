@@ -64,9 +64,8 @@ fn parsed(arguments: impl IntoIterator<Item = OsString>) -> Result<CliArgs, Erro
 /// Bare `c2` inside a session first says which session it is within, then
 /// shows its usage error.
 fn warn_if_nested() {
-    let inherited: Vec<_> = std::env::vars_os().collect();
-    if let Some(warning) = climon2_core::session::within_session(&inherited) {
-        eprintln!("{warning}");
+    if let Some(session) = climon2_platform::enclosing::current() {
+        eprintln!("{}", climon2_core::session::within_session(&session));
     }
 }
 

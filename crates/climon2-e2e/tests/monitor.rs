@@ -9,7 +9,7 @@ mod support;
 
 use climon2_test_term::{
     AnsiColor, Color, CursorShape, HostSignal, InputTerminal, Modes, Mouse, MouseButton, Terminal,
-    Underline, Width, bin_path, give_up, runtime_directory,
+    Underline, Width, bin_path, give_up, inside_session, runtime_directory,
 };
 use nix::{
     sys::signal::{Signal, kill},
@@ -63,10 +63,15 @@ fn outer_rows(package: &Package, rows: u16, command: &str) -> Terminal {
     support::outer(
         package,
         Path::new("/bin/bash"),
-        &format!("printf '\\033]2;{TITLE}\\007'; printf 'BEFORE-MONITOR\\n'; {command}"),
+        &titled(command),
         rows,
         COLS,
     )
+}
+
+/// `command`, after the outer shell titles the host and writes a line.
+fn titled(command: &str) -> String {
+    format!("printf '\\033]2;{TITLE}\\007'; printf 'BEFORE-MONITOR\\n'; {command}")
 }
 
 /// [`outer`] on a host `cols` wide.
@@ -74,7 +79,7 @@ fn outer_sized(package: &Package, command: &str, cols: u16) -> Terminal {
     support::outer(
         package,
         Path::new("/bin/bash"),
-        &format!("printf '\\033]2;{TITLE}\\007'; printf 'BEFORE-MONITOR\\n'; {command}"),
+        &titled(command),
         ROWS,
         cols,
     )
@@ -5903,7 +5908,9 @@ fn not_connected_rows_and_untimed_finals_sort_by_when_the_monitor_recorded_them(
         FakeDaemon::start(&package, fake_id(suffix), created, answer, &ear)
     };
     let mut daemons = vec![start(0xc0, Answer::Hello(own))];
-    let mut terminal = outer(&package, &format!("CLIMON2_SESSION_ID={own} c2 monitor"));
+    let mut shell = support::outer_shell(&package, Path::new("/bin/bash"), &titled("c2 monitor"));
+    inside_session(&mut shell, own, "1");
+    let mut terminal = Terminal::spawn(shell, ROWS, COLS).unwrap();
     terminal
         .wait_for_text("No sessions to show.", TIMEOUT)
         .unwrap();

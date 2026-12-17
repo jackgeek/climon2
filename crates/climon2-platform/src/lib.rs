@@ -5,6 +5,7 @@ pub mod clock;
 pub mod command;
 pub mod connection;
 pub mod daemon;
+pub mod enclosing;
 #[cfg(windows)]
 #[path = "handoff/windows.rs"]
 pub mod handoff;

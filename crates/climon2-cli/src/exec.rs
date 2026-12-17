@@ -12,6 +12,7 @@ use climon2_core::{
 };
 use climon2_platform::{
     daemon::{self, Readiness},
+    enclosing,
     logging::{LogFile, Role},
     runtime::RuntimeDirectory,
     terminal,
@@ -101,10 +102,12 @@ impl NewSession {
     fn create() -> Result<Self, Error> {
         let id = new_session_id()?;
         let inherited = std::env::vars_os().collect::<Vec<_>>();
-        let environment = SessionEnvironment::for_session(&id, &inherited).map_err(|error| {
-            tracing::error!(%error, "cannot start the session");
-            Error::new(125, error)
-        })?;
+        let enclosing = enclosing::within(&inherited);
+        let environment = SessionEnvironment::for_session(&id, &inherited, enclosing.as_ref())
+            .map_err(|error| {
+                tracing::error!(%error, "cannot start the session");
+                Error::new(125, error)
+            })?;
         Ok(Self { id, environment })
     }
 }

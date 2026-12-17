@@ -33,7 +33,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
 - **Start.** In order, before the terminal changes: a usage error exits 2
   without touching the climon2 home. Then the relay opens its general log
   (`logs/general/relay-*.log`), needs a terminal, refuses to start inside a
-  nested session (`CLIMON2_SESSION_DEPTH` above 1), reads the configuration
+  nested session (an environment that came through more than one session,
+  whatever terminal it ended up in: `climon2-core`'s `inherited_depth`, #681),
+  reads the configuration
   (`relay.limits`, logged on the "relay started" line),
   takes the home's relay lock (`links/relay.lock`, owner-only, in the
   owner-only `links/` folder), reads its pairing store (making its identity
@@ -198,7 +200,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   advertised until it changes. A session is
   withdrawn once a probe proves it stale, or once a complete pass no longer
   lists it because its metadata went when it ended; an uncertain one is
-  not. The relay's own session (`CLIMON2_SESSION_ID`) is never advertised,
+  not. The relay's own session (the one `CLIMON2_SESSION_ID` names, even in
+  another terminal, since a terminal program inside a session shows the
+  relay's screen on that session's) is never advertised,
   and at most 128 are held. When the link ends discovery stops, so with no
   link the relay touches no session daemon.
 - **Session streams.** Open stream for an advertised session loads that
