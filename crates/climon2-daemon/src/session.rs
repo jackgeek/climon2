@@ -164,7 +164,7 @@ fn session_vt(options: &Options) -> io::Result<Vt> {
 fn tick() -> Duration {
     #[cfg(feature = "test-hooks")]
     if crate::startup::ticks_held() {
-        return Duration::from_secs(60 * 60);
+        return Duration::from_secs(3_600);
     }
     Duration::from_millis(2)
 }
