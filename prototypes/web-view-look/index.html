@@ -10,7 +10,8 @@ Run: python3 -m http.server -d prototypes 8139   then open /web-view-look/   (se
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<!-- owner, 2026-12-17: no zoom on a phone. maximum-scale=1 also stops an iPhone zooming in when a field takes the focus -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
 <meta name="theme-color" content="#14161b">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-a-180.png">

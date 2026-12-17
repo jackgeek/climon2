@@ -191,6 +191,10 @@ document.addEventListener('mousedown',e=>{const t=e.target;if(!t.closest)return;
   if(t.closest('#side,#top,#drawer')&&!/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))e.preventDefault()},true);
 document.addEventListener('focusin',()=>document.body.classList.toggle('chromefocus',inChrome(document.activeElement)));
 document.addEventListener('focusout',()=>setTimeout(()=>document.body.classList.toggle('chromefocus',inChrome(document.activeElement))));
+// owner, 2026-12-17: the phone layout cannot be pinched to zoom: the zoomed page hung off the screen. An iPhone ignores
+// user-scalable=no, so the pinch gesture itself is refused, with touch-action in the style sheet for the browsers that honour it.
+for(const g of ['gesturestart','gesturechange','gestureend'])document.addEventListener(g,e=>{if(!isWide())e.preventDefault()},{passive:false});
+document.addEventListener('touchmove',e=>{if(!isWide()&&e.touches.length>1)e.preventDefault()},{passive:false});
 document.addEventListener('paste',e=>{if(st.ov||e.target!=document.body&&e.target!=cap)return;const t=e.clipboardData.getData('text');if(t){e.preventDefault();sendBytes(t.replace(/\n/g,'\r'))}});
 
 // ---------------------------------------------------------------- commands
