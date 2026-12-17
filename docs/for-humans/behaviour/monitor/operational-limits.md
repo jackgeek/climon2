@@ -311,16 +311,38 @@ depends on which limit is reached first:
 | Limit reached first | Sessions admitted |
 |---|---:|
 | `memory.total_bytes` (576 MiB) | 97 |
-| The operating system's descriptor limit, when it is below 1,240 | (limit - 64 - 12) / 12, rounded down: 79 at 1,024 |
+| The operating system's descriptor limit, when the monitor cannot raise it to 1,240 | (limit - 64 - 12) / 12, rounded down: 79 at 1,024 |
 
 The memory left for sessions is the total less 2 MiB for the monitor's one
 terminal parser and 64 MiB for the release. Descriptors are the limit less `resources.descriptor_headroom`
 and the release's `resources.descriptors_per_load`, at
 `resources.descriptors_per_client` each. Each further release reserves its own
-64 MiB and 12 descriptors. On macOS and Linux the descriptor limit is the
-monitor's soft limit (`ulimit -n`), which the monitor never raises; on Windows
-it is far above what memory admits. Sessions past either limit wait as
+64 MiB and 12 descriptors. Sessions past either limit wait as
 resource-blocked.
+
+On macOS and Linux the descriptor limit is the process's soft limit
+(`ulimit -Sn`), often 256 in a macOS terminal and 1,024 on Linux. The monitor
+and the relay each raise their own when they start
+([#1256](https://github.com/jackgeek/climon2/issues/1256)), so you need not:
+
+- **How far.** To what their configured limits need for memory, not
+  descriptors, to run out first: by default 1,240 for the monitor's 97
+  sessions and 510 for the relay's 36 streams. A limit already that high
+  stays. Raising `memory.total_bytes` raises the need with it.
+- **What can hold it lower.** The hard limit (`ulimit -Hn`) and, on macOS,
+  the kernel's `kern.maxfilesperproc`. The soft limit then rises as far as
+  they allow, and what does not fit waits or is refused as above. To admit
+  more, raise the hard limit before you start the monitor or the relay.
+- **What it leaves alone.** Sessions and their commands keep the limit of
+  the shell that started them, and a relay that restarts for an upgrade puts
+  the original limit back first. The client library never changes the limit
+  of a program that embeds it.
+- **The log.** Each logs `descriptor limit` with what it needed and the limit
+  before and after, or `descriptor limit not raised` with the reason, and
+  carries on either way.
+
+Windows needs none of this: its limit, 16,777,216 handles for each process, is
+far above what memory admits.
 
 Admission reserves nothing for a session's terminal model, so this is what the
 limits admit, not a promise that every model fits beside the reservations.

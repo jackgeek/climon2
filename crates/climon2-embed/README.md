@@ -25,7 +25,7 @@ its consumer: for the monitor, the client supervisor
 | `stream` | One instance's application input as its library receives it: chunks of at most `chunk_bytes`, a paste between its markers, and what a paste cut short still owes its application. Pure. |
 | `backlog` | Per-session accounting of what was copied out of deliveries and not yet processed by the consumer, in bytes. |
 | `stall` | The delivery stall deadline: how long a client may stay congested before its consumer fails it. Pure. |
-| `admission` | The arithmetic of the admission ledger: what a release, a load and an instance each reserve, and whether reservations fit a capacity, so that every consumer counts memory and descriptors the same way. Pure. |
+| `admission` | The arithmetic of the admission ledger: what a release, a load and an instance each reserve, and whether reservations fit a capacity, so that every consumer counts memory and descriptors the same way; and the descriptor limit a consumer's settings need (`descriptors_needed`, #1256), which its program may raise its own to. Pure. |
 
 A remote instance, a [session stream](../../GLOSSARY.md#monitor-links) of a
 monitor link, is the `Instance` interface's other adapter. It belongs to the

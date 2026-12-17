@@ -651,7 +651,11 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   admitted whole or not at all against aggregate accounting: memory within
   `memory.total_bytes` less the monitor's parser, and descriptors within the
   process's soft descriptor limit (read afresh each time, so a raised limit
-  admits more) less `resources.descriptor_headroom`. Each holder holds one
+  admits more) less `resources.descriptor_headroom`. This library never
+  changes that limit: `descriptors_needed` says what the limits need, and the
+  `climon2-monitor` program raises its own to it at the start on macOS and
+  Linux (#1256). The monitor starts no other program, so none inherits it.
+  Each holder holds one
   reservation, so a release counts once however many clients use it.
   - Before the dynamic loader opens a release: its configured
     `resources.release_bytes` and `resources.descriptors_per_load`, and the

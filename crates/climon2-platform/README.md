@@ -309,6 +309,16 @@ link code uses none of them: its callers do, and pass time and randomness in.
   is true for EMFILE and ENFILE. `process::exit_immediately(code) -> !` ends
   the process with `_exit`, running no exit handlers and flushing nothing
   (#312).
+- `descriptor_limit::raise(needed)` raises this process's soft
+  `RLIMIT_NOFILE` to `needed`, or as far as the hard limit and, on macOS,
+  `kern.maxfilesperproc` allow, never lowers it, and logs the outcome; a
+  failure is a warning and nothing more. `descriptor_limit::restore()` (Unix)
+  puts back the soft limit the process had before its first raise. Only the
+  monitor and relay executables raise theirs, never a library. Every program a
+  process starts or becomes inherits its limit, and one that uses `select()`
+  breaks above 1,024, so a process that raised its limit must restore it
+  before it starts or becomes another program. On Windows `raise` does
+  nothing (#1256).
 - `daemon::spawn(Command, configure)` calls `configure(&mut Command, fd: u32)`
   so the caller can append its readiness descriptor argument. It uses exec via
   `Command::pre_exec(setsid)`, inherited pipe, null stdin/stdout, and the caller's
@@ -756,6 +766,11 @@ directory, creating a file in it, a session log, a metadata file and the
 `logs` folder, while it can read an ordinary file beside them. CI's Windows
 jobs create that account; elsewhere the test is skipped with that reason,
 and on CI it fails without the account.
+
+`tests/descriptor_limit.rs` (#1256), each limit read by a program the raising
+process starts: `issue1256_a_raised_limit_is_put_back_for_the_next_program`,
+`issue1256_the_hard_limit_bounds_a_raise`,
+`issue1256_a_limit_high_enough_stays`.
 
 `tests/process.rs`: `issue26_identity_uses_start_time_and_refuses_zero_or_pid_reuse`,
 `issue19_waitpid_preserves_exit_and_real_signal_status`,
