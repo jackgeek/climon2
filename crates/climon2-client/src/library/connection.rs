@@ -124,7 +124,8 @@ struct Driver<'a> {
     /// The Open's start deadline, until its Initial metadata arrives.
     start: Option<Instant>,
     /// Records waiting, in order, for room in the event allowance: one
-    /// daemon record's, split to `chunk_bytes`. Nothing is read meanwhile.
+    /// daemon record's, split to `chunk_bytes`, and the oldest cut to what
+    /// the allowance can hold (#1267). Nothing is read meanwhile.
     parked: VecDeque<Event>,
     /// While records wait: when the connection fails unless one of them
     /// is queued first.
@@ -437,7 +438,7 @@ impl<'a> Driver<'a> {
     /// queued is progress: `delivery_stall_ms` then bounds the wait for
     /// the next one afresh.
     fn unpark(&mut self) {
-        while let Some(event) = self.parked.pop_front() {
+        while let Some(event) = self.oldest() {
             let step = event.restoring();
             let Some(event) = self.shared.offer(event) else {
                 self.stall = None;
@@ -451,6 +452,19 @@ impl<'a> Driver<'a> {
             let stall_ms = Duration::from_millis(self.shared.limits().delivery_stall_ms.into());
             self.stall.get_or_insert_with(|| Instant::now() + stall_ms);
         }
+    }
+
+    /// Takes the oldest waiting record, cut to the largest the event
+    /// allowance can hold beside the requests now outstanding: no answer to
+    /// them is read before it is queued, so a larger one would wait for good
+    /// (#1267). What is cut off waits in its place.
+    fn oldest(&mut self) -> Option<Event> {
+        let event = self.parked.pop_front()?;
+        let parts = event.fitted(self.shared.largest_record());
+        for part in parts.into_iter().rev() {
+            self.parked.push_front(part);
+        }
+        self.parked.pop_front()
     }
 
     /// A queued record's `step` in the restoration under way: a beginning
@@ -570,8 +584,8 @@ impl<'a> Driver<'a> {
     }
 
     /// Every record but a Display or a Clipboard fits
-    /// `metadata_record_bytes`, type byte included; none is truncated into a
-    /// healthy one. A Display is bounded by the daemon's server frames,
+    /// `metadata_record_bytes`, or the less the event allowance can hold
+    /// (#1267), type byte included; none is truncated into a healthy one. A Display is bounded by the daemon's server frames,
     /// which the hello fitted to `wire_frame_bytes`, and delivered in
     /// `chunk_bytes` records (#94). A Clipboard's copy, at most 65,536
     /// bytes, must fit one delivery's `drain_payload_bytes` (#476).
@@ -581,7 +595,7 @@ impl<'a> Driver<'a> {
         let fits = match frame.code() {
             wire::Display::CODE => true,
             wire::Clipboard::CODE => body <= limits.drain_payload_bytes.saturating_add(1),
-            _ => body < limits.metadata_record_bytes.into(),
+            _ => body < self.shared.largest_metadata(),
         };
         require(fits, OVERSIZED)?;
         self.stream.receive(frame)

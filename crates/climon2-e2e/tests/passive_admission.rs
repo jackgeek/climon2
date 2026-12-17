@@ -182,7 +182,7 @@ fn installed_library_admits_only_valid_requests_and_rejections_cost_nothing() {
 /// record (charged with the library's own copy) and `metadata_record_bytes`
 /// each in `event_records` and
 /// `event_bytes`, beside a progress reserve of one, which the outcomes of
-/// submitted work may not use: #99), both are accepted at the limit and a third request is
+/// submitted work may not use: #99, and room for one more record: #1267), both are accepted at the limit and a third request is
 /// `queue_full`. An Open too large for `request_bytes` on its own is
 /// `queue_full`, and its ID is then accepted; one that fills it exactly is
 /// accepted, and a Leave after it is `queue_full`. Shutdown answers each
@@ -199,11 +199,11 @@ fn installed_library_bounds_requests_by_every_queue_limit() {
         ("operations", json!({ "operations": 2 })),
         (
             "event_records",
-            json!({ "event_records": 3, "progress_records": 1 }),
+            json!({ "event_records": 4, "progress_records": 1 }),
         ),
         (
             "event_bytes",
-            json!({ "event_bytes": 2 * reserve + 1, "progress_bytes": 1, "metadata_record_bytes": 1024 }),
+            json!({ "event_bytes": 3 * reserve + 1, "progress_bytes": 1, "metadata_record_bytes": 1024 }),
         ),
     ];
     let unfit = "x".repeat(both as usize);

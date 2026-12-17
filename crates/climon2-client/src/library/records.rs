@@ -594,6 +594,23 @@ impl Event {
         }
     }
 
+    /// The record as records that own at most `largest` bytes each, the
+    /// most the event allowance can hold (#1267): a Display split, and a
+    /// copy that is larger reported as too large.
+    pub(super) fn fitted(self, largest: u64) -> Vec<Self> {
+        if self.payload() <= largest {
+            return vec![self];
+        }
+        match self {
+            Self::Metadata(Metadata::Report(Report::Content(Content::Clipboard(_)))) => {
+                vec![Self::Metadata(Metadata::Report(
+                    wire::Clipboard::TooLarge.into(),
+                ))]
+            }
+            event => event.split(largest as usize),
+        }
+    }
+
     /// What the record takes of the event allowance.
     pub(super) fn load(&self) -> Load {
         Load::record(self.payload())

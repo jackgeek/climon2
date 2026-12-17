@@ -524,6 +524,30 @@ the new size does. For a session on another machine, the relay's refusal is
 handled in the same way. So is the monitor's own limit on unanswered requests,
 `queues.request_records` plus `queues.operations`.
 
+No record waits for room that can never come
+([#1267](https://github.com/jackgeek/climon2/issues/1267)). The checks on the
+file compare `transfer.chunk_bytes` and `payload.metadata_record_bytes` with
+the normal event space, `queues.event_bytes` less `queues.progress_bytes`,
+without the 304 bytes that each record costs. So they accept limits under which
+a full chunk does not fit. The library adapts to such limits. It does not
+refuse them, and the default limits never need it:
+
+- **Display.** The library splits a chunk into smaller records, as large as
+  the room beside the outcomes of the requests then outstanding.
+- **A clipboard copy** cannot be split. One that is larger than that room
+  arrives as too large to offer.
+- **Metadata.** One outcome and one record of `payload.metadata_record_bytes`
+  always fit side by side. Where the allowance outside the progress reserve
+  cannot hold both, the reserve gives way. Where the whole allowance cannot,
+  the library accepts metadata records only up to half of `queues.event_bytes`
+  less 304 bytes. A larger one fails the connection at once with
+  `resource_limit`.
+- **Requests.** A request is accepted only while one such metadata record still
+  fits beside the outcome of every outstanding request.
+
+These rules hold for `relay.limits` as well, since the relay uses the same
+library.
+
 Full/malformed/unsupported submissions are synchronous explicit rejections and
 retain no caller ownership; they create no later outcome. Locally rejected
 [request IDs](../../protocol/TERMS.md#request-id) are not consumed. Accepted requests receive exactly one response

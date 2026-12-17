@@ -331,17 +331,17 @@ fn installed_library_reports_descriptor_exhaustion_explicitly() {
 /// LIM-02 Library (the progress reserve is not room for ordinary work):
 /// each accepted request reserves its outcome in the event allowance less
 /// the progress reserve, never in the reserve. With room for exactly two
-/// outcomes outside a reserve of one record, or of one outcome's bytes,
-/// two Leaves are accepted at the limit and a third is `queue_full`,
-/// though the whole allowance would hold it.
+/// outcomes and one more record (#1267) outside a reserve of one record, or
+/// of one outcome's bytes, two Leaves are accepted at the limit and a third
+/// is `queue_full`, though the whole allowance would hold it.
 #[test]
 fn installed_library_keeps_the_progress_reserve_from_submitted_work() {
     let package = Package::new();
     let root = root(&package);
     let reserve = CHARGE + 1024;
     let cases = [
-        json!({ "event_records": 3, "progress_records": 1 }),
-        json!({ "event_bytes": 3 * reserve, "progress_bytes": reserve,
+        json!({ "event_records": 4, "progress_records": 1 }),
+        json!({ "event_bytes": 4 * reserve, "progress_bytes": reserve,
                 "metadata_record_bytes": 1024 }),
     ];
     let mut steps = Vec::new();
@@ -794,4 +794,57 @@ fn installed_library_keeps_the_room_of_requests_through_repeated_floods() {
     let (_, terminal) = finished(step(&report, finishes[0].1));
     assert_detached(terminal, 1);
     assert_all_released(&report["ledger"]);
+}
+
+/// LIM-02 Library and Fault (the largest record always fits, #1267): at
+/// limits `config.toml` accepts where a chunk or a metadata record is as
+/// large as the whole event allowance outside the progress reserve, so
+/// nothing is left for the 304 bytes a record costs, or where the reserve
+/// leaves one record. The Open and an Input
+/// are accepted. A Display of `chunk_bytes` that arrives before the Input's
+/// answer is delivered whole, in as many records as the room beside that
+/// answer needs, and so is one after it, with nothing else reserved. The
+/// connection never stalls.
+#[test]
+fn installed_library_delivers_the_largest_chunk_at_the_tightest_limits() {
+    // Beside the answer, 304 and 16,384 bytes, there is room for a record
+    // of 48,544 bytes in 65,536, and then for one of 65,232.
+    let chunk = json!({ "event_bytes": 131_072, "progress_bytes": 65_536 });
+    let chunks = [(b'x', 48_544), (b'x', 16_992), (b'y', 65_232), (b'y', 304)];
+    // Two records of 304 and 16,080 bytes share the whole allowance.
+    let metadata = json!({ "event_bytes": 32_768, "progress_bytes": 16_384,
+                           "chunk_bytes": 16_384 });
+    let halves = [(b'x', 16_080), (b'x', 304), (b'y', 16_384)];
+    // The answer and one Display share both records.
+    let records = json!({ "event_records": 2, "progress_records": 1 });
+    let whole = [(b'x', 65_536), (b'y', 65_536)];
+    let package = Package::new();
+    for (limits, length, expected) in [
+        (chunk, 65_536, chunks.as_slice()),
+        (metadata, 16_384, &halves),
+        (records, 65_536, &whole),
+    ] {
+        let accepted = json!({ "kind": "input_accepted", "accepted_bytes": 1 });
+        let peer = attached_peer(json!({ "input": [
+            filled(b'x', length),
+            answered("input", "ok", accepted, Value::Null),
+            filled(b'y', length),
+        ] }));
+        let every = json!({ "tag": DISPLAY, "count": expected.len() });
+        let then = [
+            json!({ "do": "submit", "request": input(2, 1, CURRENT, "6b") }),
+            json!({ "do": "drain", "until": every, "as": "drained" }),
+            json!({ "do": "shutdown" }),
+        ];
+        let mut plan = Plan::new();
+        plan.add("a", attached("a", peer, json!({ "limits": limits }), &then));
+        let steps = plan.steps.clone();
+        let (report, finishes) = plan.run(&package);
+        let records = drained(&report, &steps, "drained");
+        assert_eq!(filling(&records), expected);
+        assert_response(answer(&records, 2), 1, 2, OK);
+        let (_, terminal) = finished(step(&report, finishes[0].1));
+        assert_detached(terminal, 1);
+        assert_all_released(&report["ledger"]);
+    }
 }
