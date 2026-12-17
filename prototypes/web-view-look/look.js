@@ -281,10 +281,12 @@ function closeConfirm(){['back2','conf'].forEach(i=>{const e=el(i);if(e)e.remove
 
 // ---------------------------------------------------------------- annotations: a drawer (wide), a sheet (phone)
 function annForm(i){const s=S[i];
-  return `<div class="annf"><label>Name</label><div class="f"><input data-ann="name" data-i="${i}" maxlength="64" value="${esc(s.name)}" style="width:100%" autocomplete="off" autocapitalize="off" spellcheck="false"></div><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button>
-   <label>Colour</label><div class="f swt">${COLOURS.map(c=>`<button data-act="ann.colour" data-c="${c}" data-i="${i}" title="${c||'none'}" class="${c==s.colour?'on':''}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':ic('none',16)}</button>`).join('')}</div><span class="dim" style="padding-top:4px">${s.colour||'none'}</span>
-   <label>Note</label><div class="f" style="height:100%"><textarea data-ann="note" data-i="${i}" style="width:100%" autocomplete="off" spellcheck="false">${esc(st.annDraft&&st.annDraft.i==i&&st.annDraft.note!=null?st.annDraft.note:s.note)}</textarea></div><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div>
-   <div class="mline">${esc(st.annMsg)}</div>`}
+  // owner, 2026-12-17: the name and the colour are in one column and the note fills the rest; a caption is above each field,
+  // with Revert at its right while the field has the focus; the message line takes room only while it has a message
+  return `<div class="annf"><div class="acol">
+     <div class="fld"><div class="cap"><label>Name</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><input data-ann="name" data-i="${i}" maxlength="64" value="${esc(s.name)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
+     <div class="fld"><div class="cap"><label>Colour</label><span>${s.colour||'none'}</span></div><div class="f swt">${COLOURS.map(c=>`<button data-act="ann.colour" data-c="${c}" data-i="${i}" title="${c||'none'}" class="${c==s.colour?'on':''} ${c?'':'no'}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':ic('none',16)}</button>`).join('')}</div></div></div>
+     <div class="fld note"><div class="cap"><label>Note</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><textarea data-ann="note" data-i="${i}" autocomplete="off" spellcheck="false">${esc(st.annDraft&&st.annDraft.i==i&&st.annDraft.note!=null?st.annDraft.note:s.note)}</textarea></div><div class="mline">${esc(st.annMsg)}</div></div></div>`}
 function openAnn(i){st.annMsg='';if(isWide()){st.ann={i};drawDrawer();render();const f=drawer.querySelector('input');if(f)f.focus()}else openOv('ann',{i})}
 function drawDrawer(){if(!st.ann){drawer.className='';drawer.innerHTML='';return}const s=S[st.ann.i];drawer.className='open';drawer.style.setProperty('--sc',colVar(s.colour));
   drawer.innerHTML=`<div class="grip" title="Drag to change the height"></div><div class="annh"><span class="dim">annotations</span><span style="color:${labVar(s.colour)};font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${labelHtml(s)}</span><button class="x" data-act="ann.close" title="Close (Esc)">${ic('dismiss',16)}</button></div>${annForm(st.ann.i)}`}
@@ -370,7 +372,7 @@ const ACT={
    if(st.ov.kind=='links'&&o.form=='wait')return;if(st.ov.kind=='pair')return;closeOv()},
  'ann.close':()=>closeDrawer(),
  'ann.colour':d=>{if(lost()){st.annMsg='Not connected: a colour cannot be chosen';}else{S[+d.i].colour=d.c;st.annMsg=''}if(st.ann)drawDrawer();else drawOv();render()},
- 'ann.revert':(d,b)=>{const f=b.previousElementSibling.querySelector('input,textarea');f.value=S[+f.dataset.i][f.dataset.ann];st.annDraft=null;st.annMsg='';f.focus()},
+ 'ann.revert':(d,b)=>{const f=b.closest('.fld').querySelector('input,textarea');f.value=S[+f.dataset.i][f.dataset.ann];st.annDraft=null;st.annMsg='';f.focus()},
  'comp.cancel':()=>closeOv(),
  'comp.insert':()=>{const v=st.draft||'';st.draft='';closeOv();if(v)sendBytes(v.replace(/\n/g,'\r'))},
  'copy.rect':()=>ovEl&&ovEl._demo&&ovEl._demo(),
