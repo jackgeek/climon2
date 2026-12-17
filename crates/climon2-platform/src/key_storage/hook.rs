@@ -1,6 +1,8 @@
 //! Test hooks, compiled only with `test-hooks`, which release builds never
-//! enable (ADR 0004), for the key store's retry. Only Windows retries
-//! (`retry.rs`), so only its key store reads them. The hooks themselves are
+//! enable (ADR 0004), for the key store's retry, which is also that of every
+//! file read or replaced through `crate::patience` (#1259): what is said here
+//! of a key file holds for those. Only Windows retries (`retry.rs`), so only
+//! it reads them. The hooks themselves are
 //! the same on every platform, and every platform's tests prove them.
 //!
 //! **The limit** ([`limit`]). On a busy machine a scanner can hold a key file

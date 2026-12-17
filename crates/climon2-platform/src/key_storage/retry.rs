@@ -122,6 +122,55 @@ fn held(error: &io::Error) -> bool {
         .is_some_and(|code| holders.contains(&code))
 }
 
+/// [`Patience::attempt`](crate::patience::Patience::attempt) on Windows:
+/// [`within`], on the clock and the limit the key store uses.
+pub(crate) fn shared<T>(
+    path: &Path,
+    spent: &mut Duration,
+    attempt: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    within(&mut Real(path), spent, attempt)
+}
+
+/// Runs `attempt` until it goes through, fails for a reason a holder does
+/// not explain, or the limit has passed, less the `spent` part of it, which
+/// grows by the time this takes.
+fn within<T>(
+    waiting: &mut impl Waiting,
+    spent: &mut Duration,
+    attempt: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    let started = waiting.now();
+    let mut left = Left {
+        waiting,
+        spent: *spent,
+    };
+    let outcome = retry(&mut left, held, attempt);
+    let took = left.now().saturating_sub(started);
+    *spent = spent.saturating_add(took);
+    outcome
+}
+
+/// What is left of a limit once `spent` of it has gone.
+struct Left<'a, W> {
+    waiting: &'a mut W,
+    spent: Duration,
+}
+
+impl<W: Waiting> Waiting for Left<'_, W> {
+    fn now(&self) -> Duration {
+        self.waiting.now()
+    }
+
+    fn pause(&mut self, rest: Duration) {
+        self.waiting.pause(rest);
+    }
+
+    fn limit(&self) -> Duration {
+        self.waiting.limit().saturating_sub(self.spent)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +400,43 @@ mod tests {
         real.pause(RETRY_EVERY);
         let now = real.now();
         assert!(before + MILLISECOND < now && now <= crate::clock::monotonic());
+    }
+
+    /// #1259: several files share one second. What one is waited for is
+    /// gone for the next, and a file refused once the second has gone fails
+    /// at once; one that is not refused is still read.
+    #[test]
+    fn several_files_share_one_second() {
+        let mut clock = Moved::new();
+        let mut spent = Duration::ZERO;
+        let mut tries = 0;
+        let read = within(&mut clock, &mut spent, || {
+            tries += 1;
+            if tries <= 40 { refuse() } else { Ok(()) }
+        });
+        assert!(read.is_ok());
+        assert_eq!(spent, 40 * RETRY_EVERY);
+        let refused = within(&mut clock, &mut spent, refuse);
+        assert_eq!(refused.unwrap_err().raw_os_error(), Some(ACCESS_DENIED));
+        assert_eq!((spent, clock.passed()), (RETRY_FOR, RETRY_FOR));
+        assert!(within(&mut clock, &mut spent, refuse).is_err());
+        assert!(within(&mut clock, &mut spent, || Ok(())).is_ok());
+        assert_eq!((spent, clock.passed()), (RETRY_FOR, RETRY_FOR));
+    }
+
+    /// #1259: what is not a key file waits on the key store's clock.
+    #[test]
+    fn a_shared_retry_runs_on_the_key_stores_clock() {
+        hook::stand_still(|_| 400 * MILLISECOND);
+        let mut spent = Duration::ZERO;
+        assert!(shared(Path::new("file"), &mut spent, refuse).is_err());
+        assert_eq!(spent, Duration::from_millis(1200));
+        assert_eq!(hook::now(), Some(spent));
+        let mut seen = None;
+        let read = shared(Path::new("file"), &mut spent, || {
+            seen = hook::now();
+            Ok("read")
+        });
+        assert_eq!((read.unwrap(), seen), ("read", hook::now()));
     }
 }

@@ -27,7 +27,7 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
 - **Arguments.** One flag, `--listen <ip>:<port>`, which may be repeated,
   parsed by `climon2_core::relay`. The flags override the addresses the
   home's last relay listened on (`links/relay.listen`, written once every
-  address is bound); with neither, the relay listens on `127.0.0.1:7222`. A listen
+  address is bound, and waited for as a key file is, #1259); with neither, the relay listens on `127.0.0.1:7222`. A listen
   value is an IP literal and a port; a host name or a missing port is a usage
   error. Port 0 lets the system pick, and the screen shows the port bound.
 - **Start.** In order, before the terminal changes: a usage error exits 2

@@ -28,6 +28,7 @@ pub mod native_path;
 pub mod notifier;
 pub mod origin;
 pub mod owner;
+pub mod patience;
 pub mod peer;
 pub mod presentation;
 pub mod private;

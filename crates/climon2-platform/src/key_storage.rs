@@ -216,7 +216,7 @@ pub mod hook;
 
 #[cfg(any(windows, test))]
 #[path = "key_storage/retry.rs"]
-mod retry;
+pub(crate) mod retry;
 
 #[cfg(unix)]
 #[path = "key_storage/unix.rs"]
