@@ -193,6 +193,7 @@ mod tests {
     use climon2_link::{
         HubClose, Introduction, Revisions, StreamEnded, StreamOpened, StreamRefused, client::Error,
     };
+    use std::num::NonZeroU32;
 
     struct Taking(bool);
 
@@ -218,6 +219,7 @@ mod tests {
         RelayStream::Opened(StreamOpened {
             capabilities: Vec::new(),
             controlled: false,
+            largest_input: NonZeroU32::MAX,
         })
     }
 

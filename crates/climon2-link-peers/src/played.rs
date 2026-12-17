@@ -11,7 +11,7 @@ use climon2_link::{
     StreamOpened, StreamRefused,
     client::{self, Answer, Arguments, Data, Event, Response},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 /// What a hostile relay calls itself: a title, a screen clear and a line
 /// break.
@@ -180,6 +180,7 @@ pub fn answering(played: BTreeMap<[u8; 16], Played>) -> crate::hostile::Answer {
                     vec![RelayStream::Opened(StreamOpened {
                         capabilities: vec!["status-v1".into()],
                         controlled: false,
+                        largest_input: NonZeroU32::MAX,
                     })]
                 }
                 Played::Refused => vec![RelayStream::Refused(StreamRefused {

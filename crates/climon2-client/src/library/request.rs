@@ -21,7 +21,7 @@ use std::{mem, num::NonZeroU32, slice};
 
 /// What an accepted request costs the request queue: the request and every
 /// buffer it names, as submitted.
-const REQUEST: u64 = mem::size_of::<native::Request>() as u64;
+const REQUEST: u64 = native::REQUEST_COST;
 const TOKEN: u64 = mem::size_of::<Bytes>() as u64;
 
 /// One validated request.

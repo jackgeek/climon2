@@ -8,6 +8,7 @@ use crate::layout::{self, Field, Reader, layout, tagged};
 use crate::record::{HubClose, RelayClose};
 use crate::rules::{Rules, Verdict};
 use crate::unit::CONTROL;
+use std::num::NonZeroU32;
 
 /// A session's ID on the relay's machine.
 pub type SessionId = [u8; 16];
@@ -97,13 +98,15 @@ impl Field for OpenStream {
 
 layout! {
     /// The client started: the capability list of its library's
-    /// description, unchanged, and whether the relay found the session
-    /// with a controller (#505).
+    /// description, unchanged, whether the relay found the session with a
+    /// controller (#505), and the largest Input it accepts (#1281).
     pub struct StreamOpened {
         pub capabilities: Vec<String>,
         /// The relay's latest discovery found the session with a
         /// controller, or could not tell.
         pub controlled: bool,
+        /// The most bytes the client accepts in one Input.
+        pub largest_input: NonZeroU32,
     }
 }
 

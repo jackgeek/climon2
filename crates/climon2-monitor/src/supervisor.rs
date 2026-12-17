@@ -1095,13 +1095,29 @@ impl State {
         }
     }
 
+    /// The most bytes `id`'s client can accept in one Input (#1281): what
+    /// the monitor's own limits allow and, of a remote client, what its
+    /// relay says its limits allow.
+    fn chunk(&self, id: &SessionAt) -> usize {
+        let own = self.context.limits.largest_input();
+        let phase = self.instances.get(id).map(|instance| &instance.phase);
+        let chunk = match phase {
+            Some(Phase::Open(Live {
+                client: Client::Remote(remote),
+                ..
+            })) => own.min(remote.largest_input()),
+            _ => own,
+        };
+        chunk.get() as usize
+    }
+
     /// Submits `request` through an open client's input [`Stream`]: input
-    /// in chunks of at most `chunk_bytes`, in order, and a paste's parts
+    /// in chunks the client can accept, in order, and a paste's parts
     /// between the application's markers. The first refusal is answered at
     /// once with why, carrying every byte not submitted, and nothing after
     /// it is submitted.
     fn submit(&mut self, id: &SessionAt, request: Request) {
-        let chunk = self.context.limits.chunk_bytes as usize;
+        let chunk = self.chunk(id);
         let mut stream = self.stream(id);
         let refused = stream.submit(request, chunk, &mut |request| self.submit_one(id, request));
         self.restore(id, stream);
@@ -1116,7 +1132,7 @@ impl State {
     /// After an answer the library may have room for what a truncated paste
     /// owes its application.
     fn settle(&mut self, id: &SessionAt) {
-        let chunk = self.context.limits.chunk_bytes as usize;
+        let chunk = self.chunk(id);
         let mut stream = self.stream(id);
         let _ = stream.settle(chunk, &mut |request| self.submit_one(id, request));
         self.restore(id, stream);
@@ -4594,6 +4610,56 @@ mod tests {
                 (native::INPUT, 6, words(b"k")),
             ]
         );
+    }
+
+    /// COM-04 (#1281): where `request_bytes` has no room for a chunk of
+    /// `chunk_bytes` beside the 64 bytes a request costs, typing and a paste
+    /// with its markers go in chunks that fit with it.
+    #[test]
+    fn input_and_a_pastes_markers_go_in_chunks_that_fit_with_their_cost() {
+        let id = session(9, 2);
+        let mut limits = climon2_core::config::Limits::default().library();
+        limits.chunk_bytes = 67;
+        limits.request_bytes = 67;
+        let Supervised {
+            mut supervisor,
+            directory: _home,
+            ..
+        } = limited(1, 20_000, fake_library(), limits);
+        supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
+        assert_eq!(
+            next(&supervisor),
+            (id.clone(), ClientEvent::Opened { status: false })
+        );
+        let held = Authority {
+            generation: 1,
+            period: 5,
+            restoration: 6,
+        };
+        supervisor.request(&id, Asked::Input(held, b"typed".to_vec()));
+        let paste = crate::terminal::Paste {
+            bracketed: true,
+            starts: true,
+            bytes: b"paste".to_vec(),
+            ends: true,
+        };
+        supervisor.request(&id, Asked::Paste(held, paste));
+        let chunks = [
+            &b"typ"[..],
+            b"ed",
+            b"\x1b[2",
+            b"00~",
+            b"pas",
+            b"te",
+            b"\x1b[2",
+            b"01~",
+        ];
+        for chunk in chunks {
+            let input = Asked::Input(held, chunk.to_vec());
+            let answered = presented(Presentation::Answered(input, Ok(())));
+            assert_eq!(next(&supervisor), (id.clone(), answered));
+        }
+        supervisor.stop();
     }
 
     /// Spec #73 exit (#109, owner decision): stopping first waits until every

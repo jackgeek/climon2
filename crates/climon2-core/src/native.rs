@@ -9,12 +9,13 @@
 //! test compares them with the header on every declared native target: x86-64
 //! GNU/Linux and both macOS architectures.
 //!
-//! These are plain data declarations: nothing here dereferences a pointer or
-//! validates a record.
+//! These are plain data declarations, and what the interface says a request
+//! costs: nothing here dereferences a pointer or validates a record.
 
 use std::{
     ffi::CStr,
     marker::{PhantomData, PhantomPinned},
+    num::NonZeroU32,
 };
 
 /// Name of the frozen bootstrap symbol every client library exports.
@@ -407,6 +408,18 @@ pub struct Limits {
     pub reserved: u32,
 }
 
+impl Limits {
+    /// The most bytes of one Input that a client with these limits can
+    /// ever accept: at most `chunk_bytes`, which with [`REQUEST_COST`] fit
+    /// `request_bytes` (#1281). Where not even one byte fits, one: the
+    /// library refuses it, and says why.
+    pub fn largest_input(&self) -> NonZeroU32 {
+        let room = self.request_bytes.saturating_sub(REQUEST_COST);
+        let bytes = room.min(self.chunk_bytes.into()) as u32;
+        NonZeroU32::new(bytes).unwrap_or(NonZeroU32::MIN)
+    }
+}
+
 /// Bounded resource requirements a release embeds in its description.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -510,6 +523,11 @@ pub struct Request {
     pub request_id: u64,
     pub args: RequestArgs,
 }
+
+/// What a request costs `request_bytes` beside the bytes it carries. The
+/// interface states it as `sizeof(cm1_request)`, whose layout is frozen, so
+/// it holds for the client library of every release.
+pub const REQUEST_COST: u64 = size_of::<Request>() as u64;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -775,4 +793,37 @@ pub struct Description {
     pub capabilities: Tokens,
     pub requirements: Requirements,
     pub functions: Interface,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1281: the largest Input is `chunk_bytes` while the 64 bytes a
+    /// request costs fit `request_bytes` beside it, as at the defaults, and
+    /// otherwise what is left of `request_bytes`; never none.
+    #[test]
+    fn the_largest_input_fits_the_request_queue_with_its_cost() {
+        let defaults = crate::config::Limits::default().library();
+        assert_eq!(defaults.largest_input().get(), 65_536);
+        for (request_bytes, chunk_bytes, largest) in [
+            (1088, 1024, 1024),
+            (1087, 1024, 1023),
+            (1024, 1024, 960),
+            (66, 1024, 2),
+            (65, 1024, 1),
+            (64, 1024, 1),
+            (1, 1, 1),
+            (u64::MAX, u32::MAX, u32::MAX),
+            (u64::from(u32::MAX) + 65, 8, 8),
+        ] {
+            let limits = Limits {
+                request_bytes,
+                chunk_bytes,
+                ..defaults
+            };
+            let found = limits.largest_input().get();
+            assert_eq!(found, largest, "{request_bytes} and {chunk_bytes}");
+        }
+    }
 }

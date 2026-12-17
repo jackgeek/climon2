@@ -6234,6 +6234,52 @@ fn a_paste_refused_partway_is_truncated_and_its_application_gets_the_end_marker(
     package.assert_clean();
 }
 
+/// COM-04 (Monitor, Fault; #1281): at limits `config.toml` accepts where a
+/// chunk is as large as the whole request queue, which leaves no room for
+/// the 64 bytes a request costs, a paste of a full chunk is cut into chunks
+/// that fit with their cost. The application receives the first, 960 bytes;
+/// the 64 bytes left follow only if the library has taken the first by
+/// then, and the session stays open to typing.
+#[test]
+fn a_paste_of_a_chunk_as_large_as_the_request_queue_is_cut_to_fit() {
+    let package = Package::new();
+    without_first_run_toast(&package);
+    limits_config(
+        &package,
+        json!({"transfer": {"chunk_bytes": 1024}, "queues": {"request_bytes": 1024}}),
+    );
+    kept(&package, &watched("Full"), "finish");
+    let mut terminal = outer(&package, "c2 monitor");
+    ready_at(&mut terminal, "Full", RUNNING, "29 120");
+    // Once the session has this, no earlier request is queued.
+    terminal.send("k").unwrap();
+    received_by(&package, "Full", b"k");
+    ready_at(&mut terminal, "Full", RUNNING, "29 120");
+    let monitor = monitor_process(&package).0;
+    let pasted: Vec<u8> = (b'a'..=b'z').cycle().take(1024).collect();
+    let paste = [b"\x1b[200~", &pasted[..], b"\x1b[201~"].concat();
+    read_alone(&mut terminal, monitor, &paste);
+    let path = package.isolation.home().join("Full.got");
+    give_up::wait_for("the paste's first chunk", || {
+        fs::read(&path).ok().filter(|got| got.len() > 960)
+    });
+    terminal.send("Z").unwrap();
+    let got = give_up::wait_for("the Z typed after the paste", || {
+        fs::read(&path).ok().filter(|got| got.ends_with(b"Z"))
+    });
+    let whole = [b"k", &pasted[..], b"Z"].concat();
+    let first = [b"k", &pasted[..960], b"Z"].concat();
+    assert!(
+        got == whole || got == first,
+        "{:?}",
+        got.escape_ascii().to_string()
+    );
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
+    finish_sessions(&package, "finish");
+    package.assert_clean();
+}
+
 /// INP-04 (Monitor, Fault): a target change in the middle of a paste or a
 /// pending prefix. Another client's takeover revokes the monitor in the
 /// middle of a bracketed paste: the daemon ends the paste for the

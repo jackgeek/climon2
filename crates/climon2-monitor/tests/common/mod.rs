@@ -33,6 +33,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     net::SocketAddr,
+    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -137,6 +138,9 @@ pub enum Streams {
     /// Plays as [`Streams::PLAY`] does, selecting application focus
     /// (`focus-v1`) too.
     Focusing,
+    /// Plays as [`Streams::PLAY`] does, its clients accepting at most four
+    /// bytes in one Input (#1281).
+    Narrow,
     /// Plays as [`Streams::PLAY`] does, selecting `annotations-v1` too, but
     /// never answers Set annotations: its link is lost first.
     Annotating,
@@ -481,6 +485,15 @@ fn answers(
             answered.iter_mut().for_each(select);
             answered
         }
+        (Streams::Narrow, _) => {
+            let mut answered = answers(Streams::PLAY, record, generations);
+            for answer in &mut answered {
+                if let RelayStream::Opened(opened) = answer {
+                    opened.largest_input = NonZeroU32::new(4).unwrap();
+                }
+            }
+            answered
+        }
         (Streams::Refuse(cause), HubStream::Open(_)) => vec![RelayStream::Refused(StreamRefused {
             cause,
             error: client::Error {
@@ -494,6 +507,7 @@ fn answers(
             vec![RelayStream::Opened(StreamOpened {
                 capabilities: vec!["status-v1".into()],
                 controlled,
+                largest_input: NonZeroU32::MAX,
             })]
         }
         (Streams::Play { .. }, HubStream::Request(request)) => {

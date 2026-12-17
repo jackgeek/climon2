@@ -156,18 +156,18 @@ fn str_03_the_relays_stream_records_have_their_published_layouts() {
 }
 
 /// Stream opened says whether the relay found the session with a
-/// controller (#505): its page's example, and the same with one, both
-/// ways.
+/// controller (#505), and then the largest Input its client accepts
+/// (#1281): its page's example, and the same with a controller, both ways.
 #[test]
 fn str_03_stream_opened_says_whether_the_session_had_a_controller() {
     let examples = [
         (
             false,
-            hex("21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d 76 31 00"),
+            hex("21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d 76 31 00 00 01 00 00"),
         ),
         (
             true,
-            hex("21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d 76 31 01"),
+            hex("21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d 76 31 01 00 01 00 00"),
         ),
     ];
     for (controlled, bytes) in examples {
@@ -323,9 +323,14 @@ fn a_value_that_breaks_a_layout_ends_the_link() {
 
     for controlled in [2_u8, 0xff] {
         let mut opened = samples::stream_opened_record();
-        *opened.last_mut().expect("a byte") = controlled;
+        let flag = opened.len() - 5;
+        opened[flag] = controlled;
         assert!(hub_refused_on_answer(&opened), "controlled {controlled}");
     }
+    let mut opened = samples::stream_opened_record();
+    let largest = opened.len() - 4;
+    opened[largest..].fill(0);
+    assert!(hub_refused_on_answer(&opened), "a largest Input of 0");
 
     let counted = hex("49 00 00 00 00 00 00 00 09 ff ff ff ff 00 00 00 01 61");
     assert!(
