@@ -118,7 +118,7 @@ fn overlay(recovery: &Recovery) -> String {
 /// How the monitor draws its chrome (chrome.md): `on` draws the status
 /// drawer, off the status bar, and `hidden` hides every drawer, giving the
 /// session the whole host.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Chrome {
     pub(crate) on: bool,
     pub(crate) hidden: bool,
@@ -296,10 +296,8 @@ impl Screen {
             palette_hint: None,
             takeover: None,
             size,
-            chrome: Chrome {
-                on: true,
-                hidden: false,
-            },
+            // The saved preferences give it at once ([`Screen::chrome`]).
+            chrome: Chrome::default(),
             sessions: None,
             items: None,
             spots: Vec::new(),
@@ -315,14 +313,16 @@ impl Screen {
             clear: Vec::new(),
             toasted: None,
             unplaced: false,
-            status_slide: slide::Extent::rest(0),
-            drawer_slide: slide::Extent::rest(0),
+            // `retarget` sets where each rests.
+            status_slide: slide::Extent::rest(u16::default()),
+            drawer_slide: slide::Extent::rest(u16::default()),
             slide_time: std::time::Duration::ZERO,
             edited: None,
             text_fades: (std::time::Duration::ZERO, std::time::Duration::ZERO),
             covering: covering::Covering::default(),
             growing: growing::Growing::default(),
-            overran: false,
+            // No change can be under way yet.
+            overran: bool::default(),
         };
         screen.retarget(None);
         screen.rehint(keymap);
@@ -459,7 +459,7 @@ impl Screen {
     /// not `large`, which covers the session without taking any (#858).
     pub(crate) fn drawer(&self, (shown, large): (u16, bool)) -> Option<crate::drawer::Place> {
         let below = self.overlay();
-        let placed = large || self.left() > 0;
+        let placed = large || self.left() != 0;
         (placed && self.desire().is_some()).then_some(crate::drawer::Place {
             area: Rect {
                 width: shown.min(below.width),
@@ -768,6 +768,38 @@ mod tests {
             assert_eq!(desire(4, 30, chrome), None);
             assert_eq!(desire(120, 3, chrome), None);
             assert_eq!(desire(0, 0, chrome), None);
+        }
+    }
+
+    /// DRW-01 and TRM-03 (pure supplement, #857): the open small sessions
+    /// drawer lies left of the session's area, the two filling every column
+    /// below the status drawer or bar; shut, hidden or with no room for it
+    /// on a narrow host, it lies nowhere and the session has every column.
+    /// On a host too small for a session even the large drawer lies
+    /// nowhere.
+    #[test]
+    fn drw_01_the_small_drawer_and_the_session_share_the_hosts_columns() {
+        let small = Some(climon2_core::config::tui::Width::Cells(12));
+        let placed = |(cols, rows), chrome, width, shown| {
+            let mut screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
+            screen.chrome(chrome);
+            screen.sessions(width);
+            let drawer = screen.drawer(shown).map(|place| place.area);
+            (drawer, screen.session_area())
+        };
+        let host = (60, 12);
+        let beside = (Some(Rect::new(0, 3, 12, 9)), Rect::new(12, 3, 48, 9));
+        assert_eq!(placed(host, ON, small, (12, false)), beside);
+        let alone = (None, Rect::new(0, 3, 60, 9));
+        assert_eq!(placed(host, ON, None, (12, false)), alone);
+        let whole = (None, Rect::new(0, 0, 60, 12));
+        assert_eq!(placed(host, HIDDEN, small, (12, false)), whole);
+        let narrow = (None, Rect::new(0, 3, 17, 9));
+        assert_eq!(placed((17, 12), ON, small, (12, false)), narrow);
+        let large = (Some(Rect::new(0, 3, 60, 9)), Rect::new(0, 3, 60, 9));
+        assert_eq!(placed(host, ON, None, (60, true)), large);
+        for size in [(60, 3), (4, 12)] {
+            assert_eq!(placed(size, ON, None, (60, true)).0, None, "{size:?}");
         }
     }
 
