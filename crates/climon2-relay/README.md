@@ -113,7 +113,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   never moves a connection's link. On a clock that stands still the log
   says `test hook: link kept at N ms, last heard at H ms`, once for each
   reading and H, after a link's step at that reading left the link
-  established, H being when the link last heard a unit (#807). The file's forms
+  established, H being when the link last heard a unit (#807), and
+  `test hook: long timers kept at N ms` once the relay has looked at the
+  minute and the day at that reading and written what was due. The file's forms
   are `climon2-platform`'s `hook_clock.rs`.
 - **Boxes.** Pair, forget and stop open as boxes over the upper panes
   (`dashboard.rs` decides what each key does, `boxes.rs` draws them). The

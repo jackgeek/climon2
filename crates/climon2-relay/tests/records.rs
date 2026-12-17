@@ -2,15 +2,16 @@
 //! layer: its events pane and its general log (LOG-02 to LOG-05, LOG-07),
 //! driven through a real terminal, with stand-in hub monitors made from the
 //! link code. Expectations come from the records resolution (#479, R1-R18)
-//! and the relay interface resolution (#408). A test build's relay moves
-//! its long timers on by what the file `CLIMON2_RELAY_CLOCK` names holds,
-//! so the minute and the day are waited out at once.
+//! and the relay interface resolution (#408). A test build's relay runs its
+//! long timers on the clock of the file `CLIMON2_RELAY_CLOCK` names. The
+//! tests of the minute and the day stop that clock and move it, so no real
+//! time passes on it, however slow the machine is (#1237).
 
 use climon2_link::{
     Hello, HubClose, HubEnd, Introduction, Link, Next, PairingRun, Pin, PublicKey, Revisions,
     StaticKey,
 };
-use climon2_test_term::{Isolation, Terminal};
+use climon2_test_term::{Isolation, Terminal, hook_clock::StillClock};
 use std::{
     fs,
     net::{SocketAddr, TcpStream},
@@ -283,14 +284,21 @@ fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
     home.assert_clean();
 }
 
-/// The file a test build's relay moves its long timers on by.
-fn clock_file(home: &Isolation) -> PathBuf {
-    home.home().join("relay-clock")
+/// [`start`] with 24 rows and no more environment, the relay's clock
+/// standing still from its first reading.
+fn start_stopped(home: &Isolation) -> (Terminal, StillClock) {
+    let clock = StillClock::stopped(home.home().join("relay-clock"));
+    let file = clock.file().to_str().unwrap();
+    let terminal = start(home, 24, &[("CLIMON2_RELAY_CLOCK", file)]);
+    (terminal, clock)
 }
 
-/// Moves the relay's long timers on to `millis` after the real time.
-fn move_clock(home: &Isolation, millis: u64) {
-    fs::write(clock_file(home), millis.to_string()).unwrap();
+/// Moves the relay's `clock` to `millis` after its start, waits until the
+/// relay has written every record due then, and gives its logs.
+fn logged_at(home: &Isolation, clock: &StillClock, millis: u64) -> String {
+    clock.set(millis);
+    let kept = format!("test hook: long timers kept at {millis} ms ");
+    until_logged(home, &kept, 1)
 }
 
 /// LOG-04 (R8): connections that fail before authentication are counted:
@@ -299,19 +307,18 @@ fn move_clock(home: &Isolation, millis: u64) {
 #[test]
 fn log_04_unauthenticated_connections_are_counted_not_recorded() {
     let home = Isolation::new();
-    let clock = clock_file(&home);
-    let mut terminal = start(
-        &home,
-        24,
-        &[("CLIMON2_RELAY_CLOCK", clock.to_str().unwrap())],
-    );
+    let (mut terminal, clock) = start_stopped(&home);
     let address = listening(&mut terminal);
     let failed = "relay connection failed before authentication";
-    for _ in 0..20 {
+    let summed = "relay connections failed before authentication connections=";
+    // The first failure is summed up at once; the 19 after it wait for the
+    // minute, which starts with that summary.
+    drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+    until_logged(&home, summed, 1);
+    for _ in 1..20 {
         drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
     }
     let log = until_logged(&home, failed, 20);
-    let summed = "relay connections failed before authentication connections=";
     let individual: Vec<_> = log.lines().filter(|line| line.contains(failed)).collect();
     assert!(
         individual.iter().all(|line| line.contains(" DEBUG ")),
@@ -324,15 +331,10 @@ fn log_04_unauthenticated_connections_are_counted_not_recorded() {
             .map(|count| count.trim().parse().unwrap())
             .collect()
     };
-    thread::sleep(Duration::from_millis(500));
-    let first = summaries(&logged(&home));
-    assert_eq!(first.len(), 1, "at most one a minute: {log}");
-    assert!(first[0] >= 1, "{log}");
-
-    move_clock(&home, 60_000);
-    let log = until_logged(&home, summed, 2);
-    let both = summaries(&log);
-    assert_eq!(both.iter().sum::<u64>(), 20, "{log}");
+    let log = logged_at(&home, &clock, 59_999);
+    assert_eq!(summaries(&log), [1], "at most one a minute: {log}");
+    let log = logged_at(&home, &clock, 60_000);
+    assert_eq!(summaries(&log), [1, 19], "{log}");
     assert!(!terminal.screen().contains("authentication"), "screen");
     stop(&mut terminal);
     home.assert_clean();
@@ -346,12 +348,7 @@ fn log_04_unauthenticated_connections_are_counted_not_recorded() {
 #[test]
 fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
     let home = Isolation::new();
-    let clock = clock_file(&home);
-    let mut terminal = start(
-        &home,
-        24,
-        &[("CLIMON2_RELAY_CLOCK", clock.to_str().unwrap())],
-    );
+    let (mut terminal, clock) = start_stopped(&home);
     let address = listening(&mut terminal);
     let log = until_logged(&home, "relay started", 1);
     let started = log
@@ -379,17 +376,16 @@ fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
         1,
     );
 
-    move_clock(&home, 24 * 3600 * 1000 - 5_000);
-    thread::sleep(Duration::from_millis(500));
-    assert!(!logged(&home).contains("still running"), "not yet");
-    move_clock(&home, 24 * 3600 * 1000);
-    let log = until_logged(&home, "relay still running", 1);
+    let log = logged_at(&home, &clock, 24 * 3600 * 1000 - 1);
+    assert!(!log.contains("still running"), "not yet: {log}");
+    let log = logged_at(&home, &clock, 24 * 3600 * 1000);
+    assert_eq!(log.matches("relay still running").count(), 1, "{log}");
     let daily = log
         .lines()
         .find(|line| line.contains("still running"))
         .unwrap();
     assert!(daily.contains(" INFO "), "{daily}");
-    assert!(daily.contains("uptime_seconds=86"), "{daily}");
+    assert!(daily.contains("uptime_seconds=86400 "), "{daily}");
     assert!(daily.contains("links=\"listening\""), "{daily}");
     assert!(daily.contains("unauthenticated_connections=1"), "{daily}");
     // The address is shown, and its port can hold any of these digits (#1208).
