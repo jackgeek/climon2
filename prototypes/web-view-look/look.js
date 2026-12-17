@@ -261,10 +261,12 @@ function switchTo(i){if(lost())return;closeOv(true);st.sel=i;const s=S[i];if(liv
 
 // ---------------------------------------------------------------- overlays
 let ovEl=null,backEl=null;
-function closeOv(quiet){if(ovEl)ovEl.remove();if(backEl)backEl.remove();ovEl=backEl=null;st.ov=null;st.ovKey=null;if(!quiet){render();focusInput()}}
-// owner, 2026-12-17: on a phone, opening a sheet puts the on-screen keyboard away, so the sheet has the whole screen.
-// A sheet that starts with the cursor in a field of its own (Compose) keeps the keyboard, for that field.
-function openOv(kind,opt){closeOv(true);st.ov={kind,opt:Object.assign({f:{}},opt||{})};drawOv();if(!isWide()&&document.activeElement==cap)cap.blur()}
+function closeOv(quiet){if(ovEl)ovEl.remove();if(backEl)backEl.remove();ovEl=backEl=null;st.ov=null;st.ovKey=null;if(!quiet)render()}
+// owner, 2026-12-17: where there is an on-screen keyboard, opening a sheet puts it away, so the sheet has the whole screen,
+// and closing a sheet does not bring it up: it comes up when the user taps the session or the keyboard button.
+// A sheet that starts with the cursor in a field of its own (Compose) has the keyboard, for that field.
+function openOv(kind,opt){closeOv(true);st.ov={kind,opt:Object.assign({f:{}},opt||{})};drawOv();
+  const a=document.activeElement;if((!isWide()||st.touch)&&a&&a!=document.body&&!(ovEl&&ovEl.contains(a)))a.blur()}
 const sig=x=>x?[x.tagName,x.dataset.act,x.dataset.run,x.dataset.id,x.dataset.k,x.dataset.f,x.dataset.i].join('|'):'';
 function drawOv(){if(!st.ov)return;const {kind,opt}=st.ov;
   // a redraw keeps the keyboard on the control that had it (a tab, a card, a switch), found again by what it does

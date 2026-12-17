@@ -18,7 +18,9 @@ Run: python3 -m http.server -d prototypes 8139   then open /web-view-look/   (se
 <link rel="icon" href="icons/icon-a.svg">
 <title>climon2</title>
 <link rel="stylesheet" href="../web-view-mobile/vendor/xterm.css">
-<link rel="stylesheet" href="look.css">
+<!-- PROTOTYPE: a fresh address at every load, so a phone never runs an old copy of the style sheet or the script -->
+<script>document.write('<link rel="stylesheet" href="look.css?'+Date.now()+'">')</script>
+<noscript><link rel="stylesheet" href="look.css"></noscript>
 </head>
 <body>
 <!-- The document's own static message. The script removes it when it starts; it is styled inline
@@ -42,7 +44,6 @@ Run: python3 -m http.server -d prototypes 8139   then open /web-view-look/   (se
 <div id="err"></div>
 <script src="../web-view-mobile/vendor/xterm.js"></script>
 <script src="../web-view-mobile/vendor/addon-fit.js"></script>
-<script src="icons.js"></script>
-<script src="look.js"></script>
+<script>document.write('<script src="icons.js?'+Date.now()+'"><\/script><script src="look.js?'+Date.now()+'"><\/script>')</script>
 </body>
 </html>
