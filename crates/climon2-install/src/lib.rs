@@ -10,6 +10,8 @@ mod native;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod native;
+#[cfg(any(windows, test))]
+mod swap;
 
 pub use native::*;
 // The Unix modules name each other from the crate root.

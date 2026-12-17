@@ -225,7 +225,8 @@ missing, and only while key hints are on, one toast says
 prefix. The toast counts as shown, and the monitor sets `first_run_hint_shown`
 to true, once its title has been drawn, that is once the frame showing its
 full text has been written to the host, not after its hold. A toast dismissed,
-or a monitor that exits, before then leaves the preference as it was.
+or a monitor that exits, before then leaves the preference as it was. So does a
+monitor that [could not read the file](saved-files.md#a-file-that-cannot-be-read).
 
 ## Acceptance
 

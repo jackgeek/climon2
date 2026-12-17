@@ -9,18 +9,15 @@
 //!
 //! The fields are the preferences registry's ([`climon2_core::preferences`],
 //! #974); how a file is read and replaced, what is kept of one that cannot
-//! be read and the rule for `version` are [`climon2_monitor::saved`]'s.
+//! be used and the rule for `version` are [`climon2_monitor::saved`]'s.
 use climon2_core::{
     config::{edit, tui::KeyMode},
     layout::HomeLayout,
     preferences::{self, Field, Kind},
 };
-use climon2_monitor::saved::{self, Saved};
-use std::{
-    io,
-    ops::RangeInclusive,
-    path::{Path, PathBuf},
-};
+use climon2_monitor::saved::{self, Saved, SavedFile};
+use climon2_platform::patience::Patience;
+use std::{io, ops::RangeInclusive};
 use toml_edit::{DocumentMut, Value};
 
 /// Whether the sessions drawer is open small.
@@ -173,21 +170,22 @@ impl Switch {
 
 /// The preferences file and what it saves.
 pub(crate) struct Preferences {
-    path: PathBuf,
+    file: SavedFile,
     choices: Choices,
     problem: Option<String>,
 }
 
 impl Preferences {
-    pub(crate) fn read(home: &HomeLayout) -> Self {
-        let path = home.monitor_preferences();
-        let (choices, problem) = match saved::read(&path) {
+    /// Reads `home`'s preferences file, with the start's `patience`.
+    pub(crate) fn read(home: &HomeLayout, patience: &mut Patience) -> Self {
+        let opened = saved::open(home.monitor_preferences(), patience);
+        let (choices, problem) = match opened.found {
             Ok(None) => (Choices::default(), None),
             Ok(Some(saved)) => read(&saved, preferences::fields()),
-            Err(problem) => (Choices::default(), Some(problem)),
+            Err(problem) => (Choices::default(), Some(problem.to_string())),
         };
         Self {
-            path,
+            file: opened.file,
             choices,
             problem: problem
                 .map(|problem| format!("Monitor preferences: {problem}; using defaults")),
@@ -204,11 +202,22 @@ impl Preferences {
         self.problem.as_deref()
     }
 
+    /// Whether the file was there at start-up and could not be read: then
+    /// this run saves nothing.
+    pub(crate) fn unread(&self) -> bool {
+        self.file.unread()
+    }
+
+    /// Makes `choice` for this run alone, with nothing saved or said.
+    pub(crate) fn hold(&mut self, choice: Choice) {
+        self.choices = self.choices.with(choice);
+    }
+
     /// Makes `choice`, which holds for the rest of the run whether or not
     /// it is saved; a failed save becomes the problem.
     pub(crate) fn choose(&mut self, choice: Choice) {
-        self.choices = self.choices.with(choice);
-        match save(&self.path, choice, self.choices) {
+        self.hold(choice);
+        match save(&self.file, choice, self.choices) {
             Ok(()) => {
                 let value = choice.value();
                 tracing::info!(field = %choice.field(), %value, "monitor preference saved");
@@ -273,9 +282,9 @@ fn switched(name: &str, on: bool) -> Option<Choice> {
 
 /// Writes the file with `choice` changed in it, or a new file with every
 /// one of `choices` when it is missing or counts as missing.
-fn save(path: &Path, choice: Choice, choices: Choices) -> io::Result<()> {
+fn save(file: &SavedFile, choice: Choice, choices: Choices) -> io::Result<()> {
     let change = |text: &str| changed(text, choice);
-    saved::save(path, preferences::VERSION, change, || fresh(choices))
+    file.save(preferences::VERSION, change, || fresh(choices))
 }
 
 /// A new file's lines after its version: every one of `choices`.
@@ -302,7 +311,6 @@ mod tests {
     use climon2_core::{layout::MONITOR_PREFERENCES, preferences::FieldDefault};
     use std::{ffi::OsString, fs};
 
-    #[cfg(unix)]
     include!("../../climon2-platform/tests/support/unreadable.rs");
 
     struct Home {
@@ -329,7 +337,7 @@ mod tests {
         }
 
         fn read(&self) -> Preferences {
-            Preferences::read(&self.layout)
+            Preferences::read(&self.layout, &mut Patience::default())
         }
     }
 
@@ -664,50 +672,68 @@ mod tests {
         }
     }
 
-    /// SET-06: a file this user cannot open is kept too.
-    #[cfg(unix)]
+    /// What every save says once the file could not be read at start-up.
+    const NOT_SAVED: &str = "Could not save preferences: monitor-preferences.toml could not be read when the monitor started";
+
+    /// SET-06 (#1259): a file that is there but cannot be read does not
+    /// count as missing. The run uses the defaults and says so, and no save
+    /// of it touches the file, even once it can be read again; each choice
+    /// holds for the run. The next start reads the file as it was.
     #[test]
-    fn set06_a_file_that_cannot_be_opened_is_kept_as_a_backup() {
+    fn set06_a_file_that_cannot_be_read_is_never_replaced() {
         let home = home();
-        home.write("version = 9\nlater = 1\n");
+        let theirs = "version = 9 # mine\nlater = 1\nbell = false\n";
+        home.write(theirs);
         let Some(unreadable) = make_unreadable(&home.layout.monitor_preferences()) else {
             return;
         };
         let mut preferences = home.read();
+        assert_eq!(preferences.choices(), Choices::default());
         let problem = preferences.problem().unwrap().to_owned();
-        assert!(problem.contains("cannot read"), "{problem}");
-        preferences.choose(Choice::Switch(Switch::Chrome, false));
-        assert_eq!(preferences.problem(), None);
-        assert!(!home.read().choices().chrome);
-        drop(unreadable);
-        assert_eq!(beside(&home), [format!("{MONITOR_PREFERENCES}.1.bak")]);
-        let backup = home.layout.root().join(&beside(&home)[0]);
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
-        fs::set_permissions(&backup, mode).unwrap();
-        assert_eq!(
-            fs::read_to_string(backup).unwrap(),
-            "version = 9\nlater = 1\n"
-        );
-    }
-
-    /// SET-06: what cannot be kept as a backup is not replaced, and the
-    /// save fails with the usual notice. No folder can be linked.
-    #[test]
-    fn set06_without_a_backup_the_file_is_not_replaced() {
-        let home = home();
-        fs::create_dir(home.layout.monitor_preferences()).unwrap();
-        let mut preferences = home.read();
-        preferences.choose(Choice::Switch(Switch::Chrome, false));
-        assert!(!preferences.choices().chrome);
-        let problem = preferences.problem().unwrap();
         assert!(
-            problem.starts_with(
-                "Could not save preferences: cannot keep a backup of monitor-preferences.toml: "
-            ),
+            problem.starts_with("Monitor preferences: cannot read monitor-preferences.toml: ")
+                && problem.ends_with("; using defaults"),
             "{problem}"
         );
-        assert!(home.layout.monitor_preferences().is_dir());
+        preferences.choose(Choice::Switch(Switch::Chrome, false));
+        assert_eq!(preferences.problem(), Some(NOT_SAVED));
+        drop(unreadable);
+        preferences.choose(Choice::SmallWidth(40));
+        assert_eq!(preferences.problem(), Some(NOT_SAVED));
+        let chosen = Choices {
+            chrome: false,
+            small_width: Some(40),
+            ..Choices::default()
+        };
+        assert_eq!(preferences.choices(), chosen);
+        assert_eq!(home.text(), theirs);
         assert_eq!(beside(&home), Vec::<String>::new());
+        let again = home.read();
+        assert_eq!((again.choices().bell, again.problem()), (false, None));
+    }
+
+    /// SET-06 (#1259): a file that was read at start-up but cannot be when a
+    /// choice is saved is not replaced: that save fails, and the next one
+    /// that can read it changes only its own field.
+    #[test]
+    fn set06_a_file_a_save_cannot_read_is_not_replaced() {
+        let home = home();
+        home.write("version = 9 # mine\nlater = 1\n");
+        let mut preferences = home.read();
+        let Some(unreadable) = make_unreadable(&home.layout.monitor_preferences()) else {
+            return;
+        };
+        preferences.choose(Choice::Switch(Switch::Chrome, false));
+        let problem = preferences.problem().unwrap().to_owned();
+        let why = "Could not save preferences: cannot read monitor-preferences.toml: ";
+        assert!(problem.starts_with(why), "{problem}");
+        assert!(!preferences.choices().chrome);
+        drop(unreadable);
+        assert_eq!(home.text(), "version = 9 # mine\nlater = 1\n");
+        assert_eq!(beside(&home), Vec::<String>::new());
+        preferences.choose(Choice::Switch(Switch::Bell, false));
+        assert_eq!(preferences.problem(), None);
+        assert_eq!(home.text(), "version = 9 # mine\nlater = 1\nbell = false\n");
     }
 
     /// SET-06: a file from before a field existed loads with that field's
@@ -858,7 +884,8 @@ mod tests {
             for value in EVERY_TOML_TYPE {
                 let home = home();
                 home.write(&format!("version = 1\n{gone} = {value}\n"));
-                let saved = saved::read(&home.layout.monitor_preferences());
+                let path = home.layout.monitor_preferences();
+                let saved = saved::open(path, &mut Patience::default()).found;
                 let read = read(&saved.unwrap().unwrap(), &live);
                 assert_eq!(read, (Choices::default(), None), "{gone} = {value}");
             }
@@ -919,7 +946,7 @@ mod tests {
             .collect();
         assert_eq!(names, [OsString::from(MONITOR_PREFERENCES)]);
         let missing = HomeLayout::at(&home.layout.root().join("gone")).unwrap();
-        let mut unwritable = Preferences::read(&missing);
+        let mut unwritable = Preferences::read(&missing, &mut Patience::default());
         unwritable.choose(Choice::Switch(Switch::Bell, false));
         assert!(!unwritable.choices().bell);
         let problem = unwritable.problem().unwrap();
@@ -934,18 +961,23 @@ mod tests {
         );
     }
 
-    /// An unreadable file counts as missing, with its reason.
+    /// SET-06 (#1259): a folder at the file's name cannot be read either:
+    /// the defaults, the reason, and no save that touches it.
     #[test]
-    fn an_unreadable_file_counts_as_missing() {
+    fn set06_a_folder_in_place_of_the_file_is_left_alone() {
         let home = home();
         fs::create_dir(home.layout.monitor_preferences()).unwrap();
-        let preferences = home.read();
+        let mut preferences = home.read();
         assert_eq!(preferences.choices(), Choices::default());
         let problem = preferences.problem().unwrap();
         assert!(
             problem.starts_with("Monitor preferences: cannot read monitor-preferences.toml: "),
             "{problem}"
         );
+        preferences.choose(Choice::Switch(Switch::Chrome, false));
+        assert_eq!(preferences.problem(), Some(NOT_SAVED));
+        assert!(home.layout.monitor_preferences().is_dir());
+        assert_eq!(beside(&home), Vec::<String>::new());
     }
 
     /// Leftovers of interrupted saves by ended processes, and this

@@ -84,6 +84,20 @@ pub(crate) fn link_unrecorded(hub: &str, error: &std::io::Error) -> String {
     format!("cannot record the link with {hub}: {error}")
 }
 
+/// The addresses the home's last relay listened on could not be read, for
+/// `error`, and this relay leaves them as they are (#1279): a warning, and
+/// the events-pane line that says so is returned. It says first what it
+/// means for the addresses shown, which were `given` or are the default,
+/// because a narrow pane cuts the end of a line.
+pub(crate) fn addresses_unread(given: bool, error: &std::io::Error) -> String {
+    tracing::warn!(%error, "relay cannot read its remembered addresses; they are left as they are");
+    let means = [
+        "using the default address",
+        "these addresses are not remembered",
+    ][usize::from(given)];
+    format!("{means}: cannot read links/relay.listen: {error}")
+}
+
 /// The events-pane line `line` as an INFO record (R4), which names the
 /// `monitor` whose connection it is about when it is about one (G2). The
 /// line stays the record's last field, as it was before a record named a

@@ -55,6 +55,14 @@ fn main() {
             tests::a_different_unused_version_folder_is_swapped_for_the_release,
         ),
         (
+            "a_version_folder_a_program_holds_is_left_in_place",
+            tests::a_version_folder_a_program_holds_is_left_in_place,
+        ),
+        (
+            "a_version_left_aside_is_deleted_once_the_release_is_in_place",
+            tests::a_version_left_aside_is_deleted_once_the_release_is_in_place,
+        ),
+        (
             "a_different_version_folder_in_use_is_refused_and_nothing_changes",
             tests::a_different_version_folder_in_use_is_refused_and_nothing_changes,
         ),
@@ -643,7 +651,12 @@ mod harness {
 #[cfg(windows)]
 mod tests {
     use crate::support::*;
-    use std::{collections::BTreeMap, fs, os::windows::ffi::OsStrExt, path::Path};
+    use std::{
+        collections::BTreeMap,
+        fs,
+        os::windows::{ffi::OsStrExt, fs::OpenOptionsExt},
+        path::{Path, PathBuf},
+    };
     use windows_sys::Win32::System::Registry::{REG_DWORD, REG_EXPAND_SZ, REG_SZ};
 
     const USAGE: &str = "usage: install [--dir <directory>] [--no-modify-path]";
@@ -669,6 +682,12 @@ mod tests {
         );
         assert!(home.join("install.lock").is_file());
         assert!(!home.join(".climon2-install-stage").exists());
+        assert!(!aside(home).exists());
+    }
+
+    /// Where the installed version folder waits while it is replaced.
+    fn aside(home: &Path) -> PathBuf {
+        home.join(format!(".climon2-install-replaced-{VERSION}"))
     }
 
     fn created(path: &Path) -> std::time::SystemTime {
@@ -808,6 +827,49 @@ mod tests {
             world.install(&["--no-modify-path"]).succeeded();
             assert_installed(&world, &home);
             assert_ne!(created(&folder), before, "{change}");
+        }
+    }
+
+    /// #1280: a program that keeps a file of the installed folder open, as a
+    /// virus scanner may, fails the install after its second of retries, and
+    /// the installed version stays.
+    pub fn a_version_folder_a_program_holds_is_left_in_place() {
+        const SHARE_READ: u32 = 1;
+        let world = World::new();
+        let home = world.home();
+        world.install(&["--no-modify-path"]).succeeded();
+        let folder = home.join(VERSION);
+        fs::write(folder.join("climon2-daemon.exe"), "two").unwrap();
+        let before = contents(&folder);
+        let mut reading = fs::File::options();
+        reading.read(true).share_mode(SHARE_READ);
+        let holder = reading.open(folder.join("conpty.dll")).unwrap();
+        let outcome = world.install(&["--no-modify-path"]);
+        outcome.failed(&format!("cannot replace {}: ", folder.display()));
+        outcome.failed("; nothing was changed");
+        assert_eq!(contents(&folder), before);
+        assert!(!home.join(".climon2-install-stage").exists());
+        drop(holder);
+        world.install(&["--no-modify-path"]).succeeded();
+        assert_installed(&world, &home);
+    }
+
+    /// #1280: an install that ended with the old version aside, interrupted
+    /// or unable to move it back, is put right by the next one, whether or
+    /// not a version folder is there.
+    pub fn a_version_left_aside_is_deleted_once_the_release_is_in_place() {
+        let world = World::new();
+        let home = world.home();
+        world.install(&["--no-modify-path"]).succeeded();
+        fs::rename(home.join(VERSION), aside(&home)).unwrap();
+        world.install(&["--no-modify-path"]).succeeded();
+        assert_installed(&world, &home);
+        for installed in ["climon2-daemon.exe one", "two"] {
+            fs::create_dir(aside(&home)).unwrap();
+            fs::write(aside(&home).join("left over"), "x").unwrap();
+            fs::write(home.join(VERSION).join("climon2-daemon.exe"), installed).unwrap();
+            world.install(&["--no-modify-path"]).succeeded();
+            assert_installed(&world, &home);
         }
     }
 

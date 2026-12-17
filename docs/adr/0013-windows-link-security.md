@@ -63,6 +63,14 @@ below, and the rejected forms are under Considered options.
    another fail, so every such failure comes from a handle climon2 did not
    open.
 
+   The files the monitor saves beside its keys, `config.toml` when
+   `c2 config set` or `unset` changes it, the relay's remembered listen
+   addresses and a new session's metadata file wait by the same rule, in the
+   same code, for their reads and their replaces. The owner agreed this on
+   2026-12-17 ([#1259](https://github.com/jackgeek/climon2/issues/1259)).
+   They are not key files: nothing else in this ADR applies to them, except
+   that the remembered addresses are in `links/`.
+
    The open also uses `FILE_FLAG_BACKUP_SEMANTICS`, so that a folder opens
    as itself and is found to be damage. A process whose backup privilege
    (`SeBackupPrivilege`) is enabled, as it is in a service or a backup

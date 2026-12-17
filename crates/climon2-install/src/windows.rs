@@ -6,12 +6,13 @@
 //!
 //! One installer at a time holds `install.lock`. The version folder is staged
 //! and renamed into place: an identical one is kept, a different one no
-//! program runs from is swapped for the new one, and a different one in use
-//! is refused. The launcher is replaced unless it is identical or Windows
+//! program runs from is swapped for the new one (`swap.rs`), and a different
+//! one in use is refused. The launcher is replaced unless it is identical or Windows
 //! refuses. `current` is replaced last.
 #[path = "user_path/windows.rs"]
 mod user_path;
 
+use crate::swap;
 use std::{
     collections::BTreeSet,
     ffi::OsString,
@@ -28,6 +29,12 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LOCK: &str = "install.lock";
 /// The executable home's staging folder, reserved for the installer.
 const STAGE: &str = ".climon2-install-stage";
+/// The folder of the executable home where the installed version folder waits
+/// while the new one takes its place. It is not in the staging folder, which
+/// every install deletes: if the old folder cannot go back, it is all the
+/// user has (#1280). It names the version, so no other version's installer
+/// deletes it either.
+const ASIDE: &str = concat!(".climon2-install-replaced-", env!("CARGO_PKG_VERSION"));
 const USAGE: &str = "usage: install [--dir <directory>] [--no-modify-path]";
 
 /// Every file of a version folder, in installation order.
@@ -160,14 +167,14 @@ impl Stage {
     }
 
     /// Copies the release's version folder into the stage and puts it in
-    /// place. A version folder it replaces waits in the stage to be removed.
+    /// place.
     fn place_version(&self, release: &Path, home: &Path) -> io::Result<()> {
         let staged = self.0.join("version");
         fs::create_dir(&staged)?;
         for name in version_files() {
             copy(&release.join(VERSION).join(&name), &staged.join(&name))?;
         }
-        place_version(&staged, &home.join(VERSION), &self.0.join("replaced"))
+        place_version(&staged, &home.join(VERSION), &home.join(ASIDE))
     }
 
     fn place_launcher(&self, release: &Path, home: &Path) -> io::Result<()> {
@@ -200,14 +207,26 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Puts the staged version folder in place of the installed one: keeps an
 /// identical one, and swaps a different one unless a program runs from it.
+/// Then nothing needs a folder that was set `aside`, now or by an install
+/// that did not finish; one that cannot be deleted waits for the next.
 fn place_version(staged: &Path, installed: &Path, aside: &Path) -> io::Result<()> {
+    if !kept(staged, installed)? {
+        swap::place(&mut swap::Real::new(), staged, installed, aside)?;
+    }
+    let _ = swap::clear(aside);
+    Ok(())
+}
+
+/// Whether the installed version folder stays, being identical to the staged
+/// one. A different one that a program runs from is refused.
+fn kept(staged: &Path, installed: &Path) -> io::Result<bool> {
     if !installed.try_exists()? {
-        return fs::rename(staged, installed);
+        return Ok(false);
     }
     if identical(staged, installed)? {
-        return Ok(());
+        return Ok(true);
     }
-    swap(staged, installed, aside)
+    refuse_in_use(installed).map(|()| false)
 }
 
 /// Whether both folders hold the same file names with the same contents.
@@ -236,14 +255,6 @@ fn names(folder: &Path) -> io::Result<BTreeSet<OsString>> {
 
 fn same_contents(first: &Path, second: &Path) -> io::Result<bool> {
     Ok(fs::read(first)? == fs::read(second)?)
-}
-
-/// Replaces the installed version folder with the staged one, unless a
-/// program runs from it. Windows cannot swap two folders in one step.
-fn swap(staged: &Path, installed: &Path, aside: &Path) -> io::Result<()> {
-    refuse_in_use(installed)?;
-    fs::rename(installed, aside)?;
-    fs::rename(staged, installed)
 }
 
 /// Fails if a program runs from `folder`: Windows refuses to open a running
@@ -295,4 +306,78 @@ fn hint(home: &Path) -> io::Result<()> {
         "climon2: PATH was not changed. To run c2, add this entry to your user PATH:\n{}",
         home.display()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::windows::fs::OpenOptionsExt, time::Duration};
+
+    const MILLISECOND: Duration = Duration::from_millis(1);
+
+    /// The real disk, on a clock only the swap's rests move.
+    struct Held {
+        real: swap::Real,
+        now: Duration,
+        /// A program's open file in the staged folder.
+        holder: Option<File>,
+        /// When that program closes it.
+        until: Duration,
+    }
+
+    impl swap::Disk for Held {
+        fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+            self.real.rename(from, to)
+        }
+
+        fn now(&self) -> Duration {
+            self.now
+        }
+
+        fn pause(&mut self, rest: Duration) {
+            self.now += rest;
+            if self.now >= self.until {
+                self.holder = None;
+            }
+        }
+    }
+
+    /// Swaps a folder holding "new" for one holding "old", while a program
+    /// reads the new one's file until `until`: the outcome, how long it
+    /// took, and what the installed folder holds then.
+    fn swapped(until: Duration) -> (io::Result<()>, Duration, String) {
+        const SHARE_READ: u32 = 1;
+        let home = tempfile::tempdir().unwrap();
+        let [staged, installed, aside] =
+            ["staged", "installed", "aside"].map(|folder| home.path().join(folder));
+        for (folder, version) in [(&staged, "new"), (&installed, "old")] {
+            fs::create_dir(folder).unwrap();
+            fs::write(folder.join("version"), version).unwrap();
+        }
+        let mut reading = File::options();
+        reading.read(true).share_mode(SHARE_READ);
+        let mut disk = Held {
+            real: swap::Real::new(),
+            now: Duration::ZERO,
+            holder: Some(reading.open(staged.join("version")).unwrap()),
+            until,
+        };
+        let outcome = swap::place(&mut disk, &staged, &installed, &aside);
+        let version = fs::read_to_string(installed.join("version")).unwrap();
+        (outcome, disk.now, version)
+    }
+
+    /// #1280: Windows refuses to rename a folder while a program has a file
+    /// in it open, with a code the swap waits on.
+    #[test]
+    fn a_program_that_holds_a_new_file_delays_the_swap_or_undoes_it() {
+        let (outcome, took, version) = swapped(30 * MILLISECOND);
+        outcome.unwrap();
+        assert_eq!((took, version.as_str()), (30 * MILLISECOND, "new"));
+
+        let (outcome, took, version) = swapped(Duration::MAX);
+        let refused = outcome.unwrap_err().to_string();
+        assert!(refused.ends_with(" is back in its place"), "{refused}");
+        assert_eq!((took, version.as_str()), (1000 * MILLISECOND, "old"));
+    }
 }

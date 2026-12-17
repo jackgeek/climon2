@@ -1487,9 +1487,8 @@ fn an_unreadable_or_malformed_preference_file_is_a_notice_toast() {
 /// succeeds a broken file is replaced by a new one and kept beside it as a
 /// backup (SET-06, #974). First a directory occupies the monitor's temporary
 /// file, so the save cannot create it; then a directory in place of the
-/// preference file, which is unreadable and cannot be kept as a backup, so
-/// it is not replaced and the temporary file the save wrote is removed
-/// again.
+/// preference file, which cannot be read, so no save of that run touches it
+/// (#1259).
 #[test]
 fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
     let package = Package::new();
@@ -1523,7 +1522,7 @@ fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
     let mut replaced = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     notice_shown(&replaced, "Monitor preferences: cannot read");
     replaced.send(b"\x1d2").unwrap();
-    notice_shown(&replaced, "Could not save preferences: cannot keep a");
+    notice_shown(&replaced, "Could not save preferences: monitor-pref");
     assert_eq!(
         home_entries(&package),
         [

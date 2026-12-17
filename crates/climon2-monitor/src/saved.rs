@@ -3,22 +3,27 @@
 //! "Writing"): the preferences file and the saved key bindings file (#849,
 //! #853). The rules both files share are here once (#974):
 //!
-//! - **What counts as missing.** A file that cannot be opened, is not TOML
-//!   or has no whole-number `version` of at least 1 ([`read`]).
+//! - **What cannot be read is left alone.** A file that is there but cannot
+//!   be read, after up to a second on Windows, does not count as missing
+//!   and is never replaced: not by a save that cannot read it, and not by
+//!   any save of a run that could not read it at start-up (#1259,
+//!   [`SavedFile::save`]).
+//! - **What counts as missing.** A file that was read but is not TOML or
+//!   has no whole-number `version` of at least 1 ([`open`]).
 //! - **Nothing is lost.** A file that counts as missing but is there may be
 //!   another release's. Before a new one replaces it, it is kept beside it
 //!   as `<name>.1.bak`, or the next number nothing has yet; when it cannot
-//!   be kept it is not replaced ([`save`]).
+//!   be kept it is not replaced.
 //! - **`version` never goes down.** A write leaves a version higher than
-//!   this release's as it is ([`save`]).
+//!   this release's as it is.
 //! - **Whole files only.** A new file that only the user can read is
 //!   written beside the old one, then renamed over it, so it is never seen
-//!   half written ([`replace`]).
+//!   half written.
 use climon2_core::config::edit;
-use climon2_platform::{private, process};
+use climon2_platform::{patience::Patience, private, process};
 use std::{
     ffi::{OsStr, OsString},
-    fs,
+    fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -37,13 +42,85 @@ pub struct Saved {
     version: i64,
 }
 
-/// The saved file at `path`; `None` when there is none, or why it counts
-/// as missing.
-pub fn read(path: &Path) -> Result<Option<Saved>, String> {
-    match fs::read(path) {
-        Ok(bytes) => parsed(bytes).map(Some),
+/// Why a saved file that is there cannot be used.
+#[derive(Debug)]
+pub enum Unusable {
+    /// It could not be read: what it holds is not known.
+    Unread(String),
+    /// It was read and counts as missing.
+    Invalid(String),
+}
+
+impl fmt::Display for Unusable {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Self::Unread(why) | Self::Invalid(why)) = self;
+        formatter.write_str(why)
+    }
+}
+
+/// A saved file as a start found it.
+pub struct Opened {
+    /// What saves changes to it.
+    pub file: SavedFile,
+    /// What it held; `None` when there was none.
+    pub found: Result<Option<Saved>, Unusable>,
+}
+
+/// Reads the saved file at `path` for a start, which waits for all its
+/// files together with one `patience`.
+pub fn open(path: PathBuf, patience: &mut Patience) -> Opened {
+    let found = read(&path, patience);
+    let unread = matches!(found, Err(Unusable::Unread(_)));
+    Opened {
+        file: SavedFile { path, unread },
+        found,
+    }
+}
+
+/// A saved file for the rest of the run that read it at start-up.
+pub struct SavedFile {
+    path: PathBuf,
+    /// It was there and could not be read, so this run knows nothing of
+    /// what it holds and never writes it.
+    unread: bool,
+}
+
+impl SavedFile {
+    /// Whether the file was there at start-up and could not be read.
+    pub fn unread(&self) -> bool {
+        self.unread
+    }
+
+    /// Saves one change to the file, which is read again first. `change`
+    /// makes it to the text of a file that can be used, whose version is
+    /// raised to `version` if it is lower. Without such a file a new one is
+    /// made: `version`, then what `fresh` gives; a file that counts as
+    /// missing but is there is kept as a backup first. A file that cannot be
+    /// read, now or at start-up, is not replaced. A failed save leaves the
+    /// file as it was.
+    pub fn save(
+        &self,
+        version: i64,
+        change: impl FnOnce(&str) -> Option<String>,
+        fresh: impl FnOnce() -> String,
+    ) -> io::Result<()> {
+        if self.unread {
+            let name = name(&self.path);
+            let why = format!("{name} could not be read when the monitor started");
+            return Err(io::Error::other(why));
+        }
+        save(&self.path, version, change, fresh)
+    }
+}
+
+fn read(path: &Path, patience: &mut Patience) -> Result<Option<Saved>, Unusable> {
+    match patience.attempt(path, || fs::read(path)) {
+        Ok(bytes) => parsed(bytes).map(Some).map_err(Unusable::Invalid),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("cannot read {}: {error}", name(path))),
+        Err(error) => {
+            let why = format!("cannot read {}: {error}", name(path));
+            Err(Unusable::Unread(why))
+        }
     }
 }
 
@@ -63,30 +140,38 @@ fn parsed(bytes: Vec<u8>) -> Result<Saved, String> {
     })
 }
 
-/// Saves one change to the file at `path`, which is read again first.
-/// `change` makes it to the text of a file that can be used, whose version
-/// is raised to `version` if it is lower. Without such a file a new one is
-/// made: `version`, then what `fresh` gives; a file that is there but
-/// counts as missing is kept as a backup first. A failed save leaves the
-/// file as it was.
-pub fn save(
+/// [`SavedFile::save`] for a file this run may write. Its read and its
+/// replace wait for a holder together.
+fn save(
     path: &Path,
     version: i64,
     change: impl FnOnce(&str) -> Option<String>,
     fresh: impl FnOnce() -> String,
 ) -> io::Result<()> {
     let new = || format!("{VERSION} = {version}\n{}", fresh());
-    match read(path) {
+    let mut patience = Patience::default();
+    match read(path, &mut patience) {
         Ok(Some(saved)) => {
             let text = saved.raised(version).and_then(|text| change(&text));
-            let text = text.ok_or_else(|| {
-                io::Error::other(format!("{} cannot be changed in place", name(path)))
-            })?;
-            replace(path, text.as_bytes())
+            replace_changed(path, text, &mut patience)
         }
-        Ok(None) => replace(path, new().as_bytes()),
-        Err(_) => replace_keeping(path, new().as_bytes(), |from, to| fs::hard_link(from, to)),
+        Ok(None) => replace(path, new().as_bytes(), &mut patience),
+        Err(Unusable::Invalid(_)) => {
+            let link = |from: &Path, to: &Path| fs::hard_link(from, to);
+            replace_keeping(path, new().as_bytes(), &mut patience, link)
+        }
+        Err(Unusable::Unread(why)) => Err(io::Error::other(why)),
     }
+}
+
+/// Replaces the file at `path` with its changed `text`, unless the change
+/// could not be made.
+fn replace_changed(path: &Path, text: Option<String>, patience: &mut Patience) -> io::Result<()> {
+    let text = text.ok_or_else(|| {
+        let name = name(path);
+        io::Error::other(format!("{name} cannot be changed in place"))
+    })?;
+    replace(path, text.as_bytes(), patience)
 }
 
 impl Saved {
@@ -103,8 +188,10 @@ impl Saved {
 /// Replaces the file at `path` with `bytes`: written to a private temporary
 /// file beside it, then renamed over it. What interrupted saves left there
 /// is removed first, and a failed save removes what it wrote.
-pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    staged(path, bytes, |temporary| fs::rename(temporary, path))
+fn replace(path: &Path, bytes: &[u8], patience: &mut Patience) -> io::Result<()> {
+    staged(path, bytes, |temporary| {
+        patience.attempt(path, || fs::rename(temporary, path))
+    })
 }
 
 /// As [`replace`], with the file at `path` kept as a backup first: `link`
@@ -113,11 +200,13 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn replace_keeping(
     path: &Path,
     bytes: &[u8],
+    patience: &mut Patience,
     link: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     staged(path, bytes, |temporary| {
-        let backup = keep(path, link)?;
-        fs::rename(temporary, path).inspect_err(|_| {
+        let backup = keep(path, |from, to| patience.attempt(from, || link(from, to)))?;
+        let renamed = patience.attempt(path, || fs::rename(temporary, path));
+        renamed.inspect_err(|_| {
             // The file was not replaced, so it needs no second name.
             let _ = fs::remove_file(&backup);
         })?;
@@ -128,7 +217,7 @@ fn replace_keeping(
 
 /// Keeps the file at `path` as `<name>.<number>.bak` beside it, with the
 /// first number nothing there has: the backup's path.
-fn keep(path: &Path, link: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<PathBuf> {
+fn keep(path: &Path, mut link: impl FnMut(&Path, &Path) -> io::Result<()>) -> io::Result<PathBuf> {
     let mut number = 0_u64;
     loop {
         number += 1;
@@ -281,7 +370,7 @@ mod tests {
     fn set06_a_file_that_cannot_be_kept_is_not_replaced() {
         let (folder, path) = holding("broken");
         let refused = |_: &Path, _: &Path| Err(io::ErrorKind::PermissionDenied.into());
-        let error = replace_keeping(&path, b"new", refused).unwrap_err();
+        let error = replace_keeping(&path, b"new", &mut Patience::default(), refused).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         let error = error.to_string();
         assert!(
@@ -301,7 +390,7 @@ mod tests {
         let path = folder.path().join(NAME);
         fs::create_dir(&path).unwrap();
         let link = |_: &Path, backup: &Path| fs::write(backup, "kept");
-        assert!(replace_keeping(&path, b"new", link).is_err());
+        assert!(replace_keeping(&path, b"new", &mut Patience::default(), link).is_err());
         assert!(path.is_dir());
         assert_eq!(names(&folder), [NAME]);
     }

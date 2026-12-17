@@ -550,7 +550,9 @@ pub(crate) mod tests {
             bindings: [("exit", vec![Key::parse("Ctrl+O").unwrap()])].into(),
             ..KeySettings::default()
         };
-        let (bindings, problem) = Bindings::load(home, prefix, take, &settings);
+        let patience = &mut climon2_platform::patience::Patience::default();
+        let opened = climon2_monitor::saved::open(home.keybindings(), patience);
+        let (bindings, problem) = Bindings::load(opened, prefix, take, &settings);
         KeyBindings::new(bindings, problem)
     }
 

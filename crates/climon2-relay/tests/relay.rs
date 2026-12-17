@@ -589,6 +589,36 @@ fn a_relay_with_no_flag_listens_where_the_last_one_did() {
     panic!("the first relay's port was taken on each of {PORT_ATTEMPTS} tries");
 }
 
+/// RLY-03 (#1279): a relay that cannot read the addresses its home
+/// remembers, here because a folder stands at the file's name, says in its
+/// events pane and in its log that the ones it was given are not
+/// remembered, and leaves what is there alone.
+#[test]
+fn a_relay_says_that_addresses_it_could_not_read_are_left_alone() {
+    let home = Isolation::new();
+    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    listening(&mut terminal);
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+    let remembered = home.climon2_home().join("links/relay.listen");
+    fs::remove_file(&remembered).unwrap();
+    fs::create_dir(&remembered).unwrap();
+
+    let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 80);
+    let said = "these addresses are not remembered: cannot read links";
+    terminal.wait_for_text(said, TIMEOUT).unwrap();
+    terminal.send("s").unwrap();
+    assert_stopped(&mut terminal, 0);
+    assert!(remembered.is_dir());
+    let logs = home.climon2_home().join("logs/general");
+    let said = format!("event=\"{said}/relay.listen: ");
+    let logged = fs::read_dir(logs).unwrap().any(|log| {
+        let log = fs::read_to_string(log.unwrap().path()).unwrap();
+        log.contains("relay cannot read its remembered addresses") && log.contains(&said)
+    });
+    assert!(logged, "no log says so");
+}
+
 /// RLY-03 (CM3): `--listen` repeated listens on every address given, an
 /// IPv4 and an IPv6 loopback together: the screen shows each, and each
 /// takes a connection. The IPv6 part is skipped on a host without an IPv6

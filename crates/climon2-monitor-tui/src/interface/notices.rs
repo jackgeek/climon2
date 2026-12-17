@@ -63,11 +63,19 @@ impl Interface {
 
     /// Once the first-run toast's title has been written, it has shown:
     /// `first_run_hint_shown` is saved, so it never shows again (KEY-10).
+    /// In a run that saves nothing, as its preferences file could not be
+    /// read, that is not said again for a choice the user did not make
+    /// (#1259).
     pub(super) fn hinted(&mut self) {
         let shown = self.monitor.toasts().shown().map(|toast| toast.kind);
         let saved = self.device.preferences.choices().first_run_hint_shown;
         if shown == Some(Kind::Hint) && !saved {
-            self.choose(Choice::Switch(Switch::FirstRunHintShown, true));
+            let hint = Choice::Switch(Switch::FirstRunHintShown, true);
+            if self.device.preferences.unread() {
+                self.device.preferences.hold(hint);
+            } else {
+                self.choose(hint);
+            }
         }
     }
 
@@ -142,7 +150,8 @@ mod tests {
     /// The saved choices in `home`.
     fn saved(home: &std::path::Path) -> crate::preferences::Choices {
         let layout = climon2_core::layout::HomeLayout::at(home).unwrap();
-        crate::preferences::Preferences::read(&layout).choices()
+        let patience = &mut climon2_platform::patience::Patience::default();
+        crate::preferences::Preferences::read(&layout, patience).choices()
     }
 
     /// With every toast step immediate, a frame drawn and written to the
@@ -241,6 +250,64 @@ mod tests {
             toasts_with(&format!("{unknown}exit = \"F13\"\npalette = 3\n")),
             [(Kind::Notice, problem.to_owned())]
         );
+    }
+
+    /// SET-06, SET-08 (Monitor supplement, #1259): a start that can read
+    /// neither saved file says so once for each, beside the first-run toast
+    /// of the defaults it uses. That toast having shown is not saved, with
+    /// nothing more to say; a choice the user makes is one notice.
+    #[test]
+    fn set06_a_run_that_cannot_read_its_files_says_so_and_saves_nothing() {
+        let (_directory, home) = home(None);
+        let files = ["monitor-preferences.toml", "keybindings.toml"].map(|name| home.join(name));
+        for file in &files {
+            std::fs::create_dir(file).unwrap();
+        }
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, INSTANT), runtime);
+        let interface = &mut stopping.0;
+        let starts = [
+            "Press Ctrl+P for commands",
+            "Monitor preferences: cannot read monitor-preferences.toml: ",
+            "Saved key bindings: cannot read keybindings.toml: ",
+        ];
+        let said = |interface: &super::Interface| -> Vec<String> {
+            toasts(interface)
+                .into_iter()
+                .map(|(_, text)| text)
+                .collect()
+        };
+        let matches = |said: &[String]| {
+            said.len() == starts.len() && said.iter().zip(starts).all(|(a, b)| a.starts_with(b))
+        };
+        assert!(matches(&said(interface)), "{:?}", said(interface));
+        drop(stopping);
+
+        // With one file unreadable the queue has room, so a notice of the
+        // first-run toast's save would show.
+        std::fs::remove_dir(&files[1]).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started_with(&home, INSTANT), runtime);
+        let interface = &mut stopping.0;
+        let before = said(interface);
+        assert_eq!(before.len(), 2, "{before:?}");
+        written(interface);
+        let choices = interface.device.preferences.choices();
+        assert!(choices.first_run_hint_shown);
+        assert_eq!(said(interface), before);
+        drop(stopping);
+
+        // With key hints off there is room in the queue for what a choice
+        // says.
+        let runtime = Runtime::prepared(&home);
+        let off = b"[tui]\nshow_key_hints = false\n";
+        let mut stopping = Stopping(started_with(&home, off), runtime);
+        let interface = &mut stopping.0;
+        interface.choose(Choice::Switch(Switch::Bell, false));
+        let why = "Could not save preferences: monitor-preferences.toml could not be read when the monitor started";
+        assert_eq!(said(interface).last().map(String::as_str), Some(why));
+        assert!(!interface.device.preferences.choices().bell);
+        assert!(files[0].is_dir() && !files[1].exists());
     }
 
     /// TST-07 (Monitor supplement): "Toggle bell" turns the bell off and

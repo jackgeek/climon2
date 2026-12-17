@@ -3,7 +3,7 @@ use climon2_core::{
     metadata::{DisplayCommand, SessionMetadata},
     wire::{Annotations, STARTUP_VARIABLE},
 };
-use climon2_platform::{logging, private, process, runtime};
+use climon2_platform::{logging, patience::Patience, private, process, runtime};
 use std::{
     fs,
     io::{self, Write},
@@ -92,7 +92,10 @@ impl Resources {
         if self.metadata.try_exists()? {
             return Err(super::io_error("session metadata already exists"));
         }
-        fs::rename(&self.temporary, &self.metadata)?;
+        // On Windows a scanner may hold the new file for a moment (#1259).
+        Patience::default().attempt(&self.metadata, || {
+            fs::rename(&self.temporary, &self.metadata)
+        })?;
         // Ownership moves with the file.
         self.published = std::mem::take(&mut self.temporary_owned);
         Ok(())

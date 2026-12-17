@@ -244,6 +244,22 @@ session daemon a client of a different build, which
 [ADR 0001](../../adr/0001-version-matched-client-and-frozen-hello.md) forbids. A
 session that starts between the check and the rename is not guarded against.
 
+Another program, such as a virus scanner, can refuse a rename of a folder for
+as long as it has a file in it open. The installer then tries again for up to a
+second, the two renames together. If it still cannot finish, the version that
+was installed stays:
+
+- If the old folder cannot be renamed aside, nothing changes.
+- If the new folder cannot be renamed in, the old one is renamed back, tried
+  again for up to a second of its own.
+- If the old folder cannot go back either, it is kept where it waits,
+  `.climon2-install-replaced-<version>` in the executable home, and the message
+  says so. The next install of that version deletes it once a version folder is
+  in place. An install that was interrupted between the two renames leaves the
+  same folder, and is put right the same way.
+
+In each case the install fails with 125 and gives Windows' reason.
+
 Only rebuilt development and release-candidate builds can meet the second and
 third rows, because a published version never changes.
 

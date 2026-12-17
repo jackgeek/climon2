@@ -155,6 +155,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   environment. `make_unreadable` (`tests/support/unreadable.rs`) does the
   first and gives the second (`told`). A folder at a key file's name keeps it
   too. A binary of a release archive has the second alone.
+  `patience::Patience` gives the same retry to files that are not key files
+  (#1259): `attempt(path, …)` runs a read or a replace of `path` again while a
+  holder refuses it, and all that is done with one `Patience` shares one
+  second. On Unix it is one try. The test hooks above govern it too.
   `KeyStore` implements `climon2_core::pairing::KeyFiles`, so the pairing
   store (#500) reads and replaces its three files through it.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every

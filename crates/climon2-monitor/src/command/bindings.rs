@@ -11,16 +11,15 @@
 //! A change is written at once: the file is read again, only the entries
 //! that changed change, and every other byte stays, so no release damages
 //! what another wrote (#975). How the file is replaced, what is kept of
-//! one that cannot be read and the rule for `version` are
+//! one that cannot be used and the rule for `version` are
 //! [`crate::saved`]'s.
 use super::{Command, Key, Keymap, LibraryCommand, keymap::clash};
-use crate::saved;
+use crate::saved::{self, SavedFile};
 use climon2_core::{
     config::{edit, tui::KeySettings},
     keys::{Code, ControlKey, KeyError, TakeControlKey},
-    layout::HomeLayout,
 };
-use std::{fmt, io, path::PathBuf};
+use std::{fmt, io};
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
 /// The version of the file this release writes: a new file's, and that of
@@ -35,7 +34,7 @@ type Entries = Vec<(Command, Vec<Key>)>;
 /// Every command's keys, from the defaults, the settings and the saved
 /// key bindings file, and that file.
 pub struct Bindings {
-    path: PathBuf,
+    file: SavedFile,
     prefix: ControlKey,
     take_control: TakeControlKey,
     settings: KeySettings,
@@ -47,27 +46,26 @@ pub struct Bindings {
 
 impl Bindings {
     /// The keys with the escape `prefix`, the take-control key and the
-    /// `tui.keys` setting, with `home`'s saved key bindings over them, and
+    /// `tui.keys` setting, with the `opened` file's entries over them, and
     /// the notice for the file's first problem, if it has one.
     pub fn load(
-        home: &HomeLayout,
+        opened: saved::Opened,
         prefix: ControlKey,
         take_control: TakeControlKey,
         settings: &KeySettings,
     ) -> (Self, Option<String>) {
-        let path = home.keybindings();
         let Found {
             saved,
             ignored,
             problem,
-        } = match saved::read(&path) {
+        } = match opened.found {
             Ok(None) => Found::default(),
             Ok(Some(file)) => entries(&file.document, Key::from(prefix)),
-            Err(problem) => Found::unusable(&problem),
+            Err(problem) => Found::unusable(&problem.to_string()),
         };
         let keymap = Keymap::with_saved(prefix, take_control, settings, &saved);
         let bindings = Self {
-            path,
+            file: opened.file,
             prefix,
             take_control,
             settings: settings.clone(),
@@ -213,7 +211,7 @@ impl Bindings {
     /// missing, or counts as missing, is started afresh with every entry.
     fn write(&self, changed: &[Command]) -> io::Result<()> {
         let change = |text: &str| self.changed(text, changed);
-        saved::save(&self.path, VERSION, change, || self.fresh())?;
+        self.file.save(VERSION, change, || self.fresh())?;
         let ids: Vec<&str> = changed.iter().map(|command| command.id()).collect();
         tracing::info!(commands = ?ids, "key bindings saved");
         Ok(())
