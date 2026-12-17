@@ -785,6 +785,7 @@ mod tests {
         assert_eq!(state(interface).0, Top::Bar, "unavailable under a modal");
         let saved = crate::preferences::Preferences::read(
             &climon2_core::layout::HomeLayout::at(&home).unwrap(),
+            &mut climon2_platform::patience::Patience::default(),
         );
         assert!(!saved.choices().chrome);
         interface.collected();

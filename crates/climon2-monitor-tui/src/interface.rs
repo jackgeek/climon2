@@ -137,6 +137,7 @@ impl Interface {
         let Started {
             startup,
             preferences,
+            bindings,
             dispatch,
             filter,
         } = started;
@@ -144,7 +145,7 @@ impl Interface {
         let prefix = config.escape_prefix();
         let keys = &config.tui().keys;
         let take = config.take_control_key();
-        let (bindings, problem) = Bindings::load(&startup.home, prefix, take, keys);
+        let (bindings, problem) = Bindings::load(bindings, prefix, take, keys);
         if let Some(problem) = &problem {
             tracing::warn!(%problem, "saved key bindings unusable");
         }
@@ -701,9 +702,11 @@ mod tests {
             executable: climon2_core::layout::ExecutableHome::new(directory).unwrap(),
             config: climon2_core::config::MonitorConfig::parse(config).unwrap(),
         };
+        let patience = &mut climon2_platform::patience::Patience::default();
         let started = super::Started {
             startup,
-            preferences: crate::preferences::Preferences::read(&layout),
+            preferences: crate::preferences::Preferences::read(&layout, patience),
+            bindings: climon2_monitor::saved::open(layout.keybindings(), patience),
             dispatch,
             filter: "info".to_owned(),
         };
