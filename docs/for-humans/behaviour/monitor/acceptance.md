@@ -586,8 +586,8 @@ The [measurement job](../../../../GLOSSARY.md#testing)
 workload as `cargo xtask measure` on the exact candidate archive, through the
 test-only [`climon2-measure`](../../../../crates/climon2-measure/README.md) harness,
 and the [Measure workflow](../../../../.github/workflows/measure.yml) runs it on hosted
-macos-15, macos-15-intel and ubuntu-24.04 (and, agreed for Windows but not
-implemented, windows-2025) for release candidates and on manual
+macos-15, macos-15-intel, ubuntu-24.04 and windows-2025
+([#388](https://github.com/jackgeek/climon2/issues/388)) for release candidates and on manual
 dispatch, never on pull requests (owner, 2026-11-16). Each scenario's window is
 60 s at fixed output rates; the comparison is the
 [standalone baseline](../../../../GLOSSARY.md#testing). A missed target, a stall or
