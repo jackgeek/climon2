@@ -31,6 +31,10 @@ COMMANDS = [
     ("session.send_prefix", "Send prefix to session", ["prefix prefix"], "Session"),
     ("session.send_key", "Send next key to session", [], "Session"),
     ("drawers.toggle", "Hide all drawers", ["prefix h"], "Screen"),
+    # owner, 2026-12-18: the prefix then Tab moves the keys to the sessions
+    # drawer, in the TUI and the web view alike; the web view's two commands
+    ("focus.next", "Focus next area", ["prefix tab"], "Screen"),
+    ("focus.previous", "Focus previous area", ["prefix btab"], "Screen"),
     ("chrome.toggle", "Toggle chrome", [], "Screen"),
     ("bell.toggle", "Toggle bell", [], "Screen"),
     ("keys.list", "Key bindings", ["prefix ?"], "Monitor"),
@@ -396,6 +400,20 @@ class App:
         else:
             self.drawer = "hidden"
             self.focus = "session"
+
+    def cmd_focus_next(self):
+        """From the session: the sessions drawer at the selected session,
+        opened if it is closed or hidden. From the drawer: the next area,
+        which in a terminal is the session again."""
+        if self.focus == "drawer" and self.drawer == "small" and not self.hidden_all:
+            self.focus = "session"
+            return
+        self.unhide()
+        self.drawer = "small"
+        self.focus_drawer()
+
+    def cmd_focus_previous(self):
+        self.cmd_focus_next()  # two areas: the same either way
 
     def focus_drawer(self):
         self.focus = "drawer"

@@ -67,6 +67,7 @@ The monitor's own keys, with the default prefix `Ctrl+]` (shown `Ctrl+5`):
 | `Ctrl+R` in the editor | Revert field |
 | prefix prefix | Send one prefix to the session |
 | prefix `H` | Hide all drawers |
+| prefix `Tab`, prefix `Shift+Tab` | Keys to the sessions drawer (opening it); from the drawer, back to the session |
 | prefix `?` | Key bindings (Enter captures a key, Delete removes one, `R` resets, `Shift+R` resets all) |
 | prefix `L` | Links dialog (`P` pair, `E` edit, `D` disconnect, `R` reconnect, `Delete` forget) |
 | prefix `1`, `2` | Direct and Prefixed key modes |
@@ -174,6 +175,13 @@ Escape returns); hide the bar; quit.
   colour's name at the right, the note), then the links strip. The
   annotations take 7 rows, 5 on a shorter host, and go first when the host
   is short.
+
+- The prefix then Tab moves the keys to the sessions drawer (2026-12-18),
+  as in the web view: from the session it opens the drawer if it is closed
+  or hidden, with the highlight on the selected session; from the drawer it
+  goes back to the session. These are the web view's `Focus next area`
+  (prefix `Tab`) and `Focus previous area` (prefix `Shift+Tab`); a terminal
+  has two areas, so both do the same.
 
 ## Left as the prototype has it
 

@@ -67,6 +67,7 @@ SCENARIOS = {
     "drawer-enter": ["ctrl+s", "down", "down", "enter"],
     "drawer-close": ["ctrl+s", "ctrl+s"],
     "drawer-reopen": ["ctrl+s", "ctrl+s", "ctrl+s"],
+    "prefix-tab": [P, "tab"],
     "drawer-pages": ["ctrl+s", "pgdn", "end", "home", "+", "+", "-"],
     "large": ["ctrl+g"],
     "large-search": ["ctrl+g", "r", "u", "n"],
@@ -308,6 +309,23 @@ def main():
     note = [i for i, ln in enumerate(t) if "│ Name    api" in ln]
     rows = [i for i, ln in enumerate(t) if "▶ api" in ln]
     assert note and rows and note[0] > rows[0] and t[note[0] - 1].startswith("├"), (note, rows)
+    # owner, 2026-12-18: the prefix then Tab moves the keys to the sessions drawer
+    a = make()
+    keys(a, "alt+down", P, "tab")
+    assert a.focus == "drawer" and a.hi == a.sel and a.cur().input == "", (a.focus, a.cur().input)
+    keys(a, P, "tab")
+    assert a.focus == "session"
+    a = make()
+    keys(a, P, "h", P, "tab")
+    assert not a.hidden_all and a.drawer == "small" and a.focus == "drawer"
+    a = make()
+    keys(a, "ctrl+s", "ctrl+s")
+    assert a.drawer == "hidden"
+    keys(a, P, "btab")
+    assert a.drawer == "small" and a.focus == "drawer"
+    a = make()
+    keys(a, P, "2", P, "tab")
+    assert a.focus == "drawer", "Prefixed mode too"
     print("ok: %d screens rendered and driven" % n)
 
 
