@@ -32,7 +32,7 @@ climon2-daemon --session-id GUID --home CANONICAL_ABSOLUTE_HOME \
   --socket ABSOLUTE_SOCKET --version SEMVER --cli-pid PID \
   --lifetime ordinary|kept --readiness-fd FD --rows ROWS --cols COLS \
   --scrollback-max-rows ROWS --assembly-records COUNT --assembly-bytes BYTES \
-  --assembly-ms MILLISECONDS --cwd ABSOLUTE_CWD \
+  --assembly-ms MILLISECONDS --clipboard-kib KIB --cwd ABSOLUTE_CWD \
   [--log FILTER] -- COMMAND [ARG...]
 ```
 
@@ -43,6 +43,10 @@ notification assembly limits (`payload.assembly_records`,
 `payload.assembly_bytes` and `deadlines.assembly_ms` of `monitor.limits`)
 that `exec` validated, each in its setting's range; they stay fixed for the
 session's lifetime (#98).
+`--clipboard-kib` is the largest clipboard copy the daemon holds, in units of
+1,024 bytes: `payload.clipboard_kib` of `monitor.limits` as `exec` validated
+it, 1 through 65,536. It too is fixed for the session's lifetime (ADR 0023,
+#1273).
 `--lifetime` is the session's startup policy, its
 [lifetime policy](../../GLOSSARY.md#sessions): `ordinary` for `c2 exec`,
 `kept` for `c2 exec --keep` and `c2 exec --detached` (see the leave policy below). Any other
@@ -172,12 +176,26 @@ selected (unavailable otherwise), the stored effective status when
 once the daemon knows it (null before). `notification-v1` is selected only
 with `status-v1`: optional without it, it is dropped; required without it,
 the Open is rejected with `unsupported_capability`.
-Each OSC 52 clipboard write in the command's output goes as a
+The daemon holds the last OSC 52 clipboard write in the command's output, in
+memory, for the session's life (ADR 0023, #1273): up to `--clipboard-kib`
+units of 1,024 bytes, each held write replacing the one before it and taking
+the next copy number. It tells every connection that selected `clipboard-v1`,
+whatever its control, with a
 [Clipboard](../../docs/for-humans/protocol/daemon-client/event-clipboard.md)
-record, after the live output read with it, to every connection that
-selected `clipboard-v1`, whatever its control (#476): the decoded bytes up
-to 65,536, or too large. Reads, primary-only, empty and invalid writes
-report nothing (`clipboard::copy`), and the daemon logs only a copy's size.
+notice after the live output read with the write: the copy's number and
+size, never its bytes, or that a write was too large, with the session's
+limit, which leaves the held copy as it was. A connection that opens while a
+copy is held gets a held notice after its Initial metadata, after the
+Annotations changed where that follows. Reads, primary-only, empty and
+invalid writes report nothing (`clipboard::copy`).
+[Pull clipboard](../../docs/for-humans/protocol/daemon-client/request-pull-clipboard.md)
+answers with the held copy's number and size, or with none, and then sends
+that copy's bytes as chunks of at most 65,535 bytes and an end record. The
+chunks come from one snapshot, so a copy made meanwhile does not change them.
+A connection has one pull in flight: a second is `invalid_state`. Chunks are
+queued only while the connection has less than 1 MiB waiting, so a pull
+raises neither the frame ceiling nor the output queue's bound. The daemon
+logs a copy's number and size, never its bytes.
 The daemon holds the session's
 [annotations](../../GLOSSARY.md#annotations), its name, colour and note, in
 memory for the session's life (ADR 0015, #850), starting with any
@@ -630,10 +648,11 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | Scenario | Named tests |
 |---|---|
 | COM-01 (Contract): hello advertises revision 1 beside the frozen tokens and `state`, exactly as the published complete reply does; Open selects only supported families; a peer that does not select an optional family receives nothing for it | `hello_advertises_revision1_beside_the_frozen_tokens_and_state`, `monitor_open_selects_supported_families_then_reports_initial_metadata`, `a_monitor_without_title_v1_receives_nothing_for_titles` |
-| CLP-02 (Contract, #476): OSC 52 writes reach every connection that selected `clipboard-v1`, in output order, by value up to 65,536 bytes; larger or unheld ones are too large; reads, primary-only, empty and invalid writes report nothing; none reaches the controller's host output or a connection without the family | `clipboard_writes_reach_every_subscribed_connection_in_order`, and the pure `clipboard` tests |
+| CLP-02 (Contract, #476, ADR 0023): each OSC 52 write is announced to every connection that selected `clipboard-v1`, in output order, by copy number and size and never by value, up to the session's limit; a larger one, or one too long to hold, is too large and names that limit; reads, primary-only, empty and invalid writes report nothing; none reaches the controller's host output or a connection without the family | `each_copy_is_announced_to_every_subscribed_connection_in_order`, and the pure `clipboard` tests |
+| CLP-02 (Contract, ADR 0023, the pull): any connection that selected the family pulls the held copy, or learns there is none; one without it is `unsupported_capability`; a connection that opens later is told of the held copy after its Initial metadata and pulls it; a pull's bytes are one snapshot, in chunks of at most 65,535 bytes, and a second pull in flight is `invalid_state`; a copy larger than the daemon queues at once arrives whole | `any_subscribed_connection_pulls_the_held_copy`, `a_connection_that_opens_later_learns_of_the_held_copy_and_pulls_it`, `a_pull_carries_one_snapshot_and_a_connection_has_one_pull_in_flight`, `a_copy_larger_than_the_daemon_queues_at_once_is_pulled_whole` |
 | Annotations (Contract, #850): the initial value follows Initial metadata, before any grant; each change reaches every subscriber, passive, controlling or revoked, with the whole value and before the sender's Response; partial sets, null and empty clearing, last write wins, no record for no change; none reaches a connection without the family | `annotations_follow_initial_metadata_and_each_change_reaches_every_subscriber` |
 | Annotations (Contract, #850): a Set without the family or role is `unsupported_capability`, an empty or invalid one `invalid_argument` with nothing changed, a wrong type `invalid_record`, and one under committed termination `session_terminating` | `a_set_without_the_family_is_unsupported_capability`, `an_invalid_set_is_rejected_atomically`, `a_malformed_set_is_connection_fatal`, `committed_termination_rejects_a_set` |
-| CLP-03 (Contract, #476, pass-through removed 2026-11-30): the daemon has no clipboard mode and refuses a `--clipboard` option; every write is stripped from the controller's output, as CLP-02 shows | `daemon_refuses_a_clipboard_mode`, `clipboard_writes_reach_every_subscribed_connection_in_order` |
+| CLP-03 (Contract, #476, pass-through removed 2026-11-30): the daemon has no clipboard mode and refuses a `--clipboard` option; every write is stripped from the controller's output, as CLP-02 shows | `daemon_refuses_a_clipboard_mode`, `each_copy_is_announced_to_every_subscribed_connection_in_order` |
 | COM-01 (Contract, interactive case): an interactive Open selects the supported families, `focus-v1` included | `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | COM-01 (Contract after retirement): the daemon speaks only the frozen hello and revision 1. Traffic that never completes a valid hello of protocol 1 (a revision-1 or retired private type instead, malformed JSON, another protocol, a zero or oversized length, or the two-second deadline) is closed without a byte, and a hello at the 1,048,576-byte limit is answered; after hello every frame is revision 1, the first one too, so a retired private type or a second hello is `unknown_message_type` and an oversized or zero length is refused from its prefix | `traffic_instead_of_a_hello_closes_only_its_connection`, `probes_and_an_unfinished_hello_never_hold_a_revision1_controller`, `a_hello_at_the_frozen_limit_is_answered`, `revision1_traffic_that_breaks_the_rules_is_connection_fatal` |
 | COM-02 (Contract): broken framing, non-strict JSON or UTF-8, malformed binary Input headers, server, retired private and unknown types, non-increasing request IDs and truncation are connection-fatal with their exact codes; a frame at the 1,048,576-byte limit is served and one byte more refused from its prefix; fragmented and coalesced frames are each answered in order; a Fatal error replaces a stalled stream's unstarted backlog without splitting a frame; out-of-state requests are rejected, never fatal | `revision1_traffic_that_breaks_the_rules_is_connection_fatal`, `malformed_binary_input_is_connection_fatal`, `a_request_at_the_frame_limit_is_served_and_one_byte_more_is_fatal`, `coalesced_and_fragmented_revision1_frames_are_each_answered_in_order`, `a_fatal_error_replaces_a_backlog_without_splitting_a_frame`, `requests_that_need_an_attachment_are_refused_and_the_stream_goes_on`, `requests_on_an_interactive_attachment_get_their_documented_results` |
@@ -677,6 +696,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | LIM-01 (Contract, release-constant bounds) and STA-06 (Contract, inert text): a 4,096-byte title and an 8,192-byte body of multi-byte characters split across OSC 99 chunks arrive whole, one byte more is ignored; base64 split inside a four-character group decodes once joined, and base64 that does not decode reports nothing; invalid UTF-8 is replaced; observed sequences never reach host output | `notification_titles_and_bodies_are_bounded_and_inert` |
 | STA-06 and LIM-01 (pure): OSC 9, OSC 777 and OSC 99 parsing; progress syntax and normalization against the cached number; assembly by identifier, auxiliary data, records, bytes (identifiers and base64 as received) and lifetime at the limit and one past; base64 joined and decoded once at completion; text and record bounds, in one OSC 99 chunk and after base64 decoding too; a notification requests attention and carries the pending episode | the `status::signals::tests` OSC 9, 777 and 99 tests, the 3 `status::progress::tests`, the 11 `status::assembly::tests` and the notification test of `status::tests` |
 | LIM-01 (pure, exec-provided assembly limits): the three assembly arguments are required and range-checked | the assembly test of `args::tests` in `src/args.rs` |
+| LIM-01 (pure, exec-provided clipboard limit, ADR 0023): `--clipboard-kib` is required and within 1 through 65,536 | `daemon_requires_a_valid_clipboard_limit` in `src/args.rs` |
 | STA-03, STA-04 and STA-05 (pure, injected clock and random source): root-only report effects, coalescing and remembered working; the fallback grace's restarts, exact expiry, independence from input and its ends; full resets; shell boundaries, prompt exclusion and what they keep; no signal after the final status | 9 further `status::tests` unit tests and `a_final_result_stops_observation_and_rejects_late_events` in `src/status.rs` |
 | STA-03 and STA-05 (pure, upstream validation): root reports of each state, queries, child reports, malformed pairs, unknown states, every limit at the bound and one past, base64 text values, and OSC 133 markers | the first 6 `status::signals::tests` unit tests in `src/status/signals.rs` |
 | CTL-05 (Contract and Fault, stale authority from a raw peer): Input, Resize and Ready under an earlier period or a superseded restoration are `stale_period` or `stale_restoration`; Ready needs the complete current restoration; late authority never re-enables input | `stale_and_superseded_authority_is_rejected_and_never_re_enables_input`, `ready_needs_the_complete_current_restoration` |

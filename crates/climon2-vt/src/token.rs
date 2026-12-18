@@ -8,10 +8,12 @@
 /// have this many bytes.
 pub const MAX_BODY: usize = 4096;
 /// Largest OSC 52 clipboard write body the session daemon's tokenizer
-/// ([`Tokenizer::clipboard`]) keeps (#476): the 87,384 base64 characters of
-/// a 65,536-byte copy, with the usual body's room for `52;` and the
-/// selection besides.
-pub const CLIPBOARD_BODY: usize = MAX_BODY + 87_384;
+/// ([`Tokenizer::clipboard`]) keeps for a copy of up to `bytes` bytes (#476,
+/// ADR 0023): the copy's base64 characters, with the usual body's room for
+/// `52;` and the selection besides.
+pub const fn clipboard_body(bytes: usize) -> usize {
+    MAX_BODY + bytes.div_ceil(3) * 4
+}
 /// Introducer bytes held before a body (`ESC [`, `ESC ]`, `ESC P`, ...).
 const LIMIT: usize = MAX_BODY + 2;
 /// The beginning of an OSC 52 clipboard write.
@@ -40,7 +42,7 @@ pub enum Kind {
     /// A CSI or control string whose body exceeded [`MAX_BODY`]; it carries
     /// no bytes and must reach neither the engine nor a host.
     Oversized,
-    /// An OSC 52 write whose body exceeded [`CLIPBOARD_BODY`] while its data
+    /// An OSC 52 write whose body exceeded [`clipboard_body`] while its data
     /// stayed valid [`Base64`]. It carries only the write's selection, the
     /// bytes between `52;` and the next `;`, and like [`Kind::Oversized`]
     /// must reach neither the engine nor a host. Only
@@ -241,13 +243,13 @@ pub struct Tokenizer {
     /// sequence.
     kind: Option<Kind>,
     oversized: bool,
-    /// OSC 52 writes may hold [`CLIPBOARD_BODY`] bytes.
-    clipboard: bool,
+    /// The body bytes an OSC 52 write may hold, where it has its own bound.
+    clipboard: Option<usize>,
     /// An oversized OSC 52 write that may still be a clipboard overflow.
     overflow: Option<Overflow>,
 }
 
-/// An OSC 52 write past [`CLIPBOARD_BODY`]: its selection, and its data
+/// An OSC 52 write past [`clipboard_body`]: its selection, and its data
 /// checked as it streams, never held.
 #[derive(Debug)]
 struct Overflow {
@@ -260,12 +262,13 @@ impl Tokenizer {
         Self::default()
     }
 
-    /// The session daemon's tokenizer, which holds OSC 52 clipboard writes
-    /// up to [`CLIPBOARD_BODY`] and reports a longer one whose data is
-    /// valid base64 as a [`Kind::ClipboardOverflow`].
-    pub fn clipboard() -> Self {
+    /// The session daemon's tokenizer, which holds an OSC 52 clipboard
+    /// write of a copy of up to `bytes` bytes, a body of up to
+    /// [`clipboard_body`], and reports a longer one whose data is valid
+    /// base64 as a [`Kind::ClipboardOverflow`].
+    pub fn clipboard(bytes: usize) -> Self {
         Self {
-            clipboard: true,
+            clipboard: Some(clipboard_body(bytes)),
             ..Self::default()
         }
     }
@@ -373,17 +376,17 @@ impl Tokenizer {
         }
     }
 
-    /// Whether OSC 52 writes may hold [`CLIPBOARD_BODY`] bytes and the held
-    /// sequence is one.
-    fn holds_clipboard(&self) -> bool {
-        self.clipboard && self.held.starts_with(CLIPBOARD)
+    /// The body bytes the held sequence may keep as an OSC 52 write with
+    /// its own bound, if it is one.
+    fn holds_clipboard(&self) -> Option<usize> {
+        self.clipboard.filter(|_| self.held.starts_with(CLIPBOARD))
     }
 
     /// The bytes a held sequence may keep: its introducer and body, and a
     /// title's `0;` or `2;` besides, or a clipboard write's own bound.
     fn limit(&self) -> usize {
-        if self.holds_clipboard() {
-            return CLIPBOARD_BODY + 2;
+        if let Some(body) = self.holds_clipboard() {
+            return body + 2;
         }
         let title = TITLES.iter().any(|title| self.held.starts_with(title));
         LIMIT + usize::from(title) * 2
@@ -396,7 +399,7 @@ impl Tokenizer {
         let body = self
             .held
             .strip_prefix(CLIPBOARD)
-            .filter(|_| self.holds_clipboard())?;
+            .filter(|_| self.holds_clipboard().is_some())?;
         let end = body.iter().position(|&byte| byte == b';')?;
         let mut data = Base64::default();
         body[end + 1..].iter().for_each(|&byte| data.push(byte));

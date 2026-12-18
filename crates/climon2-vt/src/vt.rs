@@ -22,6 +22,9 @@ pub struct VtConfig {
     pub max_history_rows: u32,
     /// Shown when the application has not set a title.
     pub default_title: String,
+    /// Largest clipboard copy, in bytes, whose OSC 52 write is observed
+    /// whole (ADR 0023); a longer write is observed as an overflow.
+    pub clipboard_bytes: usize,
 }
 
 /// A sequence the session daemon interprets before filtering, as the engine
@@ -122,7 +125,7 @@ impl Vt {
         let ledger = Ledger::new(config.max_history_rows as usize, geometry.push_bound());
         Self {
             engine: Engine::new(geometry, ledger.capacity()),
-            tokenizer: Tokenizer::clipboard(),
+            tokenizer: Tokenizer::clipboard(config.clipboard_bytes),
             latch: Latch::default(),
             ledger,
             geometry,

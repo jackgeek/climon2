@@ -4,6 +4,9 @@
 //! their core metadata: the title, the effective status, notifications and
 //! progress.
 mod annotations;
+mod clipboard;
+
+pub(super) use clipboard::Copies;
 
 use super::{Session, delivery::Delivery};
 use crate::{
@@ -18,11 +21,11 @@ use climon2_core::{
     protocol::TerminalSize,
     wire::{
         Acknowledge, ActualGeometry, Advertisement, AuthorityIds, AuthorityResult, Available,
-        Break, Cleanup, Clipboard, CommandFinal, CommandResult, ControlGranted, ControlRecord,
-        ControlRevoked, Counter, Display, Error, Failure, Families, Family, Focus, FocusBytes,
-        Frame, FrameLimits, Geometry, GrantReason, Guid, InitialMetadata, Input, Kill, KnownResult,
-        Mode, Notification, Open, OperationalCode, Outcome, PartialCleanup, PartialTermination,
-        Progress, ProgressChanged, Ready, Rejection, Request, Resize, Response, RestorationBegin,
+        Break, Cleanup, CommandFinal, CommandResult, ControlGranted, ControlRecord, ControlRevoked,
+        Counter, Display, Error, Failure, Families, Family, Focus, FocusBytes, Frame, FrameLimits,
+        Geometry, GrantReason, Guid, InitialMetadata, Input, Kill, KnownResult, Mode, Notification,
+        Open, OperationalCode, Outcome, PartialCleanup, PartialTermination, Progress,
+        ProgressChanged, Ready, Rejection, Request, Resize, Response, RestorationBegin,
         RestorationComplete, RevocationReason, SetViewing, Status, StatusChanged, Success,
         TitleChanged,
     },
@@ -75,6 +78,8 @@ pub(super) struct Opened {
     /// Whether the command's result was already final when it opened: its
     /// Initial metadata carries the result, and no Command final reached it.
     opened_after_final: bool,
+    /// Its pull of the session's clipboard copy, while one is in flight.
+    pull: Option<clipboard::Pull>,
 }
 
 enum Role {
@@ -186,6 +191,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn annotations_request(&mut self, id: u64, request: Request) {
         match request {
             Request::SetAnnotations(request) => self.set_annotations(id, &request),
+            Request::PullClipboard(pull) => self.pull_clipboard(id, pull.request_id),
             Request::Open(_)
             | Request::Leave(_)
             | Request::Acquire(_)
@@ -280,6 +286,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             selected,
             role,
             opened_after_final: self.command_result.is_some(),
+            pull: None,
         }
     }
 
@@ -339,6 +346,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let metadata = initial_metadata(title, status, progress, self.command_result.clone());
         self.send_wire(id, &metadata.to_frame());
         self.initial_annotations(id);
+        self.initial_copy(id);
     }
 
     /// Leave removes the role in one step and reports whether an attachment
@@ -629,19 +637,6 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// the control state.
     pub(super) fn report_notification(&mut self, notification: Notification) {
         self.broadcast(Family::NotificationV1, &notification.to_frame());
-    }
-
-    /// A clipboard write reaches every connection that selected
-    /// `clipboard-v1`, in order and whatever the control state (#476). Its
-    /// log line names only its size, never its bytes.
-    pub(super) fn report_clipboard(&mut self, clipboard: Clipboard) {
-        match &clipboard {
-            Clipboard::Copy(copied) => {
-                tracing::debug!(bytes = copied.bytes().len(), "copy offered")
-            }
-            Clipboard::TooLarge => tracing::debug!("copy too large to offer"),
-        }
-        self.broadcast(Family::ClipboardV1, &clipboard.to_frame());
     }
 
     /// Changed progress reaches every connection that selected

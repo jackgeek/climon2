@@ -442,9 +442,16 @@ const ASSEMBLY: [&str; 6] = [
     "5000",
 ];
 
+/// The documented largest clipboard copy, in units of 1,024 bytes, unless
+/// the test gave its own.
+const CLIPBOARD: [&str; 2] = ["--clipboard-kib", "1024"];
+
 fn command_tail(command: &mut Command, fd: u32, home: &Path, mode: &str, missing: bool) {
     if !command.get_args().any(|argument| argument == ASSEMBLY[0]) {
         command.args(ASSEMBLY);
+    }
+    if !command.get_args().any(|argument| argument == CLIPBOARD[0]) {
+        command.args(CLIPBOARD);
     }
     command.args([
         "--scrollback-max-rows",
