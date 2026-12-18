@@ -23,7 +23,7 @@ mod types;
 pub use crate::identity::Guid;
 pub use annotations::{
     Annotations, AnnotationsChanged, Change, Color, Invalid, NAME_SCALARS, NOTE_BYTES, Name, Note,
-    SetAnnotations,
+    STARTUP_VARIABLE, SetAnnotations,
 };
 pub use binary::{Clipboard, Copied, Display, Input};
 pub use catalogue::{Error, ErrorCode, FatalCode, OperationalCode};

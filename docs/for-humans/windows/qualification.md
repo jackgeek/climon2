@@ -278,10 +278,11 @@ The same file holds the Windows forms of two more scenarios
   shell, and `exit 9` in the outer one reaches the host's shell.
 - **Self-attach.** `c2 attach $env:CLIMON2_SESSION_ID` inside a session exits
   125 with "cannot attach to the current session", and the session carries
-  on.
+  on. From another console that only inherited the session's variables, it
+  attaches ([#681](https://github.com/jackgeek/climon2/issues/681)).
 
 The refusal of a session attaching to itself keeps its Unix intent, because
-the daemon sets `CLIMON2_SESSION_ID` for the command on Windows too
+on Windows too the daemon names the session and its console for the command
 ([Windows platform and lifecycle contract](lifecycle.md#self-attach-and-nested-sessions)).
 Log privacy keeps its Unix intent, driven through `pwsh`: the environment,
 argument and typed-input secrets appear in no log. On Windows it also asserts

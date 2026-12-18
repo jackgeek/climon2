@@ -4,6 +4,7 @@
 use super::{
     RELEASE, REQUIREMENTS,
     failure::{Failure, INVALID_ARGUMENT, RELEASE_MISMATCH, UNSUPPORTED_LIMIT, require},
+    requirements,
 };
 use climon2_core::{
     SessionId,
@@ -292,7 +293,7 @@ fn within(limits: &native::Limits) -> [(u128, u128); 6] {
             limits.event_records.into(),
         ),
         (owned.map(wide).iter().sum(), wide(limits.client_bytes)),
-        (REQUIREMENTS.workers.into(), limits.max_workers.into()),
+        (requirements().workers.into(), limits.max_workers.into()),
     ]
 }
 

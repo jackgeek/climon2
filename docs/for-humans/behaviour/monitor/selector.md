@@ -33,7 +33,11 @@ connected is dropped once its session is proven gone. The monitor's own
 enclosing session is not listed at all (owner
 decision on [#110](https://github.com/jackgeek/climon2/issues/110),
 2026-11-14), which amends the earlier non-selectable "This monitor" row
-whose Enter explained why. Its keys come from the input router of
+whose Enter explained why. The enclosing session is the one whose own terminal
+the monitor runs in. A session whose variables it only inherited, in a
+terminal that a program of that session opened, is listed (owner decision on
+[#681](https://github.com/jackgeek/climon2/issues/681), 2026-12-17); that
+includes a monitor in tmux inside the session. Its keys come from the input router of
 [#109](https://github.com/jackgeek/climon2/issues/109) (INP-02), which uses no timer (owner decision on #109): a lone Escape is
 classified by the byte after it, so a cursor key split across host reads,
 even right after its Escape, never closes the selector, and Escape closes it

@@ -18,6 +18,10 @@
 //! table or under a new header, and with no file the text of a new one is
 //! returned. A table the file writes with dotted keys or inline is not
 //! added to.
+//!
+//! [`put`] and [`remove`] make the same edits to any other TOML file climon2
+//! saves, as the monitor's preferences file (#974) and its saved key
+//! bindings file (#975) are, with none of `config.toml`'s checks.
 mod add;
 mod splice;
 mod target;
@@ -79,6 +83,39 @@ pub fn apply(request: &Request<'_>, text: Option<&[u8]>) -> Result<Outcome, Stri
         exists,
     };
     edit.made(&before)
+}
+
+/// `source`, the text of a TOML file, with the value at `keys` now
+/// `value`, a TOML literal, and every other byte as it was. A value the
+/// file does not hold goes on a line of its own, where `c2 config set`
+/// would add it. `None` when `source` is not TOML, `value` is not one
+/// value, or `keys` name a table there.
+pub fn put(source: &str, keys: &[&str], value: &str) -> Option<String> {
+    let before: Table = source.parse().ok()?;
+    let value = target::literal(value)?;
+    let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+    let text = match splice::lookup(&before, &keys) {
+        Some(_) => splice::locate(source, &keys)
+            .map(|place| splice::replaced(source, &place, &value.to_string())),
+        None => Some(Line::new(&keys, &value).added(source)),
+    };
+    text.filter(|text| splice::check(&before, text, &keys, Some(&value)).is_some())
+}
+
+/// `source`, the text of a TOML file, without the value at `keys`: its
+/// lines are removed with any comment on them, as `c2 config unset` does,
+/// and every other byte stays. A value the file does not hold changes
+/// nothing. `None` when `source` is not TOML, or `keys` name a table there
+/// or a value inside an inline table.
+pub fn remove(source: &str, keys: &[&str]) -> Option<String> {
+    let before: Table = source.parse().ok()?;
+    let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+    if splice::lookup(&before, &keys).is_none() {
+        return Some(source.to_owned());
+    }
+    let place = splice::locate(source, &keys)?;
+    let text = splice::removed(source, &place)?;
+    splice::check(&before, &text, &keys, None).map(|()| text)
 }
 
 /// The value `request` sets, or `None` when it removes the setting.

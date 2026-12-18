@@ -6,7 +6,7 @@ use crate::{
     json::Object,
     names,
     protocol::{self, Frame, HelloReply},
-    wire::{Advertisement, Family, FrameLimits},
+    wire::{Advertisement, Annotations, Family, FrameLimits},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -162,6 +162,9 @@ pub struct HelloExtensions {
     pub state: Advertised<SessionState>,
     /// Daemon wire revision 1, available only when valid.
     pub daemon_wire_v1: Advertised<Advertisement>,
+    /// The session's current annotations (#600), for `c2 list`, which opens
+    /// no revision 1 stream.
+    pub annotations: Advertised<Annotations>,
 }
 
 impl HelloExtensions {
@@ -175,6 +178,7 @@ impl HelloExtensions {
             capabilities: advertised(reply, "capabilities", capabilities),
             state: advertised(reply, "state", state),
             daemon_wire_v1: revision1(reply),
+            annotations: advertised(reply, "annotations", annotations),
         }
     }
 }
@@ -242,6 +246,15 @@ fn state(value: &Value) -> Option<SessionState> {
     )
 }
 
+/// Valid only whole, each value within the bounds the daemon applies; members
+/// this version does not know are ignored.
+fn annotations(value: &Value) -> Option<Annotations> {
+    let known = ["name", "color", "note"]
+        .into_iter()
+        .filter_map(|member| Some((member.to_owned(), value.get(member)?.clone())));
+    Annotations::deserialize(Value::Object(known.collect())).ok()
+}
+
 #[derive(Serialize)]
 struct AdvertisedHello<'a> {
     #[serde(flatten)]
@@ -249,6 +262,7 @@ struct AdvertisedHello<'a> {
     capabilities: Vec<&'static str>,
     state: StateBody,
     daemon_wire_v1: FrameLimits,
+    annotations: &'a Annotations,
 }
 
 #[derive(Serialize)]
@@ -259,13 +273,14 @@ struct StateBody {
 }
 
 /// The daemon's hello reply: the frozen mandatory fields, the frozen tokens
-/// followed by its revision-1 families, the current state snapshot, then
-/// `daemon_wire_v1`. No reply can omit the tokens and state that admission
-/// and `list` rely on.
+/// followed by its revision-1 families, the current state snapshot,
+/// `daemon_wire_v1`, then the session's current annotations. No reply can omit
+/// the tokens and state that admission and `list` rely on.
 pub fn advertise_revision1(
     reply: &HelloReply,
     state: SessionState,
     revision1: &Advertisement,
+    annotations: &Annotations,
 ) -> io::Result<Frame> {
     let frozen = Capability::ADVERTISED.map(Capability::token);
     let families = revision1.tokens();
@@ -278,5 +293,6 @@ pub fn advertise_revision1(
             controlled: state.controlled,
         },
         daemon_wire_v1: revision1.limits(),
+        annotations,
     })
 }

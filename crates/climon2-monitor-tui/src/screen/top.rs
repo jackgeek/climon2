@@ -14,11 +14,14 @@ pub(crate) fn error<'a>(
     notice.or(own).or(late.then_some(LATE_INCOMPLETE))
 }
 
-/// The reversed top row: `text` from the left, clipped by display cell.
-pub(super) fn top_row(buffer: &mut Buffer, top: Rect, text: &str) {
+/// The host's top row reversed: `text` from the left, clipped by display
+/// cell.
+pub(super) fn top_row(buffer: &mut Buffer, text: &str) {
     let style = Style::new().reversed();
-    buffer.set_string(top.x, top.y, " ".repeat(top.width.into()), style);
-    buffer.set_stringn(top.x, top.y, text, top.width.into(), style);
+    let blank = " ".repeat(buffer.area.width.into());
+    for text in [&blank, text] {
+        buffer.set_string(0, 0, text, style);
+    }
 }
 
 /// The key mode's name in the status drawer (KEY-06).
@@ -94,6 +97,22 @@ mod tests {
             control,
             error: None,
             canvas,
+        }
+    }
+
+    /// TRM-04 (pure supplement): a host too small for a session says so from
+    /// the left of its top row, cut where the host ends, and that row alone
+    /// is reversed, to its right edge.
+    #[test]
+    fn trm_04_a_host_too_small_says_so_on_its_top_row_alone() {
+        let reversed = Style::new().reversed();
+        for (cols, said) in [(20, "Terminal too small  "), (4, "Term")] {
+            let host = Rect::new(0, 0, cols, 2);
+            let mut shown = Buffer::empty(host);
+            top_row(&mut shown, TOO_SMALL);
+            let mut expected = Buffer::empty(host);
+            expected.set_string(0, 0, said, reversed);
+            assert_eq!(shown, expected);
         }
     }
 

@@ -2,6 +2,10 @@
 //! `cargo test` runs, as Cargo runs it, only several test programs at once.
 #![cfg(unix)]
 
+#[path = "../../crates/climon2-test-term/src/give_up.rs"]
+mod give_up;
+
+use give_up::wait_for;
 use std::{
     fs,
     os::unix::process::CommandExt,
@@ -102,10 +106,12 @@ impl Workspace {
     /// `parallel-tests.py` on this workspace with `jobs` programs at once and
     /// `arguments` for Cargo, in a build and environment of its own.
     fn command(&self, jobs: &str, arguments: &[&str]) -> Command {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("tools/parallel-tests.py");
+        self.command_of(&script(), "1", jobs, arguments)
+    }
+
+    /// [`Workspace::command`] with `script` for `parallel-tests.py`, each program running
+    /// its tests on `threads` threads.
+    fn command_of(&self, script: &Path, threads: &str, jobs: &str, arguments: &[&str]) -> Command {
         let mut command = Command::new(
             std::env::var_os("CLIMON2_QUALITY_PYTHON").unwrap_or_else(|| "python3".into()),
         );
@@ -115,7 +121,7 @@ impl Workspace {
             .arg(jobs)
             .args(["--workspace", "--offline"])
             .args(arguments)
-            .args(["--", "--test-threads=1"])
+            .args(["--", &format!("--test-threads={threads}")])
             .current_dir(self.temp.path())
             .env("FIXTURE_NOTES", self.notes())
             // What the quality scripts set, which no test program may see.
@@ -140,6 +146,11 @@ impl Workspace {
         }
         command
     }
+}
+
+fn script() -> PathBuf {
+    let xtask = Path::new(env!("CARGO_MANIFEST_DIR"));
+    xtask.parent().unwrap().join("tools/parallel-tests.py")
 }
 
 fn text(output: &Output) -> String {
@@ -347,6 +358,108 @@ fn each_program_is_timed_and_one_that_outlives_its_own_timeout_is_killed() {
     );
     for passed in ["first_unit", "first_meet", "second_unit"] {
         assert!(text.contains(&format!("{passed} ... ok")), "{text}");
+    }
+}
+
+/// `parallel-tests.py`, for which the limit of the program `hangs`, 1200 s, has passed once
+/// both its hanging tests have begun.
+const LIMIT_PASSED: &str = r#"
+import importlib.util, os, subprocess, sys, time
+spec = importlib.util.spec_from_file_location("parallel_tests", os.environ["FIXTURE_SCRIPT"])
+script = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(script)
+really = subprocess.Popen.wait
+def wait(self, timeout=None):
+    if timeout != 1200 or "/hangs-" not in self.args[0]:
+        return really(self, timeout)
+    notes = os.environ["FIXTURE_NOTES"]
+    while not all(os.path.exists(f"{notes}/{begun}") for begun in ("b_begun", "d_begun")):
+        assert self.poll() is None, "the program ended"
+        time.sleep(0.01)
+    raise subprocess.TimeoutExpired(self.args, timeout)
+subprocess.Popen.wait = wait
+sys.exit(script.main(sys.argv[1:]))
+"#;
+
+/// The tests of `hangs`. On two threads `b_hangs` and `d_hangs` hold both, so that
+/// `e_waits` never starts.
+const HANGS: &str = r#"
+use std::{env, fs, process::Command, thread};
+fn begun(test: &str) -> ! {
+    fs::write(format!("{}/{test}_begun", env::var("FIXTURE_NOTES").unwrap()), "").unwrap();
+    loop { thread::park() }
+}
+#[test]
+fn a_ends() {}
+#[test]
+fn b_hangs() {
+    let notes = env::var("FIXTURE_NOTES").unwrap();
+    let orphan = format!("sleep 1000 & echo $! > {notes}/orphan");
+    assert!(Command::new("sh").args(["-c", &orphan]).status().unwrap().success());
+    // Its environment is empty, as macOS shows a protected system program's: it is known
+    // only by the program's output, which it holds open.
+    let cleared = format!("env -i sleep 1000 & echo $! > {notes}/cleared");
+    assert!(Command::new("sh").args(["-c", &cleared]).status().unwrap().success());
+    // Known only as this program's child: its environment is empty.
+    let child = Command::new("sleep").arg("1000").env_clear().spawn().unwrap();
+    fs::write(format!("{notes}/child"), child.id().to_string()).unwrap();
+    begun("b")
+}
+#[test]
+#[should_panic]
+fn c_panics() { panic!("as it should") }
+#[test]
+fn d_hangs() { begun("d") }
+#[test]
+fn e_waits() {}
+"#;
+
+/// #1269: one hung test program held a gate until the job's own limit, two hours, and the
+/// log did not even name it. Without timeouts of their own the programs share one limit. A
+/// program that passes it is ended with everything it started, a process whose own starter
+/// has ended included; what it wrote is printed, and it is named with the tests that had
+/// started and not ended, and no test still to start. The other programs run on.
+///
+/// #1257: on the MacBook, with System Integrity Protection on, macOS hid the environment
+/// of the orphan `sleep`, a protected system program, so the run left it alive. An orphan
+/// with no environment is ended too, as it holds the program's output.
+#[test]
+fn a_program_past_the_limit_is_ended_with_what_it_started_and_names_its_unfinished_tests() {
+    let workspace = Workspace::new();
+    let root = workspace.temp.path();
+    let passed = root.join("limit-passed.py");
+    fs::write(&passed, LIMIT_PASSED).unwrap();
+    fs::write(root.join("first/tests/hangs.rs"), HANGS).unwrap();
+    let passes = "#[test]\nfn f_passes() {}\n";
+    fs::write(root.join("second/tests/passes.rs"), passes).unwrap();
+    let output = workspace
+        .command_of(&passed, "2", "4", &["--test", "hangs", "--test", "passes"])
+        .env("FIXTURE_SCRIPT", script())
+        .output()
+        .unwrap();
+    let text = text(&output);
+    assert_eq!(output.status.code(), Some(101), "{text}");
+    for said in [
+        "Killed `first tests/hangs.rs`: it outlived its 1200.0s program timeout\n",
+        "Its tests that had started and not ended: b_hangs, d_hangs\n",
+        "test a_ends ... ok\n",
+        "error: test failed, to rerun pass `-p first --test hangs`",
+        "test f_passes ... ok\n",
+    ] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    for started in ["child", "orphan", "cleared"] {
+        let pid = fs::read_to_string(workspace.notes().join(started)).unwrap();
+        let gone = || {
+            let mut asked = Command::new("kill");
+            let asked = asked
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status();
+            (!asked.unwrap().success()).then_some(())
+        };
+        // Killed, it is gone once its new parent has collected it.
+        wait_for(&format!("the end of {started}"), gone);
     }
 }
 

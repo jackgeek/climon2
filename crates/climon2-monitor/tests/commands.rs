@@ -259,6 +259,48 @@ fn a_name_is_kept_as_a_display_name_and_never_empty() {
     assert_eq!(records(&home)[0].name, expected);
 }
 
+/// DLG-02 (#1199): `local` is what the monitor calls this machine, so no
+/// relay takes it, in any letter case, nor a name that shows as it: spaces
+/// around it and characters that take no cell do not let it through. A
+/// name that only such characters make up is empty. Nothing changes.
+#[test]
+fn dlg_02_an_edit_never_names_a_relay_as_this_machine() {
+    let (_directory, home) = home();
+    remember(&home, &[relay("buildbox", 1)]);
+    let refusal = |name: &str| {
+        let refused = remembered::edit(&home, "buildbox", &edit_name(name)).unwrap_err();
+        refused.to_string()
+    };
+    for local in [
+        "local",
+        "LOCAL",
+        " Local ",
+        "\x07 local",
+        "local \x07",
+        "lo\x1bcal",
+        "lo\u{200b}cal",
+        "\u{200b} local \u{2060}",
+    ] {
+        assert_eq!(
+            refusal(local),
+            "a relay cannot be named local: that name is this machine's",
+            "{local:?}"
+        );
+    }
+    for empty in ["", "\u{200b}", " \u{2060} \x07 "] {
+        assert_eq!(refusal(empty), "a relay needs a name", "{empty:?}");
+    }
+    assert_eq!(kept(&home), whole(&[relay("buildbox", 1)]));
+    for (typed, kept) in [
+        ("localhost", "localhost"),
+        ("lo cal", "lo cal"),
+        ("\x07 yak \x07", "yak"),
+    ] {
+        remembered::edit(&home, &print(1), &edit_name(typed)).unwrap();
+        assert_eq!(records(&home)[0].name, kept);
+    }
+}
+
 /// CM8, CM20 (CMD-02, STO-02): each command needs one relay and a store
 /// that can be read; none, several, or a damaged store fail and change
 /// nothing. With no store at all, nothing is written.

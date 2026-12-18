@@ -176,8 +176,9 @@ requirements, not universal future transport guarantees.
 Future [monitor](../../../../GLOSSARY.md#sessions)-to-monitor forwarding over
 [TCP/IP](../TERMS.md#tcpip) will present forwarded
 [sessions](../../../../GLOSSARY.md#sessions) as local sessions at the downstream
-monitor. Future [WebSocket](../TERMS.md#websocket) forwarding will feed an
-xterm.js browser. Routing, multiplexing, discovery, remote authentication and
+monitor. A planned web monitor will feed xterm.js in a browser over
+[WebSocket](../TERMS.md#websocket), by the agreed
+[web view protocol](../web-view/README.md). For forwarding between monitors, routing, multiplexing, discovery, remote authentication and
 security remain deliberately unresolved. No forwarding implementation or
 native library running inside a browser is implied.
 
@@ -299,6 +300,9 @@ by Open; no new frozen-hello field or plugin negotiation is introduced.
 `annotations-v1` is advertised and selected the same way. Without it, no
 Annotations changed follows Initial metadata, the Open's selected
 capabilities show annotations unavailable, and a client shows them read-only.
+The optional hello field [`annotations`](hello-reply.md#optional-fields) is a
+snapshot for a reader that opens no connection state, and does not stand in
+for the family.
 
 ## Correlation and context
 

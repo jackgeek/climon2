@@ -1165,8 +1165,8 @@ impl Run {
     fn start_workers(&mut self, _: &Arc<Shared>) {}
 
     /// `worker`, `stall-cleanup` and `joined-worker` start one worker, whose
-    /// stack is the release's qualified worker stack; a joined worker is
-    /// joined at once.
+    /// stack is the described worker stack; a joined worker is joined at
+    /// once.
     #[cfg(feature = "test-hooks")]
     fn start_workers(&mut self, shared: &Arc<Shared>) {
         if let Some(kind) = super::hooks::worker() {

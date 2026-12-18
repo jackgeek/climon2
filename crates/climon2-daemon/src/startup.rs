@@ -1,5 +1,8 @@
 use crate::args::Options;
-use climon2_core::metadata::{DisplayCommand, SessionMetadata};
+use climon2_core::{
+    metadata::{DisplayCommand, SessionMetadata},
+    wire::{Annotations, STARTUP_VARIABLE},
+};
 use climon2_platform::{logging, private, process, runtime};
 use std::{
     fs,
@@ -25,6 +28,19 @@ impl Failure {
         };
         Self { code, message }
     }
+}
+
+/// Takes the annotations `exec` hands this daemon (#600) out of its
+/// environment, so the session's command never inherits them. A session
+/// never starts without them: any the daemon cannot use fail its startup.
+///
+/// # Safety
+/// No other thread may be running: this changes the process's environment.
+pub(crate) unsafe fn annotations() -> Result<Annotations, Failure> {
+    let handed = std::env::var_os(STARTUP_VARIABLE);
+    unsafe { std::env::remove_var(STARTUP_VARIABLE) };
+    Annotations::started(handed.as_deref())
+        .ok_or_else(|| Failure::own("cannot set the session's name, colour or note"))
 }
 
 pub(crate) struct Resources {
@@ -188,7 +204,7 @@ fn daemon_origin() -> Option<climon2_core::metadata::SessionOrigin> {
 }
 
 fn inherited_depth() -> NonZeroU32 {
-    std::env::var("CLIMON2_SESSION_DEPTH")
+    std::env::var(climon2_core::enclosing::DEPTH_VARIABLE)
         .ok()
         .and_then(|depth| depth.parse().ok())
         .unwrap_or(NonZeroU32::MIN)

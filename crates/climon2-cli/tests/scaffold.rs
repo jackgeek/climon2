@@ -16,23 +16,6 @@ fn missing_command_is_usage_error() {
     );
 }
 
-/// Bare `c2` inside a session first says which climon2 session it is
-/// within, by its depth, then shows the usage error.
-#[test]
-fn missing_command_inside_a_session_names_its_depth_first() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_climon2-cli"))
-        .env("CLIMON2_SESSION_ID", "550e8400-e29b-41d4-a716-446655440000")
-        .env("CLIMON2_SESSION_DEPTH", "2")
-        .output()
-        .expect("run CLI");
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        "Within 2nd climon2 session\nclimon2: error: no command given\nusage: c2 <command> [options]\nRun 'c2 --help' for more.\n"
-    );
-}
-
 /// A usage error names its problem and the usage of the command it
 /// concerns; what a user typed is shown escaped, on the problem's one line.
 #[test]
@@ -89,7 +72,7 @@ fn help_before_execs_command_is_an_unknown_option() {
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
             format!(
-                "climon2: error: unknown option '{flag}' for 'exec'\nusage: c2 exec [-f] [-k] [-d] [-n] [--] <command> [args...]\nRun 'c2 exec --help' for more.\n"
+                "climon2: error: unknown option '{flag}' for 'exec'\nusage: c2 exec [-f] [-k] [-d] [-n] [-N <name>] [-c <color>] [-m <text>] [--] <command> [args...]\nRun 'c2 exec --help' for more.\n"
             ),
             "{flag}"
         );

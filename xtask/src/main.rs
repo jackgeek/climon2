@@ -54,8 +54,8 @@ test runs the Windows source-ownership check, then fmt, clippy and workspace tes
 including packaged acceptance, plus ShellCheck.
 windows-changed prints whether the changes since the merge base of <base> and HEAD must run
 the Windows Test and Quality jobs whatever CLIMON2_WINDOWS_TESTS says.
-Before the workspace tests it runs the monitor terminal interface's build test alone, against
-its plain binary.
+Before the workspace tests it checks that xtask's tests compile in a build of xtask alone, and
+runs the monitor terminal interface's build test alone, against its plain binary.
 setup-quality installs the pinned Python quality tools and cargo-llvm-cov.
 mutation-probe runs the sentinel, whose one checked mutant must be killed and one unchecked
 mutant survive, then checks real-binary worker isolation.
@@ -260,7 +260,7 @@ fn check(options: CheckOptions) -> io::Result<()> {
 
 /// The Cargo steps of `cargo xtask test` before its workspace tests, which the gate
 /// (`cargo xtask check`) runs too.
-const SOURCE_STEPS: [&[&str]; 3] = [
+const SOURCE_STEPS: [&[&str]; 4] = [
     &["fmt", "--all", "--", "--check"],
     &[
         "clippy",
@@ -271,6 +271,10 @@ const SOURCE_STEPS: [&[&str]; 3] = [
         "-D",
         "warnings",
     ],
+    // A build of the whole workspace gives xtask's tests every feature that
+    // another package turns on, so only a build of xtask alone shows that
+    // its own manifest turns on what they need (#1264).
+    &["check", "-p", "xtask", "--tests", "--locked"],
     // Alone, the monitor's terminal interface builds its binary without
     // test hooks; workspace tests that follow in the same build rebuild
     // the hooked sibling in its place.

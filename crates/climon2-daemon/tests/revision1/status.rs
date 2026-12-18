@@ -520,6 +520,44 @@ fn only_changed_characters_or_title_are_activity_at_controlled_deadlines() {
     completed(session, &mut attached, &mut [&mut watcher], 60_500);
 }
 
+/// STA-02 (Contract, controllable clock; #1231): a sample that finds the
+/// size changed only takes a new baseline, so characters printed since the
+/// sample before it, on either side of the resize, are no activity: the
+/// session stays idle and never asks for attention. Characters changed at a
+/// steady size are agent work again, and the attention requested then
+/// outlasts a resize.
+#[test]
+fn characters_printed_between_the_same_two_samples_as_a_resize_are_not_activity() {
+    let session = clocked("script");
+    let (mut attached, mut watcher) = watched(&session);
+    shown(&session, &mut attached, "before-the-resize");
+    resized(&mut attached, 100, 30);
+    for now in (1_500..=15_000).step_by(1_500) {
+        advance(&session, now);
+        all_quiet(&mut attached, &mut [&mut watcher]);
+    }
+    resized(&mut attached, 90, 30);
+    shown(&session, &mut attached, "after-the-resize");
+    for now in (16_500..=30_000).step_by(1_500) {
+        advance(&session, now);
+        all_quiet(&mut attached, &mut [&mut watcher]);
+    }
+
+    shown(&session, &mut attached, "at-a-steady-size");
+    advance(&session, 31_500);
+    let running = status(Running, 31_500, None);
+    all_changed(&mut attached, &mut [&mut watcher], &running);
+    advance(&session, 41_500);
+    let pending = status(NeedsAttention, 41_500, Some(1));
+    all_changed(&mut attached, &mut [&mut watcher], &pending);
+    resized(&mut attached, 100, 30);
+    for now in (43_000..=55_000).step_by(1_500) {
+        advance(&session, now);
+        all_quiet(&mut attached, &mut [&mut watcher]);
+    }
+    completed(session, &mut attached, &mut [&mut watcher], 55_000);
+}
+
 /// A ready controller's Resize, accepted, then its actual geometry.
 pub(super) fn resized(attached: &mut Attached, cols: u32, rows: u32) {
     assert_eq!(

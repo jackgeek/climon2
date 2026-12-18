@@ -292,17 +292,16 @@ fn waits_for(terminal: &mut Terminal, text: &str) {
 /// screen, which names the host's keys and the prefix and shows the saved
 /// file's problem; a key captured there for exit acts at once, is saved to
 /// `keybindings.toml`, and survives a restart, where the bad entry still
-/// falls back with its notice.
+/// falls back with its notice. The file is a later release's, and the write
+/// keeps every other byte of it (#975).
 #[test]
 fn key_08_a_rebinding_survives_a_restart() {
     let package = Package::new();
     configure(&package);
     let saved = package.isolation.climon2_home().join("keybindings.toml");
-    fs::write(
-        &saved,
-        "version = 1\n[bindings]\n\"session.take_control\" = [\"U\"]\n",
-    )
-    .unwrap();
+    let later = "version = 9 # later\n[bindings]\n'some.later' = 'F13'\n\
+                 'session.take_control' = [ 'U' ]\n";
+    fs::write(&saved, later).unwrap();
     let mut terminal = empty_monitor(&package);
     terminal.send("\x1d?").unwrap();
     waits_for(&mut terminal, " key bindings ");
@@ -322,9 +321,10 @@ fn key_08_a_rebinding_survives_a_restart() {
         "Press a key for Exit the monitor; Escape cancels",
     );
     terminal.send("\x0f").unwrap();
+    let rebound = format!("{later}exit = [\"X\", \"Ctrl+O\"]\n");
     climon2_test_term::give_up::wait_for("exit's key saved", || {
         let text = fs::read_to_string(&saved).unwrap_or_default();
-        text.contains("exit = [\"X\", \"Ctrl+O\"]").then_some(())
+        (text == rebound).then_some(())
     });
     waits_for(&mut terminal, "Your terminal sends this as Ctrl+O");
     terminal.send("\x1b\x1b[I").unwrap();

@@ -17,7 +17,7 @@ use climon2_core::{
         Advertised, Capability, HelloExtensions, Lifecycle, SessionState, advertise_revision1,
     },
     protocol::{self, HelloReply},
-    wire::{Advertisement, Family, FrameLimits},
+    wire::{Advertisement, Annotations, Family, FrameLimits},
 };
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, num::NonZeroU32};
@@ -448,6 +448,7 @@ fn published_hello_reply_examples_decode_and_the_encoded_ones_round_trip() {
             capabilities: Advertised::Absent,
             state: Advertised::Absent,
             daemon_wire_v1: Advertised::Absent,
+            annotations: Advertised::Absent,
         }
     );
     let encoded = reply.to_frame().unwrap();
@@ -487,8 +488,14 @@ fn published_hello_reply_examples_decode_and_the_encoded_ones_round_trip() {
         extensions.daemon_wire_v1,
         Advertised::Valid(advertisement.clone())
     );
+    let annotations = Annotations::given(Some("api server".into()), Some("cyan".into()), None);
+    let annotations = annotations.unwrap();
     assert_eq!(
-        advertise_revision1(&reply, state, &advertisement)
+        extensions.annotations,
+        Advertised::Valid(annotations.clone())
+    );
+    assert_eq!(
+        advertise_revision1(&reply, state, &advertisement, &annotations)
             .unwrap()
             .body(),
         revision1.as_bytes()

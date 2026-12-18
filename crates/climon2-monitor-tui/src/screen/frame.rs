@@ -75,7 +75,7 @@ impl Screen {
         below: Rect,
     ) -> Option<HostCursor> {
         if self.desire().is_none() {
-            top_row(buffer, Rect::new(0, 0, self.size.cols, 1), TOO_SMALL);
+            top_row(buffer, TOO_SMALL);
             return None;
         }
         self.status(scene, buffer, below.y);
@@ -131,7 +131,11 @@ impl Screen {
         let status = Status {
             label: NO_SELECTION.to_owned(),
             mode: mode_name(scene.mode),
-            links: scene.links_slot.clone(),
+            links: status::LinksSlot::new(
+                scene.relays,
+                scene.session.as_ref().map(|session| session.id),
+                scene.store_notice,
+            ),
             hint: self.hint(scene.mode),
             items: self.items.as_deref(),
             ..Status::default()
@@ -568,12 +572,12 @@ pub(super) mod tests {
 
     /// What a host `cols` by 4 receives of `model`'s session in one frame:
     /// whether its keypad is in application mode, and the cursor, under the
-    /// large sessions drawer or the key bindings screen when they are open.
+    /// large sessions drawer, the key bindings screen or the command palette
+    /// when they are open.
     fn received(
         cols: u16,
         model: &Model,
-        large: bool,
-        screen_open: bool,
+        [large, screen_open, palette_open]: [bool; 3],
     ) -> (bool, Option<HostCursor>) {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
@@ -592,7 +596,10 @@ pub(super) mod tests {
         if screen_open {
             bindings.open();
         }
-        let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
+        let mut palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
+        if palette_open {
+            palette.open(climon2_monitor::command::Context::default());
+        }
         let scene = Scene {
             palette: &palette,
             palette_look: crate::command_palette::Look {
@@ -630,7 +637,7 @@ pub(super) mod tests {
             theme: Theme::new(None),
             mode: KeyMode::Direct,
             machine: None,
-            links_slot: None,
+            store_notice: false,
             tint: None,
             editing: None,
         };
@@ -682,15 +689,26 @@ pub(super) mod tests {
     /// annotations editor open as `editing`.
     pub(in crate::screen) fn framed_in(
         screen: &mut Screen,
+        shown: (&Model, &crate::drawer::SessionsDrawer, &[View]),
+        now: Instant,
+        look: (&crate::theme::Colours, Option<Editing<'_>>),
+    ) -> Frame {
+        framed_toasting(screen, shown, now, look, &Toasts::default())
+    }
+
+    /// [`framed_in`], `toasts` showing over it.
+    fn framed_toasting(
+        screen: &mut Screen,
         (model, drawer, rows): (&Model, &crate::drawer::SessionsDrawer, &[View]),
         now: Instant,
         (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
+        toasts: &Toasts,
     ) -> Frame {
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();
-        let id = id();
-        let toasts = Toasts::default();
+        let id = status::links_slot::tests::on(1);
+        let relays = [status::links_slot::tests::relay(1, "laptop", None)];
         let links = crate::links::LinksDialog::new(prefix, &keymap("t"), true);
         let bindings = crate::bindings::tests::closed(&layout);
         let palette = crate::command_palette::CommandPalette::new(Vec::new(), 64);
@@ -705,7 +723,7 @@ pub(super) mod tests {
                 border: None,
             },
             links: &links,
-            relays: &[],
+            relays: &relays,
             rows,
             drawer,
             selected: None,
@@ -715,7 +733,7 @@ pub(super) mod tests {
             progress: None,
             late: false,
             notice: None,
-            toasts: &toasts,
+            toasts,
             colours,
             now,
             session: Some(Session {
@@ -731,11 +749,72 @@ pub(super) mod tests {
             theme: Theme::new(None),
             mode: KeyMode::Direct,
             machine: Some("laptop"),
-            links_slot: Some("●".to_owned()),
+            store_notice: false,
             tint: None,
             editing,
         };
         screen.frame(&scene)
+    }
+
+    /// TST-05 (pure supplement): a session's toast names its row's machine
+    /// while that is remote, and no machine while it is this one.
+    #[test]
+    fn tst_05_a_toast_names_a_remote_rows_machine_only() {
+        let toasted = |machine: &str| {
+            let timings = climon2_monitor::toast::Timings {
+                border: std::time::Duration::ZERO,
+                hold: std::time::Duration::from_secs(5),
+                fade: std::time::Duration::ZERO,
+            };
+            let mut toasts = Toasts::new(timings);
+            let news = climon2_monitor::News::Final { succeeded: false };
+            toasts.announce(&id(), news, "web".to_owned(), false);
+            let now = instant();
+            toasts.advance(now, |_| true);
+            let row = View {
+                id: id(),
+                status: "Failed".into(),
+                state: SessionState::Idle,
+                machine: Some(machine.to_owned()),
+                label: "web".into(),
+                since: std::time::SystemTime::UNIX_EPOCH,
+                annotations: Default::default(),
+            };
+            let mut screen = Screen::new(TerminalSize { cols: 60, rows: 10 }, &keymap("t"), true);
+            let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+            let colours = crate::theme::Colours::new(None);
+            let shown = (&model(60, 7, b""), &closed, std::slice::from_ref(&row));
+            let frame = framed_toasting(&mut screen, shown, now, (&colours, None), &toasts);
+            (0..10).map(|y| text(&frame.buffer, y)).collect::<String>()
+        };
+        let remote = toasted("pi");
+        assert!(remote.contains("pi: web"), "{remote}");
+        let local = toasted(climon2_monitor::LOCAL);
+        assert!(local.contains("web"), "{local}");
+        assert!(!local.contains(": web"), "{local}");
+    }
+
+    /// TST-04 (pure supplement): a frame too narrow for the shown toast
+    /// hands it back to the queue; a frame with no toast hands nothing back.
+    #[test]
+    fn tst_04_only_a_toast_with_no_room_goes_back_to_the_queue() {
+        let mut toasts = Toasts::new(climon2_monitor::toast::Timings {
+            border: std::time::Duration::ZERO,
+            hold: std::time::Duration::from_secs(5),
+            fade: std::time::Duration::ZERO,
+        });
+        let news = climon2_monitor::News::Final { succeeded: false };
+        toasts.announce(&id(), news, "web".to_owned(), false);
+        let now = instant();
+        toasts.advance(now, |_| true);
+        let mut screen = Screen::new(TerminalSize { cols: 8, rows: 12 }, &keymap("t"), true);
+        let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+        let colours = crate::theme::Colours::new(None);
+        let shown = (&model(8, 9, b""), &closed, &[][..]);
+        framed_toasting(&mut screen, shown, now, (&colours, None), &toasts);
+        assert!(screen.unplaced());
+        framed_in(&mut screen, shown, now, (&colours, None));
+        assert!(!screen.unplaced());
     }
 
     pub(in crate::screen) fn text(buffer: &Buffer, row: u16) -> String {
@@ -763,7 +842,7 @@ pub(super) mod tests {
             text(&frame.buffer, 0),
             "╭─ laptop: Paint ─────────────────────── Ctrl+P: commands ─╮"
         );
-        assert!(text(&frame.buffer, 1).ends_with("● │"));
+        assert!(text(&frame.buffer, 1).ends_with("○● │"));
         assert!(text(&frame.buffer, 2).starts_with("╰──"));
         assert_eq!(text(&frame.buffer, 3).trim_end(), "top");
         assert_eq!(frame.cursor.map(|cursor| cursor.row), Some(4));
@@ -838,10 +917,12 @@ pub(super) mod tests {
             row: 2,
             style: 0,
         });
-        assert_eq!(received(10, &session, false, false), (true, cursor));
-        assert_eq!(received(10, &session, true, false), (false, None));
-        assert_eq!(received(10, &session, false, true), (false, None));
-        assert_eq!(received(4, &session, false, false), (false, None));
+        assert_eq!(received(10, &session, [false; 3]), (true, cursor));
+        assert_eq!(received(10, &session, [true, false, false]), (false, None));
+        assert_eq!(received(10, &session, [false, true, false]), (false, None));
+        assert_eq!(received(4, &session, [false; 3]), (false, None));
+        // The palette has a cursor of its own.
+        assert!(!received(10, &session, [false, false, true]).0);
     }
 
     /// TRM-01 (pure supplement): synchronized updates. While the session's
@@ -884,6 +965,8 @@ pub(super) mod tests {
             .feed(&mut parser, b"\x1b[?2026h\x1b[2J\x1b[Hne")
             .unwrap();
         assert_eq!(view(&mut screen, &model, &id(), 6), old);
+        // The host shrinks while the update is open.
+        assert_eq!(view(&mut screen, &model, &id(), 5).0, ["ne", ""]);
         let other = SessionAt::local("00000000-0000-4000-8000-000000000002".parse().unwrap());
         let half = (
             vec!["ne".to_owned(), String::new()],

@@ -1,6 +1,7 @@
 //! `c2 kill`: the target daemon owns shutdown; this only dispatches and waits.
 use crate::{Error, client, list};
 use climon2_core::{SessionId, selector::Selector, startup_envelope::StartupEnvelope};
+use climon2_platform::daemon;
 use std::{
     process::{Child, ExitStatus, Stdio},
     time::{Duration, Instant},
@@ -17,11 +18,13 @@ const DEADLINE: Duration = STARTUP.saturating_add(KILL);
 const POLL: Duration = Duration::from_millis(10);
 
 pub fn run(home: &std::path::Path, selector: &Selector) -> Result<u32, Error> {
-    let deadline = Instant::now() + DEADLINE;
+    let started = Instant::now();
     let sessions = list::discover_live(home)?;
     let session = client::select(&sessions, selector)?;
     let child = start(home, session)?;
-    confirm(child, deadline, &session.metadata.session_id)
+    let limit = daemon::cli_kill(DEADLINE);
+    let id = &session.metadata.session_id;
+    confirm(child, limit, || started.elapsed(), id)
 }
 
 fn start(home: &std::path::Path, session: &list::LiveSession) -> Result<Child, Error> {
@@ -49,13 +52,19 @@ fn require_kill(session: &list::LiveSession) -> Result<(), Error> {
         })
 }
 
-/// Only the helper this CLI spawned is ever stopped; an accepted shutdown continues.
-fn confirm(mut child: Child, deadline: Instant, id: &SessionId) -> Result<u32, Error> {
+/// The helper's status, if it ends before `waited`, the time since the selection, reaches
+/// `limit`. Only the helper this CLI spawned is ever stopped; an accepted shutdown continues.
+fn confirm(
+    mut child: Child,
+    limit: Duration,
+    mut waited: impl FnMut() -> Duration,
+    id: &SessionId,
+) -> Result<u32, Error> {
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(code(status));
         }
-        if deadline.checked_duration_since(Instant::now()).is_none() {
+        if waited() >= limit {
             let _ = child.kill();
             let _ = child.wait();
             return Err(Error::new(
@@ -78,7 +87,7 @@ fn code(status: ExitStatus) -> u32 {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use std::{io::Write, process::Command};
 
     fn id() -> SessionId {
         SessionId::from_bytes([0x11; 16])
@@ -91,25 +100,57 @@ mod tests {
             .unwrap()
     }
 
+    /// `confirm` with the product's limit, on a clock that stands still at 0.
+    fn confirmed(child: Child) -> u32 {
+        confirm(child, DEADLINE, || Duration::ZERO, &id()).unwrap()
+    }
+
     #[test]
     fn a_helper_that_exits_gives_its_status() {
-        let deadline = Instant::now() + DEADLINE;
-        assert_eq!(confirm(shell("exit 3"), deadline, &id()).unwrap(), 3);
+        assert_eq!(confirmed(shell("exit 3")), 3);
     }
 
     #[test]
     fn a_signalled_helper_confirmed_nothing() {
-        let deadline = Instant::now() + DEADLINE;
-        assert_eq!(confirm(shell("kill -9 $$"), deadline, &id()).unwrap(), 125);
+        assert_eq!(confirmed(shell("kill -9 $$")), 125);
+    }
+
+    /// #470: start-up has twenty seconds of its own, before the client's ten-second
+    /// `kill_ms` runs. A helper that is up only as the twenty end, and answers only as
+    /// its own ten do, still confirms the kill. The test moves the clock, and the helper
+    /// ends only when the clock lets it, so no machine is too slow (#1260).
+    #[test]
+    fn a_helper_that_starts_late_still_has_all_of_its_own_ten_seconds() {
+        let mut helper = Command::new("/bin/sh")
+            .args(["-c", "read -r answer"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut answer = helper.stdin.take();
+        let last = Duration::from_secs(20 + 10) - Duration::from_nanos(1);
+        let mut readings = [0, 10, 20].map(Duration::from_secs).into_iter();
+        let clock = || {
+            readings.next().unwrap_or_else(|| {
+                if let Some(mut answer) = answer.take() {
+                    answer.write_all(b"confirmed\n").unwrap();
+                }
+                last
+            })
+        };
+        assert_eq!(confirm(helper, DEADLINE, clock, &id()).unwrap(), 0);
     }
 
     #[test]
-    fn a_helper_still_running_at_the_deadline_is_stopped_and_reaped() {
-        let child = shell("exec sleep 30");
+    fn a_helper_still_running_at_thirty_seconds_is_stopped_and_reaped() {
+        let child = shell("exec sleep 600");
         let pid = child.id() as libc::pid_t;
-        let started = Instant::now();
-        let error = confirm(child, started + Duration::from_millis(50), &id()).unwrap_err();
-        assert!(started.elapsed() < Duration::from_secs(5));
+        let mut readings = [Duration::from_secs(30)].into_iter();
+        let clock = || {
+            readings
+                .next()
+                .expect("stopped at the first reading of thirty")
+        };
+        let error = confirm(child, DEADLINE, clock, &id()).unwrap_err();
         assert_eq!(error.code, 125);
         assert_eq!(
             error.message,

@@ -3,9 +3,30 @@
 //! the colour has no draft. Pure.
 use super::{Annotations, Change, Color, Editor, Part, Press, Step};
 
-/// The colour picker's choices, in order: none, the seven colours, then
-/// the bright form of each.
-pub(super) const COLOURS: usize = 15;
+/// The choices of the picker's first row: none, then the eight ANSI
+/// colours.
+pub(super) const PLAIN: usize = 9;
+/// The choices of its second row: the bright form of each colour, under it.
+const BRIGHT: usize = PLAIN - 1;
+/// The colour picker's choices, the first row's then the second's.
+pub(super) const COLOURS: usize = PLAIN + BRIGHT;
+/// The picker's rows.
+pub(super) const ROWS: u16 = 2;
+
+/// The column and row of the picker's choice `index`.
+pub(super) fn place(index: usize) -> (usize, u16) {
+    if index < PLAIN {
+        (index, 0)
+    } else {
+        (index - BRIGHT, 1)
+    }
+}
+
+/// The picker's choice at `place`, if any: the second row has none under
+/// the first's `∅`.
+pub(super) fn chosen_at(place: (usize, u16)) -> Option<usize> {
+    (0..COLOURS).find(|index| self::place(*index) == place)
+}
 
 /// The colour picker's choice `index`, 0 for none.
 pub(super) fn colour(index: usize) -> Option<Color> {
@@ -69,15 +90,34 @@ impl Editor {
     }
 }
 
-/// Left and Up go back through the picker's choices from `chosen`, Right
-/// and Down forward, wrapping at both ends; any other key stays.
+/// The choice a key moves to from `chosen`: Left and Right along its row,
+/// Up and Down to its other form; any other key stays.
 fn cycled(chosen: usize, press: Press<'_>) -> usize {
-    let step = match press {
-        Press::Left | Press::Up => COLOURS - 1,
-        Press::Right | Press::Down => 1,
-        _ => 0,
-    };
-    (chosen + step) % COLOURS
+    match press {
+        Press::Left => along(chosen, false),
+        Press::Right => along(chosen, true),
+        Press::Up | Press::Down => across(chosen),
+        _ => chosen,
+    }
+}
+
+/// The choice after `chosen` in its row, or before it, wrapping within the
+/// row.
+fn along(chosen: usize, forward: bool) -> usize {
+    let (first, choices) = [(0, PLAIN), (PLAIN, BRIGHT)][usize::from(chosen >= PLAIN)];
+    let step = [choices - 1, 1][usize::from(forward)];
+    first + (chosen - first + step) % choices
+}
+
+/// The bright form of a colour, or the colour of a bright form; none has
+/// no other form.
+fn across(chosen: usize) -> usize {
+    match chosen {
+        0 => 0,
+        // Typed: a lower bound of 0 is equivalent, as the arm above takes 0.
+        1usize..PLAIN => chosen + BRIGHT,
+        _ => chosen - BRIGHT,
+    }
 }
 
 #[cfg(test)]
@@ -101,17 +141,35 @@ mod tests {
         editor.saved(&change, result.map_err(str::to_owned), values)
     }
 
-    /// ANN-03 (pure supplement, #1203): the picker cycles through the
-    /// fifteen choices both ways, wrapping at both ends, and each choice is
-    /// one save of that colour, its mark moving at once; any other key
-    /// chooses nothing. Enter, Tab, Shift+Tab and Escape send nothing.
+    /// ANN-03 (pure supplement, #1203, #1210): Left and Right choose each
+    /// of the seventeen choices along their two rows, wrapping within each:
+    /// white and none, bright white and bright black. Up and Down both move
+    /// between each colour and its bright form, and do nothing on none. Each
+    /// choice is one save of that colour, its mark moving at once; any other
+    /// key chooses nothing. Enter, Tab, Shift+Tab and Escape send nothing.
     #[test]
-    fn ann_03_each_choice_is_saved_as_the_picker_cycles_and_wraps() {
+    fn ann_03_each_choice_is_saved_along_both_rows_and_across() {
         let mut stored = Annotations::default();
         let mut editor = Editor::open(id(), Part::Colour, &stored);
-        let mut presses = vec![(Press::Left, 14), (Press::Down, 0)];
-        presses.extend((1..COLOURS).map(|chosen| (Press::Right, chosen)));
-        presses.extend([(Press::Right, 0), (Press::Up, 14)]);
+        for press in [Press::Up, Press::Down] {
+            assert_eq!(key(&mut editor, press, &stored), Step::default());
+            assert_eq!(editor.choice(&stored), None, "none has no bright form");
+        }
+        let mut presses = vec![(Press::Left, 8), (Press::Right, 0)];
+        for plain in 1..=8 {
+            let bright = plain + 8;
+            presses.extend([
+                (Press::Right, plain),
+                (Press::Down, bright),
+                (Press::Up, plain),
+                (Press::Up, bright),
+                (Press::Down, plain),
+            ]);
+        }
+        presses.extend([(Press::Right, 0), (Press::Right, 1), (Press::Down, 9)]);
+        presses.extend([(Press::Left, 16), (Press::Right, 9)]);
+        presses.extend((10..=16).map(|chosen| (Press::Right, chosen)));
+        presses.extend([(Press::Right, 9), (Press::Left, 16)]);
         for (press, chosen) in presses {
             let chosen = colour(chosen);
             assert_eq!(key(&mut editor, press, &stored), paints(chosen));
@@ -144,18 +202,18 @@ mod tests {
         let stored = values("api", Some(Color::Red), "n");
         let mut editor = Editor::open(id(), Part::Name, &stored);
         typed(&mut editor, "x", &stored);
-        let step = editor.swatch(6, &stored, true);
+        let step = editor.swatch(7, &stored, true);
         let both = [Some(rename(Some("apix"))), coloured(Some(Color::Cyan))];
         assert_eq!(step, Step::saving(both.into_iter().flatten()));
         assert_eq!(editor.focus(), Part::Colour);
         assert_eq!(editor.choice(&stored), Some(Color::Cyan));
         let mut editor = Editor::open(id(), Part::Colour, &stored);
-        assert_eq!(editor.swatch(1, &stored, true), Step::default());
-        assert_eq!(editor.swatch(6, &stored, false), Step::default());
+        assert_eq!(editor.swatch(2, &stored, true), Step::default());
+        assert_eq!(editor.swatch(7, &stored, false), Step::default());
         let step = editor.key(Press::Right, &stored, false);
         assert_eq!(step, Step::default());
-        let blue = values("api", Some(Color::Blue), "n");
-        assert_eq!(editor.revert(&blue, false), Step::default());
+        let yellow = values("api", Some(Color::Yellow), "n");
+        assert_eq!(editor.revert(&yellow, false), Step::default());
         assert_eq!(editor.choice(&stored), Some(Color::Red));
     }
 
@@ -170,23 +228,23 @@ mod tests {
         typed(&mut editor, "x", &stored);
         key(&mut editor, Press::Tab, &stored);
         let step = key(&mut editor, Press::Right, &stored);
-        assert_eq!(step, paints(Some(Color::Red)));
+        assert_eq!(step, paints(Some(Color::Black)));
         for _ in 0..3 {
             let step = key(&mut editor, Press::Right, &stored);
             assert_eq!(step, Step::default());
         }
-        assert_eq!(editor.choice(&stored), Some(Color::Blue));
+        assert_eq!(editor.choice(&stored), Some(Color::Yellow));
         let named = rename(Some("x"));
         assert_eq!(editor.saved(&named, Ok(()), &stored), Step::default());
-        let red = values("x", Some(Color::Red), "");
-        let step = answered(&mut editor, Some(Color::Red), Ok(()), &red);
-        assert_eq!(step, paints(Some(Color::Blue)));
-        key(&mut editor, Press::Right, &red);
-        key(&mut editor, Press::Left, &red);
-        let blue = values("x", Some(Color::Blue), "");
-        let step = answered(&mut editor, Some(Color::Blue), Ok(()), &blue);
-        assert_eq!(step, Step::default(), "blue is stored by now");
-        assert_eq!(editor.choice(&blue), Some(Color::Blue));
+        let black = values("x", Some(Color::Black), "");
+        let step = answered(&mut editor, Some(Color::Black), Ok(()), &black);
+        assert_eq!(step, paints(Some(Color::Yellow)));
+        key(&mut editor, Press::Right, &black);
+        key(&mut editor, Press::Left, &black);
+        let yellow = values("x", Some(Color::Yellow), "");
+        let step = answered(&mut editor, Some(Color::Yellow), Ok(()), &yellow);
+        assert_eq!(step, Step::default(), "yellow is stored by now");
+        assert_eq!(editor.choice(&yellow), Some(Color::Yellow));
     }
 
     /// ANN-03 (pure supplement, #1203): Escape sends nothing, and the
@@ -195,7 +253,7 @@ mod tests {
     #[test]
     fn ann_03_a_colour_still_waiting_is_saved_before_the_editor_closes() {
         let stored = Annotations::default();
-        let red = values("", Some(Color::Red), "");
+        let black = values("", Some(Color::Black), "");
         let held = || {
             let mut editor = Editor::open(id(), Part::Colour, &stored);
             key(&mut editor, Press::Right, &stored);
@@ -205,16 +263,16 @@ mod tests {
         let mut editor = held();
         let step = key(&mut editor, Press::Escape, &stored);
         assert_eq!(step, Step::default());
+        let step = answered(&mut editor, Some(Color::Black), Ok(()), &black);
+        assert_eq!(step, paints(Some(Color::Red)));
+        let red = values("", Some(Color::Red), "");
         let step = answered(&mut editor, Some(Color::Red), Ok(()), &red);
-        assert_eq!(step, paints(Some(Color::Green)));
-        let green = values("", Some(Color::Green), "");
-        let step = answered(&mut editor, Some(Color::Green), Ok(()), &green);
         assert_eq!(step, CLOSED);
         let mut editor = held();
         key(&mut editor, Press::Enter, &stored);
         typed(&mut editor, "n", &stored);
         let note = Change::new(None, None, Some(Note::new("n".to_owned())));
-        let both = [note, coloured(Some(Color::Green))].map(Option::unwrap);
+        let both = [note, coloured(Some(Color::Red))].map(Option::unwrap);
         assert_eq!(editor.finish(&stored, true), both);
         assert_eq!(held().finish(&stored, false), []);
     }

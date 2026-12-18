@@ -186,10 +186,20 @@ fn blank(source: &str) -> bool {
     source.trim_start_matches('\u{feff}').is_empty()
 }
 
-/// `keys` as TOML writes a dotted key: each part of a setting's path is a
-/// bare key.
+/// `keys` as TOML writes a dotted key.
 fn dotted(keys: &[String]) -> String {
+    let keys: Vec<String> = keys.iter().map(|key| written(key)).collect();
     keys.join(".")
+}
+
+/// `key` as TOML writes it: bare when it can be, else in quotes.
+fn written(key: &str) -> String {
+    let bare = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if !key.is_empty() && key.chars().all(bare) {
+        key.to_owned()
+    } else {
+        Value::String(key.to_owned()).to_string()
+    }
 }
 
 /// The bytes of the header of the table at `keys`, when it has one of its

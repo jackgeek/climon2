@@ -89,21 +89,20 @@ message rows beneath it, and the title becomes ` annotations: <label> `. The
 expanded part slides down over the session without resizing it; it is modal,
 and the session is not viewed while it is open. Escape, `exit` or the
 attention jump collapse it back to the status drawer. The note grows it up to
-half the host's height, then scrolls; that cap limits only the note, so the
-status row, Name, Colour and separator always show. While it is open the
-border shows only the ` annotations: <label> ` title, without the
+half the host's height, then scrolls; that cap limits only the note. The
+status row, Name and both lines of Colour always show; where rows run short
+the separator goes first, then a message takes the note line's place. While it
+is open the border shows only the ` annotations: <label> ` title, without the
 command-palette hint, which returns when it closes.
 
 With chrome off the status bar expands the same way: the fields sit on the
 tint below the bar, with a bright black `─` edge along their bottom where the
 tint cannot be made. On a host under 8 rows, where the status bar shows even
-with chrome on, the editor opens below the bar as with chrome off, takes up
-to the host's height minus one row, and the note shrinks to one line that
-scrolls. With chrome off, and on those small hosts, the status bar hides its
-command-palette hint while the editor is open, as the border does. On a
-5-row host there is no row for the message line, so a message replaces the
-note line until the next keypress. Under 5 rows Edit annotations, Rename,
-Colour and Note are unavailable, and the palette gives the reason
+with chrome on, the editor opens below the bar as with chrome off, and the
+note shrinks to one line that scrolls; at 5 and 6 rows, and at 7 with a
+message, it covers the whole host. With chrome off, and on those small hosts,
+the status bar hides its command-palette hint while the editor is open, as the
+border does. Under 5 rows Edit annotations, Rename, Colour and Note are unavailable, and the palette gives the reason
 `Host too small`; a host that shrinks under 5 rows while the editor is open
 closes it as Escape does, saving the focused field, with a `Host too small`
 notice toast, unless it holds a draft whose save failed, which keeps it open

@@ -140,7 +140,7 @@ impl Terminal {
     /// than one of `settings.job`'s shape: an [`crate::Isolation`]'s, which
     /// ends every process in it when the last holder drops it.
     pub(crate) fn spawn_in(
-        command: CommandBuilder,
+        mut command: CommandBuilder,
         rows: u16,
         cols: u16,
         options: Options,
@@ -148,6 +148,7 @@ impl Terminal {
         job: Option<Arc<OwnedHandle>>,
     ) -> io::Result<Self> {
         check_size(rows, cols)?;
+        crate::inside::host(&mut command, 0)?;
         let conpty = ConPty::pinned()?;
         let (console_input, input) = pipe()?;
         let (output, console_output) = pipe()?;

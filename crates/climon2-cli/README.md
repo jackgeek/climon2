@@ -37,7 +37,9 @@ the daemon it started (`daemon::stop`), as Unix stops it with signals.
 session and the session version's client command.
 Every command that uses a climon2 home checks its owner first, in `logged`,
 before it prunes logs or starts, attaches, lists or kills anything (ADR 0014,
-#133). A home another machine or container owns exits 125 with the refusal,
+#133). Only a home that passes the check has its logs pruned: under `--force`,
+and for `home` and `home release`, another host's process may still write one,
+which cannot be told from here (#482). A home another machine or container owns exits 125 with the refusal,
 unless `--force` was given (`CliArgs::Forced`; among `exec`'s options, in any
 order with exec's other options, and first for the others). The owner
 check runs before `exec`'s nested-session prompt. With `--force` a foreign or unreadable
@@ -59,7 +61,8 @@ another host is kept`, debug) and keeps it. `tests/owner.rs` (every OS):
 `issue133_home_release_removes_any_owner_so_the_next_command_claims_the_home`,
 `issue133_home_release_removes_a_bad_or_linked_record_itself`,
 `issue133_a_non_owner_releases_a_home_with_sessions_only_with_force`,
-`issue133_the_owner_releases_only_once_its_sessions_have_ended` and, on Unix,
+`issue133_the_owner_releases_only_once_its_sessions_have_ended`,
+`issue482_only_the_host_that_owns_a_home_deletes_its_old_logs` and, on Unix,
 `issue133_home_release_is_refused_while_sessions_run_here`.
 `tests/list_windows.rs` proves `list` with no sessions, the reclaim of a
 stale session whose daemon has exited, the sessions it keeps, and a live
@@ -93,7 +96,9 @@ built first (`cargo test -p climon2-daemon --test windows`), and the client
 binary and library (`cargo test -p climon2-client --test library_windows`).
 `tests/attach_deadline_windows.rs` (#323), with the same version folder,
 proves that an ordinary session nobody attaches to within five seconds ends,
-while the `CLIMON2_CLI_HOLD` test hook holds `exec` before its client. It is
+while the `CLIMON2_CLI_HOLD` test hook holds `exec` before its client. It
+removes the harness's `CLIMON2_DAEMON_ATTACH_MS`, which gives every other
+test's session five minutes (#1247). It is
 a test binary of its own so that it never runs beside `exec_windows.rs`'s
 kill tests.
 `tests/monitor_windows.rs` drives the monitor on Windows (#327): without
@@ -165,7 +170,7 @@ whose key started nothing can say whether the key reached the prompt. On Unix `c
 Windows the CLI's dev-dependency on itself does. Release builds never do.
 
 Home is resolved, created and canonicalized once. Common dispatch opens the
-general log and prunes old logs before any command. Exec reads and validates the
+general log, and prunes old logs in a home this host owns, before any command. Exec reads and validates the
 whole `config.toml`, its `monitor` section included, then, unless detached,
 checks stdin and stdout TTYs, all before any session side effect. It resolves
 canonical companions
@@ -174,7 +179,8 @@ projects the exact OS-string command environment (a depth overflow is 125
 here, recorded in the general log, which the error names). It then resolves
 the runtime directory, the one `runtime.directory` names included, and the
 working directory (126), so a start bound to fail is never offered. Then, for a
-nested start without `--nested` (#139), a detached exec prints core's
+nested start (by the same `enclosing` check) without `--nested` (#139), a
+detached exec prints core's
 nesting warning to stderr. An exec that attaches instead opens
 `climon2-platform`'s `terminal::Prompt` on stdin and stdout, both terminals:
 raw, earlier input discarded, the warning and core's `PROMPT` written to
@@ -194,6 +200,12 @@ and `CLIMON2_LOG` are not rewritten. The initial size is the stdin terminal's,
 or 80x24 when stdin is not a terminal (only possible for detached exec). It
 is taken as the daemon starts, after any nested prompt, so for a nested
 start it is the size when Enter answers the prompt (#437).
+
+`--name`, `--color` and `--note` (#600) are checked by core's parser, with the
+check the daemon applies to Set annotations, so a bad value is a usage error
+before any of this. `exec` hands them to the daemon in the
+`CLIMON2_SESSION_ANNOTATIONS` environment variable, and the daemon fails its
+startup when it cannot use them. Nothing logs them or writes them to metadata.
 
 Daemon startup uses the exact private interface documented in
 `../climon2-daemon/README.md`, including `--scrollback-max-rows` and the
@@ -227,18 +239,22 @@ failed` (debug, `errno=`), `refused connection belongs to a live daemon`
 (debug), `daemon identity is uncertain` (warn, `errno=`; Linux also warns when
 the daemon's stable identity is unavailable) and `stale session cleanup failed`
 (warn, `errno=`); then `malformed hello extensions` (warn, `session=`) for each
-live session whose capabilities or state are malformed.
+live session whose capabilities, state or annotations are malformed.
 
 The parent-owned list interface is `list::run(home: &Path, json: bool) ->
 io::Result<()>`, called after common logging/pruning. Columns are SESSION,
 CREATED, VERSION, STATE and CLIENTS (from the daemon's hello extensions,
-`unknown` when not advertised or malformed, which is logged), COMMAND and ARGS;
-`--json` adds a `state` object or `null`.
+`unknown` when not advertised or malformed, which is logged), NAME (from the
+same hello reply, `-` when there is none, escaped as COMMAND is), COMMAND and
+ARGS; `--json` adds a `state` object or `null`, and `name`, `color` and
+`note`, each a string or `null` (#600). The names cost no second exchange, no
+configuration and no client.
 
 Attach discovers live sessions and resolves an exact ID or unique prefix (1 to
 32 hex digits; none or several matches is 125). It then requires the daemon's
 `attach` and `client-startup-v1` capabilities, refuses self-attachment
-(`cannot attach to the current session`) and non-TTY use
+(`cannot attach to the current session`), when `climon2-platform`'s
+`enclosing::current` says it runs inside that session (#681), and non-TTY use
 (`c2 attach needs a terminal`), validates only the `client` configuration,
 and replaces the CLI with the version-matched client carrying an `attach`
 envelope, overwriting any inherited one.
@@ -272,7 +288,12 @@ version folder's client library (#100), whose ten-second `kill_ms` runs from
 submitting the Kill and reports an expiry with the same message. The CLI cannot
 see when its client has started, so the backstop is the client's twenty-second
 start-up bound (launch, library load and instance creation, which a virus scan
-of a cold first launch slows) plus `kill_ms` (#470). Ordinary attach goes through the same
+of a cold first launch slows) plus `kill_ms` (#470). Both failures read the
+same but for the log they name: the client's names its session's log folder,
+the CLI's the general log. With `test-hooks` only, `CLIMON2_CLI_KILL_MS=N` in
+kill's environment gives N milliseconds for the thirty seconds, and
+`CLIMON2_CLIENT_KILL_MS=N` for the client's ten
+(`climon2_platform::daemon::{cli_kill,client_kill}`, #1260). Ordinary attach goes through the same
 library (#101). The exec tests' private installation therefore carries the
 library beside the client, and a test that wraps the real client keeps it as
 `climon2-client` in a folder of its release, beside that library.
@@ -289,7 +310,12 @@ resizes it (#437).
 `tests/exec.rs` drives copied real sibling binaries in a version install layout.
 Its session daemons' turn clock stands still (`CLIMON2_DAEMON_CLOCK`, a test
 hook), so a client that a loaded machine starts late still finds its session
-(#1189); the daemon's readiness deadline stays real:
+(#1189). Its daemons also have the tests' give-up limit to become ready
+(`CLIMON2_DAEMON_STARTUP_MS`, a test hook, #1226); only
+`never_ready_daemon_is_killed_at_its_real_five_second_deadline` keeps the
+product's five seconds. Its kills have that limit too, both in the CLI and in
+the client (`CLIMON2_CLI_KILL_MS` and `CLIMON2_CLIENT_KILL_MS`, #1260); the
+two tests of those limits each keep the product's for the one they test:
 
 - `exec_rejects_non_tty_before_creating_a_session`,
   `exec_requires_both_stdin_and_stdout_ttys_but_not_stderr`
@@ -324,9 +350,8 @@ hook), so a client that a loaded machine starts late still finds its session
 - `kill_terminates_a_detached_session_silently_after_cleanup`,
   `kill_while_attached_gives_the_client_the_signal_status`,
   `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper`,
-  `kill_through_a_slow_starting_client_is_still_confirmed`,
   `a_client_that_never_starts_is_stopped_at_the_backstop` (#470; a shell
-  script stands in for the client and starts the real one late or never)
+  script stands in for the client)
 - `attach_overwrites_an_inherited_kill_envelope`
 - `a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon`
   (uses `CLIMON2_CLI_HOLD`; also LIM-01, exec-provided assembly limits: a
@@ -353,6 +378,8 @@ The `monitor`/`m` hand-off is proven through the installed launcher, `c2`, by `c
 `installed_monitor_and_m_open_the_same_monitor` (ENT-01),
 `installed_monitor_arguments_are_a_usage_error` (derived argument refusal) and
 `missing_installed_monitor_fails_naming_its_version`.
+`tests/enclosing.rs` (#681) checks, through bare `c2`, that only a process on
+the session's own terminal is inside it, on every platform.
 `tests/scaffold.rs` checks the exact help and version output, each usage
 error's problem line and hint, and that help anywhere but alone after a
 command is an unknown option.
@@ -401,7 +428,9 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | DSC-06 (CLI part): `list` discovery, stale cleanup, probing, ordering and output are unchanged after discovery moved into `climon2-discovery` | `tests/list.rs`: `malformed_metadata_is_hidden_warned_and_never_deleted`, `stale_cleanup_requires_connection_refusal_and_proven_dead_identity`, `uncertain_linux_daemon_identity_is_warned_and_metadata_is_retained` (Linux), `already_missing_stale_socket_does_not_report_cleanup_failure`, `gone_pid_is_stale_but_wrong_or_malformed_hello_never_is`, `list_args_fit_the_real_stdout_terminal_width`, `live_daemon_list_preserves_the_controlling_session_and_json_arguments`, `failed_hello_retains_artifacts_under_a_single_two_second_deadline`, `stalled_partial_hello_does_not_block_past_the_discovery_deadline`, `stale_metadata_cannot_unlink_a_regular_file_as_a_socket`, `frozen_probes_are_concurrent_and_sort_newest_first`, `malformed_hello_extensions_are_logged_and_the_session_stays_live` |
 | DSC-06 (CLI part): `attach` and `kill` select exactly one live session and refuse the sessions they cannot serve, as before | `tests/attach.rs`: `a_selector_must_match_exactly_one_live_session`, `a_session_without_attach_capabilities_is_refused`, `a_session_cannot_attach_to_itself`, `attach_needs_a_terminal`, `a_session_of_an_uninstalled_version_names_that_version`, `kill_selects_exactly_one_live_session`, `kill_refuses_an_older_session_without_capabilities`, `kill_of_an_uninstalled_version_names_that_version_and_ignores_config`, `attach_validates_only_the_client_configuration` |
 | DSC-06 (CLI part): `attach` and `kill` of real sessions, with their statuses and cleanup, are unchanged | `tests/exec.rs`: `packaged_client_can_detach_and_reattach_to_a_live_session`, `kill_terminates_a_detached_session_silently_after_cleanup`, `kill_while_attached_gives_the_client_the_signal_status`, `attach_overwrites_an_inherited_kill_envelope`, `an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper` |
-| #470: a client that starts later than the old ten-second deadline still confirms the kill; one that never starts is stopped and reaped at the thirty-second backstop with 125 | `tests/exec.rs`: `kill_through_a_slow_starting_client_is_still_confirmed`, `a_client_that_never_starts_is_stopped_at_the_backstop` |
+| #470: a client that starts later than the old ten-second deadline still confirms the kill; one that never starts is stopped and reaped at the thirty-second backstop with 125 | `src/kill.rs`, on a clock the test moves: `a_helper_that_starts_late_still_has_all_of_its_own_ten_seconds`, `a_helper_still_running_at_thirty_seconds_is_stopped_and_reaped`; `tests/exec.rs`: `a_client_that_never_starts_is_stopped_at_the_backstop` |
+| #600 (exec): the session has its name, colour and note from the start, detached or nested, and they are in no metadata, log or command environment; a bad value is refused before anything starts; a daemon that cannot take them fails the start | `tests/exec/annotations.rs`; `packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size` (`tests/exec.rs`); on Windows `a_session_starts_with_the_annotations_exec_is_given` (`tests/exec_windows.rs`) |
+| #600 (list): NAME, and `name`, `color` and `note` in JSON, come from the one hello reply; no control sequence reaches the terminal, and a session that does not answer takes no other's name away | `tests/list.rs`: `list_names_each_session_and_prints_no_control_sequence`, `list_json_adds_the_name_color_and_note_or_null`, `list_names_sessions_from_the_hello_reply_alone` |
 | DSC-06 (CLI part): the general log keeps each probe diagnostic, once per session, with its level, target and errno | `tests/list.rs`: `every_probe_diagnostic_is_logged_once_with_its_errno` |
 | WIN-01 Contract (docs/for-humans/windows/qualification.md): closing the host ends an attached ordinary session's client with 129 and the session with it, leaves a kept session running, and a detached session survives and reattaches, under both host models | `tests/packaged_windows.rs`: `closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it`, `closing_the_host_of_a_kept_sessions_client_leaves_the_session_running`, `a_detached_session_survives_its_host_closing_and_reattaches`; `tests/host_models_windows.rs`: `closing_a_vs_code_host_hangs_up_its_ordinary_session`, `a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored` |
 | WIN-02 Contract: `c2 kill` ends every attached client of a `pwsh`, `powershell` or `cmd.exe` session with the shell's measured close status, and the client of a vim or Microsoft Edit session with the app's (vim `0x1`, Edit `0xC000013A`) | `tests/packaged_windows.rs`: `kill_ends_every_attached_client_with_the_shells_close_status`; `tests/fullscreen_windows.rs`: `kill_ends_an_apps_attached_client_with_the_apps_close_status` |

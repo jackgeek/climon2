@@ -143,7 +143,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
   every platform on a clock they move. In a test build on Windows,
   `key_storage::hook` stands a thread's retry clock still, so the tests of a
   real holder prove the same bound, and a holder that lets go within it,
-  without measuring real time.
+  without measuring real time. With `test-hooks` only, a retry on any other
+  thread lasts five minutes, in a test's own process and in every command it
+  runs, so a scanner that holds a file for longer than a second fails no test
+  about something else (#1258). A test that itself refuses a file keeps the
+  second for it: `hook::refusing` says so in its own process, and
+  `CLIMON2_KEY_FILE_REFUSED=<path>` (`hook::REFUSED`) in a command's
+  environment. `make_unreadable` (`tests/support/unreadable.rs`) does the
+  first and gives the second (`told`). A folder at a key file's name keeps it
+  too. A binary of a release archive has the second alone.
   `KeyStore` implements `climon2_core::pairing::KeyFiles`, so the pairing
   store (#500) reads and replaces its three files through it.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
@@ -253,6 +261,18 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Kill, rejects 0, 1 (launchd) and out-of-range IDs, so `kill(0)`/`kill(-1)`
   are unreachable, and tolerates a nonexistent group. A unit test checks the
   refusal without sending a signal: under a mutant it would reach `kill(-1)`.
+- `enclosing::current() -> Option<Enclosing>` is the session this process runs
+  inside (#681): the one check behind the monitor's hidden row, `c2 attach`'s
+  refusal of its own session, `c2 exec`'s nesting and bare `c2`'s notice.
+  `within(environment)` is the same for an environment in hand, and
+  `terminal(device)` is how a daemon names its session's terminal in
+  `CLIMON2_SESSION_TERMINAL`. The named daemon must still run (by PID and
+  start ticks on Linux, by PID and start time elsewhere), so a reused terminal
+  number proves nothing. Then, on macOS and Linux, the named device must be
+  this process's controlling terminal or where its standard output goes; on
+  Windows, a child of the daemon must be attached to this process's console.
+  A check that fails is logged and counts as outside. On Linux, so does a
+  process in another PID namespace, which cannot see the daemon.
 - `process::Terminal::from_path(path)` identifies a terminal (a PTY slave) by
   its character device number; anything else is refused.
 - `process::TerminalSession::new(leader, terminal)` is the session a command
@@ -294,7 +314,14 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `Command::pre_exec(setsid)`, inherited pipe, null stdin/stdout, and the caller's
   stderr configuration. No PTY-command environment is changed.
 - `PendingDaemon::{id,wait_ready}` exposes the PID and enforces an absolute real
-  five-second deadline. `wait_ready(&[metadata, socket])` returns
+  five-second deadline. With `test-hooks` only, `CLIMON2_DAEMON_STARTUP_MS`
+  in the environment the `Command` gives the daemon replaces the five seconds
+  (`daemon::STARTUP_MS`, #1226); `daemon::ATTACH_MS` beside it names the session
+  daemon's hook for its first client's five seconds (#1247).
+  `daemon::{cli_kill,client_kill}` give the limits of `c2 kill` and of its
+  client back unchanged; with `test-hooks` only, `CLIMON2_CLI_KILL_MS` and
+  `CLIMON2_CLIENT_KILL_MS` in the process's environment replace them (#1260).
+  `wait_ready(&[metadata, socket])` returns
   `Readiness::{Ready,Failed { code, message }}`; failure/EOF/timeout kills and
   reaps the daemon, then removes the supplied paths in order. Dropping a pending
   startup also kills/reaps it; callers that want file cleanup must call
@@ -304,6 +331,29 @@ link code uses none of them: its callers do, and pass time and randomness in.
   before PTY spawn. `send(&Readiness)` uses a bounded internal binary protocol:
   Ready byte, or Failed byte + big-endian code/UTF-8 length + message (4096-byte
   maximum, codes 125/126/127). Failure messages must contain no command content.
+
+## Logs
+
+- `logging::LogFile` opens each general log and each session's role logs as a
+  new private file, never reopened. Its first line is the header: the time,
+  `role=`, `pid=`, `version=`, and which process that pid was (#482):
+  `started=`, in clock ticks since boot on Linux and microseconds since the
+  Unix epoch elsewhere, and on Linux `boot=`, the boot ID, and
+  `pid_namespace=`. A process keeps all of these when it becomes another
+  program by exec. What it cannot read about itself is left out.
+- `logging::prune(home, now)` deletes the logs last written more than seven
+  days before `now`, in a climon2 home this host owns. A general log goes
+  only once its process has ended; a session's folder only once the session
+  has no metadata, every file in it is that old and no process named in one
+  still runs. Age alone cannot tell, because a sleeping machine or a quiet
+  process writes nothing (`src/logging/writer.rs`):
+  - a pid that another process has now, by its start, does not keep a log;
+  - a log whose process cannot be looked up, or that cannot be read, is kept;
+  - so is one from another PID namespace until the machine restarts;
+  - a log that names no process, as the client library's does not, goes by
+    its age.
+
+  It never waits, and a failure is only logged.
 
 ## Terminal
 
@@ -503,7 +553,7 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   readiness pipe, whose handle value it gets as `--readiness-fd`. A spawn
   refused in a job, or a daemon still in one, fails ("cannot leave the job")
   and the daemon is ended. The readiness reply is the same bytes as on Unix,
-  read on a thread of its own until `STARTUP_TIMEOUT`.
+  read on a thread of its own until the same deadline.
   `ReadinessWriter::from_inherited` takes the handle value and clears its
   inheritance.
 - `src/pty/windows.rs`: `ConPty::load` loads `conpty.dll` by full path from
@@ -626,6 +676,13 @@ console events and close wait.
 `issue18_home_is_created_then_canonicalized_and_socket_is_private_and_authenticated`,
 `issue311_a_private_file_is_new_owner_only_and_never_a_symlink`,
 `issue312_a_new_file_keeps_the_umask_and_never_replaces_a_file`.
+
+`tests/logging.rs` sets each log's time and the time `prune` is given (#482):
+`general_logs_are_pruned_only_after_exactly_seven_days`,
+`a_running_process_keeps_its_logs_however_long_they_are_quiet`,
+`a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one`, on Linux
+`a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts` and, on
+Unix, `a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`.
 
 `tests/connection.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
 `issue311_only_a_missing_or_refusing_socket_says_nobody_listens`. The unit tests

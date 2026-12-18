@@ -2,8 +2,10 @@
 
 pub mod calendar;
 pub mod cli;
+pub mod commands;
 pub mod config;
 pub mod diagnostics;
+pub mod enclosing;
 pub mod exit;
 pub mod failure;
 pub mod hello;
@@ -19,6 +21,7 @@ mod names;
 pub mod native;
 pub mod owner;
 pub mod pairing;
+pub mod preferences;
 pub mod protocol;
 pub mod relay;
 pub mod selector;

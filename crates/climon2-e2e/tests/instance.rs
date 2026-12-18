@@ -46,13 +46,12 @@ const RETRY_PASSIVE: u64 = 2;
 const LEAVE_NOT_REQUIRED: u64 = 1;
 const CLEANUP_COMPLETE: u64 = 1;
 const CLEANUP_INCOMPLETE: u64 = 2;
-/// The description's instance allocation and worker requirements.
+/// The description's instance allocation.
 const INSTANCE_BYTES: u64 = 1024 * 1024;
 /// What `client_bytes` must cover with `request_bytes` 4096, `event_bytes`
 /// 65536 and `wire_frame_bytes` 16384: the instance and those queues and
 /// one received frame (#99).
 const QUEUED: u64 = INSTANCE_BYTES + 4096 + 65536 + 16384;
-const WORKERS: u64 = 2;
 const PATH_MAX: u64 = nix::libc::PATH_MAX as u64;
 
 /// The documented default `monitor.limits` values the host's startup uses.
@@ -699,8 +698,8 @@ fn installed_library_create_rejects_invalid_settings_and_diagnostics_without_han
 /// LIB-03 and LIM-01 Library: limits are effective values the release can
 /// honour, or `CM1_UNSUPPORTED_LIMIT`, never silently raised or lowered: every limit
 /// but `max_workers` must be nonzero, `client_bytes` must cover the
-/// described instance allocation and `max_workers` the described workers,
-/// each exactly at its bound, and `drain_payload_bytes` must hold a whole
+/// described instance allocation, exactly at its bound, and `max_workers`
+/// may be zero, since the release needs no workers (#1222), and `drain_payload_bytes` must hold a whole
 /// record of `metadata_record_bytes`, at that bound too (owner decision 4 on
 /// #93: no delivery ever holds one oversized record), and a whole Display of
 /// `chunk_bytes`, at that bound too (#94). The progress reserve, in bytes
@@ -757,16 +756,10 @@ fn installed_library_create_rejects_limits_it_cannot_honour_and_exhausted_descri
             "",
         ),
         (
-            "max_workers below the workers",
-            limits(json!({ "max_workers": WORKERS - 1 })),
-            UNSUPPORTED_LIMIT,
-            "unsupported_limit",
-        ),
-        (
             "max_workers zero",
             limits(json!({ "max_workers": 0 })),
-            UNSUPPORTED_LIMIT,
-            "unsupported_limit",
+            SUCCESS,
+            "",
         ),
         (
             "drain_payload_bytes below metadata_record_bytes",
@@ -865,9 +858,28 @@ fn installed_library_create_rejects_limits_it_cannot_honour_and_exhausted_descri
         }
     }
     let report = creates(&package, &root, &cases);
-    assert_eq!(report["cases"].as_array().unwrap().len(), 18 + 25);
+    assert_eq!(report["cases"].as_array().unwrap().len(), 17 + 25);
     assert!(!unopened.exists(), "a failed create leaves no log file");
     assert!(opened.exists());
+    package.assert_clean();
+}
+
+/// LIB-03 and LIM-01 Library, Fault (the `worker` hook; #1222): a library
+/// that needs one worker refuses a `max_workers` below it and accepts one
+/// at it.
+#[test]
+fn installed_library_create_refuses_fewer_workers_than_it_needs() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    let root = root(&package);
+    let cases = [0, 1].map(|most| startup(json!({ "limits": { "max_workers": most } })));
+    let cases = input(&root, json!({ "cases": cases }));
+    let report = scenario(&package, "create", &cases, Some("worker"));
+    let calls = [0, 1].map(|case| &report["cases"][case]["call"]);
+    assert_failure(calls[0], UNSUPPORTED_LIMIT, "unsupported_limit");
+    assert_success(calls[1]);
     package.assert_clean();
 }
 

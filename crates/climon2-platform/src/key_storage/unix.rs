@@ -26,7 +26,10 @@ pub(super) fn never_opens(path: &Path) -> Option<&'static str> {
 
 /// One look at a key file. Nothing on Unix holds a file against a reader,
 /// so a look that fails is not tried again (#778, item 2).
-pub(super) fn patiently<T>(look: impl FnOnce() -> Result<T, Unsound>) -> Result<T, Unsound> {
+pub(super) fn patiently<T>(
+    _path: &Path,
+    look: impl FnOnce() -> Result<T, Unsound>,
+) -> Result<T, Unsound> {
     look()
 }
 

@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-test-hooks = []
+test-hooks = ["climon2-platform/test-hooks"]
 
 [dependencies]
 base64 = "0.22.1"

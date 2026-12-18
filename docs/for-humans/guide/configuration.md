@@ -855,7 +855,8 @@ item = "palette_hint"
 ```
 
 Each entry names one `item`: `status`, `control`, `key_mode`, `error`,
-`links`, `label` (the session's name and title) or `palette_hint`. The list
+`links` (which machine [the session comes from](links.md#in-the-redesigned-monitor)),
+`label` (the session's name and title) or `palette_hint`. The list
 order is the order on screen, and an item you leave out is hidden. In the
 status drawer the label and the hint stay in the top border; the other items
 fill the row inside.
@@ -864,7 +865,7 @@ fill the row inside.
 the row, N a whole number from 1 to 100. An item with a width always takes
 exactly that space, padded or cut with `…`; without one it takes the width of
 what it shows. When the row is too narrow, items are dropped from the end of
-the list first.
+the list first. `links` without a width first loses the name after its marks.
 
 A long label, such as a remote session's name and title with its machine, can
 push the items after it off the bar. Give `label` a width to keep them on it:

@@ -5,7 +5,7 @@
 //! and a final newline, in each form of table.
 use climon2_core::config::{
     ConfigError, ExecConfig, MonitorConfig,
-    edit::{Change, Outcome, Request, apply},
+    edit::{Change, Outcome, Request, apply, put, remove},
 };
 
 const FILE: &str = "/home/me/.climon2/config.toml";
@@ -604,4 +604,75 @@ fn only_the_limits_the_change_moved_are_named() {
             REMINDER.to_owned()
         ]
     );
+}
+
+/// #974: the same edit for any other file climon2 saves changes or adds
+/// one value and keeps every other byte, in every shape; a key that holds
+/// dots is one key.
+#[test]
+fn put_changes_or_adds_one_value_of_any_file() {
+    let before = "# mine\nversion = 3\nb.y = 1\na = 2 # two\nb.x = 1\n\n[bindings]\nexit = \"Q\"\n";
+    let copy = ["bindings", "clipboard.copy"];
+    for (keys, value, from, to) in [
+        (&["a"][..], "5", "a = 2 #", "a = 5 #"),
+        (&["c"], "true", "b.x = 1\n", "b.x = 1\nc = true\n"),
+        (
+            &copy,
+            "[\"Ctrl+Y\"]",
+            "\"Q\"\n",
+            "\"Q\"\n\"clipboard.copy\" = [\"Ctrl+Y\"]\n",
+        ),
+    ] {
+        for (text, wanted) in shapes(before).iter().zip(shapes(&before.replace(from, to))) {
+            let put = put(text, keys, value).unwrap();
+            assert_eq!(put.trim_end(), wanted.trim_end(), "{text:?}");
+        }
+    }
+}
+
+/// #974: nothing is changed that cannot be changed alone.
+#[test]
+fn put_refuses_what_is_not_one_value() {
+    for (text, keys, value) in [
+        ("a = ", &["a"][..], "1"),
+        ("a = 1\n", &["a"], "1\nb = 2"),
+        ("[a]\nx = 1\n", &["a"], "1"),
+        ("a = { x = 1 }\n", &["a", "y"], "1"),
+    ] {
+        assert_eq!(put(text, keys, value), None, "{text:?}");
+    }
+}
+
+/// #975: the same edit removes one value with its line, keeping every other
+/// byte, in every shape; a value that is not there changes nothing.
+#[test]
+fn remove_takes_one_value_out_of_any_file() {
+    let before = "# mine\nversion = 3\nb.y = 1\nb.x = 1\n\n[bindings]\n# keys\n\
+                  'some.copy' = [ 'Q',\n  'U' ] # two\nexit = 'Q'\n[later]\nx = 1\n";
+    for (keys, gone) in [
+        (
+            &["bindings", "some.copy"][..],
+            "'some.copy' = [ 'Q',\n  'U' ] # two\n",
+        ),
+        (&["bindings", "exit"], "exit = 'Q'\n"),
+        (&["b", "y"], "b.y = 1\n"),
+        (&["bindings", "some", "copy"], ""),
+        (&["missing"], ""),
+    ] {
+        for (text, wanted) in shapes(before).iter().zip(shapes(&before.replace(gone, ""))) {
+            assert_eq!(remove(text, keys).as_ref(), Some(&wanted), "{text:?}");
+        }
+    }
+}
+
+/// #975: nothing is removed that cannot be removed alone.
+#[test]
+fn remove_refuses_what_is_not_a_line_of_its_own() {
+    for (text, keys) in [
+        ("a = ", &["a"][..]),
+        ("[a]\nx = 1\n", &["a"]),
+        ("a = { x = 1 }\n", &["a", "x"]),
+    ] {
+        assert_eq!(remove(text, keys), None, "{text:?}");
+    }
 }

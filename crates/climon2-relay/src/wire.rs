@@ -33,7 +33,7 @@ const FINISH: Duration = Duration::from_secs(1);
 pub(crate) struct LinkClock {
     /// How far a test moved it on, in milliseconds.
     #[cfg(test)]
-    moved: Arc<std::sync::atomic::AtomicU64>,
+    on: Arc<std::sync::atomic::AtomicU64>,
     /// Where a test made this process's clock stand still, if it did.
     #[cfg(test)]
     still: Arc<std::sync::OnceLock<Duration>>,
@@ -44,16 +44,28 @@ impl LinkClock {
         let system = clock::monotonic();
         #[cfg(feature = "test-hooks")]
         let system = crate::hooks::link_time(system);
+        self.moved(system)
+    }
+
+    /// The time now as the work between a link's steps is timed (#740):
+    /// what the links run on but for `hooks::link_time`, as asking that is
+    /// a step of the link.
+    pub(crate) fn working(&self) -> Time {
+        self.moved(clock::monotonic())
+    }
+
+    /// `system` as a unit test moved it.
+    fn moved(&self, system: Duration) -> Time {
         #[cfg(test)]
         let system = *self.still.get().unwrap_or(&system)
-            + Duration::from_millis(self.moved.load(Ordering::Relaxed));
+            + Duration::from_millis(self.on.load(Ordering::Relaxed));
         Time::since_start(system)
     }
 
     #[cfg(test)]
     pub(crate) fn move_on(&self, by: Duration) {
         let by = u64::try_from(by.as_millis()).unwrap();
-        self.moved.fetch_add(by, Ordering::Relaxed);
+        self.on.fetch_add(by, Ordering::Relaxed);
     }
 
     /// Makes this process's clock stand still for every connection from
@@ -120,9 +132,10 @@ impl Wire {
     /// said before it lingers.
     #[cfg(test)]
     pub(crate) fn send_waiting(&mut self) {
-        while !self.unsent.waiting().is_empty() {
+        climon2_test_term::give_up::wait_for("the socket to take what waits", || {
             self.flush().unwrap();
-        }
+            self.unsent.waiting().is_empty().then_some(())
+        });
     }
 
     /// Hands the socket what waits, as far as it takes it at once.

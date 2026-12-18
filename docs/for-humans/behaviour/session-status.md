@@ -747,7 +747,9 @@ stands ([ADR 0015](../../adr/0015-session-annotations-live-in-the-session-daemon
 Their wire family, `annotations-v1`
 ([#607](https://github.com/jackgeek/climon2/issues/607)), is
 [implemented](../protocol/daemon-client/request-set-annotations.md) in the
-session daemon and the client library.
+session daemon and the client library. `c2 exec` can set them as the session
+starts, and `c2 list` shows the name
+([#600](https://github.com/jackgeek/climon2/issues/600)).
 
 Show one [toast](../protocol/TERMS.md#toast) for an unviewed attention episode or a
 confirmed unviewed completion/failure. Acknowledgement and activity-only changes

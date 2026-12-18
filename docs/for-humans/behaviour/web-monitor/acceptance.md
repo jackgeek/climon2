@@ -1,0 +1,273 @@
+# Web monitor acceptance criteria
+
+**Status: agreed specification for
+[Define the automated acceptance criteria for the web monitor, with adversarial evidence](https://github.com/jackgeek/climon2/issues/1145),
+not executed acceptance evidence.** No release contains a web monitor and
+nothing here is implemented. The rules on this page were agreed on
+2026-12-17. The developer confirms the scenario rows in the pull request that
+adds them.
+
+This document says what automated evidence shows that the
+[web monitor](../../../../GLOSSARY.md#web-monitor) meets the decisions
+recorded on
+[Chart the web monitor specification](https://github.com/jackgeek/climon2/issues/229).
+The scenarios are in four documents beside it, listed in the
+[folder's README](README.md#contents).
+
+Rows say what is defended and what must be seen. They never say how an attack
+is carried out, because this repository is public.
+
+## Evidence policy
+
+The [monitor's evidence policy](../monitor/acceptance.md#evidence-policy)
+applies: stable scenario IDs, cumulative layers, tests that fail when the
+promised behaviour is absent, independently written expectations, and test
+hooks that never ship. The Contract, Measure and Docs layers keep their
+meaning. Contract here covers the monitor library, the web monitor's own code
+and the page's logic, each without a process or a browser. The web monitor
+adds two layers.
+
+| Layer | Required meaning |
+|---|---|
+| Web | The packaged web monitor, started by `c2 web`, with real session daemons behind it, driven over HTTP and [WebSocket](../../protocol/TERMS.md#websocket) by a test program. No browser is involved. |
+| Page | A real browser showing the page that the packaged web monitor serves, with real session daemons behind it. |
+
+**Who gets in, what is limited and what is recorded is always proven at
+Web**, so it never rests on the page behaving well. What the user sees is
+proven at Page. Expected terminal cells are written by hand and compared with
+what the page draws, never with xterm.js's own buffer.
+
+### Browsers
+
+[Playwright](https://playwright.dev/) starts and drives the browsers, at one
+pinned version with the browsers that version names.
+
+| Layer column | Browsers |
+|---|---|
+| `Page` | Chromium, headless |
+| `Page, all` | Chromium, Firefox and WebKit, headless |
+
+Playwright's Firefox and WebKit are its own builds. WebKit is the engine of
+Safari, not Safari itself; [Limits](#limits) says what that leaves out. Edge
+shares Chromium's engine and has no run of its own. Simulated passkeys and a
+frozen page exist only in Chromium, so the rows that need them run there
+only.
+
+Page tests are written in TypeScript and run on Node, at a pinned version.
+Everything else is Rust. Nothing needs Node to build or run climon2. The page
+itself is built by Bun
+([ADR 0021](../../../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
+Page tests start the packaged programs through their public commands, and use
+the same stand-ins as the Web layer.
+
+### Time
+
+Every duration is proven exactly, as a pair of checks: just short of the
+bound nothing has happened, and at the bound it has.
+
+- **The page's clock** is moved from outside by Playwright, so the page under
+  test is the one that ships. It has no test build and no hook.
+- **The web monitor's clock** is moved by a hook built only into test builds,
+  as the session daemon's is.
+- A scenario that needs both moves both.
+
+A test never fails for being slow. It waits for the effect itself and asserts
+no real elapsed time.
+
+### Test tools
+
+Four tools stand for everyone who is not climon2 or the user. None is
+shipped. Each is written once, in Rust, with its own code for anything it
+checks, so that a mistake in climon2 cannot hide itself.
+
+- The [browser stand-in](../../../../GLOSSARY.md#testing) speaks the web
+  monitor's protocol, exactly or with one deliberate defect. It is every
+  visitor and every faulty or hostile client at the Web layer.
+- The [transport stand-in](../../../../GLOSSARY.md#testing) is a local HTTPS
+  front that gives the web monitor a public address. It can drop, stall or
+  alter traffic and rewrite headers.
+- The [push service stand-in](../../../../GLOSSARY.md#testing) receives
+  notifications, decrypts them and answers as a push service may.
+- The [impostor stand-in](../../../../GLOSSARY.md#testing) answers at an
+  address of the web monitor while the web monitor is stopped, and serves the
+  pages of hostile sites.
+
+**No gate contacts a real transport provider or push service.** What another
+OS user can do is shown by the permissions of each file and socket, and at
+Contract by giving the web monitor the identity of another user.
+
+### Blanket checks
+
+After every Web and Page scenario the harness makes two checks, whatever the
+scenario was about:
+
+- **Secrets and session text.** It searches every log, every file in the
+  climon2 home that is not meant to hold it, the web monitor's terminal
+  output and the browser's storage for each secret and each piece of session
+  text the run used.
+- **One origin.** No request left the page for any address but the web
+  monitor's, and the web monitor contacted nothing but the push service
+  stand-in.
+
+### What runs where
+
+| Where | What runs |
+|---|---|
+| Every pull request that needs the checks, x86-64 GNU/Linux | Contract, Web, and Page in all three browsers |
+| The macOS test job | Contract and Web |
+| Release qualification | Everything, on Linux and on both macOS architectures at Web, with the `Page, all` rows against the release's own files |
+
+A release carries no clock hook, so a `Page, all` row that needs the web
+monitor's clock moved proves against a release only what real time can.
+
+### The quality gate
+
+The [quality gate](../../development.md#the-quality-gate) covers the web
+monitor's two languages alike.
+
+- **Rust.** `climon2-web` is held to the same CRAP score and mutation rules as
+  every shipped crate. A surviving mutant must be caught at Contract or Web,
+  because Page tests are too slow to run for each mutant.
+- **The page's logic**, in TypeScript, is held to the same rules: routing
+  keys, reconnecting, parts, searching, drafts and everything else that
+  decides something. No function scores above 5, and no mutant of a changed
+  function survives the page's unit tests.
+- **The page's drawing code** is exempt from mutation. It is a list of files
+  named in the repository. A file on it decides nothing, and Page scenarios
+  cover it.
+
+The planned tool for TypeScript mutants is StrykerJS, in the mode that runs a
+plain command for each mutant.
+
+## Security goals
+
+Each goal of the [threat model](../../threat-model.md#security-goals) has
+these scenarios. A test reads this table and fails when a goal is missing, or
+has no scenario at the Web layer and is not marked as shown in a browser only.
+
+| Goal | Scenarios | Browser only |
+|---|---|---|
+| THR-01 Revocation | WREV-01, WREV-02, WSIGN-13, WCMD-04 | |
+| THR-02 Expiry | WREV-03, WREV-04 | |
+| THR-03 Displayed secrets | WSIGN-05, WSIGN-06, WSIGN-11 | |
+| THR-04 No leaked secrets | WLOG-04, WSIGN-05, WLINK-03, and the blanket check | |
+| THR-05 Announced pairings | WSIGN-09, WTOAST-03, WPUSH-05 | |
+| THR-06 Impostors gain nothing | WSIGN-01, WSIGN-02 | |
+| THR-07 Untrusted content | WTERM-02, WTERM-03, WANN-11, WREQ-13, WLINK-01 | |
+| THR-08 No framing | WREQ-09, WREQ-10 | |
+| THR-09 Single origin | WREQ-09, WREQ-11, and the blanket check | |
+| THR-10 Nothing kept in the browser | WLOSS-05, WLOSS-12, WPREF-01, and the blanket check | Yes |
+| THR-11 Pairings stay put | WSIGN-03, WSIGN-10 | Yes |
+| THR-12 Visibility | WREV-05, WCMD-04 | |
+| THR-13 No lockout by strangers | WLIM-04, WLIM-05, WLOG-03 | |
+| THR-14 Shut everything out | WREV-02, WCMD-05, WCMD-06 | |
+| THR-15 Leaked files let nobody in | WREV-07 | |
+| THR-16 Notifications carry no authority | WPUSH-09 | |
+| THR-17 Notifications are private in transit | WPUSH-02 | |
+| THR-18 Notifications follow the pairing | WPUSH-01, WPUSH-03, WPUSH-07 | |
+| THR-19 Impostors leave nothing lasting | WREQ-14, WREQ-16 | |
+
+## Sources
+
+Each scenario names the decisions it covers by a key and an item number, so
+`P4-8` means items 4 to 8 of the pairing resolution. A key with no number
+cites a resolution whose decisions are not numbered. Where a later resolution
+changed an earlier one, the scenario states the later rule.
+
+| Key | Resolution |
+|---|---|
+| R | [Define transport security and reachability for the web monitor](https://github.com/jackgeek/climon2/issues/235) |
+| P | [Define browser pairing, the web credential and its revocation](https://github.com/jackgeek/climon2/issues/236) |
+| LB | [Define the monitor library boundary](https://github.com/jackgeek/climon2/issues/237), not numbered |
+| PS | [Define the web monitor's process shape and lifetime](https://github.com/jackgeek/climon2/issues/238) |
+| H | [Define how several web views share one web monitor](https://github.com/jackgeek/climon2/issues/239) |
+| B | [Define the browser protocol and where the terminal model lives](https://github.com/jackgeek/climon2/issues/240), not numbered |
+| MB | [Shape the web view's mobile controls and HTML interface](https://github.com/jackgeek/climon2/issues/241), not numbered |
+| Y | [Define how a monitor yields control of a session it no longer views](https://github.com/jackgeek/climon2/issues/915) |
+| WD | [Shape the web view's layout in a desktop browser](https://github.com/jackgeek/climon2/issues/916), not numbered |
+| N | [Define native notifications for a web view that is not in front](https://github.com/jackgeek/climon2/issues/927) |
+| A | [Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014) |
+| L | [Define loss and recovery from the browser's side](https://github.com/jackgeek/climon2/issues/1015) |
+| K | [Decide what notifications promise where a device keeps the older one, and which push hosts are known](https://github.com/jackgeek/climon2/issues/1130) |
+| D | [Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132) |
+| M | [Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134) |
+| RL | [Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135), not numbered |
+| F | [Define where the web view keeps preferences and key bindings](https://github.com/jackgeek/climon2/issues/1136) |
+| BH | [Define the web view's behaviour against each of the redesigned TUI's specifications](https://github.com/jackgeek/climon2/issues/1137), not numbered |
+| AN | [Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138) |
+| LK | [Shape the lost-connection bar, the notification switches, the pairing pages and the rest of the web view's look](https://github.com/jackgeek/climon2/issues/1139) |
+| AC | [Define what the web view promises about accessibility](https://github.com/jackgeek/climon2/issues/1141) |
+| C | [Define c2 web's commands, flags and config.toml settings](https://github.com/jackgeek/climon2/issues/1142) |
+| W | [Define the browser protocol document: message names, close codes and paths](https://github.com/jackgeek/climon2/issues/1143) |
+| CL | [Change a session's clipboard copy from sent by value to pulled on demand, and raise its limit to 1 MiB](https://github.com/jackgeek/climon2/issues/1263) |
+| EV | This ticket's own decisions, listed in its resolution |
+
+## The check by hand
+
+One sitting, by the owner, before the first release that has a web monitor.
+It uses an iPhone, the Home Screen web app and a real dev tunnel. The date,
+the versions and what was seen are kept as release evidence.
+
+| ID | Check | Required result |
+|---|---|---|
+| WMAN-01 | Pair the Home Screen web app and type in a session. | The session shows and answers. |
+| WMAN-02 | Lock the phone for a minute, then unlock it. | The web view returns by itself to the same session. |
+| WMAN-03 | With the phone locked, let a session need attention, then tap the notification. | The web view opens on that session. |
+| WMAN-04 | Copy a session's clipboard copy and paste it in another app. | The text is the one the session copied. |
+
+## Limits
+
+What no scenario shows. The user guide states each one that a user could
+meet.
+
+- **Safari itself.** WebKit in Playwright does not show what Safari alone
+  does: deleting a site's stored keys after a time without a visit, Home
+  Screen web apps, and its notifications. The check by hand covers one
+  iPhone.
+- **Not tried on a device:** Chrome on Android; notifications in Firefox; a
+  lost connection in Firefox, Edge, Safari on a Mac, and Safari over plain
+  HTTP.
+- **Screen readers.** No screen reader has been tried with the web view, and
+  none is named as supported. The accessibility scenarios show names, roles
+  and announcements, not speech.
+- **A hidden tab in Chrome** may run the page's own 3-second and 15-second
+  limits up to a minute late. The web monitor's are not affected.
+- **Real transports and push services** may change. No gate would notice.
+- **Passkeys in WebKit and Firefox.** Pairing with a passkey is simulated in
+  Chromium only, and is untested in the other two.
+- **Windows** is outside this specification.
+
+## Decisions with no scenario
+
+| Decision | Why |
+|---|---|
+| P11, K4, K9, L36 | Things rejected or left out. |
+| F7, F10, F14-16, LK47 | Replaced by later decisions that have scenarios. |
+| Y3-5, Y11 | The session daemon's, the client library's and the link's side of yielding, shown by the monitor's and the links' own scenarios. |
+| CL2-3, CL9, CL11, CL15, CL18, CL20-21, CL23, CL30-32 | The session daemon's, the link's and the TUI's side of clipboard copies, shown with [their own work](https://github.com/jackgeek/climon2/issues/1273), and choices of names. |
+| N1-2, N7, K3, K5-6, K8, K17-18, AN45, LK28 | Terms, reasons, stated limits and changes made elsewhere. |
+| A32 | What a transport plugin does, shown by the [transport plugin scenarios](../transport-plugin/README.md). |
+| N25, K1 | What an iPhone alone does. Only the check by hand applies. |
+| M32 | The limit that a flood of traffic is outside the threat model. |
+| AN23, AN26 | The TUI's own change, and a rule replaced by WACC-03. |
+| AC46-57, AC60 | Statements in the user guide of what is not supported. Trying a screen reader is no longer a step of acceptance. |
+
+## Missing capabilities
+
+Each of these must be built before the scenarios that need it can run:
+
+- the four stand-ins, and a way for the packaged web monitor to trust the
+  transport and push service stand-ins in test builds only;
+- the web monitor's clock hook, and a way to move it together with the page's
+  clock;
+- the Playwright harness, with Node, Playwright and its browsers pinned as the
+  repository's other tools are, and a runner where WebKit starts. On the
+  owner's Arch Linux machine it did not start, for want of two system
+  libraries;
+- the file of key and search cases generated from the monitor library;
+- a comparison of drawn cells in a browser with expected ones;
+- coverage, CRAP scores and mutation for TypeScript in the quality gate;
+- the test that reads the security goals table. The `xtask` check that
+  compares acceptance documents with crate READMEs must learn these four
+  files;
+- the axe-core rules engine, pinned, for tests only.

@@ -3,7 +3,7 @@ use climon2_core::{
     protocol::{HelloReply, HelloRequest, read_frame, write_frame},
 };
 use climon2_platform::{daemon, process, runtime::RuntimeDirectory};
-use climon2_test_term::TempHome;
+use climon2_test_term::{TempHome, give_up};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -168,6 +168,13 @@ impl Session {
         send_hello(&mut stream);
         receive_hello(&mut stream);
         stream
+    }
+
+    /// Ends a session whose command still runs by SIGTERM, for a test that
+    /// attaches nothing, then as [`Self::finish`].
+    fn terminate(&mut self) {
+        assert_eq!(unsafe { libc::kill(self.pid as i32, libc::SIGTERM) }, 0);
+        self.finish();
     }
 
     fn finish(&mut self) {
@@ -409,6 +416,7 @@ impl Prepared {
             });
         command.env("DAEMON_FIXTURE_MODE", mode).env_remove("SHELL");
         command.env("DAEMON_REPORT", home.join("report"));
+        command.envs(give_up::session_limits());
         configure(&mut command, &home);
         (
             Self {
@@ -526,13 +534,18 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
         .count()
 }
 
-fn advertised_state(session: &Session) -> (Lifecycle, u32, bool) {
+/// What the session's hello reply advertises now.
+fn advertised(session: &Session) -> HelloExtensions {
     let mut probe = UnixStream::connect(&session.socket).unwrap();
     probe
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
     send_hello(&mut probe);
-    let extensions = HelloExtensions::from_body(read_frame(&mut probe).unwrap().body());
+    HelloExtensions::from_body(read_frame(&mut probe).unwrap().body())
+}
+
+fn advertised_state(session: &Session) -> (Lifecycle, u32, bool) {
+    let extensions = advertised(session);
     let capabilities = extensions.capabilities.valid().unwrap();
     assert!(capabilities.supports_attach() && capabilities.supports_kill());
     assert!(capabilities.supports_state());
@@ -586,23 +599,25 @@ fn holds(pid: u32, target: &Path) -> bool {
 /// and on Linux its PID namespace, as this process reads its own.
 #[test]
 fn issue133_a_daemon_records_its_origin() {
-    let mut session = Session::start("early");
+    let mut session = Session::start("exit");
     let bytes = fs::read(&session.metadata).unwrap();
     let metadata =
         climon2_core::metadata::SessionMetadata::from_json(&session.metadata, &bytes).unwrap();
     let here = climon2_platform::origin::current().unwrap();
     assert_eq!(metadata.daemon_origin, Some(here));
-    session.finish();
+    session.terminate();
 }
 
 /// A session started like `c2 exec --detached` would start it. Its fixture
 /// ends itself after two minutes, so a test killed before it ends its session
 /// cannot leave that session running forever.
 fn kept(mode: &str) -> Session {
-    Session::configured(mode, |command, _| {
-        *command = replace_option(command, "--lifetime", "kept");
-        command.env("DAEMON_FIXTURE_LIFE", "120");
-    })
+    Session::configured(mode, |command, _| keep(command))
+}
+
+fn keep(command: &mut Command) {
+    *command = replace_option(command, "--lifetime", "kept");
+    command.env("DAEMON_FIXTURE_LIFE", "120");
 }
 
 /// Appends one command for [`follow_script`] and waits for the fixture to
@@ -930,13 +945,13 @@ fn issue133_a_daemon_refuses_a_home_another_host_owns() {
 #[test]
 fn issue133_a_forced_daemon_uses_a_home_another_host_owns() {
     const FOREIGN: &str = r#"{"machine_id":"another-machine","pid_namespace":1}"#;
-    let mut session = Session::configured("early", |command, home| {
+    let mut session = Session::configured("exit", |command, home| {
         fs::write(home.join("owner"), FOREIGN).unwrap();
         command.args(["--home-owner", "forced"]);
     });
     assert!(session.metadata.exists());
     let owner = session.directory.path().join("owner");
-    session.finish();
+    session.terminate();
     assert_eq!(fs::read_to_string(owner).unwrap(), FOREIGN);
 }
 
@@ -1007,6 +1022,29 @@ fn repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations() {
     }
 }
 
+/// #600: a daemon that cannot use the annotations `exec` hands it starts no session without
+/// them: it reports the failure, which `exec` shows, leaves no file and exits 125.
+#[test]
+fn a_daemon_that_cannot_use_its_starting_annotations_fails_its_startup() {
+    type Configure = fn(&mut Command, &Path);
+    let cases: [Configure; 2] = [
+        |command, _| {
+            command.env("CLIMON2_SESSION_ANNOTATIONS", "api");
+        },
+        |command, _| {
+            let name = r#"{"name":"a\tb","color":null,"note":null}"#;
+            command.env("CLIMON2_SESSION_ANNOTATIONS", name);
+        },
+    ];
+    for configure in cases {
+        let (prepared, readiness, status) = unsupervised("early", configure, false);
+        let message = "cannot set the session's name, colour or note";
+        assert_eq!(readiness, failed_readiness(125, message));
+        assert_eq!(status.code(), Some(125));
+        assert_startup_files_removed(&prepared);
+    }
+}
+
 /// What `attempt` gets once the daemon has bound its startup socket (the path
 /// appears at bind, before it listens). The daemon binds before it can block
 /// on anything the test holds, so the wait ends by events alone: the socket
@@ -1071,7 +1109,11 @@ fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
         // Holding the allocation lock keeps the daemon from spawning its helper until the
         // socket is gone, or this silent connection is first in its backlog.
         let allocation = climon2_platform::pty::allocation().unwrap();
-        let (prepared, mut command) = Prepared::new("ignore-hup", |_, _| {}, false);
+        // The daemon's own deadline, which other tests lengthen.
+        let unhooked = |command: &mut Command, _: &Path| {
+            command.env_remove(give_up::daemon_startup().0);
+        };
+        let (prepared, mut command) = Prepared::new("ignore-hup", unhooked, false);
         let startup_socket = prepared.startup_socket.clone();
         let (finished, until_finished) = mpsc::channel::<()>();
         let interloper = thread::spawn(move || {
@@ -1189,6 +1231,10 @@ fn controlled_panic_is_captured_and_never_ready_ends_at_the_readiness_deadline()
             "exit",
             |command, _| {
                 command.env("CLIMON2_DAEMON_FAULT", fault);
+                if fault == "never-ready" {
+                    // The product's own deadline, which other tests lengthen.
+                    command.env_remove(give_up::daemon_startup().0);
+                }
             },
             false,
             false,

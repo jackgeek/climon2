@@ -13,7 +13,8 @@ The TUI uses the terminal's own colours, so it follows the user's theme:
 It never uses index 0 as "the background colour": only some themes (Omarchy's,
 for one) map index 0 to the background. Defaults use no other bright variant
 (9 to 15), no 256-colour index and no RGB value. A user may choose any of them
-in the [settings](#settings).
+in the [settings](#settings), and any of the 16 for a session's own
+[colour](annotations.md#colour).
 
 ## Resting colours and moving colours
 
@@ -132,7 +133,11 @@ links dialog. An
 inverted label is drawn with one space on each side in the same style
 (` Running `), so a column of labels is two cells wider than its longest
 label. The
-session's title and other columns keep the default colours.
+session's title and other columns keep the default colours. One other thing
+takes a state's colour, without its style: in the status drawer's
+[links slot](../for-humans/behaviour/monitor/chrome.md#the-links-slot), the
+mark of a relay whose link is down is in the colour of `Link lost`
+([#1211](https://github.com/jackgeek/climon2/issues/1211)).
 
 ### Bright black is for lines
 
@@ -142,6 +147,10 @@ a drawer whose session has no colour, the chrome-off edge, and the overflow
 and notice toasts' borders. Text the user reads (machine names, field labels,
 table headings, reasons, the palette's key column) uses the default
 foreground; headings are bold, and an unavailable palette entry is italic.
+
+A black or bright black session's name and titles are the exception: they are
+bright black text ([colour](annotations.md#colour)), and take the check below
+as the state labels do.
 
 The state labels left bright black (`Starting`, `Awaiting resources`,
 `Disconnected`, `On hold`, `Relay full`, `Pair again`, `Removing`) are text. When the TUI knows the RGB
@@ -238,7 +247,8 @@ background, it uses the default foreground instead.
 
 A session's own [colour](annotations.md#colour), chosen in the annotations
 drawer, paints the drawer borders while it is selected and its name and title;
-it never changes a status label.
+it never changes a status label. A black session's text is bright black, its
+lines black.
 
 A colour is one of:
 

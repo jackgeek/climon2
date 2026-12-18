@@ -484,7 +484,7 @@ const ANNOTATED_TITLES: [&[u8]; 10] = [
     b"long-note",
     b"escaped-name",
     b"escaped-note",
-    b"colour-15",
+    b"colour-17",
     b"empty-name",
     b"not-utf8",
     b"early",

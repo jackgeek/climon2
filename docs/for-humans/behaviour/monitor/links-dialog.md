@@ -148,17 +148,17 @@ monitor refused.
   (unreachable, no invitation open, or the pairing failed), and the form
   stays filled to try again. For a relay showing `Pair again`, pair reuses
   its address and name and asks only for the PIN.
-- **Naming.** After a new relay pairs, the form shows the name it suggested
-  and its key fingerprint, to compare with the relay's screen, in a name field
-  that Enter keeps and typing changes. Meanwhile the relay is remembered under
-  its suggested name, with the first free suffix (`buildbox-2`) when another
-  relay has that name, and Escape keeps that one.
+- **Naming.** After a new relay pairs, the form says
+  `Paired. Suggested name: <name>.`, with the name the relay suggested, or
+  `relay` when that is [`local` or empty](#the-names-a-relay-can-have). It
+  shows the relay's key fingerprint, to compare with the relay's screen, and
+  the suggested name in a name field that Enter keeps and typing changes.
+  Meanwhile the relay is remembered under its suggested name, with the first
+  free suffix (`buildbox-2`) when another relay has that name, and Escape
+  keeps that one.
 - **Edit** changes the name and the address in one form, with no PIN. A
   changed address is dialled at once while the relay waits to be dialled
   again. The form writes only the fields its user changed.
-
-A name another relay already has is refused, when naming and when editing,
-and the form asks for another.
 
 While a pairing runs, the form says so and every key is ignored
 except the exit command: Escape, the jump and every other command do nothing
@@ -169,6 +169,38 @@ until it ends.
 sessions leave the list, and that linking with it again needs a new PIN, with
 `[ Cancel ]` focused before `[ Forget ]`. Tab, Left and Right move the focus,
 Enter acts on it and Escape cancels.
+
+### The names a relay can have
+
+A relay's name tells its sessions from this machine's, which the
+[large sessions drawer](sessions-drawer.md) lists under the machine `local`.
+So, by the
+[owner decision on #1199](https://github.com/jackgeek/climon2/issues/1199), a
+relay can have any name but these:
+
+- **`local`**, in any letter case;
+- **an empty name**;
+- **a name another relay already has.**
+
+A name is kept without control characters or surrounding spaces, and cut to 64
+bytes. Whether it is `local` or empty is judged as it will be shown, so
+characters that take no room on the screen, such as a zero-width space, don't
+count: adding them to `local` does not make it another name, and a name made
+only of them is empty.
+
+**A name the user types** that a relay cannot have is refused, when naming and
+when editing. The form says why and asks for another:
+
+- `a relay cannot be named local: that name is this machine's`
+- `a relay needs a name`
+- `another relay is already named <name>`
+
+The `--name` of `c2 monitor pair` and `c2 monitor edit` is refused in the same
+words, and `pair` then dials nothing.
+
+**A name the relay suggests** is never refused. When it is `local` or empty,
+climon2 takes `relay` as the suggested name instead, with the usual suffix
+(`relay-2`) when another relay has that.
 
 ## Mouse
 

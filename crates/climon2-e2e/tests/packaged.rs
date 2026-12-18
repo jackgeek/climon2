@@ -4,7 +4,9 @@ mod support;
 
 use climon2_core::session::PROMPT;
 use climon2_fixtures::second_release;
-use climon2_test_term::{Terminal, bin_path, controlled_bash, copy_executable, daemon_clock};
+use climon2_test_term::{
+    Terminal, bin_path, controlled_bash, copy_executable, daemon_clock, give_up,
+};
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -262,6 +264,11 @@ fn installed_generic_fixture_preserves_runtime_contract_and_log_privacy() {
         environment.remove("CLIMON2_SESSION_DEPTH"),
         Some(json!("1"))
     );
+    assert_eq!(
+        environment.remove("CLIMON2_SESSION_INHERITED_DEPTH"),
+        Some(json!("1"))
+    );
+    assert!(environment.remove("CLIMON2_SESSION_TERMINAL").is_some());
     // Plan 1.17: the command's terminal identity is fixed, not inherited.
     assert_eq!(environment.remove("COLORTERM"), Some(json!("truecolor")));
     assert_eq!(environment.remove("TERM"), Some(json!("xterm-256color")));
@@ -519,6 +526,10 @@ fn debug_hook_startup_panic_and_never_ready_report_and_clean_up() {
         command.args(["exec", "climon2-fixture", "report"]);
         command.arg(&report);
         command.env("CLIMON2_DAEMON_FAULT", fault);
+        if fault == "never-ready" {
+            // The product's own five seconds, which other tests lengthen.
+            command.env_remove(give_up::daemon_startup().0);
+        }
         let started = std::time::Instant::now();
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
         assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);

@@ -15,11 +15,11 @@ use crate::{
 use climon2_core::{
     SessionId,
     config::{ConfigSource, RelayConfig, RelayLimits},
+    enclosing::{inherited_depth, inherited_id},
     keys::ClientSettings,
     layout::{ExecutableHome, HomeLayout, VersionBinary},
     pairing::{self, Keypair, PrivateKey, PublicKey as StoredKey, RelayPairings},
     relay::RelayArgs,
-    session::enclosing_depth,
 };
 use climon2_embed::load::{self, Load, Refusal};
 use climon2_link::{StaticKey, display_name};
@@ -101,7 +101,7 @@ impl Startup {
         home: &Path,
         environment: &[(OsString, OsString)],
     ) -> io::Result<Self> {
-        let own = enclosing(environment)?;
+        let own = came_from(environment)?;
         let home = HomeLayout::at(home).map_err(io::Error::other)?;
         let config = configuration(&home)?;
         let addresses = arguments.listen(remembered::read(&home));
@@ -234,27 +234,22 @@ impl Startup {
     }
 }
 
-/// The session the relay runs in, from its `environment` (U3): none
-/// outside a session. A relay refuses to start in a nested session, so a
-/// hub monitor can never reach the relay's own screen through a parent
-/// session's.
-fn enclosing(environment: &[(OsString, OsString)]) -> io::Result<Option<SessionId>> {
-    match enclosing_depth(environment) {
-        None => Ok(None),
-        Some(1) => Ok(own_session(environment)),
-        Some(depth) => Err(io::Error::other(format!(
-            "c2 relay cannot start in a nested session (this one is at depth {depth})"
-        ))),
+/// The session the relay's `environment` came from (U3): none if it came
+/// from none. A relay refuses to start when its environment came through more
+/// than one, so a hub monitor can never reach the relay's own screen through
+/// a parent session's.
+///
+/// It trusts what it inherited, not only a session whose own terminal it's on
+/// as `enclosing::current` does (#681): a relay in a terminal program inside
+/// a session is drawn on that session's screen too.
+fn came_from(environment: &[(OsString, OsString)]) -> io::Result<Option<SessionId>> {
+    let depth = inherited_depth(environment);
+    if depth > 1 {
+        return Err(io::Error::other(format!(
+            "c2 relay cannot start in a nested session (its environment came through {depth} sessions)"
+        )));
     }
-}
-
-/// The ID the environment names as its session's, if it is one.
-fn own_session(environment: &[(OsString, OsString)]) -> Option<SessionId> {
-    let (_, id) = environment
-        .iter()
-        .rev()
-        .find(|(name, _)| name == "CLIMON2_SESSION_ID")?;
-    id.to_str()?.parse().ok()
+    Ok(inherited_id(environment).and_then(|id| id.to_str()?.parse().ok()))
 }
 
 /// The one configuration snapshot: what the relay reads of the file. Nothing
@@ -285,7 +280,10 @@ fn embedding(home: &HomeLayout, config: &RelayConfig) -> io::Result<Embedding> {
     let limits = &config.limits;
     let library = limits.library();
     Ok(Embedding {
-        load: executables.clone().map_or_else(uninstalled, load::loader),
+        load: executables
+            .clone()
+            .map_or_else(uninstalled, load::loader)
+            .into(),
         executables,
         home: home.clone(),
         runtime: runtime.path().to_owned(),
@@ -972,7 +970,25 @@ mod tests {
         let nested = environment(&[("CLIMON2_SESSION_ID", ID), ("CLIMON2_SESSION_DEPTH", "2")]);
         assert_eq!(
             refusal(Startup::in_home(any_port(), elsewhere.path(), &nested)),
-            "c2 relay cannot start in a nested session (this one is at depth 2)"
+            "c2 relay cannot start in a nested session (its environment came through 2 sessions)"
+        );
+        assert!(!elsewhere.path().join("links").exists());
+    }
+
+    /// #681: a session started in a terminal that only inherited another's
+    /// variables is at depth 1, and the relay still refuses to start there:
+    /// that terminal may be drawn on the other session's screen.
+    #[test]
+    fn a_relay_refuses_by_every_session_its_environment_came_through() {
+        let elsewhere = tempfile::tempdir().unwrap();
+        let handed_down = environment(&[
+            ("CLIMON2_SESSION_ID", ID),
+            ("CLIMON2_SESSION_DEPTH", "1"),
+            ("CLIMON2_SESSION_INHERITED_DEPTH", "2"),
+        ]);
+        assert_eq!(
+            refusal(Startup::in_home(any_port(), elsewhere.path(), &handed_down)),
+            "c2 relay cannot start in a nested session (its environment came through 2 sessions)"
         );
         assert!(!elsewhere.path().join("links").exists());
     }

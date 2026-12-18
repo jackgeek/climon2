@@ -212,7 +212,8 @@ fn clock_file(session: &Session) -> std::path::PathBuf {
 /// Starts a session whose status detector reads the `test-hooks`
 /// controllable clock, set to [`T0`]. Time stands still until the test
 /// [`advance`]s it, so no sample is taken and no deadline passes unless a
-/// test says so. The five-second initial attach window reads it too;
+/// test says so. The initial attach window reads it too, and is the
+/// product's five seconds here, not the longer one other sessions get;
 /// every other daemon deadline stays real.
 fn clocked(mode: &str) -> Session {
     clocked_with(mode, |_| {})
@@ -222,6 +223,7 @@ fn clocked_with(mode: &str, configure: impl FnOnce(&mut std::process::Command)) 
     Session::configured(mode, |command, home| {
         fs::write(home.join("clock"), T0.to_string()).unwrap();
         command.env("CLIMON2_DAEMON_CLOCK", home.join("clock"));
+        command.env_remove(climon2_test_term::give_up::first_attach().0);
         configure(command);
     })
 }

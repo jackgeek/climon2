@@ -11,6 +11,9 @@ use std::{
 use time::{OffsetDateTime, macros::format_description};
 
 pub use native::StderrCapture;
+use writer::Writer;
+
+mod writer;
 
 #[cfg(unix)]
 mod unix;
@@ -171,11 +174,12 @@ impl LogFile {
         let mut writer = CappedWriter::new(file);
         writeln!(
             writer,
-            "{} INFO climon2: role={} pid={} version={}",
+            "{} INFO climon2: role={} pid={} version={}{}",
             timestamp()?,
             role.name(),
             std::process::id(),
-            env!("CARGO_PKG_VERSION")
+            env!("CARGO_PKG_VERSION"),
+            Writer::this()
         )?;
         Ok(Self { path, writer })
     }
@@ -270,12 +274,12 @@ fn old_session(directory: &Path, now: SystemTime) -> io::Result<bool> {
     if entries.is_empty() {
         return old(directory, now);
     }
-    all_old_files(&entries, now)
+    all_spent(&entries, now)
 }
 
-fn all_old_files(entries: &[fs::DirEntry], now: SystemTime) -> io::Result<bool> {
+fn all_spent(entries: &[fs::DirEntry], now: SystemTime) -> io::Result<bool> {
     for entry in entries {
-        if !old_file(entry, now)? {
+        if !spent(entry, now)? {
             return Ok(false);
         }
     }
@@ -286,8 +290,11 @@ fn directory_entries(directory: &Path) -> io::Result<Vec<fs::DirEntry>> {
     fs::read_dir(directory)?.collect()
 }
 
-fn old_file(entry: &fs::DirEntry, now: SystemTime) -> io::Result<bool> {
-    Ok(entry.file_type()?.is_file() && old(&entry.path(), now)?)
+/// Whether `entry` is an old log that no running process writes. Only an old
+/// one is opened to find out.
+fn spent(entry: &fs::DirEntry, now: SystemTime) -> io::Result<bool> {
+    let path = entry.path();
+    Ok(entry.file_type()?.is_file() && old(&path, now)? && !writer::may_run(&path))
 }
 
 fn prune_general(directory: &Path, now: SystemTime) -> io::Result<()> {
@@ -298,7 +305,7 @@ fn prune_general(directory: &Path, now: SystemTime) -> io::Result<()> {
 }
 
 fn prune_general_file(entry: &fs::DirEntry, now: SystemTime) -> io::Result<()> {
-    if old_file(entry, now)? {
+    if spent(entry, now)? {
         fs::remove_file(entry.path())?;
     }
     Ok(())
@@ -379,6 +386,11 @@ fn prune_root(home: &Path, root: &Path, now: SystemTime) -> io::Result<()> {
     Ok(())
 }
 
+/// Deletes the logs in `home` last written more than seven days before `now`:
+/// each general log whose process has ended, and each folder of a session
+/// that has no metadata and none of whose logs a running process writes. The
+/// climon2 home is this host's: a process of another cannot be looked up
+/// here. A failure is logged and ends the pruning, never the command.
 pub fn prune(home: &Path, now: SystemTime) {
     if let Err(error) = prune_logs(home, now) {
         tracing::warn!(errno = error.raw_os_error(), "log pruning failed");

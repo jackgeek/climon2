@@ -16,10 +16,17 @@ use std::process::Command;
 pub(crate) fn logged_run(work: Work, force: bool) -> Result<u32, Error> {
     match work {
         Work::List { json } => crate::logged(force, |home, _, _| crate::list(home, json)),
-        Work::Exec(start, nested, command) => {
+        Work::Exec(start, nested, annotations, command) => {
             representable(&command)?;
             crate::logged(force, |home, general, filter| {
-                crate::exec::run(home, (start, force), nested, command, general, filter)
+                crate::exec::run(
+                    home,
+                    (start, force),
+                    nested,
+                    (annotations, command),
+                    general,
+                    filter,
+                )
             })
         }
         Work::Handoff(handoff) => run_handoff(handoff, force),

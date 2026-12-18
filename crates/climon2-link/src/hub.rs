@@ -2,6 +2,7 @@
 
 use crate::keys::{PublicKey, StaticKey};
 use crate::link::{HubLink, HubRun as LinkRun, Link, Refused};
+use crate::liveness::Lapse;
 use crate::opening::{
     Answer, Arrival, Awaited, Opened, Opening, Purpose, REPLY_SIZE, REQUEST_SIZE, Reply, Request,
     Revisions, Transcript,
@@ -98,6 +99,13 @@ impl HubEnd {
     /// reads it to say when the link last heard a unit (#807).
     pub fn quiet(&self) -> Option<Duration> {
         self.link.as_ref().and_then(LinkRun::quiet)
+    }
+
+    /// The silences of the established link, either way, that were longer
+    /// than its keepalives allow and have ended since the last call (#740):
+    /// each once, for the caller's log. A link that ends ends its silences.
+    pub fn lapses(&mut self) -> Vec<Lapse> {
+        self.link.as_mut().map(LinkRun::lapses).unwrap_or_default()
     }
 
     /// Queues one record for the relay. It is sent from the next step on.

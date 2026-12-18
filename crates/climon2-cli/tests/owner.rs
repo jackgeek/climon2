@@ -117,6 +117,29 @@ fn issue133_a_home_another_host_owns_is_refused_before_anything_else() {
     assert_eq!(fs::read_to_string(home.join("owner")).unwrap(), FOREIGN);
 }
 
+/// #482: whether another host's process still runs cannot be told here, so a
+/// command that uses that host's home with `--force`, and `c2 home`, which
+/// does not check whose it is, delete none of its logs. The host that owns
+/// the home deletes them once they are old.
+#[test]
+fn issue482_only_the_host_that_owns_a_home_deletes_its_old_logs() {
+    let root = tempfile::tempdir().unwrap();
+    let home = home_in(root.path());
+    let general = home.join("logs").join("general");
+    assert_eq!(cli(root.path(), &["home"]).status.code(), Some(0));
+    let old = general.join("20000101T000000Z-1.log");
+    fs::write(&old, "no process is named\n").unwrap();
+    filetime::set_file_mtime(&old, filetime::FileTime::from_unix_time(1, 0)).unwrap();
+    fs::write(home.join("owner"), FOREIGN).unwrap();
+    for arguments in [&["list", "--force"][..], &["home"], &["home", "release"]] {
+        let output = cli(root.path(), arguments);
+        assert_eq!(output.status.code(), Some(0), "{arguments:?}: {output:?}");
+        assert!(old.exists(), "{arguments:?}");
+    }
+    assert_eq!(cli(root.path(), &["list"]).status.code(), Some(0));
+    assert!(!old.exists());
+}
+
 /// The first command against a new home claims it for this host, and this
 /// host goes on using it.
 #[test]

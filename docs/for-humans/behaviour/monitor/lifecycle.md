@@ -192,7 +192,10 @@ by itself only when all three hold:
    whether the relay's latest discovery pass found the session with a
    controller, from the session daemon's own hello reply.
 3. The session is still the hub monitor's selected session, and the
-   selection has not changed in between, even to another row and back.
+   selection has not changed since the link ended, even to another row and
+   back. The end of the session's old client can reach the monitor later
+   than the end of the link; a change between the two counts
+   ([#737](https://github.com/jackgeek/climon2/issues/737)).
 
 It then sends one Acquire once the new client is open, as Enter does.
 Otherwise recovery is passive: the session's row reconnects, and while it
@@ -355,6 +358,14 @@ daemon-confirmed successful session creation. `c2 exec --keep` creates the
 session the same way, then attaches to it as `c2 attach` would; if that attach
 fails, it reports the failure, says the session is still running and names it. A later command outcome is the session's outcome, not the
 already-returned CLI's status. Creation failure must be reported truthfully.
+
+`c2 exec` may give any session, kept or ordinary, its
+[annotations](../../../../GLOSSARY.md#annotations) with `--name`, `--color`
+and `--note` ([#600](https://github.com/jackgeek/climon2/issues/600)). They are
+part of creation: a value the [session daemon](../../../../GLOSSARY.md#sessions)
+would refuse is a usage error before anything starts, and a session daemon
+that cannot take them fails creation, so a session never runs without the
+annotations asked for. The first client or monitor to connect sees them.
 
 Kept is an explicit, durable per-session
 [lifetime policy](../../../../GLOSSARY.md#sessions) chosen at creation: zero clients are

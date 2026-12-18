@@ -9,7 +9,7 @@ mod support;
 
 use climon2_test_term::{
     AnsiColor, Color, CursorShape, HostSignal, InputTerminal, Modes, Mouse, MouseButton, Terminal,
-    Underline, Width, bin_path, give_up, runtime_directory,
+    Underline, Width, bin_path, give_up, hook_clock::StillClock, inside_session, runtime_directory,
 };
 use nix::{
     sys::signal::{Signal, kill},
@@ -63,10 +63,15 @@ fn outer_rows(package: &Package, rows: u16, command: &str) -> Terminal {
     support::outer(
         package,
         Path::new("/bin/bash"),
-        &format!("printf '\\033]2;{TITLE}\\007'; printf 'BEFORE-MONITOR\\n'; {command}"),
+        &titled(command),
         rows,
         COLS,
     )
+}
+
+/// `command`, after the outer shell titles the host and writes a line.
+fn titled(command: &str) -> String {
+    format!("printf '\\033]2;{TITLE}\\007'; printf 'BEFORE-MONITOR\\n'; {command}")
 }
 
 /// [`outer`] on a host `cols` wide.
@@ -74,7 +79,7 @@ fn outer_sized(package: &Package, command: &str, cols: u16) -> Terminal {
     support::outer(
         package,
         Path::new("/bin/bash"),
-        &format!("printf '\\033]2;{TITLE}\\007'; printf 'BEFORE-MONITOR\\n'; {command}"),
+        &titled(command),
         ROWS,
         cols,
     )
@@ -1479,16 +1484,18 @@ fn an_unreadable_or_malformed_preference_file_is_a_notice_toast() {
 /// SET-07 (Monitor, Fault, #859: a temporary file or a preferences file
 /// that cannot be written): a save that fails is a notice toast and logged;
 /// the choice holds for the run but nothing is left behind, and once a save
-/// succeeds a broken file is replaced by a new one. First a directory
-/// occupies the monitor's temporary file, so the save cannot create it;
-/// then a directory in place of the preference file, which is unreadable
-/// and cannot be replaced, so the temporary file the save wrote is removed
+/// succeeds a broken file is replaced by a new one and kept beside it as a
+/// backup (SET-06, #974). First a directory occupies the monitor's temporary
+/// file, so the save cannot create it; then a directory in place of the
+/// preference file, which is unreadable and cannot be kept as a backup, so
+/// it is not replaced and the temporary file the save wrote is removed
 /// again.
 #[test]
 fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
     let package = Package::new();
     fs::write(config_file(&package), QUIET).unwrap();
-    fs::write(preferences_file(&package), "first_run_hint_shown = true\n").unwrap();
+    let broken = "first_run_hint_shown = true\n";
+    fs::write(preferences_file(&package), broken).unwrap();
     let mut terminal = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     notice_shown(&terminal, "Monitor preferences: version is missing");
     let temporary = temporary_file(&package);
@@ -1507,16 +1514,25 @@ fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
     file_says(&package, &saved_mode("direct"));
     terminal.send(b"\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
+    let backup = "monitor-preferences.toml.1.bak";
+    let kept = package.isolation.climon2_home().join(backup);
+    assert_eq!(fs::read_to_string(kept).unwrap(), broken);
 
     fs::remove_file(preferences_file(&package)).unwrap();
     fs::create_dir(preferences_file(&package)).unwrap();
     let mut replaced = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     notice_shown(&replaced, "Monitor preferences: cannot read");
     replaced.send(b"\x1d2").unwrap();
-    notice_shown(&replaced, "Could not save preferences: Is a directory");
+    notice_shown(&replaced, "Could not save preferences: cannot keep a");
     assert_eq!(
         home_entries(&package),
-        ["config.toml", "logs", "monitor-preferences.toml", "owner"]
+        [
+            "config.toml",
+            "logs",
+            "monitor-preferences.toml",
+            backup,
+            "owner"
+        ]
     );
     replaced.send(b"\x1dx").unwrap();
     assert_released(&package, &mut replaced, 0);
@@ -1752,11 +1768,13 @@ fn archive() -> bool {
     env::var_os("CLIMON2_E2E_ARCHIVE").is_some()
 }
 
-/// The status a real session whose title or screen changed shows once it
-/// has settled. Hooked daemons read the status clock [`kept`] gives
-/// them, which nothing advances, so it stays Idle. A release archive's
-/// daemon has no such hook: its heuristic sees the change, and ten quiet
-/// seconds later requests attention, which stays without user input.
+/// The status a real session whose title changed shows once it has
+/// settled. Hooked daemons read the status clock [`kept`] gives them, which
+/// nothing advances, so it stays Idle. A release archive's daemon has no
+/// such hook: its heuristic sees the change, and ten quiet seconds later
+/// requests attention, which stays without user input. Only a title is sure
+/// to be seen there: a resize, as when the monitor takes the session, can
+/// hide characters printed beside it (#1231).
 fn settled() -> &'static str {
     if archive() { "Needs attention" } else { "Idle" }
 }
@@ -2159,7 +2177,7 @@ fn hello(
     use climon2_core::{
         hello::{Lifecycle, SessionState, advertise_revision1},
         protocol::{HelloReply, write_frame},
-        wire::{Advertisement, FrameLimit, FrameLimits},
+        wire::{Advertisement, Annotations, FrameLimit, FrameLimits},
     };
     let reply = HelloReply {
         session_id: id.parse().unwrap(),
@@ -2172,7 +2190,13 @@ fn hello(
         max_server_frame_bytes: limit,
     };
     let state = SessionState::new(Lifecycle::Detached, 0, false).unwrap();
-    let hello = advertise_revision1(&reply, state, &Advertisement::new(families, limits)).unwrap();
+    let hello = advertise_revision1(
+        &reply,
+        state,
+        &Advertisement::new(families, limits),
+        &Annotations::default(),
+    )
+    .unwrap();
     write_frame(connection, &hello).is_ok()
 }
 
@@ -2649,22 +2673,25 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
         );
         thread::sleep(Duration::from_millis(20));
     }
+    // The session that starts the nested one prints its ID, then reports
+    // `clear`, so it stays Idle on any clock. Left to a release archive's
+    // heuristic it would ask for attention or not by chance: the monitor
+    // may take it, and so resize it, just as it prints the ID (#1231).
     let nested = format!(
-        "c2 exec --detached /bin/bash -c {}",
-        quote(Path::new(&working(&titled_hold("Nested 日本"))))
+        "c2 exec --detached /bin/bash -c {}; {}",
+        quote(Path::new(&working(&titled_hold("Nested 日本")))),
+        report("clear")
     );
     kept(&package, &nested, "finish");
     let mut terminal = outer(&package, "c2 exec /bin/bash -c 'c2 monitor'");
     // Initial selection takes one of the kept pair: never the
     // monitor's own session, nor the session controlled elsewhere, which
     // stays Idle with the oldest change time below them on any clock.
-    // Which of the pair depends on the clock (#996): a release archive's
-    // daemon moves the kept session that started the nested one to Needs
-    // attention ten quiet seconds after its output, and once that comes
-    // before collection ends it sorts first and is taken. Its label, the
-    // command, is wider than the bar alone, so the bar cuts it with `…`
-    // and drops every slot after it (CHR-15); its control shows in the
-    // listing instead.
+    // Which of the pair depends on the machine (#996): the nested one,
+    // Running, sorts first, but if collection ends before it has started,
+    // the one that started it is taken. That one's label, the command, is
+    // wider than the bar alone, so the bar cuts it with `…` and drops every
+    // slot after it (CHR-15); its control shows in the listing instead.
     let outer_kept = "c2 exec --detached";
     let took_outer = std::cell::Cell::new(false);
     whole_frame_shows(&terminal, "an initial selection", |screen| {
@@ -2686,12 +2713,10 @@ fn the_own_session_is_hidden_while_nested_and_controlled_sessions_appear() {
     }
     terminal.send("\x1dg").unwrap();
     // The host's screen text follows each wide character with its covered cell.
-    // The kept session that started the nested one never reported,
-    // so its status is the daemon's own: [`settled`].
     for (status, title) in [
         (RUNNING, "Nested 日 本 "),
         ("Idle", "Elsewhere"),
-        (settled(), "/bin/bash -c c2 exec --detached"),
+        ("Idle", "/bin/bash -c c2 exec --detached"),
     ] {
         shows_row(&mut terminal, &row(status, title));
     }
@@ -3133,6 +3158,11 @@ fn drw_06_async_updates_clear_the_highlight_and_enter_pins_the_highlighted_sessi
 fn drw_07_enter_pins_the_highlighted_session_while_it_is_lost() {
     let package = Package::new();
     without_first_run_toast(&package);
+    // Gamma's passive retries fail before discovery proves it gone.
+    limits_config(
+        &package,
+        json!({"retry": {"initial_ms": 50, "cap_ms": 50, "jitter_percent": 0}}),
+    );
     let mut terminal = outer(&package, "c2 monitor");
     opened(&mut terminal);
     kept(&package, &watched("Beta"), "finish");
@@ -5620,6 +5650,78 @@ fn real_sessions_show_their_effective_status_and_final_outcomes_in_order() {
     package.assert_clean();
 }
 
+/// Moves a hooked daemon's `clock` to `to` milliseconds after [`T0`] from
+/// `from`, 1,500 ms at a time: no wait between samples is longer, so each
+/// step takes one.
+fn sampled(clock: &Path, from: u64, to: u64) {
+    for millis in (from..=to).step_by(1_500).skip(1) {
+        set_clock(clock, T0 + millis);
+    }
+}
+
+/// STA-01, STA-02 and FOC-01 (Monitor, initial selection; #1231): taking a
+/// session, which resizes it, never clears or acknowledges the attention it
+/// asked for, nor stops a working one asking ten quiet seconds later. The
+/// one output that asks for nothing is what it printed between the same
+/// two samples as that resize: the sample after it only takes a new
+/// baseline, so the session stays Idle for good. A new title, which no
+/// resize hides and which follows any status on the same connection, shows
+/// that each status was the last. The daemon's status clock is a test hook,
+/// which release archives lack, so this returns early in archive mode.
+#[test]
+fn a_session_the_monitor_takes_asks_for_attention_unless_the_resize_hid_its_output() {
+    if archive() {
+        return;
+    }
+    // Its output is printed at 13,000 ms and, when it is, first sampled at
+    // 14,500 ms.
+    for (taken_at, taken, settled) in [
+        (26_500, "Needs attention", "Needs attention"),
+        (14_500, "Running", "Needs attention"),
+        (13_000, "Idle", "Idle"),
+    ] {
+        let package = Package::new();
+        without_first_run_toast(&package);
+        let at = clock(&package, Some(1_000));
+        // The daemon answers the cursor position query once it has read
+        // what came before it.
+        let read =
+            |step: u32| format!("printf '\\033[6n'; read -rsdR; : > \"$HOME/Asker.read.{step}\"");
+        let steps = [
+            format!("stty -echo; {}; {}", report("clear"), read(1)),
+            format!("printf Ready; {}", read(2)),
+            "printf '\\033]2;Asker 2\\007'".to_owned(),
+        ];
+        let steps = steps.each_ref().map(String::as_str);
+        kept_on(&package, &stepped("Asker", &steps), "finish", Some(&at));
+        let take = |number: u32| {
+            step(&package, "Asker", number);
+            let read = package
+                .isolation
+                .home()
+                .join(format!("Asker.read.{number}"));
+            give_up::wait_for("the daemon to read the step", || {
+                read.exists().then_some(())
+            });
+        };
+        // The report's ten seconds of grace leave the title no activity.
+        take(1);
+        sampled(&at, 1_000, 13_000);
+        take(2);
+        sampled(&at, 13_000, taken_at);
+
+        let mut terminal = outer(&package, "c2 monitor");
+        top_row_is(&mut terminal, &controlled("Asker", taken));
+        sampled(&at, taken_at, taken_at + 30_000);
+        step(&package, "Asker", 3);
+        top_row_is(&mut terminal, &controlled("Asker 2", settled));
+        terminal.send("\x1dx").unwrap();
+        support::assert_released(&package, &mut terminal, 0);
+        finish_sessions(&package, "finish");
+        package.assert_clean();
+    }
+}
+
 /// A wire UTC time `seconds` into 2027-01-15T08:00.
 fn utc(seconds: u32) -> String {
     format!("2027-01-15T08:00:{seconds:02}.000Z")
@@ -5903,7 +6005,9 @@ fn not_connected_rows_and_untimed_finals_sort_by_when_the_monitor_recorded_them(
         FakeDaemon::start(&package, fake_id(suffix), created, answer, &ear)
     };
     let mut daemons = vec![start(0xc0, Answer::Hello(own))];
-    let mut terminal = outer(&package, &format!("CLIMON2_SESSION_ID={own} c2 monitor"));
+    let mut shell = support::outer_shell(&package, Path::new("/bin/bash"), &titled("c2 monitor"));
+    inside_session(&mut shell, own, "1");
+    let mut terminal = Terminal::spawn(shell, ROWS, COLS).unwrap();
     terminal
         .wait_for_text("No sessions to show.", TIMEOUT)
         .unwrap();
@@ -6308,69 +6412,41 @@ fn overlaid_by(lines: &[&str], overlay: &str) -> bool {
         .is_some_and(|rest| rest.trim_end() == overlay)
 }
 
-/// REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full
-/// history, reconnecting while scheduled and running, placeholder after the
-/// reconnect), COM-03 and COM-05 (Monitor cases: indeterminate work never
-/// replayed, a fresh attempt sees no old delivery), DSC-05 (Monitor, Fault:
-/// loss keeps the selection) and Enter on disconnected and unconnected
-/// Starting rows (derived scenarios), against a fake daemon: its first
-/// client is granted control by succession in the background and restored,
-/// then selected, so the monitor's Acquire is left unanswered, and the
-/// connection is lost. The row stays selected, Disconnected, its retained
-/// history read-only under exactly `Reconnecting...` while the retry is
-/// scheduled, and still while the retry runs and the row is Starting.
-/// Typed keys reach no session. Once the new client opens, the overlay and
-/// the cache give way to the non-controller placeholder: the second client
-/// was never sent the Acquire, Ready or any input, only its Leave at exit.
-#[test]
-fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
-    const ID: &str = "0d5c0000-0000-4000-8000-0000000000d1";
-    let package = Package::new();
-    without_first_run_toast(&package);
-    // The fake never answers a request: operations wait as long as the
-    // test may.
+/// The session [`lost_while_selected`] loses.
+const LOST: &str = "0d5c0000-0000-4000-8000-0000000000d1";
+
+/// A monitor whose selected session, [`LOST`], titled Kept, just lost its
+/// connection to a fake daemon: its first client was granted control by
+/// succession in the background and restored to two lines, then selected,
+/// so the monitor's Acquire was left unanswered, and the daemon hung up.
+/// The retry comes `retry_ms` later, and the daemon serves it `later`.
+fn lost_while_selected(
+    package: &Package,
+    retry_ms: u32,
+    later: Vec<Act>,
+    ear: &Ear,
+) -> (FakeDaemon, Terminal) {
+    without_first_run_toast(package);
+    // The fake never answers a request, and may hold a client's Open:
+    // both wait as long as the test may.
     limits_config(
-        &package,
+        package,
         json!({
-            "retry": {"initial_ms": 300, "cap_ms": 300, "jitter_percent": 0},
-            "deadlines": {"operation_ms": 600_000},
+            "retry": {"initial_ms": retry_ms, "cap_ms": retry_ms, "jitter_percent": 0},
+            "deadlines": {"start_ms": 600_000, "operation_ms": 600_000},
         }),
     );
-    let home = package.isolation.home();
-    let authority = json!({"period": "1", "restoration_id": "1"});
-    let geometry = json!({"cols": 120, "rows": 29});
-    let mut display = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1].to_vec();
-    display.extend(b"CACHED-LINE\r\nsecond");
-    let first = vec![
-        opened_selecting(false, false),
-        initial_metadata("Kept", None, None),
-        Act::Send(
-            0x46,
-            json!({"period": "1", "restoration_id": "1", "geometry": geometry, "reason": "successor"}),
-        ),
-        Act::Send(
-            0x48,
-            json!({"period": "1", "restoration_id": "1", "geometry": geometry}),
-        ),
-        Act::Raw(0x49, display),
-        Act::Send(0x4a, authority),
-        Act::Await(home.join("drop")),
-        Act::Close,
-    ];
-    let later = vec![
-        Act::Await(home.join("answer")),
-        opened_selecting(false, false),
-        initial_metadata("Kept", None, None),
-    ];
-    let ear = Ear::default();
+    let drop = package.isolation.home().join("drop");
+    let mut first = restored_by_succession("Kept", b"CACHED-LINE\r\nsecond");
+    first.extend([Act::Await(drop.clone()), Act::Close]);
     let fake = FakeDaemon::start(
-        &package,
-        ID,
+        package,
+        LOST,
         "2099-01-01T00:00:00.000Z",
         Turns::answer(vec![first, later]),
-        &ear,
+        ear,
     );
-    let mut terminal = outer(&package, "c2 monitor");
+    let mut terminal = outer(package, "c2 monitor");
     terminal.send("\x1dg").unwrap();
     listed_with(&terminal, "Unavailable", "Kept");
     // Reopened over its row, the large drawer highlights it.
@@ -6378,38 +6454,83 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
     drawer_closed(&terminal);
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, "Kept");
-    let cached =
-        |lines: &[&str]| lines[1].starts_with("CACHED-LINE") && lines[2].trim_end() == "second";
     read_only_frame(
         &terminal,
         ("Unavailable", "Restoring"),
         "the background restoration",
-        cached,
+        keeps_both_lines,
     );
-    fs::write(home.join("drop"), b"").unwrap();
+    fs::write(drop, b"").unwrap();
+    (fake, terminal)
+}
+
+/// The two lines [`lost_while_selected`] restored are the canvas's first.
+fn keeps_both_lines(lines: &[&str]) -> bool {
+    lines[1].starts_with("CACHED-LINE") && lines[2].trim_end() == "second"
+}
+
+/// REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full
+/// history, reconnecting while scheduled) and DSC-05 (Monitor, Fault: loss
+/// keeps the selection): a selected session that loses its connection
+/// stays selected, Disconnected, its retained history read-only under
+/// exactly `Reconnecting...` while its retry is scheduled. The retry is an
+/// hour away, so the state lasts however slowly the test looks (#1217),
+/// and no second client reaches the daemon before it.
+#[test]
+fn a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled() {
+    let package = Package::new();
+    let ear = Ear::default();
+    let later = vec![Act::Unanswered];
+    let (fake, mut terminal) = lost_while_selected(&package, 3_600_000, later, &ear);
     read_only_frame(
         &terminal,
         ("Disconnected", ""),
         "the retained history, reconnecting",
-        |lines| cached(lines) && overlaid_by(lines, RECONNECTING),
+        |lines| keeps_both_lines(lines) && overlaid_by(lines, RECONNECTING),
     );
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
+    let turns = requests_by_turn(&ear, LOST);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    drop(fake);
+    package.assert_clean();
+}
+
+/// REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full
+/// history, reconnecting while the retry runs, placeholder after the
+/// reconnect), COM-03 and COM-05 (Monitor cases: indeterminate work never
+/// replayed, a fresh attempt sees no old delivery), DSC-05 (Monitor, Fault:
+/// loss keeps the selection) and Enter on an unconnected Starting row
+/// (derived scenario): the retry of a lost connection
+/// ([`lost_while_selected`]) reaches the daemon by itself, which holds its
+/// Open. Meanwhile the row is Starting and stays selected, its retained
+/// history read-only under exactly `Reconnecting...`. Typed keys reach no
+/// session. Once the new client opens, the overlay and the cache give way
+/// to the non-controller placeholder: the second client was never sent the
+/// Acquire, Ready or any input, only its Leave at exit.
+#[test]
+fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
+    let package = Package::new();
+    let answer = package.isolation.home().join("answer");
+    let later = vec![
+        Act::Hold(answer.clone()),
+        opened_selecting(false, false),
+        initial_metadata("Kept", None, None),
+    ];
+    let ear = Ear::default();
+    let (fake, mut terminal) = lost_while_selected(&package, 300, later, &ear);
     // The retry's client is held at its Open, still Starting.
-    let deadline = Instant::now() + TIMEOUT;
-    while heard(&ear, Heard::Served).len() < 2 {
-        assert!(
-            Instant::now() < deadline,
-            "the retry never reached the daemon"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    give_up::wait_for("the retry to reach the daemon", || {
+        (heard(&ear, Heard::Served).len() == 2).then_some(())
+    });
     read_only_frame(
         &terminal,
         ("Starting", ""),
         "the retained history while the retry is held",
-        |lines| cached(lines) && overlaid_by(lines, RECONNECTING),
+        |lines| keeps_both_lines(lines) && overlaid_by(lines, RECONNECTING),
     );
     terminal.send("typed\r").unwrap();
-    fs::write(home.join("answer"), b"").unwrap();
+    fs::write(answer, b"").unwrap();
     read_only_frame(
         &terminal,
         ("Unavailable", NOT_CONTROLLING),
@@ -6423,7 +6544,7 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
     );
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
-    let turns = requests_by_turn(&ear, ID);
+    let turns = requests_by_turn(&ear, LOST);
     assert_eq!(turns.len(), 2, "{turns:?}");
     // The first client was held in its acts until it was lost; the second
     // was sent nothing but its Leave at exit: no Acquire, Ready or input.
@@ -6485,10 +6606,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
         if lines.len() != usize::from(ROWS) {
             return false;
         }
-        let top = [gone("Disconnected"), gone("Unavailable")];
-        top.iter().any(|top| lines[0] == top)
-            && history(&lines, "line12")
-            && overlaid_by(&lines, GONE)
+        lines[0] == gone("Disconnected") && history(&lines, "line12") && overlaid_by(&lines, GONE)
     });
     let monitor = monitor_process(&package).0;
     let logs = instances(&package, &lost, monitor);
@@ -6722,15 +6840,15 @@ fn a_contained_panic_is_retried_on_its_own_row() {
 /// mandatory allocation (#167): a session's model may hold 16,966,087
 /// bytes, its client budget less the library's share and the held copy
 /// (#476); quick, unjittered
-/// retries; and operations the fakes never answer, and deliveries a loaded
-/// host applies slowly, waiting as long as a test may.
+/// retries; and starts and operations the fakes leave unanswered, and
+/// deliveries a loaded host applies slowly, waiting as long as a test may.
 fn tight_model(package: &Package) {
     limits_config(
         package,
         json!({
             "memory": {"client_bytes": MODEL_AND_PAGE},
             "retry": {"initial_ms": 300, "cap_ms": 300, "jitter_percent": 0},
-            "deadlines": {"operation_ms": 600_000, "delivery_stall_ms": 600_000},
+            "deadlines": {"start_ms": 600_000, "operation_ms": 600_000, "delivery_stall_ms": 600_000},
         }),
     );
 }
@@ -6781,8 +6899,11 @@ fn restored_by_succession(title: &str, text: &[u8]) -> Vec<Act> {
 /// refused restoration never shown, under exactly
 /// `Reconnecting...`, its top row's error slot says the model is over its
 /// 16,966,087-byte limit, and its client is retried passively in a new
-/// instance, which opens to the non-controller placeholder. The other
-/// session's client goes on: its later title reaches the large drawer.
+/// instance. The daemon holds that instance's Open until the test has seen
+/// the dropped session, so however slowly the test looks, the retry has not
+/// replaced it (#1218); then it opens to the non-controller placeholder.
+/// The other session's client goes on: its later title reaches the large
+/// drawer.
 #[test]
 fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried() {
     const ID: &str = "0d5c0000-0000-4000-8000-0000000000e1";
@@ -6804,6 +6925,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
         first.push(display_of(2, marks.as_bytes()));
     }
     let later = vec![
+        Act::Hold(home.join("answer")),
         opened_selecting(false, false),
         initial_metadata("Bloated", None, None),
     ];
@@ -6859,6 +6981,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
         "the model's limit is its share: {reasons}"
     );
     fs::write(home.join("retitle"), b"").unwrap();
+    fs::write(home.join("answer"), b"").unwrap();
     read_only_frame(
         &terminal,
         ("Unavailable", NOT_CONTROLLING),
@@ -9127,9 +9250,9 @@ fn a_stalled_release_load_is_reported_and_never_holds_up_the_monitor() {
 }
 
 /// What one client instance reserves by default: its library's share of
-/// `memory.client_bytes` (3,407,872 bytes), and its owner's and two
-/// workers' 2 MiB stacks.
-const INSTANCE: u64 = 3_407_872 + 3 * 2_097_152;
+/// `memory.client_bytes` (3,407,872 bytes), and its owner's 2 MiB stack.
+/// The release needs no workers (#1222).
+const INSTANCE: u64 = 3_407_872 + 2_097_152;
 /// The monitor's parser and one release's 64 MiB reservation.
 const RELEASE_AND_PARSER: u64 = 2_097_152 + 67_108_864;
 
@@ -9215,7 +9338,7 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
         "{screen}"
     );
     enter_on(&mut terminal, gamma);
-    let short = "not enough memory: 9699328 bytes needed, 0 bytes available";
+    let short = "not enough memory: 5505024 bytes needed, 0 bytes available";
     let top = session_top_row(
         usize::from(WIDE),
         &format!("fake {gamma} | {short}"),
@@ -9253,17 +9376,43 @@ fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
     package.assert_clean();
 }
 
-/// Relaxed qualification and LIM-01 (Monitor; #120): with
-/// `resources.max_workers_per_client` at 1, below the release's qualified
-/// two workers, the session is rejected explicitly and for good before any
-/// client is created (no library log), never by raising the limit.
+/// LIM-01 (Monitor; #1222): with `resources.max_workers_per_client` at
+/// zero the release, which needs no workers, gets its client.
 #[test]
-fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
+fn a_release_without_workers_is_admitted_where_none_is_allowed() {
     let package = Package::new();
     without_first_run_toast(&package);
     limits_config(
         &package,
-        json!({"resources": {"max_workers_per_client": 1}}),
+        json!({"resources": {"max_workers_per_client": 0}}),
+    );
+    let ear = Ear::default();
+    let id = fake_id(0xb6);
+    let created = "2026-01-01T00:00:01.000Z";
+    let fake = FakeDaemon::start(&package, id, created, idle("Steady"), &ear);
+    let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
+    top_row_starts(&terminal, "Steady ");
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
+    drop(fake);
+    package.assert_clean();
+}
+
+/// Relaxed qualification and LIM-01 (Monitor, Fault; #120; hooked library
+/// only): with `resources.max_workers_per_client` at zero, below the one
+/// worker a library with the `worker` fault needs, the session is rejected
+/// explicitly and for good before any client is created (no library log),
+/// never by raising the limit.
+#[test]
+fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
+    if archive() {
+        return;
+    }
+    let package = Package::new();
+    without_first_run_toast(&package);
+    limits_config(
+        &package,
+        json!({"resources": {"max_workers_per_client": 0}}),
     );
     let ear = Ear::default();
     let id = fake_id(0xb7);
@@ -9274,17 +9423,18 @@ fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
         idle("Never"),
         &ear,
     );
-    let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
+    let hooked = "CLIMON2_LIBRARY_FAULT=worker c2 monitor";
+    let mut terminal = outer_sized(&package, hooked, WIDE);
     whole_frame_shows(&terminal, "the row", |screen| {
         screen.contains("No session selected.")
     });
     terminal.send("\x1dg").unwrap();
     enter_on(&mut terminal, id);
-    let why = "the release needs 2 worker threads for each client; \
-               monitor.limits.resources.max_workers_per_client allows 1";
+    let why = "the release needs 1 worker threads for each client; \
+               monitor.limits.resources.max_workers_per_client allows 0";
     top_row_starts(
         &terminal,
-        &format!("fake {id} | the release needs 2 worker"),
+        &format!("fake {id} | the release needs 1 worker"),
     );
     whole_frame_shows(&terminal, "not reconnecting", |screen| {
         screen.contains(&format!("Not reconnecting: {why}"))
@@ -10041,6 +10191,12 @@ fn exit_leaves_every_client_and_records_each_kind_of_evidence_alone() {
     package.assert_clean();
 }
 
+/// What the monitor logs once it found its shutdown deadline not yet passed
+/// `at` milliseconds into a shutdown on a clock standing still.
+fn shutdown_kept(at: u64) -> String {
+    format!("test hook: shutdown kept at {at} ms on a clock standing still")
+}
+
 /// EXT-02 (Monitor, Fault; #118) and LIB-06 (Monitor, Fault: a stall
 /// beyond the cleanup budget): a daemon that never answers the Leave, with
 /// `deadlines.leave_ms` far beyond a four-second `deadlines.shutdown_ms`,
@@ -10050,7 +10206,11 @@ fn exit_leaves_every_client_and_records_each_kind_of_evidence_alone() {
 /// does not give up before the deadline, then restores and clears the
 /// host and fail-stops with the climon2 error code and one diagnostic
 /// naming the session and exactly what is unconfirmed: no join, release or
-/// destroy is claimed.
+/// destroy is claimed. With test hooks the deadline runs on a clock the
+/// test moves (#1224): exits repeated a millisecond before the deadline are
+/// read while the clock stands still, and it ends a millisecond past the
+/// deadline. A release archive has no such clock:
+/// there the exit is not repeated, and only not giving up early is shown.
 #[test]
 fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     const HELD: &str = "0d5c0000-0000-4000-8000-0000000000e2";
@@ -10058,7 +10218,9 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     without_first_run_toast(&package);
     limits_config(
         &package,
-        json!({"deadlines": {"leave_ms": 600_000, "shutdown_ms": 4000}}),
+        json!({"deadlines": {
+            "leave_ms": 600_000, "shutdown_ms": 4000, "final_host_ms": 60_000,
+        }}),
     );
     let ear = Ear::default();
     let fake = FakeDaemon::start(
@@ -10068,37 +10230,20 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
         opening("Held", vec![Act::Unanswered]),
         &ear,
     );
-    let mut terminal = outer(&package, "c2 monitor");
+    let file = package.isolation.home().join("shutdown-clock");
+    let clock = (!archive()).then(|| StillClock::stopped(file.clone()));
+    let hook = format!("CLIMON2_MONITOR_SHUTDOWN_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     until_served(&ear, 1);
-    let monitor = Pid::from_raw(monitor_process(&package).0);
     let started = Instant::now();
     terminal.send("\x1dx").unwrap();
-    terminal
-        .wait_for_text("Exiting: waiting for 1 session", TIMEOUT)
-        .unwrap();
-    let repeat = |terminal: &mut Terminal| {
-        for signal in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
-            kill(monitor, signal).unwrap();
-        }
-        terminal.send("\x1dx").unwrap();
-    };
-    repeat(&mut terminal);
-    // At least two seconds still pass with no exit, so the deadline is not
-    // cut short; then repeats come again, two seconds before it.
-    assert!(
-        terminal
-            .wait_for_bytes(DONE, Duration::from_secs(2))
-            .is_err()
-    );
-    let repeated = started.elapsed();
-    assert!(repeated < Duration::from_millis(3500), "{repeated:?}");
-    repeat(&mut terminal);
-    terminal.wait_for_bytes(DONE, TIMEOUT).unwrap();
-    let took = started.elapsed();
-    assert!(took >= Duration::from_secs(4), "{took:?}");
-    // A deadline restarted by the later repeats would end four seconds
-    // after them.
-    assert!(took < repeated + Duration::from_secs(4), "{took:?}");
+    if let Some(clock) = clock {
+        repeated_to_the_deadline(&package, &mut terminal, &clock);
+    } else {
+        terminal.wait_for_bytes(DONE, TIMEOUT).unwrap();
+        let took = started.elapsed();
+        assert!(took >= Duration::from_secs(4), "{took:?}");
+    }
     assert_diagnosed_after_release(
         &mut terminal,
         &format!(
@@ -10116,6 +10261,37 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     );
     drop(fake);
     package.assert_clean();
+}
+
+/// Repeats the exit of a monitor whose four-second shutdown runs on
+/// `clock` twice, a millisecond before its deadline, then moves the clock a
+/// millisecond past the deadline and waits for its end.
+fn repeated_to_the_deadline(package: &Package, terminal: &mut Terminal, clock: &StillClock) {
+    terminal
+        .wait_for_text("Exiting: waiting for 1 session", TIMEOUT)
+        .unwrap();
+    let monitor = monitor_process(package).0;
+    let repeat = |terminal: &mut Terminal| {
+        for signal in [Signal::SIGTERM, Signal::SIGINT, Signal::SIGHUP] {
+            kill(Pid::from_raw(monitor), signal).unwrap();
+        }
+        read_alone(terminal, monitor, b"\x1dx");
+    };
+    clock.set(3999);
+    let kept = |at| monitor_log(package).contains(&shutdown_kept(at));
+    let ended = |terminal: &Terminal| contains(&terminal.received(), DONE);
+    give_up::wait_for("the deadline checked before it", || {
+        assert!(!ended(terminal), "the monitor gave up before its deadline");
+        kept(3999).then_some(())
+    });
+    // The second read comes after the exit screen's own look at the clock.
+    repeat(terminal);
+    repeat(terminal);
+    clock.set(4001);
+    give_up::wait_for("the fail-stop at the deadline", || {
+        assert!(!kept(4001), "a repeated exit restarted the deadline");
+        ended(terminal).then_some(())
+    });
 }
 
 /// EXT-02 and LIB-06 (Monitor, Fault; #118; hooked library only): a

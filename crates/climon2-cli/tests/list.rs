@@ -259,7 +259,7 @@ fn list_args_fit_the_real_stdout_terminal_width() {
     });
     let mut command = isolation.command(bin_path("climon2-cli"));
     command.arg("list");
-    let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
+    let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
     assert_eq!(
         terminal
             .wait_exit(std::time::Duration::from_secs(3))
@@ -314,7 +314,7 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
         },
     };
     use climon2_platform::daemon::{self, Readiness};
-    use climon2_test_term::{Isolation, bin_path};
+    use climon2_test_term::{Isolation, bin_path, give_up};
     let isolation = Isolation::new();
     let home = runtime::canonical_home(&isolation.climon2_home()).unwrap();
     let id: SessionId = "12345678-1234-4234-8234-123456789aff".parse().unwrap();
@@ -325,12 +325,17 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
     let mut command = std::process::Command::new(bin_path("climon2-daemon"));
     command
         .env_clear()
+        .envs(give_up::session_limits())
         .env("HOME", isolation.home())
         .env("TERM", "xterm-256color")
         .env("PATH", "/usr/bin:/bin")
         .env("CLIMON2_TEST_ID", isolation.id())
         .env("CLIMON2_SESSION_DEPTH", "1")
         .env("CLIMON2_SESSION_ID", id.as_str())
+        .env(
+            "CLIMON2_SESSION_ANNOTATIONS",
+            r#"{"name":"api","color":"cyan","note":"Ask Sam."}"#,
+        )
         .args(["--session-id", id.as_str(), "--home"])
         .arg(&home)
         .arg("--socket")
@@ -416,6 +421,8 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
         json[0]["state"],
         serde_json::json!({"lifecycle":"attached","attachments":1,"controlled":true})
     );
+    let annotations = ["name", "color", "note"].map(|key| json[0][key].as_str().unwrap());
+    assert_eq!(annotations, ["api", "cyan", "Ask Sam."]);
     // The controller confirms its restoration and receives the exit.
     let mut request_id = 1;
     loop {
@@ -585,23 +592,155 @@ fn list_shows_version_state_and_clients_only_when_advertised() {
     assert_eq!(
         lines[0],
         format!(
-            "{:<36}  {:<19}  VERSION   STATE        CLIENTS  COMMAND  ARGS",
+            "{:<36}  {:<19}  VERSION   STATE        CLIENTS  NAME  COMMAND  ARGS",
             "SESSION", "CREATED"
         )
     );
     fn columns(line: &str) -> Vec<&str> {
-        line.split_whitespace().skip(3).take(4).collect()
+        line.split_whitespace().skip(3).take(5).collect()
     }
-    assert_eq!(columns(lines[1]), ["1.20.300", "terminating", "2", "bash"]);
-    assert_eq!(columns(lines[2]), ["999.0.0", "unknown", "-", "bash"]);
-    assert_eq!(columns(lines[3]), ["999.0.0", "unknown", "-", "bash"]);
-    assert_eq!(columns(lines[4]), ["999.0.0", "detached", "0", "bash"]);
+    assert_eq!(
+        columns(lines[1]),
+        ["1.20.300", "terminating", "2", "-", "bash"]
+    );
+    assert_eq!(columns(lines[2]), ["999.0.0", "unknown", "-", "-", "bash"]);
+    assert_eq!(columns(lines[3]), ["999.0.0", "unknown", "-", "-", "bash"]);
+    assert_eq!(columns(lines[4]), ["999.0.0", "detached", "0", "-", "bash"]);
     assert_eq!(lines[1].find("1.20.300"), Some(59));
     assert_eq!(lines[1].find("terminating"), Some(69));
     assert_eq!(lines[4].find(" 0  "), Some(81));
 }
 
-/// Section 1.11: each JSON object is the unchanged metadata plus `state`.
+/// #600: NAME is the session's name, whole and padded by its width on
+/// screen, and `-` for a session with none or whose reply has none. A name
+/// with a control sequence, which no session daemon sends, reaches the
+/// terminal no more than one in COMMAND or ARGS does. The table shows no
+/// colour and no note.
+#[test]
+fn list_names_each_session_and_prints_no_control_sequence() {
+    let home = TempHome::from(tempfile::tempdir().unwrap());
+    let named = |suffix, name: &str| {
+        let mut metadata = metadata(home.path(), suffix, "2026-10-28T07:21:02.930Z");
+        metadata.command = "a\u{1b}]0;b\u{7}".to_owned();
+        live(
+            &metadata,
+            serde_json::json!({"annotations": {"name": name, "color": "cyan", "note": "Ask Sam."}}),
+        )
+    };
+    let unnamed = metadata(home.path(), 43, "2026-10-28T07:21:02.930Z");
+    let unset = serde_json::json!({"annotations": {"name": null, "color": null, "note": null}});
+    let sessions = [
+        named(40, "api server"),
+        named(41, "雪"),
+        named(42, "\u{1b}[31mred\u{9b}0m"),
+        live(&unnamed, unset),
+        legacy(&unnamed),
+    ];
+    let rendered = table(&sessions, 400).unwrap();
+    let column = rendered.find("NAME").unwrap();
+    let lines: Vec<_> = rendered.lines().map(|line| &line[column..]).collect();
+    let hostile = "a\\u{1b}]0;b\\u{7}";
+    let expected = [
+        ("NAME      ", "COMMAND"),
+        ("api server", hostile),
+        // Two cells wide.
+        ("雪        ", hostile),
+        ("-         ", hostile),
+        ("-         ", "bash"),
+        ("-         ", "bash"),
+    ];
+    assert_eq!(lines.len(), expected.len());
+    for (line, (name, command)) in lines.iter().zip(expected) {
+        assert!(
+            line.starts_with(&format!("{name}  {command}  ")),
+            "{rendered}"
+        );
+    }
+    let control = |character: char| character.is_control() && character != '\n';
+    assert!(!rendered.contains(control), "{rendered:?}");
+    assert!(!rendered.contains("cyan") && !rendered.contains("Ask Sam."));
+}
+
+/// #600: each JSON object has the session's name, colour and note, each null
+/// when it is not set, and all of them when the reply has no annotations or
+/// unusable ones.
+#[test]
+fn list_json_adds_the_name_color_and_note_or_null() {
+    let home = TempHome::from(tempfile::tempdir().unwrap());
+    let first = metadata(home.path(), 44, "2026-10-28T07:21:02.930Z");
+    let annotated =
+        |name, color, note| serde_json::json!({"name": name, "color": color, "note": note});
+    let (none, null) = (None::<&str>, serde_json::Value::Null);
+    for (extensions, expected) in [
+        (
+            serde_json::json!({"annotations":
+                annotated(Some("api"), Some("bright-red"), Some("a\nb"))}),
+            annotated(Some("api"), Some("bright-red"), Some("a\nb")),
+        ),
+        (
+            serde_json::json!({"annotations": annotated(None, Some("red"), None)}),
+            annotated(None, Some("red"), None),
+        ),
+        (
+            serde_json::json!({"annotations": annotated(Some("a\tb"), Some("red"), None)}),
+            annotated(none, none, none),
+        ),
+        (serde_json::json!({}), annotated(none, none, none)),
+    ] {
+        let rendered = json(&[live(&first, extensions.clone())]).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+        let mut object = serde_json::to_value(&first).unwrap();
+        object["state"] = null.clone();
+        for key in ["name", "color", "note"] {
+            object[key] = expected[key].clone();
+        }
+        assert_eq!(value[0], object, "{extensions}");
+    }
+}
+
+/// #600: names come in the one hello reply `list` always read: it sends
+/// nothing after its hello, so a session that stops answering costs the
+/// probe deadline it always did, and takes no other session's name away.
+#[test]
+fn list_names_sessions_from_the_hello_reply_alone() {
+    use climon2_core::protocol::{Frame, read_frame, write_frame};
+    use std::io::Read;
+    let home = TempHome::from(tempfile::tempdir().unwrap());
+    let peers = [(45, Some("api")), (46, None)].map(|(suffix, name)| {
+        let metadata = metadata(home.path(), suffix, "2026-10-28T07:21:02.930Z");
+        save(home.path(), &metadata);
+        let socket = metadata.socket_path.to_string();
+        let listener = runtime::bind(std::path::Path::new(&socket)).unwrap();
+        let id = metadata.session_id.clone();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(read_frame(&mut stream).unwrap().body(), b"{\"protocol\":1}");
+            if let Some(name) = name {
+                let reply = serde_json::json!({
+                    "session_id": id.as_str(), "climon2_version": "9.9.9", "protocol": 1,
+                    "annotations": {"name": name, "color": null, "note": null},
+                });
+                let body = serde_json::to_vec(&reply).unwrap();
+                write_frame(&mut stream, &Frame::new(1, body).unwrap()).unwrap();
+            }
+            let mut after = Vec::new();
+            stream.read_to_end(&mut after).unwrap();
+            after
+        });
+        (socket, worker)
+    });
+    let found = climon2_cli::list::discover_live(home.path()).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&json(&found).unwrap()).unwrap();
+    assert_eq!(value.as_array().unwrap().len(), 1);
+    assert_eq!(value[0]["name"], "api");
+    for (socket, worker) in peers {
+        assert_eq!(worker.join().unwrap(), b"");
+        fs::remove_file(socket).unwrap();
+    }
+}
+
+/// Section 1.11 and #600: each JSON object is the unchanged metadata plus
+/// `state`, `name`, `color` and `note`.
 #[test]
 fn list_json_adds_the_state_object_or_null() {
     let home = TempHome::from(tempfile::tempdir().unwrap());
@@ -620,17 +759,51 @@ fn list_json_adds_the_state_object_or_null() {
     let mut expected = serde_json::to_value(&first).unwrap();
     expected["state"] =
         serde_json::json!({"lifecycle":"attached","attachments":1,"controlled":true});
+    let null = serde_json::Value::Null;
+    for key in ["name", "color", "note"] {
+        expected[key] = null.clone();
+    }
     assert_eq!(value[0], expected);
     let mut expected = serde_json::to_value(&second).unwrap();
-    expected["state"] = serde_json::Value::Null;
+    for key in ["state", "name", "color", "note"] {
+        expected[key] = null.clone();
+    }
     assert_eq!(value[1], expected);
 }
 
 /// Section 1.11, DSC-06 (CLI part): malformed optional hello data is logged; the session stays
-/// listed.
+/// listed. Unusable annotations (#600) are such data.
 #[test]
 fn malformed_hello_extensions_are_logged_and_the_session_stays_live() {
+    let found = logged_as_malformed(r#""capabilities":7"#);
+    assert!(found.extensions.capabilities.is_malformed());
+    let found = logged_as_malformed(r#""state":7"#);
+    assert!(found.extensions.state.is_malformed());
+    let found = logged_as_malformed(r#""annotations":7"#);
+    assert!(found.extensions.annotations.is_malformed());
+}
+
+/// Section 1.11, DSC-06 (CLI part): well-formed hello data logs no warning.
+#[test]
+fn well_formed_hello_extensions_are_not_logged() {
+    let (found, log) = listed_with(r#""capabilities":["state-v1"]"#);
+    assert!(!found.extensions.capabilities.is_malformed());
+    assert!(!log.contains("malformed hello extensions"), "{log}");
+}
+
+/// The one session listed, its hello reply carrying the malformed
+/// `extension`, which the general log mentions.
+fn logged_as_malformed(extension: &str) -> LiveSession {
+    let (found, log) = listed_with(extension);
+    assert!(log.contains("malformed hello extensions"), "{log}");
+    found
+}
+
+/// The one session listed, its hello reply carrying `extension`, and the
+/// general log's warnings from listing it.
+fn listed_with(extension: &str) -> (LiveSession, String) {
     use climon2_core::protocol::{Frame, read_frame, write_frame};
+    let extension = extension.to_owned();
     let home = TempHome::from(tempfile::tempdir().unwrap());
     let metadata = metadata(home.path(), 26, "2026-10-28T07:21:02.930Z");
     save(home.path(), &metadata);
@@ -640,25 +813,21 @@ fn malformed_hello_extensions_are_logged_and_the_session_stays_live() {
         let (mut socket, _) = listener.accept().unwrap();
         read_frame(&mut socket).unwrap();
         let body = format!(
-            "{{\"session_id\":\"{id}\",\"climon2_version\":\"0.1.0\",\"protocol\":1,\"capabilities\":7}}"
+            "{{\"session_id\":\"{id}\",\"climon2_version\":\"0.1.0\",\"protocol\":1,{extension}}}"
         );
         write_frame(&mut socket, &Frame::new(1, body.into_bytes()).unwrap()).unwrap();
     });
     let log = logging::LogFile::general(home.path()).unwrap();
     let dispatch = log.dispatch(Some("warn")).unwrap();
-    let found = tracing::dispatcher::with_default(&dispatch, || {
+    let mut found = tracing::dispatcher::with_default(&dispatch, || {
         climon2_cli::list::discover_live(home.path())
     })
     .unwrap();
     worker.join().unwrap();
     assert_eq!(found.len(), 1);
-    assert!(found[0].extensions.capabilities.is_malformed());
-    assert!(
-        fs::read_to_string(log.path())
-            .unwrap()
-            .contains("malformed hello extensions")
-    );
+    let logged = fs::read_to_string(log.path()).unwrap_or_default();
     fs::remove_file(metadata.socket_path.as_str()).unwrap();
+    (found.remove(0), logged)
 }
 
 /// #37: shell-safe arguments are shown bare, and an empty argument as `''`.

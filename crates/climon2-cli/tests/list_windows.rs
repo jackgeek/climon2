@@ -180,7 +180,7 @@ fn list_leaves_a_stale_session_whose_socket_path_is_not_a_socket() {
     assert_eq!(fs::read_to_string(&socket).unwrap(), "not a socket");
 }
 
-/// As DSC-06 on Unix: the live session's row is cut to the console's 100
+/// As DSC-06 on Unix: the live session's row is cut to the console's 120
 /// columns, not to the 80 of redirected output, and its creation time is
 /// local.
 #[test]
@@ -204,7 +204,7 @@ fn list_shows_a_live_session_to_the_consoles_width() {
     command.env("CLIMON2_HOME", root.path().join("home"));
     command.env("LOCALAPPDATA", local.path());
 
-    let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
+    let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
 
     assert_eq!(terminal.wait_exit(Duration::from_secs(300)).unwrap(), 0);
     daemon.join().unwrap();

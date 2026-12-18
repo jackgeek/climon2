@@ -5,10 +5,10 @@ use climon2_core::{
     hello::{Lifecycle, SessionState, advertise_revision1},
     metadata::SessionMetadata,
     protocol::{Frame, HelloReply, PROTOCOL_VERSION, read_frame, write_frame},
-    wire::{Advertisement, FrameLimit, FrameLimits},
+    wire::{Advertisement, Annotations, FrameLimit, FrameLimits},
 };
 use climon2_platform::{process, runtime};
-use climon2_test_term::{Isolation, Terminal, bin_path, copy_executable};
+use climon2_test_term::{Isolation, Terminal, bin_path, copy_executable, inside_session};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -113,7 +113,13 @@ fn current(metadata: &SessionMetadata) -> Frame {
         max_request_frame_bytes: limit,
         max_server_frame_bytes: limit,
     };
-    advertise_revision1(&reply(metadata), state, &Advertisement::new([], limits)).unwrap()
+    advertise_revision1(
+        &reply(metadata),
+        state,
+        &Advertisement::new([], limits),
+        &Annotations::default(),
+    )
+    .unwrap()
 }
 
 /// Runs `c2 attach` in a terminal and returns its status and screen.
@@ -126,7 +132,7 @@ fn attach_in_terminal(
     let mut command = isolation.command(cli);
     command.args(["attach", selector]);
     if let Some(id) = session {
-        command.env("CLIMON2_SESSION_ID", id.as_str());
+        inside_session(&mut command, id.as_str(), "1");
     }
     let mut terminal = Terminal::spawn(command, 24, 200).unwrap();
     let status = terminal.wait_exit(Duration::from_secs(30)).unwrap();

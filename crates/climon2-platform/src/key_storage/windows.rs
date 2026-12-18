@@ -8,8 +8,6 @@
 //! (`retry.rs`). Windows cannot flush a folder, so nothing more makes the
 //! rename durable.
 
-#[cfg(feature = "test-hooks")]
-use super::hook;
 use super::{Unsound, retry};
 use std::{
     fs::{File, OpenOptions},
@@ -49,38 +47,19 @@ pub(super) fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// The process's own clock, resting on the calling thread. In a test build
-/// a thread's test may stand it still and move it (`key_storage/hook.rs`).
-struct Real;
-
-impl retry::Waiting for Real {
-    fn now(&self) -> std::time::Duration {
-        #[cfg(feature = "test-hooks")]
-        if let Some(stood) = hook::now() {
-            return stood;
-        }
-        crate::clock::monotonic()
-    }
-
-    fn pause(&mut self, rest: std::time::Duration) {
-        #[cfg(feature = "test-hooks")]
-        if hook::rest() {
-            return;
-        }
-        std::thread::sleep(rest);
-    }
-}
-
 /// Nothing at a name is seen to be no key file before it opens: a link or
 /// a folder opens as itself, and is found wrong then.
 pub(super) fn never_opens(_path: &Path) -> Option<&'static str> {
     None
 }
 
-/// Looks at a key file with `look`, again for up to a second while a
-/// holder refuses the open or the read (ADR 0013, decision 3).
-pub(super) fn patiently<T>(look: impl FnMut() -> Result<T, Unsound>) -> Result<T, Unsound> {
-    retry::read(&mut Real, look)
+/// Looks at the key file at `path` with `look`, again for up to a second
+/// while a holder refuses the open or the read (ADR 0013, decision 3).
+pub(super) fn patiently<T>(
+    path: &Path,
+    look: impl FnMut() -> Result<T, Unsound>,
+) -> Result<T, Unsound> {
+    retry::read(&mut retry::Real(path), look)
 }
 
 /// What makes the opened key file damaged before it is read, if anything.
@@ -103,17 +82,21 @@ fn kind_problem(attributes: u32) -> Option<&'static str> {
     None
 }
 
-/// Replaces `path` with the written `temporary`, retrying while a holder
-/// refuses it.
+/// Replaces `path` with the written `temporary`, retrying while a holder of
+/// either refuses it.
 pub(super) fn replace(written: File, temporary: &Path, path: &Path) -> io::Result<()> {
-    let renamer = OpenOptions::new()
-        .access_mode(DELETE)
-        .share_mode(SHARE_ALL)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(temporary)?;
-    drop(written);
-    retry::replace(&mut Real, || {
-        fallback(posix_rename(&renamer, path), || move_file(temporary, path))
+    let mut written = Some(written);
+    let open = || {
+        let renamer = OpenOptions::new()
+            .access_mode(DELETE)
+            .share_mode(SHARE_ALL)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(temporary)?;
+        drop(written.take());
+        Ok(renamer)
+    };
+    retry::replace_with(&mut retry::Real(path), open, |renamer| {
+        fallback(posix_rename(renamer, path), || move_file(temporary, path))
     })
 }
 
@@ -227,6 +210,41 @@ mod tests {
             let outcome = fallback(first, || panic!("no fallback"));
             assert_eq!(outcome.map_err(|error| error.raw_os_error()), expected);
         }
+    }
+
+    /// ADR 0013, decision 4 (#1268): a program that opened the new file
+    /// without delete sharing, as a scanner may, is waited for. Here it lets
+    /// go at the retry's first rest.
+    #[test]
+    fn a_holder_of_the_new_file_is_waited_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let (new, key) = (folder.path().join("new"), folder.path().join("key"));
+        fs::write(&new, b"new key").unwrap();
+        fs::write(&key, b"old key").unwrap();
+        let written = OpenOptions::new()
+            .write(true)
+            .share_mode(SHARE_ALL)
+            .open(&new)
+            .unwrap();
+        let holder = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&new)
+            .unwrap();
+        let mut holder = Some(holder);
+        super::super::hook::stand_still(move |_| {
+            drop(holder.take());
+            std::time::Duration::from_millis(1)
+        });
+
+        replace(written, &new, &key).unwrap();
+
+        assert_eq!(fs::read(&key).unwrap(), b"new key");
+        assert_eq!(
+            super::super::hook::now(),
+            Some(std::time::Duration::from_millis(1)),
+            "refused once"
+        );
     }
 
     /// The fallback the POSIX rename never needs on NTFS, run on its own.

@@ -8,7 +8,7 @@
 //! hand from the wire reference and the source normalization.
 use super::{
     advance, assert_closed, assert_rejected, clocked, clocked_with, command_final,
-    command_final_at, exited,
+    command_final_at, end_by_kill, exited,
     interactive::{Attached, geometry, ready_attachment},
     message, open, peer, request, status,
     status::{all_quiet, completed, printed, shown},
@@ -290,7 +290,7 @@ fn notification_titles_and_bodies_are_bounded_and_inert() {
 /// not selected; with `status-v1` it is.
 #[test]
 fn notification_v1_is_selected_only_with_status_v1() {
-    let mut session = Session::start("script");
+    let session = Session::start("script");
     let mut rejected = peer(&session);
     let required = ["notification-v1"];
     request(&mut rejected, &open(1, &required, &[], Mode::Monitor));
@@ -321,6 +321,5 @@ fn notification_v1_is_selected_only_with_status_v1() {
         selected.sort();
         assert_eq!(selected, expected);
     }
-    crate::issue(&session, "exit");
-    session.finish();
+    end_by_kill(session);
 }

@@ -8,9 +8,8 @@
 //! the daemon, whose handle value the daemon is given as an argument.
 //! Breakaway leaves only the innermost job, so a daemon still in a job
 //! afterwards is ended and refused: it would die with its host.
-use super::{Readiness, ReadinessWriter};
+use super::{Readiness, ReadinessWriter, startup_timeout};
 use crate::pty::{Attributes, check, command_line, started, wide};
-use climon2_core::protocol::STARTUP_TIMEOUT;
 use std::{
     ffi::OsStr,
     fs::File,
@@ -67,7 +66,7 @@ pub fn spawn(
     let (reader, writer) = readiness_pipe()?;
     configure(&mut command, writer.as_raw_handle() as usize as u32);
     let in_job = in_job(current())?;
-    let started = Instant::now();
+    let deadline = Instant::now() + startup_timeout(&command);
     let created = create(&command, writer.as_raw_handle(), in_job);
     drop(writer);
     let (process, thread, pid) = created.map_err(|error| refused(error, in_job))?;
@@ -75,7 +74,7 @@ pub fn spawn(
         pid,
         process: Some(process),
         reader: Some(reader),
-        started,
+        deadline,
     };
     daemon.resume(&thread).map(|()| daemon)
 }
@@ -189,7 +188,7 @@ pub struct PendingDaemon {
     /// Present until the daemon is ready or aborted; dropping ends it.
     process: Option<OwnedHandle>,
     reader: Option<PipeReader>,
-    started: Instant,
+    deadline: Instant,
 }
 
 impl PendingDaemon {
@@ -236,7 +235,7 @@ impl PendingDaemon {
         std::thread::spawn(move || {
             let _ = reply.send(super::decode(&mut |bytes| reader.read_exact(bytes)));
         });
-        let remaining = (self.started + STARTUP_TIMEOUT).saturating_duration_since(Instant::now());
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
         replied.recv_timeout(remaining).unwrap_or_else(|_| {
             Err(io::Error::new(
                 io::ErrorKind::TimedOut,

@@ -45,6 +45,7 @@ impl Interface {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Event;
     use super::super::tests::{Runtime, Stopping, started};
     use super::{Command, ConsumerCommand, Interface};
 
@@ -90,5 +91,81 @@ mod tests {
         assert!(!interface.device.links.on_table(), "the pair form");
         interface.collected();
         interface.show().unwrap();
+    }
+
+    /// A relay record as the store holds it, with the key `byte`,
+    /// disconnected by its user or forgotten by the relay: neither is ever
+    /// dialled.
+    fn record(byte: u8, name: &str, disconnected: bool) -> serde_json::Value {
+        let key = format!("{byte:02x}").repeat(32);
+        serde_json::json!({
+            "name": name,
+            "address": "127.0.0.1:9",
+            "relay_public_key": key,
+            "public_key": key,
+            "private_key": key,
+            "paired_at": 1,
+            "last_linked_at": null,
+            "disconnected": disconnected,
+            "forgotten_by_relay": !disconnected,
+        })
+    }
+
+    /// LNK-07 (Monitor supplement): from a home's own pairing store, the
+    /// library gives a reason for both a relay its user disconnected and
+    /// one that forgot this home; the links slot draws the mark of the
+    /// second alone in the Link lost colour. With no session selected no
+    /// mark is filled and no name follows.
+    #[test]
+    fn lnk_07_a_relay_its_user_disconnected_is_not_drawn_as_down() {
+        use climon2_platform::private::{create_private_file, private_directory};
+        use climon2_vt::view::{Ansi, Colour, Content, Screen};
+        use climon2_vt::{Geometry, Limits, Model, Parser};
+        use std::io::Write;
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        private_directory(&home.join("links")).unwrap();
+        let relays = [record(1, "gone", true), record(2, "forgot", false)];
+        let store = serde_json::json!({ "version": 1, "relays": relays });
+        let mut file = create_private_file(&home.join("links/relays.json")).unwrap();
+        file.write_all(store.to_string().as_bytes()).unwrap();
+        drop(file);
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let listed = interface.monitor.relays();
+        let reasons: Vec<_> = listed.iter().map(|relay| relay.down.is_some()).collect();
+        assert_eq!(reasons, [true, true]);
+        interface.device.colours = crate::theme::Colours::new(None);
+        // The host has taken what start-up queued, so a frame is drawn.
+        interface.output = crate::host::Output::default();
+        // Wide enough for anything that would follow the marks.
+        let wide = climon2_core::protocol::TerminalSize {
+            cols: 100,
+            rows: 12,
+        };
+        interface.handle(Event::Resize(wide)).unwrap();
+        assert!(interface.hand_on().unwrap());
+        // What a terminal shows once it has taken the frame.
+        let limits = Limits {
+            bytes: 64 << 20,
+            history_rows: 0,
+        };
+        let mut host = Model::new(Geometry::for_host(100, 12).unwrap(), limits).unwrap();
+        let frame = interface.output.pending();
+        host.feed(&mut Parser::new(), frame).unwrap();
+        let view = host.view();
+        let (Screen::Normal { rows, .. } | Screen::Alternate { rows }) = view.screen();
+        let cells: Vec<_> = rows.get(1).unwrap().cells().skip(94).take(4).collect();
+        let shown: Vec<_> = cells
+            .iter()
+            .map(|cell| match cell.content {
+                Content::Narrow(glyph) => (glyph.character, cell.foreground),
+                _ => ('?', cell.foreground),
+            })
+            .collect();
+        let up = ('○', Colour::Default);
+        let lost = ('○', Colour::Ansi(Ansi::Red));
+        assert_eq!(shown, [(' ', Colour::Default), up, up, lost]);
     }
 }

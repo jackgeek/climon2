@@ -1,8 +1,15 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use climon2_core::session::PROMPT;
+#[path = "exec/annotations.rs"]
+mod annotations;
+
+use climon2_core::{
+    enclosing::{SessionTerminal, TERMINAL_VARIABLE},
+    session::PROMPT,
+};
 use climon2_test_term::{
-    TempHome, Terminal, bin_path, copy_executable, daemon_clock, give_up, runtime_directory,
+    TempHome, Terminal, bin_path, copy_executable, daemon_clock, give_up, inside_session,
+    runtime_directory,
 };
 use portable_pty::CommandBuilder;
 use std::{
@@ -121,6 +128,8 @@ impl Layout {
         command.env("PATH", "/usr/bin:/bin");
         command.env("CLIMON2_TEST_ID", self.marker());
         command.env("CLIMON2_DAEMON_CLOCK", self.daemon_clock());
+        let (startup, limit) = give_up::daemon_startup();
+        command.env(startup, limit);
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             command.env("LLVM_PROFILE_FILE", profile);
         }
@@ -131,6 +140,7 @@ impl Layout {
         let mut command = climon2_test_term::process_command(self.cli());
         command
             .env_clear()
+            .envs(give_up::session_limits())
             .env("HOME", self.directory.path())
             .env("CLIMON2_HOME", self.home());
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
@@ -443,8 +453,22 @@ fn fixture_runtime_environment(layout: &Layout) -> std::collections::BTreeMap<St
     actual
 }
 
+/// The session's terminal, as the environment in a fixture's report names it.
+fn named_terminal(report: &serde_json::Value) -> OsString {
+    let hexed = report["env"][hex(OsStr::new(TERMINAL_VARIABLE))]
+        .as_str()
+        .unwrap();
+    let bytes = (0..hexed.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&hexed[at..at + 2], 16).unwrap())
+        .collect();
+    OsString::from_vec(bytes)
+}
+
 /// #29/#36, plan 1.17: exact OS strings, cwd, whole inherited environment, a
-/// replaced TERM/COLORTERM identity and no client startup envelope.
+/// replaced TERM/COLORTERM identity and no client startup envelope. The
+/// session's own starting annotations (#600), and any inherited, reach neither
+/// its command nor a log.
 #[test]
 fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     let layout = Layout::new();
@@ -454,12 +478,13 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     command.env("TERM", "vt100");
     command.env("COLORTERM", "");
     command.env("CLIMON2_CLIENT_STARTUP", "inherited startup input");
+    command.env("CLIMON2_SESSION_ANNOTATIONS", "inherited annotations");
     command.env("SHELL", "");
     let report_path = layout.directory.path().join("runtime-report.json");
     command.env("FIXTURE_REPORT_PATH", &report_path);
     let release = layout.directory.path().join("release-report");
     command.env("FIXTURE_REPORT_RELEASE", &release);
-    command.args(["exec"]);
+    command.args(["exec", "--name", "named-by-its-user", "--note", "noted"]);
     command.arg(layout.fixture());
     command.args(["report", "", "--looks-like-option", "literal $ ; ' \""]);
     command.arg(&odd);
@@ -474,11 +499,16 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     ]);
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(&report_path).unwrap()).unwrap();
+    let terminal_name = named_terminal(&report);
+    let named: SessionTerminal = terminal_name.to_str().unwrap().parse().unwrap();
+    assert_eq!(named.daemon_pid, metadata.daemon_pid);
     assert_eq!(report["argv"], expected_args);
     assert_eq!(report["cwd"], hex(layout.directory.path().as_os_str()));
     assert_eq!(report["cols"], 97);
     assert_eq!(report["rows"], 31);
+    let (startup, limit) = give_up::daemon_startup();
     let mut expected_environment: std::collections::BTreeMap<_, _> = [
+        (startup, OsString::from(limit)),
         ("HOME", layout.directory.path().as_os_str().to_owned()),
         ("CLIMON2_HOME", layout.home().into_os_string()),
         ("PATH", "/usr/bin:/bin".into()),
@@ -493,6 +523,8 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
         ("SHELL", "".into()),
         ("CLIMON2_SESSION_ID", metadata.session_id.as_str().into()),
         ("CLIMON2_SESSION_DEPTH", "1".into()),
+        ("CLIMON2_SESSION_INHERITED_DEPTH", "1".into()),
+        ("CLIMON2_SESSION_TERMINAL", terminal_name),
         ("FIXTURE_REPORT_PATH", report_path.as_os_str().to_owned()),
         ("FIXTURE_REPORT_RELEASE", release.as_os_str().to_owned()),
     ]
@@ -515,6 +547,8 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
         assert!(contents.contains(&format!("role={role}")));
         assert!(!contents.contains("SECRET_VALUE"));
         assert!(!contents.contains("looks-like-option"));
+        assert!(!contents.contains("named-by-its-user"));
+        assert!(!contents.contains("noted"));
     }
     let general = fs::read_dir(layout.home().join("logs/general"))
         .unwrap()
@@ -553,8 +587,7 @@ fn nested_warning_uses_exact_ordinal_and_overflow_never_spawns() {
         ("112", "112th"),
     ] {
         let mut command = layout.command();
-        command.env("CLIMON2_SESSION_ID", "outer");
-        command.env("CLIMON2_SESSION_DEPTH", depth);
+        inside_session(&mut command, OUTER, depth);
         command.arg("exec");
         command.arg(layout.fixture());
         command.args(["exit", "0"]);
@@ -571,8 +604,7 @@ fn nested_warning_uses_exact_ordinal_and_overflow_never_spawns() {
         layout.clean();
     }
     let mut command = layout.command();
-    command.env("CLIMON2_SESSION_ID", "outer");
-    command.env("CLIMON2_SESSION_DEPTH", "4294967295");
+    inside_session(&mut command, OUTER, "4294967295");
     command.arg("exec");
     command.arg(layout.fixture());
     command.arg("hold");
@@ -736,6 +768,8 @@ fn never_ready_daemon_is_killed_at_its_real_five_second_deadline() {
     let pid_path = layout.directory.path().join("command-pid");
     let mut command = layout.command();
     command.env("CLIMON2_DAEMON_FAULT", "never-ready");
+    // The product's own five seconds, which the other tests lengthen.
+    command.env_remove(give_up::daemon_startup().0);
     command.env("FIXTURE_PID_PATH", &pid_path);
     command.arg("exec");
     command.arg(layout.fixture());
@@ -768,7 +802,8 @@ fn unexecutable_client_after_ready_cleans_daemon_and_command() {
     if let Ok(pid) = fs::read_to_string(pid_path) {
         assert_eq!(unsafe { libc::kill(pid.parse().unwrap(), 0) }, -1);
     }
-    assert!(terminal.screen().contains("Permission denied"));
+    let screen = terminal.screen();
+    assert!(screen.contains("Permission denied"), "{screen}");
     layout.clean();
 }
 
@@ -1009,8 +1044,12 @@ fn held_session(
 /// `c2 kill` with no terminal and an inherited attach envelope that must be
 /// overwritten: (status, stdout, stderr).
 fn kill_session(layout: &Layout, selector: &str) -> (i32, String, String) {
-    let output = layout
-        .process()
+    kill_through(layout.process(), layout, selector)
+}
+
+/// [`kill_session`] with `cli` as the CLI to run.
+fn kill_through(mut cli: Command, layout: &Layout, selector: &str) -> (i32, String, String) {
+    let output = cli
         .env("CLIMON2_TEST_ID", layout.marker())
         .env(
             "CLIMON2_CLIENT_STARTUP",
@@ -1027,8 +1066,8 @@ fn kill_session(layout: &Layout, selector: &str) -> (i32, String, String) {
     )
 }
 
-/// DSC-06 (CLI part): kill selects a detached live session by prefix and succeeds silently
-/// within its deadline, only once the session's files are cleaned up.
+/// DSC-06 (CLI part): kill selects a detached live session by prefix and succeeds silently,
+/// only once the session's files are cleaned up.
 #[test]
 fn kill_terminates_a_detached_session_silently_after_cleanup() {
     let layout = Layout::new();
@@ -1037,61 +1076,11 @@ fn kill_terminates_a_detached_session_silently_after_cleanup() {
     terminal.send(b"\x1dd").unwrap();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
 
-    // Status 0 is also the sign that the kill met its deadline: past it, kill
-    // fails with 125 (an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper).
     let selector = &metadata.session_id.as_str()[..1];
     assert_eq!(
         kill_session(&layout, selector),
         (0, String::new(), String::new())
     );
-    assert!(layout.files_clean(), "kill confirmed before cleanup");
-    layout.clean();
-}
-
-/// Puts a shell script with `body` where the private installation's client
-/// was. The real client kills through its own version folder's library
-/// (#100), so it stays `climon2-client` in a folder of its release beside that
-/// library, and the script finds it at `$REAL`.
-fn start_client_through(layout: &Layout, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
-    let version = layout.installation.version();
-    let client = version.join("climon2-client");
-    let real_folder = layout
-        .directory
-        .path()
-        .join("real")
-        .join(version.file_name().unwrap());
-    fs::create_dir_all(&real_folder).unwrap();
-    let real_client = real_folder.join("climon2-client");
-    fs::rename(&client, &real_client).unwrap();
-    let library = climon2_core::layout::client_library_name();
-    copy_executable(&version.join(&library), &real_folder.join(&library));
-    let real = real_client.display();
-    fs::write(&client, format!("#!/bin/sh\nREAL='{real}'\n{body}\n")).unwrap();
-    fs::set_permissions(&client, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-/// #470: a client that takes longer to start than the whole old ten-second
-/// deadline, as a cold first launch under a virus scan can, still confirms the
-/// kill: start-up has its own bound before the client's `kill_ms` runs.
-#[test]
-fn kill_through_a_slow_starting_client_is_still_confirmed() {
-    const COLD_START: Duration = Duration::from_secs(12);
-    let layout = Layout::private();
-    let (mut terminal, metadata) = held_session(&layout, "hold");
-    type_until(&mut terminal, "probe\n", "probe");
-    terminal.send(b"\x1dd").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
-    let sleep = format!("/bin/sleep {}", COLD_START.as_secs());
-    start_client_through(&layout, &format!("{sleep}\nexec \"$REAL\" \"$@\""));
-
-    let started = std::time::Instant::now();
-    assert_eq!(
-        kill_session(&layout, metadata.session_id.as_str()),
-        (0, String::new(), String::new())
-    );
-    assert!(started.elapsed() >= COLD_START);
     assert!(layout.files_clean(), "kill confirmed before cleanup");
     layout.clean();
 }
@@ -1140,7 +1129,7 @@ fn unconfirming_session(layout: &Layout) -> climon2_core::metadata::SessionMetad
     use climon2_core::{
         hello::{Lifecycle, SessionState, advertise_revision1},
         protocol::{HelloReply, PROTOCOL_VERSION, read_frame, write_frame},
-        wire::{Advertisement, FrameLimit, FrameLimits},
+        wire::{Advertisement, Annotations, FrameLimit, FrameLimits},
     };
     let home = climon2_platform::runtime::canonical_home(&layout.home()).unwrap();
     let id: climon2_core::SessionId = "12345678-1234-4234-8234-123456789abc".parse().unwrap();
@@ -1184,7 +1173,8 @@ fn unconfirming_session(layout: &Layout) -> climon2_core::metadata::SessionMetad
             let mut socket = socket.unwrap();
             if read_frame(&mut socket).is_ok() {
                 let state = SessionState::new(Lifecycle::Detached, 0, false).unwrap();
-                let hello = advertise_revision1(&reply, state, &revision1).unwrap();
+                let hello = advertise_revision1(&reply, state, &revision1, &Annotations::default())
+                    .unwrap();
                 let _ = write_frame(&mut socket, &hello);
             }
             held.push(socket);
@@ -1199,33 +1189,42 @@ fn unconfirming_session(layout: &Layout) -> climon2_core::metadata::SessionMetad
 fn an_unconfirmed_kill_fails_at_the_deadline_and_reaps_only_its_helper() {
     let layout = Layout::new();
     let metadata = unconfirming_session(&layout);
-    let client = metadata.session_id.as_str();
+    let client = (metadata.session_id.as_str(), give_up::client_kill().0);
     assert_unconfirmed_by(client, &layout, &metadata, Duration::from_secs(10));
 }
 
 /// #470: a client that never gets as far as submitting its Kill is stopped and reaped
 /// by the CLI's backstop: its 20-second start-up bound plus the client's 10-second `kill_ms`.
+/// That a client up late in those 20 seconds still has its 10 is proven on a test's clock,
+/// in `src/kill.rs`.
 #[test]
 fn a_client_that_never_starts_is_stopped_at_the_backstop() {
     let layout = Layout::private();
     let metadata = unconfirming_session(&layout);
-    start_client_through(&layout, "exec /bin/sleep 600");
-    assert_unconfirmed_by("general/", &layout, &metadata, Duration::from_secs(30));
+    // Over the installed copy, which keeps its mode.
+    let client = layout.installation.version().join("climon2-client");
+    fs::write(&client, "#!/bin/sh\nexec /bin/sleep 600\n").unwrap();
+    let backstop = ("general/", give_up::cli_kill().0);
+    assert_unconfirmed_by(backstop, &layout, &metadata, Duration::from_secs(30));
 }
 
 /// `c2 kill` of the unconfirming session fails with 125 no sooner than
 /// `deadline`, with no helper left running and the metadata kept. Which of the
 /// two deadlines ended it shows in the log folder its error names, not in how
 /// long a loaded machine took: the client names the session's, the CLI's own
-/// backstop `general/`.
+/// backstop `general/`. That deadline is the product's: `limit`, which
+/// lengthens it for other tests, is not set. The other one stays long, so it
+/// cannot run out first on a slow machine (#1260).
 fn assert_unconfirmed_by(
-    log_folder: &str,
+    (log_folder, limit): (&str, &str),
     layout: &Layout,
     metadata: &climon2_core::metadata::SessionMetadata,
     deadline: Duration,
 ) {
+    let mut cli = layout.process();
+    cli.env_remove(limit);
     let started = std::time::Instant::now();
-    let (status, stdout, stderr) = kill_session(layout, "12345678");
+    let (status, stdout, stderr) = kill_through(cli, layout, "12345678");
     let elapsed = started.elapsed();
     assert_eq!((status, stdout.as_str()), (125, ""));
     assert!(
@@ -1316,12 +1315,15 @@ fn wait_until_held(hold: &Path) {
     });
 }
 
+/// The session a test starts another inside.
+const OUTER: &str = "0d5c0000-0000-4000-8000-000000000001";
+
 const NESTED_WARNING: &str = "Starting climon2 session nested for the 1st time";
 
-/// `c2 exec [options] <fixture> hold` inside session `outer`, in a terminal.
+/// `c2 exec [options] <fixture> hold` inside session [`OUTER`], in a terminal.
 fn nested_exec(layout: &Layout, options: &[&str]) -> Terminal {
     let mut command = layout.command();
-    command.env("CLIMON2_SESSION_ID", "outer");
+    inside_session(&mut command, OUTER, "1");
     command.arg("exec");
     command.args(options);
     command.arg(layout.fixture());
@@ -1397,7 +1399,7 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     let directory = layout.directory.path();
     let (report, release) = (directory.join("report"), directory.join("release"));
     let mut command = layout.command();
-    command.env("CLIMON2_SESSION_ID", "outer");
+    inside_session(&mut command, OUTER, "1");
     command.env("CLIMON2_CLI_HOLD", &release);
     command.env("FIXTURE_REPORT_PATH", &report);
     command.env("FIXTURE_REPORT_RELEASE", directory.join("release-report"));
@@ -1441,7 +1443,7 @@ fn neither_a_top_level_nor_a_deliberate_nested_start_warns_or_waits() {
     layout.clean();
 }
 
-/// #139: a nested detached start, which needs no terminal and clears no
+/// #139: a nested detached start, which reads no terminal and clears no
 /// screen, warns on stderr without waiting; `--nested` silences it.
 #[test]
 fn a_nested_detached_start_warns_without_waiting_unless_deliberate() {
@@ -1452,21 +1454,19 @@ fn a_nested_detached_start_warns_without_waiting_unless_deliberate() {
         (&["-n", "--detached"], String::new()),
         (&["--keep", "--detached"], format!("{NESTED_WARNING}\n")),
     ] {
-        let output = layout
-            .process()
-            .env("CLIMON2_SESSION_ID", "outer")
-            .env("PATH", "/usr/bin:/bin")
-            .env("CLIMON2_TEST_ID", layout.marker())
-            .arg("exec")
-            .args(options)
-            .arg(layout.fixture())
-            .args(["exit", "0"])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(0), "{options:?} {output:?}");
+        let errors = layout.directory.path().join("errors");
+        let mut terminal = nested_shell(
+            &layout,
+            r#"cli=$0 fixture=$1 errors=$2; shift 2; "$cli" exec "$@" "$fixture" exit 0 </dev/null >/dev/null 2>"$errors""#,
+            &[
+                &[errors.as_os_str()],
+                &options.iter().map(OsStr::new).collect::<Vec<_>>()[..],
+            ]
+            .concat(),
+        );
+        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0, "{options:?}");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
+            fs::read_to_string(&errors).unwrap(),
             expected,
             "{options:?}"
         );
@@ -1474,12 +1474,12 @@ fn a_nested_detached_start_warns_without_waiting_unless_deliberate() {
     }
 }
 
-/// `/bin/sh -c <script> <cli> <fixture> [extra]` inside session `outer`, in
+/// `/bin/sh -c <script> <cli> <fixture> [extra]` inside session [`OUTER`], in
 /// a terminal, in the layout's directory.
 fn nested_shell(layout: &Layout, script: &str, extra: &[&OsStr]) -> Terminal {
     let mut command = CommandBuilder::new("/bin/sh");
     layout.configure(&mut command);
-    command.env("CLIMON2_SESSION_ID", "outer");
+    inside_session(&mut command, OUTER, "1");
     command.args(["-c", script]);
     command.arg(layout.cli());
     command.arg(layout.fixture());

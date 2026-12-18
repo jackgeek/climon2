@@ -292,18 +292,18 @@ pub fn requests() -> Vec<(Request, Vec<u8>)> {
         ),
         (
             // The Request page's example: request 12 clears the name and
-            // sets the colour to cyan (6).
+            // sets the colour to cyan (7).
             Request {
                 id: 12,
                 arguments: Arguments::SetAnnotations(SetAnnotations {
                     fields: 3,
-                    color: 6,
+                    color: 7,
                     name: Vec::new(),
                     note: Vec::new(),
                 }),
             },
             "4c 00 00 00 00 00 00 00 0c 00 00 00 03 00 00 00
-             06 00 00 00 00 00 00 00 00"
+             07 00 00 00 00 00 00 00 00"
                 .to_owned(),
         ),
         (
@@ -666,7 +666,7 @@ pub fn events() -> Vec<(Event, Vec<u8>)> {
             // still has its layout: the hub monitor checks it, not the
             // link code, so it ends only its stream (HOS-06).
             event(Data::Annotations(Annotations {
-                color: 15,
+                color: 17,
                 name: AnnotationText {
                     present: 0,
                     value: vec![0xff],
@@ -677,7 +677,7 @@ pub fn events() -> Vec<(Event, Vec<u8>)> {
                 },
             })),
             format!(
-                "90 {GENERATION} 00 00 00 0f 00 00 00 00 00 00 00 01 ff
+                "90 {GENERATION} 00 00 00 11 00 00 00 00 00 00 00 01 ff
                  00 00 00 07 00 00 00 04 1b 5b 32 4a"
             ),
         ),

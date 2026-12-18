@@ -1,7 +1,7 @@
 use crate::{args::Options, startup::Failure};
-use climon2_core::{exit::ExitStatus, wire::CommandResult};
+use climon2_core::{enclosing::TERMINAL_VARIABLE, exit::ExitStatus, wire::CommandResult};
 use climon2_platform::{
-    peer, process, runtime,
+    enclosing, peer, process, runtime,
     waiting::{self, Interest, Watch},
 };
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -16,6 +16,8 @@ use std::{
 };
 
 const OBSERVE_JOBS: Duration = Duration::from_millis(100);
+/// How long a command has to start, inside the launcher's five seconds.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(4);
 
 pub(crate) struct Pty {
     master: Option<Box<dyn MasterPty + Send>>,
@@ -32,7 +34,7 @@ pub(crate) struct Pty {
 impl Pty {
     pub fn spawn(options: &Options, startup: ExecListener) -> Result<Self, Failure> {
         let (pair, terminal) = open_pair(options.size)?;
-        let pid = start_command(pair.slave.as_ref(), options, &startup.path)?;
+        let pid = start_command(pair.slave.as_ref(), options, &startup.path, terminal)?;
         drop(pair.slave);
         let pty = Self::from_master(pair.master, pid, terminal)?;
         tracing::debug!(command_pid = pid, "command terminal created");
@@ -233,8 +235,12 @@ fn start_command(
     slave: &dyn portable_pty::SlavePty,
     options: &Options,
     startup_path: &std::path::Path,
+    terminal: process::Terminal,
 ) -> Result<u32, Failure> {
-    let command = command_builder(options, startup_path)?;
+    let mut command = command_builder(options, startup_path)?;
+    let terminal = enclosing::terminal(terminal.device())
+        .map_err(|_| Failure::own("cannot identify command terminal"))?;
+    command.env(TERMINAL_VARIABLE, terminal.to_string());
     spawn_child(slave, command, options)
 }
 
@@ -310,6 +316,19 @@ fn size(value: climon2_core::protocol::TerminalSize) -> PtySize {
     }
 }
 
+/// [`COMMAND_TIMEOUT`], or the time the test hook that replaces the launcher's
+/// five seconds gives (`climon2_platform::daemon::STARTUP_MS`).
+fn command_timeout() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    {
+        use climon2_platform::daemon::{STARTUP_MS, hooked_timeout};
+        if let Some(timeout) = hooked_timeout(std::env::var_os(STARTUP_MS).as_deref()) {
+            return timeout;
+        }
+    }
+    COMMAND_TIMEOUT
+}
+
 pub(crate) struct ExecListener {
     listener: runtime::SocketListener,
     path: PathBuf,
@@ -330,7 +349,7 @@ impl ExecListener {
         let startup = Self {
             listener,
             path,
-            deadline: Instant::now() + Duration::from_secs(4),
+            deadline: Instant::now() + command_timeout(),
         };
         startup
             .listener

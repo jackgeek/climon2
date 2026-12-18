@@ -37,9 +37,9 @@ const MIB: u64 = 1 << 20;
 /// What the installed release's client library is qualified to need: a
 /// release of 64 MiB, and for each client its library's share at the
 /// default limits (queues of 256 KiB and 1 MiB, a 1 MiB frame and its 1 MiB
-/// instance), an owner stack and two workers' of 2 MiB each.
+/// instance) and an owner stack of 2 MiB.
 const RELEASE: u64 = 64 * MIB;
-const CLIENT: u64 = 262_144 + 3 * MIB + 3 * 2 * MIB;
+const CLIENT: u64 = 262_144 + 3 * MIB + 2 * MIB;
 /// What one open connection holds: one read and its largest record.
 const BUFFERS: u64 = 16_384 + MIB;
 /// The kept session every relay home starts with.

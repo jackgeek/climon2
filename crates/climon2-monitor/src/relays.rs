@@ -26,7 +26,8 @@ pub struct Paired {
     pub fingerprint: String,
     /// The relay's key.
     pub relay: PublicKey,
-    /// The name the relay suggested, as it may be shown.
+    /// The name the relay suggested, as it may be shown, or `relay` when
+    /// no relay can have that one (#1199).
     pub suggested: String,
     /// Whether the relay was already remembered: this pairing replaced its
     /// record.

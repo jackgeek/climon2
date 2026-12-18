@@ -36,6 +36,8 @@ and daemon wire pages assign exact agreed schemas, separately from implementatio
 | [monitor-client/](monitor-client/README.md) | The native revision-1 calls and records between the monitor and a client library. |
 | [monitor-host/](monitor-host/README.md) | The status reports and bell the monitor writes to its host. |
 | [monitor-link/](monitor-link/README.md) | The agreed link revision 1 between a hub monitor and a relay, implemented as far as pairing, the handshake, Hello, Close and units in a crate no release ships. |
+| [web-view/](web-view/README.md) | The agreed, unimplemented HTTP paths and messages between a web monitor and a browser. |
+| [web-control/](web-control/README.md) | The agreed, unimplemented private socket between the `c2 web` commands and a running web monitor. |
 
 ## Status and scope
 
@@ -119,9 +121,11 @@ today's local private sockets, but it never crosses a machine boundary. A
 sessions through a [relay](../../../GLOSSARY.md#monitor-links) over
 [TCP/IP](TERMS.md#tcpip), using the agreed and unreleased
 [monitor link protocol](monitor-link/README.md); the relay is an ordinary
-client of its own machine's daemons. Future [WebSocket](TERMS.md#websocket)
-forwarding feeds xterm.js in a browser, not a native library in that
-browser, and its routing and security remain unresolved. The
+client of its own machine's daemons. A planned
+[web monitor](../../../GLOSSARY.md#web-monitor) feeds xterm.js in a browser over
+[WebSocket](TERMS.md#websocket), using the agreed
+[web view protocol](web-view/README.md); no native library runs in that
+browser. The
 [artifact diagram](../architecture/runtime-artifacts.md) shows these planned consumers.
 There is no initial application checksum; only a future negotiated integrity
 revision could add one if chosen.
@@ -410,7 +414,9 @@ note, which the session daemon holds for the session's life outside the
 [write-once metadata](../../adr/0005-frozen-session-metadata-core.md)
 ([ADR 0015](../../adr/0015-session-annotations-live-in-the-session-daemon.md)).
 A name appears alongside a non-empty terminal title, never replacing or
-changing it. The optional core family `annotations-v1` carries them: the
+changing it. A session can start with annotations, and the
+[hello reply](daemon-client/hello-reply.md) carries a snapshot of them
+([#600](https://github.com/jackgeek/climon2/issues/600)). The optional core family `annotations-v1` carries them: the
 wire's [Set annotations](daemon-client/README.md) and Annotations changed,
 and the native Set annotations request and Annotations record of
 [revision 1](monitor-client/README.md). Session daemons and the client
