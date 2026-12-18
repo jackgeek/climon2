@@ -56,11 +56,12 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   - `FrameLimit::frame_length([u8; 4])`: the length a prefix declares, under
     the same rules as `read_frame`, so a nonblocking reader knows how many
     bytes a frame still needs without parsing frames itself. `defines(type)`:
-    whether revision 1 defines a frame type in either direction (`0x30`–`0x39`
-    and `0x40`–`0x4e`).
+    whether revision 1 defines a frame type in either direction (`0x30`–`0x3c`
+    and `0x40`–`0x4f`).
   - `Request::from_frame` (daemon side: Open `0x30`, Input `0x31`, Resize
     `0x32`, Acquire `0x33`, Ready `0x34`, Set viewing `0x35`, Acknowledge
-    `0x36`, Leave `0x37`, Kill `0x38`, Focus `0x39`) and
+    `0x36`, Leave `0x37`, Kill `0x38`, Focus `0x39`, Break `0x3a`, Pull
+    clipboard `0x3c`) and
     `ServerMessage::from_frame` (client side: Response `0x40`, Initial
     metadata `0x41`, Title changed `0x42`, Status changed `0x43`,
     Notification `0x44`, Progress changed `0x45`, Control granted `0x46`,
@@ -92,6 +93,17 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
     `Input::to_frame` and `Display::to_frame` encode them; a frame is 25
     (Input) or 17 (Display) bytes plus the payload, so callers chunk
     payloads to the frame limit.
+  - `Clipboard` (`0x4e`, `clipboard-v1`, ADR 0023) is binary too: a kind
+    byte, then what the kind names. `Copied(HeldCopy)` (`01`) and
+    `Held(HeldCopy)` (`05`, the copy held when the connection opened) carry
+    a copy number and a size, `TooLarge` (`02`) the session's limit, each a
+    nonzero big-endian u64; `Chunk(CopyChunk)` (`03`) carries 1 to
+    `Clipboard::CHUNK_BYTES` (65,535) bytes of a pulled copy, exact like
+    Display's; `End` (`04`) carries nothing. Any other kind or length is
+    `invalid_record`. Only a chunk carries a copy's bytes. `PullClipboard`
+    (`0x3c`) is its request ID alone, and its success is
+    `Success::Clipboard { copy }`: the `HeldCopy` whose chunks follow, or
+    null when the session holds none.
   - Shared types: `Counter` (canonical decimal string 1 through
     18446744073709551615), `AuthorityIds` (a control period and restoration
     ID named together: one `authority` field in Rust, while every record
@@ -219,7 +231,9 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
   and column (`config.toml is malformed: <reason> at line L, column C`). `exec()`
   validates the whole file into `ExecConfig` (scrollback `MaxRows`, an integer
   0..=100000, default 10000, client settings, and the daemon's notification
-  `Assembly` limits read from the validated `monitor` section, #98); `attach()` validates only the `client` section into
+  `Assembly` limits (#98) and its largest clipboard copy, `clipboard`, a
+  `ClipboardLimit` (ADR 0023), both read from the validated `monitor`
+  section); `attach()` validates only the `client` section into
   `AttachConfig`; `monitor()` validates `client`, `monitor` and `tui` into
   `MonitorConfig`, ignoring `scrollback`; `exec()` validates `tui` too.
   Unknown fields are ignored; repeated keys are malformed TOML; errors name
@@ -247,7 +261,16 @@ filesystem access is `config::ConfigSource::read`, one read of `config.toml`.
     and client budgets, the client library's share within the client budget,
     progress reserves,
     chunk and record capacity, quanta, retry delays; the daemon's
-    notification assembly limits are in no monitor total). `assembly()`
+    notification assembly limits are in no monitor total). `clipboard()`
+    gives `payload.clipboard_kib` as a `config::ClipboardLimit` (1 to
+    65,536 units of 1,024 bytes, 1,024 by default; `kib()`, `bytes()`),
+    which `exec` passes to the daemon it starts and a monitor reads as the
+    largest copy it pulls. Its `pull_bytes()` is the one pull allowance, the
+    copy and its OSC 52 write to the host: 2,392 bytes for each unit and 8
+    more. One rule holds it: `memory.total_bytes` holds the pull allowance,
+    stated for `clipboard_kib` so that an unset limit falls to what a set
+    total holds (ADR 0022, ADR 0023). No client budget counts a copy.
+    `assembly()`
     gives those limits as `config::Assembly`, which exists only within the
     settings' ranges (positive counts and bytes, 1 to 3,600,000 ms), so the
     daemon can check its arguments with it. A range
@@ -469,6 +492,8 @@ Integration tests call only these public boundaries:
 | COM-02 (codec case): framing: partial I/O, the local frame ceiling at its limit and one past it, zero and type-only lengths, truncation and transport failures; a prefix alone decides the admitted length; the frame types revision 1 defines | `revision1_frames_survive_partial_io_and_end_cleanly_at_a_frame_boundary`, `the_local_frame_ceiling_admits_its_limit_and_rejects_one_byte_more`, `zero_length_is_invalid_and_a_type_only_frame_has_an_empty_body`, `a_stream_ending_inside_a_frame_is_truncated`, `transport_failures_are_reported_as_io_errors`, `a_prefix_alone_decides_the_admitted_frame_length`, `revision1_defines_the_request_and_server_types_only` |
 | COM-04 (codec case): binary Input and Display carry `00 ff 41`, NUL anywhere, invalid UTF-8 and all 256 byte values unchanged, through fragmented reads and chunking | `published_binary_examples_round_trip_byte_identically`, `input_and_display_carry_arbitrary_bytes_unchanged`, `binary_payloads_survive_fragmented_reads_and_chunking` |
 | LIM-01 (exec-provided assembly limits): exec reads the daemon's notification assembly limits from `monitor.limits`, defaults when absent, and refuses one out of range | `exec_passes_on_the_daemon_notification_assembly_limits` (and, inline, the `config::limits` range test) |
+| LIM-01 (exec-provided clipboard limit, ADR 0023): exec reads the largest copy the new session's daemon holds from `monitor.limits.payload.clipboard_kib`, 1,024 when absent, and refuses one out of range or past what a set total holds; an unset limit falls to what a set total holds | `exec_passes_on_the_largest_clipboard_copy`, `an_unset_clipboard_limit_falls_to_what_a_set_total_holds`, `a_set_clipboard_limit_past_what_a_set_total_holds_is_refused` (and, inline, the `config::limits::clipboard` tests) |
+| CLP-02 (codec case, ADR 0023): a Clipboard notice names a copy by number and size, never by value; chunks carry 1 to 65,535 bytes; Pull clipboard is its request ID alone and its success names the held copy or none; each is refused in the wrong direction; the published examples round-trip | `a_notice_names_a_copy_by_number_and_size_never_by_value`, `clipboard_is_a_server_message_and_pull_clipboard_a_request`, `pull_clipboard_is_its_request_id_alone`, `a_pulls_success_names_the_held_copy_or_none`, `published_clipboard_examples_round_trip_byte_identically` |
 | LIM-01 (codec case): the local frame ceiling at its limit and one past it, decided from the length prefix before any body is read | `the_local_frame_ceiling_admits_its_limit_and_rejects_one_byte_more`, `a_prefix_alone_decides_the_admitted_frame_length` |
 | COM-02 (codec case): types and directions, every member of every JSON record at every depth (required even when null, unique, documented, and a string member, a `kind` included, only a JSON string), JSON and UTF-8, request IDs, every control period and restoration ID and every geometry at both bounds, booleans, grant and revocation reasons, binary headers at their length and counter bounds, capability arrays, integers, GUIDs, UTC times, episodes, progress and notifications | `requests_are_identified_by_type_and_direction`, `server_messages_are_identified_by_type_and_direction`, `request_ids_are_canonical_decimal_counters`, `only_requests_and_responses_carry_request_ids`, `requests_reject_unknown_duplicate_and_missing_members`, `requests_must_be_complete_utf8_json_objects`, `unsigned_fields_are_plain_integer_tokens`, `open_geometry_is_null_for_monitor_and_positive_for_interactive`, `an_interactive_open_encodes_its_documented_members_in_order`, `every_member_of_every_json_record_is_required_unique_and_documented`, `string_members_accept_only_json_strings`, `every_kind_is_only_its_json_string_name`, `every_period_and_restoration_id_is_a_counter_at_both_bounds`, `every_geometry_has_positive_u32_columns_and_rows_at_both_bounds`, `viewing_and_focus_are_json_booleans`, `grant_and_revocation_reasons_are_their_documented_names`, `binary_headers_are_complete_or_invalid_records`, `binary_header_counters_are_nonzero_u64s`, `success_results_reject_undocumented_shapes`, `connection_ids_are_lowercase_canonical_guids`, `adr0005_linux_boot_ids_accept_exactly_the_canonical_guids_session_ids_accept`, `fatal_errors_carry_each_connection_fatal_code`, `utc_times_are_exact_calendar_milliseconds`, `status_episodes_belong_only_to_attention_states`, `progress_percent_matches_its_state`, `notifications_are_normalized_records_from_known_sources`, `capability_arrays_are_unique_case_sensitive_and_disjoint` |
 | COM-03 (codec case): every documented result variant; outcome, result and error pairing (a known final result only on a rejection; a failed or indeterminate outcome may carry the operation's known result or a Kill's partial termination, never a confirmed one); catalogue and unknown error codes | `every_documented_success_result_round_trips`, `responses_pair_each_outcome_with_its_result_and_error`, `error_codes_are_nonempty_and_unknown_codes_stay_non_successes` |

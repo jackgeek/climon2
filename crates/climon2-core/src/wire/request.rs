@@ -1,4 +1,4 @@
-//! Requests: client to session daemon, types `0x30` through `0x3b`.
+//! Requests: client to session daemon, types `0x30` through `0x3c`.
 use super::{
     AuthorityIds, Counter, Families, FatalCode, Frame, Geometry, Input, Requested, SetAnnotations,
     record::{self, ControlRecord, Decoder, by_name, flat_authority, nullable},
@@ -268,6 +268,15 @@ struct BreakFields {
 
 flat_authority!(Break, BreakFields { request_id });
 
+/// Pull clipboard `0x3c`: fetch the copy the session daemon holds, which
+/// needs `clipboard-v1` (ADR 0023). It names no authority: any connection
+/// that selected the family may pull, whatever its control.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PullClipboard {
+    pub request_id: Counter,
+}
+
 impl ControlRecord for Open {
     const CODE: u8 = 0x30;
 }
@@ -308,6 +317,10 @@ impl ControlRecord for Break {
     const CODE: u8 = 0x3a;
 }
 
+impl ControlRecord for PullClipboard {
+    const CODE: u8 = 0x3c;
+}
+
 /// Every request the session daemon decodes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Request {
@@ -323,9 +336,10 @@ pub enum Request {
     Focus(Focus),
     Break(Break),
     SetAnnotations(SetAnnotations),
+    PullClipboard(PullClipboard),
 }
 
-const DECODERS: [(u8, Decoder<Request>); 12] = [
+const DECODERS: [(u8, Decoder<Request>); 13] = [
     (Open::CODE, |body| record::decode(body).map(Request::Open)),
     (Input::CODE, |body| Input::decode(body).map(Request::Input)),
     (Resize::CODE, |body| {
@@ -347,6 +361,9 @@ const DECODERS: [(u8, Decoder<Request>); 12] = [
     (Break::CODE, |body| record::decode(body).map(Request::Break)),
     (SetAnnotations::CODE, |body| {
         record::decode(body).map(Request::SetAnnotations)
+    }),
+    (PullClipboard::CODE, |body| {
+        record::decode(body).map(Request::PullClipboard)
     }),
 ];
 
@@ -370,7 +387,8 @@ impl Request {
         | Self::Kill(Kill { request_id, .. })
         | Self::Focus(Focus { request_id, .. })
         | Self::Break(Break { request_id, .. })
-        | Self::SetAnnotations(SetAnnotations { request_id, .. })) = self;
+        | Self::SetAnnotations(SetAnnotations { request_id, .. })
+        | Self::PullClipboard(PullClipboard { request_id })) = self;
         *request_id
     }
 }

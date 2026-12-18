@@ -6,7 +6,7 @@
 //! module can change it. The monitor reads it through every accessor below but
 //! [`Limits::assembly`], and checks that it holds one session's
 //! [`MandatoryAllocation`]; only `exec` passes the assembly limits on, to the
-//! daemon it starts.
+//! daemon it starts, with [`Limits::clipboard`], which a monitor reads too.
 use super::{ConfigError, Range, table};
 use serde::{Deserialize, Serialize};
 
@@ -57,9 +57,12 @@ fn library_share_name(section: &str) -> String {
     )
 }
 
-/// What the monitor keeps for each session's held clipboard copy (#476),
-/// beside the client library's share of `memory.client_bytes`.
-const HELD_COPY_BYTES: u64 = crate::wire::Clipboard::MAX_BYTES as u64;
+/// The largest clipboard copy, in units of 1,024 bytes: 1 through 65,536
+/// (ADR 0023).
+pub(super) const CLIPBOARD_KIB: Range = Range {
+    min: 1,
+    max: 65_536,
+};
 
 /// Local history rows, 200 through 100,000.
 pub(super) const HISTORY_ROWS: Range = Range {
@@ -174,8 +177,9 @@ impl Default for Transfer {
     }
 }
 
-/// The monitor's frame, record and text ceilings, and the session daemon's
-/// notification assembly limits, which `exec` passes on.
+/// The monitor's frame, record and text ceilings, the session daemon's
+/// notification assembly limits, which `exec` passes on, and the largest
+/// clipboard copy, which `exec` passes on and a monitor pulls.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 struct Payload {
@@ -186,6 +190,7 @@ struct Payload {
     notification_body_bytes: u32,
     assembly_records: u32,
     assembly_bytes: u64,
+    clipboard_kib: u32,
 }
 
 impl Default for Payload {
@@ -198,6 +203,7 @@ impl Default for Payload {
             notification_body_bytes: 8192,
             assembly_records: 32,
             assembly_bytes: 65_536,
+            clipboard_kib: 1024,
         }
     }
 }
@@ -577,12 +583,11 @@ impl Limits {
     }
 
     /// Each session's terminal model: `memory.client_bytes` less the
-    /// client library's share ([`Limits::library`]) and the session's held
-    /// clipboard copy (#476), with its staged restoration, and
-    /// `history.max_rows` rows.
+    /// client library's share ([`Limits::library`]), with its staged
+    /// restoration, and `history.max_rows` rows.
     pub fn model(&self) -> ModelLimits {
         ModelLimits {
-            bytes: self.0.memory.client_bytes - self.0.session_share(),
+            bytes: self.0.memory.client_bytes - self.0.shared().library_share(),
             history_rows: self.0.history.max_rows,
         }
     }
@@ -691,10 +696,12 @@ fn out_of_range(ranges: impl IntoIterator<Item = (Named, Range)>) -> Option<Stri
 // Declared after `named!`, which they use.
 mod assembly;
 mod checks;
+mod clipboard;
 mod fit;
 mod relay;
 
 pub use assembly::{Assembly, MandatoryAllocation};
+pub use clipboard::ClipboardLimit;
 pub use fit::Fitted;
 use fit::{Fitting, Limited, Named, Read, Rule, at_least, at_most, below};
 pub use relay::RelayLimits;

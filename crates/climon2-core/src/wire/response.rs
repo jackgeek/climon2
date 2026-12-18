@@ -3,7 +3,7 @@
 //! result belongs to the request's operation is the connection's to check: a
 //! stateless codec does not know which request a request ID names.
 use super::{
-    AuthorityIds, CommandResult, Counter, Error, Families, Guid,
+    AuthorityIds, CommandResult, Counter, Error, Families, Guid, HeldCopy,
     record::{ControlRecord, by_name, flat_authority, nullable},
 };
 use crate::{ContractError, json::Object};
@@ -115,6 +115,12 @@ pub enum Success {
     /// changed (#607).
     Annotations {
         changed: bool,
+    },
+    /// Pull clipboard's answer: the copy whose bytes follow in Clipboard
+    /// chunks, or null when the session holds none (ADR 0023).
+    Clipboard {
+        #[serde(deserialize_with = "nullable")]
+        copy: Option<HeldCopy>,
     },
 }
 

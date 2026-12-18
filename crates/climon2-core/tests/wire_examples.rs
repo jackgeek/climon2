@@ -5,12 +5,12 @@
 //! strictness sweeps (COM-02).
 use climon2_core::wire::{
     Acknowledge, Acquire, ActualGeometry, Available, Break, Clipboard, CommandFinal, CommandResult,
-    ControlGranted, ControlRecord, ControlRevoked, Copied, Display, Error, FatalCode, FatalError,
-    Focus, FocusBytes, Frame, GrantReason, InitialMetadata, Input, Kill, Leave, Mode, Notification,
-    NotificationSource, Open, OperationalCode, Outcome, Progress, ProgressChanged, ProgressState,
-    Ready, Rejection, Request, Requested, Resize, Response, RestorationBegin, RestorationComplete,
-    RevocationReason, ServerMessage, SetViewing, Status, StatusChanged, StatusState, Success,
-    TitleChanged, read_frame, write_frame,
+    ControlGranted, ControlRecord, ControlRevoked, CopyChunk, Display, Error, FatalCode,
+    FatalError, Focus, FocusBytes, Frame, GrantReason, HeldCopy, InitialMetadata, Input, Kill,
+    Leave, Mode, Notification, NotificationSource, Open, OperationalCode, Outcome, Progress,
+    ProgressChanged, ProgressState, Ready, Rejection, Request, Requested, Resize, Response,
+    RestorationBegin, RestorationComplete, RevocationReason, ServerMessage, SetViewing, Status,
+    StatusChanged, StatusState, Success, TitleChanged, read_frame, write_frame,
 };
 use climon2_core::{
     hello::{
@@ -397,14 +397,24 @@ fn published_binary_examples_round_trip_byte_identically() {
     assert_eq!(written(&expected.to_frame()), bytes);
 }
 
-/// DOC-01 and #476: Clipboard `0x4e` publishes a copy of `Hello` and a
-/// too-large report as whole frames; each decodes to its documented record
-/// and re-encodes to the same bytes.
+/// DOC-01 and ADR 0023: Clipboard `0x4e` publishes the notice of a new
+/// copy, the notice of one held when a connection opened, a too-large
+/// notice, a chunk of `Hello` and an end as whole frames; each
+/// decodes to its documented record and re-encodes to the same bytes.
 #[test]
 fn published_clipboard_examples_round_trip_byte_identically() {
     let expected = [
-        Clipboard::Copy(Copied::new(b"Hello".to_vec()).unwrap()),
-        Clipboard::TooLarge,
+        Clipboard::Copied(HeldCopy {
+            number: counter(3),
+            size: 5.try_into().unwrap(),
+        }),
+        Clipboard::Held(HeldCopy {
+            number: counter(3),
+            size: 5.try_into().unwrap(),
+        }),
+        Clipboard::TooLarge(1_048_576.try_into().unwrap()),
+        Clipboard::Chunk(CopyChunk::new(b"Hello".to_vec()).unwrap()),
+        Clipboard::End,
     ];
     let dumps = page_dumps("event-clipboard.md");
     assert_eq!(dumps.len(), expected.len());
@@ -507,7 +517,7 @@ fn published_hello_reply_examples_decode_and_the_encoded_ones_round_trip() {
 fn decode(code: u8, body: &str) -> Result<(), FatalCode> {
     let frame = Frame::new(code, body.as_bytes().to_vec());
     match code {
-        0x30..=0x3b => Request::from_frame(&frame).map(drop),
+        0x30..=0x3c => Request::from_frame(&frame).map(drop),
         _ => ServerMessage::from_frame(&frame).map(drop),
     }
 }
@@ -518,7 +528,7 @@ fn ok(result: &str) -> String {
 
 /// Every daemon wire page that publishes JSON examples, with the type of each
 /// example in page order. The frozen hello pages have their own tests.
-const JSON_PAGES: [(&str, &[u8]); 25] = [
+const JSON_PAGES: [(&str, &[u8]); 26] = [
     ("request-open.md", &[0x30]),
     ("request-resize.md", &[0x32]),
     ("request-acquire.md", &[0x33]),
@@ -530,6 +540,7 @@ const JSON_PAGES: [(&str, &[u8]); 25] = [
     ("request-focus.md", &[0x39, 0x40, 0x40]),
     ("request-break.md", &[0x3a, 0x40, 0x40]),
     ("request-set-annotations.md", &[0x3b, 0x3b, 0x40, 0x40]),
+    ("request-pull-clipboard.md", &[0x3c, 0x40, 0x40, 0x40]),
     ("response.md", &[0x40]),
     ("event-initial-metadata.md", &[0x41]),
     ("event-title-changed.md", &[0x42]),
@@ -768,11 +779,12 @@ fn string_members_accept_only_json_strings() {
 
 /// Every documented `kind`: the success results, a rejection's known final
 /// result, a Kill's partial termination and the command results.
-const KINDS: [&str; 15] = [
+const KINDS: [&str; 16] = [
     "acknowledgement",
     "acquired",
     "annotations",
     "break_sent",
+    "clipboard",
     "exit",
     "focus",
     "input_accepted",
@@ -877,7 +889,7 @@ fn only_requests_and_responses_carry_request_ids() {
     assert_eq!(
         correlated,
         BTreeSet::from([
-            0x30, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x40
+            0x30, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x40
         ]),
         "every JSON request and the Response"
     );
