@@ -169,6 +169,14 @@ def mouse(app, b, x, y, pressed, hits):
     elif kind == "button":
         app.confirm["focus"] = act[1]
         app.confirm_key("enter")
+    elif kind == "lbutton":
+        app.links["btn"] = act[1]
+        app.press_links_button(act[1])
+    elif kind == "fbutton":
+        F = app.links["form"]
+        if not F["busy"]:
+            F["focus"] = len(F["fields"]) + act[1]
+            app.press_form_button(act[1])
 
 
 def selection(app, b, x, y, pressed, act, m, hits):

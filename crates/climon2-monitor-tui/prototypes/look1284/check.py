@@ -266,6 +266,44 @@ def main():
     frame(a)
     keys(a, ("mouse", 0, 3, sy + 1, True), ("mouse", 32, sx + 5, sy + 1, True), ("mouse", 0, sx + 5, sy + 1, False))
     assert a.sel_text is None
+    # owner, 2026-12-18: the picked colour previews on the drawer's row too
+    a = make()
+    keys(a, P, "c", "right")
+    picked = a.ann["colour"]
+    cv = frame(a)
+    from .term import FG
+    assert cv.cells[3][0][0] == "█" and FG[picked] in cv.cells[3][0][1].split(";"), (picked, cv.cells[3][0])
+    # dialogs: a gray rounded line; the palette's field is its first row
+    a = make()
+    keys(a, "ctrl+p")
+    t = frame(a).text()
+    x0 = t[1].index("╭")
+    assert t[2][x0 + 2:x0 + 4] == "[ " and "Commands" not in t[1], t[1:3]
+    # the confirmation's buttons: Tab focuses, Space presses
+    a = make()
+    keys(a, P, "k", "tab", " ")
+    assert a.confirm is None and a.sessions[0].pending == "Terminating", a.sessions[0].pending
+    a = make()
+    keys(a, P, "k", " ")
+    assert a.confirm is None and not a.sessions[0].pending
+    # the links dialog's buttons: Tab reaches them, Enter presses Pair
+    a = make()
+    keys(a, P, "l", "tab", "enter")
+    assert a.links["form"] and a.links["form"]["kind"] == "pair"
+    # in the form, Tab walks past the fields to Cancel, Space presses it
+    keys(a, "tab", "tab", " ")
+    assert a.links["form"] is None
+    # focus is back on Pair; Shift+Tab to the list, again to Close
+    assert a.links["btn"] == 0
+    keys(a, "btab", "btab", " ")
+    assert a.links is None
+    # the large drawer: the list above, the annotations below
+    a = make()
+    keys(a, "ctrl+g")
+    t = frame(a).text()
+    note = [i for i, ln in enumerate(t) if "│ Name    api" in ln]
+    rows = [i for i, ln in enumerate(t) if "▶ api" in ln]
+    assert note and rows and note[0] > rows[0] and t[note[0] - 1].startswith("├"), (note, rows)
     print("ok: %d screens rendered and driven" % n)
 
 

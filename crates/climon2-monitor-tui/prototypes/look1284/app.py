@@ -1101,11 +1101,51 @@ class App:
         return "default" if self.bindings[cid] == list(CMD[cid][2]) else "saved"
 
     # ------------------------------------------------------------ links dialog
+    def links_buttons(self):
+        """The links dialog's buttons, as the web view's: (cid, word, key, kind)."""
+        r = self.relay_hi()
+        out = []
+        for cid, word, kind in (("links.pair", "Pair again" if r and r.state == "Pair again" else "Pair", ""),
+                                ("links.edit", "Edit", ""), ("links.disconnect", "Disconnect", ""),
+                                ("links.reconnect", "Reconnect", ""), ("links.forget", "Forget", "danger")):
+            if not self.unavailable(cid):
+                key = self.bindings[cid][0].split(" ", 1)[1] if self.bindings[cid] else ""
+                out.append((cid, word, "Del" if key == "delete" else key.upper(), kind))
+        out.append(("close", "Close", "Esc", ""))
+        return out
+
+    def press_links_button(self, i):
+        bs = self.links_buttons()
+        if not 0 <= i < len(bs):
+            return
+        cid = bs[i][0]
+        if cid == "close":
+            self.links = None
+            return
+        getattr(self, "cmd_" + cid.replace(".", "_"))()
+
     def links_key(self, k):
         L = self.links
         if L["form"]:
             return self.form_key(k)
         rs = self.relay_list()
+        bs = self.links_buttons()
+        b = L.get("btn")
+        if b is not None and b >= len(bs):
+            b = L["btn"] = len(bs) - 1
+        # Tab walks the relays' list, then each button; Space or Enter
+        # presses the focused button (owner, 2026-12-18)
+        if k == "tab":
+            L["btn"] = 0 if b is None else (b + 1 if b + 1 < len(bs) else None)
+            return
+        if k == "btab":
+            L["btn"] = len(bs) - 1 if b is None else (b - 1 if b > 0 else None)
+            return
+        if b is not None and k in ("left", "right"):
+            L["btn"] = max(0, min(len(bs) - 1, b + (1 if k == "right" else -1)))
+            return
+        if b is not None and k in ("enter", " "):
+            return self.press_links_button(b)
         move = {"up": -1, "down": 1, "pgup": -5, "pgdn": 5}
         if k in move:
             L["hi"] = max(0, min(len(rs) - 1, L["hi"] + move[k]))
@@ -1122,22 +1162,45 @@ class App:
                         getattr(self, "cmd_" + cid.replace(".", "_"))()
                     return
 
+    def form_buttons(self):
+        """The form's buttons, as the web view's: (word, kind); the last
+        is the form's default, which Enter in a field presses."""
+        kind = self.links["form"]["kind"]
+        if kind == "name":
+            return [("Keep name", "pri")]
+        return [("Cancel", ""), ("Pair" if kind == "pair" else "Save", "pri")]
+
+    def press_form_button(self, i):
+        bs = self.form_buttons()
+        if bs[i][0] == "Cancel":
+            self.links["form"] = None
+        else:
+            self.form_submit()
+
     def form_key(self, k):
         F = self.links["form"]
         if F["busy"]:
             return  # while a pairing runs, every key is ignored but exit
         n = len(F["fields"])
+        nb = len(self.form_buttons())
         if k == "esc":
             if F["kind"] == "name":
                 self.links["form"] = None
             else:
                 self.links["form"] = None
             return
+        # Tab walks the fields, then the buttons (owner, 2026-12-18)
         if k in ("tab", "down"):
-            F["focus"] = (F["focus"] + 1) % n
+            F["focus"] = (F["focus"] + 1) % (n + nb)
             return
         if k in ("btab", "up"):
-            F["focus"] = (F["focus"] - 1) % n
+            F["focus"] = (F["focus"] - 1) % (n + nb)
+            return
+        if F["focus"] >= n:
+            if k in ("enter", " "):
+                return self.press_form_button(F["focus"] - n)
+            if k in ("left", "right"):
+                F["focus"] = n + max(0, min(nb - 1, F["focus"] - n + (1 if k == "right" else -1)))
             return
         if k == "enter":
             return self.form_submit()
@@ -1238,7 +1301,7 @@ class App:
             C["focus"] = (C["focus"] - 1) % len(C["buttons"])
         elif k == "esc":
             self.confirm = None
-        elif k == "enter":
+        elif k in ("enter", " "):
             yes = C["focus"] == 1
             self.confirm = None
             if yes:

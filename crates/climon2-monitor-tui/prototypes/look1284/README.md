@@ -146,17 +146,39 @@ Escape returns); hide the bar; quit.
   spaces go, and if the cells under the selection change it ends rather
   than copy something else. More than 65,536 bytes is refused with a toast.
 
+- The colour being picked in the annotations editor previews on the
+  selected row's frame and name in the small drawer and on the band's label,
+  with the session's frame (2026-12-18).
+- Dialogs (the palette, the sessions list, key bindings, links,
+  confirmations) as the web view draws its own (2026-12-18): one gray line
+  with rounded corners round a tinted box, never the session's colour; the
+  title set into the top edge; rules inside joined to the line. The palette
+  has no title: its `[ Type a command ]` field is the first row. The
+  annotations editor is not a dialog and keeps the session's colour, as the
+  web view's does.
+- Buttons take the focus (2026-12-18). The links dialog's commands are
+  buttons, always shown, as the web view's (`[ P Pair ] [ E Edit ] …
+  [ Esc Close ]`, the letters only with key hints on); its forms end with
+  `[ Cancel ] [ Pair ]`, `[ Cancel ] [ Save ]` or `[ Keep name ]`; a
+  confirmation with `[ Cancel ] [ Terminate and remove ]`, the second red.
+  Tab and Shift+Tab walk the list or fields and then each button, Left and
+  Right move between buttons, Space or Enter presses the focused one, a
+  click presses one. Enter in a field still does the form's default, and a
+  relay command's letter still works. The focused button is bold on the
+  highlight's fill.
+- The sessions list split top and bottom, as the web view's (2026-12-18):
+  search, the list, then the highlighted session's annotations (name,
+  colour's name at the right, the note), then the links strip. The
+  annotations take 7 rows, 5 on a shorter host, and go first when the host
+  is short.
+
 ## Left as the prototype has it
 
 Not settled by the spec, E or the web view; free to change.
 
-1. Panels (sessions list, palette, key bindings, links, confirmations) use
-   E's half-block frame in the selected session's colour, with a bold heading
-   inside instead of a title set into a rounded border. Chrome off: no frame,
-   on the tint.
-2. The sessions list keeps the spec's layout (search first, list on the left,
-   the highlighted row's annotations on the right from 60 inner cells, the
-   links strip last) in E's style: the name in its colour, then the title,
+1. With chrome off, dialogs have no line: a bold heading inside, on the
+   tint.
+2. The sessions list's rows in E's style: the name in its colour, then the title,
    the machine, and the status pill at the right; `▶` in the session's colour
    marks the selected session; under about 90 cells the name and title share
    a column.
