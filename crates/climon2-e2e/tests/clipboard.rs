@@ -13,15 +13,9 @@
 mod support;
 
 use base64::Engine;
-use climon2_test_term::{Terminal, controlled_bash};
+use climon2_test_term::{Terminal, controlled_bash, give_up};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    process::Stdio,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path, process::Stdio};
 use support::{Package, TIMEOUT, detach, scripted_to, type_until};
 
 const ROWS: u16 = 30;
@@ -142,11 +136,9 @@ fn copying(package: &Package, title: &str) {
 fn print(package: &Package, title: &str, bytes: &[u8]) {
     let home = package.isolation.home();
     let pending = home.join(format!("{title}.copy"));
-    let deadline = Instant::now() + TIMEOUT;
-    while pending.exists() {
-        assert!(Instant::now() < deadline, "{title} never printed");
-        thread::sleep(Duration::from_millis(20));
-    }
+    give_up::wait_for(&format!("{title} to print"), || {
+        (!pending.exists()).then_some(())
+    });
     let staged = home.join(format!("{title}.copy.new"));
     fs::write(&staged, bytes).unwrap();
     fs::rename(staged, pending).unwrap();
@@ -175,15 +167,9 @@ fn stored(text: &str) -> String {
 /// Waits until the host has been asked for exactly `expected` stores.
 fn stores_are(terminal: &Terminal, expected: &[&str]) {
     let expected: Vec<_> = expected.iter().map(|text| stored(text)).collect();
-    let deadline = Instant::now() + TIMEOUT;
-    while stores(terminal) != expected {
-        assert!(
-            Instant::now() < deadline,
-            "stores {:?}, not {expected:?}",
-            stores(terminal)
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    give_up::wait_for(&format!("the stores {expected:?}"), || {
+        (stores(terminal) == expected).then_some(())
+    });
 }
 
 /// Waits until the host shows every one of `texts`.
@@ -245,11 +231,7 @@ fn finish(package: &Package) {
                 .count()
         })
     };
-    let deadline = Instant::now() + TIMEOUT;
-    while left() > 0 {
-        assert!(Instant::now() < deadline, "sessions never ended");
-        thread::sleep(Duration::from_millis(50));
-    }
+    give_up::wait_for("the sessions to end", || (left() == 0).then_some(()));
 }
 
 /// The session the monitor selected at startup, on screen once the

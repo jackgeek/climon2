@@ -19,7 +19,8 @@ impl Interface {
         let write = crate::clipboard::write(text);
         self.output.queue(&write);
         let sent = crate::clipboard::sent(write.len());
-        self.monitor.notify(std::time::Instant::now(), sent);
+        let now = library::Clock::now(&library::System);
+        self.monitor.notify(now, sent);
     }
 
     pub(super) fn notice(&mut self, kind: Kind, text: String) {

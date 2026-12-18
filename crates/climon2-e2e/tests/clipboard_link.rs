@@ -16,11 +16,8 @@
 mod support;
 
 use base64::Engine;
-use climon2_test_term::Terminal;
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use climon2_test_term::{Terminal, give_up};
+use std::{fs, path::Path};
 use support::{
     Package, TIMEOUT,
     pair::{hub_monitor, leave, lists},
@@ -40,16 +37,17 @@ fn copying(package: &Package, title: &str) -> String {
     kept(package, &script)
 }
 
+/// Waits until the [`copying`] session has printed what `pending` gave it.
+fn printed(pending: &Path) {
+    give_up::wait_for("the session to print", || (!pending.exists()).then_some(()));
+}
+
 /// Has the [`copying`] session `title` print `bytes`, once it has printed
 /// what it was given before.
 fn print(package: &Package, title: &str, bytes: &[u8]) {
     let home = package.isolation.home();
     let pending = home.join(format!("{title}.copy"));
-    let deadline = Instant::now() + TIMEOUT;
-    while pending.exists() {
-        assert!(Instant::now() < deadline, "{title} never printed");
-        thread::sleep(Duration::from_millis(20));
-    }
+    printed(&pending);
     let staged = home.join(format!("{title}.copy.new"));
     fs::write(&staged, bytes).unwrap();
     fs::rename(staged, pending).unwrap();
@@ -76,15 +74,10 @@ fn stored(text: &str) -> String {
 
 /// Waits until the host has been asked for exactly `expected` stores.
 fn stores_are(terminal: &Terminal, expected: &[String]) {
-    let deadline = Instant::now() + TIMEOUT;
-    while stores(terminal) != expected {
-        assert!(
-            Instant::now() < deadline,
-            "stores {:?}, not {expected:?}",
-            stores(terminal).iter().map(|s| s.len()).collect::<Vec<_>>()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let sizes: Vec<_> = expected.iter().map(String::len).collect();
+    give_up::wait_for(&format!("stores of the sizes {sizes:?}"), || {
+        (stores(terminal) == expected).then_some(())
+    });
 }
 
 /// Waits until a toast saying `text` is gone from the screen, so the next
@@ -176,12 +169,7 @@ fn str_07_a_copy_made_during_a_link_gap_is_announced_when_the_link_returns() {
     relay.kill();
     shows(&mut monitor, "Link lost");
     print(&relay.package, "Alpha", &osc52(b"During"));
-    let home = relay.package.isolation.home().join("Alpha.copy");
-    let deadline = Instant::now() + TIMEOUT;
-    while home.exists() {
-        assert!(Instant::now() < deadline, "the session never printed");
-        thread::sleep(Duration::from_millis(20));
-    }
+    printed(&relay.package.isolation.home().join("Alpha.copy"));
     monitor.send("\x19").unwrap();
     shows(&mut monitor, "Cannot reach the session");
     relay.start_again();

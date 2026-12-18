@@ -933,18 +933,20 @@ pub fn started(root: &Path) -> Monitor {
 }
 
 /// A clock the test moves by hand: it stands still until advanced, its
-/// date with it.
+/// date with it. Where it stands at first it reads once from the monitor's
+/// own clock; no time passes on it but what the test adds.
 #[derive(Clone)]
 pub struct Manual(Arc<(Instant, std::time::SystemTime, Mutex<Duration>)>);
 
 impl Manual {
     pub fn new() -> Self {
-        Self::dated(std::time::SystemTime::now())
+        Self::dated(climon2_monitor::Clock::wall(&Clock))
     }
 
     /// A clock whose date reads `wall` until advanced.
     pub fn dated(wall: std::time::SystemTime) -> Self {
-        Self(Arc::new((Instant::now(), wall, Mutex::new(Duration::ZERO))))
+        let made = climon2_monitor::Clock::now(&Clock);
+        Self(Arc::new((made, wall, Mutex::new(Duration::ZERO))))
     }
 
     /// Moves the clock on by `by`.

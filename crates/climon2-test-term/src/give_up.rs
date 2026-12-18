@@ -58,6 +58,19 @@ fn given(variable: &'static str) -> (&'static str, String) {
     (variable, LIMIT.as_millis().to_string())
 }
 
+/// Gives each read of `stream` the same limit: a peer that never answers
+/// ends its test as hung, and one that is merely slow is waited for.
+///
+/// # Panics
+///
+/// When the stream takes no limit.
+#[cfg(unix)]
+pub fn limit_reads(stream: &std::os::unix::net::UnixStream) {
+    stream
+        .set_read_timeout(Some(LIMIT))
+        .expect("limit the stream's reads");
+}
+
 /// What `poll` finds, polled until it finds something.
 ///
 /// # Panics
@@ -109,6 +122,17 @@ mod tests {
             ("CLIMON2_CLIENT_KILL_MS", "300000".to_owned()),
         ];
         assert_eq!(session_limits(), expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_limited_stream_gives_a_read_five_minutes() {
+        let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        limit_reads(&stream);
+        assert_eq!(
+            stream.read_timeout().unwrap(),
+            Some(Duration::from_secs(300))
+        );
     }
 
     #[test]

@@ -289,10 +289,11 @@ pub(crate) mod tests {
 
     pub(crate) const LIMIT: u64 = 2048;
 
-    /// An arbitrary instant the tests' clock starts from: they move it on
-    /// with durations and never wait for real time to pass.
+    /// An arbitrary instant the tests' clock starts from, read once from
+    /// the monitor's own clock: they move it on with durations and never
+    /// wait for real time to pass.
     pub(crate) fn epoch() -> Instant {
-        Instant::now()
+        crate::Clock::now(&crate::System)
     }
 
     pub(crate) fn id(suffix: u8) -> SessionAt {
