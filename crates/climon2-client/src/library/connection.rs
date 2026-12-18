@@ -393,8 +393,7 @@ impl<'a> Driver<'a> {
     }
 
     fn request(&mut self, id: u64, open: &Open, mut link: Link, peer: Peer) {
-        let copies = self.copies_fit();
-        let offered = super::families::offered(&peer.advertisement, &open.requested, copies);
+        let offered = super::families::offered(&peer.advertisement, &open.requested);
         match self.stream.open(id, (open.mode, offered), peer.send) {
             Ok(frame) => {
                 link.send(&frame);
@@ -585,26 +584,19 @@ impl<'a> Driver<'a> {
 
     /// Every record but a Display or a Clipboard fits
     /// `metadata_record_bytes`, or the less the event allowance can hold
-    /// (#1267), type byte included; none is truncated into a healthy one. A Display is bounded by the daemon's server frames,
-    /// which the hello fitted to `wire_frame_bytes`, and delivered in
-    /// `chunk_bytes` records (#94). A Clipboard's copy, at most 65,536
-    /// bytes, must fit one delivery's `drain_payload_bytes` (#476).
+    /// (#1267), type byte included; none is truncated into a healthy one.
+    /// A Display, and a Clipboard, whose largest carries bytes of a pulled
+    /// copy (ADR 0023), is bounded by the daemon's server frames, which
+    /// the hello fitted to `wire_frame_bytes`, and delivered in
+    /// `chunk_bytes` records (#94).
     fn decode(&mut self, frame: &Frame) -> Result<Effect, Fault> {
         let body = frame.body().len() as u64;
-        let limits = self.shared.limits();
         let fits = match frame.code() {
-            wire::Display::CODE => true,
-            wire::Clipboard::CODE => body <= limits.drain_payload_bytes.saturating_add(1),
+            wire::Display::CODE | wire::Clipboard::CODE => true,
             _ => body < self.shared.largest_metadata(),
         };
         require(fits, OVERSIZED)?;
         self.stream.receive(frame)
-    }
-
-    /// Whether one delivery can hold the largest copy, so an Open may ask
-    /// for `clipboard-v1` (#476).
-    fn copies_fit(&self) -> bool {
-        wire::Clipboard::MAX_BYTES as u64 <= self.shared.limits().drain_payload_bytes
     }
 
     fn apply(&mut self, effect: Effect) {

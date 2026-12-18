@@ -15,7 +15,7 @@ use climon2_core::{
         RevocationReason, StatusState,
     },
 };
-use clipboard::clipboard;
+pub(super) use clipboard::Copied;
 use std::mem;
 
 mod annotations;
@@ -122,9 +122,9 @@ pub(super) enum Report {
 /// User content a record carries by value, which the library never logs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Content {
-    /// A Clipboard (#476): a copy's exact bytes, or none for a copy too
-    /// large to offer.
-    Clipboard(Option<Box<[u8]>>),
+    /// A Clipboard (#476, ADR 0023): the notice of a copy or of a write
+    /// too large to hold, or bytes of a pulled copy and their end.
+    Clipboard(Copied),
     /// The session's whole current annotations (#607): the initial record,
     /// right after the Initial metadata, or a change.
     Annotations {
@@ -135,10 +135,7 @@ pub(super) enum Content {
 
 impl From<wire::Clipboard> for Report {
     fn from(clipboard: wire::Clipboard) -> Self {
-        Self::Content(Content::Clipboard(match clipboard {
-            wire::Clipboard::Copy(copied) => Some(copied.into_bytes().into_boxed_slice()),
-            wire::Clipboard::TooLarge => None,
-        }))
+        Self::Content(Content::Clipboard(Copied::from(clipboard)))
     }
 }
 
@@ -179,17 +176,17 @@ impl Report {
 impl Content {
     fn bytes(&self) -> u64 {
         match self {
-            Self::Clipboard(copy) => copy.as_deref().map_or(0, |bytes| bytes.len() as u64),
+            Self::Clipboard(copied) => copied.bytes(),
             Self::Annotations { value, .. } => annotations::bytes(value),
         }
     }
 
     fn native(&self) -> (u32, native::RecordData) {
         match self {
-            Self::Clipboard(copy) => (
+            Self::Clipboard(copied) => (
                 native::CLIPBOARD,
                 native::RecordData {
-                    clipboard: clipboard(copy.as_deref()),
+                    clipboard: copied.native(),
                 },
             ),
             Self::Annotations { value, .. } => (
@@ -353,6 +350,9 @@ pub(super) enum Done {
     Authority(u32, wire::AuthorityResult),
     /// Whether a state the request reported changed.
     Changed(Changed),
+    /// Pull clipboard's (ADR 0023): the copy whose bytes follow, or none
+    /// when the session holds no copy.
+    Copy(Option<wire::HeldCopy>),
 }
 
 /// The results that say whether something changed.
@@ -580,8 +580,8 @@ impl Title {
 
 impl Event {
     /// The record as records of at most `chunk` bytes each (#94): a
-    /// Display's bytes in order, under its authority; any other record
-    /// whole.
+    /// Display's bytes in order, under its authority, or a pulled copy's
+    /// (ADR 0023); any other record whole.
     pub(super) fn split(self, chunk: usize) -> Vec<Self> {
         match self {
             Self::Presentation(Presentation::Screen(Screen::Display(ids, bytes))) => bytes
@@ -590,25 +590,26 @@ impl Event {
                     Self::Presentation(Presentation::Screen(Screen::Display(ids, Box::from(part))))
                 })
                 .collect(),
+            Self::Metadata(Metadata::Report(Report::Content(Content::Clipboard(copied)))) => {
+                let parts = copied.split(chunk).into_iter();
+                parts
+                    .map(|part| {
+                        Self::Metadata(Metadata::Report(Report::Content(Content::Clipboard(part))))
+                    })
+                    .collect()
+            }
             event => vec![event],
         }
     }
 
     /// The record as records that own at most `largest` bytes each, the
-    /// most the event allowance can hold (#1267): a Display split, and a
-    /// copy that is larger reported as too large.
+    /// most the event allowance can hold (#1267): a Display or a pulled
+    /// copy's bytes split.
     pub(super) fn fitted(self, largest: u64) -> Vec<Self> {
         if self.payload() <= largest {
             return vec![self];
         }
-        match self {
-            Self::Metadata(Metadata::Report(Report::Content(Content::Clipboard(_)))) => {
-                vec![Self::Metadata(Metadata::Report(
-                    wire::Clipboard::TooLarge.into(),
-                ))]
-            }
-            event => event.split(largest as usize),
-        }
+        self.split(largest as usize)
     }
 
     /// What the record takes of the event allowance.
@@ -997,6 +998,10 @@ impl Done {
                 response.result.authority = authority(&result);
             }
             Self::Changed(changed) => changed.native(response),
+            Self::Copy(copy) => {
+                response.result_tag = native::CLIPBOARD_RESULT;
+                response.result.copy = clipboard::pulled(copy);
+            }
         }
     }
 }

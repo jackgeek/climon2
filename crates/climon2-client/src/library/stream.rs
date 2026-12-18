@@ -27,6 +27,10 @@ use climon2_core::{
 };
 use std::time::Instant;
 
+mod pull;
+
+use pull::Pull;
+
 /// Daemon wire revision 1.
 const REVISION: u32 = 1;
 
@@ -194,10 +198,21 @@ fn acknowledged(success: Success) -> Option<Done> {
     }
 }
 
+fn pulled(success: Success) -> Option<Done> {
+    match success {
+        Success::Clipboard { copy } => Some(Done::Copy(copy)),
+        _ => None,
+    }
+}
+
 impl Act {
     /// The result its success must carry.
     fn expects(&self) -> Expects {
         match self {
+            Self::Pull => Expects {
+                result: pulled,
+                input: None,
+            },
             Self::Acquire => Expects {
                 result: acquired,
                 input: None,
@@ -216,6 +231,7 @@ impl Act {
             Self::Acquire => None,
             Self::Held(_, held) => held.family(),
             Self::Annotate(_) => Some(Family::AnnotationsV1),
+            Self::Pull => Some(Family::ClipboardV1),
         }
     }
 
@@ -225,6 +241,7 @@ impl Act {
             Self::Acquire => wire::Acquire { request_id }.to_frame(),
             Self::Held(authority, held) => held.frame(request_id, authority),
             Self::Annotate(change) => wire::SetAnnotations::new(request_id, &change).to_frame(),
+            Self::Pull => wire::PullClipboard { request_id }.to_frame(),
         }
     }
 }
@@ -489,6 +506,8 @@ pub(super) struct Stream {
     known: bool,
     /// What the role holds, from its grant until its revocation.
     held: Option<Holding>,
+    /// The pulled copy whose bytes are arriving, if one is (ADR 0023).
+    pull: Pull,
 }
 
 /// The period and restoration a role holds.
@@ -511,6 +530,7 @@ impl Stream {
             awaiting_annotations: false,
             known: false,
             held: None,
+            pull: Pull::default(),
         }
     }
 
@@ -724,7 +744,7 @@ impl Stream {
     fn copy(&mut self, message: ServerMessage) -> Result<Event, Fault> {
         match message {
             ServerMessage::Clipboard(clipboard) if self.reports(Family::ClipboardV1) => {
-                Ok(Event::Metadata(Metadata::Report(Report::from(clipboard))))
+                self.clipboard(clipboard)
             }
             ServerMessage::AnnotationsChanged(wire::AnnotationsChanged(value))
                 if self.reports(Family::AnnotationsV1) =>
@@ -877,8 +897,18 @@ impl Stream {
         match sent {
             Sent::Open { id, requested } => self.opened(id, &requested, verdict),
             Sent::Leave { id } => left(id, verdict),
-            Sent::Command { id, expects } => answered(id, expects, verdict),
+            Sent::Command { id, expects } => {
+                let effect = answered(id, expects, verdict)?;
+                self.pull.answered(&effect)?;
+                Ok(effect)
+            }
         }
+    }
+
+    /// A Clipboard record: a notice, or bytes of the pull in flight.
+    fn clipboard(&mut self, clipboard: wire::Clipboard) -> Result<Event, Fault> {
+        self.pull.record(&clipboard)?;
+        Ok(Event::Metadata(Metadata::Report(Report::from(clipboard))))
     }
 
     /// Where the unanswered request a response names waits.

@@ -20,6 +20,7 @@
 //!   `focus`: the actions after each of those requests (#94); `viewing` and
 //!   `acknowledge` after Set viewing and Acknowledge (#95); `break` after a
 //!   Break (#326); `set_annotations` after a Set annotations (#607);
+//!   `pull_clipboard` after a Pull clipboard (#1273);
 //!   `kill`: the actions after a Kill (#96);
 //! - `auxiliary`: a script of its own (its `hello` and actions) for a
 //!   second connection, accepted once the first one is and served beside
@@ -345,6 +346,7 @@ impl Serving {
                 0x39 => "focus",
                 0x3a => "break",
                 0x3b => "set_annotations",
+                0x3c => "pull_clipboard",
                 _ => "other",
             };
             let body: Value = serde_json::from_slice(frame.body())
