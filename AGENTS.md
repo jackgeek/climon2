@@ -3,7 +3,7 @@ Features are incomplete if they are not tested by automated testing.
 Every feature is operable by keyboard alone.
 The web monitor and the TUI monitor have feature parity: whatever one can do,
 the other can do.
-Tests use no real timers, in Rust or in the browser: time passes on a clock
+Tests use no real timers. In Rust or in the browser, time passes on a clock
 the test moves. A test may be slow but must never fail for being slow: gates
 run tests on loaded machines, where a test can get little CPU for seconds at
 a time.
