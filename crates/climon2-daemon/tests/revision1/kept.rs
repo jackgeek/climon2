@@ -7,25 +7,31 @@ use super::{
 };
 use crate::{Session, kept};
 use climon2_core::hello::Lifecycle;
+use climon2_test_term::give_up;
+use std::process::Command;
 
 /// HDL-01 (Contract layer), zero clients from startup: a kept session
 /// advertises `detached` from startup on and outlives the five-second
 /// initial attach window. The reference ordinary session starts after it,
 /// so its end at its own initial deadline shows that window has passed for
 /// the kept one, whose command still runs and reports its exit to a
-/// later revision-1 attachment.
+/// later revision-1 attachment. Both keep the product's own five real
+/// seconds, which other tests lengthen.
 #[test]
 fn a_kept_session_advertises_detached_and_outlives_the_initial_attach_window() {
-    let mut session = kept("exit");
+    let five_seconds = |command: &mut Command| {
+        command.env_remove(give_up::first_attach().0);
+    };
+    let mut session = Session::configured("exit", |command, _| {
+        crate::keep(command);
+        five_seconds(command);
+    });
     assert_eq!(
         crate::advertised_state(&session),
         (Lifecycle::Detached, 0, false)
     );
-    let mut ordinary = Session::start("early");
-    assert_eq!(
-        crate::advertised_state(&ordinary),
-        (Lifecycle::Starting, 0, false)
-    );
+    // Not asked for its state: a slow machine could ask after it ended.
+    let mut ordinary = Session::configured("early", |command, _| five_seconds(command));
     ordinary.finish();
     assert_eq!(
         crate::advertised_state(&session),
@@ -50,7 +56,9 @@ fn a_kept_session_advertises_detached_and_outlives_the_initial_attach_window() {
 /// nothing attaches to it, so its initial attach window closes before a
 /// later session's would: it still advertising `starting` once the kept
 /// session is gone shows the kept one held nothing until its own
-/// deadline. A standalone Kill then ends the reference.
+/// deadline. Both windows are the tests' five minutes
+/// (`give_up::first_attach`), so a slow start of the second session does not
+/// outlast the first one's. A standalone Kill then ends the reference.
 #[test]
 fn a_kept_session_ends_with_its_command_without_the_initial_attach_hold() {
     let ordinary = Session::start("exit");

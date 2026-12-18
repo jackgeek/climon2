@@ -4,14 +4,17 @@
 //! metadata, and holds only values within the annotations limits. One
 //! that breaks any of these is a stream violation, as a local client's
 //! `invalid_record` fails its connection; the value is never truncated.
-use climon2_core::wire::{Name, Note};
+use climon2_core::{
+    native,
+    wire::{Name, Note},
+};
 use climon2_embed::instance::OPEN_ID;
 use climon2_link::client::{AnnotationText, Annotations, Answer, Data, Response};
 
 /// The family whose records are checked here.
 const ANNOTATIONS: &str = "annotations-v1";
 /// The highest colour a record may state: `CM1_COLOR_BRIGHT_WHITE`.
-const COLOR_MOST: u32 = 14;
+const COLOR_MOST: u32 = native::COLOR_BRIGHT_WHITE;
 
 /// What one stream has carried so far that its Annotations records
 /// depend on.
@@ -84,7 +87,7 @@ fn selects(answer: &Answer) -> bool {
 }
 
 /// Whether `values` are within the annotations limits: a colour from 0 to
-/// 14, and a name and a note each absent with an empty value, or present
+/// 16, and a name and a note each absent with an empty value, or present
 /// and valid.
 fn within_limits(values: &Annotations) -> bool {
     values.color <= COLOR_MOST
@@ -203,7 +206,7 @@ mod tests {
 
     /// HOS-06 (pure supplement; #862): values at their limits are taken,
     /// unchanged: a name of 64 scalar values, a note of 4,096 bytes with
-    /// line feeds and tabs, every colour from none to 14, and each field
+    /// line feeds and tabs, every colour from none to 16, and each field
     /// absent.
     #[test]
     fn hos_06_values_at_their_limits_are_admitted() {
@@ -211,7 +214,7 @@ mod tests {
         let note = format!("{}\n\t\"", "\"".repeat(4_093));
         assert_eq!(note.len(), 4_096);
         let mut checked = described();
-        for color in 0..=14 {
+        for color in 0..=16 {
             let record = annotations(color, value(1, name.as_bytes()), value(1, note.as_bytes()));
             assert!(checked.admits(&record), "colour {color}");
         }
@@ -222,7 +225,7 @@ mod tests {
     /// refused, never truncated: a name of 65 scalar values, an empty
     /// name or note, a note of 4,097 bytes, a control character or escape
     /// sequence in the name, one in the note other than line feed and tab,
-    /// a colour of 15, a present of 2, an absent value that is not empty,
+    /// a colour of 17, a present of 2, an absent value that is not empty,
     /// and bytes that are not UTF-8.
     #[test]
     fn hos_06_values_outside_the_limits_are_refused() {
@@ -258,7 +261,7 @@ mod tests {
                 "a return in the note",
                 annotations(0, absent(), value(1, b"a\rb")),
             ),
-            ("colour 15", annotations(15, absent(), absent())),
+            ("colour 17", annotations(17, absent(), absent())),
             ("present 2", annotations(0, value(2, b"api"), absent())),
             (
                 "an absent name with a value",
@@ -398,8 +401,8 @@ mod tests {
         assert_eq!(relayed.outgoing().len(), 3, "three credits");
         assert!(relayed.violations().is_empty());
 
-        heard(&relayed, connection, annotations(15, absent(), absent()));
-        heard(&relayed, connection, annotations(16, absent(), absent()));
+        heard(&relayed, connection, annotations(17, absent(), absent()));
+        heard(&relayed, connection, annotations(18, absent(), absent()));
         assert_eq!(relayed.violations(), [1]);
         assert!(relayed.violations().is_empty(), "told once");
         assert!(matches!(remote.drain(&id()), Drain::Stop(Stop::Empty)));

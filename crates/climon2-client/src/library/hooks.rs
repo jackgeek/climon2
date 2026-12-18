@@ -11,7 +11,8 @@
 //! - `stall-cleanup` makes `run` start one worker whose cleanup never ends;
 //! - `joined-worker` makes `run` start one worker that briefly holds a block
 //!   of `chunk_bytes` and ends, and join it before going on, so it never runs
-//!   beside its instance's other work;
+//!   beside its instance's other work. With any of these three, the
+//!   description states one worker (#1222);
 //! - `counters:<input>,<display>,<drained>,<released>` starts each new
 //!   instance's monotonic snapshot counters at those values, near exhaustion
 //!   (#99);

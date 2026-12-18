@@ -2,15 +2,16 @@
 //! layer: its events pane and its general log (LOG-02 to LOG-05, LOG-07),
 //! driven through a real terminal, with stand-in hub monitors made from the
 //! link code. Expectations come from the records resolution (#479, R1-R18)
-//! and the relay interface resolution (#408). A test build's relay moves
-//! its long timers on by what the file `CLIMON2_RELAY_CLOCK` names holds,
-//! so the minute and the day are waited out at once.
+//! and the relay interface resolution (#408). A test build's relay runs its
+//! long timers on the clock of the file `CLIMON2_RELAY_CLOCK` names. The
+//! tests of the minute and the day stop that clock and move it, so no real
+//! time passes on it, however slow the machine is (#1237).
 
 use climon2_link::{
     Hello, HubClose, HubEnd, Introduction, Link, Next, PairingRun, Pin, PublicKey, Revisions,
     StaticKey,
 };
-use climon2_test_term::{Isolation, Terminal};
+use climon2_test_term::{Isolation, Terminal, hook_clock::StillClock};
 use std::{
     fs,
     net::{SocketAddr, TcpStream},
@@ -20,7 +21,8 @@ use std::{
 };
 
 const RELAY: &str = env!("CARGO_BIN_EXE_climon2-relay");
-const TIMEOUT: Duration = Duration::from_secs(20);
+/// Only ends a hung test: no test fails for being slow.
+const TIMEOUT: Duration = Duration::from_secs(300);
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 
@@ -181,10 +183,13 @@ fn until_events(terminal: &mut Terminal, count: usize) -> Vec<String> {
 }
 
 /// Mints an invitation and cancels it with Escape, which leaves an event
-/// line, `cancels` times.
+/// line, `cancels` times. The pair box of an invitation that has just paired
+/// goes first: taken for the new one, it would have Escape sent so soon that
+/// the relay reads both keys at once, and acts on the first alone.
 // Only LOG-02, which is Unix-only, uses it.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn mint_and_cancel(terminal: &mut Terminal, cancels: usize) {
+    hides(terminal, "│ PIN ");
     for _ in 0..cancels {
         terminal.send("p").unwrap();
         shows(terminal, "│ PIN ");
@@ -202,95 +207,103 @@ fn now() -> u64 {
         .as_secs()
 }
 
-/// A time zone whose midnight comes `ahead` seconds from `wall`, as `TZ`
-/// spells it: POSIX counts its offset west of UTC.
+/// How far ahead of UTC a time zone is whose midnight is at least six hours
+/// after `wall`, in seconds, and that zone as `TZ` spells it: POSIX counts
+/// its offset west of UTC. It is never UTC itself.
 // Only LOG-02, which is Unix-only, uses it.
 #[cfg_attr(not(unix), allow(dead_code))]
-fn midnight_in(wall: u64, ahead: u64) -> String {
-    let local = (86_400 - ahead) as i64;
-    let mut ahead_of_utc = local - (wall % 86_400) as i64;
-    if ahead_of_utc > 12 * 3600 {
-        ahead_of_utc -= 86_400;
+fn far_from_midnight(wall: u64) -> (i64, &'static str) {
+    const SIX_HOURS: i64 = 6 * 3600;
+    if wall % 86_400 < 12 * 3600 {
+        (SIX_HOURS, "LOG-06")
+    } else {
+        (-SIX_HOURS, "LOG+06")
     }
-    if ahead_of_utc <= -12 * 3600 {
-        ahead_of_utc += 86_400;
-    }
-    let west = -ahead_of_utc;
-    let (sign, west) = (if west < 0 { '-' } else { '+' }, west.unsigned_abs());
-    format!(
-        "LOG{sign}{:02}:{:02}:{:02}",
-        west / 3600,
-        west / 60 % 60,
-        west % 60
-    )
+}
+
+/// The time of day `seconds` after the Unix epoch, as `HH:MM:SS`.
+// Only LOG-02, which is Unix-only, uses it.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn time_of_day(seconds: u64) -> String {
+    let day = seconds % 86_400;
+    format!("{:02}:{:02}:{:02}", day / 3600, day / 60 % 60, day % 60)
 }
 
 /// LOG-02 (R4-5): every events-pane line is also an INFO record. The pane
-/// stamps each line with the relay machine's local time, and with the date
-/// once the line is from an earlier day; it keeps the last 200 lines and
-/// starts empty on every start. The log stays UTC. The relay's zone is
-/// given through the POSIX `TZ` variable, which Windows ignores; the
-/// stamping itself is shared code, with unit tests of its own.
+/// stamps each line of today with the relay machine's local time alone; it
+/// keeps the last 200 lines and starts empty on every start. The log stays
+/// UTC. The relay's zone is given through the POSIX `TZ` variable, which
+/// Windows ignores; the stamping itself is shared code. Its unit tests
+/// prove the date a line shows once its day has passed, where the time is a
+/// parameter: no midnight comes here, however slow the machine is (#1240).
 #[cfg(unix)]
 #[test]
 fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
     let home = Isolation::new();
-    let midnight = now() + 12;
-    let zone = midnight_in(midnight - 12, 12);
+    let before = now();
+    let (ahead, zone) = far_from_midnight(before);
     // Tall enough for the events pane, the lower half, to show 237 lines.
-    let mut terminal = start(&home, 480, &[("TZ", &zone)]);
-    listening(&mut terminal);
-    mint_and_cancel(&mut terminal, 2);
-    assert!(now() < midnight, "too slow to start before midnight");
-    while now() <= midnight {
-        thread::sleep(Duration::from_millis(100));
+    let mut terminal = start(&home, 480, &[("TZ", zone)]);
+    let address = listening(&mut terminal);
+    // The oldest line is unlike the rest, so that it can be seen to go.
+    let pin = mint(&mut terminal);
+    let run = pair_with(address, &pin, &key(), "oldest");
+    assert!(matches!(run, PairingRun::Paired(_)), "{run:?}");
+    mint_and_cancel(&mut terminal, 199);
+    let full = |screen: &str| {
+        let shown = events(screen);
+        shown.len() == 200 && shown[0].contains(" paired with oldest ")
+    };
+    if terminal.wait_for_screen(TIMEOUT, full).is_err() {
+        panic!("not 200 events: {:#?}", events(&terminal.screen()));
     }
     mint_and_cancel(&mut terminal, 1);
-    let shown = until_events(&mut terminal, 3);
-    let dated = |line: &str| line.len() > 20 && line.as_bytes()[4] == b'-';
-    assert!(shown[..2].iter().all(|line| dated(line)), "{shown:#?}");
-    assert!(shown[0][11..].starts_with("23:59:"), "{shown:#?}");
-    assert!(shown[2].starts_with("00:00:0"), "{shown:#?}");
+    let shown = until_events(&mut terminal, 200);
+    let log = until_logged(&home, "event=\"invitation cancelled\"", 200);
+    let after = now();
 
-    mint_and_cancel(&mut terminal, 200);
-    let newest =
-        |screen: &str| cancelled(screen, 200) && events(screen).iter().all(|line| !dated(line));
-    if terminal.wait_for_screen(TIMEOUT, newest).is_err() {
-        panic!("the oldest go first: {:#?}", events(&terminal.screen()));
+    let local = |wall: u64| time_of_day(wall.checked_add_signed(ahead).unwrap());
+    let today = local(before)..=local(after);
+    for line in &shown {
+        let (time, event) = line.split_at(8);
+        assert_eq!(event, " invitation cancelled", "only the time: {line}");
+        assert!(today.contains(&time.to_owned()), "{line}: {today:?}");
     }
-    let log = until_logged(&home, "event=\"invitation cancelled\"", 203);
-    let records: Vec<_> = log
-        .lines()
-        .filter(|line| line.contains("cancelled"))
-        .collect();
-    assert!(records.iter().all(|line| line.contains(" INFO ")), "{log}");
-    // The log's time is UTC whatever the zone: a record written after the
-    // local midnight still has UTC's time of day.
-    let utc = |line: &str| {
-        let time = &line[11..19];
-        let parts: Vec<u64> = time.split(':').map(|part| part.parse().unwrap()).collect();
-        parts[0] * 3600 + parts[1] * 60 + parts[2]
-    };
-    let last = records.last().unwrap();
-    assert!(last[..30].contains('Z'), "{last}");
-    assert!(utc(last).abs_diff(now() % 86_400) < 120, "{last}");
+    let records: Vec<_> = log.lines().filter(|line| line.contains("event=")).collect();
+    assert_eq!(records.len(), 201, "{log}");
+    // The log's time is UTC whatever the zone.
+    let date = climon2_core::calendar::date;
+    let utc = |wall: u64| format!("{}T{}", date(wall), time_of_day(wall));
+    let written = utc(before)..=utc(after);
+    for record in records {
+        assert!(record.contains(" INFO "), "{record}");
+        assert!(written.contains(&record[..19].to_owned()), "{record}");
+        assert!(record[19..30].contains('Z'), "{record}");
+    }
 
     stop(&mut terminal);
-    let mut terminal = start(&home, 40, &[("TZ", &zone)]);
+    let mut terminal = start(&home, 40, &[("TZ", zone)]);
     listening(&mut terminal);
     assert_eq!(events(&terminal.screen()), Vec::<String>::new());
     stop(&mut terminal);
     home.assert_clean();
 }
 
-/// The file a test build's relay moves its long timers on by.
-fn clock_file(home: &Isolation) -> PathBuf {
-    home.home().join("relay-clock")
+/// [`start`] with 24 rows and no more environment, the relay's clock
+/// standing still from its first reading.
+fn start_stopped(home: &Isolation) -> (Terminal, StillClock) {
+    let clock = StillClock::stopped(home.home().join("relay-clock"));
+    let file = clock.file().to_str().unwrap();
+    let terminal = start(home, 24, &[("CLIMON2_RELAY_CLOCK", file)]);
+    (terminal, clock)
 }
 
-/// Moves the relay's long timers on to `millis` after the real time.
-fn move_clock(home: &Isolation, millis: u64) {
-    fs::write(clock_file(home), millis.to_string()).unwrap();
+/// Moves the relay's `clock` to `millis` after its start, waits until the
+/// relay has written every record due then, and gives its logs.
+fn logged_at(home: &Isolation, clock: &StillClock, millis: u64) -> String {
+    clock.set(millis);
+    let kept = format!("test hook: long timers kept at {millis} ms ");
+    until_logged(home, &kept, 1)
 }
 
 /// LOG-04 (R8): connections that fail before authentication are counted:
@@ -299,19 +312,18 @@ fn move_clock(home: &Isolation, millis: u64) {
 #[test]
 fn log_04_unauthenticated_connections_are_counted_not_recorded() {
     let home = Isolation::new();
-    let clock = clock_file(&home);
-    let mut terminal = start(
-        &home,
-        24,
-        &[("CLIMON2_RELAY_CLOCK", clock.to_str().unwrap())],
-    );
+    let (mut terminal, clock) = start_stopped(&home);
     let address = listening(&mut terminal);
     let failed = "relay connection failed before authentication";
-    for _ in 0..20 {
+    let summed = "relay connections failed before authentication connections=";
+    // The first failure is summed up at once; the 19 after it wait for the
+    // minute, which starts with that summary.
+    drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+    until_logged(&home, summed, 1);
+    for _ in 1..20 {
         drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
     }
     let log = until_logged(&home, failed, 20);
-    let summed = "relay connections failed before authentication connections=";
     let individual: Vec<_> = log.lines().filter(|line| line.contains(failed)).collect();
     assert!(
         individual.iter().all(|line| line.contains(" DEBUG ")),
@@ -324,15 +336,10 @@ fn log_04_unauthenticated_connections_are_counted_not_recorded() {
             .map(|count| count.trim().parse().unwrap())
             .collect()
     };
-    thread::sleep(Duration::from_millis(500));
-    let first = summaries(&logged(&home));
-    assert_eq!(first.len(), 1, "at most one a minute: {log}");
-    assert!(first[0] >= 1, "{log}");
-
-    move_clock(&home, 60_000);
-    let log = until_logged(&home, summed, 2);
-    let both = summaries(&log);
-    assert_eq!(both.iter().sum::<u64>(), 20, "{log}");
+    let log = logged_at(&home, &clock, 59_999);
+    assert_eq!(summaries(&log), [1], "at most one a minute: {log}");
+    let log = logged_at(&home, &clock, 60_000);
+    assert_eq!(summaries(&log), [1, 19], "{log}");
     assert!(!terminal.screen().contains("authentication"), "screen");
     stop(&mut terminal);
     home.assert_clean();
@@ -346,12 +353,7 @@ fn log_04_unauthenticated_connections_are_counted_not_recorded() {
 #[test]
 fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
     let home = Isolation::new();
-    let clock = clock_file(&home);
-    let mut terminal = start(
-        &home,
-        24,
-        &[("CLIMON2_RELAY_CLOCK", clock.to_str().unwrap())],
-    );
+    let (mut terminal, clock) = start_stopped(&home);
     let address = listening(&mut terminal);
     let log = until_logged(&home, "relay started", 1);
     let started = log
@@ -379,17 +381,16 @@ fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
         1,
     );
 
-    move_clock(&home, 24 * 3600 * 1000 - 5_000);
-    thread::sleep(Duration::from_millis(500));
-    assert!(!logged(&home).contains("still running"), "not yet");
-    move_clock(&home, 24 * 3600 * 1000);
-    let log = until_logged(&home, "relay still running", 1);
+    let log = logged_at(&home, &clock, 24 * 3600 * 1000 - 1);
+    assert!(!log.contains("still running"), "not yet: {log}");
+    let log = logged_at(&home, &clock, 24 * 3600 * 1000);
+    assert_eq!(log.matches("relay still running").count(), 1, "{log}");
     let daily = log
         .lines()
         .find(|line| line.contains("still running"))
         .unwrap();
     assert!(daily.contains(" INFO "), "{daily}");
-    assert!(daily.contains("uptime_seconds=86"), "{daily}");
+    assert!(daily.contains("uptime_seconds=86400 "), "{daily}");
     assert!(daily.contains("links=\"listening\""), "{daily}");
     assert!(daily.contains("unauthenticated_connections=1"), "{daily}");
     // The address is shown, and its port can hold any of these digits (#1208).

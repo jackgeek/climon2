@@ -278,11 +278,13 @@ const UP_TO_A_SECOND: &[Duration] = &[Duration::from_millis(999), Duration::from
 /// WLNK-02: a replace while another program holds the file without delete
 /// sharing fails after its retry, names the file, and leaves the old file
 /// and no temporary file. This one runs on the system's clock, and says
-/// nothing of how long that took.
+/// nothing of how long that took; saying that the test refuses the file
+/// keeps it to the user's second.
 #[test]
 fn wlnk02_a_replace_while_another_program_holds_the_file_fails_after_its_retry() {
     let (_home, folder, store) = links();
     store.store(IDENTITY, b"old key").unwrap();
+    let _refusing = hook::refusing(&folder.join(IDENTITY));
     let holder = hold(&folder.join(IDENTITY), SHARE_READ | SHARE_WRITE);
 
     let error = store
@@ -339,11 +341,13 @@ fn wlnk02_a_replace_goes_through_once_the_holder_lets_go_within_the_retry() {
 /// has the file locked fails, after its retry, as unreadable, with the lock
 /// violation kept and the file named. It is never damage
 /// and never an absent file. Once the holder lets go, the file reads. This
-/// one runs on the system's clock, and says nothing of how long that took.
+/// one runs on the system's clock, and says nothing of how long that took;
+/// saying that the test refuses the file keeps it to the user's second.
 #[test]
 fn wlnk02_a_read_while_another_program_holds_the_file_is_unreadable_after_its_retry() {
     let (_home, folder, store) = links();
     store.store(IDENTITY, b"secret key").unwrap();
+    let _refusing = hook::refusing(&folder.join(IDENTITY));
     let holder = lock(&folder.join(IDENTITY));
 
     let error = store.load(IDENTITY).expect_err("the read is refused");

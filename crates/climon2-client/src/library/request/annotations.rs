@@ -1,7 +1,7 @@
 //! `CM1_SET_ANNOTATIONS` (#607): a field mask, a colour, a name and a note,
 //! checked and copied at `submit` into a valid change. A member outside the
 //! mask is zero; a name or note in it is null and zero to clear, or
-//! nonempty UTF-8 within its bound; the colour is 0 (none) to 14.
+//! nonempty UTF-8 within its bound; the colour is 0 (none) to 16.
 
 use super::{
     super::failure::{Failure, require},
@@ -141,14 +141,14 @@ fn shaped(bytes: Bytes, named: bool, bound: u64) -> bool {
 }
 
 /// The colour edit: outside the mask, zero; inside it, `CM1_COLOR_NONE`
-/// to clear or a colour 1 to 14.
+/// to clear or a colour 1 to 16.
 fn color(color: u32, named: bool) -> Result<Edit<Color>, Failure> {
     match (named, color) {
         (false, 0) => Ok(None),
         (true, native::COLOR_NONE) => Ok(Some(None)),
         (true, number) => Color::from_number(number)
             .map(|color| Some(Some(color)))
-            .ok_or(invalid("a colour is 0 to 14")),
+            .ok_or(invalid("a colour is 0 to 16")),
         (false, _) => Err(invalid("an unnamed colour is zero")),
     }
 }

@@ -11,6 +11,7 @@ use crate::{
         requirement_findings,
     },
     fades::Fades,
+    gaps::Gaps,
     matrix::{Case, Population},
     relay::Relayed,
     sample::{Components, Usage},
@@ -60,6 +61,7 @@ pub struct Run {
     pub relay: Option<Relayed>,
     /// The drawer's fades, in #860's Measure case.
     pub fades: Option<Fades>,
+    pub gaps: Gaps,
     pub notes: Vec<String>,
 }
 
@@ -229,6 +231,7 @@ fn run_json(run: &Run) -> Value {
         "backlog_max": run.backlog_max,
         "relay": run.relay.as_ref().map(relay_json),
         "fades": run.fades.as_ref().map(fades_json),
+        "gaps": run.gaps.to_json(),
         "notes": run.notes,
     })
 }
@@ -332,9 +335,28 @@ impl Report {
         for record in &self.records {
             text.push_str(&record_rows(record));
         }
+        text.push_str(&self.stops_markdown());
         text.push_str(&self.relays_markdown());
         text.push_str(&self.fades_markdown());
         text
+    }
+
+    /// The steps at which switches that never completed stopped, if any
+    /// did, by run.
+    fn stops_markdown(&self) -> String {
+        let mut text = String::new();
+        for record in &self.records {
+            for run in &record.runs {
+                for line in run.gaps.stops() {
+                    let (case, configuration) = (&record.case, configuration(run));
+                    let _ = writeln!(text, "- `{case}`, {configuration}: {line}");
+                }
+            }
+        }
+        if text.is_empty() {
+            return text;
+        }
+        format!("\n## Switches that never completed, by the step they stopped at\n\n{text}")
     }
 
     /// One row per run of #860's Measure case, if any ran.
@@ -469,6 +491,13 @@ fn relay_rows(record: &Record) -> Vec<String> {
         .collect()
 }
 
+/// The configuration `run` disclosed, as the report names it.
+fn configuration(run: &Run) -> String {
+    run.configuration
+        .as_ref()
+        .map_or_else(|| "defaults".to_owned(), |value| format!("`{value}`"))
+}
+
 fn record_rows(record: &Record) -> String {
     if record.runs.is_empty() {
         return format!(
@@ -479,20 +508,16 @@ fn record_rows(record: &Record) -> String {
     }
     let mut rows = String::new();
     for run in &record.runs {
-        let configuration = run
-            .configuration
-            .as_ref()
-            .map_or_else(|| "defaults".to_owned(), |value| format!("`{value}`"));
         let admitted = run.admitted.map_or_else(
             || "-".to_owned(),
             |admitted| format!("{admitted}/{}", run.offered),
         );
         let _ = writeln!(
             rows,
-            "| `{}` | {} | {} | {} | {:.1} | {}/{} | {:.1} | {} | {} | {} | {} | {} |",
+            "| `{}` | {} | {} | {} | {:.1} | {}/{} | {:.1} | {} | {} | {} | {} | {}{} |",
             record.case,
             run.mode.name(),
-            configuration,
+            configuration(run),
             admitted,
             run.clients.cpu_percent,
             mib(run.clients.resident_mean),
@@ -502,7 +527,8 @@ fn record_rows(record: &Record) -> String {
             input(run),
             p99(run, Probe::SessionsList),
             p99(run, Probe::Attention),
-            outcome_cell(&record.outcome)
+            outcome_cell(&record.outcome),
+            run.gaps.suffix()
         );
     }
     rows
@@ -511,6 +537,7 @@ fn record_rows(record: &Record) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gaps::Stopped;
     use crate::matrix::{GEOMETRIES, Releases, Scenario};
 
     fn case(population: Population) -> Case {
@@ -546,6 +573,7 @@ mod tests {
             backlog_max: None,
             relay: None,
             fades: None,
+            gaps: Gaps::default(),
             notes: Vec::new(),
         }
     }
@@ -605,6 +633,58 @@ mod tests {
             outcome(&case(Population::Sessions(100)), &[all]),
             Outcome::Met
         );
+    }
+
+    /// #1220: at capacity the defaults may admit fewer sessions than
+    /// offered, so the case can meet its targets with probes left out. Its
+    /// run's row then says which were not measured, the repeat's row does
+    /// not, and the JSON keeps both that and where switches stopped.
+    #[test]
+    fn a_probe_left_out_at_capacity_is_reported_as_not_measured() {
+        let mut full = run(Mode::Monitor, Some(55), &[20]);
+        full.gaps.left_out = [Probe::Sampler, Probe::Arrival].into();
+        full.gaps.stopped = vec![Stopped {
+            session: "s007".to_owned(),
+            step: "the drawer did not close".to_owned(),
+        }];
+        let all = Run {
+            configuration: Some(json!({"ui": 1})),
+            ..run(Mode::Monitor, Some(100), &[20])
+        };
+        let capacity = case(Population::Capacity);
+        let runs = vec![full, all];
+        assert_eq!(outcome(&capacity, &runs), Outcome::Met);
+        let report = Report {
+            records: vec![Record {
+                case: capacity,
+                runs,
+                outcome: Outcome::Met,
+            }],
+            ..Report::default()
+        };
+        let markdown = report.to_markdown();
+        let rows: Vec<&str> = markdown
+            .lines()
+            .filter(|line| line.contains("| monitor |"))
+            .collect();
+        assert!(
+            rows[0].ends_with("| met; **not measured:** arrival, status-sampler |"),
+            "{markdown}"
+        );
+        assert!(rows[1].ends_with("| met |"), "{markdown}");
+        assert!(
+            markdown.contains("defaults: 1 switch(es): the drawer did not close (s007)"),
+            "{markdown}"
+        );
+        assert_eq!(
+            report.to_json()["cases"][0]["runs"][0]["gaps"],
+            json!({
+                "not_measured": ["arrival", "status-sampler"],
+                "switches_stopped": [{"session": "s007", "step": "the drawer did not close"}],
+            })
+        );
+        let none = Report::default().to_markdown();
+        assert!(!none.contains("never completed"), "{none}");
     }
 
     /// The record names each failed case and finding for disposition, the

@@ -32,16 +32,25 @@ bell = true
 first_run_hint_shown = true
 ```
 
+The **preferences registry**
+([`preferences.rs`](../../../../crates/climon2-core/src/preferences.rs)) is the
+one list of these fields. The table below is generated from it, and tests hold
+the monitor's reader and writer to it.
+
+<!-- The table below is generated from the preferences registry. -->
+
 | Field | Values | When missing | Changed by |
 |---|---|---|---|
-| `version` | A whole number, at least 1 | The file is broken | Every write; this release writes 1 |
-| `key_mode` | `"direct"` or `"prefixed"` | `tui.keys.mode` | The key mode commands ([keys](keys.md#key-modes)) |
+| `version` | A whole number, at least 1 | The file counts as missing | A write, which raises it to 1, this release's version, and never lowers it |
+| `key_mode` | `"direct"` or `"prefixed"` | The setting `tui.keys.mode` | The key mode commands ([keys](keys.md#key-modes)) |
 | `sessions_drawer` | `"hidden"` or `"small"` | `"hidden"` | Opening and closing the drawer ([sessions drawer](sessions-drawer.md#states-focus-and-saving)) |
-| `small_width` | A whole number of cells, 8 to 65535 | The small width setting | `+`, `-` and dragging the drawer's edge |
+| `small_width` | A whole number, 8 to 65535 | The setting `tui.chrome_dimensions.session_drawer.small.width` | `+`, `-` and dragging the drawer's edge |
 | `chrome` | `true` or `false` | `true` | "Toggle chrome" ([chrome](chrome.md#chrome-on-and-off)) |
 | `drawers_hidden` | `true` or `false` | `false` | "Hide all drawers" ([chrome](chrome.md#hiding-every-drawer)) |
 | `bell` | `true` or `false` | `true` | "Toggle bell" ([toasts](toasts.md#the-bell)) |
 | `first_run_hint_shown` | `true` or `false` | `false` | The first-run toast ([keys](keys.md#key-hints-and-the-first-run-toast)) |
+
+<!-- End of the generated table. -->
 
 `small_width` is saved in cells, even when the setting is a percentage, and is
 kept within the drawer's limits each time the drawer is drawn. There is no
@@ -57,40 +66,76 @@ version = 1
 "session.delete" = []
 ```
 
+A **command ID** is the fixed name of a [command](keys.md#terms), such as
+`session.delete`. The **command ID registry**
+([`commands.rs`](../../../../crates/climon2-core/src/commands.rs)) is the one
+list of them, for this file and for `tui.keys.bindings` in `config.toml`. The
+[keyboard design](../../../tui/keyboard.md#commands-and-default-keys) lists
+each with its name and default keys, and tests hold that list, the monitor's
+commands and both files' readers to the registry.
+
 `bindings` maps a command ID, in quotes, to a key or a list of up to two
 keys, written as in the settings; `[]` means no keys. A single key, such as
 `"links.open" = "Ctrl+L"`, is the same as a list of that one key,
-`["Ctrl+L"]`. The key bindings screen adds or
-changes a command's entry when a key is captured or deleted, and removes it
-when the command is reset. A saved entry replaces the command's keys from the
-settings and defaults, and takes its keys from any other command that had
-them.
+`["Ctrl+L"]`. The key bindings screen adds or changes a command's entry when a
+key is captured or deleted, and removes it when the command is reset, even an
+entry the monitor [ignores](#reading). A saved entry replaces the command's
+keys from the settings and defaults, and takes its keys from any other command
+that had them.
 
-## Versions
+## Compatibility across releases
 
-Both files start at version 1. Later versions only add fields, so a release
-reads a file of any version, ignoring the fields it does not know.
+A file written by any release loads in any other, older or newer, and no
+release damages what another wrote. Both files follow the rules of
+[ADR 0022](../../../adr/0022-config-toml-compatibility.md):
+
+- **A name is never dropped or changed.** A field or a command ID keeps its
+  name, type and meaning in every release. A redesign adds a new one.
+- **One no longer used is retired.** A file may keep it with any value; it is
+  ignored without a notice, and its name is never used again. No field and no
+  command ID has been retired yet.
+- **Allowed values may widen, never narrow.** Defaults are free to change.
+- **What a release does not know is ignored,** and every write keeps it.
+- **`version` never goes down.** Both files start at version 1, and a release
+  reads a file of any version. A write raises a version lower than the
+  release's own and keeps a higher one.
+
+A value that only a newer release knows, such as a third `sessions_drawer`
+state, is out of range to an older one: the field takes its default, with a
+notice, and the value stays in the file until the user changes that choice.
+
+In the saved key bindings file, that means:
+
+- **An entry for a command the release does not have,** because it is unknown
+  or retired, shows no notice and takes no key from any other command. No
+  write removes it, not even a reset of every command.
+- **An entry with a key only a newer release can bind** is ignored with a
+  notice, because the monitor cannot tell it from a typing mistake. It stays
+  in the file until the user changes or resets that command, or resets every
+  command.
 
 ## Reading
 
 The monitor reads both files once, at start-up. A missing file means nothing
 is saved.
 
-- A file that is not valid TOML, or whose `version` is missing or not a whole
-  number of at least 1, counts as missing.
+- A file that cannot be opened, is not valid TOML, or whose `version` is
+  missing or not a whole number of at least 1, counts as missing. It is left as
+  it is until the next save ([writing](#writing)).
 - In the preferences file, a field with the wrong type or a value out of
   range takes its default; the other fields are kept.
-- In the saved key bindings file, an entry is ignored, and its command keeps
-  its keys from the settings or defaults, when it is not a key or a list of up
-  to two keys, holds a key that is not valid or cannot be bound, names
-  `session.take_control`, or shares a key with another saved entry. A saved
-  key that is the current prefix is dropped from its entry.
+- In the saved key bindings file, a known command's entry is ignored, and the
+  command keeps its keys from the settings or defaults, when the entry is not
+  a key or a list of up to two keys, holds a key that is not valid or cannot
+  be bound, names `session.take_control`, or shares a key with another saved
+  entry. A saved key that is the current prefix is dropped from its entry.
 
 Each file with a problem shows one notice toast at start-up, naming the first
 problem: `Monitor preferences: <problem>; using defaults`, or
 `Saved key bindings: <problem>; using defaults for <command>`. The key
 bindings screen shows an ignored entry's command with the source `settings` or
-`default`.
+`default`. Resetting that command removes the entry, and so its notice at the
+next start, even though its keys stay the same.
 
 ## Writing
 
@@ -98,11 +143,23 @@ The monitor writes a file only when a choice changes. A width changed with `+`
 or `-` is saved at each press, and a drag when it ends.
 
 1. It reads the file again.
-2. It changes only the field or command entry that changed, keeping comments,
-   layout and anything it does not know. When the file is missing or counts
-   as missing, it starts a new one with every current value.
-3. It writes a new file that only the user can read, then renames it over the
-   old one.
+2. It changes only the field or command entry that changed, and `version` when
+   it is lower than the release's own. Every other byte stays as it was:
+   comments, layout, line endings and anything the release does not know. An
+   entry that is removed takes any comment on its own line with it. When
+   the file is missing or counts as missing, it starts a new one with every
+   current value. Only where a user has written `bindings` inline or with
+   dotted keys, or a field or an entry as a table, can the write change the
+   layout elsewhere; it still keeps every other value.
+3. It writes a new file that only the user can read, beside the old one.
+4. When the old file counts as missing but is there, it may be another
+   release's, or a mistake the user can repair. The monitor keeps it as a
+   **backup** beside the new file, with its contents and permissions: the
+   file's name with `.1.bak` after it, such as `monitor-preferences.toml.1.bak`,
+   or the next number that is free. A later backup never overwrites an earlier
+   one, and the monitor never reads or removes a backup.
+5. It renames the new file over the old one. When the backup could not be made,
+   the old file is not replaced and the write fails.
 
 So two monitors running on one home keep each other's other choices. A
 running monitor does not pick up a choice another one saves.
@@ -116,10 +173,10 @@ run.
 
 ## Today's monitor
 
-Today's monitor reads and writes the preferences file as this page says,
-and shows its problems and failed writes as notice toasts. The saved key
-bindings file's problem is a notice toast at start-up and also shows on the
-key bindings screen, where a failed write of that file shows too.
+Today's monitor reads and writes both files as this page says. The preferences
+file's problems and failed writes are notice toasts. The saved key bindings
+file's problem is a notice toast at start-up and also shows on the key bindings
+screen, where a failed write of that file shows too.
 
 ## Acceptance
 

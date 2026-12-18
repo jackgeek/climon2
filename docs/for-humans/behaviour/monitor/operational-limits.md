@@ -288,6 +288,9 @@ including later-rejected ones, and their reservations remain until process exit.
 A release without bounded qualified requirements is explicitly unsupported or
 resource-blocked once loaded; it is not assumed to use the default
 reservation.
+The current library needs no worker threads, so a client reserves no worker
+stack ([#1222](https://github.com/jackgeek/climon2/issues/1222)): by default
+5,505,024 bytes, its library's share and its owner's stack.
 Worker and descriptor use is measured and recorded per platform, because a
 release's macOS, Linux and Windows libraries can differ, for example in
 notification descriptors. PERF-01 and these figures are measured and recorded
@@ -301,6 +304,26 @@ not silently raising that ceiling. Greater reservations apply to actual
 stack/descriptor/shared-memory requirements, not permission to exceed a limit.
 Operating-system descriptor/thread limits and headroom independently constrain
 admission. Account partially started instances until cleanup is complete.
+
+The number of local sessions of one release that the default limits admit
+depends on which limit is reached first:
+
+| Limit reached first | Sessions admitted |
+|---|---:|
+| `memory.total_bytes` (576 MiB) | 97 |
+| The operating system's descriptor limit, when it is below 1,240 | (limit - 64 - 12) / 12, rounded down: 79 at 1,024 |
+
+The memory left for sessions is the total less 2 MiB for the monitor's one
+terminal parser and 64 MiB for the release. Descriptors are the limit less `resources.descriptor_headroom`
+and the release's `resources.descriptors_per_load`, at
+`resources.descriptors_per_client` each. Each further release reserves its own
+64 MiB and 12 descriptors. On macOS and Linux the descriptor limit is the
+monitor's soft limit (`ulimit -n`), which the monitor never raises; on Windows
+it is far above what memory admits. Sessions past either limit wait as
+resource-blocked.
+
+Admission reserves nothing for a session's terminal model, so this is what the
+limits admit, not a promise that every model fits beside the reservations.
 
 The total is an enforceable tracked-allocation/reservation budget, **not a hard
 whole-process resident-memory guarantee**. Report total process memory separately,
@@ -492,7 +515,11 @@ escaping take 4,398 bytes; 8,494 bytes is reached when
 feed and tab of a full note. A value over its bound is rejected, never
 clamped or truncated. Annotations travel in their own record, never inside
 Initial metadata, so they add nothing to that record, and every annotations
-record fits the default `payload.metadata_record_bytes` alone. The session
+record fits the default `payload.metadata_record_bytes` alone. The bounds are
+the same for annotations given to `c2 exec`, for those in a
+[hello reply](../../protocol/daemon-client/hello-reply.md#optional-fields),
+which takes at most the same 8,494 bytes for them, and for a change
+([#600](https://github.com/jackgeek/climon2/issues/600)). The session
 daemon and the client library never log annotation values, as they never
 log titles.
 
@@ -735,8 +762,9 @@ What the relay does within these limits:
   connection's buffers (one 16,384-byte read and its largest record), and
   descriptors within the operating system's limit less
   `resources.descriptor_headroom`, the listener and each connection's
-  socket. A stream the relay cannot admit is refused with "relay out of
-  resources", naming what is short; the hub monitor shows its row
+  socket. With one connection open, the default memory total admits 36
+  streams of one release. A stream the relay cannot admit is refused with
+  "relay out of resources", naming what is short; the hub monitor shows its row
   `Awaiting resources` and retries at its own `retry.admission_ms`. The
   relay never waits for room itself, and only open streams consume its
   admission.

@@ -27,9 +27,14 @@ fn command(
     filter: Option<&str>,
 ) -> Result<u32, Error> {
     match work {
-        Work::Exec(start, nested, command) => {
-            exec::run(home, (start, force), nested, command, general, filter)
-        }
+        Work::Exec(start, nested, annotations, command) => exec::run(
+            home,
+            (start, force),
+            nested,
+            (annotations, command),
+            general,
+            filter,
+        ),
         Work::List { json } => crate::list(home, json),
         Work::Handoff(handoff) => handoff.run(home),
     }

@@ -2,9 +2,12 @@
 //! by exec, on Windows by one `CreateProcessW` (#317,
 //! docs/for-humans/windows/lifecycle.md, "Starting the daemon"). The readiness reply is
 //! the same bytes on both.
+use climon2_core::protocol::STARTUP_TIMEOUT;
 use std::{
     fs::File,
     io::{self, Write},
+    process::Command,
+    time::Duration,
 };
 
 pub use native::*;
@@ -17,6 +20,72 @@ use unix as native;
 mod native;
 
 const MAX_MESSAGE: usize = 4096;
+
+/// Test hook: a variable in a starting daemon's environment that gives the
+/// milliseconds it has to become ready, in place of [`STARTUP_TIMEOUT`], and
+/// that it gives its command to start, so that a slow machine cannot fail a
+/// test of something else (#1226).
+#[cfg(feature = "test-hooks")]
+pub const STARTUP_MS: &str = "CLIMON2_DAEMON_STARTUP_MS";
+
+/// Test hook: a variable in a session daemon's environment that gives the
+/// milliseconds a session waits for its first client, in place of the
+/// daemon's five seconds (#1247). Apart from [`STARTUP_MS`], so that a test
+/// of one limit keeps the other long.
+#[cfg(feature = "test-hooks")]
+pub const ATTACH_MS: &str = "CLIMON2_DAEMON_ATTACH_MS";
+
+/// Test hook: a variable in the environment of `c2 kill` that gives the
+/// milliseconds it waits for its client, in place of the CLI's thirty
+/// seconds (#1260).
+#[cfg(feature = "test-hooks")]
+pub const CLI_KILL_MS: &str = "CLIMON2_CLI_KILL_MS";
+
+/// Test hook: a variable in the environment of `c2 kill` that gives the
+/// milliseconds its client waits for the Kill's answer, in place of the
+/// client's ten seconds (#1260). Apart from [`CLI_KILL_MS`], so that a test
+/// of one limit keeps the other long.
+#[cfg(feature = "test-hooks")]
+pub const CLIENT_KILL_MS: &str = "CLIMON2_CLIENT_KILL_MS";
+
+/// How long the daemon `_command` starts has to become ready.
+fn startup_timeout(_command: &Command) -> Duration {
+    #[cfg(feature = "test-hooks")]
+    if let Some((_, value)) = _command.get_envs().find(|(name, _)| *name == STARTUP_MS) {
+        return hooked_timeout(value).unwrap_or(STARTUP_TIMEOUT);
+    }
+    STARTUP_TIMEOUT
+}
+
+/// The time that `value`, what a variable such as [`STARTUP_MS`] holds,
+/// gives when it is a number.
+#[cfg(feature = "test-hooks")]
+pub fn hooked_timeout(value: Option<&std::ffi::OsStr>) -> Option<Duration> {
+    let milliseconds = value?.to_str()?.parse().ok()?;
+    Some(Duration::from_millis(milliseconds))
+}
+
+/// How long `c2 kill` waits for its client: `limit`, unless a test hook
+/// replaces it (`CLI_KILL_MS`).
+pub fn cli_kill(limit: Duration) -> Duration {
+    #[cfg(feature = "test-hooks")]
+    let limit = hooked_limit(CLI_KILL_MS, limit);
+    limit
+}
+
+/// How long the client of `c2 kill` waits for the Kill's answer: `limit`,
+/// unless a test hook replaces it (`CLIENT_KILL_MS`).
+pub fn client_kill(limit: Duration) -> Duration {
+    #[cfg(feature = "test-hooks")]
+    let limit = hooked_limit(CLIENT_KILL_MS, limit);
+    limit
+}
+
+/// The time `variable` gives in this process's environment, or `limit`.
+#[cfg(feature = "test-hooks")]
+fn hooked_limit(variable: &str, limit: Duration) -> Duration {
+    hooked_timeout(std::env::var_os(variable).as_deref()).unwrap_or(limit)
+}
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Readiness {
@@ -95,11 +164,45 @@ fn decode_message(
     Ok(Readiness::Failed { code, message })
 }
 
+#[cfg(all(test, feature = "test-hooks"))]
+mod tests {
+    use super::*;
+
+    /// #1260: a limit of this process gives way to a number in its own
+    /// environment alone. Cargo sets both of these for a test.
+    #[test]
+    fn only_a_number_in_the_environment_replaces_a_limit() {
+        let limit = Duration::from_secs(10);
+        let major: u64 = env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap();
+        assert_eq!(
+            hooked_limit("CARGO_PKG_VERSION_MAJOR", limit),
+            Duration::from_millis(major)
+        );
+        assert_eq!(hooked_limit("CARGO_PKG_NAME", limit), limit);
+        assert_eq!(hooked_limit("CLIMON2_NO_SUCH_VARIABLE", limit), limit);
+    }
+
+    /// #1226: only a number in the daemon's own environment replaces the
+    /// five seconds.
+    #[test]
+    fn only_a_number_replaces_the_startup_timeout() {
+        let mut command = Command::new("climon2-daemon");
+        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
+        command.env("ANOTHER", "1");
+        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
+        command.env(STARTUP_MS, "soon");
+        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
+        command.env(STARTUP_MS, "300000");
+        assert_eq!(startup_timeout(&command), Duration::from_secs(300));
+        command.env_remove(STARTUP_MS);
+        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix {
-    use super::{Readiness, ReadinessWriter};
+    use super::{Readiness, ReadinessWriter, startup_timeout};
     use crate::waiting::{self, Interest, Watch};
-    use climon2_core::protocol::STARTUP_TIMEOUT;
     use std::{
         fs::File,
         io::{self, Read},
@@ -140,7 +243,7 @@ mod unix {
         );
         command.stdin(Stdio::null()).stdout(Stdio::null());
         detach_on_exec(&mut command, descriptor);
-        let started = Instant::now();
+        let deadline = Instant::now() + startup_timeout(&command);
         crate::process::before_fork();
         let child = command.spawn()?;
         drop(writer);
@@ -148,7 +251,7 @@ mod unix {
             pid: child.id(),
             child: Some(child),
             reader,
-            started,
+            deadline,
         })
     }
 
@@ -207,7 +310,7 @@ mod unix {
         /// Present until the daemon is ready or aborted; dropping kills and reaps it.
         child: Option<Child>,
         reader: File,
-        started: Instant,
+        deadline: Instant,
     }
 
     impl PendingDaemon {
@@ -218,7 +321,7 @@ mod unix {
         /// Supply metadata then socket as cleanup paths. Success leaves the
         /// daemon running; every failure kills/reaps it before deleting files.
         pub fn wait_ready(mut self, cleanup: &[&Path]) -> io::Result<Readiness> {
-            let result = read_readiness(&mut self.reader, self.started + STARTUP_TIMEOUT);
+            let result = read_readiness(&mut self.reader, self.deadline);
             if matches!(result, Ok(Readiness::Ready)) {
                 // A ready daemon runs on: dropping its handle neither kills nor reaps it.
                 self.child.take();

@@ -115,7 +115,7 @@ Each of these must be powerless without a credential:
 | Anyone on the network path outside the chosen transport | Read and alter traffic there. |
 | Other OS users, on the serving machine and on a device running an SSH forward | Connect to local ports, and take over a port the web monitor has stopped using. |
 | Hostile pages in the user's browser | Send requests to the web monitor from another site. This includes neighbouring origins: other people's tunnels under the provider's domain, and other local web applications on `localhost`. |
-| A malicious relay | Supply any output, title, session name, note or machine name for its own sessions. |
+| A malicious relay | Supply any output, title, session name or note for its own sessions, and any machine name but `local`, which the monitor [keeps for this machine](behaviour/monitor/links-dialog.md#the-names-a-relay-can-have). |
 
 Everything a session or a relay supplies is untrusted input to the web view.
 
@@ -373,7 +373,8 @@ Decided on
 [Define what the web monitor records and how the user sees and cuts off who is connected](https://github.com/jackgeek/climon2/issues/1132).
 The web monitor writes a [general log](../../GLOSSARY.md#sessions) in the
 climon2 home, as every climon2 process does: only the user can read it, it
-has a size cap, and it is deleted after seven days.
+has a size cap, and once the web monitor has ended it is deleted after seven
+days without a new record.
 
 - The log records each pairing and each wrong pairing code, each revocation
   and expiry, each passkey added or used, and each web view that connects and
@@ -495,7 +496,7 @@ another release, and are untrusted like everything else a session supplies.
 - The web monitor checks every name, note and colour it receives against the
   limits a session daemon applies, before any browser sees it. One that fails
   is shown as not set.
-- A colour reaches the page only as one of fourteen known names. Anything
+- A colour reaches the page only as one of sixteen known names. Anything
   else is no colour.
 - A web view shows a name and a note as plain text wherever they appear. They
   cannot change the order of the text beside them, and an address written in

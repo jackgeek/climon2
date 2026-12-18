@@ -192,9 +192,10 @@ impl KeyBindings {
         false
     }
 
-    /// Moves the highlight `pages` lists' worth.
+    /// Moves the highlight `pages` lists' worth: the rows last drawn, which
+    /// always hold the highlighted one.
     fn page(&mut self, pages: isize) -> bool {
-        let page = isize::try_from(self.page.get().max(1)).unwrap_or(isize::MAX);
+        let page = isize::try_from(self.page.get()).unwrap_or(isize::MAX);
         self.step(page.saturating_mul(pages))
     }
 
@@ -270,15 +271,17 @@ impl KeyBindings {
             return Vec::new();
         }
         let width = u16::try_from(u32::from(area.width) * 4 / 5).unwrap_or(area.width);
-        let room = usize::from(area.height.saturating_sub(3).max(1));
         let inner = usize::from(width.saturating_sub(4));
         let mut lines = vec![self.header(), self.headings(inner)];
         let list = self.list(inner);
-        let visible = room.saturating_sub(5).max(1);
+        // The rows below the top row, less the borders, the header, the
+        // headings and the reason line; the highlighted row at least.
+        let visible = usize::from(area.height.saturating_sub(8)).max(1);
         let at = list
             .iter()
-            .position(|(_, index)| *index == Some(self.highlight));
-        let skip = at.map_or(0, |at| (at + 1).saturating_sub(visible));
+            .take_while(|(_, index)| *index != Some(self.highlight))
+            .count();
+        let skip = (at + 1).saturating_sub(visible);
         let shown: Vec<_> = list.into_iter().skip(skip).take(visible).collect();
         self.page
             .set(shown.iter().filter(|(_, index)| index.is_some()).count());
@@ -446,8 +449,10 @@ impl KeyBindings {
         );
         Clear.render(dialog, buffer);
         let lines = vec![Line::from(question), Line::default(), buttons];
+        // Wrap::default() does not trim a line's leading whitespace, and
+        // none of these lines has any: trimming would change nothing.
         Paragraph::new(lines)
-            .wrap(Wrap { trim: true })
+            .wrap(Wrap::default())
             .block(
                 Block::bordered()
                     .title(title)
@@ -784,7 +789,7 @@ pub(crate) mod tests {
             "Ctrl+W: This key may not reach the web monitor; \
              Alt+Q: May not work on macOS unless Option sends Alt"
         );
-        screen.input(&ESCAPE);
+        assert!(!screen.input(&ESCAPE), "closing changes no key");
         assert!(!screen.is_open());
     }
 
@@ -895,7 +900,7 @@ pub(crate) mod tests {
         });
         assert!(!screen.input(&paste));
         assert!(screen.capturing());
-        screen.input(&ESCAPE);
+        assert!(!screen.input(&ESCAPE), "cancelling changes no key");
         assert!(!screen.capturing() && screen.is_open());
         screen.input(&bytes(ENTER));
         assert!(screen.input(&bytes(b"\x1b[1;3C")));
@@ -973,5 +978,205 @@ pub(crate) mod tests {
         assert!(reason(&screen, 200, 40).starts_with("Could not save key bindings: "));
         let palette = Command::by_id("palette").unwrap();
         assert_eq!(screen.keymap().keys(palette).len(), 1);
+    }
+
+    /// SET-08 (#975): `R` on a command whose entry is ignored, its keys the
+    /// defaults already, removes the entry, and so does `Shift+R`; neither
+    /// has anything to say, and the next start has no problem to show.
+    #[test]
+    fn set08_an_ignored_entry_can_be_reset() {
+        let one: &[&[u8]] = &[b"r"];
+        let all: &[&[u8]] = &[b"R", b"\t", ENTER];
+        for resetting in [one, all] {
+            let home = home();
+            fs_write(
+                &home.layout,
+                "version = 1\n[bindings]\npalette = \"F13\"\n\"some.later\" = \"F13\"\n",
+            );
+            let mut screen = closed(&home.layout);
+            screen.open();
+            assert!(reason(&screen, 200, 40).starts_with("Saved key bindings: palette: "));
+            for key in resetting {
+                screen.input(&bytes(key));
+            }
+            assert_eq!(reason(&screen, 200, 40), "");
+            assert_eq!(
+                std::fs::read_to_string(home.layout.keybindings()).unwrap(),
+                "version = 1\n[bindings]\n\"some.later\" = \"F13\"\n"
+            );
+            let mut again = closed(&home.layout);
+            again.open();
+            assert_eq!(reason(&again, 200, 40), "");
+        }
+    }
+
+    /// KEY-08: moving the highlight and keys the list does not use change
+    /// no key; the highlight stops at the last command.
+    #[test]
+    fn key_08_moving_changes_no_key_and_stops_at_the_last_command() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        assert!(!screen.input(&DOWN));
+        assert!(!screen.input(&bytes(b"x")));
+        let all = commands();
+        for _ in 0..all.len() + 2 {
+            screen.input(&DOWN);
+        }
+        assert_eq!(screen.highlighted(), all[all.len() - 1]);
+        let lines = drawn(&screen, 100, 40);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains(all[all.len() - 1].name())),
+            "{lines:#?}"
+        );
+    }
+
+    /// KEY-08: on a short host the list shows the highlighted row, and the
+    /// screen draws nothing below the area it is given.
+    #[test]
+    fn key_08_a_short_host_shows_the_highlighted_row_within_its_area() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        highlight(&mut screen, "exit");
+        let lines = drawn(&screen, 100, 8);
+        let rows: Vec<&String> = lines.iter().filter(|line| line.contains("│ ")).collect();
+        assert!(
+            rows.iter().any(|line| line.contains("Exit the monitor")),
+            "{lines:#?}"
+        );
+        // PageUp moves by the one row shown.
+        screen.input(&Routed::Key(HostKey::Bytes(b"\x1b[5~".to_vec())));
+        assert_eq!(screen.highlighted(), before("exit"));
+        let area = Rect::new(0, 1, 100, 4);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 10));
+        screen.render(area, &mut buffer);
+        let blank = |y| (0..100).all(|x| buffer[(x, y)].symbol() == " ");
+        assert!(!blank(4), "the box's last row is the area's");
+        assert!((5..10).all(blank), "nothing below the area");
+    }
+
+    /// The command before `id` in the screen's order.
+    fn before(id: &str) -> Command {
+        let all = commands();
+        let at = all.iter().position(|each| each.id() == id).unwrap();
+        all[at - 1]
+    }
+
+    /// KEY-08: a row's keys are cut only when they are wider than their
+    /// column, and then shown in full on the reason line.
+    #[test]
+    fn key_08_keys_are_shown_in_full_only_when_cut() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        highlight(&mut screen, "attention.jump");
+        // 94 columns: Direct and Prefixed are 13 cells each, as wide as
+        // `Ctrl+5 then J`.
+        assert_eq!(reason(&screen, 94, 40), "");
+        // 93 columns: Direct is 12 cells, Prefixed still 13.
+        assert_eq!(
+            reason(&screen, 93, 40),
+            "Direct: Ctrl+5 then J  Prefixed: Ctrl+5 then J"
+        );
+    }
+
+    /// KEY-08: in a confirmation Shift+Tab moves the focus from Cancel to
+    /// the confirming button; the question sits a cell in from the border.
+    #[test]
+    fn key_08_shift_tab_moves_the_focus_to_confirm() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        screen.input(&bytes(DELETE));
+        screen.input(&bytes(b"R"));
+        let lines = drawn(&screen, 100, 40);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("│ Reset every command")),
+            "{lines:#?}"
+        );
+        screen.input(&bytes(b"\x1b[Z"));
+        assert!(screen.input(&bytes(ENTER)), "Reset all had the focus");
+        let palette = Command::by_id("palette").unwrap();
+        assert_eq!(screen.keymap().keys(palette).len(), 2);
+    }
+
+    /// SET-08: a failed save's message is not replaced by the captured
+    /// key's notes.
+    #[test]
+    fn set08_a_failed_save_outranks_a_captured_keys_notes() {
+        let home = home();
+        let gone = HomeLayout::at(&home.layout.root().join("gone")).unwrap();
+        let mut screen = closed(&gone);
+        screen.open();
+        highlight(&mut screen, "attention.jump");
+        screen.input(&bytes(ENTER));
+        // Ctrl+U, which a legacy host sends as it sends Ctrl+Shift+U.
+        assert!(screen.input(&bytes(b"\x15")));
+        assert!(reason(&screen, 200, 40).starts_with("Could not save key bindings: "));
+    }
+
+    /// The text drawn in `rect` of `buffer`, row by row.
+    fn within(buffer: &Buffer, rect: Rect) -> Vec<String> {
+        (rect.top()..rect.bottom())
+            .map(|y| {
+                (rect.left()..rect.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// KEY-09 and #859: while capturing, the screen says where it drew
+    /// the prompt, its one row, for a toast to keep clear of; with a
+    /// confirmation open, where the dialog is.
+    #[test]
+    fn key_09_the_screen_says_where_the_prompt_and_a_confirmation_are() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        highlight(&mut screen, "attention.jump");
+        screen.input(&bytes(ENTER));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+        let drawn = screen.render(Rect::new(0, 1, 100, 39), &mut buffer);
+        let [prompt] = drawn[..] else {
+            panic!("{drawn:?}")
+        };
+        let rows = within(&buffer, prompt);
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert!(rows[0].contains("Press a key for Jump"), "{rows:#?}");
+        screen.input(&bytes(b"\x19"));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+        let drawn = screen.render(Rect::new(0, 1, 100, 39), &mut buffer);
+        let [dialog] = drawn[..] else {
+            panic!("{drawn:?}")
+        };
+        let rows = within(&buffer, dialog);
+        assert!(rows[0].starts_with("┌ Replace key "), "{rows:#?}");
+        assert!(rows[rows.len() - 1].starts_with('└'), "{rows:#?}");
+    }
+
+    /// KEY-08: on a host too narrow for a confirmation's text, the dialog
+    /// is still drawn, within the host.
+    #[test]
+    fn key_08_a_confirmation_on_a_narrow_host_still_draws() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        screen.input(&bytes(DELETE));
+        screen.input(&bytes(b"R"));
+        let area = Rect::new(0, 1, 8, 11);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 12));
+        let drawn = screen.render(area, &mut buffer);
+        let [dialog] = drawn[..] else {
+            panic!("{drawn:?}")
+        };
+        assert_eq!(dialog.intersection(area), dialog);
+        let rows = within(&buffer, dialog);
+        assert!(rows[0].starts_with('┌'), "{rows:#?}");
     }
 }

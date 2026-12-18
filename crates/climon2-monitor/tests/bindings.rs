@@ -4,9 +4,10 @@
 //! saved key bindings file"; docs/for-humans/behaviour/monitor/keys.md,
 //! "Key bindings screen").
 use climon2_core::{
+    commands,
     config::tui::KeySettings,
     keys::{ControlKey, TakeControlKey},
-    layout::HomeLayout,
+    layout::{HomeLayout, KEYBINDINGS},
 };
 use climon2_monitor::command::{
     Bindings, Command, Group, Key, Mark, Refusal, Source, Taken, marks,
@@ -236,6 +237,22 @@ fn set08_a_broken_file_counts_as_missing() {
     }
 }
 
+/// SET-08: a file with a version and no `bindings` changes no key and is no
+/// mistake; a captured key adds the table and leaves the rest as it was.
+#[test]
+fn set08_a_file_without_bindings_changes_no_key() {
+    let home = home();
+    home.write("version = 1\nlater = \"kept\"\n");
+    let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+    assert_eq!(notice, None);
+    assert_eq!(shown(&bindings, "exit"), keys(&["X"], Source::Default));
+    bindings.bind(command("exit"), key("Q")).unwrap();
+    assert_eq!(
+        home.text(),
+        "version = 1\nlater = \"kept\"\n\n[bindings]\nexit = [\"X\", \"Q\"]\n"
+    );
+}
+
 /// KEY-08 and SET-08: a captured key, a deleted key and a reset are saved
 /// at once and survive a restart; a reset removes the entry; comments,
 /// layout and unknown entries survive; the file is user-only.
@@ -284,7 +301,7 @@ fn key_08_changes_are_saved_and_survive_a_restart() {
     );
     assert_eq!(
         home.text(),
-        "# mine\nversion = 1\nlater = \"kept\"\n\n[bindings]\n\"some.later\" = [\"Q\"]\n\
+        "# mine\nversion = 1\nlater = \"kept\"\n\n[bindings]\n# copy\n\"some.later\" = [\"Q\"]\n\
          palette = [\"Ctrl+P\"]\n"
     );
     let restarted = home.load();
@@ -299,7 +316,7 @@ fn key_08_changes_are_saved_and_survive_a_restart() {
     );
     assert_eq!(
         home.text(),
-        "# mine\nversion = 1\nlater = \"kept\"\n\n[bindings]\n\"some.later\" = [\"Q\"]\n"
+        "# mine\nversion = 1\nlater = \"kept\"\n\n[bindings]\n# copy\n\"some.later\" = [\"Q\"]\n"
     );
 }
 
@@ -366,6 +383,20 @@ fn key_09_a_replaced_key_leaves_the_command_that_had_it() {
     assert!(unwritable.bind(command("exit"), key("Ctrl+U")).is_err());
     let exit = unwritable.keymap().keys(command("exit"));
     assert_eq!(exit.len(), 2, "{exit:?}");
+}
+
+/// KEY-09: binding a key that no other command holds leaves every other
+/// entry in the file byte for byte, one in the same scope included.
+#[test]
+fn key_09_a_free_key_leaves_the_other_entries_as_written() {
+    let home = home();
+    home.write("version = 1\n[bindings]\nexit = 'Ctrl+O'\n");
+    let mut bindings = home.load();
+    bindings.bind(command("palette"), key("Ctrl+K")).unwrap();
+    assert_eq!(
+        home.text(),
+        "version = 1\n[bindings]\nexit = 'Ctrl+O'\npalette = [\"Ctrl+P\", \"Ctrl+K\"]\n"
+    );
 }
 
 /// KEY-09: the prefix, unbindable keys, `Ctrl+Alt` with a letter,
@@ -441,6 +472,7 @@ fn key_08_keys_that_may_not_work_everywhere_are_marked() {
         ("Alt+Shift+X", &[Mark::Alt]),
         ("Ctrl+P", &[]),
         ("Alt+Down", &[]),
+        ("Ctrl+Up", &[]),
         ("Ctrl+5", &[]),
         ("Q", &[]),
     ] {
@@ -476,4 +508,276 @@ fn key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog() {
     ] {
         assert_eq!(command(id).group(), group, "{id}");
     }
+}
+
+/// A later release's file: a higher version, fields and a table this
+/// release does not know, an entry for a command it does not know, which
+/// names a key of one it does, and an entry with a key it cannot bind.
+/// `<exit>` and `<copy>` are the lines of those two commands, and `<new>`
+/// is where a write adds an entry.
+const LATER: &str = "# Mine.\nversion = 9 # nine\n\ttips.seen = [ 'x',\n  'y' ]\ntips.next = 1\n\n\
+     [bindings] # keys\n# theirs\n'some.later' = [ 'Ctrl+Y',  \"F13\" ] # later\n\
+     <exit># mine\n<copy><new>\n\
+     [later]\nexit = 'another'\nz.b = 1\na = 2\nz.a = 1\n";
+
+/// `text` with LF or CRLF endings, with and without a byte order mark and
+/// a final newline.
+fn shapes(text: &str) -> Vec<String> {
+    let mut shapes = Vec::new();
+    for ending in ["\n", "\r\n"] {
+        for mark in ["", "\u{feff}"] {
+            let whole = format!("{mark}{}", text.replace('\n', ending));
+            shapes.push(whole.trim_end().to_owned());
+            shapes.push(whole);
+        }
+    }
+    shapes
+}
+
+/// An entry whose first key this release cannot bind.
+const EXIT: &str = "exit   =   [ \"Ctrl+F1\", 'Q' ]\t# a later key\n";
+const COPY: &str = "\"clipboard.copy\"   =   'Ctrl+Y' # copy\n";
+
+/// [`LATER`] in every shape, with these lines in it.
+fn later([exit, copy, new]: [&str; 3]) -> Vec<String> {
+    let text = LATER.replace("<exit>", exit).replace("<copy>", copy);
+    shapes(&text.replace("<new>", new))
+}
+
+/// One change the key bindings screen makes.
+type Change = fn(&mut Bindings) -> std::io::Result<()>;
+
+/// SET-07 and SET-08 (#975): a later release's file loads with one notice,
+/// for the key this release cannot bind, and its unknown command takes no
+/// key away; its version, unknown fields, unknown command and unbindable
+/// entry survive every write of another command, byte for byte outside the
+/// entry that changed.
+#[test]
+fn set07_a_later_releases_file_survives_a_write_byte_for_byte() {
+    let changes: [(Change, [&str; 3]); 3] = [
+        (
+            |bindings| bindings.bind(command("clipboard.copy"), key("Ctrl+U")),
+            [
+                EXIT,
+                "\"clipboard.copy\"   =   [\"Ctrl+Y\", \"Ctrl+U\"] # copy\n",
+                "",
+            ],
+        ),
+        (
+            |bindings| bindings.remove(command("palette")),
+            [EXIT, COPY, "palette = [\"Ctrl+P\"]\n"],
+        ),
+        (
+            |bindings| bindings.reset(command("clipboard.copy")),
+            [EXIT, "", ""],
+        ),
+    ];
+    for (change, after) in changes {
+        for (text, wanted) in later([EXIT, COPY, ""]).iter().zip(later(after)) {
+            let home = home();
+            home.write(text);
+            let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+            assert_eq!(
+                notice.as_deref(),
+                Some(
+                    "Saved key bindings: exit: invalid key string \"Ctrl+F1\"; \
+                     using defaults for exit"
+                )
+            );
+            assert_eq!(shown(&bindings, "exit"), keys(&["X"], Source::Default));
+            assert_eq!(
+                shown(&bindings, "clipboard.copy"),
+                keys(&["Ctrl+Y"], Source::Saved)
+            );
+            change(&mut bindings).unwrap();
+            assert_eq!(home.text(), wanted);
+        }
+    }
+}
+
+/// SET-08 (#975): resetting a command removes its entry even when this
+/// release ignores it and the command has its default keys already, and
+/// resetting every command removes the ignored entries of every command
+/// this release knows; each keeps every other byte, an unknown command's
+/// entry included, and the next start has no notice.
+#[test]
+fn set08_a_reset_removes_an_ignored_entry() {
+    let resets: [(Change, [&str; 3]); 2] = [
+        (|bindings| bindings.reset(command("exit")), ["", COPY, ""]),
+        (Bindings::reset_all, ["", "", ""]),
+    ];
+    for (reset, after) in resets {
+        for (text, wanted) in later([EXIT, COPY, ""]).iter().zip(later(after)) {
+            let home = home();
+            home.write(text);
+            let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+            assert!(notice.is_some());
+            reset(&mut bindings).unwrap();
+            assert_eq!(home.text(), wanted);
+            assert_eq!(shown(&home.load(), "exit"), keys(&["X"], Source::Default));
+        }
+    }
+    // Every entry that is ignored can be reset: take control's, and both of
+    // two that share a key.
+    let home = home();
+    home.write(
+        "version = 1\n[bindings]\n\"session.take_control\" = \"U\"\nexit = \"Q\"\n\
+         palette = \"Q\"\n",
+    );
+    let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+    assert!(notice.is_some());
+    bindings.reset(command("session.take_control")).unwrap();
+    bindings.reset(command("exit")).unwrap();
+    assert_eq!(home.text(), "version = 1\n[bindings]\npalette = \"Q\"\n");
+    assert_eq!(shown(&home.load(), "palette"), keys(&["Q"], Source::Saved));
+    bindings.reset_all().unwrap();
+    assert_eq!(home.text(), "version = 1\n[bindings]\n");
+}
+
+/// SET-08 (#975): an entry for a command this release does not know, or
+/// has retired, is ignored whatever it holds: no notice, and it takes no
+/// key from a command this release does know.
+#[test]
+fn set08_an_unknown_or_retired_commands_entry_is_ignored() {
+    let retired = commands::retired().iter().map(|retired| retired.id);
+    for id in ["some.later"].into_iter().chain(retired) {
+        for value in [
+            "\"X\"",
+            "[\"X\", \"P\", \"F13\"]",
+            "3",
+            "{ keys = [\"X\"] }",
+        ] {
+            let home = home();
+            home.write(&format!("version = 1\n[bindings]\n\"{id}\" = {value}\n"));
+            let bindings = home.load();
+            assert_eq!(
+                bindings.keymap(),
+                self::home().load().keymap(),
+                "{id} = {value}"
+            );
+        }
+    }
+}
+
+/// The names in the climon2 home beside the saved key bindings file,
+/// sorted.
+fn beside(home: &Home) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(home.layout.root())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != KEYBINDINGS)
+        .collect();
+    names.sort();
+    names
+}
+
+/// SET-08 (#975): a file that counts as missing is kept as a backup before
+/// a save replaces it, and a later backup never overwrites an earlier one.
+/// Starting the monitor makes none.
+#[test]
+fn set08_a_file_that_counts_as_missing_is_kept_as_a_backup() {
+    let home = home();
+    let broken: [&[u8]; 3] = [
+        b"version = ",
+        b"[bindings]\nexit = \"Q\"\n",
+        b"version = 1\n\xff",
+    ];
+    for bytes in broken {
+        fs::write(home.layout.keybindings(), bytes).unwrap();
+        let backups = beside(&home);
+        let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+        assert!(notice.is_some());
+        assert_eq!(beside(&home), backups);
+        bindings.bind(command("exit"), key("Ctrl+U")).unwrap();
+        bindings.remove(command("exit")).unwrap();
+        assert_eq!(shown(&home.load(), "exit"), keys(&["X"], Source::Saved));
+    }
+    let names = [1, 2, 3].map(|number| format!("{KEYBINDINGS}.{number}.bak"));
+    assert_eq!(beside(&home), names);
+    for (name, bytes) in names.iter().zip(broken) {
+        assert_eq!(fs::read(home.layout.root().join(name)).unwrap(), bytes);
+    }
+}
+
+/// SET-08 (#975): a file this user cannot open is kept too. A user who can
+/// open every file, as root can, proves nothing here.
+#[cfg(unix)]
+#[test]
+fn set08_a_file_that_cannot_be_opened_is_kept_as_a_backup() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = home();
+    let theirs = "version = 9\n[bindings]\nexit = \"Q\"\n";
+    home.write(theirs);
+    let file = home.layout.keybindings();
+    let allow = |path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    allow(&file, 0o000);
+    if fs::read(&file).is_ok() {
+        return;
+    }
+    let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+    let notice = notice.unwrap();
+    assert!(
+        notice.starts_with("Saved key bindings: cannot read keybindings.toml: "),
+        "{notice}"
+    );
+    bindings.remove(command("exit")).unwrap();
+    assert_eq!(shown(&home.load(), "exit"), keys(&[], Source::Saved));
+    assert_eq!(beside(&home), [format!("{KEYBINDINGS}.1.bak")]);
+    let backup = home.layout.root().join(format!("{KEYBINDINGS}.1.bak"));
+    allow(&backup, 0o600);
+    assert_eq!(fs::read_to_string(backup).unwrap(), theirs);
+}
+
+/// SET-08 (#975): what cannot be kept as a backup is not replaced, and the
+/// save fails, the change holding for the run. No folder can be linked.
+#[test]
+fn set08_without_a_backup_the_file_is_not_replaced() {
+    let home = home();
+    fs::create_dir(home.layout.keybindings()).unwrap();
+    let (mut bindings, _) = home.load_with("Ctrl+]", &[]);
+    let error = bindings.remove(command("exit")).unwrap_err().to_string();
+    let why = "cannot keep a backup of keybindings.toml: ";
+    assert!(error.starts_with(why), "{error}");
+    assert_eq!(shown(&bindings, "exit"), keys(&[], Source::Saved));
+    assert!(home.layout.keybindings().is_dir());
+    assert_eq!(beside(&home), Vec::<String>::new());
+}
+
+/// SET-07: a file whose `bindings` or entry is not written as the monitor
+/// writes it, as only a hand can, is still changed, every value it holds
+/// kept.
+#[test]
+fn set07_entries_written_another_way_are_still_changed() {
+    for (before, after) in [
+        (
+            "version = 2\nbindings = { later = 3, exit = 'Q' } # mine\n",
+            "version = 2\nbindings = { later = 3, exit = [\"Q\", \"U\"] } # mine\n",
+        ),
+        (
+            "version = 2\nbindings = { later = 3 } # mine\n",
+            "version = 2\nbindings = { later = 3 , exit = [\"X\", \"U\"] } # mine\n",
+        ),
+        (
+            "version = 2\nbindings.later = 3\n",
+            "version = 2\nbindings.later = 3\nbindings.exit = [\"X\", \"U\"]\n",
+        ),
+        (
+            "version = 2\n[bindings.exit]\nkeys = 'Q'\n[bindings.later]\nx = 1\n",
+            "version = 2\n\n[bindings]\nexit = [\"X\", \"U\"]\n[bindings.later]\nx = 1\n",
+        ),
+        (
+            "version = 2\nbindings = 3\nlater = 1\n",
+            "version = 2\nlater = 1\n\n[bindings]\nexit = [\"X\", \"U\"]\n",
+        ),
+    ] {
+        let home = home();
+        home.write(before);
+        let (mut bindings, _) = home.load_with("Ctrl+]", &[]);
+        bindings.bind(command("exit"), key("U")).unwrap();
+        assert_eq!(home.text(), after);
+    }
+    let home = home();
+    home.write("version = 2\nbindings = { exit = 'Q', later = 3 }\n");
+    home.load().reset(command("exit")).unwrap();
+    assert_eq!(home.text(), "version = 2\nbindings = { later = 3 }\n");
 }

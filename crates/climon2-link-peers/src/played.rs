@@ -141,12 +141,12 @@ pub fn annotated() -> Vec<Annotating> {
     };
     let note = [b"line\n\t".repeat(2), vec![b'n'; 4_096 - 12]].concat();
     vec![
-        case(14, text(1, ANNOTATED_NAME.as_bytes()), text(1, &note)),
+        case(16, text(1, ANNOTATED_NAME.as_bytes()), text(1, &note)),
         case(1, text(1, "n".repeat(65).as_bytes()), absent()),
         case(1, absent(), text(1, &[b'n'; 4_097])),
         case(1, text(1, b"\x1b]2;PWNED-NAME\x07"), absent()),
         case(1, absent(), text(1, b"note\x1b[2J\rPWNED")),
-        case(15, absent(), absent()),
+        case(17, absent(), absent()),
         case(1, text(1, b""), absent()),
         case(1, text(1, b"bad \xff\xfe"), absent()),
         Annotating {

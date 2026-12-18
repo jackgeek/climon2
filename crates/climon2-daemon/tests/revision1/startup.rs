@@ -229,6 +229,7 @@ fn a_hello_at_the_frozen_limit_is_answered() {
 #[cfg(feature = "test-hooks")]
 #[test]
 fn runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata() {
+    use climon2_core::enclosing::{SessionTerminal, TERMINAL_VARIABLE};
     use std::{
         collections::BTreeMap,
         ffi::OsString,
@@ -279,10 +280,14 @@ fn runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata() {
             ]
         );
         assert_eq!(fields[6], b"ENVIRONMENT");
-        let environment: BTreeMap<_, _> = fields[7..]
+        let mut environment: BTreeMap<_, _> = fields[7..]
             .chunks_exact(2)
             .map(|pair| (pair[0].clone(), pair[1].clone()))
             .collect();
+        // The one variable the daemon adds: the terminal it made (#681).
+        let terminal = environment.remove(TERMINAL_VARIABLE.as_bytes()).unwrap();
+        let terminal: SessionTerminal = str::from_utf8(&terminal).unwrap().parse().unwrap();
+        assert_eq!(terminal.daemon_pid, session.pid);
         assert_eq!(
             environment.get(b"SHELL".as_slice()),
             shell
@@ -303,6 +308,7 @@ fn runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata() {
             })
             .collect();
         expected.remove(b"SHELL".as_slice());
+        expected.remove(TERMINAL_VARIABLE.as_bytes());
         expected.insert(b"DAEMON_FIXTURE_MODE".to_vec(), b"literal".to_vec());
         expected.insert(
             b"DAEMON_REPORT".to_vec(),
@@ -310,6 +316,9 @@ fn runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata() {
         );
         expected.insert(b"SECRET_ENVIRONMENT".to_vec(), b"private-\xfe".to_vec());
         expected.insert(b"CLIMON2_LOG".to_vec(), b"trace".to_vec());
+        for (name, limit) in climon2_test_term::give_up::session_limits() {
+            expected.insert(name.into(), limit.into());
+        }
         if let Some(shell) = &shell {
             expected.insert(b"SHELL".to_vec(), shell.as_os_str().as_bytes().to_vec());
         }

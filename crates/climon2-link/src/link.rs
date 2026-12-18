@@ -5,7 +5,7 @@
 
 use crate::backlog::Backlog;
 use crate::keys::{KEY_SIZE, PublicKey, StaticKey};
-use crate::liveness::Liveness;
+use crate::liveness::{Lapse, Liveness};
 use crate::noise::{self, INITIATION_SIZE, Initiator, REPLY_SIZE, Transport};
 use crate::opening::{Opening, Transcript};
 use crate::record::{
@@ -124,6 +124,8 @@ struct Conversation<Ours: Voice, Theirs> {
     backlog: Backlog,
     /// When this end last sent a unit and last heard one.
     liveness: Liveness,
+    /// The link's silences that were too long, not yet taken by the caller.
+    lapses: Vec<Lapse>,
     /// The session streams the other end has broken a rule of, not yet
     /// taken by the caller.
     violations: Vec<u32>,
@@ -141,6 +143,7 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
             inbox: Vec::new(),
             backlog: Backlog::default(),
             liveness: Liveness::new(),
+            lapses: Vec::new(),
             violations: Vec::new(),
         };
         if matches!(conversation.role, Role::Hub) {
@@ -200,6 +203,17 @@ impl<Ours: Reason + Voice, Theirs: Reason> Conversation<Ours, Theirs> {
     /// 0 has still to send, or at once, sending nothing, when the link is
     /// lost to silence.
     fn step(&mut self, now: Time, input: Input<'_>) -> Output {
+        let before = self.established().then_some(self.liveness);
+        let output = self.advance(now, input);
+        if let Some(before) = before {
+            let lapses = before.lapses(self.liveness, now, self.over());
+            self.lapses.extend(lapses);
+        }
+        output
+    }
+
+    /// Takes the step's input and gives its output.
+    fn advance(&mut self, now: Time, input: Input<'_>) -> Output {
         self.take(now, input);
         if self.silent(now) {
             return silent_close();
@@ -716,6 +730,13 @@ impl HubRun {
         }
     }
 
+    pub(crate) fn lapses(&mut self) -> Vec<Lapse> {
+        match &mut self.stage {
+            HubStage::Talking(conversation) => std::mem::take(&mut conversation.lapses),
+            _ => Vec::new(),
+        }
+    }
+
     pub(crate) fn violate(&mut self, stream: u32) {
         if let HubStage::Talking(conversation) = &mut self.stage {
             conversation.violated(stream);
@@ -958,6 +979,13 @@ impl RelayRun {
     pub(crate) fn violations(&mut self) -> Vec<u32> {
         match &mut self.stage {
             RelayStage::Talking(conversation) => std::mem::take(&mut conversation.violations),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn lapses(&mut self) -> Vec<Lapse> {
+        match &mut self.stage {
+            RelayStage::Talking(conversation) => std::mem::take(&mut conversation.lapses),
             _ => Vec::new(),
         }
     }

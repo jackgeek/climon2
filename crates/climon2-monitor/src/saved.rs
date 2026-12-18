@@ -1,8 +1,20 @@
-//! How the monitor writes a file it saves in a climon2 home
-//! (docs/for-humans/behaviour/monitor/saved-files.md, "Writing"): the
-//! preferences file and the saved key bindings file (#849, #853). A new
-//! file that only the user can read is written beside it, then renamed
-//! over it, so it is never seen half written.
+//! How the monitor reads and writes a file it saves in a climon2 home
+//! (docs/for-humans/behaviour/monitor/saved-files.md, "Reading" and
+//! "Writing"): the preferences file and the saved key bindings file (#849,
+//! #853). The rules both files share are here once (#974):
+//!
+//! - **What counts as missing.** A file that cannot be opened, is not TOML
+//!   or has no whole-number `version` of at least 1 ([`read`]).
+//! - **Nothing is lost.** A file that counts as missing but is there may be
+//!   another release's. Before a new one replaces it, it is kept beside it
+//!   as `<name>.1.bak`, or the next number nothing has yet; when it cannot
+//!   be kept it is not replaced ([`save`]).
+//! - **`version` never goes down.** A write leaves a version higher than
+//!   this release's as it is ([`save`]).
+//! - **Whole files only.** A new file that only the user can read is
+//!   written beside the old one, then renamed over it, so it is never seen
+//!   half written ([`replace`]).
+use climon2_core::config::edit;
 use climon2_platform::{private, process};
 use std::{
     ffi::{OsStr, OsString},
@@ -10,26 +22,162 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+use toml_edit::{DocumentMut, Item};
+
+const VERSION: &str = "version";
+
+/// A saved file that can be used: TOML with a valid `version`.
+#[derive(Debug)]
+pub struct Saved {
+    /// The file's text, which a change edits.
+    pub text: String,
+    /// The text as TOML, to read values from. It is not for writing back:
+    /// printed, it does not keep every byte (#965).
+    pub document: DocumentMut,
+    version: i64,
+}
+
+/// The saved file at `path`; `None` when there is none, or why it counts
+/// as missing.
+pub fn read(path: &Path) -> Result<Option<Saved>, String> {
+    match fs::read(path) {
+        Ok(bytes) => parsed(bytes).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read {}: {error}", name(path))),
+    }
+}
+
+fn parsed(bytes: Vec<u8>) -> Result<Saved, String> {
+    let text = String::from_utf8(bytes).map_err(|_| "not TOML: invalid UTF-8".to_owned())?;
+    let document = text
+        .parse::<DocumentMut>()
+        .map_err(|error| format!("not TOML: {}", error.message().trim_end()))?;
+    let version = document.get(VERSION).and_then(Item::as_integer);
+    let version = version
+        .filter(|version| *version >= 1)
+        .ok_or("version is missing or not a whole number of at least 1")?;
+    Ok(Saved {
+        text,
+        document,
+        version,
+    })
+}
+
+/// Saves one change to the file at `path`, which is read again first.
+/// `change` makes it to the text of a file that can be used, whose version
+/// is raised to `version` if it is lower. Without such a file a new one is
+/// made: `version`, then what `fresh` gives; a file that is there but
+/// counts as missing is kept as a backup first. A failed save leaves the
+/// file as it was.
+pub fn save(
+    path: &Path,
+    version: i64,
+    change: impl FnOnce(&str) -> Option<String>,
+    fresh: impl FnOnce() -> String,
+) -> io::Result<()> {
+    let new = || format!("{VERSION} = {version}\n{}", fresh());
+    match read(path) {
+        Ok(Some(saved)) => {
+            let text = saved.raised(version).and_then(|text| change(&text));
+            let text = text.ok_or_else(|| {
+                io::Error::other(format!("{} cannot be changed in place", name(path)))
+            })?;
+            replace(path, text.as_bytes())
+        }
+        Ok(None) => replace(path, new().as_bytes()),
+        Err(_) => replace_keeping(path, new().as_bytes(), |from, to| fs::hard_link(from, to)),
+    }
+}
+
+impl Saved {
+    /// The text with at least `version`.
+    fn raised(self, version: i64) -> Option<String> {
+        if self.version < version {
+            edit::put(&self.text, &[VERSION], &version.to_string())
+        } else {
+            Some(self.text)
+        }
+    }
+}
 
 /// Replaces the file at `path` with `bytes`: written to a private temporary
 /// file beside it, then renamed over it. What interrupted saves left there
 /// is removed first, and a failed save removes what it wrote.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    staged(path, bytes, |temporary| fs::rename(temporary, path))
+}
+
+/// As [`replace`], with the file at `path` kept as a backup first: `link`
+/// gives it a second name, which needs no leave to read it, keeps `path`
+/// there throughout, and must fail when anything has that name.
+fn replace_keeping(
+    path: &Path,
+    bytes: &[u8],
+    link: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    staged(path, bytes, |temporary| {
+        let backup = keep(path, link)?;
+        fs::rename(temporary, path).inspect_err(|_| {
+            // The file was not replaced, so it needs no second name.
+            let _ = fs::remove_file(&backup);
+        })?;
+        tracing::info!(backup = %name(&backup), "unusable saved file kept as a backup");
+        Ok(())
+    })
+}
+
+/// Keeps the file at `path` as `<name>.<number>.bak` beside it, with the
+/// first number nothing there has: the backup's path.
+fn keep(path: &Path, link: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<PathBuf> {
+    let mut number = 0_u64;
+    loop {
+        number += 1;
+        let backup = beside(path, &format!("{number}.bak"));
+        match link(path, &backup) {
+            Ok(()) => return Ok(backup),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                let why = format!("cannot keep a backup of {}: {error}", name(path));
+                return Err(io::Error::new(error.kind(), why));
+            }
+        }
+    }
+}
+
+/// Writes `bytes` to this process's private temporary file beside `path`
+/// and has `publish` put it at `path`. What interrupted saves left there is
+/// removed first, and a failure removes the temporary file.
+fn staged(
+    path: &Path,
+    bytes: &[u8],
+    publish: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     remove_leftovers(path);
     let temporary = temporary(path);
-    let saved = write_private(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
+    let saved = write_private(&temporary, bytes).and_then(|()| publish(&temporary));
     if saved.is_err() {
         let _ = fs::remove_file(&temporary);
     }
     saved
 }
 
+/// The file name of `path`, as a message names it.
+fn name(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// `path` with `.` and `suffix` after its name.
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(path);
+    name.push(format!(".{suffix}"));
+    PathBuf::from(name)
+}
+
 /// This process's temporary file for `path`, so two monitors saving in one
 /// home never write the same one.
 fn temporary(path: &Path) -> PathBuf {
-    let mut name = OsString::from(path);
-    name.push(format!(".{}.tmp", std::process::id()));
-    PathBuf::from(name)
+    beside(path, &format!("{}.tmp", std::process::id()))
 }
 
 /// Removes the temporary files that saves interrupted before their rename
@@ -75,4 +223,88 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = private::create_private_file(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAME: &str = "saved.toml";
+
+    /// A folder whose `saved.toml` holds `text`.
+    fn holding(text: &str) -> (tempfile::TempDir, PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(NAME);
+        fs::write(&path, text).unwrap();
+        (folder, path)
+    }
+
+    /// Every name in `folder`, sorted.
+    fn names(folder: &tempfile::TempDir) -> Vec<String> {
+        let entries = fs::read_dir(folder.path()).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// SET-07: a write raises a lower version to the one given, and never
+    /// lowers a higher one, even one written another way; the same version
+    /// written another way stays as it is.
+    #[test]
+    fn set07_a_write_never_lowers_the_version() {
+        for (before, after) in [
+            ("version = 1 # v\r\n", "version = 2 # v\r\nx = 1\r\n"),
+            ("version = 2 # v\n", "version = 2 # v\nx = 1\n"),
+            ("version = 0x7 # v\n", "version = 0x7 # v\nx = 1\n"),
+            ("version = 0x2 # v\n", "version = 0x2 # v\nx = 1\n"),
+        ] {
+            let (_folder, path) = holding(before);
+            let add = |text: &str| edit::put(text, &["x"], "1");
+            save(&path, 2, add, || unreachable!()).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        }
+    }
+
+    /// SET-07: a change that cannot be made writes nothing.
+    #[test]
+    fn set07_a_change_that_cannot_be_made_leaves_the_file() {
+        let (folder, path) = holding("version = 1\n");
+        let error = save(&path, 2, |_| None, || unreachable!()).unwrap_err();
+        assert_eq!(error.to_string(), "saved.toml cannot be changed in place");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "version = 1\n");
+        assert_eq!(names(&folder), [NAME]);
+    }
+
+    /// SET-06: when the backup cannot be made the file is not replaced, and
+    /// nothing is left beside it.
+    #[test]
+    fn set06_a_file_that_cannot_be_kept_is_not_replaced() {
+        let (folder, path) = holding("broken");
+        let refused = |_: &Path, _: &Path| Err(io::ErrorKind::PermissionDenied.into());
+        let error = replace_keeping(&path, b"new", refused).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        let error = error.to_string();
+        assert!(
+            error.starts_with("cannot keep a backup of saved.toml: "),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), "broken");
+        assert_eq!(names(&folder), [NAME]);
+    }
+
+    /// SET-06: a file that was kept but then not replaced is not left with
+    /// a backup too, so failing saves do not pile them up. A folder cannot
+    /// be replaced by a file, and the link here only says it was kept.
+    #[test]
+    fn set06_a_failed_replacement_leaves_no_backup() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(NAME);
+        fs::create_dir(&path).unwrap();
+        let link = |_: &Path, backup: &Path| fs::write(backup, "kept");
+        assert!(replace_keeping(&path, b"new", link).is_err());
+        assert!(path.is_dir());
+        assert_eq!(names(&folder), [NAME]);
+    }
 }

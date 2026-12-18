@@ -532,8 +532,7 @@ fn adv_03_the_relay_refuses_to_start_in_a_nested_session() {
     let mut terminal = home.terminal(nested, ROWS, COLS);
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
     let screen = terminal.screen().replace('\n', "");
-    let reason =
-        "climon2: error: c2 relay cannot start in a nested session (this one is at depth 2)";
+    let reason = "climon2: error: c2 relay cannot start in a nested session (its environment came through 2 sessions)";
     assert!(screen.contains(reason), "{}", terminal.screen());
     assert!(!screen.contains("Listening"), "{}", terminal.screen());
     assert_eq!(terminal.modes(), Modes::BASELINE);

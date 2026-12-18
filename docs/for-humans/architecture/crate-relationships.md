@@ -197,6 +197,7 @@ flowchart TB
     xtask -.->|"dev, Windows"| install
     xtask -->|"Windows"| test_term
     xtask --> platform
+    xtask -.->|"dev, Unix"| platform
     xtask -.->|"dev, Unix"| fixtures
     xtask -.->|"dev"| second
     e2e -.->|"dev"| second
@@ -238,9 +239,9 @@ Linux support adds native bodies inside `climon2-platform`, not another
 workspace crate or runtime dependency edge. The test harness consumes those
 same Unix seams on Linux and macOS; Linux's ownership exec adapter is a
 test-only executable of the existing harness crate. On Windows the harness
-builds with `core` and the CLI alone: its edges to the client, daemon,
-installer, monitor terminal interface, relay and `platform` are Unix-only until those crates build on
-Windows. Its
+builds with `core`, the CLI and `platform`, which names the console a test's
+command is hosted on (#681): its edges to the client, daemon, installer,
+monitor terminal interface and relay are Unix-only. Its
 Windows host (#320) is described in
 [Windows host and shell qualification](../windows/qualification.md#host-models).
 On Windows, `platform`'s tests consume the harness too, to host commands in
@@ -255,9 +256,9 @@ exception to
 daemon-only `climon2-vt` rule: the release baseline, and since #108 each
 session's model and its read-only views, which it re-exports). Its
 third-party dependencies are limited by the architecture guard to
-`fuzzy-matcher`, `time`, `toml_edit` (to save `keybindings.toml`, #853),
-`tracing` and `unicode-width`, so it links no terminal, HTTP or WebSocket
-crate.
+`fuzzy-matcher`, `time`, `toml_edit` (to read and change the files the monitor
+saves, #853, #974), `tracing` and `unicode-width`, so it links no terminal,
+HTTP or WebSocket crate.
 `climon2-monitor-tui` is the terminal interface and owns the `climon2-monitor`
 binary. It consumes `core`, `platform` and the monitor library, and only its
 tests also consume `vt`, to build the terminal models they show; that `dev`
@@ -353,6 +354,12 @@ consume the package as dev-dependencies only so that Cargo builds its
 `cdylib`; no code links it. Their tests find both artifacts through
 `climon2-fixtures`' `second_release` module, a dev-dependency of each. The
 developer accepted this package on 2026-11-15 ([decision on #97](https://github.com/jackgeek/climon2/issues/97#issuecomment-6892644920); [ADR 0004](../../adr/0004-crate-layout-and-dependency-direction.md)).
+
+**Current (#1264):** `xtask` gains a `dev` edge to `platform`, on Unix only, to
+build the `test-hooks` feature into it: the tests of the gate's runner include
+the harness's `give_up.rs` as a file, and that names two of the feature's
+variables. On Unix, the `xtask` that `cargo xtask` runs never has the feature: its
+normal edge to `platform` does not turn it on.
 
 **Current (#319):** `xtask` consumes `core` and `platform` on every platform.
 Its edge to `install` and its `dev` edge to `climon2-fixtures`, whose

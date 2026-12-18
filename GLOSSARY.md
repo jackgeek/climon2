@@ -272,7 +272,7 @@ _Avoid_: Completion status, exit status, disconnection
 ## Annotations
 
 **Annotations**:
-A session's name, colour and note, set by the user from any monitor and held by its session daemon for the session's life; never part of session metadata.
+A session's name, colour and note, set by the user as the session starts or from any monitor, and held by its session daemon for the session's life; never part of session metadata.
 _Avoid_: Details, labels, tags, metadata
 
 **Session name**:

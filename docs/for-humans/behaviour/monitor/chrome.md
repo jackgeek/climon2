@@ -6,7 +6,10 @@ part of the redesigned monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md). It replaces today's permanent top row.
 The [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574) amended it: the status
 drawer or the status bar grows downward to edit annotations, and there is no
-drawer at the bottom.
+drawer at the bottom. The owner's decision of 2026-12-17 on
+[#1211](https://github.com/jackgeek/climon2/issues/1211) reopened
+[the links slot](#the-links-slot): it shows where the selected session comes
+from, where it showed which relays were linked.
 
 ## Terms
 
@@ -60,7 +63,10 @@ theme. Its colours and styles are themed under `tui.theme` in the
 [configuration](../../guide/configuration.md#the-terminal-interface-tui):
 each element takes its setting, and a missing field its default. Drawer
 borders and their titles have no setting: they take the selected session's
-colour, or bright black when it has none.
+colour, or bright black when it has none. The exception is
+[a black session](annotations.md#a-black-or-bright-black-session): its borders
+are black, but the titles set into them are bright black, so that they can be
+read.
 
 - **No dim.** The monitor never draws text dim (SGR 2), which can make it
   unreadable.
@@ -68,13 +74,16 @@ colour, or bright black when it has none.
   and too pale on many light ones, so it draws only lines: separators, the
   borders of a drawer whose session has no colour, the chrome-off edge, and
   the borders of the overflow and notice toasts. Text the user reads uses the
-  default foreground. The one exception is the status labels whose
-  [state](../session-status.md#how-the-labels-are-drawn) is bright black.
+  default foreground. The two exceptions are the status labels whose
+  [state](../session-status.md#how-the-labels-are-drawn) is bright black, and
+  the name and titles of a
+  [black or bright black session](annotations.md#a-black-or-bright-black-session).
 - **The contrast check.** When the terminal reports the colours of bright
   black and the background, and their contrast is below 4.5:1 (the WCAG
-  ratio for normal text), the bright black status labels and the
-  `drawer.separator` lines are drawn in the default foreground instead. This
-  applies only where their colour is left at its default. The first frame
+  ratio for normal text), the bright black status labels, the text of a black
+  or bright black session and the `drawer.separator` lines are drawn in the
+  default foreground instead. For the labels and the separators this applies
+  only where their colour is left at its default. The first frame
   never waits for the reply, so the screen repaints once when it changes
   them.
 - **Monochrome.** With `tui.color` set to `"never"`, or the `NO_COLOR`
@@ -127,8 +136,9 @@ Three rows: a top border, one inside row and a bottom border, drawn as
 shows only the title; with no title, the command and arguments, as today. A
 remote session's label starts with its machine, the name of the relay it is
 reached through, and `: `, as its toasts' labels do
-(`laptop: web • npm run dev`); a local session's has no machine. No other
-part of the drawer names the machine. With
+(`laptop: web • npm run dev`); a local session's has no machine. The only
+other part of the drawer that names the machine is the
+[links slot](#the-links-slot). With
 no session selected the label is `No session selected`. The command-palette
 hint is set into it on the right, naming the shorter key for the key mode
 (`Ctrl+P: commands` in Direct mode, `Ctrl+5 then P: commands` in Prefixed
@@ -154,19 +164,34 @@ the [status bar items](#choosing-the-items) are set:
 While the [climon2 home](../../../../GLOSSARY.md#installation) remembers at
 least one [relay](../../../../GLOSSARY.md#monitor-links), a program that
 offers another machine's sessions to this monitor over a link, the inside row
-ends with the links slot, in the default foreground:
+ends with the links slot. It shows where the selected session comes from, in
+the default foreground:
 
-- one mark per relay, in the [links dialog's](links-dialog.md) order: `●`
-  while linked and `○` while not;
-- while any relay's link is down, a space and the first such relay's name,
-  then ` +N` when N more are down. A relay its user disconnected is not down
-  here: it has its `○` and no name;
+- one mark for this machine, then one per relay, in the
+  [links dialog's](links-dialog.md) order. The mark of the machine the
+  selected session comes from is `●`, and every other mark is `○`;
+- a space and that machine's name: the relay's, or `local` for a session of
+  this machine;
 - while the [store notice](links-dialog.md#the-store-notice) holds, a space
   and `changes not followed`.
 
+With no session selected every mark is `○` and no name follows.
+
 ```text
-│ Running              Controlling       Direct     <error>     ●○● yak +1 │
+│ Running              Controlling       Direct     <error>     ○○●○ laptop │
+│ Running              Controlling       Direct     <error>      ●○○○ local │
 ```
+
+A relay whose link is down, for whatever reason, has its mark in the colour
+of the `Link lost`
+[status](../session-status.md#how-the-labels-are-drawn), whether the mark is
+filled or not. A relay its user disconnected is not down here, nor is one
+that shows `Dialling`. Where the [status bar](#the-status-bar) is in reverse
+video, the cell of such a mark takes that colour alone, as a status label's
+cells do. Without colour (see [Monochrome](#colour)) a down relay's mark
+looks like any other. The slot does not name a down relay: its
+[toast](toasts.md#link-toasts), the status of its sessions and the links
+dialog tell of the loss, with colour or without.
 
 The error slot takes what the links slot leaves. When the row is too narrow,
 [too narrow](#too-narrow) says what goes. A click on the slot opens the links
@@ -243,9 +268,12 @@ monitor does not read it.
 ### Too narrow
 
 When a row cannot fit its items, items are dropped from the end of its list
-first, one at a time, until the rest fit, with or without the setting. There
-are no other cut rules. When the first item alone does not fit, it is cut
-with `…`. The label is cut from its end: the title first, then the name, and
+first, one at a time, until the rest fit, with or without the setting. When
+it is the [links slot's](#the-links-slot) turn and the setting gives it no
+width, what follows its marks goes first, the name and
+`changes not followed` together; the marks go only when they do not fit
+either. There are no other cut rules. When the first item alone does not fit,
+it is cut with `…`. The label is cut from its end: the title first, then the name, and
 the machine last. Nothing marquees.
 
 ## The session's area

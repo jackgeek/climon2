@@ -79,7 +79,7 @@ impl KeyStore {
     /// for up to a second first (ADR 0013, decision 3).
     pub fn load(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let path = self.path(name)?;
-        native::patiently(|| look(&path)).map_err(|unsound| unsound.error(&path))
+        native::patiently(&path, || look(&path)).map_err(|unsound| unsound.error(&path))
     }
 
     /// Where the key file `name` lives. A name is one plain file name: no

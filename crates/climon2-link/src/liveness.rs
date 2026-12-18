@@ -11,9 +11,30 @@ const KEEPALIVE_AFTER: Duration = Duration::from_secs(5);
 /// How long an established end receives no unit before it declares the
 /// link lost.
 const SILENCE_MOST: Duration = Duration::from_secs(15);
+/// How long an established end sends nothing before its keepalive is late
+/// enough to record: a second past its moment, which a caller that steps
+/// the end at its deadline never reaches.
+const LATE: Duration = Duration::from_secs(6);
+/// How long an established end hears nothing before the quiet is worth a
+/// record: half the silence that loses the link, and half as long again as
+/// a healthy other end ever leaves it.
+const QUIET: Duration = Duration::from_millis(7500);
+
+/// A silence of an established link, over now, that was longer than its
+/// keepalives allow (#740). Each is told once, whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lapse {
+    /// This end had sent nothing for this long when it sent a unit again or
+    /// the link ended: its keepalive was late.
+    Sent(Duration),
+    /// This end had heard nothing for this long when a unit came again or
+    /// the link ended.
+    Heard(Duration),
+}
 
 /// When one end of a link last sent a unit, last received one that
 /// decrypted, and last checked its silence.
+#[derive(Clone, Copy)]
 pub(crate) struct Liveness {
     sent: Time,
     heard: Time,
@@ -55,6 +76,18 @@ impl Liveness {
     /// silence.
     pub(crate) fn quiet(&self) -> Duration {
         self.checked.elapsed().saturating_sub(self.heard.elapsed())
+    }
+
+    /// The lapses that a step at `now` ended: it left this end as `after`,
+    /// and the link `over` or not.
+    pub(crate) fn lapses(self, after: Self, now: Time, over: bool) -> Vec<Lapse> {
+        let gap = |before: Time, after: Time, least: Duration| {
+            let gap = now.elapsed().saturating_sub(before.elapsed());
+            ((over || after != before) && gap >= least).then_some(gap)
+        };
+        let sent = gap(self.sent, after.sent, LATE).map(Lapse::Sent);
+        let heard = gap(self.heard, after.heard, QUIET).map(Lapse::Heard);
+        sent.into_iter().chain(heard).collect()
     }
 
     /// The next moment either timing runs out.

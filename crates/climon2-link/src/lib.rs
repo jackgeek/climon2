@@ -10,6 +10,7 @@
 
 mod backlog;
 pub mod client;
+mod doing;
 mod drive;
 mod hub;
 mod keys;
@@ -30,10 +31,12 @@ mod unit;
 /// The control queue's bounds, release constants a relay logs at its start
 /// (#479, R10).
 pub use backlog::{BYTES_MOST as CONTROL_QUEUE_BYTES, RECORDS_MOST as CONTROL_QUEUE_RECORDS};
+pub use doing::{Doing, Lapsed};
 pub use drive::{Carrier, Next, drive};
 pub use hub::HubEnd;
 pub use keys::{PublicKey, StaticKey};
 pub use link::{Ended, HubLink, Link, Peer, Refused, RelayLink};
+pub use liveness::Lapse;
 pub use name::display_name;
 pub use noted::Noted;
 pub use opening::{Opened, Opening, Purpose, Revisions, Transcript};

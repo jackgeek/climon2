@@ -202,7 +202,7 @@ mod tests {
                 set,
                 SetAnnotations {
                     fields: 7,
-                    color: 6,
+                    color: native::COLOR_CYAN,
                     name: b"api".to_vec(),
                     note: b"a\nb".to_vec(),
                 },

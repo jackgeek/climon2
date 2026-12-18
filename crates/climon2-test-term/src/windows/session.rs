@@ -1,12 +1,23 @@
 //! A test's commands start outside any climon2 session (#437). A test run
 //! from inside one inherits the variables that name it, and `c2 exec` would
-//! then warn that it starts nested and wait at the prompt for Enter.
+//! then warn that it starts nested and wait at the prompt for Enter. A slow
+//! machine must not fail the session they start either, so the session gets
+//! the give-up limits ([`give_up::session_limits`], #1226, #1247, #1260).
 
+use crate::give_up;
+use climon2_core::enclosing::{
+    DEPTH_VARIABLE, ID_VARIABLE, INHERITED_DEPTH_VARIABLE, TERMINAL_VARIABLE,
+};
 use portable_pty::CommandBuilder;
 use std::process::Command;
 
-/// The variables that tell `c2 exec` it runs inside a session.
-pub const SESSION_VARIABLES: [&str; 2] = ["CLIMON2_SESSION_ID", "CLIMON2_SESSION_DEPTH"];
+/// The variables a session's command inherits about it.
+pub const SESSION_VARIABLES: [&str; 4] = [
+    ID_VARIABLE,
+    DEPTH_VARIABLE,
+    TERMINAL_VARIABLE,
+    INHERITED_DEPTH_VARIABLE,
+];
 
 /// The log filter a session's command inherits. Tests wait for debug-level
 /// log lines such as "client attached", so a filter inherited from the
@@ -14,10 +25,14 @@ pub const SESSION_VARIABLES: [&str; 2] = ["CLIMON2_SESSION_ID", "CLIMON2_SESSION
 pub const LOG_VARIABLE: &str = "CLIMON2_LOG";
 
 /// Removes [`SESSION_VARIABLES`] and [`LOG_VARIABLE`] from what `command`
-/// inherits. A test that means to start nested sets them again afterwards.
+/// inherits, and gives a session it starts the give-up limits.
+/// A test that means to start nested sets them again afterwards.
 pub fn outside_any_session(command: &mut CommandBuilder) {
     for name in SESSION_VARIABLES.into_iter().chain([LOG_VARIABLE]) {
         command.env_remove(name);
+    }
+    for (name, limit) in give_up::session_limits() {
+        command.env(name, limit);
     }
 }
 
@@ -34,6 +49,7 @@ pub fn process_outside_any_session(command: &mut Command) -> &mut Command {
     for name in SESSION_VARIABLES.into_iter().chain([LOG_VARIABLE]) {
         command.env_remove(name);
     }
+    command.envs(give_up::session_limits());
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
 }
 
@@ -54,6 +70,9 @@ mod tests {
         assert_eq!(command.get_env("CLIMON2_SESSION_DEPTH"), None);
         assert_eq!(command.get_env("CLIMON2_LOG"), None);
         assert_eq!(command.get_env("CLIMON2_HOME"), Some("home".as_ref()));
+        for (name, limit) in give_up::session_limits() {
+            assert_eq!(command.get_env(name), Some(limit.as_ref()));
+        }
     }
 
     #[test]
@@ -63,15 +82,20 @@ mod tests {
         command.env("CLIMON2_LOG", "info");
         command.env("CLIMON2_HOME", "home");
         process_outside_any_session(&mut command);
-        let envs: Vec<_> = command.get_envs().collect();
-        assert_eq!(
-            envs,
-            [
-                (OsStr::new("CLIMON2_HOME"), Some(OsStr::new("home"))),
-                (OsStr::new("CLIMON2_LOG"), None),
-                (OsStr::new("CLIMON2_SESSION_DEPTH"), None),
-                (OsStr::new("CLIMON2_SESSION_ID"), None),
-            ]
-        );
+        let limits = give_up::session_limits();
+        let mut expected = vec![
+            (OsStr::new("CLIMON2_HOME"), Some(OsStr::new("home"))),
+            (OsStr::new("CLIMON2_LOG"), None),
+            (OsStr::new("CLIMON2_SESSION_DEPTH"), None),
+            (OsStr::new("CLIMON2_SESSION_ID"), None),
+            (OsStr::new("CLIMON2_SESSION_INHERITED_DEPTH"), None),
+            (OsStr::new("CLIMON2_SESSION_TERMINAL"), None),
+        ];
+        for (name, limit) in &limits {
+            expected.push((OsStr::new(name), Some(OsStr::new(limit))));
+        }
+        // As `get_envs` gives them: sorted by name.
+        expected.sort();
+        assert_eq!(command.get_envs().collect::<Vec<_>>(), expected);
     }
 }

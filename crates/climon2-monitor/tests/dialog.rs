@@ -173,8 +173,8 @@ const SLOW: &str = "monitor.limits.retry = { initial_ms = 60000, cap_ms = 60000 
 /// DLG-02 and LOSS-08 (#474, items 9 and 11; #477, item 11): an edit
 /// changes the name and the address with no PIN. The machine column takes
 /// the new name at once, and a relay waiting to be dialled again is
-/// dialled at once at its new address. A name another relay has is
-/// refused and nothing changes.
+/// dialled at once at its new address. A name another relay has, and this
+/// machine's (#1199), is refused and nothing changes.
 #[test]
 fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
     let (_directory, root) = home();
@@ -201,6 +201,9 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
     let taken = ask(&mut monitor, rename("yak"));
     let refused = LinkNews::Refused("another relay is already named yak".to_owned());
     assert_eq!(taken, [Event::Link(refused)]);
+    let local = ask(&mut monitor, rename("Local"));
+    let refused = "a relay cannot be named local: that name is this machine's";
+    assert_eq!(local, [Event::Link(LinkNews::Refused(refused.to_owned()))]);
     assert_eq!(records(&root)[0].name, "buildbox", "nothing is written");
 
     let renamed = ask(&mut monitor, rename("  pi  "));

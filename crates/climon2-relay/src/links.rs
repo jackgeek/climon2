@@ -38,7 +38,7 @@ use climon2_core::{
 };
 use climon2_link::HubRecord;
 use climon2_link::{
-    Advertisement, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link,
+    Advertisement, Doing, Ended, Hello, HubClose, Introduction, Invitation, Invitations, Link,
     MonitorInstance, Next, Noted, Opening, PairingRun, PublicKey, Randomness, RelayClose, RelayEnd,
     RelayRecord, Revisions, StaticKey, Time, display_name, drive,
 };
@@ -457,6 +457,8 @@ fn accept(listeners: &[LinkListener], stopping: &AtomicBool, relay: &Arc<Relay>)
         connections.retain(|connection: &JoinHandle<()>| !connection.is_finished());
         let links = || relay.authority.lock().described();
         relay.unauthenticated().tick(moved(), links);
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::long_kept();
     }
     for connection in connections {
         let _ = connection.join();
@@ -533,12 +535,18 @@ fn connection(
     let mut streams = Streams::new(&relay.embedding, admitted.id()).of(instance);
     limited(&stream);
     let clear = Arc::<AtomicBool>::default();
+    let working = || relay.clock.working();
+    let doing = Doing::new(&working, "accepting the connection");
     let between = |end: &mut RelayEnd| {
         #[cfg(feature = "test-hooks")]
         crate::hooks::link_kept(end.quiet(), held.monitor.get());
+        doing.turn("recording the link");
+        held.lapsed(end, &doing);
         keep(end, relay, &mut held)?;
         place.settled(held.key.is_some());
+        doing.turn("advertising sessions");
         let next = advertise(end, &relay.sessions, &mut advertising);
+        doing.turn("serving session streams");
         let heard = (end.records(), end.violations());
         held.violated(&relay.authority, heard.1.len());
         let mut paced = Paced::new(end, clear.load(Ordering::Relaxed));
@@ -547,12 +555,13 @@ fn connection(
             counters: &mut held.counters,
         };
         let sent = stream_sessions(heard, &mut counted, &mut streams, advertising.as_ref());
+        doing.turn("asking the relay's consent");
         held.sessions(&relay.authority, serving(advertising.as_ref(), &streams));
         Ok(ordered(end, &relay.authority, number).unwrap_or([next, Next::Step][usize::from(sent)]))
     };
     let unsent = relay.embedding.unsent_bytes;
     let mut wire = Wire::new(stream, unsent, Arc::clone(&clear), relay.clock.clone());
-    let mut noted = Noted::new(&mut wire);
+    let mut noted = Noted::new(&mut wire, &doing);
     if let Err(error) = drive(&mut end, &mut noted, &mut System, between) {
         tracing::error!(%error, "relay cannot remember a hub monitor");
     }
@@ -741,6 +750,14 @@ impl Held {
             authority
                 .lock()
                 .violated(self.connection, "stream violation", wall);
+        }
+    }
+
+    /// Records each silence of the link `end` holds that was too long, with
+    /// what its thread was `doing` (#740).
+    fn lapsed(&self, end: &mut RelayEnd, doing: &Doing<'_>) {
+        for lapse in end.lapses() {
+            logs::link_lapsed(self.linked.as_deref(), &self.monitor(), doing.lapsed(lapse));
         }
     }
 
@@ -968,6 +985,7 @@ mod tests {
         tests::{id, live},
     };
     use crate::authority::State;
+    use bounded::{Refusals, Stopping, drive};
     use climon2_link::Carrier;
     use climon2_link::{HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayStream};
     use climon2_platform::link_socket;
@@ -1030,6 +1048,17 @@ mod tests {
             assert_eq!(warned.len(), 1, "{warned:?}");
             assert!(warned[0].contains("WARN"), "{warned:?}");
             assert!(warned[0].contains("hub-monitors.json"), "{warned:?}");
+        }
+
+        /// #1268: a test whose relay cannot record a pairing fails there and
+        /// says so. PAIR-08 and HOME-06 waited for ever for a new pairing to
+        /// replace the old links.
+        #[test]
+        #[should_panic(expected = "the store refused a write")]
+        fn a_test_whose_pairing_is_not_recorded_fails_at_once() {
+            let relay = running();
+            refuse_writes(&relay);
+            relay.pair(relay.mint(), "laptop");
         }
 
         /// STO-09: a refused write while pairing still fails the pairing. The hub
@@ -1454,6 +1483,160 @@ mod tests {
         }
     }
 
+    mod slow {
+        //! A link whose relay does something slow (#740).
+
+        use super::*;
+        use climon2_test_term::give_up::wait_for;
+
+        /// How long an end sends nothing before it sends a keepalive.
+        const KEEPALIVE: Duration = Duration::from_secs(5);
+
+        /// Something the relay does that says it has begun, then waits until
+        /// the test lets it go.
+        struct Slow {
+            begun: Receiver<()>,
+            go: Sender<()>,
+        }
+
+        /// Something slow: what does it, for the relay, and the test's end.
+        fn slow() -> (impl Fn() + Send + Sync, Slow) {
+            let (begins, begun) = mpsc::channel();
+            let (go, gone) = mpsc::channel::<()>();
+            let gone = Mutex::new(gone);
+            let wait = move || {
+                let _ = begins.send(());
+                let _ = gone.lock().unwrap().recv();
+            };
+            (wait, Slow { begun, go })
+        }
+
+        /// A relay whose every load of a client library is slow, as the
+        /// first load of a new library can wait for the operating system to
+        /// check it. Its links' clock stands still.
+        fn loading() -> (Running, Slow) {
+            let (folder, mut embedding) = crate::streams::tests::embedding(&["2.4.0"]);
+            let (wait, slow) = slow();
+            let load = embedding.load;
+            embedding.load = Arc::new(move |version| {
+                wait();
+                load(version)
+            });
+            let embedding = (folder, embedding);
+            let relay = running_from(RelayPairings::default(), embedding, |sessions| sessions);
+            relay.links.clock.stand_still();
+            (relay, slow)
+        }
+
+        /// A relay whose every start of a link's discovery is slow, which the
+        /// link's own thread waits for. Its links' clock stands still.
+        fn discovering() -> (Running, Slow) {
+            let embedding = crate::streams::tests::embedding(&["2.4.0"]);
+            let (wait, slow) = slow();
+            let found = |Sessions { own, discover }| {
+                let discover = move || {
+                    wait();
+                    discover()
+                };
+                let discover = Box::new(discover);
+                Sessions { own, discover }
+            };
+            let relay = running_from(RelayPairings::default(), embedding, found);
+            relay.links.clock.stand_still();
+            (relay, slow)
+        }
+
+        /// A hub monitor's wire that counts the times bytes arrived on it.
+        struct Counting {
+            wire: Wire,
+            heard: Arc<AtomicU64>,
+        }
+
+        impl Carrier for Counting {
+            fn now(&mut self) -> Time {
+                self.wire.now()
+            }
+
+            fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+                self.wire.send(bytes)
+            }
+
+            fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
+                let received = self.wire.receive(buffer, wait)?;
+                self.heard.fetch_add(1, Ordering::Relaxed);
+                Ok(received)
+            }
+        }
+
+        /// LOSS-01 (#740): a relay that takes far longer than the silence
+        /// threshold to load a session's client library still sends its
+        /// keepalives, so the link stays up, and the stream is opened once
+        /// the library is loaded. Both ends run on one clock, which only the
+        /// test moves.
+        #[test]
+        fn loss_01_a_slow_library_load_does_not_silence_the_link() {
+            let (relay, load) = loading();
+            let (own, _) = relay.pair(relay.mint(), "laptop");
+            let (opened, stream_opened) = mpsc::channel();
+            let heard = Arc::new(AtomicU64::new(0));
+            let clock = relay.links.clock.clone();
+            let wire = Counting {
+                wire: relay.dial_on(clock.clone()),
+                heard: Arc::clone(&heard),
+            };
+            let hub = held_open(&relay, own, 0x24, opened, wire);
+            wait_for("the load to begin", || load.begun.try_recv().ok());
+            for _ in 0..5 {
+                let before = heard.load(Ordering::Relaxed);
+                clock.move_on(KEEPALIVE);
+                wait_for("the relay's keepalive", || {
+                    (heard.load(Ordering::Relaxed) > before).then_some(())
+                });
+            }
+            assert!(stream_opened.try_recv().is_err(), "opened while loading");
+            load.go.send(()).unwrap();
+            wait_for("the stream to open", || stream_opened.try_recv().ok());
+            drop(relay.links);
+            assert_eq!(hub.join().unwrap(), closed(RelayClose::Stopping));
+        }
+
+        /// How many records of the relay's log say all of `said`.
+        fn records(said: &[&str]) -> usize {
+            let log = crate::tests::everywhere();
+            let says = |line: &&str| said.iter().all(|said| line.contains(said));
+            log.lines().filter(says).count()
+        }
+
+        /// #740: a link silenced by its own relay's thread leaves one DEBUG
+        /// record for each way it was silent, once the silence is over, with
+        /// how long it lasted and what the thread did meanwhile.
+        #[test]
+        fn a_silence_is_recorded_once_with_what_the_thread_was_doing() {
+            crate::tests::everywhere();
+            let (relay, discovery) = discovering();
+            let (own, _) = relay.pair(relay.mint(), "laptop");
+            let (opened, stream_opened) = mpsc::channel();
+            let clock = relay.links.clock.clone();
+            let hub = held_open(&relay, own, 0x25, opened, relay.dial_on(clock.clone()));
+            wait_for("discovery to start", || discovery.begun.try_recv().ok());
+            clock.move_on(Duration::from_secs(8));
+            discovery.go.send(()).unwrap();
+            wait_for("the stream to open", || stream_opened.try_recv().ok());
+            let silent = |what| {
+                let doing = "gap_ms=8000 doing=\"advertising sessions\" took_ms=8000";
+                records(&["DEBUG", "hub=\"laptop\" monitor=", doing, what])
+            };
+            let sent = "relay link sent nothing for longer than the keepalive interval";
+            let heard = "relay link heard nothing for much longer than the keepalive interval";
+            wait_for("both records", || {
+                (silent(sent) > 0 && silent(heard) > 0).then_some(())
+            });
+            drop(relay.links);
+            assert_eq!(hub.join().unwrap(), closed(RelayClose::Stopping));
+            assert_eq!((silent(sent), silent(heard)), (1, 1));
+        }
+    }
+
     fn key() -> StaticKey {
         let mut private = [0; 32];
         System.fill(&mut private);
@@ -1510,8 +1693,9 @@ mod tests {
         files: KeyStore,
         identity: StaticKey,
         address: std::net::SocketAddr,
-        links: Links,
+        links: Stopping,
         fed: Fed,
+        refused: Refusals,
     }
 
     fn running() -> Running {
@@ -1521,7 +1705,20 @@ mod tests {
     /// A relay's links, as [`running`] makes them, remembering `pairings`
     /// from the start.
     fn running_with(pairings: RelayPairings) -> Running {
+        let embedding = crate::streams::tests::embedding(&["2.4.0"]);
+        running_from(pairings, embedding, |sessions| sessions)
+    }
+
+    /// A relay's links, as [`running_with`] makes them, whose streams'
+    /// clients are made from `embedding`, kept in its folder, and whose
+    /// sessions are what `found` makes of those the test feeds.
+    fn running_from(
+        pairings: RelayPairings,
+        (embedded, embedding): (tempfile::TempDir, Embedding),
+        found: impl FnOnce(Sessions) -> Sessions,
+    ) -> Running {
         let folder = tempfile::tempdir().unwrap();
+        let refused = Refusals::of(folder.path());
         let files = KeyStore::open(&folder.path().join("links")).unwrap();
         let listener = link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let address = listener.local_address().unwrap();
@@ -1531,8 +1728,7 @@ mod tests {
             pairings,
         );
         let fed = Fed::default();
-        let sessions = fed.sessions(Some(id(0xee)));
-        let (embedded, embedding) = crate::streams::tests::embedding(&["2.4.0"]);
+        let sessions = found(fed.sessions(Some(id(0xee))));
         let links = Links::start(
             vec![listener],
             identity.clone(),
@@ -1547,8 +1743,9 @@ mod tests {
             files,
             identity,
             address,
-            links,
+            links: Stopping::new(links),
             fed,
+            refused,
         }
     }
 
@@ -1563,21 +1760,25 @@ mod tests {
         }
 
         fn dial(&self) -> Wire {
-            Wire::new(
-                link_socket::dial(self.address, WAIT).unwrap(),
-                u64::MAX,
-                Arc::default(),
-                LinkClock::default(),
-            )
+            self.dial_on(LinkClock::default())
+        }
+
+        /// A connection to the relay whose hub monitor's end runs on
+        /// `clock`.
+        fn dial_on(&self, clock: LinkClock) -> Wire {
+            let stream = link_socket::dial(self.address, WAIT).unwrap();
+            Wire::new(stream, u64::MAX, Arc::default(), clock)
         }
 
         /// A hub monitor named `name` pairs with `pin`; its key, and the
-        /// relay it paired with.
+        /// relay it paired with. A relay that could not record the pairing
+        /// fails the test here, not where it waits for what pairing does.
         fn pair(&self, pin: Pin, name: &str) -> (StaticKey, PairingRun) {
             let own = key();
             let introduction = Introduction::new(*own.public().as_bytes(), name).unwrap();
             let mut hub = HubEnd::pair(Revisions::published(), pin, introduction);
             drive(&mut hub, &mut self.dial(), &mut System, |_| Ok(Next::Wait)).unwrap();
+            self.refused.none();
             (own, hub.pairing().clone())
         }
 
@@ -2301,6 +2502,7 @@ mod tests {
         let (own, _) = relay.pair(relay.mint(), "laptop");
         let (mut first, mut past) = (None, None);
         let held = || {
+            relay.refused.none();
             first = first.or(relay.remembered()[0].last_linked_at);
             let Some(at) = first else {
                 return false;
@@ -2634,6 +2836,20 @@ mod tests {
         assert_eq!(event.len(), "00:00:00 invitation expired".len());
     }
 
+    /// LOG-02 (R5): the screen shows each event line as of now, so one from
+    /// an earlier day, here in the middle of 1971, has its date.
+    #[test]
+    fn log_02_an_event_line_of_an_earlier_day_shows_its_date() {
+        const MIDDLE_OF_1971: u64 = 545 * 86_400;
+        let relay = running();
+        let mut authority = relay.links.authority.lock();
+        authority.event(MIDDLE_OF_1971, "noted");
+        drop(authority);
+        let [event] = relay.links.shown().events.try_into().unwrap();
+        assert!(event.starts_with("1971-"), "{event}");
+        assert_eq!(event.len(), "1971-06-30 00:00:00 noted".len(), "{event}");
+    }
+
     /// X8: a stopped relay listens no more.
     #[test]
     fn dropping_the_links_closes_the_listener() {
@@ -2643,13 +2859,18 @@ mod tests {
         assert!(link_socket::dial(address, WAIT).is_err());
     }
 
-    /// A hub monitor with `own` links, opens a stream on session `session`
-    /// once it is advertised, says so on `opened` once the stream is, and
-    /// drives the link until the relay ends it; how the link ended.
-    fn held_open(relay: &Running, own: StaticKey, session: u8, opened: Sender<()>) -> HubDriver {
+    /// A hub monitor with `own` links over `wire`, opens a stream on session
+    /// `session` once it is advertised, says so on `opened` once the stream
+    /// is, and drives the link until the relay ends it; how the link ended.
+    fn held_open(
+        relay: &Running,
+        own: StaticKey,
+        session: u8,
+        opened: Sender<()>,
+        mut wire: impl Carrier + Send + 'static,
+    ) -> HubDriver {
         let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
         let mut hub = HubEnd::dialling(Revisions::published(), own, relay.identity.public(), hello);
-        let mut wire = relay.dial();
         let fed = relay.fed.clone();
         thread::spawn(move || {
             let mut feeding = true;
@@ -2701,7 +2922,7 @@ mod tests {
         let relay = running();
         let (own, _) = relay.pair(relay.mint(), "laptop");
         let (opened, stream_opened) = mpsc::channel();
-        let hub = held_open(&relay, own, 0x23, opened);
+        let hub = held_open(&relay, own, 0x23, opened, relay.dial());
         stream_opened.recv_timeout(WAIT).unwrap();
         let fake = crate::streams::tests::the_fake(0x23);
         assert!(!fake.calls().contains(&"destroy".to_owned()));
@@ -2950,5 +3171,165 @@ mod tests {
         let [kept] = relay.remembered().try_into().unwrap();
         assert_eq!(kept.public_key.as_bytes(), other.public().as_bytes());
         assert_eq!(relay.link(own, "laptop"), closed(RelayClose::NotPaired));
+    }
+
+    mod bounded {
+        //! The waits of the links' tests that had no limit (#1268). Two of those
+        //! tests waited for ever once one write of `hub-monitors.json` was refused,
+        //! and a test program that hangs prints nothing. Here each wait is given up
+        //! as every other wait of a test is, and [`Refusals`] adds to a failed
+        //! test's output which writes its relay's store refused.
+
+        use crate::links::Links;
+        use climon2_link::{Carrier, HubEnd, Next, Randomness};
+        use climon2_platform::link_socket::LinkListener;
+        use climon2_test_term::give_up::wait_for;
+        use std::{
+            io,
+            ops::Deref,
+            panic::{self, Location},
+            path::Path,
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+            thread::{self, JoinHandle},
+        };
+
+        /// Says that a run is over, however it ended.
+        struct Over(Arc<AtomicBool>);
+
+        impl Drop for Over {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        /// [`climon2_link::drive`] for a test's stand-in hub monitor, given up once
+        /// the run has lasted as long as a test waits for anything: then it says
+        /// where it was started and how far the hub monitor had got. A test that
+        /// joins a thread running this waits no longer either.
+        #[track_caller]
+        pub(super) fn drive(
+            hub: &mut HubEnd,
+            wire: &mut impl Carrier,
+            randomness: &mut dyn Randomness,
+            mut between: impl FnMut(&mut HubEnd) -> io::Result<Next>,
+        ) -> io::Result<()> {
+            let what = format!("the end of the run at {}", Location::caller());
+            let over = Over(Arc::default());
+            let ended = Arc::clone(&over.0);
+            let waiting = thread::spawn(move || {
+                wait_for(&what, || ended.load(Ordering::Relaxed).then_some(()))
+            });
+            let driven = climon2_link::drive(hub, wire, randomness, |hub| {
+                if waiting.is_finished() {
+                    let (link, pairing) = (hub.link(), hub.pairing());
+                    eprintln!("the hub monitor's link is {link:?}, its pairing {pairing:?}");
+                    return Err(io::Error::other("given up"));
+                }
+                between(hub)
+            });
+            drop(over);
+            joined(waiting);
+            driven
+        }
+
+        /// What `thread` gave, its panic passed on.
+        fn joined<T>(thread: JoinHandle<T>) -> T {
+            thread
+                .join()
+                .unwrap_or_else(|panicked| panic::resume_unwind(panicked))
+        }
+
+        /// What `work` gives on a thread of its own, given up as `what`.
+        fn within<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+            let working = thread::spawn(work);
+            wait_for(what, || working.is_finished().then_some(()));
+            joined(working)
+        }
+
+        /// A relay's links, whose stop and restart a test gives up on: each waits
+        /// for every connection's thread.
+        pub(super) struct Stopping(Option<Links>);
+
+        impl Stopping {
+            pub(super) fn new(links: Links) -> Self {
+                Self(Some(links))
+            }
+
+            pub(super) fn restart(mut self) -> io::Result<Vec<LinkListener>> {
+                let links = self.0.take().expect("links until they stop");
+                within("the relay to close its links and restart", || {
+                    links.restart()
+                })
+            }
+        }
+
+        impl Deref for Stopping {
+            type Target = Links;
+
+            fn deref(&self) -> &Links {
+                self.0.as_ref().expect("links until they stop")
+            }
+        }
+
+        impl Drop for Stopping {
+            fn drop(&mut self) {
+                let Some(links) = self.0.take() else {
+                    return;
+                };
+                if thread::panicking() {
+                    // The test has failed; what failed it can keep the relay up.
+                    thread::spawn(|| drop(links));
+                    return;
+                }
+                within("the relay to close its links and stop", || drop(links));
+            }
+        }
+
+        /// The writes one relay's store refused, as the relay's log names them: by
+        /// the file, whose folder is the test's own. A test that fails while it
+        /// keeps this says which there were.
+        pub(super) struct Refusals(String);
+
+        impl Refusals {
+            /// The refusals of the store somewhere in `folder`, from now on.
+            pub(super) fn of(folder: &Path) -> Self {
+                // The log holds what comes after the first call.
+                crate::tests::everywhere();
+                // The folder's own name alone: no system respells it in a log.
+                let name = folder.file_name().expect("a test's folder has a name");
+                Self(name.to_str().expect("a temporary name").to_owned())
+            }
+
+            fn all(&self) -> Vec<String> {
+                crate::tests::everywhere()
+                    .lines()
+                    .filter(|line| line.contains("cannot replace key file"))
+                    .filter(|line| line.contains(&self.0))
+                    .map(str::to_owned)
+                    .collect()
+            }
+
+            /// Fails the test at once if a write was refused: what it waits for
+            /// next needs each to have gone through.
+            #[track_caller]
+            pub(super) fn none(&self) {
+                let refused = self.all();
+                assert!(
+                    refused.is_empty(),
+                    "the store refused a write: {refused:#?}"
+                );
+            }
+        }
+
+        impl Drop for Refusals {
+            fn drop(&mut self) {
+                if thread::panicking() {
+                    eprintln!("writes the relay's store refused: {:#?}", self.all());
+                }
+            }
+        }
     }
 }

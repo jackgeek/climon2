@@ -89,7 +89,7 @@ fn str_08_a_remote_sessions_annotations_are_read_and_saved() {
     waits(&monitor, "the name saved", |screen| {
         row(screen, 0).contains("api • Alpha")
     });
-    monitor.send("\x1b[C\x1b[C\r").unwrap();
+    monitor.send("\x1b[C\x1b[C\x1b[C\r").unwrap();
     monitor.send("first\rsecond").unwrap();
     waits(&monitor, "the note typed", |screen| {
         screen.contains("first") && screen.contains("second")
@@ -115,7 +115,7 @@ fn str_08_a_remote_sessions_annotations_are_read_and_saved() {
     waits(&monitor, "the name cleared", |screen| {
         !row(screen, 0).contains("api")
     });
-    monitor.send("\x1b[D\x1b[D\r").unwrap();
+    monitor.send("\x1b[D\x1b[D\x1b[D\r").unwrap();
     // The note's cursor starts at its start: Down twice and End reach its
     // end, and twelve Backspaces erase both lines.
     monitor.send("\x1b[B\x1b[B\x1b[F").unwrap();

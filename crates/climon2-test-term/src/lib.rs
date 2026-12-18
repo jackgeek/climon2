@@ -22,6 +22,7 @@ pub mod give_up;
 mod hello;
 pub mod hook_clock;
 mod input;
+mod inside;
 pub mod invitation;
 #[cfg(unix)]
 mod isolation;
@@ -48,6 +49,7 @@ pub use exit::{ChildProcess, exit_within};
 #[cfg(unix)]
 pub use hello::hello_peer;
 pub use input::{Mouse, MouseButton};
+pub use inside::inside_session;
 #[cfg(unix)]
 pub use isolation::{Isolation, bin_path, client_library_path, copy_executable, process_command};
 pub use output::output_within;

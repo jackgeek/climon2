@@ -89,9 +89,18 @@ fn got(package: &Package, title: &str) -> Vec<u8> {
     fs::read(path).unwrap_or_default()
 }
 
-/// Waits until what `title` received satisfies `done`.
+/// Waits until what `title` received satisfies `done`. Each change of it
+/// seen on the way is told, for a failure to show (#1261).
 fn receives(package: &Package, title: &str, what: &str, done: impl Fn(&[u8]) -> bool) {
-    give_up::wait_for(what, || done(&got(package, title)).then_some(()));
+    let mut last = Vec::new();
+    give_up::wait_for(what, || {
+        let got = got(package, title);
+        if got != last {
+            eprintln!("{title} received {}", got.escape_ascii());
+            last.clone_from(&got);
+        }
+        done(&got).then_some(())
+    });
 }
 
 /// Waits until the screen satisfies `shown`, and gives that screen
@@ -476,8 +485,11 @@ fn drw_04_enter_a_click_and_alt_arrows_switch_sessions() {
         labelled(screen, &lower) && controlling && narrowed
     });
     terminal.send("e").unwrap();
+    // The focus-in can follow the key: it waits while the focus-out of the
+    // switch away is unanswered (owner decision on #114), and keys do not
+    // (#1261). No focus report holds an `e`.
     receives(&package, &lower, "a key after Enter", |got| {
-        got.ends_with(b"e")
+        got.contains(&b'e')
     });
     terminal
         .mouse(Mouse::Press(MouseButton::Left), 5, 5)

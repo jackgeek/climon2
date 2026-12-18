@@ -242,13 +242,16 @@ fn listed(title: &str, rows: Vec<(String, Option<String>)>) -> Vec<String> {
 
 /// Since which release a setting is retired, and what replaced it.
 pub(super) fn since(retired: &Retired) -> String {
-    let release = format!("since climon2 {}", retired.retired_in);
-    match retired.replaced_by {
-        Some(Replacement::Setting(text) | Replacement::Text(text)) => {
-            format!("{release}; {text} replaced it")
-        }
-        None => release,
-    }
+    let replaced_by = retired.replaced_by.map(|replacement| match replacement {
+        Replacement::Setting(text) | Replacement::Text(text) => text,
+    });
+    since_release(retired.retired_in, replaced_by)
+}
+
+/// [`since`], of anything retired in `release`.
+pub(super) fn since_release(release: &str, replaced_by: Option<&str>) -> String {
+    let replaced = replaced_by.map(|text| format!("; {text} replaced it"));
+    format!("since climon2 {release}{}", replaced.unwrap_or_default())
 }
 
 /// What `c2 config` says of a retired setting named alone.

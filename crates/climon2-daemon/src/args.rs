@@ -1,5 +1,6 @@
 use climon2_core::{
     SessionId, VersionName, config::Assembly, lifetime::Lifetime, protocol::TerminalSize,
+    wire::Annotations,
 };
 use std::{collections::BTreeMap, ffi::OsString, io, path::PathBuf};
 
@@ -23,6 +24,9 @@ pub(crate) struct Options {
     pub command: OsString,
     pub arguments: Vec<OsString>,
     pub log: Option<String>,
+    /// The name, colour and note the session starts with (#600): not an
+    /// argument, but what [`annotations`](crate::startup::annotations) took.
+    pub annotations: Annotations,
 }
 
 impl Options {
@@ -56,6 +60,7 @@ impl Options {
             command,
             arguments,
             log,
+            annotations: Annotations::default(),
         })
     }
 }

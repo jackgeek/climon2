@@ -616,9 +616,13 @@ that reaches it, ends the job's processes, and the runner takes the next job.
 
 | Gate | Longest passing run, by 2026-11-25 | Timeout |
 | --- | --- | --- |
-| Linux | 171 min, 287 mutants; the others 4-109 min | 240 min |
-| Windows | 68 min | 120 min |
+| Linux | 171 min, 287 mutants; the others 4-109 min | 720 min |
+| Windows | 68 min | 240 min |
 | macOS | none yet | 120 min |
+
+The Linux limit was 240 minutes until 2026-12-17, when #1257, which combines
+eighteen pull requests and has 893 mutants, reached it without a hang. The
+Windows limit was 120 minutes.
 
 ## Sharing the PC
 
@@ -682,6 +686,28 @@ program as usual, but under a test runner that only notes the program, with
 the folder, environment and arguments Cargo gave it. It then runs the noted
 programs at once, each exactly as noted. Cargo still runs the documentation
 tests itself. The whole suite then takes about a minute and a half.
+
+A test program that hangs is ended after 20 minutes, and the gate fails
+(#1269). The slowest program took 194 seconds on the Windows VM, the slowest
+runner, and a hung test normally gives itself up after five minutes, so only
+a program that would never end gets there. The log then holds what the program
+wrote, its name, and the tests that had started and not ended:
+
+```text
+Killed `climon2-relay unittests src/lib.rs`: it outlived its 1200.0s program timeout
+Its tests that had started and not ended: links::tests::a_test, links::tests::another
+```
+
+Everything the program started is ended with it. To find a process whose own
+starter has already ended, the script gives each program one variable that
+Cargo does not, `PARALLEL_TESTS_PROGRAM`, which what it starts inherits. It
+also ends a process that still writes to the program's output, which what the
+program starts inherits too. That finds a macOS system program such as
+`sleep`, whose variables macOS hides while System Integrity Protection is on.
+A process that cleared its variables and sent its output elsewhere is missed.
+On Windows, where other processes' variables are not easily read, such a process
+is left to the runner's clean-up at the end of the job. The mutation stage measures a shorter timeout
+for each program, and uses that instead.
 
 | Variable | Usual value | What it sets |
 | --- | --- | --- |

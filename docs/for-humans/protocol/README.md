@@ -410,7 +410,9 @@ note, which the session daemon holds for the session's life outside the
 [write-once metadata](../../adr/0005-frozen-session-metadata-core.md)
 ([ADR 0015](../../adr/0015-session-annotations-live-in-the-session-daemon.md)).
 A name appears alongside a non-empty terminal title, never replacing or
-changing it. The optional core family `annotations-v1` carries them: the
+changing it. A session can start with annotations, and the
+[hello reply](daemon-client/hello-reply.md) carries a snapshot of them
+([#600](https://github.com/jackgeek/climon2/issues/600)). The optional core family `annotations-v1` carries them: the
 wire's [Set annotations](daemon-client/README.md) and Annotations changed,
 and the native Set annotations request and Annotations record of
 [revision 1](monitor-client/README.md). Session daemons and the client

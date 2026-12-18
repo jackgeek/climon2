@@ -38,6 +38,20 @@ pub fn linux_identity(value: u32) -> io::Result<Option<LinuxProcessIdentity>> {
     }))
 }
 
+/// When the process started, in a unit that tells it apart from a later one
+/// with its PID: ticks since boot, as [`start_time`] moves with the clock.
+/// `None` when it's gone.
+pub fn stable_start(value: u32) -> io::Result<Option<u64>> {
+    Ok(linux_identity(value)?.map(|identity| identity.start_ticks))
+}
+
+/// The device number of the process's controlling terminal; `None` when it
+/// has none or is gone.
+pub fn controlling_device(value: u32) -> io::Result<Option<u32>> {
+    let terminal = identity(value)?.map(|info| info.terminal);
+    Ok(terminal.filter(|device| *device != 0))
+}
+
 fn boot_id() -> io::Result<BootId> {
     parse_boot_id(&fs::read_to_string("/proc/sys/kernel/random/boot_id")?)
 }

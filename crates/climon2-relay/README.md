@@ -33,7 +33,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
 - **Start.** In order, before the terminal changes: a usage error exits 2
   without touching the climon2 home. Then the relay opens its general log
   (`logs/general/relay-*.log`), needs a terminal, refuses to start inside a
-  nested session (`CLIMON2_SESSION_DEPTH` above 1), reads the configuration
+  nested session (an environment that came through more than one session,
+  whatever terminal it ended up in: `climon2-core`'s `inherited_depth`, #681),
+  reads the configuration
   (`relay.limits`, logged on the "relay started" line),
   takes the home's relay lock (`links/relay.lock`, owner-only, in the
   owner-only `links/` folder), reads its pairing store (making its identity
@@ -101,7 +103,12 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   ended" for each connection closed, and "relay link lost" is written only
   when the last link is lost. Refusals are counted for the hub home and
   the reason, "relay full" among them, apart from violations. A log that reaches its 8 MiB cap is
-  said once in the events pane. Names a hub monitor suggests are logged
+  said once in the events pane. A connection whose thread sent nothing for 6
+  seconds, or heard nothing for 7.5, leaves one DEBUG record when that
+  silence ends: "relay link sent nothing for longer than the keepalive
+  interval" or "relay link heard nothing for much longer than the keepalive
+  interval", with `hub`, `monitor`, `gap_ms`, and `doing` and `took_ms`, the
+  slowest thing that thread did meanwhile (#740). Names a hub monitor suggests are logged
   without control characters. In a test build the minute and the day run
   on a clock moved on by the milliseconds held in the file
   `CLIMON2_RELAY_CLOCK` names (`hooks.rs`). When that file holds `=` and a
@@ -113,7 +120,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   never moves a connection's link. On a clock that stands still the log
   says `test hook: link kept at N ms, last heard at H ms`, once for each
   reading and H, after a link's step at that reading left the link
-  established, H being when the link last heard a unit (#807). The file's forms
+  established, H being when the link last heard a unit (#807), and
+  `test hook: long timers kept at N ms` once the relay has looked at the
+  minute and the day at that reading and written what was due. The file's forms
   are `climon2-platform`'s `hook_clock.rs`.
 - **Boxes.** Pair, forget and stop open as boxes over the upper panes
   (`dashboard.rs` decides what each key does, `boxes.rs` draws them). The
@@ -198,13 +207,23 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   advertised until it changes. A session is
   withdrawn once a probe proves it stale, or once a complete pass no longer
   lists it because its metadata went when it ended; an uncertain one is
-  not. The relay's own session (`CLIMON2_SESSION_ID`) is never advertised,
+  not. The relay's own session (the one `CLIMON2_SESSION_ID` names, even in
+  another terminal, since a terminal program inside a session shows the
+  relay's screen on that session's) is never advertised,
   and at most 128 are held. When the link ends discovery stops, so with no
   link the relay touches no session daemon.
 - **Session streams.** Open stream for an advertised session loads that
   session's own release's client library, once per release, from the
   installation the relay runs from, and starts one client instance in the
   hub monitor's generation, with its startup limits from `relay.limits`.
+  A release's first load runs on a thread of its own, one load at a time
+  for each release and link (`streams/loading.rs`): the operating system may
+  check a new library for longer than a link may stay silent, and the
+  connection's thread also sends the link's keepalives (#740). The streams
+  that need the release wait for that load, and a link that ends meanwhile
+  waits for it too but starts no client. A load that panics refuses its
+  streams, as one that no thread could start does. Later loads only share the library,
+  on the connection's thread.
   The client logs to
   `logs/<session ID>/library-<stamp>-<pid>-<monitor>-<generation>.log`,
   where `<monitor>` is the first 8 hexadecimal digits of the connection's
@@ -288,7 +307,7 @@ for macOS and Linux only.
 | `authority` | Who may link, and who is linked: the one decision of busy, hold, replaced, superseded and full, the closes it orders, and what the screen shows of the links. |
 | `home` | The hub home that is linked and its linked monitors, told apart by monitor instance: who joins, whom a new connection supersedes, when the relay is full, and who is left when one ends. |
 | `counters` | One link's counters, and the connections that fail before authentication with the daily record. |
-| `logs` | The records about one connection of the hub home, each naming its monitor: link up, link ended, link lost, and an event line's record. |
+| `logs` | The records about one connection of the hub home, each naming its monitor: link up, link ended, link lost, a silence that was too long, and an event line's record. |
 | `repeats` | A refusal or a violation recorded once until its reason changes or a monitor of the hub home links. |
 | `hooks` | Test builds only: the clock the long timers are moved on by. |
 | `streams` | One link's session streams: a client instance per stream, its requests, its events within credit and its run report. |
@@ -367,8 +386,9 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | SEC-05 Relay: eight unauthenticated connections and no more | `sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more` |
 | REV-02 Relay: a hub monitor sharing no link revision is shown as incompatible | `rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible` |
 | LIM-08 Relay: `relay.limits` is read once at the start and logged, and invalid limits are a start failure | `lim_08_relay_limits_are_read_once_at_the_start_and_logged`, `lim_08_invalid_relay_limits_are_a_start_failure` |
+| LOSS-01, the relay's part: a library slow to load does not silence the link, and a silence of the link is recorded once with what its thread was doing | `links::tests::slow::loss_01_a_slow_library_load_does_not_silence_the_link`, `links::tests::slow::a_silence_is_recorded_once_with_what_the_thread_was_doing`, the tests of `streams::tests::loading` (unit) |
 | LOSS-03 Relay: when the link ends every client is asked to leave at once, so a slow one delays no other | `streams::tests::loss_03_a_slow_leave_delays_no_other` (unit) |
-| LOG-02 Relay: the events pane keeps 200 local lines and the log stays UTC | `log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc` |
+| LOG-02 Relay: the events pane keeps 200 local lines and the log stays UTC; a line from an earlier day shows its date, which the unit tests prove because no packaged test can wait for a midnight | `log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc`; `links::tests::log_02_an_event_line_of_an_earlier_day_shows_its_date`, `authority::shown::tests::event_lines_are_stamped_in_local_time_when_shown`, `moments::tests::an_event_line_shows_its_local_time_and_its_date_once_a_day_has_passed` (unit) |
 | LOG-04 Relay: unauthenticated connections are counted, not recorded | `log_04_unauthenticated_connections_are_counted_not_recorded` |
 | LOG-05 Relay: the start, the daily record and the stop are logged | `log_05_the_start_the_daily_record_and_the_stop_are_logged` |
 | HOME-04 Relay and Fault: 8 monitors of one hub home link, a ninth is refused as relay full until one leaves, a redial at 8 supersedes, and the checks run in order; a redial supersedes the connection an on-path proxy holds open and silent, which closes with reason 9 | `tests/home.rs`: `home_04_the_relay_links_eight_monitors_of_a_hub_home_and_refuses_a_ninth`, `home_04_a_redial_supersedes_the_connection_an_on_path_proxy_holds_open`; `home::tests` and `links::tests::several` (unit) |

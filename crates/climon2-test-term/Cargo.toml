@@ -10,6 +10,9 @@ workspace = true
 
 [dependencies]
 climon2-core = { path = "../climon2-core" }
+# With its test hooks, for the variable that gives a starting daemon the
+# give-up limit (#1226).
+climon2-platform = { path = "../climon2-platform", features = ["test-hooks"] }
 alacritty_terminal = { version = "0.26.0", default-features = false }
 portable-pty = { version = "0.9.0", default-features = false }
 # Only to read the private keys in a home's key files, for the blanket
@@ -20,7 +23,7 @@ tempfile = "3"
 climon2-test-net = { path = "../climon2-test-net" }
 
 # The product crates with their test hooks, for the Unix PTY host and its
-# suites. The Windows host (src/windows.rs) needs none of them.
+# suites. The Windows host (src/windows.rs) needs only the CLI's, below.
 [target.'cfg(unix)'.dependencies]
 climon2-cli = { path = "../climon2-cli", features = ["test-hooks"] }
 climon2-client = { path = "../climon2-client", features = ["test-hooks"] }
@@ -29,7 +32,6 @@ climon2-install = { path = "../climon2-install", features = ["test-hooks"] }
 climon2-monitor-tui = { path = "../climon2-monitor-tui", features = ["test-hooks"] }
 climon2-relay = { path = "../climon2-relay", features = ["test-hooks"] }
 nix = { version = "0.31", features = ["signal", "process", "term", "fs", "user"] }
-climon2-platform = { path = "../climon2-platform" }
 
 # Windows: only the CLI's test hooks, for the hand-off hold
 # (CLIMON2_CLI_HOLD) that the Windows exec tests use, and SHA-256 for the

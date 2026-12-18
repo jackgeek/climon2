@@ -5,13 +5,13 @@
 //! packaged suites find it (`climon2_test_term::drawer`).
 
 use super::{PREFIX, PROBE, Probes, SETUP, host};
-use crate::evaluate::Probe;
+use crate::{evaluate::Probe, gaps};
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,
     drawer::{Large, any, large},
 };
 use std::{
-    io,
+    fmt, io,
     time::{Duration, Instant},
 };
 
@@ -90,56 +90,102 @@ fn find(terminal: &mut Terminal, title: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// The step a switch stopped at, having waited [`PROBE`] for its effect.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Stopped {
+    Opening,
+    Searching,
+    Finding,
+    Showing,
+    Closing,
+}
+
+impl fmt::Display for Stopped {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Opening => "the large sessions drawer did not open",
+            Self::Searching => "the drawer's search did not show the title",
+            Self::Finding => "no row of the drawer was labelled with the title",
+            Self::Showing => "the session did not show after the click on its row",
+            Self::Closing => "the drawer did not close",
+        })
+    }
+}
+
+/// Switches to `title` and records how long that took, or the step it
+/// stopped at. A try that stopped leaves no drawer open: its search would
+/// stay, and the next title typed after it would match nothing (#1220).
+pub(super) fn switch(terminal: &mut Terminal, title: &str, silent: bool, probes: &mut Probes) {
+    let switched = attempt(terminal, title, silent, probes);
+    probes.record(Probe::Switch, switched.ok());
+    if let Err(step) = switched {
+        probes.gaps.stopped.push(gaps::Stopped {
+            session: title.to_owned(),
+            step: step.to_string(),
+        });
+        leave(terminal);
+    }
+}
+
+/// Escape, and the wait until no drawer shows.
+fn leave(terminal: &mut Terminal) {
+    let _ = host::escape(terminal);
+    let _ = terminal.wait_for_screen(PROBE, |screen| !any(screen));
+}
+
 /// Selects `title` through the large drawer's search and a click on its
 /// row, which switches as Enter does. Searching alone cannot single the row
 /// out: the search is fuzzy and keeps the highlight on a row that still
 /// matches, such as a stalled session whose label is its command line
 /// (`... --title n001` matches `s001`). Timed from the click until the
 /// session shows; the drawer's slide out is then waited for, untimed.
-pub(super) fn switch(
+fn attempt(
     terminal: &mut Terminal,
     title: &str,
     silent: bool,
     probes: &mut Probes,
-) -> Option<Duration> {
-    probes.record(Probe::SessionsList, open(terminal));
-    terminal.send(title).ok()?;
+) -> Result<Duration, Stopped> {
+    let opened = open(terminal);
+    probes.record(Probe::SessionsList, opened);
+    opened.ok_or(Stopped::Opening)?;
+    terminal.send(title).map_err(|_| Stopped::Searching)?;
     terminal
         .wait_for_screen(PROBE, |screen| {
-            large(screen).is_some_and(|large| large.search.ends_with(title))
+            large(screen).is_some_and(|large| large.search.trim_start() == title)
         })
-        .ok()?;
-    let (row, column) = find(terminal, title)?;
+        .map_err(|_| Stopped::Searching)?;
+    let (row, column) = find(terminal, title).ok_or(Stopped::Finding)?;
     let start = Instant::now();
     for action in [
         Mouse::Press(MouseButton::Left),
         Mouse::Release(MouseButton::Left),
     ] {
-        terminal.mouse(action, row, column).ok()?;
+        terminal
+            .mouse(action, row, column)
+            .map_err(|_| Stopped::Showing)?;
     }
     terminal
         .wait_for_screen(PROBE, |screen| shows(screen, title, silent))
-        .ok()?;
+        .map_err(|_| Stopped::Showing)?;
     let switched = start.elapsed();
     terminal
         .wait_for_screen(PROBE, |screen| !any(screen))
-        .ok()?;
-    Some(switched)
+        .map_err(|_| Stopped::Closing)?;
+    Ok(switched)
 }
 
 /// Selects `title`, trying again until [`SETUP`] has passed.
 pub(super) fn select(terminal: &mut Terminal, title: &str, silent: bool) -> io::Result<()> {
     let deadline = Instant::now() + SETUP;
     let mut ignored = Probes::default();
-    while switch(terminal, title, silent, &mut ignored).is_none() {
+    while let Err(stopped) = attempt(terminal, title, silent, &mut ignored) {
         if Instant::now() >= deadline {
             return Err(io::Error::other(format!(
-                "{title} was never selected:\n{}",
+                "{title} was never selected: at the last try, {stopped}:\n{}",
                 terminal.screen()
             )));
         }
-        let _ = host::escape(terminal);
-        let _ = terminal.wait_for_screen(PROBE, |screen| !any(screen));
+        leave(terminal);
     }
     Ok(())
 }
@@ -227,6 +273,33 @@ mod tests {
             let large = large(&screen).expect("drawn whole");
             assert_eq!(listed(&large, "r006"), Some((4, 2)), "{screen}");
         }
+    }
+
+    /// A try that stops leaves no drawer open, whose search would stay and
+    /// spoil the next try (#1220). The host shows an open drawer that has
+    /// no row for the title, until Escape.
+    #[cfg(unix)]
+    #[test]
+    fn a_switch_that_stops_closes_the_drawer() {
+        let screen = drawer().replace('\n', "\r\n");
+        let mut command = portable_pty::CommandBuilder::new("bash");
+        // Escape is sent with a focus report, `ESC [ I`.
+        let script = "stty raw -echo; printf %s \"$0\"; read -r -d I; \
+                      printf '\\033[2J\\033[Hclosed'; cat";
+        command.args(["-c", script, &screen]);
+        let options = crate::harness::options(&[]);
+        let mut terminal = Terminal::spawn_with(command, 24, 80, options).unwrap();
+        climon2_test_term::give_up::wait_for("the open drawer", || {
+            large(&terminal.screen()).map(drop)
+        });
+        let mut probes = Probes::default();
+        switch(&mut terminal, "s009", true, &mut probes);
+        let stopped = &probes.gaps.stopped;
+        assert_eq!(stopped.len(), 1, "{stopped:?}");
+        assert_eq!(stopped[0].session, "s009");
+        climon2_test_term::give_up::wait_for("the drawer to close", || {
+            (!any(&terminal.screen())).then_some(())
+        });
     }
 
     /// The status drawer's top border names the selected session, a remote

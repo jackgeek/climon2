@@ -9,7 +9,7 @@
 
 use climon2_core::protocol::{HelloRequest, PROTOCOL_VERSION, read_frame};
 use climon2_fixtures::stand_in;
-use climon2_test_term::{client_library_path, copy_executable, process_command};
+use climon2_test_term::{client_library_path, copy_executable, give_up, process_command};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -24,7 +24,8 @@ const ID: &str = "01234567-89ab-4cde-8fab-0123456789ab";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const KILL: &str = r#"{"schema":1,"operation":"kill"}"#;
 /// Longer than the library's ten-second `kill_ms` and a loaded host's
-/// process start-up.
+/// process start-up, and shorter than the `kill_ms` most of these tests give
+/// the client ([`give_up::client_kill`]).
 const BOUND: Duration = Duration::from_secs(40);
 
 struct Peer {
@@ -83,7 +84,8 @@ impl Peer {
 
     /// The installed client in kill mode, as the CLI starts it, with a
     /// cleared environment; stdin is not a terminal: kill mode must never
-    /// need one.
+    /// need one. Its `kill_ms` is the give-up limit, so that it does not run
+    /// out on a slow machine (#1260).
     fn command(&self) -> std::process::Command {
         self.command_at(&self.folder().join("climon2-client"))
     }
@@ -98,6 +100,7 @@ impl Peer {
             .env("HOME", self.home.path())
             .env("CLIMON2_HOME", self.home.path())
             .env("CLIMON2_CLIENT_STARTUP", KILL)
+            .envs([give_up::client_kill()])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -362,9 +365,11 @@ fn a_refused_partial_lost_or_unconfirmed_kill_is_a_failed_kill() {
     drop(peer.kill_request());
     assert_eq!(failed(child), lost);
 
-    // `kill_ms` starts after the client does.
+    // The product's `kill_ms`, which starts after the client does.
+    let mut command = peer.command();
+    command.env_remove(give_up::client_kill().0);
     let started = Instant::now();
-    let child = peer.client();
+    let child = command.spawn().unwrap();
     let mut stream = peer.kill_request();
     assert_eq!(
         failed(child),
@@ -376,22 +381,17 @@ fn a_refused_partial_lost_or_unconfirmed_kill_is_a_failed_kill() {
 
 /// COM-01 and COM-03 Fault, executable case: a daemon that accepts but never
 /// answers the hello fails the kill at the frozen two-second hello deadline,
-/// not `kill_ms`, with kill's diagnostic from before #100. The Kill was
-/// refused before it was sent, so this is never reported as an unconfirmed
-/// termination.
+/// not `kill_ms`, which outlasts `BOUND` here, with kill's diagnostic from
+/// before #100. The Kill was refused before it was sent, so this is never
+/// reported as an unconfirmed termination.
 #[test]
 fn a_silent_hello_fails_at_the_hello_deadline_without_sending_the_kill() {
     let peer = Peer::new();
     let started = Instant::now();
     let child = peer.client();
     let mut stream = peer.accept();
-    let accepted = Instant::now();
     assert_eq!(failed(child), format!("session {ID} did not respond"));
     assert!(started.elapsed() >= Duration::from_secs(2));
-    assert!(
-        accepted.elapsed() < Duration::from_secs(9),
-        "waited for kill_ms"
-    );
     assert_eq!(
         read_frame(&mut stream)
             .ok()
@@ -423,21 +423,17 @@ fn kill_needs_daemon_wire_revision_1_and_never_sends_a_request_without_it() {
 }
 
 /// COM-01 Fault (Kill parity), executable case: HUP, TERM or INT while
-/// waiting for the Kill's answer returns 128+signal silently, without waiting for `kill_ms`.
+/// waiting for the Kill's answer returns 128+signal silently, without waiting for `kill_ms`,
+/// which outlasts `BOUND` here.
 #[test]
 fn a_signal_while_waiting_for_confirmation_is_the_signal_status() {
     let peer = Peer::new();
     let child = peer.client();
     let _stream = peer.kill_request();
-    let signalled = Instant::now();
     unsafe {
         libc::kill(child.id() as i32, libc::SIGTERM);
     }
     assert_eq!(finish(child), (143, String::new(), String::new()));
-    assert!(
-        signalled.elapsed() < Duration::from_secs(9),
-        "waited for kill_ms"
-    );
 }
 
 /// LIB-01 executable case: the client loads the library in its own version

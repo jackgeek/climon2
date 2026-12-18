@@ -24,6 +24,7 @@ use climon2_core::{
     relay::RelayArgs,
     selector::Selector,
     session::NestedStart,
+    wire::Annotations,
 };
 use climon2_platform::{
     home,
@@ -64,9 +65,8 @@ fn parsed(arguments: impl IntoIterator<Item = OsString>) -> Result<CliArgs, Erro
 /// Bare `c2` inside a session first says which session it is within, then
 /// shows its usage error.
 fn warn_if_nested() {
-    let inherited: Vec<_> = std::env::vars_os().collect();
-    if let Some(warning) = climon2_core::session::within_session(&inherited) {
-        eprintln!("{warning}");
+    if let Some(session) = climon2_platform::enclosing::current() {
+        eprintln!("{}", climon2_core::session::within_session(&session));
     }
 }
 
@@ -82,7 +82,7 @@ fn home_command(arguments: &CliArgs) -> Option<ownership::Action> {
 /// The subcommands that need a home this host owns; help and version are
 /// answered here.
 enum Work {
-    Exec(Start, NestedStart, CommandArgs),
+    Exec(Start, NestedStart, Annotations, CommandArgs),
     List { json: bool },
     Handoff(Handoff),
 }
@@ -101,8 +101,9 @@ fn work(arguments: CliArgs) -> Result<Work, Answered> {
         CliArgs::Exec {
             start,
             nested,
+            annotations,
             command,
-        } => Ok(Work::Exec(start, nested, command)),
+        } => Ok(Work::Exec(start, nested, annotations, command)),
         CliArgs::List { json } => Ok(Work::List { json }),
         other => handoff(other).map(Work::Handoff),
     }
@@ -157,11 +158,16 @@ fn logged(
     in_home(|home| forced(home, force), command)
 }
 
-/// The owner check, forgiving what `--force` skips.
+/// The owner check, forgiving what `--force` skips; then, in a home that
+/// passed it, the old logs are pruned. Whether another host's process still
+/// runs, and so writes its log, cannot be told here (#482).
 fn forced(home: &Path, force: bool) -> Result<(), Refusal> {
-    if let Some(refusal) = climon2_core::owner::forgive(owner::check(home), force)? {
-        tracing::warn!(%refusal, "--force uses this climon2 home without claiming it");
-        eprintln!("{}", climon2_core::owner::forced_warning(&refusal));
+    match climon2_core::owner::forgive(owner::check(home), force)? {
+        Some(refusal) => {
+            tracing::warn!(%refusal, "--force uses this climon2 home without claiming it");
+            eprintln!("{}", climon2_core::owner::forced_warning(&refusal));
+        }
+        None => logging::prune(home, SystemTime::now()),
     }
     Ok(())
 }
@@ -190,7 +196,6 @@ fn in_home(
     tracing::dispatcher::with_default(&dispatch, || {
         // Before anything else touches the home.
         check(&home).map_err(|refusal| Error::new(125, refusal).logged(general.path()))?;
-        logging::prune(&home, SystemTime::now());
         command(&home, &general, filter.as_deref()).map_err(|error| error.logged(general.path()))
     })
 }

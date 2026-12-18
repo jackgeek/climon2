@@ -105,6 +105,9 @@ of a command line, so it stays out of your shell history.
 
 Without `--name`, the relay is called by the host name it suggests; if another
 relay already has that name, the monitor adds a number, such as `buildbox-2`.
+No relay can be called `local`, in any letter case, because the monitor lists
+this machine's own sessions under that name. `--name local` is refused, and a
+relay that suggests `local`, or no name at all, is called `relay`.
 
 Pairing the same relay again (for a relay that forgot this monitor, which shows
 `Pair again`) needs only the name or address: `c2 monitor pair buildbox`.
@@ -205,9 +208,12 @@ table, forms and rules and changes how you reach and use them (see the
   their keys there or in [`tui.keys.bindings`](configuration.md#the-terminal-interface-tui).
 - A click on a relay's row highlights it. Other clicks do nothing.
 - While pairing runs, every key but exit is ignored.
-- Outside the dialog, the status drawer at the top shows one mark per relay,
-  `●` linked and `○` not, and the name of a relay whose link is down. Click
-  it to open the dialog. A remote session's label there starts with its
+- Outside the dialog, the status drawer at the top shows where the selected
+  session comes from: one mark for this machine and one for each relay, with
+  that session's machine filled (`●`), then its name, as in `○○●○ laptop`. A
+  session of this machine shows `local`. A relay whose link is down has its
+  mark in the colour of `Link lost`, red by default. Click the marks or the
+  name to open the dialog. A remote session's label there starts with its
   machine, as in `buildbox: build • cargo test`.
 - A toast tells you when a link goes down, when a relay needs pairing again,
   and when the monitor cannot read its pairings. None appears when a link

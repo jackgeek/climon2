@@ -408,7 +408,7 @@ impl Supervisor {
     /// is joined. Instances unconfirmed by the deadline are left, never
     /// destroyed, to the fail-stop.
     pub(crate) fn shut_down(&self) -> Instant {
-        let deadline = Instant::now() + self.shutdown;
+        let deadline = shutdown::now() + self.shutdown;
         let _ = self.commands.send(Command::Shutdown(deadline));
         deadline
     }
@@ -752,7 +752,7 @@ impl State {
     fn begin_shutdown(&mut self) {
         self.stopping = true;
         self.internals();
-        self.poll(Some(Instant::now() + TICK));
+        self.poll(Some(shutdown::now() + TICK));
         for instance in self.instances.values_mut() {
             instance.evidence.current = !matches!(instance.phase, Phase::Done);
         }
@@ -766,7 +766,7 @@ impl State {
     /// a stuck one holds exit no longer than one operation may take.
     fn settle_input(&mut self, deadline: Instant) {
         let bound = Duration::from_millis(self.context.limits.operation_ms.into());
-        let deadline = deadline.min(Instant::now() + bound);
+        let deadline = deadline.min(shutdown::now() + bound);
         while self.input_pending() && before(deadline) {
             self.internals();
             self.poll(Some(deadline));
@@ -1758,7 +1758,7 @@ impl State {
         live.rotate_left(start);
         self.turn += 1;
         let now = Instant::now();
-        let round = now + TICK;
+        let round = shutdown::now() + TICK;
         let bound = deadline.map_or(round, |deadline| deadline.min(round));
         for id in live {
             if self.throttled(&id) {
@@ -2110,6 +2110,8 @@ impl State {
     fn shut_down(mut self, deadline: Instant) -> shutdown::Report {
         self.ask_shutdown();
         while !(self.instances.is_empty() && self.loads.is_empty()) && before(deadline) {
+            #[cfg(feature = "test-hooks")]
+            crate::hooks::shutdown_waits();
             self.internals();
             // Asked before the poll too (#462), so an instance `internals`
             // made live is asked before a poll that may run to the
@@ -2202,9 +2204,10 @@ fn rejected(why: String) -> Answer {
     }
 }
 
-/// Whether `deadline` has not passed yet.
+/// Whether `deadline`, on the shutdown's clock ([`shutdown::now`]), has not
+/// passed yet.
 fn before(deadline: Instant) -> bool {
-    deadline.checked_duration_since(Instant::now()).is_some()
+    deadline.checked_duration_since(shutdown::now()).is_some()
 }
 
 /// Whether a lane of `bound` has room beside the `used` slots it holds.
@@ -2276,7 +2279,7 @@ fn waiting(condition: Option<Condition>) -> ClientEvent {
 /// through its last millisecond; rounded up, it ends under a millisecond
 /// past the deadline, well inside the UI's handover grace.
 fn within(deadline: Instant) -> Duration {
-    let left = TICK.min(deadline.saturating_duration_since(Instant::now()));
+    let left = TICK.min(deadline.saturating_duration_since(shutdown::now()));
     u64::try_from(left.as_nanos().div_ceil(1_000_000)).map_or(TICK, Duration::from_millis)
 }
 
@@ -2311,6 +2314,7 @@ mod tests {
         },
         wire::Guid,
     };
+    use climon2_link::{HubRecord, HubStream};
     use std::{
         cell::RefCell,
         collections::{BTreeSet, VecDeque},
@@ -3187,7 +3191,8 @@ mod tests {
     }
 
     /// The fake library as its load hands it over, with the shipped
-    /// library's requirements.
+    /// library's requirements and two workers, which the shipped one does
+    /// not need (#1222), so that their stacks are reserved here too.
     const FAKE_LIBRARY: Loaded = Loaded {
         functions: &FAKE,
         requirements: native::Requirements {
@@ -3340,12 +3345,32 @@ mod tests {
         adjust: impl FnOnce(&mut Context),
     ) -> Supervised {
         let directory = tempfile::tempdir().unwrap();
-        let home = HomeLayout::resolve(Some(directory.path().as_os_str()), Path::new("/")).unwrap();
         let log = climon2_platform::logging::LogFile::monitor(directory.path()).unwrap();
-        let context = Context {
+        let lanes = (starts, shutdown_ms);
+        let mut context = context(directory.path(), lanes, load, (limits, retry), first);
+        adjust(&mut context);
+        let dispatch = log.dispatch(Some("info")).unwrap();
+        let supervisor = Supervisor::start(context, dispatch).unwrap();
+        Supervised {
+            directory,
+            supervisor,
+            log: log.path().to_owned(),
+        }
+    }
+
+    /// The context of a supervisor over `load` in `home`, with `starts`
+    /// start slots and `shutdown_ms` to shut down in.
+    fn context(
+        home: &Path,
+        (starts, shutdown_ms): (u32, u64),
+        load: Load,
+        (limits, retry): (native::Limits, Backoff),
+        first: Identifiers,
+    ) -> Context {
+        Context {
             load,
-            home,
-            runtime: directory.path().join("run"),
+            home: HomeLayout::resolve(Some(home.as_os_str()), Path::new("/")).unwrap(),
+            runtime: home.join("run"),
             escape: ControlKey::from_byte(0x1d).unwrap(),
             take_control: None,
             limits,
@@ -3365,16 +3390,62 @@ mod tests {
             outside: 0,
             relays: Relays::default(),
             links: crate::remote::Links::new(Amount::default()),
-        };
-        let mut context = context;
-        adjust(&mut context);
-        let dispatch = log.dispatch(Some("info")).unwrap();
-        let supervisor = Supervisor::start(context, dispatch).unwrap();
-        Supervised {
-            directory,
-            supervisor,
-            log: log.path().to_owned(),
         }
+    }
+
+    /// #503, #1236: a stream its relay has not answered is kept until
+    /// `deadlines.start_ms` has passed since it was opened, then closed, and
+    /// its session is retried passively. The test names the time, so no slow
+    /// machine moves it.
+    #[test]
+    fn an_unanswered_start_is_given_up_at_its_deadline_and_not_before() {
+        let relay = PublicKey::from_bytes([7; 32]);
+        let relayed = Arc::new(relayed::Relayed::new().unwrap());
+        relayed.linked();
+        let directory = tempfile::tempdir().unwrap();
+        let limits = native::Limits {
+            start_ms: 1500,
+            ..climon2_core::config::Limits::default().library()
+        };
+        let first = Identifiers::default();
+        let mut context = context(
+            directory.path(),
+            (1, 20_000),
+            fake_library(),
+            (limits, NEVER),
+            first,
+        );
+        context.relays = Relays::new(BTreeMap::from([(relay, Arc::clone(&relayed))]));
+        let shared = Shared {
+            report: mpsc::channel().0,
+            backlog: Arc::default(),
+            reserved: Arc::default(),
+            waits: mpsc::channel().0,
+        };
+        let mut state = super::State::new(context, shared);
+        let session = crate::subject::tests::session(1, *b"2026-11-27T09:30:00.000Z");
+        let subject = Subject::Remote(relay, Box::new(session));
+        let id = subject.at();
+        state.command(Command::Start(Box::new(subject)));
+        state.schedule();
+        let opened = relayed.outgoing();
+        assert!(
+            matches!(&opened[..], [open] if matches!(open.record, HubStream::Open(_))),
+            "{opened:?}"
+        );
+        let deadline = state.instances[&id].started + Duration::from_millis(1500);
+        // A nanosecond would not do: Windows takes times closer than a step of
+        // its clock for equal.
+        state.unanswered_starts(deadline - Duration::from_millis(1));
+        assert_eq!(relayed.outgoing(), [], "closed early");
+        state.unanswered_starts(deadline);
+        let close = HubRecord {
+            stream: opened[0].stream,
+            record: HubStream::Close,
+        };
+        assert_eq!(relayed.outgoing(), [close]);
+        state.internals();
+        assert!(state.retrying.contains_key(&id), "not retried");
     }
 
     impl Supervisor {
@@ -5727,8 +5798,7 @@ mod tests {
         assert_eq!(log.matches(once).count(), 1, "{log}");
     }
 
-    /// What one instance of the fake (the shipped library's requirements)
-    /// reserves by default: the library's share of `memory.client_bytes`,
+    /// What one instance of the fake reserves by default: the library's share of `memory.client_bytes`,
     /// its owner's and two workers' 2 MiB stacks.
     const INSTANCE: u64 = 3_407_872 + 3 * (2 << 20);
     /// What its release reserves once loaded: 64 MiB.

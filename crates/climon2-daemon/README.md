@@ -8,8 +8,9 @@ On Windows (#317) the PTY is `src/pty/windows.rs`, a registered native file
 over `climon2-platform`'s `pty` seam: the command runs in a pseudoconsole of
 the bundled ConPTY, `conpty.dll` loaded from the daemon's own folder beside
 `OpenConsole.exe` (either missing fails startup with 125), inside a session
-job. `TERM`, `COLORTERM` and `CLIMON2_SESSION_ID` are set in the daemon's
-environment first. The command is resolved through the session's `PATH`
+job. `TERM`, `COLORTERM`, `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_TERMINAL`
+(`climon2-platform`'s `enclosing::terminal`, #681) are set in the daemon's
+environment first; on Unix the daemon adds only the last, to the command's. The command is resolved through the session's `PATH`
 and `PATHEXT` by `climon2-platform`'s `command` seam (#322): one not found is
 127, as on Unix, and one that cannot start, a refused batch argument or an
 unusable working directory, such as one over 260 characters, is 126; there
@@ -49,7 +50,17 @@ value is an invalid invocation. Core's `lifetime::Lifetime` owns both spellings.
 All tokens after `--` are untouched OS-string command arguments. The CLI
 resolves home/socket/version, computes the session environment, and supplies
 initial terminal dimensions. The daemon does not reconstruct runtime values
-from display metadata or modify the inherited command environment.
+from display metadata or modify the inherited command environment, but for
+`CLIMON2_SESSION_ANNOTATIONS`.
+
+`CLIMON2_SESSION_ANNOTATIONS`, when set, holds the
+[annotations](../../GLOSSARY.md#annotations) the session starts with, as the
+JSON object of an Annotations changed (#600). It is in the environment and not
+an option because other users of the machine can read a process's arguments.
+The daemon takes it out of its environment before it starts any thread
+(`startup::annotations`), so the command never sees it. A value that is not a
+whole valid object fails startup with 125 and `cannot set the session's name,
+colour or note`, before anything is created.
 
 Use `platform::daemon::spawn(command, |command, fd| { ... })`. Append
 `--readiness-fd FD`, then `-- COMMAND ARG...`, **inside that closure**: options
@@ -169,7 +180,8 @@ to 65,536, or too large. Reads, primary-only, empty and invalid writes
 report nothing (`clipboard::copy`), and the daemon logs only a copy's size.
 The daemon holds the session's
 [annotations](../../GLOSSARY.md#annotations), its name, colour and note, in
-memory for the session's life (ADR 0015, #850). A connection that selected
+memory for the session's life (ADR 0015, #850), starting with any
+`c2 exec` was given (#600). Every hello reply carries their current value. A connection that selected
 `annotations-v1` gets an
 [Annotations changed](../../docs/for-humans/protocol/daemon-client/event-annotations-changed.md)
 with the current value right after its Initial metadata, before any grant,
@@ -503,7 +515,7 @@ tests, which speak no post-hello protocol:
   hook-only startup faults; a never-ready daemon ends when the launcher's
   readiness wait times out (the wait's kind of failure shows it, not a
   stopwatch), a panic before that as a closed pipe. The CLI's
-  `never_ready_daemon_is_killed_after_real_five_seconds` proves the five
+  `never_ready_daemon_is_killed_at_its_real_five_second_deadline` proves the five
   seconds.
 - `exec_helper_confirms_launch_failure_codes_and_exits_with_them` drives the
   private `--exec-command` helper directly: 127 for a missing command in a
@@ -545,7 +557,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Long home and executable paths and a 103-byte session socket | `long_paths_and_a_maximum_length_session_socket_serve_a_controller` |
 | Exact argv, cwd and environment, absent/empty/non-UTF-8 SHELL, logging filter and log privacy | `runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata` (test hooks) |
 | Startup failures and invalid invocations | none needed: they speak no post-hello protocol (above) |
-| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule` |
+| The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline` |
 | HUP, INT and PIPE ignored by the daemon | `the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on` |
 | Concurrent probes, the absolute two-second hello deadline and a second attach | `probes_and_an_unfinished_hello_never_hold_a_revision1_controller` |
 | Exact exit and signal delivery | `command_final_reports_each_exit_and_signal_once` |
@@ -639,6 +651,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | STA-01, NOT-01 and STA-07 (Contract, controllable clock): changed output is running at its sample; ten seconds of inactivity report needs_attention with no transient idle and nothing a millisecond earlier; accepted Input clears pending and acknowledged attention before its acceptance; repeated Input re-arms the two-second window, ending idle exactly then; pending requests coalesce with hidden activity and no new time, acknowledgement keeps the episode, a later request starts the next one, and viewing never acknowledges; tied and distinct change times are exact | `inactivity_requests_attention_atomically_and_input_clears_both_attention_paths`, `repeated_input_re_arms_the_two_second_user_window`, `requests_coalesce_while_pending_and_re_arm_after_acknowledgement` |
 | STA-01 (Contract, final states): the final status rides Command final, never Status changed, and a later deadline, Set viewing or Acknowledge changes nothing | `a_final_status_rejects_late_deadlines_viewing_and_acknowledgement`, `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | STA-02 (Contract, controllable clock): restyled characters, cursor-only moves, identical redraws, an identical screen swap and a resize are no activity; a change at the deadline is checked first; a resize during agent work restarts it; the last sample is clamped to the deadline; uninterrupted silence reports nothing | `only_changed_characters_or_title_are_activity_at_controlled_deadlines` |
+| STA-02 (Contract, controllable clock; #1231): characters printed between the same two samples as a resize, before it or after it, are no activity, so the session stays idle; at a steady size they are, and the attention then requested outlasts a resize | `characters_printed_between_the_same_two_samples_as_a_resize_are_not_activity` |
 | STA-07, DSC-01 and CTL-03 (Contract, status case): Initial metadata reports the stored status and time, idle since initialization, not the connection's time; status reaches monitors without control, the controller and a revoked attachment, and nothing reaches a connection without `status-v1` | `monitor_open_selects_supported_families_then_reports_initial_metadata`, `status_reaches_every_status_v1_connection_whatever_the_control`, `requests_coalesce_while_pending_and_re_arm_after_acknowledgement` |
 | STA-08 (Contract and Fault, raw peer): Set viewing and Acknowledge need `status-v1` first, then a role, attachment, no committed termination (`session_terminating`), control, the current period and restoration; viewing true and Acknowledge need readiness, viewing false does not; Acknowledge needs the latest viewing true, which revocation clears; nothing pending is `changed:false`; viewing, Focus and terminal-query replies never clear attention | `set_viewing_and_acknowledge_check_authority_readiness_and_viewing`, `requests_that_need_an_attachment_are_refused_and_the_stream_goes_on`, `requests_on_an_interactive_attachment_get_their_documented_results`, `committed_termination_rejects_new_interactive_work_and_leave_still_works` |
 | LIM-05 (Contract and Fault, episode case, `CLIMON2_DAEMON_FIRST_EPISODE`): the last episode identifier is issued and acknowledged; a later request starts no episode rather than wrap, and Acknowledge is then `resource_limit` | `exhausted_attention_episodes_are_reported_and_never_wrap` |
@@ -697,14 +710,23 @@ stop it, so nothing is left to discard.
 With `test-hooks` only, `CLIMON2_DAEMON_FAULT=panic|never-ready` injects named
 pre-command startup faults. Their test checks capped panic capture, real
 five-second startup timeout and absence of spawned command/files.
+`CLIMON2_DAEMON_STARTUP_MS=N` in the daemon's environment gives it N
+milliseconds to become ready, in place of the launcher's five seconds, and its
+command N to start, in place of its own four (#1226).
+`CLIMON2_DAEMON_ATTACH_MS=N` there makes an ordinary session wait N
+milliseconds for its first client, in place of five seconds (#1247); it is a
+variable of its own, so a test of one limit keeps the other long. The harness's
+`give_up::session_limits` sets both to the give-up limit for every session the
+tests start but those that test the deadlines, so a slow start fails no
+test of something else.
 `CLIMON2_DAEMON_FAULT=pty-write` makes every PTY write fail, an authoritative
 session failure: the controller receives the hung-up command's Command
 final, its release bytes, then Control revoked (`session_ending`).
 `CLIMON2_DAEMON_FAULT=pty-write-partial` makes every PTY write take at most one
 byte after a 5 ms pause, forcing the partial writes the ordering tests need.
 `CLIMON2_DAEMON_CLOCK=PATH` replaces the turn clock that the status detector
-and the five-second initial attach window read (every other daemon deadline
-stays real): PATH holds
+and the initial attach window read (every other daemon deadline stays real):
+PATH holds
 milliseconds, read as both the monotonic reading and the UTC time since the
 Unix epoch, at the start of every turn, and once a turn that read a new
 value ends, the daemon writes the value to `PATH.ack`, so a test knows that
@@ -753,7 +775,7 @@ before it ends its session cannot leave that session running forever.
 | Scenario | Named test |
 |---|---|
 | HDL-01 zero clients from startup: `detached` from readiness, outlives the initial attach window that ends an ordinary session started after it, exit reported to a later attachment | `a_kept_session_advertises_detached_and_outlives_the_initial_attach_window` |
-| HDL-01 command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting` | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
+| HDL-01 command completion with zero clients and no initial attach hold: the kept session is gone while an ordinary reference session started before it still advertises `starting`, with the tests' five-minute window for both | `a_kept_session_ends_with_its_command_without_the_initial_attach_hold` |
 | HDL-01 no initial attach hold, pure decision: only an unattached ordinary session keeps an early exit until its initial deadline | `session::tests::only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline` (unit) |
 | HDL-01 survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
 | HDL-01 and CTL-04 kept-session succession over revision-1 attachments: the last attachment's loss promotes a registered monitor (`successor`), and the promoted monitor's own loss leaves the session detached; its command still reaches a later attachment | `a_kept_session_promotes_a_monitor_and_outlives_its_loss` |
@@ -761,3 +783,4 @@ before it ends its session cannot leave that session running forever.
 | HDL-01 Kill with zero clients, confirmed after cleanup | `kill_ends_a_kept_session_with_zero_clients` |
 | HDL-01 ordinary leave policy unchanged | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`, `an_unattached_session_ends_after_the_initial_deadline` |
 | Startup policy: a missing or unknown `--lifetime` is an invalid invocation | `repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations`; `args::tests::daemon_requires_a_known_lifetime` (unit) |
+| #600: a session starts with the annotations it is handed, in hello and after Initial metadata, and one that cannot use them fails its startup and leaves no file | `a_session_starts_with_the_annotations_it_is_handed_and_hello_reports_them`, `a_daemon_that_cannot_use_its_starting_annotations_fails_its_startup` |

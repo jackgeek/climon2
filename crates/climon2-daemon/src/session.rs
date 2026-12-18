@@ -46,6 +46,7 @@ use writes::PtyWrites;
 const OUTPUT_CHUNK: usize = 32 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 const ACCEPTS_PER_TICK: usize = 8;
+/// How long an ordinary session waits for its first client.
 const INITIAL_TIMEOUT: Duration = Duration::from_secs(5);
 /// The kill requester standing for a termination signal; never a connection.
 const SIGNAL: ConnectionId = ConnectionId(u64::MAX);
@@ -129,7 +130,7 @@ pub(crate) fn serve(
         pty_writes: PtyWrites::default(),
         paste: PasteTracker::default(),
         command: Command::Running,
-        initial_deadline: moment.monotonic + INITIAL_TIMEOUT,
+        initial_deadline: moment.monotonic + initial_timeout(),
         finish_deadline: None,
         socket_freshness: SocketFreshness::new(&options.socket, Instant::now()),
         clock,
@@ -137,10 +138,23 @@ pub(crate) fn serve(
         status,
         assembler: Assembler::new(options.assembly),
         progress: Tracker::default(),
-        annotations: Annotations::default(),
+        annotations: options.annotations.clone(),
     }
     .run();
     end_pty(pty, result)
+}
+
+/// [`INITIAL_TIMEOUT`], or the time its test hook gives
+/// (`climon2_platform::daemon::ATTACH_MS`).
+fn initial_timeout() -> Duration {
+    #[cfg(feature = "test-hooks")]
+    {
+        use climon2_platform::daemon::{ATTACH_MS, hooked_timeout};
+        if let Some(timeout) = hooked_timeout(std::env::var_os(ATTACH_MS).as_deref()) {
+            return timeout;
+        }
+    }
+    INITIAL_TIMEOUT
 }
 
 /// The `CLIMON2_DAEMON_ISSUED` test hook brings the counters near exhaustion.
@@ -388,7 +402,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         };
         self.queue_frame(
             id,
-            advertise_revision1(&reply, state, &wire::advertisement())?,
+            advertise_revision1(&reply, state, &wire::advertisement(), &self.annotations)?,
         );
         Ok(())
     }

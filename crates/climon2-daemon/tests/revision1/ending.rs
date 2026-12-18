@@ -2,7 +2,8 @@
 //! exits, the final drain, unexpected departures and the hang-up grace,
 //! Kill in its harder cases, PTY write failure and job-control cleanup.
 use super::{
-    advance, assert_closed, assert_killed, clocked, command_final, committed_kill, counter, exited,
+    advance, assert_closed, assert_killed, clocked, clocked_with, command_final, committed_kill,
+    counter, exited,
     interactive::{Attached, geometry, ready_attachment},
     kill, message, monitor, open, peer, raw_frame, request, signalled, status,
     status::Watcher,
@@ -15,6 +16,7 @@ use climon2_core::{
     wire::{self, CommandResult, Input, Leave, Mode, ServerMessage, StatusState},
 };
 use climon2_platform::process;
+use climon2_test_term::give_up;
 use std::{
     fs,
     io::Write,
@@ -131,6 +133,27 @@ fn an_unattached_session_ends_after_the_initial_deadline() {
         (Lifecycle::Starting, 0, false)
     );
     advance(&session, 5_000);
+    session.finish();
+}
+
+/// #1247: the test hook that lengthens the initial attach window replaces its
+/// five seconds and nothing else: the session is still `starting` when they
+/// have passed, and ends when the hook's time has.
+#[test]
+fn the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline() {
+    let mut session = clocked_with("exit", |command| {
+        command.env(give_up::first_attach().0, "60000");
+    });
+    // At 0 first: the window opens at the daemon's first turn, which can come
+    // after it reports ready.
+    for ms in [0, 5_000, 59_999] {
+        advance(&session, ms);
+        assert_eq!(
+            crate::advertised_state(&session),
+            (Lifecycle::Starting, 0, false)
+        );
+    }
+    advance(&session, 60_000);
     session.finish();
 }
 

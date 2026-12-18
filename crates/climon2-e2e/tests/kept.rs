@@ -11,15 +11,22 @@
 mod support;
 
 use climon2_core::session::PROMPT;
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, give_up, inside_session};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
 };
+use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::PermissionsExt, process::Output};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::{Output, Stdio},
+};
 use support::{
-    Package, TIMEOUT, detach, kill_session, scripted, scripted_to, type_until, wait_file,
+    Package, TIMEOUT, detach, kill_session, scripted, scripted_to, scripted_with, type_until,
+    wait_file,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -287,11 +294,21 @@ fn installed_detached_exec_that_cannot_print_the_guid_leaves_the_session_running
 /// initial attach window, after its only attached client is killed and after
 /// a client deliberately detaches, staying `detached` each time; then CLI kill
 /// ends it. The daemon answers the first listing only once serving, so that
-/// window, had the session one, would close within five seconds of it.
+/// window, had the session one, would close within five seconds of it: the
+/// session's environment holds the product's window, which other tests
+/// lengthen (`give_up::first_attach`).
 #[test]
 fn installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach() {
     let package = Package::new();
-    let output = scripted(&package, "c2", &detached_args(&alive_after_go()));
+    // No number, so the hook leaves the five seconds as they are.
+    let five_seconds = (give_up::first_attach().0, Path::new(""));
+    let output = scripted_with(
+        &package,
+        "c2",
+        &detached_args(&alive_after_go()),
+        Stdio::piped(),
+        &[five_seconds],
+    );
     let id = created(&package, &output);
     assert_eq!(listed_state(&package, &id), detached());
     outlast_the_initial_attach_window(&package);
@@ -324,15 +341,16 @@ fn answering() -> String {
     "while IFS= read -r line; do echo \"READ-$line\"; done\nexit 3".to_owned()
 }
 
-/// `c2 exec --keep <bash script>` in a terminal wide enough that no
-/// diagnostic wraps, with `env` set over the isolated environment.
-fn kept_in_a_terminal(package: &Package, script: &str, env: &[(&str, &str)]) -> Terminal {
+/// `c2 exec --keep` of a bash `script`.
+fn kept_command(package: &Package, script: &str) -> CommandBuilder {
     let mut command = package.command("c2");
     command.args(["exec", "--keep", "/bin/bash", "-c", script]);
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    Terminal::spawn(command, 30, 400).unwrap()
+    command
+}
+
+/// [`kept_command`] in a terminal wide enough that no diagnostic wraps.
+fn kept_in_a_terminal(package: &Package, script: &str) -> Terminal {
+    Terminal::spawn(kept_command(package, script), 30, 400).unwrap()
 }
 
 /// #423, `--keep`: exec attaches to the kept session at once, printing no ID,
@@ -342,7 +360,7 @@ fn kept_in_a_terminal(package: &Package, script: &str, env: &[(&str, &str)]) -> 
 #[test]
 fn installed_keep_exec_attaches_at_once_and_the_session_outlives_its_lost_client() {
     let package = Package::new();
-    let mut client = kept_in_a_terminal(&package, &answering(), &[]);
+    let mut client = kept_in_a_terminal(&package, &answering());
     type_until(&mut client, "ping\n", "READ-ping");
     let id = package.metadata().session_id.to_string();
     assert!(!client.screen().contains(&id), "{}", client.screen());
@@ -401,8 +419,9 @@ fn installed_keep_exec_needs_a_terminal_unless_detached_too() {
 #[test]
 fn installed_nested_keep_exec_asks_before_it_starts() {
     let package = Package::new();
-    let mut terminal =
-        kept_in_a_terminal(&package, &answering(), &[("CLIMON2_SESSION_ID", "outer")]);
+    let mut command = kept_command(&package, &answering());
+    inside_session(&mut command, "0d5c0000-0000-4000-8000-000000000001", "1");
+    let mut terminal = Terminal::spawn(command, 30, 400).unwrap();
     terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
     assert!(
         terminal
@@ -430,7 +449,7 @@ fn installed_keep_exec_whose_attach_fails_reports_the_session_still_running() {
         .join("climon2-client");
     let mode = |mode| fs::set_permissions(&client, fs::Permissions::from_mode(mode)).unwrap();
     mode(0o600);
-    let mut terminal = kept_in_a_terminal(&package, &answering(), &[]);
+    let mut terminal = kept_in_a_terminal(&package, &answering());
     assert_eq!(
         terminal.wait_exit(TIMEOUT).unwrap(),
         125,

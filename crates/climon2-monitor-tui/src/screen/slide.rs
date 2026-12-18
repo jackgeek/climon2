@@ -144,11 +144,11 @@ impl super::Screen {
         self.slide_time = duration;
     }
 
-    /// The drawer's text takes `out` to fade out and `into` to fade in
+    /// The drawer's text takes `fades`, out then in, to fade out and in
     /// between small and large from now on: none with animations off
-    /// (#911).
-    pub(crate) fn text_fades(&mut self, out: Duration, into: Duration) {
-        self.text_fades = (out, into);
+    /// (#911). The pair passes whole, so no caller can swap its halves.
+    pub(crate) fn text_fades(&mut self, fades: (Duration, Duration)) {
+        self.text_fades = fades;
     }
 
     /// How long each step of a change of a covering drawer takes.

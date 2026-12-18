@@ -9,10 +9,13 @@ use super::{
     interactive::{Attached, geometry, ready_attachment, rejected},
     message, monitor, peer, raw_frame, request, signalled,
 };
-use crate::Session;
-use climon2_core::wire::{
-    Annotations, AnnotationsChanged, Color, ControlRecord, Counter, Name, Note, Outcome,
-    RevocationReason, ServerMessage, SetAnnotations, Success,
+use crate::{Session, advertised};
+use climon2_core::{
+    hello::Advertised,
+    wire::{
+        Annotations, AnnotationsChanged, Color, ControlRecord, Counter, Name, Note, Outcome,
+        RevocationReason, ServerMessage, SetAnnotations, Success,
+    },
 };
 use std::io::Write;
 
@@ -173,6 +176,41 @@ fn annotations_follow_initial_metadata_and_each_change_reaches_every_subscriber(
     super::assert_killed(&mut killer, &signalled(9));
     let mut session = session;
     session.finish();
+}
+
+/// #600: a daemon `exec` hands annotations has them from the start: in its
+/// first hello reply, so `c2 list` never sees the session without them, and
+/// in the first connection's initial record. A later change shows in the next
+/// reply. The session metadata file holds none of them (ADR 0005, ADR 0015).
+#[test]
+fn a_session_starts_with_the_annotations_it_is_handed_and_hello_reports_them() {
+    let session = Session::configured("ignore-hup", |command, _| {
+        let handed = r#"{"name":"api server","color":"cyan","note":"Ask Sam."}"#;
+        command.env("CLIMON2_SESSION_ANNOTATIONS", handed);
+    });
+    let started = Annotations {
+        name: name("api server"),
+        color: Some(Color::Cyan),
+        note: note("Ask Sam."),
+    };
+    let reported = || advertised(&session).annotations;
+    assert_eq!(reported(), Advertised::Valid(started.clone()));
+    let metadata = std::fs::read_to_string(&session.metadata).unwrap();
+    for text in ["api server", "cyan", "Ask Sam."] {
+        assert!(!metadata.contains(text), "{metadata}");
+    }
+    let _controller = ready_attachment(&session, &[]);
+    let mut sender = subscribed(&session, &started);
+    ask(&mut sender, |id| set(id, text("web"), Some(None), None));
+    let renamed = Annotations {
+        name: name("web"),
+        color: None,
+        ..started
+    };
+    assert_eq!(sender.next_after_display(), changed(&renamed));
+    assert_eq!(sender.response(), stored(true));
+    assert_eq!(reported(), Advertised::Valid(renamed));
+    end_by_kill(session);
 }
 
 /// #607 item 3 (Contract): Set annotations needs `annotations-v1`. A

@@ -36,7 +36,7 @@ The daemon sends Annotations changed at two points:
 
 - **The initial value.** Right after [Initial metadata](event-initial-metadata.md),
   with nothing between them, it sends one carrying the current annotations,
-  all null when none are set. Initial metadata has no annotations member;
+  those the session was started with included, all null when none are set. Initial metadata has no annotations member;
   the two records together are the connection's initial barrier, captured
   atomically, and any interactive
   [grant](../../../../GLOSSARY.md#attachment-and-control) follows them. A

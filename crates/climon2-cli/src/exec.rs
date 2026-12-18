@@ -9,9 +9,11 @@ use climon2_core::{
     protocol::TerminalSize,
     session::{NestedStart, Notice, PROMPT, SessionEnvironment},
     startup_envelope::{ENVIRONMENT_VARIABLE, StartupEnvelope},
+    wire::Annotations,
 };
 use climon2_platform::{
     daemon::{self, Readiness},
+    enclosing,
     logging::{LogFile, Role},
     runtime::RuntimeDirectory,
     terminal,
@@ -30,14 +32,17 @@ pub fn run(
     home: &Path,
     (start, force): (Start, bool),
     nested: NestedStart,
-    command: CommandArgs,
+    (annotations, command): (Annotations, CommandArgs),
     general: &LogFile,
     filter: Option<&str>,
 ) -> Result<u32, Error> {
     let (config, layout, session) = checked(home, start, general)?;
     // The working and runtime directories are checked before the prompt, so
     // no one is asked to start a session that is bound to fail.
-    let startup = Startup::new(home, &layout, &session.id, (start, force), &config)?;
+    let startup = Startup {
+        annotations,
+        ..Startup::new(home, &layout, &session.id, (start, force), &config)?
+    };
     if let Some(status) = confirm(session.environment.notice(start, nested))? {
         return Ok(status);
     }
@@ -101,10 +106,12 @@ impl NewSession {
     fn create() -> Result<Self, Error> {
         let id = new_session_id()?;
         let inherited = std::env::vars_os().collect::<Vec<_>>();
-        let environment = SessionEnvironment::for_session(&id, &inherited).map_err(|error| {
-            tracing::error!(%error, "cannot start the session");
-            Error::new(125, error)
-        })?;
+        let enclosing = enclosing::within(&inherited);
+        let environment = SessionEnvironment::for_session(&id, &inherited, enclosing.as_ref())
+            .map_err(|error| {
+                tracing::error!(%error, "cannot start the session");
+                Error::new(125, error)
+            })?;
         Ok(Self { id, environment })
     }
 }
@@ -177,6 +184,9 @@ struct Startup<'a> {
     metadata: PathBuf,
     socket: PathBuf,
     cwd: PathBuf,
+    /// The name, colour and note the daemon holds from the start (#600):
+    /// handed to it as it starts, so no session runs without them.
+    annotations: Annotations,
 }
 
 impl Startup<'_> {
@@ -201,6 +211,7 @@ impl Startup<'_> {
             cwd,
             max_history_rows: config.scrollback.max_rows.get(),
             assembly: config.assembly,
+            annotations: Annotations::default(),
         })
     }
 
@@ -240,6 +251,7 @@ impl Startup<'_> {
         launch
             .env_clear()
             .envs(environment.values)
+            .envs(self.annotations.handed_over())
             .stderr(Stdio::null());
         launch
             .arg("--session-id")

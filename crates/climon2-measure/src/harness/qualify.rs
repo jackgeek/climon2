@@ -2,53 +2,39 @@
 //! the cases (PERF-01; owner, 2026-11-16).
 
 use super::{Bench, Fleet, SETUP, connected, monitor::exit};
-use super::{
-    candidate::{Session, User},
-    host,
-    sampler::Baseline,
-};
+use super::{candidate::User, host, sampler::Baseline};
 use crate::{evaluate::Requirement, matrix::Case, report::Qualification, sample};
 use climon2_platform::library::Loader;
 use std::{
-    io, thread,
+    io,
+    path::Path,
+    thread,
     time::{Duration, Instant},
 };
+
+/// The descriptors a daemon holds without a client, from sessions no client
+/// ever sees, in `user`'s home of their own. They end with their fleet, also
+/// when one of them does not start (#1220).
+fn unseen(measure: &Path, user: User) -> io::Result<Baseline> {
+    let mut fleet = Fleet::of(user, Baseline::default());
+    // Two: on Windows the first daemon in a home holds more handles than
+    // those after it, and the qualified fleet's daemons all come after the
+    // monitor; the mode's tie goes to the fewer (#388).
+    for title in ["b001", "b002"] {
+        let session = fleet.user.start(measure, title, 0, false, false)?;
+        fleet.sessions.push(session);
+    }
+    let mode = Baseline::of(&fleet.daemons()).mode;
+    Ok(Baseline::from_counts(&[(0, mode)], false))
+}
 
 impl Bench {
     /// Measures this platform's requirements in the monitor: descriptors
     /// and threads with no session, one and eleven, each once every session
     /// is connected and a second has passed.
     pub fn qualify(&self, case: &Case) -> io::Result<Qualification> {
-        // Sessions no client ever sees, in a home of their own, give the
-        // descriptors a daemon holds without a client.
-        let unseen = Fleet {
-            user: User::new(&self.candidate, None)?,
-            sessions: Vec::new(),
-            stalled: Vec::new(),
-            baseline: Baseline::default(),
-            notes: Vec::new(),
-            attended: 0,
-            remote: None,
-        };
-        // Two: on Windows the first daemon in a home holds more handles
-        // than those after it, and the fleet's daemons all come after the
-        // monitor; the mode's tie goes to the fewer (#388).
-        let sessions =
-            ["b001", "b002"].map(|title| unseen.user.start(&self.measure, title, 0, false, false));
-        let sessions: Vec<Session> = sessions.into_iter().collect::<io::Result<_>>()?;
-        let daemons: Vec<i32> = sessions.iter().map(|session| session.daemon).collect();
-        let mode = Baseline::of(&daemons).mode;
-        let baseline = Baseline::from_counts(&[(0, mode)], false);
-        unseen.user.end(&sessions);
-        let mut fleet = Fleet {
-            user: User::new(&self.candidate, None)?,
-            sessions: Vec::new(),
-            stalled: Vec::new(),
-            baseline,
-            notes: Vec::new(),
-            attended: 0,
-            remote: None,
-        };
+        let baseline = unseen(&self.measure, User::new(&self.candidate, None)?)?;
+        let mut fleet = Fleet::of(User::new(&self.candidate, None)?, baseline);
         let mut terminal = self.spawn(case, &fleet, &["monitor"])?;
         terminal.wait_for_text("No sessions to show.", SETUP)?;
         let mut counts = Vec::new();
@@ -59,8 +45,9 @@ impl Bench {
                 fleet.sessions.push(session);
             }
             let daemons = fleet.daemons();
-            let (count, _) = connected(&fleet.baseline, &daemons, target as u32, Instant::now());
-            if count < target as u32 {
+            let (held, _) = connected(&fleet.baseline, &daemons, target as u32, Instant::now());
+            let count = held.len();
+            if count < target {
                 return Err(io::Error::other(format!(
                     "{count} of {target} sessions connected"
                 )));
@@ -120,5 +107,61 @@ impl Bench {
                 ),
             ],
         })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt as _,
+        process::{Command, Stdio},
+    };
+
+    const ID: &str = "12345678-1234-4234-8234-123456789a01";
+
+    /// A run whose second session does not start leaves the first one
+    /// running no longer (#1220). The stand-in `c2` starts `b001`, refuses
+    /// `b002` and keeps each call it gets.
+    #[test]
+    fn a_session_that_does_not_start_leaves_none_behind() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut daemon = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+        let calls = directory.path().join("calls");
+        let record = serde_json::json!({
+            "format_version": 1, "session_id": ID, "socket_path": "/unused",
+            "daemon_pid": daemon.id(), "daemon_start_time": 1,
+            "command": "measure", "args": [], "cwd": "/", "depth": 1,
+            "created_at": "2026-12-17T05:00:00.000Z", "climon2_version": "0.1.0",
+        });
+        let script = format!(
+            "#!/bin/sh\n\
+             echo \"$1 $2 $6\" >> '{}'\n\
+             case \"$6\" in\n\
+             b001) mkdir -p \"$CLIMON2_HOME/sessions\"\n\
+             echo '{record}' > \"$CLIMON2_HOME/sessions/{ID}.pty\"\n\
+             echo {ID} ;;\n\
+             b002) echo 'daemon readiness timed out' >&2; exit 1 ;;\n\
+             esac\n",
+            calls.display()
+        );
+        let written = directory.path().join("script");
+        fs::write(&written, script).unwrap();
+        fs::set_permissions(&written, fs::Permissions::from_mode(0o755)).unwrap();
+        climon2_test_term::copy_executable(&written, &directory.path().join("c2"));
+
+        let user = User::of(directory.path(), None).unwrap();
+        let error = unseen(Path::new("measure"), user).err();
+
+        daemon.kill().unwrap();
+        daemon.wait().unwrap();
+        let error = error.expect("b002 did not start").to_string();
+        assert!(error.contains("daemon readiness timed out"), "{error}");
+        let calls = fs::read_to_string(&calls).unwrap();
+        let calls: Vec<&str> = calls.lines().map(str::trim_end).collect();
+        let kill = format!("kill {ID}");
+        let expected = ["exec --detached b001", "exec --detached b002", &kill];
+        assert_eq!(calls, expected);
     }
 }
