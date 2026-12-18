@@ -233,7 +233,7 @@ fn the_platforms_job_asks_the_platforms_script() {
     ] {
         assert!(platforms.contains(&line), "{line}: {platforms:#?}");
     }
-    for feature in ["monitor-links", "monitor-ui-redo"] {
+    for feature in ["monitor-links", "monitor-ui-redo", "tui-look"] {
         assert!(
             !check.contains(feature),
             "the script alone names the {feature} feature's branches"
@@ -926,7 +926,7 @@ fn the_base_job_asks_the_scope_script() {
     ] {
         assert!(base.contains(&line), "{line}: {base:#?}");
     }
-    for feature in ["monitor-links", "monitor-ui-redo"] {
+    for feature in ["monitor-links", "monitor-ui-redo", "tui-look"] {
         assert!(
             !quality.contains(feature),
             "the script alone names the {feature} feature's branches"
