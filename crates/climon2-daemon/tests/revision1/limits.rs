@@ -203,8 +203,25 @@ fn long_titles(count: usize) -> Vec<String> {
 /// all their output, so the daemon read the PTY on.
 fn acknowledged(session: &Session, issued: usize) {
     crate::wait_contents(&session.directory.path().join("acks"), |acks| {
-        String::from_utf8_lossy(acks).lines().count() == issued
+        String::from_utf8_lossy(acks).lines().count() >= issued
     });
+}
+
+/// Issues the flood `long-titles 1 <titles>` as commands of 100 titles each
+/// and waits for the fixture to acknowledge them, one at a time: the give-up
+/// bounds each command's output, not the whole flood's, which a loaded
+/// machine can take longer than the give-up to write (#1447).
+fn flood(session: &Session, titles: usize) {
+    let issued: Vec<usize> = (1..=titles)
+        .step_by(100)
+        .map(|first| {
+            let last = titles.min(first + 99);
+            crate::issue(session, &format!("long-titles {first} {last}"))
+        })
+        .collect();
+    for issued in issued {
+        acknowledged(session, issued);
+    }
 }
 
 /// Reads `count` Title changed records from `stream` on another thread, as
@@ -389,8 +406,7 @@ fn the_no_progress_test_hook_sets_when_a_stalled_monitor_is_lost() {
     });
     detached(&session);
     let (stalled, _) = monitor(&session, &["title-v1"]);
-    let issued = crate::issue(&session, &format!("long-titles 1 {TITLES}"));
-    acknowledged(&session, issued);
+    flood(&session, TITLES);
     let received = paced_reader(stalled, TITLES, Arc::default())
         .join()
         .unwrap();
