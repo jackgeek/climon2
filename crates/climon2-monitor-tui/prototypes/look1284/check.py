@@ -236,6 +236,36 @@ def main():
     assert a.ann["colour"] == "bright-white"
     keys(a, "right", "up")
     assert a.ann["colour"] == "black"
+    # selecting text in the session and copying it with a right-click
+    import base64
+    a = make()
+    frame(a)
+    sx, sy, sw, sh = next((h[0], h[1], h[2] - h[0], h[3] - h[1]) for h in a._hits if h[4] == ("session",))
+    keys(a, ("mouse", 0, sx, sy + 1, True), ("mouse", 32, sx + 40, sy + 2, True), ("mouse", 0, sx + 40, sy + 2, False))
+    keys(a, ("mouse", 2, sx + 3, sy + 1, True))
+    assert base64.b64decode(a.clip_out).decode() == "src  docs  Cargo.toml  README.md\n$ cargo build", a.clip_out
+    assert a.cur().input == "" and a.sel_text is None
+    # typing ends a selection and reaches the session as usual
+    a = make()
+    frame(a)
+    keys(a, ("mouse", 0, sx, sy, True), ("mouse", 32, sx + 5, sy, True), ("mouse", 0, sx + 5, sy, False), "x")
+    assert a.sel_text is None and a.cur().input == "x"
+    # a program that takes the mouse keeps it: no selection
+    a = make()
+    frame(a)
+    a.cur().takes_mouse = True
+    keys(a, ("mouse", 0, sx, sy, True), ("mouse", 32, sx + 5, sy, True), ("mouse", 0, sx + 5, sy, False))
+    assert a.sel_text is None
+    # a drag from the session into the drawer stays in the session
+    a = make()
+    frame(a)
+    keys(a, ("mouse", 0, sx + 2, sy + 1, True), ("mouse", 32, 0, sy + 40, True), ("mouse", 0, 0, sy + 40, False))
+    assert a.sel_text["b"] == (sx, sy + sh - 1), a.sel_text
+    # a press in the drawer or the band never starts one
+    a = make()
+    frame(a)
+    keys(a, ("mouse", 0, 3, sy + 1, True), ("mouse", 32, sx + 5, sy + 1, True), ("mouse", 0, sx + 5, sy + 1, False))
+    assert a.sel_text is None
     print("ok: %d screens rendered and driven" % n)
 
 

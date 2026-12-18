@@ -996,6 +996,7 @@ MENU = [
     ("h", "Highlight: brightened / reversed", "hl"),
     ("n", "Names in their colour / plain", "namecol"),
     ("k", "Key hints on / off", "hints"),
+    ("m", "The selected session's program takes the mouse / does not", "takesmouse"),
     ("z", "Pretend host size: full, 80x24, 60x14, 40x10, 30x6, 20x4, 12x3", "size"),
     ("v", "Compare the old row variants A to D", "old"),
     ("b", "Hide / show the prototype bar", "bar"),
@@ -1065,6 +1066,73 @@ def render(app):
     return cv, ui
 
 
+# characters that draw nothing but change what a paste does: never copied
+INVISIBLE = set(chr(c) for c in list(range(0x200B, 0x2010)) + list(range(0x202A, 0x202F))
+                + list(range(0x2066, 0x206A)) + [0xFEFF, 0x00AD])
+
+
+def selected_cells(st):
+    """The selection's cells in reading order: rows, each (y, x0, x1)."""
+    sx, sy, sw, sh = st["rect"]
+    (ax, ay), (bx, by) = sorted([st["a"], st["b"]], key=lambda p: (p[1], p[0]))
+    rows = []
+    for y in range(ay, by + 1):
+        x0 = ax if y == ay else sx
+        x1 = bx if y == by else sx + sw - 1
+        rows.append((y, x0, x1))
+    return rows
+
+
+def selection(ui, L):
+    """The session's selected text: copied as shown, drawn brightened."""
+    app, cv = ui.app, ui.cv
+    st = app.sel_text
+    s = app.cur()
+    if (not st or not s or st["sid"] != s.sid or st["rect"] != tuple(L["session"])
+            or (s.takes_mouse and not st["drag"])):
+        app.sel_text = None
+        app.copy_req = False
+        return
+    rows = selected_cells(st)
+    sig = tuple(tuple(tuple(c) for c in cv.cells[y][x0:x1 + 1]) for y, x0, x1 in rows)
+    if st["drag"]:
+        st["sig"] = sig
+    elif st["sig"] != sig:
+        # what is under the selection changed: it no longer shows what was
+        # selected, so it ends rather than copy something else
+        app.sel_text = None
+        app.copy_req = False
+        return
+    if app.copy_req:
+        app.copy_req = False
+        lines = []
+        for y, x0, x1 in rows:
+            text = ""
+            for ch, style in cv.cells[y][x0:x1 + 1]:
+                if ch == "":
+                    continue  # the second half of a wide character
+                if "8" in style.split(";") or ch in INVISIBLE:
+                    ch = " " if ch not in INVISIBLE else ""  # concealed or invisible: as shown
+                text += ch
+            lines.append(text.rstrip(" "))
+        data = "\n".join(lines).encode("utf-8")
+        if len(data) > 65536:
+            app.toast("copy", [("Too much to copy: %d bytes; at most 65,536" % len(data), "")], "cyan", s.sid)
+        elif data:
+            import base64
+            app.clip_out = base64.b64encode(data).decode()
+            n = len(lines)
+            app.toast("copy", [("Sent to your terminal's clipboard: %d line%s, %d bytes from " %
+                                (n, "" if n == 1 else "s", len(data)), "")] + app.session_parts(s), "cyan", s.sid)
+        app.sel_text = None
+        return
+    fill = ui.hl_fill()
+    for y, x0, x1 in rows:
+        for x in range(x0, x1 + 1):
+            cell = cv.cells[y][x]
+            cell[1] = (cell[1] + ";" + fill) if cell[1] else fill
+
+
 def draw(ui, app):
     cv = ui.cv
     L = layout(app)
@@ -1094,6 +1162,7 @@ def draw(ui, app):
     if L["frame"]:
         session_frame(ui, L, colour)
     session_body(ui, L)
+    selection(ui, L)
     if L["dw"]:
         drawer(ui, L)
     if app.ann:

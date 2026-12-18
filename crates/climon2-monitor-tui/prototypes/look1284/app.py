@@ -111,6 +111,11 @@ class App:
         # transient
         self.toasts = []           # queue: dicts {kind, parts, colour, sid, at, rang}
         self.notice = None         # (text, until): the error slot's notice
+        # text selected in the session with the mouse: sid, rect, a, b (cells),
+        # drag (still held), sig (what the cells showed when it was made)
+        self.sel_text = None
+        self.copy_req = False      # a right-click asked for the selection
+        self.clip_out = None       # an OSC 52 write for the host, once
         self.timers = []           # (at, fn)
         self.exiting = None
         self.quit = False
@@ -1350,6 +1355,7 @@ class App:
     def key(self, k):
         if self.exiting:
             return
+        self.sel_text = None  # any key ends a selection, as in a terminal
         if self.send_next:
             self.send_next = False
             self.to_session(k)

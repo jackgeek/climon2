@@ -128,6 +128,24 @@ Escape returns); hide the bar; quit.
   tall; with nothing to scroll only the track shows. This replaces the
   mockup's `▲ █ ▒ ▼`.
 
+- Selecting text in the session with the mouse, and copying it with a
+  right-click (2026-12-18). Only the session's own cells, never the chrome:
+  a drag that leaves the session is held at its edge, and a press in the
+  drawer or the band never starts one. The selection is drawn with the
+  highlight's fill. A right-click on it writes it to the terminal's
+  clipboard as one OSC 52 write, with the same toast as the copy command
+  (lines and bytes, never the text), and ends it. It never interferes with
+  the session's program: it works only while that program takes no mouse
+  reports (then today's monitor throws those presses away); when the program
+  does take the mouse, every press, drag and right-click goes to it as today
+  (try it with `F12` `m`), and the host's own bypass (Shift-drag) still
+  selects. Nothing is sent to the session, control and focus do not change,
+  and any key ends the selection and goes to the session as usual. What is
+  copied is what is shown: a concealed cell copies as a space, characters
+  that draw nothing (zero-width, direction marks) are left out, trailing
+  spaces go, and if the cells under the selection change it ends rather
+  than copy something else. More than 65,536 bytes is refused with a toast.
+
 ## Left as the prototype has it
 
 Not settled by the spec, E or the web view; free to change.

@@ -13,7 +13,7 @@ def segs(*parts):
 
 class Session:
     def __init__(self, name, title, status, color=None, machine=None, note="", lines=None,
-                 kind="shell", ctl="here", annotations=True, clip=0, cut=False, order=0):
+                 kind="shell", ctl="here", annotations=True, clip=0, cut=False, order=0, takes_mouse=False):
         self.sid = next(_ids)
         self.name, self.title, self.status = name, title, status
         self.color, self.machine, self.note = color, machine, note
@@ -22,6 +22,7 @@ class Session:
         # is lost, read-only history; toolarge: the placeholder for a screen
         # too large; waiting: Starting / Awaiting resources, nothing to show
         self.kind = kind
+        self.takes_mouse = takes_mouse  # the program asked for mouse reports (vim, htop…)
         self.ctl = ctl            # here | elsewhere | none
         self.annotations = annotations
         self.clip = clip          # bytes of the session's last copy (OSC 52)
