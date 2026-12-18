@@ -786,7 +786,7 @@ character other than a space, `Shift` and a letter, or one of the `Ctrl`
 keys above; it travels to the session as one byte, so no `Alt` or named key
 can be it, and it cannot be turned off. A plain character or `Shift` and a
 letter never clashes with anything, because typed keys reach no session
-while the placeholder shows. With `Ctrl` it cannot be the prefix or any
+while the take control screen shows. With `Ctrl` it cannot be the prefix or any
 command's key, nor a key that cannot be bound.
 
 **Error messages.** Each starts `config.toml is invalid:` and names the

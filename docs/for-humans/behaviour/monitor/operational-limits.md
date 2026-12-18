@@ -264,7 +264,11 @@ Count owned allocation capacity, not only logical length: current/alternate
 screens, local history, auxiliary cell data, parser/assembly state, retained
 metadata and identities, requests, events, immutable deliveries,
 [restoration](../../../../GLOSSARY.md#restoration-and-presentation) staging and
-renderer/search/toast state. Ownership transfer moves accounting;
+renderer/search/toast state, and, agreed in
+[#1455](https://github.com/jackgeek/climon2/issues/1455) but not implemented,
+the frozen screen [Snapshot mode](text-selection.md#snapshot-mode) holds and a
+[text selection](text-selection.md#copying)'s copy, at most 65,536 bytes,
+until it is written. Ownership transfer moves accounting;
 it does not duplicate it or let borrowed objects escape it. Copying does need
 capacity for both copies until the old allocation is released.
 All sub-budgets are included in the total, not added on top.

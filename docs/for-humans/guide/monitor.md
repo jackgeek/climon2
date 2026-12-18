@@ -57,7 +57,7 @@ Only one client controls a session at a time, and the last one to ask wins.
 If you attach to a session from another terminal while the monitor shows it,
 that terminal takes control. The monitor's status row then says
 `Not controlling`, and in place of the session the monitor shows only the
-same [placeholder](commands.md#sessions) that `c2 attach` shows:
+same [take control screen](commands.md#sessions) that `c2 attach` shows:
 
 ```text
                  This session is being viewed elsewhere.
@@ -67,14 +67,14 @@ same [placeholder](commands.md#sessions) that `c2 attach` shows:
 The monitor can also show a connected session that it has not taken control
 of on its current connection to that session. Unless the monitor knows that
 another terminal took the session, the status row says `Not controlling`, and
-the placeholder says only that the monitor does not control it:
+the take control screen says only that the monitor does not control it:
 
 ```text
                   This session is not controlled here.
                       Press Ctrl+T to take control
 ```
 
-For example, the monitor shows this placeholder for:
+For example, the monitor shows this take control screen for:
 
 - a session you picked in the selector while it was still starting, once it
   has started;
@@ -86,7 +86,7 @@ For example, the monitor shows this placeholder for:
 - a session the monitor reconnects to after losing its connection.
 
 A new connection does not tell the monitor who controls the session, so
-another terminal may control it even though the placeholder does not say so.
+another terminal may control it even though the take control screen does not say so.
 
 In both cases, the second line names your `client.take_control_key`.
 Pressing that key takes control, and the session's screen shows. The monitor

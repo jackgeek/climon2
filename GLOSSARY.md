@@ -199,13 +199,21 @@ _Avoid_: Hotkey, command prefix
 The configurable key a non-controlling client uses to take control of a session.
 _Avoid_: Space-to-control, hotkey
 
-**Placeholder**:
+**Take control screen**:
 The screen a non-controlling client shows instead of session content. `c2 attach` always says the session is being viewed elsewhere; the monitor says so only once another client took control from it, and otherwise says the session is not controlled here.
-_Avoid_: Viewer mode, read-only view (what a monitor paints session content from)
+_Avoid_: Placeholder (an empty field's text), viewer mode, read-only view (what a monitor paints session content from)
+
+**Placeholder**:
+The italic text an empty field of a monitor shows to say what the field is for, gone at the first character typed.
+_Avoid_: Hint, prompt, take control screen (the screen a non-controlling client shows)
 
 **Selector**:
 The monitor's overlaid list of every session row it tracks, opened with the client escape prefix and s, showing each row's status and label without resizing any session; its always-focused search narrows the list to the rows that match.
 _Avoid_: Session picker, menu, switcher, session list window
+
+**Area**:
+A part of a monitor's screen that can hold the keys: the session, the small sessions drawer (shown small or collapsed), or the annotations editor while it is open. Dialogs and the top row of chrome are not areas.
+_Avoid_: Pane, panel, focus zone, region
 
 **Run-local dismissal**:
 A monitor's record that a confirmed Delete removed a session's row, so that monitor never lists the session again until it exits; nothing is persisted and nothing else is deleted.
@@ -250,7 +258,7 @@ Text a session's command asked to put on the clipboard, which the session daemon
 _Avoid_: Clipboard sync, clipboard offer, paste buffer, OSC 52 forwarding, clipboard pass-through
 
 **Host attention**:
-Whether any connected session needs attention, which a monitor reports to its host as its own program status, never by forwarding a session's.
+Whether any connected session needs attention, which a monitor reports to its host as its own program status and as the count in its own title, never by forwarding a session's.
 _Avoid_: Forwarded status, aggregate session status
 
 **Connection status**:
@@ -280,7 +288,7 @@ A user's short name for a session, shown before its title.
 _Avoid_: Title (what the session's program sets), label (a row's title or command), alias
 
 **Session colour**:
-The colour a user gives a session, painting its name and, while it is the selected session, its title in the status drawer or status bar and every drawer's border.
+The colour a user gives a session, painting its name and, while it is the selected session, the frame round the session and its label in the band or status bar; never a dialog's frame.
 _Avoid_: Tag, theme colour
 
 **Session note**:
@@ -300,6 +308,14 @@ _Avoid_: Snapshot buffer, preamble
 **Snapshot point**:
 The virtual terminal state, after the last completed output token, that a restoration describes.
 _Avoid_: Checkpoint, capture time
+
+**Snapshot mode**:
+A monitor's frozen picture of its whole screen, chrome included, in which every press selects text to copy; the session keeps running underneath. Unrelated to the snapshot point.
+_Avoid_: Freeze, pause, copy mode, snapshot (the snapshot point)
+
+**Text selection**:
+A run or rectangle of a session's text, or of the screen in snapshot mode, that the user marked with the mouse to copy to the host's clipboard.
+_Avoid_: Selection (the selected session), highlight, clipboard copy (what a session's command asked to copy)
 
 **Retained history**:
 The newest normal-screen history rows, at most `scrollback.max_rows`, that a session keeps for restoration; not a recording of every output byte or alternate-screen change.
@@ -407,7 +423,7 @@ The browser side of a web monitor, where the user sees and drives sessions.
 _Avoid_: Web client, frontend, web UI
 
 **Holding web view**:
-The one web view of a web monitor that presents a session's live terminal, sets its size and sends it input; other web views with that session selected show a placeholder.
+The one web view of a web monitor that presents a session's live terminal, sets its size and sends it input; other web views with that session selected show the take control screen.
 Several web views can read a disconnected or finished session's retained history at once without holding the session.
 _Avoid_: Controller, controlling web view, active web view
 

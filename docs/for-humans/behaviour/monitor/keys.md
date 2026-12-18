@@ -6,64 +6,117 @@ part of the redesigned monitor interface whose design record is
 [`docs/tui/`](../../../tui/README.md); the full command table, default keys
 and binding vocabulary are in its [keyboard design](../../../tui/keyboard.md).
 It replaces the [selector's key introduction](selector.md#key-introduction-and-help)
-and amends INP-01. [Chrome](chrome.md) defines the status drawer, the key mode
-and modal drawers; the [sessions drawer](sessions-drawer.md) defines the
+and amends INP-01. [Chrome](chrome.md) defines the band, the key mode
+and dialogs; the [sessions drawer](sessions-drawer.md) defines the
 highlighted row. The
 [owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)
 renamed the annotations drawer the [annotations editor](annotations.md).
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
+amended it: one default key a command, areas and prefix `Tab`, a search on
+the key bindings screen, relay commands that open the links dialog from the
+palette, and a cue for keys that go nowhere.
 
 ## Terms
 
 The **prefix** is the
 [client escape prefix](../../../../GLOSSARY.md#attachment-and-control),
 `Ctrl+]` by default, shown as `Ctrl+5`. A **command** is anything the monitor
-can do, with a stable ID, a name and up to two keys. A **prefix command** is
-one whose key is a plain character, so it runs only after the prefix. The
-**command palette** lists every command and runs the one chosen. The **key
-bindings screen** lists every command's keys and lets the user change them.
-A **modal** element takes every key and click while it is open: the palette,
-the large sessions drawer, the annotations editor, the key bindings screen,
-confirmations and the links dialog.
+can do, with a stable ID, a name, a group that the palette and the key
+bindings screen list it under, one default key, and up to two keys once the
+user changes them. A **prefix command** is one whose key is pressed only
+after the prefix, such as a plain character. The **command palette** lists
+every command and runs the one chosen. The **key bindings screen** lists every
+command's keys and lets the user change them. The **dialogs** are the palette,
+the sessions list (the large sessions drawer), the key bindings screen, the
+links dialog and confirmations; [chrome](chrome.md#dialogs) draws them all
+alike. A **modal** element takes every key and click while it is open: each
+dialog, and the annotations editor while it holds the keys, though the editor
+is also an [area](#areas-and-tab), so the focus commands still move the keys
+out of it.
 
 ## Every key that works everywhere is a command
 
 Every key that works everywhere runs a command, and every command is in the
 palette: no such key exists without a command. Keys that work only in one
 place, such as a drawer's keys or the key bindings screen's, are not commands.
-A few commands have keys that act only inside one modal element: Revert field
-in the annotations editor, and the
-[links dialog's relay commands](links-dialog.md#relay-commands). They are
-commands all the same, in the palette, and available only while their element
-is open. The command table is in the [keyboard design](../../../tui/keyboard.md#commands-and-default-keys).
+A few commands have keys that act only inside one element: Revert field
+in the annotations editor, the
+[links dialog's relay commands](links-dialog.md#relay-commands), and Take
+control on the
+[take control screen](../../../../GLOSSARY.md#attachment-and-control), the
+screen a monitor shows for a session it does not control. They are commands
+all the same, in the palette. Take control elsewhere is unavailable with the
+reason `Only on the take control screen`. The command table is in the
+[keyboard design](../../../tui/keyboard.md#commands-and-default-keys).
+
+### Focus, collapse, copy and snapshot
+
+These commands were added with the web view's look. The two focus commands are
+in [Areas and Tab](#areas-and-tab). A
+[text selection](../../../../GLOSSARY.md#restoration-and-presentation) is text the user marks with
+the mouse to copy, and [Snapshot mode](../../../../GLOSSARY.md#restoration-and-presentation) freezes
+the whole screen so that anything on it can be selected; both are specified in
+[text selection](text-selection.md).
+
+| ID | Name | Group | Default key | Available |
+|---|---|---|---|---|
+| `focus.next` | Focus next area | Screen | prefix `Tab`, fixed | Always |
+| `focus.previous` | Focus previous area | Screen | prefix `Shift+Tab`, fixed | Always |
+| `sessions.collapse` | Toggle collapsed sessions drawer | Sessions | None | Always |
+| `selection.copy` | Copy selection | Session | None | While there is a text selection, or in Snapshot mode; otherwise `No text selected` |
+| `session.snapshot` | Toggle snapshot mode | Session | None | Always |
+
+Toggle collapsed sessions drawer is in the
+[sessions drawer](sessions-drawer.md#the-collapsed-drawer), and Copy selection
+and Toggle snapshot mode in [copying](text-selection.md#copying) and
+[Snapshot mode](text-selection.md#snapshot-mode). Under a modal element their
+keys act as [any other command's](#commands-while-a-modal-element-is-open).
 
 ## The same keys in a browser
 
-A planned web monitor will use the same commands and default keys, so the
-defaults are chosen for an ordinary browser tab. A default `Ctrl` key is one
+The [web view](../../../../GLOSSARY.md#web-monitor) uses the same commands
+and default keys, so the defaults are chosen for an ordinary browser tab. The
+monitor library holds what the two share: every command, its ID, name, group
+and reasons for being unavailable, the default key table, and the refusals of
+`Tab` and `Shift+Tab`. The terminal interface holds only what it draws and how
+it reads the mouse.
+
+A default `Ctrl` key is one
 of `Ctrl+B`, `E`, `F`, `G`, `K`, `L`, `O`, `P`, `R`, `S`, `U`, `Y`, `Ctrl+]`,
 `Ctrl+^` and `Ctrl+_`: each reaches a page in a browser tab, and a terminal
 sends each as a byte no other key sends, even without the
-[kitty keyboard protocol](../../protocol/TERMS.md#kitty-keyboard-protocol). The other defaults use `Alt` with an arrow, the prefix
-or a prefix command. No default uses Cmd or Super.
+[kitty keyboard protocol](../../protocol/TERMS.md#kitty-keyboard-protocol).
+The other defaults use `Alt` with an arrow, or the prefix and then a key. No
+default uses Cmd or Super.
 
 ## Showing the prefix
 
 `]` needs AltGr on many keyboard layouts, and `Ctrl+5` sends the same byte as
 `Ctrl+]`. So wherever the monitor shows the prefix (the palette hint, the
-palette, the key bindings screen and toasts) it names `Ctrl+]` as `Ctrl+5`,
-`Ctrl+^` as `Ctrl+6` and `Ctrl+_` as `Ctrl+7`. Settings accept either
-spelling as the same key.
+palette, the key bindings screen, toasts and notices) it names `Ctrl+]` as
+`Ctrl+5`, `Ctrl+^` as `Ctrl+6` and `Ctrl+_` as `Ctrl+7`. Settings accept
+either spelling as the same key.
 
 ## Routing a key
+
+While the session has the keys:
 
 | Key | Direct mode (default) | Prefixed mode |
 |---|---|---|
 | A Ctrl or Alt key bound to a command | Runs the command | Goes to the session |
 | Prefix, then that key | Sends only the key to the session | Runs the command |
-| Prefix, then a plain character bound to a command | Runs the command | Runs the command |
-| Prefix, then a key bound to nothing | Sends the prefix, then the key | The same |
+| Prefix, then a prefix command's key | Runs the command | Runs the command |
+| Prefix, then `Tab` or `Shift+Tab` | Focus next area, or Focus previous area | The same |
+| Prefix, then a key bound to nothing | Sends the prefix, then the key, to a session that takes input; otherwise [`No command on`](#dropped-keys) | The same |
 | Prefix, then the prefix | Sends one prefix | The same |
-| Any other key | Goes to the session | The same |
+| Any other key | Goes to the session, or [flashes](#dropped-keys) where it cannot | The same |
+
+While the sessions drawer, the annotations editor or a dialog has the keys,
+that element takes every key not bound to a command. While the drawer or a
+dialog has them, the prefix then a key bound to nothing shows `No command on`.
+A key that reaches the session also
+ends a [text selection](text-selection.md#text-selection) and
+[Snapshot mode](text-selection.md#snapshot-mode).
 
 Key names ignore case, and a letter names its key, so `j` and `J` are the
 same binding; an upper-case J after the prefix is `Shift+J`, a different
@@ -73,7 +126,9 @@ order Ctrl, Alt, Shift. The spellings are in the
 These rules from today's monitor are kept unchanged:
 
 - A lone prefix waits for the next key, with no timer, however the host splits
-  reads.
+  reads. From the prefix's press until the next key is taken, or until a
+  second prefix sends one through, the key-mode slot shows the
+  [pending-prefix cue](chrome.md#the-pending-prefix-cue) (KEY-15).
 - A pending prefix is dropped when the selected session, what covers it, or
   control changes.
 - A paste after a pending prefix gives a session that takes input one literal
@@ -90,6 +145,140 @@ stays. On a host speaking the
 the Escape key and `Ctrl+[` arrive as different keys, and Escape closes as
 usual.
 
+## Default keys
+
+Each command has one default key, the same in both key modes. Direct mode
+presses it alone where a free key exists; Prefixed mode presses the prefix,
+then the same key. So Edit annotations is `Ctrl+E` in Direct mode and
+`Ctrl+5 then Ctrl+E` in Prefixed mode. The full table is in the
+[keyboard design](../../../tui/keyboard.md#commands-and-default-keys).
+
+- **Direct `Ctrl` keys:** `Ctrl+P` Command palette, `Ctrl+S` Open sessions
+  drawer, `Ctrl+G` Open sessions list and `Ctrl+Y` Copy session clipboard, as
+  before, and eight more:
+
+  | Key | Command |
+  |---|---|
+  | `Ctrl+E` | Edit annotations |
+  | `Ctrl+O` | Hide all drawers |
+  | `Ctrl+F` | Jump to session needing attention |
+  | `Ctrl+L` | Monitor links |
+  | `Ctrl+B` | Key bindings |
+  | `Ctrl+K` | Delete session |
+  | `Ctrl+R` | Rename session |
+  | `Ctrl+U` | Colour session |
+
+- **Dropped second defaults:** prefix `P`, `G`, `J`, `K`, `D`, `R`, `C`, `H`,
+  `?` and `L` are no longer keys.
+- **The one exception:** Next session and Previous session keep prefix `Down`
+  and prefix `Up` beside `Alt+Down` and `Alt+Up`, because on macOS `Alt` with
+  an arrow arrives only while the terminal sends Option as Alt.
+- **Prefix-only keys,** the same in both modes: `1` and `2` for the
+  [key modes](#key-modes), `N` for Edit session note, `X` for Exit, `Tab` and
+  `Shift+Tab` for the [focus commands](#areas-and-tab), and the prefix itself
+  for Send prefix to session.
+- **No default key:** Toggle collapsed sessions drawer, Copy selection and
+  Toggle snapshot mode. Any of them can be given a key on the key bindings
+  screen.
+- **In the annotations editor,** while it holds the keys, `Ctrl+R` is Revert
+  field, not Rename session.
+
+In Direct mode these keys are taken from the session's program: a shell uses
+`Ctrl+R` for reverse search, `Ctrl+L` to clear the screen and `Ctrl+E` for the
+end of the line. The prefix, then the key, still sends that key to the
+program. The band's palette hint names the real key: `Ctrl+P: Commands` in
+Direct mode and `Ctrl+5 then Ctrl+P: Commands` in Prefixed mode.
+
+## Areas and Tab
+
+An [area](../../../../GLOSSARY.md#attachment-and-control) is a part of the screen that can hold
+the keys: the session, the small sessions drawer (shown small or
+[collapsed](sessions-drawer.md#the-collapsed-drawer)), and the annotations
+editor while it is open. Each area has **stops**, the places within it that
+take the keys: the drawer's list is one stop, and the editor's Name, Colour and
+Note are three. Dialogs and the band are not areas. Moving the keys out of the session into
+the drawer or the editor is moving them into the monitor's **interface**.
+
+Focus next area (`focus.next`) and Focus previous area (`focus.previous`) are
+fixed on prefix `Tab` and prefix `Shift+Tab` in both key modes. They are built
+into routing, as the prefix then the prefix is, so they cannot be removed or
+given another key, and the palette and the key bindings screen show their keys
+as fixed.
+
+- **From the session,** both do what `Ctrl+S` does from the session: the keys
+  go to the small drawer, with the highlight on the selected session. This
+  holds even when the drawer was last used large. A closed drawer opens small,
+  or collapsed while the collapse is saved, and a hidden one comes back along
+  with every other hidden drawer.
+- **Inside the interface,** they jump a whole area at a time, in the order
+  session, drawer, editor (while it is open), and come back to the session
+  after the last area: `focus.next` forward and `focus.previous` the other
+  way.
+- **Leaving the editor** saves its focused field and leaves the editor open
+  without a cursor. A field that cannot be saved keeps the keys and shows its
+  message.
+- **Focus and viewing.** Moving the keys between the session and the
+  interface gives the session's program the same focus-out and focus-in, and
+  the same viewing and acknowledgement, as `Ctrl+S` and Escape do.
+- **Under a dialog** both do nothing and use up their key. The annotations
+  editor is an area, so from it they move the keys on even while it holds
+  them.
+
+Plain `Tab` and `Shift+Tab` inside the interface walk the stops in order: the
+drawer's list, then the editor's Name, Colour and Note while it is open. They
+wrap within the interface and never reach the session. So the editor's `Tab`
+from Note, and its `Shift+Tab` from Name, go on to the drawer. Escape, a click
+in the session, or the focus commands give the keys back to the session.
+Inside a dialog, plain `Tab` keeps walking the dialog's own fields and
+buttons.
+
+Open sessions drawer (`Ctrl+S`) keeps its three steps (open the drawer, move
+the keys into it, close it), and it is still the only key that closes the
+drawer.
+
+**Reserved keys.** `Tab` and `Shift+Tab` are outside the binding vocabulary,
+so no command can take them. Capture on the key bindings screen refuses them
+with `Tab moves between areas` and `Shift+Tab moves between areas`. An entry
+in the saved key bindings file that binds either is ignored with the same
+reason, as an entry with any other key that cannot be bound is
+([saved files](saved-files.md#the-saved-key-bindings-file)). `Ctrl+I` keeps
+its own refusal, `Ctrl+I is Tab`. `Shift+Tab` arrives the same way on every
+host, so it needs no kitty keyboard protocol.
+
+KEY-14 covers this section.
+
+## Dropped keys
+
+A key meant for the session that goes nowhere flashes the reason already on
+screen: it turns reversed for one beat.
+
+| Where | What flashes |
+|---|---|
+| The take control screen | Its text |
+| [Read-only history](chrome.md#read-only-history) of a final, disconnected or link-lost session | The history tab, which turns plain for the beat |
+| A session not yet connected | `No terminal content is available.` |
+| A host too small for the session | `Terminal too small` |
+
+The take-control key on a screen where it cannot act flashes in the same way.
+No bell rings and nothing moves.
+
+Only one flash shows at a time. A key pressed during a flash neither restarts
+nor lengthens it, so a held key blinks slowly. A paste counts as one key.
+
+`tui.animation_ms.key_dropped` sets the beat: 0 to 5000 milliseconds, 350 by
+default, and 0 turns the flash off. It still applies when `tui.animations` is
+false, because the flash is a signal, not motion.
+
+The prefix, then a key bound to nothing, shows the notice
+`No command on Ctrl+5 then X` when the sessions drawer or a dialog has the
+keys, or the session cannot take input. It is spelled for the actual prefix,
+as [the prefix is shown](#showing-the-prefix) everywhere, merges with an
+identical notice as every notice does, and replaces the flash. When the
+session takes input, the prefix and the key are still sent to it, with no
+message, because a program in the session may want them.
+
+INP-06 covers this section.
+
 ## Commands while a modal element is open
 
 - `exit` works.
@@ -99,8 +288,16 @@ usual.
   and the relay commands in the links dialog.
 - Over the links dialog, the palette command opens the palette, so the relay
   commands can run from it, as it opens over the key bindings screen.
+- Focus next area and Focus previous area do nothing under a dialog. From the
+  annotations editor they move the keys to the next area, as
+  [Areas and Tab](#areas-and-tab) says.
 - Every other command does nothing. Its key is used up and never reaches the
   session, in either mode.
+
+The annotations editor is modal only while it holds the keys. While it is open
+without them, every command works as usual, and Edit annotations, a click on
+the editor or prefix `Tab` to it gives it the keys back
+([annotations](annotations.md)).
 
 While a pairing runs in the links dialog, only `exit` works
 ([forms](links-dialog.md#forms)).
@@ -122,17 +319,19 @@ and a bound key in Direct mode, still reach the session on screen.
 
 Prefix `1` (Direct) and prefix `2` (Prefixed), or their palette commands,
 switch the mode at once and save it in `<climon2 home>/monitor-preferences.toml`.
-The status drawer's key-mode slot and the palette hint's wording change with
+The band's key-mode slot and the palette hint's wording change with
 it; no toast is shown. Choosing the mode already in use does nothing.
 
 ## Command palette
 
-`Ctrl+P` (Direct mode) or prefix `P` (either mode) opens it, unless a modal
-element other than the links dialog is open; in Direct mode, prefix then `Ctrl+P` sends `Ctrl+P` to the
-session. A box just below the
-status drawer or status bar, centred, 60% of the host width, titled
-` commands `: the query line, then up to 12 entries, scrolling beyond that.
-With chrome off it has no frame and sits on the drawer tint.
+`Ctrl+P` (Direct mode) or prefix `Ctrl+P` (Prefixed mode) opens it, unless a
+modal element other than the links dialog is open; in Direct mode, prefix then
+`Ctrl+P` sends `Ctrl+P` to the session. It is a [dialog](chrome.md#dialogs)
+with no title, centred and at most 72 cells wide. Its first row is the query
+field, `[ Type a command ]` while it is empty, with
+`Type a command` as its [placeholder](../../../../GLOSSARY.md#attachment-and-control); then up to 12 entries, scrolling beyond
+that. The palette is centred on its full height, the height that shows 12
+entries, so the field stays put while the list filters.
 
 Each entry is the command's name with its keys right-aligned, spelled for the
 current mode (`Ctrl+S`, or `Ctrl+5 then Ctrl+S`). A command that cannot run
@@ -141,45 +340,86 @@ headings use the default foreground, never bright black.
 
 - **Matching.** The query matches a command's name with the session search's
   ordered-subsequence matcher, ignoring case. Entries sort by match score,
-  ties keeping the table order. The matched letters use `palette.match`.
+  ties keeping the table order. The matched letters use `palette.match`. When
+  nothing matches, the list says `No command matches` in italic.
 - **Empty query.** Commands run in this run come first, the most recent first,
   then the rest in table order. Recent use is not saved across restarts.
 - **Keys.** Typing, Backspace, Left, Right, Home and End edit the query; a
   paste goes in as one line, as in the session search. Up, Down, PageUp and
-  PageDown move the highlight, which is reversed. Enter runs the highlighted
-  command and closes the palette; on an unavailable command it does nothing.
-  Escape closes.
-- **Mouse.** A click on an entry runs it, as Enter does. A click outside does
-  nothing.
+  PageDown move the highlight, which uses `tui.theme.palette.highlight`:
+  brightened where the host allows, reversed otherwise. Enter runs the
+  highlighted command and closes the palette; on an unavailable command it
+  does nothing. Escape closes.
+- **Mouse.** A click on an entry runs it, as Enter does. A click outside
+  closes the palette and does nothing else. Each notch of the wheel anywhere
+  over the palette moves the highlight one row; it stops at the ends, never
+  wraps, and never runs a command.
+
+**Relay commands.** While the links dialog is closed, the relay commands are
+not unavailable: each entry shows its key in the dialog, such as
+`P in the dialog`. Choosing one opens the links dialog:
+
+- Pair relay goes straight to its form.
+- Edit, Disconnect, Reconnect and Forget relay open the dialog with the focus
+  on that command's button. Up and Down choose the relay, and the focus stays
+  on the command as the buttons change. If the button disappears, the focus
+  moves to Close.
+
+Over an open links dialog, a relay command run from the palette acts on the
+relay highlighted when the palette opened, as
+[relay commands](links-dialog.md#relay-commands) says.
 
 The palette is modal, so the session is not
 [viewed](../../../../GLOSSARY.md#status-and-attention) while it is open.
 
 ## Key bindings screen
 
-Prefix `?` opens it, unless a modal element is open. A modal box below the
-status drawer, centred, 80% of the host width and up to the host's height
-minus 4, titled ` key bindings `. Its header line shows `Enhanced keys` or
-`Legacy keys` for this host, and the actual prefix. Each row shows a command's
+Key bindings (`Ctrl+B`, or prefix `Ctrl+B` in Prefixed mode) opens it, unless
+a modal element is open. It is a [dialog](chrome.md#dialogs), centred, at most
+96 cells wide and 80% of the host's height. Its title also says
+`Enhanced keys` or `Legacy keys` for this host and names the actual prefix.
+
+At the top is a search field, with `Search commands` as its [placeholder](../../../../GLOSSARY.md#attachment-and-control).
+Typed characters go to it and filter the list with the palette's matcher: the
+matched letters are bold yellow (`palette.match`), and the best match comes
+first within its group. When nothing matches, the list says
+`No command matches` in italic.
+
+Each row shows a command's
 name, its keys in Direct mode, its keys in Prefixed mode, and where they come
-from, under bold headings: `default`, `saved`, or `settings` for a
-take-control key that `client.take_control_key` sets. The relay
+from: `default`, `saved`, or `settings` for a
+take-control key that `client.take_control_key` sets. Rows sit under their
+group's heading, which shows only while a command is left under it. A heading
+is bold bright white on a band between the drawer tint and the highlight, or
+bold and underlined without 24-bit colour. The relay
 commands are under the heading `Links dialog`; their key acts in the dialog
-without the prefix, so the Direct and Prefixed columns show the same key. A key that needs the kitty protocol,
+without the prefix, so the Direct and Prefixed columns show the same key. The
+focus commands' keys show as fixed. A key that needs the kitty protocol,
 or that browsers keep for themselves, carries a marker; the highlighted row
-shows the reason in full. There is no search. The source column is 9 cells
+shows the reason in full. The source column is 9 cells
 and the command column as wide as the longest name; the Direct and Prefixed
 columns share the rest equally. Keys that do not fit are cut with `…`, and the
 highlighted row's line below shows them in full.
 
+Under the list are the buttons `[ Change ] [ Remove ] [ Reset ] [ Reset all ] [ Close ]`.
+Change captures a new key for the highlighted command, Remove removes one of
+its keys, Reset resets its keys to the default, removing its saved entry, and
+Reset all resets every command's keys after a confirmation.
+
 | Key | Does |
 |---|---|
+| Typed characters, Backspace, Home, End, and Left and Right in the search | Edit the search |
 | Up, Down, PageUp, PageDown | Move the highlight |
-| Enter | Captures a new key for the highlighted command |
-| Delete | Removes one of its keys |
-| `R` | Resets its keys to the default, removing its saved entry |
-| `Shift+R` | Resets every command's keys, after a confirmation |
+| Enter | Captures a new key for the highlighted command, as Change does |
+| Delete | Removes one of its keys, as Remove does |
+| Tab, Shift+Tab | Walk the list and the buttons |
+| Left, Right on a button | Move between the buttons |
+| Space, Enter on a button | Press it |
 | Escape | Closes |
+
+`R` and `Shift+R` are no longer keys here: they go to the search. Each notch of
+the wheel anywhere over the screen moves the highlight one row, never
+wrapping; the wheel does nothing while a key is being captured.
 
 **Capturing a key.** The screen asks for the key and records exactly what the
 terminal sends. Escape cancels on every host; on a legacy host whose prefix is
@@ -187,6 +427,8 @@ terminal sends. Escape cancels on every host; on a legacy host whose prefix is
 waits for another key:
 
 - the prefix: `This is the prefix`;
+- `Tab` or `Shift+Tab`: `Tab moves between areas` or
+  `Shift+Tab moves between areas`;
 - a key that cannot be bound, with its reason: `Ctrl+I is Tab`;
 - `Ctrl+Alt` with a letter: `Ctrl+Alt is AltGr on Windows`;
 - `Alt+Shift+O`: `Alt+Shift+O looks like the start of another key`;
@@ -210,25 +452,32 @@ toast is shown; the new key still holds for the rest of the run, as
 
 ## Key hints and the first-run toast
 
-The only key hints are the command palette's, in the status drawer or status
-bar, and the links dialog's [key bar](links-dialog.md#the-look), shown while
-`tui.show_key_hints` is on. The status drawer and the status bar drop their
-hint while the [annotations editor](annotations.md#layout) is open. The selector footer, the
-placeholder's take-control line, the empty screen's exit line and the toast
-jump hint go.
+The key hints are the command palette's, in the band or the status bar, the
+key letters on the links dialog's [buttons](links-dialog.md#the-look), and the
+key in the annotations editor's `Ctrl+R: Revert field` cue. They show while
+`tui.show_key_hints` is on; with it off the buttons keep their names and the
+cue reads `Revert field`. The band and the
+status bar drop their hint while the
+[annotations editor](annotations.md#layout) is open. The selector footer, the
+take control screen's take-control line, the empty screen's exit line and the
+toast jump hint go.
 
 There is no key introduction. Instead, at the first start of a
 [climon2 home](../../../../GLOSSARY.md#installation) where
 `first_run_hint_shown` in the [preferences file](saved-files.md) is false or
 missing, and only while key hints are on, one toast says
 `Press Ctrl+P for commands` in Direct mode, or
-`Press Ctrl+5 then P for commands` in Prefixed mode, spelled for the actual
-prefix. The toast counts as shown, and the monitor sets `first_run_hint_shown`
-to true, once its title has been drawn, that is once the frame showing its
-full text has been written to the host, not after its hold. A toast dismissed,
-or a monitor that exits, before then leaves the preference as it was. So does a
-monitor that [could not read the file](saved-files.md#a-file-that-cannot-be-read).
+`Press Ctrl+5 then Ctrl+P for commands` in Prefixed mode, spelled for the
+actual prefix. The toast counts as shown, and the monitor sets
+`first_run_hint_shown` to true, once its title has been drawn, that is once
+the frame showing its full text has been written to the host, not after its
+hold. A toast dismissed, or a monitor that exits, before then leaves the
+preference as it was. So does a monitor that
+[could not read the file](saved-files.md#a-file-that-cannot-be-read).
 
 ## Acceptance
 
-KEY-01 to KEY-13 in the [acceptance matrix](acceptance.md#keys-and-commands-redesigned-interface).
+KEY-01 to KEY-15 in the
+[acceptance matrix](acceptance.md#keys-and-commands-redesigned-interface),
+and INP-06 under
+[terminal and input](acceptance.md#actual-terminal-and-input-integration).
