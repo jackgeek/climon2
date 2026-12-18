@@ -63,11 +63,18 @@ pub fn run(path: &str, change: &Change) -> Result<u32, Error> {
 /// The file `link` names, through any symbolic links, and its bytes;
 /// `None` when there is none.
 fn read(link: &Path) -> io::Result<Option<(PathBuf, Vec<u8>)>> {
-    let found = Patience::default().attempt(link, || {
-        let target = fs::canonicalize(link)?;
-        let text = fs::read(&target)?;
-        Ok((target, text))
-    });
+    present(Patience::default().attempt(link, || resolved(link)))
+}
+
+/// The file `link` names, through any symbolic links, and its bytes.
+fn resolved(link: &Path) -> io::Result<(PathBuf, Vec<u8>)> {
+    let target = fs::canonicalize(link)?;
+    let text = fs::read(&target)?;
+    Ok((target, text))
+}
+
+/// `found`, with a file that is not there as `None`.
+fn present<T>(found: io::Result<T>) -> io::Result<Option<T>> {
     match found {
         Ok(found) => Ok(Some(found)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
