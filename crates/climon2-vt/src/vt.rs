@@ -4,10 +4,13 @@ use crate::{
     engine::Engine,
     geometry::{Geometry, STEP},
     history::Ledger,
-    modes::{DIRECT, SHARED, cursor_style, transitions},
+    modes::cursor_style,
     presentation::{Mode, Presentation},
-    render::{characters, cursor, cursors, screen},
-    restore::{Chunk, PROLOGUE, Restoration, Snapshot, canonical_lead, lead},
+    render::characters,
+    restore::{
+        ALTERNATE, Chunk, PROLOGUE, Restoration, Snapshot, canonical_lead, direct_modes, lead,
+        modes, painted,
+    },
     sync::Latch,
     title,
     token::{Kind, Token, Tokenizer},
@@ -380,16 +383,19 @@ impl Vt {
     /// Phases C2 to C6, captured at the snapshot point.
     fn suffix(&mut self, direct: bool) -> Snapshot {
         let mut out = Vec::new();
-        self.engine.normal(|grid| {
-            screen(grid, &mut out);
-            cursors(grid, direct, &mut out);
-        });
+        self.engine.normal(|grid| painted(grid, direct, &mut out));
         if self.engine.alternate() {
-            out.extend_from_slice(b"\x1b[?1049h");
-            screen(self.engine.active(), &mut out);
-            cursors(self.engine.active(), direct, &mut out);
+            out.extend_from_slice(ALTERNATE);
+            painted(self.engine.active(), direct, &mut out);
         }
-        self.modes(direct, &mut out);
+        let style = cursor_style(self.engine.cursor_style());
+        modes(
+            self.engine.mode(),
+            &style,
+            self.engine.active(),
+            direct,
+            &mut out,
+        );
         out.extend(self.title());
         Snapshot {
             bytes: out,
@@ -398,23 +404,8 @@ impl Vt {
         }
     }
 
-    /// C5: every input and display mode, plus the Direct-only modes, which
-    /// may move the cursor (origin), so it is re-established after them.
-    fn modes(&self, direct: bool, out: &mut Vec<u8>) {
-        let mode = self.engine.mode();
-        transitions(None, mode, SHARED, out);
-        out.extend(cursor_style(self.engine.cursor_style()));
-        if direct {
-            self.direct_modes(out);
-        }
-    }
-
-    /// Origin, autowrap, insert and new-line modes; setting or resetting
-    /// origin may move the cursor, so it is re-established after them.
     fn direct_modes(&self, out: &mut Vec<u8>) {
-        let mode = self.engine.mode();
-        transitions(None, mode, DIRECT, out);
-        cursor(self.engine.active(), true, out);
+        direct_modes(self.engine.mode(), self.engine.active(), out);
     }
 
     fn title(&self) -> Vec<u8> {
