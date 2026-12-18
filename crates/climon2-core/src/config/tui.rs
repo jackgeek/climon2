@@ -109,10 +109,10 @@ impl TuiSettings {
 
 /// Reading one setting into the value being built: it sets its field, or
 /// says what is wrong.
-type Step<'s, T> = &'s dyn Fn(&mut T) -> Result<(), String>;
+pub(super) type Step<'s, T> = &'s dyn Fn(&mut T) -> Result<(), String>;
 
 /// `start` with each of `steps` applied in order; the first error stops it.
-fn built<T>(mut start: T, steps: &[Step<'_, T>]) -> Result<T, String> {
+pub(super) fn built<T>(mut start: T, steps: &[Step<'_, T>]) -> Result<T, String> {
     steps
         .iter()
         .try_for_each(|step| step(&mut start))

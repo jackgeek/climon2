@@ -62,12 +62,13 @@ impl Origin {
     /// optional port, and nothing more.
     pub fn parse(text: &str) -> Option<Self> {
         let rest = text.strip_prefix("https://")?;
-        let (host, port) = match rest.split_once(':') {
-            Some((host, digits)) => (host, Some(port(digits)?)),
-            None => (rest, None),
-        };
-        Some(Self {
-            host: HostName::parse(host)?,
+        let (host, port) = rest
+            .split_once(':')
+            .map_or(Some((rest, None)), |(host, digits)| {
+                port(digits).map(|port| (host, Some(port)))
+            })?;
+        HostName::parse(host).map(|host| Self {
+            host,
             port: port.filter(|port| *port != HTTPS_PORT),
         })
     }
@@ -138,17 +139,22 @@ const LONGEST_PLUGIN: usize = 32;
 
 impl PluginName {
     pub fn parse(text: &str) -> Option<Self> {
-        let first = text.bytes().next()?;
-        let spelled = text
+        let first = text
             .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-        let named = first.is_ascii_lowercase() && spelled && text != NONE;
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase());
+        let named = first && text.bytes().all(plugin_byte) && text != NONE;
         (named && text.len() <= LONGEST_PLUGIN).then(|| Self(text.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Whether `byte` may be in a plugin's name.
+fn plugin_byte(byte: u8) -> bool {
+    byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
 }
 
 #[cfg(test)]

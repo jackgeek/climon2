@@ -15,7 +15,7 @@ pub use names::{HostName, Origin, PluginName, Transport};
 
 use super::{
     ConfigError, ExecConfig, MonitorConfig, Range, RelayConfig,
-    tui::{Listed, Section, Width, listed_items},
+    tui::{Listed, Section, Width, built, listed_items},
 };
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value as Json, json};
@@ -34,12 +34,10 @@ impl WebConfig {
     /// The file's settings, or the first mistake in any table: `exec`'s
     /// tables first, then `relay`.
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
-        ExecConfig::parse(text)?;
-        RelayConfig::parse(text)?;
+        ExecConfig::parse(text).and_then(|_| RelayConfig::parse(text))?;
         let monitor = MonitorConfig::parse(text)?;
         let file = super::parse::<WebFile>(text)?;
-        let web = WebSettings::parse(file.web.as_ref())?;
-        Ok(Self { monitor, web })
+        WebSettings::parse(file.web.as_ref()).map(|web| Self { monitor, web })
     }
 
     /// What the monitor library is given: `client`, `runtime`, `monitor`
@@ -198,18 +196,32 @@ impl WebSettings {
     }
 
     fn read(web: &Section<'_>) -> Result<Self, String> {
-        let defaults = Self::default();
-        Ok(Self {
-            port: integer(web, "port", defaults.port, PORT)?,
-            addresses: addresses(web)?,
-            transport: transport(web)?,
-            pairing_days: integer(web, "pairing_days", defaults.pairing_days, PAIRING_DAYS)?,
-            wide_from_px: integer(web, "wide_from_px", defaults.wide_from_px, WIDE_FROM_PX)?,
-            header: web.within("header", items)?,
-            strip: web.within("strip", items)?,
-            notifications: web.within("notifications", NotificationSettings::read)?,
-            limits: web.within("limits", WebLimits::read)?,
-        })
+        built(
+            Self::default(),
+            &[
+                &|s| integer(web, "port", s.port, PORT).map(|port| s.port = port),
+                &|s| addresses(web).map(|addresses| s.addresses = addresses),
+                &|s| transport(web).map(|transport| s.transport = transport),
+                &|s| {
+                    let days = integer(web, "pairing_days", s.pairing_days, PAIRING_DAYS);
+                    days.map(|days| s.pairing_days = days)
+                },
+                &|s| {
+                    let wide = integer(web, "wide_from_px", s.wide_from_px, WIDE_FROM_PX);
+                    wide.map(|wide| s.wide_from_px = wide)
+                },
+                &|s| web.within("header", items).map(|items| s.header = items),
+                &|s| web.within("strip", items).map(|items| s.strip = items),
+                &|s| {
+                    let notifications = web.within("notifications", NotificationSettings::read);
+                    notifications.map(|notifications| s.notifications = notifications)
+                },
+                &|s| {
+                    let limits = web.within("limits", WebLimits::read);
+                    limits.map(|limits| s.limits = limits)
+                },
+            ],
+        )
     }
 }
 

@@ -93,11 +93,21 @@ fn list<W>(
     let mut read: Vec<Listed<W>> = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         let entry = Section::root(&format!("{path}[{}]", index + 1), Some(entry))?;
-        let item = listed(&entry, &read)?;
-        let width = entry.get("width").map(|_| width(&entry)).transpose()?;
-        read.push(Listed { item, width });
+        read.push(widened(&entry, &read, width)?);
     }
     Ok(read)
+}
+
+/// The entry `entry` lists, after the `earlier` ones, its width read by
+/// `width`.
+fn widened<W>(
+    entry: &Section<'_>,
+    earlier: &[Listed<W>],
+    width: fn(&Section<'_>) -> Result<W, String>,
+) -> Result<Listed<W>, String> {
+    let item = listed(entry, earlier)?;
+    let width = entry.get("width").map(|_| width(entry)).transpose()?;
+    Ok(Listed { item, width })
 }
 
 /// The item `entry` lists, after the `earlier` ones.
