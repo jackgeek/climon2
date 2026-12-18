@@ -144,7 +144,7 @@ length outside 1 to 1,048,576 bytes, any other type (refused as soon as its
 type byte arrives), malformed JSON, another protocol or the deadline closes
 the connection without a byte. Hello advertises the frozen tokens and
 `state`, then `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`,
-`notification-v1`, `progress-v1`, `focus-v1`, `clipboard-v1` and `annotations-v1`, and `daemon_wire_v1` with 1,048,576-byte request and server
+`notification-v1`, `progress-v1`, `focus-v1`, `clipboard-v1`, `annotations-v1` and `yield-v1`, and `daemon_wire_v1` with 1,048,576-byte request and server
 frame limits (`core::hello::advertise_revision1`). Every frame after hello is
 [daemon wire revision 1](../../docs/for-humans/protocol/daemon-client/README.md), the
 only protocol after hello since the version-private one was retired (#104):
@@ -213,6 +213,30 @@ and Set viewing and Acknowledge unless it selected `status-v1`, then
 Open or on a standalone Kill's connection, which leave nothing to convert.
 Registrations share the
 connection cap, the 16 MiB queue and the five-second no-progress loss.
+
+A monitor Open may select `yield-v1` (ADR 0019, #1308); an interactive Open
+never does: optional there it is dropped, and required it rejects the Open
+with `unsupported_capability`. With it, a monitor
+[yields](../../GLOSSARY.md#attachment-and-control) a session it stops
+showing.
+[Yield](../../docs/for-humans/protocol/daemon-client/request-yield.md) ends
+the connection's attachment and keeps the connection, which is the newest
+registration again: a controller gets its release, control is handed back
+to the most recently controlling remaining attachment, and nobody is
+promoted, so with no attachment left the session runs on with no
+controller, ordinary or kept (`control::yielding::yield_control`). All of
+it precedes the success, `yielded` with `changed: true`; a registration's
+own Yield is a no-op (`changed: false`).
+[Retake](../../docs/for-humans/protocol/daemon-client/request-retake.md)
+names a control period. It is granted, as an Acquire by a registration is
+but for reason `retake`, only while the session has no controller and that
+period is the last one issued (`control::yielding::unclaimed`); otherwise
+it is answered `retake_declined` with no effect. The daemon compares the
+period alone, so Retake gives a client nothing its own Acquire would not.
+Both are `unsupported_capability` unless the connection's Open selected
+`yield-v1`, and `session_terminating` during committed termination; a
+Retake that would be granted is `resource_limit` once the last period is
+issued (`session/wire/yielding.rs`).
 
 Every revision-1 connection shares these bounds (#90): it counts toward
 the 64 connections, and output that would take its queue past 16 MiB (each
@@ -424,7 +448,9 @@ period with its first restoration ID (attaches in one iteration are each
 granted and the last wins), the previous controller gets its release then
 Control revoked, and a departing controller hands back to the most recently
 controlling attachment still present, otherwise promotes the newest passive
-registration, which it keeps in acceptance order. A host change before readiness replaces the restoration
+registration, which it keeps in acceptance order. A yield is the one
+departure that promotes nobody, and a retake the one grant that depends on
+the periods issued so far. A host change before readiness replaces the restoration
 within its period under a new restoration ID, and Ready needs the complete
 current restoration. Only the controller's size drives the
 PTY and VT; the session geometry is its host size clamped to 2..=500 columns
@@ -656,6 +682,9 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | CTL-04 (Contract): a departing controller, by Leave or by loss, hands control back to the most recently controlling remaining attachment first, otherwise the newest registration is promoted (`successor`) at the session's geometry, with no resize or input; the leave policy applies only after succession, so a registered monitor keeps the session alive; the promotion's restoration is canonical at the effective geometry, while an ordinary attachment on an oversized host keeps its Derived restoration; a loss after the command exited still promotes, and its restoration precedes Command final | `departures_hand_control_back_first_then_promote_the_newest_registration`, `monitor_mode_restorations_are_canonical_at_the_effective_geometry_whatever_the_host`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
 | CTL-04 (Fault, races): a Leave read after a promotion detaches the promoted attachment (`attachment_detached: true`), and one read first removes the registration, which is then never promoted; a committed Kill overrides succession, and a registration promoted before the Kill ends with the session as an attachment | `leave_racing_a_promotion_removes_the_registration_or_the_attachment_atomically`, `a_committed_kill_overrides_succession`, `a_registration_promoted_before_a_kill_ends_as_an_attachment` |
 | CTL-04 (Fault, `rejection-overflow` and `CLIMON2_DAEMON_HOLD` hooks): a connection lost to its own output queue's overflow departs at once, before anything the daemon reads later in the same pass. A registration lost in the pass that reads the final attachment's Leave is never promoted, and the session stays detached. A non-controlling attachment lost in the pass that reads the controller's Leave is never handed control: an ordinary session stays detached as if it had left first, and a registration behind it is promoted under the very next control period. A controller lost in the pass that reads a registration's Leave promotes that registration first, so it leaves as an attachment | `a_registration_lost_to_an_overflow_is_never_promoted`, `an_attachment_lost_to_an_overflow_never_inherits_control`, `an_attachment_lost_to_an_overflow_yields_to_the_next_registration`, `a_controller_lost_to_an_overflow_promotes_before_a_later_leave` |
+| CTL-06 (Contract, `yield-v1`): a monitor's Yield ends its attachment and keeps its connection, a passive monitor connection again that receives no Display; a yielding controller hands control back to the most recently controlling remaining attachment (`hand_back`) and no registration is promoted; a non-controlling attachment's Yield changes nothing for the controller; with no attachment left an ordinary or kept session runs on detached, with no controller, and outlives the loss of every monitor; a registration's Yield is a no-op; Yield is `session_terminating` during committed termination, and once the counters are exhausted the remaining attachments are failed | `a_yield_hands_control_back_and_promotes_nobody`, `a_yield_without_control_ends_only_the_attachment`, `a_yield_with_no_attachment_left_leaves_the_session_running_without_a_controller`, `committed_termination_refuses_a_yield_and_a_retake`, and the unit tests in `control::yielding::tests` |
+| CTL-07 (Contract, `yield-v1`): a Retake naming the control period last held is granted at once while the session has no controller and no period has started since: Control granted (`retake`), its restoration, and a success naming the new authority; it is declined with no effect while the session has a controller, once another client has controlled the session since, even after that control ended, and for a period never issued; `session_terminating` during committed termination, and `resource_limit` (LIM-05, `CLIMON2_DAEMON_ISSUED` hook) when it would be granted but the last period is issued | `a_retake_is_granted_only_while_nobody_has_controlled_the_session_since`, `committed_termination_refuses_a_yield_and_a_retake`, `a_retake_is_refused_once_the_last_control_period_is_issued`, and the unit tests in `control::yielding::tests` |
+| COM-01 (Contract, `yield-v1` selection, and the `CLIMON2_DAEMON_WITHHOLD` hook): the hello advertises `yield-v1` and only a monitor-mode Open selects it; an interactive Open drops it when optional and is rejected when it requires it, as is a Kill requiring it; Yield and Retake are `unsupported_capability` without effects on a connection that did not select it or opened nothing. A session daemon that withholds the family does not advertise or select it and behaves as before: a monitor keeps the control it took, its Leave hands control back and the final attachment's Leave promotes the registration | `yield_and_retake_need_the_family_a_monitor_open_selected`, `a_session_daemon_without_the_family_behaves_as_before`, `hello_advertises_revision1_beside_the_frozen_tokens_and_state` |
 | STA-01, NOT-01 and STA-07 (Contract, controllable clock): changed output is running at its sample; ten seconds of inactivity report needs_attention with no transient idle and nothing a millisecond earlier; accepted Input clears pending and acknowledged attention before its acceptance; repeated Input re-arms the two-second window, ending idle exactly then; pending requests coalesce with hidden activity and no new time, acknowledgement keeps the episode, a later request starts the next one, and viewing never acknowledges; tied and distinct change times are exact | `inactivity_requests_attention_atomically_and_input_clears_both_attention_paths`, `repeated_input_re_arms_the_two_second_user_window`, `requests_coalesce_while_pending_and_re_arm_after_acknowledgement` |
 | STA-01 (Contract, final states): the final status rides Command final, never Status changed, and a later deadline, Set viewing or Acknowledge changes nothing | `a_final_status_rejects_late_deadlines_viewing_and_acknowledgement`, `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | STA-02 (Contract, controllable clock): restyled characters, cursor-only moves, identical redraws, an identical screen swap and a resize are no activity; a change at the deadline is checked first; a resize during agent work restarts it; the last sample is clamped to the deadline; uninterrupted silence reports nothing | `only_changed_characters_or_title_are_activity_at_controlled_deadlines` |
@@ -765,6 +794,9 @@ arrive only if the loop reads again as soon as output is waiting.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
 reaches their exhaustion.
+`CLIMON2_DAEMON_WITHHOLD=<family token>` makes the daemon withhold that
+capability family, neither advertising nor selecting it, so a test meets a
+session daemon without `yield-v1`.
 `CLIMON2_DAEMON_NO_PROGRESS_MS=N` loses a reader with queued output only after
 N milliseconds without progress, instead of five seconds, so a test whose
 reader waits on purpose never races the machine's speed (LIM-02's relayed
