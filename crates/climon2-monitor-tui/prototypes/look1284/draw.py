@@ -173,15 +173,15 @@ def band(ui, L):
     st = app.status(s)
     items = [("status", [(pill(st), pill_sgr(ui, st))])]
     ctl = app.control_text(s)
-    hl = history_label(app, s) if app.hist == "D" else None
+    hl = history_label(app, s) if app.hist in ("B", "D") else None
     if hl and not app._snap_cue:
-        ctl = "Read-only"  # #1304 D
+        ctl = "Read-only"  # #1304: the owner chose B, with D's Read-only
     if ctl:
         items.append(("control", [(ctl, "")]))
     items.append(("mode", [("Direct" if app.mode == "direct" else "Prefixed", "")]))
     if app.notice:
         items.append(("error", [(app.notice[0], sgr("yellow"))]))
-    elif hl and hl["rest"]:
+    elif hl and hl["rest"] and app.hist == "D":
         items.append(("error", [(hl["rest"], sgr("yellow"))]))
     if slot:
         items.append(("links", slot))

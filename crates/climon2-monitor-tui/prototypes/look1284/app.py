@@ -118,7 +118,7 @@ class App:
         self.menu = None           # the prototype menu
         self.old = None            # an old row variant shown for comparison
         self.bar = True            # the prototype bar
-        self.hist = "A"            # #1304: how read-only history is labelled (draw.HIST)
+        self.hist = "B"            # #1304 (the owner chose B): how read-only history is labelled (draw.HIST)
         # key routing
         self.prefix_pending = False
         self.send_next = False

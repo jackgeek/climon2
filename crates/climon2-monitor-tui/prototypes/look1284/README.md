@@ -349,6 +349,10 @@ Escape returns); hide the bar; quit.
 
 ## Variants: labelling read-only history (#1304)
 
+**The owner chose B, with D's `Read-only` in the control slot (2026-12-18),
+and this wording; the web view keeps its banner with the same words.** B is
+the default; the others stay for comparison.
+
 `F12` `l` cycles them; the bar says `history A` to `D`. Select `deploy`
 (Succeeded), `make test` (Failed), `make all` (buildbox: Link lost), or use
 scene `2` (laptop's link is lost), `0` (Pair again: not reconnecting), `4`
