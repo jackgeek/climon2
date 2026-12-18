@@ -134,6 +134,116 @@ def run(name, seq, W=117, H=31, chrome=True):
     return a, frame(a)
 
 
+def selection_checks():
+    """#1298 round 1: rectangles, words, lines, soft wraps, history, what ends it."""
+    import base64
+
+    def at(a):
+        frame(a)
+        return next((h[0], h[1], h[2] - h[0], h[3] - h[1]) for h in a._hits if h[4] == ("session",))
+
+    def drag(a, b0, x0, y0, x1, y1):
+        keys(a, ("mouse", b0, x0, y0, True), ("mouse", b0 | 32, x1, y1, True), ("mouse", b0, x1, y1, False))
+
+    def copied(a):
+        out = base64.b64decode(a.clip_out).decode()
+        a.clip_out = None
+        return out
+
+    # Alt-drag: a rectangle
+    a = make()
+    sx, sy, sw, sh = at(a)
+    drag(a, 8, sx + 2, sy + 1, sx + 5, sy + 3)
+    assert a.sel_text["mode"] == "rect"
+    keys(a, ("mouse", 2, sx + 1, sy + 1, True))
+    assert copied(a) == "c  d\ncarg\n Com", "rectangle"
+    # double-click a word, triple-click the logical line
+    a = make()
+    sx, sy, sw, sh = at(a)
+    keys(a, ("mouse", 0, sx + 13, sy + 1, True), ("mouse", 0, sx + 13, sy + 1, False),
+         ("mouse", 0, sx + 13, sy + 1, True), ("mouse", 0, sx + 13, sy + 1, False))
+    assert a.sel_text and a.sel_text["unit"] == "word"
+    keys(a, ("mouse", 2, sx, sy, True))
+    assert copied(a) == "Cargo.toml", "word"
+    # the web session: a URL soft-wrapped at 40 columns
+    a = make()
+    web = next(s for s in a.sessions if s.name == "web")
+    a.switch(web.sid)
+    sx, sy, sw, sh = at(a)
+    net = "".join(t for ln in web.lines[3:-1] for t, _ in ln)
+    url = net.split("Network: ")[1]
+    keys(a, ("mouse", 0, sx + 20, sy + 4, True), ("mouse", 0, sx + 20, sy + 4, False),
+         ("mouse", 0, sx + 20, sy + 4, True), ("mouse", 0, sx + 20, sy + 4, False))
+    keys(a, ("mouse", 2, sx, sy, True))
+    assert copied(a) == url, "a word across a soft wrap"
+    t0 = a.now()
+    a._clock.t += 1
+    for _ in range(3):
+        keys(a, ("mouse", 0, sx + 1, sy + 4, True), ("mouse", 0, sx + 1, sy + 4, False))
+    assert a.sel_text["unit"] == "line"
+    keys(a, ("mouse", 2, sx, sy, True))
+    assert copied(a) == net.rstrip(" "), "the logical line, joined"
+    # a run across the wrap joins it; a real line end keeps its break
+    a._clock.t += 1
+    drag(a, 0, sx, sy + 2, sx + sw - 1, sy + 3)
+    keys(a, ("mouse", 2, sx, sy, True))
+    assert copied(a) == "  ➜  Local:   http://localhost:5173/\n" + web.lines[3][0][0], "run"
+    # a right-click without a selection does nothing
+    keys(a, ("mouse", 2, sx + 3, sy + 1, True))
+    assert a.clip_out is None and a.sel_text is None
+    # the logs: a drag held above the top edge scrolls into history, and the
+    # selection keeps its lines; the wheel keeps it too
+    a = make()
+    logs = next(s for s in a.sessions if s.name == "logs")
+    a.switch(logs.sid)
+    sx, sy, sw, sh = at(a)
+    keys(a, ("mouse", 0, sx + 3, sy + 5, True), ("mouse", 32, sx + 3, sy - 1, True))
+    first = a.sel_text["as"]
+    step(a, 1.0)
+    assert logs.scroll > 0 and a.sel_text["p"][0] < first[0] - 4, (logs.scroll, a.sel_text)
+    keys(a, ("mouse", 0, sx + 3, sy - 1, False))
+    keys(a, ("mouse", 65, sx + 3, sy + 3, True))
+    assert a.sel_text and a.sel_text["as"] == first
+    # Copy selection from the palette; unavailable without one
+    keys(a, "ctrl+p")
+    assert a.unavailable("selection.copy") == ""
+    a.run("selection.copy", from_palette=True)
+    assert a.clip_out and a.sel_text is None
+    assert a.unavailable("selection.copy") == "No text selected"
+    # on the alternate screen the drag stays at the edge
+    a = make()
+    a.switch(logs.sid)
+    s = a.cur()
+    s.alt = True
+    sx, sy, sw, sh = at(a)
+    keys(a, ("mouse", 0, sx + 3, sy + 5, True), ("mouse", 32, sx + 3, sy - 1, True))
+    step(a, 1.0)
+    assert s.scroll == 0 and a.sel_text["p"][0] == seltext_start(s, sh), a.sel_text
+    # output rewriting a selected cell ends it; output that only scrolls keeps it
+    a = make()
+    sx, sy, sw, sh = at(a)
+    drag(a, 0, sx, sy + 1, sx + 6, sy + 1)
+    a.cur().lines.append([("more output", "")])
+    frame(a)
+    assert a.sel_text, "appended output keeps it"
+    a.cur().lines[1] = [("rewritten", "")]
+    frame(a)
+    assert a.sel_text is None, "a rewritten cell ends it"
+    # a command key keeps it; switching session ends it
+    a = make()
+    sx, sy, sw, sh = at(a)
+    drag(a, 0, sx, sy + 1, sx + 6, sy + 1)
+    keys(a, "ctrl+p", "esc")
+    assert a.sel_text
+    keys(a, "alt+down")
+    assert a.sel_text is None
+
+
+def seltext_start(s, sh):
+    from .seltext import view_start
+    return view_start(s, sh)
+
+
 def main():
     if len(sys.argv) > 2 and sys.argv[1] == "dump":
         name = sys.argv[2]
@@ -268,12 +378,13 @@ def main():
     a = make()
     frame(a)
     keys(a, ("mouse", 0, sx + 2, sy + 1, True), ("mouse", 32, 0, sy + 40, True), ("mouse", 0, 0, sy + 40, False))
-    assert a.sel_text["b"] == (sx, sy + sh - 1), a.sel_text
+    assert a.sel_text["p"] == (len(a.cur().lines) - 1, 0), a.sel_text  # held at the session's edge
     # a press in the drawer or the band never starts one
     a = make()
     frame(a)
     keys(a, ("mouse", 0, 3, sy + 1, True), ("mouse", 32, sx + 5, sy + 1, True), ("mouse", 0, sx + 5, sy + 1, False))
     assert a.sel_text is None
+    selection_checks()
     # owner, 2026-12-18: the picked colour previews on the drawer's row too
     a = make()
     keys(a, "ctrl+u", "right")

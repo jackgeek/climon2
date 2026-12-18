@@ -6,7 +6,7 @@ import sys
 import termios
 import tty
 
-from . import draw
+from . import draw, seltext
 from .app import App
 from .keys import parse
 from .term import query_colours
@@ -39,6 +39,11 @@ def menu_key(app, k):
             s = app.cur()
             if s:
                 s.takes_mouse = not s.takes_mouse
+        elif what == "altscreen":
+            s = app.cur()
+            if s:
+                s.alt = not s.alt
+                s.scroll = 0
         elif what == "size":
             i = SIZES.index(app.fake_size) if app.fake_size in SIZES else 0
             app.fake_size = SIZES[(i + 1) % len(SIZES)]
@@ -112,7 +117,7 @@ def mouse(app, b, x, y, pressed, hits):
             return
         m, min_layer = app.modal(), MODAL_LAYER.get(app.modal(), 0)
         act = find(hits, x, y, min_layer)
-    if selection(app, b, x, y, pressed, act, m, hits):
+    if seltext.mouse(app, b, x, y, pressed, act, m, hits):  # #1298
         return
     if b in (64, 65):
         step = -1 if b == 64 else 1
@@ -123,7 +128,7 @@ def mouse(app, b, x, y, pressed, hits):
             app.wheel(step)  # the highlight, one row a notch
         elif act and act[0] == "session" and not m:
             s = app.cur()
-            if s and s.lines and (s.ctl == "here" or s.kind in ("final", "down")):
+            if s and s.lines and not s.alt and (s.ctl == "here" or s.kind in ("final", "down")):
                 s.scroll = max(0, min(len(s.lines) - 1, s.scroll - 3 * step))
         return
     if b != 0 or not pressed or not act:
@@ -201,40 +206,6 @@ def mouse(app, b, x, y, pressed, hits):
             app.press_form_button(act[1])
 
 
-def selection(app, b, x, y, pressed, act, m, hits):
-    """Select text in the session with the left button; a right-click on it
-    copies it. Only the session's own cells, never the chrome; only while the
-    session's program takes no mouse (its reports go to it, as today) and
-    the session has the keys. Returns True when it used the report."""
-    st = app.sel_text
-    if st and st.get("drag"):
-        if b == 32 and pressed:  # a held drag: follow it, clamped to the session
-            sx, sy, sw, sh = st["rect"]
-            st["b"] = (max(sx, min(sx + sw - 1, x)), max(sy, min(sy + sh - 1, y)))
-        elif not pressed:
-            st["drag"] = False
-            if st["a"] == st["b"]:
-                app.sel_text = None  # a plain click selects nothing
-        return True
-    s = app.cur()
-    in_session = act is not None and act[0] == "session" and not m and app.focus == "session"
-    if b == 2 and pressed:
-        if st and in_session and s and st["sid"] == s.sid:
-            app.copy_req = True
-        return True
-    if b == 0 and pressed and in_session and s:
-        if s.takes_mouse:
-            app.sel_text = None
-            return False  # the program's: forwarded to it as today
-        rect = next(((h[0], h[1], h[2] - h[0], h[3] - h[1]) for h in hits if h[4] == ("session",)), None)
-        if rect:
-            app.sel_text = dict(sid=s.sid, rect=rect, a=(x, y), b=(x, y), drag=True, sig=None)
-            return True
-    if b == 0 and pressed and st:
-        app.sel_text = None  # a click anywhere else ends it
-    return False
-
-
 def main():
     if not sys.stdin.isatty():
         sys.exit("run this in a terminal")
@@ -267,7 +238,7 @@ def main():
     try:
         redraw()
         while not app.quit:
-            r, _, _ = select.select([fd], [], [], 0.1)
+            r, _, _ = select.select([fd], [], [], 0.05)
             if r:
                 data = os.read(fd, 4096)
                 for ev in parse(data):

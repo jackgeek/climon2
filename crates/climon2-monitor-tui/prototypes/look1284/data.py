@@ -13,7 +13,8 @@ def segs(*parts):
 
 class Session:
     def __init__(self, name, title, status, color=None, machine=None, note="", lines=None,
-                 kind="shell", ctl="here", annotations=True, clip=0, cut=False, order=0, takes_mouse=False):
+                 kind="shell", ctl="here", annotations=True, clip=0, cut=False, order=0, takes_mouse=False,
+                 wrapped=(), alt=False):
         self.sid = next(_ids)
         self.name, self.title, self.status = name, title, status
         self.color, self.machine, self.note = color, machine, note
@@ -23,6 +24,11 @@ class Session:
         # too large; waiting: Starting / Awaiting resources, nothing to show
         self.kind = kind
         self.takes_mouse = takes_mouse  # the program asked for mouse reports (vim, htop…)
+        # rows the program's line went on from (soft-wrapped): the next row
+        # continues it. Never reflowed: a row wrapped at an older, narrower
+        # width stays that wide (#1298)
+        self.wrapped = set(wrapped)
+        self.alt = alt            # on the alternate screen: no history to scroll
         self.ctl = ctl            # here | elsewhere | none
         self.annotations = annotations
         self.clip = clip          # bytes of the session's last copy (OSC 52)
@@ -67,6 +73,12 @@ def log_lines():
     return out
 
 
+# a long line the program wrote while the session was 40 columns wide: it
+# soft-wrapped there, and stays so (the model is never reflowed) (#1298)
+_NET = "  ➜  Network: http://192.168.1.20:5173/?session=3f9c2a71-b6e4-4d0e-9a51-7c2e8b1d4f60&view=full"
+NETWORK = [_NET[i:i + 40] for i in range(0, len(_NET), 40)]
+
+
 def make_sessions():
     return [
         Session("api", "vim notes.txt", "Needs attention", "cyan", "laptop",
@@ -80,7 +92,8 @@ def make_sessions():
             "running 412 tests", "." * 60, "$ "]),
         Session("web", "npm run dev", "Running", "magenta", "laptop", note="Port 5173.", lines=[
             segs("  ", ("VITE", M), " v6.0.1  ready in 212 ms"), "",
-            "  ➜  Local:   http://localhost:5173/", "$ "]),
+            "  ➜  Local:   http://localhost:5173/"] + NETWORK + ["$ "],
+                wrapped=range(3, 3 + len(NETWORK) - 1)),
         Session("dash", "btop", "Running", "blue", kind="toolarge", ctl="none"),
         Session("logs", "tail -f server.log", "Idle", "yellow",
                 note="Long scrollback: scroll to the top to see the cut.", cut=True,

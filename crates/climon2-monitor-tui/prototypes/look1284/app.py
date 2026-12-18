@@ -3,7 +3,7 @@
 Pure: no terminal I/O here, so a script can drive it (see check.py)."""
 import time
 
-from . import data
+from . import data, seltext
 from .keys import show
 from .term import width
 
@@ -27,6 +27,8 @@ COMMANDS = [
     ("sessions.previous", "Previous session", ["alt+up", "prefix up"], "Sessions"),
     ("attention.jump", "Jump to session needing attention", ["ctrl+f"], "Sessions"),
     ("clipboard.copy", "Copy session clipboard", ["ctrl+y"], "Session"),
+    # owner, 2026-12-18 (#1298): the selection's copy, for keys; no default key
+    ("selection.copy", "Copy selection", [], "Session"),
     ("session.take_control", "Take control", ["local t"], "Session"),
     ("session.delete", "Delete session", ["ctrl+k"], "Session"),
     ("session.annotations", "Edit annotations", ["ctrl+e"], "Session"),
@@ -125,7 +127,7 @@ class App:
         # text selected in the session with the mouse: sid, rect, a, b (cells),
         # drag (still held), sig (what the cells showed when it was made)
         self.sel_text = None
-        self.copy_req = False      # a right-click asked for the selection
+        self.last_click = None     # (time, (x, y), count): double and triple clicks
         self.clip_out = None       # an OSC 52 write for the host, once
         self.timers = []           # (at, fn)
         self.exiting = None
@@ -319,6 +321,9 @@ class App:
             return ""
         if cid == "session.revert_field":
             return "" if self.ann else "Only in the annotations editor"
+        if cid == "selection.copy":
+            st = self.sel_text
+            return "" if st and not st["drag"] and st["sid"] == self.sel else "No text selected"
         if cid == "drawers.toggle":
             if self.large:
                 return "Close the sessions list first"
@@ -489,6 +494,9 @@ class App:
         t = self.target()
         self.toast("copy", [("Sent to your terminal's clipboard: %d bytes from " % t.clip, "")] +
                    self.session_parts(t), "cyan", t.sid)
+
+    def cmd_selection_copy(self):
+        seltext.copy(self)
 
     def cmd_session_take_control(self):
         t = self.target()
@@ -1556,6 +1564,7 @@ class App:
         s = self.cur()
         if not s or not s.takes_input() or s.acquiring:
             return
+        self.sel_text = None  # a key that reaches the session ends a selection (#1298)
         s.scroll = 0
         if k == "enter":
             cmd = s.input
@@ -1619,7 +1628,6 @@ class App:
     def key(self, k):
         if self.exiting:
             return
-        self.sel_text = None  # any key ends a selection, as in a terminal
         if self.send_next:
             self.send_next = False
             self.to_session(k)

@@ -103,7 +103,9 @@ be read.
 
 Look: chrome on and off; pretend the host gave no colour reply (no tint, the
 reverse-video highlight and status bar, the `│` edge); highlight brightened
-or reversed; names in their colour or plain; key hints on and off; pretend
+or reversed; names in their colour or plain; key hints on and off; the
+selected session's program takes the mouse (`m`) or is on the alternate
+screen (`a`), for selecting text; pretend
 host sizes (80x24, 60x14, 40x10, 30x6, 20x4, 12x3) drawn in the corner of the
 real one; the old row variants A to D for comparison (Left and Right switch,
 Escape returns); hide the bar; quit.
@@ -133,22 +135,45 @@ Escape returns); hide the bar; quit.
   mockup's `▲ █ ▒ ▼`.
 
 - Selecting text in the session with the mouse, and copying it with a
-  right-click (2026-12-18). Only the session's own cells, never the chrome:
-  a drag that leaves the session is held at its edge, and a press in the
-  drawer or the band never starts one. The selection is drawn with the
-  highlight's fill. A right-click on it writes it to the terminal's
-  clipboard as one OSC 52 write, with the same toast as the copy command
-  (lines and bytes, never the text), and ends it. It never interferes with
-  the session's program: it works only while that program takes no mouse
-  reports (then today's monitor throws those presses away); when the program
-  does take the mouse, every press, drag and right-click goes to it as today
-  (try it with `F12` `m`), and the host's own bypass (Shift-drag) still
-  selects. Nothing is sent to the session, control and focus do not change,
-  and any key ends the selection and goes to the session as usual. What is
-  copied is what is shown: a concealed cell copies as a space, characters
-  that draw nothing (zero-width, direction marks) are left out, trailing
-  spaces go, and if the cells under the selection change it ends rather
-  than copy something else. More than 65,536 bytes is refused with a toast.
+  right-click (2026-12-18; the owner's round-1 answers on
+  [#1298](https://github.com/jackgeek/climon2/issues/1298), the same day).
+  Only the session's own cells, never the chrome; a press in the drawer or
+  the band never starts one. It never interferes with the session's
+  program: it works only while that program takes no mouse reports (then
+  today's monitor throws those presses away); when the program does take
+  the mouse, every press, drag and right-click goes to it as today (try it
+  with `F12` `m`), with no modifier to override it, and the host's own
+  bypass (Shift-drag) still selects. Nothing is sent to the session and
+  control does not change.
+  - A plain drag selects a run of text; **Alt-drag** a rectangle. The
+    press decides which.
+  - **Double-click** selects a word (letters, digits and `-_./~:@%+=#?&`,
+    so paths and URLs come whole, across a soft wrap); **triple-click** the
+    logical line, every row it wrapped onto. A drag after either extends by
+    words or by lines.
+  - **Soft-wrapped rows are joined** when copied, with no line break; a
+    real line end keeps its break, and trailing spaces go only there. The
+    `web` session has a URL the program wrote while the session was 40
+    columns wide: the model is never reflowed, so it stays wrapped at 40.
+  - The selection is tied to the session's lines, not to screen cells. A
+    drag **held past the top edge scrolls back into history** a row at a
+    time (past the bottom edge, toward live), so one selection can span
+    history and the screen; it works the same in history and in read-only
+    history. On the alternate screen (`F12` `a`) there is no history: the
+    drag stays at the edge.
+  - It ends on a key that reaches the session (the key still goes to it),
+    any left click, switching session, a resize, a copy, the program
+    rewriting a selected cell, or its lines leaving history. The wheel,
+    command keys (the palette, the drawer) and output that only scrolls
+    keep it, to copy later.
+  - A right-click on the session copies the selection as one OSC 52 write,
+    with the same toast as the copy command (lines and bytes, never the
+    text), and ends it. **A right-click without a selection does
+    nothing.** For keys there is **Copy selection** in the palette, with no
+    default key, available only while there is a selection.
+  - Drawn with the highlight's fill (`F12` `h` to compare). What is copied
+    is what is shown: a concealed cell as a space, characters that draw
+    nothing left out. More than 65,536 bytes is refused with a toast.
 
 - The colour being picked in the annotations editor previews on the
   selected row's frame and name in the small drawer and on the band's label,
