@@ -476,7 +476,7 @@ mod tests {
         Routed::Key(Key::Cursor(last))
     }
 
-    fn typed(large: &mut Large, text: &str, rows: &[View]) {
+    pub(super) fn typed(large: &mut Large, text: &str, rows: &[View]) {
         for byte in text.bytes() {
             assert_eq!(large.input(&bytes(&[byte]), rows, PLACE), Said::Nothing);
         }

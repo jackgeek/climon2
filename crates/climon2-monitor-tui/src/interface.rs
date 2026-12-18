@@ -926,4 +926,35 @@ mod tests {
         let escape = Routed::Key(crate::router::Key::Escape);
         assert_eq!(device.reported(escape.clone()), Some(escape));
     }
+
+    /// TRM-07 (Monitor supplement, #854): the monitor's log says the host
+    /// answered its queries once, when the last answer ends the wait, with
+    /// what the answers turned on; an answer before it, or after, says
+    /// nothing.
+    #[test]
+    fn the_log_says_once_that_the_host_answered() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let records = tempfile::tempdir().unwrap();
+        let log = climon2_platform::logging::LogFile::monitor(records.path()).unwrap();
+        let dispatch = log.dispatch(Some("info")).unwrap();
+        crate::logging::apart();
+        let mut answered = |answer: &[u8]| {
+            tracing::dispatcher::with_default(&dispatch, || {
+                stopping.0.input(answer).unwrap();
+            });
+            let logged = std::fs::read_to_string(log.path()).unwrap();
+            let lines = logged
+                .lines()
+                .filter(|line| line.contains("host queries answered"));
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(answered(b"\x1b[?1u"), Vec::<String>::new());
+        let once = answered(b"\x1b[?62;22c");
+        assert_eq!(once.len(), 1, "{once:?}");
+        assert!(once[0].ends_with("host queries answered kitty=true alt_sends_escape=false"));
+        assert_eq!(answered(b"\x1b[?62;22c"), once);
+    }
 }

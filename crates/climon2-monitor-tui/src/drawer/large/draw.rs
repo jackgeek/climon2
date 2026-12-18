@@ -239,10 +239,11 @@ fn wrapped(note: &str, width: usize, rows: usize) -> Vec<String> {
         .split('\n')
         .flat_map(|line| wrap(line, width))
         .collect();
-    if lines.len() > rows && rows > 0 {
+    if lines.len() > rows {
         lines.truncate(rows);
+        // With no row, the last is nothing and the truncate below drops it.
         let last = lines.pop().unwrap_or_default();
-        lines.push(cut(last, width));
+        lines.push(truncate(&format!("{last}…"), width).into_owned());
     }
     lines.truncate(rows);
     lines
@@ -261,12 +262,6 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
     }
     lines.push(current);
     lines
-}
-
-/// `line` with `…` after it, cut to fit `width` cells.
-fn cut(mut line: String, width: usize) -> String {
-    while line.width() + 1 > width && line.pop().is_some() {}
-    format!("{line}…")
 }
 
 /// A pane's name line: the name in its colour and bold, or `Unnamed` in
@@ -304,7 +299,7 @@ fn text_at(buffer: &mut Buffer, area: Rect, text: &str, style: Style) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{id, lines, rows};
+    use super::super::tests::{id, lines, rows, typed};
     use super::*;
     use climon2_monitor::{
         SessionAt,
@@ -478,5 +473,61 @@ mod tests {
             let status = &buffer[(2, 4)];
             assert!(!has(Modifier::REVERSED)(status), "its status label");
         }
+    }
+
+    /// What `large` draws in `place` over `rows`, none selected, and the
+    /// search's cursor.
+    fn shown(large: &Large, rows: &[View], place: Place) -> (Vec<String>, Option<HostCursor>) {
+        let look = Look {
+            rows,
+            theme: Theme::new(None),
+            tint: None,
+            selected: None,
+            strip: None,
+        };
+        let mut buffer = Buffer::empty(place.area);
+        let cursor = large.render(&look, place, &mut buffer);
+        (lines(&buffer), cursor)
+    }
+
+    /// DRW-02 (pure supplement, #861): a note that fills the pane's rows
+    /// exactly shows whole; one more cell cuts its last row with `…` in
+    /// that row's last cell.
+    #[test]
+    fn a_note_cut_only_when_more_follows_its_last_row() {
+        use climon2_monitor::annotations::Note;
+        let place = Place {
+            area: Rect::new(0, 0, 61, 5),
+            bordered: false,
+        };
+        let note_rows = |note: String| {
+            let mut rows = rows(&[("Running", None, "Alpha")]);
+            rows[0].annotations.note = Note::new(note);
+            let large = Large::new((4096, false), &rows, None);
+            let (shown, _) = shown(&large, &rows, place);
+            [3, 4].map(|row| shown[row].split('│').nth(1).unwrap().to_owned())
+        };
+        let full = format!(" {}", "x".repeat(29));
+        assert_eq!(note_rows("x".repeat(58)), [full.clone(), full.clone()]);
+        let cut = format!(" {}…", "x".repeat(28));
+        assert_eq!(note_rows("x".repeat(59)), [full, cut]);
+    }
+
+    /// DRW-03 (pure supplement, large layout): a search longer than its
+    /// line scrolls to keep its cursor in the line's last cell inside the
+    /// border, which it leaves whole.
+    #[test]
+    fn a_long_search_scrolls_inside_the_border() {
+        let rows = rows(&[("Running", None, "Alpha")]);
+        let mut large = Large::new((4096, false), &rows, None);
+        typed(&mut large, "abcdefghijklmnopqrstuvwxyz", &rows);
+        let place = Place {
+            area: Rect::new(0, 1, 20, 7),
+            bordered: true,
+        };
+        let (shown, cursor) = shown(&large, &rows, place);
+        assert_eq!(shown[1], "│ klmnopqrstuvwxyz │");
+        let cursor = cursor.map(|cursor| (cursor.column, cursor.row));
+        assert_eq!(cursor, Some((18, 2)));
     }
 }
