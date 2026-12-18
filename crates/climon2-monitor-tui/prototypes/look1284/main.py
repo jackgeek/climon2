@@ -35,9 +35,6 @@ def menu_key(app, k):
             app.name_colour = not app.name_colour
         elif what == "hints":
             app.key_hints = not app.key_hints
-        elif what.startswith("lv:"):
-            key = what[3:]
-            app.lv[key] = not app.lv[key]
         elif what == "takesmouse":
             s = app.cur()
             if s:

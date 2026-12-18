@@ -4,7 +4,6 @@
     python3 -m look1284.check dump NAME  (print one scenario's screens)
 
 Checks the layout as text only; colours are never seen here."""
-import os
 import sys
 
 from . import draw
@@ -130,8 +129,6 @@ SCENES = ["attention", "link", "ends", "deleted", "annotated", "new", "elsewhere
 def run(name, seq, W=117, H=31, chrome=True):
     a = make(W, H)
     a.chrome = chrome
-    for k in filter(None, os.environ.get("LV", "").split(",")):  # the sessions list's choices (#1286)
-        a.lv[k] = True
     frame(a)
     keys(a, *seq, wait=0.5)
     return a, frame(a)

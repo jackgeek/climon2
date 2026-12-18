@@ -176,8 +176,14 @@ Escape returns); hide the bar; quit.
 - The sessions list split top and bottom, as the web view's (2026-12-18):
   search, the list, then the highlighted session's annotations (name,
   colour's name at the right, the note), then the links strip. The
-  annotations take 7 rows, 5 on a shorter host, and go first when the host
-  is short.
+  annotations take 30% of the height, rule included, at least 5 rows, as
+  the web view's pane, and go first when the list would get under 6 rows
+  ([#1286](https://github.com/jackgeek/climon2/issues/1286)).
+- The sessions list's columns as the web view's table (2026-12-18, #1286):
+  name (up to 24 cells), title, machine (up to 16), status, with 2-cell
+  gaps, 1 under 80 cells inside the list; status pills left-aligned in
+  their column. A narrower list loses the wider gaps, then the machine
+  column, then puts name and title in one `name • title` column.
 
 - The prefix then Tab moves the keys to the sessions drawer (2026-12-18),
   as in the web view: from the session it opens the drawer if it is closed
@@ -283,10 +289,9 @@ Not settled by the spec, E or the web view; free to change.
 
 1. With chrome off, dialogs have no line: a bold heading inside, on the
    tint.
-2. The sessions list's rows in E's style: the name in its colour, then the title,
-   the machine, and the status pill at the right; `▶` in the session's colour
-   marks the selected session; under about 90 cells the name and title share
-   a column.
+2. The sessions list's rows in E's style: the name in its colour, then the
+   title, the machine, and the status pill; `▶` in the session's colour
+   marks the selected session.
 3. The header drops the links slot first, then the error, before the
    palette hint, so the mockup's `Ctrl+P: Commands` stays at its width; the
    spec drops from the end of its list (the hint first).

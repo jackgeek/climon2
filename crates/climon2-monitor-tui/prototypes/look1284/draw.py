@@ -582,24 +582,18 @@ def large(ui, L):
     # the web view's split (owner, 2026-12-18): the list above, the
     # highlighted session's annotations below it, then the links strip;
     # the annotations go first when the host is short
-    V = app.lv
-    if V["pane30"]:
-        # the web view's pane: 30% of the split, at least 96 px (5 rows here)
-        pane = max(5, (ih - 4) * 3 // 10) if ih - 4 >= 11 else 0
-    else:
-        pane = 7 if ih >= 20 else (5 if ih >= 13 else 0)
+    # the pane is the web view's (#1286): 30% of the split, its rule
+    # included, at least 5 rows; dropped when the list would get under 6
+    pane = max(5, (ih - 4) * 3 // 10) if ih - 4 >= 11 else 0
     list_h = ih - 4 - pane  # the rule above the strip, the strip
     lw_list = iw
-    # columns: name, title, machine (while a relay is remembered), status at the right
-    g = 2 if V["cols"] else 1  # the web view's 20 px column gap is about 2 cells
+    # columns (#1286): name (up to 24 cells), title, machine (while a relay is
+    # remembered, up to 16), status; 2-cell gaps as the web view's 20 px, 1
+    # under 80 cells inside; then the machine goes, then name • title merge
+    g = 2 if lw_list >= 80 else 1
     statw = max([width(pill(app.status(r))) for r in rows] + [8])
-    if V["cols"]:
-        namew = min(24, max([width(r.name or "") for r in rows] + [4])) + 2
-        machw = (min(16, max([width(r.machine or "") for r in rows] + [5])) + g) if app.relays else 0
-    else:
-        machw = (max([width(r.machine or "") for r in rows] + [5]) + 2) if app.relays else 0
-        namew = min(13, max([width(r.name or "") for r in rows] + [4]) + 2)
-        machw = min(machw, 11)
+    namew = min(24, max([width(r.name or "") for r in rows] + [4])) + g
+    machw = (min(16, max([width(r.machine or "") for r in rows] + [5])) + g) if app.relays else 0
     titlew = lw_list - 2 - namew - machw - statw - g
     if titlew < 10 and machw:
         machw = 0
@@ -644,7 +638,8 @@ def large(ui, L):
         if machw:
             cv.put(xx + namew + titlew + g, yy, cut(r.machine or "", machw - g), sgr("bright-black") + hx)
         st = app.status(r)
-        cv.put(ix + lw_list - (statw if V["statl"] else width(pill(st))), yy, pill(st), pill_sgr(ui, st, bright=bool(fill) and fill != REV))
+        cv.put(ix + lw_list - statw, yy, pill(st),  # left-aligned in its column (#1286)
+                pill_sgr(ui, st, bright=bool(fill) and fill != REV))
     if not rows:
         placeholder(cv, ix + 2, list_y, "No session matches")
     if len(rows) > list_h:
@@ -1172,10 +1167,6 @@ MENU = [
     ("z", "Pretend host size: full, 80x24, 60x14, 40x10, 30x6, 20x4, 12x3", "size"),
     ("v", "Compare the old row variants A to D", "old"),
     ("b", "Hide / show the prototype bar", "bar"),
-    ("Sessions list (#1286), Ctrl+G", None),
-    ("a", "Columns: name to 11, gap 1 / name to 24, gap 2 (web view)", "lv:cols"),
-    ("r", "Status: right-aligned / left-aligned in its column (web view)", "lv:statl"),
-    ("p", "Annotations pane: 7 or 5 rows / 30% of the height (web view)", "lv:pane30"),
     ("q", "Quit the prototype", "quit"),
 ]
 
@@ -1187,9 +1178,7 @@ def menu(ui, W, H):
         if item[1] is None:
             lines.append((item[0], None))
         else:
-            on = item[2].startswith("lv:") and ui.app.lv[item[2][3:]]
-            mark = ("  ◀ second" if on else "  ◀ first") if item[2].startswith("lv:") else ""
-            lines.append(("%s  %s%s" % (item[0], item[1], mark), item))
+            lines.append(("%s  %s" % (item[0], item[1]), item))
     w = min(W, max(width(t) for t, _ in lines) + 4)
     h = min(H, len(lines) + 3)
     x, y = (W - w) // 2, max(0, (H - h) // 2)
