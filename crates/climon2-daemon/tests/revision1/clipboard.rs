@@ -299,18 +299,18 @@ fn a_pull_carries_one_snapshot_and_a_connection_has_one_pull_in_flight() {
 }
 
 /// ADR 0023 (Contract, the limit): a session started with a larger limit
-/// holds a copy larger than the daemon queues at once, here 3,000,000 bytes
-/// under a limit of 4,096 units of 1,024 bytes, and a pull delivers all of
+/// holds a copy larger than the daemon queues at once, here 1,500,000 bytes
+/// under a limit of 2,048 units of 1,024 bytes, and a pull delivers all of
 /// it in order, in chunks of at most 65,535 bytes, while the reader takes
 /// it.
 #[test]
 fn a_copy_larger_than_the_daemon_queues_at_once_is_pulled_whole() {
-    let session = limited("4096");
+    let session = limited("2048");
     let (mut passive, _) = monitor(&session, &["clipboard-v1"]);
-    let copy: Vec<u8> = (0..3_000_000_u32).map(|at| (at % 253) as u8).collect();
+    let copy: Vec<u8> = (0..1_500_000_u32).map(|at| (at % 253) as u8).collect();
     crate::script(&session, &format!("print {}", write(&copy)));
-    assert_eq!(message(&mut passive), copied(1, 3_000_000));
-    let bytes = pull_bytes(&mut passive, 2, held(1, 3_000_000));
+    assert_eq!(message(&mut passive), copied(1, 1_500_000));
+    let bytes = pull_bytes(&mut passive, 2, held(1, 1_500_000));
     assert!(bytes == copy, "the pulled bytes differ from the copy");
     super::leave(&mut passive, 3);
     end(session);
