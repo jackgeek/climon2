@@ -47,6 +47,9 @@ def menu_key(app, k):
         elif what == "size":
             i = SIZES.index(app.fake_size) if app.fake_size in SIZES else 0
             app.fake_size = SIZES[(i + 1) % len(SIZES)]
+        elif what == "hist":
+            order = list(draw.HIST)
+            app.hist = order[(order.index(app.hist) + 1) % len(order)]
         elif what == "old":
             app.old = "A"
         elif what == "bar":

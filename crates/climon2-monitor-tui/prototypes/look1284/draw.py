@@ -173,11 +173,16 @@ def band(ui, L):
     st = app.status(s)
     items = [("status", [(pill(st), pill_sgr(ui, st))])]
     ctl = app.control_text(s)
+    hl = history_label(app, s) if app.hist == "D" else None
+    if hl and not app._snap_cue:
+        ctl = "Read-only"  # #1304 D
     if ctl:
         items.append(("control", [(ctl, "")]))
     items.append(("mode", [("Direct" if app.mode == "direct" else "Prefixed", "")]))
     if app.notice:
         items.append(("error", [(app.notice[0], sgr("yellow"))]))
+    elif hl and hl["rest"]:
+        items.append(("error", [(hl["rest"], sgr("yellow"))]))
     if slot:
         items.append(("links", slot))
     if hint:
@@ -249,6 +254,92 @@ def banner(cv, x, y, w, text, style=REV):
     cv.put(x + max(0, (w - width(t)) // 2), y, t, style)
 
 
+# ---------------------------------------------------------------- #1304: labelling read-only history
+# A: the web view's banner: a tinted row across the top of the history,
+#    centred, over the first row (look.css .banner)
+# B: a tab set into the session frame's top edge, reversed in the frame's
+#    colour, as the drawer-focus cue sits in its bottom edge; covers nothing.
+#    Without the frame, the same tab on the history's top row
+# C: a rule after the last line of the history, in the status's colour: it
+#    marks where the output stopped, and scrolls with the history
+# D: nothing over the session: the band's control slot reads Read-only and
+#    the error slot says Reconnecting... or why not
+HIST = {"A": "web view's banner", "B": "tab in the frame", "C": "rule after the last line", "D": "band only"}
+
+
+def history_label(app, s):
+    """None while the session is live; else what its read-only history is."""
+    if not s:
+        return None
+    st = app.status(s)
+    if s.gone:
+        return dict(status=None, rest="Session no longer exists")
+    remote_down = s.machine and st in ("Link lost", "Dialling", "Disconnected")
+    if s.kind == "down" or remote_down:
+        r = app.relays.get(s.machine) if s.machine else None
+        if r and r.state in ("Disconnected", "Pair again"):
+            why = r.reason or ("the relay no longer remembers this monitor" if r.state == "Pair again"
+                               else "disconnected here")
+            return dict(status=st, rest="Not reconnecting: %s: %s" % (r.name, why))
+        return dict(status=st, rest="Reconnecting...")
+    if s.kind == "final":
+        return dict(status=st, rest=None)
+    return None
+
+
+def hist_words(hl):
+    """The words after the status: ' · Reconnecting... · read-only history'."""
+    out = ""
+    if hl["rest"]:
+        out += (" · " if hl["status"] else "") + hl["rest"]
+    if hl["status"]:
+        out += " · read-only history"
+    return out
+
+
+def web_banner(ui, x, y, w, hl):
+    cv = ui.cv
+    if "parts" in hl:
+        parts = hl["parts"]
+    else:
+        parts = ([(pill(hl["status"]), pill_sgr(ui, hl["status"]))] if hl["status"] else []) + \
+                [(hist_words(hl)[1:] if hl["status"] else hist_words(hl), "")]
+    if ui.tint:
+        cv.fill(x, y, w, 1)
+    total = sum(width(t) for t, _ in parts)
+    xx = x + max(0, (w - total) // 2)
+    for t, st in parts:
+        t = cut(t, max(0, x + w - xx))
+        xx = cv.put(xx, y, t, st)
+    if ui.tint:
+        cv.under(x, y, w, 1, ui.tint)
+    else:
+        cv.add(x, y, w, 1, REV)
+
+
+def frame_tab(ui, L, hl):
+    app, cv = ui.app, ui.cv
+    s = app.cur()
+    st = sgr(frame_colour(s, app), bold=True, inverted=True)
+    text = (hl["status"] or "") + hist_words(hl)
+    if L["frame"]:
+        x, y, room = L["dw"] + 2, L["top"], L["W"] - L["dw"] - 4
+    else:
+        x, y, room = L["session"][0], L["session"][1], L["session"][2]
+    cv.put(x, y, cut(" " + text + " ", room), st)
+
+
+def end_rule(ui, hl, w):
+    c = state_of(hl["status"])[0] if hl["status"] else "bright-black"
+    col = sgr(c)
+    head = [("── ", col)]
+    if hl["status"]:
+        head.append((hl["status"], sgr(c, bold=True)))
+    head.append((hist_words(hl) + " ", col))
+    used = sum(width(t) for t, _ in head)
+    return head + [("─" * max(0, w - used), col)]
+
+
 def session_body(ui, L):
     app, cv = ui.app, ui.cv
     sx, sy, sw, sh = L["session"]
@@ -280,6 +371,14 @@ def session_body(ui, L):
     total = len(lines)
     start = seltext.view_start(s, sh)
     end = min(total, start + sh) if s.alt else total - s.scroll
+    hl = history_label(app, s)
+    if hl and app.hist == "C" and not s.alt:
+        # #1304 C: a rule after the last line, part of the history: the
+        # content scrolls up a row to make room for it
+        lines = lines + [end_rule(ui, hl, sw)]
+        total = len(lines)
+        end = total - s.scroll
+        start = max(0, end - sh)
     shown = lines[start:end]
     for i, line in enumerate(shown):
         x = sx
@@ -290,21 +389,20 @@ def session_body(ui, L):
             x = cv.put(x, sy + i, tail(s.input, max(0, sx + sw - x - 1)), "")
             if x < sx + sw:
                 cv.put(x, sy + i, " ", REV)  # the cursor
-    # banners: read-only history, and the cut at the top of the history
-    if s.gone:
-        banner(cv, sx, sy, sw, "Session no longer exists")
-    elif s.kind == "down":
-        r = app.relays.get(s.machine)
-        if r and r.state in ("Disconnected", "Pair again"):
-            banner(cv, sx, sy, sw, "Not reconnecting: %s: %s · Read-only history" % (r.name, r.reason or "disconnected here"))
-        else:
-            banner(cv, sx, sy, sw, "Reconnecting... · Read-only history")
-    elif s.kind == "final":
-        banner(cv, sx, sy, sw, "The session has ended: read-only history")
-    elif s.machine and app.status(s) == "Link lost":
-        banner(cv, sx, sy, sw, "Reconnecting... · Read-only history")
+    # #1304: how the read-only history is labelled, by the variant chosen
+    if hl:
+        if app.hist == "A":
+            web_banner(ui, sx, sy, sw, hl)
+        elif app.hist == "B":
+            frame_tab(ui, L, hl)
     if s.cut and start == 0 and total > sh:
-        banner(cv, sx, sy, sw, "Older history is not shown")
+        if app.hist == "C":
+            t = "─ Older history is not shown "
+            cv.put(sx, sy, cut(t + "─" * max(0, sw - width(t)), sw), MUTED)
+        elif app.hist == "A":
+            web_banner(ui, sx, sy, sw, dict(parts=[("Older history is not shown", "")], status=None))
+        else:
+            banner(cv, sx, sy, sw, "Older history is not shown")
     if s.scroll:
         scrollbar(cv, sx + sw - 1 + (1 if L["frame"] else 0), sy, sh, total, sh, start)
 
@@ -1159,6 +1257,7 @@ MENU = [
     ("0", "yak no longer remembers this home (Pair again) / back", "pairagain"),
     ("s", "The pairing store cannot be read", "store"),
     ("Look", None),
+    ("l", "History label (#1304): A web banner, B frame tab, C end rule, D band only", "hist"),
     ("c", "Chrome on / off", "chrome"),
     ("t", "Pretend the host gave no colour reply", "notint"),
     ("h", "Highlight: brightened / reversed", "hl"),
@@ -1205,8 +1304,9 @@ def proto_bar(ui, W, H, L):
                             "keys": "key bindings", "links": "links", "confirm": "confirmation"}[m]
     pend = " · prefix…" if app.prefix_pending else (" · next key → session" if app.send_next else "")
     size = " · host %dx%d" % app.fake_size if app.fake_size else ""
-    app.status_line = "%s · highlight %s · %s%s%s" % (look, hl, where, pend, size)
-    text = " F12 prototype%s " % (pend + size)
+    app.status_line = "%s · highlight %s · %s%s%s · history %s" % (look, hl, where, pend, size, app.hist)
+    hist = " · history %s" % app.hist
+    text = " F12 prototype%s%s " % (hist, pend + size)
     ui.cv.put(max(0, W - width(text)), H - 1, text, "1;97;45")
 
 

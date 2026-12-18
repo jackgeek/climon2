@@ -347,6 +347,30 @@ Escape returns); hide the bar; quit.
   - In the prototype a notice in the mode is drawn over the frozen band,
     after the key-mode slot, or on the bottom row when there is no band.
 
+## Variants: labelling read-only history (#1304)
+
+`F12` `l` cycles them; the bar says `history A` to `D`. Select `deploy`
+(Succeeded), `make test` (Failed), `make all` (buildbox: Link lost), or use
+scene `2` (laptop's link is lost), `0` (Pair again: not reconnecting), `4`
+(deleted elsewhere) and `logs` scrolled to the top (the cut). One wording in
+all four: the status, what happens next, then `read-only history`, such as
+`Link lost · Reconnecting... · read-only history`.
+
+- **A, the web view's banner.** A tinted row across the history's top row,
+  centred, the status as its pill; it covers that row. Reversed without the
+  tint. As `look.css`'s `.banner`.
+- **B, a tab in the frame.** Set into the session frame's top edge, reversed
+  in the frame's colour, as the drawer-focus cue sits in its bottom edge; it
+  covers nothing. Without the frame (chrome off, under 8 rows) the same tab
+  takes the history's top row.
+- **C, a rule after the last line.** `── Succeeded · read-only history ───`
+  in the status's colour, appended to the history so it marks where the
+  output stopped, and scrolls with it; the cut is a bright black rule at the
+  top.
+- **D, the band only.** Nothing over the session: the control slot, blank
+  today, reads `Read-only`, and the error slot says `Reconnecting...` or why
+  not. With every drawer hidden there is no label at all.
+
 ## Left as the prototype has it
 
 Not settled by the spec, E or the web view; free to change.
@@ -368,10 +392,9 @@ Not settled by the spec, E or the web view; free to change.
    host under 16 rows, or with under 60 cells beside the drawer, it is compact
    (one row each, a one-line note); with under 40 cells beside the drawer it
    takes the full width.
-6. Banners over a session: `Reconnecting... · Read-only history`,
-   `The session has ended: read-only history`, `Session no longer exists`,
-   `Older history is not shown`, reversed, on its top row, as the web view
-   places them.
+6. How read-only history is labelled is being decided on
+   [Shape how the TUI labels ended and link-lost history](https://github.com/jackgeek/climon2/issues/1304):
+   see the variants below.
 7. The placeholder has no take-control line (the spec drops it with key
    hints); `T` still takes control.
 8. Acknowledgement waits for 2 s of viewing, so `Needs attention` can be seen
