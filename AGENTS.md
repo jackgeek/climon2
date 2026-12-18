@@ -1,5 +1,8 @@
 Invoke the `ub-mode` skill whenever developing or making implementation plans.
 Features are incomplete if they are not tested by automated testing.
+Every feature is operable by keyboard alone.
+The web monitor and the TUI monitor have feature parity: whatever one can do,
+the other can do.
 
 ## Development workflow
 
