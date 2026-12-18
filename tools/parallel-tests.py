@@ -38,10 +38,13 @@ Only a hung program reaches it, which would otherwise hold the gate, unnamed, un
 job's own limit (#1269).
 
 A program killed at its timeout is ended with everything it started, and what it wrote
-is printed with the names of its tests that had started and not ended. Where the system
-shows a process's environment, on Linux and macOS, a process whose own starter has ended
-is ended too, known by the variable MARK, the one thing a program is given that Cargo
-does not give it. On Windows, such a process is left to this script's caller.
+is printed with the names of its tests that had started and not ended. On Linux and
+macOS a process whose own starter has ended is ended too, known by the variable MARK, the
+one thing a program is given that Cargo does not give it, or by its standard output or
+error, which is still the program's output: macOS hides a protected system program's
+environment, such as `sleep`'s, while System Integrity Protection is on (#1257). A process
+known by neither, which cleared its environment and redirected its output, is missed. On
+Windows, such a process is left to this script's caller.
 
 Where `CLIMON2_TEST_UNIT_BUDGET` gives a number of seconds, a passing unit-test program
 (one whose `Running` line says `unittests`) that took longer is reported as slow, with
@@ -292,9 +295,48 @@ def marked(mark):
     return {int(line[0]) for line in lines if variable in line and line[0].isdigit()}
 
 
-def end(process, mark):
-    """Kills `process`, a test program given `mark`, with everything it started, and waits
-    until all it can find of that is gone."""
+def writing_to(output):
+    """The live processes whose standard output or error is the file `output`, where the
+    system shows it: what a test program starts inherits its output. Only those two, as a
+    process this script starts holds another program's output until its exec closes it."""
+    if os.name == "nt":
+        return set()
+    if sys.platform == "linux":
+        return linux_writing_to(os.fstat(output.fileno()))
+    return lsof_writing_to(output.name)
+
+
+def linux_writing_to(written):
+    """The processes whose standard output or error is the file whose `os.stat` is
+    `written`."""
+    return {
+        int(entry.name) for entry in Path("/proc").iterdir()
+        if entry.name.isdigit()
+        and any(same_file(entry / "fd" / fd, written) for fd in ("1", "2"))
+    }
+
+
+def lsof_writing_to(name):
+    """macOS, which hides a protected system program's environment from other processes
+    while System Integrity Protection is on (#1257), but not its open files."""
+    listing = subprocess.run(
+        ["lsof", "-a", "-d", "1,2", "-t", "--", name],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+    ).stdout
+    return {int(pid) for pid in listing.split()}
+
+
+def same_file(path, status):
+    """Whether `path` is the file whose `os.stat` is `status`."""
+    # It has ended, or is another user's.
+    with suppress(OSError):
+        return os.path.samestat(os.stat(path), status)
+    return False
+
+
+def end(process, mark, output):
+    """Kills `process`, a test program given `mark` and writing to `output`, with
+    everything it started, and waits until all it can find of that is gone."""
     known = processes()
     doomed = {process.pid} | known.belonging(known.processes(), process.pid, ())
     for _ in range(known.SWEEP_ROUNDS):
@@ -302,7 +344,7 @@ def end(process, mark):
             known.kill(pid)
         process.wait()
         # A dying process can start another.
-        doomed = marked(mark)
+        doomed = marked(mark) | writing_to(output)
         if not doomed:
             return
         time.sleep(known.SWEEP_PAUSE)
@@ -321,7 +363,7 @@ def run_contained(program, output, timeout):
     try:
         return process.wait(timeout)
     except subprocess.TimeoutExpired:
-        end(process, mark)
+        end(process, mark, output)
         return TIMED_OUT
 
 
@@ -332,7 +374,8 @@ def run_program(program, heading, timeout=None, times=None):
     seconds go in `times`, if given, and a unit-test program over the caller's budget is
     reported as slow."""
     started = time.monotonic()
-    with tempfile.TemporaryFile() as output:
+    # Named, as macOS finds what holds a file by its name; on Windows any temporary file is.
+    with tempfile.NamedTemporaryFile() as output:
         code = run_contained(program, output, timeout)
         seconds = time.monotonic() - started
         if code == 0 and times is not None:

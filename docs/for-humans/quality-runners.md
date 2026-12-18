@@ -700,8 +700,12 @@ Its tests that had started and not ended: links::tests::a_test, links::tests::an
 
 Everything the program started is ended with it. To find a process whose own
 starter has already ended, the script gives each program one variable that
-Cargo does not, `PARALLEL_TESTS_PROGRAM`, which what it starts inherits. On
-Windows, where other processes' variables are not easily read, such a process
+Cargo does not, `PARALLEL_TESTS_PROGRAM`, which what it starts inherits. It
+also ends a process that still writes to the program's output, which what the
+program starts inherits too. That finds a macOS system program such as
+`sleep`, whose variables macOS hides while System Integrity Protection is on.
+A process that cleared its variables and sent its output elsewhere is missed.
+On Windows, where other processes' variables are not easily read, such a process
 is left to the runner's clean-up at the end of the job. The mutation stage measures a shorter timeout
 for each program, and uses that instead.
 
