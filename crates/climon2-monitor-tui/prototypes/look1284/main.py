@@ -117,7 +117,8 @@ def mouse(app, b, x, y, pressed, hits):
     if b in (64, 65):
         step = -1 if b == 64 else 1
         if act and act[0] in ("row", "border") and not m:
-            app.dscroll = max(0, min(app.dscroll + 4 * step, max(0, len(app.sessions) * 4 - 4)))
+            p = app.pitch()
+            app.dscroll = max(0, min(app.dscroll + p * step, max(0, len(app.sessions) * p - p)))
         elif m in ("palette", "large", "keys", "links") and act:
             app.wheel(step)  # the highlight, one row a notch
         elif act and act[0] == "session" and not m:
@@ -136,8 +137,11 @@ def mouse(app, b, x, y, pressed, hits):
     elif kind == "large":
         app.run("sessions.large")
     elif kind == "collapse":
-        app.drawer = "hidden"
-        app.focus = "session"
+        app.drawer, app.collapsed = "rail", True  # ≪ shrinks the drawer to blocks (owner, 2026-12-18)
+        app.keep_visible()
+    elif kind == "expand":
+        app.drawer, app.collapsed = "small", False  # ≫ restores it
+        app.keep_visible()
     elif kind == "palette":
         app.run("palette")
     elif kind == "links":

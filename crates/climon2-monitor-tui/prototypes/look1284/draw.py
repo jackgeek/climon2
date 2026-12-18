@@ -1,7 +1,7 @@
 """PROTOTYPE: drawing every screen of the monitor in variant E's look."""
 from . import app as A
 from .keys import show
-from .term import (BOLD, HOST, ITALIC, MUTED, REV, Canvas, backdrop, bg_sgr, cut, fg_sgr, ink, mix, palette_rgb,
+from .term import (BOLD, FG, HOST, ITALIC, MUTED, REV, Canvas, backdrop, bg_sgr, cut, fg_sgr, ink, mix, palette_rgb,
                    scrollbar, sgr, tail, width, wrap)
 
 # The web view's status pills (prototype/web-view-look-1139, look.css): one
@@ -99,10 +99,12 @@ def layout(app):
     L["too_small"] = H < 4 or W < 5
     L["band"] = not app.hidden_all
     L["top"] = 1 if L["band"] else 0
-    show_drawer = app.drawer == "small" and not app.hidden_all
+    show_drawer = app.drawer in ("small", "rail") and not app.hidden_all
     dw = max(12, min(W - 10, app.dwidth)) if show_drawer else 0
     if show_drawer and W - 10 < 12:
         dw = max(8, W - 10)
+    if show_drawer and app.drawer == "rail":
+        dw = RAIL_W if W >= RAIL_W + 10 else 0
     L["dw"] = dw
     L["frame"] = app.chrome and H >= 8 and not app.hidden_all
     ann_h = 0
@@ -146,7 +148,11 @@ def band(ui, L):
     s = app.cur()
     dw = L["dw"]
     cv.fill(0, 0, W, 1)
-    if dw:
+    if dw and app.drawer == "rail":
+        cv.put(2, 0, "≫", "")  # restores the drawer to its width
+        ui.hit(0, 0, dw, 1, ("expand",))
+        hx = dw + 1
+    elif dw:
         cv.put(1, 0, "c2", BOLD)
         cv.put(dw - 4, 0, "⌕", "")
         cv.put(dw - 2, 0, "≪", "")
@@ -303,11 +309,70 @@ def session_body(ui, L):
 
 
 # ---------------------------------------------------------------- the small drawer (variant E)
+# ---------------------------------------------------------------- the collapsed drawer (≪)
+# owner, 2026-12-18: ≪ shrinks the drawer, as the web view's collapses to
+# circles in each session's colour; here a block in the session's colour
+# holding a letter for its status, as climon1 showed one. ≫ restores it.
+RAIL_W = 5
+LETTER = {"Needs attention": "N", "Running": "R", "Idle": "I", "Succeeded": "S", "Acknowledged": "A",
+          "Starting": "B", "Link lost": "L", "Disconnected": "D", "Terminating": "T", "Removing": "X",
+          "Awaiting resources": "W", "On hold": "H", "Unavailable": "U", "Relay full": "Q", "Upgrade": "G",
+          "Dialling": "L"}
+DARK = {"black", "red", "blue", "magenta", "bright-black"}
+
+
+def status_letter(label):
+    return "F" if label.startswith("Failed") else LETTER.get(label, label[:1].upper() or "?")
+
+
+def block_style(c):
+    """The session's colour as the block's background; the letter black or
+    white, whichever reads on it."""
+    c = c or "bright-black"
+    c = "bright-black" if c == "black" else c  # as ink(): black reads as bright black
+    bg = str(int(FG[c]) + 10)
+    rgb = palette_rgb(c)
+    if rgb:
+        light = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) > 140
+    else:
+        light = c not in DARK
+    return ("30" if light else "97") + ";1;" + bg
+
+
+def rail(ui, L):
+    app, cv = ui.app, ui.cv
+    dw = L["dw"]
+    top, bottom = L["top"] + 1, L["H"]
+    pitch = app.pitch()
+    cv.fill(0, L["top"], dw, L["H"] - L["top"])
+    cv.put(0, top - 1, "─" * dw, MUTED)
+    focused = app.focus == "drawer" and not app.modal()
+    for n, s in enumerate(app.sessions):
+        y = top + n * pitch - app.dscroll
+        if not top <= y < bottom:
+            continue
+        ui.hit(0, y, dw, 1, ("row", s.sid))
+        fill = ui.hl_fill() if focused and s.sid == app.hi else None
+        hx = (";" + fill) if fill else ""
+        if fill:
+            cv.put(0, y, " " * dw, fill)
+        if s.sid == app.sel:
+            fc = sgr(frame_colour(s, app))
+            cv.put(0, y, "▶", fc + hx)
+            cv.put(dw - 1, y, "◀", fc + hx)
+        cv.put(1, y, " " + status_letter(app.status(s)) + " ", block_style(shown_colour(app, s)))
+    if not ui.chrome or not L["frame"]:
+        if ui.tint:
+            cv.under(0, top - 1, dw, bottom - top + 1, ui.tint)
+
+
 def drawer(ui, L):
     """Three lines a row on a four-line pitch, a rule between rows, the
     selected row framed in its colour like a tab joined to the session's
     frame, the highlight only while the drawer has the keys."""
     app, cv = ui.app, ui.cv
+    if app.drawer == "rail":
+        return rail(ui, L)
     dw = L["dw"]
     top, bottom = L["top"] + 1, L["H"]
     pitch = 4

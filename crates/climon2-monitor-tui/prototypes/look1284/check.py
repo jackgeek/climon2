@@ -68,6 +68,8 @@ SCENARIOS = {
     "drawer-close": ["ctrl+s", "ctrl+s"],
     "drawer-reopen": ["ctrl+s", "ctrl+s", "ctrl+s"],
     "prefix-tab": [P, "tab"],
+    "rail": [("mouse", 0, 25, 0, True)],
+    "rail-keys": [("mouse", 0, 25, 0, True), "ctrl+s", "down", "down"],
     "ann-left": ["ctrl+e", ("mouse", 0, 40, 8, True), ("mouse", 0, 40, 8, False), "l", "s"],
     "drawer-pages": ["ctrl+s", "pgdn", "end", "home", "+", "+", "-"],
     "large": ["ctrl+g"],
@@ -502,6 +504,29 @@ def main():
     assert a.keys_of("session.annotations") == "Ctrl+5 then Ctrl+E"
     keys(a, P, "alt+down")
     assert a.sel == a.sessions[1].sid, "Prefixed: prefix then Alt+Down"
+    # owner, 2026-12-18: ≪ shrinks the drawer to a block a session, its
+    # colour, a letter for its status; ≫ restores it
+    a = make()
+    frame(a)
+    col = next(h for h in a._hits if h[4] == ("collapse",))
+    keys(a, ("mouse", 0, col[0], 0, True))
+    assert a.drawer == "rail" and a.sessions, a.drawer
+    t = frame(a).text()
+    assert t[0][2] == "≫" and t[2][:5] == "▶ N ◀", t[2][:6]
+    letters = [t[2 + 2 * i][2] for i in range(len(a.sessions)) if 2 + 2 * i < a.H]
+    assert letters[:7] == [draw.status_letter(a.status(x)) for x in a.sessions][:7], letters
+    assert "R" in letters and "S" in letters and "I" in letters, letters
+    keys(a, "ctrl+s", "down", "enter")
+    assert a.sel == a.sessions[1].sid and a.drawer == "rail", "keys work in the rail"
+    keys(a, ("mouse", 0, 2, 2 + 2 * 3, True))
+    assert a.sel == a.sessions[3].sid, "a click on a block switches"
+    keys(a, "esc", "ctrl+s", "ctrl+s")
+    assert a.drawer == "hidden"
+    keys(a, "ctrl+s")
+    assert a.drawer == "rail", "a hidden collapsed drawer comes back collapsed"
+    frame(a)
+    keys(a, ("mouse", 0, 2, 0, True))
+    assert a.drawer == "small" and "≪" in frame(a).text()[0]
     print("ok: %d screens rendered and driven" % n)
 
 

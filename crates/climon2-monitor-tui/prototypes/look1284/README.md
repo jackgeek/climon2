@@ -82,7 +82,7 @@ width; Delete deletes. Typed characters never reach a session there.
 
 Mouse: a click on a row switches; on the label opens the annotations
 editor; on the hint opens the palette; on the links slot opens the links
-dialog; `⌕` opens the sessions list and `≪` hides the drawer; dragging the
+dialog; `⌕` opens the sessions list and `≪` collapses the drawer (`≫` restores it); dragging the
 drawer's right edge changes its width; the wheel scrolls the drawer without
 moving the highlight, and scrolls a session back into its history (the
 control slot reads `History`; `logs` shows `Older history is not shown` at
@@ -262,6 +262,21 @@ Escape returns); hide the bar; quit.
   next and previous session keep prefix `Down` and `Up` beside `Alt+Down`
   and `Alt+Up`, which macOS sends only when Option is set to send Alt.
 
+- `≪` collapses the sessions drawer rather than hiding it (2026-12-18), as
+  the web view's collapse shrinks its panel to circles in each session's
+  colour. Here each session is a block three cells wide in its colour, with
+  a letter for its status as climon1 showed one: `N` Needs attention, `R`
+  Running, `I` Idle, `S` Succeeded, `F` Failed, `A` Acknowledged, `B`
+  Starting, `L` Link lost (and Dialling), `D` Disconnected, `T`
+  Terminating, `X` Removing, `W` Awaiting resources, `H` On hold, `U`
+  Unavailable, `Q` Relay full, `G` Upgrade. The letter is black or white,
+  whichever reads on the colour; a session with no colour is bright black.
+  `▶ ◀` mark the selected session, in its frame colour; the focused row has
+  the highlight fill. `≪` becomes `≫`, which restores the drawer to its
+  width. Keys, clicks and the wheel work as in the drawer; `+` and `-` do
+  not resize the rail. Ctrl+S hides and reopens it collapsed, as it was.
+  A terminal narrower than 15 columns shows no rail.
+
 ## Left as the prototype has it
 
 Not settled by the spec, E or the web view; free to change.
@@ -300,7 +315,8 @@ Not settled by the spec, E or the web view; free to change.
     protocol) and marks Alt with an arrow with `⁺`; capture covers the
     prefix, F-keys, Tab, Enter, Backspace, Ctrl+Alt and take control, and
     asks before taking another command's key.
-12. The sessions drawer's `≪` hides the drawer (the web view's collapse).
+12. The sessions drawer's `≪` hid the drawer; it now collapses it (see the
+    owner's requests).
 13. A switch acquires with `Acquiring`, then `Restoring`, for about 0.7 s.
 
 ## Missing or rough

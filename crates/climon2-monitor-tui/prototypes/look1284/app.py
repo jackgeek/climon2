@@ -97,7 +97,8 @@ class App:
         self.mode = "direct"
         self.bell = True
         # drawers
-        self.drawer = "small"      # hidden | small
+        self.drawer = "small"      # hidden | small | rail (collapsed by ≪, owner 2026-12-18)
+        self.collapsed = False     # ≪ pressed: the drawer shows as the rail when open
         self.focus = "session"     # session | drawer
         self.hi = None             # small drawer's highlighted row (sid)
         self.dwidth = 27
@@ -222,7 +223,7 @@ class App:
             return self.by(self.forced)
         if self.palette and self.palette.get("target") is not None:
             return self.by(self.palette["target"])
-        if self.focus == "drawer" and self.drawer == "small" and self.hi is not None:
+        if self.focus == "drawer" and self.drawer in ("small", "rail") and self.hi is not None:
             return self.by(self.hi)
         if self.large and self.large.get("hi") is not None:
             return self.by(self.large["hi"])
@@ -399,7 +400,7 @@ class App:
     def cmd_sessions_focus(self):
         self.unhide()
         if self.drawer == "hidden":
-            self.drawer = "small"
+            self.drawer = "rail" if self.collapsed else "small"  # comes back as it was
             self.focus_drawer()
         elif self.focus != "drawer":
             self.focus_drawer()
@@ -410,7 +411,7 @@ class App:
     def area(self):
         if self.ann and self.ann["active"]:
             return "ann"
-        if self.focus == "drawer" and self.drawer == "small" and not self.hidden_all:
+        if self.focus == "drawer" and self.drawer in ("small", "rail") and not self.hidden_all:
             return "drawer"
         return "session"
 
@@ -428,7 +429,8 @@ class App:
             self.ann_enter()
         elif to == "drawer":
             self.unhide()
-            self.drawer = "small"
+            if self.drawer == "hidden":
+                self.drawer = "rail" if self.collapsed else "small"  # comes back as it was
             self.focus_drawer()
         else:
             self.focus = "session"
@@ -692,6 +694,11 @@ class App:
         return "Controlling"
 
     # ------------------------------------------------------------ the small drawer
+    def pitch(self):
+        """Lines a session takes in the drawer: three and a rule, or a
+        block and a gap while collapsed."""
+        return 2 if self.drawer == "rail" else 4
+
     def keep_visible(self):
         target = self.hi if self.focus == "drawer" and self.hi is not None else self.sel
         i = self.index(target)
@@ -699,7 +706,8 @@ class App:
             return
         W, H = self.size()
         ih = H - 2
-        t0, t1 = i * 4, i * 4 + 3
+        p = self.pitch()
+        t0, t1 = i * p, i * p + p - 1
         if t0 < self.dscroll:
             self.dscroll = t0
         if t1 > self.dscroll + ih:
@@ -714,7 +722,7 @@ class App:
             return
         i = self.index(self.hi) if self.hi is not None else -1
         W, H = self.size()
-        page = max(1, (H - 2) // 4)
+        page = max(1, (H - 2) // self.pitch())
         move = {"up": -1, "down": 1, "pgup": -page, "pgdn": page}
         if k in move:
             j = 0 if i < 0 else max(0, min(len(rows) - 1, i + move[k]))
@@ -734,9 +742,9 @@ class App:
             self.focus = "session"
         elif k == "/":
             self.cmd_sessions_large()
-        elif k in ("+", "="):
+        elif k in ("+", "=") and self.drawer == "small":
             self.dwidth = min(W - 10, self.dwidth + 1)
-        elif k == "-":
+        elif k == "-" and self.drawer == "small":
             self.dwidth = max(12, self.dwidth - 1)
         elif k == "delete":
             self.run("session.delete", from_palette=True)
@@ -759,7 +767,7 @@ class App:
             return
         frm = self.large["frm"]
         self.drawer = frm
-        self.focus = self.large["focus_was"] if frm == "small" else "session"
+        self.focus = self.large["focus_was"] if frm in ("small", "rail") else "session"
         self.large = None
 
     def large_key(self, k):
@@ -1664,7 +1672,7 @@ class App:
             return self.large_key(k)
         if m == "ann":
             return self.ann_key(k)
-        if self.focus == "drawer" and self.drawer == "small" and not self.hidden_all:
+        if self.focus == "drawer" and self.drawer in ("small", "rail") and not self.hidden_all:
             return self.drawer_key(k)
         s = self.cur()
         if s and s.kind == "shell" and s.ctl != "here" and k in ("t", "T") \
