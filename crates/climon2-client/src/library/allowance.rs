@@ -296,13 +296,16 @@ mod tests {
         assert_eq!(requests(&allowance, beside), 16);
     }
 
-    /// The session's annotations, the initial record or a change (#607).
+    /// The session's annotations: the initial record, or a change as a
+    /// stream makes one (#607).
     fn annotations(initial: bool) -> Event {
         let value = climon2_core::wire::Annotations::default();
-        Event::Metadata(Metadata::Report(Report::Content(Content::Annotations {
-            initial,
-            value,
-        })))
+        let content = if initial {
+            Content::Annotations { initial, value }
+        } else {
+            Content::changed(value)
+        };
+        Event::Metadata(Metadata::Report(Report::Content(content)))
     }
 
     /// LIM-02 (#99, #607): the initial annotations complete the barrier, so

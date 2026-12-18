@@ -17,6 +17,12 @@ const IN_FLIGHT: &str = "this connection's earlier pull has not ended";
 /// than this waiting to be written, so a slow reader holds little more.
 const PULL_WINDOW: usize = 1024 * 1024;
 
+/// Whether a connection with `queued` bytes waiting to be written takes
+/// more of its pull now.
+fn room(queued: usize) -> bool {
+    queued < PULL_WINDOW
+}
+
 /// The last copy the command made, if any, and the number the next one
 /// takes: copies are numbered from 1 for each session.
 pub(in crate::session) struct Copies {
@@ -168,7 +174,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     }
 
     fn deliver_copy(&mut self, id: u64) {
-        while self.queued(id) < PULL_WINDOW {
+        while room(self.queued(id)) {
             let Some(frame) = self.pulled(id) else {
                 return;
             };
@@ -189,5 +195,19 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
                 Clipboard::End.to_frame()
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pull's bytes are queued while its connection has less than 1 MiB
+    /// waiting, and no longer once it has 1 MiB.
+    #[test]
+    fn a_pull_is_fed_only_while_less_than_a_mebibyte_waits() {
+        assert!(room(0));
+        assert!(room(1024 * 1024 - 1));
+        assert!(!room(1024 * 1024));
     }
 }

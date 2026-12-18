@@ -174,6 +174,15 @@ impl Report {
 }
 
 impl Content {
+    /// A change of the session's annotations, after the initial record:
+    /// ordinary work (#607).
+    pub(super) fn changed(value: wire::Annotations) -> Self {
+        Self::Annotations {
+            initial: false,
+            value,
+        }
+    }
+
     fn bytes(&self) -> u64 {
         match self {
             Self::Clipboard(copied) => copied.bytes(),
@@ -605,7 +614,9 @@ impl Event {
     /// most the event allowance can hold (#1267): a Display or a pulled
     /// copy's bytes split.
     pub(super) fn fitted(self, largest: u64) -> Vec<Self> {
-        if self.payload() <= largest {
+        // A record of exactly `largest` bytes splits into itself, so the
+        // subtraction says all that a comparison could.
+        if largest.checked_sub(self.payload()).is_some() {
             return vec![self];
         }
         self.split(largest as usize)
@@ -1092,5 +1103,31 @@ fn opened(
     native::Opened {
         connection_id: native::Guid { bytes: connection },
         selected,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The result tag and the input count `done` writes into a response
+    /// that was all zero.
+    fn written(done: Done) -> (u32, u32) {
+        // SAFETY: zero is valid for every field, as in `Response::native`.
+        let mut response: native::Response = unsafe { mem::zeroed() };
+        done.native(&mut response);
+        // SAFETY: the member is an integer, valid whatever was written.
+        let accepted = unsafe { response.result.accepted_bytes };
+        (response.result_tag, accepted)
+    }
+
+    /// A result with no active member writes its tag and leaves the result
+    /// zero, as the interface promises of such a tag; accepted input
+    /// writes its count.
+    #[test]
+    fn a_result_with_no_active_member_leaves_the_result_zero() {
+        let resized = written(Done::bare(native::RESIZE_ACCEPTED));
+        assert_eq!(resized, (native::RESIZE_ACCEPTED, 0));
+        assert_eq!(written(Done::input(7)), (native::INPUT_ACCEPTED, 7));
     }
 }

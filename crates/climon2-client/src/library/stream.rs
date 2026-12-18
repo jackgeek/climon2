@@ -749,10 +749,7 @@ impl Stream {
             ServerMessage::AnnotationsChanged(wire::AnnotationsChanged(value))
                 if self.reports(Family::AnnotationsV1) =>
             {
-                let changed = Content::Annotations {
-                    initial: false,
-                    value,
-                };
+                let changed = Content::changed(value);
                 Ok(Event::Metadata(Metadata::Report(Report::Content(changed))))
             }
             message => self.presentation(message),
