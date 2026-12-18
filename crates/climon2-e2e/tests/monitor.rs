@@ -974,8 +974,11 @@ fn stop(pid: i32) {
 
 /// Has `monitor` read `bytes` in one read of their own: they all reach its
 /// terminal while it is stopped, then it resumes and reads every one before
-/// this returns.
+/// this returns. No more than every host holds unread
+/// ([`support::HELD_UNREAD`]): the send of more would wait for the stopped
+/// monitor forever.
 fn read_alone(terminal: &mut Terminal, monitor: i32, bytes: &[u8]) {
+    support::assert_held_unread(bytes);
     stop(monitor);
     terminal.send(bytes).unwrap();
     terminal
@@ -6240,16 +6243,18 @@ fn a_paste_refused_partway_is_truncated_and_its_application_gets_the_end_marker(
 /// COM-04 (Monitor, Fault; #1281): at limits `config.toml` accepts where a
 /// chunk is as large as the whole request queue, which leaves no room for
 /// the 64 bytes a request costs, a paste of a full chunk is cut into chunks
-/// that fit with their cost. The application receives the first, 960 bytes;
+/// that fit with their cost. The application receives the first, 448 bytes;
 /// the 64 bytes left follow only if the library has taken the first by
-/// then, and the session stays open to typing.
+/// then, and the session stays open to typing. The queue is 512 bytes so
+/// the whole paste, markers and all, is held for one read on every host
+/// ([`support::HELD_UNREAD`]).
 #[test]
 fn a_paste_of_a_chunk_as_large_as_the_request_queue_is_cut_to_fit() {
     let package = Package::new();
     without_first_run_toast(&package);
     limits_config(
         &package,
-        json!({"transfer": {"chunk_bytes": 1024}, "queues": {"request_bytes": 1024}}),
+        json!({"transfer": {"chunk_bytes": 512}, "queues": {"request_bytes": 512}}),
     );
     kept(&package, &watched("Full"), "finish");
     let mut terminal = outer(&package, "c2 monitor");
@@ -6259,19 +6264,19 @@ fn a_paste_of_a_chunk_as_large_as_the_request_queue_is_cut_to_fit() {
     received_by(&package, "Full", b"k");
     ready_at(&mut terminal, "Full", RUNNING, "29 120");
     let monitor = monitor_process(&package).0;
-    let pasted: Vec<u8> = (b'a'..=b'z').cycle().take(1024).collect();
+    let pasted: Vec<u8> = (b'a'..=b'z').cycle().take(512).collect();
     let paste = [b"\x1b[200~", &pasted[..], b"\x1b[201~"].concat();
     read_alone(&mut terminal, monitor, &paste);
     let path = package.isolation.home().join("Full.got");
     give_up::wait_for("the paste's first chunk", || {
-        fs::read(&path).ok().filter(|got| got.len() > 960)
+        fs::read(&path).ok().filter(|got| got.len() > 448)
     });
     terminal.send("Z").unwrap();
     let got = give_up::wait_for("the Z typed after the paste", || {
         fs::read(&path).ok().filter(|got| got.ends_with(b"Z"))
     });
     let whole = [b"k", &pasted[..], b"Z"].concat();
-    let first = [b"k", &pasted[..960], b"Z"].concat();
+    let first = [b"k", &pasted[..448], b"Z"].concat();
     assert!(
         got == whole || got == first,
         "{:?}",

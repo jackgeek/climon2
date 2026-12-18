@@ -714,6 +714,7 @@ fn read_alone(terminal: &mut Terminal, monitor: Pid, bytes: &[u8]) {
     give_up::wait_for("earlier input read", || {
         (terminal.unread_input().unwrap() == 0).then_some(())
     });
+    support::assert_held_unread(bytes);
     stopped(monitor);
     terminal.send(bytes).unwrap();
     // The host's own answers to the monitor's queries may join them.
