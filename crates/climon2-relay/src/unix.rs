@@ -94,3 +94,26 @@ pub(crate) fn take_over(value: &OsString, lock: &Path) -> io::Result<(Vec<LinkLi
 /// restart: a termination and a hang-up.
 #[cfg(test)]
 pub(crate) const STOPPING_SIGNALS: [u32; 2] = [15, 1];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// REV-08 (#509): a relay started by one restarting for an upgrade
+    /// finds the hand-over in its environment by its exact name, the last
+    /// one set winning; any other relay finds none.
+    #[test]
+    fn rev_08_the_hand_over_is_found_by_its_exact_name() {
+        let pair = |name: &str, value: &str| (OsString::from(name), OsString::from(value));
+        let environment = [
+            pair("PATH", "/usr/bin"),
+            pair(handover::VARIABLE, "4,8"),
+            pair(handover::VARIABLE, "12,16"),
+            pair(&handover::VARIABLE.to_ascii_lowercase(), "20,24"),
+        ];
+        assert_eq!(handed(&environment), Some(&OsString::from("12,16")));
+        assert_eq!(handed(&environment[..2]), Some(&OsString::from("4,8")));
+        assert_eq!(handed(&environment[..1]), None);
+        assert_eq!(handed(&environment[3..]), None, "names differ in case");
+    }
+}
