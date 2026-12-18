@@ -419,8 +419,9 @@ each machine's install has both, although a hub monitor links to a relay
 running on another machine, from that machine's own install.
 Dashed arrows above point from consumer to provider, not in the direction
 [bytes](../protocol/TERMS.md#byte) happen to flow.
-No native client library is assumed inside a browser. Browser authentication
-and transport security remain unresolved;
+No native client library is assumed inside a browser. How a browser signs in
+and what it exchanges with the web monitor are agreed, and unimplemented, in
+the [web view protocol](../protocol/web-view/README.md);
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
 them. No implementation of a web monitor is claimed.
 

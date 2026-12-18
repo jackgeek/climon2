@@ -427,6 +427,22 @@ _Avoid_: Link, session connection, offline
 The short fixed value that tells one paired browser from another in the list of paired browsers and in a web monitor's records; a paired browser's name can change, and two can share a name.
 _Avoid_: Key fingerprint, key ID, device ID
 
+**Paired browser**:
+A browser profile that holds a credential its web monitor accepts, at one address.
+_Avoid_: Device, logged-in browser, trusted browser
+
+**Pairing code**:
+The one-time code that lets a new browser ask to be paired with a web monitor.
+_Avoid_: PIN, link invitation, password
+
+**Check number**:
+The short number the new browser and the place that started a pairing both show, for the user to compare before approving.
+_Avoid_: Verification code, pairing code, key fingerprint
+
+**Public address**:
+An address other than `localhost` at which a transport makes a web monitor reachable.
+_Avoid_: URL, tunnel address, hostname
+
 ## Protocol and plugin concepts
 
 **Session ID**:
