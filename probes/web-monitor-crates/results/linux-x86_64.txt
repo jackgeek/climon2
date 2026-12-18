@@ -1,0 +1,31 @@
+Run of probes/web-monitor-crates with `cargo run --locked`, 2026-12-18.
+Machine: Arch Linux, x86_64. rustc 1.96.0 (ac68faa20 2026-05-25). C compiler: cc (GCC) 16.2.1 20260810.
+Neither CMake nor NASM is installed. A first build with two jobs took 22 seconds.
+Not yet run on macOS or Windows.
+
+platform: linux x86_64
+web push: RFC 8291 worked example reproduced, 144 bytes
+signatures: fixed and DER ECDSA P-256, HMAC-SHA-256 and random bytes work
+http and websocket: one port, httparse then tungstenite, 64 KiB limit enforced
+https client: plain HTTP refused, redirects off, no proxy, compiled-in roots
+passkey structures: attestation object and COSE key read, trailing data left
+                                     
+                                     
+    █▀▀▀▀▀█ █▀█  ▀█▀▄ ▀▄▄ █▀▀▀▀▀█    
+    █ ███ █ ▀ ▀▀▄▀ ▀█▄▀▀  █ ███ █    
+    █ ▀▀▀ █ ▀▄  █▄▀▀▀█▀▀▄ █ ▀▀▀ █    
+    ▀▀▀▀▀▀▀ ▀ ▀▄█▄▀ █ ▀▄▀ ▀▀▀▀▀▀▀    
+    ▀ ▄▀▀▀▀████ █▀█▄▄██▄ ▀ ▄█ ██▀    
+       ██▀▀█ ▀ ▄▀  █▄▄▄   ▄▀▀▄▀ ▄    
+     ▄█▄█ ▀▀█▀ █▄█▀█▄▄▄▀▀ ██▄▄▄▄█    
+    ▄▀███▀▀▄▄▄▄▀▄▀▄▀▄▀▄▀▄▀▀▀▀ █ █    
+    ███▀▄ ▀▄▀ ▀▀  █▄ ▄▄█▄  ▀▄▀▄▄     
+    ██▀█▄ ▀  ▄▄██▀█▀ ▀ █ ▄▄▄██▄ ▀    
+    ▀▀   ▀▀ ██▄█ ▄██▀▀ ▀█▀▀▀██▀▀     
+    █▀▀▀▀▀█ █ ▀ ▀▀▀▀▄█▄██ ▀ █▀ ▄     
+    █ ███ █ █  ▄ █ █▄▄██▀█▀█▀▀  █    
+    █ ▀▀▀ █  ▄▄▄▀  █▄▀  ▀  ▀▀▄█▀█    
+    ▀▀▀▀▀▀▀ ▀  ▀▀ ▀▀  ▀ ▀▀ ▀▀        
+                                     
+                                     
+qr: 29 modules wide, 19 terminal lines

@@ -1,0 +1,26 @@
+[package]
+name = "web-monitor-crates-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Throwaway proving code for issue #1322 and ADR 0024: it builds the crates
+# the web monitor may link, with the features the ADR names, and does each
+# job once. Deliberately outside the workspace, never built by CI's workspace
+# jobs and never shipped. Run it with `cargo run --locked` in this folder and
+# keep what it prints in `results/`.
+[workspace]
+
+[[bin]]
+name = "probe"
+path = "src/main.rs"
+
+[dependencies]
+httparse = "1.10.1"
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
+ciborium = "0.2.2"
+coset = "0.4.2"
+qrcode = { version = "0.15.0", default-features = false }
+base64 = "0.22.1"
