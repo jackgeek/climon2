@@ -187,8 +187,8 @@ class App:
             return "links"
         if self.large:
             return "large"
-        if self.ann:
-            return "ann"
+        if self.ann and self.ann["active"]:
+            return "ann"  # an inactive editor stays open but takes no keys
         return None
 
     def viewed(self, s):
@@ -350,7 +350,7 @@ class App:
             return True
         if cid in ("exit", "attention.jump"):
             return True
-        if m == "ann" and cid == "session.revert_field":
+        if m == "ann" and cid in ("session.revert_field", "focus.next", "focus.previous"):
             return True
         if m == "links" and (cid.startswith("links.") or cid == "palette"):
             return True
@@ -401,19 +401,34 @@ class App:
             self.drawer = "hidden"
             self.focus = "session"
 
-    def cmd_focus_next(self):
-        """From the session: the sessions drawer at the selected session,
-        opened if it is closed or hidden. From the drawer: the next area,
-        which in a terminal is the session again."""
+    def area(self):
+        if self.ann and self.ann["active"]:
+            return "ann"
         if self.focus == "drawer" and self.drawer == "small" and not self.hidden_all:
-            self.focus = "session"
+            return "drawer"
+        return "session"
+
+    def cmd_focus_next(self, step=1):
+        """The areas in order: the session, the sessions drawer, the
+        annotations editor while it is open. From the session the next is
+        always the drawer, opened if it is closed or hidden, at the
+        selected session (owner, 2026-12-18)."""
+        areas = ["session", "drawer"] + (["ann"] if self.ann else [])
+        to = areas[(areas.index(self.area()) + step) % len(areas)]
+        if self.area() == "ann" and not self.ann_leave():
             return
-        self.unhide()
-        self.drawer = "small"
-        self.focus_drawer()
+        if to == "ann":
+            self.focus = "session"
+            self.ann_enter()
+        elif to == "drawer":
+            self.unhide()
+            self.drawer = "small"
+            self.focus_drawer()
+        else:
+            self.focus = "session"
 
     def cmd_focus_previous(self):
-        self.cmd_focus_next()  # two areas: the same either way
+        self.cmd_focus_next(-1)
 
     def focus_drawer(self):
         self.focus = "drawer"
@@ -488,6 +503,12 @@ class App:
         t = self.target()
         if self.large:
             self.large_close()
+        if self.ann and not self.ann["active"] and self.ann["sid"] == t.sid:
+            self.ann_enter()
+            if self.ann_save():
+                self.ann_focus(field)
+            self.focus = "session"
+            return
         self.ann_open(t, field)
 
     def cmd_session_rename(self):
@@ -605,6 +626,11 @@ class App:
             return
         self.sel = sid
         self.prefix_pending = False
+        a = self.ann
+        if a and not a["active"] and a["sid"] != sid:
+            # the web view's drawer follows the selected session
+            self.ann_open(s, a["field"])
+            self.ann["active"] = False
         if s.kind == "shell" and not s.pending and not s.gone:
             if s.ctl != "here" or s.viewed_elsewhere:
                 self.acquire(s)
@@ -778,6 +804,21 @@ class App:
             out = rec + [e for e in out if e[0] not in self.recent]
         return out
 
+    def wheel(self, step):
+        """owner, 2026-12-18: the wheel over a dialog's list moves the
+        highlight one row a notch, as the web view's lists do; the list
+        scrolls only to keep the highlighted row in sight."""
+        k = "down" if step > 0 else "up"
+        m = self.modal()
+        if m == "palette":
+            self.palette_key(k)
+        elif m == "large":
+            self.large_key(k)
+        elif m == "keys" and not self.keys["capture"]:
+            self.keys_key(k)
+        elif m == "links" and not self.links["form"]:
+            self.links_key(k)
+
     def palette_key(self, k):
         P = self.palette
         ents = self.palette_entries()
@@ -840,8 +881,22 @@ class App:
             ro = "Not connected"
         self.ann = dict(sid=s.sid, field=field, name=s.name or "", name_cur=len(s.name or ""),
                         colour=s.color, note=s.note, note_cur=len(s.note), note_scroll=0,
-                        msg=ro or "", ro=ro, failed=False, warned=False, at_focus=None)
+                        msg=ro or "", ro=ro, failed=False, warned=False, at_focus=None, active=True)
         self.ann_focus(field)
+
+    def ann_leave(self):
+        """owner, 2026-12-18: the keys leave the editor (a click in the
+        session, or the next area) and it stays open, as the web view's
+        drawer does. The focused field is saved first, as moving between
+        fields saves it; if that fails the keys stay."""
+        if not self.ann_save():
+            return False
+        self.ann["active"] = False
+        return True
+
+    def ann_enter(self):
+        self.ann["active"] = True
+        self.ann["at_focus"] = self.ann_value(self.ann["field"])
 
     def ann_value(self, f):
         a = self.ann

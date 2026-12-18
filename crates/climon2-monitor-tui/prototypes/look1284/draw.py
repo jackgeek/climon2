@@ -624,9 +624,11 @@ def annotations(ui, L):
     ui.hit(dw, y, W - dw, ah, ("inside",), layer=2)
     colour = a["colour"]
     name_style = sgr(ink(colour), bold=True)
-    f = a["field"]
+    # an inactive editor (the keys went back to the session) shows no
+    # focused field and no cursor (owner, 2026-12-18)
+    f = a["field"] if a["active"] else -1
     ro = bool(a["ro"])
-    changed = app.ann_value(f) != a["at_focus"]
+    changed = f >= 0 and app.ann_value(f) != a["at_focus"]
     keep = []
     if not L.get("compact"):
         cv.put(x, y, "Annotations", BOLD)
@@ -1218,7 +1220,7 @@ def draw(ui, app):
         drawer(ui, L)
     if app.ann:
         annotations(ui, L)
-        if app.ann["field"] == 0 and not L.get("compact"):
+        if app.ann["active"] and app.ann["field"] == 0 and not L.get("compact"):
             ui.keep = (L["dw"] + 2, H - L["ann_h"] + 2, 20, 1)
         else:
             ui.keep = (L["dw"] + 2, H - L["ann_h"], W - L["dw"] - 2, L["ann_h"])

@@ -98,15 +98,22 @@ def mouse(app, b, x, y, pressed, hits):
             app.drag = None
         return
     act = find(hits, x, y, min_layer)
+    if m == "ann" and act is None and b == 0 and pressed:
+        # owner, 2026-12-18: a click outside the editor (the session, a
+        # row) gives the keys back and the editor stays open, as the web
+        # view's drawer does; the click then does what it does there
+        if not app.ann_leave():
+            return
+        m, min_layer = app.modal(), MODAL_LAYER.get(app.modal(), 0)
+        act = find(hits, x, y, min_layer)
     if selection(app, b, x, y, pressed, act, m, hits):
         return
     if b in (64, 65):
         step = -1 if b == 64 else 1
         if act and act[0] in ("row", "border") and not m:
             app.dscroll = max(0, min(app.dscroll + 4 * step, max(0, len(app.sessions) * 4 - 4)))
-        elif m == "large" and act and act[0] in ("lrow", "inside"):
-            L = app.large
-            L["scroll"] = max(0, L["scroll"] + step)
+        elif m in ("palette", "large", "keys", "links") and act:
+            app.wheel(step)  # the highlight, one row a notch
         elif act and act[0] == "session" and not m:
             s = app.cur()
             if s and s.lines and (s.ctl == "here" or s.kind in ("final", "down")):
@@ -115,6 +122,8 @@ def mouse(app, b, x, y, pressed, hits):
     if b != 0 or not pressed or not act:
         return
     kind = act[0]
+    if app.ann and not app.ann["active"] and not m and kind in ("inside", "afield", "colour"):
+        app.ann_enter()  # a click on the editor gives it the keys again
     if kind == "toast":
         if app.toasts:
             app.toasts.pop(0)

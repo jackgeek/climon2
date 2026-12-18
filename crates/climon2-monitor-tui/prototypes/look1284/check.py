@@ -68,6 +68,7 @@ SCENARIOS = {
     "drawer-close": ["ctrl+s", "ctrl+s"],
     "drawer-reopen": ["ctrl+s", "ctrl+s", "ctrl+s"],
     "prefix-tab": [P, "tab"],
+    "ann-left": [P, "d", ("mouse", 0, 40, 8, True), ("mouse", 0, 40, 8, False), "l", "s"],
     "drawer-pages": ["ctrl+s", "pgdn", "end", "home", "+", "+", "-"],
     "large": ["ctrl+g"],
     "large-search": ["ctrl+g", "r", "u", "n"],
@@ -326,6 +327,60 @@ def main():
     a = make()
     keys(a, P, "2", P, "tab")
     assert a.focus == "drawer", "Prefixed mode too"
+    # owner, 2026-12-18: a click in the session leaves the editor open and
+    # gives the keys back; typing then reaches the session
+    a = make()
+    keys(a, P, "d", "end", "!")
+    sx, sy, sw, sh = next((h[0], h[1], h[2] - h[0], h[3] - h[1]) for h in a._hits if h[4] == ("session",))
+    keys(a, ("mouse", 0, sx + 5, sy + 1, True), ("mouse", 0, sx + 5, sy + 1, False), "l", "s")
+    assert a.ann and not a.ann["active"] and a.modal() is None, a.ann
+    assert a.cur().input == "ls" and a.cur().name == "api!", (a.cur().input, a.cur().name)
+    t = frame(a).text()
+    assert any("Annotations" in ln for ln in t), "the editor stays open"
+    # a click on the note gives the editor the keys again, on the note
+    note = next(h for h in a._hits if h[4] == ("afield", 2))
+    keys(a, ("mouse", 0, note[0] + 3, note[1], True))
+    assert a.ann["active"] and a.ann["field"] == 2 and a.modal() == "ann"
+    # an inactive editor follows the selected session
+    keys(a, ("mouse", 0, sx + 5, sy + 1, True), ("mouse", 0, sx + 5, sy + 1, False), "alt+down")
+    assert a.ann["sid"] == a.sel and not a.ann["active"], (a.ann["sid"], a.sel)
+    # the areas: the session, the drawer, the editor
+    keys(a, P, "tab")
+    assert a.area() == "drawer"
+    keys(a, P, "tab")
+    assert a.area() == "ann"
+    keys(a, P, "tab")
+    assert a.area() == "session" and a.ann
+    keys(a, P, "btab")
+    assert a.area() == "ann"
+    # a field that cannot be saved keeps the keys
+    a = make()
+    keys(a, P, "d", "x")
+    a.save_fails = True
+    keys(a, ("mouse", 0, sx + 5, sy + 1, True))
+    assert a.ann["active"] and "Could not save" in a.ann["msg"], a.ann["msg"]
+    # the wheel over a dialog's list moves its highlight one row a notch
+    a = make()
+    keys(a, "ctrl+p")
+    box = next(h for h in a._hits if h[4][0] == "pentry")
+    keys(a, ("mouse", 65, box[0] + 2, box[1], True), ("mouse", 65, box[0] + 2, box[1], True),
+         ("mouse", 64, box[0] + 2, box[1], True))
+    assert a.palette["hi"] == 1, a.palette["hi"]
+    a = make()
+    keys(a, "ctrl+g")
+    first = a.large["hi"]
+    box = next(h for h in a._hits if h[4][0] == "lrow")
+    keys(a, ("mouse", 65, box[0] + 2, box[1], True))
+    assert a.large["hi"] == a.large_rows()[1].sid and first == a.large_rows()[0].sid
+    a = make()
+    keys(a, P, "?")
+    was = a.key_sel()
+    keys(a, ("mouse", 65, a.W // 2, 8, True))
+    assert a.key_sel() != was
+    a = make()
+    keys(a, P, "l")
+    keys(a, ("mouse", 65, a.W // 2, 12, True))
+    assert a.links["hi"] == 1, a.links["hi"]
     print("ok: %d screens rendered and driven" % n)
 
 

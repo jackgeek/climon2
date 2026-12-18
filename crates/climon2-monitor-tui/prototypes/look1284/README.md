@@ -179,9 +179,23 @@ Escape returns); hide the bar; quit.
 - The prefix then Tab moves the keys to the sessions drawer (2026-12-18),
   as in the web view: from the session it opens the drawer if it is closed
   or hidden, with the highlight on the selected session; from the drawer it
-  goes back to the session. These are the web view's `Focus next area`
-  (prefix `Tab`) and `Focus previous area` (prefix `Shift+Tab`); a terminal
-  has two areas, so both do the same.
+  goes on to the annotations editor while it is open, else back to the
+  session. These are the web view's `Focus next area` (prefix `Tab`) and
+  `Focus previous area` (prefix `Shift+Tab`); the areas are the session, the
+  sessions drawer and the annotations editor while it is open.
+- The annotations editor no longer holds the keys while it is open
+  (2026-12-18), as the web view's drawer does not. A click in the session
+  (or on a drawer row) saves the focused field, gives the keys back and
+  leaves the editor open without a cursor; typing then reaches the session.
+  A click on the editor, prefix `Tab` to it, or its own command again gives
+  it the keys. While it has no keys it follows the selected session. A field
+  that cannot be saved keeps the keys, with its message. Escape closes it
+  only while it has the keys; in the session Escape is the session's.
+- The wheel over the list of the sessions list, the palette, key bindings
+  and the links dialog moves the highlight one row a notch (2026-12-18), as
+  the web view's lists do; the list scrolls only to keep the highlighted row
+  in sight. Over the small drawer it still scrolls without moving the
+  highlight.
 
 ## Left as the prototype has it
 
