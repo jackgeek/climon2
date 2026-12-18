@@ -336,6 +336,9 @@ input:focus-visible,textarea:focus-visible{outline:0}
 #side .hd button:hover,#side .xp:hover{background:var(--hair);color:var(--fg)}
 #side .xp{margin:8px auto 7px;flex:none}
 #side.rail .xp{box-shadow:0 8px 0 -7px var(--hair)}
+/* owner, 2026-12-18: a status letter in each collapsed circle */
+#side .dot{width:28px;height:28px;display:grid;place-items:center;padding:0;font:700 13px/1 var(--ui);color:#000}
+#side .dot.dk{color:#fff}
 .row{padding:9px 12px 10px 11px;border-bottom:1px solid var(--hair)}
 .row:hover{background:#ffffff08}
 .row.sel{background:#ffffff12}

@@ -603,8 +603,17 @@ setInterval(()=>{const c=CONN[st.conn];if(c&&!c.stop){st.lostFor++;if(--st.nextI
 // Line 1 is the name, or the title of a session with no name, with the status at the right. Line 2 is the title of a named
 // session, with the machine at the right. Every row has both lines, so every row is the same height.
 const smallRows=()=>S.map((s,i)=>`<div class="row ${i==st.sel?'sel':''} ${s.colour?'col':''}" data-sel="${i}" tabindex="${i==st.sel?0:-1}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${s.colour?colVar(s.colour):'transparent'}"><div class="r1"><span class="n1"><bdi>${esc(s.name||s.title)}</bdi></span>${stl(s)}</div><div class="r2"><span class="n2"><bdi>${s.name?esc(s.title):''}</bdi></span>${badge(s.machine)}</div></div>`).join('');
+// owner, 2026-12-18: each collapsed circle holds a letter for the session's status, as climon1 showed one and as the TUI's
+// collapsed drawer does; the letter is black or white, whichever reads on the session's colour.
+const LETTER={'Needs attention':'N',Running:'R',Idle:'I',Succeeded:'S',Acknowledged:'A',Starting:'B','Link lost':'L',Dialling:'L',
+  Disconnected:'D',Terminating:'T',Removing:'X','Awaiting resources':'W','On hold':'H',Unavailable:'U','Relay full':'Q',Upgrade:'G'};
+const letterOf=s=>s.down?'L':s.status.startsWith('Failed')?'F':LETTER[s.status]||(s.status[0]||'?').toUpperCase();
+// The theme's own colour decides: black on a light one, white on a dark one.
+const onDark=c=>{const v=getComputedStyle(document.documentElement).getPropertyValue(c?'--'+c:'--line').trim(),
+  m=v.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);if(!m)return true;const h=m[1].length==3?m[1].replace(/./g,'$&$&'):m[1],
+  [r,g,b]=[0,2,4].map(i=>parseInt(h.slice(i,i+2),16));return .299*r+.587*g+.114*b<140};
 function renderSide(){side.className=st.rail?'rail':'';
-  side.innerHTML=st.rail?`<button class="xp" data-run="sessions.focus" title="Show sessions">${ic('expand',22)}</button>`+S.map((s,i)=>`<button class="dot ${i==st.sel?'sel':''} ${s.status=='Needs attention'?'att':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${colVar(s.colour)}"></button>`).join('')
+  side.innerHTML=st.rail?`<button class="xp" data-run="sessions.focus" title="Show sessions">${ic('expand',22)}</button>`+S.map((s,i)=>`<button class="dot ${i==st.sel?'sel':''} ${s.status=='Needs attention'?'att':''} ${onDark(s.colour)?'dk':''}" data-sel="${i}" title="${esc(labelText(s))} — ${esc(s.status)}" style="--rc:${colVar(s.colour)}">${letterOf(s)}</button>`).join('')
    :`<div class="hd"><span><span class="nm">c2</span> <span class="stale">as of ${st.asof}</span></span><span><button data-run="sessions.large" title="Search, all columns">${ic('search',22)}</button><button data-run="sessions.focus" title="Collapse">${ic('collapse',22)}</button></span></div>`+smallRows()}
 const EXTRA={A:['web.browsers',ic('globe',24),'Browsers'],B:['web.settings',ic('settings',24),'Settings'],C:['web.notifications','',''],D:['web.settings',ic('settings',24),'Settings']};
 const tbb=(run,g,w,cls,title)=>`<button class="${cls||''}" data-run="${run}" title="${esc(title||w)}"><span class="g">${g}</span></button>`;
