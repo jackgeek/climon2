@@ -444,10 +444,19 @@ These are part of link revision 1 and are the same in every release.
 
 ## Capabilities
 
-Each Hello lists the sender's link capability tokens. A capability is in use
-when both ends list it. Unknown tokens are ignored. Capabilities are the only
-way to add a record without a new link revision. Link revision 1 publishes
-none.
+Each Hello lists the sender's link capability tokens. Each end keeps the
+tokens the other end lists. A capability is in use when both ends list it, so
+both ends of a link hold the same set of capabilities in use. A token an end
+does not list itself means nothing to it and is ignored. Capabilities are the
+only way to add a record without a new link revision. Link revision 1 defines
+none yet, so no release lists one.
+
+Before any release, link revision 1 was changed in place so that each end
+learns the other's tokens
+([#1311](https://github.com/jackgeek/climon2/issues/1311)). Before, a Hello
+listed none and tokens received were dropped. The bytes on the wire did not
+change. The first capability planned is the one that carries Yield and
+Retake ([ADR 0019](../../../adr/0019-control-follows-showing.md)).
 
 Link capabilities are separate from the client library's capabilities, which
 [Stream opened](stream-opened.md) passes through for each session. A
