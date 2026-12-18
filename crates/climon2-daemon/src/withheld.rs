@@ -20,8 +20,7 @@ pub(crate) fn offered(families: impl IntoIterator<Item = Family>) -> Vec<Family>
     without(families, WITHHELD.get().copied().or_else(hooked))
 }
 
-/// `CLIMON2_DAEMON_WITHHOLD=<token>`: the daemon withholds that family, as
-/// a release from before it would.
+/// `CLIMON2_DAEMON_WITHHOLD=<token>`: the daemon withholds that family.
 #[cfg(feature = "test-hooks")]
 fn hooked() -> Option<Family> {
     let token = std::env::var("CLIMON2_DAEMON_WITHHOLD").ok()?;

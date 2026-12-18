@@ -7,7 +7,7 @@ use super::{
     interactive::{Attached, end_through_attachment, geometry, ready_attachment, rejected},
     kill, leave,
     limits::{LAST, ids, issued},
-    message, open, peer, request, signalled,
+    message, open, peer, request, signalled, title_changed,
 };
 use crate::Session;
 use climon2_core::{
@@ -166,7 +166,8 @@ fn a_yield_hands_control_back_and_promotes_nobody() {
 /// CTL-06 (Contract, a non-controlling attachment): a monitor whose control
 /// another client took yields its attachment alone. The controller keeps
 /// its control and receives nothing, and the session counts one attachment
-/// fewer.
+/// fewer. The yielded connection's later Leave ends a registration, not an
+/// attachment (`attachment_detached: false`).
 #[test]
 fn a_yield_without_control_ends_only_the_attachment() {
     let mut session = Session::start("lines");
@@ -187,6 +188,8 @@ fn a_yield_without_control_ends_only_the_attachment() {
         (Lifecycle::Attached, 1, true)
     );
     rejected(shown.input(b"late\n"), "not_attached");
+    let left = shown.request + 1;
+    leave(&mut shown.stream, left);
     other.typed(b"end\n");
     other.ended(&exited(0));
     session.finish();
@@ -196,13 +199,15 @@ fn a_yield_without_control_ends_only_the_attachment() {
 /// session: when the only attachment yields, the session runs on with no
 /// controller, ordinary or kept: the hello `state` reports it detached with
 /// zero attachments. The command's later output reaches no connection as
-/// Display, and a registration is not promoted. The loss of every monitor
-/// then ends neither session: a later attachment still reaches the command.
+/// Display (the daemon had read it, as the title after it shows, before it
+/// answered the yielded connection's next request), and a registration is
+/// not promoted. The loss of every monitor then ends neither session: a
+/// later attachment still reaches the command.
 #[test]
 fn a_yield_with_no_attachment_left_leaves_the_session_running_without_a_controller() {
     for start in [Session::start, crate::kept] {
         let mut session = start("script");
-        let (mut waiting, _) = super::monitor(&session, &[]);
+        let (mut waiting, _) = super::monitor(&session, &["title-v1"]);
         let mut shown = yielding(&session);
         shown.acquire(geometry(91, 37));
         shown.confirm_ready();
@@ -214,6 +219,8 @@ fn a_yield_with_no_attachment_left_leaves_the_session_running_without_a_controll
             (Lifecycle::Detached, 0, false)
         );
         crate::script(&session, "text unseen");
+        crate::script(&session, "title read");
+        assert_eq!(title_changed(&mut waiting).as_deref(), Some("read"));
         yields_nothing(&mut shown);
         drop(shown);
         leave(&mut waiting, 2);
