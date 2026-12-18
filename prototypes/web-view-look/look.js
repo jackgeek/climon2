@@ -174,11 +174,15 @@ const stops=a=>[...a.querySelectorAll(FOC)].filter(x=>x.offsetParent!==null);
 const inChrome=t=>!!(t&&t.closest&&t!=document.body&&t!=cap&&t.closest('#side,#top,#drawer'));
 function focusSession(){const a=document.activeElement;if(a&&a!=document.body)a.blur();if(st.annAuto&&st.ann)closeDrawer();focusInput()}
 function focusArea(d){
+  const fromSession=!inChrome(document.activeElement);
+  // owner, 2026-12-18: the prefix then Tab, from the session, always lands on the sessions panel at the selected session, as
+  // in the TUI: a panel collapsed to the rail, or hidden with every drawer, comes back first.
+  if(fromSession&&d>0&&isWide()&&(st.hidden||st.rail)){st.hidden=false;st.rail=false;render()}
   // owner, 2026-12-17: leaving the session for the chrome opens the annotations drawer, so Tab reaches it; a drawer opened
   // this way closes again when the keyboard goes back to the session. One the user opened stays as it was.
-  if(!inChrome(document.activeElement)&&!st.ann&&isWide()){st.annMsg='';st.ann={i:st.sel};st.annAuto=true;drawDrawer();render()}
+  if(fromSession&&!st.ann&&isWide()){st.annMsg='';st.ann={i:st.sel};st.annAuto=true;drawDrawer();render()}
   const A=areas(),a=document.activeElement,i=A.findIndex(x=>x.contains(a)),n=i<0?(d>0?0:A.length-1):i+d;
-  if(n<0||n>=A.length)return focusSession();const f=stops(A[n]);(f.find(x=>x.matches('.row.sel,input'))||f[0]).focus()}   // the side panel at its selected row, the drawer at the name
+  if(n<0||n>=A.length)return focusSession();const f=stops(A[n]);(f.find(x=>x.matches('.row.sel,.dot.sel,input'))||f[0]).focus()}   // the side panel at its selected row, the drawer at the name
 function chromeKey(e,k,t,inField){const id=keyId(k,{Ctrl:e.ctrlKey,Alt:e.altKey});
   if(st.prefix){e.preventDefault();st.prefix=false;if(PREFIX[id])run(PREFIX[id]);render();return}
   if(id==PFX){e.preventDefault();st.prefix=true;render();return}
