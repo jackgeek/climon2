@@ -55,9 +55,10 @@ from `main`, or deliberately run the full comparison with
 merge base and requests all enabled machines. It does not replace the need
 to be [up to date before merging](development.md#merge-readiness).
 
-Two features' branches are gated differently: see
-[The monitor links feature's branches](#the-monitor-links-features-branches)
-and [The TUI redo feature's branches](#the-tui-redo-features-branches).
+Three features' branches are gated differently: see
+[The monitor links feature's branches](#the-monitor-links-features-branches),
+[The TUI redo feature's branches](#the-tui-redo-features-branches) and
+[The TUI look feature's branches](#the-tui-look-features-branches).
 
 ## What a gate mutates
 
@@ -218,6 +219,35 @@ changes, Windows-only code included. Every platform runs on the pull request
 that merges `feature/monitor-ui-redo` into `main`. The scripts
 `tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules
 alongside the monitor links ones.
+
+## The TUI look feature's branches
+
+The TUI look ([#1455](https://github.com/jackgeek/climon2/issues/1455)) gives
+the monitor's terminal interface the web view's look. It lands as the TUI
+redo did: on the feature branch `feature/tui-look`, through ticket branches
+named `tui-look/<ticket>-<slug>`, for example `tui-look/1460-drawers`. Its
+pull requests are tested on Linux and macOS but not Windows, and the pull
+request that merges the feature branch into `main` is tested on every
+platform (owner decision, 2026-12-18). It has no Stack W: a `win-` in a
+ticket branch's name changes nothing.
+
+The gates on the owner's machines run as follows:
+
+| Branch | On a push | On a manual run |
+| --- | --- | --- |
+| `tui-look/*` | No gate | The Linux and macOS gates. Each mutates the branch's difference from `feature/tui-look` |
+| `feature/tui-look` | No gate | Every gate. Each mutates the branch's difference from `main` |
+
+As for the TUI redo, one manual run on the top branch of a stack gates every
+ticket branch beneath it, and a manual run on `feature/tui-look` is the full
+check before the feature merges into `main`.
+
+In `.github/workflows/check.yml`, a pull request whose base is
+`feature/tui-look` or a `tui-look/*` branch runs no Windows job, whatever it
+changes, Windows-only code included. Its macOS jobs follow the repository
+variable, as on any other pull request. Every platform runs on the pull
+request that merges `feature/tui-look` into `main`. The scripts
+`tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules.
 
 ## Skipping a squash-merge's gates on main
 

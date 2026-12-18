@@ -18,7 +18,10 @@ against=origin/main
 # branch, monitor-links/win-*, adds the Windows gate (owner decisions,
 # 2026-11-28). The TUI redo feature (#845) lands the same way, on
 # feature/monitor-ui-redo through ticket branches named monitor-ui-redo/*, with
-# no Windows exception (owner decision, 2026-12-11).
+# no Windows exception (owner decision, 2026-12-11). The TUI look feature
+# (#1455) lands on feature/tui-look through ticket branches named tui-look/*,
+# as the TUI redo does, but a ticket branch is gated on Linux and macOS
+# (owner decision, 2026-12-18).
 case "$REF" in
   refs/heads/monitor-links/win-*)
     gates=linux,windows
@@ -32,10 +35,15 @@ case "$REF" in
     gates=linux
     against=origin/feature/monitor-ui-redo
     ;;
+  refs/heads/tui-look/*)
+    gates=linux,macos
+    against=origin/feature/tui-look
+    ;;
 esac
 case "$REF" in
   refs/heads/monitor-links/* | refs/heads/feature/monitor-links \
-    | refs/heads/monitor-ui-redo/* | refs/heads/feature/monitor-ui-redo)
+    | refs/heads/monitor-ui-redo/* | refs/heads/feature/monitor-ui-redo \
+    | refs/heads/tui-look/* | refs/heads/feature/tui-look)
     if [[ "$EVENT" != workflow_dispatch ]]; then gates=; fi
     ;;
 esac
