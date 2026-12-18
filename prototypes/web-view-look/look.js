@@ -133,8 +133,9 @@ const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.la
   'Ctrl+E':'session.annotations','Ctrl+O':'drawers.toggle','Ctrl+F':'attention.jump','Ctrl+L':'links.open','Ctrl+B':'keys.list','Ctrl+K':'session.delete',
   'Ctrl+R':'session.rename','Ctrl+U':'session.colour'};
 // owner, 2026-12-18: one default key a command. Direct mode presses it alone; Prefixed mode presses the prefix then the same
-// key, so it is the same key in both. Only a command with no free key has a prefix key of its own.
-const PREFIX={'1':'mode.direct','2':'mode.prefixed',N:'session.note',Tab:'focus.next','Shift+Tab':'focus.previous'};
+// key, so it is the same key in both. Only a command with no free key has a prefix key of its own, and next and previous
+// session keep prefix Down and Up too, for macOS, where Alt with an arrow arrives only when Option sends Alt.
+const PREFIX={'1':'mode.direct','2':'mode.prefixed',Down:'sessions.next',Up:'sessions.previous',N:'session.note',Tab:'focus.next','Shift+Tab':'focus.previous'};
 const keyId=(k,m)=>(m.Ctrl?'Ctrl+':'')+(m.Alt?'Alt+':'')+(k.length==1?k.toUpperCase():k);
 // PROTOTYPE: ?prefix=<key> tries another prefix (client.escape_prefix): Ctrl+A to Ctrl+Z, Ctrl+[, Ctrl+\, Ctrl+], Ctrl+^, Ctrl+_ or
 // Ctrl+Space. The monitor shows Ctrl+] as Ctrl+5, Ctrl+^ as Ctrl+6 and Ctrl+_ as Ctrl+7 (keys.md, "Showing the prefix"); the key
