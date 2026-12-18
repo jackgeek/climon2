@@ -109,7 +109,7 @@ Records on a session stream:
 | [Stream ended](stream-ended.md) | `0x24` | Relay -> hub monitor | Report the client's end. Always the stream's last record. |
 | [Credit](credit.md) | `0x25` | Hub monitor -> relay | Grant more event bytes. |
 | [Request refused](request-refused.md) | `0x26` | Relay -> hub monitor | Report a request the client library did not accept. |
-| [Request](request.md) | `0x41` to `0x4c` | Hub monitor -> relay | One client interface request. |
+| [Request](request.md) | `0x41` to `0x4d` | Hub monitor -> relay | One client interface request. |
 | [Event](event.md) | `0x81` to `0x90` | Relay -> hub monitor | One client interface event. |
 
 ## Connection lifecycle
@@ -456,7 +456,12 @@ no link capability: the planned
 [`annotations-v1`](../monitor-client/event-annotations.md) family joined link
 revision 1 in place, before any release, as the Set annotations
 [request](request.md) `0x4c` and the Annotations [event](event.md) `0x90`
-([#616](https://github.com/jackgeek/climon2/issues/616)).
+([#616](https://github.com/jackgeek/climon2/issues/616)). The `clipboard-v1`
+family did the same when
+[ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)
+rewrote it: the Pull clipboard request `0x4d`, its Clipboard result and the
+Clipboard event `0x8f`
+([#1273](https://github.com/jackgeek/climon2/issues/1273)).
 
 ## Owning decisions
 
@@ -475,3 +480,4 @@ revision 1 in place, before any release, as the Set annotations
 | Keepalive and redial | [#477](https://github.com/jackgeek/climon2/issues/477) |
 | Bytes, records and layouts | [#480](https://github.com/jackgeek/climon2/issues/480) |
 | Annotations across a link | [#616](https://github.com/jackgeek/climon2/issues/616) |
+| A clipboard copy is held by the session daemon and pulled across a link | [ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md) |

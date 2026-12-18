@@ -1,7 +1,8 @@
 # Response — `0x40`
 
 **Status: agreed; implemented for the results of Open, Input, Resize,
-Acquire, Ready, Set viewing, Acknowledge, Leave, Kill and Focus and for
+Acquire, Ready, Set viewing, Acknowledge, Leave, Kill, Focus, Set
+annotations and Pull clipboard and for
 every rejection the
 [session daemon](../../../../GLOSSARY.md#sessions) sends**, owned by [#67](https://github.com/jackgeek/climon2/issues/67).
 The daemon's only `failed` outcome is a [Kill](request-kill.md#implemented-behavior)
@@ -53,6 +54,7 @@ Shared types are in [core wire types](README.md#shared-types).
 | [Kill](request-kill.md) | `kind:"termination"`, `command_result:CommandResult`, `cleanup:"complete"`. |
 | [Focus](request-focus.md) (#63 amendment) | `kind:"focus"`, `changed:bool`, `focused:bool`, `accepted_bytes:u32` (0 or 3). |
 | [Set annotations](request-set-annotations.md) (#607 amendment) | `kind:"annotations"`, `changed:bool`. |
+| [Pull clipboard](request-pull-clipboard.md) (#476 amendment, ADR 0023) | `kind:"clipboard"`, `copy`: null when the daemon holds no copy, else `{"number":Counter,"size":positive integer}`. |
 
 Initial role rejection may carry
 `{"kind":"known_final","command_result":<CommandResult>}`; a rejection
@@ -68,7 +70,9 @@ result plus complete daemon cleanup.
 
 Core family supplies responses. Responses consume no [request IDs](../TERMS.md#request-id).
 Open success precedes initial metadata; later immediate causal events precede
-their success response. Deferred resize acceptance proves no final geometry.
+their success response. A pulled copy's [Clipboard](event-clipboard.md)
+chunks and end record follow the Pull clipboard success that names it.
+Deferred resize acceptance proves no final geometry.
 Focus distinguishes desired-state acceptance from complete non-user sequence
 acceptance for forwarding, never command consumption or a
 [PTY](../TERMS.md#pseudo-terminal-pty) read.

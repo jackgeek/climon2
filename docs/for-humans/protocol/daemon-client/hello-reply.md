@@ -167,7 +167,8 @@ limit change.
 The [#326 amendment](request-break.md) adds optional core `break-v1` in the
 same way, selecting [Break](request-break.md) through Open.
 The [#476 amendment](event-clipboard.md) adds optional core `clipboard-v1`
-the same way, selecting [Clipboard](event-clipboard.md) records through Open.
+the same way, selecting [Clipboard](event-clipboard.md) records and
+[Pull clipboard](request-pull-clipboard.md) through Open.
 The [#607 amendment](request-set-annotations.md) adds optional core
 `annotations-v1` in the same way, selecting Set annotations and Annotations
 changed through Open. The [`annotations`](#optional-fields) field is separate:
