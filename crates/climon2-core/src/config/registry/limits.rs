@@ -7,12 +7,17 @@ use crate::config::limits::{
     FPS, HISTORY_ROWS, MILLIS, PERCENT, POSITIVE_32, POSITIVE_64, QUANTUM, WORKERS,
 };
 
-/// What the monitor alone is handed: what its limits return.
-const MONITOR: Given = &[Artefact::Monitor];
+/// What the two monitors alone are handed: what their limits return.
+const MONITOR: Given = &[Artefact::Monitor, Artefact::WebMonitor];
 /// What the relay alone is handed: what its limits return.
 const RELAY: Given = &[Artefact::Relay];
 /// What the session daemon is handed for assembling notifications.
-const ASSEMBLY: Given = &[Artefact::Cli, Artefact::SessionDaemon, Artefact::Monitor];
+const ASSEMBLY: Given = &[
+    Artefact::Cli,
+    Artefact::SessionDaemon,
+    Artefact::Monitor,
+    Artefact::WebMonitor,
+];
 
 /// The monitor's own groups before the shared ones: `memory` and
 /// `history`.
@@ -331,7 +336,11 @@ macro_rules! shared {
 pub(super) const MONITOR_SHARED: [Setting; 45] = shared!(
     "monitor.limits",
     MONITOR,
-    &[Artefact::ClientLibrary, Artefact::Monitor],
+    &[
+        Artefact::ClientLibrary,
+        Artefact::Monitor,
+        Artefact::WebMonitor
+    ],
     payload: [
         Setting::integer(
             "monitor.limits.payload.assembly_records",

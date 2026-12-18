@@ -553,7 +553,7 @@ without a climon2 home, creates neither the home nor the file, and needs no
 ### A file with mistakes
 
 `c2 config` also checks your file. It makes the same checks as `exec`,
-`attach`, the monitor and the relay (see
+`attach`, the monitor, the relay and the web monitor (see
 [who reads what](configuration.md#who-reads-what)), and when any of them
 refuses the file it still shows every setting, then exits with 125:
 
@@ -565,7 +565,7 @@ refuses the file it still shows every setting, then exits with 125:
 fps = 500
 
 # climon2: error: config.toml is invalid: monitor.limits.ui.fps must be an integer from 1 to 120
-# exec and monitor refuse this file.
+# exec, monitor and web refuse this file.
 ```
 
 A setting that is wrong on its own is marked `# INVALID:` with the reason.

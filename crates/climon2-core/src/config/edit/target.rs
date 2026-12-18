@@ -85,16 +85,22 @@ fn gone(retired: &Retired) -> Target {
 
 fn reading(kind: Kind) -> Reading {
     match kind {
-        Kind::Integer { .. } | Kind::Boolean | Kind::Style | Kind::Border | Kind::StatusItems => {
-            Reading::Literal
-        }
+        Kind::Integer { .. }
+        | Kind::Boolean
+        | Kind::Style
+        | Kind::Border
+        | Kind::StatusItems
+        | Kind::Origins { .. }
+        | Kind::Hosts
+        | Kind::WebItems => Reading::Literal,
         Kind::Width { .. } => Reading::Either(Value::is_integer),
         Kind::Choice(_)
         | Kind::ControlKey
         | Kind::TakeControlKey
         | Kind::Directory
         | Kind::Color
-        | Kind::Background => Reading::Text,
+        | Kind::Background
+        | Kind::Plugin => Reading::Text,
     }
 }
 

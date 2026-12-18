@@ -165,3 +165,14 @@ tui.theme.toast.overflow: border
 tui.toast.margin.columns: integer 0 to 10
 tui.toast.margin.rows: integer 0 to 10
 tui.toast.position: one of top-left top-middle top-right center-left center-middle center-right bottom-left bottom-middle bottom-right
+web.addresses: at most 16 https origins
+web.header.items: status items with widths in CSS pixels
+web.limits.show_bytes: integer 1048576 to 67108864
+web.notifications.enabled: boolean
+web.notifications.extra_push_hosts: host names
+web.notifications.hold_seconds: integer 0 to 300
+web.pairing_days: integer 1 to 365
+web.port: integer 1 to 65535
+web.strip.items: status items with widths in CSS pixels
+web.transport: none or a transport plugin name
+web.wide_from_px: integer 320 to 4096

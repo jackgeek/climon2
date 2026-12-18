@@ -25,8 +25,8 @@ one setting in the file or remove one, run `c2 config set` or
 This is what `c2 config --defaults` prints after its three header lines,
 which name the climon2 version that printed it. Each setting has its
 description and allowed values above it. The runtime directory and the
-status bar items have no single default, so each shows what leaving it out
-does and an example instead. The example folder is the one
+three lists of status items have no single default, so each shows what
+leaving it out does and an example instead. The example folder is the one
 Linux and macOS print; Windows prints one of its own.
 
 <!-- The settings below are generated from the config registry. -->
@@ -405,6 +405,46 @@ Linux and macOS print; Windows prints one of its own.
 [tui.keys]
 # The key mode the monitor starts in: commands on their own keys, or after the prefix. "direct" or "prefixed".
 # mode = "direct"
+
+[web]
+# The port the web monitor serves on localhost; if it is taken, the web monitor does not start. 1 to 65535.
+# port = 7280
+# The public addresses served besides localhost, as a browser's address bar shows them. At most 16 "https://" origins: a host name and an optional port, no path.
+# addresses = []
+# The transport plugin that makes the web monitor reachable from elsewhere. "none", or a transport plugin's name.
+# transport = "none"
+# Days without use after which a paired browser must be paired again. 1 to 365.
+# pairing_days = 30
+# The window width, in CSS pixels, from which a web view has the wide layout. 320 to 4096.
+# wide_from_px = 700
+
+# What the wide layout's header shows, in order, and how wide: CSS pixels or a percentage.
+# Unset: The wide layout's header shows its default items. Example:
+# [[web.header.items]]
+# item = "status"
+# [[web.header.items]]
+# item = "label"
+# width = 240
+
+# What the phone layout's strip shows, in order, and how wide: CSS pixels or a percentage.
+# Unset: The phone layout's strip shows its default items. Example:
+# [[web.strip.items]]
+# item = "status"
+# [[web.strip.items]]
+# item = "label"
+# width = 240
+
+[web.notifications]
+# Whether a paired browser may turn notifications on; each browser still turns them on itself.
+# enabled = true
+# Seconds a notification waits while a web view of its browser is focused. 0 to 300.
+# hold_seconds = 15
+# Push service hosts notifications may be sent to besides the known ones. Exact host names, with no wildcard.
+# extra_push_hosts = []
+
+[web.limits]
+# Most bytes one session's screen and history take when a web view shows it. 1048576 to 67108864.
+# show_bytes = 4194304
 ```
 
 <!-- End of the generated settings. -->
@@ -627,14 +667,42 @@ The [relay's limits](../behaviour/monitor/operational-limits.md#the-relays-limit
 list which fields apply. The relay reads it once, when it starts.
 The monitor and the other commands ignore it.
 
+## The web monitor: `web`
+
+The [web monitor](../../../GLOSSARY.md#web-monitor) reads the `web` table
+once, when it starts. Besides it, the web monitor uses `client.escape_prefix`,
+`client.take_control_key`, `tui.keys.mode`, `tui.show_key_hints`,
+`runtime.directory` and `monitor.limits`. No other `tui` setting changes it.
+
+- `web.addresses` lists at most 16 origins, each `https://`, a host name and
+  an optional port, with no path, such as `"https://web.example.com:8443"`.
+  Upper-case letters are read as lower case and port 443 as no port, so
+  `"https://Web.Example.com:443"` is `"https://web.example.com"`. An address
+  given as numbers, such as `"https://192.0.2.1"`, is refused.
+- `web.transport` is `"none"` or a transport plugin's name: 1 to 32 of `a-z`,
+  `0-9` and `-`, starting with a letter.
+- `web.notifications.extra_push_hosts` lists host names exactly, with no
+  wildcard, scheme or port, such as `"push.example.com"`.
+- `web.header.items` and `web.strip.items` take the seven items of
+  `tui.status_bar.items` (see [the status bar items](#the-status-bar-items)),
+  each once. A `width` is CSS pixels, 1 to 65535, or `"1%"` to `"100%"`. An
+  empty list hides all seven, which is not the same as leaving it out.
+
+A list that names one entry twice is refused, naming the second, such as
+`web.addresses[2]: "https://a.example" is listed twice`. `c2 config set`
+writes every `web` setting but the two item lists, which you edit by hand.
+
 ## Who reads what
 
 `exec` checks the whole file, `tui` included, before it starts the
 session, so a mistake shows up at the first `c2` command that starts one.
 `attach` checks only `client`. The monitor checks `client`, `runtime`,
-`monitor` and `tui`. The relay checks `runtime` and `relay`. `list` and
-`kill` do not read the file. `exec`, the monitor and the relay also check the
-folder `runtime.directory` names; `c2 config` checks only its path.
+`monitor` and `tui`. The relay checks `runtime` and `relay`. The
+[web monitor](../../../GLOSSARY.md#web-monitor) checks every table, `relay`
+included, so a mistake anywhere stops `c2 web`. `exec` checks `web` too.
+`list` and `kill` do not read the file. `exec`, the monitor and the relay
+also check the folder `runtime.directory` names; `c2 config` checks only its
+path.
 
 Any error exits 125 before anything starts. Errors include: bad TOML,
 repeated keys, wrong types, bad key names, two bindings on one key, values out of range, limits that do
@@ -644,7 +712,7 @@ model. A file that is not TOML is reported as
 starts `config.toml is invalid:` and names the setting by its full path,
 such as `monitor.limits.ui.fps: invalid type: string "x", expected u32`.
 
-`c2 config` makes all four checks at once and shows which commands refuse
+`c2 config` makes all five checks at once and shows which commands refuse
 the file and why (see [a file with mistakes](commands.md#a-file-with-mistakes)).
 
 Each command reads the file once. There is no environment variable to

@@ -7,6 +7,7 @@ use climon2_core::{
     config::{
         ConfigError, ExecConfig, MandatoryAllocation, MonitorConfig, RelayConfig, registry,
         view::{Form, Request, Shown, View, render},
+        web::WebConfig,
     },
     protocol::TerminalSize,
 };
@@ -122,7 +123,7 @@ running = { color = \"green\" }";
         ),
         "{theme}"
     );
-    assert!(view.ends_with("\n# mode = \"direct\"\n"), "{view}");
+    assert!(view.ends_with("\n# show_bytes = 4194304\n"), "{view}");
     let styles = view
         .matches("\n# A style is { color, bold, inverted, italic }.")
         .count();
@@ -195,11 +196,13 @@ fn effective(text: &str) -> Value {
     let exec = ExecConfig::parse(bytes).unwrap();
     let monitor = MonitorConfig::parse(bytes).unwrap();
     let relay = RelayConfig::parse(bytes).unwrap();
+    let web = WebConfig::parse(bytes).unwrap();
     let mut report = serde_json::to_value(&monitor).unwrap();
     report["scrollback"] = serde_json::to_value(exec.scrollback).unwrap();
     report["runtime"] = serde_json::to_value(&exec.runtime).unwrap();
     report["tui"] = serde_json::to_value(monitor.tui()).unwrap();
     report["relay"] = json!({ "limits": relay.limits });
+    report["web"] = serde_json::to_value(web.web()).unwrap();
     report
 }
 
@@ -244,7 +247,9 @@ fn defaults_show_every_live_setting_commented_and_load_as_no_file() {
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
     let set = set.count();
-    assert_eq!(set, registry::settings().len() - 2, "{lines}");
+    // The runtime directory and the three lists of status items have
+    // examples, not defaults.
+    assert_eq!(set, registry::settings().len() - 4, "{lines}");
 }
 
 #[test]
@@ -502,7 +507,7 @@ fps = 500
     assert!(shown.contains("\n# take_control_key = \"T\"\n"), "{shown}");
     let tail = "\n\n\
 # climon2: error: config.toml is invalid: monitor.limits.ui.fps must be an integer from 1 to 120
-# exec and monitor refuse this file.
+# exec, monitor and web refuse this file.
 ";
     assert!(shown.ends_with(tail), "{shown}");
     assert_eq!(shown.matches("# INVALID: ").count(), 1, "{shown}");
@@ -524,7 +529,7 @@ relay.limits.memory.total_bytes = \"big\"
         assert!(shown.contains(marked), "{marked}\n{shown}");
     }
     assert!(
-        shown.ends_with("\n# exec, attach, monitor and relay refuse this file.\n"),
+        shown.ends_with("\n# exec, attach, monitor, relay and web refuse this file.\n"),
         "{shown}"
     );
     let errors = shown
@@ -533,7 +538,7 @@ relay.limits.memory.total_bytes = \"big\"
     assert_eq!(
         errors.count(),
         2,
-        "each read stops at its first error, and exec, attach and the monitor share one: {shown}"
+        "each read stops at its first error, and exec, attach and the two monitors share one: {shown}"
     );
 }
 
@@ -548,7 +553,7 @@ initial_ms = 30001
     assert!(!shown.contains("# INVALID: "), "each fits alone: {shown}");
     let tail = "\n\n\
 # climon2: error: config.toml is invalid: monitor.limits.retry.initial_ms (30001) may not exceed monitor.limits.retry.cap_ms (30000)
-# exec and monitor refuse this file.
+# exec, monitor and web refuse this file.
 ";
     assert!(shown.ends_with(tail), "{shown}");
 }
@@ -567,7 +572,7 @@ take_control_key = \"Ctrl+P\"
     );
     let tail = "\n\n\
 # climon2: error: config.toml is invalid: client: escape_prefix and take_control_key are the same key
-# exec, attach and monitor refuse this file.
+# exec, attach, monitor and web refuse this file.
 ";
     assert!(shown.ends_with(tail), "{shown}");
     let one = refusal(Some("client"), text);
@@ -585,13 +590,13 @@ fn a_retired_path_named_alone_still_says_why_the_file_is_refused() {
 # config.toml sets it, so it is ignored.
 
 # climon2: error: config.toml is invalid: scrollback.max_rows must be an integer from 0 to 100000
-# exec refuses this file.
+# exec and web refuse this file.
 ";
     assert_eq!(shown, expected);
 }
 
 #[test]
-fn a_file_only_the_terminal_model_check_refuses_names_the_monitor_alone() {
+fn a_file_only_the_terminal_model_check_refuses_names_the_two_monitors_alone() {
     let text = "monitor.limits.memory.client_bytes = 16777216\n";
     let shown = refusal(None, text);
     let error = "the current model and recent page of a 500x200 session, its client library's \
@@ -602,7 +607,7 @@ fn a_file_only_the_terminal_model_check_refuses_names_the_monitor_alone() {
         "{shown}"
     );
     let tail = format!(
-        "\n\n# climon2: error: config.toml is invalid: {error}\n# monitor refuses this file.\n"
+        "\n\n# climon2: error: config.toml is invalid: {error}\n# monitor and web refuse this file.\n"
     );
     assert!(shown.ends_with(&tail), "{shown}");
 }
@@ -618,14 +623,14 @@ fn a_limit_only_the_terminal_model_check_raises_shows_the_value_in_use() {
 }
 
 #[test]
-fn a_record_ceiling_a_link_cannot_state_names_the_relay_alone() {
+fn a_record_ceiling_a_link_cannot_state_names_the_relay_and_the_web_monitor() {
     let least = "relay.limits.payload.wire_frame_bytes = 16384\n";
     assert!(every(least).contains("\nwire_frame_bytes = 16384\n"));
     let shown = refusal(None, "relay.limits.payload.wire_frame_bytes = 16383\n");
     let error = "relay.limits.payload.wire_frame_bytes (16383) must be at least 16384, \
                  the least record ceiling a link allows";
     let tail = format!(
-        "\n\n# climon2: error: config.toml is invalid: {error}\n# relay refuses this file.\n"
+        "\n\n# climon2: error: config.toml is invalid: {error}\n# relay and web refuse this file.\n"
     );
     assert!(shown.ends_with(&tail), "{shown}");
     let marked = format!("\n# INVALID: {error}.\n# Default: 1048576\nwire_frame_bytes = 16383\n");
@@ -854,7 +859,7 @@ item = \"status\"
             "config.toml is invalid: tui.theme.status.running.bold must be true or false"
         ])
     );
-    assert_eq!(object["refused_by"], json!(["exec", "monitor"]));
+    assert_eq!(object["refused_by"], json!(["exec", "monitor", "web"]));
     let running = setting(&object, "tui.theme.status.running");
     let written = json!({ "color": "green", "bold": "1979-05-27" });
     assert_eq!(running["value"], written, "a date is its TOML text");

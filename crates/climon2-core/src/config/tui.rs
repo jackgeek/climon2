@@ -10,7 +10,8 @@ mod status_bar;
 mod theme;
 
 pub use keys::{KeyMode, KeySettings};
-pub use status_bar::{StatusItem, StatusItemKind};
+pub(super) use status_bar::listed_items;
+pub use status_bar::{Listed, StatusItem, StatusItemKind};
 pub use theme::{
     Background, BarTheme, Color, DrawerStyles, DrawerTheme, PaletteTheme, StatusStyles, Style,
     Theme, ToastColors,
@@ -153,7 +154,7 @@ pub enum Width {
 
 impl Width {
     /// `value` as a width of at least `least` cells, if it is one.
-    fn of(value: &Value, least: u16) -> Option<Self> {
+    pub(super) fn of(value: &Value, least: u16) -> Option<Self> {
         match value {
             Value::Integer(cells) => u16::try_from(*cells)
                 .ok()
@@ -341,16 +342,16 @@ impl ToastSettings {
     }
 }
 
-/// A table of the `tui` section at its full path; a missing one reads as
-/// empty.
-struct Section<'a> {
+/// A table of the `tui` or `web` section at its full path; a missing one
+/// reads as empty.
+pub(super) struct Section<'a> {
     path: String,
     table: Option<&'a toml::Table>,
 }
 
 impl<'a> Section<'a> {
     /// `value` as the table at `path`, if it is one.
-    fn root(path: &str, value: Option<&'a Value>) -> Result<Self, String> {
+    pub(super) fn root(path: &str, value: Option<&'a Value>) -> Result<Self, String> {
         match value {
             None => Ok(Self {
                 path: path.to_owned(),
@@ -364,11 +365,11 @@ impl<'a> Section<'a> {
         }
     }
 
-    fn path(&self, name: &str) -> String {
+    pub(super) fn path(&self, name: &str) -> String {
         format!("{}.{name}", self.path)
     }
 
-    fn get(&self, name: &str) -> Option<&'a Value> {
+    pub(super) fn get(&self, name: &str) -> Option<&'a Value> {
         self.table?.get(name)
     }
 
@@ -377,7 +378,7 @@ impl<'a> Section<'a> {
     }
 
     /// What `read` makes of the table at `name`.
-    fn within<T>(
+    pub(super) fn within<T>(
         &self,
         name: &str,
         read: impl FnOnce(&Section<'a>) -> Result<T, String>,
@@ -385,7 +386,7 @@ impl<'a> Section<'a> {
         self.section(name).and_then(|section| read(&section))
     }
 
-    fn boolean(&self, name: &str, default: bool) -> Result<bool, String> {
+    pub(super) fn boolean(&self, name: &str, default: bool) -> Result<bool, String> {
         self.get(name).map_or(Ok(default), |value| {
             value
                 .as_bool()
