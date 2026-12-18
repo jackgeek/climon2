@@ -334,7 +334,7 @@ const KGROUP=id=>['palette','mode.direct','mode.prefixed','keys.list','exit'].in
 const BUILD={
  palette(){return listOv(`${hubTabs('palette')}<input class="q" data-focus placeholder="Type a command" autocomplete="off" spellcheck="false"><div class="list"></div>`,
    ()=>CMDS.map(c=>({id:c[0],text:c[1]})),
-   (x,hi,i)=>`<div class="it ${hi?'hi':''} ${unavailable(x.id)&&unavailable(x.id)!=LINKS_FIRST?'un':''}" data-i="${i}"><span>${esc(x.text)}${x.id=='bell.toggle'?` (${st.bell?'on':'off'})`:''}</span><span class="kk">${esc(unavailable(x.id)||keysFor(x.id))}</span></div>`,
+   (x,hi,i)=>`<div class="it ${hi?'hi':''} ${unavailable(x.id)&&unavailable(x.id)!=LINKS_FIRST?'un':''}" data-i="${i}"><span>${esc(x.text)}${x.id=='bell.toggle'?` (${st.bell?'on':'off'})`:''}</span><span class="kk">${esc(unavailable(x.id)==LINKS_FIRST?keysFor(x.id):unavailable(x.id)||keysFor(x.id))}</span></div>`,
    x=>{if(unavailable(x.id)==LINKS_FIRST)return viaLinks(x.id);if(unavailable(x.id))return;if(!x.id.startsWith('links.')||x.id=='links.open')closeOv(true);run(x.id);render()})},
  large(){const w=isWide();
    return listOv(`${hubTabs('large')}${w?'<h3>Sessions <span class="stale">as of '+st.asof+'</span><button class="x" data-act="ov.close" title="Close">'+ic('dismiss',16)+'</button></h3>':''}<input class="q" data-focus placeholder="Search sessions" autocomplete="off" spellcheck="false"><div class="split"><div class="list"></div>${w?'<div class="pane"></div>':''}</div>${RELAYS.length&&!w?`<div class="foot" data-run="links.open">links ${linksSlot()}</div>`:''}`,
