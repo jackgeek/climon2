@@ -449,8 +449,10 @@ impl KeyBindings {
         );
         Clear.render(dialog, buffer);
         let lines = vec![Line::from(question), Line::default(), buttons];
+        // Wrap::default() does not trim a line's leading whitespace, and
+        // none of these lines has any: trimming would change nothing.
         Paragraph::new(lines)
-            .wrap(Wrap { trim: true })
+            .wrap(Wrap::default())
             .block(
                 Block::bordered()
                     .title(title)
@@ -898,7 +900,7 @@ pub(crate) mod tests {
         });
         assert!(!screen.input(&paste));
         assert!(screen.capturing());
-        screen.input(&ESCAPE);
+        assert!(!screen.input(&ESCAPE), "cancelling changes no key");
         assert!(!screen.capturing() && screen.is_open());
         screen.input(&bytes(ENTER));
         assert!(screen.input(&bytes(b"\x1b[1;3C")));
@@ -1116,5 +1118,65 @@ pub(crate) mod tests {
         // Ctrl+U, which a legacy host sends as it sends Ctrl+Shift+U.
         assert!(screen.input(&bytes(b"\x15")));
         assert!(reason(&screen, 200, 40).starts_with("Could not save key bindings: "));
+    }
+
+    /// The text drawn in `rect` of `buffer`, row by row.
+    fn within(buffer: &Buffer, rect: Rect) -> Vec<String> {
+        (rect.top()..rect.bottom())
+            .map(|y| {
+                (rect.left()..rect.right())
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// KEY-09 and #859: while capturing, the screen says where it drew
+    /// the prompt, its one row, for a toast to keep clear of; with a
+    /// confirmation open, where the dialog is.
+    #[test]
+    fn key_09_the_screen_says_where_the_prompt_and_a_confirmation_are() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        highlight(&mut screen, "attention.jump");
+        screen.input(&bytes(ENTER));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+        let drawn = screen.render(Rect::new(0, 1, 100, 39), &mut buffer);
+        let [prompt] = drawn[..] else {
+            panic!("{drawn:?}")
+        };
+        let rows = within(&buffer, prompt);
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert!(rows[0].contains("Press a key for Jump"), "{rows:#?}");
+        screen.input(&bytes(b"\x19"));
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 100, 40));
+        let drawn = screen.render(Rect::new(0, 1, 100, 39), &mut buffer);
+        let [dialog] = drawn[..] else {
+            panic!("{drawn:?}")
+        };
+        let rows = within(&buffer, dialog);
+        assert!(rows[0].starts_with("┌ Replace key "), "{rows:#?}");
+        assert!(rows[rows.len() - 1].starts_with('└'), "{rows:#?}");
+    }
+
+    /// KEY-08: on a host too narrow for a confirmation's text, the dialog
+    /// is still drawn, within the host.
+    #[test]
+    fn key_08_a_confirmation_on_a_narrow_host_still_draws() {
+        let home = home();
+        let mut screen = closed(&home.layout);
+        screen.open();
+        screen.input(&bytes(DELETE));
+        screen.input(&bytes(b"R"));
+        let area = Rect::new(0, 1, 8, 11);
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 8, 12));
+        let drawn = screen.render(area, &mut buffer);
+        let [dialog] = drawn[..] else {
+            panic!("{drawn:?}")
+        };
+        assert_eq!(dialog.intersection(area), dialog);
+        let rows = within(&buffer, dialog);
+        assert!(rows[0].starts_with('┌'), "{rows:#?}");
     }
 }
