@@ -16,11 +16,33 @@
 //!    of at least 60 s. `give-up-sleep`: a sleep is the pause between
 //!    polls, inside a `loop` or `while`.
 //!
+//! 3. `real-time-helper`: test code calls no function of test code whose
+//!    body uses real time, itself or through another such call, but
+//!    give-up code. Each call counts where it is made, as a call of
+//!    `wait_contents` does in `crates/climon2-daemon/tests/lifecycle.rs`.
+//!    Calls are matched by name and reach, as `support/timing_helpers.rs`
+//!    says: a method only when called on `self`.
+//! 4. `duration-hook`: shipped code reads no environment variable or test
+//!    hook into a period. A function that reads the environment and gives
+//!    a `Duration` is a fault, and so is a string naming a variable
+//!    `*_MS`, `*_MILLIS`, `*_SECS`, `*_SECONDS` or `*_TIMEOUT`, such as
+//!    `CLIMON2_DAEMON_NO_PROGRESS_MS`.
+//! 5. `shipped-real-clock`: shipped code reads `Instant::now` or
+//!    `SystemTime::now`, or sleeps, only inside its clock wrappers, so that
+//!    a test can move the time it reads. The wrappers ([`timing::CLOCKS`])
+//!    are `climon2_platform::clock::{monotonic, wall}`; the daemon's
+//!    `RealClock`, `daemon_clock` and `HookedClock`
+//!    (`climon2-daemon/src/status/clock.rs`); and the monitor's `System`
+//!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks.
+//!
 //! Test code is every file under a crate's `tests` folder, every `mod
 //! tests` and `cfg(test)` module of a crate's `src`, and all of the `src`
-//! of a crate that exists only for tests ([`TEST_SUPPORT`]).
+//! of a crate that exists only for tests ([`TEST_SUPPORT`]). Shipped code
+//! is the rest of the `src` of every other crate but the tools
+//! ([`TOOLS`]): `climon2-measure`, whose job is measuring real time, and
+//! `xtask`.
 //!
-//! Test code written before the check breaks these rules, so the baseline
+//! Code written before the check breaks these rules, so the baseline
 //! beside this file allows each file its count for each rule. A count may
 //! only go down: more faults than the baseline fail, and so do fewer, until
 //! the baseline is lowered. Write it afresh with
@@ -33,19 +55,22 @@
 mod sources;
 #[path = "support/timing.rs"]
 mod timing;
+#[path = "support/timing_trees.rs"]
+mod trees;
 
 use sources::repository;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
-use timing::{Rule, Source, Violation, violations};
+use timing::{Kind, Rule, Source, Violation, violations};
+use trees::{CLOCKED, HELPED, HOOKED};
 
 /// Set to write the baseline from the tree as it stands.
 const REGENERATE: &str = "CLIMON2_TEST_TIMING_BASELINE";
 const BASELINE: &str = "xtask/tests/test_timing_baseline.txt";
 const HEADER: &str = "\
-# The timing faults each test file may still have, as `<file> <rule> <count>`.
+# The timing faults each file may still have, as `<file> <rule> <count>`.
 # `cargo test -p xtask --test test_timing` fails when a file has more than
 # its count, and when it has fewer: then lower the count, or write this file
 # afresh with
@@ -57,11 +82,12 @@ const HEADER: &str = "\
 /// no shipped crate depends on one outside its own tests. `climon2-measure`
 /// is left out because measuring real time is what it is for, and `xtask`
 /// because it is the build tool; both have their tests checked.
-const TEST_SUPPORT: [&str; 5] = [
+const TEST_SUPPORT: [&str; 6] = [
     "climon2-e2e",
     "climon2-fixtures",
     "climon2-link-peers",
     "climon2-second-release",
+    "climon2-test-net",
     "climon2-test-term",
 ];
 
@@ -94,34 +120,66 @@ fn rust_files(folder: &Path, sources: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every timing fault in the crate in `folder`: its `src` and its `tests`.
-fn crate_violations(repository: &Path, folder: &Path) -> Vec<Violation> {
+/// What the crate named `name` is for.
+fn kind(name: &str) -> Kind {
+    if TEST_SUPPORT.contains(&name) {
+        Kind::Support
+    } else if TOOLS.contains(&name) {
+        Kind::Tool
+    } else {
+        Kind::Shipped
+    }
+}
+
+/// One source file read from a tree.
+struct Read {
+    path: String,
+    text: String,
+    kind: Kind,
+}
+
+impl Read {
+    fn source(&self) -> Source<'_> {
+        Source {
+            path: &self.path,
+            text: &self.text,
+            kind: self.kind,
+        }
+    }
+}
+
+/// Every source file of the crate in `folder`: its `src` and its `tests`.
+fn crate_files(root: &Path, folder: &Path) -> Vec<Read> {
     let mut files = Vec::new();
     rust_files(&folder.join("src"), &mut files);
     rust_files(&folder.join("tests"), &mut files);
     files.sort();
-    let named = folder.file_name().expect("a crate folder");
-    let support = TEST_SUPPORT.iter().any(|name| named == *name);
-    let faults = files.iter().flat_map(|file| {
-        let relative = file.strip_prefix(repository).expect("a repository file");
-        violations(&Source {
-            path: &relative.to_string_lossy().replace('\\', "/"),
-            text: &std::fs::read_to_string(file).expect("read source"),
-            support,
-        })
+    let named = folder
+        .file_name()
+        .expect("a crate folder")
+        .to_string_lossy();
+    let read = files.iter().map(|file| {
+        let relative = file.strip_prefix(root).expect("a file of the tree");
+        Read {
+            path: relative.to_string_lossy().replace('\\', "/"),
+            text: std::fs::read_to_string(file).expect("read source"),
+            kind: kind(&named),
+        }
     });
-    faults.collect()
+    read.collect()
 }
 
-/// Every timing fault in the repository's test code.
-fn repository_violations() -> Vec<Violation> {
-    let repository = repository();
-    let mut crates = folders(&repository.join("crates"));
-    crates.push(repository.join("xtask"));
-    crates
+/// Every timing fault in the tree at `root`: each crate under `crates`,
+/// and `xtask`.
+fn tree_violations(root: &Path) -> Vec<Violation> {
+    let mut crates = folders(&root.join("crates"));
+    crates.push(root.join("xtask"));
+    let read: Vec<Read> = crates
         .iter()
-        .flat_map(|folder| crate_violations(&repository, folder))
-        .collect()
+        .flat_map(|folder| crate_files(root, folder))
+        .collect();
+    let tree: Vec<Source> = read.iter().map(Read::source).collect();
+    violations(&tree)
 }
 
 fn counts(found: &[Violation]) -> BTreeMap<(String, Rule), usize> {
@@ -202,7 +260,7 @@ fn named(found: &[Violation], (path, rule): &(String, Rule)) -> String {
 
 #[test]
 fn test_code_keeps_the_timing_rules_or_its_baseline() {
-    let found = repository_violations();
+    let found = tree_violations(&repository());
     let file = repository().join(BASELINE);
     if std::env::var_os(REGENERATE).is_some() {
         std::fs::write(&file, baseline(&found)).expect("write the baseline");
@@ -219,12 +277,16 @@ fn test_code_keeps_the_timing_rules_or_its_baseline() {
 
 /// The faults in the file at `path`, each as `line rule`.
 fn faults(path: &str, text: &str) -> Vec<String> {
+    let crate_name = path.split('/').nth(1).unwrap_or_default();
     let source = Source {
         path,
         text,
-        support: path.starts_with("crates/support/"),
+        kind: match crate_name {
+            "support" => Kind::Support,
+            name => kind(name),
+        },
     };
-    let found = violations(&source);
+    let found = violations(&[source]);
     let named = found
         .iter()
         .map(|fault| format!("{} {}", fault.line, fault.rule.name()));
@@ -513,10 +575,22 @@ fn only_test_code_is_held_to_the_rules() {
             }
         }
     "#;
-    let inline = ["9 real-time", "20 real-time"];
+    // The rest of a shipped crate's `src` is shipped code.
+    let inline = [
+        "3 shipped-real-clock",
+        "4 shipped-real-clock",
+        "9 real-time",
+        "13 shipped-real-clock",
+        "20 real-time",
+    ];
     assert_eq!(faults("crates/a/src/lib.rs", shipped), inline);
     // A product's own `give_up.rs` is no give-up code: its tests are tests.
     assert_eq!(faults("crates/a/src/give_up.rs", shipped), inline);
+    // A tool's `src` is neither.
+    assert_eq!(
+        faults("crates/climon2-measure/src/lib.rs", shipped),
+        ["9 real-time", "20 real-time"]
+    );
     assert_eq!(
         faults("crates/a/src/records/tests/replay.rs", shipped),
         [
@@ -546,9 +620,9 @@ fn a_fault_says_what_it_found() {
         let source = Source {
             path,
             text,
-            support: false,
+            kind: Kind::Shipped,
         };
-        let found = violations(&source);
+        let found = violations(&[source]);
         found.into_iter().map(|fault| fault.detail).collect()
     };
     let test = "fn waits() { thread::sleep(PAUSE); let started = std::time::Instant::now(); }";
@@ -695,5 +769,133 @@ fn each_rule_quotes_a_sentence_agents_md_has() {
             .nth(1)
             .expect("a quoted sentence");
         assert!(agents.contains(quoted), "{}: {quoted}", rule.name());
+    }
+}
+
+/// The faults of each rule in a tree of `files`, each as `<file>:<line>`.
+fn tree_faults(files: &[(&str, &str)], rule: Rule) -> Vec<String> {
+    let root = tempfile::tempdir().expect("a fixture tree");
+    std::fs::create_dir(root.path().join("crates")).expect("its crates");
+    for (path, text) in files {
+        let file = root.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("its folder");
+        std::fs::write(file, text).expect("write a fixture file");
+    }
+    let found = tree_violations(root.path());
+    let named = found.iter().filter(|fault| fault.rule == rule);
+    named
+        .map(|fault| format!("{}:{}", fault.path, fault.line))
+        .collect()
+}
+
+#[test]
+fn real_time_helper_guard_names_each_call_of_a_helper_that_uses_real_time() {
+    let at = |lines: &[usize]| -> Vec<String> {
+        let each = lines
+            .iter()
+            .map(|line| format!("crates/a/tests/lifecycle.rs:{line}"));
+        each.collect()
+    };
+    // `harness.ready()`, on line 20, is a method of a value whose type a
+    // source scan cannot see, so it is not matched.
+    let mut expected = at(&[7, 11, 16, 17, 18, 19, 21, 23]);
+    // Another test binary reaches the shared `support` folder, but neither
+    // the other's helpers nor its own `settled`.
+    expected.push("crates/a/tests/other.rs:4".to_owned());
+    assert_eq!(tree_faults(&HELPED, Rule::RealTimeHelper), expected);
+}
+
+#[test]
+fn real_time_helper_guard_passes_a_tree_whose_helpers_use_no_real_time() {
+    let clean = [
+        (
+            "crates/a/tests/lifecycle.rs",
+            r#"
+            fn wait_contents(path: &Path) -> Vec<u8> {
+                give_up::wait_for("the contents", || fs::read(path).ok())
+            }
+            fn advanced(clock: &StillClock) { clock.advance(LIMIT); }
+            #[test]
+            fn contents() {
+                wait_contents(&report);
+                advanced(&clock);
+                thread::sleep(PAUSE);
+                harness.pause();
+            }
+            "#,
+        ),
+        HELPED[3],
+    ];
+    assert_eq!(tree_faults(&clean, Rule::RealTimeHelper), NONE);
+    // The test's own sleep is a fault of its own rule.
+    assert_eq!(
+        tree_faults(&clean, Rule::RealTime),
+        ["crates/a/tests/lifecycle.rs:10"]
+    );
+}
+
+#[test]
+fn duration_hook_guard_names_each_period_shipped_code_reads_from_the_environment() {
+    assert_eq!(
+        tree_faults(&HOOKED, Rule::DurationHook),
+        [
+            "crates/a/src/connection.rs:4",
+            "crates/a/src/connection.rs:5",
+            "crates/a/src/connection.rs:7",
+            "crates/a/src/connection.rs:15",
+        ]
+    );
+    let clean = [(
+        HOOKED[0].0,
+        "const NO_PROGRESS: Duration = Duration::from_secs(5);",
+    )];
+    assert_eq!(tree_faults(&clean, Rule::DurationHook), NONE);
+}
+
+#[test]
+fn shipped_real_clock_guard_names_each_real_clock_outside_the_clock_wrappers() {
+    assert_eq!(
+        tree_faults(&CLOCKED, Rule::ShippedRealClock),
+        [
+            "crates/a/src/connection.rs:2",
+            "crates/a/src/connection.rs:3",
+            "crates/a/src/connection.rs:4",
+            "crates/a/src/connection.rs:5",
+            "crates/a/src/connection.rs:5",
+            "crates/a/src/connection.rs:7",
+            "crates/climon2-monitor/src/monitor.rs:6",
+            "crates/climon2-platform/src/clock.rs:4",
+        ]
+    );
+    let clean = [
+        CLOCKED[3],
+        CLOCKED[4],
+        (
+            CLOCKED[1].0,
+            "pub fn monotonic() -> Duration { Instant::now().elapsed() }",
+        ),
+        (
+            CLOCKED[0].0,
+            "fn stalled(&self, now: Instant) -> bool { now >= self.last }",
+        ),
+    ];
+    assert_eq!(tree_faults(&clean, Rule::ShippedRealClock), NONE);
+}
+
+#[test]
+fn each_clock_wrapper_names_a_function_or_type_its_file_has() {
+    for (path, name) in timing::CLOCKS {
+        let text = std::fs::read_to_string(repository().join(path)).expect(path);
+        let defined = [
+            format!("fn {name}("),
+            format!(" for {name} {{"),
+            format!("impl {name} {{"),
+        ];
+        assert!(
+            defined
+                .iter()
+                .any(|written| text.contains(written.as_str())),
+            "{path} has no {name}"
+        );
     }
 }
