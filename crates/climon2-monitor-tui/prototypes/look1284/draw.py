@@ -583,13 +583,12 @@ def large(ui, L):
     # highlighted session's annotations below it, then the links strip;
     # the annotations go first when the host is short
     V = app.lv
-    strip = 0 if V["nostrip"] else 2  # the rule above the strip, the strip
     if V["pane30"]:
         # the web view's pane: 30% of the split, at least 96 px (5 rows here)
-        pane = max(5, (ih - 2 - strip) * 3 // 10) if ih - 2 - strip >= 11 else 0
+        pane = max(5, (ih - 4) * 3 // 10) if ih - 4 >= 11 else 0
     else:
         pane = 7 if ih >= 20 else (5 if ih >= 13 else 0)
-    list_h = ih - 2 - strip - pane
+    list_h = ih - 4 - pane  # the rule above the strip, the strip
     lw_list = iw
     # columns: name, title, machine (while a relay is remembered), status at the right
     g = 2 if V["cols"] else 1  # the web view's 20 px column gap is about 2 cells
@@ -654,25 +653,7 @@ def large(ui, L):
         py = list_y + list_h
         prule(ui, py)
         t = app.by(hi)
-        if t and V["webpane"]:
-            # the web view's pane: the name bold in its colour, a blank line, the note
-            if t.name:
-                cv.put(ix, py + 1, cut(t.name, iw), sgr(ink(t.color), bold=True))
-            else:
-                cv.put(ix, py + 1, "Unnamed", ITALIC + ";1")
-            room = pane - 4
-            if not t.annotations:
-                body, st_ = wrap("This session's daemon cannot store a name, colour or note.", iw), ""
-            elif t.note:
-                body, st_ = [], ""
-                for para in t.note.split("\n"):
-                    body += wrap(para, iw) or [""]
-            else:
-                body, st_ = ["No note"], ITALIC
-            for k, ln in enumerate(body[:room + 1]):
-                last = k == room and len(body) > room + 1
-                cv.put(ix, py + 3 + k, cut(ln + ("…" if last else ""), iw), st_)
-        elif t:
+        if t:
             cv.put(ix, py + 1, "Name", BOLD)
             if t.name:
                 cv.put(ix + 8, py + 1, cut(t.name, iw - 8 - 22), sgr(ink(t.color), bold=True))
@@ -697,11 +678,10 @@ def large(ui, L):
             else:
                 cv.put(ix + 8, py + 2, "No note", ITALIC)
     # the links strip, last
-    if strip:
-        prule(ui, list_y + list_h + pane)
+    prule(ui, list_y + list_h + pane)
     xx = ix
     sy = list_y + list_h + pane + 1
-    if app.relays and strip:
+    if app.relays:
         xx = cv.put(xx, sy, "Links ", BOLD)
         for r in app.relays.values():
             xx = cv.put(xx, sy, r.name + " ", "")
@@ -1196,8 +1176,6 @@ MENU = [
     ("a", "Columns: name to 11, gap 1 / name to 24, gap 2 (web view)", "lv:cols"),
     ("r", "Status: right-aligned / left-aligned in its column (web view)", "lv:statl"),
     ("p", "Annotations pane: 7 or 5 rows / 30% of the height (web view)", "lv:pane30"),
-    ("o", "Annotations pane: captions / name then note (web view)", "lv:webpane"),
-    ("x", "Links strip: last line / none, the band's slot (web view)", "lv:nostrip"),
     ("q", "Quit the prototype", "quit"),
 ]
 
