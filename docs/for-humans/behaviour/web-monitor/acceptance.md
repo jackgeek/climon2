@@ -66,7 +66,9 @@ Every duration is proven exactly, as a pair of checks: just short of the
 bound nothing has happened, and at the bound it has.
 
 - **The page's clock** is moved from outside by Playwright, so the page under
-  test is the one that ships. It has no test build and no hook.
+  test is the one that ships. It has no test build and no hook. The test
+  stops the clock before it sets a bound: a clock left running adds real time
+  and passes the bound early.
 - **The web monitor's clock** is moved by a hook built only into test builds,
   as the session daemon's is.
 - A scenario that needs both moves both.
@@ -261,9 +263,9 @@ Each of these must be built before the scenarios that need it can run:
 - the web monitor's clock hook, and a way to move it together with the page's
   clock;
 - the Playwright harness, with Node, Playwright and its browsers pinned as the
-  repository's other tools are, and a runner where WebKit starts. On the
-  owner's Arch Linux machine it did not start, for want of two system
-  libraries;
+  repository's other tools are. Playwright's WebKit needs version 74 of the
+  ICU library and version 2 of `libxml2`, which Ubuntu 24.04 has and Arch
+  Linux installs as `icu74` and `libxml2-legacy`;
 - the file of key and search cases generated from the monitor library;
 - a comparison of drawn cells in a browser with expected ones;
 - coverage, CRAP scores and mutation for TypeScript in the quality gate;
