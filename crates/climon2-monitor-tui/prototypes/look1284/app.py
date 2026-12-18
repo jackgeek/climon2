@@ -14,15 +14,17 @@ PREFIX = "ctrl+]"
 # owner, 2026-12-18: one default key a command. Direct mode presses it
 # alone where a free key exists; Prefixed mode presses the prefix then the
 # same key, so the key is the same in both. A command with no free key has
-# the prefix then a key in both modes.
+# the prefix then a key in both modes. The one exception: next and
+# previous session keep prefix Down and Up too, for macOS, where Alt with
+# an arrow arrives only when Option sends Alt (owner, 2026-12-18).
 COMMANDS = [
     ("palette", "Command palette", ["ctrl+p"], "Monitor"),
     ("mode.direct", "Direct keys mode", ["prefix 1"], "Monitor"),
     ("mode.prefixed", "Prefixed keys mode", ["prefix 2"], "Monitor"),
     ("sessions.focus", "Open sessions drawer", ["ctrl+s"], "Sessions"),
     ("sessions.large", "Open sessions list", ["ctrl+g"], "Sessions"),
-    ("sessions.next", "Next session", ["alt+down"], "Sessions"),
-    ("sessions.previous", "Previous session", ["alt+up"], "Sessions"),
+    ("sessions.next", "Next session", ["alt+down", "prefix down"], "Sessions"),
+    ("sessions.previous", "Previous session", ["alt+up", "prefix up"], "Sessions"),
     ("attention.jump", "Jump to session needing attention", ["ctrl+f"], "Sessions"),
     ("clipboard.copy", "Copy session clipboard", ["ctrl+y"], "Session"),
     ("session.take_control", "Take control", ["local t"], "Session"),

@@ -489,7 +489,13 @@ def main():
     # owner, 2026-12-18: one default key a command; Prefixed mode presses the
     # prefix then the same key
     from .app import COMMANDS
-    assert all(len(c[2]) <= 1 for c in COMMANDS), [c[0] for c in COMMANDS if len(c[2]) > 1]
+    assert all(len(c[2]) <= 1 for c in COMMANDS if c[0] not in ("sessions.next", "sessions.previous")), \
+        [c[0] for c in COMMANDS if len(c[2]) > 1]
+    a = make()
+    keys(a, P, "down")
+    assert a.sel == a.sessions[1].sid, "Direct: prefix then Down, the macOS fallback"
+    keys(a, P, "up")
+    assert a.sel == a.sessions[0].sid
     a = make()
     assert a.keys_of("session.annotations") == "Ctrl+E"
     keys(a, P, "2")

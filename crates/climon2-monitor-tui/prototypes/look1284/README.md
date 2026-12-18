@@ -61,7 +61,7 @@ prefix then a key is the same in both modes.
 | `Ctrl+P` | Command palette (every command, unavailable ones with their reason) |
 | `Ctrl+S` | Opens the small sessions drawer with the keys in it; again: keys into it; again: closes it |
 | `Ctrl+G`, `/` in the drawer | Sessions list (the large drawer) with its search |
-| `Alt+Down` / `Alt+Up` | Next and previous session |
+| `Alt+Down` / `Alt+Up`, prefix `Down` / `Up` | Next and previous session |
 | `Ctrl+F` | Jump to the session needing attention |
 | `Ctrl+Y` | Copy session clipboard (a stub: a cyan toast) |
 | `T` on the placeholder | Take control |
@@ -258,9 +258,9 @@ Escape returns); hide the bar; quit.
   with no free key has the prefix then a key in both modes: `1`, `2`, `N`,
   `X`, `Tab`, `Shift+Tab` and the prefix itself. The band's hint follows:
   `Ctrl+5 then Ctrl+P: Commands` in Prefixed mode, which a narrower host
-  drops sooner than the old `Ctrl+5 then P: Commands`. Next and previous
-  session now have only `Alt+Down` and `Alt+Up`, which macOS sends only
-  when Option is set to send Alt; there they are reachable from the palette.
+  drops sooner than the old `Ctrl+5 then P: Commands`. The one exception:
+  next and previous session keep prefix `Down` and `Up` beside `Alt+Down`
+  and `Alt+Up`, which macOS sends only when Option is set to send Alt.
 
 ## Left as the prototype has it
 
