@@ -239,6 +239,136 @@ def selection_checks():
     assert a.sel_text is None
 
 
+def round2_checks():
+    """#1298 round 2: the notice, the drawer's keys; snapshot mode."""
+    import base64
+
+    def at(a):
+        frame(a)
+        return next((h[0], h[1], h[2] - h[0], h[3] - h[1]) for h in a._hits if h[4] == ("session",))
+
+    def copied(a):
+        out = base64.b64decode(a.clip_out).decode()
+        a.clip_out = None
+        return out
+
+    # Q9: the copy command's notice, not a toast
+    a = make()
+    sx, sy, sw, sh = at(a)
+    n = len(a.toasts)
+    keys(a, ("mouse", 0, sx, sy + 1, True), ("mouse", 32, sx + 6, sy + 1, True), ("mouse", 0, sx + 6, sy + 1, False))
+    keys(a, ("mouse", 2, sx, sy, True))
+    assert a.notice[0] == "Sent to your terminal's clipboard" and len(a.toasts) == n, (a.notice, a.toasts)
+    # Q11: with the drawer's keys, a drag on the session moves them and selects
+    a = make()
+    sx, sy, sw, sh = at(a)
+    keys(a, "ctrl+s")
+    assert a.focus == "drawer"
+    keys(a, ("mouse", 0, sx, sy + 1, True), ("mouse", 32, sx + 6, sy + 1, True), ("mouse", 0, sx + 6, sy + 1, False))
+    assert a.focus == "session" and a.sel_text, "moves the keys and selects"
+    keys(a, "ctrl+s", ("mouse", 0, sx + 3, sy + 1, True), ("mouse", 0, sx + 3, sy + 1, False))
+    assert a.focus == "session" and a.sel_text is None, "a plain click only moves the keys"
+
+    # snapshot mode
+    def snap_on(a):
+        a.run("session.snapshot")
+        frame(a)
+        assert a.snapshot and "pic" in a.snapshot
+
+    def pic_text(a):
+        return ["".join(c[0] for c in row).rstrip(" ") for row in a.snapshot["pic"]]
+
+    a = make()
+    a.toasts = []
+    sx, sy, sw, sh = at(a)
+    snap_on(a)
+    shown = frame(a).text()
+    assert "Snapshot" in shown[0] and "Snapshot" not in pic_text(a)[0], "T4: the cue is never copied"
+    assert not a.viewed(a.cur()), "T4: frozen is not viewed"
+    # S2: a right-click with no selection copies the whole screen; the mode stays
+    keys(a, ("mouse", 2, 5, 5, True))
+    assert copied(a) == "\n".join(pic_text(a)) and a.snapshot
+    assert a.notice[0] == "Sent to your terminal's clipboard"
+    # T1: a drag on a drawer row selects; it does not switch
+    first = a.sel
+    keys(a, ("mouse", 0, 1, 2, True), ("mouse", 32, 8, 3, True), ("mouse", 0, 8, 3, False))
+    assert a.sel == first and a.snap_sel
+    keys(a, ("mouse", 2, 0, 0, True))
+    rows = pic_text(a)
+    assert copied(a) == rows[2][1:] + "\n" + rows[3][:9].rstrip(" "), "a run over the drawer"
+    # Alt-drag: a rectangle, each row one line
+    keys(a, ("mouse", 8, sx, sy, True), ("mouse", 40, sx + 4, sy + 2, True), ("mouse", 8, sx + 4, sy + 2, False))
+    keys(a, ("mouse", 2, 0, 0, True))
+    pic = a.snapshot["pic"]
+    want = "\n".join("".join(c[0] for c in pic[y][sx:sx + 5]).rstrip(" ") for y in range(sy, sy + 3))
+    assert copied(a) == want
+    # T1: the session keeps running under it; the picture does not change
+    before = [r[:] for r in frame(a).text()]
+    a.cur().lines.append([("new output", "")])
+    a.scene("attention")
+    assert frame(a).text() == before, "frozen"
+    # T2: the wheel does nothing
+    keys(a, ("mouse", 64, sx + 3, sy + 3, True))
+    assert a.cur().scroll == 0 and frame(a).text() == before
+    # T1: a program that takes the mouse: still selects
+    a.cur().takes_mouse = True
+    keys(a, ("mouse", 0, sx, sy, True), ("mouse", 32, sx + 3, sy, True), ("mouse", 0, sx + 3, sy, False))
+    assert a.snap_sel
+    # T5: the palette opens over it; Escape keeps the mode; Copy selection
+    # with no selection copies the whole screen
+    keys(a, "ctrl+p")
+    assert a.palette and a.snapshot
+    keys(a, "esc")
+    assert a.snapshot
+    a.snap_sel = None
+    a.run_from_palette("selection.copy", None)
+    assert copied(a) == "\n".join(pic_text(a)) and a.snapshot
+    # any other command turns it off first
+    a.run_from_palette("bell.toggle", None)
+    assert a.snapshot is None
+    # S4: a key that would reach the session turns it off and reaches it
+    a = make()
+    at(a)
+    snap_on(a)
+    keys(a, "x")
+    assert a.snapshot is None and a.cur().input == "x"
+    # S5: a resize, switching session, the session ending
+    a = make()
+    at(a)
+    snap_on(a)
+    a.W += 3
+    frame(a)
+    assert a.snapshot is None, "resize"
+    snap_on(a)
+    a.switch(a.sessions[1].sid)
+    assert a.snapshot is None, "switch"
+    snap_on(a)
+    a.cur().kind = "final"
+    keys(a)
+    a.tick()
+    assert a.snapshot is None, "ended"
+    # T4: with every drawer hidden there is no band: a notice says so, and
+    # the picture is captured without it
+    a = make()
+    at(a)
+    keys(a, "ctrl+o")
+    snap_on(a)
+    shown = "\n".join(frame(a).text())
+    assert "Snapshot: select and right-click to copy, type to return" in shown
+    assert "Snapshot:" not in "\n".join(pic_text(a))
+    # T1: a toast that arrives waits, and shows once the mode is off
+    a = make()
+    a.toasts = []
+    at(a)
+    snap_on(a)
+    a.scene("attention")
+    step(a, 6)
+    assert a.toasts and not a.toasts[0].get("shown_at"), "waits"
+    keys(a, "x")
+    step(a, 0.2)
+    assert a.toasts[0].get("shown_at"), "shows after"
+
+
 def seltext_start(s, sh):
     from .seltext import view_start
     return view_start(s, sh)
@@ -385,6 +515,7 @@ def main():
     keys(a, ("mouse", 0, 3, sy + 1, True), ("mouse", 32, sx + 5, sy + 1, True), ("mouse", 0, sx + 5, sy + 1, False))
     assert a.sel_text is None
     selection_checks()
+    round2_checks()
     # owner, 2026-12-18: the picked colour previews on the drawer's row too
     a = make()
     keys(a, "ctrl+u", "right")

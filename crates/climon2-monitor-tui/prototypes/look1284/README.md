@@ -166,11 +166,18 @@ Escape returns); hide the bar; quit.
     rewriting a selected cell, or its lines leaving history. The wheel,
     command keys (the palette, the drawer) and output that only scrolls
     keep it, to copy later.
-  - A right-click on the session copies the selection as one OSC 52 write,
-    with the same toast as the copy command (lines and bytes, never the
-    text), and ends it. **A right-click without a selection does
-    nothing.** For keys there is **Copy selection** in the palette, with no
-    default key, available only while there is a selection.
+  - A right-click on the session copies the selection as one OSC 52 write
+    and ends it, with the copy command's notice, `Sent to your terminal's
+    clipboard`, for 3 seconds where notices go: no size, not a toast, and
+    no other cue (round 2). Over 64 KiB copies nothing and the notice reads
+    `Selection too large to copy (over 64 KiB)`. **A right-click without a
+    selection does nothing.** For keys there is **Copy selection**
+    (`selection.copy`) in the palette, with no default key, available only
+    while there is a selection; the copy command keeps its name, *Copy
+    session clipboard*.
+  - A press on the session while the small drawer has the keys gives them
+    to the session and starts a selection in the same gesture; a plain
+    click only moves the keys (round 2).
   - Drawn with the highlight's fill (`F12` `h` to compare). What is copied
     is what is shown: a concealed cell as a space, characters that draw
     nothing left out. More than 65,536 bytes is refused with a toast.
@@ -307,6 +314,38 @@ Escape returns); hide the bar; quit.
   width. Keys, clicks and the wheel work as in the drawer; `+` and `-` do
   not resize the rail. Ctrl+S hides and reopens it collapsed, as it was.
   A terminal narrower than 15 columns shows no rail.
+
+- **Snapshot mode** (2026-12-18, the owner's answers on
+  [#1298](https://github.com/jackgeek/climon2/issues/1298)): **Toggle
+  snapshot mode** (`session.snapshot`) in the palette, no default key.
+  - The **whole screen freezes** as it was: the session, the drawer, the
+    band, the frames, any toast. Every press, drag and right-click anywhere
+    on it selects on that picture: a click on a drawer row selects, it does
+    not switch. It works even while the program takes the mouse (`F12`
+    `m`). The session keeps running under it; new toasts wait and show
+    once the mode is off; the bell still rings.
+  - The screen only, no history: the wheel does nothing.
+  - Each screen row copies as one line, nothing joined; characters as
+    shown (box drawing, pills, the scroll bar), no colours. A plain drag
+    selects a run across the whole screen, Alt-drag a rectangle;
+    double- and triple-click a word and a row. The 64 KiB cap holds.
+  - A right-click **with no selection copies the whole screen**, chrome
+    and all (`Ctrl+O` first hides it); Copy selection with no selection
+    does the same. Outside the mode a right-click without a selection
+    still does nothing. A copy keeps the mode.
+  - The cue: with the band showing, its control slot reads `Snapshot`;
+    with every drawer hidden (`Ctrl+O`), turning the mode on shows the
+    notice `Snapshot: select and right-click to copy, type to return`. What
+    is copied is always the picture as captured, before any cue was drawn.
+    The session counts as not viewed while frozen.
+  - The palette opens over the frozen picture; running Copy selection or
+    Toggle snapshot mode from it keeps or toggles the mode, and any other
+    command turns the mode off first, then runs.
+  - A key that would reach the session turns the mode off, returns to live
+    and goes to the session. Switching session, a resize, the session
+    ending or losing its link turn it off too.
+  - In the prototype a notice in the mode is drawn over the frozen band,
+    after the key-mode slot, or on the bottom row when there is no band.
 
 ## Left as the prototype has it
 

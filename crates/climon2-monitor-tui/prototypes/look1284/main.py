@@ -96,6 +96,11 @@ def mouse(app, b, x, y, pressed, hits):
         return
     m = app.modal()
     min_layer = MODAL_LAYER.get(m, 0)
+    if app.snapshot and not m:
+        # T1: every press, drag and right-click anywhere selects on the
+        # frozen picture, even over a program that takes the mouse
+        seltext.snap_mouse(app, b, x, y, pressed)
+        return
     if app.drag is not None:
         if b in (32, 0) and pressed:
             app.dwidth = max(12, min(app.size()[0] - 10, x + 1))

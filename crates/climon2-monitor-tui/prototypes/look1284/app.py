@@ -29,6 +29,8 @@ COMMANDS = [
     ("clipboard.copy", "Copy session clipboard", ["ctrl+y"], "Session"),
     # owner, 2026-12-18 (#1298): the selection's copy, for keys; no default key
     ("selection.copy", "Copy selection", [], "Session"),
+    # owner, 2026-12-18 (#1298): freeze the whole screen and select on it
+    ("session.snapshot", "Toggle snapshot mode", [], "Session"),
     ("session.take_control", "Take control", ["local t"], "Session"),
     ("session.delete", "Delete session", ["ctrl+k"], "Session"),
     ("session.annotations", "Edit annotations", ["ctrl+e"], "Session"),
@@ -128,6 +130,11 @@ class App:
         # drag (still held), sig (what the cells showed when it was made)
         self.sel_text = None
         self.last_click = None     # (time, (x, y), count): double and triple clicks
+        # snapshot mode (#1298): {"pending"} until the next frame captures
+        # it, then {"pic", "shown", "at", "sid", "kind", "state", "band", "notice_x"}
+        self.snapshot = None
+        self.snap_sel = None
+        self._snap_cue = False     # drawing the picture with the band's cue
         self.clip_out = None       # an OSC 52 write for the host, once
         self.timers = []           # (at, fn)
         self.exiting = None
@@ -176,10 +183,20 @@ class App:
             fn()
         if self.notice and self.notice[1] <= t:
             self.notice = None
-        if self.toasts and self.toasts[0].get("shown_at") and t - self.toasts[0]["shown_at"] > 5:
-            self.toasts.pop(0)
-        if self.toasts and not self.toasts[0].get("shown_at"):
-            self.toasts[0]["shown_at"] = t
+        snap = self.snapshot
+        if snap and "pic" in snap:
+            # S5: the session ending or losing its link turns the mode off
+            s = self.cur()
+            lost = ("Link lost", "Disconnected")
+            if (not s or s.sid != snap["sid"] or s.kind != snap["kind"] or s.gone
+                    or (self.status(s) in lost and snap["state"] not in lost)):
+                self.snapshot_off()
+        if not self.snapshot:
+            # T1: while frozen, new toasts wait and the shown one keeps its time
+            if self.toasts and self.toasts[0].get("shown_at") and t - self.toasts[0]["shown_at"] > 5:
+                self.toasts.pop(0)
+            if self.toasts and not self.toasts[0].get("shown_at"):
+                self.toasts[0]["shown_at"] = t
         self.acknowledge()
         if self.exiting and t >= self.exiting:
             self.quit = True
@@ -202,7 +219,7 @@ class App:
 
     def viewed(self, s):
         return (s and s.sid == self.sel and self.focus == "session" and not self.modal()
-                and not self.exiting)
+                and not self.exiting and not self.snapshot)  # T4: frozen is not viewed
 
     def acknowledge(self):
         """Pending attention is acknowledged once the session is viewed, ready
@@ -260,6 +277,13 @@ class App:
     def first_run_toast(self):
         text = "Press %s for commands" % (self.keys_of("palette") or "Ctrl+P")
         self.toast("hint", [(text, "")], "magenta")
+
+    def notify(self, text):
+        """A notice: in snapshot mode drawn over the frozen picture."""
+        if self.snapshot:
+            self.notice = (text, self.now() + 3)
+        else:
+            self.say(text)
 
     def say(self, text):
         """A notice in the error slot for 3 seconds, or a toast while every drawer is hidden."""
@@ -321,6 +345,10 @@ class App:
             return ""
         if cid == "session.revert_field":
             return "" if self.ann else "Only in the annotations editor"
+        if cid == "session.snapshot":
+            return ""
+        if cid == "selection.copy" and self.snapshot:
+            return ""  # S2: with no selection it copies the whole screen
         if cid == "selection.copy":
             st = self.sel_text
             return "" if st and not st["drag"] and st["sid"] == self.sel else "No text selected"
@@ -383,6 +411,7 @@ class App:
         if cid in self.recent:
             self.recent.remove(cid)
         self.recent.insert(0, cid)
+        self.snapshot_gate(cid)
         getattr(self, "cmd_" + cid.replace(".", "_"))()
 
     def cmd_palette(self):
@@ -496,7 +525,34 @@ class App:
                    self.session_parts(t), "cyan", t.sid)
 
     def cmd_selection_copy(self):
-        seltext.copy(self)
+        if self.snapshot:
+            seltext.snap_copy(self)
+        else:
+            seltext.copy(self)
+
+    def cmd_session_snapshot(self):
+        if self.snapshot:
+            return self.snapshot_off()
+        self.sel_text = None
+        self.snap_sel = None
+        self.snapshot = {"pending": True, "at": self.now()}
+        if self.hidden_all:
+            # T4: no band to carry the cue; the picture is captured without it
+            self.notice = ("Snapshot: select and right-click to copy, type to return", self.now() + 3)
+
+    def snapshot_off(self):
+        snap = self.snapshot
+        if not snap:
+            return
+        self.snapshot = None
+        self.snap_sel = None
+        if self.toasts and self.toasts[0].get("shown_at"):
+            self.toasts[0]["shown_at"] += self.now() - snap["at"]  # the frozen toast's time resumes
+
+    def snapshot_gate(self, cid):
+        """T5: any command but these turns the mode off first."""
+        if self.snapshot and cid not in ("palette", "selection.copy", "session.snapshot"):
+            self.snapshot_off()
 
     def cmd_session_take_control(self):
         t = self.target()
@@ -661,6 +717,8 @@ class App:
         s = self.by(sid)
         if not s:
             return
+        if sid != self.sel:
+            self.snapshot_off()  # S5
         self.sel = sid
         self.prefix_pending = False
         a = self.ann
@@ -687,6 +745,8 @@ class App:
     def control_text(self, s):
         if not s:
             return ""
+        if self._snap_cue:
+            return "Snapshot"  # T4: the band's cue while frozen
         if s.kind in ("final", "down", "waiting") or s.gone:
             return ""
         if s.kind == "toolarge":
@@ -923,6 +983,7 @@ class App:
             if cid in self.recent:
                 self.recent.remove(cid)
             self.recent.insert(0, cid)
+            self.snapshot_gate(cid)
             getattr(self, "cmd_" + cid.replace(".", "_"))()
         finally:
             self.forced = None
@@ -1562,6 +1623,7 @@ class App:
     # ------------------------------------------------------------ the session
     def to_session(self, k):
         s = self.cur()
+        self.snapshot_off()  # S4: a key that would reach the session returns to live
         if not s or not s.takes_input() or s.acquiring:
             return
         self.sel_text = None  # a key that reaches the session ends a selection (#1298)
@@ -1680,6 +1742,8 @@ class App:
             return self.large_key(k)
         if m == "ann":
             return self.ann_key(k)
+        if self.snapshot:
+            self.snapshot_off()  # S4: a key past the commands returns to live
         if self.focus == "drawer" and self.drawer in ("small", "rail") and not self.hidden_all:
             return self.drawer_key(k)
         s = self.cur()

@@ -16,6 +16,11 @@ Owner's decisions of 2026-12-18 (round 1 of #1298):
   history; the wheel, command keys and output that only scrolls keep it
 - a right-click without a selection does nothing; `Copy selection` in the palette
 - drawn with the highlight's fill
+
+Round 2 and snapshot mode (owner, 2026-12-18): the copy shows the copy
+command's notice, not a toast; a press on the session while the drawer has
+the keys moves them and selects. Snapshot mode freezes the whole screen and
+selects on that picture: see the bottom of this file.
 """
 import base64
 
@@ -224,12 +229,10 @@ def copy(app):
     data = t.encode("utf-8")
     app.sel_text = None
     if len(data) > LARGEST:
-        app.toast("copy", [("Too much to copy: %d bytes; at most 65,536" % len(data), "")], "cyan", s.sid)
+        app.notify("Selection too large to copy (over 64 KiB)")
     elif data:
         app.clip_out = base64.b64encode(data).decode()
-        n = t.count("\n") + 1
-        app.toast("copy", [("Sent to your terminal's clipboard: %d line%s, %d bytes from " %
-                            (n, "" if n == 1 else "s", len(data)), "")] + app.session_parts(s), "cyan", s.sid)
+        app.notify("Sent to your terminal's clipboard")  # Q9: the copy command's notice
 
 
 def draw(ui, L):
@@ -308,8 +311,10 @@ def mouse(app, b, x, y, pressed, act, m, hits):
     if wheel or motion:
         return False
     s = app.cur()
-    in_session = (act is not None and act[0] == "session" and not m and app.focus == "session"
-                  and shows_lines(s))
+    # Q11 (owner, 2026-12-18): a press on the session while the drawer has
+    # the keys gives them to the session and starts a selection in the same
+    # gesture; a plain click only moves the keys
+    in_session = act is not None and act[0] == "session" and not m and shows_lines(s)
     if btn == 2 and pressed:
         if not in_session:
             return False
@@ -322,6 +327,7 @@ def mouse(app, b, x, y, pressed, act, m, hits):
         if in_session and s.lines and not s.takes_mouse:
             rect = next(((h[0], h[1], h[2] - h[0], h[3] - h[1]) for h in hits if h[4] == ("session",)), None)
             if rect:
+                app.focus = "session"
                 t = app.now()
                 lc = app.last_click
                 n = lc[2] % 3 + 1 if lc and (x, y) == lc[1] and t - lc[0] <= MULTI else 1
@@ -343,3 +349,131 @@ def mouse(app, b, x, y, pressed, act, m, hits):
             app.sel_text = None  # any left click ends it
         return False
     return False
+
+
+# ---------------------------------------------------------------- snapshot mode
+# owner, 2026-12-18 (#1298, T1-T5, S2, S4, S5): Toggle snapshot mode freezes
+# the whole screen as it was (session, drawer, band, frames, any toast) and
+# every press, drag and right-click anywhere selects on that picture, even
+# over a program that takes the mouse. Screen only, no history: the wheel
+# does nothing. Each screen row copies as one line, characters as shown, no
+# colours. A right-click with no selection copies the whole screen.
+
+def _grid_ch(pic, y, x):
+    if 0 <= y < len(pic) and 0 <= x < len(pic[y]):
+        ch = pic[y][x][0]
+        if ch == "" and x > 0:
+            ch = pic[y][x - 1][0]
+        return ch or " "
+    return " "
+
+
+def _grid_word(pic, y, x):
+    if not is_word(_grid_ch(pic, y, x)):
+        return (y, x), (y, x)
+    a = x
+    while a > 0 and is_word(_grid_ch(pic, y, a - 1)):
+        a -= 1
+    b = x
+    while b < len(pic[y]) - 1 and is_word(_grid_ch(pic, y, b + 1)):
+        b += 1
+    return (y, a), (y, b)
+
+
+def snap_rows(app, st):
+    pic = app.snapshot["pic"]
+    W = len(pic[0])
+    p, a0, a1 = st["p"], st["as"], st["ae"]
+    if st["unit"] == "char":
+        a, b = a0, p
+    else:
+        ps, pe = _grid_word(pic, *p) if st["unit"] == "word" else ((p[0], 0), (p[0], W - 1))
+        if p < a0:
+            a, b = ps, a1
+        elif p > a1:
+            a, b = a0, pe
+        else:
+            a, b = a0, a1
+    a, b = (a, b) if a <= b else (b, a)
+    if st["mode"] == "rect":
+        c0, c1 = sorted([a[1], b[1]] if st["unit"] != "char" else [a0[1], p[1]])
+        return [(y, c0, c1) for y in range(a[0], b[0] + 1)]
+    return [(y, a[1] if y == a[0] else 0, b[1] if y == b[0] else W - 1) for y in range(a[0], b[0] + 1)]
+
+
+def snap_text(app, rs):
+    pic = app.snapshot["pic"]
+    out = []
+    for y, c0, c1 in rs:
+        out.append("".join(ch for ch, _ in pic[y][c0:c1 + 1] if ch != "" and ch not in INVISIBLE).rstrip(" "))
+    return "\n".join(out)  # T3: each screen row one line, nothing joined
+
+
+def snap_copy(app):
+    """The selection, or with none (S2) the whole screen as captured."""
+    snap = app.snapshot
+    if not snap or "pic" not in snap:
+        return
+    pic = snap["pic"]
+    st = app.snap_sel
+    rs = snap_rows(app, st) if st and not st["drag"] else [(y, 0, len(pic[0]) - 1) for y in range(len(pic))]
+    data = snap_text(app, rs).encode("utf-8")
+    app.snap_sel = None
+    if len(data) > LARGEST:
+        app.notify("Selection too large to copy (over 64 KiB)")
+    else:
+        app.clip_out = base64.b64encode(data).decode()
+        app.notify("Sent to your terminal's clipboard")
+
+
+def snap_mouse(app, b, x, y, pressed):
+    snap = app.snapshot
+    if not snap or "pic" not in snap:
+        return
+    pic = snap["pic"]
+    H, W = len(pic), len(pic[0])
+    btn, alt, motion, wheel = b & 3, bool(b & 8), bool(b & 32), bool(b & 64)
+    if wheel:
+        return  # T2: no history in the mode
+    x, y = max(0, min(W - 1, x)), max(0, min(H - 1, y))
+    st = app.snap_sel
+    if st and st["drag"]:
+        if motion and pressed:
+            st["p"] = (y, x)
+        elif not pressed:
+            st["drag"] = False
+            if st["unit"] == "char" and st["p"] == st["as"]:
+                app.snap_sel = None
+        return
+    if motion:
+        return
+    if btn == 2 and pressed:
+        snap_copy(app)
+        return
+    if btn == 0 and pressed:
+        t = app.now()
+        lc = app.last_click
+        n = lc[2] % 3 + 1 if lc and (x, y) == lc[1] and t - lc[0] <= MULTI else 1
+        app.last_click = (t, (x, y), n)
+        unit = {1: "char", 2: "word", 3: "line"}[n]
+        st = dict(mode="rect" if alt else "run", unit=unit, drag=True, p=(y, x))
+        if unit == "word":
+            st["as"], st["ae"] = _grid_word(pic, y, x)
+        elif unit == "line":
+            st["as"], st["ae"] = (y, 0), (y, W - 1)
+        else:
+            st["as"] = st["ae"] = (y, x)
+        app.snap_sel = st
+
+
+def snap_draw(ui):
+    app, cv = ui.app, ui.cv
+    st = app.snap_sel
+    if not st:
+        return
+    fill = ui.hl_fill()
+    for y, c0, c1 in snap_rows(app, st):
+        for x in range(c0, c1 + 1):
+            if 0 <= y < cv.h and 0 <= x < cv.w:
+                cell = cv.cells[y][x]
+                cell[1] = (cell[1] + ";" + fill) if cell[1] else fill

@@ -1218,7 +1218,16 @@ def render(app):
     fw, fh = app.size()
     sub = Canvas(fw, fh) if app.fake_size else cv
     sui = Ui(app, sub) if app.fake_size else ui
-    draw(sui, app)
+    snap = app.snapshot
+    if snap and "pic" in snap and snap["size"] != (fw, fh):
+        app.snapshot_off()  # S5: a resize
+        snap = None
+    if snap and snap.get("pending"):
+        capture(app, fw, fh)
+    if app.snapshot and not app.exiting:
+        draw_snapshot(sui, app)
+    else:
+        draw(sui, app)
     if app.fake_size:
         for y in range(min(H, fh)):
             for x in range(min(W, fw)):
@@ -1233,6 +1242,63 @@ def render(app):
         menu(ui, W, H)
     proto_bar(ui, W, H, None)
     return cv, ui
+
+
+# ---------------------------------------------------------------- snapshot mode (#1298)
+def capture(app, fw, fh):
+    """Freeze the whole screen as it is now: once as it is copied, once with
+    the band's cue (T4), which is never copied."""
+    pics = []
+    for cue in (False, True):
+        app._snap_cue = cue
+        c = Canvas(fw, fh)
+        draw(Ui(app, c), app)
+        pics.append([[list(cell) for cell in row] for row in c.cells])
+    app._snap_cue = False
+    s = app.cur()
+    snap = app.snapshot
+    snap.pop("pending", None)
+    snap.update(pic=pics[0], shown=pics[1], size=(fw, fh), sid=s.sid if s else None,
+                kind=s.kind if s else None, state=app.status(s) if s else None,
+                band=layout(app)["band"], notice_x=None)
+    row = "".join(c[0] or "\0" for c in pics[1][0])
+    i = row.find("Snapshot")
+    if snap["band"] and i >= 0:
+        for word in ("Direct", "Prefixed"):
+            j = row.find(word, i)
+            if j >= 0:
+                snap["notice_x"] = j + len(word) + 2
+                break
+
+
+def draw_snapshot(ui, app):
+    """The frozen picture, the selection on it, a notice over it, and the
+    palette if open (T5). New toasts wait; the bell still rings (T1)."""
+    cv, snap = ui.cv, app.snapshot
+    W, H = snap["size"]
+    for y in range(min(H, cv.h)):
+        for x in range(min(W, cv.w)):
+            cv.cells[y][x] = list(snap["shown"][y][x])
+    seltext.snap_draw(ui)
+    if app.notice:
+        text = app.notice[0]
+        x = snap["notice_x"]
+        if x is not None and x < W - 2:
+            cv.fill(x, 0, W - x, 1)
+            cv.put(x, 0, cut(text, W - x - 1), sgr("yellow"))
+            finish_band(ui, layout(app))
+        else:
+            line = " " + cut(text, W - 2) + " "
+            cv.put(max(0, (W - width(line)) // 2), H - 1, line, sgr("default", bold=True, inverted=True))
+    if app.palette:
+        if ui.colours is not None and HOST["truecolor"]:
+            backdrop(cv, 0.5)
+        palette(ui, layout(app))
+    for t in app.toasts:
+        if not t.get("rang"):
+            t["rang"] = True
+            if app.bell:
+                app.bell_out += 1
 
 
 def draw(ui, app):
