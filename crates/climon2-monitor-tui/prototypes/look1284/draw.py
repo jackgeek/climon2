@@ -404,6 +404,12 @@ def panel(ui, x, y, w, h, title, layer=1):
     return ix, iy, iw, ih
 
 
+# The most cells a dialog takes across, however wide the host (owner,
+# 2026-12-18): the web view caps its dialogs (600 px, the sessions list
+# 900 px); these are about that at its font, widened where a table needs it
+MAX_W = {"palette": 72, "links": 92, "keys": 96, "large": 110}
+
+
 def centre_y(L, h):
     """Dialogs sit in the middle of the screen (owner, 2026-12-18), never
     over the band."""
@@ -426,12 +432,17 @@ def prule(ui, y):
         ui.cv.put(x + 1, y, "─" * (w - 2), MUTED)
 
 
-def buttons(ui, x, y, items, focus, act, layer):
+def buttons(ui, x, y, items, focus, act, layer, limit=None):
     """A row of buttons, [ Label ], from x; the focused one bold on the
     highlight. items: (label, key, kind); kind "danger" is red, "pri" bold.
-    Returns the x after the last."""
+    Too wide for `limit`: the key letters go, then the buttons that do not
+    fit. Returns the x after the last."""
     cv = ui.cv
+    if limit is not None and x + buttons_width(items) > limit:
+        items = [(l, "", k) for l, _, k in items]
     for i, (label, key, kind) in enumerate(items):
+        if limit is not None and x + width(label) + 4 + (width(key) + 1 if key else 0) > limit:
+            break
         foc = i == focus
         fill = ui.hl_fill() if foc else None
         hx = (";" + fill) if fill else ""
@@ -488,7 +499,7 @@ def large(ui, L):
     app, cv = ui.app, ui.cv
     W, H = L["W"], L["H"]
     top = L["top"]
-    lw = max(L["dw"], W * 80 // 100, min(W, 40))
+    lw = min(MAX_W["large"], max(L["dw"], W * 80 // 100, min(W, 40)))
     x, y, w, h = 0, top, min(W, lw), H - top
     ix, iy, iw, ih = panel(ui, x, y, w, h, "Sessions", layer=2)
     Lg = app.large
@@ -740,7 +751,7 @@ def palette(ui, L):
     P = app.palette
     ents = app.palette_entries()
     n = min(12, len(ents))
-    w = max(30, W * 60 // 100)
+    w = min(MAX_W["palette"], max(30, W * 60 // 100))
     w = min(w, W)
     h = n + 2 + (2 if ui.chrome else 0)
     h = min(h, H - L["top"])
@@ -795,8 +806,9 @@ def keys_screen(ui, L):
     K = app.keys
     rows = app.key_rows()
     # its size from every row, so it stays put while the search filters
-    w = min(W, max(40, W * 80 // 100))
-    h = min(len(app.key_rows(every=True)) + 7 + (1 if ui.chrome else 0), H - L["top"] - (0 if H < 10 else 1))
+    w = min(W, MAX_W["keys"], max(40, W * 80 // 100))
+    h = min(len(app.key_rows(every=True)) + 7 + (1 if ui.chrome else 0), H - L["top"] - (0 if H < 10 else 1),
+            max(12, H * 80 // 100))  # as the web view's dialogs, at most 80% of the height
     x = (W - w) // 2
     y = centre_y(L, h)
     ix, iy, iw, ih = panel(ui, x, y, w, h, "Key bindings · Legacy keys · Prefix %s" % show(A.PREFIX), layer=2)
@@ -871,7 +883,7 @@ def keys_screen(ui, L):
         text = full + ("   ⁺ Alt with an arrow: may not work on macOS unless Option sends Alt" if alt else "")
         cv.put(ix, my, cut(text, iw), "")
     items = [(l, k if app.key_hints else "", kind) for l, k, kind in app.KEY_BUTTONS]
-    buttons(ui, ix, by, items, K["btn"], "kbutton", 2)
+    buttons(ui, ix, by, items, K["btn"], "kbutton", 2, ix + iw)
     finish_panel(ui, x, y, w, h)
 
 
@@ -890,7 +902,7 @@ def links_dialog(ui, L):
     W, H = L["W"], L["H"]
     Lk = app.links
     rs = app.relay_list()
-    w = min(W, max(40, W * 80 // 100))
+    w = min(W, MAX_W["links"], max(40, W * 80 // 100))
     x = (W - w) // 2
     F = Lk["form"]
     if F:
@@ -955,7 +967,7 @@ def links_dialog(ui, L):
     # them, Space or Enter presses one; their letters still work
     prule(ui, yy)
     items = [(word, key if app.key_hints else "", kind) for _, word, key, kind in app.links_buttons()]
-    buttons(ui, ix, yy + 1, items, Lk.get("btn"), "lbutton", 2)
+    buttons(ui, ix, yy + 1, items, Lk.get("btn"), "lbutton", 2, ix + iw)
     finish_panel(ui, x, y, w, h)
 
 

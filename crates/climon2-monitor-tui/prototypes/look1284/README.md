@@ -221,6 +221,12 @@ Escape returns); hide the bar; quit.
   captures a key and Delete still removes one. The prefix and legacy-keys
   note moved into the title.
 
+- Dialogs stop growing on a wide host (2026-12-18), as the web view caps
+  its dialogs: at most 72 cells across for the palette, 92 for links, 96
+  for key bindings and 110 for the sessions list; key bindings at most 80%
+  of the height. A row of buttons too wide for its dialog loses its key
+  letters first, then the buttons that do not fit (their keys still work).
+
 ## Left as the prototype has it
 
 Not settled by the spec, E or the web view; free to change.
