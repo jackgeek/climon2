@@ -7,7 +7,8 @@
 //! and hold, and every deliberate close carries its reason (#506).
 //!
 //! The relay runs on macOS, Linux and Windows (`run.rs`). How it restarts
-//! for an upgrade is each platform's (`unix.rs`, `windows.rs`).
+//! for an upgrade is `upgrade.rs`, on shared code; what differs on each
+//! platform is in `unix.rs` and `windows.rs`.
 
 mod admit;
 mod advertise;
