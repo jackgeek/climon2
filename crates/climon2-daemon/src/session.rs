@@ -340,8 +340,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         if self.connections.len() >= MAX_CONNECTIONS {
             return Ok(());
         }
-        self.connections
-            .insert(self.next_id, Connection::new(stream)?);
+        self.connections.insert(
+            self.next_id,
+            Connection::new(stream, self.moment.monotonic)?,
+        );
         self.next_id += 1;
         Ok(())
     }
@@ -716,15 +718,17 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     }
 
     fn deadlines(&mut self, now: Instant) -> io::Result<()> {
-        self.stalled(now)?;
+        self.stalled()?;
         self.restore_deadlines(now)
     }
 
-    /// A reader that took no queued bytes for the no-progress period is lost.
-    fn stalled(&mut self, now: Instant) -> io::Result<()> {
+    /// A reader that took no queued bytes for the no-progress period, on
+    /// the turn clock, is lost.
+    fn stalled(&mut self) -> io::Result<()> {
+        let now = self.moment.monotonic;
         let stalled: Vec<_> = self
             .connections
-            .iter()
+            .iter_mut()
             .filter_map(|(id, connection)| connection.stalled(now).then_some(*id))
             .collect();
         for id in stalled {
