@@ -64,8 +64,15 @@ impl StatusItem {
 
 /// The entries `status_bar` lists, or `None` when it lists none.
 pub(super) fn read(status_bar: &Section<'_>) -> Result<Option<Vec<StatusItem>>, String> {
-    listed_items(status_bar, |entry| {
-        Width::read(entry, "width", 1, Width::Cells(1))
+    listed_items(status_bar, cells)
+}
+
+/// The `width` of the item `entry`, in cells.
+fn cells(entry: &Section<'_>) -> Result<Width, String> {
+    let width = entry.get("width").and_then(|value| Width::of(value, 1));
+    width.ok_or_else(|| {
+        let path = entry.path("width");
+        format!("{path} must be 1 to 65535 cells or \"1%\" to \"100%\"")
     })
 }
 
