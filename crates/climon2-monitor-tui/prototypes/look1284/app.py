@@ -11,34 +11,38 @@ PREFIX = "ctrl+]"
 
 # (id, name, default keys, group). "prefix x" runs after the prefix; "local x"
 # acts only inside its element (the links dialog, the annotations editor).
+# owner, 2026-12-18: one default key a command. Direct mode presses it
+# alone where a free key exists; Prefixed mode presses the prefix then the
+# same key, so the key is the same in both. A command with no free key has
+# the prefix then a key in both modes.
 COMMANDS = [
-    ("palette", "Command palette", ["ctrl+p", "prefix p"], "Monitor"),
+    ("palette", "Command palette", ["ctrl+p"], "Monitor"),
     ("mode.direct", "Direct keys mode", ["prefix 1"], "Monitor"),
     ("mode.prefixed", "Prefixed keys mode", ["prefix 2"], "Monitor"),
     ("sessions.focus", "Open sessions drawer", ["ctrl+s"], "Sessions"),
-    ("sessions.large", "Open sessions list", ["ctrl+g", "prefix g"], "Sessions"),
-    ("sessions.next", "Next session", ["alt+down", "prefix down"], "Sessions"),
-    ("sessions.previous", "Previous session", ["alt+up", "prefix up"], "Sessions"),
-    ("attention.jump", "Jump to session needing attention", ["ctrl+f", "prefix j"], "Sessions"),
+    ("sessions.large", "Open sessions list", ["ctrl+g"], "Sessions"),
+    ("sessions.next", "Next session", ["alt+down"], "Sessions"),
+    ("sessions.previous", "Previous session", ["alt+up"], "Sessions"),
+    ("attention.jump", "Jump to session needing attention", ["ctrl+f"], "Sessions"),
     ("clipboard.copy", "Copy session clipboard", ["ctrl+y"], "Session"),
     ("session.take_control", "Take control", ["local t"], "Session"),
-    ("session.delete", "Delete session", ["ctrl+k", "prefix k"], "Session"),
-    ("session.annotations", "Edit annotations", ["ctrl+e", "prefix d"], "Session"),
-    ("session.rename", "Rename session", ["ctrl+r", "prefix r"], "Session"),
-    ("session.colour", "Colour session", ["ctrl+u", "prefix c"], "Session"),
+    ("session.delete", "Delete session", ["ctrl+k"], "Session"),
+    ("session.annotations", "Edit annotations", ["ctrl+e"], "Session"),
+    ("session.rename", "Rename session", ["ctrl+r"], "Session"),
+    ("session.colour", "Colour session", ["ctrl+u"], "Session"),
     ("session.note", "Edit session note", ["prefix n"], "Session"),
     ("session.revert_field", "Revert field", ["local ctrl+r"], "Session"),
     ("session.send_prefix", "Send prefix to session", ["prefix prefix"], "Session"),
     ("session.send_key", "Send next key to session", [], "Session"),
-    ("drawers.toggle", "Hide all drawers", ["ctrl+o", "prefix h"], "Screen"),
+    ("drawers.toggle", "Hide all drawers", ["ctrl+o"], "Screen"),
     # owner, 2026-12-18: the prefix then Tab moves the keys to the sessions
     # drawer, in the TUI and the web view alike; the web view's two commands
     ("focus.next", "Focus next area", ["prefix tab"], "Screen"),
     ("focus.previous", "Focus previous area", ["prefix btab"], "Screen"),
     ("chrome.toggle", "Toggle chrome", [], "Screen"),
     ("bell.toggle", "Toggle bell", [], "Screen"),
-    ("keys.list", "Key bindings", ["ctrl+b", "prefix ?"], "Monitor"),
-    ("links.open", "Monitor links", ["ctrl+l", "prefix l"], "Links"),
+    ("keys.list", "Key bindings", ["ctrl+b"], "Monitor"),
+    ("links.open", "Monitor links", ["ctrl+l"], "Links"),
     ("links.pair", "Pair relay", ["local p"], "Links dialog"),
     ("links.edit", "Edit relay", ["local e"], "Links dialog"),
     ("links.disconnect", "Disconnect relay", ["local d"], "Links dialog"),
@@ -249,7 +253,7 @@ class App:
         return parts
 
     def first_run_toast(self):
-        text = "Press Ctrl+P for commands" if self.mode == "direct" else "Press Ctrl+5 then P for commands"
+        text = "Press %s for commands" % (self.keys_of("palette") or "Ctrl+P")
         self.toast("hint", [(text, "")], "magenta")
 
     def say(self, text):
@@ -283,7 +287,7 @@ class App:
         return None
 
     def palette_hint(self):
-        return "Ctrl+P: Commands" if self.mode == "direct" else f"{show(PREFIX)} then P: Commands"
+        return "%s: Commands" % self.keys_of("palette") if self.bindings["palette"] else ""
 
     # ------------------------------------------------------------ availability
     def unavailable(self, cid):

@@ -51,25 +51,28 @@ unreachable); nothing is saved to disk.
 
 ## Keys
 
-The monitor's own keys, with the default prefix `Ctrl+]` (shown `Ctrl+5`):
+The monitor's own keys in Direct mode, with the default prefix `Ctrl+]`
+(shown `Ctrl+5`). One default key a command: in Prefixed mode press the
+prefix, then the same key (`Ctrl+5` then `Ctrl+E`); a key given here as
+prefix then a key is the same in both modes.
 
 | Key | Does |
 |---|---|
-| `Ctrl+P`, prefix `P` | Command palette (every command, unavailable ones with their reason) |
+| `Ctrl+P` | Command palette (every command, unavailable ones with their reason) |
 | `Ctrl+S` | Opens the small sessions drawer with the keys in it; again: keys into it; again: closes it |
-| `Ctrl+G`, prefix `G`, `/` in the drawer | Sessions list (the large drawer) with its search |
-| `Alt+Down` / `Alt+Up`, prefix `Down` / `Up` | Next and previous session |
-| `Ctrl+F`, prefix `J` | Jump to the session needing attention |
+| `Ctrl+G`, `/` in the drawer | Sessions list (the large drawer) with its search |
+| `Alt+Down` / `Alt+Up` | Next and previous session |
+| `Ctrl+F` | Jump to the session needing attention |
 | `Ctrl+Y` | Copy session clipboard (a stub: a cyan toast) |
 | `T` on the placeholder | Take control |
-| `Ctrl+K`, prefix `K` | Delete session (Cancel, then Terminate and remove, or Remove) |
-| `Ctrl+E` or prefix `D`, `Ctrl+R` or prefix `R`, `Ctrl+U` or prefix `C`, prefix `N` | Annotations editor on the name, name, colour, note |
+| `Ctrl+K` | Delete session (Cancel, then Terminate and remove, or Remove) |
+| `Ctrl+E`, `Ctrl+R`, `Ctrl+U`, prefix `N` | Annotations editor on the name, name, colour, note |
 | `Ctrl+R` in the editor | Revert field (the editor's own key wins over Rename session there) |
 | prefix prefix | Send one prefix to the session |
-| `Ctrl+O`, prefix `H` | Hide all drawers |
+| `Ctrl+O` | Hide all drawers |
 | prefix `Tab`, prefix `Shift+Tab` | Keys to the sessions drawer (opening it); from the drawer, back to the session |
-| `Ctrl+B`, prefix `?` | Key bindings (typing searches; Enter captures a key, Delete removes one; Reset and Reset all are buttons) |
-| `Ctrl+L`, prefix `L` | Links dialog (`P` pair, `E` edit, `D` disconnect, `R` reconnect, `Delete` forget) |
+| `Ctrl+B` | Key bindings (typing searches; Enter captures a key, Delete removes one; Reset and Reset all are buttons) |
+| `Ctrl+L` | Links dialog (`P` pair, `E` edit, `D` disconnect, `R` reconnect, `Delete` forget) |
 | prefix `1`, `2` | Direct and Prefixed key modes |
 | prefix `X` | Exit (the exit screen, then quits) |
 
@@ -241,11 +244,23 @@ Escape returns); hide the bar; quit.
   Edit annotations, `Ctrl+O` Hide all drawers, `Ctrl+F` Jump to session
   needing attention, `Ctrl+L` Monitor links, `Ctrl+B` Key bindings,
   `Ctrl+K` Delete session, `Ctrl+R` Rename session, `Ctrl+U` Colour
-  session. Their prefix keys stay. `Ctrl+H` cannot be one: a terminal sends
+  session. `Ctrl+H` cannot be one: a terminal sends
   it as Backspace. Note and Exit keep the prefix alone, as no free key is
   left. Each takes its key from the session's program in Direct mode; the
   prefix then the key still sends it through. Inside the annotations editor
   `Ctrl+R` stays Revert field.
+
+- One default key a command (2026-12-18), in the TUI and the web view
+  alike: Direct mode presses it alone where a free key exists, and
+  Prefixed mode presses the prefix then the same key, so the same key works
+  in both and is the one to remember. The second defaults (prefix `P`, `G`,
+  `Down`, `Up`, `J`, `K`, `D`, `R`, `C`, `H`, `?`, `L`) are gone. A command
+  with no free key has the prefix then a key in both modes: `1`, `2`, `N`,
+  `X`, `Tab`, `Shift+Tab` and the prefix itself. The band's hint follows:
+  `Ctrl+5 then Ctrl+P: Commands` in Prefixed mode, which a narrower host
+  drops sooner than the old `Ctrl+5 then P: Commands`. Next and previous
+  session now have only `Alt+Down` and `Alt+Up`, which macOS sends only
+  when Option is set to send Alt; there they are reachable from the palette.
 
 ## Left as the prototype has it
 

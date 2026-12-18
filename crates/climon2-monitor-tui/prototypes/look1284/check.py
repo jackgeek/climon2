@@ -68,7 +68,7 @@ SCENARIOS = {
     "drawer-close": ["ctrl+s", "ctrl+s"],
     "drawer-reopen": ["ctrl+s", "ctrl+s", "ctrl+s"],
     "prefix-tab": [P, "tab"],
-    "ann-left": [P, "d", ("mouse", 0, 40, 8, True), ("mouse", 0, 40, 8, False), "l", "s"],
+    "ann-left": ["ctrl+e", ("mouse", 0, 40, 8, True), ("mouse", 0, 40, 8, False), "l", "s"],
     "drawer-pages": ["ctrl+s", "pgdn", "end", "home", "+", "+", "-"],
     "large": ["ctrl+g"],
     "large-search": ["ctrl+g", "r", "u", "n"],
@@ -80,25 +80,25 @@ SCENARIOS = {
     "palette-pair": ["ctrl+p", "p", "a", "i", "r", "enter"],
     "palette-edit": ["ctrl+p", "e", "d", "i", "t", " ", "r", "enter"],
     "palette-run-note": ["ctrl+p", "n", "o", "t", "e", "enter"],
-    "palette-prefixed": [P, "2", "ctrl+p", P, "p"],
-    "keys": [P, "?"],
-    "keys-capture": [P, "?", "down", "down", "enter", "f5", "ctrl+]", "ctrl+b"],
-    "keys-resetall": [P, "?", "tab", "tab", "tab", "tab", " "],
-    "keys-search": [P, "?", "n", "o", "t", "e"],
-    "keys-search-none": [P, "?", "z", "z", "z"],
-    "links": [P, "l"],
-    "links-pair": [P, "l", "p", "l", "a", "b", ".", "l", "a", "n", "tab", "1", "2", "3", "4", "5", "6", "7", "8", "enter"],
-    "links-edit": [P, "l", "down", "e"],
-    "links-forget": [P, "l", "delete"],
-    "links-palette": [P, "l", "ctrl+p", "d", "i", "s"],
-    "ann": [P, "d"],
-    "ann-type": [P, "d", "end", "-", "v", "2", "tab", "right", "down", "tab", "x"],
-    "ann-colour": [P, "c", "left", "left", "down"],
+    "palette-prefixed": [P, "2", "ctrl+p", "ctrl+p"],
+    "keys": ["ctrl+b"],
+    "keys-capture": ["ctrl+b", "down", "down", "enter", "f5", "ctrl+]", "ctrl+b"],
+    "keys-resetall": ["ctrl+b", "tab", "tab", "tab", "tab", " "],
+    "keys-search": ["ctrl+b", "n", "o", "t", "e"],
+    "keys-search-none": ["ctrl+b", "z", "z", "z"],
+    "links": ["ctrl+l"],
+    "links-pair": ["ctrl+l", "p", "l", "a", "b", ".", "l", "a", "n", "tab", "1", "2", "3", "4", "5", "6", "7", "8", "enter"],
+    "links-edit": ["ctrl+l", "down", "e"],
+    "links-forget": ["ctrl+l", "delete"],
+    "links-palette": ["ctrl+l", "ctrl+p", "d", "i", "s"],
+    "ann": ["ctrl+e"],
+    "ann-type": ["ctrl+e", "end", "-", "v", "2", "tab", "right", "down", "tab", "x"],
+    "ann-colour": ["ctrl+u", "left", "left", "down"],
     "ann-note": [P, "n", "enter", "S", "e", "e", " ", "S", "a", "m"],
     "ann-revert": [P, "n", "x", "y", "ctrl+r"],
-    "ann-ro": ["alt+down", "alt+down", "alt+down", "alt+down", "alt+down", P, "d"],
-    "delete": [P, "k"],
-    "delete-confirm": [P, "k", "tab", "enter"],
+    "ann-ro": ["alt+down", "alt+down", "alt+down", "alt+down", "alt+down", "ctrl+e"],
+    "delete": ["ctrl+k"],
+    "delete-confirm": ["ctrl+k", "tab", "enter"],
     "next": ["alt+down", "alt+down"],
     "dash": ["alt+down", "alt+down", "alt+down"],
     "logs": ["alt+down", "alt+down", "alt+down", "alt+down"],
@@ -109,8 +109,8 @@ SCENARIOS = {
     "shell": ["alt+down", "l", "s", "enter", "e", "c", "h", "o", " ", "h", "i"],
     "prefix-twice": ["alt+down", P, P],
     "prefix-ctrl": ["alt+down", P, "ctrl+s"],
-    "jump-none": [P, "j"],
-    "hide-all": [P, "h"],
+    "jump-none": ["ctrl+f"],
+    "hide-all": ["ctrl+o"],
     "copy": ["ctrl+y"],
     "exit": [P, "x"],
     "menu": ["f12"],
@@ -158,11 +158,11 @@ def main():
                 frame(a)
                 a.scene(sc)
                 frame(a)
-                keys(a, "ctrl+s", "down", "enter", P, "d", "tab", "esc", P, "j", wait=2.0)
+                keys(a, "ctrl+s", "down", "enter", "ctrl+e", "tab", "esc", "ctrl+f", wait=2.0)
                 n += 1
     # the editor with every scene while open, and the save failure path
     a = make()
-    keys(a, P, "d", "x")
+    keys(a, "ctrl+e", "x")
     a.scene("savefail")
     keys(a, "tab", "esc", "esc")
     assert a.ann is None, "second Escape discards"
@@ -174,11 +174,11 @@ def main():
     # delete runs to removal and the selection falls back
     a = make()
     first = a.sel
-    keys(a, P, "k", "tab", "enter", wait=3.0)
+    keys(a, "ctrl+k", "tab", "enter", wait=3.0)
     assert a.by(first) is None and a.sel is not None
     # pairing a relay ends in the naming form
     a = make()
-    keys(a, P, "l", "p", *list("lab.lan"), "tab", *list("1234-5678"), "enter", wait=2.0)
+    keys(a, "ctrl+l", "p", *list("lab.lan"), "tab", *list("1234-5678"), "enter", wait=2.0)
     assert a.links["form"] and a.links["form"]["kind"] == "name", a.links["form"]
     # the prefix twice sends one prefix
     a = make()
@@ -195,7 +195,7 @@ def main():
     assert a.sel == a.sessions[1].sid, "click on the second row"
     # the palette over the links dialog runs a relay command on its relay
     a = make()
-    keys(a, P, "l", "down", "ctrl+p", *list("disconnect"), "enter")
+    keys(a, "ctrl+l", "down", "ctrl+p", *list("disconnect"), "enter")
     assert a.relays["laptop"].state == "Disconnected", a.relays["laptop"].state
     # the attention jump selects the session and dismisses its toast
     a = make()
@@ -203,7 +203,7 @@ def main():
     a.scene("attention")
     frame(a)
     target = [s for s in a.sessions if a.status(s) == "Needs attention" and s.sid != a.sel]
-    keys(a, P, "j")
+    keys(a, "ctrl+f")
     assert a.sel in [t.sid for t in target] or a.status(a.cur()) == "Needs attention"
     assert not any(t.get("sid") == a.sel for t in a.toasts)
     # dragging the drawer's border changes its width
@@ -232,7 +232,7 @@ def main():
     assert a.bell_out == 1, a.bell_out
     # the colour picker: Left/Right wrap within a row, Up/Down to the bright form
     a = make()
-    keys(a, P, "c")
+    keys(a, "ctrl+u")
     assert a.ann["colour"] == "cyan"
     keys(a, "right", "right", "right")
     assert a.ann["colour"] == "black", a.ann["colour"]
@@ -274,7 +274,7 @@ def main():
     assert a.sel_text is None
     # owner, 2026-12-18: the picked colour previews on the drawer's row too
     a = make()
-    keys(a, P, "c", "right")
+    keys(a, "ctrl+u", "right")
     picked = a.ann["colour"]
     cv = frame(a)
     from .term import FG
@@ -291,14 +291,14 @@ def main():
     assert abs(top - (len(t) - 1 - bottom)) <= 1, (top, bottom)
     # the confirmation's buttons: Tab focuses, Space presses
     a = make()
-    keys(a, P, "k", "tab", " ")
+    keys(a, "ctrl+k", "tab", " ")
     assert a.confirm is None and a.sessions[0].pending == "Terminating", a.sessions[0].pending
     a = make()
-    keys(a, P, "k", " ")
+    keys(a, "ctrl+k", " ")
     assert a.confirm is None and not a.sessions[0].pending
     # the links dialog's buttons: Tab reaches them, Enter presses Pair
     a = make()
-    keys(a, P, "l", "tab", "enter")
+    keys(a, "ctrl+l", "tab", "enter")
     assert a.links["form"] and a.links["form"]["kind"] == "pair"
     # in the form, Tab walks past the fields to Cancel, Space presses it
     keys(a, "tab", "tab", " ")
@@ -321,7 +321,7 @@ def main():
     keys(a, P, "tab")
     assert a.focus == "session"
     a = make()
-    keys(a, P, "h", P, "tab")
+    keys(a, "ctrl+o", P, "tab")
     assert not a.hidden_all and a.drawer == "small" and a.focus == "drawer"
     a = make()
     keys(a, "ctrl+s", "ctrl+s")
@@ -334,7 +334,7 @@ def main():
     # owner, 2026-12-18: a click in the session leaves the editor open and
     # gives the keys back; typing then reaches the session
     a = make()
-    keys(a, P, "d", "end", "!")
+    keys(a, "ctrl+e", "end", "!")
     sx, sy, sw, sh = next((h[0], h[1], h[2] - h[0], h[3] - h[1]) for h in a._hits if h[4] == ("session",))
     keys(a, ("mouse", 0, sx + 5, sy + 1, True), ("mouse", 0, sx + 5, sy + 1, False), "l", "s")
     assert a.ann and not a.ann["active"] and a.modal() is None, a.ann
@@ -359,7 +359,7 @@ def main():
     assert a.area() == "ann"
     # a field that cannot be saved keeps the keys
     a = make()
-    keys(a, P, "d", "x")
+    keys(a, "ctrl+e", "x")
     a.save_fails = True
     keys(a, ("mouse", 0, sx + 5, sy + 1, True))
     assert a.ann["active"] and "Could not save" in a.ann["msg"], a.ann["msg"]
@@ -377,12 +377,12 @@ def main():
     keys(a, ("mouse", 65, box[0] + 2, box[1], True))
     assert a.large["hi"] == a.large_rows()[1].sid and first == a.large_rows()[0].sid
     a = make()
-    keys(a, P, "?")
+    keys(a, "ctrl+b")
     was = a.key_sel()
     keys(a, ("mouse", 65, a.W // 2, 8, True))
     assert a.key_sel() != was
     a = make()
-    keys(a, P, "l")
+    keys(a, "ctrl+l")
     keys(a, ("mouse", 65, a.W // 2, 12, True))
     assert a.links["hi"] == 1, a.links["hi"]
     # owner, 2026-12-18: a click outside a dialog closes it; inside it does not
@@ -394,16 +394,16 @@ def main():
     keys(a, ("mouse", 0, 2, a.H - 3, True))
     assert a.palette is None and a.sel == a.sessions[0].sid, "the click only closes"
     a = make()
-    keys(a, P, "k", ("mouse", 0, 1, 1, True))
+    keys(a, "ctrl+k", ("mouse", 0, 1, 1, True))
     assert a.confirm is None and not a.sessions[0].pending, "outside a confirmation: Cancel"
     a = make()
     keys(a, "ctrl+g", ("mouse", 0, a.W - 3, 10, True))
     assert a.large is None
     a = make()
-    keys(a, P, "l", "p", ("mouse", 0, 1, a.H - 2, True))
+    keys(a, "ctrl+l", "p", ("mouse", 0, 1, a.H - 2, True))
     assert a.links and a.links["form"], "a form does not close"
     a = make()
-    keys(a, P, "?", ("mouse", 0, 1, a.H - 2, True))
+    keys(a, "ctrl+b", ("mouse", 0, 1, a.H - 2, True))
     assert a.keys is None
     # behind a dialog every cell is darkened, as the web view's backdrop
     a = make()
@@ -425,7 +425,7 @@ def main():
     # owner, 2026-12-18: Key bindings searches as the palette does; a heading
     # shows only over a group with a command left; Reset all is a button
     a = make()
-    keys(a, P, "?", "r", "e", "l", "a", "y")
+    keys(a, "ctrl+b", "r", "e", "l", "a", "y")
     heads = [h for h, c in a.key_rows() if h]
     assert heads == ["Links dialog"], heads
     assert a.key_sel() == "links.reconnect" and a.bindings["links.reconnect"] == ["local r"], "typing searches, never resets"
@@ -434,14 +434,14 @@ def main():
     keys(a, "z", "z", "z", "enter", "delete")
     assert a.key_sel() is None and not a.keys["capture"]
     a = make()
-    keys(a, P, "?", "delete")
-    assert a.bindings["palette"] == ["ctrl+p"], a.bindings["palette"]
+    keys(a, "ctrl+b", "delete")
+    assert a.bindings["palette"] == [], a.bindings["palette"]
     keys(a, "tab", "tab", "tab", " ")
-    assert a.bindings["palette"] == ["ctrl+p", "prefix p"], "Reset"
+    assert a.bindings["palette"] == ["ctrl+p"], "Reset"
     keys(a, "tab", " ")
     assert a.confirm and a.confirm["kind"] == "resetall"
     a = make()
-    keys(a, P, "?", "tab", "tab", "tab", "tab", "tab", " ")
+    keys(a, "ctrl+b", "tab", "tab", "tab", "tab", "tab", " ")
     assert a.keys is None, "Close"
     # owner, 2026-12-18: a relay command chosen in the palette while the links
     # dialog is closed opens it; Pair goes on to its form
@@ -486,6 +486,16 @@ def main():
     assert a.ann is None and a.cur().input.endswith("^E"), "Prefixed mode: the session's"
     keys(a, P, "ctrl+e")
     assert a.ann, "Prefixed mode: prefix then Ctrl+E"
+    # owner, 2026-12-18: one default key a command; Prefixed mode presses the
+    # prefix then the same key
+    from .app import COMMANDS
+    assert all(len(c[2]) <= 1 for c in COMMANDS), [c[0] for c in COMMANDS if len(c[2]) > 1]
+    a = make()
+    assert a.keys_of("session.annotations") == "Ctrl+E"
+    keys(a, P, "2")
+    assert a.keys_of("session.annotations") == "Ctrl+5 then Ctrl+E"
+    keys(a, P, "alt+down")
+    assert a.sel == a.sessions[1].sid, "Prefixed: prefix then Alt+Down"
     print("ok: %d screens rendered and driven" % n)
 
 
