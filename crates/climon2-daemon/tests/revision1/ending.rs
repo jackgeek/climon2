@@ -3,7 +3,7 @@
 //! Kill in its harder cases, PTY write failure and job-control cleanup.
 use super::{
     advance, assert_closed, assert_final_then_closed, assert_killed, clocked, clocked_with,
-    command_final, committed_kill, counter, exited, hold,
+    command_final, committed_kill, counter, exited, exited_unreaped, fixture_pid, hold,
     interactive::{Attached, geometry, ready_attachment},
     kill, message, monitor, open, peer, raw_frame, release_at, request, signalled, status,
     status::Watcher,
@@ -231,7 +231,12 @@ fn sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen() {
 /// command's exit and before the daemon read the command's last output. The
 /// client has not confirmed Ready: it still receives that output, once, then
 /// the Command final. The session goes on, attached, until its Ready, and
-/// only then ends, with no hang-up.
+/// only then ends, with no hang-up. Linux only: Linux keeps a closed
+/// terminal's unread output readable, while the macOS kernel discards it
+/// when the command's last close of its terminal finds no reader within
+/// 0.6 s, so on macOS no output is left to read after the exit of a command
+/// whose daemon was held (see `command_final_follows_the_commands_last_output`).
+#[cfg(target_os = "linux")]
 #[test]
 fn sigterm_after_the_exit_leaves_an_attached_client_the_last_output() {
     let mut session = clocked("early-after-restore");
@@ -260,12 +265,9 @@ fn sigterm(session: &Session) {
 }
 
 /// Waits until the command fixture exited, though the daemon has not reaped
-/// it yet.
+/// it yet: the daemon's next look finds the exit, not a running command.
 fn fixture_exited(session: &Session) {
-    let pid = fixture_pid(session);
-    give_up::wait_for("the fixture's exit", || {
-        process::start_time(pid).unwrap().is_none().then_some(())
-    });
+    exited_unreaped(fixture_pid(session));
 }
 
 /// Waits until the session's socket is gone, while no hello finds it
@@ -472,12 +474,6 @@ fn every_unexpected_departure_hangs_up_then_kills_after_the_real_grace() {
                 .contains("untrusted secret")
         );
     }
-}
-
-/// The command fixture's process ID, which it records as it starts.
-fn fixture_pid(session: &Session) -> u32 {
-    let pid = fs::read_to_string(session.directory.path().join("fixture-pid")).unwrap();
-    pid.parse().unwrap()
 }
 
 /// COM-03 (Contract, Kill cases).
