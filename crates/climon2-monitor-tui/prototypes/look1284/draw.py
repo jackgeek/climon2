@@ -794,57 +794,84 @@ def keys_screen(ui, L):
     W, H = L["W"], L["H"]
     K = app.keys
     rows = app.key_rows()
+    # its size from every row, so it stays put while the search filters
     w = min(W, max(40, W * 80 // 100))
-    h = min(len(rows) + 6 + (1 if ui.chrome else 0), H - L["top"] - (0 if H < 10 else 1))
+    h = min(len(app.key_rows(every=True)) + 7 + (1 if ui.chrome else 0), H - L["top"] - (0 if H < 10 else 1))
     x = (W - w) // 2
     y = centre_y(L, h)
-    ix, iy, iw, ih = panel(ui, x, y, w, h, "Key bindings", layer=2)
-    cv.put(ix, iy, "Legacy keys    Prefix: %s" % show(A.PREFIX), "")
+    ix, iy, iw, ih = panel(ui, x, y, w, h, "Key bindings · Legacy keys · Prefix %s" % show(A.PREFIX), layer=2)
+    # the search, as the palette's (owner, 2026-12-18)
+    searching = K["btn"] is None and not K["capture"]
+    if K["q"]:
+        field(cv, ix, iy, iw, K["q"], K["cur"], searching)
+    else:
+        cv.put(ix, iy, "[ ", BOLD if searching else MUTED)
+        if searching:
+            cv.put(ix + 2, iy, " ", REV)
+        placeholder(cv, ix + 3, iy, "Type to search commands")
+        cv.put(ix + iw - 2, iy, " ]", BOLD if searching else MUTED)
+    if searching:
+        ui.keep = (ix, iy, iw, 1)
+    prule(ui, iy + 1)
     c1 = max(width(app.name_of(c[0])) for c in A.COMMANDS) + 2
     src = 9
     c2 = (iw - 1 - c1 - src) // 2
     c3 = iw - 1 - c1 - src - c2
-    cv.put(ix, iy + 1, "Command".ljust(c1) + "Direct".ljust(c2) + "Prefixed".ljust(c3) + "Source", BOLD)
-    list_y, list_h = iy + 2, ih - 3
+    cv.put(ix, iy + 2, "Command".ljust(c1) + "Direct".ljust(c2) + "Prefixed".ljust(c3) + "Source", BOLD)
+    list_y, list_h = iy + 3, ih - 5
     sel = app.key_sel()
-    flat = [i for i, r in enumerate(rows) if r[1] == sel][0]
+    flat = next((i for i, r in enumerate(rows) if r[1] == sel), 0)
     sc = K["scroll"]
     if flat < sc:
         sc = max(0, flat - 1)
     if flat >= sc + list_h:
         sc = flat - list_h + 1
+    sc = max(0, min(sc, max(0, len(rows) - list_h)))
     K["scroll"] = sc
     lw = iw - 1
+    # headings brighter than the rows (owner, 2026-12-18): bold bright
+    # white on a band between the tint and the highlight
+    band = bg_sgr(mix(HOST["fg"], HOST["bg"], 0.15)) if ui.colours and HOST["truecolor"] else None
+    head_st = sgr("bright-white", bold=True) + ((";" + band) if band else ";4")
     for k, (head, cid) in enumerate(rows[sc:sc + list_h]):
         yy = list_y + k
         if head:
-            cv.put(ix, yy, head, BOLD)
+            cv.put(ix, yy, " " * lw if band else "", head_st)
+            cv.put(ix, yy, head, head_st)
             continue
         hl = cid == sel
         fill = ui.hl_fill() if hl else None
+        hx = (";" + fill) if fill else ""
         if fill:
             cv.put(ix, yy, " " * lw, fill)
         d = ", ".join(spell_mode(app, b, "direct") for b in app.bindings[cid][:2]) or "-"
         p = ", ".join(spell_mode(app, b, "prefixed") for b in app.bindings[cid][:2]) or "-"
         mark = " ⁺" if any(b in ("alt+down", "alt+up") for b in app.bindings[cid]) else ""
-        line = app.name_of(cid).ljust(c1) + cut(d + mark, c2 - 1).ljust(c2) + cut(p, c3 - 1).ljust(c3) + app.source(cid)
-        cv.put(ix, yy, cut(line, lw), fill or "")
-    scrollbar(cv, ix + iw - 1, list_y, list_h, len(rows), list_h, sc)
+        idx = app.key_match(cid)
+        for i, ch in enumerate(app.name_of(cid)):
+            cv.put(ix + i, yy, ch, (sgr("yellow", bold=True) + hx) if i in idx else (fill or ""))
+        rest = cut(d + mark, c2 - 1).ljust(c2) + cut(p, c3 - 1).ljust(c3) + app.source(cid)
+        cv.put(ix + c1, yy, cut(rest, lw - c1), fill or "")
+    if not rows:
+        placeholder(cv, ix, list_y, "No command matches")
+    scrollbar(cv, ix + iw if ui.chrome else ix + iw - 1, list_y, list_h, len(rows), list_h, sc)
     by = iy + ih - 1
+    my = by - 1
     if K["capture"]:
         text = "Press the new key for %s · Esc cancels" % app.name_of(sel)
         if K["msg"]:
             text = K["msg"] + " · press another key"
-        cv.put(ix, by, cut(text, iw), sgr("yellow", bold=True))
-        ui.keep = (ix, by, iw, 1)
+        cv.put(ix, my, cut(text, iw), sgr("yellow", bold=True))
+        ui.keep = (ix, my, iw, 1)
     elif K["msg"]:
-        cv.put(ix, by, cut(K["msg"], iw), sgr("yellow"))
-    else:
+        cv.put(ix, my, cut(K["msg"], iw), sgr("yellow"))
+    elif sel:
         alt = any(b.startswith("alt+") for b in app.bindings[sel])
-        text = ("⁺ Alt with an arrow: may not work on macOS unless Option sends Alt   " if alt else "") + \
-            "Enter: change   Delete: remove   R: reset   Shift+R: reset all"
-        full = ", ".join(app.spell(b) for b in app.bindings[sel])
-        cv.put(ix, by, cut(full + "   " + text if full else text, iw), "")
+        full = ", ".join(app.spell(b) for b in app.bindings[sel]) or "No key"
+        text = full + ("   ⁺ Alt with an arrow: may not work on macOS unless Option sends Alt" if alt else "")
+        cv.put(ix, my, cut(text, iw), "")
+    items = [(l, k if app.key_hints else "", kind) for l, k, kind in app.KEY_BUTTONS]
+    buttons(ui, ix, by, items, K["btn"], "kbutton", 2)
     finish_panel(ui, x, y, w, h)
 
 

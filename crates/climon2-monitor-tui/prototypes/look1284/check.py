@@ -81,7 +81,9 @@ SCENARIOS = {
     "palette-prefixed": [P, "2", "ctrl+p", P, "p"],
     "keys": [P, "?"],
     "keys-capture": [P, "?", "down", "down", "enter", "f5", "ctrl+]", "ctrl+b"],
-    "keys-resetall": [P, "?", "R"],
+    "keys-resetall": [P, "?", "tab", "tab", "tab", "tab", " "],
+    "keys-search": [P, "?", "n", "o", "t", "e"],
+    "keys-search-none": [P, "?", "z", "z", "z"],
     "links": [P, "l"],
     "links-pair": [P, "l", "p", "l", "a", "b", ".", "l", "a", "n", "tab", "1", "2", "3", "4", "5", "6", "7", "8", "enter"],
     "links-edit": [P, "l", "down", "e"],
@@ -418,6 +420,27 @@ def main():
     keys(a, "ctrl+p")
     fg, bg, _ = resolve(frame(a).cells[12][a.W - 3][1])
     assert bg == HOST["bg"]
+    # owner, 2026-12-18: Key bindings searches as the palette does; a heading
+    # shows only over a group with a command left; Reset all is a button
+    a = make()
+    keys(a, P, "?", "r", "e", "l", "a", "y")
+    heads = [h for h, c in a.key_rows() if h]
+    assert heads == ["Links dialog"], heads
+    assert a.key_sel() == "links.reconnect" and a.bindings["links.reconnect"] == ["local r"], "typing searches, never resets"
+    keys(a, "backspace", "backspace", "backspace", "backspace", "backspace")
+    assert len([h for h, c in a.key_rows() if h]) == 6
+    keys(a, "z", "z", "z", "enter", "delete")
+    assert a.key_sel() is None and not a.keys["capture"]
+    a = make()
+    keys(a, P, "?", "delete")
+    assert a.bindings["palette"] == ["ctrl+p"], a.bindings["palette"]
+    keys(a, "tab", "tab", "tab", " ")
+    assert a.bindings["palette"] == ["ctrl+p", "prefix p"], "Reset"
+    keys(a, "tab", " ")
+    assert a.confirm and a.confirm["kind"] == "resetall"
+    a = make()
+    keys(a, P, "?", "tab", "tab", "tab", "tab", "tab", " ")
+    assert a.keys is None, "Close"
     print("ok: %d screens rendered and driven" % n)
 
 

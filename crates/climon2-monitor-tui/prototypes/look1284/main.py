@@ -187,6 +187,9 @@ def mouse(app, b, x, y, pressed, hits):
     elif kind == "lbutton":
         app.links["btn"] = act[1]
         app.press_links_button(act[1])
+    elif kind == "kbutton":
+        app.keys["btn"] = act[1]
+        app.press_keys_button(act[1])
     elif kind == "fbutton":
         F = app.links["form"]
         if not F["busy"]:

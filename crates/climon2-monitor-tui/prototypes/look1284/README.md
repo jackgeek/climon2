@@ -68,7 +68,7 @@ The monitor's own keys, with the default prefix `Ctrl+]` (shown `Ctrl+5`):
 | prefix prefix | Send one prefix to the session |
 | prefix `H` | Hide all drawers |
 | prefix `Tab`, prefix `Shift+Tab` | Keys to the sessions drawer (opening it); from the drawer, back to the session |
-| prefix `?` | Key bindings (Enter captures a key, Delete removes one, `R` resets, `Shift+R` resets all) |
+| prefix `?` | Key bindings (typing searches; Enter captures a key, Delete removes one; Reset and Reset all are buttons) |
 | prefix `L` | Links dialog (`P` pair, `E` edit, `D` disconnect, `R` reconnect, `Delete` forget) |
 | prefix `1`, `2` | Direct and Prefixed key modes |
 | prefix `X` | Exit (the exit screen, then quits) |
@@ -208,6 +208,18 @@ Escape returns); hide the bar; quit.
   darkens the first again. Only where the host told its colours and takes
   24-bit colour; otherwise nothing is darkened. Toasts stay on top, not
   darkened.
+
+- Key bindings searches as the palette does (2026-12-18), in the TUI and
+  the web view alike: a field at the top takes what is typed, the commands
+  are filtered with the palette's matcher (the letters in order, the
+  matched ones in bold yellow, the best match first within its group), and
+  a group's heading shows only while a command is left under it. Headings
+  are bright: bold bright white on a band between the tint and the
+  highlight (bold, underlined, with no 24-bit colour). Since letters now
+  search, `R` and `Shift+R` are buttons: `[ Change ] [ Remove ] [ Reset ]
+  [ Reset all ] [ Close ]` under the list, which Tab reaches; Enter still
+  captures a key and Delete still removes one. The prefix and legacy-keys
+  note moved into the title.
 
 ## Left as the prototype has it
 

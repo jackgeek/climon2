@@ -556,7 +556,7 @@ class App:
     def cmd_keys_list(self):
         if self.modal():
             return
-        self.keys = dict(hi=0, scroll=0, capture=False, msg="")
+        self.keys = dict(hi=0, scroll=0, capture=False, msg="", q="", cur=0, btn=None)
 
     def cmd_links_open(self):
         if self.modal():
@@ -1103,21 +1103,72 @@ class App:
             a["note_cur"] += len(clean)
 
     # ------------------------------------------------------------ key bindings screen
-    def key_rows(self):
-        """(heading or None, cid) in groups."""
+    def key_rows(self, every=False):
+        """(heading or None, cid) in groups, filtered by the search as the
+        palette filters (owner, 2026-12-18): a heading shows only over a
+        group with a command left under it; within a group the best match
+        comes first, as in the palette."""
+        q = "" if every or not self.keys else self.keys["q"]
         out = []
         groups = []
         for c in COMMANDS:
             if c[3] not in groups:
                 groups.append(c[3])
         for g in groups:
-            out.append((g, None))
-            out += [(None, c[0]) for c in COMMANDS if c[3] == g]
+            hits = []
+            for n, c in enumerate(COMMANDS):
+                if c[3] != g:
+                    continue
+                idx = subseq_match(q, self.name_of(c[0])) if q else []
+                if idx is not None:
+                    hits.append((-score(idx) if q else 0, n, c[0]))
+            if hits:
+                out.append((g, None))
+                out += [(None, cid) for _, _, cid in sorted(hits)]
         return out
+
+    def key_match(self, cid):
+        q = self.keys["q"] if self.keys else ""
+        return subseq_match(q, self.name_of(cid)) or [] if q else []
 
     def key_sel(self):
         rows = [r for r in self.key_rows() if r[1]]
+        if not rows:
+            return None
         return rows[max(0, min(len(rows) - 1, self.keys["hi"]))][1]
+
+    KEY_BUTTONS = [("Change", "Enter", ""), ("Remove", "Del", ""), ("Reset", "", ""),
+                   ("Reset all", "", "danger"), ("Close", "Esc", "")]
+
+    def press_keys_button(self, i):
+        K = self.keys
+        cid = self.key_sel()
+        word = self.KEY_BUTTONS[i][0]
+        if word == "Close":
+            self.keys = None
+        elif word == "Reset all":
+            def reset():
+                self.bindings = {c[0]: list(c[2]) for c in COMMANDS}
+            self.confirm = dict(kind="resetall", title="Reset every key?",
+                                body=["Every command gets its default keys back."],
+                                buttons=["Cancel", "Reset all"], focus=0, on_yes=reset)
+        elif not cid:
+            return
+        elif word == "Change":
+            K["capture"] = True
+            K["msg"] = ""
+        elif word == "Remove":
+            if self.bindings[cid]:
+                self.bindings[cid].pop()
+        elif word == "Reset":
+            self.bindings[cid] = list(CMD[cid][2])
+
+    def keys_type(self, text):
+        K = self.keys
+        K["q"] = K["q"][:K["cur"]] + text + K["q"][K["cur"]:]
+        K["cur"] += len(text)
+        K["hi"] = 0
+        K["msg"] = ""
 
     def keys_key(self, k):
         K = self.keys
@@ -1160,28 +1211,48 @@ class App:
             K["capture"] = False
             K["msg"] = "May not work on macOS unless Option sends Alt" if k.startswith("alt+") and len(k) == 5 else ""
             return
+        # owner, 2026-12-18: typing searches, as in the palette; Reset and
+        # Reset all are buttons, which Tab reaches
+        nb = len(self.KEY_BUTTONS)
+        b = K["btn"]
+        if k == "tab":
+            K["btn"] = 0 if b is None else (b + 1 if b + 1 < nb else None)
+            return
+        if k == "btab":
+            K["btn"] = nb - 1 if b is None else (b - 1 if b > 0 else None)
+            return
+        if b is not None and k in ("left", "right"):
+            K["btn"] = max(0, min(nb - 1, b + (1 if k == "right" else -1)))
+            return
+        if b is not None and k in ("enter", " "):
+            return self.press_keys_button(b)
         move = {"up": -1, "down": 1, "pgup": -10, "pgdn": 10}
         if k in move:
             K["hi"] = max(0, min(n - 1, K["hi"] + move[k]))
             K["msg"] = ""
         elif k == "enter":
-            K["capture"] = True
-            K["msg"] = ""
+            self.press_keys_button(0)
         elif k == "delete":
-            cid = self.key_sel()
-            if self.bindings[cid]:
-                self.bindings[cid].pop()
-        elif k == "r":
-            cid = self.key_sel()
-            self.bindings[cid] = list(CMD[cid][2])
-        elif k == "R":
-            def reset():
-                self.bindings = {c[0]: list(c[2]) for c in COMMANDS}
-            self.confirm = dict(kind="resetall", title="Reset every key?",
-                                body=["Every command gets its default keys back."],
-                                buttons=["Cancel", "Reset all"], focus=0, on_yes=reset)
+            self.press_keys_button(1)
         elif k == "esc":
             self.keys = None
+        elif k == "left":
+            K["cur"] = max(0, K["cur"] - 1)
+        elif k == "right":
+            K["cur"] = min(len(K["q"]), K["cur"] + 1)
+        elif k == "home":
+            K["cur"] = 0
+        elif k == "end":
+            K["cur"] = len(K["q"])
+        elif k == "backspace":
+            if K["cur"] > 0:
+                K["q"] = K["q"][:K["cur"] - 1] + K["q"][K["cur"]:]
+                K["cur"] -= 1
+                K["hi"] = 0
+        elif len(k) == 1:
+            if b is not None:
+                K["btn"] = None  # typing goes back to the search
+            self.keys_type(k)
 
     def source(self, cid):
         return "default" if self.bindings[cid] == list(CMD[cid][2]) else "saved"
@@ -1489,6 +1560,8 @@ class App:
             return self.palette_type(text.replace("\n", " "))
         if m == "large":
             return self.large_type(text.replace("\n", " "))
+        if m == "keys" and not self.keys["capture"]:
+            return self.keys_type(text.replace("\n", " "))
         if m:
             return
         if self.focus == "drawer":
