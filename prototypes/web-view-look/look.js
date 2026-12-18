@@ -127,8 +127,12 @@ function bytes(k,m){
   if(k in SPECIAL){const v=SPECIAL[k];if(v.length==1&&v<' '||v=='\x7f')return (m.Alt?E:'')+v;
     const mod=1+(m.Shift?1:0)+(m.Alt?2:0)+(m.Ctrl?4:0);if(v.endsWith('~'))return E+'['+v.slice(0,-1)+(mod>1?';'+mod:'')+'~';return E+'['+(mod>1?'1;'+mod:'')+v}
   let c=k;if(m.Ctrl)c=String.fromCharCode(k.toUpperCase().charCodeAt(0)&31);return (m.Alt?E:'')+c}
-const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.large','Alt+Down':'sessions.next','Alt+Up':'sessions.previous','Ctrl+Y':'clipboard.copy'};
-const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',H:'drawers.toggle','?':'keys.list',L:'links.open',Tab:'focus.next','Shift+Tab':'focus.previous'};
+// owner, 2026-12-18, for the TUI and the web view alike: every free default Ctrl key gives a command its own Direct key
+// (Ctrl+B, E, F, K, L, O, R, U; Ctrl+H is Backspace in a terminal and cannot be one). Note and Exit keep the prefix alone.
+const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.large','Alt+Down':'sessions.next','Alt+Up':'sessions.previous','Ctrl+Y':'clipboard.copy',
+  'Ctrl+E':'session.annotations','Ctrl+O':'drawers.toggle','Ctrl+F':'attention.jump','Ctrl+L':'links.open','Ctrl+B':'keys.list','Ctrl+K':'session.delete',
+  'Ctrl+R':'session.rename','Ctrl+U':'session.colour'};
+const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',R:'session.rename',C:'session.colour',N:'session.note',H:'drawers.toggle','?':'keys.list',L:'links.open',Tab:'focus.next','Shift+Tab':'focus.previous'};
 const keyId=(k,m)=>(m.Ctrl?'Ctrl+':'')+(m.Alt?'Alt+':'')+(k.length==1?k.toUpperCase():k);
 // PROTOTYPE: ?prefix=<key> tries another prefix (client.escape_prefix): Ctrl+A to Ctrl+Z, Ctrl+[, Ctrl+\, Ctrl+], Ctrl+^, Ctrl+_ or
 // Ctrl+Space. The monitor shows Ctrl+] as Ctrl+5, Ctrl+^ as Ctrl+6 and Ctrl+_ as Ctrl+7 (keys.md, "Showing the prefix"); the key
@@ -224,7 +228,7 @@ const CMDS=[
  ['palette','Command palette'],['mode.direct','Direct keys mode'],['mode.prefixed','Prefixed keys mode'],
  ['sessions.focus','Open sessions drawer'],['sessions.large','Open sessions list'],['sessions.next','Next session'],['sessions.previous','Previous session'],
  ['attention.jump','Jump to session needing attention'],['clipboard.copy','Copy session clipboard'],
- ['session.take_control','Take control'],['session.delete','Delete session'],['session.annotations','Edit annotations'],
+ ['session.take_control','Take control'],['session.delete','Delete session'],['session.annotations','Edit annotations'],['session.rename','Rename session'],['session.colour','Colour session'],['session.note','Edit session note'],
  ['drawers.toggle','Hide all drawers'],['chrome.toggle','Toggle chrome'],['bell.toggle','Toggle bell'],['keys.list','Key bindings'],
  ['links.open','Monitor links'],['links.pair','Pair relay'],['links.edit','Edit relay'],['links.disconnect','Disconnect relay'],['links.reconnect','Reconnect relay'],['links.forget','Forget relay'],
  ['exit','Exit the monitor'],
@@ -233,7 +237,7 @@ const CMDS=[
  ['web.settings','Settings (web view)'],['web.browsers','Paired browsers (web view)'],['web.pair','Pair a browser (web view)'],['web.notifications','Notifications (web view)'],['web.passkey','Add a passkey (web view)'],['web.forget','Forget this browser (web view)'],
 ];
 const cmdName=id=>(CMDS.find(c=>c[0]==id)||[])[1];
-const OFFLINE_OK=['focus.next','focus.previous','palette','keys.list','web.composer','web.font+','web.font-','session.annotations','drawers.toggle','web.settings','web.browsers','web.notifications'];
+const OFFLINE_OK=['focus.next','focus.previous','palette','keys.list','web.composer','web.font+','web.font-','session.annotations','session.rename','session.colour','session.note','drawers.toggle','web.settings','web.browsers','web.notifications'];
 function unavailable(id){const s=cur();
   if(id=='chrome.toggle')return 'A web view has no chrome to switch';
   if(id=='exit')return 'A web view cannot stop the web monitor';
@@ -257,6 +261,7 @@ function run(id){
    case 'session.take_control':cur().ctl=true;break;
    case 'session.delete':{const s=cur();return confirmBox('Delete session?',`${labelHtml(s)}<div class="sub">Terminates the program and removes the session.</div>`,'Delete',()=>{S.splice(S.indexOf(s),1);st.sel=Math.min(st.sel,S.length-1);show()})}
    case 'session.annotations':return openAnn(st.sel);
+   case 'session.rename':return openAnn(st.sel,'name');case 'session.colour':return openAnn(st.sel,'colour');case 'session.note':return openAnn(st.sel,'note');
    case 'drawers.toggle':st.hidden=!st.hidden;break;
    case 'bell.toggle':st.bell=!st.bell;toast({html:st.bell?'Bell on':'Bell off'});break;
    case 'keys.list':return openOv('keys');
@@ -395,7 +400,8 @@ function annForm(i){const s=S[i];
      <div class="fld"><div class="cap"><label>Name</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><input data-ann="name" data-i="${i}" maxlength="64" value="${esc(s.name)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div></div>
      <div class="fld"><div class="cap"><label>Colour</label><span>${cname(s.colour)}</span></div><div class="f swt">${COLOURS.map(c=>`<button data-act="ann.colour" data-c="${c}" data-i="${i}" tabindex="${c==s.colour?0:-1}" title="${cname(c)}" class="${c==s.colour?'on':''} ${c?'':'no'} ${c=='black'?'blk':''}" style="background:${c?`var(--${c})`:'transparent'}">${c?'':ic('none',16)}</button>`).join('')}</div></div></div>
      <div class="fld note"><div class="cap"><label>Note</label><button class="rev" data-act="ann.revert" tabindex="-1">Revert</button></div><div class="f"><textarea data-ann="note" data-i="${i}" autocomplete="off" spellcheck="false">${esc(st.annDraft&&st.annDraft.i==i&&st.annDraft.note!=null?st.annDraft.note:s.note)}</textarea></div><div class="mline">${esc(st.annMsg)}</div></div></div>`}
-function openAnn(i){st.annMsg='';st.annAuto=false;if(isWide()){st.ann={i};drawDrawer();render();const f=drawer.querySelector('input');if(f)f.focus()}else openOv('ann',{i})}
+function openAnn(i,field){st.annMsg='';st.annAuto=false;if(isWide()){st.ann={i};drawDrawer();render();
+  const f=field=='colour'?drawer.querySelector('.swt .on')||drawer.querySelector('.swt button'):field=='note'?drawer.querySelector('textarea'):drawer.querySelector('input');if(f)f.focus()}else openOv('ann',{i})}
 function drawDrawer(){if(!st.ann){drawer.className='';drawer.innerHTML='';return}const s=S[st.ann.i];drawer.className='open';drawer.style.setProperty('--sc',colVar(s.colour));
   drawer.innerHTML=`<div class="grip" title="Drag to change the height"></div><div class="annh"><span class="dim">annotations</span><span style="color:${labVar(s.colour)};font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${labelHtml(s)}</span><button class="x" data-act="ann.close" title="Close (Esc)">${ic('dismiss',16)}</button></div>${annForm(st.ann.i)}`}
 function closeDrawer(){st.ann=null;st.annAuto=false;drawDrawer();render()}
