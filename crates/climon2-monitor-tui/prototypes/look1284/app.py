@@ -105,7 +105,7 @@ class App:
         self.collapsed = False     # ≪ pressed: the drawer shows as the rail when open
         self.focus = "session"     # session | drawer
         self.hi = None             # small drawer's highlighted row (sid)
-        self.dwidth = 27
+        self.saved_width = None    # #1306: small_width, saved once the user drags or presses + or -
         self.dscroll = 0
         self.hidden_all = False
         self.large = None          # {from, q, cur, hi, scroll}
@@ -769,6 +769,19 @@ class App:
         """Lines a session takes in the drawer: three and a rule, or a
         block and a gap while collapsed."""
         return 4 if self.shown_drawer() in ("small", None) else 2
+
+    @property
+    def dwidth(self):
+        """#1306 (owner, 2026-12-18): the default is 15% of the host, at
+        least 30 cells; the user may then make it narrower or wider by
+        dragging or with + and -, and that width is saved in cells."""
+        if self.saved_width is not None:
+            return self.saved_width
+        return max(self.size()[0] * 15 // 100, 30)
+
+    @dwidth.setter
+    def dwidth(self, v):
+        self.saved_width = v
 
     def shown_drawer(self):
         """#1306: the form the sessions drawer is drawn in on this host:

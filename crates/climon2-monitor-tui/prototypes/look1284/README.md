@@ -388,8 +388,8 @@ saved form back.
 - `F12` `w`, **a narrow host**. A: today's rule, the drawer keeps its width
   up to the host less 10 cells, squeezing the session. B: the drawer shows
   collapsed while the session would get under 40 cells beside it. C (the
-  default here): the same under 60 cells, so a 27-cell drawer collapses
-  under 87 columns, about where the web view drops its sidebar (700 px).
+  default here): the same under 60 cells, so a 30-cell drawer collapses
+  under 90 columns, about where the web view drops its sidebar (700 px).
   The collapsed form's band shows `c2`, not `≫`: there is nothing to
   restore until the host is wider. `+` and `-` do nothing while it shows.
 - `F12` `r`, **a short host**: under 14 rows, where fewer than three
@@ -400,6 +400,13 @@ saved form back.
   first or last row (`▼ 5 more` where it fits), red and bold when one of
   them needs attention.
 - No collapsed drawer under 15 columns, as before.
+
+**The owner chose (2026-12-18):** the small drawer's default width is 15%
+of the host, at least 30 cells; dragging its edge or `+` and `-` can still
+make it narrower (or wider), and that width is saved in cells. On a narrow
+host C: collapsed while the session would get under 60 cells. On a short
+host B: one-line rows. The header keeps the spec's rule: the hint drops
+first.
 
 ## Left as the prototype has it
 

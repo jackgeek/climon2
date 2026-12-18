@@ -451,8 +451,9 @@ def main():
     # dragging the drawer's border changes its width
     a = make()
     frame(a)
-    keys(a, ("mouse", 0, 26, 10, True), ("mouse", 32, 33, 10, True), ("mouse", 0, 33, 10, False))
-    assert a.dwidth == 34, a.dwidth
+    assert a.dwidth == 30, a.dwidth  # 15% of 117, at least 30 (#1306)
+    keys(a, ("mouse", 0, 29, 10, True), ("mouse", 32, 21, 10, True), ("mouse", 0, 21, 10, False))
+    assert a.dwidth == 22, a.dwidth  # the user may go under 30
     # the wheel over the drawer scrolls without moving the highlight
     a = make()
     keys(a, "ctrl+s")
