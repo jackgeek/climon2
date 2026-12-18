@@ -286,13 +286,13 @@ fn draw_row(
         buffer.set_style(across, Style::new().reversed());
     }
     buffer.set_line(row.x, row.y, line, row.width);
-    let Some(style) = state else {
+    // A row with a state is a table row: its cells before the label, then
+    // the label ([`table_row`]).
+    let (Some(style), [before, label, ..]) = (state, line.spans.as_slice()) else {
         return;
     };
-    let before = line.spans.first().map_or(0, Span::width);
-    let label = line.spans.get(1).map_or(0, Span::width);
-    let x = row.x.saturating_add(cells(before));
-    let area = Rect::new(x, row.y, cells(label), 1).intersection(row);
+    let x = row.x.saturating_add(cells(before.width()));
+    let area = Rect::new(x, row.y, cells(label.width()), 1).intersection(row);
     crate::theme::restyle(buffer, area, style);
 }
 
@@ -639,4 +639,56 @@ fn boxed(forgetting: &Forgetting, area: Rect, buffer: &mut Buffer) -> Rect {
 
 fn length(cells: usize) -> Constraint {
     Constraint::Length(u16::try_from(cells).unwrap_or(u16::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::*;
+    use ratatui::style::Color;
+    use unicode_width::UnicodeWidthStr;
+
+    /// LNK-02 (pure supplement): a dialog too short for any relay's row
+    /// beside its heading, detail strip and key bar still shows the
+    /// highlighted relay's row.
+    #[test]
+    fn lnk_02_a_dialog_too_short_for_the_table_shows_the_highlighted_row() {
+        let (lines, reversed) = rendered(&opened(), &relays(), 100, 9);
+        assert!(reversed.contains("buildbox"), "{lines:#?}");
+        assert!(
+            lines.iter().any(|line| line.contains("buildbox")),
+            "{lines:#?}"
+        );
+    }
+
+    /// STA-09 (pure supplement, #848): in a dialog whose NAME column is
+    /// narrower than a state, the state is shown whole, every cell of it in
+    /// its state's colour.
+    #[test]
+    fn sta_09_a_narrow_name_column_leaves_the_state_whole() {
+        let listed = relays();
+        let (buffer, _) = painted(&opened(), &listed, 70, 20);
+        let (lines, _) = drawn(&buffer);
+        let y = lines.iter().position(|line| line.contains("pi ")).unwrap();
+        let x = lines[y]
+            .find("Pair again")
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        let x = u16::try_from(lines[y][..x].width()).unwrap();
+        let y = u16::try_from(y).unwrap();
+        let colours: Vec<_> = (x..x + 10).map(|x| buffer[(x, y)].fg).collect();
+        assert_eq!(colours, [Color::DarkGray; 10]);
+    }
+
+    /// LNK-04 (pure supplement): a form's field in a dialog with one cell
+    /// of room still takes the terminal's cursor there, and one with none
+    /// draws without it.
+    #[test]
+    fn lnk_04_a_field_one_cell_wide_still_takes_the_cursor() {
+        let mut dialog = opened();
+        dialog.pair(None);
+        let (buffer, drawn) = painted(&dialog, &[], 7, 20);
+        let cursor = drawn.cursor.unwrap_or_else(|| panic!("{buffer:?}"));
+        assert_eq!(cursor.column, 3, "the one cell of room");
+        let (_, drawn) = painted(&dialog, &[], 6, 20);
+        assert!(drawn.cursor.is_none());
+    }
 }

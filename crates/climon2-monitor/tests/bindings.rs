@@ -394,6 +394,20 @@ fn key_09_a_replaced_key_leaves_the_command_that_had_it() {
     assert_eq!(exit.len(), 2, "{exit:?}");
 }
 
+/// KEY-09: binding a key that no other command holds leaves every other
+/// entry in the file byte for byte, one in the same scope included.
+#[test]
+fn key_09_a_free_key_leaves_the_other_entries_as_written() {
+    let home = home();
+    home.write("version = 1\n[bindings]\nexit = 'Ctrl+O'\n");
+    let mut bindings = home.load();
+    bindings.bind(command("palette"), key("Ctrl+K")).unwrap();
+    assert_eq!(
+        home.text(),
+        "version = 1\n[bindings]\nexit = 'Ctrl+O'\npalette = [\"Ctrl+P\", \"Ctrl+K\"]\n"
+    );
+}
+
 /// KEY-09: the prefix, unbindable keys, `Ctrl+Alt` with a letter,
 /// `Alt+Shift+O`, take control's key and keys outside the vocabulary are
 /// refused with their reasons; `Alt` keys are marked; on a legacy host a
@@ -467,6 +481,7 @@ fn key_08_keys_that_may_not_work_everywhere_are_marked() {
         ("Alt+Shift+X", &[Mark::Alt]),
         ("Ctrl+P", &[]),
         ("Alt+Down", &[]),
+        ("Ctrl+Up", &[]),
         ("Ctrl+5", &[]),
         ("Q", &[]),
     ] {

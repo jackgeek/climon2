@@ -1932,6 +1932,12 @@ pub(crate) mod tests {
         streams.hear(vec![open(1, 0x0f)], advertised, &mut link);
         streams.hear(vec![open(2, 2)], other("2.6.0"), &mut link);
         streams.hear(vec![open(3, 3)], other("2.5.0"), &mut link);
+        // Stream 3's refusal goes out before stream 4 opens: served in the
+        // same step, it would say there was something to send whatever
+        // stream 4's refusal said.
+        served(&mut streams, &mut link, |streams, link| {
+            streams.idle() && has(link, 3)
+        });
         script(
             4,
             Script {
