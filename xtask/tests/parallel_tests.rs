@@ -396,6 +396,10 @@ fn b_hangs() {
     let notes = env::var("FIXTURE_NOTES").unwrap();
     let orphan = format!("sleep 1000 & echo $! > {notes}/orphan");
     assert!(Command::new("sh").args(["-c", &orphan]).status().unwrap().success());
+    // Its environment is empty, as macOS shows a protected system program's: it is known
+    // only by the program's output, which it holds open.
+    let cleared = format!("env -i sleep 1000 & echo $! > {notes}/cleared");
+    assert!(Command::new("sh").args(["-c", &cleared]).status().unwrap().success());
     // Known only as this program's child: its environment is empty.
     let child = Command::new("sleep").arg("1000").env_clear().spawn().unwrap();
     fs::write(format!("{notes}/child"), child.id().to_string()).unwrap();
@@ -415,6 +419,10 @@ fn e_waits() {}
 /// program that passes it is ended with everything it started, a process whose own starter
 /// has ended included; what it wrote is printed, and it is named with the tests that had
 /// started and not ended, and no test still to start. The other programs run on.
+///
+/// #1257: on the MacBook, with System Integrity Protection on, macOS hid the environment
+/// of the orphan `sleep`, a protected system program, so the run left it alive. An orphan
+/// with no environment is ended too, as it holds the program's output.
 #[test]
 fn a_program_past_the_limit_is_ended_with_what_it_started_and_names_its_unfinished_tests() {
     let workspace = Workspace::new();
@@ -440,7 +448,7 @@ fn a_program_past_the_limit_is_ended_with_what_it_started_and_names_its_unfinish
     ] {
         assert!(text.contains(said), "{said}: {text}");
     }
-    for started in ["child", "orphan"] {
+    for started in ["child", "orphan", "cleared"] {
         let pid = fs::read_to_string(workspace.notes().join(started)).unwrap();
         let gone = || {
             let mut asked = Command::new("kill");
