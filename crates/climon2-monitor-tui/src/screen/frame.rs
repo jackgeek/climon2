@@ -794,6 +794,29 @@ pub(super) mod tests {
         assert!(!local.contains(": web"), "{local}");
     }
 
+    /// TST-04 (pure supplement): a frame too narrow for the shown toast
+    /// hands it back to the queue; a frame with no toast hands nothing back.
+    #[test]
+    fn tst_04_only_a_toast_with_no_room_goes_back_to_the_queue() {
+        let mut toasts = Toasts::new(climon2_monitor::toast::Timings {
+            border: std::time::Duration::ZERO,
+            hold: std::time::Duration::from_secs(5),
+            fade: std::time::Duration::ZERO,
+        });
+        let news = climon2_monitor::News::Final { succeeded: false };
+        toasts.announce(&id(), news, "web".to_owned(), false);
+        let now = instant();
+        toasts.advance(now, |_| true);
+        let mut screen = Screen::new(TerminalSize { cols: 8, rows: 12 }, &keymap("t"), true);
+        let closed = crate::drawer::SessionsDrawer::new(false, Width::Percent(20));
+        let colours = crate::theme::Colours::new(None);
+        let shown = (&model(8, 9, b""), &closed, &[][..]);
+        framed_toasting(&mut screen, shown, now, (&colours, None), &toasts);
+        assert!(screen.unplaced());
+        framed_in(&mut screen, shown, now, (&colours, None));
+        assert!(!screen.unplaced());
+    }
+
     pub(in crate::screen) fn text(buffer: &Buffer, row: u16) -> String {
         (0..buffer.area.width)
             .map(|x| buffer[(x, row)].symbol())
