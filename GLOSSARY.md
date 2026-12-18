@@ -515,7 +515,7 @@ _Avoid_: Internal error code, failure code
 ## Configuration
 
 **Setting**:
-One named value climon2 reads from `config.toml`, identified by its full path, such as `scrollback.max_rows`. A theme style, the status bar's item list and the key bindings map are each one setting.
+One named value climon2 reads from `config.toml`, identified by its full path, such as `scrollback.max_rows`. A theme style and the status bar's item list are each one setting.
 _Avoid_: Option, config key, field
 
 **Config registry**:

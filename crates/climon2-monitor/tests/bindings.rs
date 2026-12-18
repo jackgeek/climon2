@@ -5,7 +5,6 @@
 //! "Key bindings screen").
 use climon2_core::{
     commands,
-    config::tui::KeySettings,
     keys::{ControlKey, TakeControlKey},
     layout::{HomeLayout, KEYBINDINGS},
 };
@@ -54,26 +53,15 @@ impl Home {
         fs::read_to_string(self.layout.keybindings()).unwrap()
     }
 
-    /// The bindings with the prefix `prefix` and `settings`.
-    fn load_with(
-        &self,
-        prefix: &str,
-        settings: &[(&'static str, &[&str])],
-    ) -> (Bindings, Option<String>) {
-        let settings = KeySettings {
-            bindings: settings
-                .iter()
-                .map(|(id, keys)| (*id, keys.iter().map(|text| key(text)).collect()))
-                .collect(),
-            ..KeySettings::default()
-        };
+    /// The bindings with the prefix `prefix`.
+    fn load_with(&self, prefix: &str) -> (Bindings, Option<String>) {
         let prefix = ControlKey::from_name(prefix).unwrap();
         let take = TakeControlKey::from_name("t").unwrap();
-        Bindings::load(opened(&self.layout), prefix, take, &settings)
+        Bindings::load(opened(&self.layout), prefix, take)
     }
 
     fn load(&self) -> Bindings {
-        let (bindings, problem) = self.load_with("Ctrl+]", &[]);
+        let (bindings, problem) = self.load_with("Ctrl+]");
         assert_eq!(problem, None);
         bindings
     }
@@ -94,13 +82,12 @@ fn keys(texts: &[&str], source: Source) -> (Vec<String>, Source) {
 }
 
 /// SET-04 and SET-08: a missing file saves nothing; a saved entry gives
-/// its command exactly its keys, taking them from a setting and a
-/// default; `[]` means none; a single key string is a one-key list;
+/// its command exactly its keys, taking them from a default; `[]` means none; a single key string is a one-key list;
 /// unknown commands and fields are ignored.
 #[test]
-fn saved_entries_replace_the_settings_and_the_defaults() {
+fn saved_entries_replace_the_defaults() {
     let home = home();
-    let (bindings, problem) = home.load_with("Ctrl+]", &[]);
+    let (bindings, problem) = home.load_with("Ctrl+]");
     assert_eq!(problem, None);
     assert_eq!(
         shown(&bindings, "palette"),
@@ -111,7 +98,7 @@ fn saved_entries_replace_the_settings_and_the_defaults() {
         "version = 3\nlater = true\n[bindings]\n\"clipboard.copy\" = [\"ctrl+g\"]\n\
          \"session.delete\" = []\n\"exit\" = [\"Ctrl+O\", \"q\"]\n\"some.later\" = [\"Ctrl+U\"]\n",
     );
-    let (bindings, problem) = home.load_with("Ctrl+]", &[("exit", &["Ctrl+O"])]);
+    let (bindings, problem) = home.load_with("Ctrl+]");
     assert_eq!(problem, None);
     assert_eq!(
         shown(&bindings, "clipboard.copy"),
@@ -128,7 +115,7 @@ fn saved_entries_replace_the_settings_and_the_defaults() {
     );
     // A single key string is a list of that one key.
     home.write("version = 1\n[bindings]\n\"links.open\" = \"Ctrl+L\"\n");
-    let (bindings, problem) = home.load_with("Ctrl+]", &[]);
+    let (bindings, problem) = home.load_with("Ctrl+]");
     assert_eq!(problem, None);
     assert_eq!(
         shown(&bindings, "links.open"),
@@ -141,8 +128,8 @@ fn saved_entries_replace_the_settings_and_the_defaults() {
     );
 }
 
-/// SET-08: each bad entry falls back, its command keeping its keys from
-/// the settings or defaults, with one notice naming the first problem; a
+/// SET-08: each bad entry falls back, its command keeping its default
+/// keys, with one notice naming the first problem; a
 /// saved key that is the prefix is dropped from its entry.
 #[test]
 fn set08_bad_entries_fall_back_with_one_notice() {
@@ -179,7 +166,7 @@ fn set08_bad_entries_fall_back_with_one_notice() {
         ),
     ] {
         home.write(&format!("version = 1\n[bindings]\n{entry}\n"));
-        let (bindings, notice) = home.load_with("Ctrl+]", &[("palette", &["Ctrl+B"])]);
+        let (bindings, notice) = home.load_with("Ctrl+]");
         assert_eq!(
             notice,
             Some(format!("Saved key bindings: {problem}")),
@@ -192,7 +179,7 @@ fn set08_bad_entries_fall_back_with_one_notice() {
         );
         assert_eq!(
             shown(&bindings, "palette"),
-            keys(&["Ctrl+B"], Source::Settings)
+            keys(&["Ctrl+P", "P"], Source::Default)
         );
         assert_eq!(
             shown(&bindings, "session.take_control"),
@@ -204,7 +191,7 @@ fn set08_bad_entries_fall_back_with_one_notice() {
     home.write(
         "version = 1\n[bindings]\n\"links.disconnect\" = [\"D\"]\n\"session.note\" = [\"d\"]\n",
     );
-    let (bindings, notice) = home.load_with("Ctrl+]", &[]);
+    let (bindings, notice) = home.load_with("Ctrl+]");
     assert_eq!(notice, None);
     assert_eq!(
         shown(&bindings, "session.note"),
@@ -215,7 +202,7 @@ fn set08_bad_entries_fall_back_with_one_notice() {
         keys(&[], Source::Default)
     );
     home.write("version = 1\n[bindings]\n\"exit\" = [\"Ctrl+B\", \"Q\"]\n");
-    let (bindings, notice) = home.load_with("Ctrl+B", &[]);
+    let (bindings, notice) = home.load_with("Ctrl+B");
     assert_eq!(notice, None);
     assert_eq!(shown(&bindings, "exit"), keys(&["Q"], Source::Saved));
 }
@@ -235,7 +222,7 @@ fn set08_a_broken_file_counts_as_missing() {
         ),
     ] {
         home.write(text);
-        let (bindings, notice) = home.load_with("Ctrl+]", &[]);
+        let (bindings, notice) = home.load_with("Ctrl+]");
         let notice = notice.unwrap();
         assert!(
             notice.starts_with(&format!("Saved key bindings: {problem}")),
@@ -252,7 +239,7 @@ fn set08_a_broken_file_counts_as_missing() {
 fn set08_a_file_without_bindings_changes_no_key() {
     let home = home();
     home.write("version = 1\nlater = \"kept\"\n");
-    let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+    let (mut bindings, notice) = home.load_with("Ctrl+]");
     assert_eq!(notice, None);
     assert_eq!(shown(&bindings, "exit"), keys(&["X"], Source::Default));
     bindings.bind(command("exit"), key("Q")).unwrap();
@@ -385,10 +372,9 @@ fn key_09_a_replaced_key_leaves_the_command_that_had_it() {
         "version = 1\n\n[bindings]\npalette = [\"Ctrl+P\", \"Ctrl+O\"]\nexit = [\"X\", \"Ctrl+U\"]\n"
     );
     let gone = HomeLayout::at(&home.layout.root().join("gone")).unwrap();
-    let settings = KeySettings::default();
     let prefix = ControlKey::from_name("Ctrl+]").unwrap();
     let take = TakeControlKey::from_name("t").unwrap();
-    let (mut unwritable, _) = Bindings::load(opened(&gone), prefix, take, &settings);
+    let (mut unwritable, _) = Bindings::load(opened(&gone), prefix, take);
     assert!(unwritable.bind(command("exit"), key("Ctrl+U")).is_err());
     let exit = unwritable.keymap().keys(command("exit"));
     assert_eq!(exit.len(), 2, "{exit:?}");
@@ -585,7 +571,7 @@ fn set07_a_later_releases_file_survives_a_write_byte_for_byte() {
         for (text, wanted) in later([EXIT, COPY, ""]).iter().zip(later(after)) {
             let home = home();
             home.write(text);
-            let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+            let (mut bindings, notice) = home.load_with("Ctrl+]");
             assert_eq!(
                 notice.as_deref(),
                 Some(
@@ -619,7 +605,7 @@ fn set08_a_reset_removes_an_ignored_entry() {
         for (text, wanted) in later([EXIT, COPY, ""]).iter().zip(later(after)) {
             let home = home();
             home.write(text);
-            let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+            let (mut bindings, notice) = home.load_with("Ctrl+]");
             assert!(notice.is_some());
             reset(&mut bindings).unwrap();
             assert_eq!(home.text(), wanted);
@@ -633,7 +619,7 @@ fn set08_a_reset_removes_an_ignored_entry() {
         "version = 1\n[bindings]\n\"session.take_control\" = \"U\"\nexit = \"Q\"\n\
          palette = \"Q\"\n",
     );
-    let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+    let (mut bindings, notice) = home.load_with("Ctrl+]");
     assert!(notice.is_some());
     bindings.reset(command("session.take_control")).unwrap();
     bindings.reset(command("exit")).unwrap();
@@ -694,7 +680,7 @@ fn set08_a_file_that_counts_as_missing_is_kept_as_a_backup() {
     for bytes in broken {
         fs::write(home.layout.keybindings(), bytes).unwrap();
         let backups = beside(&home);
-        let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+        let (mut bindings, notice) = home.load_with("Ctrl+]");
         assert!(notice.is_some());
         assert_eq!(beside(&home), backups);
         bindings.bind(command("exit"), key("Ctrl+U")).unwrap();
@@ -720,7 +706,7 @@ fn set08_a_file_that_cannot_be_read_is_never_replaced() {
     let Some(unreadable) = make_unreadable(&home.layout.keybindings()) else {
         return;
     };
-    let (mut bindings, notice) = home.load_with("Ctrl+]", &[]);
+    let (mut bindings, notice) = home.load_with("Ctrl+]");
     let notice = notice.unwrap();
     assert!(
         notice.starts_with("Saved key bindings: cannot read keybindings.toml: ")
@@ -806,7 +792,7 @@ fn set07_entries_written_another_way_are_still_changed() {
     ] {
         let home = home();
         home.write(before);
-        let (mut bindings, _) = home.load_with("Ctrl+]", &[]);
+        let (mut bindings, _) = home.load_with("Ctrl+]");
         bindings.bind(command("exit"), key("U")).unwrap();
         assert_eq!(home.text(), after);
     }

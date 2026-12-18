@@ -122,7 +122,7 @@ running = { color = \"green\" }";
         ),
         "{theme}"
     );
-    assert!(view.ends_with("\n# \"session.delete\" = []\n"), "{view}");
+    assert!(view.ends_with("\n# mode = \"direct\"\n"), "{view}");
     let styles = view
         .matches("\n# A style is { color, bold, inverted, italic }.")
         .count();
@@ -141,13 +141,6 @@ fn settings_without_a_default_show_what_unset_does_and_an_example() {
 # item = \"label\"
 # width = \"50%\"";
     assert_eq!(block(&view, "# What the status drawer"), items);
-    let bindings = "\
-[tui.keys.bindings]
-# Keys for a command, by command ID: a key, a list of up to two keys, or [] for none.
-# Unset: Each command keeps its default keys. Example:
-# \"clipboard.copy\" = \"Ctrl+Y\"
-# \"session.delete\" = []";
-    assert_eq!(block(&view, "[tui.keys.bindings]"), bindings);
 }
 
 #[test]
@@ -159,9 +152,6 @@ item = \"status\"
 [[tui.status_bar.items]]
 item = \"label\"
 width = 30
-
-[tui.keys.bindings]
-\"clipboard.copy\" = [\"Ctrl+Y\", \"Y\"]
 ";
     let view = every(text);
     let items = "\
@@ -172,10 +162,6 @@ item = \"status\"
 item = \"label\"
 width = 30";
     assert_eq!(block(&view, "# What the status drawer"), items);
-    assert!(
-        block(&view, "[tui.keys.bindings]").ends_with("\n\"clipboard.copy\" = [\"Ctrl+Y\", \"Y\"]"),
-        "{view}"
-    );
     let none = every("tui.status_bar.items = []\n");
     let empty = block(&none, "# What the status drawer");
     assert!(empty.ends_with("\n[tui.status_bar]\nitems = []"), "{empty}");
@@ -192,8 +178,8 @@ small.width = 30
 margin = { rows = 3, columns = 4 }
 [[tui.status_bar.items]]
 item = \"status\"
-[tui.keys.bindings]
-\"clipboard.copy\" = \"Ctrl+Y\"
+[tui.keys]
+mode = \"prefixed\"
 ";
     let view = every(text);
     assert!(view.contains("\n[tui.toast]\n"), "{view}");
@@ -258,7 +244,7 @@ fn defaults_show_every_live_setting_commented_and_load_as_no_file() {
         .lines()
         .filter(|line| !line.starts_with('#') && line.contains(" = "));
     let set = set.count();
-    assert_eq!(set, registry::settings().len() - 3, "{lines}");
+    assert_eq!(set, registry::settings().len() - 2, "{lines}");
 }
 
 #[test]
@@ -572,8 +558,7 @@ fn two_settings_on_one_key_show_the_error_and_the_reads_that_refuse() {
     let text = "\
 [client]
 escape_prefix = \"Ctrl+P\"
-[tui.keys.bindings]
-palette = [\"P\", \"Ctrl+P\"]
+take_control_key = \"Ctrl+P\"
 ";
     let shown = refusal(None, text);
     assert!(
@@ -581,8 +566,8 @@ palette = [\"P\", \"Ctrl+P\"]
         "each is valid alone: {shown}"
     );
     let tail = "\n\n\
-# climon2: error: config.toml is invalid: tui.keys.bindings.palette: Ctrl+P is the prefix
-# exec and monitor refuse this file.
+# climon2: error: config.toml is invalid: client: escape_prefix and take_control_key are the same key
+# exec, attach and monitor refuse this file.
 ";
     assert!(shown.ends_with(tail), "{shown}");
     let one = refusal(Some("client"), text);

@@ -27,10 +27,6 @@ fn place(setting: &Setting) -> Place {
             header: None,
             key: path,
         },
-        Kind::KeyBindings => Place {
-            header: Some(path),
-            key: path,
-        },
         _ => {
             let dotted = DOTTED.iter().find(|table| super::within(path, Some(table)));
             let header = dotted.copied().unwrap_or_else(|| parent(path));
@@ -146,12 +142,10 @@ fn example_value(example: &str) -> Value {
 }
 
 /// The lines that write `value` for a setting with no default: one
-/// `[[...]]` table per status bar item, one line per command ID, or the one
-/// line of `key`.
+/// `[[...]]` table per status bar item, or the one line of `key`.
 fn spelled(setting: &Setting, key: &str, value: &Value) -> impl Iterator<Item = String> {
     let lines = match setting.kind {
         Kind::StatusItems => items(setting.path, value),
-        Kind::KeyBindings => entries(value),
         _ => vec![format!("{key} = {value}")],
     };
     lines.into_iter()

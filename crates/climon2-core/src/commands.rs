@@ -1,13 +1,13 @@
 //! The command ID registry (#975): one ordered list of the ID of every
 //! command the monitor has, and of every one it no longer has. An ID is
-//! what `tui.keys.bindings` in `config.toml` and the saved key bindings
-//! file, `<climon2 home>/keybindings.toml`, name a command by.
+//! what the saved key bindings file, `<climon2 home>/keybindings.toml`,
+//! names a command by.
 //!
 //! It is the config registry's shape ([`crate::config::registry`]) under
 //! the same rules (ADR 0022): an ID is never dropped, never renamed and
 //! never given to another command. A command climon2 no longer has moves
-//! to [`retired`], and the readers of both files ignore its entries like
-//! those of a command they do not know. `tests/command_registry.rs` holds
+//! to [`retired`], and the file's reader ignores its entries like
+//! those of a command it does not know. `tests/command_registry.rs` holds
 //! this list to its own past.
 //!
 //! What a command is called, what it does and its default keys, which are

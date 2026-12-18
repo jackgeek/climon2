@@ -99,7 +99,7 @@ struct Entry {
     id: &'static str,
     name: &'static str,
     scope: Scope,
-    /// The default keys, as the settings spell them.
+    /// The default keys, as the saved key bindings file spells them.
     defaults: &'static [&'static str],
 }
 
@@ -330,7 +330,7 @@ impl Command {
             .expect("every command is in the table")
     }
 
-    /// The stable ID settings and saved files use.
+    /// The stable ID the saved key bindings file uses.
     pub fn id(self) -> &'static str {
         self.entry().id
     }

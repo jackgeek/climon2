@@ -16,7 +16,7 @@
 use super::{Command, Key, Keymap, LibraryCommand, keymap::clash};
 use crate::saved::{self, SavedFile};
 use climon2_core::{
-    config::{edit, tui::KeySettings},
+    config::edit,
     keys::{Code, ControlKey, KeyError, TakeControlKey},
 };
 use std::{fmt, io};
@@ -31,13 +31,12 @@ const BINDINGS: &str = "bindings";
 /// Each saved entry: a command and exactly its keys.
 type Entries = Vec<(Command, Vec<Key>)>;
 
-/// Every command's keys, from the defaults, the settings and the saved
-/// key bindings file, and that file.
+/// Every command's keys, from the defaults, the take-control setting and
+/// the saved key bindings file, and that file.
 pub struct Bindings {
     file: SavedFile,
     prefix: ControlKey,
     take_control: TakeControlKey,
-    settings: KeySettings,
     saved: Entries,
     /// The commands whose entries in the file are ignored.
     ignored: Vec<Command>,
@@ -45,14 +44,13 @@ pub struct Bindings {
 }
 
 impl Bindings {
-    /// The keys with the escape `prefix`, the take-control key and the
-    /// `tui.keys` setting, with the `opened` file's entries over them, and
-    /// the notice for the file's first problem, if it has one.
+    /// The keys with the escape `prefix` and the take-control key, with the
+    /// `opened` file's entries over them, and the notice for the file's
+    /// first problem, if it has one.
     pub fn load(
         opened: saved::Opened,
         prefix: ControlKey,
         take_control: TakeControlKey,
-        settings: &KeySettings,
     ) -> (Self, Option<String>) {
         let Found {
             saved,
@@ -63,12 +61,11 @@ impl Bindings {
             Ok(Some(file)) => entries(&file.document, Key::from(prefix)),
             Err(problem) => Found::unusable(&problem.to_string()),
         };
-        let keymap = Keymap::with_saved(prefix, take_control, settings, &saved);
+        let keymap = Keymap::with_saved(prefix, take_control, &saved);
         let bindings = Self {
             file: opened.file,
             prefix,
             take_control,
-            settings: settings.clone(),
             saved,
             ignored,
             keymap,
@@ -156,8 +153,8 @@ impl Bindings {
         self.write(&[command])
     }
 
-    /// Gives `command` its keys from the settings or the defaults again,
-    /// removing its entry from the file, one that was ignored included.
+    /// Gives `command` its default keys again, removing its entry from the
+    /// file, one that was ignored included.
     pub fn reset(&mut self, command: Command) -> io::Result<()> {
         if !self.entered().contains(&command) {
             return Ok(());
@@ -204,7 +201,7 @@ impl Bindings {
 
     fn rebuild(&mut self) {
         let (prefix, take) = (self.prefix, self.take_control);
-        self.keymap = Keymap::with_saved(prefix, take, &self.settings, &self.saved);
+        self.keymap = Keymap::with_saved(prefix, take, &self.saved);
     }
 
     /// Writes the entries of `changed` as they are now; a file that is

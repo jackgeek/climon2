@@ -124,7 +124,6 @@ tui.animations: boolean
 tui.chrome_dimensions.session_drawer.large.width: width of at least 8 cells or a percentage
 tui.chrome_dimensions.session_drawer.small.width: width of at least 8 cells or a percentage
 tui.color: one of auto never
-tui.keys.bindings: key bindings
 tui.keys.mode: one of direct prefixed
 tui.show_key_hints: boolean
 tui.status_bar.items: status bar items

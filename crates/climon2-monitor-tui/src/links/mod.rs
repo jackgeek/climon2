@@ -391,7 +391,7 @@ mod tests {
     pub(super) use super::draw::Drawn;
     use super::*;
     use crate::theme::Theme;
-    use climon2_core::{config::tui::KeySettings, keys::TakeControlKey};
+    use climon2_core::keys::TakeControlKey;
     pub(super) use climon2_monitor::Change;
     use climon2_monitor::{Offers, Paired, PublicKey, SessionState};
     use ratatui::{buffer::Buffer, style::Color, style::Modifier};
@@ -401,17 +401,17 @@ mod tests {
         ControlKey::from_byte(0x1d).unwrap()
     }
 
-    /// The default keys, with `bindings` setting the keys of the commands
-    /// it names.
-    pub(super) fn keymap_with(bindings: &[(&'static str, &[&str])]) -> Keymap {
-        let mut settings = KeySettings::default();
-        for (id, keys) in bindings {
+    /// The default keys, with `saved` the saved keys of the commands it
+    /// names.
+    pub(super) fn keymap_with(saved: &[(&str, &[&str])]) -> Keymap {
+        let entry = |(id, keys): &(&str, &[&str])| {
             let keys = keys
                 .iter()
                 .map(|key| climon2_core::keys::Key::parse(key).unwrap());
-            settings.bindings.insert(id, keys.collect());
-        }
-        Keymap::new(prefix(), TakeControlKey::from_name("t").unwrap(), &settings)
+            (Command::by_id(id).unwrap(), keys.collect())
+        };
+        let saved: Vec<_> = saved.iter().map(entry).collect();
+        Keymap::with_saved(prefix(), TakeControlKey::from_name("t").unwrap(), &saved)
     }
 
     pub(super) fn keymap() -> Keymap {

@@ -584,7 +584,6 @@ creates or changes the file.
 c2 config set scrollback.max_rows 50000
 c2 config set client.escape_prefix Ctrl+A
 c2 config set tui.theme.status.running '{ color = "blue", inverted = true }'
-c2 config set tui.keys.bindings.clipboard.copy Ctrl+Y
 c2 config unset scrollback.max_rows
 ```
 
@@ -595,8 +594,7 @@ Programs already running keep the value they started with.
 
 - **The value.** Type a text value as it is, with no quotes. A number, `true`
   or `false` is written as in the file, and a style as one inline table in
-  quotes for the shell. `tui.keys.bindings.<command ID>` takes one key, or a
-  list of up to two such as `'["Ctrl+Y", "Ctrl+U"]'`.
+  quotes for the shell.
 - **What stays.** For a setting your file sets, `set` replaces only the
   value's own text. Your comments,
   the order of your lines, your spacing and your line endings stay as they

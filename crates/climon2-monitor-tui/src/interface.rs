@@ -143,15 +143,17 @@ impl Interface {
         } = started;
         let config = &startup.config;
         let prefix = config.escape_prefix();
-        let keys = &config.tui().keys;
         let take = config.take_control_key();
-        let (bindings, problem) = Bindings::load(bindings, prefix, take, keys);
+        let (bindings, problem) = Bindings::load(bindings, prefix, take);
         if let Some(problem) = &problem {
             tracing::warn!(%problem, "saved key bindings unusable");
         }
         let keymap = bindings.keymap().clone();
         let bindings = KeyBindings::new(bindings, problem.clone());
-        let mode = preferences.choices().key_mode.unwrap_or(keys.mode);
+        let mode = preferences
+            .choices()
+            .key_mode
+            .unwrap_or(config.tui().keys.mode);
         let hints = config.tui().show_key_hints;
         let limits = &config.settings().limits;
         let search = usize::try_from(limits.search_bytes()).unwrap_or(usize::MAX);
