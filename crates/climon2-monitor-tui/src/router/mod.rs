@@ -501,6 +501,21 @@ mod tests {
         assert_eq!(router.read(b"\x1dq"), [EXIT]);
     }
 
+    /// The key bindings screen says after every key whether it captures:
+    /// while it does not, a prefix read alone still begins a command with
+    /// the next read's key; starting a capture discards it.
+    #[test]
+    fn a_pending_prefix_waits_out_a_capture_that_stays_off() {
+        let mut router = router("Ctrl+]");
+        assert_eq!(router.read(b"\x1d"), []);
+        router.capture(false);
+        assert_eq!(router.read(b"x"), [EXIT]);
+        assert_eq!(router.read(b"\x1d"), []);
+        router.capture(true);
+        router.capture(false);
+        assert_ne!(router.read(b"x"), [EXIT]);
+    }
+
     /// INP-01 (pure input-router supplement, amended by #851): the
     /// registry's prefix commands run after the prefix, with the default
     /// prefix and a custom one; only the configured prefix begins one, and
