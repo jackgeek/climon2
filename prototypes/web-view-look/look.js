@@ -240,7 +240,7 @@ function unavailable(id){const s=cur();
   if((id=='drawers.toggle'||id.startsWith('focus.'))&&!isWide())return 'Wide screens only';
   if(lost()&&!OFFLINE_OK.includes(id))return 'Not connected';
   if(id=='session.take_control'&&(s.ctl||!live(s)))return 'Not on the placeholder';
-  if(id.startsWith('links.')&&id!='links.open'&&!(st.ov&&st.ov.kind=='links'))return 'Open the links dialog first';
+  if(id.startsWith('links.')&&id!='links.open'&&!(st.ov&&st.ov.kind=='links'))return LINKS_FIRST;
   return ''}
 function run(id){
   if(unavailable(id)){toast({html:esc(unavailable(id))});return}
@@ -323,6 +323,10 @@ function listOv(html,items,rowHtml,onPick,onMove,group){
 // A relay whose link is down has its mark in the Link lost colour. The phone's strip has the same marks without the name.
 const linksMarks=()=>{const m=cur()&&cur().machine,d=downRelays();return `<span title="This machine">${m?'○':'●'}</span>`+RELAYS.map(r=>`<span class="${d.includes(r)?'dn':''}" title="${esc(r.name)}: ${esc(r.state)}">${r.name==m?'●':'○'}</span>`).join('')};
 const linksSlot=()=>{const m=cur()&&cur().machine;return RELAYS.length?`${linksMarks()} ${m?`<bdi>${esc(m)}</bdi>`:'local'}`:''};
+// owner, 2026-12-18: a relay command chosen in the palette while the links dialog is closed opens the dialog. Pair goes on
+// to its form; the others need a relay chosen, so the focus waits on that command's button while Up and Down choose one.
+const LINKS_FIRST='Open the links dialog first',LACT={'links.edit':'link.edit','links.disconnect':'link.disc','links.reconnect':'link.reco','links.forget':'link.forget'};
+function viaLinks(id){openOv('links');if(id=='links.pair'){run(id);render();return}const b=ovEl&&ovEl.querySelector(`.btns [data-act="${LACT[id]}"]`);if(b)b.focus();render()}
 // the key bindings' groups, as the TUI's
 const KGROUPS=['Monitor','Sessions','Session','Screen','Links','Links dialog'];
 const KGROUP=id=>['palette','mode.direct','mode.prefixed','keys.list','exit'].includes(id)?'Monitor':id.startsWith('sessions.')||id=='attention.jump'?'Sessions':
@@ -330,8 +334,8 @@ const KGROUP=id=>['palette','mode.direct','mode.prefixed','keys.list','exit'].in
 const BUILD={
  palette(){return listOv(`${hubTabs('palette')}<input class="q" data-focus placeholder="Type a command" autocomplete="off" spellcheck="false"><div class="list"></div>`,
    ()=>CMDS.map(c=>({id:c[0],text:c[1]})),
-   (x,hi,i)=>`<div class="it ${hi?'hi':''} ${unavailable(x.id)?'un':''}" data-i="${i}"><span>${esc(x.text)}${x.id=='bell.toggle'?` (${st.bell?'on':'off'})`:''}</span><span class="kk">${esc(unavailable(x.id)||keysFor(x.id))}</span></div>`,
-   x=>{if(unavailable(x.id))return;if(!x.id.startsWith('links.')||x.id=='links.open')closeOv(true);run(x.id);render()})},
+   (x,hi,i)=>`<div class="it ${hi?'hi':''} ${unavailable(x.id)&&unavailable(x.id)!=LINKS_FIRST?'un':''}" data-i="${i}"><span>${esc(x.text)}${x.id=='bell.toggle'?` (${st.bell?'on':'off'})`:''}</span><span class="kk">${esc(unavailable(x.id)||keysFor(x.id))}</span></div>`,
+   x=>{if(unavailable(x.id)==LINKS_FIRST)return viaLinks(x.id);if(unavailable(x.id))return;if(!x.id.startsWith('links.')||x.id=='links.open')closeOv(true);run(x.id);render()})},
  large(){const w=isWide();
    return listOv(`${hubTabs('large')}${w?'<h3>Sessions <span class="stale">as of '+st.asof+'</span><button class="x" data-act="ov.close" title="Close">'+ic('dismiss',16)+'</button></h3>':''}<input class="q" data-focus placeholder="Search sessions" autocomplete="off" spellcheck="false"><div class="split"><div class="list"></div>${w?'<div class="pane"></div>':''}</div>${RELAYS.length&&!w?`<div class="foot" data-run="links.open">links ${linksSlot()}</div>`:''}`,
    ()=>S.map((s,i)=>({i,s,text:s.status+' '+labelText(s)})),
