@@ -449,7 +449,10 @@ gives its terminal back, and execs the launcher with `relay` and its original
 arguments, so the launcher and the new version's CLI start the new version's
 relay in the same process and terminal. The listening socket and the home's
 relay lock stay open across the exec and the new relay takes them over, so the
-port never closes. The Windows form of the restart comes with
+port never closes. A library load or a client that does not end holds the
+restart up for a limited time
+([operational limits](../behaviour/monitor/operational-limits.md#the-relays-limits)),
+and then ends with the exec. The Windows form of the restart comes with
 [#551](https://github.com/jackgeek/climon2/issues/551).
 
 **Current (#501):** `c2 monitor pair <host:port>`, or `c2 m p`, reaches the

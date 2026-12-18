@@ -9,6 +9,8 @@
 //! its layout, gives a tag no variant has, or holds `text` that is not
 //! UTF-8 reads as nothing. What a value means is its reader's business.
 
+use std::num::NonZeroU32;
+
 /// What is left to read of one body.
 pub(crate) struct Reader<'a>(&'a [u8]);
 
@@ -127,6 +129,17 @@ impl Field for u32 {
 
     fn take(reader: &mut Reader<'_>) -> Option<Self> {
         reader.array().map(u32::from_be_bytes)
+    }
+}
+
+/// A count or size that is at least 1. Zero breaks the layout.
+impl Field for NonZeroU32 {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.get().put(out);
+    }
+
+    fn take(reader: &mut Reader<'_>) -> Option<Self> {
+        u32::take(reader).and_then(Self::new)
     }
 }
 

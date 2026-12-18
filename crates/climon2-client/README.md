@@ -414,7 +414,9 @@ before any token is read. Admission then needs an open instance
 (`CM1_CLOSED`), an ID above every accepted one, and room in
 `request_records`, `request_bytes`, `operations` and, one record plus
 `metadata_record_bytes` reserved for each outstanding request's outcome, in
-`event_records` and `event_bytes` (`CM1_FULL`, `queue_full`). A rejection
+`event_records` and `event_bytes` (`CM1_FULL`, `queue_full`). Records that
+wait to be drained leave that last room free for `operations` requests
+(#1227, below). A rejection
 consumes no ID and keeps nothing.
 
 `run` executes requests in order on the owner thread, in one poll loop over
@@ -453,11 +455,24 @@ own copy (a compile-time check keeps that copy no larger), plus the bytes it
 owns once: copied text and token arrays; the library's own error text is
 static and costs nothing, except `delivery_stalled`'s composed message, which
 its record owns. Each outstanding request reserves one record's
-charge plus `metadata_record_bytes` for its outcome. `progress_records` and
-`progress_bytes` of the event allowance are a progress reserve (#99):
+charge plus `metadata_record_bytes` for its outcome.
+
+`src/library/allowance.rs` shares the event allowance. `progress_records` and
+`progress_bytes` of it are a progress reserve (#99):
 ordinary work (Display, Title changed, Notification, Progress changed,
-Geometry and the outcome reserve) never uses it, so outcomes, control,
-status and restoration boundaries still find room.
+Geometry and the outcome reserve) never uses it, so control,
+status and restoration boundaries still find room. Protected progress fills
+its reserve before it uses any other room. Room for the outcomes of
+`operations` requests is kept as well (#1227): no record but an outcome uses
+it, so output that waits to be drained never makes `submit` refuse. With the
+default limits that leaves waiting output 716,032 bytes and 976 records.
+Under limits that cannot also hold the largest record, less is kept, so that
+an empty queue always takes any one record. Nothing is read while a record
+waits, so one that could never fit would end the connection (#1267). Under
+limits that small, the oldest waiting record is therefore cut to the room
+beside the outstanding outcomes (a Display split, a copy reported too large),
+`submit` leaves room for one metadata record, and the progress reserve, then
+the largest metadata frame, gives way until two such records fit.
 
 A wire violation, a closed or broken socket, a daemon Fatal error or an
 exceeded limit ends the connection: a diagnostic when it fits the event

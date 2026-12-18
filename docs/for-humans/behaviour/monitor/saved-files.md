@@ -122,9 +122,12 @@ In the saved key bindings file, that means:
 The monitor reads both files once, at start-up. A missing file means nothing
 is saved.
 
-- A file that cannot be opened, is not valid TOML, or whose `version` is
-  missing or not a whole number of at least 1, counts as missing. It is left as
-  it is until the next save ([writing](#writing)).
+- A file that is there but cannot be read does not count as missing, because
+  the monitor does not know what it holds. It uses the defaults for that run,
+  and [never replaces the file](#a-file-that-cannot-be-read).
+- A file that was read but is not valid TOML, or whose `version` is missing or
+  not a whole number of at least 1, counts as missing. It is left as it is
+  until the next save ([writing](#writing)).
 - In the preferences file, a field with the wrong type or a value out of
   range takes its default; the other fields are kept.
 - In the saved key bindings file, a known command's entry is ignored, and the
@@ -135,17 +138,46 @@ is saved.
 
 Each file with a problem shows one notice toast at start-up, naming the first
 problem: `Monitor preferences: <problem>; using defaults`, or
-`Saved key bindings: <problem>; using defaults for <command>`. The key
-bindings screen shows an ignored entry's command with the source `default`.
-Resetting that command removes the entry, and so its notice at the next start,
-even though its keys stay the same.
+`Saved key bindings: <problem>; using defaults for <command>`. For a file that
+cannot be read or counts as missing, the second ends at `using defaults`. The
+key bindings screen shows an ignored entry's command with the source
+`default`. Resetting that command removes the entry, and so its notice at the
+next start, even though its keys stay the same.
+
+### A file that cannot be read
+
+On Windows another program, such as a virus scanner, an indexer or a backup
+tool, can refuse a read or a replace of a file for as long as it has it open.
+The monitor then tries again for up to a second, as climon2 does for its
+[private key files](../../../adr/0013-windows-link-security.md). A start waits one
+second for both files together, not one each, and before it changes the
+terminal. On macOS and Linux no program can do this, so nothing is tried again.
+
+A file that still cannot be read, for this or any other reason, such as its
+permissions or a folder in its place, is left alone for the whole run:
+
+- At start-up the notice names the reason:
+  `Monitor preferences: cannot read monitor-preferences.toml: <reason>; using defaults`,
+  or `Saved key bindings: cannot read keybindings.toml: <reason>; using defaults`.
+- A choice the user makes holds for the rest of the run and is not saved. The
+  monitor says so as for any [failed write](#writing), with the reason
+  `<file> could not be read when the monitor started`.
+- This stays so when the file can be read again, because this run's choices
+  started from the defaults and not from the file. Other monitors read and
+  write it as usual, and the next start reads it.
+- The [first-run toast](keys.md#key-hints-and-the-first-run-toast) may show,
+  as it does by default. That it has shown is not saved either, and gives no
+  notice, since the user chose nothing.
+
+The other file is not affected: it is read and saved as usual.
 
 ## Writing
 
 The monitor writes a file only when a choice changes. A width changed with `+`
 or `-` is saved at each press, and a drag when it ends.
 
-1. It reads the file again.
+1. It reads the file again. When the file is there but cannot be read, the
+   write fails and the file is not replaced. The next write tries again.
 2. It changes only the field or command entry that changed, and `version` when
    it is lower than the release's own. Every other byte stays as it was:
    comments, layout, line endings and anything the release does not know. An
@@ -163,6 +195,9 @@ or `-` is saved at each press, and a drag when it ends.
    one, and the monitor never reads or removes a backup.
 5. It renames the new file over the old one. When the backup could not be made,
    the old file is not replaced and the write fails.
+
+On Windows one write waits up to a second in all for a program that holds the
+file, and then fails.
 
 So two monitors running on one home keep each other's other choices. A
 running monitor does not pick up a choice another one saves.

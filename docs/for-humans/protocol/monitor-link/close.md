@@ -94,7 +94,10 @@ A relay that already has 8
   handled as code 8.
 - However a link ends, the relay sends a deliberate
   [Leave](../monitor-client/request-detach.md) on every client it holds for
-  the hub monitor, so no session ends because a link ended.
+  the hub monitor, so no session ends because a link ended. A relay that
+  stops or restarts waits a limited time for those clients, then ends as if
+  it had been killed
+  ([operational limits](../../behaviour/monitor/operational-limits.md#the-relays-limits)).
 
 Owned by [#197](https://github.com/jackgeek/climon2/issues/197),
 [#407](https://github.com/jackgeek/climon2/issues/407) and

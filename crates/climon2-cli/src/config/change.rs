@@ -14,6 +14,8 @@
 //!   climon2 home that is missing is made first, as a private folder.
 //! - **A symbolic link** is followed: the file it points at is replaced,
 //!   with the temporary file beside that file, and the link stays.
+//! - **Another program may hold the file** for a moment on Windows: the
+//!   read waits up to a second for it, and so does the write (#1259).
 //! - **No home owner check**, no log and no owner record: a changed
 //!   setting harms no session of another host.
 use crate::Error;
@@ -25,7 +27,7 @@ use climon2_core::{
     exit::CLIMON2_ERROR,
     layout::HomeLayout,
 };
-use climon2_platform::{home, private};
+use climon2_platform::{home, patience::Patience, private};
 use std::{
     ffi::OsString,
     fs::{self, OpenOptions, Permissions},
@@ -61,10 +63,18 @@ pub fn run(path: &str, change: &Change) -> Result<u32, Error> {
 /// The file `link` names, through any symbolic links, and its bytes;
 /// `None` when there is none.
 fn read(link: &Path) -> io::Result<Option<(PathBuf, Vec<u8>)>> {
-    let found = fs::canonicalize(link).and_then(|target| {
-        let text = fs::read(&target)?;
-        Ok((target, text))
-    });
+    present(Patience::default().attempt(link, || resolved(link)))
+}
+
+/// The file `link` names, through any symbolic links, and its bytes.
+fn resolved(link: &Path) -> io::Result<(PathBuf, Vec<u8>)> {
+    let target = fs::canonicalize(link)?;
+    let text = fs::read(&target)?;
+    Ok((target, text))
+}
+
+/// `found`, with a file that is not there as `None`.
+fn present<T>(found: io::Result<T>) -> io::Result<Option<T>> {
     match found {
         Ok(found) => Ok(Some(found)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -87,10 +97,13 @@ fn store(home: &HomeLayout, target: Option<&Path>, bytes: &[u8]) -> io::Result<(
 fn replace(
     target: &Path,
     bytes: &[u8],
-    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    let permissions = writable(target)?;
-    staged(target, bytes, Some(permissions), rename)
+    let mut patience = Patience::default();
+    let permissions = patience.attempt(target, || writable(target))?;
+    staged(target, bytes, Some(permissions), |from, to| {
+        patience.attempt(target, || rename(from, to))
+    })
 }
 
 /// Makes the `config.toml` of `home`, which has none, holding `bytes`,
@@ -101,11 +114,11 @@ fn replace(
 fn create(
     home: &HomeLayout,
     bytes: &[u8],
-    link: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    link: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<()> {
     folder(home.root())?;
     staged(&home.config(), bytes, None, |temporary, file| {
-        link(temporary, file)?;
+        Patience::default().attempt(file, || link(temporary, file))?;
         // The file now has both names: one that stays costs nothing but
         // the name, so the change is not failed for it.
         let _ = fs::remove_file(temporary);

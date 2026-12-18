@@ -617,6 +617,74 @@ fn read_reaches(
     );
 }
 
+/// LIM-02, CTL-05 and FOC-01 (Monitor, Fault; #1266): while the session's
+/// daemon is stopped, typing fills the three operations the client library
+/// allows, so more typing is shown as not sent, and the Resize, Focus and
+/// Set viewing that opening the drawer brings find no room. Once the daemon
+/// answers again, the session is narrowed and its program gets the
+/// focus-out, after the typing accepted before it, with nothing pressed
+/// since. The typing refused never arrives, and the session takes input
+/// again.
+#[test]
+fn lim_02_what_opening_the_drawer_brings_reaches_a_session_whose_operations_were_full() {
+    const TYPED: &[u8] = b"abcdefghijklmnop";
+    let package = Package::new();
+    configure(&package, "");
+    // The daemon stays stopped for less than any limit ends a wait here.
+    let limits = "[monitor.limits]\ntransfer.chunk_bytes = 2\nqueues.operations = 3\n\
+                  deadlines.load_ms = 600000\ndeadlines.start_ms = 600000\n\
+                  deadlines.operation_ms = 600000\n";
+    let home = package.isolation.climon2_home();
+    fs::write(home.join("config.toml"), limits).unwrap();
+    session(&package, "Alpha");
+    let daemon = Pid::from_raw(i32::try_from(package.metadata().daemon_pid).unwrap());
+    let mut terminal = monitor(&package);
+    sized(&package, &terminal, "Alpha", COLS);
+    receives(&package, "Alpha", "the focus-in", |got| {
+        got.ends_with(b"\x1b[I")
+    });
+    let before = got(&package, "Alpha").len();
+
+    stopped(daemon);
+    terminal.send(TYPED).unwrap();
+    shows(&terminal, "the typing refused", |screen| {
+        screen.contains("Input not sent")
+    });
+    terminal.send("\x13").unwrap();
+    shows(&terminal, "the drawer at its width", |screen| {
+        let border = screen.lines().nth(3).unwrap_or_default();
+        drawer(screen) && border.chars().nth(usize::from(SMALL) - 1) == Some('╮')
+    });
+    kill(daemon, Signal::SIGCONT).unwrap();
+
+    sized(&package, &terminal, "Alpha", COLS - SMALL);
+    receives(&package, "Alpha", "the focus-out", |got| {
+        got.ends_with(b"\x1b[O")
+    });
+    let arrived = got(&package, "Alpha")[before..].to_vec();
+    let typed = arrived.strip_suffix(b"\x1b[O").unwrap();
+    assert!(typed.len() < TYPED.len(), "{typed:?}");
+    assert!(TYPED.starts_with(typed), "{typed:?}");
+    terminal.send("\x1b\x1b[I").unwrap();
+    receives(&package, "Alpha", "the focus back", |got| {
+        got.ends_with(b"\x1b[O\x1b[I")
+    });
+    terminal.send("z").unwrap();
+    receives(&package, "Alpha", "a typed key", |got| {
+        got.ends_with(b"\x1b[O\x1b[Iz")
+    });
+    exited(terminal);
+    finished(&package);
+}
+
+/// Stops `pid`, and returns once it no longer runs.
+fn stopped(pid: Pid) {
+    kill(pid, Signal::SIGSTOP).unwrap();
+    give_up::wait_for("the process to stop", || {
+        ps(pid.as_raw(), "stat=").starts_with('T').then_some(())
+    });
+}
+
 /// The monitor's own process, the one `climon2-monitor` the package runs.
 fn monitor_pid(package: &Package) -> Pid {
     let monitors: Vec<i32> = package
@@ -646,10 +714,8 @@ fn read_alone(terminal: &mut Terminal, monitor: Pid, bytes: &[u8]) {
     give_up::wait_for("earlier input read", || {
         (terminal.unread_input().unwrap() == 0).then_some(())
     });
-    kill(monitor, Signal::SIGSTOP).unwrap();
-    give_up::wait_for("the monitor to stop", || {
-        ps(monitor.as_raw(), "stat=").starts_with('T').then_some(())
-    });
+    support::assert_held_unread(bytes);
+    stopped(monitor);
     terminal.send(bytes).unwrap();
     // The host's own answers to the monitor's queries may join them.
     let unread = || terminal.unread_input().unwrap();

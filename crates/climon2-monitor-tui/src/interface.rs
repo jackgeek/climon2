@@ -137,13 +137,14 @@ impl Interface {
         let Started {
             startup,
             preferences,
+            bindings,
             dispatch,
             filter,
         } = started;
         let config = &startup.config;
         let prefix = config.escape_prefix();
         let take = config.take_control_key();
-        let (bindings, problem) = Bindings::load(&startup.home, prefix, take);
+        let (bindings, problem) = Bindings::load(bindings, prefix, take);
         if let Some(problem) = &problem {
             tracing::warn!(%problem, "saved key bindings unusable");
         }
@@ -707,9 +708,11 @@ mod tests {
             executable: climon2_core::layout::ExecutableHome::new(directory).unwrap(),
             config: climon2_core::config::MonitorConfig::parse(config).unwrap(),
         };
+        let patience = &mut climon2_platform::patience::Patience::default();
         let started = super::Started {
             startup,
-            preferences: crate::preferences::Preferences::read(&layout),
+            preferences: crate::preferences::Preferences::read(&layout, patience),
+            bindings: climon2_monitor::saved::open(layout.keybindings(), patience),
             dispatch,
             filter: "info".to_owned(),
         };
@@ -924,5 +927,36 @@ mod tests {
         assert!(device.host_focused);
         let escape = Routed::Key(crate::router::Key::Escape);
         assert_eq!(device.reported(escape.clone()), Some(escape));
+    }
+
+    /// TRM-07 (Monitor supplement, #854): the monitor's log says the host
+    /// answered its queries once, when the last answer ends the wait, with
+    /// what the answers turned on; an answer before it, or after, says
+    /// nothing.
+    #[test]
+    fn the_log_says_once_that_the_host_answered() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let records = tempfile::tempdir().unwrap();
+        let log = climon2_platform::logging::LogFile::monitor(records.path()).unwrap();
+        let dispatch = log.dispatch(Some("info")).unwrap();
+        crate::logging::apart();
+        let mut answered = |answer: &[u8]| {
+            tracing::dispatcher::with_default(&dispatch, || {
+                stopping.0.input(answer).unwrap();
+            });
+            let logged = std::fs::read_to_string(log.path()).unwrap();
+            let lines = logged
+                .lines()
+                .filter(|line| line.contains("host queries answered"));
+            lines.map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(answered(b"\x1b[?1u"), Vec::<String>::new());
+        let once = answered(b"\x1b[?62;22c");
+        assert_eq!(once.len(), 1, "{once:?}");
+        assert!(once[0].ends_with("host queries answered kitty=true alt_sends_escape=false"));
+        assert_eq!(answered(b"\x1b[?62;22c"), once);
     }
 }

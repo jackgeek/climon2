@@ -56,7 +56,7 @@ most once per `retry.admission_ms`; rejects qualified workers above
 past `deadlines.load_ms` (see the
 [monitor README](../../../../crates/climon2-monitor/README.md#admission-and-fair-scheduling-120)
 for what it does not yet do). The monitor also bounds discovery by
-`scheduling.probes` and the `discovery` limits except `stall_ms`
+`scheduling.probes` and the `discovery` limits
 ([#106](https://github.com/jackgeek/climon2/issues/106)), the selector's
 search by `ui.search_bytes`
 ([#113](https://github.com/jackgeek/climon2/issues/113)), initial selection
@@ -189,8 +189,7 @@ An illustrative override is:
         "total_bytes": 603979776,
         "client_bytes": 67174400,
         "history_bytes_per_session": 16777216,
-        "history_bytes_total": 268435456,
-        "queue_bytes_total": 67108864
+        "history_bytes_total": 268435456
       },
       "history": { "max_rows": 10000 },
       "retry": {
@@ -232,9 +231,8 @@ documented order, and the first broken rule is mended, until none is broken:
 The file is refused when two values it sets break a rule, when a ceiling it
 sets is too low for what must fit inside it (the refusal names the least
 value that works), and when a limit would have to move back the way it
-moved, leave its range or drop below a fixed least value such as the 16384
-bytes a link needs in `queues.event_bytes`. The last refusal names the moved
-limit, its moved value and the setting that moved it, for example
+moved or leave its range. The last refusal names the moved limit, its moved
+value and the setting that moved it, for example
 `monitor.limits.memory.history_bytes_total (1073741824, raised to fit
 monitor.limits.memory.history_bytes_per_session) may not exceed
 monitor.limits.memory.total_bytes (536870912)`.
@@ -254,7 +252,6 @@ from the defaults can squeeze unset limits to useless values without an error.
 | `memory.client_bytes` | 67174400 (64 MiB per client/session, including its monitor model, plus the 64 KiB held clipboard copy, #476) |
 | `memory.history_bytes_per_session` | 16777216 (16 MiB) |
 | `memory.history_bytes_total` | 268435456 (256 MiB) |
-| `memory.queue_bytes_total` | 67108864 (64 MiB) |
 | `history.max_rows` | 10000 |
 | `resources.stack_bytes` | 2097152 (2 MiB per owner/worker thread) |
 | `resources.max_workers_per_client` | 2 |
@@ -311,16 +308,38 @@ depends on which limit is reached first:
 | Limit reached first | Sessions admitted |
 |---|---:|
 | `memory.total_bytes` (576 MiB) | 97 |
-| The operating system's descriptor limit, when it is below 1,240 | (limit - 64 - 12) / 12, rounded down: 79 at 1,024 |
+| The operating system's descriptor limit, when the monitor cannot raise it to 1,240 | (limit - 64 - 12) / 12, rounded down: 79 at 1,024 |
 
 The memory left for sessions is the total less 2 MiB for the monitor's one
 terminal parser and 64 MiB for the release. Descriptors are the limit less `resources.descriptor_headroom`
 and the release's `resources.descriptors_per_load`, at
 `resources.descriptors_per_client` each. Each further release reserves its own
-64 MiB and 12 descriptors. On macOS and Linux the descriptor limit is the
-monitor's soft limit (`ulimit -n`), which the monitor never raises; on Windows
-it is far above what memory admits. Sessions past either limit wait as
+64 MiB and 12 descriptors. Sessions past either limit wait as
 resource-blocked.
+
+On macOS and Linux the descriptor limit is the process's soft limit
+(`ulimit -Sn`), often 256 in a macOS terminal and 1,024 on Linux. The monitor
+and the relay each raise their own when they start
+([#1256](https://github.com/jackgeek/climon2/issues/1256)), so you need not:
+
+- **How far.** To what their configured limits need for memory, not
+  descriptors, to run out first: by default 1,240 for the monitor's 97
+  sessions and 511 for the relay's 36 streams. A limit already that high
+  stays. Raising `memory.total_bytes` raises the need with it.
+- **What can hold it lower.** The hard limit (`ulimit -Hn`) and, on macOS,
+  the kernel's `kern.maxfilesperproc`. The soft limit then rises as far as
+  they allow, and what does not fit waits or is refused as above. To admit
+  more, raise the hard limit before you start the monitor or the relay.
+- **What it leaves alone.** Sessions and their commands keep the limit of
+  the shell that started them, and a relay that restarts for an upgrade puts
+  the original limit back first. The client library never changes the limit
+  of a program that embeds it.
+- **The log.** Each logs `descriptor limit` with what it needed and the limit
+  before and after, or `descriptor limit not raised` with the reason, and
+  carries on either way.
+
+Windows needs none of this: its limit, 16,777,216 handles for each process, is
+far above what memory admits.
 
 Admission reserves nothing for a session's terminal model, so this is what the
 limits admit, not a promise that every model fits beside the reservations.
@@ -435,14 +454,121 @@ Record headers, auxiliary allocations and retained capacity count against byte
 allowances; transfer payload maxima do not waive overhead. A drain stops before
 either record or payload ceiling, never splits a metadata record, and never
 splits a display/input chunk inside a required encoding boundary.
-The aggregate queue budget includes UI queues and all client deliveries; per-client
-limits do not imply unconditional aggregate capacity.
+Per-client limits do not imply unconditional aggregate capacity. The monitor has
+no setting for the queues of all its clients together: the owner removed
+`monitor.limits.memory.queue_bytes_total` on 2026-12-17, before the first release
+([#1283](https://github.com/jackgeek/climon2/issues/1283)). Each client's queues
+fit inside `memory.client_bytes`, and admission reserves every client's queues
+within `memory.total_bytes`.
 
 Reserve space for mandatory outcomes/control/status/restoration-boundary progress
 before accepting ordinary work. The reserve is not an alternate stream and
 cannot overtake earlier terminal bytes. Enforce both bytes and records; releasing
 neither a delivery nor its payload cannot be hidden by repeated drains.
 Independent shutdown control remains callable even when ordinary queues are full.
+
+Output that waits to be drained never makes `submit` refuse a request
+([#1227](https://github.com/jackgeek/climon2/issues/1227); owner decision,
+2026-12-17). The client library keeps room in the event allowance for the
+outcomes of `queues.operations` requests, which no waiting record may take.
+Each outcome is one record of 304 bytes plus `payload.metadata_record_bytes`.
+The library reserves this room inside the allowance, as it does the progress
+reserve, so it costs a client no memory and changes neither the number of
+sessions that the [memory limits](#memory-history-and-admission) admit nor the
+number of [streams a relay admits](#the-relays-limits). It takes the room from
+waiting output instead. At the default limits:
+
+| Part of the event allowance | Bytes | Records |
+|---|---:|---:|
+| Progress reserve | 65,536 | 32 |
+| Kept for the outcomes of 16 requests | 267,008 | 16 |
+| Left for waiting output and outcomes not yet drained | 716,032 | 976 |
+| The whole allowance | 1,048,576 | 1,024 |
+
+Output that does not fit its part waits, in order, in the connection and the
+session daemon, and nothing is lost. A request is still refused when the
+request queue or the operations are full. An outcome that waits behind output, undrained, uses the
+last part, then the room kept for outcomes. So a request can also be refused
+when more outcomes wait undrained than fit: beside a full queue of output that
+takes 16 of them at the default limits.
+
+The largest record must always fit beside the kept room: 304 bytes plus the
+greatest of `transfer.chunk_bytes`, `payload.metadata_record_bytes` and one
+clipboard copy (65,536 bytes, or `transfer.drain_payload_bytes` if less). Under
+limits too small for both, the library keeps less room, and waiting output can
+make it refuse a request before its operations are full. At the other default
+limits that happens below 398,384 bytes of `queues.event_bytes` or 49
+`queues.event_records`.
+
+What the monitor does with a request refused for want of room depends on the
+request ([#1266](https://github.com/jackgeek/climon2/issues/1266); owner
+decision, 2026-12-17):
+
+| Refused request | What the monitor does |
+|---|---|
+| Ready | Submits it again, unless its control period or restoration is over. |
+| Resize | Submits the size the session should have by then. |
+| Focus, Set viewing | Submits the value by then, if it differs from the one the daemon has. |
+| Input | Shows how much was not sent, and never sends it by itself. |
+| Any other | Shows the refusal. |
+
+It tries again when the session answers another request, because that answer
+frees room. No timer starts a try. A try that is refused waits for the next
+answer. Each try carries the authority that the monitor holds at that moment,
+and the end of the connection ends the wait. The first four requests show no
+error while they wait. If no other request is unanswered, no answer will free
+room, so the monitor shows the refusal and does not wait. That can happen only
+under limits far below the defaults.
+
+Typing accepted after a refused Resize can therefore reach the session before
+the new size does. For a session on another machine, the relay's refusal is
+handled in the same way. So is the monitor's own limit on unanswered requests,
+`queues.request_records` plus `queues.operations`.
+
+No record waits for room that can never come
+([#1267](https://github.com/jackgeek/climon2/issues/1267)). The checks on the
+file compare `transfer.chunk_bytes` and `payload.metadata_record_bytes` with
+the normal event space, `queues.event_bytes` less `queues.progress_bytes`,
+without the 304 bytes that each record costs. So they accept limits under which
+a full chunk does not fit. The library adapts to such limits. It does not
+refuse them, and the default limits never need it:
+
+- **Display.** The library splits a chunk into smaller records, as large as
+  the room beside the outcomes of the requests then outstanding.
+- **A clipboard copy** cannot be split. One that is larger than that room
+  arrives as too large to offer.
+- **Metadata.** One outcome and one record of `payload.metadata_record_bytes`
+  always fit side by side. Where the allowance outside the progress reserve
+  cannot hold both, the reserve gives way. Where the whole allowance cannot,
+  the library accepts metadata records only up to half of `queues.event_bytes`
+  less 304 bytes. A larger one fails the connection at once with
+  `resource_limit`.
+- **Requests.** A request is accepted only while one such metadata record still
+  fits beside the outcome of every outstanding request.
+
+These rules hold for `relay.limits` as well, since the relay uses the same
+library.
+
+Nor is input cut into chunks that can never be sent
+([#1281](https://github.com/jackgeek/climon2/issues/1281)).
+Each request costs `queues.request_bytes` 64 bytes beside the bytes it
+carries. The checks on the file leave these out, so they accept a
+`transfer.chunk_bytes` as large as `queues.request_bytes`. The monitor adapts:
+
+- **One input request** carries at most `transfer.chunk_bytes`, or
+  `queues.request_bytes` less 64 bytes if that is less. This holds for typing,
+  pastes and the markers around a paste. At the default limits it is 65,536
+  bytes.
+- **On a remote session** the relay's client has limits of its own, so the
+  relay says [how much one input request may carry](../../protocol/monitor-link/README.md).
+  The hub monitor uses the lesser of that and its own.
+- **Requests that cannot be split** are refused when they do not fit, with the
+  reason shown. The largest is a save of a name and a note: 4,416 bytes at
+  most, with its cost. The monitor's first request to a session needs 309
+  bytes, so no session connects below that.
+
+A chunk that fits can still find the queue full of earlier requests. It is then
+refused, as any request is.
 
 Full/malformed/unsupported submissions are synchronous explicit rejections and
 retain no caller ownership; they create no later outcome. Locally rejected
@@ -532,7 +658,6 @@ log titles.
 | `scheduling.starts` | 8 client starts |
 | `scheduling.newer_start_burst` | 8 |
 | `discovery.pass_ms` | 30000 |
-| `discovery.stall_ms` | 5000 |
 | `discovery.batch_records` | 128 |
 | `discovery.batch_bytes` | 1048576 |
 | `discovery.metadata_file_bytes` | 262144 |
@@ -706,23 +831,26 @@ sessions; the [monitor link behaviour](../monitor-link/README.md) describes
 it. It reads its own `relay.limits` section of the same `config.toml`
 ([#514](https://github.com/jackgeek/climon2/issues/514); resolution
 [#412](https://github.com/jackgeek/climon2/issues/412), items 5 to 8). Each
-machine governs its own resources: neither end sends the other a limit, and
-the one number a link states is the largest record each end accepts, its own
-`payload.wire_frame_bytes`.
+machine governs its own resources. A link states only what an end can accept,
+so that the other never sends more: the largest record each end accepts, its
+own `payload.wire_frame_bytes`, and the most input the relay's client for a
+session accepts in one request
+([#1281](https://github.com/jackgeek/climon2/issues/1281)).
 
 `relay.limits` uses the field names, defaults and validation of
-`monitor.limits` wherever a field applies, and nothing else:
+`monitor.limits` wherever a field applies, one field of its own,
+`memory.queue_bytes_total`, and nothing else:
 
 | Group | Fields | Difference from `monitor.limits` |
 |---|---|---|
-| `memory` | `total_bytes`, `queue_bytes_total` | `total_bytes` defaults to 268435456 (256 MiB). |
+| `memory` | `total_bytes`, `queue_bytes_total` | `total_bytes` defaults to 268435456 (256 MiB). Only the relay has `queue_bytes_total`, 67108864 (64 MiB) by default. |
 | `resources` | every field | None. |
 | `queues` | every field | None. |
 | `transfer` | every field | None. |
-| `payload` | every field | `wire_frame_bytes` must be at least 16384, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
-| `scheduling` | every field | None. |
+| `payload` | every field but `assembly_records` and `assembly_bytes` | `wire_frame_bytes` must be at least 16384, the least record ceiling a link allows; the monitor refuses a smaller `monitor.limits.payload.wire_frame_bytes` at start too. |
+| `scheduling` | `probes` | None. |
 | `discovery` | every field | None. |
-| `deadlines` | every field | None. |
+| `deadlines` | every field but `load_ms`, `shutdown_ms`, `final_host_ms` and `assembly_ms` | None. |
 
 The least record ceiling, and the least first credit of a session stream,
 are 16,384 bytes, so every link carries the largest annotations record,
@@ -734,14 +862,21 @@ credits each stream its whole `queues.event_bytes`, so it also refuses a
 The relay has no terminal models, history or interface of the monitor's
 kind, so `memory.client_bytes`, `memory.history_bytes_per_session`,
 `memory.history_bytes_total`, `history`, `retry` and `ui` do not exist for
-it; like any unknown field they are ignored, whatever they hold. A refusal
+it. Neither do the fields the table leaves out: how long a relay takes to
+stop is no setting of its own (see "Stopping" below), only its admission
+bounds the releases it loads and the clients it starts, and the session
+daemon assembles notifications within the limits `exec` gave it. The owner
+removed them on 2026-12-17, before the first release
+([#1278](https://github.com/jackgeek/climon2/issues/1278),
+[#1283](https://github.com/jackgeek/climon2/issues/1283)). Like any unknown
+field they are ignored, whatever they hold. A refusal
 names the setting by its `relay.limits` path. The rules between settings are
-the monitor's where both settings exist: the queue total and every other
-byte budget fit `memory.total_bytes`, each client's queues fit
-`memory.queue_bytes_total`, and the rules between queues, transfers and
+the monitor's where both settings exist: every byte budget fits
+`memory.total_bytes`, and the rules between queues, transfers and
 payloads hold; the client library's share (its queues, one wire frame and
 its 1,048,576-byte instance allocation) fits `memory.total_bytes`, as the
-relay has no client budget.
+relay has no client budget. The relay's own `memory.queue_bytes_total` fits
+`memory.total_bytes` too, and each client's queues fit it.
 
 The relay reads the section once, at its start, and logs
 the effective values on its "relay started" line. A changed file takes effect
@@ -785,6 +920,26 @@ What the relay does within these limits:
   measurements.
 - **Leaving.** A session daemon that does not accept a Leave is given up on
   after `deadlines.leave_ms`.
+- **Stopping.** A relay that stops, or restarts for an upgrade, waits for
+  its loads to return and its client instances to end: 30 seconds at most,
+  for all its links together. If `relay.limits` gives a client longer than
+  that to end (`deadlines.leave_ms`, then `deadlines.cleanup_ms`, then
+  5 seconds), it waits that long instead. The 30 seconds are a chosen
+  default, not a measured bound. They are longer than the 24 seconds that
+  starting a new program once took on a Windows machine that checks new
+  programs, the slowest start this project has recorded
+  ([#740](https://github.com/jackgeek/climon2/issues/740)), and than the
+  20 seconds a client may take by default. A load cannot be cancelled, and
+  nothing else bounds one. After that the relay ends anyway, with the status
+  it would have had, and its log says how many loads and clients had not
+  ended ([#1275](https://github.com/jackgeek/climon2/issues/1275)). They
+  end with the relay's process, as if it had been killed: an ordinary
+  session that only such a client was attached to may end too. Only on Windows,
+  during an upgrade restart, can they go on, until they are done or that
+  process ends, because the old relay waits there for the new one.
+  A link that ends while the relay goes on is waited for without a limit:
+  what has not ended still uses the memory and descriptors that admission
+  counts.
 - **Sending.** A link connection never waits for a hub monitor that reads
   nothing. What its socket does not take at once waits, at most
   `memory.queue_bytes_total` bytes, since it is the clients' events on their

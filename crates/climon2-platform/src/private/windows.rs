@@ -29,9 +29,10 @@ use windows_sys::Win32::{
         SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
     Storage::FileSystem::{
-        CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL,
+        CREATE_NEW, CreateDirectoryW, CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, READ_CONTROL,
     },
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
@@ -41,13 +42,26 @@ use windows_sys::core::BOOL;
 /// and never through a link or over any existing name: every file climon2
 /// creates is created here.
 pub fn create_new_file(path: &Path) -> io::Result<File> {
+    create(path, GENERIC_WRITE)
+}
+
+/// As [`create_new_file`], with the right to rename the file on the handle
+/// this gives. For the key store's replace alone (ADR 0013, decision 4):
+/// while this handle is open, a program that does not share delete access
+/// cannot open the file.
+pub(crate) fn create_renamable_file(path: &Path) -> io::Result<File> {
+    create(path, GENERIC_WRITE | DELETE)
+}
+
+/// Creates the new private file at `path`, opened with `access`.
+fn create(path: &Path, access: u32) -> io::Result<File> {
     let descriptor = Descriptor::private(FILE)?;
     let name = wide(path.as_os_str())?;
     // The name is NUL-terminated and the attributes outlive the call.
     let handle = unsafe {
         CreateFileW(
             name.as_ptr(),
-            GENERIC_WRITE,
+            access,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             &descriptor.attributes(),
             CREATE_NEW,

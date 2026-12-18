@@ -1079,7 +1079,9 @@ fn installed_library_fails_a_stalled_delivery_without_timing_out_its_commands() 
 
 /// COM-03 Library and Fault (a wait for event room ends with it): a
 /// Display split into two `chunk_bytes` records, of which only the first
-/// fits `event_records` less its one-record progress reserve, waits until the caller releases what it drained;
+/// fits `event_records` less its one-record progress reserve and the one
+/// record kept for the outcome of its one operation, waits until the caller
+/// releases what it drained;
 /// once queued, nothing waits, so no stall deadline remains, and a Ready
 /// the daemon never answers then reports `timeout` at `operation_ms`
 /// (300 ms), well before `delivery_stall_ms` (5 s) from the wait.
@@ -1094,6 +1096,7 @@ fn installed_library_times_commands_out_again_once_waiting_records_are_queued() 
         "chunk_bytes": 1,
         "event_records": 8,
         "progress_records": 1,
+        "operations": 1,
         "operation_ms": 300,
         "delivery_stall_ms": 5000,
     });

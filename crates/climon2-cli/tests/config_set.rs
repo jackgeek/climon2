@@ -12,12 +12,16 @@ use std::{
 };
 
 fn cli(home: &Path, arguments: &[&str]) -> Output {
+    command(home, arguments).output().unwrap()
+}
+
+fn command(home: &Path, arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_climon2-cli"));
     command
         .args(arguments)
         .env("CLIMON2_HOME", home)
         .env_remove("CLIMON2_LOG");
-    command.output().unwrap()
+    command
 }
 
 fn stdout(output: &Output) -> String {
@@ -302,7 +306,13 @@ fn a_file_the_user_may_not_write_is_refused_and_left() {
     let mut permissions = fs::metadata(&file).unwrap().permissions();
     permissions.set_readonly(true);
     fs::set_permissions(&file, permissions.clone()).unwrap();
-    let output = cli(&home, &["config", "set", "scrollback.max_rows", "6"]);
+    // Windows cannot tell this refusal from another program's, so the
+    // command waits for the file: the user's second, as the test refuses it
+    // (`climon2_platform::key_storage::hook::REFUSED`).
+    let output = command(&home, &["config", "set", "scrollback.max_rows", "6"])
+        .env("CLIMON2_KEY_FILE_REFUSED", &file)
+        .output()
+        .unwrap();
     assert_eq!(output.status.code(), Some(125), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let error = format!("climon2: error: cannot write {}: ", file.display());

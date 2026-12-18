@@ -39,9 +39,13 @@ impl Monitor {
         }
     }
 
-    /// The answer to a save of `id`'s annotations, told to the consumer.
-    pub(super) fn saved(&mut self, id: &SessionAt, change: Change, result: Result<(), String>) {
-        let saved = self.annotations.saved(id, change, result);
-        self.events.push(Event::Annotations(id.clone(), saved));
+    /// The answer to a save of `id`'s annotations, told to the consumer;
+    /// any other presentation is none.
+    pub(super) fn saved(&mut self, id: &SessionAt, presentation: &Presentation) {
+        if let Presentation::Answered(Request::Annotate(change), answer) = presentation {
+            let result = answer.clone().map_err(|declined| declined.why);
+            let saved = self.annotations.saved(id, change.clone(), result);
+            self.events.push(Event::Annotations(id.clone(), saved));
+        }
     }
 }

@@ -374,6 +374,31 @@ fn revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_
     end_script(session);
 }
 
+/// Test-hook evidence for `CLIMON2_DAEMON_NO_PROGRESS_MS`, which LIM-02's
+/// relayed flood relies on (#1296): the hook sets the no-progress period.
+/// At 0 ms, a monitor that reads nothing while 1,000 long titles (about
+/// 4 MB, within its queue bound) arrive is lost once the daemon has output
+/// it cannot write: read only after the fixture wrote the whole flood, its
+/// stream ends after a gap-free prefix of the titles. At the five seconds
+/// a daemon without the hook keeps, it would have received every title.
+#[test]
+fn the_no_progress_test_hook_sets_when_a_stalled_monitor_is_lost() {
+    const TITLES: usize = 1000;
+    let session = Session::configured("script", |command, _| {
+        command.env("CLIMON2_DAEMON_NO_PROGRESS_MS", "0");
+    });
+    detached(&session);
+    let (stalled, _) = monitor(&session, &["title-v1"]);
+    let issued = crate::issue(&session, &format!("long-titles 1 {TITLES}"));
+    acknowledged(&session, issued);
+    let received = paced_reader(stalled, TITLES, Arc::default())
+        .join()
+        .unwrap();
+    assert!(received.len() < TITLES, "the stalled monitor was not lost");
+    assert_eq!(received, long_titles(received.len()));
+    end_script(session);
+}
+
 /// LIM-01 (Contract, existing Ready deadline on revision 1): an interactive
 /// controller that receives its whole restoration but never confirms Ready
 /// is lost when the restoration deadline, 30 s for a restoration this

@@ -9,6 +9,9 @@ use std::{
     path::Path,
 };
 
+/// A new owner-only file: a rename on Unix needs no access to the file.
+pub(super) use crate::private::create_private_file as create;
+
 /// The key file at `path`, opened for reading and never through a link.
 pub(super) fn open(path: &Path) -> io::Result<File> {
     OpenOptions::new()

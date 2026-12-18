@@ -32,7 +32,7 @@ const MILLIS: Kind = Kind {
 };
 
 /// Every `relay.limits` setting, in its group, with its range.
-const FIELDS: [(&str, Kind); 48] = [
+const FIELDS: [(&str, Kind); 38] = [
     ("memory.total_bytes", BYTES64),
     ("memory.queue_bytes_total", BYTES64),
     ("resources.stack_bytes", BYTES64),
@@ -57,19 +57,12 @@ const FIELDS: [(&str, Kind); 48] = [
     ("payload.title_bytes", COUNT32),
     ("payload.notification_title_bytes", COUNT32),
     ("payload.notification_body_bytes", COUNT32),
-    ("payload.assembly_records", COUNT32),
-    ("payload.assembly_bytes", BYTES64),
     ("scheduling.probes", COUNT32),
-    ("scheduling.loads", COUNT32),
-    ("scheduling.starts", COUNT32),
-    ("scheduling.newer_start_burst", COUNT32),
     ("discovery.pass_ms", MILLIS),
-    ("discovery.stall_ms", MILLIS),
     ("discovery.batch_records", COUNT32),
     ("discovery.batch_bytes", BYTES64),
     ("discovery.metadata_file_bytes", BYTES64),
     ("discovery.metadata_depth", COUNT32),
-    ("deadlines.load_ms", MILLIS),
     ("deadlines.start_ms", MILLIS),
     ("deadlines.operation_ms", MILLIS),
     ("deadlines.kill_ms", MILLIS),
@@ -78,9 +71,6 @@ const FIELDS: [(&str, Kind); 48] = [
     ("deadlines.delivery_stall_ms", MILLIS),
     ("deadlines.leave_ms", MILLIS),
     ("deadlines.cleanup_ms", MILLIS),
-    ("deadlines.shutdown_ms", MILLIS),
-    ("deadlines.final_host_ms", MILLIS),
-    ("deadlines.assembly_ms", MILLIS),
 ];
 
 const GROUPS: [&str; 8] = [
@@ -123,21 +113,17 @@ fn defaults() -> Value {
             "metadata_record_bytes": 16_384,
             "title_bytes": 4096,
             "notification_title_bytes": 4096,
-            "notification_body_bytes": 8192,
-            "assembly_records": 32,
-            "assembly_bytes": 65_536
+            "notification_body_bytes": 8192
         },
-        "scheduling": {"probes": 8, "loads": 2, "starts": 8, "newer_start_burst": 8},
+        "scheduling": {"probes": 8},
         "discovery": {
             "pass_ms": 30_000,
-            "stall_ms": 5000,
             "batch_records": 128,
             "batch_bytes": 1_048_576,
             "metadata_file_bytes": 262_144,
             "metadata_depth": 32
         },
         "deadlines": {
-            "load_ms": 10_000,
             "start_ms": 10_000,
             "operation_ms": 5000,
             "kill_ms": 10_000,
@@ -145,10 +131,7 @@ fn defaults() -> Value {
             "restoration_total_ms": 60_000,
             "delivery_stall_ms": 5000,
             "leave_ms": 5000,
-            "cleanup_ms": 10_000,
-            "shutdown_ms": 10_000,
-            "final_host_ms": 1000,
-            "assembly_ms": 5000
+            "cleanup_ms": 10_000
         }
     })
 }
@@ -346,11 +329,30 @@ fn lim02_null_wrong_types_and_duplicates_are_errors() {
     }
 }
 
-/// LIM-08 (LM5): the monitor's fields for terminal models, history and the
-/// UI do not exist for the relay, so they are ignored as any unknown field
-/// is, whatever their value; so is an unknown field.
+/// LIM-08 (LM5): the monitor's fields for terminal models, history, the UI,
+/// its own shutdown (#1278), its lanes of loads and starts and the daemon's
+/// notification assembly (#1283) do not exist for the relay, and
+/// `discovery.stall_ms` (#1283) for neither, so they are ignored as any
+/// unknown field is, whatever their value; so is an unknown field.
 #[test]
 fn lim02_fields_that_exist_only_for_the_monitor_are_ignored() {
+    for path in [
+        "payload.assembly_records",
+        "payload.assembly_bytes",
+        "scheduling.loads",
+        "scheduling.starts",
+        "scheduling.newer_start_burst",
+        "discovery.stall_ms",
+        "deadlines.load_ms",
+        "deadlines.shutdown_ms",
+        "deadlines.final_host_ms",
+        "deadlines.assembly_ms",
+    ] {
+        for value in ["7", "0", "4294967296", "-1", "\"x\"", "[]", "{ x = 1 }"] {
+            let text = format!("relay.limits.{path} = {value}");
+            assert_eq!(effective(&text), defaults(), "{text}");
+        }
+    }
     let text = r#"
         [relay.limits]
         memory = { client_bytes = 0, history_bytes_per_session = "x", history_bytes_total = [] }

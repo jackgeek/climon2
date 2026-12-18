@@ -831,7 +831,7 @@ fn context(
         retry: limits.retry(),
         first: first_identifiers(),
         admission: limits.admission(),
-        outside: Parser::BYTES as u64,
+        outside: crate::startup::OUTSIDE.bytes,
         links,
         relays,
     })

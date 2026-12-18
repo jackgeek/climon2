@@ -46,11 +46,11 @@ use climon2_monitor::command::{
 };
 use climon2_monitor::{
     self as library, Choice, Consumer, Drive, Inputs, Look, Monitor, Presence, Startup, System,
-    TICK, Target, Verdict, View,
+    TICK, Target, Verdict, View, saved,
     toast::Toast,
     view::{self as vt, Modes, MouseReporting},
 };
-use climon2_platform::terminal;
+use climon2_platform::{descriptor_limit, patience::Patience, terminal};
 use delete::{Asking, Confirmation, Decision};
 use frames::Frames;
 use host::{Ending, Event, Host, Output};
@@ -109,13 +109,16 @@ fn named(relay: &str, verb: Verb) -> Result<u32, Error> {
 /// never returns: it fail-stops the process with the climon2 error code
 /// (#118). Everything that can refuse it is checked before the host
 /// terminal changes: terminals first, then what the monitor library
-/// checks. The preferences file is read last; it never refuses the
-/// monitor.
+/// checks. The saved files are read last, and never refuse the monitor:
+/// together they wait up to a second for a program that holds them (#1259),
+/// before the host terminal changes too.
 fn start() -> Result<u32, Error> {
     terminal::require_ttys()
         .map_err(|_| Error::new(CLIMON2_ERROR, "c2 monitor needs a terminal"))?;
     let startup = Startup::read()?;
-    let preferences = Preferences::read(&startup.home);
+    let mut patience = Patience::default();
+    let preferences = Preferences::read(&startup.home, &mut patience);
+    let bindings = saved::open(startup.home.keybindings(), &mut patience);
     let log = startup.log.path().to_owned();
     let filter = std::env::var("CLIMON2_LOG").ok();
     let dispatch = startup
@@ -126,6 +129,7 @@ fn start() -> Result<u32, Error> {
     let started = Started {
         startup,
         preferences,
+        bindings,
         dispatch,
         filter,
     };
@@ -140,11 +144,12 @@ const BEL: &[u8] = b"\x07";
 /// The library log filter when `CLIMON2_LOG` sets none.
 const DEFAULT_FILTER: &str = "info";
 
-/// A validated start, the saved preferences, where the monitor's threads
+/// A validated start, the saved preferences and key bindings file, where the monitor's threads
 /// log, and the log filter every client library is given.
 struct Started {
     startup: Startup,
     preferences: Preferences,
+    bindings: saved::Opened,
     dispatch: tracing::Dispatch,
     filter: String,
 }
@@ -154,6 +159,8 @@ struct Started {
 fn monitor(started: Started) -> io::Result<u32> {
     tracing::info!(version = %started.startup.version, "monitor started");
     tracing::info!(effective = %started.startup.config, "monitor configuration");
+    let limits = &started.startup.config.settings().limits;
+    descriptor_limit::raise(library::descriptors_needed(limits));
     if let Some(problem) = started.preferences.problem() {
         tracing::warn!(%problem, "monitor preferences unusable");
     }

@@ -124,7 +124,6 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
             "client_bytes": 41_943_040,
             "history_bytes_total": 16_777_216,
             "history_bytes_per_session": 16_777_216,
-            "queue_bytes_total": 33_554_432,
         });
         let limits = json!({
             "memory": memory,

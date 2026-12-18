@@ -24,7 +24,7 @@ const WORKERS: (u64, u64) = (0, MAX32);
 const MILLIS: (u64, u64) = (1, 3_600_000);
 
 /// Every setting the monitor and the relay share, with its range.
-const SHARED: [(&str, (u64, u64)); 46] = [
+const SHARED: [(&str, (u64, u64)); 36] = [
     ("resources.stack_bytes", BYTES64),
     ("resources.max_workers_per_client", WORKERS),
     ("resources.descriptors_per_client", COUNT32),
@@ -47,19 +47,12 @@ const SHARED: [(&str, (u64, u64)); 46] = [
     ("payload.title_bytes", COUNT32),
     ("payload.notification_title_bytes", COUNT32),
     ("payload.notification_body_bytes", COUNT32),
-    ("payload.assembly_records", COUNT32),
-    ("payload.assembly_bytes", BYTES64),
     ("scheduling.probes", COUNT32),
-    ("scheduling.loads", COUNT32),
-    ("scheduling.starts", COUNT32),
-    ("scheduling.newer_start_burst", COUNT32),
     ("discovery.pass_ms", MILLIS),
-    ("discovery.stall_ms", MILLIS),
     ("discovery.batch_records", COUNT32),
     ("discovery.batch_bytes", BYTES64),
     ("discovery.metadata_file_bytes", BYTES64),
     ("discovery.metadata_depth", COUNT32),
-    ("deadlines.load_ms", MILLIS),
     ("deadlines.start_ms", MILLIS),
     ("deadlines.operation_ms", MILLIS),
     ("deadlines.kill_ms", MILLIS),
@@ -68,19 +61,24 @@ const SHARED: [(&str, (u64, u64)); 46] = [
     ("deadlines.delivery_stall_ms", MILLIS),
     ("deadlines.leave_ms", MILLIS),
     ("deadlines.cleanup_ms", MILLIS),
-    ("deadlines.shutdown_ms", MILLIS),
-    ("deadlines.final_host_ms", MILLIS),
-    ("deadlines.assembly_ms", MILLIS),
 ];
 
 /// The monitor's own settings, with their ranges.
-const MONITOR_ONLY: [(&str, (u64, u64)); 14] = [
+const MONITOR_ONLY: [(&str, (u64, u64)); 22] = [
     ("memory.total_bytes", BYTES64),
     ("memory.client_bytes", BYTES64),
     ("memory.history_bytes_per_session", BYTES64),
     ("memory.history_bytes_total", BYTES64),
-    ("memory.queue_bytes_total", BYTES64),
     ("history.max_rows", (200, 100_000)),
+    ("payload.assembly_records", COUNT32),
+    ("payload.assembly_bytes", BYTES64),
+    ("scheduling.loads", COUNT32),
+    ("scheduling.starts", COUNT32),
+    ("scheduling.newer_start_burst", COUNT32),
+    ("deadlines.load_ms", MILLIS),
+    ("deadlines.shutdown_ms", MILLIS),
+    ("deadlines.final_host_ms", MILLIS),
+    ("deadlines.assembly_ms", MILLIS),
     ("retry.initial_ms", MILLIS),
     ("retry.cap_ms", MILLIS),
     ("retry.jitter_percent", (0, 50)),
@@ -99,12 +97,16 @@ const RELAY_ONLY: [(&str, (u64, u64)); 2] = [
 
 /// Every rule between two limits the monitor and the relay share, as
 /// (smaller, larger, whether the smaller must be strictly less).
-const SHARED_RULES: [(&str, &str, bool); 8] = [
+const SHARED_RULES: [(&str, &str, bool); 5] = [
     ("resources.stack_bytes", "memory.total_bytes", false),
     ("resources.release_bytes", "memory.total_bytes", false),
     ("transfer.drain_payload_bytes", "memory.total_bytes", false),
     ("discovery.batch_bytes", "memory.total_bytes", false),
     ("discovery.metadata_file_bytes", "memory.total_bytes", false),
+];
+
+/// The relay's own rules between two limits.
+const RELAY_RULES: [(&str, &str, bool); 3] = [
     ("queues.request_bytes", "memory.queue_bytes_total", false),
     ("queues.event_bytes", "memory.queue_bytes_total", false),
     ("memory.queue_bytes_total", "memory.total_bytes", false),
@@ -182,7 +184,7 @@ impl Section {
     fn rules(self) -> Vec<(&'static str, &'static str, bool)> {
         let own: &[_] = match self {
             Self::Monitor => &MONITOR_RULES,
-            Self::Relay => &[],
+            Self::Relay => &RELAY_RULES,
         };
         own.iter()
             .chain(&SHARED_RULES)
@@ -578,21 +580,42 @@ fn unset_budgets_rise_to_hold_the_terminal_model() {
     );
 }
 
-/// #970, #862: the monitor's event queue never falls below 16,384 bytes,
-/// the least first credit a link allows: one that would have to is
-/// refused, naming the setting that lowered it.
+/// #862: the monitor's event queue may not be set below 16,384 bytes, the
+/// least first credit a link allows.
 #[test]
-fn an_event_queue_lowered_below_the_least_credit_is_refused() {
-    let text = "monitor.limits.memory.queue_bytes_total = 10000";
+fn an_event_queue_below_the_least_credit_is_refused() {
+    let text = "monitor.limits.queues.event_bytes = 10000";
     assert_eq!(
         held(text, 12_115_200),
         Err(ConfigError::Invalid(
-            "monitor.limits.queues.event_bytes (10000, lowered to fit \
-             monitor.limits.memory.queue_bytes_total) must be at least 16384, the least \
+            "monitor.limits.queues.event_bytes (10000) must be at least 16384, the least \
              first credit a link allows"
                 .to_owned()
         ))
     );
+}
+
+/// #1283: the monitor's `memory.queue_bytes_total`, deleted before the first
+/// release, moves no limit. A client budget that held a session only because
+/// the total lowered the queues is refused, naming the budget and the bytes
+/// needed; with the queues themselves set as low it holds one.
+#[test]
+fn a_deleted_queue_total_no_longer_lets_a_small_client_budget_hold_a_session() {
+    let small = "monitor.limits.memory.client_bytes = 20000000\n";
+    for queued in ["", "monitor.limits.memory.queue_bytes_total = 262144"] {
+        assert_eq!(
+            held(&format!("{small}{queued}"), 12_115_200),
+            Err(ConfigError::Invalid(
+                "the current model and recent page of a 500x200 session, its client \
+                 library's share and its clipboard copy (20439495) may not exceed \
+                 monitor.limits.memory.client_bytes (20000000)"
+                    .to_owned()
+            )),
+            "{queued}"
+        );
+    }
+    let lowered = format!("{small}monitor.limits.queues.event_bytes = 262144");
+    assert_eq!(held(&lowered, 12_115_200), Ok(Vec::new()));
 }
 
 /// #970 Tests: the relay's limits give way as the monitor's do: a queue

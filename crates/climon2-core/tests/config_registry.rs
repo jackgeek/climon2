@@ -15,16 +15,14 @@
 //! - Each entry's "checked by" (#1054) is exactly the reads that refuse a
 //!   value of the wrong type for it, naming it, and its "given to" exactly
 //!   the artefacts whose handed value a file that sets it alone changes:
-//!   at least one, or none for a setting recorded as not yet used.
+//!   at least one.
 //!
 //! When limits give way (#1052), a file that sets one limit may move
 //! another: [`changed_paths`] is the one place the second test compares.
 use climon2_core::{
     config::{
         AttachConfig, ConfigError, ExecConfig, MonitorConfig, RelayConfig,
-        registry::{
-            self, Artefact, Given, Kind, Read, Replacement, Retired, Setting, SettingDefault,
-        },
+        registry::{self, Artefact, Kind, Read, Replacement, Retired, Setting, SettingDefault},
     },
     startup_envelope::StartupEnvelope,
 };
@@ -654,8 +652,7 @@ fn reached(path: &str, text: &str) -> Result<BTreeSet<Artefact>, String> {
 
 /// How `setting`'s "given to" differs from the artefacts a file that sets
 /// it alone reaches, if it does: each value [`others`] gives is tried until
-/// one is accepted. A setting not yet used reaches none; any other reaches
-/// at least one.
+/// one is accepted. Every setting reaches at least one.
 fn given_fault(setting: &Setting) -> Option<String> {
     let path = setting.path;
     let reached = others(setting)
@@ -664,15 +661,11 @@ fn given_fault(setting: &Setting) -> Option<String> {
     let Some(reached) = reached else {
         return Some(format!("{path}: no other value is accepted"));
     };
-    match setting.given_to {
-        Given::NotYetUsed if reached.is_empty() => None,
-        Given::NotYetUsed => Some(format!("{path} is not yet used, but reaches {reached:?}")),
-        Given::To(_) if reached.is_empty() => Some(format!("{path} reaches no artefact")),
-        Given::To(listed) => {
-            let listed: BTreeSet<Artefact> = listed.iter().copied().collect();
-            (reached != listed).then(|| format!("{path}: lists {listed:?}, reaches {reached:?}"))
-        }
+    if reached.is_empty() {
+        return Some(format!("{path} reaches no artefact"));
     }
+    let listed: BTreeSet<Artefact> = setting.given_to.iter().copied().collect();
+    (reached != listed).then(|| format!("{path}: lists {listed:?}, reaches {reached:?}"))
 }
 
 /// #1054: a file that changes only one setting changes what exactly the
@@ -697,68 +690,37 @@ fn a_wrong_given_to_is_a_fault() {
     ];
     for listed in wrong {
         let entry = Setting {
-            given_to: Given::To(listed),
+            given_to: listed,
             ..rows
         };
         assert!(given_fault(&entry).is_some(), "{listed:?}");
     }
-    let unused = Setting {
-        given_to: Given::NotYetUsed,
-        ..rows
-    };
-    let reaching = "scrollback.max_rows is not yet used, but reaches {Cli, SessionDaemon}";
-    assert_eq!(given_fault(&unused), Some(reaching.to_owned()));
-    let unread = Setting {
-        path: "scrollback.no_such_setting",
-        ..rows
-    };
-    assert_eq!(
-        given_fault(&unread),
-        Some("scrollback.no_such_setting reaches no artefact".to_owned())
-    );
-    let recorded = Setting {
-        given_to: Given::NotYetUsed,
-        ..unread
-    };
-    assert_eq!(given_fault(&recorded), None);
-}
-
-/// The owner's decision on #1054: these limits are checked at load and
-/// handed to nothing yet, and no other setting is recorded so.
-#[test]
-fn exactly_the_limits_not_yet_used_are_recorded_so() {
-    let unused: BTreeSet<&str> = registry::settings()
-        .iter()
-        .filter(|setting| setting.given_to == Given::NotYetUsed)
-        .map(|setting| setting.path)
-        .collect();
-    let expected = BTreeSet::from([
-        "monitor.limits.memory.queue_bytes_total",
-        "monitor.limits.discovery.stall_ms",
-        "relay.limits.payload.assembly_records",
-        "relay.limits.payload.assembly_bytes",
-        "relay.limits.scheduling.loads",
-        "relay.limits.scheduling.starts",
-        "relay.limits.scheduling.newer_start_burst",
-        "relay.limits.discovery.stall_ms",
-        "relay.limits.deadlines.load_ms",
-        "relay.limits.deadlines.shutdown_ms",
-        "relay.limits.deadlines.final_host_ms",
-        "relay.limits.deadlines.assembly_ms",
-    ]);
-    assert_eq!(unused, expected);
+    // A setting nothing uses is a fault whatever it lists (#1283).
+    for listed in [&[], rows.given_to] {
+        let unread = Setting {
+            path: "scrollback.no_such_setting",
+            given_to: listed,
+            ..rows
+        };
+        assert_eq!(
+            given_fault(&unread),
+            Some("scrollback.no_such_setting reaches no artefact".to_owned())
+        );
+    }
 }
 
 /// #1054: a limit that moves another limit is credited only with the
-/// artefacts its own value reaches. The queue total reaches none yet; the
-/// request queue it would move reaches the client library and the monitor.
+/// artefacts its own value reaches. The relay's queue total reaches the
+/// relay; the request queue it lowers reaches the client library too.
 #[test]
 fn a_limit_that_moves_another_is_not_credited_with_its_artefacts() {
-    let text = "monitor.limits.memory.queue_bytes_total = 33554432\n\
-                monitor.limits.queues.request_bytes = 131072";
-    let total = reached("monitor.limits.memory.queue_bytes_total", text);
-    assert_eq!(total, Ok(BTreeSet::new()));
-    let request = reached("monitor.limits.queues.request_bytes", text);
-    let library = BTreeSet::from([Artefact::ClientLibrary, Artefact::Monitor]);
-    assert_eq!(request, Ok(library));
+    let path = "relay.limits.memory.queue_bytes_total";
+    let text = format!("{path} = 131072");
+    let request = "relay.limits.queues.request_bytes";
+    assert!(changed_paths(&text).unwrap().contains(request));
+    assert_eq!(reached(path, &text), Ok(BTreeSet::from([Artefact::Relay])));
+    assert_eq!(
+        reached(request, &format!("{request} = 131072")),
+        Ok(BTreeSet::from([Artefact::ClientLibrary, Artefact::Relay]))
+    );
 }

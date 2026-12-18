@@ -2,17 +2,17 @@
 //! exits, the final drain, unexpected departures and the hang-up grace,
 //! Kill in its harder cases, PTY write failure and job-control cleanup.
 use super::{
-    advance, assert_closed, assert_killed, clocked, clocked_with, command_final, committed_kill,
-    counter, exited,
+    advance, assert_closed, assert_final_then_closed, assert_killed, clocked, clocked_with,
+    command_final, committed_kill, counter, exited, exited_unreaped, fixture_pid, hold,
     interactive::{Attached, geometry, ready_attachment},
-    kill, message, monitor, open, peer, raw_frame, request, signalled, status,
+    kill, message, monitor, open, peer, raw_frame, release_at, request, signalled, status,
     status::Watcher,
     terminating,
 };
 use crate::{ID, Session};
 use climon2_core::{
-    hello::Lifecycle,
-    protocol::HANGUP_GRACE,
+    hello::{HelloExtensions, Lifecycle},
+    protocol::{HANGUP_GRACE, read_frame},
     wire::{self, CommandResult, Input, Leave, Mode, ServerMessage, StatusState},
 };
 use climon2_platform::process;
@@ -183,6 +183,109 @@ fn the_initial_deadline_publishes_a_held_result_to_every_monitor_once() {
     later.ended(&exited(43), 0);
     assert_closed(&mut earlier);
     session.finish();
+}
+
+/// #1253: SIGTERM ends at once a session that holds its exit for a first
+/// client. The command exited 43 and only passive monitor connections watch,
+/// which is not attaching. The test's clock stands still, so the initial
+/// attach window never closes, and no hang-up precedes the end. The monitor
+/// that opened after the exit receives the held result as Command final, the
+/// earlier one no second one, and the session leaves no metadata or socket.
+#[test]
+fn sigterm_ends_at_once_a_session_held_for_its_first_client() {
+    let mut session = clocked("script");
+    let (mut earlier, _) = monitor(&session, &[]);
+    crate::issue(&session, "exit 43");
+    assert_eq!(message(&mut earlier), command_final(&exited(43)));
+    let mut later = late_monitor(&session, &exited(43));
+    assert_eq!(
+        crate::advertised_state(&session),
+        (Lifecycle::Starting, 0, false)
+    );
+    sigterm(&session);
+    gone_with_no_hang_up(&session);
+    assert_final_then_closed(&mut later, &exited(43));
+    assert_closed(&mut earlier);
+    session.finish();
+}
+
+/// #1253: the command's exit and SIGTERM reach the daemon between the same
+/// two turns, as when a shutdown signals every process at once. Nobody is
+/// attached, so the session ends at once, as for an exit the daemon knew of:
+/// it does not hang up a command that is gone.
+#[test]
+fn sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen() {
+    let mut session = clocked("script");
+    let (mut watcher, _) = monitor(&session, &[]);
+    hold(&session);
+    crate::issue(&session, "exit 43");
+    fixture_exited(&session);
+    sigterm(&session);
+    release_at(&session, 1);
+    gone_with_no_hang_up(&session);
+    assert_final_then_closed(&mut watcher, &exited(43));
+    session.finish();
+}
+
+/// #1253: SIGTERM takes nothing from an attached client. It comes after the
+/// command's exit and before the daemon read the command's last output. The
+/// client has not confirmed Ready: it still receives that output, once, then
+/// the Command final. The session goes on, attached, until its Ready, and
+/// only then ends, with no hang-up. Linux only: Linux keeps a closed
+/// terminal's unread output readable, while the macOS kernel discards it
+/// when the command's last close of its terminal finds no reader within
+/// 0.6 s, so on macOS no output is left to read after the exit of a command
+/// whose daemon was held (see `command_final_follows_the_commands_last_output`).
+#[cfg(target_os = "linux")]
+#[test]
+fn sigterm_after_the_exit_leaves_an_attached_client_the_last_output() {
+    let mut session = clocked("early-after-restore");
+    let mut attached = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
+    hold(&session);
+    fs::write(session.directory.path().join("finish-early"), b"").unwrap();
+    fixture_exited(&session);
+    sigterm(&session);
+    release_at(&session, 1);
+    assert_eq!(attached.next_after_display(), command_final(&exited(43)));
+    assert_eq!(crate::count(&attached.display, b"early-final"), 1);
+    advance(&session, 60_000);
+    assert_eq!(
+        crate::advertised_state(&session),
+        (Lifecycle::Attached, 1, true)
+    );
+    attached.confirm_ready();
+    attached.session_ended();
+    gone_with_no_hang_up(&session);
+    session.finish();
+}
+
+/// Asks the session daemon to terminate.
+fn sigterm(session: &Session) {
+    assert_eq!(unsafe { libc::kill(session.pid as i32, libc::SIGTERM) }, 0);
+}
+
+/// Waits until the command fixture exited, though the daemon has not reaped
+/// it yet: the daemon's next look finds the exit, not a running command.
+fn fixture_exited(session: &Session) {
+    exited_unreaped(fixture_pid(session));
+}
+
+/// Waits until the session's socket is gone, while no hello finds it
+/// `terminating`, as every hello does during a hang-up's five-second grace.
+fn gone_with_no_hang_up(session: &Session) {
+    give_up::wait_for("the session's end", || {
+        assert_ne!(lifecycle(session), Some(Lifecycle::Terminating), "hung up");
+        (!session.socket.exists()).then_some(())
+    });
+}
+
+/// The lifecycle the session advertises, or none once it no longer answers.
+fn lifecycle(session: &Session) -> Option<Lifecycle> {
+    let mut probe = UnixStream::connect(&session.socket).ok()?;
+    probe.write_all(&crate::hello_bytes()).ok()?;
+    let reply = read_frame(&mut probe).ok()?;
+    let extensions = HelloExtensions::from_body(reply.body());
+    Some(extensions.state.valid().unwrap().lifecycle())
 }
 
 /// Waits until the daemon knows the command ended with `result`: a passive
@@ -371,12 +474,6 @@ fn every_unexpected_departure_hangs_up_then_kills_after_the_real_grace() {
                 .contains("untrusted secret")
         );
     }
-}
-
-/// The command fixture's process ID, which it records as it starts.
-fn fixture_pid(session: &Session) -> u32 {
-    let pid = fs::read_to_string(session.directory.path().join("fixture-pid")).unwrap();
-    pid.parse().unwrap()
 }
 
 /// COM-03 (Contract, Kill cases).

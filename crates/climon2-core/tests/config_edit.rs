@@ -290,6 +290,65 @@ fn the_setting_that_is_not_one_line_is_refused_by_both_verbs() {
     assert_eq!(unset("", "tui.status_bar.items"), Err(items));
 }
 
+/// #1283: the limits nothing used, deleted before the first release, are no
+/// settings; the other section's of the same names, where it has them, still
+/// are.
+#[test]
+fn a_deleted_limit_is_neither_set_nor_unset() {
+    for (field, kept_by) in [
+        ("memory.queue_bytes_total", "relay"),
+        ("discovery.stall_ms", "neither"),
+        ("payload.assembly_records", "monitor"),
+        ("payload.assembly_bytes", "monitor"),
+        ("scheduling.loads", "monitor"),
+        ("scheduling.starts", "monitor"),
+        ("scheduling.newer_start_burst", "monitor"),
+        ("deadlines.load_ms", "monitor"),
+        ("deadlines.final_host_ms", "monitor"),
+        ("deadlines.assembly_ms", "monitor"),
+    ] {
+        for section in ["monitor", "relay"] {
+            let path = format!("{section}.limits.{field}");
+            let text = format!("{path} = 2000000\n");
+            let changed = set(&text, &path, "3000000");
+            if section == kept_by {
+                assert_eq!(written(changed), text.replace('2', "3"));
+                continue;
+            }
+            for refused in [changed, unset(&text, &path)] {
+                let refused = refused.unwrap_err();
+                assert!(
+                    refused.starts_with(&format!("{path} is not a setting.")),
+                    "{refused}"
+                );
+            }
+        }
+    }
+}
+
+/// #1278: the monitor alone has a limit on shutting its clients down. A
+/// line that gives the relay one is kept, as any name climon2 does not know.
+#[test]
+fn the_relay_has_no_shutdown_limit_to_set_or_unset() {
+    let path = "relay.limits.deadlines.shutdown_ms";
+    let text = "[relay.limits.deadlines]\nshutdown_ms = 5000\nleave_ms = 4000\n";
+    for refused in [set(text, path, "6000"), unset(text, path)] {
+        let refused = refused.unwrap_err();
+        assert!(
+            refused.starts_with(&format!("{path} is not a setting.")),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        written(set(text, "relay.limits.deadlines.leave_ms", "3000")),
+        text.replace("4000", "3000")
+    );
+    assert_eq!(
+        written(set(text, "monitor.limits.deadlines.shutdown_ms", "6000")),
+        format!("{text}\n[monitor.limits.deadlines]\nshutdown_ms = 6000\n")
+    );
+}
+
 #[test]
 fn set_refuses_a_retired_setting_and_unset_removes_it() {
     let text = "[monitor]\nbell = \"any value\" # old\nshow_key_hints = true\n";

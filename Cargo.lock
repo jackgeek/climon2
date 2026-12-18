@@ -501,6 +501,7 @@ dependencies = [
  "climon2-daemon",
  "climon2-platform",
  "libc",
+ "serde_json",
  "tracing",
 ]
 

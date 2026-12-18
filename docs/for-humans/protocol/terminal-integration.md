@@ -342,8 +342,9 @@ its end (`CSI ? 2026 l`), which the session daemon sends a controller once
 vte's 150 ms timeout passes. The monitor never writes a synchronized update
 to its host. Resize and restoration keep the last coherent frame clipped or
 padded until the restoration at the new geometry is applied, and the
-monitor submits each desired size at once, so no resize intent is ever
-unsent to coalesce.
+monitor submits each desired size at once. A resize intent is unsent only
+while the client library has no room for it: the latest size then goes
+[once an answer frees room](../behaviour/monitor/operational-limits.md#queues-and-transfers).
 
 ## Normal history, alternate screen, and stale inspection
 

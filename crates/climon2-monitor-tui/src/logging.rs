@@ -12,6 +12,17 @@ pub(crate) fn everywhere<T>(dispatch: &tracing::Dispatch, work: impl FnOnce() ->
     tracing::dispatcher::with_default(dispatch, work)
 }
 
+/// Keeps tracing from deciding a callsite's interest by one thread's
+/// dispatcher alone: while only one is registered, a callsite another
+/// test's thread meets first takes that thread's interest, none, and
+/// keeps it; with two registered, every one is asked.
+#[cfg(test)]
+pub(crate) fn apart() {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+    tracing::callsite::rebuild_interest_cache();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

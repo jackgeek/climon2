@@ -59,7 +59,9 @@ dispatch or shell-specific logic.
   `CREATE_NEW | FILE_FLAG_OPEN_REPARSE_POINT`, so any existing name,
   including a dangling link, is refused and nothing is created at a link's
   target; a name holding a NUL is refused. `create_private_file` is the same
-  function, as Windows has no umask. `private_directory` creates the folder
+  function, as Windows has no umask. Only the key store's new files are also
+  opened with `DELETE` access, by `create_renamable_file`, which no other crate
+  can call (#1277). `private_directory` creates the folder
   when missing, then opens the name itself and requires a directory that is
   not a reparse point of any tag and whose owner and DACL read back exactly as
   the private descriptor; otherwise it fails with the "unsafe runtime
@@ -131,9 +133,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   (`src/key_storage/windows.rs`, ADR 0013) it is opened as itself with
   `FILE_FLAG_OPEN_REPARSE_POINT`, must be a plain file, not a reparse point,
   holding exactly the private descriptor, and is replaced by a
-  POSIX-semantics rename (`FileRenameInfoEx`), which goes through while
-  climon2's readers hold the file with delete sharing. Where the file system
-  has no such rename it falls back to `MoveFileExW` with write-through. A
+  POSIX-semantics rename (`FileRenameInfoEx`) on the handle that created and
+  wrote the new file, which goes through while climon2's readers hold the old
+  one with delete sharing. Where the file system has no such rename the new
+  file is closed and moved by `MoveFileExW` with write-through. A
   replace a holder refuses is retried for up to a second, then fails naming
   the file, and the temporary file is removed. A read a holder refuses is
   retried for the same second, for every caller. A holder's refusal is the
@@ -152,6 +155,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   environment. `make_unreadable` (`tests/support/unreadable.rs`) does the
   first and gives the second (`told`). A folder at a key file's name keeps it
   too. A binary of a release archive has the second alone.
+  `patience::Patience` gives the same retry to files that are not key files
+  (#1259): `attempt(path, …)` runs a read or a replace of `path` again while a
+  holder refuses it, and all that is done with one `Patience` shares one
+  second. On Unix it is one try. The test hooks above govern it too.
   `KeyStore` implements `climon2_core::pairing::KeyFiles`, so the pairing
   store (#500) reads and replaces its three files through it.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
@@ -309,6 +316,16 @@ link code uses none of them: its callers do, and pass time and randomness in.
   is true for EMFILE and ENFILE. `process::exit_immediately(code) -> !` ends
   the process with `_exit`, running no exit handlers and flushing nothing
   (#312).
+- `descriptor_limit::raise(needed)` raises this process's soft
+  `RLIMIT_NOFILE` to `needed`, or as far as the hard limit and, on macOS,
+  `kern.maxfilesperproc` allow, never lowers it, and logs the outcome; a
+  failure is a warning and nothing more. `descriptor_limit::restore()` (Unix)
+  puts back the soft limit the process had before its first raise. Only the
+  monitor and relay executables raise theirs, never a library. Every program a
+  process starts or becomes inherits its limit, and one that uses `select()`
+  breaks above 1,024, so a process that raised its limit must restore it
+  before it starts or becomes another program. On Windows `raise` does
+  nothing (#1256).
 - `daemon::spawn(Command, configure)` calls `configure(&mut Command, fd: u32)`
   so the caller can append its readiness descriptor argument. It uses exec via
   `Command::pre_exec(setsid)`, inherited pipe, null stdin/stdout, and the caller's
@@ -759,6 +776,11 @@ directory, creating a file in it, a session log, a metadata file and the
 `logs` folder, while it can read an ordinary file beside them. CI's Windows
 jobs create that account; elsewhere the test is skipped with that reason,
 and on CI it fails without the account.
+
+`tests/descriptor_limit.rs` (#1256), each limit read by a program the raising
+process starts: `issue1256_a_raised_limit_is_put_back_for_the_next_program`,
+`issue1256_the_hard_limit_bounds_a_raise`,
+`issue1256_a_limit_high_enough_stays`.
 
 `tests/process.rs`: `issue26_identity_uses_start_time_and_refuses_zero_or_pid_reuse`,
 `issue19_waitpid_preserves_exit_and_real_signal_status`,

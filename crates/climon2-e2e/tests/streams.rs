@@ -111,6 +111,32 @@ fn str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one() {
     hub.assert_clean();
 }
 
+/// STR-01 and COM-04 at the Pair layer (#1281): the hub monitor cuts what is
+/// typed into a remote session to what the relay's client accepts in one
+/// Input. With `relay.limits.transfer.chunk_bytes` far below the hub
+/// monitor's own, text longer than that arrives whole and in order.
+#[test]
+fn str_01_typing_is_cut_to_the_relays_own_chunk_limit() {
+    let relay_limits = "relay.limits.transfer.chunk_bytes = 8\n";
+    let mut relay = RelayHome::start_configured(relay_limits);
+    let hub = Package::new();
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
+    watched(&relay.package, "Alpha");
+    let mut monitor = hub_monitor(&hub);
+    enter(&mut monitor, "Alpha");
+    shows(&mut monitor, &hub_size());
+    shows(&mut monitor, "Controlling");
+    let typed = "longer than one of the relay's chunks";
+    monitor.send(typed).unwrap();
+    received_by(&relay.package, "Alpha", typed.as_bytes());
+
+    leave(monitor);
+    finish(&relay.package);
+    relay.stopped();
+    hub.assert_clean();
+}
+
 /// STR-02 at the Pair layer: the relay creates a client instance, with
 /// its library log, only when the hub monitor opens a stream, in the hub
 /// monitor's generation; once the link drops and comes back, a new stream
@@ -346,7 +372,6 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
         "client_bytes": 41_943_040,
         "history_bytes_total": 16_777_216,
         "history_bytes_per_session": 16_777_216,
-        "queue_bytes_total": 33_554_432,
     });
     let limits = json!({
         "memory": memory,

@@ -20,11 +20,9 @@ use std::{
     path::Path,
 };
 use windows_sys::Win32::{
-    Foundation::{
-        ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, FALSE, GENERIC_READ,
-    },
+    Foundation::{FALSE, GENERIC_READ},
     Storage::FileSystem::{
-        DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
         FILE_SHARE_WRITE, FileRenameInfoEx, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
         MoveFileExW, READ_CONTROL, SetFileInformationByHandle,
@@ -35,6 +33,9 @@ use windows_sys::Win32::{
 const REPLACE_POSIX: u32 = 0x1 | 0x2;
 /// Every holder may go on reading, writing or deleting.
 const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+/// A new private file that [`replace`] can rename on the handle this gives.
+pub(super) use crate::private::native::create_renamable_file as create;
 
 /// The key file at `path`, opened as itself, a folder or a reparse point
 /// included, for reading its contents and its descriptor. Every other holder
@@ -82,43 +83,20 @@ fn kind_problem(attributes: u32) -> Option<&'static str> {
     None
 }
 
-/// Replaces `path` with the written `temporary`, retrying while a holder of
-/// either refuses it.
+/// Replaces `path` with the written `temporary`, on the handle [`create`]
+/// gave, retrying while a holder refuses it.
 pub(super) fn replace(written: File, temporary: &Path, path: &Path) -> io::Result<()> {
-    let mut written = Some(written);
-    let open = || {
-        let renamer = OpenOptions::new()
-            .access_mode(DELETE)
-            .share_mode(SHARE_ALL)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(temporary)?;
-        drop(written.take());
-        Ok(renamer)
-    };
-    retry::replace_with(&mut retry::Real(path), open, |renamer| {
-        fallback(posix_rename(renamer, path), || move_file(temporary, path))
-    })
+    retry::replace_written(
+        &mut retry::Real(path),
+        written,
+        |written| posix_rename(written, path),
+        || move_file(temporary, path),
+    )
 }
 
 /// Windows cannot flush a folder: the rename is as durable as it gets.
 pub(super) fn sync_folder(_directory: &Path) -> io::Result<()> {
     Ok(())
-}
-
-/// `first`, or `second` when the file system refused `first` as unsupported.
-fn fallback(first: io::Result<()>, second: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
-    match first {
-        Err(error) if unsupported(&error) => second(),
-        outcome => outcome,
-    }
-}
-
-/// How a file system without POSIX-semantics renames refuses one.
-fn unsupported(error: &io::Error) -> bool {
-    matches!(
-        error.raw_os_error().map(|code| code as u32),
-        Some(ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION)
-    )
 }
 
 /// Renames the file `renamer` holds over `path`, with POSIX semantics: the
@@ -171,11 +149,7 @@ fn move_file(temporary: &Path, path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, fs};
-
-    fn os(code: u32) -> io::Error {
-        io::Error::from_raw_os_error(code as i32)
-    }
+    use std::{fs, io::Write};
 
     #[test]
     fn a_folder_or_a_reparse_point_is_not_a_key_file() {
@@ -191,60 +165,29 @@ mod tests {
         assert_eq!(kind_problem(0x20), None);
     }
 
+    /// ADR 0013, decision 4 (#1277): the new file is renamed on the handle
+    /// that wrote it. While that handle is open no program can hold the file
+    /// without delete sharing, and the rename never opens it by name: it
+    /// goes through although the name it is given is nobody's.
     #[test]
-    fn only_a_refusal_as_unsupported_falls_back() {
-        for code in [
-            ERROR_INVALID_PARAMETER,
-            ERROR_NOT_SUPPORTED,
-            ERROR_INVALID_FUNCTION,
-        ] {
-            let fell_back = Cell::new(false);
-            let outcome = fallback(Err(os(code)), || {
-                fell_back.set(true);
-                Ok(())
-            });
-            assert!(outcome.is_ok() && fell_back.get(), "{code}");
-        }
-        for first in [Ok(()), Err(os(5))] {
-            let expected = first.as_ref().map_err(io::Error::raw_os_error).copied();
-            let outcome = fallback(first, || panic!("no fallback"));
-            assert_eq!(outcome.map_err(|error| error.raw_os_error()), expected);
-        }
-    }
-
-    /// ADR 0013, decision 4 (#1268): a program that opened the new file
-    /// without delete sharing, as a scanner may, is waited for. Here it lets
-    /// go at the retry's first rest.
-    #[test]
-    fn a_holder_of_the_new_file_is_waited_for() {
+    fn the_new_file_is_renamed_on_the_handle_that_wrote_it() {
         let folder = tempfile::tempdir().unwrap();
         let (new, key) = (folder.path().join("new"), folder.path().join("key"));
-        fs::write(&new, b"new key").unwrap();
         fs::write(&key, b"old key").unwrap();
-        let written = OpenOptions::new()
-            .write(true)
-            .share_mode(SHARE_ALL)
-            .open(&new)
-            .unwrap();
-        let holder = OpenOptions::new()
+        let mut written = create(&new).unwrap();
+        written.write_all(b"new key").unwrap();
+        let held = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-            .open(&new)
-            .unwrap();
-        let mut holder = Some(holder);
-        super::super::hook::stand_still(move |_| {
-            drop(holder.take());
-            std::time::Duration::from_millis(1)
-        });
+            .open(&new);
+        assert_eq!(held.unwrap_err().raw_os_error(), Some(32));
 
-        replace(written, &new, &key).unwrap();
+        replace(written, &folder.path().join("nobody"), &key).unwrap();
 
         assert_eq!(fs::read(&key).unwrap(), b"new key");
-        assert_eq!(
-            super::super::hook::now(),
-            Some(std::time::Duration::from_millis(1)),
-            "refused once"
-        );
+        assert!(!new.exists());
+        let sound = problem(&open(&key).unwrap()).unwrap();
+        assert_eq!(sound, None, "private, as every key file is");
     }
 
     /// The fallback the POSIX rename never needs on NTFS, run on its own.

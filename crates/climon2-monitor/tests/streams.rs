@@ -40,6 +40,12 @@ fn until(monitor: &mut Monitor, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
     events
 }
 
+/// Types `bytes` into `monitor`'s selected session.
+fn types(monitor: &mut Monitor, bytes: &[u8]) {
+    let typed = Action::Drive(Drive::Input(bytes.to_vec()));
+    monitor.act(typed, Instant::now(), &Fake);
+}
+
 /// Whether `monitor` takes input for its selected session: it controls
 /// it, restored and ready.
 fn taking(monitor: &Monitor) -> bool {
@@ -208,8 +214,7 @@ fn str_01_a_remote_session_is_listed_acquired_typed_into_and_deleted() {
     until(&mut monitor, taking);
     assert_eq!(monitor.selected(), Some(&remote));
     assert!(shows_view(&monitor));
-    let typed = Action::Drive(Drive::Input(b"ls\r".to_vec()));
-    monitor.act(typed, Instant::now(), &Fake);
+    types(&mut monitor, b"ls\r");
     served.heard_until(|heard| {
         requests(heard).iter().any(|request| {
             matches!(&request.arguments, client::Arguments::Input(input) if input.bytes == b"ls\r")
@@ -241,6 +246,35 @@ fn str_01_a_remote_session_is_listed_acquired_typed_into_and_deleted() {
     assert!(kill.is_some(), "{heard:?}");
     assert!(heard.iter().any(|record| record.record == HubStream::Close));
     assert_eq!(leave(&mut monitor), Verdict::Clean);
+}
+
+/// STR-01 and COM-04 through the library (#1281): what is typed into a
+/// remote session is cut to the lesser of the largest Input its relay says
+/// the client accepts and what the hub monitor's own limits allow.
+#[test]
+fn str_01_typing_is_cut_to_what_both_the_relay_and_the_monitor_allow() {
+    let own = format!("{CONFIG}\nmonitor.limits.transfer.chunk_bytes = 4");
+    for (streams, config) in [(Streams::Narrow, CONFIG), (Streams::PLAY, &own)] {
+        let mut playing = playing_as(streams, |_| {}, config);
+        until(&mut playing.monitor, taking);
+        types(&mut playing.monitor, b"typed here");
+        let heard = playing
+            .served
+            .heard_until(|heard| inputs(heard).concat().len() >= 10);
+        assert_eq!(inputs(&heard), [&b"type"[..], b"d he", b"re"], "{config}");
+        assert_eq!(leave(&mut playing.monitor), Verdict::Clean);
+    }
+}
+
+/// The bytes of each Input in `heard`, in order.
+fn inputs(heard: &[HubRecord]) -> Vec<Vec<u8>> {
+    let typed = requests(heard)
+        .into_iter()
+        .filter_map(|request| match request.arguments {
+            client::Arguments::Input(input) => Some(input.bytes),
+            _ => None,
+        });
+    typed.collect()
 }
 
 /// STR-02 and ADV-04 through the library: when the link drops, the stream
@@ -440,7 +474,6 @@ total_bytes = {total_bytes}
 client_bytes = 36_200_000
 history_bytes_total = 16_777_216
 history_bytes_per_session = 16_777_216
-queue_bytes_total = 33_554_432
 "
     );
     let mut monitor = started_with(&root, &config);

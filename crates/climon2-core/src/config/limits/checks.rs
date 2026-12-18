@@ -156,19 +156,12 @@ impl Shared {
                 named!(section, payload.notification_body_bytes),
                 POSITIVE_32,
             ),
-            (named!(section, payload.assembly_records), POSITIVE_32),
-            (named!(section, payload.assembly_bytes), POSITIVE_64),
             (named!(section, scheduling.probes), POSITIVE_32),
-            (named!(section, scheduling.loads), POSITIVE_32),
-            (named!(section, scheduling.starts), POSITIVE_32),
-            (named!(section, scheduling.newer_start_burst), POSITIVE_32),
             (named!(section, discovery.pass_ms), MILLIS),
-            (named!(section, discovery.stall_ms), MILLIS),
             (named!(section, discovery.batch_records), POSITIVE_32),
             (named!(section, discovery.batch_bytes), POSITIVE_64),
             (named!(section, discovery.metadata_file_bytes), POSITIVE_64),
             (named!(section, discovery.metadata_depth), POSITIVE_32),
-            (named!(section, deadlines.load_ms), MILLIS),
             (named!(section, deadlines.start_ms), MILLIS),
             (named!(section, deadlines.operation_ms), MILLIS),
             (named!(section, deadlines.kill_ms), MILLIS),
@@ -177,9 +170,6 @@ impl Shared {
             (named!(section, deadlines.delivery_stall_ms), MILLIS),
             (named!(section, deadlines.leave_ms), MILLIS),
             (named!(section, deadlines.cleanup_ms), MILLIS),
-            (named!(section, deadlines.shutdown_ms), MILLIS),
-            (named!(section, deadlines.final_host_ms), MILLIS),
-            (named!(section, deadlines.assembly_ms), MILLIS),
         ]
     }
 
@@ -236,16 +226,16 @@ impl Shared {
 }
 
 impl Groups {
-    /// The groups the relay's limits share.
+    /// The limits the relay's section shares.
     pub(super) fn shared(&self) -> Shared {
         Shared {
             resources: self.resources,
             queues: self.queues,
             transfer: self.transfer,
-            payload: self.payload,
-            scheduling: self.scheduling,
+            payload: self.payload.shared(),
+            scheduling: self.scheduling.shared(),
             discovery: self.discovery,
-            deadlines: self.deadlines,
+            deadlines: self.deadlines.shared(),
         }
     }
 
@@ -266,6 +256,9 @@ impl Limited for Groups {
         let Self {
             memory,
             history,
+            payload,
+            scheduling,
+            deadlines,
             retry,
             ui,
             ..
@@ -278,10 +271,18 @@ impl Limited for Groups {
                 POSITIVE_64,
             ),
             (named!(section, memory.history_bytes_total), POSITIVE_64),
-            (named!(section, memory.queue_bytes_total), POSITIVE_64),
             (named!(section, history.max_rows), HISTORY_ROWS),
         ];
         let after = [
+            (named!(section, payload.assembly_records), POSITIVE_32),
+            (named!(section, payload.assembly_bytes), POSITIVE_64),
+            (named!(section, scheduling.loads), POSITIVE_32),
+            (named!(section, scheduling.starts), POSITIVE_32),
+            (named!(section, scheduling.newer_start_burst), POSITIVE_32),
+            (named!(section, deadlines.load_ms), MILLIS),
+            (named!(section, deadlines.shutdown_ms), MILLIS),
+            (named!(section, deadlines.final_host_ms), MILLIS),
+            (named!(section, deadlines.assembly_ms), MILLIS),
             (named!(section, retry.initial_ms), MILLIS),
             (named!(section, retry.cap_ms), MILLIS),
             (named!(section, retry.jitter_percent), PERCENT),
@@ -295,13 +296,11 @@ impl Limited for Groups {
         before.into_iter().chain(shared).chain(after).collect()
     }
 
-    /// In this order: the client, history and queue budgets fit the total,
-    /// and the client library's whole share fits the client's budget, before
-    /// any queue in the share can fall to fit a smaller budget (#970); then
+    /// In this order: the client and history budgets fit the total, and the
+    /// client library's whole share fits the client's budget (#970); then
     /// reservations and every other monitor byte budget fit the totals that
-    /// include them (each client's queues fit both the aggregate queue
-    /// budget and the client's own; the daemon's notification assembly
-    /// limits are not monitor budgets); then [`Shared::flow`]; the
+    /// include them (each client's queues fit the client's own; the daemon's
+    /// notification assembly limits are not monitor budgets); then [`Shared::flow`]; the
     /// per-client quantum fits the aggregate one; the initial retry delay
     /// fits its cap.
     fn rules(&self) -> Vec<Rule> {
@@ -318,7 +317,6 @@ impl Limited for Groups {
         let client = named!(section, memory.client_bytes);
         let per_session = named!(section, memory.history_bytes_per_session);
         let history = named!(section, memory.history_bytes_total);
-        let queued = named!(section, memory.queue_bytes_total);
         let request = named!(section, queues.request_bytes);
         let events = named!(section, queues.event_bytes);
         let share = Named::sum(
@@ -332,15 +330,12 @@ impl Limited for Groups {
         let totals = [
             at_most(&client, &total),
             at_most(&history, &total),
-            at_most(&queued, &total),
             at_most(&share, &client),
         ];
         let budgets = [
             at_most(&named!(section, ui.search_bytes), &total),
             at_most(&per_session, &history),
             at_most(&per_session, &client),
-            at_most(&request, &queued),
-            at_most(&events, &queued),
             at_most(&request, &client),
             at_most(&events, &client),
         ];

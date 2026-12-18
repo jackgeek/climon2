@@ -117,7 +117,10 @@ mod tests {
         OptionalCommand, OptionalText, Progress, Response, Status, Title,
     };
     use climon2_link::{HubRecord, RelayStream, StreamOpened, client::Event};
-    use std::sync::{Arc, Mutex};
+    use std::{
+        num::NonZeroU32,
+        sync::{Arc, Mutex},
+    };
 
     fn opened(selected: &[&str]) -> Data {
         response(
@@ -345,6 +348,7 @@ mod tests {
         let opened = StreamOpened {
             capabilities: vec![ANNOTATIONS.into()],
             controlled: false,
+            largest_input: NonZeroU32::MAX,
         };
         relayed.heard(connection, 1, RelayStream::Opened(opened));
         let remote = published.lock().unwrap().take().expect("published");

@@ -19,7 +19,7 @@ use climon2_link::{
     Advertisement, HubEnd, HubRecord, HubStream, Input as Step, Link, OpenStream, RelayEnd,
     RelayRecord, RelayStream, Session, StreamOpened,
 };
-use std::time::Duration;
+use std::{num::NonZeroU32, time::Duration};
 
 /// The Hello the relay stand-in of these tests sends: `2.5.1`, `forge`,
 /// 1,048,576 and, as every relay, a monitor instance of 16 zero bytes.
@@ -136,9 +136,9 @@ pub fn from_relay(stream: u32, record: RelayStream) -> RelayRecord {
     RelayRecord::Stream { stream, record }
 }
 
-/// The Stream opened page's example: a library that offers `status-v1`.
 /// Stream opened as its page's example gives it: a library that offers
-/// `status-v1`, for a session the relay found with no controller.
+/// `status-v1` and accepts 65,536 bytes in one Input, for a session the
+/// relay found with no controller.
 pub fn stream_opened() -> RelayStream {
     stream_opened_found(false)
 }
@@ -152,12 +152,14 @@ pub fn stream_opened_found(controlled: bool) -> RelayStream {
     RelayStream::Opened(StreamOpened {
         capabilities: vec!["status-v1".to_owned()],
         controlled,
+        largest_input: NonZeroU32::new(65_536).unwrap(),
     })
 }
 
 pub fn stream_opened_found_record(controlled: bool) -> Vec<u8> {
     let mut record = hex("21 00 00 00 01 00 00 00 09 73 74 61 74 75 73 2d 76 31");
     record.push(u8::from(controlled));
+    record.extend(hex("00 01 00 00"));
     record
 }
 

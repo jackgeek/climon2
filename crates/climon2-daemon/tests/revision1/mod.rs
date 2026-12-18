@@ -26,6 +26,7 @@ use climon2_core::{
         ServerMessage, Status, StatusChanged, StatusState, Success, Utc,
     },
 };
+use climon2_test_term::give_up;
 use std::{
     fs,
     io::{Read, Write},
@@ -276,6 +277,49 @@ fn await_clock(path: &std::path::Path, value: &str, ms: u64) {
         assert!(Instant::now() < deadline, "the clock never reached {ms}");
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// The command fixture's process ID, which it records as it starts.
+fn fixture_pid(session: &Session) -> u32 {
+    let pid = fs::read_to_string(session.directory.path().join("fixture-pid")).unwrap();
+    pid.parse().unwrap()
+}
+
+/// Waits until the command `pid` exited while its parent, the daemon, has
+/// not reaped it yet: the daemon's next wait reaps it. A process that is
+/// merely gone from the process table may still be exiting, and a daemon
+/// that looks then finds its command running. On macOS, a command's exit
+/// with output the daemon has not read waits for the daemon and then
+/// discards that output, so there a test stages only an exit whose output
+/// the daemon already read.
+fn exited_unreaped(pid: u32) {
+    give_up::wait_for("the command's exit", || reapable(pid).then_some(()));
+}
+
+/// Whether the command `pid` exited, every thread of it, so that its
+/// parent's next wait reaps it. Linux shows a process as a zombie as soon
+/// as its main thread exited, while its other threads may still be
+/// exiting and no wait can reap it yet: the libtest fixture exits from its
+/// test thread. So it also requires that no other thread is left.
+#[cfg(target_os = "linux")]
+fn reapable(pid: u32) -> bool {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    status.lines().any(|line| line.starts_with("State:\tZ"))
+        && status.lines().any(|line| line == "Threads:\t1")
+}
+
+/// Whether the command `pid` exited: macOS makes a process a zombie only
+/// once all its threads exited. Its process information is gone earlier,
+/// as soon as the process starts to exit.
+#[cfg(not(target_os = "linux"))]
+fn reapable(pid: u32) -> bool {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout)
+        .trim_start()
+        .starts_with('Z')
 }
 
 /// The status `state`, changed `ms` after [`T0`], with `episode`.

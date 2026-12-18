@@ -555,7 +555,9 @@ pub(crate) mod tests {
     fn taking(home: &HomeLayout, take: &str) -> KeyBindings {
         let prefix = ControlKey::from_name("Ctrl+]").unwrap();
         let take = TakeControlKey::from_name(take).unwrap();
-        let (bindings, problem) = Bindings::load(home, prefix, take);
+        let patience = &mut climon2_platform::patience::Patience::default();
+        let opened = climon2_monitor::saved::open(home.keybindings(), patience);
+        let (bindings, problem) = Bindings::load(opened, prefix, take);
         KeyBindings::new(bindings, problem)
     }
 
@@ -800,6 +802,32 @@ pub(crate) mod tests {
         );
         assert!(!screen.input(&ESCAPE), "closing changes no key");
         assert!(!screen.is_open());
+    }
+
+    /// KEY-08: only a command's one key that needs the kitty protocol says
+    /// the palette alone reaches the command elsewhere: a lone key marked
+    /// for another reason, or a kitty key beside another key, does not.
+    #[test]
+    fn key_08_only_a_lone_kitty_key_says_the_palette_alone_reaches_it() {
+        let home = home();
+        fs_write(
+            &home.layout,
+            "version = 1\n[bindings]\n\"clipboard.copy\" = [\"Ctrl+Shift+Y\", \"Ctrl+G\"]\n\
+             \"exit\" = [\"Ctrl+W\"]\n",
+        );
+        let mut screen = closed(&home.layout);
+        screen.open();
+        highlight(&mut screen, "clipboard.copy");
+        assert_eq!(
+            reason(&screen, 200, 20),
+            "Ctrl+Shift+Y: Needs the kitty keyboard protocol"
+        );
+        screen.highlight = 0;
+        highlight(&mut screen, "exit");
+        assert_eq!(
+            reason(&screen, 200, 20),
+            "Ctrl+W: This key may not reach the web monitor"
+        );
     }
 
     /// KEY-08: Delete removes a key, `R` resets the command and `Shift+R`

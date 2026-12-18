@@ -544,7 +544,9 @@ with a correct and with a wrong PIN and with a full relay, the handshake with bo
 refusal by Close alone for each of "not paired", "on hold", "busy",
 "replaced" and "relay full" (#708), and a short link. The six that hold a Hello were recorded again
 when Hello gained its Monitor instance field (#707), which link revision 1
-allowed only because no release had shipped it. Each file lists, in order, the moments of its
+allowed only because no release had shipped it. The short link was recorded
+again for the same reason when Stream opened gained its Largest input (#1281).
+Each file lists, in order, the moments of its
 script, each caller's acts, each batch of bytes one end handed the other, in
 hex, and each close. `tests/transcripts.rs` holds the scenario that made
 each: the two ends, their randomness and the script.
@@ -604,7 +606,10 @@ three ways:
 --workspace`, records the scripts this operating system has no file for yet
 and never rewrites one. Recording is additive: a new script or a new
 operating system adds files. A changed byte in a recorded file is a failure
-to explain, not a reason to record again.
+to explain, not a reason to record again. When Stream opened gained its
+Largest input (#1281), the field's four bytes, 65,536 as the default limits
+give, were added to that one record of each file, and nothing was recorded
+again.
 
 ## Arbitrary bytes
 

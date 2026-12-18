@@ -437,7 +437,12 @@ window. However the session then ends, a revision-1 connection that
 opened after the exit, and so learned the result only from its Initial
 metadata, gets that result as Command final as it ends, so each opened
 connection gets exactly one (#259). A kept session has no initial attach window, so its exit is reported
-at once unless an attachment is restoring. Final status comes
+at once unless an attachment is restoring. SIGTERM after the command exited ends the
+wait for a first client, with no hang-up: nothing is attached and the command is
+gone (#1253). It takes nothing from an attached client, which still receives the
+last output and may confirm Ready before the session ends. On Windows nothing
+asks a session daemon to terminate: it listens for no console control event, so
+there only an attachment, a Kill or the window's end ends that wait. Final status comes
 exclusively from shared exact `waitpid`, never portable-pty waiting. After
 reaping, drain ends at EOF/EIO, 100 ms of actual PTY idle, or one second.
 Metadata and the socket are then removed while connections stay open, the
@@ -455,7 +460,8 @@ startup policy (`--lifetime kept`) changes only the zero-attachment cases:
 the session advertises `detached` whenever it has no attachment, from readiness
 on (never `starting`), has no initial attach window, and stays `detached` after
 a final unexpected departure. It therefore ends only on command completion,
-`Kill`, daemon TERM or an authoritative failure. Shutdown closes every master
+`Kill`, daemon TERM or an authoritative failure. Daemon TERM begins shutdown only
+while the command runs; after its exit it is as described above. Shutdown closes every master
 handle without writing to it, then runs a real five-second hang-up grace as a loop
 deadline: probes see `terminating`, attaches are refused, repeated kills join
 without restarting it, and the grace is not shortened if the command exits
@@ -563,6 +569,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | Exact exit and signal delivery | `command_final_reports_each_exit_and_signal_once` |
 | An early exit, delivered after restoration, the held result's Command final as the later attachment's Ready ends the session | `an_early_exit_reaches_a_later_attachment_through_its_restoration` |
 | An early exit held until the session ends: the held result's Command final, exactly once, to connections opened before and after the exit, whether the initial-attachment deadline, a Kill or a later attachment's Ready ends it ([#259](https://github.com/jackgeek/climon2/issues/259)) | `the_initial_deadline_publishes_a_held_result_to_every_monitor_once`, `a_kill_during_the_hold_publishes_the_held_result_to_every_monitor_once`, `an_attachment_confirming_ready_publishes_a_held_result_to_every_connection_once` |
+| SIGTERM after the command exited ([#1253](https://github.com/jackgeek/climon2/issues/1253)): it ends a session held for its first client at once, with no hang-up, also when the daemon had not yet seen the exit; an attached client still receives the last output and confirms Ready first | `sigterm_ends_at_once_a_session_held_for_its_first_client`, `sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen`, `sigterm_after_the_exit_leaves_an_attached_client_the_last_output` |
 | The session's end waits for the controller's Ready | `the_session_ends_only_after_its_controller_confirms_ready` |
 | The bounded final drain, leaving no descendants | `the_final_drain_is_bounded_and_leaves_no_descendants`; the unit tests `an_ending_session_finishes_at_its_deadline_or_once_drained` and `final_flushing_lasts_one_further_second` in `src/session.rs` check the drain decision and the one-second final-flush bound without wall-clock bounds |
 | The hang-up grace after every unexpected departure (end of stream, connection-fatal error, repeated hello, SIGTERM, unread input), log privacy | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace` |
@@ -757,6 +764,11 @@ arrive only if the loop reads again as soon as output is waiting.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
 reaches their exhaustion.
+`CLIMON2_DAEMON_NO_PROGRESS_MS=N` loses a reader with queued output only after
+N milliseconds without progress, instead of five seconds, so a test whose
+reader waits on purpose never races the machine's speed (LIM-02's relayed
+flood, #1296); `the_no_progress_test_hook_sets_when_a_stalled_monitor_is_lost`
+shows that at 0 ms a monitor that reads nothing during a flood is lost.
 These fault
 branches and the extra generic fixture binary are absent from ordinary release
 builds. The ignored libtest function is a subprocess fixture, not a skipped

@@ -4,6 +4,8 @@
 //! chose, and a monitor started in a home of its own that remembers them.
 #![allow(dead_code)]
 
+pub mod give_up;
+
 use climon2_core::{
     SessionId,
     config::MonitorConfig,
@@ -33,6 +35,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     net::SocketAddr,
+    num::NonZeroU32,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -137,9 +140,16 @@ pub enum Streams {
     /// Plays as [`Streams::PLAY`] does, selecting application focus
     /// (`focus-v1`) too.
     Focusing,
+    /// Plays as [`Streams::PLAY`] does, its clients accepting at most four
+    /// bytes in one Input (#1281).
+    Narrow,
     /// Plays as [`Streams::PLAY`] does, selecting `annotations-v1` too, but
     /// never answers Set annotations: its link is lost first.
     Annotating,
+    /// Plays as [`Streams::Focusing`] does up to the grant of control,
+    /// selecting `annotations-v1` too, and answers nothing after it by itself: the test sends each answer
+    /// ([`accepting`], or a Request refused).
+    Holding,
 }
 
 impl Streams {
@@ -470,6 +480,20 @@ fn answers(
             answered.iter_mut().for_each(select);
             answered
         }
+        (Streams::Holding, HubStream::Request(request))
+            if !matches!(
+                request.arguments,
+                Arguments::Open(_) | Arguments::TakeControl(_)
+            ) =>
+        {
+            Vec::new()
+        }
+        (Streams::Holding, _) => {
+            let mut answered = answers(Streams::Focusing, record, generations);
+            let select = |answer| selecting(answer, "annotations-v1");
+            answered.iter_mut().for_each(select);
+            answered
+        }
         (Streams::Annotating, HubStream::Request(request))
             if matches!(request.arguments, Arguments::SetAnnotations(_)) =>
         {
@@ -479,6 +503,15 @@ fn answers(
             let mut answered = answers(Streams::PLAY, record, generations);
             let select = |answer| selecting(answer, "annotations-v1");
             answered.iter_mut().for_each(select);
+            answered
+        }
+        (Streams::Narrow, _) => {
+            let mut answered = answers(Streams::PLAY, record, generations);
+            for answer in &mut answered {
+                if let RelayStream::Opened(opened) = answer {
+                    opened.largest_input = NonZeroU32::new(4).unwrap();
+                }
+            }
             answered
         }
         (Streams::Refuse(cause), HubStream::Open(_)) => vec![RelayStream::Refused(StreamRefused {
@@ -494,14 +527,11 @@ fn answers(
             vec![RelayStream::Opened(StreamOpened {
                 capabilities: vec!["status-v1".into()],
                 controlled,
+                largest_input: NonZeroU32::MAX,
             })]
         }
         (Streams::Play { .. }, HubStream::Request(request)) => {
-            let generation = generations[&record.stream];
-            played(request, generation)
-                .into_iter()
-                .map(|data| RelayStream::Event(Record { generation, data }))
-                .collect()
+            accepting(request, generations[&record.stream])
         }
         (Streams::Play { .. }, HubStream::Close) => vec![RelayStream::Ended(StreamEnded {
             reason: EndReason::ClientEnded,
@@ -516,6 +546,13 @@ fn answers(
         })],
         _ => Vec::new(),
     }
+}
+
+/// What a played client of `generation` answers to `request`, for a test
+/// whose relay holds its answers ([`Streams::Holding`]).
+pub fn accepting(request: &client::Request, generation: u64) -> Vec<RelayStream> {
+    let event = |data| RelayStream::Event(Record { generation, data });
+    played(request, generation).into_iter().map(event).collect()
 }
 
 /// Selects `family` too, in an answer that opens a client.

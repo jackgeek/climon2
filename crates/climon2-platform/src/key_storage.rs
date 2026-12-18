@@ -18,7 +18,7 @@
 //! how it is replaced are each platform's (`key_storage/unix.rs`,
 //! `key_storage/windows.rs`).
 
-use crate::private::{create_private_file, private_directory};
+use crate::private::private_directory;
 use climon2_core::pairing::Unreadable;
 use std::{
     fs::{self, File},
@@ -196,7 +196,7 @@ impl climon2_core::pairing::KeyFiles for KeyStore {
 /// Writes `contents` to a new owner-only file and flushes them to disk,
 /// handing the still-open file on to the replace.
 fn write_new(path: &Path, contents: &[u8]) -> io::Result<File> {
-    let mut file = create_private_file(path)?;
+    let mut file = native::create(path)?;
     file.write_all(contents)?;
     file.sync_all()?;
     Ok(file)
@@ -216,7 +216,7 @@ pub mod hook;
 
 #[cfg(any(windows, test))]
 #[path = "key_storage/retry.rs"]
-mod retry;
+pub(crate) mod retry;
 
 #[cfg(unix)]
 #[path = "key_storage/unix.rs"]

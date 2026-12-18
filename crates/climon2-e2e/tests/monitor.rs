@@ -474,8 +474,7 @@ fn memory([total, client, history, per_session]: [u64; 4]) -> String {
             "total_bytes": total,
             "client_bytes": client,
             "history_bytes_total": history,
-            "history_bytes_per_session": per_session,
-            "queue_bytes_total": 1_048_576
+            "history_bytes_per_session": per_session
         },
         "resources": {"release_bytes": 1_048_576}
     }}}))
@@ -593,14 +592,14 @@ const EFFECTIVE: &str = r#"{
   "client": {"escape_prefix": "Ctrl+]", "take_control_key": "Ctrl+A"},
   "monitor": {
     "limits": {
-      "memory": {"total_bytes": 603979776, "client_bytes": 67174400, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456, "queue_bytes_total": 67108864},
+      "memory": {"total_bytes": 603979776, "client_bytes": 67174400, "history_bytes_per_session": 16777216, "history_bytes_total": 268435456},
       "history": {"max_rows": 200},
       "resources": {"stack_bytes": 2097152, "max_workers_per_client": 2, "descriptors_per_client": 12, "descriptors_per_load": 12, "descriptor_headroom": 64, "release_bytes": 67108864},
       "queues": {"request_bytes": 262144, "request_records": 64, "event_bytes": 1048576, "event_records": 1024, "progress_bytes": 65536, "progress_records": 32, "deliveries": 8, "operations": 16},
       "transfer": {"chunk_bytes": 65536, "drain_records": 64, "drain_payload_bytes": 65536},
       "payload": {"wire_frame_bytes": 1048576, "metadata_record_bytes": 16384, "title_bytes": 4096, "notification_title_bytes": 4096, "notification_body_bytes": 8192, "assembly_records": 32, "assembly_bytes": 65536},
       "scheduling": {"probes": 8, "loads": 2, "starts": 8, "newer_start_burst": 8},
-      "discovery": {"pass_ms": 30000, "stall_ms": 5000, "batch_records": 128, "batch_bytes": 1048576, "metadata_file_bytes": 262144, "metadata_depth": 32},
+      "discovery": {"pass_ms": 30000, "batch_records": 128, "batch_bytes": 1048576, "metadata_file_bytes": 262144, "metadata_depth": 32},
       "deadlines": {"load_ms": 10000, "start_ms": 10000, "operation_ms": 5000, "kill_ms": 10000, "restoration_stall_ms": 5000, "restoration_total_ms": 60000, "delivery_stall_ms": 5000, "leave_ms": 5000, "cleanup_ms": 10000, "shutdown_ms": 10000, "final_host_ms": 1000, "assembly_ms": 5000},
       "retry": {"initial_ms": 1000, "cap_ms": 40000, "jitter_percent": 20, "admission_ms": 1000},
       "ui": {"fps": 30, "client_quantum_ms": 2, "background_quantum_ms": 8, "search_bytes": 4096}
@@ -975,8 +974,11 @@ fn stop(pid: i32) {
 
 /// Has `monitor` read `bytes` in one read of their own: they all reach its
 /// terminal while it is stopped, then it resumes and reads every one before
-/// this returns.
+/// this returns. No more than every host holds unread
+/// ([`support::HELD_UNREAD`]): the send of more would wait for the stopped
+/// monitor forever.
 fn read_alone(terminal: &mut Terminal, monitor: i32, bytes: &[u8]) {
+    support::assert_held_unread(bytes);
     stop(monitor);
     terminal.send(bytes).unwrap();
     terminal
@@ -1487,9 +1489,8 @@ fn an_unreadable_or_malformed_preference_file_is_a_notice_toast() {
 /// succeeds a broken file is replaced by a new one and kept beside it as a
 /// backup (SET-06, #974). First a directory occupies the monitor's temporary
 /// file, so the save cannot create it; then a directory in place of the
-/// preference file, which is unreadable and cannot be kept as a backup, so
-/// it is not replaced and the temporary file the save wrote is removed
-/// again.
+/// preference file, which cannot be read, so no save of that run touches it
+/// (#1259).
 #[test]
 fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
     let package = Package::new();
@@ -1523,7 +1524,7 @@ fn a_failing_save_is_a_notice_toast_and_saves_nothing() {
     let mut replaced = outer_rows(&package, CHROME_ROWS, "c2 monitor");
     notice_shown(&replaced, "Monitor preferences: cannot read");
     replaced.send(b"\x1d2").unwrap();
-    notice_shown(&replaced, "Could not save preferences: cannot keep a");
+    notice_shown(&replaced, "Could not save preferences: monitor-pref");
     assert_eq!(
         home_entries(&package),
         [
@@ -6239,6 +6240,54 @@ fn a_paste_refused_partway_is_truncated_and_its_application_gets_the_end_marker(
     package.assert_clean();
 }
 
+/// COM-04 (Monitor, Fault; #1281): at limits `config.toml` accepts where a
+/// chunk is as large as the whole request queue, which leaves no room for
+/// the 64 bytes a request costs, a paste of a full chunk is cut into chunks
+/// that fit with their cost. The application receives the first, 448 bytes;
+/// the 64 bytes left follow only if the library has taken the first by
+/// then, and the session stays open to typing. The queue is 512 bytes so
+/// the whole paste, markers and all, is held for one read on every host
+/// ([`support::HELD_UNREAD`]).
+#[test]
+fn a_paste_of_a_chunk_as_large_as_the_request_queue_is_cut_to_fit() {
+    let package = Package::new();
+    without_first_run_toast(&package);
+    limits_config(
+        &package,
+        json!({"transfer": {"chunk_bytes": 512}, "queues": {"request_bytes": 512}}),
+    );
+    kept(&package, &watched("Full"), "finish");
+    let mut terminal = outer(&package, "c2 monitor");
+    ready_at(&mut terminal, "Full", RUNNING, "29 120");
+    // Once the session has this, no earlier request is queued.
+    terminal.send("k").unwrap();
+    received_by(&package, "Full", b"k");
+    ready_at(&mut terminal, "Full", RUNNING, "29 120");
+    let monitor = monitor_process(&package).0;
+    let pasted: Vec<u8> = (b'a'..=b'z').cycle().take(512).collect();
+    let paste = [b"\x1b[200~", &pasted[..], b"\x1b[201~"].concat();
+    read_alone(&mut terminal, monitor, &paste);
+    let path = package.isolation.home().join("Full.got");
+    give_up::wait_for("the paste's first chunk", || {
+        fs::read(&path).ok().filter(|got| got.len() > 448)
+    });
+    terminal.send("Z").unwrap();
+    let got = give_up::wait_for("the Z typed after the paste", || {
+        fs::read(&path).ok().filter(|got| got.ends_with(b"Z"))
+    });
+    let whole = [b"k", &pasted[..], b"Z"].concat();
+    let first = [b"k", &pasted[..448], b"Z"].concat();
+    assert!(
+        got == whole || got == first,
+        "{:?}",
+        got.escape_ascii().to_string()
+    );
+    terminal.send("\x1dx").unwrap();
+    support::assert_released(&package, &mut terminal, 0);
+    finish_sessions(&package, "finish");
+    package.assert_clean();
+}
+
 /// INP-04 (Monitor, Fault): a target change in the middle of a paste or a
 /// pending prefix. Another client's takeover revokes the monitor in the
 /// middle of a bracketed paste: the daemon ends the paste for the
@@ -9453,7 +9502,8 @@ fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
 /// release's 12 and two clients' 12 each fill it: two sessions start and a
 /// third is resource-blocked, saying so. Raising the running monitor's
 /// limit to exactly 112 admits it, and it shows the not-controlled
-/// placeholder (#400).
+/// placeholder (#400). The monitor raises its own soft limit at its start
+/// (#1256), so the test lowers it to 100 once two sessions have started.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
@@ -9472,11 +9522,13 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
         FakeDaemon::start(&package, one, "2026-01-01T00:00:01.000Z", idle("One"), &ear),
         FakeDaemon::start(&package, two, "2026-01-01T00:00:02.000Z", idle("Two"), &ear),
     ];
-    let mut terminal = outer_sized(&package, "ulimit -Sn 100; c2 monitor", WIDE);
+    let mut terminal = outer_sized(&package, "c2 monitor", WIDE);
     top_row_starts(&terminal, "One ");
     terminal.send("\x1dg").unwrap();
     listed_with(&terminal, STATUS, "One");
     listed_with(&terminal, STATUS, "Two");
+    let (pid, _) = monitor_process(&package);
+    soft_descriptor_limit(pid, 100);
     fakes.push(FakeDaemon::start(
         &package,
         three,
@@ -9488,22 +9540,7 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
     enter_on(&mut terminal, three);
     let short = "not enough file descriptors: 12 needed, 0 available";
     top_row_starts(&terminal, &format!("fake {three} | {short}"));
-    let (pid, _) = monitor_process(&package);
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: prlimit reads the monitor's limit into `limit` only.
-    assert_eq!(
-        unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, std::ptr::null(), &mut limit) },
-        0
-    );
-    limit.rlim_cur = 112;
-    // SAFETY: prlimit sets only the monitor's soft limit, keeping its hard one.
-    assert_eq!(
-        unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, &limit, std::ptr::null_mut()) },
-        0
-    );
+    soft_descriptor_limit(pid, 112);
     let top = session_top_row(
         usize::from(WIDE),
         "Three",
@@ -9517,6 +9554,27 @@ fn the_operating_system_descriptor_limit_bounds_admission_until_it_rises() {
     support::assert_released(&package, &mut terminal, 0);
     drop(fakes);
     package.assert_clean();
+}
+
+/// Sets process `pid`'s soft descriptor limit to `soft`, keeping its hard
+/// one.
+#[cfg(target_os = "linux")]
+fn soft_descriptor_limit(pid: i32, soft: u64) {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: prlimit reads the process's limit into `limit` only.
+    assert_eq!(
+        unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, std::ptr::null(), &mut limit) },
+        0
+    );
+    limit.rlim_cur = soft;
+    // SAFETY: prlimit sets only the process's soft limit, keeping its hard one.
+    assert_eq!(
+        unsafe { libc::prlimit(pid, libc::RLIMIT_NOFILE, &limit, std::ptr::null_mut()) },
+        0
+    );
 }
 
 /// Forward Delete, as a host sends it (`CSI 3 ~`).

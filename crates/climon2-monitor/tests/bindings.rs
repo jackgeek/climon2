@@ -11,7 +11,11 @@ use climon2_core::{
 use climon2_monitor::command::{
     Bindings, Command, Group, Key, Mark, Refusal, Source, Taken, marks,
 };
+use climon2_monitor::saved::{self, Opened};
+use climon2_platform::patience::Patience;
 use std::fs;
+
+include!("../../climon2-platform/tests/support/unreadable.rs");
 
 struct Home {
     _directory: tempfile::TempDir,
@@ -35,6 +39,11 @@ fn command(id: &str) -> Command {
     Command::by_id(id).unwrap_or_else(|| panic!("{id}"))
 }
 
+/// `home`'s saved key bindings file, as a start reads it.
+fn opened(home: &HomeLayout) -> Opened {
+    saved::open(home.keybindings(), &mut Patience::default())
+}
+
 impl Home {
     fn write(&self, text: &str) {
         fs::write(self.layout.keybindings(), text).unwrap();
@@ -48,7 +57,7 @@ impl Home {
     fn load_with(&self, prefix: &str) -> (Bindings, Option<String>) {
         let prefix = ControlKey::from_name(prefix).unwrap();
         let take = TakeControlKey::from_name("t").unwrap();
-        Bindings::load(&self.layout, prefix, take)
+        Bindings::load(opened(&self.layout), prefix, take)
     }
 
     fn load(&self) -> Bindings {
@@ -365,7 +374,7 @@ fn key_09_a_replaced_key_leaves_the_command_that_had_it() {
     let gone = HomeLayout::at(&home.layout.root().join("gone")).unwrap();
     let prefix = ControlKey::from_name("Ctrl+]").unwrap();
     let take = TakeControlKey::from_name("t").unwrap();
-    let (mut unwritable, _) = Bindings::load(&gone, prefix, take);
+    let (mut unwritable, _) = Bindings::load(opened(&gone), prefix, take);
     assert!(unwritable.bind(command("exit"), key("Ctrl+U")).is_err());
     let exit = unwritable.keymap().keys(command("exit"));
     assert_eq!(exit.len(), 2, "{exit:?}");
@@ -685,48 +694,73 @@ fn set08_a_file_that_counts_as_missing_is_kept_as_a_backup() {
     }
 }
 
-/// SET-08 (#975): a file this user cannot open is kept too. A user who can
-/// open every file, as root can, proves nothing here.
-#[cfg(unix)]
+/// SET-08 (#1259): a file that is there but cannot be read does not count
+/// as missing. The run uses the defaults and says so, and no change of it
+/// touches the file, even once it can be read again; each change holds for
+/// the run. The next start reads the file as it was.
 #[test]
-fn set08_a_file_that_cannot_be_opened_is_kept_as_a_backup() {
-    use std::os::unix::fs::PermissionsExt;
+fn set08_a_file_that_cannot_be_read_is_never_replaced() {
     let home = home();
-    let theirs = "version = 9\n[bindings]\nexit = \"Q\"\n";
+    let theirs = "version = 9 # mine\n[bindings]\nexit = \"Q\"\n";
     home.write(theirs);
-    let file = home.layout.keybindings();
-    let allow = |path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-    allow(&file, 0o000);
-    if fs::read(&file).is_ok() {
+    let Some(unreadable) = make_unreadable(&home.layout.keybindings()) else {
         return;
-    }
+    };
     let (mut bindings, notice) = home.load_with("Ctrl+]");
     let notice = notice.unwrap();
     assert!(
-        notice.starts_with("Saved key bindings: cannot read keybindings.toml: "),
+        notice.starts_with("Saved key bindings: cannot read keybindings.toml: ")
+            && notice.ends_with("; using defaults"),
         "{notice}"
     );
-    bindings.remove(command("exit")).unwrap();
-    assert_eq!(shown(&home.load(), "exit"), keys(&[], Source::Saved));
-    assert_eq!(beside(&home), [format!("{KEYBINDINGS}.1.bak")]);
-    let backup = home.layout.root().join(format!("{KEYBINDINGS}.1.bak"));
-    allow(&backup, 0o600);
-    assert_eq!(fs::read_to_string(backup).unwrap(), theirs);
+    assert_eq!(shown(&bindings, "exit"), keys(&["X"], Source::Default));
+    let not_saved = "keybindings.toml could not be read when the monitor started";
+    let refused = bindings.remove(command("exit")).unwrap_err();
+    assert_eq!(refused.to_string(), not_saved);
+    drop(unreadable);
+    let changes: [Change; 3] = [
+        |bindings| bindings.bind(command("exit"), key("Ctrl+U")),
+        |bindings| bindings.reset(command("exit")),
+        |bindings| {
+            let _ = bindings.remove(command("palette"));
+            bindings.reset_all()
+        },
+    ];
+    for change in changes {
+        let refused = change(&mut bindings).unwrap_err();
+        assert_eq!(refused.to_string(), not_saved);
+    }
+    assert!(bindings.bind(command("exit"), key("Ctrl+U")).is_err());
+    assert_eq!(
+        shown(&bindings, "exit"),
+        keys(&["X", "Ctrl+U"], Source::Saved)
+    );
+    assert_eq!(home.text(), theirs);
+    assert_eq!(beside(&home), Vec::<String>::new());
+    assert_eq!(shown(&home.load(), "exit"), keys(&["Q"], Source::Saved));
 }
 
-/// SET-08 (#975): what cannot be kept as a backup is not replaced, and the
-/// save fails, the change holding for the run. No folder can be linked.
+/// SET-08 (#1259): a file that was read at start-up but cannot be when a
+/// key is saved is not replaced: that save fails, and the next one that can
+/// read it changes only its own entry.
 #[test]
-fn set08_without_a_backup_the_file_is_not_replaced() {
+fn set08_a_file_a_save_cannot_read_is_not_replaced() {
     let home = home();
-    fs::create_dir(home.layout.keybindings()).unwrap();
-    let (mut bindings, _) = home.load_with("Ctrl+]");
-    let error = bindings.remove(command("exit")).unwrap_err().to_string();
-    let why = "cannot keep a backup of keybindings.toml: ";
-    assert!(error.starts_with(why), "{error}");
+    let theirs = "version = 9 # mine\n[bindings]\nexit = \"Q\"\n";
+    home.write(theirs);
+    let mut bindings = home.load();
+    let Some(unreadable) = make_unreadable(&home.layout.keybindings()) else {
+        return;
+    };
+    let refused = bindings.remove(command("exit")).unwrap_err().to_string();
+    let why = "cannot read keybindings.toml: ";
+    assert!(refused.starts_with(why), "{refused}");
     assert_eq!(shown(&bindings, "exit"), keys(&[], Source::Saved));
-    assert!(home.layout.keybindings().is_dir());
+    drop(unreadable);
+    assert_eq!(home.text(), theirs);
     assert_eq!(beside(&home), Vec::<String>::new());
+    bindings.remove(command("palette")).unwrap();
+    assert_eq!(home.text(), format!("{theirs}palette = [\"Ctrl+P\"]\n"));
 }
 
 /// SET-07: a file whose `bindings` or entry is not written as the monitor

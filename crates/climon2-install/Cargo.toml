@@ -16,6 +16,7 @@ workspace = true
 
 [dev-dependencies]
 libc = "0.2.191"
+tempfile = "3"
 
 # The user PATH lives in the registry, and a change to it is broadcast.
 [target.'cfg(windows)'.dependencies]
@@ -29,7 +30,6 @@ windows-sys = { version = "0.61", features = [
 # The Windows tests run the test binary itself as the installer, under a
 # registry key of their own, and as programs an install finds running.
 [target.'cfg(windows)'.dev-dependencies]
-tempfile = "3"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

@@ -31,7 +31,7 @@ const POSITIONS: &[&str] = &[
 ];
 
 /// Only the monitor is handed a `tui` setting.
-const MONITOR: Given = Given::To(&[Artefact::Monitor]);
+const MONITOR: Given = &[Artefact::Monitor];
 
 const fn animation(path: &'static str, default: u64, description: &'static str) -> Setting {
     Setting::integer(path, MILLISECONDS, default, description).to(MONITOR)

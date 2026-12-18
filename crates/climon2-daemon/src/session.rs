@@ -427,10 +427,12 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     // Lifecycle.
 
+    /// The command is observed before the termination signal is, which does
+    /// not hang up a command that already exited.
     fn lifecycle(&mut self, now: Instant) -> io::Result<()> {
+        self.observe_command(now)?;
         self.terminate_on_signal()?;
         self.react(|control| control.apply_pending())?;
-        self.observe_command(now)?;
         self.end_hangup(now)?;
         self.initial_deadline()
     }
@@ -464,6 +466,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.react(|control| control.command_exited(command))
     }
 
+    /// A termination signal hangs up a running command. Once the command
+    /// exited the session ends by itself, and the signal only ends its hold
+    /// for a first client ([`Self::starting`]).
     fn terminate_on_signal(&mut self) -> io::Result<()> {
         if self.signals.termination_signal().is_some() && self.running() {
             return self.react(|control| control.kill(SIGNAL));
@@ -778,12 +783,15 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.starting() || self.awaiting_ready()
     }
 
+    /// Whether the session holds its exit for a first client, which a
+    /// termination signal ends (#1253).
     fn starting(&self) -> bool {
-        holds_exit(
-            self.control.snapshot().lifecycle,
-            self.initial_deadline,
-            self.moment.monotonic,
-        )
+        self.signals.termination_signal().is_none()
+            && holds_exit(
+                self.control.snapshot().lifecycle,
+                self.initial_deadline,
+                self.moment.monotonic,
+            )
     }
 
     fn awaiting_ready(&self) -> bool {

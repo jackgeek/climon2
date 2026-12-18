@@ -240,6 +240,43 @@ pub fn instance(
     })
 }
 
+/// What a release needs at the least: nothing beyond what is configured.
+const LEAST: Requirements = Requirements {
+    release_bytes: 0,
+    instance_bytes: 0,
+    owner_stack_bytes: 0,
+    worker_stack_bytes: 0,
+    workers: 0,
+    instance_descriptors: 0,
+    load_descriptors: 0,
+    reserved: 0,
+};
+
+/// The least descriptor limit that leaves it to memory how many instances
+/// of one release are admitted, each created with `limits`, beside what the
+/// consumer holds `outside` admission (#1256): the headroom, the release and
+/// as many instances as memory holds. It is worked out before any release is
+/// loaded, so it counts configured reservations; a release qualified to need
+/// more descriptors can still run short of them.
+pub fn descriptors_needed(settings: &Admission, limits: &Limits, outside: Amount) -> u64 {
+    let release = configured(settings);
+    let room = settings
+        .total_bytes
+        .saturating_sub(outside.bytes)
+        .saturating_sub(release.bytes);
+    let instances = instance(settings, &LEAST, limits).map_or(0, |instance| {
+        (room / instance.amount.bytes).saturating_mul(instance.amount.descriptors)
+    });
+    [
+        settings.descriptor_headroom.into(),
+        outside.descriptors,
+        release.descriptors,
+        instances,
+    ]
+    .into_iter()
+    .fold(0, u64::saturating_add)
+}
+
 #[cfg(test)]
 mod tests {
     //! LIM-04 (Monitor): reservations admitted at their capacity and refused
@@ -413,6 +450,28 @@ mod tests {
             ..REQUIREMENTS
         };
         assert_eq!(qualified(&SETTINGS, &smaller), amount(5000, 4));
+    }
+
+    /// #1256: the headroom, what is held outside, the release and each
+    /// instance that memory holds whole; a total too small for the release
+    /// needs no instance's descriptors, and neither does one whose share
+    /// cannot hold its queues.
+    #[test]
+    fn the_descriptors_needed_are_those_of_the_instances_memory_holds() {
+        let needed = |total_bytes, client_bytes| {
+            let settings = Admission {
+                total_bytes,
+                ..SETTINGS
+            };
+            descriptors_needed(&settings, &limits(client_bytes), amount(50, 7))
+        };
+        let instance = 60 + 2000;
+        let shared = 50 + 5000;
+        assert_eq!(needed(shared + 3 * instance, 60), 64 + 7 + 4 + 3 * 8);
+        assert_eq!(needed(shared + 3 * instance - 1, 60), 64 + 7 + 4 + 2 * 8);
+        assert_eq!(needed(shared - 1, 60), 64 + 7 + 4);
+        assert_eq!(needed(0, 60), 64 + 7 + 4);
+        assert_eq!(needed(1 << 40, 59), 64 + 7 + 4);
     }
 
     /// LIM-07 (#503): a monitor link reserves its socket and its streams'

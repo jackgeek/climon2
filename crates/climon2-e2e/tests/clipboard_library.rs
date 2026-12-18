@@ -123,6 +123,45 @@ fn installed_library_maps_clipboard_copies_exactly() {
     package.assert_clean();
 }
 
+/// #1267 Library: at limits `config.toml` accepts that leave 65,536 bytes of
+/// the event allowance outside the progress reserve, a copy of up to 65,232
+/// bytes fits beside the 304 a record costs and arrives exactly; one byte
+/// more never could, so it arrives as too large, and the connection goes on.
+#[test]
+fn installed_library_reports_a_copy_the_event_allowance_cannot_hold_as_too_large() {
+    let package = Package::new();
+    let fake = peer(
+        &COPYING,
+        vec![
+            initial(json!("t")),
+            filled(65_232),
+            filled(65_233),
+            clipboard("0100ff"),
+        ],
+    );
+    let limits = json!({ "event_bytes": 131_072, "progress_bytes": 65_536 });
+    let steps = json!([
+        { "do": "create", "peer": fake, "startup": { "limits": limits } },
+        { "do": "submit", "request": open(1, &REQUIRED, &ASKED) },
+        { "do": "run" },
+        { "do": "drain", "until": { "tag": CLIPBOARD, "count": 3 } },
+        { "do": "shutdown" },
+        { "do": "finish" },
+    ]);
+    let report = script(&package, &root(&package), steps);
+    let records = step(&report, 3)["records"].as_array().unwrap();
+    let expected = [
+        native(COPIED, json!("78".repeat(65_232))),
+        native(COPY_TOO_LARGE, json!({ "null": true, "length": 0 })),
+        native(COPIED, json!("00ff")),
+    ];
+    assert_eq!(copies(records), expected);
+    let (_, terminal) = finished(step(&report, 5));
+    assert_left(terminal, 1);
+    assert_all_released(&report["ledger"]);
+    package.assert_clean();
+}
+
 /// #476 Fault: a Clipboard on a connection that did not select
 /// `clipboard-v1`, one before the Initial metadata, an empty copy, an
 /// unknown kind and too large with bytes are each `invalid_record`; a copy

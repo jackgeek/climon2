@@ -54,7 +54,7 @@ crates/climon2-daemon/tests/revision1/passive.rs real-time 2
 crates/climon2-daemon/tests/revision1/startup.rs real-time 2
 crates/climon2-daemon/tests/revision1/succession.rs real-time 6
 crates/climon2-daemon/tests/revision1/terminal.rs real-time 6
-crates/climon2-daemon/tests/revision1/termination.rs real-time 20
+crates/climon2-daemon/tests/revision1/termination.rs real-time 17
 crates/climon2-discovery/tests/discovery.rs real-time 9
 crates/climon2-e2e/tests/authority.rs real-time 3
 crates/climon2-e2e/tests/clipboard.rs real-time 9

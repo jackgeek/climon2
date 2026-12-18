@@ -60,6 +60,7 @@ mod tests {
         Cause, EndReason, RequestRefused, StreamEnded, StreamOpened, StreamRefused,
         client::{Answer, Barrier, Display, Event, Response, Title},
     };
+    use std::num::NonZeroU32;
 
     /// A code and a message that set the host's title, ring its bell and
     /// forge a log line.
@@ -165,6 +166,7 @@ mod tests {
             RelayStream::Opened(StreamOpened {
                 capabilities: vec![CODE.into()],
                 controlled: true,
+                largest_input: NonZeroU32::MAX,
             }),
         ];
         for record in content {

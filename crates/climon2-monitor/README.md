@@ -83,9 +83,10 @@ monitor on a home of their own with no terminal.
    which follows every monitor-mode geometry change (#89).
 5. The preferences are read from `<climon2 home>/monitor-preferences.toml`
    (`HomeLayout::monitor_preferences`, `climon2-monitor-tui`'s
-   `preferences.rs`). A missing file means every default; an unreadable one,
-   or one without a valid `version`, counts as missing, and a bad field takes
-   its default. Either keeps the problem
+   `preferences.rs`). A missing file means every default; one without a
+   valid `version` counts as missing, and a bad field takes its default. One
+   that cannot be read means every default too, and no save of the run
+   replaces it (#1259). Each of these keeps the problem
    (`Monitor preferences: <problem>; using defaults`) for the screen. It never
    refuses the monitor.
 
@@ -192,7 +193,9 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   keypad keys (SS3) as its keypad mode (DECKPAM) expects; the host keypad is
   put in application mode while the selected, uncovered session asks for it,
   so its keypad keys are distinct. The supervisor submits input in chunks of
-  at most `transfer.chunk_bytes`, in order, and stops at the first refusal;
+  at most `transfer.chunk_bytes`, or less where a chunk would not fit
+  `queues.request_bytes` with the request's cost or the relay of a remote
+  session accepts less (#1281), in order, and stops at the first refusal;
   the top row then shows `Input not sent (N bytes; earlier input was
   accepted): <why>`, N counting the refused chunk and every byte after it.
 - Every other key goes to the key introduction while it is open, otherwise
@@ -219,7 +222,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   0600, so private under any umask) and synced, then renamed over the file. A
   file that counts as missing but is there is first kept beside it as
   `monitor-preferences.toml.<n>.bak`, and is not replaced when that fails
-  (`saved.rs`, #974).
+  (`saved.rs`, #974). One that cannot be read, now or at start-up, is never
+  replaced: the save fails (#1259).
   The preference file itself is therefore always whole, and a save interrupted
   before its rename leaves its temporary file only until a later save in the
   same climon2 home, once its process has ended. A failed save removes what it
@@ -237,9 +241,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   `climon2_discovery::Continuation`: the first pass at once, each later one a
   second after the previous one ended, so passes never overlap, bounded by
   `scheduling.probes` and `monitor.limits.discovery` (`pass_ms`,
-  `batch_records`, `batch_bytes`, `metadata_file_bytes`, `metadata_depth`;
-  `discovery.stall_ms` is not applied: an open owner question on #120). The pass deadline runs from the
-  pass's start once it has reached an entry or started a probe. Opening the
+  `batch_records`, `batch_bytes`, `metadata_file_bytes`, `metadata_depth`).
+  The pass deadline runs from the pass's start once it has reached an entry or started a probe. Opening the
   large sessions drawer requests nothing of discovery, so it can neither start a pass
   early nor overlap one. Each batch reaches the UI thread as it is probed. It never deletes metadata.
   Invalid metadata is logged and adds no row; an incomplete pass shows
@@ -651,7 +654,11 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   admitted whole or not at all against aggregate accounting: memory within
   `memory.total_bytes` less the monitor's parser, and descriptors within the
   process's soft descriptor limit (read afresh each time, so a raised limit
-  admits more) less `resources.descriptor_headroom`. Each holder holds one
+  admits more) less `resources.descriptor_headroom`. This library never
+  changes that limit: `descriptors_needed` says what the limits need, and the
+  `climon2-monitor` program raises its own to it at the start on macOS and
+  Linux (#1256). The monitor starts no other program, so none inherits it.
+  Each holder holds one
   reservation, so a release counts once however many clients use it.
   - Before the dynamic loader opens a release: its configured
     `resources.release_bytes` and `resources.descriptors_per_load`, and the
@@ -700,10 +707,8 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   probe starts, even of a loaded release; running clients, the large sessions drawer and
   exit carry on. Whether to keep threads ready for that is an open owner
   question on #120.
-- **Not yet:** `discovery.stall_ms` is not applied; mandatory identity
-  exhaustion has no coordinated failure (#118's fail-stop does not cover
-  it); model
-  growth, renderer, search, toast and identity state are not reserved at
+- **Not yet:** mandatory identity exhaustion has no coordinated failure
+  (#118's fail-stop does not cover it); model growth, renderer, search, toast and identity state are not reserved at
   admission; and the operating system's thread limit is met only as a
   failed thread start (Unavailable, retried passively).
 
@@ -784,7 +789,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   the large sessions drawer's search takes the paste as one line (#113), the key
   introduction discards it. A paste a modal covers part-way is cut (below),
   and the search ignores the rest of it, which it never saw begin. The supervisor submits a paste's parts as input in
-  chunks of at most `transfer.chunk_bytes`, its markers in chunks of their
+  chunks of the same size as typing, its markers in chunks of their
   own; once the library refuses one (owner decision
   on #111), the top row's error slot says `Paste truncated`, the rest of
   that paste is discarded, and an application that received any of its
@@ -877,6 +882,18 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   action, and a deferred one waits until Set viewing true was sent in the
   current control period, so the daemon never refuses it as not viewing
   while a coalesced viewing report is still held back.
+- **Waiting for room** (`terminal.rs`, `terminal/report.rs`; owner decision
+  on [#1266](https://github.com/jackgeek/climon2/issues/1266)). A Ready,
+  Resize, Focus or Set viewing refused for want of room (`CM1_FULL`) had no
+  effect: the terminal forgets it was sent, shows no error, and sends none of
+  the four until its session answers a request. Then a Ready goes again if its
+  restoration is still applied and unready, and the other three are decided
+  afresh, as after any change, so the latest value goes under the authority
+  held then, or nothing. The supervisor says whether a refusal may wait
+  (`Declined::full`): only while another request of the instance is
+  unanswered, so each wait has an answer to end it. A relay's Request refused
+  and the full pending ledger are the same refusal. Everything else keeps its
+  refusal: Input, Acquire and Acknowledge are shown, and a paste is cut.
 - **Acknowledgement.** Enter on a connected row, prefix+j, and closing or
   cancelling the large sessions drawer back to the selected session (Escape or a click
   outside) each defer one Acknowledge for that session. It is submitted,
@@ -1390,7 +1407,7 @@ client is the client-instance interface's other adapter.
   one Close stream, and each drain reads one Event as the native record it
   carries (`relayed/record.rs`), with the supervisor's own reader, and grants
   its length back as credit. Request refused answers its request as refused,
-  and monitor Open's makes the client unavailable.
+  for want of room when its code is `CM1_FULL` (#1266), and monitor Open's makes the client unavailable.
 - **Starts.** A start for a session that already has an instance waits until
   that instance is joined; one waiting out a retry's backoff starts at once.
   A stream the relay has not answered within `deadlines.start_ms` is closed
@@ -1980,10 +1997,11 @@ the terminal interface and the planned web monitor use.
 - **Bindings.** The library loads `<climon2 home>/keybindings.toml` over the
   defaults, and reports each key's source: `default`, `saved`, or `settings`
   for a take-control key that `client.take_control_key` sets. No other
-  setting gives a command a key. It saves a change through `saved::save`,
-  as the preferences file is saved: every byte but the changed entry stays,
-  `version` never goes down, and a file that counts as missing is kept as a
-  backup (#975).
+  setting gives a command a key. It saves a change through
+  `saved::SavedFile`, as the preferences file is saved: every byte but the
+  changed entry stays, `version` never goes down, a file that counts as
+  missing is kept as a backup (#975), and one that cannot be read is never
+  replaced (#1259).
 - **Pure resolver.** Given the key mode, whether a prefix is pending, and a
   key, the resolver answers one of: run a command, send to the session, or
   await the next key. It keeps no state; the consumer keeps the router's
@@ -2210,7 +2228,9 @@ library through its own interface.
 | SET-07 (Monitor, Fault, #859): a save that cannot create its temporary file or replace the preference file is a notice toast and logged, keeps the choice for the run only and leaves nothing behind; a later successful save replaces a broken file and keeps it as a backup | `a_failing_save_is_a_notice_toast_and_saves_nothing` (e2e) |
 | SET-06 (Library, Fault, #974): what cannot be kept as a backup is not replaced, and a replacement that fails leaves no backup | `set06_a_file_that_cannot_be_kept_is_not_replaced`, `set06_a_failed_replacement_leaves_no_backup` (`src/saved.rs`) |
 | SET-07 (Library, #974): a write raises a lower version and never lowers a higher one; a change that cannot be made writes nothing | `set07_a_write_never_lowers_the_version`, `set07_a_change_that_cannot_be_made_leaves_the_file` (`src/saved.rs`) |
-| SET-06 (Monitor supplement, #974): a file that counts as missing, unreadable ones included, is kept as a new backup before a save replaces it; a folder there is not replaced; an older file takes newer fields' defaults; unknown and retired fields give no notice | `set06_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set06_a_file_that_cannot_be_opened_is_kept_as_a_backup`, `set06_without_a_backup_the_file_is_not_replaced`, `set06_an_older_file_takes_the_defaults_of_newer_fields`, `set06_an_unknown_or_retired_field_is_ignored` (`../climon2-monitor-tui/src/preferences.rs`) |
+| SET-06 (Monitor supplement, #974): a file that counts as missing is kept as a new backup before a save replaces it; an older file takes newer fields' defaults; unknown and retired fields give no notice | `set06_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set06_an_older_file_takes_the_defaults_of_newer_fields`, `set06_an_unknown_or_retired_field_is_ignored` (`../climon2-monitor-tui/src/preferences.rs`) |
+| SET-06, SET-08 (Library, Monitor supplement, #1259): a file that cannot be read gives the defaults with a notice and is never replaced by that run, even once it can be read again, while each choice holds for the run; one that only a save cannot read fails that save; the first-run toast having shown gives no further notice | `set06_a_file_that_cannot_be_read_is_never_replaced`, `set06_a_file_a_save_cannot_read_is_not_replaced`, `set06_a_folder_in_place_of_the_file_is_left_alone` (`../climon2-monitor-tui/src/preferences.rs`); `set06_a_run_that_cannot_read_its_files_says_so_and_saves_nothing` (`../climon2-monitor-tui/src/interface/notices.rs`); `set08_a_file_that_cannot_be_read_is_never_replaced`, `set08_a_file_a_save_cannot_read_is_not_replaced` (`tests/bindings.rs`) |
+| SET-06 (Library, Windows, #1259): a start and a save wait out a program that holds a saved file, a start for one second in all and a save for one, and then leave the file as it was | `tests/saved_windows.rs` |
 | SET-07 (Monitor supplement, #974): a later release's version, fields and value survive a write byte for byte; the reader and the writer take exactly the registry's fields, values and defaults | `set07_a_later_releases_file_survives_a_write_byte_for_byte`, `the_readers_fields_and_defaults_are_the_registrys`, `every_value_the_registry_allows_is_read_and_written` (`../climon2-monitor-tui/src/preferences.rs`) |
 | KEY-03 (Monitor, over the empty monitor): with Ctrl+[ as the prefix, Escape cannot close the key bindings screen and prefix+x still exits | `with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_still_exits` (e2e) |
 | TST-01 to TST-06, TST-08, NOT-02 (Library and pure supplement, #859): kinds and sessions; every kind in one queue with the overflow toast; identical notices merged; a requeued toast shown again first without a second bell; only attention and final outcomes ring; the consumer's timings, zero immediate; the nine spots with their margin, odd cells right and down, 40% wide; the margin shrinking, then waiting; moving a row at a time clear of kept cells, centre down then up; a remote session's machine; border colours by kind, never bold or inverted; the text fading to the background with RGB values, otherwise in one step | `tst_06_every_kind_shares_the_queue_and_only_session_news_rings`, `tst_06_an_identical_notice_is_not_queued_twice`, `tst_04_a_requeued_toast_shows_again_first_without_a_second_bell`, `the_timings_are_the_consumers` (`src/toast.rs`); `tst_01_a_toast_sits_at_its_spot_with_its_margin`, `tst_02_the_margin_shrinks_then_the_toast_waits`, `tst_03_a_toast_moves_away_from_its_edge_until_clear`, `tst_05_a_remote_sessions_toast_names_its_machine`, `tst_08_the_border_colour_shows_the_kind`, `tst_08_with_rgb_values_the_text_fades_to_the_background`, `the_timings_come_from_the_settings_and_zero_is_immediate` (`../climon2-monitor-tui/src/toast.rs`); `attention_episodes_and_finals_learned_while_running_are_announced` (`src/registry.rs`) |
@@ -2250,6 +2270,7 @@ library through its own interface.
 | INP-03, COM-03, COM-04 (pure supplement; owner decision on #111): input in chunks with every unsent byte carried; a paste exact between markers only when bracketed; a truncated paste reported once, its rest discarded, its application owed exactly the rest of the start marker and the end marker, paid when the library has room and before later input | `input_goes_in_chunks_and_a_refusal_carries_every_unsent_byte`, `a_paste_is_exact_between_the_markers_only_when_bracketed`, `a_truncated_bracketed_paste_owes_its_end_marker_and_discards_the_rest`, `a_truncated_paste_owes_only_what_its_application_lacks`, `a_paste_truncated_after_one_byte_of_its_start_marker_owes_the_rest`, `a_new_paste_waits_behind_what_an_earlier_one_owes` (`../climon2-embed/src/stream.rs`); `a_refused_paste_shows_that_it_was_truncated` (`src/terminal.rs`) |
 | FOC-01, FOC-02 (pure supplement): Focus once per desire under ready authority, a newly ready restoration's current desire once, none without `focus-v1`, control or a running command; `focus-v1` lasts until the client ends; Open says whether `focus-v1` was selected; Focus and paste parts as their native requests | `focus_follows_each_new_desire_under_ready_authority_once`, `focus_support_lasts_until_the_client_ends` (`src/terminal.rs`), `opening_says_whether_focus_and_status_were_selected` (`src/supervisor/client.rs`), `focus_and_paste_parts_become_their_native_requests` (`../climon2-embed/src/instance.rs`) |
 | COM-04, EXT-03 (pure input-router supplement): typed bytes reach an application exactly | `typed_bytes_reach_the_application_exactly` (`../climon2-monitor-tui/src/router/encode.rs`) |
+| COM-04 (#1281): at a `request_bytes` too small for a chunk with its cost, typing, pastes and their markers go in chunks that fit; a remote session's typing is cut to the lesser of what its relay accepts and the monitor's own limits | `input_and_a_pastes_markers_go_in_chunks_that_fit_with_their_cost` (`src/supervisor.rs`), `str_01_typing_is_cut_to_what_both_the_relay_and_the_monitor_allow` (`tests/streams.rs`), `a_paste_of_a_chunk_as_large_as_the_request_queue_is_cut_to_fit` (e2e) |
 | COM-03, COM-04 (pure supplement): chunks of at most `chunk_bytes`; the first refusal carries every unsent byte and consumes no request ID; a refusal is shown | `input_is_submitted_in_chunks_and_a_refusal_carries_every_unsent_byte` (`src/supervisor.rs`), `refused_input_shows_what_was_not_sent` (`src/terminal.rs`) |
 | REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full history; `Reconnecting...` while scheduled and while running; the placeholder after the reconnect), COM-03 and COM-05 (Monitor: indeterminate work never replayed, a fresh attempt sent nothing old), DSC-05 (Monitor, Fault: loss keeps the selection), Enter on disconnected and unconnected Starting rows (derived) (#116) | `a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled`, `a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect` (e2e, Fault peers) |
 | REC-02 (Monitor: full history, no history), REC-01 (Monitor: a gone daemon and a known outcome stop retry), HDL-01 (Monitor case: `c2 kill` from another terminal), COM-06 (Monitor), DSC-05 (Monitor: every row final or gone, discovery continues), Enter on final rows (derived), global actions from the read-only screens (#116) | `killed_and_ended_sessions_stay_read_only_and_are_never_retried` (e2e) |
@@ -2267,6 +2288,9 @@ library through its own interface.
 | NOT-03, NOT-04, STA-08 (pure supplement): host reports' exact bytes, initial state and changes only; the notice up to 3 seconds and not at them; a deferred acknowledgement submitted once viewed, kept across restorations of its period, cancelled on a context change | `the_host_hears_the_initial_attention_state_and_changes_only`, `the_notice_shows_for_three_seconds`, `a_deferred_acknowledgement_submits_once_its_target_is_viewed`, `a_deferred_acknowledgement_is_cancelled_when_its_target_context_changes` (`src/attention.rs`) |
 | FOC-01, STA-08 (pure supplement): Set viewing on each change within a control period under the current authority, only with `status-v1`; a superseded Acknowledge owed again; Set viewing and Acknowledge as their native requests; Open says `status-v1` was selected | `viewing_is_reported_on_each_change_within_a_control_period`, `an_acknowledge_a_newer_restoration_superseded_is_owed_again` (`src/terminal.rs`), `viewing_and_acknowledge_become_their_native_requests` (`../climon2-embed/src/instance.rs`), `opening_says_whether_focus_and_status_were_selected` (`src/supervisor/client.rs`) |
 | FOC-01, STA-08 (pure supplement; owner decision on #114, 2026-11-17): Focus and Set viewing coalesce per session: none of a kind while one is unanswered, then the latest desire once if it differs from the last sent, each kind waiting only for its own answer; a revocation keeps waiting for the answer, the end of the client does not; an Acknowledge follows only Set viewing true sent in the held control period | `focus_and_viewing_wait_for_their_answers_and_then_send_the_latest_desire`, `only_the_end_of_the_client_forgets_unanswered_focus_and_viewing`, `an_acknowledge_follows_only_viewing_true_submitted_in_the_period` (`src/terminal.rs`) |
+| CTL-05, LIM-02, FOC-01, STA-08 (Monitor; owner decision on #1266): a Ready, Resize, Focus and Set viewing a relay's library refuses as full goes once another request is answered, a save among them, Resize as the latest size; typing refused is shown and not repeated; with nothing unanswered the refusal is shown and does not wait; nothing waits over the next link | `tests/refused.rs` |
+| CTL-05, LIM-02, FOC-01, STA-08, REC-02 (pure supplement; #1266): the same for one terminal: a Ready only for the restoration it was for, the others under the authority held then and only if they still differ; only those four, and only for want of room; the end of the client ends the wait | `src/terminal.rs` |
+| LIM-02 (pure supplement over the fake library; #1266): a refusal for want of room waits only while another request than a Kill is unanswered | `a_request_without_room_waits_only_for_another_requests_answer` (`src/supervisor.rs`) |
 | NOT-03 (pure supplement): the notice in the top row's error slot before the session's own error, or in the body before the startup progress | `a_late_collection_shows_in_the_error_slot_unless_the_session_has_its_own` (`../climon2-monitor-tui/src/screen/top.rs`), `the_body_says_the_startup_progress_or_the_state_and_any_incompleteness` (`../climon2-monitor-tui/src/screen/frame.rs`) |
 | NOT-01 (Monitor), NOT-02 (Monitor: the queue), INP-05 (Monitor: toast clicks), with fake daemons: a final known at the first connection never toasts; attention pending at startup toasts once with the hint, its title held and its bell rung only once written however late the host reads the startup output; six episodes in a burst show three toasts and then `More events occurred. Check sessions list`; a final learned while running toasts once without a hint; clicks only dismiss; menus toast nothing again; one bell per toast | `toasts_announce_each_episode_and_final_once_and_queue_three_then_more` (e2e) |
 | STA-06 (Monitor), CTL-03 (Monitor: notifications), NOT-01 (Monitor: a final learned while viewed), NOT-02 (Monitor: shape, ellipsis, bell), TRM-03 (Monitor: toast resize): progress and incomplete OSC 99 toast nothing; OSC 9 toasts once, yellow, bottom-right, with the hint; resized to 80x25 it is 32 cells with `…`, no second bell; OSC 777 and OSC 99 within the pending episode toast nothing; a final learned while viewed never toasts, even once a menu opens; a new episode toasts again; prefix+x exits while one draws | `notifications_toast_once_per_episode_and_progress_never_does` (e2e) |
@@ -2279,7 +2303,7 @@ library through its own interface.
 | KEY-04, KEY-05 (Library, pure): under a modal element only exit, the jump and its own commands act; a session command acts on the highlighted row with the drawer focused, else the selected session, and with none says `No session selected`; next and previous select the neighbouring row | `key_04_only_exit_the_jump_and_an_elements_own_commands_act_under_it`, `key_05_a_session_command_acts_on_the_highlighted_row_or_the_selected_session`, `an_elements_commands_need_it_open_and_take_control_the_placeholder` (`src/command.rs`); `key_05_with_no_session_a_session_command_is_unavailable`, `next_and_previous_session_select_the_neighbouring_row` (`tests/keys.rs`) |
 | KEY-06 (pure supplement), KEY-12: keys spelled for the mode, the prefix `Ctrl+]` as `Ctrl+5`; the key introduction lists them | `keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit` (`tests/keys.rs`); `help_lists_the_commands_keys_for_the_mode_then_the_take_control_key` (`../climon2-monitor-tui/src/introduction.rs`) |
 | KEY-08, SET-08 (Library, #853, #959): saved entries replace the defaults; a single key string is a one-key list; bad entries, a broken file and shared keys fall back with one notice; a saved prefix key is dropped; captures, deletes and resets are saved, keep comments and unknown entries, and survive a restart; a replaced key leaves the command that had it; keys that may not work everywhere are marked; commands are grouped | `saved_entries_replace_the_defaults`, `set08_bad_entries_fall_back_with_one_notice`, `set08_a_broken_file_counts_as_missing`, `key_08_changes_are_saved_and_survive_a_restart`, `key_09_a_replaced_key_leaves_the_command_that_had_it`, `key_08_keys_that_may_not_work_everywhere_are_marked`, `key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog` (`tests/bindings.rs`) |
-| SET-07, SET-08 (Library, #975): a later release's version, fields, unknown command and unbindable entry survive a write of another command byte for byte; an unknown or retired command's entry is ignored without a notice and takes no key; a reset removes an ignored entry, and a reset of every command keeps unknown ones; a file that counts as missing is kept as a new backup, and what cannot be kept is not replaced; `bindings` written inline, dotted or as tables is still changed | `set07_a_later_releases_file_survives_a_write_byte_for_byte`, `set08_an_unknown_or_retired_commands_entry_is_ignored`, `set08_a_reset_removes_an_ignored_entry`, `set08_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set08_a_file_that_cannot_be_opened_is_kept_as_a_backup`, `set08_without_a_backup_the_file_is_not_replaced`, `set07_entries_written_another_way_are_still_changed` (`tests/bindings.rs`) |
+| SET-07, SET-08 (Library, #975): a later release's version, fields, unknown command and unbindable entry survive a write of another command byte for byte; an unknown or retired command's entry is ignored without a notice and takes no key; a reset removes an ignored entry, and a reset of every command keeps unknown ones; a file that counts as missing is kept as a new backup; `bindings` written inline, dotted or as tables is still changed | `set07_a_later_releases_file_survives_a_write_byte_for_byte`, `set08_an_unknown_or_retired_commands_entry_is_ignored`, `set08_a_reset_removes_an_ignored_entry`, `set08_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set07_entries_written_another_way_are_still_changed` (`tests/bindings.rs`) |
 | SET-08 (Monitor supplement, #975): the saved key bindings file's first problem is one notice toast; `R` and `Shift+R` remove an ignored entry from the screen | `set08_the_saved_key_bindings_files_problem_is_one_toast` (`../climon2-monitor-tui/src/interface/notices.rs`); `set08_an_ignored_entry_can_be_reset` (`../climon2-monitor-tui/src/bindings.rs`) |
 | KEY-13 (Library, #975): the keyboard documentation lists exactly the registered commands, with their IDs, names and default keys | `key_13_the_keyboard_documentation_lists_every_command` (`tests/keys.rs`) |
 | KEY-09, SET-03 (Library, pure, #853): a captured key is refused with its reason (the prefix, a kept key, `Ctrl+Alt`, `Alt+Shift+O`, take control, outside the vocabulary), an Alt key and a legacy host's Ctrl key are noted, and `Shift` with a letter is a prefix command; a decoded key is checked as its name would be | `key_09_captured_keys_are_refused_with_their_reasons_or_noted` (`tests/bindings.rs`); `a_decoded_key_is_checked_as_its_name_would_be` (`../climon2-core/src/keys/key.rs`) |
@@ -2350,8 +2374,8 @@ host, which leaves the session viewed (pure supplement only, `a_toast_is_dismiss
 copy (a host manual check), INP-04's disconnect case in the middle of a
 paste or gesture (the selection stays on the lost session, so nothing
 else could receive the rest, and a reconnect replays none of it),
-`discovery.stall_ms` and mandatory identity exhaustion's coordinated failure
-(#120's open questions; #118's fail-stop does not cover the latter), new clients of a loaded
+mandatory identity exhaustion's coordinated failure
+(#120's open question; #118's fail-stop does not cover it), new clients of a loaded
 release during a stalled load on glibc (#120's open question), and the universal archive's runtime on both architectures, which
 only CI builds (`dist`) and executes (`archive` on arm64, release
 qualification on both).

@@ -2,7 +2,7 @@
 //! revision-1 connections.
 use super::{
     assert_closed, assert_final_then_closed, assert_killed, assert_rejected,
-    assert_rejected_knowing, command_final, counter, exited, frame,
+    assert_rejected_knowing, command_final, counter, exited, exited_unreaped, fixture_pid, frame,
     interactive::{Attached, geometry, ready_attachment},
     kill, message, monitor, open, peer, request, signalled, terminating, title_changed,
 };
@@ -54,12 +54,6 @@ fn assert_kill_failed(stream: &mut UnixStream, result: Option<CommandResult>) {
     });
     assert_eq!(failure.known(), Some(&incomplete));
     assert_closed(stream);
-}
-
-/// The command fixture's process ID, which it records as it starts.
-fn fixture_pid(session: &Session) -> u32 {
-    let pid = fs::read_to_string(session.directory.path().join("fixture-pid")).unwrap();
-    pid.parse().unwrap()
 }
 
 /// COM-06 (Contract): exit zero, an arbitrary nonzero exit and a signal each
@@ -395,43 +389,6 @@ fn the_end_of_the_commands_output_while_it_runs_is_no_final_result() {
     assert_final_then_closed(&mut late, &result);
     controlling.ended(&result);
     session.finish();
-}
-
-/// Waits until the command `pid` exited while its parent, the daemon, has
-/// not reaped it yet. On macOS, a command's exit with output the daemon has
-/// not read waits for the daemon and then discards that output, so there it
-/// stages only an exit whose output the daemon already read.
-fn exited_unreaped(pid: u32) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !reapable(pid) {
-        assert!(Instant::now() < deadline, "the command never exited");
-        thread::sleep(Duration::from_millis(5));
-    }
-}
-
-/// Whether the command `pid` exited, every thread of it, so that its
-/// parent's next wait reaps it. Linux shows a process as a zombie as soon
-/// as its main thread exited, while its other threads may still be
-/// exiting and no wait can reap it yet: the libtest fixture exits from its
-/// test thread. So it also requires that no other thread is left.
-#[cfg(target_os = "linux")]
-fn reapable(pid: u32) -> bool {
-    let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
-    status.lines().any(|line| line.starts_with("State:\tZ"))
-        && status.lines().any(|line| line == "Threads:\t1")
-}
-
-/// Whether the command `pid` exited: macOS makes a process a zombie only
-/// once all its threads exited.
-#[cfg(not(target_os = "linux"))]
-fn reapable(pid: u32) -> bool {
-    let output = std::process::Command::new("/bin/ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout)
-        .trim_start()
-        .starts_with('Z')
 }
 
 /// COM-06 (Contract: Command final means no more output follows): the
