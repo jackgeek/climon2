@@ -132,7 +132,9 @@ function bytes(k,m){
 const DIRECT={'Ctrl+P':'palette','Ctrl+S':'sessions.focus','Ctrl+G':'sessions.large','Alt+Down':'sessions.next','Alt+Up':'sessions.previous','Ctrl+Y':'clipboard.copy',
   'Ctrl+E':'session.annotations','Ctrl+O':'drawers.toggle','Ctrl+F':'attention.jump','Ctrl+L':'links.open','Ctrl+B':'keys.list','Ctrl+K':'session.delete',
   'Ctrl+R':'session.rename','Ctrl+U':'session.colour'};
-const PREFIX={P:'palette','1':'mode.direct','2':'mode.prefixed',G:'sessions.large',Down:'sessions.next',Up:'sessions.previous',J:'attention.jump',K:'session.delete',D:'session.annotations',R:'session.rename',C:'session.colour',N:'session.note',H:'drawers.toggle','?':'keys.list',L:'links.open',Tab:'focus.next','Shift+Tab':'focus.previous'};
+// owner, 2026-12-18: one default key a command. Direct mode presses it alone; Prefixed mode presses the prefix then the same
+// key, so it is the same key in both. Only a command with no free key has a prefix key of its own.
+const PREFIX={'1':'mode.direct','2':'mode.prefixed',N:'session.note',Tab:'focus.next','Shift+Tab':'focus.previous'};
 const keyId=(k,m)=>(m.Ctrl?'Ctrl+':'')+(m.Alt?'Alt+':'')+(k.length==1?k.toUpperCase():k);
 // PROTOTYPE: ?prefix=<key> tries another prefix (client.escape_prefix): Ctrl+A to Ctrl+Z, Ctrl+[, Ctrl+\, Ctrl+], Ctrl+^, Ctrl+_ or
 // Ctrl+Space. The monitor shows Ctrl+] as Ctrl+5, Ctrl+^ as Ctrl+6 and Ctrl+_ as Ctrl+7 (keys.md, "Showing the prefix"); the key
@@ -188,7 +190,7 @@ function focusArea(d){
   const A=areas(),a=document.activeElement,i=A.findIndex(x=>x.contains(a)),n=i<0?(d>0?0:A.length-1):i+d;
   if(n<0||n>=A.length)return focusSession();const f=stops(A[n]);(f.find(x=>x.matches('.row.sel,.dot.sel,input'))||f[0]).focus()}   // the side panel at its selected row, the drawer at the name
 function chromeKey(e,k,t,inField){const id=keyId(k,{Ctrl:e.ctrlKey,Alt:e.altKey});
-  if(st.prefix){e.preventDefault();st.prefix=false;if(PREFIX[id])run(PREFIX[id]);render();return}
+  if(st.prefix){e.preventDefault();st.prefix=false;if(PREFIX[id])run(PREFIX[id]);else if(DIRECT[id]&&st.mode!='Direct')run(DIRECT[id]);render();return}
   if(id==PFX){e.preventDefault();st.prefix=true;render();return}
   if(st.mode=='Direct'&&DIRECT[id]){e.preventDefault();run(DIRECT[id]);render();return}
   if(k=='Esc'){e.preventDefault();if(t.closest('#drawer'))closeDrawer();focusSession();return}
