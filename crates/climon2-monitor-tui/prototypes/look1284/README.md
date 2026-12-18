@@ -59,17 +59,17 @@ The monitor's own keys, with the default prefix `Ctrl+]` (shown `Ctrl+5`):
 | `Ctrl+S` | Opens the small sessions drawer with the keys in it; again: keys into it; again: closes it |
 | `Ctrl+G`, prefix `G`, `/` in the drawer | Sessions list (the large drawer) with its search |
 | `Alt+Down` / `Alt+Up`, prefix `Down` / `Up` | Next and previous session |
-| prefix `J` | Jump to the session needing attention |
+| `Ctrl+F`, prefix `J` | Jump to the session needing attention |
 | `Ctrl+Y` | Copy session clipboard (a stub: a cyan toast) |
 | `T` on the placeholder | Take control |
-| prefix `K` | Delete session (Cancel, then Terminate and remove, or Remove) |
-| prefix `D`, `R`, `C`, `N` | Annotations editor on the name, name, colour, note |
-| `Ctrl+R` in the editor | Revert field |
+| `Ctrl+K`, prefix `K` | Delete session (Cancel, then Terminate and remove, or Remove) |
+| `Ctrl+E` or prefix `D`, `Ctrl+R` or prefix `R`, `Ctrl+U` or prefix `C`, prefix `N` | Annotations editor on the name, name, colour, note |
+| `Ctrl+R` in the editor | Revert field (the editor's own key wins over Rename session there) |
 | prefix prefix | Send one prefix to the session |
-| prefix `H` | Hide all drawers |
+| `Ctrl+O`, prefix `H` | Hide all drawers |
 | prefix `Tab`, prefix `Shift+Tab` | Keys to the sessions drawer (opening it); from the drawer, back to the session |
-| prefix `?` | Key bindings (typing searches; Enter captures a key, Delete removes one; Reset and Reset all are buttons) |
-| prefix `L` | Links dialog (`P` pair, `E` edit, `D` disconnect, `R` reconnect, `Delete` forget) |
+| `Ctrl+B`, prefix `?` | Key bindings (typing searches; Enter captures a key, Delete removes one; Reset and Reset all are buttons) |
+| `Ctrl+L`, prefix `L` | Links dialog (`P` pair, `E` edit, `D` disconnect, `R` reconnect, `Delete` forget) |
 | prefix `1`, `2` | Direct and Prefixed key modes |
 | prefix `X` | Exit (the exit screen, then quits) |
 
@@ -235,6 +235,17 @@ Escape returns); hide the bar; quit.
   buttons change with the relay's state (Close if it has gone). These rows
   are no longer drawn as unavailable, and show their key (`P in the
   dialog`) instead of `Open the links dialog first`.
+
+- Direct mode has its own Ctrl key for every command it can (2026-12-18),
+  in the TUI and the web view alike: the free default Ctrl keys, `Ctrl+E`
+  Edit annotations, `Ctrl+O` Hide all drawers, `Ctrl+F` Jump to session
+  needing attention, `Ctrl+L` Monitor links, `Ctrl+B` Key bindings,
+  `Ctrl+K` Delete session, `Ctrl+R` Rename session, `Ctrl+U` Colour
+  session. Their prefix keys stay. `Ctrl+H` cannot be one: a terminal sends
+  it as Backspace. Note and Exit keep the prefix alone, as no free key is
+  left. Each takes its key from the session's program in Direct mode; the
+  prefix then the key still sends it through. Inside the annotations editor
+  `Ctrl+R` stays Revert field.
 
 ## Left as the prototype has it
 

@@ -19,26 +19,26 @@ COMMANDS = [
     ("sessions.large", "Open sessions list", ["ctrl+g", "prefix g"], "Sessions"),
     ("sessions.next", "Next session", ["alt+down", "prefix down"], "Sessions"),
     ("sessions.previous", "Previous session", ["alt+up", "prefix up"], "Sessions"),
-    ("attention.jump", "Jump to session needing attention", ["prefix j"], "Sessions"),
+    ("attention.jump", "Jump to session needing attention", ["ctrl+f", "prefix j"], "Sessions"),
     ("clipboard.copy", "Copy session clipboard", ["ctrl+y"], "Session"),
     ("session.take_control", "Take control", ["local t"], "Session"),
-    ("session.delete", "Delete session", ["prefix k"], "Session"),
-    ("session.annotations", "Edit annotations", ["prefix d"], "Session"),
-    ("session.rename", "Rename session", ["prefix r"], "Session"),
-    ("session.colour", "Colour session", ["prefix c"], "Session"),
+    ("session.delete", "Delete session", ["ctrl+k", "prefix k"], "Session"),
+    ("session.annotations", "Edit annotations", ["ctrl+e", "prefix d"], "Session"),
+    ("session.rename", "Rename session", ["ctrl+r", "prefix r"], "Session"),
+    ("session.colour", "Colour session", ["ctrl+u", "prefix c"], "Session"),
     ("session.note", "Edit session note", ["prefix n"], "Session"),
     ("session.revert_field", "Revert field", ["local ctrl+r"], "Session"),
     ("session.send_prefix", "Send prefix to session", ["prefix prefix"], "Session"),
     ("session.send_key", "Send next key to session", [], "Session"),
-    ("drawers.toggle", "Hide all drawers", ["prefix h"], "Screen"),
+    ("drawers.toggle", "Hide all drawers", ["ctrl+o", "prefix h"], "Screen"),
     # owner, 2026-12-18: the prefix then Tab moves the keys to the sessions
     # drawer, in the TUI and the web view alike; the web view's two commands
     ("focus.next", "Focus next area", ["prefix tab"], "Screen"),
     ("focus.previous", "Focus previous area", ["prefix btab"], "Screen"),
     ("chrome.toggle", "Toggle chrome", [], "Screen"),
     ("bell.toggle", "Toggle bell", [], "Screen"),
-    ("keys.list", "Key bindings", ["prefix ?"], "Monitor"),
-    ("links.open", "Monitor links", ["prefix l"], "Links"),
+    ("keys.list", "Key bindings", ["ctrl+b", "prefix ?"], "Monitor"),
+    ("links.open", "Monitor links", ["ctrl+l", "prefix l"], "Links"),
     ("links.pair", "Pair relay", ["local p"], "Links dialog"),
     ("links.edit", "Edit relay", ["local e"], "Links dialog"),
     ("links.disconnect", "Disconnect relay", ["local d"], "Links dialog"),
@@ -1635,15 +1635,17 @@ class App:
         if k == PREFIX:
             self.prefix_pending = True
             return
+        m = self.modal()
+        # an element's own key wins inside it: in the editor Ctrl+R reverts
+        # the field, not Direct mode's Rename session (2026-12-18)
+        if m == "ann" and "local " + k in self.bindings["session.revert_field"]:
+            self.run("session.revert_field")
+            return
         if self.mode == "direct":
             cid = self.command_for(k, prefixed=False)
             if cid:
                 self.run(cid)
                 return
-        m = self.modal()
-        if m == "ann" and k == "ctrl+r" and "local ctrl+r" in self.bindings["session.revert_field"]:
-            self.run("session.revert_field")
-            return
         if m == "confirm":
             return self.confirm_key(k)
         if m == "palette":

@@ -461,6 +461,31 @@ def main():
     keys(a, "ctrl+p", *list("pair relay"))
     t = "\n".join(frame(a).text())
     assert "Open the links dialog first" not in t and "P in the dialog" in t, "its key, not a reason"
+    # owner, 2026-12-18: Direct mode's own Ctrl keys for the commands that
+    # had only the prefix; Ctrl+H is Backspace and cannot be one
+    for k, want in (("ctrl+e", "ann"), ("ctrl+b", "keys"), ("ctrl+l", "links"), ("ctrl+k", "confirm")):
+        a = make()
+        keys(a, k)
+        assert a.modal() == want, (k, a.modal())
+    a = make()
+    keys(a, "ctrl+o")
+    assert a.hidden_all
+    a = make()
+    keys(a, "ctrl+r")
+    assert a.ann and a.ann["field"] == 0
+    keys(a, "end", "x", "ctrl+r")
+    assert a.ann and a.ann["name"] == "api", "in the editor Ctrl+R reverts the field"
+    a = make()
+    keys(a, "ctrl+u")
+    assert a.ann and a.ann["field"] == 1
+    a = make()
+    keys(a, "alt+down", P, "ctrl+e")
+    assert a.ann is None and a.cur().input.endswith("^E"), "the prefix sends the key through"
+    a = make()
+    keys(a, "alt+down", P, "2", "ctrl+e")
+    assert a.ann is None and a.cur().input.endswith("^E"), "Prefixed mode: the session's"
+    keys(a, P, "ctrl+e")
+    assert a.ann, "Prefixed mode: prefix then Ctrl+E"
     print("ok: %d screens rendered and driven" % n)
 
 
