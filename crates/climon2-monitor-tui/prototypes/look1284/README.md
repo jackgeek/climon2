@@ -233,7 +233,8 @@ Escape returns); hide the bar; quit.
   Disconnect, Reconnect and Forget need a relay, so the focus waits on that
   command's button while Up and Down choose one, and stays on it as the
   buttons change with the relay's state (Close if it has gone). These rows
-  are no longer drawn as unavailable.
+  are no longer drawn as unavailable, and show their key (`P in the
+  dialog`) instead of `Open the links dialog first`.
 
 ## Left as the prototype has it
 

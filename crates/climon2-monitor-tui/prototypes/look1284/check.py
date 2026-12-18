@@ -457,6 +457,10 @@ def main():
     assert a.links["hi"] == 1 and bs[a.links["btn"]][0] == "links.forget", "Down chooses the relay"
     keys(a, " ")
     assert a.confirm and a.confirm["kind"] == "forget" and a.confirm["relay"] == a.relay_list()[1].name
+    a = make()
+    keys(a, "ctrl+p", *list("pair relay"))
+    t = "\n".join(frame(a).text())
+    assert "Open the links dialog first" not in t and "P in the dialog" in t, "its key, not a reason"
     print("ok: %d screens rendered and driven" % n)
 
 
