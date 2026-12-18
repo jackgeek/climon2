@@ -79,7 +79,7 @@ const labelBare=s=>`${s.name?`<bdi style="color:${labVar(s.colour)}">${esc(s.nam
 const labelHtml=s=>`${badge(s.machine)}${s.name?`<bdi style="color:${labVar(s.colour)}">${esc(s.name)}</bdi> • `:''}<bdi class="t">${esc(s.title)}</bdi>`;
 const labelText=s=>`${s.machine?s.machine+': ':''}${s.name?s.name+' • ':''}${s.title}`;
 const live=s=>!s.final&&!s.down&&!s.tooLarge;
-const ctlText=s=>!live(s)?(s.down||s.final?'History':''):st.scrolled?'History':s.ctl?'Controlling':'Not controlling';
+const ctlText=s=>!live(s)?(s.down||s.final?'Read-only':''):st.scrolled?'History':s.ctl?'Controlling':'Not controlling';
 const stl=s=>`<span class="stl ${stClass(s)}">${esc(s.status)}</span>`;
 const downRelays=()=>RELAYS.filter(r=>r.state!='Linked'&&r.state!='Disconnected');
 const lost=()=>st.conn!='ok';
@@ -667,10 +667,13 @@ function drawKeyEd(){const e=el('kred');if(e){const a=document.activeElement,was
   const end=e=>{if(!d||e.pointerId!=d.id)return;const was=d;d=null;if(!was.on)return;const g=el('krow');if(g)ROW=[...g.querySelectorAll('.kc')].map(x=>x.dataset.k);
     const ed=el('kred');if(ed)ed.classList.remove('dragging');kpick=null;kdragged=true;setTimeout(()=>kdragged=false,60);drawKeyEd()};
   document.addEventListener('pointerup',end);document.addEventListener('pointercancel',end)}
+// #1304: one wording with the TUI: the status, what happens next, then read-only history
+function histWords(s){const r=s.machine&&RELAYS.find(x=>x.name==s.machine);
+  const next=!s.down?'':r&&(r.state=='Disconnected'||r.state=='Pair again')?` · Not reconnecting: ${r.name}: ${r.reason||'disconnected here'}`:' · Reconnecting...';
+  return `${s.status}${next} · read-only history`}
 function renderTermExtras(){tw.querySelectorAll('.placeholder,.banner').forEach(e=>e.remove());const s=cur(),b=term.buffer.active;tw.dataset.asof=st.asof;
   if(s.tooLarge)tw.append($(`<div class="placeholder">This session's screen is too large to show here.<div class="dim">It can still be used from a terminal.</div></div>`));
-  else if(s.down)tw.append($(`<div class="banner">Reconnecting... <span class="dim">Read-only history</span></div>`));
-  else if(s.final)tw.append($(`<div class="banner">The session has ended: read-only history</div>`));
+  else if(s.down||s.final)tw.append($(`<div class="banner">${histWords(s)}</div>`));  // #1304: the TUI's words
   else if(!s.ctl)tw.append($(`<div class="placeholder"><div>This session is not controlled here.</div><button class="big needs-conn" data-run="session.take_control">Take control</button></div>`));
   if(s.cut&&b.viewportY==0&&b.baseY>0)tw.append($('<div class="banner cut">Older history is not shown</div>'));
   if(st.scrolled&&!tw.querySelector('.live'))tw.append($('<button class="chip live" style="right:auto;left:50%;transform:translateX(-50%)">↓ Live</button>'));
