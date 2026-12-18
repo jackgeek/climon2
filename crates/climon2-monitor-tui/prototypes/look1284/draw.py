@@ -404,6 +404,12 @@ def panel(ui, x, y, w, h, title, layer=1):
     return ix, iy, iw, ih
 
 
+def centre_y(L, h):
+    """Dialogs sit in the middle of the screen (owner, 2026-12-18), never
+    over the band."""
+    return max(L["top"], (L["H"] - h) // 2)
+
+
 def finish_panel(ui, x, y, w, h):
     if ui.tint:
         ui.cv.under(x, y, w, h, ui.tint)
@@ -737,7 +743,10 @@ def palette(ui, L):
     h = n + 2 + (2 if ui.chrome else 0)
     h = min(h, H - L["top"])
     x = (W - w) // 2
-    y = L["top"]
+    # centred on its height with every command listed, so its field stays
+    # put while the list shrinks to the matches
+    full = min(12, len(A.ORDER))
+    y = centre_y(L, min(full + 2 + (2 if ui.chrome else 0), H - L["top"]))
     # the web view's palette: no title, the field at the top (owner, 2026-12-18)
     ix, iy, iw, ih = panel(ui, x, y, w, h, None, layer=3)
     field(cv, ix, iy, iw, P["q"], P["cur"], True) if P["q"] else (
@@ -753,7 +762,7 @@ def palette(ui, L):
         P["scroll"] = hi - list_h + 1
     sc = P.get("scroll", 0)
     bar = len(ents) > list_h
-    lw = iw
+    lw = iw - (1 if bar else 0)  # a gap before the bar, which takes the padding
     for k, (cid, name, idx, _) in enumerate(ents[sc:sc + list_h]):
         yy = iy + 2 + k
         why = app.unavailable(cid)
@@ -786,7 +795,7 @@ def keys_screen(ui, L):
     w = min(W, max(40, W * 80 // 100))
     h = min(len(rows) + 6 + (1 if ui.chrome else 0), H - L["top"] - (0 if H < 10 else 1))
     x = (W - w) // 2
-    y = L["top"]
+    y = centre_y(L, h)
     ix, iy, iw, ih = panel(ui, x, y, w, h, "Key bindings", layer=2)
     cv.put(ix, iy, "Legacy keys    Prefix: %s" % show(A.PREFIX), "")
     c1 = max(width(app.name_of(c[0])) for c in A.COMMANDS) + 2
@@ -854,13 +863,13 @@ def links_dialog(ui, L):
     rs = app.relay_list()
     w = min(W, max(40, W * 80 // 100))
     x = (W - w) // 2
-    y = L["top"]
     F = Lk["form"]
     if F:
         body = len(F["fields"]) * 2 + 3 + (2 if F["kind"] == "name" else 0)
     else:
         body = max(1, len(rs)) + 1 + 2 + (1 if Lk["msg"] else 0) + 2
     h = min(body + 1 + (1 if ui.chrome else 0), H - L["top"] - (0 if H < 10 else 1))
+    y = centre_y(L, h)
     ix, iy, iw, ih = panel(ui, x, y, w, h, "Links", layer=2)
     if F:
         return links_form(ui, L, F, ix, iy, iw, ih, x, y, w, h)
@@ -961,7 +970,7 @@ def confirmation(ui, L):
     w = min(W, max(36, need))
     h = min(H, len(C["body"]) + 4 + (2 if ui.chrome else 0))
     x = (W - w) // 2
-    y = max(0, (H - h) // 2)
+    y = max(0, (H - h) // 2)  # the confirmation: over the band too, if it must
     ix, iy, iw, ih = panel(ui, x, y, w, h, None, layer=4)
     cv.put(ix, iy, cut(C["title"], iw), BOLD)
     for k, ln in enumerate(C["body"]):

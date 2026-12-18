@@ -277,8 +277,12 @@ def main():
     a = make()
     keys(a, "ctrl+p")
     t = frame(a).text()
-    x0 = t[1].index("╭")
-    assert t[2][x0 + 2:x0 + 4] == "[ " and "Commands" not in t[1], t[1:3]
+    top = [i for i, ln in enumerate(t) if "╭" in ln][0]
+    x0 = t[top].index("╭")
+    assert t[top + 1][x0 + 2:x0 + 4] == "[ " and "Commands" not in t[top], t[top:top + 2]
+    # centred on the screen (owner, 2026-12-18)
+    bottom = [i for i, ln in enumerate(t) if "╰" in ln[x0:x0 + 1]][0]
+    assert abs(top - (len(t) - 1 - bottom)) <= 1, (top, bottom)
     # the confirmation's buttons: Tab focuses, Space presses
     a = make()
     keys(a, P, "k", "tab", " ")

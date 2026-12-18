@@ -152,7 +152,10 @@ Escape returns); hide the bar; quit.
 - Dialogs (the palette, the sessions list, key bindings, links,
   confirmations) as the web view draws its own (2026-12-18): one gray line
   with rounded corners round a tinted box, never the session's colour; the
-  title set into the top edge; rules inside joined to the line. The palette
+  title set into the top edge; rules inside joined to the line; centred on
+  the screen, never over the band. The palette is centred on its height
+  with every command listed, so its field stays put while the list shrinks
+  to the matches. The palette
   has no title: its `[ Type a command ]` field is the first row. The
   annotations editor is not a dialog and keeps the session's colour, as the
   web view's does.
