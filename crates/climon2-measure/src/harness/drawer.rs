@@ -19,6 +19,13 @@ use std::{
 const PAGE_DOWN: &str = "\x1b[6~";
 /// How long a page's rows are watched for the label.
 const PAGE: Duration = Duration::from_millis(200);
+/// How long a switch waits, after the click, for the session to show and
+/// then for the drawer to leave. A switch to a silent session at 500x200
+/// takes about 450 KB of host output, two whole frames, and the emulated
+/// host of a loaded `macos-15-intel` runner took about 78 KB a second at
+/// capacity, so a switch there needs about 6 s (#1228). One slower than
+/// [`PROBE`] is a measured stall, not a try that never completed.
+const SWITCHED: Duration = SETUP;
 
 /// Prefix+g until the large drawer shows, then Escape (a global action)
 /// until it starts to leave, and the wait until it has gone.
@@ -96,7 +103,9 @@ pub(super) enum Stopped {
     Opening,
     Searching,
     Finding,
-    Showing,
+    Clicking,
+    Naming,
+    Restoring,
     Closing,
 }
 
@@ -106,9 +115,24 @@ impl fmt::Display for Stopped {
             Self::Opening => "the large sessions drawer did not open",
             Self::Searching => "the drawer's search did not show the title",
             Self::Finding => "no row of the drawer was labelled with the title",
-            Self::Showing => "the session did not show after the click on its row",
+            Self::Clicking => "the host would not send the click on its row",
+            Self::Naming => "the status drawer did not name the session after the click on its row",
+            Self::Restoring => {
+                "the status drawer named the session, but its start line was not restored"
+            }
             Self::Closing => "the drawer did not close",
         })
+    }
+}
+
+/// The step a switch stopped at whose session did not show on `screen`:
+/// the status drawer naming it, or, for a silent session, its start line
+/// restored after that.
+fn unshown(screen: &str, title: &str) -> Stopped {
+    if shows(screen, title, false) {
+        Stopped::Restoring
+    } else {
+        Stopped::Naming
     }
 }
 
@@ -138,7 +162,8 @@ fn leave(terminal: &mut Terminal) {
 /// out: the search is fuzzy and keeps the highlight on a row that still
 /// matches, such as a stalled session whose label is its command line
 /// (`... --title n001` matches `s001`). Timed from the click until the
-/// session shows; the drawer's slide out is then waited for, untimed.
+/// session shows, for as long as [`SWITCHED`]; the drawer's slide out is
+/// then waited for, untimed.
 fn attempt(
     terminal: &mut Terminal,
     title: &str,
@@ -162,14 +187,14 @@ fn attempt(
     ] {
         terminal
             .mouse(action, row, column)
-            .map_err(|_| Stopped::Showing)?;
+            .map_err(|_| Stopped::Clicking)?;
     }
     terminal
-        .wait_for_screen(PROBE, |screen| shows(screen, title, silent))
-        .map_err(|_| Stopped::Showing)?;
+        .wait_for_screen(SWITCHED, |screen| shows(screen, title, silent))
+        .map_err(|_| unshown(&terminal.screen(), title))?;
     let switched = start.elapsed();
     terminal
-        .wait_for_screen(PROBE, |screen| !any(screen))
+        .wait_for_screen(SWITCHED, |screen| !any(screen))
         .map_err(|_| Stopped::Closing)?;
     Ok(switched)
 }
@@ -275,12 +300,10 @@ mod tests {
         }
     }
 
-    /// A try that stops leaves no drawer open, whose search would stay and
-    /// spoil the next try (#1220). The host shows an open drawer that has
-    /// no row for the title, until Escape.
+    /// A host showing [`drawer`] until Escape, then a cleared screen; it
+    /// enables no mouse reporting, so a real terminal sends no click.
     #[cfg(unix)]
-    #[test]
-    fn a_switch_that_stops_closes_the_drawer() {
+    fn drawn() -> Terminal {
         let screen = drawer().replace('\n', "\r\n");
         let mut command = portable_pty::CommandBuilder::new("bash");
         // Escape is sent with a focus report, `ESC [ I`.
@@ -288,18 +311,63 @@ mod tests {
                       printf '\\033[2J\\033[Hclosed'; cat";
         command.args(["-c", script, &screen]);
         let options = crate::harness::options(&[]);
-        let mut terminal = Terminal::spawn_with(command, 24, 80, options).unwrap();
+        let terminal = Terminal::spawn_with(command, 24, 80, options).unwrap();
         climon2_test_term::give_up::wait_for("the open drawer", || {
             large(&terminal.screen()).map(drop)
         });
+        terminal
+    }
+
+    /// Switches `drawn` to `title`; the steps it stopped at, once the
+    /// drawer has closed.
+    #[cfg(unix)]
+    fn stopped(mut terminal: Terminal, title: &str) -> Vec<gaps::Stopped> {
         let mut probes = Probes::default();
-        switch(&mut terminal, "s009", true, &mut probes);
-        let stopped = &probes.gaps.stopped;
-        assert_eq!(stopped.len(), 1, "{stopped:?}");
-        assert_eq!(stopped[0].session, "s009");
+        switch(&mut terminal, title, true, &mut probes);
         climon2_test_term::give_up::wait_for("the drawer to close", || {
             (!any(&terminal.screen())).then_some(())
         });
+        probes.gaps.stopped
+    }
+
+    /// A try that stops leaves no drawer open, whose search would stay and
+    /// spoil the next try (#1220). The host shows an open drawer that has
+    /// no row for the title, until Escape.
+    #[cfg(unix)]
+    #[test]
+    fn a_switch_that_stops_closes_the_drawer() {
+        let stopped = stopped(drawn(), "s009");
+        assert_eq!(stopped.len(), 1, "{stopped:?}");
+        assert_eq!(stopped[0].session, "s009");
+    }
+
+    /// A click the host would not send is its own step, not the session
+    /// failing to show (#1228): the drawer lists s001, but the host has
+    /// no mouse reporting on.
+    #[cfg(unix)]
+    #[test]
+    fn a_click_the_host_would_not_send_is_its_own_step() {
+        let stopped = stopped(drawn(), "s001");
+        assert_eq!(stopped.len(), 1, "{stopped:?}");
+        assert_eq!(stopped[0].step, Stopped::Clicking.to_string());
+    }
+
+    /// A session that did not show after the click stopped at the status
+    /// drawer naming it, or, named but silent, at its start line being
+    /// restored: which one tells a lost switch from a slow restoration
+    /// (#1228).
+    #[test]
+    fn a_session_that_did_not_show_names_the_step_it_stopped_at() {
+        assert_eq!(unshown("╭─ s100 ───╮", "s001"), Stopped::Naming);
+        assert_eq!(unshown("╭─ s001 ───╮", "s001"), Stopped::Restoring);
+        let steps = [Stopped::Clicking, Stopped::Naming, Stopped::Restoring];
+        let [clicking, naming, restoring] = steps.map(|step| step.to_string());
+        assert!(clicking.contains("would not send the click"), "{clicking}");
+        assert!(naming.contains("did not name the session"), "{naming}");
+        assert!(
+            restoring.contains("start line was not restored"),
+            "{restoring}"
+        );
     }
 
     /// The status drawer's top border names the selected session, a remote
