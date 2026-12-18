@@ -112,8 +112,6 @@ pub enum Kind {
     StatusItems,
     /// An absolute path a session's socket fits under.
     Directory,
-    /// A table from command ID to a key, a list of up to two keys, or `[]`.
-    KeyBindings,
 }
 
 /// What a setting is when the file leaves it out.

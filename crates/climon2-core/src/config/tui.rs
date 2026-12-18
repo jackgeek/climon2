@@ -4,12 +4,12 @@
 //! reads. A missing field takes its default and a name climon2 does not
 //! know is ignored; anything else wrong is refused with the listed message,
 //! naming the setting by its full path, the first error only.
-mod bindings;
+mod keys;
 mod report;
 mod status_bar;
 mod theme;
 
-pub use bindings::{KeyMode, KeySettings};
+pub use keys::{KeyMode, KeySettings};
 pub use status_bar::{StatusItem, StatusItemKind};
 pub use theme::{
     Background, BarTheme, Color, DrawerStyles, DrawerTheme, PaletteTheme, StatusStyles, Style,
@@ -17,7 +17,6 @@ pub use theme::{
 };
 
 use super::ConfigError;
-use crate::keys::ControlKey;
 use std::ffi::OsStr;
 use toml::Value;
 
@@ -56,17 +55,14 @@ impl Default for TuiSettings {
 }
 
 impl TuiSettings {
-    /// The section `value` holds, if any, with `prefix` the escape prefix
-    /// no command may use.
-    pub fn parse(value: Option<&Value>, prefix: ControlKey) -> Result<Self, ConfigError> {
-        Self::read(
-            &Section::root("tui", value).map_err(ConfigError::Invalid)?,
-            prefix,
-        )
-        .map_err(ConfigError::Invalid)
+    /// The section `value` holds, if any.
+    pub fn parse(value: Option<&Value>) -> Result<Self, ConfigError> {
+        Section::root("tui", value)
+            .and_then(|tui| Self::read(&tui))
+            .map_err(ConfigError::Invalid)
     }
 
-    fn read(tui: &Section<'_>, prefix: ControlKey) -> Result<Self, String> {
+    fn read(tui: &Section<'_>) -> Result<Self, String> {
         built(
             Self::default(),
             &[
@@ -102,8 +98,8 @@ impl TuiSettings {
                         .map(|theme| s.theme = theme)
                 },
                 &|s| {
-                    let keys = tui.within("keys", |keys| KeySettings::read(keys, prefix));
-                    keys.map(|keys| s.keys = keys)
+                    tui.within("keys", KeySettings::read)
+                        .map(|keys| s.keys = keys)
                 },
             ],
         )

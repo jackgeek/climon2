@@ -1964,8 +1964,8 @@ The library owns the table of
 the terminal interface and the planned web monitor use.
 
 - **Key value.** A device-neutral key: a key plus any of Ctrl, Alt and Shift,
-  with the text form `keybindings.toml` and the `tui.keys.bindings` setting
-  use, parsed and written here. Each consumer decodes its own device into it:
+  with the text form `keybindings.toml` uses, parsed and written here. Each
+  consumer decodes its own device into it:
   the terminal interface from crossterm, the web monitor from
   `KeyboardEvent`.
 - **Two closed command sets.** Every command has a stable ID, listed in
@@ -1977,12 +1977,13 @@ the terminal interface and the planned web monitor use.
   in an exhaustive match, so a new consumer command fails each consumer's
   build until it is handled. A consumer that cannot offer one shows it as
   unavailable.
-- **Bindings.** The library loads `<climon2 home>/keybindings.toml` and the
-  `tui.keys.bindings` setting over the defaults, and reports each key's
-  source (`default`, `settings` or `saved`). It saves a change through
-  `saved::save`, as the preferences file is saved: every byte but the changed
-  entry stays, `version` never goes down, and a file that counts as missing is
-  kept as a backup (#975).
+- **Bindings.** The library loads `<climon2 home>/keybindings.toml` over the
+  defaults, and reports each key's source: `default`, `saved`, or `settings`
+  for a take-control key that `client.take_control_key` sets. No other
+  setting gives a command a key. It saves a change through `saved::save`,
+  as the preferences file is saved: every byte but the changed entry stays,
+  `version` never goes down, and a file that counts as missing is kept as a
+  backup (#975).
 - **Pure resolver.** Given the key mode, whether a prefix is pending, and a
   key, the resolver answers one of: run a command, send to the session, or
   await the next key. It keeps no state; the consumer keeps the router's
@@ -2274,10 +2275,10 @@ library through its own interface.
 | KEY-13 (Library, pure): every key that works everywhere runs a registered command, and every command is listed once with an ID and a name | `key_13_every_key_that_works_everywhere_runs_a_registered_command` (`tests/keys.rs`) |
 | KEY-11 (Contract): every default Ctrl key is browser-safe, the others use Alt with an arrow or the prefix; the default keys are the keyboard design's | `key_11_every_default_key_is_browser_safe`, `the_default_keys_are_the_keyboard_designs` (`tests/keys.rs`) |
 | KEY-01 (Library and pure input-router supplement, #851): each mode follows the routing table; a custom prefix awaits and a default equal to it is dropped; Ctrl and Alt keys follow the mode through the router | `key_01_each_mode_follows_the_routing_table`, `key_01_a_custom_prefix_awaits_and_a_default_equal_to_it_is_dropped` (`tests/keys.rs`); `key_01_ctrl_and_alt_keys_follow_the_key_mode` (`../climon2-monitor-tui/src/router/mod.rs`) |
-| KEY-02 (pure supplement): a letter names its key and Shift is another binding; a setting takes its key from a default; an element's own keys act only inside it | `key_02_a_letter_names_its_key_and_shift_is_another_binding`, `a_setting_takes_its_key_from_a_default`, `an_elements_own_keys_act_only_inside_it` (`tests/keys.rs`) |
+| KEY-02 (pure supplement): a letter names its key and Shift is another binding; a saved entry takes its key from a default; an element's own keys act only inside it | `key_02_a_letter_names_its_key_and_shift_is_another_binding`, `a_saved_entry_takes_its_key_from_a_default`, `an_elements_own_keys_act_only_inside_it` (`tests/keys.rs`) |
 | KEY-04, KEY-05 (Library, pure): under a modal element only exit, the jump and its own commands act; a session command acts on the highlighted row with the drawer focused, else the selected session, and with none says `No session selected`; next and previous select the neighbouring row | `key_04_only_exit_the_jump_and_an_elements_own_commands_act_under_it`, `key_05_a_session_command_acts_on_the_highlighted_row_or_the_selected_session`, `an_elements_commands_need_it_open_and_take_control_the_placeholder` (`src/command.rs`); `key_05_with_no_session_a_session_command_is_unavailable`, `next_and_previous_session_select_the_neighbouring_row` (`tests/keys.rs`) |
 | KEY-06 (pure supplement), KEY-12: keys spelled for the mode, the prefix `Ctrl+]` as `Ctrl+5`; the key introduction lists them | `keys_are_spelled_for_the_mode_and_the_prefix_as_a_digit` (`tests/keys.rs`); `help_lists_the_commands_keys_for_the_mode_then_the_take_control_key` (`../climon2-monitor-tui/src/introduction.rs`) |
-| KEY-08, SET-08 (Library, #853, #959): saved entries replace the settings and defaults; a single key string is a one-key list; bad entries, a broken file and shared keys fall back with one notice; a saved prefix key is dropped; captures, deletes and resets are saved, keep comments and unknown entries, and survive a restart; a replaced key leaves the command that had it; keys that may not work everywhere are marked; commands are grouped | `saved_entries_replace_the_settings_and_the_defaults`, `set08_bad_entries_fall_back_with_one_notice`, `set08_a_broken_file_counts_as_missing`, `key_08_changes_are_saved_and_survive_a_restart`, `key_09_a_replaced_key_leaves_the_command_that_had_it`, `key_08_keys_that_may_not_work_everywhere_are_marked`, `key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog` (`tests/bindings.rs`) |
+| KEY-08, SET-08 (Library, #853, #959): saved entries replace the defaults; a single key string is a one-key list; bad entries, a broken file and shared keys fall back with one notice; a saved prefix key is dropped; captures, deletes and resets are saved, keep comments and unknown entries, and survive a restart; a replaced key leaves the command that had it; keys that may not work everywhere are marked; commands are grouped | `saved_entries_replace_the_defaults`, `set08_bad_entries_fall_back_with_one_notice`, `set08_a_broken_file_counts_as_missing`, `key_08_changes_are_saved_and_survive_a_restart`, `key_09_a_replaced_key_leaves_the_command_that_had_it`, `key_08_keys_that_may_not_work_everywhere_are_marked`, `key_08_commands_are_grouped_with_the_relay_commands_under_links_dialog` (`tests/bindings.rs`) |
 | SET-07, SET-08 (Library, #975): a later release's version, fields, unknown command and unbindable entry survive a write of another command byte for byte; an unknown or retired command's entry is ignored without a notice and takes no key; a reset removes an ignored entry, and a reset of every command keeps unknown ones; a file that counts as missing is kept as a new backup, and what cannot be kept is not replaced; `bindings` written inline, dotted or as tables is still changed | `set07_a_later_releases_file_survives_a_write_byte_for_byte`, `set08_an_unknown_or_retired_commands_entry_is_ignored`, `set08_a_reset_removes_an_ignored_entry`, `set08_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set08_a_file_that_cannot_be_opened_is_kept_as_a_backup`, `set08_without_a_backup_the_file_is_not_replaced`, `set07_entries_written_another_way_are_still_changed` (`tests/bindings.rs`) |
 | SET-08 (Monitor supplement, #975): the saved key bindings file's first problem is one notice toast; `R` and `Shift+R` remove an ignored entry from the screen | `set08_the_saved_key_bindings_files_problem_is_one_toast` (`../climon2-monitor-tui/src/interface/notices.rs`); `set08_an_ignored_entry_can_be_reset` (`../climon2-monitor-tui/src/bindings.rs`) |
 | KEY-13 (Library, #975): the keyboard documentation lists exactly the registered commands, with their IDs, names and default keys | `key_13_the_keyboard_documentation_lists_every_command` (`tests/keys.rs`) |

@@ -12,7 +12,7 @@ const FILE: &str = "/home/me/.climon2/config.toml";
 const REMINDER: &str = "Programs already running keep the value they started with.";
 const MAX_ROWS: &str = "scrollback.max_rows";
 const TAKE: &str = "client.take_control_key";
-const COPY: &str = "tui.keys.bindings.clipboard.copy";
+const FAILED: &str = "tui.theme.status.failed";
 
 /// A terminal model check that every snapshot passes.
 fn held(config: MonitorConfig) -> Result<MonitorConfig, ConfigError> {
@@ -203,16 +203,29 @@ max_rows = 5
     adds(before, TAKE, "Y", "take_control_key = \"Y\"\n");
     // The last setting's value may end lines after it starts.
     let lines = "\
-[tui.keys.bindings]
-palette = \"Ctrl+P\"
-exit = [
-  \"Ctrl+Q\",
-] # two
+[tui.theme.status]
+idle = { bold = true }
+running = {
+  color = \"red\",
+} # two
 <>
 [scrollback]
 max_rows = 5
 ";
-    adds(lines, COPY, "Ctrl+Y", "\"clipboard.copy\" = \"Ctrl+Y\"\n");
+    adds(
+        lines,
+        FAILED,
+        "{ italic = true }",
+        "failed = { italic = true }\n",
+    );
+    // A comment inside a value is no place for a line.
+    let inside = "[tui.theme.status]\nidle = {\n# failed = { bold = true }\n  bold = true,\n}\n<>";
+    adds(
+        inside,
+        FAILED,
+        "{ italic = true }",
+        "failed = { italic = true }\n",
+    );
     // A setting written with dotted keys under the header is one of its
     // live settings.
     let dotted = "[tui]\ntoast.margin.rows = 2\n<># end\n";
@@ -281,59 +294,15 @@ fn a_table_written_with_dotted_keys_or_inline_is_refused_with_the_line_to_add() 
         set(inner, "monitor.limits.memory.client_bytes", "67174400"),
         Err(refused("monitor.limits.memory", "client_bytes = 67174400"))
     );
-    let keys = "[tui.keys]\nbindings = { exit = \"Ctrl+Q\" }\n";
+    let keys = "[tui]\nkeys = { later = 1 }\n";
     assert_eq!(
-        set(keys, COPY, "Ctrl+Y"),
-        Err(refused(
-            "tui.keys.bindings",
-            "\"clipboard.copy\" = \"Ctrl+Y\""
-        ))
+        set(keys, "tui.keys.mode", "prefixed"),
+        Err(refused("tui.keys", "mode = \"prefixed\""))
     );
     // What is not a table at all is refused the same way.
     assert_eq!(
         set("scrollback = 5\n", MAX_ROWS, "5"),
         Err(refused("scrollback", "max_rows = 5"))
-    );
-}
-
-#[test]
-fn one_commands_keys_go_under_the_bindings_table_the_same_way() {
-    let line = "\"clipboard.copy\" = \"Ctrl+Y\"\n";
-    adds(
-        "[tui.keys.bindings]\nexit = \"Ctrl+Q\"\n<>",
-        COPY,
-        "Ctrl+Y",
-        line,
-    );
-    adds(
-        "[tui.keys.bindings]\n# \"clipboard.copy\" = \"Ctrl+C\"\n<># \"session.delete\" = []\n",
-        COPY,
-        "Ctrl+Y",
-        line,
-    );
-    adds(
-        "[tui.keys]\n<>",
-        COPY,
-        "[\"Ctrl+Y\", \"Ctrl+U\"]",
-        "\n[tui.keys.bindings]\n\"clipboard.copy\" = [\"Ctrl+Y\", \"Ctrl+U\"]\n",
-    );
-    // A comment inside a value is no place for a line.
-    adds(
-        "[tui.keys.bindings]\nexit = [\n# \"clipboard.copy\" = \"Ctrl+C\"\n  \"Ctrl+Q\",\n]\n<>",
-        COPY,
-        "Ctrl+Y",
-        line,
-    );
-    // A command ID without a dot needs no quotes.
-    adds(
-        "[tui.keys.bindings]\n<>",
-        "tui.keys.bindings.exit",
-        "Ctrl+Q",
-        "exit = \"Ctrl+Q\"\n",
-    );
-    assert_eq!(
-        set("", COPY, "Ctrl+Y").unwrap().lines[0],
-        format!("{COPY} = \"Ctrl+Y\" in {FILE} (was the command's default keys)")
     );
 }
 

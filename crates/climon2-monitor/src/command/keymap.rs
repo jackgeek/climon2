@@ -1,22 +1,18 @@
 //! Each command's keys, and the pure resolver that says what a key does
 //! (docs/for-humans/behaviour/monitor/keys.md, "Routing a key"). The keys
-//! are the defaults with the `tui.keys.bindings` setting over them: a
-//! command the setting names has exactly its keys, taking each from any
-//! command whose keys act in the same place, and a default that is the
-//! prefix is dropped; the saved key bindings file's entries (#853) over
-//! those in turn, taking their keys the same way.
+//! are the defaults, but a default that is the prefix, with the saved key
+//! bindings file's entries (#853) over them: a command the file names has
+//! exactly its keys, taking each from any command whose keys act in the
+//! same place. Take control's key is `client.take_control_key`. No other
+//! setting gives a command a key.
 use super::{Command, ConsumerCommand, Key, KeyMode, LibraryCommand, Modal, Scope};
-use climon2_core::{
-    config::tui::KeySettings,
-    keys::{ControlKey, TakeControlKey},
-};
+use climon2_core::keys::{ControlKey, TakeControlKey};
 
 /// Where a key a command has comes from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Source {
     Default,
-    /// The `tui.keys.bindings` setting, or `client.take_control_key` set to
-    /// another key than its default.
+    /// `client.take_control_key` set to another key than its default.
     Settings,
     /// The saved key bindings file, `keybindings.toml` (#853).
     Saved,
@@ -56,11 +52,10 @@ pub struct Keymap {
 const TAKE_CONTROL: u8 = b't';
 
 impl Keymap {
-    /// The keys with `prefix` the escape prefix, `take_control` the
-    /// take-control key and `settings` the `tui.keys` setting, which the
-    /// configuration checked as it read it.
-    pub fn new(prefix: ControlKey, take_control: TakeControlKey, settings: &KeySettings) -> Self {
-        Self::with_saved(prefix, take_control, settings, &[])
+    /// The keys with `prefix` the escape prefix and `take_control` the
+    /// take-control key.
+    pub fn new(prefix: ControlKey, take_control: TakeControlKey) -> Self {
+        Self::with_saved(prefix, take_control, &[])
     }
 
     /// [`Keymap::new`]'s keys with the saved entries `saved` over them,
@@ -69,7 +64,6 @@ impl Keymap {
     pub fn with_saved(
         prefix: ControlKey,
         take_control: TakeControlKey,
-        settings: &KeySettings,
         saved: &[(Command, Vec<Key>)],
     ) -> Self {
         let prefix = Key::from(prefix);
@@ -80,11 +74,6 @@ impl Keymap {
                 .collect(),
             sources: Vec::new(),
         };
-        for (id, set) in &settings.bindings {
-            if let Some(command) = Command::by_id(id).filter(|command| !taking(*command)) {
-                keymap.bind(command, set, Source::Settings);
-            }
-        }
         let source =
             [Source::Settings, Source::Default][usize::from(take_control.byte() == TAKE_CONTROL)];
         keymap.bind(TAKE, &[take_control.key()], source);
@@ -101,8 +90,8 @@ impl Keymap {
         self.sources.push((command, source));
     }
 
-    /// Where `command`'s keys come from: the saved file, the settings, or
-    /// the defaults, even when that leaves it none.
+    /// Where `command`'s keys come from: the saved file, the take-control
+    /// setting, or the defaults, even when that leaves it none.
     pub fn source(&self, command: Command) -> Source {
         self.sources
             .iter()
@@ -205,11 +194,6 @@ fn alone(mode: KeyMode, key: Key) -> bool {
 
 const TAKE: Command = Command::Library(LibraryCommand::TakeControl);
 const SEND_PREFIX: Command = Command::Consumer(ConsumerCommand::SendPrefix);
-
-/// Whether `command` is take control, whose key is `client.take_control_key`.
-fn taking(command: Command) -> bool {
-    command == TAKE
-}
 
 /// `command`'s default keys, but the prefix.
 fn defaults(command: Command, prefix: Key) -> Vec<(Key, Source)> {

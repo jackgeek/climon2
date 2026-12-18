@@ -69,19 +69,22 @@ version = 1
 A **command ID** is the fixed name of a [command](keys.md#terms), such as
 `session.delete`. The **command ID registry**
 ([`commands.rs`](../../../../crates/climon2-core/src/commands.rs)) is the one
-list of them, for this file and for `tui.keys.bindings` in `config.toml`. The
+list of them for this file. The
 [keyboard design](../../../tui/keyboard.md#commands-and-default-keys) lists
 each with its name and default keys, and tests hold that list, the monitor's
-commands and both files' readers to the registry.
+commands and the file's reader to the registry.
 
 `bindings` maps a command ID, in quotes, to a key or a list of up to two
-keys, written as in the settings; `[]` means no keys. A single key, such as
-`"links.open" = "Ctrl+L"`, is the same as a list of that one key,
+keys, written as the
+[configuration guide](../../guide/configuration.md#the-terminal-interface-tui)
+says; `[]` means no keys. This file is the only place a command's keys are
+saved: `config.toml` holds only the escape prefix and the take-control key.
+A single key, such as `"links.open" = "Ctrl+L"`, is the same as a list of that
+one key,
 `["Ctrl+L"]`. The key bindings screen adds or changes a command's entry when a
 key is captured or deleted, and removes it when the command is reset, even an
 entry the monitor [ignores](#reading). A saved entry replaces the command's
-keys from the settings and defaults, and takes its keys from any other command
-that had them.
+default keys, and takes its keys from any other command that had them.
 
 ## Compatibility across releases
 
@@ -125,17 +128,17 @@ is saved.
 - In the preferences file, a field with the wrong type or a value out of
   range takes its default; the other fields are kept.
 - In the saved key bindings file, a known command's entry is ignored, and the
-  command keeps its keys from the settings or defaults, when the entry is not
-  a key or a list of up to two keys, holds a key that is not valid or cannot
-  be bound, names `session.take_control`, or shares a key with another saved
-  entry. A saved key that is the current prefix is dropped from its entry.
+  command keeps its default keys, when the entry is not a key or a list of up
+  to two keys, holds a key that is not valid or cannot be bound, names
+  `session.take_control`, or shares a key with another saved entry. A saved
+  key that is the current prefix is dropped from its entry.
 
 Each file with a problem shows one notice toast at start-up, naming the first
 problem: `Monitor preferences: <problem>; using defaults`, or
 `Saved key bindings: <problem>; using defaults for <command>`. The key
-bindings screen shows an ignored entry's command with the source `settings` or
-`default`. Resetting that command removes the entry, and so its notice at the
-next start, even though its keys stay the same.
+bindings screen shows an ignored entry's command with the source `default`.
+Resetting that command removes the entry, and so its notice at the next start,
+even though its keys stay the same.
 
 ## Writing
 

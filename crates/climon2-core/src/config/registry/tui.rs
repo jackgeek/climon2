@@ -1,7 +1,6 @@
 //! `tui` (docs/for-humans/guide/configuration.md, "The terminal interface"):
-//! the terminal interface's settings, its theme and its keys. A theme style,
-//! the status bar's item list and the key bindings map are one setting
-//! each.
+//! the terminal interface's settings, its theme and its key mode. A theme
+//! style and the status bar's item list are one setting each.
 use super::{Artefact, Given, Kind, Setting, SettingDefault, Value};
 use crate::config::{
     Range,
@@ -375,23 +374,10 @@ pub(super) const THEME: [Setting; 35] = [
 ];
 
 /// `tui.keys`.
-pub(super) const KEYS: [Setting; 2] = [
-    Setting::new(
-        "tui.keys.mode",
-        Kind::Choice(&["direct", "prefixed"]),
-        Value::Text("direct"),
-        "The key mode the monitor starts in: commands on their own keys, or after the prefix.",
-    )
-    .to(MONITOR),
-    Setting {
-        path: "tui.keys.bindings",
-        kind: Kind::KeyBindings,
-        default: SettingDefault::Unset {
-            meaning: "Each command keeps its default keys.",
-            example: r#"{ "clipboard.copy" = "Ctrl+Y", "session.delete" = [] }"#,
-        },
-        description: "Keys for a command, by command ID: a key, a list of up to two keys, or [] for none.",
-        checked_by: &[],
-        given_to: MONITOR,
-    },
-];
+pub(super) const KEYS: [Setting; 1] = [Setting::new(
+    "tui.keys.mode",
+    Kind::Choice(&["direct", "prefixed"]),
+    Value::Text("direct"),
+    "The key mode the monitor starts in: commands on their own keys, or after the prefix.",
+)
+.to(MONITOR)];

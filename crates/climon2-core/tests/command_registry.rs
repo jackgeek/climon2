@@ -1,10 +1,9 @@
 //! The command ID registry (#975) held to its own past: an ID a release
-//! gave a command is in users' `config.toml` and saved key bindings files,
-//! so it stays in the registry, live or retired, for good.
+//! gave a command is in users' saved key bindings files, so it stays in the
+//! registry, live or retired, for good.
 //!
-//! That `tui.keys.bindings` takes exactly the live IDs is proven in
-//! `tui_config.rs`, and that the monitor's commands and the keyboard
-//! documentation have exactly them in the monitor library's `keys.rs`.
+//! That the monitor's commands and the keyboard documentation have exactly
+//! the live IDs is proven in the monitor library's `keys.rs`.
 use climon2_core::commands::{Retired, ids, retired};
 use std::collections::BTreeSet;
 

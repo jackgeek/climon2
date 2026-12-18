@@ -24,9 +24,9 @@ one setting in the file or remove one, run `c2 config set` or
 
 This is what `c2 config --defaults` prints after its three header lines,
 which name the climon2 version that printed it. Each setting has its
-description and allowed values above it. The runtime directory, the status
-bar items and the key bindings have no single default, so each shows what
-leaving it out does and an example instead. The example folder is the one
+description and allowed values above it. The runtime directory and the
+status bar items have no single default, so each shows what leaving it out
+does and an example instead. The example folder is the one
 Linux and macOS print; Windows prints one of its own.
 
 <!-- The settings below are generated from the config registry. -->
@@ -429,12 +429,6 @@ Linux and macOS print; Windows prints one of its own.
 [tui.keys]
 # The key mode the monitor starts in: commands on their own keys, or after the prefix. "direct" or "prefixed".
 # mode = "direct"
-
-[tui.keys.bindings]
-# Keys for a command, by command ID: a key, a list of up to two keys, or [] for none.
-# Unset: Each command keeps its default keys. Example:
-# "clipboard.copy" = "Ctrl+Y"
-# "session.delete" = []
 ```
 
 <!-- End of the generated settings. -->
@@ -757,12 +751,20 @@ paints it.
 
 **Keys.** `keys.mode`, `"direct"` or `"prefixed"`, is the starting key mode
 until you switch it in the monitor, which remembers your choice.
-`keys.bindings` changes a command's keys; the
-[keyboard design](../../tui/keyboard.md) lists every command and its default.
-Each command ID is written in quotes, because it contains dots, and its value
-is a key, a list of up to two keys, or `[]` for none.
 
-A key is written as its modifiers and its key joined by `+`. Names ignore
+No setting holds a command's keys, apart from `client.escape_prefix` and
+`client.take_control_key`. You change every other command's keys on the
+monitor's key bindings screen, which saves them in
+`<climon2 home>/keybindings.toml`. You may also edit that file: under
+`[bindings]`, each command ID is written in quotes, because it contains dots,
+and its value is a key, a list of up to two keys, or `[]` for none, so
+`"links.open" = "Ctrl+L"` is the same as `"links.open" = ["Ctrl+L"]`. The
+[keyboard design](../../tui/keyboard.md) lists every command and its default,
+and the
+[saved files specification](../behaviour/monitor/saved-files.md#the-saved-key-bindings-file)
+describes the file.
+
+In that file a key is written as its modifiers and its key joined by `+`. Names ignore
 case and modifiers may come in any order, so `ctrl+t` and `Ctrl+T` are the
 same key, as are `Shift+Ctrl+T` and `Ctrl+Shift+T`. With a modifier a letter's case does not matter; Shift is
 always written out, so `Ctrl+Shift+T` is a different key from `Ctrl+T`. The
@@ -794,17 +796,9 @@ terminal or the shell: `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+\`, `Ctrl+H`
 (Escape). Neither can `Ctrl+Alt` with a letter, which is AltGr on Windows,
 nor `session.take_control`, whose key is `client.take_control_key`.
 
-No command may use the prefix, and two commands in this file may not share a
-key. A binding here takes its key from another command's default, and a
-default that is the prefix is dropped: with the prefix `Ctrl+P`, the palette
-keeps only prefix `P`. Keys you change in the monitor's key bindings screen
-win over this setting, and take their key from any command that had it. The
-monitor saves them in `<climon2 home>/keybindings.toml`, which you may also
-edit: each command's keys are written as here, a key, a list of up to two
-keys, or `[]` for none, so `"links.open" = "Ctrl+L"` is the same as
-`"links.open" = ["Ctrl+L"]`. The
-[saved files specification](../behaviour/monitor/saved-files.md#the-saved-key-bindings-file)
-describes the file.
+No command may use the prefix, so a default that is the prefix is dropped:
+with the prefix `Ctrl+P`, the palette keeps only prefix `P`. A key you give a
+command is taken from any other command that had it.
 
 **The take-control key.** `client.take_control_key` defaults to `t`, in
 the monitor and in `c2 attach`, which takes control only while the session is
@@ -826,16 +820,11 @@ setting by its full path. The first error found is reported:
 - `tui.theme.status.running.color is not a colour: "blu"`
 - `tui.theme.drawer.highlight.bold must be true or false`
 - `tui.keys.mode must be "direct" or "prefixed"`
-- `tui.keys.bindings.exit: invalid key string "Ctrl+F1"`
-- `tui.keys.bindings.exit: Ctrl+C cannot be bound: Ctrl+C is interrupt`
-- `tui.keys.bindings.palette: Ctrl+] is the prefix`
-- `tui.keys.bindings.exit and tui.keys.bindings.palette both use Ctrl+E`
-- `tui.keys.bindings.session.take_control: set client.take_control_key instead`
-- `tui.keys.bindings.palette has more than two keys`
-- `tui.keys.bindings.palette must be a key or a list of up to two keys`
 - `tui.theme.status.idle must be a table`
 
-The reasons for keys that cannot be bound are `Ctrl+C is interrupt`,
+A key that cannot be bound is refused with its reason, on the key bindings
+screen and in the notice about a saved file that holds one. The reasons are
+`Ctrl+C is interrupt`,
 `Ctrl+D is end of input`, `Ctrl+Z is suspend`, `Ctrl+\ is quit`,
 `Ctrl+H is Backspace`, `Ctrl+I is Tab`, `Ctrl+J is Enter`,
 `Ctrl+M is Enter`, `Ctrl+[ is Escape`, `Ctrl+Alt is AltGr on Windows` and

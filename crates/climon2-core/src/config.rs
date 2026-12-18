@@ -154,7 +154,7 @@ pub struct AttachConfig {
 impl ExecConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         let file = parse::<ExecFile>(text)?;
-        TuiSettings::parse(file.tui.as_ref(), file.client.prefix())?;
+        TuiSettings::parse(file.tui.as_ref())?;
         Ok(Self {
             client: file.client.settings(),
             scrollback: file.scrollback,
@@ -207,7 +207,7 @@ struct MonitorKeys {
 impl MonitorConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         let file = parse::<MonitorFile>(text)?;
-        let tui = TuiSettings::parse(file.tui.as_ref(), file.client.prefix())?;
+        let tui = TuiSettings::parse(file.tui.as_ref())?;
         Ok(Self {
             client: MonitorKeys {
                 escape_prefix: file.client.escape_prefix,
@@ -421,10 +421,6 @@ impl Default for RawClient {
 }
 
 impl RawClient {
-    fn prefix(&self) -> ControlKey {
-        self.escape_prefix
-    }
-
     fn settings(self) -> ClientSettings {
         ClientSettings::new(Some(self.escape_prefix), Some(self.take_control_key))
             .expect("keys checked as they were read")

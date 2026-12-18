@@ -163,7 +163,7 @@ fn others(setting: &Setting) -> Vec<String> {
         Kind::Color | Kind::Background => vec![quoted("#123456")],
         Kind::Style => vec!["{ color = \"#123456\", italic = true }".to_owned()],
         Kind::Border => vec!["{ color = \"#123456\" }".to_owned()],
-        Kind::Directory | Kind::StatusItems | Kind::KeyBindings => Vec::new(),
+        Kind::Directory | Kind::StatusItems => Vec::new(),
     }
 }
 
@@ -196,7 +196,7 @@ fn a_setting_the_registry_does_not_know_is_ignored() {
     let mut tables = BTreeSet::from([String::new()]);
     for setting in registry::settings() {
         let mut parts: Vec<&str> = setting.path.split('.').collect();
-        if matches!(setting.kind, Kind::Style | Kind::Border | Kind::KeyBindings) {
+        if matches!(setting.kind, Kind::Style | Kind::Border) {
             tables.insert(setting.path.to_owned());
         }
         while parts.pop().is_some() {
@@ -229,7 +229,6 @@ fn listed_kind(kind: Kind) -> String {
         Kind::Border => "border".to_owned(),
         Kind::Directory => "absolute path".to_owned(),
         Kind::StatusItems => "status bar items".to_owned(),
-        Kind::KeyBindings => "key bindings".to_owned(),
     }
 }
 
