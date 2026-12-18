@@ -558,6 +558,27 @@ class App:
             return
         self.keys = dict(hi=0, scroll=0, capture=False, msg="", q="", cur=0, btn=None)
 
+    LINKS_FIRST = "Open the links dialog first"
+
+    def opens_links(self, cid):
+        """A relay command chosen in the palette while the links dialog is
+        closed: choosing it opens the dialog (owner, 2026-12-18)."""
+        return self.unavailable(cid) == self.LINKS_FIRST
+
+    def via_links(self, cid):
+        """Open the links dialog for a relay command: Pair goes on to its
+        form; the others need a relay chosen, so the focus waits on that
+        command's button while Up and Down choose one."""
+        self.palette = None
+        self.cmd_links_open()
+        if not self.links:
+            return
+        if cid == "links.pair" and not self.unavailable(cid):
+            self.cmd_links_pair()
+            return
+        ids = [b[0] for b in self.links_buttons()]
+        self.links["btn"] = ids.index(cid) if cid in ids else None
+
     def cmd_links_open(self):
         if self.modal():
             return
@@ -841,6 +862,8 @@ class App:
         elif k == "enter":
             if ents:
                 cid = ents[P["hi"]][0]
+                if self.opens_links(cid):
+                    return self.via_links(cid)
                 if self.unavailable(cid):
                     return
                 target = P["target"]
@@ -1304,12 +1327,17 @@ class App:
         if b is not None and k in ("enter", " "):
             return self.press_links_button(b)
         move = {"up": -1, "down": 1, "pgup": -5, "pgdn": 5}
-        if k in move:
-            L["hi"] = max(0, min(len(rs) - 1, L["hi"] + move[k]))
-        elif k == "home":
-            L["hi"] = 0
-        elif k == "end":
-            L["hi"] = max(0, len(rs) - 1)
+        if k in move or k in ("home", "end"):
+            # another relay shows other buttons: the focus stays on the
+            # same command, or on Close if that one has gone
+            was = bs[b][0] if b is not None else None
+            if k in move:
+                L["hi"] = max(0, min(len(rs) - 1, L["hi"] + move[k]))
+            else:
+                L["hi"] = 0 if k == "home" else max(0, len(rs) - 1)
+            if was:
+                ids = [x[0] for x in self.links_buttons()]
+                L["btn"] = ids.index(was) if was in ids else len(ids) - 1
         elif k == "esc":
             self.links = None
         else:

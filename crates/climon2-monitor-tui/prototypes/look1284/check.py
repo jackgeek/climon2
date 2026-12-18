@@ -77,6 +77,8 @@ SCENARIOS = {
     "large-from-slash": ["ctrl+s", "/", "w", "e", "b"],
     "palette": ["ctrl+p"],
     "palette-query": ["ctrl+p", "n", "o", "t", "e"],
+    "palette-pair": ["ctrl+p", "p", "a", "i", "r", "enter"],
+    "palette-edit": ["ctrl+p", "e", "d", "i", "t", " ", "r", "enter"],
     "palette-run-note": ["ctrl+p", "n", "o", "t", "e", "enter"],
     "palette-prefixed": [P, "2", "ctrl+p", P, "p"],
     "keys": [P, "?"],
@@ -441,6 +443,20 @@ def main():
     a = make()
     keys(a, P, "?", "tab", "tab", "tab", "tab", "tab", " ")
     assert a.keys is None, "Close"
+    # owner, 2026-12-18: a relay command chosen in the palette while the links
+    # dialog is closed opens it; Pair goes on to its form
+    a = make()
+    keys(a, "ctrl+p", *list("pair relay"), "enter")
+    assert a.palette is None and a.links and a.links["form"] and a.links["form"]["kind"] == "pair", a.links
+    a = make()
+    keys(a, "ctrl+p", *list("forget relay"), "enter")
+    bs = a.links_buttons()
+    assert a.links and not a.links["form"] and bs[a.links["btn"]][0] == "links.forget"
+    keys(a, "down")
+    bs = a.links_buttons()
+    assert a.links["hi"] == 1 and bs[a.links["btn"]][0] == "links.forget", "Down chooses the relay"
+    keys(a, " ")
+    assert a.confirm and a.confirm["kind"] == "forget" and a.confirm["relay"] == a.relay_list()[1].name
     print("ok: %d screens rendered and driven" % n)
 
 

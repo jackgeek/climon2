@@ -227,6 +227,14 @@ Escape returns); hide the bar; quit.
   of the height. A row of buttons too wide for its dialog loses its key
   letters first, then the buttons that do not fit (their keys still work).
 
+- A relay command chosen in the palette while the links dialog is closed
+  (it says `Open the links dialog first`) opens the dialog (2026-12-18), in
+  the TUI and the web view alike. Pair goes on to its form; Edit,
+  Disconnect, Reconnect and Forget need a relay, so the focus waits on that
+  command's button while Up and Down choose one, and stays on it as the
+  buttons change with the relay's state (Close if it has gone). These rows
+  are no longer drawn as unavailable.
+
 ## Left as the prototype has it
 
 Not settled by the spec, E or the web view; free to change.

@@ -785,7 +785,7 @@ def palette(ui, L):
         if fill:
             cv.put(ix, yy, " " * lw, fill)
         ui.hit(ix, yy, lw, 1, ("pentry", sc + k), layer=3)
-        base = ITALIC if why else ""
+        base = ITALIC if why and not app.opens_links(cid) else ""  # one that opens the links dialog can be chosen
         right = why or app.keys_of(cid)
         nmax = lw - width(right) - 2
         for i, ch in enumerate(cut(name, nmax)):
