@@ -375,6 +375,32 @@ all four: the status, what happens next, then `read-only history`, such as
   today, reads `Read-only`, and the error slot says `Reconnecting...` or why
   not. With every drawer hidden there is no label at all.
 
+## Variants: small and short hosts (#1306)
+
+For [Settle the small drawer's default width and the rules for hosts too
+small for the new layouts](https://github.com/jackgeek/climon2/issues/1306).
+`F12` `z` steps through pretend host sizes (100x24, 80x24, 60x14, 100x12,
+40x10, 30x6, 20x4, 12x3); the menu's footer names the variants in use. The
+drawer's saved state and width never change with the host's size: the size
+only picks how the drawer is shown, and a wider or taller host brings the
+saved form back.
+
+- `F12` `w`, **a narrow host**. A: today's rule, the drawer keeps its width
+  up to the host less 10 cells, squeezing the session. B: the drawer shows
+  collapsed while the session would get under 40 cells beside it. C (the
+  default here): the same under 60 cells, so a 27-cell drawer collapses
+  under 87 columns, about where the web view drops its sidebar (700 px).
+  The collapsed form's band shows `c2`, not `≫`: there is nothing to
+  restore until the host is wider. `+` and `-` do nothing while it shows.
+- `F12` `r`, **a short host**: under 14 rows, where fewer than three
+  three-line rows fit. A: three-line rows, scrolled. B (the default here):
+  one line a row (name, status) on a two-line pitch, the selected row
+  framed like a tab, joined to the session's frame. C: collapsed.
+- **Sessions out of sight**, in every form: a `▲` or `▼` on the drawer's
+  first or last row (`▼ 5 more` where it fits), red and bold when one of
+  them needs attention.
+- No collapsed drawer under 15 columns, as before.
+
 ## Left as the prototype has it
 
 Not settled by the spec, E or the web view; free to change.

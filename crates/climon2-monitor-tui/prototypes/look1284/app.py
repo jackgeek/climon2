@@ -119,6 +119,8 @@ class App:
         self.old = None            # an old row variant shown for comparison
         self.bar = True            # the prototype bar
         self.hist = "B"            # #1304 (the owner chose B): how read-only history is labelled (draw.HIST)
+        self.narrow = "C"          # #1306: the small drawer on a narrow host (draw.NARROW)
+        self.short = "B"           # #1306: the small drawer on a short host (draw.SHORT)
         # key routing
         self.prefix_pending = False
         self.send_next = False
@@ -766,7 +768,28 @@ class App:
     def pitch(self):
         """Lines a session takes in the drawer: three and a rule, or a
         block and a gap while collapsed."""
-        return 2 if self.drawer == "rail" else 4
+        return 4 if self.shown_drawer() in ("small", None) else 2
+
+    def shown_drawer(self):
+        """#1306: the form the sessions drawer is drawn in on this host:
+        None, "small" (three-line rows), "line" (one-line rows) or "rail"
+        (collapsed). The saved state and width never change: the host's
+        size only picks how they are shown."""
+        if self.hidden_all or self.drawer not in ("small", "rail"):
+            return None
+        W, H = self.size()
+        rail = "rail" if W >= 15 else None  # RAIL_W + 10: no rail under 15 columns
+        if self.drawer == "rail":
+            return rail
+        need = {"A": 10, "B": 40, "C": 60}[self.narrow]
+        if self.narrow != "A" and W - max(12, self.dwidth) < need:
+            return rail
+        if H - 2 < 12:  # under the band and its rule, room for fewer than three three-line rows
+            if self.short == "B":
+                return "line"
+            if self.short == "C":
+                return rail
+        return "small"
 
     def keep_visible(self):
         target = self.hi if self.focus == "drawer" and self.hi is not None else self.sel
@@ -811,9 +834,9 @@ class App:
             self.focus = "session"
         elif k == "/":
             self.cmd_sessions_large()
-        elif k in ("+", "=") and self.drawer == "small":
+        elif k in ("+", "=") and self.shown_drawer() in ("small", "line"):
             self.dwidth = min(W - 10, self.dwidth + 1)
-        elif k == "-" and self.drawer == "small":
+        elif k == "-" and self.shown_drawer() in ("small", "line"):
             self.dwidth = max(12, self.dwidth - 1)
         elif k == "delete":
             self.run("session.delete", from_palette=True)

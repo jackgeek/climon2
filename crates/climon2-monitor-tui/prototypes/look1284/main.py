@@ -12,7 +12,7 @@ from .keys import parse
 from .term import query_colours
 
 OLD = ["A", "B", "C", "D"]
-SIZES = [None, (80, 24), (60, 14), (40, 10), (30, 6), (20, 4), (12, 3)]
+SIZES = [None, (100, 24), (80, 24), (60, 14), (100, 12), (40, 10), (30, 6), (20, 4), (12, 3)]
 MODAL_LAYER = {"confirm": 4, "palette": 3, "keys": 2, "links": 2, "large": 2, "ann": 2}
 
 
@@ -50,6 +50,9 @@ def menu_key(app, k):
         elif what == "hist":
             order = list(draw.HIST)
             app.hist = order[(order.index(app.hist) + 1) % len(order)]
+        elif what in ("narrow", "short"):
+            v = getattr(app, what)
+            setattr(app, what, "ABC"[("ABC".index(v) + 1) % 3])
         elif what == "old":
             app.old = "A"
         elif what == "bar":
