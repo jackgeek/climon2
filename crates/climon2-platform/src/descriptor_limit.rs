@@ -13,8 +13,14 @@ pub use native::restore;
 #[path = "descriptor_limit/windows.rs"]
 mod native;
 
+#[cfg(target_os = "macos")]
+#[path = "descriptor_limit/macos.rs"]
+mod macos;
+
 #[cfg(unix)]
 mod native {
+    #[cfg(target_os = "macos")]
+    use super::macos::kernel_most;
     use crate::syscall::checked;
     use std::{io, sync::OnceLock};
 
@@ -86,30 +92,6 @@ mod native {
     #[cfg(target_os = "linux")]
     fn kernel_most() -> u64 {
         u64::MAX
-    }
-
-    /// macOS refuses a soft limit above `kern.maxfilesperproc`, though the
-    /// hard limit may read as unlimited. Where that cannot be read, its
-    /// `OPEN_MAX`, which setrlimit(2) says it always accepts.
-    #[cfg(target_os = "macos")]
-    fn kernel_most() -> u64 {
-        const OPEN_MAX: u64 = 10_240;
-        let mut most: libc::c_int = 0;
-        let mut size = size_of_val(&most);
-        // SAFETY: sysctlbyname writes at most `size` bytes, to `most`, and
-        // `size`; it sets nothing.
-        let read = checked(unsafe {
-            libc::sysctlbyname(
-                c"kern.maxfilesperproc".as_ptr(),
-                (&raw mut most).cast(),
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            )
-        });
-        read.ok()
-            .and_then(|_| u64::try_from(most).ok())
-            .unwrap_or(OPEN_MAX)
     }
 
     #[cfg(test)]

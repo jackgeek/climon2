@@ -161,7 +161,10 @@ impl Admitting {
             .map(|linked| {
                 admission::descriptors_needed(&self.settings, limits, self.outside(linked))
             })
-            .fold(0, u64::max)
+            // `u64::default()`: every count is at least the listener and a
+            // connection, so a start of 1 gives the same answer, an
+            // equivalent mutant.
+            .fold(u64::default(), u64::max)
     }
 
     /// Reserves `holdings`, or says what is short.
@@ -380,7 +383,10 @@ mod tests {
     /// or two monitors linked, and fewer with more. They need 12 descriptors
     /// each beside the release's 12, the two connections, the listener and a
     /// headroom of 64. With room for one connection's buffers fewer, one
-    /// monitor linked needs the most.
+    /// monitor linked needs the most. With room for two fewer, a connection
+    /// with no monitor linked would leave room for 36 streams and need 509,
+    /// but a connection counts only once it links a monitor: 35 streams
+    /// with seven linked need the most, 503.
     #[test]
     fn lim_09_the_default_limits_need_511_descriptors() {
         let limits = RelayLimits::default();
@@ -395,6 +401,11 @@ mod tests {
             ..settings
         };
         assert_eq!(needed(fewer), 510);
+        let fewer_still = Admission {
+            total_bytes: settings.total_bytes - 2 * BUFFERS,
+            ..settings
+        };
+        assert_eq!(needed(fewer_still), 503);
     }
 
     /// LIM-09 (pure): a release reserves its configured amount before it

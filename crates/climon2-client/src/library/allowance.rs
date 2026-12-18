@@ -298,6 +298,26 @@ mod tests {
         assert_eq!(requests(&allowance, beside), 16);
     }
 
+    /// The session's annotations, the initial record or a change (#607).
+    fn annotations(initial: bool) -> Event {
+        let value = climon2_core::wire::Annotations::default();
+        Event::Metadata(Metadata::Report(Report::Content(Content::Annotations {
+            initial,
+            value,
+        })))
+    }
+
+    /// LIM-02 (#99, #607): the initial annotations complete the barrier, so
+    /// they are protected progress and still fit beside output that fills
+    /// its room; a later change is ordinary work and waits for room.
+    #[test]
+    fn the_initial_annotations_are_progress_and_a_change_is_ordinary() {
+        let allowance = Allowance::new(&defaults());
+        let full = filled(&allowance, Held::default(), 0, &output(1));
+        assert!(allowance.admits_event(full, 0, &annotations(true)));
+        assert!(!allowance.admits_event(full, 0, &annotations(false)));
+    }
+
     /// LIM-02 (#1227): an outcome that waits to be drained holds no more
     /// than its request reserved, and nothing of the progress reserve:
     /// beside a full queue each takes one record of the outcomes' room, and

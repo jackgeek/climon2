@@ -1956,6 +1956,20 @@ mod tests {
             assert_eq!(freed(&mut terminal), None);
         }
 
+        /// A refused save of a session's details is told to whoever asked
+        /// for it, never shown as the terminal's error.
+        #[test]
+        fn a_refused_save_is_not_shown_as_the_terminals_error() {
+            let mut terminal = controlling();
+            let change = climon2_core::wire::Change::new(None, Some(None), None).unwrap();
+            let refused = Err("unknown_session: gone".into());
+            assert_eq!(
+                hears(&mut terminal, Request::Annotate(change), refused),
+                None
+            );
+            assert_eq!(terminal.error(), None);
+        }
+
         /// CTL-05: a Ready waits only for the restoration it was for: none goes
         /// once a newer one is staged, whose own Ready follows it, once control is
         /// revoked or granted anew, once the command ended or once the client did.
