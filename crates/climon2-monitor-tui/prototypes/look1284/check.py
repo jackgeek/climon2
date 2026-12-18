@@ -381,6 +381,43 @@ def main():
     keys(a, P, "l")
     keys(a, ("mouse", 65, a.W // 2, 12, True))
     assert a.links["hi"] == 1, a.links["hi"]
+    # owner, 2026-12-18: a click outside a dialog closes it; inside it does not
+    a = make()
+    keys(a, "ctrl+p")
+    box = next(h for h in a._hits if h[4] == ("inside",) and h[5] == 3)
+    keys(a, ("mouse", 0, box[0] + 3, box[1] + 1, True))
+    assert a.palette, "a click inside keeps it"
+    keys(a, ("mouse", 0, 2, a.H - 3, True))
+    assert a.palette is None and a.sel == a.sessions[0].sid, "the click only closes"
+    a = make()
+    keys(a, P, "k", ("mouse", 0, 1, 1, True))
+    assert a.confirm is None and not a.sessions[0].pending, "outside a confirmation: Cancel"
+    a = make()
+    keys(a, "ctrl+g", ("mouse", 0, a.W - 3, 10, True))
+    assert a.large is None
+    a = make()
+    keys(a, P, "l", "p", ("mouse", 0, 1, a.H - 2, True))
+    assert a.links and a.links["form"], "a form does not close"
+    a = make()
+    keys(a, P, "?", ("mouse", 0, 1, a.H - 2, True))
+    assert a.keys is None
+    # behind a dialog every cell is darkened, as the web view's backdrop
+    a = make()
+    plain = frame(a).cells[12][a.W - 3][:]
+    keys(a, "ctrl+p")
+    cv = frame(a)
+    from .term import resolve
+    fg, bg, _ = resolve(cv.cells[12][a.W - 3][1])
+    assert bg == tuple(round(c * 0.5) for c in HOST["bg"]), (plain, cv.cells[12][a.W - 3])
+    box = next(h for h in a._hits if h[4] == ("inside",) and h[5] == 3)
+    fg, bg, _ = resolve(cv.cells[box[1] + 1][box[0] + 1][1])
+    assert bg[0] > HOST["bg"][0], "the dialog itself is not darkened: it sits on the tint"
+    # no colour reply: no backdrop
+    a = make()
+    a.notint = True
+    keys(a, "ctrl+p")
+    fg, bg, _ = resolve(frame(a).cells[12][a.W - 3][1])
+    assert bg == HOST["bg"]
     print("ok: %d screens rendered and driven" % n)
 
 

@@ -1,7 +1,7 @@
 """PROTOTYPE: drawing every screen of the monitor in variant E's look."""
 from . import app as A
 from .keys import show
-from .term import (BOLD, HOST, ITALIC, MUTED, REV, Canvas, bg_sgr, cut, fg_sgr, ink, mix, palette_rgb,
+from .term import (BOLD, HOST, ITALIC, MUTED, REV, Canvas, backdrop, bg_sgr, cut, fg_sgr, ink, mix, palette_rgb,
                    scrollbar, sgr, tail, width, wrap)
 
 # The web view's status pills (prototype/web-view-look-1139, look.css): one
@@ -1224,16 +1224,17 @@ def draw(ui, app):
             ui.keep = (L["dw"] + 2, H - L["ann_h"] + 2, 20, 1)
         else:
             ui.keep = (L["dw"] + 2, H - L["ann_h"], W - L["dw"] - 2, L["ann_h"])
-    if app.large:
-        large(ui, L)
-    if app.links:
-        links_dialog(ui, L)
-    if app.keys:
-        keys_screen(ui, L)
-    if app.palette:
-        palette(ui, L)
-    if app.confirm:
-        confirmation(ui, L)
+    # owner, 2026-12-18: behind a dialog everything is darkened, as the web
+    # view's backdrop (black at 50%, 40% behind a confirmation) darkens it,
+    # where the host told its colours and takes 24-bit colour; a dialog over
+    # a dialog darkens the first again, as there
+    dim = ui.colours is not None and HOST["truecolor"]
+    for on, fn, amount in ((app.large, large, 0.5), (app.links, links_dialog, 0.5), (app.keys, keys_screen, 0.5),
+                           (app.palette, palette, 0.5), (app.confirm, confirmation, 0.4)):
+        if on:
+            if dim:
+                backdrop(cv, amount)
+            fn(ui, L)
     if app.focus == "drawer" and L["dw"] and not app.modal() and L["frame"]:
         cue = " Keys go to the sessions drawer · Esc returns to the session "
         cue = " " + cut(cue.strip(), W - L["dw"] - 6) + " "

@@ -197,6 +197,18 @@ Escape returns); hide the bar; quit.
   in sight. Over the small drawer it still scrolls without moving the
   highlight.
 
+- A click outside a dialog closes it (2026-12-18), as a tap on the web
+  view's backdrop does, and does nothing else: outside a confirmation it is
+  Cancel. A form stays open (a links form, a key being captured), as the
+  web view's forms do.
+- Behind a dialog everything is darkened (2026-12-18), as the web view's
+  backdrop darkens it: each cell's colours, worked out as the host would
+  draw them (its reported palette, xterm's for an entry it did not report),
+  moved halfway to black, 40% behind a confirmation; a dialog over a dialog
+  darkens the first again. Only where the host told its colours and takes
+  24-bit colour; otherwise nothing is darkened. Toasts stay on top, not
+  darkened.
+
 ## Left as the prototype has it
 
 Not settled by the spec, E or the web view; free to change.

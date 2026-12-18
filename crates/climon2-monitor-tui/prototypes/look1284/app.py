@@ -804,6 +804,19 @@ class App:
             out = rec + [e for e in out if e[0] not in self.recent]
         return out
 
+    def dismiss(self, m):
+        """Close the topmost dialog as Escape does, unless it holds a form."""
+        if m == "confirm":
+            self.confirm_key("esc")
+        elif m == "palette":
+            self.palette_key("esc")
+        elif m == "keys" and not self.keys["capture"]:
+            self.keys_key("esc")
+        elif m == "links" and not self.links["form"]:
+            self.links_key("esc")
+        elif m == "large":
+            self.large_key("esc")
+
     def wheel(self, step):
         """owner, 2026-12-18: the wheel over a dialog's list moves the
         highlight one row a notch, as the web view's lists do; the list

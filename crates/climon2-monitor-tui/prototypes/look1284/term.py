@@ -257,3 +257,74 @@ def palette_rgb(name):
     idx = {c: i for i, c in enumerate(COLOURS16)}
     idx.update({c: i + 8 for i, c in enumerate(BRIGHT16)})
     return HOST["palette"].get(idx.get(name, -1))
+
+
+# ---------------------------------------------------------------- the backdrop behind a dialog
+# xterm's defaults, for a palette entry the host did not report
+XTERM16 = [(0, 0, 0), (205, 0, 0), (0, 205, 0), (205, 205, 0), (0, 0, 238), (205, 0, 205), (0, 205, 205),
+           (229, 229, 229), (127, 127, 127), (255, 0, 0), (0, 255, 0), (255, 255, 0), (92, 92, 255),
+           (255, 0, 255), (0, 255, 255), (255, 255, 255)]
+KEEP = {"1", "2", "3", "4", "5", "8", "9"}
+
+
+def entry(i):
+    return HOST["palette"].get(i) or XTERM16[i]
+
+
+def resolve(style):
+    """A cell's style as the host would draw it: (fg, bg, kept attributes)."""
+    fg, bg, rev, keep = HOST["fg"], HOST["bg"], False, []
+    p = style.split(";") if style else []
+    i = 0
+    while i < len(p):
+        t = p[i]
+        if t in ("38", "48") and i + 1 < len(p) and p[i + 1] == "2":
+            rgb = tuple(int(v) for v in p[i + 2:i + 5])
+            if t == "38":
+                fg = rgb
+            else:
+                bg = rgb
+            i += 5
+            continue
+        if t in ("38", "48") and i + 1 < len(p) and p[i + 1] == "5":
+            n = int(p[i + 2])
+            rgb = entry(n) if n < 16 else HOST["fg"]
+            fg, bg = (rgb, bg) if t == "38" else (fg, rgb)
+            i += 3
+            continue
+        n = int(t) if t.isdigit() else -1
+        if n == 0:
+            fg, bg, rev, keep = HOST["fg"], HOST["bg"], False, []
+        elif n == 7:
+            rev = True
+        elif 30 <= n <= 37:
+            fg = entry(n - 30)
+        elif 90 <= n <= 97:
+            fg = entry(n - 90 + 8)
+        elif n == 39:
+            fg = HOST["fg"]
+        elif 40 <= n <= 47:
+            bg = entry(n - 40)
+        elif 100 <= n <= 107:
+            bg = entry(n - 100 + 8)
+        elif n == 49:
+            bg = HOST["bg"]
+        elif t in KEEP:
+            keep.append(t)
+        i += 1
+    if rev:
+        fg, bg = bg, fg
+    return fg, bg, keep
+
+
+def backdrop(cv, amount):
+    """Darken every cell already drawn, as the web view's backdrop of black
+    at `amount` opacity does: each cell's colours, worked out as the host
+    would draw them, moved `amount` of the way to black."""
+    k = 1 - amount
+    for row in cv.cells:
+        for cell in row:
+            fg, bg, keep = resolve(cell[1])
+            fg = tuple(round(c * k) for c in fg)
+            bg = tuple(round(c * k) for c in bg)
+            cell[1] = ";".join(keep + [fg_sgr(fg), bg_sgr(bg)])

@@ -98,6 +98,12 @@ def mouse(app, b, x, y, pressed, hits):
             app.drag = None
         return
     act = find(hits, x, y, min_layer)
+    if m in ("confirm", "palette", "keys", "links", "large") and act is None and b in (0, 2) and pressed:
+        # owner, 2026-12-18: a click outside a dialog closes it, as a tap
+        # on the web view's backdrop does; the click does nothing else. A
+        # form does not close (a links form, a key being captured), as there
+        app.dismiss(m)
+        return
     if m == "ann" and act is None and b == 0 and pressed:
         # owner, 2026-12-18: a click outside the editor (the session, a
         # row) gives the keys back and the editor stays open, as the web
