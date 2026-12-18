@@ -582,22 +582,33 @@ def large(ui, L):
     # the web view's split (owner, 2026-12-18): the list above, the
     # highlighted session's annotations below it, then the links strip;
     # the annotations go first when the host is short
-    pane = 7 if ih >= 20 else (5 if ih >= 13 else 0)
-    list_h = ih - 4 - pane  # the rule above the strip, the strip
+    V = app.lv
+    strip = 0 if V["nostrip"] else 2  # the rule above the strip, the strip
+    if V["pane30"]:
+        # the web view's pane: 30% of the split, at least 96 px (5 rows here)
+        pane = max(5, (ih - 2 - strip) * 3 // 10) if ih - 2 - strip >= 11 else 0
+    else:
+        pane = 7 if ih >= 20 else (5 if ih >= 13 else 0)
+    list_h = ih - 2 - strip - pane
     lw_list = iw
     # columns: name, title, machine (while a relay is remembered), status at the right
-    machw = (max([width(r.machine or "") for r in rows] + [5]) + 2) if app.relays else 0
+    g = 2 if V["cols"] else 1  # the web view's 20 px column gap is about 2 cells
     statw = max([width(pill(app.status(r))) for r in rows] + [8])
-    namew = min(13, max([width(r.name or "") for r in rows] + [4]) + 2)
-    machw = min(machw, 11)
-    titlew = lw_list - 2 - namew - machw - statw - 1
+    if V["cols"]:
+        namew = min(24, max([width(r.name or "") for r in rows] + [4])) + 2
+        machw = (min(16, max([width(r.machine or "") for r in rows] + [5])) + g) if app.relays else 0
+    else:
+        machw = (max([width(r.machine or "") for r in rows] + [5]) + 2) if app.relays else 0
+        namew = min(13, max([width(r.name or "") for r in rows] + [4]) + 2)
+        machw = min(machw, 11)
+    titlew = lw_list - 2 - namew - machw - statw - g
     if titlew < 10 and machw:
         machw = 0
-        titlew = lw_list - 2 - namew - statw - 1
+        titlew = lw_list - 2 - namew - statw - g
     merged = titlew < 10  # too narrow for a name column: name • title in one
     if merged:
         namew = 0
-        titlew = lw_list - 2 - statw - 1
+        titlew = lw_list - 2 - statw - g
     ids = [r.sid for r in rows]
     hi = Lg["hi"]
     if hi in ids and Lg.get("seen") != (hi, Lg["q"]):
@@ -629,12 +640,12 @@ def large(ui, L):
                 cv.put(xx, yy, cut(r.title, titlew), sgr("default", bold=r.sid == app.sel) + hx)
         else:
             if r.name:
-                cv.put(xx, yy, cut(r.name, namew - 1), nst)
+                cv.put(xx, yy, cut(r.name, namew - g), nst)
             cv.put(xx + namew, yy, cut(r.title, titlew), sgr("default", bold=r.sid == app.sel) + hx)
         if machw:
-            cv.put(xx + namew + titlew + 1, yy, cut(r.machine or "", machw - 1), sgr("bright-black") + hx)
+            cv.put(xx + namew + titlew + g, yy, cut(r.machine or "", machw - g), sgr("bright-black") + hx)
         st = app.status(r)
-        cv.put(ix + lw_list - width(pill(st)), yy, pill(st), pill_sgr(ui, st, bright=bool(fill) and fill != REV))
+        cv.put(ix + lw_list - (statw if V["statl"] else width(pill(st))), yy, pill(st), pill_sgr(ui, st, bright=bool(fill) and fill != REV))
     if not rows:
         placeholder(cv, ix + 2, list_y, "No session matches")
     if len(rows) > list_h:
@@ -643,7 +654,25 @@ def large(ui, L):
         py = list_y + list_h
         prule(ui, py)
         t = app.by(hi)
-        if t:
+        if t and V["webpane"]:
+            # the web view's pane: the name bold in its colour, a blank line, the note
+            if t.name:
+                cv.put(ix, py + 1, cut(t.name, iw), sgr(ink(t.color), bold=True))
+            else:
+                cv.put(ix, py + 1, "Unnamed", ITALIC + ";1")
+            room = pane - 4
+            if not t.annotations:
+                body, st_ = wrap("This session's daemon cannot store a name, colour or note.", iw), ""
+            elif t.note:
+                body, st_ = [], ""
+                for para in t.note.split("\n"):
+                    body += wrap(para, iw) or [""]
+            else:
+                body, st_ = ["No note"], ITALIC
+            for k, ln in enumerate(body[:room + 1]):
+                last = k == room and len(body) > room + 1
+                cv.put(ix, py + 3 + k, cut(ln + ("…" if last else ""), iw), st_)
+        elif t:
             cv.put(ix, py + 1, "Name", BOLD)
             if t.name:
                 cv.put(ix + 8, py + 1, cut(t.name, iw - 8 - 22), sgr(ink(t.color), bold=True))
@@ -668,10 +697,11 @@ def large(ui, L):
             else:
                 cv.put(ix + 8, py + 2, "No note", ITALIC)
     # the links strip, last
-    prule(ui, list_y + list_h + pane)
+    if strip:
+        prule(ui, list_y + list_h + pane)
     xx = ix
     sy = list_y + list_h + pane + 1
-    if app.relays:
+    if app.relays and strip:
         xx = cv.put(xx, sy, "Links ", BOLD)
         for r in app.relays.values():
             xx = cv.put(xx, sy, r.name + " ", "")
@@ -1162,6 +1192,12 @@ MENU = [
     ("z", "Pretend host size: full, 80x24, 60x14, 40x10, 30x6, 20x4, 12x3", "size"),
     ("v", "Compare the old row variants A to D", "old"),
     ("b", "Hide / show the prototype bar", "bar"),
+    ("Sessions list (#1286), Ctrl+G", None),
+    ("a", "Columns: name to 11, gap 1 / name to 24, gap 2 (web view)", "lv:cols"),
+    ("r", "Status: right-aligned / left-aligned in its column (web view)", "lv:statl"),
+    ("p", "Annotations pane: 7 or 5 rows / 30% of the height (web view)", "lv:pane30"),
+    ("o", "Annotations pane: captions / name then note (web view)", "lv:webpane"),
+    ("x", "Links strip: last line / none, the band's slot (web view)", "lv:nostrip"),
     ("q", "Quit the prototype", "quit"),
 ]
 
@@ -1173,7 +1209,9 @@ def menu(ui, W, H):
         if item[1] is None:
             lines.append((item[0], None))
         else:
-            lines.append(("%s  %s" % (item[0], item[1]), item))
+            on = item[2].startswith("lv:") and ui.app.lv[item[2][3:]]
+            mark = ("  ◀ second" if on else "  ◀ first") if item[2].startswith("lv:") else ""
+            lines.append(("%s  %s%s" % (item[0], item[1], mark), item))
     w = min(W, max(width(t) for t, _ in lines) + 4)
     h = min(H, len(lines) + 3)
     x, y = (W - w) // 2, max(0, (H - h) // 2)

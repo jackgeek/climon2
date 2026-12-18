@@ -94,6 +94,8 @@ class App:
         self.hl_bright = True      # brightened highlight (24-bit) or reverse
         self.name_colour = True
         self.key_hints = True
+        # the sessions list's open choices (#1286), each off = as built at d7b0465f
+        self.lv = {"cols": False, "statl": False, "pane30": False, "webpane": False, "nostrip": False}
         self.mode = "direct"
         self.bell = True
         # drawers
