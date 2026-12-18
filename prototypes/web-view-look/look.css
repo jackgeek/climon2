@@ -593,3 +593,6 @@ body.phone .tabs.scroll button{flex:none}
 body.phone .ov.browsers .list{padding-top:6px}
 /* one height for every tab, so the strip of tabs does not jump under the thumb when a tab is chosen */
 body.phone .ov.browsers:has(.tabs.scroll){height:74%}
+
+/* owner, 2026-12-18: group headings stand out from the rows: bold white on a lighter band */
+.ov .list .gh{padding:7px 16px;font:700 13px/18px var(--ui);color:#fff;background:var(--surf2);border-top:1px solid var(--hair)}

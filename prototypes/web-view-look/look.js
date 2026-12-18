@@ -301,10 +301,12 @@ function drawOv(){if(!st.ov)return;const {kind,opt}=st.ov;
   if(was&&was.i>=0){const n=stops(ovEl),same=n[was.i]&&sig(n[was.i])==was.s?n[was.i]:n.find(x=>sig(x)==was.s);if(same)same.focus();else if(!f&&n.length)(n[was.i]||n[n.length-1]).focus()}}
 const wrap=h=>$(`<div>${h}</div>`);
 const hubTabs=on=>isWide()?'':`<div class="tabs">${[['large','Sessions'],['palette','Commands'],['keys','Keys']].concat(V=='B'?[['browsers','Browser']]:[]).map(([k,l])=>`<button class="${k==on?'on':''}" data-ov="${k}">${l}</button>`).join('')}<button class="x" data-act="ov.close" title="Close">${ic('dismiss',16)}</button></div>`;   // owner, 2026-12-17: the phone's sheet has a close button too, at the right of its tabs
-function listOv(html,items,rowHtml,onPick,onMove){
+function listOv(html,items,rowHtml,onPick,onMove,group){
   const e=wrap(html),q=e.querySelector('.q'),list=e.querySelector('.list');let idx=0,shown=[];
+  // group: a heading over each run of rows; a heading with no row left under it is not shown (owner, 2026-12-18)
   const fill=()=>{const w=q.value.toLowerCase();shown=items().filter(x=>x.text.toLowerCase().includes(w));idx=Math.min(idx,Math.max(0,shown.length-1));
-    list.innerHTML=shown.map((x,i)=>rowHtml(x,i==idx&&isWide(),i)).join('');const h=list.querySelector('.hi');if(h)h.scrollIntoView({block:'nearest'});if(onMove&&shown[idx])onMove(shown[idx],e)};
+    let prev=null;list.innerHTML=shown.map((x,i)=>{let h='';if(group){const g=group(x);if(g!==prev){h=`<div class="gh">${esc(g)}</div>`;prev=g}}
+      return h+rowHtml(x,i==idx&&isWide(),i)}).join('')||(group?'<div class="pad dim">No command matches</div>':'');const h=list.querySelector('.hi');if(h)h.scrollIntoView({block:'nearest'});if(onMove&&shown[idx])onMove(shown[idx],e)};
   q.oninput=()=>{idx=0;fill()};
   list.onclick=ev=>{const r=ev.target.closest('[data-i]');if(r)onPick(shown[+r.dataset.i],ev)};
   st.ovKey=(ev,k)=>{if(k=='Down'){idx=Math.min(shown.length-1,idx+1);fill();return true}if(k=='Up'){idx=Math.max(0,idx-1);fill();return true}
@@ -321,6 +323,10 @@ function listOv(html,items,rowHtml,onPick,onMove){
 // A relay whose link is down has its mark in the Link lost colour. The phone's strip has the same marks without the name.
 const linksMarks=()=>{const m=cur()&&cur().machine,d=downRelays();return `<span title="This machine">${m?'○':'●'}</span>`+RELAYS.map(r=>`<span class="${d.includes(r)?'dn':''}" title="${esc(r.name)}: ${esc(r.state)}">${r.name==m?'●':'○'}</span>`).join('')};
 const linksSlot=()=>{const m=cur()&&cur().machine;return RELAYS.length?`${linksMarks()} ${m?`<bdi>${esc(m)}</bdi>`:'local'}`:''};
+// the key bindings' groups, as the TUI's
+const KGROUPS=['Monitor','Sessions','Session','Screen','Links','Links dialog'];
+const KGROUP=id=>['palette','mode.direct','mode.prefixed','keys.list','exit'].includes(id)?'Monitor':id.startsWith('sessions.')||id=='attention.jump'?'Sessions':
+  id.startsWith('session.')||id=='clipboard.copy'?'Session':id=='links.open'?'Links':id.startsWith('links.')?'Links dialog':'Screen';
 const BUILD={
  palette(){return listOv(`${hubTabs('palette')}<input class="q" data-focus placeholder="Type a command" autocomplete="off" spellcheck="false"><div class="list"></div>`,
    ()=>CMDS.map(c=>({id:c[0],text:c[1]})),
@@ -332,7 +338,11 @@ const BUILD={
    (x,hi,i)=>`<div class="it ${hi?'hi':''}" data-i="${i}" style="--rc:${x.s.colour?colVar(x.s.colour):'var(--fg)'};border-left:3px solid ${x.i==st.sel?colVar(x.s.colour||'magenta'):'transparent'}">${w?`<span class="cn">${x.s.name?`<bdi style="color:${labVar(x.s.colour)}">${esc(x.s.name)}</bdi>`:''}</span><span class="ct"><bdi>${esc(x.s.title)}</bdi></span><span class="cm">${badge(x.s.machine)}</span><span class="cs">${stl(x.s)}</span>`:`<span class="sl" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${stl(x.s)} &nbsp;${labelHtml(x.s)}</span><button class="kk" data-more style="padding:4px 10px">${ic('more',20)}</button>`}</div>`,
    (x,ev)=>{if(ev.target&&ev.target.dataset&&'more' in ev.target.dataset){closeOv(true);return openAnn(x.i)}switchTo(x.i)},
    (x,e)=>{const p=e.querySelector('.pane');if(p)p.innerHTML=`<b style="color:${labVar(x.s.colour)}">${x.s.name?esc(x.s.name):'<i>Unnamed</i>'}</b>\n\n${x.s.note?esc(x.s.note):'<i>No note</i>'}`})},
- keys(){return wrap(`${hubTabs('keys')}<h3>Key bindings<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="mline" style="color:inherit">${st.touch?'View only on a touch device.':'Browser keys · prefix '+PFXSHOW+'. (Changing a key is in the #916 prototype.)'}</div><div class="list">${CMDS.filter(c=>!c[0].startsWith('web.')).map(c=>`<div class="it"><span>${esc(c[1])}</span><span class="kk">${esc(keysFor(c[0])||'—')}</span></div>`).join('')}</div>`)},
+ // owner, 2026-12-18: Key bindings searches as the palette does, and its commands sit under the TUI's group headings
+ keys(){return listOv(`${hubTabs('keys')}<h3>Key bindings<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><div class="mline" style="color:inherit">${st.touch?'View only on a touch device.':'Browser keys · prefix '+PFXSHOW+'. (Changing a key is in the #916 prototype.)'}</div><input class="q" data-focus placeholder="Type to search commands" autocomplete="off" spellcheck="false"><div class="list"></div>`,
+   ()=>CMDS.filter(c=>!c[0].startsWith('web.')).map((c,n)=>({id:c[0],text:c[1],g:KGROUP(c[0]),n})).sort((a,b)=>KGROUPS.indexOf(a.g)-KGROUPS.indexOf(b.g)||a.n-b.n),
+   (x,hi,i)=>`<div class="it ${hi?'hi':''}" data-i="${i}"><span>${esc(x.text)}</span><span class="kk">${esc(keysFor(x.id)||'—')}</span></div>`,
+   ()=>{},null,x=>x.g)},
  ann(o){const s=S[o.i];return wrap(`<h3><span class="dim">annotations</span> <span style="color:${labVar(s.colour)};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${labelHtml(s)}</span><button class="x" data-act="ov.close" title="Close">${ic('dismiss',16)}</button></h3>${annForm(o.i)}`)},
  composer(o){const e=wrap(`<h3>Compose<button class="x" data-act="ov.close">${ic('dismiss',16)}</button></h3><textarea class="fill" data-focus="always" data-f="text" placeholder="Text to insert, without a trailing Enter" autocomplete="off" spellcheck="false">${esc(st.draft||'')}</textarea>
    ${lost()?'<div class="mline">Not connected. The text is kept; Insert works again once connected.</div>':''}
