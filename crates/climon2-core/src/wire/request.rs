@@ -1,4 +1,4 @@
-//! Requests: client to session daemon, types `0x30` through `0x3b`.
+//! Requests: client to session daemon, types `0x30` through `0x3d`.
 use super::{
     AuthorityIds, Counter, Families, FatalCode, Frame, Geometry, Input, Requested, SetAnnotations,
     record::{self, ControlRecord, Decoder, by_name, flat_authority, nullable},
@@ -268,6 +268,25 @@ struct BreakFields {
 
 flat_authority!(Break, BreakFields { request_id });
 
+/// Yield `0x3c`: a monitor gives up a session it stops showing, which needs
+/// `yield-v1` (ADR 0019). Its connection stays open, as a passive monitor
+/// connection.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Yield {
+    pub request_id: Counter,
+}
+
+/// Retake `0x3d`: a monitor takes back control it yielded, which needs
+/// `yield-v1` (ADR 0019). `period` is the control period it last held;
+/// the session daemon grants the request only if none has started since.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retake {
+    pub request_id: Counter,
+    pub period: Counter,
+}
+
 impl ControlRecord for Open {
     const CODE: u8 = 0x30;
 }
@@ -308,6 +327,14 @@ impl ControlRecord for Break {
     const CODE: u8 = 0x3a;
 }
 
+impl ControlRecord for Yield {
+    const CODE: u8 = 0x3c;
+}
+
+impl ControlRecord for Retake {
+    const CODE: u8 = 0x3d;
+}
+
 /// Every request the session daemon decodes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Request {
@@ -323,9 +350,11 @@ pub enum Request {
     Focus(Focus),
     Break(Break),
     SetAnnotations(SetAnnotations),
+    Yield(Yield),
+    Retake(Retake),
 }
 
-const DECODERS: [(u8, Decoder<Request>); 12] = [
+const DECODERS: [(u8, Decoder<Request>); 14] = [
     (Open::CODE, |body| record::decode(body).map(Request::Open)),
     (Input::CODE, |body| Input::decode(body).map(Request::Input)),
     (Resize::CODE, |body| {
@@ -347,6 +376,10 @@ const DECODERS: [(u8, Decoder<Request>); 12] = [
     (Break::CODE, |body| record::decode(body).map(Request::Break)),
     (SetAnnotations::CODE, |body| {
         record::decode(body).map(Request::SetAnnotations)
+    }),
+    (Yield::CODE, |body| record::decode(body).map(Request::Yield)),
+    (Retake::CODE, |body| {
+        record::decode(body).map(Request::Retake)
     }),
 ];
 
@@ -370,7 +403,9 @@ impl Request {
         | Self::Kill(Kill { request_id, .. })
         | Self::Focus(Focus { request_id, .. })
         | Self::Break(Break { request_id, .. })
-        | Self::SetAnnotations(SetAnnotations { request_id, .. })) = self;
+        | Self::SetAnnotations(SetAnnotations { request_id, .. })
+        | Self::Yield(Yield { request_id })
+        | Self::Retake(Retake { request_id, .. })) = self;
         *request_id
     }
 }

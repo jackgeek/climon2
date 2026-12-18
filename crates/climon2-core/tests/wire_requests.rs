@@ -3,7 +3,7 @@
 //! well-formed but unsupported value is left to the daemon.
 use climon2_core::wire::{
     Break, ControlRecord, Counter, Families, FatalCode, Focus, Frame, Mode, Open, Request,
-    Requested, SetViewing,
+    Requested, Retake, SetViewing, Yield,
 };
 use support::{counter, families, geometry, ids};
 
@@ -15,6 +15,8 @@ const LEAVE: u8 = 0x37;
 const KILL: u8 = 0x38;
 const FOCUS: u8 = 0x39;
 const BREAK: u8 = 0x3a;
+const YIELD: u8 = 0x3c;
+const RETAKE: u8 = 0x3d;
 
 fn request(code: u8, body: impl AsRef<[u8]>) -> Result<Request, FatalCode> {
     Request::from_frame(&Frame::new(code, body.as_ref().to_vec()))
@@ -349,7 +351,7 @@ fn requests_are_identified_by_type_and_direction() {
             "{code:#x}"
         );
     }
-    for code in [0x00, 0x01, 0x10, 0x2f, 0x3c, 0x3f, 0x50, 0x7f, 0xff] {
+    for code in [0x00, 0x01, 0x10, 0x2f, 0x3e, 0x3f, 0x50, 0x7f, 0xff] {
         assert_eq!(
             request(code, leave),
             Err(FatalCode::UnknownMessageType),
@@ -379,6 +381,66 @@ fn break_names_the_authority_alone() {
     ] {
         assert_eq!(
             request(BREAK, body),
+            Err(FatalCode::InvalidRecord),
+            "{body}"
+        );
+    }
+}
+
+/// Yield `0x3c` (`yield-v1`, ADR 0019) carries its request ID alone: it
+/// names no authority, since an attachment that does not control may yield
+/// too.
+#[test]
+fn yield_carries_its_request_id_alone() {
+    let body = r#"{"request_id":"12"}"#;
+    let expected = Yield {
+        request_id: counter(12),
+    };
+    assert_eq!(request(YIELD, body), Ok(Request::Yield(expected)));
+    assert_eq!(
+        expected.to_frame(),
+        Frame::new(YIELD, body.as_bytes().to_vec())
+    );
+    assert_eq!(Request::Yield(expected).request_id(), counter(12));
+    for body in [r#"{}"#, r#"{"request_id":"12","period":"4"}"#, r#"["12"]"#] {
+        assert_eq!(
+            request(YIELD, body),
+            Err(FatalCode::InvalidRecord),
+            "{body}"
+        );
+    }
+}
+
+/// Retake `0x3d` (`yield-v1`, ADR 0019) names the control period the
+/// monitor last held, a counter, and no restoration: it holds none. Its
+/// members encode in that order.
+#[test]
+fn retake_names_the_period_it_last_held() {
+    let body = r#"{"request_id":"13","period":"4"}"#;
+    let expected = Retake {
+        request_id: counter(13),
+        period: counter(4),
+    };
+    assert_eq!(request(RETAKE, body), Ok(Request::Retake(expected)));
+    assert_eq!(
+        expected.to_frame(),
+        Frame::new(RETAKE, body.as_bytes().to_vec())
+    );
+    assert_eq!(Request::Retake(expected).request_id(), counter(13));
+    let last = r#"{"request_id":"13","period":"18446744073709551615"}"#;
+    let Ok(Request::Retake(retake)) = request(RETAKE, last) else {
+        panic!("the largest period is a counter");
+    };
+    assert_eq!(retake.period.get(), u64::MAX);
+    for body in [
+        r#"{"request_id":"13"}"#,
+        r#"{"request_id":"13","period":"0"}"#,
+        r#"{"request_id":"13","period":4}"#,
+        r#"{"request_id":"13","period":null}"#,
+        r#"{"request_id":"13","period":"4","restoration_id":"9"}"#,
+    ] {
+        assert_eq!(
+            request(RETAKE, body),
             Err(FatalCode::InvalidRecord),
             "{body}"
         );

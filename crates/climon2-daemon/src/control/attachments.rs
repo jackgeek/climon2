@@ -347,6 +347,11 @@ impl Attachments {
         }
     }
 
+    /// Whether `conn` is one of the attachments, controlling or not.
+    pub fn holds(&self, conn: ConnectionId) -> bool {
+        self.controller.conn() == conn || self.position(conn).is_some()
+    }
+
     /// A non-controlling attachment takes control at once; nothing changes
     /// for anyone else.
     pub fn take_control(

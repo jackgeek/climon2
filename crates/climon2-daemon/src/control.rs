@@ -7,7 +7,8 @@
 //! applied session geometry, the end of input admission and the shutdown
 //! sequence, and it authorizes requests against them. It performs no I/O:
 //! each method takes one event and returns the effects the daemon loop must
-//! perform, in order.
+//! perform, in order. A monitor's Yield and Retake of a session it stops and
+//! starts showing (ADR 0019) are transitions of it too.
 //!
 //! Call protocol for one loop iteration:
 //!
@@ -29,6 +30,7 @@ mod open;
 mod shutdown;
 mod sizes;
 mod succession;
+mod yielding;
 
 use attachments::{Attachment, Attachments, Departure};
 pub use attachments::{Needs, Target};
@@ -57,6 +59,14 @@ pub struct ConnectionId(pub u64);
 pub struct Acquisition {
     pub changed: bool,
     pub authority: Authority,
+}
+
+/// An accepted Retake: granted, with the authority the requester holds, or
+/// declined with nothing changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Retaken {
+    Granted(Authority),
+    Declined,
 }
 
 /// Work the daemon loop performs for the state machine, in the order given.
@@ -314,6 +324,70 @@ impl Control {
         })
     }
 
+    /// Yield: the attachment `conn` becomes a passive monitor connection
+    /// again, the newest. Control it held is handed back to the most
+    /// recently controlling remaining attachment and nobody is promoted:
+    /// with no attachment left the session runs on with no controller,
+    /// ordinary or kept. A connection that is no attachment yields nothing.
+    /// Committed termination refuses it. Whether anything changed, then
+    /// the effects.
+    pub fn yield_control(
+        &mut self,
+        conn: ConnectionId,
+    ) -> (Result<bool, OperationalCode>, Vec<Effect>) {
+        if self.terminating() {
+            return (Err(OperationalCode::SessionTerminating), Vec::new());
+        }
+        let yielded = self.open(|open, grants, registrations| {
+            yielding::yield_control(open, conn, grants, registrations)
+        });
+        (Ok(yielded.is_some()), yielded.unwrap_or_default())
+    }
+
+    /// Retake: the passive monitor connection `conn` takes back the control
+    /// it yielded in `period`, at once and as its Acquire would, but only
+    /// while nobody controls the session and no control period has started
+    /// since `period`; otherwise it is declined and nothing changes.
+    /// Committed termination refuses it, and so does the lack of a new
+    /// period for a Retake that would be granted. Its outcome, then its
+    /// effects.
+    pub fn retake(
+        &mut self,
+        conn: ConnectionId,
+        period: Period,
+    ) -> (Result<Retaken, OperationalCode>, Vec<Effect>) {
+        match self.retakes(period) {
+            Ok(Some(fresh)) => {
+                let effects = self.open(|open, grants, registrations| {
+                    yielding::retake(open, conn, fresh, grants, registrations)
+                });
+                (Ok(self.retaken(conn)), effects)
+            }
+            Ok(None) => (Ok(Retaken::Declined), Vec::new()),
+            Err(code) => (Err(code), Vec::new()),
+        }
+    }
+
+    /// The authority a Retake naming `period` would be granted under, or
+    /// `None` when it is declined.
+    fn retakes(&self, period: Period) -> Result<Option<Fresh>, OperationalCode> {
+        let Stage::Open(open) = &self.stage else {
+            return Err(OperationalCode::SessionTerminating);
+        };
+        if !yielding::unclaimed(open, self.grants.issued, period) {
+            return Ok(None);
+        }
+        let fresh = self.grants.issued.next_grant();
+        fresh.map(Some).ok_or(OperationalCode::ResourceLimit)
+    }
+
+    /// What `conn`'s Retake came to, once its transition ran.
+    fn retaken(&self, conn: ConnectionId) -> Retaken {
+        (self.controlling(conn)).map_or(Retaken::Declined, |controlling| {
+            Retaken::Granted(controlling.authority)
+        })
+    }
+
     /// Every byte of the restoration of `authority` was sent to `conn`.
     pub fn restored(&mut self, conn: ConnectionId, authority: Authority) {
         if let Some(attachments) = attached(&mut self.stage) {
@@ -481,18 +555,19 @@ impl Control {
         effects
     }
 
-    /// Runs a transition of an open session; a terminating session ignores it.
-    fn open(
+    /// Runs a transition of an open session and returns what it came to,
+    /// its effects as a rule; a terminating session ignores it.
+    fn open<T: Default>(
         &mut self,
-        transition: impl FnOnce(Open, &mut Grants, &mut Registrations) -> (Stage, Vec<Effect>),
-    ) -> Vec<Effect> {
-        let (stage, effects) = match std::mem::replace(&mut self.stage, Stage::Open(Open::Starting))
+        transition: impl FnOnce(Open, &mut Grants, &mut Registrations) -> (Stage, T),
+    ) -> T {
+        let (stage, outcome) = match std::mem::replace(&mut self.stage, Stage::Open(Open::Starting))
         {
             Stage::Open(open) => transition(open, &mut self.grants, &mut self.registrations),
-            terminating => (terminating, Vec::new()),
+            terminating => (terminating, T::default()),
         };
         self.stage = stage;
-        effects
+        outcome
     }
 }
 
@@ -510,7 +585,7 @@ mod tests {
         use crate::control::*;
         pub(in crate::control) use climon2_core::wire::CommandResult;
         pub(in crate::control) use climon2_core::wire::GrantReason::{
-            self, Acquire, Attach, HandBack, Successor,
+            self, Acquire, Attach, HandBack, Retake, Successor,
         };
 
         pub(in crate::control) const A: ConnectionId = ConnectionId(1);

@@ -16,6 +16,7 @@ mod status;
 mod succession;
 mod terminal;
 mod termination;
+mod yielding;
 
 use super::Session;
 use climon2_core::{

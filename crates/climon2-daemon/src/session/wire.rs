@@ -4,6 +4,7 @@
 //! their core metadata: the title, the effective status, notifications and
 //! progress.
 mod annotations;
+mod yielding;
 
 use super::{Session, delivery::Delivery};
 use crate::{
@@ -60,6 +61,7 @@ pub(super) fn advertisement() -> Advertisement {
         Family::FocusV1,
         Family::ClipboardV1,
         Family::AnnotationsV1,
+        Family::YieldV1,
     ]
     .into_iter()
     .chain(crate::pty::BREAK);
@@ -147,6 +149,14 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             Request::Open(open) => self.open(id, open),
             Request::Leave(leave) => self.leave(id, leave.request_id),
             Request::Acquire(acquire) => self.acquire(id, acquire.request_id),
+            other => self.yielding_request(id, other),
+        }
+    }
+
+    fn yielding_request(&mut self, id: u64, request: Request) -> io::Result<()> {
+        match request {
+            Request::Yield(request) => self.wire_yield(id, request.request_id),
+            Request::Retake(request) => self.wire_retake(id, request),
             other => self.control_request(id, other),
         }
     }
@@ -196,7 +206,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             | Request::Focus(_)
             | Request::Break(_)
             | Request::SetViewing(_)
-            | Request::Acknowledge(_) => unreachable!("dispatched earlier in the chain"),
+            | Request::Acknowledge(_)
+            | Request::Yield(_)
+            | Request::Retake(_) => unreachable!("dispatched earlier in the chain"),
         }
     }
 
@@ -214,8 +226,8 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let capabilities = &open.capabilities;
         let selected = select(
             open.revision,
-            capabilities.required(),
-            capabilities.optional(),
+            (capabilities.required(), capabilities.optional()),
+            open.mode == Mode::Monitor,
         );
         match (selected, open.mode) {
             (Ok(selected), Mode::Monitor) => {
@@ -808,7 +820,8 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             return Ok(());
         }
         let none = Families::default();
-        if let Err(error) = select(kill.revision, &kill.required_capabilities, &none) {
+        let requested = (&kill.required_capabilities, &none);
+        if let Err(error) = select(kill.revision, requested, false) {
             self.reject_role(id, kill.request_id, error);
             return Ok(());
         }
@@ -1057,11 +1070,12 @@ fn counter(value: u64) -> Counter {
 
 /// The families a first role request selects: every required family, which
 /// this daemon must support, and the supported optional ones. Unknown or
-/// unsupported optional families are not selected.
+/// unsupported optional families are not selected. `monitor` when the
+/// request is a monitor-mode Open.
 fn select(
     revision: u32,
-    required: &Families,
-    optional: &Families,
+    (required, optional): (&Families, &Families),
+    monitor: bool,
 ) -> Result<BTreeSet<Family>, Error> {
     if revision != 1 {
         return Err(error(
@@ -1080,18 +1094,22 @@ fn select(
         .iter()
         .filter_map(|token| supported(token));
     let selected = required.iter().copied().chain(optional).collect();
-    dependencies(&required, selected)
+    dependencies(&required, selected, monitor)
 }
 
-/// `notification-v1` needs `status-v1`: without it, an optional
-/// `notification-v1` is not selected, and a required one rejects the
-/// request.
+/// `notification-v1` needs `status-v1`, and `yield-v1` needs monitor mode
+/// (ADR 0019): without what it needs, an optional family is not selected,
+/// and a required one rejects the request.
 fn dependencies(
     required: &[Family],
     mut selected: BTreeSet<Family>,
+    monitor: bool,
 ) -> Result<BTreeSet<Family>, Error> {
     if !selected.contains(&Family::StatusV1) {
         selected.remove(&Family::NotificationV1);
+    }
+    if !monitor {
+        selected.remove(&Family::YieldV1);
     }
     let satisfied = required.iter().all(|family| selected.contains(family));
     satisfied

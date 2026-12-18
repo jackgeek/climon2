@@ -824,10 +824,13 @@ fn barrier(ids: AuthorityIds) -> native::Barrier {
     }
 }
 
+/// The native reason of a grant. The library selects no `yield-v1` and
+/// sends no Retake yet (#1309), so no daemon grants it control for
+/// `retake`; like `acquire`, that reason names the connection's own request.
 fn granted(reason: GrantReason) -> u32 {
     match reason {
         GrantReason::Attach => native::ATTACH,
-        GrantReason::Acquire => native::TAKE_CONTROL,
+        GrantReason::Acquire | GrantReason::Retake => native::TAKE_CONTROL,
         GrantReason::HandBack => native::HAND_BACK,
         GrantReason::Successor => native::SUCCESSOR,
     }

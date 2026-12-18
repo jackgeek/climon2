@@ -116,6 +116,19 @@ pub enum Success {
     Annotations {
         changed: bool,
     },
+    /// Yield returned the connection to a passive monitor connection;
+    /// `changed` when it was an attachment until then (ADR 0019).
+    Yielded {
+        changed: bool,
+    },
+    /// Retake was granted: the authority the requester now holds.
+    Retaken {
+        period: Counter,
+        restoration_id: Counter,
+    },
+    /// Retake was declined, with no effect: a control period has started
+    /// since the one it named, or the session has a controller.
+    RetakeDeclined {},
 }
 
 /// The result of Acquire and of Ready: whether the request changed control
