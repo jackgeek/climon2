@@ -28,8 +28,17 @@ a time.
     it only ends a hung test. Wait for an effect (a signal, a channel, a
     polled condition) with its `wait_for`;
     `crates/climon2-test-term/src/give_up.rs` is the shared one.
+  - A test calls no function that uses real time but give-up code: a
+    helper that reads the clock or sleeps counts at every call of it.
+  - Shipped code reads the real clock only through its clock wrappers, the
+    injectable clocks a test moves; `xtask/tests/test_timing.rs` names
+    them. Product code a test times takes its time from one of them.
+  - No hook sets a period: shipped code reads no environment variable or
+    test hook into a `Duration`, and names no variable `*_MS`, `*_SECS` or
+    `*_TIMEOUT`. A test that needs a period to pass moves the clock.
   - `cargo test -p xtask --test test_timing` checks these rules on the source
-    of every Rust test; `xtask/tests/test_timing.rs` states what it reads.
+    of every Rust test and of shipped code; `xtask/tests/test_timing.rs`
+    states what it reads.
   - A browser test moves the page's time with the test framework's fake
     timers (Playwright's `page.clock`) and waits for an effect, with
     timeouts that are give-up limits, minutes long. The xtask check does not

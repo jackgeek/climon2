@@ -1,12 +1,20 @@
-//! The test timing rules of `AGENTS.md`, checked on one source file: test
-//! code uses no real clock and no real timer, and give-up code, the one
-//! place that may, is held to a limit that only ends a hung test.
+//! The test timing rules of `AGENTS.md`, checked on a tree of source
+//! files: test code uses no real clock and no real timer, not even through
+//! a helper, and give-up code, the one place that may, is held to a limit
+//! that only ends a hung test. Shipped code reads the real clock only in
+//! its clock wrappers, and no hook in it sets a period.
 
+#[path = "timing_helpers.rs"]
+mod helpers;
 #[path = "timing_limits.rs"]
 mod limits;
+#[path = "timing_shipped.rs"]
+mod shipped;
 
 use crate::sources::{test_only, tests_path};
+use helpers::{Call, Helpers};
 use limits::{Class, Consts, GIVE_UP, Limit, Scope, UNKNOWN, tail};
+pub use shipped::CLOCKS;
 use std::path::Path;
 use syn::{BinOp, Expr, spanned::Spanned, visit::Visit};
 
@@ -25,14 +33,27 @@ pub enum Rule {
     GiveUpLimit,
     /// Give-up code sleeps outside the `loop` or `while` that polls.
     GiveUpSleep,
+    /// Test code outside give-up code calls a function of test code whose
+    /// body uses real time, itself or through another such call.
+    RealTimeHelper,
+    /// Shipped code reads the environment into a `Duration`, or names an
+    /// environment variable `*_MS`, `*_SECS` or `*_TIMEOUT`: a test could
+    /// shrink or stretch a real period with it.
+    DurationHook,
+    /// Shipped code reads the real clock or sleeps outside its clock
+    /// wrappers ([`CLOCKS`]).
+    ShippedRealClock,
 }
 
 impl Rule {
-    pub const ALL: [Rule; 4] = [
+    pub const ALL: [Rule; 7] = [
         Rule::RealTime,
         Rule::GiveUpParameter,
         Rule::GiveUpLimit,
         Rule::GiveUpSleep,
+        Rule::RealTimeHelper,
+        Rule::DurationHook,
+        Rule::ShippedRealClock,
     ];
 
     /// The rule's name in the baseline.
@@ -42,6 +63,9 @@ impl Rule {
             "give-up-parameter",
             "give-up-limit",
             "give-up-sleep",
+            "real-time-helper",
+            "duration-hook",
+            "shipped-real-clock",
         ][self as usize]
     }
 
@@ -67,6 +91,18 @@ impl Rule {
                 "\"The only real timer is the give-up limit in a `give_up.rs`\": a sleep \
                  there is the pause between polls, inside the `loop` or `while`."
             }
+            Rule::RealTimeHelper => {
+                "\"A test calls no function that uses real time but give-up code\": make \
+                 the helper move a clock the test owns, or wait with `wait_for`."
+            }
+            Rule::DurationHook => {
+                "\"No hook sets a period\": take the time from an injectable clock and \
+                 move that clock in the test."
+            }
+            Rule::ShippedRealClock => {
+                "\"Shipped code reads the real clock only through its clock wrappers\": \
+                 take the time from one of them, a clock the test can move."
+            }
         }
     }
 }
@@ -79,19 +115,44 @@ pub struct Violation {
     pub detail: String,
 }
 
+/// What a crate is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// It ships: its `src` outside its tests is held to the shipped rules.
+    Shipped,
+    /// It exists only for tests, so that all of it is test code.
+    Support,
+    /// A tool of the repository's own, such as `xtask`: only its tests are
+    /// checked.
+    Tool,
+}
+
 /// A source file by its path in the repository, `/` between its parts.
 pub struct Source<'a> {
     pub path: &'a str,
     pub text: &'a str,
-    /// Whether its crate exists only for tests, so that all of it is test
-    /// code.
-    pub support: bool,
+    pub kind: Kind,
 }
 
 impl Source<'_> {
     /// Whether every item of the file is test code.
     fn all_tests(&self) -> bool {
-        self.support || tests_path(Path::new(self.path))
+        self.kind == Kind::Support || tests_path(Path::new(self.path))
+    }
+
+    /// Whether the file's items outside its tests ship.
+    fn shipped(&self) -> bool {
+        self.kind == Kind::Shipped && !tests_path(Path::new(self.path))
+    }
+
+    /// The crate the file is in: the folder under `crates`, or the top one.
+    fn crate_name(&self) -> &str {
+        let mut parts = self.path.split('/');
+        let top = parts.next().unwrap_or_default();
+        match top {
+            "crates" => parts.next().unwrap_or_default(),
+            _ => top,
+        }
     }
 
     /// Whether the file is give-up code: a `give_up.rs` among test code.
@@ -101,29 +162,45 @@ impl Source<'_> {
     }
 }
 
-/// Each fault in the test code of `source`: a file under a `tests` folder
-/// or in a test-support crate is test code throughout, and any other only
-/// inside a `mod tests` or a `cfg(test)` module.
-pub fn violations(source: &Source) -> Vec<Violation> {
-    let file = syn::parse_file(source.text)
-        .unwrap_or_else(|error| panic!("{} is not Rust: {error}", source.path));
+/// Each fault in `tree`, file by file. Test code is a file under a `tests`
+/// folder or in a test-support crate throughout, and any other file only
+/// inside a `mod tests` or a `cfg(test)` module; the rest of a shipped
+/// crate's `src` is shipped code.
+pub fn violations(tree: &[Source]) -> Vec<Violation> {
+    let parsed: Vec<(&Source, syn::File)> = tree
+        .iter()
+        .map(|source| {
+            let file = syn::parse_file(source.text)
+                .unwrap_or_else(|error| panic!("{} is not Rust: {error}", source.path));
+            (source, file)
+        })
+        .collect();
+    let helpers = Helpers::of(&parsed);
+    let each = parsed
+        .iter()
+        .flat_map(|(source, file)| file_violations(source, file, &helpers));
+    each.collect()
+}
+
+/// Each fault in one file, in order.
+fn file_violations(source: &Source, file: &syn::File, helpers: &Helpers) -> Vec<Violation> {
     let mut found = Vec::new();
     if source.gives_up() {
         let mut walker = GiveUp {
-            consts: &Consts::of(&file),
+            consts: &Consts::of(file),
             file: source.path,
             frame: Frame::default(),
             found: &mut found,
         };
-        walker.visit_file(&file);
+        walker.visit_file(file);
     } else {
-        let mut walker = RealTime {
-            file: source.path,
-            found: &mut found,
-        };
+        let mut walker = RealTime::new(source, helpers, &mut found);
         for item in test_items(source, &file.items) {
             walker.visit_item(item);
         }
+    }
+    if source.shipped() {
+        shipped::check(source.path, file, &mut found);
     }
     found.sort_by_key(|fault| (fault.line, fault.rule));
     found
@@ -203,24 +280,48 @@ fn reads_clock(path: &syn::Path) -> bool {
     )
 }
 
-/// Rule 1: every use of real time in test code.
+/// Rule 1: every use of real time in test code, and every call of a
+/// helper that uses it.
 struct RealTime<'a> {
     file: &'a str,
+    helpers: &'a Helpers,
     found: &'a mut Vec<Violation>,
+    /// Every call it passed.
+    calls: Vec<Call>,
 }
 
-impl RealTime<'_> {
-    fn called(&mut self, (owner, name): (Option<&str>, &str), args: &[&Expr], line: usize) {
-        if timed(owner, name, args) {
-            self.report(line, format!("`{name}` uses real time"));
+impl<'a> RealTime<'a> {
+    fn new(source: &'a Source, helpers: &'a Helpers, found: &'a mut Vec<Violation>) -> Self {
+        Self {
+            file: source.path,
+            helpers,
+            found,
+            calls: Vec::new(),
         }
     }
 
-    fn report(&mut self, line: usize, detail: String) {
+    fn called(&mut self, call: &Call, args: &[&Expr], line: usize) {
+        let (owner, name) = call.parts();
+        if timed(owner, name, args) {
+            self.report(Rule::RealTime, line, format!("`{name}` uses real time"));
+        }
+        self.helper(call, line);
+        self.calls.push(call.clone());
+    }
+
+    /// A call of a helper that uses real time.
+    fn helper(&mut self, call: &Call, line: usize) {
+        if let Some(helper) = self.helpers.find(self.file, call) {
+            let detail = format!("`{}` uses real time ({})", helper.name, helper.at);
+            self.report(Rule::RealTimeHelper, line, detail);
+        }
+    }
+
+    fn report(&mut self, rule: Rule, line: usize, detail: String) {
         self.found.push(Violation {
             path: self.file.to_owned(),
             line,
-            rule: Rule::RealTime,
+            rule,
             detail,
         });
     }
@@ -230,7 +331,8 @@ impl<'ast> Visit<'ast> for RealTime<'_> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
         if reads_clock(path) {
             let line = path.span().start().line;
-            self.report(line, format!("`{}` reads the real clock", text(path)));
+            let detail = format!("`{}` reads the real clock", text(path));
+            self.report(Rule::RealTime, line, detail);
         }
         syn::visit::visit_path(self, path);
     }
@@ -240,7 +342,7 @@ impl<'ast> Visit<'ast> for RealTime<'_> {
             let (owner, name) = tail(&function.path);
             let args: Vec<&Expr> = call.args.iter().collect();
             let line = function.span().start().line;
-            self.called((owner.as_deref(), &name), &args, line);
+            self.called(&Call::Path(owner, name), &args, line);
         }
         syn::visit::visit_expr_call(self, call);
     }
@@ -248,7 +350,9 @@ impl<'ast> Visit<'ast> for RealTime<'_> {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let args: Vec<&Expr> = call.args.iter().collect();
         let line = call.method.span().start().line;
-        self.called((None, &call.method.to_string()), &args, line);
+        let on_self = matches!(&*call.receiver, Expr::Path(path) if path.path.is_ident("self"));
+        let method = call.method.to_string();
+        self.called(&Call::Method(method, on_self), &args, line);
         syn::visit::visit_expr_method_call(self, call);
     }
 
