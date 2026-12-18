@@ -38,6 +38,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The most bytes of input a host terminal holds unread on every platform
+/// the suites run on. A macOS terminal's input queue takes no more than
+/// `TTYHOG - 2`, 1022 bytes (Linux's takes 4096): a write of more to a
+/// terminal whose reader is stopped waits for that reader, so a test that
+/// stops the monitor, sends more and only then resumes it hangs there.
+#[allow(dead_code)]
+pub const HELD_UNREAD: usize = 1022;
+
+/// Fails at once, on every platform, where `bytes` sent to a stopped
+/// reader would not all be held unread on one ([`HELD_UNREAD`]).
+#[allow(dead_code)]
+pub fn assert_held_unread(bytes: &[u8]) {
+    assert!(
+        bytes.len() <= HELD_UNREAD,
+        "{} bytes sent to a stopped reader, more than a macOS terminal holds ({HELD_UNREAD})",
+        bytes.len()
+    );
+}
+
 /// How long a test waits for an effect before it gives up. A gate runs these tests on
 /// a loaded machine, where a process can get little CPU for seconds at a time, so the
 /// limit only ends a hung test: a passing test goes on as soon as the effect appears.
