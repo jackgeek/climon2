@@ -3,7 +3,7 @@
 //! run wins, an abandoned pull's bytes are discarded as they arrive, and a
 //! second run for the same session is served by the pull in flight. A run
 //! always ends one way, and nothing partial is ever handed over.
-use super::{Clipboard, Heard, Named, too_large_here};
+use super::{Clipboard, Named, Pulled, too_large_here};
 use crate::machine::SessionAt;
 use std::{
     borrow::Cow,
@@ -85,23 +85,22 @@ impl Clipboard {
         if self.pull.as_ref().is_some_and(|pull| pull.id == *id) {
             return;
         }
-        self.pull = None;
         let known = self.seen.get(id).and_then(|seen| seen.known);
-        let refusal = match (reach, known) {
-            (Reach::Connected, Some(known)) if known.size > self.limit => {
-                Some(Ended::Said(self.too_large(known.size).into()))
-            }
-            (Reach::Connected, Some(_)) => None,
+        self.ended = self.refusal(reach, known);
+        self.pull = self.ended.is_none().then(|| Pull {
+            id: id.clone(),
+            since: now,
+            stage: Stage::Waiting,
+        });
+    }
+
+    /// How a run ends without asking, if it does: for a session at
+    /// `reach` whose newest copy `known` is the one a notice named.
+    fn refusal(&self, reach: Reach, known: Option<Named>) -> Option<Ended> {
+        match (reach, known) {
+            (Reach::Connected, Some(known)) => too_large(known.size, self.limit),
             (Reach::Connected, None) => Some(Ended::said(NO_COPY)),
             (away, known) => Some(Ended::said(away.refusal(known.is_some()))),
-        };
-        self.ended = refusal;
-        if self.ended.is_none() {
-            self.pull = Some(Pull {
-                id: id.clone(),
-                since: now,
-                stage: Stage::Waiting,
-            });
         }
     }
 
@@ -125,22 +124,14 @@ impl Clipboard {
 
     /// `id`'s connection said `heard` of a pull: its answer, its bytes or
     /// their end. What is not the run's own is discarded.
-    pub(crate) fn pulling(&mut self, id: &SessionAt, heard: Heard) {
-        if matches!(heard, Heard::Pulled(None) | Heard::End) {
+    pub(crate) fn pulling(&mut self, id: &SessionAt, heard: Pulled) {
+        if matches!(heard, Pulled::Answer(None) | Pulled::End) {
             self.flights.remove(id);
         }
         let Some(stage) = self.stage(id) else {
             return;
         };
-        let limit = self.limit;
-        let next = match (stage, heard) {
-            (Stage::Asked, Heard::Pulled(Some(copy))) => answered(copy, limit),
-            (Stage::Asked, Heard::Pulled(None)) => Err(Ended::said(NO_COPY)),
-            (Stage::Arriving { size, bytes }, Heard::Chunk(chunk)) => arrived(size, bytes, &chunk),
-            (Stage::Arriving { size, bytes }, Heard::End) => Err(finished(size, bytes)),
-            (Stage::Waiting, _) => Ok(Stage::Waiting),
-            (_, _) => Err(Ended::said(LOST)),
-        };
+        let next = stage.next(heard, self.limit);
         self.advance(id, next);
     }
 
@@ -193,23 +184,49 @@ impl Clipboard {
             (Ok(_), None) => {}
         }
     }
+}
 
-    /// That a copy of `bytes` is too large for this monitor.
-    fn too_large(&self, bytes: u64) -> String {
-        too_large_here("Copy", bytes, self.limit)
+impl Stage {
+    /// The stage after `heard`, under this monitor's `limit`, or how the
+    /// run ends. A run that has not asked yet hears only an abandoned
+    /// pull, and stays as it is.
+    fn next(self, heard: Pulled, limit: u64) -> Result<Self, Ended> {
+        match (self, heard) {
+            (Self::Waiting, _) => Ok(Self::Waiting),
+            (Self::Asked, Pulled::Answer(copy)) => answered(copy, limit),
+            (Self::Arriving { size, bytes }, heard) => received(size, bytes, heard),
+            (Self::Asked, _) => Err(Ended::said(LOST)),
+        }
     }
 }
 
-/// A pull's answer named `copy`: its bytes are awaited, unless it is larger
-/// than this monitor's `limit`.
-fn answered(copy: Named, limit: u64) -> Result<Stage, Ended> {
-    if copy.size > limit {
-        return Err(Ended::Said(too_large_here("Copy", copy.size, limit).into()));
+/// How a run ends for a copy of `bytes` larger than this monitor's
+/// `limit`, if it is.
+fn too_large(bytes: u64, limit: u64) -> Option<Ended> {
+    (bytes > limit).then(|| Ended::Said(too_large_here("Copy", bytes, limit).into()))
+}
+
+/// `heard` follows `bytes` of a copy of `size` bytes: more bytes, their
+/// end, or what a pull never says there.
+fn received(size: u64, bytes: Vec<u8>, heard: Pulled) -> Result<Stage, Ended> {
+    match heard {
+        Pulled::Chunk(chunk) => arrived(size, bytes, &chunk),
+        Pulled::End => Err(finished(size, bytes)),
+        Pulled::Answer(_) => Err(Ended::said(LOST)),
     }
-    Ok(Stage::Arriving {
-        size: copy.size,
-        bytes: Vec::new(),
-    })
+}
+
+/// A pull's answer named `copy`, or none: its bytes are awaited, unless
+/// there is none or it is larger than this monitor's `limit`.
+fn answered(copy: Option<Named>, limit: u64) -> Result<Stage, Ended> {
+    let copy = copy.ok_or(Ended::said(NO_COPY))?;
+    match too_large(copy.size, limit) {
+        Some(ended) => Err(ended),
+        None => Ok(Stage::Arriving {
+            size: copy.size,
+            bytes: Vec::new(),
+        }),
+    }
 }
 
 /// `chunk` follows `bytes` of a copy of `size` bytes: more than its size
@@ -250,12 +267,12 @@ mod tests {
         assert_eq!(run(&mut clipboard, 1, now), Some(id(1)));
         assert_eq!(clipboard.due(), None, "asked once");
         assert_eq!(clipboard.ended(), None);
-        clipboard.pulling(&id(1), Heard::Pulled(Some(copy(1, 5))));
+        clipboard.pulling(&id(1), Pulled::Answer(Some(copy(1, 5))));
         clipboard.answered(&id(1), true, Reach::Connected);
         clipboard.pulling(&id(1), chunk(b"\x00\xff"));
         clipboard.pulling(&id(1), chunk(b"abc"));
         assert_eq!(clipboard.ended(), None);
-        clipboard.pulling(&id(1), Heard::End);
+        clipboard.pulling(&id(1), Pulled::End);
         let whole: Box<[u8]> = Box::from(&b"\x00\xffabc"[..]);
         assert_eq!(clipboard.ended(), Some(Ended::Copy(whole)));
         assert_eq!(clipboard.ended(), None);
@@ -299,10 +316,10 @@ mod tests {
         let overstated = "Copy too large for this monitor (2.1 KiB, limit 2 KiB)";
         let mut clipboard = knowing();
         run(&mut clipboard, 1, epoch());
-        clipboard.pulling(&id(1), Heard::Pulled(Some(copy(1, 2049))));
+        clipboard.pulling(&id(1), Pulled::Answer(Some(copy(1, 2049))));
         assert_eq!(clipboard.ended(), said(overstated));
         clipboard.pulling(&id(1), chunk(b"abcde"));
-        clipboard.pulling(&id(1), Heard::End);
+        clipboard.pulling(&id(1), Pulled::End);
         assert_eq!(clipboard.ended(), None, "its bytes are discarded");
 
         let mut clipboard = arriving();
@@ -310,19 +327,19 @@ mod tests {
         assert_eq!(clipboard.ended(), None, "exactly the size stated");
         clipboard.pulling(&id(1), chunk(b"f"));
         assert_eq!(clipboard.ended(), said(OVERRAN));
-        clipboard.pulling(&id(1), Heard::End);
+        clipboard.pulling(&id(1), Pulled::End);
         assert_eq!(clipboard.ended(), None);
 
         let mut clipboard = arriving();
         clipboard.pulling(&id(1), chunk(b"abcd"));
-        clipboard.pulling(&id(1), Heard::End);
+        clipboard.pulling(&id(1), Pulled::End);
         assert_eq!(clipboard.ended(), said(LOST));
 
         let mut clipboard = arriving();
-        clipboard.pulling(&id(1), Heard::Pulled(Some(copy(1, 5))));
+        clipboard.pulling(&id(1), Pulled::Answer(Some(copy(1, 5))));
         assert_eq!(clipboard.ended(), said(LOST), "a second answer");
 
-        for unanswered in [chunk(b"abcde"), Heard::End] {
+        for unanswered in [chunk(b"abcde"), Pulled::End] {
             let mut clipboard = knowing();
             run(&mut clipboard, 1, epoch());
             clipboard.pulling(&id(1), unanswered);
@@ -331,7 +348,7 @@ mod tests {
 
         let mut clipboard = knowing();
         run(&mut clipboard, 1, epoch());
-        clipboard.pulling(&id(1), Heard::Pulled(None));
+        clipboard.pulling(&id(1), Pulled::Answer(None));
         assert_eq!(clipboard.ended(), said(NO_COPY));
         assert_eq!(run(&mut clipboard, 1, epoch()), Some(id(1)));
     }
@@ -375,7 +392,7 @@ mod tests {
         clipboard.lost(&id(1));
         assert_eq!(clipboard.ended(), said(LOST));
         clipboard.pulling(&id(1), chunk(b"de"));
-        clipboard.pulling(&id(1), Heard::End);
+        clipboard.pulling(&id(1), Pulled::End);
         assert_eq!(clipboard.ended(), None);
         clipboard.opened(&id(1));
         assert_eq!(run(&mut clipboard, 1, epoch()), Some(id(1)));
@@ -401,11 +418,11 @@ mod tests {
         clipboard.pulling(&id(1), chunk(b"ab"));
         assert_eq!(run(&mut clipboard, 2, epoch()), Some(id(2)));
         clipboard.pulling(&id(1), chunk(b"cde"));
-        clipboard.pulling(&id(1), Heard::End);
+        clipboard.pulling(&id(1), Pulled::End);
         assert_eq!(clipboard.ended(), None, "the abandoned copy is not written");
-        clipboard.pulling(&id(2), Heard::Pulled(Some(copy(1, 3))));
+        clipboard.pulling(&id(2), Pulled::Answer(Some(copy(1, 3))));
         clipboard.pulling(&id(2), chunk(b"two"));
-        clipboard.pulling(&id(2), Heard::End);
+        clipboard.pulling(&id(2), Pulled::End);
         let two: Box<[u8]> = Box::from(&b"two"[..]);
         assert_eq!(clipboard.ended(), Some(Ended::Copy(two)));
 
@@ -413,7 +430,7 @@ mod tests {
         clipboard.run(&id(3), Reach::Connected, epoch());
         assert_eq!(clipboard.ended(), said(NO_COPY));
         clipboard.pulling(&id(1), chunk(b"abcde"));
-        clipboard.pulling(&id(1), Heard::End);
+        clipboard.pulling(&id(1), Pulled::End);
         assert_eq!(clipboard.ended(), None);
     }
 
@@ -427,7 +444,7 @@ mod tests {
         assert_eq!(run(&mut clipboard, 1, epoch()), None);
         assert_eq!(clipboard.ended(), None);
         clipboard.pulling(&id(1), chunk(b"cde"));
-        clipboard.pulling(&id(1), Heard::End);
+        clipboard.pulling(&id(1), Pulled::End);
         let whole: Box<[u8]> = Box::from(&b"abcde"[..]);
         assert_eq!(clipboard.ended(), Some(Ended::Copy(whole)));
 
@@ -444,8 +461,8 @@ mod tests {
     #[test]
     fn a_run_waits_for_its_sessions_abandoned_pull_to_end() {
         let ends: [fn(&mut Clipboard); 5] = [
-            |clipboard| clipboard.pulling(&id(1), Heard::End),
-            |clipboard| clipboard.pulling(&id(1), Heard::Pulled(None)),
+            |clipboard| clipboard.pulling(&id(1), Pulled::End),
+            |clipboard| clipboard.pulling(&id(1), Pulled::Answer(None)),
             |clipboard| clipboard.answered(&id(1), false, Reach::Connected),
             |clipboard| clipboard.opened(&id(1)),
             |clipboard| {
@@ -468,9 +485,9 @@ mod tests {
                 None
             );
             assert_eq!(clipboard.due(), Some(id(1)), "{case}");
-            clipboard.pulling(&id(1), Heard::Pulled(Some(copy(1, 5))));
+            clipboard.pulling(&id(1), Pulled::Answer(Some(copy(1, 5))));
             clipboard.pulling(&id(1), chunk(b"fresh"));
-            clipboard.pulling(&id(1), Heard::End);
+            clipboard.pulling(&id(1), Pulled::End);
             let fresh: Box<[u8]> = Box::from(&b"fresh"[..]);
             assert_eq!(clipboard.ended(), Some(Ended::Copy(fresh)), "{case}");
         }
@@ -489,10 +506,10 @@ mod tests {
         assert!(clipboard.fetching(start + Duration::from_secs(1)));
         run(&mut clipboard, 1, start + Duration::from_secs(5));
         assert!(clipboard.fetching(start + Duration::from_secs(5)));
-        clipboard.pulling(&id(1), Heard::Pulled(Some(copy(1, 5))));
+        clipboard.pulling(&id(1), Pulled::Answer(Some(copy(1, 5))));
         assert!(clipboard.fetching(start + Duration::from_secs(1)));
         clipboard.pulling(&id(1), chunk(b"abcde"));
-        clipboard.pulling(&id(1), Heard::End);
+        clipboard.pulling(&id(1), Pulled::End);
         assert!(!clipboard.fetching(start + Duration::from_secs(9)));
     }
 }

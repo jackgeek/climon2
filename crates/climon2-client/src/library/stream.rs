@@ -105,7 +105,7 @@ struct Expects {
 impl Expects {
     fn answer(self, success: Success) -> Result<Answer, Fault> {
         let done = (self.result)(success).ok_or(MISMATCHED)?;
-        let whole = self.input.is_none_or(|length| done == Done::Input(length));
+        let whole = self.input.is_none_or(|length| done == Done::input(length));
         whole.then_some(Answer::Done(done)).ok_or(MISMATCHED)
     }
 }
@@ -119,21 +119,21 @@ fn acquired(success: Success) -> Option<Done> {
 
 fn accepted(success: Success) -> Option<Done> {
     match success {
-        Success::InputAccepted { accepted_bytes } => Some(Done::Input(accepted_bytes.get())),
+        Success::InputAccepted { accepted_bytes } => Some(Done::input(accepted_bytes.get())),
         _ => None,
     }
 }
 
 fn resized(success: Success) -> Option<Done> {
     match success {
-        Success::ResizeAccepted {} => Some(Done::Bare(native::RESIZE_ACCEPTED)),
+        Success::ResizeAccepted {} => Some(Done::bare(native::RESIZE_ACCEPTED)),
         _ => None,
     }
 }
 
 fn broke(success: Success) -> Option<Done> {
     match success {
-        Success::BreakSent {} => Some(Done::Bare(native::BREAK_SENT)),
+        Success::BreakSent {} => Some(Done::bare(native::BREAK_SENT)),
         _ => None,
     }
 }
@@ -897,12 +897,16 @@ impl Stream {
         match sent {
             Sent::Open { id, requested } => self.opened(id, &requested, verdict),
             Sent::Leave { id } => left(id, verdict),
-            Sent::Command { id, expects } => {
-                let effect = answered(id, expects, verdict)?;
-                self.pull.answered(&effect)?;
-                Ok(effect)
-            }
+            Sent::Command { id, expects } => self.commanded(id, expects, verdict),
         }
+    }
+
+    /// A command's answer, which begins a pull's bytes when it names a
+    /// copy.
+    fn commanded(&mut self, id: u64, expects: Expects, verdict: Verdict) -> Result<Effect, Fault> {
+        let effect = answered(id, expects, verdict)?;
+        self.pull.answered(&effect)?;
+        Ok(effect)
     }
 
     /// A Clipboard record: a notice, or bytes of the pull in flight.

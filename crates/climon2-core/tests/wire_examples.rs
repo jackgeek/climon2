@@ -5,9 +5,9 @@
 //! strictness sweeps (COM-02).
 use climon2_core::wire::{
     Acknowledge, Acquire, ActualGeometry, Available, Break, Clipboard, CommandFinal, CommandResult,
-    ControlGranted, ControlRecord, ControlRevoked, CopyChunk, Display, Error, FatalCode,
-    FatalError, Focus, FocusBytes, Frame, GrantReason, HeldCopy, InitialMetadata, Input, Kill,
-    Leave, Mode, Notification, NotificationSource, Open, OperationalCode, Outcome, Progress,
+    ControlGranted, ControlRecord, ControlRevoked, CopyChunk, CopyNotice, Display, Error,
+    FatalCode, FatalError, Focus, FocusBytes, Frame, GrantReason, HeldCopy, InitialMetadata, Input,
+    Kill, Leave, Mode, Notification, NotificationSource, Open, OperationalCode, Outcome, Progress,
     ProgressChanged, ProgressState, Ready, Rejection, Request, Requested, Resize, Response,
     RestorationBegin, RestorationComplete, RevocationReason, ServerMessage, SetViewing, Status,
     StatusChanged, StatusState, Success, TitleChanged, read_frame, write_frame,
@@ -404,15 +404,15 @@ fn published_binary_examples_round_trip_byte_identically() {
 #[test]
 fn published_clipboard_examples_round_trip_byte_identically() {
     let expected = [
-        Clipboard::Copied(HeldCopy {
+        Clipboard::Notice(CopyNotice::Copied(HeldCopy {
             number: counter(3),
             size: 5.try_into().unwrap(),
-        }),
-        Clipboard::Held(HeldCopy {
+        })),
+        Clipboard::Notice(CopyNotice::Held(HeldCopy {
             number: counter(3),
             size: 5.try_into().unwrap(),
-        }),
-        Clipboard::TooLarge(1_048_576.try_into().unwrap()),
+        })),
+        Clipboard::Notice(CopyNotice::TooLarge(1_048_576.try_into().unwrap())),
         Clipboard::Chunk(CopyChunk::new(b"Hello".to_vec()).unwrap()),
         Clipboard::End,
     ];

@@ -25,7 +25,7 @@ pub use annotations::{
     Annotations, AnnotationsChanged, Change, Color, Invalid, NAME_SCALARS, NOTE_BYTES, Name, Note,
     STARTUP_VARIABLE, SetAnnotations,
 };
-pub use binary::{Clipboard, CopyChunk, Display, HeldCopy, Input};
+pub use binary::{Clipboard, CopyChunk, CopyNotice, Display, HeldCopy, Input};
 pub use catalogue::{Error, ErrorCode, FatalCode, OperationalCode};
 pub use families::{Advertisement, Families, Family, FrameLimits, Requested};
 pub use frame::{Frame, FrameLimit, WireError, read_frame, write_frame};

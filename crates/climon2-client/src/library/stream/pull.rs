@@ -38,20 +38,15 @@ impl Pull {
     /// while a pull's answer leaves that many to come, and their end only
     /// once all of them came.
     pub(super) fn record(&mut self, clipboard: &wire::Clipboard) -> Result<(), Fault> {
-        self.0 = match clipboard {
-            wire::Clipboard::Copied(_)
-            | wire::Clipboard::Held(_)
-            | wire::Clipboard::TooLarge(_) => self.0,
+        let left = match clipboard {
+            wire::Clipboard::Notice(_) => return Ok(()),
             wire::Clipboard::Chunk(chunk) => {
                 let bytes = chunk.bytes().len() as u64;
-                let left = self.0.and_then(|left| left.checked_sub(bytes));
-                Some(left.ok_or(UNPULLED)?)
+                self.0.and_then(|left| left.checked_sub(bytes)).map(Some)
             }
-            wire::Clipboard::End => {
-                require(self.0 == Some(0), UNPULLED)?;
-                None
-            }
+            wire::Clipboard::End => (self.0 == Some(0)).then_some(None),
         };
+        self.0 = left.ok_or(UNPULLED)?;
         Ok(())
     }
 }
@@ -59,7 +54,7 @@ impl Pull {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use climon2_core::wire::{Clipboard, CopyChunk, Counter, HeldCopy};
+    use climon2_core::wire::{Clipboard, CopyChunk, CopyNotice, Counter, HeldCopy};
     use std::num::NonZeroU64;
 
     fn named(size: u64) -> HeldCopy {
@@ -96,10 +91,10 @@ mod tests {
     fn a_pull_takes_exactly_the_bytes_its_answer_named() {
         let mut pull = pulling(5);
         for record in [
-            Clipboard::Copied(named(9)),
+            Clipboard::Notice(CopyNotice::Copied(named(9))),
             chunk(2),
-            Clipboard::Held(named(9)),
-            Clipboard::TooLarge(NonZeroU64::new(1024).unwrap()),
+            Clipboard::Notice(CopyNotice::Held(named(9))),
+            Clipboard::Notice(CopyNotice::TooLarge(NonZeroU64::new(1024).unwrap())),
             chunk(3),
             Clipboard::End,
         ] {

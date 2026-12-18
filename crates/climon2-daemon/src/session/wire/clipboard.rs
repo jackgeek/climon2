@@ -6,8 +6,8 @@
 use super::{Session, error};
 use crate::clipboard::{Copy, Written};
 use climon2_core::wire::{
-    Clipboard, CopyChunk, Counter, Error, Family, Frame, HeldCopy, OperationalCode, Outcome,
-    Success,
+    Clipboard, CopyChunk, CopyNotice, Counter, Error, Family, Frame, HeldCopy, OperationalCode,
+    Outcome, Success,
 };
 use std::{io, num::NonZeroU64, sync::Arc};
 
@@ -78,6 +78,17 @@ impl Pull {
     }
 }
 
+/// Logs a pull by connection `id` of `copy`, by its number and size, never
+/// its bytes.
+fn logged(id: u64, copy: Option<HeldCopy>) {
+    match copy {
+        Some(copy) => {
+            tracing::debug!(connection_id = id, copy = %copy.number, bytes = copy.size, "copy pulled")
+        }
+        None => tracing::debug!(connection_id = id, "no copy to pull"),
+    }
+}
+
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// A clipboard write the command made. A copy replaces the one held
     /// and its notice reaches every connection that selected
@@ -89,12 +100,14 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             Written::Copy(copy) => {
                 let held = self.copies.hold(copy);
                 tracing::debug!(copy = %held.number, bytes = held.size, "copy held");
-                Clipboard::Copied(held)
+                Clipboard::Notice(CopyNotice::Copied(held))
             }
             Written::TooLarge => {
                 let limit = self.options.clipboard.bytes();
                 tracing::debug!(limit, "copy too large to hold");
-                Clipboard::TooLarge(NonZeroU64::new(limit).expect("a limit is at least 1024"))
+                Clipboard::Notice(CopyNotice::TooLarge(
+                    NonZeroU64::new(limit).expect("a limit is at least 1024"),
+                ))
             }
         };
         self.broadcast(Family::ClipboardV1, &notice.to_frame());
@@ -106,7 +119,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     pub(super) fn initial_copy(&mut self, id: u64) {
         let held = self.copies.notice();
         if let Some(held) = held.filter(|_| self.selects(id, Family::ClipboardV1)) {
-            self.send_wire(id, &Clipboard::Held(held).to_frame());
+            self.send_wire(id, &Clipboard::Notice(CopyNotice::Held(held)).to_frame());
         }
     }
 
@@ -120,12 +133,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             Err(error) => return self.reject_with(id, request_id, error),
         };
         let copy = self.copies.notice().filter(|_| pull.is_some());
-        match copy {
-            Some(copy) => {
-                tracing::debug!(connection_id = id, copy = %copy.number, bytes = copy.size, "copy pulled")
-            }
-            None => tracing::debug!(connection_id = id, "no copy to pull"),
-        }
+        logged(id, copy);
         if let Some(opened) = self.opened.get_mut(&id) {
             opened.pull = pull;
         }

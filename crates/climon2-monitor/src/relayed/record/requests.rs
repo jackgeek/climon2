@@ -25,11 +25,21 @@ pub(crate) fn request(
                 bytes: bytes.clone(),
             })
         }
-        Asked::Annotate(change) => Arguments::SetAnnotations(set_annotations(change)),
-        Asked::PullClipboard => Arguments::PullClipboard,
+        Asked::Annotate(_) | Asked::PullClipboard => unauthorized(request),
         held => authorized(held),
     };
     Request { id, arguments }
+}
+
+/// A request that carries no authority: Set annotations with its change,
+/// or else Pull clipboard, which carries nothing.
+fn unauthorized(request: &climon2_embed::request::Request) -> Arguments {
+    match request {
+        climon2_embed::request::Request::Annotate(change) => {
+            Arguments::SetAnnotations(set_annotations(change))
+        }
+        _ => Arguments::PullClipboard,
+    }
 }
 
 /// Set annotations (#862): the fields `change` names, its colour's native

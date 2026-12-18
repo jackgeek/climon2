@@ -34,18 +34,44 @@ impl Named {
 /// One thing a session's client said about its copy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Heard {
+    /// News of the copy the session holds, which comes at any time.
+    Notice(Notice),
+    /// Part of a pull: its answer, its bytes or their end.
+    Pull(Pulled),
+}
+
+/// News of the copy a session holds. None carries a copy's bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Notice {
     /// The command made this copy.
     Made(Named),
     /// The session already held this copy when the connection opened.
     Held(Named),
     /// A write larger than the session's limit, in bytes, replaced nothing.
     TooLarge(u64),
-    /// A pull's answer: the copy whose bytes follow, or none held.
-    Pulled(Option<Named>),
+}
+
+/// One part of a pull.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Pulled {
+    /// Its answer: the copy whose bytes follow, or none held.
+    Answer(Option<Named>),
     /// The next bytes of the pulled copy, exactly: possibly not UTF-8.
     Chunk(Box<[u8]>),
     /// The pulled copy's bytes are all sent.
     End,
+}
+
+impl From<Notice> for Heard {
+    fn from(notice: Notice) -> Self {
+        Self::Notice(notice)
+    }
+}
+
+impl From<Pulled> for Heard {
+    fn from(pulled: Pulled) -> Self {
+        Self::Pull(pulled)
+    }
 }
 
 impl Heard {
@@ -53,33 +79,45 @@ impl Heard {
     /// says something: a notice with a zero and an empty chunk are
     /// ignored, whoever sent them.
     pub(crate) fn of(record: &native::Clipboard) -> Option<Self> {
-        let named = || Named::new(record.number, record.size);
         match record.kind {
-            native::COPIED => named().map(Self::Made),
-            native::COPY_HELD => named().map(Self::Held),
-            native::COPY_TOO_LARGE => (record.size != 0).then_some(Self::TooLarge(record.size)),
             native::COPY_CHUNK => {
                 let bytes = bytes(record.bytes);
-                (!bytes.is_empty()).then(|| Self::Chunk(bytes.into()))
+                (!bytes.is_empty()).then(|| Pulled::Chunk(bytes.into()).into())
             }
-            native::COPY_END => Some(Self::End),
-            _ => None,
+            native::COPY_END => Some(Pulled::End.into()),
+            _ => Notice::of(record).map(Self::Notice),
         }
-    }
-
-    /// What a pull's result (`CM1_CLIPBOARD_RESULT`) says: a result that
-    /// names no real copy says none is held.
-    pub(crate) fn pulled(result: &native::CopyResult) -> Self {
-        let named = Named::new(result.number, result.size);
-        Self::Pulled(named.filter(|_| result.held != 0))
     }
 
     /// The bytes it owns: a chunk's.
     pub(crate) fn bytes(&self) -> usize {
         match self {
-            Self::Chunk(bytes) => bytes.len(),
+            Self::Pull(Pulled::Chunk(bytes)) => bytes.len(),
             _ => 0,
         }
+    }
+}
+
+impl Notice {
+    /// The notice a `CM1_CLIPBOARD` record gives, if its kind is a
+    /// notice's and nothing it names is zero.
+    fn of(record: &native::Clipboard) -> Option<Self> {
+        let named = || Named::new(record.number, record.size);
+        match record.kind {
+            native::COPIED => named().map(Self::Made),
+            native::COPY_HELD => named().map(Self::Held),
+            native::COPY_TOO_LARGE => (record.size != 0).then_some(Self::TooLarge(record.size)),
+            _ => None,
+        }
+    }
+}
+
+impl Pulled {
+    /// What a pull's result (`CM1_CLIPBOARD_RESULT`) says: a result that
+    /// names no real copy says none is held.
+    pub(crate) fn answer(result: &native::CopyResult) -> Self {
+        let named = Named::new(result.number, result.size);
+        Self::Answer(named.filter(|_| result.held != 0))
     }
 }
 
@@ -154,30 +192,21 @@ impl Clipboard {
     pub(crate) fn noticed(
         &mut self,
         id: &SessionAt,
-        heard: &Heard,
+        notice: &Notice,
         label: &str,
     ) -> Option<Offered> {
         let seen = self.seen.entry(id.clone()).or_default();
-        let (named, fresh) = match *heard {
-            Heard::Made(named) => (named, true),
-            Heard::Held(named) => (named, seen.again),
-            Heard::TooLarge(limit) => {
-                tracing::info!(session = %id, limit, "copy too large for its session");
-                let hint = seen.known.is_some().then(|| PREVIOUS.to_owned());
-                let label = format!("{label}: copy too large to offer (over {})", size(limit));
-                return Some(Offered { label, hint });
-            }
-            _ => return None,
+        let (named, fresh) = match *notice {
+            Notice::Made(named) => (named, true),
+            Notice::Held(named) => (named, seen.again),
+            Notice::TooLarge(limit) => return Some(refused(id, seen, limit, label)),
         };
         if seen.known.is_some_and(|known| known.number >= named.number) {
             return None;
         }
         seen.known = Some(named);
         tracing::info!(session = %id, copy = named.number, bytes = named.size, "copy announced");
-        let said = match named.size > self.limit {
-            true => too_large_here("copy", named.size, self.limit),
-            false => format!("copied {}", size(named.size)),
-        };
+        let said = announced(named.size, self.limit);
         fresh.then(|| Offered {
             label: format!("{label}: {said}"),
             hint: None,
@@ -195,6 +224,26 @@ impl Clipboard {
     /// How the copy command's run ended, once.
     pub(crate) fn ended(&mut self) -> Option<Ended> {
         self.ended.take()
+    }
+}
+
+/// The toast for a write by `id`, labelled `label`, that was larger than
+/// its session's `limit`: the copy `seen` knows of is still there.
+fn refused(id: &SessionAt, seen: &Seen, limit: u64, label: &str) -> Offered {
+    tracing::info!(session = %id, limit, "copy too large for its session");
+    Offered {
+        label: format!("{label}: copy too large to offer (over {})", size(limit)),
+        hint: seen.known.is_some().then(|| PREVIOUS.to_owned()),
+    }
+}
+
+/// What a toast says of a new copy of `bytes`: its size, or that it is
+/// larger than this monitor's `limit`.
+fn announced(bytes: u64, limit: u64) -> String {
+    if bytes > limit {
+        too_large_here("copy", bytes, limit)
+    } else {
+        format!("copied {}", size(bytes))
     }
 }
 
@@ -255,12 +304,12 @@ pub(crate) mod tests {
         Named { number, size }
     }
 
-    pub(crate) fn made(number: u64, size: u64) -> Heard {
-        Heard::Made(copy(number, size))
+    pub(crate) fn made(number: u64, size: u64) -> Notice {
+        Notice::Made(copy(number, size))
     }
 
-    pub(crate) fn chunk(bytes: &[u8]) -> Heard {
-        Heard::Chunk(bytes.into())
+    pub(crate) fn chunk(bytes: &[u8]) -> Pulled {
+        Pulled::Chunk(bytes.into())
     }
 
     pub(crate) fn toast(label: &str, hint: Option<&str>) -> Option<Offered> {
@@ -296,7 +345,7 @@ pub(crate) mod tests {
     pub(crate) fn arriving() -> Clipboard {
         let mut clipboard = knowing();
         assert_eq!(run(&mut clipboard, 1, epoch()), Some(id(1)));
-        clipboard.pulling(&id(1), Heard::Pulled(Some(copy(1, 5))));
+        clipboard.pulling(&id(1), Pulled::Answer(Some(copy(1, 5))));
         assert_eq!(clipboard.ended(), None);
         clipboard
     }
@@ -321,16 +370,20 @@ pub(crate) mod tests {
     #[test]
     fn a_record_is_read_as_what_it_says_or_ignored() {
         let read = |kind, number, size, bytes: &[u8]| Heard::of(&record(kind, number, size, bytes));
-        assert_eq!(read(native::COPIED, 3, 9, b"smuggled"), Some(made(3, 9)));
-        let held = Heard::Held(copy(3, 9));
+        assert_eq!(
+            read(native::COPIED, 3, 9, b"smuggled"),
+            Some(made(3, 9).into())
+        );
+        let held = Notice::Held(copy(3, 9)).into();
         assert_eq!(read(native::COPY_HELD, 3, 9, b"smuggled"), Some(held));
-        let too_large = Heard::TooLarge(1024);
+        let too_large = Notice::TooLarge(1024).into();
         assert_eq!(read(native::COPY_TOO_LARGE, 7, 1024, b"x"), Some(too_large));
         let bytes = read(native::COPY_CHUNK, 0, 0, b"\x00\xff");
-        assert_eq!(bytes, Some(chunk(b"\x00\xff")));
+        assert_eq!(bytes, Some(chunk(b"\x00\xff").into()));
         assert_eq!(bytes.unwrap().bytes(), 2);
-        assert_eq!(read(native::COPY_END, 5, 5, b"x"), Some(Heard::End));
-        assert_eq!(Heard::End.bytes(), 0);
+        let end = Heard::from(Pulled::End);
+        assert_eq!(end.bytes(), 0);
+        assert_eq!(read(native::COPY_END, 5, 5, b"x"), Some(end));
         for (kind, number, size) in [
             (native::COPIED, 0, 9),
             (native::COPIED, 3, 0),
@@ -363,10 +416,10 @@ pub(crate) mod tests {
             number,
             size,
         };
-        let pulled = |held, number, size| Heard::pulled(&result(held, number, size));
-        assert_eq!(pulled(1, 4, 9), Heard::Pulled(Some(copy(4, 9))));
+        let pulled = |held, number, size| Pulled::answer(&result(held, number, size));
+        assert_eq!(pulled(1, 4, 9), Pulled::Answer(Some(copy(4, 9))));
         for (held, number, size) in [(0, 0, 0), (0, 4, 9), (1, 0, 9), (1, 4, 0)] {
-            assert_eq!(pulled(held, number, size), Heard::Pulled(None));
+            assert_eq!(pulled(held, number, size), Pulled::Answer(None));
         }
     }
 
@@ -386,9 +439,6 @@ pub(crate) mod tests {
         assert_eq!(clipboard.noticed(&a, &made(2, 9), "Copilot"), None);
         let other = clipboard.noticed(&id(2), &made(1, 1024), "Claude");
         assert_eq!(other, toast("Claude: copied 1 KiB", None));
-        for pull in [Heard::Pulled(None), chunk(b"x"), Heard::End] {
-            assert_eq!(clipboard.noticed(&a, &pull, "Copilot"), None);
-        }
     }
 
     /// ADR 0023 (pure): the copy already there on the first connection to a
@@ -397,7 +447,7 @@ pub(crate) mod tests {
     /// copy made while the connection was down.
     #[test]
     fn a_copy_already_there_toasts_only_when_made_while_disconnected() {
-        let held = |number, size| Heard::Held(copy(number, size));
+        let held = |number, size| Notice::Held(copy(number, size));
         let mut clipboard = Clipboard::new(LIMIT);
         let a = id(1);
         clipboard.opened(&a);
@@ -425,13 +475,13 @@ pub(crate) mod tests {
         let mut clipboard = Clipboard::new(LIMIT);
         let a = id(1);
         let over = "a: copy too large to offer (over 1024 KiB)";
-        let too_large = Heard::TooLarge(1_048_576);
+        let too_large = Notice::TooLarge(1_048_576);
         assert_eq!(clipboard.noticed(&a, &too_large, "a"), toast(over, None));
         clipboard.noticed(&a, &made(1, 2048), "a");
         let previous = "the previous copy is still available";
         let again = clipboard.noticed(&a, &too_large, "a");
         assert_eq!(again, toast(over, Some(previous)));
-        let small = clipboard.noticed(&a, &Heard::TooLarge(1000), "a");
+        let small = clipboard.noticed(&a, &Notice::TooLarge(1000), "a");
         let over_small = "a: copy too large to offer (over 1000 B)";
         assert_eq!(small, toast(over_small, Some(previous)));
 

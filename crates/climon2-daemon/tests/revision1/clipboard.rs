@@ -13,7 +13,8 @@ use super::{
 use crate::Session;
 use base64::Engine;
 use climon2_core::wire::{
-    Clipboard, CopyChunk, HeldCopy, Outcome, PullClipboard, Response, ServerMessage, Success,
+    Clipboard, CopyChunk, CopyNotice, HeldCopy, Outcome, PullClipboard, Response, ServerMessage,
+    Success,
 };
 use std::{num::NonZeroU64, os::unix::net::UnixStream};
 
@@ -33,18 +34,20 @@ fn held(number: u64, size: u64) -> HeldCopy {
 
 /// The notice of the new copy `number`, of `size` bytes.
 fn copied(number: u64, size: u64) -> ServerMessage {
-    ServerMessage::Clipboard(Clipboard::Copied(held(number, size)))
+    ServerMessage::Clipboard(Clipboard::Notice(CopyNotice::Copied(held(number, size))))
 }
 
 /// The notice of copy `number`, of `size` bytes, held when a connection
 /// opened.
 fn already(number: u64, size: u64) -> ServerMessage {
-    ServerMessage::Clipboard(Clipboard::Held(held(number, size)))
+    ServerMessage::Clipboard(Clipboard::Notice(CopyNotice::Held(held(number, size))))
 }
 
 /// The notice of a write past a limit of `limit` bytes.
 fn too_large(limit: u64) -> ServerMessage {
-    ServerMessage::Clipboard(Clipboard::TooLarge(NonZeroU64::new(limit).unwrap()))
+    ServerMessage::Clipboard(Clipboard::Notice(CopyNotice::TooLarge(
+        NonZeroU64::new(limit).unwrap(),
+    )))
 }
 
 /// Ends the scripted `session`, which no attachment controls yet, through

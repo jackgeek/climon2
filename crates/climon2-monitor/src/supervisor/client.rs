@@ -3,7 +3,7 @@
 //! releases it at once; this is its reader.
 use crate::{
     annotations::{Annotating, Annotations, Color, Name, Note},
-    clipboard::Heard,
+    clipboard::{Heard, Pulled},
     registry::{Answer, ClientEvent, Final, Outcome, Recovery, Report, State, Status, Verdict},
     terminal::{Authority, Presentation, Revocation},
 };
@@ -208,7 +208,7 @@ fn response(response: &native::Response) -> Vec<ClientEvent> {
 fn pulled(response: &native::Response) -> Option<ClientEvent> {
     let pulled = (response.outcome, response.result_tag) == (native::OK, native::CLIPBOARD_RESULT);
     // SAFETY: the result tag names the active member.
-    pulled.then(|| ClientEvent::Copy(Heard::pulled(unsafe { &response.result.copy })))
+    pulled.then(|| ClientEvent::Copy(Pulled::answer(unsafe { &response.result.copy }).into()))
 }
 
 /// An answer: accepted, refused without effect, or failed or

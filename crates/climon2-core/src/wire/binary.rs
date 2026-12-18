@@ -130,6 +130,18 @@ impl CopyChunk {
 /// answer a Pull clipboard.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Clipboard {
+    /// News of the copy the daemon holds, which comes at any time.
+    Notice(CopyNotice),
+    /// The next bytes of the copy a Pull clipboard is fetching.
+    Chunk(CopyChunk),
+    /// Every byte of the pulled copy was sent.
+    End,
+}
+
+/// What a Clipboard record says of the copy the daemon holds. None carries
+/// a copy's bytes.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum CopyNotice {
     /// The command made this copy, which the daemon now holds.
     Copied(HeldCopy),
     /// The daemon already held this copy when the connection opened: it
@@ -138,10 +150,6 @@ pub enum Clipboard {
     /// The command wrote a copy larger than the session's limit, which is
     /// this many bytes; the daemon keeps the copy it held.
     TooLarge(NonZeroU64),
-    /// The next bytes of the copy a Pull clipboard is fetching.
-    Chunk(CopyChunk),
-    /// Every byte of the pulled copy was sent.
-    End,
 }
 
 /// Clipboard's kind byte for a new copy, which its number and size follow.
@@ -164,9 +172,7 @@ impl Clipboard {
 
     pub fn to_frame(&self) -> Frame {
         let body = match self {
-            Self::Copied(copy) => words(COPIED, [copy.number.get(), copy.size.get()]),
-            Self::Held(copy) => words(HELD, [copy.number.get(), copy.size.get()]),
-            Self::TooLarge(limit) => words(TOO_LARGE, [limit.get()]),
+            Self::Notice(notice) => notice.body(),
             Self::Chunk(chunk) => [&[CHUNK][..], chunk.bytes()].concat(),
             Self::End => vec![END],
         };
@@ -176,14 +182,33 @@ impl Clipboard {
     pub(crate) fn decode(body: &[u8]) -> Result<Self, FatalCode> {
         let (kind, rest) = body.split_first().ok_or(FatalCode::InvalidRecord)?;
         match kind {
-            &COPIED => nonzero(rest).map(|values| Self::Copied(named(values))),
-            &HELD => nonzero(rest).map(|values| Self::Held(named(values))),
-            &TOO_LARGE => nonzero(rest).map(|[limit]| Self::TooLarge(limit)),
             &CHUNK => CopyChunk::new(rest.to_vec()).map(Self::Chunk),
             &END => rest.is_empty().then_some(Self::End),
-            _ => None,
+            kind => CopyNotice::decode(*kind, rest).map(Self::Notice),
         }
         .ok_or(FatalCode::InvalidRecord)
+    }
+}
+
+impl CopyNotice {
+    /// Its body: its kind, then what it names.
+    fn body(&self) -> Vec<u8> {
+        match self {
+            Self::Copied(copy) => words(COPIED, [copy.number.get(), copy.size.get()]),
+            Self::Held(copy) => words(HELD, [copy.number.get(), copy.size.get()]),
+            Self::TooLarge(limit) => words(TOO_LARGE, [limit.get()]),
+        }
+    }
+
+    /// The notice of `kind` that `rest` names, if `kind` is a notice's and
+    /// `rest` is exactly its nonzero values.
+    fn decode(kind: u8, rest: &[u8]) -> Option<Self> {
+        match kind {
+            COPIED => nonzero(rest).map(|values| Self::Copied(named(values))),
+            HELD => nonzero(rest).map(|values| Self::Held(named(values))),
+            TOO_LARGE => nonzero(rest).map(|[limit]| Self::TooLarge(limit)),
+            _ => None,
+        }
     }
 }
 

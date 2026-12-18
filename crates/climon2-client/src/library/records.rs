@@ -341,11 +341,10 @@ impl Ending {
 /// What a command did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Done {
-    /// Input accepted, all of its bytes.
-    Input(u32),
-    /// A result with no active member, under its native result tag:
-    /// Resize's and Break's (#326).
-    Bare(u32),
+    /// A result under its native result tag whose only member, if it has
+    /// one, is the bytes accepted: Input's, all of its bytes, and Resize's
+    /// and Break's, which have none (#326).
+    Plain { tag: u32, accepted_bytes: u32 },
     /// Acquire's or Ready's authority result, under its native result tag.
     Authority(u32, wire::AuthorityResult),
     /// Whether a state the request reported changed.
@@ -984,15 +983,33 @@ impl Answer {
 }
 
 impl Done {
+    /// Input accepted, all `accepted_bytes` of it.
+    pub(super) fn input(accepted_bytes: u32) -> Self {
+        Self::Plain {
+            tag: native::INPUT_ACCEPTED,
+            accepted_bytes,
+        }
+    }
+
+    /// A result with no active member, under its native result `tag`.
+    pub(super) fn bare(tag: u32) -> Self {
+        Self::Plain {
+            tag,
+            accepted_bytes: 0,
+        }
+    }
+
     /// Writes its result tag and active result into `response`, whose
     /// other bytes stay zero.
     fn native(self, response: &mut native::Response) {
         match self {
-            Self::Input(accepted_bytes) => {
-                response.result_tag = native::INPUT_ACCEPTED;
+            Self::Plain {
+                tag,
+                accepted_bytes,
+            } => {
+                response.result_tag = tag;
                 response.result.accepted_bytes = accepted_bytes;
             }
-            Self::Bare(tag) => response.result_tag = tag,
             Self::Authority(tag, result) => {
                 response.result_tag = tag;
                 response.result.authority = authority(&result);

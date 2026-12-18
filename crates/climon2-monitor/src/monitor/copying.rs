@@ -5,7 +5,7 @@
 //! the notice says how any other run ended.
 use super::{Event, Monitor};
 use crate::{
-    clipboard::{self, Ended, Heard, Reach},
+    clipboard::{self, Ended, Heard, Notice, Reach},
     consumer::Consumer,
     machine::SessionAt,
     terminal::Presentation,
@@ -18,19 +18,19 @@ impl Monitor {
     /// and anything else belongs to a pull.
     pub(super) fn copied(&mut self, id: &SessionAt, heard: Heard) {
         match heard {
-            Heard::Made(_) | Heard::Held(_) | Heard::TooLarge(_) => self.noticed(id, &heard),
-            heard => self.clipboard.pulling(id, heard),
+            Heard::Notice(notice) => self.noticed(id, &notice),
+            Heard::Pull(pulled) => self.clipboard.pulling(id, pulled),
         }
         self.pull();
     }
 
     /// A notice from `id`: its toast, if it is news, names the session and
     /// the size, never the text.
-    fn noticed(&mut self, id: &SessionAt, heard: &Heard) {
+    fn noticed(&mut self, id: &SessionAt, notice: &Notice) {
         let label = self.registry.label(id).unwrap_or_default();
         let machine = id.machine.relay().map(|relay| self.remote.name(&relay));
         let label = clipboard::named(&label, machine.as_deref());
-        if let Some(offered) = self.clipboard.noticed(id, heard, &label) {
+        if let Some(offered) = self.clipboard.noticed(id, notice, &label) {
             self.toasts.copied(id, offered.label, offered.hint);
         }
     }

@@ -3,17 +3,13 @@
 //! bytes of a pulled copy with the record that ends them. Also a pull's
 //! result.
 use climon2_core::{native, wire};
-use std::num::NonZeroU64;
 
 /// What a Clipboard record says. Only a chunk owns bytes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in super::super) enum Copied {
-    /// The session's command made this copy: its number and its size.
-    Made(wire::HeldCopy),
-    /// The session already held this copy when the role opened.
-    Held(wire::HeldCopy),
-    /// A write larger than the session's limit, in bytes, replaced nothing.
-    TooLarge(NonZeroU64),
+    /// News of the copy the session holds: a new copy, the copy already
+    /// held when the role opened, or a write too large to hold.
+    Notice(wire::CopyNotice),
     /// The next bytes of the copy a pull named, in order.
     Chunk(Box<[u8]>),
     /// Every byte of the pulled copy was sent.
@@ -23,9 +19,7 @@ pub(in super::super) enum Copied {
 impl From<wire::Clipboard> for Copied {
     fn from(clipboard: wire::Clipboard) -> Self {
         match clipboard {
-            wire::Clipboard::Copied(held) => Self::Made(held),
-            wire::Clipboard::Held(held) => Self::Held(held),
-            wire::Clipboard::TooLarge(limit) => Self::TooLarge(limit),
+            wire::Clipboard::Notice(notice) => Self::Notice(notice),
             wire::Clipboard::Chunk(chunk) => Self::Chunk(chunk.into_bytes().into_boxed_slice()),
             wire::Clipboard::End => Self::End,
         }
@@ -37,7 +31,7 @@ impl Copied {
     pub(super) fn bytes(&self) -> u64 {
         match self {
             Self::Chunk(bytes) => bytes.len() as u64,
-            Self::Made(_) | Self::Held(_) | Self::TooLarge(_) | Self::End => 0,
+            Self::Notice(_) | Self::End => 0,
         }
     }
 
@@ -58,12 +52,10 @@ impl Copied {
     /// size, a chunk its bytes, and an end nothing.
     pub(super) fn native(&self) -> native::Clipboard {
         let none = &[][..];
-        let (kind, number, size, bytes) = match self {
-            Self::Made(held) => (native::COPIED, held.number.get(), held.size.get(), none),
-            Self::Held(held) => (native::COPY_HELD, held.number.get(), held.size.get(), none),
-            Self::TooLarge(limit) => (native::COPY_TOO_LARGE, 0, limit.get(), none),
-            Self::Chunk(bytes) => (native::COPY_CHUNK, 0, 0, &bytes[..]),
-            Self::End => (native::COPY_END, 0, 0, none),
+        let (kind, [number, size], bytes) = match self {
+            Self::Notice(notice) => noticed(notice),
+            Self::Chunk(bytes) => (native::COPY_CHUNK, [0, 0], &bytes[..]),
+            Self::End => (native::COPY_END, [0, 0], none),
         };
         native::Clipboard {
             kind,
@@ -73,6 +65,18 @@ impl Copied {
             bytes: copied(bytes),
         }
     }
+}
+
+/// A notice's native kind, its number and size, and its bytes, which are
+/// none.
+fn noticed(notice: &wire::CopyNotice) -> (u32, [u64; 2], &'static [u8]) {
+    let named = |copy: &wire::HeldCopy| [copy.number.get(), copy.size.get()];
+    let (kind, values) = match notice {
+        wire::CopyNotice::Copied(copy) => (native::COPIED, named(copy)),
+        wire::CopyNotice::Held(copy) => (native::COPY_HELD, named(copy)),
+        wire::CopyNotice::TooLarge(limit) => (native::COPY_TOO_LARGE, [0, limit.get()]),
+    };
+    (kind, values, &[])
 }
 
 /// A pull's result (`CM1_CLIPBOARD_RESULT`): the copy whose bytes follow,
@@ -102,7 +106,20 @@ fn copied(bytes: &[u8]) -> native::Bytes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use climon2_core::wire::Counter;
+    use climon2_core::wire::{CopyNotice, Counter};
+    use std::num::NonZeroU64;
+
+    fn made(number: u64, size: u64) -> Copied {
+        Copied::Notice(CopyNotice::Copied(held(number, size)))
+    }
+
+    fn already(number: u64, size: u64) -> Copied {
+        Copied::Notice(CopyNotice::Held(held(number, size)))
+    }
+
+    fn too_large(limit: NonZeroU64) -> Copied {
+        Copied::Notice(CopyNotice::TooLarge(limit))
+    }
 
     fn held(number: u64, size: u64) -> wire::HeldCopy {
         wire::HeldCopy {
@@ -126,14 +143,14 @@ mod tests {
     /// carries no bytes has no pointer.
     #[test]
     fn each_clipboard_record_is_its_native_record() {
-        let made = Copied::Made(held(7, 300)).native();
+        let made = made(7, 300).native();
         assert_eq!(fields(&made), (native::COPIED, 7, 300, 0));
-        let too_large = Copied::TooLarge(NonZeroU64::new(1_048_576).unwrap()).native();
+        let too_large = too_large(NonZeroU64::new(1_048_576).unwrap()).native();
         assert_eq!(
             fields(&too_large),
             (native::COPY_TOO_LARGE, 0, 1_048_576, 0)
         );
-        let already = Copied::Held(held(8, 2)).native();
+        let already = already(8, 2).native();
         assert_eq!(fields(&already), (native::COPY_HELD, 8, 2, 0));
         let end = Copied::End.native();
         assert_eq!(fields(&end), (native::COPY_END, 0, 0, 0));
@@ -158,12 +175,7 @@ mod tests {
         let parts = [chunk(b"ab"), chunk(b"cd"), chunk(b"e")];
         assert_eq!(chunk(b"abcde").split(2), parts);
         let limit = NonZeroU64::new(9).unwrap();
-        for other in [
-            Copied::Made(held(1, 9)),
-            Copied::Held(held(1, 9)),
-            Copied::TooLarge(limit),
-            Copied::End,
-        ] {
+        for other in [made(1, 9), already(1, 9), too_large(limit), Copied::End] {
             assert_eq!(other.bytes(), 0);
             assert_eq!(other.clone().split(1), [other]);
         }
@@ -186,18 +198,16 @@ mod tests {
         let limit = NonZeroU64::new(2048).unwrap();
         let chunk = wire::CopyChunk::new(b"Hi".to_vec()).unwrap();
         let from = |clipboard: wire::Clipboard| Copied::from(clipboard);
-        assert_eq!(
-            from(wire::Clipboard::Copied(held(2, 4))),
-            Copied::Made(held(2, 4))
-        );
-        assert_eq!(
-            from(wire::Clipboard::Held(held(2, 4))),
-            Copied::Held(held(2, 4))
-        );
-        assert_eq!(
-            from(wire::Clipboard::TooLarge(limit)),
-            Copied::TooLarge(limit)
-        );
+        for notice in [
+            CopyNotice::Copied(held(2, 4)),
+            CopyNotice::Held(held(2, 4)),
+            CopyNotice::TooLarge(limit),
+        ] {
+            assert_eq!(
+                from(wire::Clipboard::Notice(notice)),
+                Copied::Notice(notice)
+            );
+        }
         let bytes = Copied::Chunk(Box::from(&b"Hi"[..]));
         assert_eq!(from(wire::Clipboard::Chunk(chunk)), bytes);
         assert_eq!(from(wire::Clipboard::End), Copied::End);

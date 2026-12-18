@@ -3,7 +3,7 @@
 //! carries a pulled copy in chunks, and Pull clipboard `0x3c`, the request
 //! that fetches it. Expected bytes come from the wire reference's pages.
 use climon2_core::wire::{
-    Clipboard, ControlRecord, CopyChunk, Counter, FatalCode, Frame, HeldCopy, Outcome,
+    Clipboard, ControlRecord, CopyChunk, CopyNotice, Counter, FatalCode, Frame, HeldCopy, Outcome,
     PullClipboard, Request, Response, ServerMessage, Success, defines,
 };
 use std::num::NonZeroU64;
@@ -40,31 +40,31 @@ fn round_trips(message: Clipboard, body: &[u8]) {
 #[test]
 fn a_notice_names_a_copy_by_number_and_size_never_by_value() {
     round_trips(
-        Clipboard::Copied(held(1, 1)),
+        Clipboard::Notice(CopyNotice::Copied(held(1, 1))),
         &[1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1],
     );
     round_trips(
-        Clipboard::Copied(held(0x0102_0304_0506_0708, 67_108_864)),
+        Clipboard::Notice(CopyNotice::Copied(held(0x0102_0304_0506_0708, 67_108_864))),
         &[1, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0, 4, 0, 0, 0],
     );
     round_trips(
-        Clipboard::Copied(held(u64::MAX, u64::MAX)),
+        Clipboard::Notice(CopyNotice::Copied(held(u64::MAX, u64::MAX))),
         &[&[1][..], &[0xff; 16]].concat(),
     );
     round_trips(
-        Clipboard::Held(held(2, 3)),
+        Clipboard::Notice(CopyNotice::Held(held(2, 3))),
         &[5, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3],
     );
     round_trips(
-        Clipboard::Held(held(u64::MAX, u64::MAX)),
+        Clipboard::Notice(CopyNotice::Held(held(u64::MAX, u64::MAX))),
         &[&[5][..], &[0xff; 16]].concat(),
     );
     round_trips(
-        Clipboard::TooLarge(NonZeroU64::new(1_048_576).unwrap()),
+        Clipboard::Notice(CopyNotice::TooLarge(NonZeroU64::new(1_048_576).unwrap())),
         &[2, 0, 0, 0, 0, 0, 0x10, 0, 0],
     );
     round_trips(
-        Clipboard::TooLarge(NonZeroU64::MAX),
+        Clipboard::Notice(CopyNotice::TooLarge(NonZeroU64::MAX)),
         &[&[2][..], &[0xff; 8]].concat(),
     );
 }
