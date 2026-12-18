@@ -27,6 +27,7 @@ impl Monitor {
             self.report(&id, event, now, consumer);
             self.supervisor.processed(&id, bytes);
         }
+        self.copy_ended(clock.now());
         self.initialise(clock.now(), consumer);
     }
 
@@ -158,6 +159,7 @@ impl Monitor {
         match event {
             ClientEvent::Presentation(presentation) => {
                 self.saved(id, &presentation);
+                self.pulled(id, &presentation);
                 self.present(id, presentation, consumer);
             }
             ClientEvent::Removed => self.dismiss(id),
@@ -214,6 +216,7 @@ impl Monitor {
         let opened = matches!(event, ClientEvent::Opened { .. });
         if opened {
             self.annotated(id, Annotating::Selected(false));
+            self.clipboard.opened(id);
         }
         opened
     }
@@ -226,6 +229,7 @@ impl Monitor {
         let held = matches!(self.control(id), Control::Restoring | Control::Controlling);
         if matches!(event, ClientEvent::Ended) {
             self.reacquire.lost(id, selected, held);
+            self.clipboard.lost(id);
             for saved in self.annotations.lost(id) {
                 self.events.push(Event::Annotations(id.clone(), saved));
             }

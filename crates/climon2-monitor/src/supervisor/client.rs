@@ -3,6 +3,7 @@
 //! releases it at once; this is its reader.
 use crate::{
     annotations::{Annotating, Annotations, Color, Name, Note},
+    clipboard::Heard,
     registry::{Answer, ClientEvent, Final, Outcome, Recovery, Report, State, Status, Verdict},
     terminal::{Authority, Presentation, Revocation},
 };
@@ -77,7 +78,7 @@ const READERS: [(u32, Reader); 14] = [
     (native::DIAGNOSTIC, diagnostic),
     (native::CLIPBOARD, |_, record| {
         let clipboard = unsafe { &record.data.clipboard };
-        crate::clipboard::Copy::of(clipboard)
+        Heard::of(clipboard)
             .map(ClientEvent::Copy)
             .into_iter()
             .collect()
@@ -198,7 +199,16 @@ fn response(response: &native::Response) -> Vec<ClientEvent> {
     if response.request_id == OPEN_ID {
         return opened(response);
     }
-    vec![ClientEvent::Answer(response.request_id, answer(response))]
+    let answer = ClientEvent::Answer(response.request_id, answer(response));
+    pulled(response).into_iter().chain([answer]).collect()
+}
+
+/// What an accepted Pull clipboard's result says of the session's copy
+/// (ADR 0023), which its request's answer follows.
+fn pulled(response: &native::Response) -> Option<ClientEvent> {
+    let pulled = (response.outcome, response.result_tag) == (native::OK, native::CLIPBOARD_RESULT);
+    // SAFETY: the result tag names the active member.
+    pulled.then(|| ClientEvent::Copy(Heard::pulled(unsafe { &response.result.copy })))
 }
 
 /// An answer: accepted, refused without effect, or failed or

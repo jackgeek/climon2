@@ -26,6 +26,7 @@ pub(crate) fn request(
             })
         }
         Asked::Annotate(change) => Arguments::SetAnnotations(set_annotations(change)),
+        Asked::PullClipboard => Arguments::PullClipboard,
         held => authorized(held),
     };
     Request { id, arguments }

@@ -579,7 +579,7 @@ pub fn no_error() -> client::Error {
 }
 
 /// An accepted request's Response with `answer`.
-fn accepted(request: &client::Request, answer: Answer) -> Data {
+pub fn accepted(request: &client::Request, answer: Answer) -> Data {
     Data::Response(Response {
         request_id: request.id,
         outcome: native::OK,
@@ -703,6 +703,8 @@ fn played(request: &client::Request, generation: u64) -> Vec<Data> {
         )],
         Arguments::Leave(_) | Arguments::Break(_) => vec![accepted(request, Answer::None)],
         Arguments::SetAnnotations(_) => vec![accepted(request, Answer::Annotations(1))],
+        // A test answers each pull itself, as its case needs.
+        Arguments::PullClipboard => Vec::new(),
     }
 }
 
