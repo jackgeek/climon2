@@ -1,0 +1,28 @@
+alacritty  direct           65536  clipboard: whole copy                     tmux buffer: -
+alacritty  direct          449536  clipboard: whole copy                     tmux buffer: -
+alacritty  direct          786432  clipboard: whole copy                     tmux buffer: -
+alacritty  direct         1048576  clipboard: whole copy                     tmux buffer: -
+alacritty  tmux-default     65536  clipboard: whole copy                     tmux buffer: 65536 same
+alacritty  tmux-default    449536  clipboard: whole copy                     tmux buffer: 449536 same
+alacritty  tmux-default    786432  clipboard: NOTHING (clipboard unchanged)  tmux buffer: no buffer
+alacritty  tmux-default   1048576  clipboard: NOTHING (clipboard unchanged)  tmux buffer: no buffer
+alacritty  tmux-raised      65536  clipboard: whole copy                     tmux buffer: 65536 same
+alacritty  tmux-raised     449536  clipboard: whole copy                     tmux buffer: 449536 same
+alacritty  tmux-raised     786432  clipboard: whole copy                     tmux buffer: 786432 same
+alacritty  tmux-raised    1048576  clipboard: whole copy                     tmux buffer: 1048576 same
+xterm      direct           65536  clipboard: whole copy                     tmux buffer: -
+xterm      direct          449536  clipboard: whole copy                     tmux buffer: -
+xterm      direct          786432  clipboard: NOTHING (clipboard unchanged)  tmux buffer: -
+xterm      direct         1048576  clipboard: NOTHING (clipboard unchanged)  tmux buffer: -
+xterm      tmux-default     65536  clipboard: whole copy                     tmux buffer: 65536 same
+xterm      tmux-default    449536  clipboard: whole copy                     tmux buffer: 449536 same
+xterm      tmux-default    786432  clipboard: NOTHING (clipboard unchanged)  tmux buffer: no buffer
+xterm      tmux-default   1048576  clipboard: NOTHING (clipboard unchanged)  tmux buffer: no buffer
+xterm      tmux-raised      65536  clipboard: whole copy                     tmux buffer: 65536 same
+xterm      tmux-raised     449536  clipboard: whole copy                     tmux buffer: 449536 same
+xterm      tmux-raised     786432  clipboard: NOTHING (clipboard unchanged)  tmux buffer: 786432 same
+xterm      tmux-raised    1048576  clipboard: NOTHING (clipboard unchanged)  tmux buffer: 1048576 same
+xterm      direct          449994  clipboard: whole copy                     tmux buffer: -
+xterm      direct          449995  clipboard: NOTHING (clipboard unchanged)  tmux buffer: -
+alacritty  tmux-default    786426  clipboard: whole copy                     tmux buffer: 786426 same
+alacritty  tmux-default    786427  clipboard: NOTHING (clipboard unchanged)  tmux buffer: no buffer

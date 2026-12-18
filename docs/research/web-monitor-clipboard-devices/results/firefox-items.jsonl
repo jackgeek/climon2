@@ -1,0 +1,20 @@
+{"engine":"firefox","version":"162.0.1"}
+{"engine":"firefox","form":"item-blob","delay":6,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":6004,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-blob","delay":6,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":6005,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-blob","delay":6,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":6015,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-blob","delay":6,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":6018,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-blob","delay":30,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":30004,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-blob","delay":30,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":30004,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-blob","delay":30,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":30029,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-blob","delay":30,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":30047,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-string","delay":6,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":6004,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-string","delay":6,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":6004,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-string","delay":6,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":6017,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-string","delay":6,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":6011,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-string","delay":30,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":30028,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-string","delay":30,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":30013,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-string","delay":30,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":30034,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-string","delay":30,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":30030,"clipboard":"whole text"}
+{"engine":"firefox","form":"item-reject","delay":3,"activeAtStart":true,"ok":false,"name":"DataError","message":"Data provided to an operation does not meet requirements","ms":3001,"clipboard":"unchanged"}
+{"engine":"firefox","form":"item-blob","delay":"never","phase":"after 300 s","pending":true,"waitedMs":300000,"clipboard":"unchanged"}
+{"engine":"firefox","form":"item-blob","delay":"never","phase":"second write made","second":{"activeAtStart":true,"ok":true,"ms":1004},"firstNow":{"activeAtStart":true,"ok":false,"name":"NotAllowedError","message":"Clipboard write is not allowed.","ms":300056},"clipboard":"whole text"}

@@ -1,0 +1,40 @@
+{"engine":"webkit","version":"27.2"}
+{"engine":"webkit","form":"item-blob","delay":1,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":1004,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":1,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":1002,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":1,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":1012,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":1,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":1014,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":6,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":6004,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":6,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":6003,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":6,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":6013,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":6,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":6013,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":30,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":30004,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":30,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":30003,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":30,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":30014,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-blob","delay":30,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":30019,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":1,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":1004,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":1,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":1003,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":1,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":1011,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":1,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":1015,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":6,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":6005,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":6,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":6003,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":6,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":6011,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":6,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":6010,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":30,"size":1024,"gesture":"click","activeAtStart":true,"ok":true,"ms":30001,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":30,"size":1024,"gesture":"key","activeAtStart":true,"ok":true,"ms":30002,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":30,"size":1048576,"gesture":"click","activeAtStart":true,"ok":true,"ms":30013,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-string","delay":30,"size":1048576,"gesture":"key","activeAtStart":true,"ok":true,"ms":30010,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":1,"size":1024,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":1003,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":1,"size":1024,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":1002,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":1,"size":1048576,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":1008,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":1,"size":1048576,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":1011,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":6,"size":1024,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":6002,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":6,"size":1024,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":6003,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":6,"size":1048576,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":6008,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":6,"size":1048576,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":6009,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":30,"size":1024,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":30003,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":30,"size":1024,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":30003,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":30,"size":1048576,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":30011,"clipboard":"whole text"}
+{"engine":"webkit","form":"writeText-late","delay":30,"size":1048576,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":30012,"clipboard":"whole text"}
+{"engine":"webkit","form":"item-reject","delay":3,"activeAtStart":true,"ok":false,"name":"NotAllowedError","message":"The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission.","ms":3001,"clipboard":"unchanged"}
+{"engine":"webkit","form":"item-blob","delay":"never","phase":"after 300 s","pending":true,"waitedMs":300000,"clipboard":"unchanged"}
+{"engine":"webkit","form":"item-blob","delay":"never","phase":"second write made","second":{"activeAtStart":true,"ok":true,"ms":1004},"firstNow":{"activeAtStart":true,"ok":false,"name":"NotAllowedError","message":"The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission.","ms":300236},"clipboard":"whole text"}

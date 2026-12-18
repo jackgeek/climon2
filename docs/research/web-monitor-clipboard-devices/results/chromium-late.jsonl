@@ -1,0 +1,17 @@
+{"engine":"chromium","version":"161.0.8219.4"}
+{"engine":"chromium","form":"writeText-late","delay":1,"size":1024,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":1005,"clipboard":"whole text"}
+{"engine":"chromium","form":"writeText-late","delay":1,"size":1024,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":1003,"clipboard":"whole text"}
+{"engine":"chromium","form":"writeText-late","delay":1,"size":1048576,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":1010,"clipboard":"whole text"}
+{"engine":"chromium","form":"writeText-late","delay":1,"size":1048576,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":1009,"clipboard":"whole text"}
+{"engine":"chromium","form":"writeText-late","delay":4,"size":1024,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":4003,"clipboard":"whole text"}
+{"engine":"chromium","form":"writeText-late","delay":4,"size":1024,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":4005,"clipboard":"whole text"}
+{"engine":"chromium","form":"writeText-late","delay":4,"size":1048576,"gesture":"click","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":4012,"clipboard":"whole text"}
+{"engine":"chromium","form":"writeText-late","delay":4,"size":1048576,"gesture":"key","activeAtStart":true,"activeAtWrite":true,"ok":true,"ms":4014,"clipboard":"whole text"}
+{"engine":"chromium","form":"writeText-late","delay":6,"size":1024,"gesture":"click","pending":true,"waitedMs":18000,"clipboard":"unchanged"}
+{"engine":"chromium","form":"writeText-late","delay":6,"size":1024,"gesture":"key","pending":true,"waitedMs":18000,"clipboard":"unchanged"}
+{"engine":"chromium","form":"writeText-late","delay":6,"size":1048576,"gesture":"click","pending":true,"waitedMs":18000,"clipboard":"unchanged"}
+{"engine":"chromium","form":"writeText-late","delay":6,"size":1048576,"gesture":"key","pending":true,"waitedMs":18000,"clipboard":"unchanged"}
+{"engine":"chromium","form":"writeText-late","delay":30,"size":1024,"gesture":"click","pending":true,"waitedMs":42000,"clipboard":"unchanged"}
+{"engine":"chromium","form":"writeText-late","delay":30,"size":1024,"gesture":"key","pending":true,"waitedMs":42000,"clipboard":"unchanged"}
+{"engine":"chromium","form":"writeText-late","delay":30,"size":1048576,"gesture":"click","pending":true,"waitedMs":42000,"clipboard":"unchanged"}
+{"engine":"chromium","form":"writeText-late","delay":30,"size":1048576,"gesture":"key","pending":true,"waitedMs":42000,"clipboard":"unchanged"}

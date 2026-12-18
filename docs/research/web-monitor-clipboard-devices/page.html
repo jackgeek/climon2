@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>clipboard trial</title>
+<button id="go" style="font-size:40px;padding:40px">Copy</button><pre id="out"></pre>
+<script>
+window.result = null; window.second = null; window.plan = null;
+function text(size, delay) { return fetch(`/text?size=${size}&delay=${delay}`).then(r => r.text()); }
+async function attempt(p) {
+  const t0 = performance.now();
+  const act = () => (navigator.userActivation ? navigator.userActivation.isActive : null);
+  const r = { activeAtStart: act() };
+  try {
+    if (p.form === 'item-blob')
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text(p.size, p.delay).then(t => new Blob([t], { type: 'text/plain' })) })]);
+    else if (p.form === 'item-string')
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text(p.size, p.delay) })]);
+    else if (p.form === 'item-reject')
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Promise((_, no) => setTimeout(() => no(new Error('page gave up')), p.delay * 1000)) })]);
+    else if (p.form === 'writeText-late') { const t = await text(p.size, p.delay); r.activeAtWrite = act(); await navigator.clipboard.writeText(t); }
+    r.ok = true;
+  } catch (e) { r.ok = false; r.name = e && e.name; r.message = e && e.message; }
+  r.ms = Math.round(performance.now() - t0);
+  return r;
+}
+function fire() { const p = window.plan; if (!p) return; window.plan = null; attempt(p).then(r => { if (p.slot === 'second') window.second = r; else window.result = r; }); }
+document.getElementById('go').addEventListener('click', fire);
+document.addEventListener('keydown', e => { if (e.key === 'c') fire(); });
+</script>
