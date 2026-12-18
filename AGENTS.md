@@ -1,5 +1,12 @@
 Invoke the `ub-mode` skill whenever developing or making implementation plans.
 Features are incomplete if they are not tested by automated testing.
+Every feature is operable by keyboard alone.
+The web monitor and the TUI monitor have feature parity: whatever one can do,
+the other can do.
+Tests use no real timers. In Rust or in the browser, time passes on a clock
+the test moves. A test may be slow but must never fail for being slow: gates
+run tests on loaded machines, where a test can get little CPU for seconds at
+a time.
 
 ## Development workflow
 
@@ -14,11 +21,9 @@ Features are incomplete if they are not tested by automated testing.
   already in a file over it, split the file along its natural seams in the same
   pull request when that's practical, or in a follow-up. Large files make the
   mutation gate slower and are harder to review.
-- Tests use no real timers. A test may be slow but must never fail for being
-  slow: gates run tests on loaded machines, where a test can get little CPU
-  for seconds at a time.
-  - Time passes on a clock the test moves: a hook clock, or one standing
-    still. A bound the spec states is asserted on such a clock.
+- How tests keep to "no real timers":
+  - The clock the test moves is a hook clock, or one standing still. A bound
+    the spec states is asserted on such a clock.
   - The only real timer is the give-up limit in a `give_up.rs`: minutes long,
     it only ends a hung test. Wait for an effect (a signal, a channel, a
     polled condition) with its `wait_for`;
@@ -32,8 +37,12 @@ Features are incomplete if they are not tested by automated testing.
     test hook into a `Duration`, and names no variable `*_MS`, `*_SECS` or
     `*_TIMEOUT`. A test that needs a period to pass moves the clock.
   - `cargo test -p xtask --test test_timing` checks these rules on the source
-    of every test and of shipped code; `xtask/tests/test_timing.rs` states
-    what it reads.
+    of every Rust test and of shipped code; `xtask/tests/test_timing.rs`
+    states what it reads.
+  - A browser test moves the page's time with the test framework's fake
+    timers (Playwright's `page.clock`) and waits for an effect, with
+    timeouts that are give-up limits, minutes long. The xtask check does not
+    read browser tests, so review holds them to this.
 
 - Claim every ADR number and acceptance scenario ID (such as `CFG-02`) before you
   write it: `main` does not show what other sessions' open branches hold. The
