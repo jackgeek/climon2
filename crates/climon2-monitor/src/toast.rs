@@ -418,7 +418,7 @@ pub fn text(elapsed: Duration, schedule: &Schedule) -> Text {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn id(suffix: u8) -> SessionAt {
@@ -428,7 +428,7 @@ mod tests {
 
     /// An arbitrary instant the tests' clock starts from: they move it on
     /// with durations and never wait for real time to pass.
-    fn epoch() -> Instant {
+    pub(crate) fn epoch() -> Instant {
         Instant::now()
     }
 

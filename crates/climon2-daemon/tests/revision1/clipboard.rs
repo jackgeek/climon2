@@ -16,6 +16,7 @@ use climon2_core::wire::{
     Clipboard, CopyChunk, CopyNotice, HeldCopy, Outcome, PullClipboard, Response, ServerMessage,
     Success,
 };
+use climon2_test_term::give_up;
 use std::{num::NonZeroU64, os::unix::net::UnixStream};
 
 /// A session whose daemon holds a copy of up to `kib` units of 1,024 bytes.
@@ -130,7 +131,7 @@ fn each_copy_is_announced_to_every_subscribed_connection_in_order() {
 
     let largest = vec![b'x'; 1024];
     let held_past = encoded(&[b'x'; 1025]);
-    let unheld = "A".repeat(100_000);
+    let unheld = "A".repeat(8_000);
     let mut unheld_invalid = unheld.clone();
     unheld_invalid.push('!');
     let writes = [
@@ -238,9 +239,9 @@ fn any_subscribed_connection_pulls_the_held_copy() {
 fn a_connection_that_opens_later_learns_of_the_held_copy_and_pulls_it() {
     let session = Session::start("script");
     let (mut early, _) = monitor(&session, &["clipboard-v1"]);
-    let copy: Vec<u8> = (0..150_000_u32).map(|at| (at % 251) as u8).collect();
+    let copy = crate::patterned(150_000);
     crate::script(&session, &format!("print {}", write(b"first")));
-    crate::script(&session, &format!("print {}", write(&copy)));
+    crate::script(&session, "copy 150000");
     assert_eq!(message(&mut early), copied(1, 5));
     assert_eq!(message(&mut early), copied(2, 150_000));
 
@@ -301,20 +302,33 @@ fn a_pull_carries_one_snapshot_and_a_connection_has_one_pull_in_flight() {
     end(session);
 }
 
+/// Has the fixture of `session` follow `command`, and waits until it has,
+/// for as long as a hung test is given.
+fn followed(session: &Session, command: &str) {
+    let issued = crate::issue(session, command);
+    let acks = session.directory.path().join("acks");
+    give_up::wait_for("the fixture to follow its script", || {
+        let followed = std::fs::read_to_string(&acks).unwrap_or_default();
+        (followed.lines().count() == issued).then_some(())
+    });
+}
+
 /// ADR 0023 (Contract, the limit): a session started with a larger limit
-/// holds a copy larger than the daemon queues at once, here 1,500,000 bytes
+/// holds a copy larger than the daemon queues at once, here 1,200,000 bytes
 /// under a limit of 2,048 units of 1,024 bytes, and a pull delivers all of
 /// it in order, in chunks of at most 65,535 bytes, while the reader takes
-/// it.
+/// it. The fixture makes the copy itself, and the test waits for it as it
+/// waits for a hung test, so the megabytes that cross the PTY are held to
+/// no period a slow machine could miss.
 #[test]
 fn a_copy_larger_than_the_daemon_queues_at_once_is_pulled_whole() {
     let session = limited("2048");
     let (mut passive, _) = monitor(&session, &["clipboard-v1"]);
-    let copy: Vec<u8> = (0..1_500_000_u32).map(|at| (at % 253) as u8).collect();
-    crate::script(&session, &format!("print {}", write(&copy)));
-    assert_eq!(message(&mut passive), copied(1, 1_500_000));
-    let bytes = pull_bytes(&mut passive, 2, held(1, 1_500_000));
-    assert!(bytes == copy, "the pulled bytes differ from the copy");
+    followed(&session, "copy 1200000");
+    assert_eq!(message(&mut passive), copied(1, 1_200_000));
+    let bytes = pull_bytes(&mut passive, 2, held(1, 1_200_000));
+    let whole = bytes == crate::patterned(1_200_000);
+    assert!(whole, "the pulled bytes differ from the copy");
     super::leave(&mut passive, 3);
     end(session);
 }

@@ -113,7 +113,6 @@ crates/climon2-monitor-tui/src/screen/frame.rs real-time 1
 crates/climon2-monitor-tui/src/screen/mod.rs real-time 1
 crates/climon2-monitor/src/attention.rs real-time 1
 crates/climon2-monitor/src/cadence.rs real-time 2
-crates/climon2-monitor/src/clipboard.rs real-time 1
 crates/climon2-monitor/src/down.rs real-time 1
 crates/climon2-monitor/src/hooks.rs real-time 8
 crates/climon2-monitor/src/initial.rs real-time 5

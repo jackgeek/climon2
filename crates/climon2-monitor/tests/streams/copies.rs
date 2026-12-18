@@ -14,6 +14,162 @@ const LOST: &str = "The copy did not arrive";
 const OVERRAN: &str = "Copy too large: more arrived than its size";
 const FETCHING: &str = "Fetching the copy…";
 
+/// A monitor that remembers one relay, with the clock its rounds and its
+/// links run on. The clock stands still until a test moves it, so no
+/// toast, notice or redial waits for, or ends with, time that really
+/// passed.
+struct Stepped {
+    /// The monitor's home, which must outlive it.
+    _directory: tempfile::TempDir,
+    root: std::path::PathBuf,
+    monitor: Monitor,
+    clock: Manual,
+    relay: TestRelay,
+    /// The monitor's key for the relay.
+    own: climon2_link::PublicKey,
+}
+
+/// A [`Stepped`] monitor configured with `config`, logging what `filter`
+/// lets through, and its relay's link, which plays a client of session 1.
+fn stepped(config: &str, filter: &str) -> (Stepped, Served) {
+    let (directory, root) = home();
+    let relay = TestRelay::answering(Streams::PLAY);
+    let (stored, own) = record(&relay, "buildbox");
+    remember(&root, &[stored]);
+    let served = relay.serve(own.public());
+    let clock = Manual::new();
+    let monitor = started_logging(&root, config, std::sync::Arc::new(clock.clone()), filter);
+    served.say(session(1, "vim"));
+    let stepped = Stepped {
+        _directory: directory,
+        root,
+        monitor,
+        clock,
+        relay,
+        own: own.public(),
+    };
+    (stepped, served)
+}
+
+/// [`stepped`], configured as the suite's monitors are.
+fn playing_stepped() -> (Stepped, Served) {
+    stepped(CONFIG, "info")
+}
+
+impl Stepped {
+    /// Now, on the clock the test moves.
+    fn now(&self) -> Instant {
+        climon2_monitor::Clock::now(&self.clock)
+    }
+
+    /// One round of a consumer: a step, then a painted frame.
+    fn round(&mut self) -> Vec<Event> {
+        let mut events = self.monitor.step(&self.clock, &Fake);
+        self.monitor.frame(self.now(), &Fake);
+        events.extend(self.monitor.painted(&Fake));
+        events
+    }
+
+    /// Runs rounds until `done` holds of the monitor, gathering their
+    /// events.
+    fn until(&mut self, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
+        let mut events = Vec::new();
+        wait_for("the monitor's state", || {
+            events.extend(self.round());
+            done(&self.monitor).then_some(())
+        });
+        events
+    }
+
+    /// The copy command, now.
+    fn copy(&mut self) -> Vec<Event> {
+        let now = self.now();
+        self.monitor.act(Action::Choose(Choice::Copy), now, &Fake)
+    }
+
+    /// The notice shown now.
+    fn notice(&self) -> Option<&str> {
+        self.monitor.notice(self.now())
+    }
+
+    /// Runs rounds until `served` has heard `count` Pull clipboard
+    /// requests, then answers the last: it holds `named`, a copy's number
+    /// and size, or no copy.
+    fn answer(&mut self, served: &Served, count: usize, named: Option<(u64, u64)>) {
+        let asked = wait_for("each run's Pull clipboard", || {
+            self.round();
+            Some(pulls(served)).filter(|asked| asked.len() >= count)
+        });
+        assert_eq!(asked.len(), count, "one request for each run");
+        let (number, size) = named.unwrap_or_default();
+        let result = client::CopyResult {
+            held: u8::from(named.is_some()),
+            number,
+            size,
+        };
+        let data = accepted(&asked[count - 1], client::Answer::Clipboard(result));
+        event(served, data);
+    }
+
+    /// Runs rounds until the copy command says how it ended, and returns
+    /// the events until then.
+    fn said(&mut self, notice: &str) -> Vec<Event> {
+        let now = self.now();
+        self.until(|monitor| monitor.notice(now) == Some(notice))
+    }
+
+    /// Runs rounds until the monitor hands over a copy, which it returns.
+    fn written(&mut self) -> Box<[u8]> {
+        wait_for("the copy", || {
+            self.round().into_iter().find_map(|event| match event {
+                Event::Clipboard(bytes) => Some(bytes),
+                _ => None,
+            })
+        })
+    }
+
+    /// The shown toast's label and hint, once there is one.
+    fn toasted(&mut self) -> (String, Option<String>) {
+        let mut events = self.until(|monitor| monitor.toasts().shown().is_some());
+        events.extend(self.round());
+        assert_eq!(copies(&events), 0);
+        let shown = self.monitor.toasts().shown().unwrap();
+        (shown.label.clone(), shown.detail.clone())
+    }
+
+    /// Runs rounds until the monitor has heard every record sent to it so
+    /// far, gathering their events. A link keeps its records in order, so
+    /// once the title sent here shows, everything sent before it was
+    /// heard.
+    fn heard_all(&mut self, served: &Served, title: &str) -> Vec<Event> {
+        let state = native::VALUE;
+        let value = title.as_bytes().to_vec();
+        event(served, client::Data::Title(client::Title { state, value }));
+        self.until(|monitor| monitor.rows()[0].label == title)
+    }
+
+    /// What every toast queued says, in turn, and the events of showing
+    /// them. Each is dismissed as soon as it shows, so the next one
+    /// begins: the clock stands still throughout.
+    fn all_toasts(&mut self) -> (Vec<String>, Vec<Event>) {
+        let now = self.now();
+        let (mut said, mut events) = (Vec::new(), Vec::new());
+        while let Some(toast) = self.monitor.toasts().shown() {
+            said.push(format!("{} {:?}", toast.label, toast.detail));
+            assert!(said.len() < 5, "more than a queue holds: {said:?}");
+            let dismiss = Action::Look(Look::Toast(Toasting::Dismiss));
+            events.extend(self.monitor.act(dismiss, now, &Fake));
+            self.monitor.frame(now, &Fake);
+        }
+        (said, events)
+    }
+
+    /// Shuts the monitor down and gives its verdict.
+    fn leave(&mut self) -> Verdict {
+        leave(&mut self.monitor)
+    }
+}
+
 /// A Clipboard event of `kind` for the stream 1 of `served`, in
 /// `generation`.
 fn copying(served: &Served, generation: u64, kind: u32, named: (u64, u64), bytes: &[u8]) {
@@ -40,16 +196,6 @@ fn bytes(served: &Served, chunks: &[&[u8]]) {
     copying(served, 1, native::COPY_END, (0, 0), b"");
 }
 
-/// Now, on the clock the monitor is stepped by.
-fn current() -> Instant {
-    climon2_monitor::Clock::now(&Clock)
-}
-
-/// The copy command, at `now`.
-fn copy(monitor: &mut Monitor, now: Instant) -> Vec<Event> {
-    monitor.act(Action::Choose(Choice::Copy), now, &Fake)
-}
-
 /// The Pull clipboard requests `served` heard.
 fn pulls(served: &Served) -> Vec<client::Request> {
     let pull = |request: &client::Request| request.arguments == client::Arguments::PullClipboard;
@@ -58,79 +204,10 @@ fn pulls(served: &Served) -> Vec<client::Request> {
     requests
 }
 
-/// Runs rounds until `served` has heard `count` Pull clipboard requests,
-/// then answers the last: it holds `named`, a copy's number and size, or
-/// no copy.
-fn answer(served: &Served, monitor: &mut Monitor, count: usize, named: Option<(u64, u64)>) {
-    let asked = wait_for("each run's Pull clipboard", || {
-        round(monitor);
-        Some(pulls(served)).filter(|asked| asked.len() >= count)
-    });
-    assert_eq!(asked.len(), count, "one request for each run");
-    let (number, size) = named.unwrap_or_default();
-    let result = client::CopyResult {
-        held: u8::from(named.is_some()),
-        number,
-        size,
-    };
-    let data = accepted(&asked[count - 1], client::Answer::Clipboard(result));
-    event(served, data);
-}
-
-/// Runs rounds until `monitor`'s copy command says how it ended, and
-/// returns the events until then.
-fn said(monitor: &mut Monitor, notice: &str) -> Vec<Event> {
-    until(monitor, |monitor| monitor.notice(current()) == Some(notice))
-}
-
-/// Runs rounds until `monitor` hands over a copy, which it returns.
-fn written(monitor: &mut Monitor) -> Box<[u8]> {
-    wait_for("the copy", || {
-        round(monitor).into_iter().find_map(|event| match event {
-            Event::Clipboard(bytes) => Some(bytes),
-            _ => None,
-        })
-    })
-}
-
-/// The shown toast's label and hint, once there is one.
-fn toasted(monitor: &mut Monitor) -> (String, Option<String>) {
-    let mut events = until(monitor, |monitor| monitor.toasts().shown().is_some());
-    events.extend(round(monitor));
-    assert_eq!(copies(&events), 0);
-    let shown = monitor.toasts().shown().unwrap();
-    (shown.label.clone(), shown.detail.clone())
-}
-
 /// How many of `events` hand over a copy.
 fn copies(events: &[Event]) -> usize {
     let copy = |event: &&Event| matches!(event, Event::Clipboard(_));
     events.iter().filter(copy).count()
-}
-
-/// Runs rounds until `monitor` has heard every record sent to it so far,
-/// gathering their events. A link keeps its records in order, so once the
-/// title sent here shows, everything sent before it was heard.
-fn heard_all(served: &Served, monitor: &mut Monitor, title: &str) -> Vec<Event> {
-    let state = native::VALUE;
-    let value = title.as_bytes().to_vec();
-    event(served, client::Data::Title(client::Title { state, value }));
-    until(monitor, |monitor| monitor.rows()[0].label == title)
-}
-
-/// What every toast queued in `monitor` says, in turn, and the events of
-/// showing them. Each is dismissed at `now`, a time before it began, so it
-/// goes at once and the next one begins: no real time passes.
-fn all_toasts(monitor: &mut Monitor, now: Instant) -> (Vec<String>, Vec<Event>) {
-    let (mut said, mut events) = (Vec::new(), Vec::new());
-    while let Some(toast) = monitor.toasts().shown() {
-        said.push(format!("{} {:?}", toast.label, toast.detail));
-        assert!(said.len() < 5, "more than a queue holds: {said:?}");
-        let dismiss = Action::Look(Look::Toast(Toasting::Dismiss));
-        events.extend(monitor.act(dismiss, now, &Fake));
-        monitor.frame(now, &Fake);
-    }
-    (said, events)
 }
 
 /// STR-07 (C11, ADR 0023): a copy made in a remote session is announced
@@ -139,41 +216,36 @@ fn all_toasts(monitor: &mut Monitor, now: Instant) -> (Vec<String>, Vec<Event>) 
 /// the relay and nothing is sent to the user's clipboard until the copy
 /// command, which asks for the copy as an ordinary request and hands over
 /// exactly the bytes that arrive, once they are all there. Every run asks
-/// again: the monitor keeps no copy. While a pull is still arriving after
-/// a second, the notice says so.
+/// again: the monitor keeps no copy. While a pull is still arriving a
+/// second after its run, and not a millisecond sooner, the notice says so.
 #[test]
 fn str_07_a_remote_copy_is_announced_and_pulled_by_the_copy_command() {
-    let Playing {
-        _directory,
-        mut monitor,
-        served,
-        ..
-    } = playing();
-    until(&mut monitor, taking);
+    let (mut hub, served) = playing_stepped();
+    hub.until(taking);
     made(&served, 1, 5);
-    let (shown, hint) = toasted(&mut monitor);
+    let (shown, hint) = hub.toasted();
     assert_eq!(shown, "remote-title on buildbox: copied 5 B");
     assert_eq!(hint, None, "the copy key is the consumer's to name");
     assert_eq!(pulls(&served), [], "nothing is pulled ahead of the command");
 
-    let now = current();
-    assert_eq!(copy(&mut monitor, now), [], "the copy is not here yet");
-    assert_eq!(monitor.notice(now), None);
-    let almost = now + Duration::from_millis(999);
-    assert_eq!(monitor.notice(almost), None);
-    assert_eq!(monitor.notice(now + Duration::from_secs(1)), Some(FETCHING));
-    answer(&served, &mut monitor, 1, Some((1, 5)));
+    assert_eq!(hub.copy(), [], "the copy is not here yet");
+    assert_eq!(hub.notice(), None);
+    hub.clock.advance(Duration::from_millis(999));
+    assert_eq!(hub.notice(), None);
+    hub.clock.advance(Duration::from_millis(1));
+    assert_eq!(hub.notice(), Some(FETCHING));
+    hub.answer(&served, 1, Some((1, 5)));
     bytes(&served, &[b"He", b"llo"]);
-    assert_eq!(&*written(&mut monitor), b"Hello");
-    assert_eq!(monitor.notice(now + Duration::from_secs(1)), None);
+    assert_eq!(&*hub.written(), b"Hello");
+    assert_eq!(hub.notice(), None);
 
     made(&served, 2, 3);
-    heard_all(&served, &mut monitor, "sent after copy 2");
-    assert_eq!(copy(&mut monitor, current()), []);
-    answer(&served, &mut monitor, 2, Some((2, 3)));
+    hub.heard_all(&served, "sent after copy 2");
+    assert_eq!(hub.copy(), []);
+    hub.answer(&served, 2, Some((2, 3)));
     bytes(&served, &[&[0, 255, 7]]);
-    assert_eq!(&*written(&mut monitor), [0, 255, 7]);
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    assert_eq!(&*hub.written(), [0, 255, 7]);
+    assert_eq!(hub.leave(), Verdict::Clean);
 }
 
 /// STR-07 (ADR 0023): the monitor knows from a session's notices whether
@@ -182,29 +254,22 @@ fn str_07_a_remote_copy_is_announced_and_pulled_by_the_copy_command() {
 /// copy is believed.
 #[test]
 fn str_07_a_session_with_no_copy_is_answered_without_asking() {
-    let Playing {
-        _directory,
-        mut monitor,
-        served,
-        ..
-    } = playing();
-    until(&mut monitor, taking);
-    let now = current();
-    assert_eq!(copy(&mut monitor, now), []);
-    assert_eq!(monitor.notice(now), Some(NO_COPY));
+    let (mut hub, served) = playing_stepped();
+    hub.until(taking);
+    assert_eq!(hub.copy(), []);
+    assert_eq!(hub.notice(), Some(NO_COPY));
     made(&served, 1, 5);
-    toasted(&mut monitor);
+    hub.toasted();
     assert_eq!(pulls(&served), []);
 
-    assert_eq!(copy(&mut monitor, current()), []);
-    answer(&served, &mut monitor, 1, None);
-    assert_eq!(copies(&said(&mut monitor, NO_COPY)), 0);
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    assert_eq!(hub.copy(), []);
+    hub.answer(&served, 1, None);
+    assert_eq!(copies(&hub.said(NO_COPY)), 0);
+    assert_eq!(hub.leave(), Verdict::Clean);
 }
 
 /// The hub monitor's limit, set to 1 KiB.
-const ONE_KIB: &str = "monitor.limits.retry.initial_ms = 200
-monitor.limits.payload.clipboard_kib = 1";
+const ONE_KIB: &str = "monitor.limits.payload.clipboard_kib = 1";
 
 /// STR-07 (ADR 0023): a session may hold a copy larger than this monitor
 /// accepts. Its notice states the size, so the toast and the copy command
@@ -213,32 +278,26 @@ monitor.limits.payload.clipboard_kib = 1";
 /// exactly the limit is pulled.
 #[test]
 fn str_07_a_copy_larger_than_the_hub_monitors_limit_is_refused_without_asking() {
-    let Playing {
-        _directory,
-        mut monitor,
-        served,
-        ..
-    } = playing_with(|_| {}, ONE_KIB);
-    until(&mut monitor, taking);
+    let (mut hub, served) = stepped(ONE_KIB, "info");
+    hub.until(taking);
     made(&served, 1, 1025);
-    let (shown, _) = toasted(&mut monitor);
+    let (shown, _) = hub.toasted();
     let toast = "remote-title on buildbox: copy too large for this monitor (1.1 KiB, limit 1 KiB)";
     assert_eq!(shown, toast);
-    let now = current();
-    assert_eq!(copy(&mut monitor, now), []);
+    assert_eq!(hub.copy(), []);
     let notice = "Copy too large for this monitor (1.1 KiB, limit 1 KiB)";
-    assert_eq!(monitor.notice(now), Some(notice));
-    heard_all(&served, &mut monitor, "sent after the run");
+    assert_eq!(hub.notice(), Some(notice));
+    hub.heard_all(&served, "sent after the run");
     assert_eq!(pulls(&served), []);
 
     made(&served, 2, 1024);
-    heard_all(&served, &mut monitor, "sent after copy 2");
-    assert_eq!(copy(&mut monitor, current()), []);
-    answer(&served, &mut monitor, 1, Some((2, 1024)));
+    hub.heard_all(&served, "sent after copy 2");
+    assert_eq!(hub.copy(), []);
+    hub.answer(&served, 1, Some((2, 1024)));
     let whole = [b'x'; 1024];
     bytes(&served, &[&whole[..1000], &whole[1000..]]);
-    assert_eq!(&*written(&mut monitor), whole);
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    assert_eq!(&*hub.written(), whole);
+    assert_eq!(hub.leave(), Verdict::Clean);
 }
 
 /// STR-07 and HOS-03 (ADR 0023): the hub monitor applies its own limit to
@@ -249,78 +308,70 @@ fn str_07_a_copy_larger_than_the_hub_monitors_limit_is_refused_without_asking() 
 /// sends are discarded, and the next run starts afresh.
 #[test]
 fn str_07_the_hub_monitor_bounds_the_size_stated_and_the_bytes_received() {
-    let Playing {
-        _directory,
-        mut monitor,
-        served,
-        ..
-    } = playing_with(|_| {}, ONE_KIB);
-    until(&mut monitor, taking);
+    let (mut hub, served) = stepped(ONE_KIB, "info");
+    hub.until(taking);
     made(&served, 1, 5);
-    toasted(&mut monitor);
+    hub.toasted();
     let mut events = Vec::new();
 
-    events.extend(copy(&mut monitor, current()));
-    answer(&served, &mut monitor, 1, Some((1, 2048)));
+    events.extend(hub.copy());
+    hub.answer(&served, 1, Some((1, 2048)));
     let overstated = "Copy too large for this monitor (2 KiB, limit 1 KiB)";
-    events.extend(said(&mut monitor, overstated));
+    events.extend(hub.said(overstated));
     bytes(&served, &[&[b'x'; 2048]]);
 
-    events.extend(copy(&mut monitor, current()));
-    answer(&served, &mut monitor, 2, Some((1, 5)));
+    events.extend(hub.copy());
+    hub.answer(&served, 2, Some((1, 5)));
     bytes(&served, &[b"Hello", b"!"]);
-    events.extend(said(&mut monitor, OVERRAN));
+    events.extend(hub.said(OVERRAN));
 
-    events.extend(copy(&mut monitor, current()));
-    answer(&served, &mut monitor, 3, Some((1, 5)));
+    events.extend(hub.copy());
+    hub.answer(&served, 3, Some((1, 5)));
     bytes(&served, &[b"Hell"]);
-    events.extend(said(&mut monitor, LOST));
+    events.extend(hub.said(LOST));
     assert_eq!(copies(&events), 0, "nothing partial is handed over");
 
-    assert_eq!(copy(&mut monitor, current()), []);
-    answer(&served, &mut monitor, 4, Some((1, 5)));
+    assert_eq!(hub.copy(), []);
+    hub.answer(&served, 4, Some((1, 5)));
     bytes(&served, &[b"Hello"]);
-    assert_eq!(&*written(&mut monitor), b"Hello");
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    assert_eq!(&*hub.written(), b"Hello");
+    assert_eq!(hub.leave(), Verdict::Clean);
 }
+
+/// How far the test moves the clock for the relay to be dialled again:
+/// past any wait the monitor's retry settings give a first redial.
+const REDIAL: Duration = Duration::from_secs(3_600);
 
 /// STR-02 and STR-07 (ADR 0023): the copy already there on the first
 /// connection to a session raises no toast, and the copy command pulls
 /// it. A link that drops during a pull says the copy did not arrive, and
 /// while the link is down the session cannot be reached. A copy made
 /// while the link was down is announced when the new stream's client says
-/// it holds one; the same copy named again is not.
+/// it holds one; the same copy named again is not. The relay is dialled
+/// again when the test moves the clock.
 #[test]
 fn str_07_a_copy_made_while_the_link_was_down_is_announced_on_reconnecting() {
-    let Playing {
-        _directory,
-        mut monitor,
-        relay,
-        own,
-        served,
-        ..
-    } = playing();
-    until(&mut monitor, running);
+    let (mut hub, served) = playing_stepped();
+    hub.until(running);
     copying(&served, 1, native::COPY_HELD, (1, 5), b"");
-    heard_all(&served, &mut monitor, "sent after the notice");
-    assert!(monitor.toasts().shown().is_none(), "it was already there");
+    hub.heard_all(&served, "sent after the notice");
+    let unannounced = hub.monitor.toasts().shown().is_none();
+    assert!(unannounced, "it was already there");
 
-    assert_eq!(copy(&mut monitor, current()), []);
-    answer(&served, &mut monitor, 1, Some((1, 5)));
+    assert_eq!(hub.copy(), []);
+    hub.answer(&served, 1, Some((1, 5)));
     copying(&served, 1, native::COPY_CHUNK, (0, 0), b"Hel");
-    heard_all(&served, &mut monitor, "sent after the bytes");
+    hub.heard_all(&served, "sent after the bytes");
     served.drop_link();
-    assert_eq!(copies(&said(&mut monitor, LOST)), 0);
-    until(&mut monitor, |monitor| {
-        monitor.rows().iter().any(|row| row.status == "Link lost")
-    });
-    let now = current();
-    assert_eq!(copy(&mut monitor, now), []);
-    assert_eq!(monitor.notice(now), Some(UNREACHABLE));
+    assert_eq!(copies(&hub.said(LOST)), 0);
+    hub.until(|monitor| monitor.rows().iter().any(|row| row.status == "Link lost"));
+    assert_eq!(hub.copy(), []);
+    assert_eq!(hub.notice(), Some(UNREACHABLE));
 
-    let again = relay.serve(own);
+    let again = hub.relay.serve(hub.own);
+    hub.clock.advance(REDIAL);
     again.say(session(1, "vim"));
-    until(&mut monitor, running);
+    hub.until(running);
     copying(&again, 2, native::COPY_HELD, (1, 5), b"");
     let title = client::Title {
         state: native::VALUE,
@@ -333,17 +384,13 @@ fn str_07_a_copy_made_while_the_link_was_down_is_announced_on_reconnecting() {
         })
     };
     again.send(1, relinked(client::Data::Title(title)));
-    until(&mut monitor, |monitor| {
-        monitor.rows()[0].label == "linked again"
-    });
-    assert!(
-        monitor.toasts().shown().is_none(),
-        "the monitor knew copy 1"
-    );
+    hub.until(|monitor| monitor.rows()[0].label == "linked again");
+    let unannounced = hub.monitor.toasts().shown().is_none();
+    assert!(unannounced, "the monitor knew copy 1");
     copying(&again, 2, native::COPY_HELD, (2, 7), b"");
-    let (shown, _) = toasted(&mut monitor);
+    let (shown, _) = hub.toasted();
     assert_eq!(shown, "linked again on buildbox: copied 7 B");
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    assert_eq!(hub.leave(), Verdict::Clean);
 }
 
 /// HOS-03 (T9, C11): a relay's copy records, sent repeatedly, never reach
@@ -355,14 +402,8 @@ fn str_07_a_copy_made_while_the_link_was_down_is_announced_on_reconnecting() {
 #[test]
 fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
     const SECRET: &[u8] = b"SECRET-TEXT-0123";
-    let Playing {
-        _directory,
-        mut monitor,
-        served,
-        ..
-    } = playing_with(|_| {}, CONFIG);
-    until(&mut monitor, taking);
-    let now = current();
+    let (mut hub, served) = playing_stepped();
+    hub.until(taking);
     let mut events = Vec::new();
     let sizes = [1, 2, 100, 65_535, 65_536, 65_537, 200_000, 1, 65_536];
     for (turn, size) in sizes.into_iter().enumerate() {
@@ -376,10 +417,10 @@ fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
         copying(&served, 1, native::COPY_CHUNK, (0, 0), &unasked);
         copying(&served, 1, native::COPY_END, (0, 0), SECRET);
         copying(&served, 1, native::COPY_TOO_LARGE, (0, 2048), SECRET);
-        events.extend(heard_all(&served, &mut monitor, &format!("turn {turn}")));
+        events.extend(hub.heard_all(&served, &format!("turn {turn}")));
         // The queue holds three toasts and drops what comes after, so each
         // turn's are read before the next: the copy and the too-large one.
-        let (said, shown) = all_toasts(&mut monitor, now);
+        let (said, shown) = hub.all_toasts();
         events.extend(shown);
         assert_eq!(said.len(), 2, "{said:?}");
         let told = said.iter().any(|text| text.contains("SECRET"));
@@ -390,11 +431,11 @@ fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
     assert_eq!(copies(&events), 0, "nothing is written unasked");
     assert_eq!(pulls(&served), [], "nothing is pulled unasked");
 
-    assert_eq!(copy(&mut monitor, now), []);
-    answer(&served, &mut monitor, 1, Some((9, 4)));
+    assert_eq!(hub.copy(), []);
+    hub.answer(&served, 1, Some((9, 4)));
     bytes(&served, &[b"last"]);
-    assert_eq!(&*written(&mut monitor), b"last");
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
+    assert_eq!(&*hub.written(), b"last");
+    assert_eq!(hub.leave(), Verdict::Clean);
 }
 
 /// LOG-07 (R18) through the library: text a remote session copies,
@@ -402,24 +443,16 @@ fn hos_03_remote_copies_never_write_the_clipboard_unasked() {
 /// appears in no log, with the monitor logging at trace level.
 #[test]
 fn log_07_a_remote_copy_reaches_no_log_at_any_level() {
-    let (_directory, root) = home();
-    let relay = TestRelay::answering(Streams::PLAY);
-    let (stored, own) = record(&relay, "buildbox");
-    remember(&root, &[stored]);
-    let served = relay.serve(own.public());
-    let clock: std::sync::Arc<dyn climon2_monitor::Clock + Send + Sync> =
-        std::sync::Arc::new(Clock);
-    let mut monitor = started_logging(&root, CONFIG, clock, "trace");
-    served.say(session(1, "vim"));
-    until(&mut monitor, taking);
+    let (mut hub, served) = stepped(CONFIG, "trace");
+    hub.until(taking);
     made(&served, 1, 18);
-    toasted(&mut monitor);
-    assert_eq!(copy(&mut monitor, current()), []);
-    answer(&served, &mut monitor, 1, Some((1, 18)));
+    hub.toasted();
+    assert_eq!(hub.copy(), []);
+    hub.answer(&served, 1, Some((1, 18)));
     bytes(&served, &[b"COPY-SECRET-logged"]);
-    assert_eq!(&*written(&mut monitor), b"COPY-SECRET-logged");
-    assert_eq!(leave(&mut monitor), Verdict::Clean);
-    let logged = every_log(&root);
+    assert_eq!(&*hub.written(), b"COPY-SECRET-logged");
+    assert_eq!(hub.leave(), Verdict::Clean);
+    let logged = every_log(&hub.root);
     assert!(logged.contains("relay linked"), "{logged}");
     assert!(!logged.contains("COPY-SECRET"), "{logged}");
 }
