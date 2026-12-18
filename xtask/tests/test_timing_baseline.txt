@@ -31,7 +31,7 @@ crates/climon2-cli/tests/sessions_windows.rs real-time 7
 crates/climon2-cli/tests/shared_home_windows.rs real-time 9
 crates/climon2-cli/tests/shared_home_windows/faults.rs real-time 3
 crates/climon2-cli/tests/shells_windows.rs real-time 3
-crates/climon2-cli/tests/streams_windows.rs real-time 21
+crates/climon2-cli/tests/streams_windows.rs real-time 17
 crates/climon2-cli/tests/support/hub.rs real-time 7
 crates/climon2-cli/tests/support/pair.rs real-time 16
 crates/climon2-cli/tests/support/remote.rs real-time 15
@@ -58,7 +58,7 @@ crates/climon2-daemon/tests/revision1/termination.rs real-time 17
 crates/climon2-discovery/tests/discovery.rs real-time 9
 crates/climon2-e2e/tests/authority.rs real-time 3
 crates/climon2-e2e/tests/clipboard.rs real-time 9
-crates/climon2-e2e/tests/clipboard_link.rs real-time 13
+crates/climon2-e2e/tests/clipboard_link.rs real-time 9
 crates/climon2-e2e/tests/colours.rs real-time 6
 crates/climon2-e2e/tests/commands.rs real-time 9
 crates/climon2-e2e/tests/content.rs real-time 1
@@ -113,6 +113,7 @@ crates/climon2-monitor-tui/src/screen/frame.rs real-time 1
 crates/climon2-monitor-tui/src/screen/mod.rs real-time 1
 crates/climon2-monitor/src/attention.rs real-time 1
 crates/climon2-monitor/src/cadence.rs real-time 2
+crates/climon2-monitor/src/clipboard.rs real-time 1
 crates/climon2-monitor/src/down.rs real-time 1
 crates/climon2-monitor/src/hooks.rs real-time 8
 crates/climon2-monitor/src/initial.rs real-time 5
@@ -148,7 +149,7 @@ crates/climon2-monitor/tests/remote.rs real-time 3
 crates/climon2-monitor/tests/shown.rs real-time 3
 crates/climon2-monitor/tests/status.rs real-time 9
 crates/climon2-monitor/tests/store.rs real-time 3
-crates/climon2-monitor/tests/streams.rs real-time 27
+crates/climon2-monitor/tests/streams.rs real-time 21
 crates/climon2-platform/src/daemon.rs real-time 2
 crates/climon2-platform/src/link_socket.rs real-time 10
 crates/climon2-platform/src/waiting/windows.rs real-time 18

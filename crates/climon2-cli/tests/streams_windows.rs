@@ -390,14 +390,13 @@ fn controlling(monitor: &mut Terminal, title: &str) {
     shows(monitor, "Controlling");
 }
 
-/// STR-07 at the Pair layer (C11): a copy made in a remote session raises a
-/// toast that names the session, its machine and the size, never the text;
-/// nothing reaches the host clipboard until the copy command (Ctrl+Y), which
-/// sends the copy exactly. The hub monitor's bound is its own: a copy of
-/// 65,536 bytes is offered, one of 65,537 is too large and keeps the previous
-/// copy.
+/// STR-07 at the Pair layer (C11, ADR 0023): a copy made in a remote
+/// session raises a toast that names the session, its machine and the size,
+/// never the text; nothing reaches the host clipboard until the copy command
+/// (Ctrl+Y), which pulls the copy across the link and sends it exactly, a
+/// copy of 65,536 bytes, which crosses in more than one chunk, included.
 #[test]
-fn str_07_a_remote_copy_is_offered_and_sent_only_on_the_copy_key() {
+fn str_07_a_remote_copy_is_announced_and_pulled_only_on_the_copy_key() {
     outside(|| {
         let Some((hub, mut relay)) = linked() else {
             return;
@@ -418,10 +417,6 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_the_copy_key() {
         let largest = "x".repeat(65_536);
         print(&relay, "Alpha", &osc52(largest.as_bytes()));
         shows(&mut monitor, "Alpha on yak: copied 64 KiB");
-        gone(&mut monitor, "Alpha on yak: copied 64 KiB");
-        print(&relay, "Alpha", &osc52(&[b'y'; 65_537]));
-        shows(&mut monitor, "Alpha on yak: copy too large to offer");
-        shows(&mut monitor, "the previous copy is still available");
         monitor.send("\x19").unwrap();
         stores_are(&monitor, &[stored("Hello"), stored(&largest)]);
         assert!(!monitor.screen().contains("xxxxxxxx"));
@@ -436,12 +431,13 @@ fn str_07_a_remote_copy_is_offered_and_sent_only_on_the_copy_key() {
     });
 }
 
-/// STR-07 at the Fault layer: a copy made while the link is down, its relay
-/// killed outright with `TerminateProcess`, is lost. When the link returns
-/// the hub monitor offers nothing for it, the copy command (Ctrl+Y) writes
-/// nothing, and the next copy made after the link returns crosses as usual.
+/// STR-07 at the Fault layer (ADR 0023): a copy made while the link is
+/// down, its relay killed outright with `TerminateProcess`, is held by the
+/// session's daemon. When the link returns the hub monitor announces it,
+/// the copy command (Ctrl+Y) pulls it, and the next copy made crosses as
+/// usual.
 #[test]
-fn str_07_a_copy_made_during_a_link_gap_is_lost() {
+fn str_07_a_copy_made_during_a_link_gap_is_announced_when_the_link_returns() {
     outside(|| {
         let Some((hub, mut relay)) = linked() else {
             return;
@@ -466,20 +462,16 @@ fn str_07_a_copy_made_during_a_link_gap_is_lost() {
             &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
         );
         escape(&mut monitor);
-        let quiet = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < quiet {
-            let screen = monitor.screen();
-            assert!(!screen.contains("copied"), "{screen}");
-            thread::sleep(Duration::from_millis(100));
-        }
+        shows(&mut monitor, "Alpha on yak: copied 6 B");
+        assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
         monitor.send("\x19").unwrap();
-        thread::sleep(Duration::from_millis(500));
-        assert_eq!(stores(&monitor), Vec::<String>::new(), "the copy is lost");
+        stores_are(&monitor, &[stored("During")]);
+        gone(&mut monitor, "Alpha on yak: copied 6 B");
 
         print(&relay, "Alpha", &osc52(b"After"));
         shows(&mut monitor, "Alpha on yak: copied 5 B");
         monitor.send("\x19").unwrap();
-        stores_are(&monitor, &[stored("After")]);
+        stores_are(&monitor, &[stored("During"), stored("After")]);
 
         hub.leave(monitor);
         relay.stop();
