@@ -409,7 +409,8 @@ machine boundary
 [web monitor](../../../GLOSSARY.md#web-monitor) is a monitor without a
 terminal interface that serves a web view to browsers over
 [WebSocket](../protocol/TERMS.md#websocket), where xterm.js shows session
-content. The monitor and the web monitor are built on one monitor library, an
+content. The page is compiled into the `climon2-web` executable, so it adds no
+file to the version folder. The monitor and the web monitor are built on one monitor library, an
 ordinary Rust crate linked into each, so it adds no dynamic library; the
 monitor already is (#490). The
 relay shares only the code that runs client library instances
