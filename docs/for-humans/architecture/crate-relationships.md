@@ -128,6 +128,12 @@ Its browser tests will need Node and Playwright, which no crate depends on
 and no release holds
 ([web monitor acceptance criteria](../behaviour/web-monitor/README.md)).
 
+`climon2-web` may depend only on the third-party crates that
+[ADR 0024](../../adr/0024-web-monitor-links-a-closed-list-of-crates.md)
+records, and the architecture guard (`xtask/tests/architecture.rs`) holds
+the list. One of them compiles AWS-LC, a cryptography library written in C
+and assembly, so building `climon2-web` will also need a C compiler.
+
 ## Development and test-only crates
 
 Every edge that starts or ends at a development or test-only crate. Shipped

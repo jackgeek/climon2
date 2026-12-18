@@ -410,7 +410,12 @@ machine boundary
 terminal interface that serves a web view to browsers over
 [WebSocket](../protocol/TERMS.md#websocket), where xterm.js shows session
 content. The page is compiled into the `climon2-web` executable, so it adds no
-file to the version folder. The monitor and the web monitor are built on one monitor library, an
+file to the version folder. Its cryptography library, and the list of
+certificate authorities it accepts when it contacts a
+[push service](../../../GLOSSARY.md#web-monitor), are compiled in too, so it
+takes neither from the machine it runs on
+([ADR 0024](../../adr/0024-web-monitor-links-a-closed-list-of-crates.md)).
+The monitor and the web monitor are built on one monitor library, an
 ordinary Rust crate linked into each, so it adds no dynamic library; the
 monitor already is (#490). The
 relay shares only the code that runs client library instances
