@@ -172,10 +172,15 @@ pub(crate) fn screen(grid: &Grid<Cell>, out: &mut Vec<u8>) {
 /// re-printing the last column's character, so the host wraps as the engine
 /// would.
 pub(crate) fn cursors(grid: &Grid<Cell>, direct: bool, out: &mut Vec<u8>) {
+    saved_cursor(grid, out);
+    cursor(grid, direct, out);
+}
+
+/// Establish the saved cursor: its position and pen, then `ESC 7`.
+pub(crate) fn saved_cursor(grid: &Grid<Cell>, out: &mut Vec<u8>) {
     position(&grid.saved_cursor, out);
     out.extend(Pen::of(&grid.saved_cursor.template).sgr());
     out.extend_from_slice(b"\x1b7");
-    cursor(grid, direct, out);
 }
 
 /// Establish the current cursor's position, pending wrap and pen.

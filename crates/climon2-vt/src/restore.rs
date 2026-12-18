@@ -270,7 +270,8 @@ impl Restoration {
     fn after_history(&self, out: &mut Vec<u8>) {
         let printed = match self.layout {
             Layout::Canonical => self.view.lines,
-            Layout::Direct | Layout::Derived => usize::from(self.host_rows - 1),
+            // Every row above the bottom one: preserved host content.
+            Layout::Direct | Layout::Derived => usize::MAX,
         };
         after_rows(self.view.soft, self.host_rows, printed, out);
     }

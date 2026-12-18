@@ -179,6 +179,20 @@ const FIXTURES: &[(&str, u16, u16, &str, &str)] = &[
         "Y",
     ),
     ("the smallest size", 2, 1, "ab\r\ncd\r\nef", "g"),
+    (
+        "one soft-wrapped history row above a one-row screen",
+        3,
+        1,
+        "abcde",
+        "f",
+    ),
+    (
+        "a pending wrap beneath the alternate screen",
+        5,
+        3,
+        "ab\r\nwrapX\x1b[?1049halt",
+        "\x1b[?1049lY",
+    ),
     ("an empty screen", 80, 24, "", "typed"),
     (
         "a cursor moved off its text",
