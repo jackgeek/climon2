@@ -19,8 +19,9 @@ use std::{
 const PAGE_DOWN: &str = "\x1b[6~";
 /// How long a page's rows are watched for the label.
 const PAGE: Duration = Duration::from_millis(200);
-/// How long a switch waits, after the click, for the session to show and
-/// then for the drawer to leave. A switch to a silent session at 500x200
+/// How long a switch waits for its search to show, for the session to show
+/// after the click, and for the drawer to leave after it or after a try
+/// that stopped. A switch to a silent session at 500x200
 /// takes about 450 KB of host output, two whole frames, and the emulated
 /// host of a loaded `macos-15-intel` runner took about 78 KB a second at
 /// capacity, so a switch there needs about 6 s (#1228). One slower than
@@ -154,7 +155,7 @@ pub(super) fn switch(terminal: &mut Terminal, title: &str, silent: bool, probes:
 /// Escape, and the wait until no drawer shows.
 fn leave(terminal: &mut Terminal) {
     let _ = host::escape(terminal);
-    let _ = terminal.wait_for_screen(PROBE, |screen| !any(screen));
+    let _ = terminal.wait_for_screen(SWITCHED, |screen| !any(screen));
 }
 
 /// Selects `title` through the large drawer's search and a click on its
@@ -175,7 +176,7 @@ fn attempt(
     opened.ok_or(Stopped::Opening)?;
     terminal.send(title).map_err(|_| Stopped::Searching)?;
     terminal
-        .wait_for_screen(PROBE, |screen| {
+        .wait_for_screen(SWITCHED, |screen| {
             large(screen).is_some_and(|large| large.search.trim_start() == title)
         })
         .map_err(|_| Stopped::Searching)?;
@@ -300,11 +301,11 @@ mod tests {
         }
     }
 
-    /// A host showing [`drawer`] until Escape, then a cleared screen; it
+    /// A host showing `drawer` until Escape, then a cleared screen; it
     /// enables no mouse reporting, so a real terminal sends no click.
     #[cfg(unix)]
-    fn drawn() -> Terminal {
-        let screen = drawer().replace('\n', "\r\n");
+    fn drawn(drawer: &str) -> Terminal {
+        let screen = drawer.replace('\n', "\r\n");
         let mut command = portable_pty::CommandBuilder::new("bash");
         // Escape is sent with a focus report, `ESC [ I`.
         let script = "stty raw -echo; printf %s \"$0\"; read -r -d I; \
@@ -331,14 +332,16 @@ mod tests {
     }
 
     /// A try that stops leaves no drawer open, whose search would stay and
-    /// spoil the next try (#1220). The host shows an open drawer that has
-    /// no row for the title, until Escape.
+    /// spoil the next try (#1220). The host shows an open drawer searching
+    /// for the title, with no row for it, until Escape.
     #[cfg(unix)]
     #[test]
     fn a_switch_that_stops_closes_the_drawer() {
-        let stopped = stopped(drawn(), "s009");
+        let searched = drawer().replacen("│ s001 ", "│ s009 ", 1);
+        let stopped = stopped(drawn(&searched), "s009");
         assert_eq!(stopped.len(), 1, "{stopped:?}");
         assert_eq!(stopped[0].session, "s009");
+        assert_eq!(stopped[0].step, Stopped::Finding.to_string());
     }
 
     /// A click the host would not send is its own step, not the session
@@ -347,7 +350,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_click_the_host_would_not_send_is_its_own_step() {
-        let stopped = stopped(drawn(), "s001");
+        let stopped = stopped(drawn(&drawer()), "s001");
         assert_eq!(stopped.len(), 1, "{stopped:?}");
         assert_eq!(stopped[0].step, Stopped::Clicking.to_string());
     }
