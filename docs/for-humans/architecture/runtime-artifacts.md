@@ -409,7 +409,8 @@ machine boundary
 [web monitor](../../../GLOSSARY.md#web-monitor) is a monitor without a
 terminal interface that serves a web view to browsers over
 [WebSocket](../protocol/TERMS.md#websocket), where xterm.js shows session
-content. The monitor and the web monitor are built on one monitor library, an
+content. The page is compiled into the `climon2-web` executable, so it adds no
+file to the version folder. The monitor and the web monitor are built on one monitor library, an
 ordinary Rust crate linked into each, so it adds no dynamic library; the
 monitor already is (#490). The
 relay shares only the code that runs client library instances
@@ -419,8 +420,9 @@ each machine's install has both, although a hub monitor links to a relay
 running on another machine, from that machine's own install.
 Dashed arrows above point from consumer to provider, not in the direction
 [bytes](../protocol/TERMS.md#byte) happen to flow.
-No native client library is assumed inside a browser. Browser authentication
-and transport security remain unresolved;
+No native client library is assumed inside a browser. How a browser signs in
+and what it exchanges with the web monitor are agreed, and unimplemented, in
+the [web view protocol](../protocol/web-view/README.md);
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
 them. No implementation of a web monitor is claimed.
 

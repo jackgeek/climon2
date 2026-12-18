@@ -1,0 +1,128 @@
+# Signing in and pairing
+
+**Status: agreed in
+[#1143](https://github.com/jackgeek/climon2/issues/1143), not implemented.**
+How a browser proves its credential on every connection, and the two ways it
+gets one. See the [shared rules](README.md), the
+[glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
+The credential itself is decided in
+[ADR 0018](../../../adr/0018-web-credential-is-a-non-exportable-signing-key.md).
+
+## Encodings
+
+- The credential is an [ECDSA](../TERMS.md#ecdsa) key on the curve P-256. A
+  **public key** is its 65-[byte](../TERMS.md#byte) uncompressed point.
+- A **signature** is 64 bytes, `r` then `s`, over
+  [SHA-256](../TERMS.md#sha-256-and-sha-512). This is what a browser produces.
+- Bytes inside [JSON](../TERMS.md#json) are
+  [base64url](../TERMS.md#base64url) text.
+- `‖` joins byte strings. A label is [ASCII](../TERMS.md#ascii) text followed
+  by one zero byte, so no two uses of a key or hash can be confused.
+
+## Signing in
+
+The web monitor sends `challenge` with a `nonce` of 32 random bytes, new for
+each connection. The page signs:
+
+```text
+"climon2 web sign-in" 00 ‖ nonce ‖ public key ‖ address
+```
+
+`address` is the address the page was loaded from, as the browser states it:
+`https://buildbox.example.net` or `http://localhost:7280`. The web monitor
+computes the same bytes with the address the request came to. A signature
+made for one address or one connection is therefore worth nothing at another.
+
+The page sends `sign_in` with `key` and `signature`. The web monitor closes
+with code 4003, "not paired", when it does not know the key, the pairing was
+made at another address, or the signature does not check. It does not say
+which.
+
+A signature proves that the browser holds the key. It does not prove to the
+browser that it reached the web monitor.
+
+## Pairing with a code
+
+A [pairing code](../../../../GLOSSARY.md#web-monitor) is 8 characters from
+`23456789ABCDEFGHJKMNPQRSTUVWXYZ`, shown as two groups of four. Case, spaces
+and hyphens are ignored. It is started by `pairing_start` in a paired web view
+or by `c2 web pair`. A QR code holds `<address>/#pair=<code>`, and the page
+removes the code from the address bar at once.
+
+1. The new browser makes its key and sends `POST /pair` with `code`, `key` and
+   `name`, a suggestion such as `Safari, iPhone`.
+2. The answer is `{"result":"waiting","started_by":…}`, with the name of the
+   paired browser that started the pairing, or null for the serving machine.
+   Any failure is `{"result":"refused"}`: a wrong, used or expired code, or
+   none outstanding.
+3. Both sides show the [check number](../../../../GLOSSARY.md#web-monitor).
+   The place that started the pairing also shows the address the new browser
+   used.
+4. The new browser sends `POST /pair/status` with `key` every 2 seconds. The
+   answer is `waiting`, `paired` or `ended`.
+5. On `paired` it opens the socket and signs in.
+
+Sending `POST /pair` again with the same code and key while it waits gives the
+same answer, so a lost answer costs nothing. Five wrong codes cancel the
+pairing.
+
+### The check number
+
+```text
+SHA-256("climon2 web check number" 00 ‖ public key)
+```
+
+The first 8 bytes, read as a [big-endian](../TERMS.md#big-endian) number,
+modulo 1,000,000. It is shown as six digits in two groups, such as `041 977`.
+Each side computes it for itself. It is never sent to the new browser.
+
+Comparing it shows that the browser being approved is the one in front of the
+user, provided that browser is showing climon2's own page. The
+[threat model](../../threat-model.md#how-a-browser-is-paired) states this
+limit and what the user should do.
+
+## Adding a passkey
+
+A [passkey](../TERMS.md#passkey) lets a browser that lost its key pair again
+without a code. It is added from a paired web view, over the socket.
+
+1. `passkey_begin` has no fields. Its `result` holds `challenge` (32 random
+   bytes, good for one `passkey_add` on this connection within 2 minutes),
+   `user` (16 bytes, one value for each climon2 home) and `exclude`, the
+   credential IDs already added.
+2. The page asks the browser for a discoverable ES256 credential with user
+   verification required and no attestation. The relying party is the
+   address's host name.
+3. `passkey_add` sends `name`, `credential`, `client_data` and `attestation`,
+   as the browser returned them. The web monitor checks them and stores only
+   the public part.
+
+## Pairing with a passkey
+
+1. The new browser makes its key and sends `POST /passkey/challenge` with
+   `key`. The answer holds `challenge`.
+2. The user approves the passkey.
+3. The browser sends `POST /passkey` with `key`, `name`, `credential`,
+   `client_data`, `authenticator_data` and `signature`.
+4. The answer is `paired`, `refused`, or `full` when 32 browsers are already
+   paired. `full` is said only for a passkey that checked.
+5. On `paired` it opens the socket and signs in.
+
+The web monitor keeps nothing between the two requests, because a transport
+may carry them on different connections and a person may take longer than a
+connection may last. The challenge is 40 bytes:
+
+```text
+expiry ‖ HMAC-SHA-256(secret, "climon2 web passkey" 00 ‖ expiry ‖ public key ‖ address)
+```
+
+- `expiry` is a `u64` in milliseconds on the web monitor's own
+  [monotonic clock](../TERMS.md#monotonic-clock), 2 minutes ahead.
+- `secret` is 32 random bytes made when the web monitor starts and kept only
+  in memory, so a restart ends every challenge.
+- `public key` is the new browser's. An approval can therefore admit that key
+  and no other, and sending it twice changes nothing.
+
+The web monitor also requires that the passkey is still listed, that the user
+was verified, and that the address and relying party are the ones the request
+came to.

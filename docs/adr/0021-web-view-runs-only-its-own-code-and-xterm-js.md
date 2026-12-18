@@ -20,4 +20,6 @@ This is a plan. Nothing here is built yet.
 - The released executable has no mode that reads page files from disk.
 - The Unicode width addon is chosen by a test that compares xterm.js's character widths with those of the monitor library's model, so that the two agree on where each character sits.
 - A test runs the page under a policy without inline styles and fails once xterm.js no longer needs them, so an upgrade that fixes this tightens the policy.
+- The page may not turn text into markup or script, with one named exception. Chromium and Firefox refuse to register the notification worker ([ADR 0020](0020-notifications-use-web-push.md)) under a policy with no exception, so the policy names one, `climon2-worker`, that returns the worker's fixed address whatever it is given ([#1145](https://github.com/jackgeek/climon2/issues/1145)).
+- The page's tests in real browsers run on Playwright and Node, both pinned. Neither is needed to build or run climon2, and nothing of them is in the page.
 - An xterm.js upgrade is a deliberate change with its own review.

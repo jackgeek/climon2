@@ -246,8 +246,8 @@ Prefix+j: moving to the connected session whose pending attention changed most r
 _Avoid_: Next toast, notification target
 
 **Clipboard copy**:
-Text a session's command asked to put on the clipboard, which the session reports to its monitors by value instead of setting any clipboard; a monitor holds each session's last copy and writes it to the user's clipboard only when the user presses its consent key.
-_Avoid_: Clipboard sync, paste buffer, OSC 52 forwarding, clipboard pass-through
+Text a session's command asked to put on the clipboard, which the session daemon holds instead of setting any clipboard; monitors are told that it changed and how large it is, never its content, and a monitor fetches it to the user's clipboard only when the user runs its copy command.
+_Avoid_: Clipboard sync, clipboard offer, paste buffer, OSC 52 forwarding, clipboard pass-through
 
 **Host attention**:
 Whether any connected session needs attention, which a monitor reports to its host as its own program status, never by forwarding a session's.
@@ -427,6 +427,22 @@ _Avoid_: Link, session connection, offline
 The short fixed value that tells one paired browser from another in the list of paired browsers and in a web monitor's records; a paired browser's name can change, and two can share a name.
 _Avoid_: Key fingerprint, key ID, device ID
 
+**Paired browser**:
+A browser profile that holds a credential its web monitor accepts, at one address.
+_Avoid_: Device, logged-in browser, trusted browser
+
+**Pairing code**:
+The one-time code that lets a new browser ask to be paired with a web monitor.
+_Avoid_: PIN, link invitation, password
+
+**Check number**:
+The short number the new browser and the place that started a pairing both show, for the user to compare before approving.
+_Avoid_: Verification code, pairing code, key fingerprint
+
+**Public address**:
+An address other than `localhost` at which a transport makes a web monitor reachable.
+_Avoid_: URL, tunnel address, hostname
+
 ## Protocol and plugin concepts
 
 **Session ID**:
@@ -531,6 +547,22 @@ _Avoid_: Mock plugin, fake plugin, malicious plugin
 **Provider stand-in**:
 A clearly labelled, test-only program that takes the name of the command-line tool a transport plugin drives, plays one scripted run of it and records how it was called and stopped; it is never shipped.
 _Avoid_: Mock provider, fake tailscale, stub
+
+**Browser stand-in**:
+A clearly labelled, test-only program that speaks a web monitor's protocol as a browser would, exact or carrying one deliberate defect, and is never shipped; it stands for every visitor and every faulty or hostile client.
+_Avoid_: Mock browser, fake client, headless browser
+
+**Transport stand-in**:
+A clearly labelled, test-only HTTPS front on the same machine that gives a web monitor a public address and can drop, stall or alter what it carries; it is never shipped.
+_Avoid_: Fake tunnel, mock ngrok, reverse proxy
+
+**Push service stand-in**:
+A clearly labelled, test-only program that receives a web monitor's notifications, decrypts them with its own code and answers as a push service may; it is never shipped.
+_Avoid_: Mock push server, fake FCM
+
+**Impostor stand-in**:
+A clearly labelled, test-only program that answers at a web monitor's address while the web monitor is stopped, and serves the pages of hostile sites; it is never shipped.
+_Avoid_: Fake server, attacker, evil server
 
 **On-path proxy**:
 A test-only TCP proxy placed between a hub monitor and a relay that can drop, delay, reorder, replay, edit and inject the bytes it carries; it stands for every attacker on the path of a monitor link.
