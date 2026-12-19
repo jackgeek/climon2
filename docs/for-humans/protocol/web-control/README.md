@@ -27,9 +27,13 @@ This folder has no other file.
 - The web monitor listens on a Unix domain socket in the private
   [runtime directory](../../../../GLOSSARY.md#sessions). Its state file names
   the path.
-- Only the OS user can open it. The web monitor also checks that the peer has
-  its own [UID](../TERMS.md#uid), as a session daemon does. There is no other
-  credential.
+- Only the OS user can open it. On macOS and Linux the web monitor also checks
+  that the peer has its own [UID](../TERMS.md#uid), as a session daemon does.
+  On Windows the socket is of the same kind and in the same directory.
+  Windows reports no peer for it, so the web monitor checks none there, and
+  the directory's access control is the only barrier
+  ([ADR 0025](../../../adr/0025-web-monitor-windows-security.md)). There is no
+  other credential.
 - It is never reachable over the network, and no browser can reach it.
 - One connection carries one command. Messages are lines of
   [JSON](../TERMS.md#json), each an object with a `type` field and at most

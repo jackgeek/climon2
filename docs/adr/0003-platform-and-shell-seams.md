@@ -48,7 +48,9 @@ platform's implementation passes by itself, Windows included.
 [ADR 0013](0013-windows-link-security.md) governs their Windows form (seams
 11, 12, 15, 16 and 17): the private descriptor on `links/`, how a key file is
 replaced, the home lock, the relay's listener and the handle list that hands
-the last two on.
+the last two on. The web monitor reaches the same seams on Windows, and
+[ADR 0025](0025-web-monitor-windows-security.md) says which of those rules it
+takes and how its command socket is protected.
 
 More seams may emerge after the first release. Everything else counts as platform-neutral.
 
