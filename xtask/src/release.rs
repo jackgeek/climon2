@@ -21,6 +21,7 @@ pub(crate) const PACKAGES: &[(&str, &str)] = &[
     ("climon2-install", "climon2-install"),
     ("climon2-monitor-tui", "climon2-monitor"),
     ("climon2-relay", "climon2-relay"),
+    ("climon2-web", "climon2-web"),
 ];
 
 /// Where every production build goes: one directory kept between builds, so

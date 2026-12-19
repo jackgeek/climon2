@@ -338,6 +338,11 @@ jobs:
       - name: Test the relay and its fixture replay
         if: ${{ !cancelled() }}
         run: cargo test --locked -p climon2-relay --no-fail-fast
+      # Until #1433 builds the web monitor on Windows, its executable only
+      # says that it is not available there.
+      - name: Test the web monitor's Windows refusal
+        if: ${{ !cancelled() }}
+        run: cargo test --locked -p climon2-web --no-fail-fast
       # Native revision 1 under the Microsoft x64 convention.
       - name: Check native interface declarations and examples with MSVC
         if: ${{ !cancelled() }}

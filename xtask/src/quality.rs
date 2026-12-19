@@ -98,6 +98,7 @@ pub(crate) const SHIPPED: &[&str] = &[
     "crates/climon2-monitor-tui/src",
     "crates/climon2-embed/src",
     "crates/climon2-relay/src",
+    "crates/climon2-web/src",
     "crates/climon2-vt/src",
     "crates/climon2-link/src",
 ];
@@ -185,6 +186,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
     // ONE-04: the Link layer and its protocol transcripts.
     &["-p", "climon2-link"],
     &["-p", "climon2-relay"],
+    // Until #1433 the web monitor only refuses on Windows.
+    &["-p", "climon2-web"],
     &["-p", "climon2-launcher"],
     // The CLI's tests but the end-to-end scenarios #328 ported
     // (docs/for-humans/windows/qualification.md), which the Windows Test job

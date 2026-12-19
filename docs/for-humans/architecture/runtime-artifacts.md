@@ -25,12 +25,10 @@ flowchart TB
             daemon["climon2-daemon<br/>session daemon executable"]
             monitor["climon2-monitor<br/>monitor executable; Ratatui TUI"]
             relay["climon2-relay<br/>relay executable; Ratatui TUI; macOS and Linux"]
+            web["climon2-web<br/>web monitor executable; no terminal interface"]
             library[["libclimon2_client.dylib / .so<br/>Rust cdylib; C ABI bootstrap"]]
         end
         command(["Session command<br/>external executable"])
-        subgraph planned["Planned executables of version v"]
-            web["climon2-web<br/>web monitor executable; planned"]
-        end
         browser(["Browser with xterm.js<br/>future external consumer"])
 
         launcher -->|"execs current version"| cli
@@ -47,7 +45,7 @@ flowchart TB
         monitor -->|"hub monitor: monitor links carrying advertisement over TCP/IP"| relay
         monitor -->|"hub monitor: session streams over monitor links, one per remote session's client"| relay
         web -.->|"hub monitor: monitor link over TCP/IP; planned"| relay
-        cli -.->|"web: execs own version; planned"| web
+        cli -->|"web / w: execs own version"| web
         cli -->|"relay / r: execs own version"| relay
         relay -->|"upgrade restart: execs the launcher, handing over its listener and lock"| launcher
         web -.->|"hello probes for discovery; planned"| daemon
@@ -57,7 +55,6 @@ flowchart TB
         browser -.->|"web view over WebSocket; planned"| web
     end
 
-    style web stroke-dasharray: 5 5
     style browser stroke-dasharray: 5 5
 ```
 
@@ -410,7 +407,12 @@ machine boundary
 terminal interface that serves a web view to browsers over
 [WebSocket](../protocol/TERMS.md#websocket), where xterm.js shows session
 content. The page is compiled into the `climon2-web` executable, so it adds no
-file to the version folder. The monitor and the web monitor are built on one monitor library, an
+file to the version folder. The code that does its cryptography and its
+TLS, and the list of certificate authorities it accepts when it contacts a
+[push service](../../../GLOSSARY.md#web-monitor), are compiled in too, so it
+takes none of them from the machine it runs on
+([ADR 0024](../../adr/0024-web-monitor-links-a-closed-list-of-crates.md)).
+The monitor and the web monitor are built on one monitor library, an
 ordinary Rust crate linked into each, so it adds no dynamic library; the
 monitor already is (#490). The
 relay shares only the code that runs client library instances
@@ -424,7 +426,23 @@ No native client library is assumed inside a browser. How a browser signs in
 and what it exchanges with the web monitor are agreed, and unimplemented, in
 the [web view protocol](../protocol/web-view/README.md);
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
-them. No implementation of a web monitor is claimed.
+them. Of the web monitor only its start is built (#1325, below): it shows no
+session yet, and each dashed arrow at `climon2-web` is still planned.
+
+**Current (#1325):** every version folder on macOS and x86-64 GNU/Linux ships
+the `climon2-web` executable. `c2 web` and `c2 w` reach it through the
+launcher and the current version's CLI, which execs its own version's web
+monitor with the arguments it was given, as it execs the relay. Nothing else
+starts it. It needs no terminal and runs in the foreground until a signal
+stops it. At its start it checks every table of `config.toml`, takes the web
+monitor lock of its climon2 home (`web/web.lock`) and listens on TCP at
+`127.0.0.1` and `::1`, on the port `web.port` sets and on no other address. While it
+runs, `web/state.json` in the home holds its process ID, its port, when it
+started and its version. The `web` folder and both files are readable by
+their owner alone, and they are private to climon2: their form can change
+with any version. It answers every HTTP request with one fixed refusal. On
+Windows no version folder holds a `climon2-web.exe` yet
+([#1433](https://github.com/jackgeek/climon2/issues/1433)).
 
 **Current (#499):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the

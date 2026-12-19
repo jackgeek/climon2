@@ -159,13 +159,13 @@ fn a_file_with_a_mistake_is_shown_marked_and_exits_125() {
         "{shown}"
     );
     assert!(
-        shown.ends_with("\n# exec and monitor refuse this file.\n"),
+        shown.ends_with("\n# exec, monitor and web refuse this file.\n"),
         "{shown}"
     );
 }
 
 #[test]
-fn a_file_only_the_terminal_model_check_refuses_names_the_monitor() {
+fn a_file_only_the_terminal_model_check_refuses_names_the_two_monitors() {
     let root = tempfile::tempdir().unwrap();
     let home = home(
         root.path(),
@@ -175,7 +175,7 @@ fn a_file_only_the_terminal_model_check_refuses_names_the_monitor() {
     assert_eq!(output.status.code(), Some(125), "{output:?}");
     let shown = stdout(&output);
     assert!(
-        shown.contains("may not exceed monitor.limits.memory.client_bytes (16777216)\n# monitor refuses this file.\n"),
+        shown.contains("may not exceed monitor.limits.memory.client_bytes (16777216)\n# monitor and web refuse this file.\n"),
         "{shown}"
     );
 }

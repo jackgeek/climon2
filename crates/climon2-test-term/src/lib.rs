@@ -40,6 +40,8 @@ mod signals;
 mod temp_home;
 mod terminal;
 mod test_name;
+#[cfg(unix)]
+pub mod web;
 #[cfg(windows)]
 mod windows;
 

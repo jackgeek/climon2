@@ -16,6 +16,10 @@ mod candidate;
 mod evidence;
 mod sources;
 mod verdict;
+// The web monitor's acceptance documents, read only by its checks so far
+// (#1328).
+#[cfg(test)]
+mod web;
 
 use crate::quality;
 use candidate::Stage;
