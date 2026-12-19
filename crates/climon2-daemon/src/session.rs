@@ -174,18 +174,13 @@ fn session_vt(options: &Options) -> io::Result<Vt> {
     Ok(Vt::new(geometry, config))
 }
 
-/// How long the loop sleeps at most while work is under way that it looks
-/// at every turn.
-const TICK: Duration = Duration::from_millis(2);
-
-/// How long the loop waits for output before its next turn starts anyway
-/// while a test hook it finds by looking at a file is configured.
-#[cfg(feature = "test-hooks")]
+/// How long the loop waits for output before its next turn starts anyway.
 fn tick() -> Duration {
+    #[cfg(feature = "test-hooks")]
     if crate::startup::ticks_held() {
         return Duration::from_secs(3_600);
     }
-    TICK
+    Duration::from_millis(2)
 }
 
 /// What a status sample reads: the active viewport's characters and size,
@@ -300,7 +295,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// once, so its loop looks every tick.
     #[cfg(windows)]
     fn wait_for_work(&mut self, _now: Instant) {
-        self.pty.wait_readable(TICK);
+        self.pty.wait_readable(tick());
     }
 
     #[cfg(unix)]
@@ -328,10 +323,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     #[cfg(unix)]
     fn next_turn(&mut self, now: Instant) -> Duration {
         if self.busy(now) {
-            return TICK;
+            return tick();
         }
         let remaining = self.next_deadline().saturating_sub(self.clock.elapsed());
-        self.clock.rest(remaining.max(TICK))
+        self.clock.rest(remaining.max(tick()))
     }
 
     /// The earliest deadline of a running command's session on the turn

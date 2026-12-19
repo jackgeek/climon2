@@ -111,6 +111,29 @@ mod tests {
         }
     }
 
+    /// #1461: the session loop looks every tick while anything is owed to
+    /// the PTY: queued input, a reply, or the rest of a started write.
+    #[cfg(unix)]
+    #[test]
+    fn the_writes_are_idle_only_with_nothing_owed() {
+        let mut writes = PtyWrites::default();
+        let mut pty_bytes = Vec::new();
+        assert!(writes.idle());
+        writes.input(1, b"ab");
+        assert!(!writes.idle());
+        writes.write_with(pty(&mut pty_bytes, 1)).unwrap();
+        assert!(!writes.idle());
+        writes.write_with(pty(&mut pty_bytes, 1)).unwrap();
+        assert!(writes.idle());
+        writes.daemon(b"R");
+        assert!(!writes.idle());
+        writes.write_with(pty(&mut pty_bytes, 0)).unwrap();
+        assert!(!writes.idle());
+        writes.write_with(pty(&mut pty_bytes, 1)).unwrap();
+        assert!(writes.idle());
+        assert_eq!(pty_bytes, b"abR");
+    }
+
     #[test]
     fn a_started_input_completes_before_a_later_reply() {
         let mut writes = PtyWrites::default();

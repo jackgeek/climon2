@@ -475,6 +475,30 @@ mod tests {
         assert_eq!(delivery.live(&vt, b"x".to_vec(), 0), Ok(Vec::new()));
     }
 
+    /// #1461: the session loop looks every tick while a delivery has work
+    /// it does not wait for output to do: a restoration in progress, one
+    /// awaiting `Ready` under its deadline, or a host resize to present.
+    #[cfg(unix)]
+    #[test]
+    fn a_delivery_is_timed_while_restoring_awaiting_ready_or_resized() {
+        let mut vt = vt(20, 4);
+        assert!(!Delivery::new(size(20, 4)).timed());
+        let mut delivery = granted(&mut vt, size(20, 4));
+        delivery.ready();
+        assert!(delivery.timed());
+        restore(&mut delivery, &mut vt);
+        assert!(!delivery.timed());
+        let mut delivery = granted(&mut vt, size(20, 4));
+        restore(&mut delivery, &mut vt);
+        assert!(delivery.timed());
+        delivery.ready();
+        assert!(!delivery.timed());
+        delivery.resize(size(30, 6));
+        assert!(delivery.timed());
+        delivery.produce(&mut vt, 0, false);
+        assert!(!delivery.timed());
+    }
+
     #[test]
     fn the_restoration_deadline_runs_from_the_grant_until_ready() {
         let mut vt = vt(20, 4);
