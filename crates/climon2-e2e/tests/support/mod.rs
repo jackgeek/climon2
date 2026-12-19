@@ -19,6 +19,9 @@ pub mod remote;
 /// Only the status, viewing and acknowledgement suites use it (#95).
 #[allow(dead_code)]
 pub mod status;
+/// The Web layer: only the web monitor's suites use it (#1325).
+#[allow(dead_code)]
+pub mod web;
 
 /// The on-path proxy and the link peer stand-in, which build on every
 /// platform (#550). Only the Pair-layer suites use them.
@@ -782,6 +785,7 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
         format!("{root}/{version}/climon2-client"),
         format!("{root}/{version}/climon2-monitor"),
         format!("{root}/{version}/climon2-relay"),
+        format!("{root}/{version}/climon2-web"),
         format!("{root}/{version}/{LIBRARY}"),
         format!("{root}/LICENSE"),
         format!("{root}/README.md"),

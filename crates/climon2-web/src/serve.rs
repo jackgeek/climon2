@@ -1,0 +1,384 @@
+//! The web monitor's one loop: it takes connections on its listeners and
+//! attends to its visitors until it is told to stop. Nothing in it waits
+//! on one connection, so no visitor holds up another or the stop.
+use crate::{
+    clock::{Clock, Now},
+    running::StillRunning,
+    visitors::{MOST, Visitors},
+};
+use climon2_platform::waiting::{self, Interest, Watch};
+use std::{
+    io,
+    net::{TcpListener, TcpStream},
+    os::fd::AsFd,
+    time::Duration,
+};
+
+/// How long one wait for a connection or for bytes lasts before the stop
+/// is checked again.
+const TICK: Duration = Duration::from_millis(20);
+
+/// Serves on `listeners`, from the start at `started` on `clock`, until
+/// `stopped` names the signal that stops the web monitor, and returns that
+/// signal. Each turn reads the clock once, at its start, and records what
+/// is due then.
+pub(crate) fn until_stopped(
+    listeners: &[TcpListener],
+    clock: &mut dyn Clock,
+    started: Now,
+    mut stopped: impl FnMut() -> Option<u32>,
+) -> io::Result<u32> {
+    let mut visitors = Visitors::default();
+    let mut running = StillRunning::since(started.monotonic);
+    loop {
+        if let Some(signal) = stopped() {
+            return Ok(signal);
+        }
+        running.record(clock.now().monotonic);
+        turn(listeners, &mut visitors)?;
+        clock.turn_ended()?;
+    }
+}
+
+/// One turn: waits a tick for a new connection or a visitor's bytes, then
+/// attends to the visitors that sent some and admits the new connections.
+fn turn(listeners: &[TcpListener], visitors: &mut Visitors) -> io::Result<()> {
+    let ready = ready(listeners, visitors)?;
+    let (accepting, visiting) = ready.split_at(listeners.len());
+    visitors.attend(visiting);
+    for (listener, _) in listeners.iter().zip(accepting).filter(|(_, ready)| **ready) {
+        admit(|| waiting_on(listener), visitors);
+    }
+    Ok(())
+}
+
+/// Whether each listener, then each visitor, has something to act on,
+/// after waiting a tick for any. A wait that a signal interrupted finds
+/// nothing, and the caller checks for a stop before it waits again.
+fn ready(listeners: &[TcpListener], visitors: &Visitors) -> io::Result<Vec<bool>> {
+    let listening = listeners
+        .iter()
+        .map(|listener| Watch::new(listener.as_fd(), Interest::Read));
+    let mut watches: Vec<_> = listening.chain(visitors.watches()).collect();
+    // An interrupted wait leaves every watch as it was made: not ready.
+    if let Err(error) = waiting::wait(&mut watches, TICK)
+        && error.kind() != io::ErrorKind::Interrupted
+    {
+        return Err(error);
+    }
+    Ok(watches.iter().map(Watch::ready).collect())
+}
+
+/// Admits the connections that `waiting` gives until it has none: at most
+/// as many in a turn as are held at once, so connections that keep coming
+/// cannot keep the web monitor from its visitors or from its stop. The
+/// next turn admits the rest.
+fn admit(mut waiting: impl FnMut() -> Option<TcpStream>, visitors: &mut Visitors) {
+    for _ in 0..MOST {
+        let Some(stream) = waiting() else {
+            return;
+        };
+        visitors.admit(stream);
+    }
+}
+
+/// A connection that waits on `listener`, which never waits for one. A
+/// failed accept is none: the next turn tries again.
+fn waiting_on(listener: &TcpListener) -> Option<TcpStream> {
+    listener.accept().ok().map(|(stream, _)| stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::visitors::{HEAD_MOST, REFUSAL};
+    use climon2_platform::loopback::Loopback;
+    use climon2_test_term::give_up;
+    use std::{
+        io::{Read, Write},
+        net::SocketAddr,
+        sync::atomic::{AtomicU32, Ordering},
+        thread,
+    };
+
+    const REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+
+    /// Serves on a loopback listener until `visit` returns, then stops
+    /// with signal 15 and gives what `visit` returned.
+    fn served<T>(visit: impl FnOnce(SocketAddr) -> T) -> T {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let address = listener.local_addr().unwrap();
+        let stop = AtomicU32::new(0);
+        thread::scope(|scope| {
+            let serving = scope.spawn(|| {
+                until_stopped(&[listener], &mut Turns::default(), START, || {
+                    Some(stop.load(Ordering::SeqCst)).filter(|signal| *signal != 0)
+                })
+            });
+            let visited = visit(address);
+            stop.store(15, Ordering::SeqCst);
+            assert_eq!(serving.join().unwrap().unwrap(), 15);
+            visited
+        })
+    }
+
+    fn visitor(address: SocketAddr) -> TcpStream {
+        let stream = TcpStream::connect(address).unwrap();
+        give_up::limit_tcp_reads(&stream);
+        stream
+    }
+
+    /// Everything the web monitor sends `stream` until it ends the
+    /// connection. A connection it reset sent nothing more.
+    fn answer(mut stream: &TcpStream) -> Vec<u8> {
+        let mut answer = Vec::new();
+        match stream.read_to_end(&mut answer) {
+            Err(error) if error.kind() != io::ErrorKind::ConnectionReset => panic!("{error}"),
+            _ => answer,
+        }
+    }
+
+    /// Every request gets the one fixed refusal, whatever it asks for and
+    /// however its bytes arrive, and then the connection ends.
+    #[test]
+    fn every_request_gets_the_fixed_refusal() {
+        served(|address| {
+            for request in [
+                REQUEST,
+                b"GET /socket?build=1 HTTP/1.1\r\nHost: example.com\r\n\r\n",
+                b"POST /pair HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\nbody",
+                b"DELETE /../etc HTTP/1.0\r\n\r\n",
+            ] {
+                let mut stream = visitor(address);
+                stream.write_all(request).unwrap();
+                assert_eq!(answer(&stream), REFUSAL, "{}", request.escape_ascii());
+            }
+            // A byte at a time.
+            let mut stream = visitor(address);
+            for byte in REQUEST {
+                stream.write_all(&[*byte]).unwrap();
+            }
+            assert_eq!(answer(&stream), REFUSAL);
+        });
+    }
+
+    /// What follows a request on its connection is discarded, and gets no
+    /// second answer.
+    #[test]
+    fn a_connection_gets_one_answer() {
+        served(|address| {
+            let mut stream = visitor(address);
+            stream.write_all(REQUEST).unwrap();
+            let mut first = vec![0; REFUSAL.len()];
+            stream.read_exact(&mut first).unwrap();
+            assert_eq!(first, REFUSAL);
+            stream.write_all(REQUEST).unwrap();
+            assert_eq!(answer(&stream), b"");
+        });
+    }
+
+    /// What is not an HTTP request, and a visitor that leaves before its
+    /// request is whole, get no answer. The web monitor goes on serving.
+    #[test]
+    fn what_is_no_request_gets_no_answer() {
+        served(|address| {
+            let mut stream = visitor(address);
+            stream
+                .write_all(b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc")
+                .unwrap();
+            assert_eq!(answer(&stream), b"");
+            let mut left = visitor(address);
+            left.write_all(b"GET / HTTP/1.1\r\n").unwrap();
+            drop(left);
+            let mut stream = visitor(address);
+            stream.write_all(REQUEST).unwrap();
+            assert_eq!(answer(&stream), REFUSAL);
+        });
+    }
+
+    /// A request's head of exactly 32 KiB is answered, and one byte more
+    /// ends the connection unanswered.
+    #[test]
+    fn a_head_over_32_kib_ends_the_connection_unanswered() {
+        let head_of = |bytes: usize| {
+            let fixed = "GET / HTTP/1.1\r\nX: \r\n\r\n".len();
+            format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(bytes - fixed))
+        };
+        served(|address| {
+            let mut stream = visitor(address);
+            stream.write_all(head_of(HEAD_MOST).as_bytes()).unwrap();
+            assert_eq!(answer(&stream), REFUSAL);
+            let mut stream = visitor(address);
+            // The web monitor may end the connection before the last byte
+            // is written.
+            let _ = stream.write_all(head_of(HEAD_MOST + 1).as_bytes());
+            assert_eq!(answer(&stream), b"");
+        });
+    }
+
+    /// The 65th visitor takes the place of the oldest, which gets no
+    /// answer. The others are still answered.
+    #[test]
+    fn the_65th_visitor_takes_the_place_of_the_oldest() {
+        served(|address| {
+            let mut visitors: Vec<_> = (0..=MOST).map(|_| visitor(address)).collect();
+            assert_eq!(answer(&visitors[0]), b"");
+            for visitor in &mut visitors[1..] {
+                visitor.write_all(REQUEST).unwrap();
+                assert_eq!(answer(visitor), REFUSAL);
+            }
+        });
+    }
+
+    /// An answered visitor's connection stays until the visitor ends its
+    /// side, and is dropped then, so it holds no place.
+    #[test]
+    fn a_visitor_that_left_holds_no_place() {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let address = listener.local_addr().unwrap();
+        let listeners = [listener];
+        let mut visitors = Visitors::default();
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.write_all(REQUEST).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let mut answer = Vec::new();
+        give_up::wait_for("the answer and its end", || {
+            turn(&listeners, &mut visitors).unwrap();
+            let mut buffer = [0; 256];
+            match stream.read(&mut buffer) {
+                Ok(0) => Some(()),
+                Ok(read) => {
+                    answer.extend_from_slice(&buffer[..read]);
+                    None
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
+                Err(error) => panic!("{error}"),
+            }
+        });
+        assert_eq!(answer, REFUSAL);
+        assert_eq!(visitors.len(), 1);
+        drop(stream);
+        give_up::wait_for("the connection to be dropped", || {
+            turn(&listeners, &mut visitors).unwrap();
+            (visitors.len() == 0).then_some(())
+        });
+    }
+
+    /// One turn admits at most 64 of the connections that wait, so none
+    /// of them displaces another in the turn that admitted it. The rest
+    /// are admitted on later turns, and displace the oldest then.
+    #[test]
+    fn a_turn_admits_at_most_64_connections() {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let address = listener.local_addr().unwrap();
+        let listeners = [listener];
+        let mut visitors = Visitors::default();
+        let waiting: Vec<_> = (0..MOST + 6)
+            .map(|_| {
+                let stream = TcpStream::connect(address).unwrap();
+                stream.set_nonblocking(true).unwrap();
+                stream
+            })
+            .collect();
+        let open = |mut stream: &TcpStream| match stream.read(&mut [0]) {
+            Ok(_) => false,
+            Err(error) => error.kind() == io::ErrorKind::WouldBlock,
+        };
+        turn(&listeners, &mut visitors).unwrap();
+        assert!(open(&waiting[0]), "the first was displaced in its own turn");
+        give_up::wait_for("the last six to be admitted", || {
+            turn(&listeners, &mut visitors).unwrap();
+            (!open(&waiting[5])).then_some(())
+        });
+        assert_eq!(visitors.len(), MOST);
+        assert!(open(&waiting[6]), "more were displaced than came");
+    }
+
+    /// A turn's admissions from one listener end at 64, with more waiting,
+    /// and sooner when no more wait.
+    #[test]
+    fn a_turns_admissions_end_at_64() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let connected = || {
+            let client = TcpStream::connect(address).unwrap();
+            (client, listener.accept().unwrap().0)
+        };
+        let (_clients, mut waiting): (Vec<_>, Vec<_>) = (0..70).map(|_| connected()).unzip();
+        let mut visitors = Visitors::default();
+        admit(|| waiting.pop(), &mut visitors);
+        assert_eq!((waiting.len(), visitors.len()), (6, 64));
+        let mut asked = 0;
+        admit(
+            || {
+                asked += 1;
+                None
+            },
+            &mut visitors,
+        );
+        assert_eq!((asked, visitors.len()), (1, 64));
+    }
+
+    /// The stop is checked before anything else, and a stopped web monitor
+    /// returns its signal.
+    #[test]
+    fn a_stop_is_checked_first() {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let mut clock = Turns::default();
+        let stopped = until_stopped(&[listener], &mut clock, START, || Some(2));
+        assert_eq!(stopped.unwrap(), 2);
+        assert_eq!((clock.read, clock.ended), (0, 0));
+    }
+
+    /// Each turn reads the clock once, at its start, and tells it when the
+    /// turn ends. A turn's end that fails stops the loop with that failure.
+    #[test]
+    fn each_turn_reads_the_clock_once_and_ends_it() {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let mut clock = Turns::default();
+        let checks = std::cell::Cell::new(0);
+        let stopped = until_stopped(&[listener], &mut clock, START, || {
+            checks.set(checks.get() + 1);
+            (checks.get() > 3).then_some(15)
+        });
+        assert_eq!(stopped.unwrap(), 15);
+        assert_eq!((clock.read, clock.ended), (3, 3));
+
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let mut failing = Turns {
+            failing: true,
+            ..Turns::default()
+        };
+        let failed = until_stopped(&[listener], &mut failing, START, || None);
+        assert_eq!(failed.unwrap_err().to_string(), "turn not ended");
+        assert_eq!((failing.read, failing.ended), (1, 1));
+    }
+
+    const START: Now = Now {
+        monotonic: Duration::ZERO,
+        wall: Duration::ZERO,
+    };
+
+    /// A clock that stands still at the start and counts what it is told.
+    #[derive(Default)]
+    struct Turns {
+        read: u32,
+        ended: u32,
+        failing: bool,
+    }
+
+    impl Clock for Turns {
+        fn now(&mut self) -> Now {
+            self.read += 1;
+            START
+        }
+
+        fn turn_ended(&mut self) -> io::Result<()> {
+            self.ended += 1;
+            match self.failing {
+                true => Err(io::Error::other("turn not ended")),
+                false => Ok(()),
+            }
+        }
+    }
+}

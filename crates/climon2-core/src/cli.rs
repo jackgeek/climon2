@@ -9,6 +9,7 @@ use crate::{
     relay::RelayArgs,
     selector::Selector,
     session::NestedStart,
+    web::WebArgs,
     wire::{Annotations, Invalid},
 };
 use std::{ffi::OsString, fmt, iter::Peekable, vec};
@@ -44,6 +45,8 @@ pub enum CliArgs {
     Kill(Selector),
     Monitor(MonitorArgs),
     Relay(RelayArgs),
+    /// `web`: run the web monitor (spec #1300).
+    Web(WebArgs),
     /// `home`: the climon2 home, its owner and whether this host owns it.
     Home,
     /// `home release [--force]`: remove the home's owner record (ADR 0014);
@@ -160,8 +163,8 @@ impl Syntax {
 type Parser = fn(Vec<OsString>) -> Result<CliArgs, Problem>;
 
 /// A command: how it is written, its parser, whether it takes `--force`
-/// first (attach, kill, list, monitor and relay, which the home owner check
-/// can refuse; `exec` takes it among its own options), how far its flags
+/// first (attach, kill, list, monitor, relay and web, which the home owner
+/// check can refuse; `exec` takes it among its own options), how far its flags
 /// reach, and its verbs, if it takes any.
 pub struct Subcommand {
     pub syntax: Syntax,
@@ -238,7 +241,7 @@ fn no_verbs() -> Vec<&'static Syntax> {
 }
 
 /// Every command, in usage order.
-static SUBCOMMANDS: [Subcommand; 8] = [
+static SUBCOMMANDS: [Subcommand; 9] = [
     Subcommand {
         syntax: Syntax {
             name: "exec",
@@ -313,6 +316,19 @@ static SUBCOMMANDS: [Subcommand; 8] = [
             flags: &[FORCE, LISTEN],
         },
         parse: |arguments| Ok(CliArgs::Relay(RelayArgs::parse(arguments)?)),
+        forcible: true,
+        reach: Reach::Anywhere,
+        verbs: no_verbs,
+    },
+    Subcommand {
+        syntax: Syntax {
+            name: "web",
+            shortcut: "w",
+            operands: "",
+            summary: "Run the web monitor on this machine's loopback addresses",
+            flags: &[FORCE],
+        },
+        parse: |arguments| Ok(CliArgs::Web(WebArgs::parse(arguments)?)),
         forcible: true,
         reach: Reach::Anywhere,
         verbs: no_verbs,

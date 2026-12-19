@@ -1,0 +1,40 @@
+[package]
+name = "climon2-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Marks a test build, so that the release checks can tell one from a release,
+# and compiles in the clock a test moves, `CLIMON2_WEB_CLOCK` (src/clock.rs;
+# ADR 0004, #1327). Release builds never enable it.
+[features]
+test-hooks = ["climon2-platform/test-hooks"]
+
+# The web monitor (spec #1300). Its third-party crates are the closed list
+# of ADR 0024, which the architecture guard holds: add none here without it.
+[dependencies]
+# The check that the monitor's limits hold one session, as `c2 config` and
+# the monitor library make it (#1056).
+climon2-config = { path = "../climon2-config" }
+climon2-core = { path = "../climon2-core" }
+climon2-platform = { path = "../climon2-platform" }
+# Reads a request's first line and headers (ADR 0024).
+httparse = "1.10"
+# Writes the state file.
+serde_json.workspace = true
+# Writes the records of the web monitor's log.
+tracing = "0.1.44"
+
+[dev-dependencies]
+# Its own tests build the clock hook, as a package's tests may (#322).
+climon2-web = { path = ".", features = ["test-hooks"] }
+tempfile = "3.27.0"
+
+# The Web layer's harness, which starts the executable in a test home.
+[target.'cfg(unix)'.dev-dependencies]
+climon2-test-term = { path = "../climon2-test-term" }
+nix = { version = "0.31", features = ["signal"] }
+
+[lints]
+workspace = true

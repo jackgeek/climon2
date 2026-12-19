@@ -948,6 +948,7 @@ fn controlled_versions_route_their_own_frozen_client_across_current_handoff() {
         "climon2-daemon",
         "climon2-monitor",
         "climon2-relay",
+        "climon2-web",
     ] {
         copy_executable(&old_folder.join(binary), &fixture_folder.join(binary));
     }

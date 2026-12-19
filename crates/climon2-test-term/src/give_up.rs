@@ -71,6 +71,17 @@ pub fn limit_reads(stream: &std::os::unix::net::UnixStream) {
         .expect("limit the stream's reads");
 }
 
+/// [`limit_reads`] for a TCP connection, such as one to the web monitor.
+///
+/// # Panics
+///
+/// When the stream takes no limit.
+pub fn limit_tcp_reads(stream: &std::net::TcpStream) {
+    stream
+        .set_read_timeout(Some(LIMIT))
+        .expect("limit the stream's reads");
+}
+
 /// What `poll` finds, polled until it finds something.
 ///
 /// # Panics
@@ -129,6 +140,17 @@ mod tests {
     fn a_limited_stream_gives_a_read_five_minutes() {
         let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
         limit_reads(&stream);
+        assert_eq!(
+            stream.read_timeout().unwrap(),
+            Some(Duration::from_secs(300))
+        );
+    }
+
+    #[test]
+    fn a_limited_tcp_stream_gives_a_read_five_minutes() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        limit_tcp_reads(&stream);
         assert_eq!(
             stream.read_timeout().unwrap(),
             Some(Duration::from_secs(300))
