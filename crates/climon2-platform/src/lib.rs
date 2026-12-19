@@ -40,4 +40,5 @@ pub mod runtime;
 #[cfg(unix)]
 mod syscall;
 pub mod terminal;
+pub mod upgrade;
 pub mod waiting;

@@ -216,6 +216,19 @@ link code uses none of them: its callers do, and pass time and randomness in.
   value is an error that leaves every descriptor it named open and
   untouched. The port never closes and the home stays locked throughout.
   Unix only; Windows hands the same two over in #551.
+- `upgrade` is the upgrade restart that the relay shares with the web monitor
+  (#1324). `upgrade::Watch` reads its installation's `current` every half
+  second and says when a restart into another version is due: at once,
+  unless the program holds it back, and then for at most the longest hold it
+  set; `Watch::coming()` says what is coming. `upgrade::in_place(Command,
+  Handover)` runs the new version's program in this one's place, handed its
+  listeners and its lock: on macOS and Linux it puts the descriptor limit
+  back and execs (`upgrade/unix.rs`); on Windows it starts the program with a
+  handle list, waits for it and exits with its status (`upgrade/windows.rs`,
+  through `Handover::replace`). It returns only the reason it could not.
+  `upgrade::handed(environment)` finds the hand-over in the new program's
+  environment: the last variable named `CLIMON2_RELAY_HANDOVER`, exactly on
+  Unix and in any case on Windows.
 
 ## Processes and startup
 
