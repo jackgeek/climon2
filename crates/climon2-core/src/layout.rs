@@ -97,6 +97,12 @@ impl HomeLayout {
     pub fn relay_listen(&self) -> PathBuf {
         self.links().join("relay.listen")
     }
+
+    /// The owner-only folder that holds this home's web monitor's files:
+    /// its lock and its state file (spec #1300).
+    pub fn web(&self) -> PathBuf {
+        self.0.join("web")
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,16 +112,18 @@ pub enum VersionBinary {
     Client,
     Monitor,
     Relay,
+    Web,
 }
 
 impl VersionBinary {
     /// Each binary's name, in declaration order.
-    const NAMES: [&'static str; 5] = [
+    const NAMES: [&'static str; 6] = [
         "climon2-cli",
         "climon2-daemon",
         "climon2-client",
         "climon2-monitor",
         "climon2-relay",
+        "climon2-web",
     ];
 
     fn name(self) -> &'static str {

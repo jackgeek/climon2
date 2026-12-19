@@ -1,8 +1,8 @@
 # Commands
 
 Every `c2` command: starting, attaching to, detaching from, ending and listing
-sessions, running a relay and linking monitors, showing or releasing the
-climon2 home's owner, and showing your settings.
+sessions, running a relay and linking monitors, running the web monitor,
+showing or releasing the climon2 home's owner, and showing your settings.
 
 ```sh
 c2 exec bash --noprofile --norc
@@ -18,6 +18,7 @@ c2 monitor
 c2 monitor pair buildbox.lan:7222
 c2 monitor list
 c2 relay
+c2 web
 c2 home
 c2 home release
 c2 home release --force
@@ -47,6 +48,7 @@ Every command has a one-letter shortcut that works exactly like the full name.
 | `monitor reconnect` | `r` | `<relay>` |
 | `monitor forget` | `f` | `<relay>` |
 | `relay` | `r` | `[-f] [-l <ip>:<port>]...` |
+| `web` | `w` | `[-f]` |
 | `home` | `h` | `[<verb>]` |
 | `home release` | none | `[-f]` |
 | `config` | `c` | `[-d] [-c] [-j] [<path>]` |
@@ -84,6 +86,7 @@ given more than once, each time with its own value.
 | `monitor edit` | `-a, --address <host:port>` | The relay's new address |
 | `relay` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `relay` | `-l, --listen <ip>:<port>` | An address to listen on, such as 0.0.0.0:7222 or [::]:7222; by default the last ones used, at first 127.0.0.1:7222 (can be repeated) |
+| `web` | `-f, --force` | Use the climon2 home even if another host owns it |
 | `home release` | `-f, --force` | Release it even while it holds sessions, this host's or another's |
 | `config` | `-d, --defaults` | Show every setting at its default, without reading config.toml |
 | `config` | `-c, --changed` | Show only the settings config.toml sets |
@@ -430,6 +433,59 @@ Each session is attached and killed through the client of its own climon2
 version, so that version must still be installed. Older sessions that do not
 support an action fail with 125 and are left alone. `list` needs no client.
 
+## The web monitor
+
+`c2 web`, or `c2 w`, runs the
+[web monitor](../../../GLOSSARY.md#web-monitor): the program that will show
+your sessions in your own browsers. It is still being built. Today it starts,
+listens and stops, and it shows nothing: whatever a browser asks it for, it
+answers `404 Not Found`.
+
+```text
+$ c2 web
+c2 web: listening on 127.0.0.1:7280 and [::1]:7280. Press Ctrl+C to stop.
+```
+
+It runs in the foreground, with or without a terminal, until you press
+Ctrl+C, and then exits with 130. A termination signal ends it with 143, and
+closing its terminal with 129. Nothing but this command starts a web monitor.
+Its only option is `--force` (see
+[One climon2 home, one computer](#one-climon2-home-one-computer)).
+
+- **Where it listens.** On this computer's two **loopback addresses**,
+  `127.0.0.1` and `::1`, and on no other address. Only programs on this
+  computer can connect to a loopback address, and any of them can, whichever
+  user runs it. No setting makes the web monitor listen anywhere else. It
+  speaks plain HTTP. On a computer that has no `::1`, it listens on
+  `127.0.0.1` alone.
+- **The port** is 7280, or the one
+  [`web.port`](configuration.md#the-web-monitor-web) sets. If another program
+  is using it, the web monitor does not start, and it tries no other port:
+
+  ```text
+  climon2: error: cannot listen on 127.0.0.1:7280: another program is using the port, and c2 web uses no other (the web.port setting chooses it)
+  ```
+
+- **One for each climon2 home.** A second `c2 web` in the same home exits
+  with 125. It names the first and changes nothing:
+
+  ```text
+  climon2: error: a web monitor is already running in this climon2 home (process 41873, port 7280)
+  ```
+
+  The web monitors of two homes do not affect each other. Give each home a
+  port of its own.
+- **Your settings.** It reads `config.toml` once, when it starts, and checks
+  every table. A mistake anywhere stops it with 125 and the message that
+  [`c2 config`](#a-file-with-mistakes) shows for it.
+- **What it keeps.** A folder named `web` in the climon2 home, which only
+  your user can read. It holds a lock file and, while a web monitor runs,
+  `state.json`: the web monitor's process ID, its port, when it started and
+  its version. These files are climon2's own, and their form can change
+  with any version.
+
+On Windows the web monitor is not available yet, and `c2 web` fails there.
+
 ## One climon2 home, one computer
 
 A climon2 home belongs to one computer. The first `c2` command that uses a
@@ -444,8 +500,8 @@ climon2.
 
 Sharing a home with another machine, for example through a network home
 directory, or with a container that has another machine ID, is refused.
-`exec`, `attach`, `list`, `kill`, `monitor` and `relay` then exit with 125
-before they do anything else:
+`exec`, `attach`, `list`, `kill`, `monitor`, `relay` and `web` then exit
+with 125 before they do anything else:
 
 ```text
 climon2: error: this climon2 home is in use by another machine or container (machine 8f2c4d1e9a7b4c3d8e6f5a4b3c2d1e0f, PID namespace 4026531836). A climon2 home serves one machine: to monitor sessions on another, run `c2 relay` there and `c2 monitor pair` here. To move this home here, run `c2 home release`, or `c2 home release --force` if the host that owns it is gone. To use it from here anyway, unclaimed, give the command `--force`.
@@ -455,7 +511,7 @@ To use such a home anyway, give the command `--force`, for example
 `c2 list --force` or `c2 exec --force --detached make`. For `exec` it goes
 with its other options in any order; for the others it comes
 first, as in `c2 monitor --force pair buildbox`. `exec`, `attach`, `kill`,
-`list`, `monitor` and `relay` take it. The command then runs
+`list`, `monitor`, `relay` and `web` take it. The command then runs
 without claiming the home and prints a warning naming its owner. Sessions the
 owner runs may then be judged ended here, so use it with care.
 

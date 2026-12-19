@@ -24,6 +24,7 @@ use climon2_core::{
     relay::RelayArgs,
     selector::Selector,
     session::NestedStart,
+    web::WebArgs,
     wire::Annotations,
 };
 use climon2_platform::{
@@ -38,8 +39,8 @@ pub use climon2_core::failure::Failure as Error;
 
 /// Arguments exclude argv[0]. Success is a final status, except a successful
 /// exec that attaches, or attach, which replace this process with the metadata
-/// version's client, and monitor and relay, which replace it with this
-/// version's monitor and relay.
+/// version's client, and monitor, relay and web, which replace it with this
+/// version's monitor, relay and web monitor.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     let (arguments, force) = parsed(arguments)?.unforced();
     if let Some(action) = home_command(&arguments) {
@@ -88,12 +89,14 @@ enum Work {
 }
 
 /// Subcommands that another executable of a version folder carries out: the
-/// client attaches or kills, the monitor monitors and the relay relays.
+/// client attaches or kills, the monitor monitors, the relay relays and the
+/// web monitor serves.
 enum Handoff {
     Attach(Selector),
     Kill(Selector),
     Monitor(MonitorArgs),
     Relay(RelayArgs),
+    Web(WebArgs),
 }
 
 fn work(arguments: CliArgs) -> Result<Work, Answered> {
@@ -121,12 +124,13 @@ fn handoff(arguments: CliArgs) -> Result<Handoff, Answered> {
 /// A command answered here, without the climon2 home: its exit status.
 type Answered = Result<u32, Error>;
 
-/// The subcommands this version's own monitor and relay carry out; the rest
-/// are answered here.
+/// The subcommands this version's own monitor, relay and web monitor carry
+/// out; the rest are answered here.
 fn sibling(arguments: CliArgs) -> Result<Handoff, Answered> {
     match arguments {
         CliArgs::Monitor(arguments) => Ok(Handoff::Monitor(arguments)),
         CliArgs::Relay(arguments) => Ok(Handoff::Relay(arguments)),
+        CliArgs::Web(arguments) => Ok(Handoff::Web(arguments)),
         other => Err(answer(&other)),
     }
 }

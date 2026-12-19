@@ -47,6 +47,7 @@ impl Handoff {
             Self::Kill(selector) => kill::run(home, &selector),
             Self::Monitor(arguments) => sibling::monitor(&arguments),
             Self::Relay(arguments) => sibling::relay(&arguments),
+            Self::Web(arguments) => sibling::web(&arguments),
         }
     }
 }

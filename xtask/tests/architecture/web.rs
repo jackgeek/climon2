@@ -2,7 +2,7 @@
 
 use super::{Dependency, HEADLESS, Package, interface_violations, metadata, sample_crate};
 
-/// The web monitor's package (ADR 0011). It joins the workspace with #1325.
+/// The web monitor's package (ADR 0011), in the workspace since #1325.
 const WEB: &str = "climon2-web";
 
 /// ADR 0024: every third-party crate the web monitor's shipped code and
@@ -169,16 +169,14 @@ fn recorded_crates_are_the_first_cells_of_each_table() {
     assert_eq!(recorded_crates("No table.\n"), [[""; 0]; 0]);
 }
 
-/// ADR 0024: the web monitor links only the recorded crates. It holds for
-/// the package from the day it joins the workspace (#1325); the tests below
-/// are the evidence until then.
+/// ADR 0024: the web monitor links only the recorded crates. The package
+/// joined the workspace with #1325.
 #[test]
 fn the_web_monitor_links_only_the_recorded_crates() {
-    for package in metadata().packages {
-        if package.name == WEB {
-            assert_eq!(web_violations(&package, WEB_ALLOWLIST), [""; 0]);
-        }
-    }
+    let packages = metadata().packages;
+    let web = packages.iter().find(|package| package.name == WEB);
+    let web = web.expect("the web monitor's package");
+    assert_eq!(web_violations(web, WEB_ALLOWLIST), [""; 0]);
 }
 
 /// ADR 0024: a sample crate that breaks one rule is rejected for that rule
@@ -202,6 +200,16 @@ fn web_guard_rejects_each_sample_crate_for_its_own_rule() {
         (
             "[dependencies]\nhttparse = \"1\"\nhyper = \"1\"\n",
             "sample -> hyper: outside the list",
+        ),
+        // Spec #1300, Programs and crates (#1325): the web monitor never
+        // depends on Ratatui, in a terminal or out of one.
+        (
+            "[dependencies]\nratatui = \"0.30\"\n",
+            "sample -> ratatui: outside the list",
+        ),
+        (
+            "[dependencies]\nhttparse = \"1\"\nratatui = { version = \"0.30\", default-features = false }\n",
+            "sample -> ratatui: outside the list",
         ),
         // TLS's own cryptography library reaches the web monitor through
         // `ureq` alone: the web monitor never names it.

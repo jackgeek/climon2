@@ -48,6 +48,7 @@ fn issue133_a_home_another_host_owns_is_refused_before_anything_else() {
         &["attach", "1"],
         &["kill", "1"],
         &["monitor"],
+        &["web"],
     ] {
         let output = cli(root.path(), arguments);
         let stderr = String::from_utf8(output.stderr).unwrap();
@@ -85,6 +86,8 @@ fn issue133_a_home_another_host_owns_is_refused_before_anything_else() {
         &["attach", "--force", "1"],
         &["kill", "--force", "1"],
         &["monitor", "--force"],
+        &["web", "--force"],
+        &["w", "-f"],
     ] {
         let output = cli(root.path(), arguments);
         let stderr = String::from_utf8(output.stderr.clone()).unwrap();

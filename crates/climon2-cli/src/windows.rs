@@ -58,6 +58,7 @@ fn run_handoff(handoff: Handoff, force: bool) -> Result<u32, Error> {
         Handoff::Relay(arguments) => {
             crate::logged(force, |_, _, _| crate::sibling::relay(&arguments))
         }
+        Handoff::Web(arguments) => crate::logged(force, |_, _, _| crate::sibling::web(&arguments)),
     }
 }
 

@@ -1,7 +1,7 @@
-//! `c2 monitor` and `c2 relay`: hand off to an executable of the CLI's own
-//! version.
+//! `c2 monitor`, `c2 relay` and `c2 web`: hand off to an executable of the
+//! CLI's own version.
 use crate::Error;
-use climon2_core::{layout::VersionBinary, monitor::MonitorArgs, relay::RelayArgs};
+use climon2_core::{layout::VersionBinary, monitor::MonitorArgs, relay::RelayArgs, web::WebArgs};
 use std::{ffi::OsString, process::Command};
 
 /// `c2 monitor` and `c2 m`: this version's monitor, given the verb and its
@@ -14,6 +14,12 @@ pub fn monitor(arguments: &MonitorArgs) -> Result<u32, Error> {
 /// was given.
 pub fn relay(arguments: &RelayArgs) -> Result<u32, Error> {
     run(VersionBinary::Relay, "relay", arguments.arguments())
+}
+
+/// `c2 web` and `c2 w`: this version's web monitor, given the arguments the
+/// CLI was given (spec #1300).
+pub fn web(arguments: &WebArgs) -> Result<u32, Error> {
+    run(VersionBinary::Web, "web monitor", arguments.arguments())
 }
 
 /// Returns only on failure: success hands off to `binary` of the CLI's own
