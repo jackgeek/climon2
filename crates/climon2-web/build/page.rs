@@ -124,10 +124,32 @@ pub fn table(built: &Built, root: &Path) -> io::Result<String> {
     for path in &built.paths {
         let file = built.file(path);
         let (plain, brotli, gzip) = (bytes(&file)?, copy(&file, ".br")?, copy(&file, ".gz")?);
-        let row =
-            format!("File {{ path: {path:?}, plain: {plain}, brotli: {brotli}, gzip: {gzip} }}");
+        let kind = content_type(path)?;
+        let row = format!(
+            "File {{ path: {path:?}, kind: {kind:?}, plain: {plain}, brotli: {brotli}, \
+             gzip: {gzip} }}"
+        );
         writeln!(table, "    {row},").map_err(io::Error::other)?;
     }
     table.push_str("];\n");
     Ok(table)
+}
+
+/// The exact content type of the file served at `path`, by its extension.
+/// A file of any other kind fails the build: the web monitor serves
+/// nothing whose type it would have to guess.
+pub fn content_type(path: &str) -> io::Result<&'static str> {
+    if path == "/" {
+        return Ok("text/html; charset=utf-8");
+    }
+    match path.rsplit_once('.').map(|(_, extension)| extension) {
+        Some("js") => Ok("text/javascript; charset=utf-8"),
+        Some("css") => Ok("text/css; charset=utf-8"),
+        Some("webmanifest") => Ok("application/manifest+json"),
+        Some("woff2") => Ok("font/woff2"),
+        Some("png") => Ok("image/png"),
+        _ => Err(io::Error::other(format!(
+            "{path} is of a kind the page has no content type for"
+        ))),
+    }
 }

@@ -178,6 +178,17 @@ fn wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_ke
             } else {
                 assert_eq!(stored, NEVER_STORED, "{path}");
             }
+            // Resolution #1014, A11: exact content types.
+            let kind = match path.rsplit_once('.').map(|(_, kind)| kind) {
+                None => "text/html; charset=utf-8",
+                Some("js") => "text/javascript; charset=utf-8",
+                Some("css") => "text/css; charset=utf-8",
+                Some("webmanifest") => "application/manifest+json",
+                Some("woff2") => "font/woff2",
+                Some("png") => "image/png",
+                Some(other) => panic!("{path}: no content type is agreed for .{other}"),
+            };
+            assert_eq!(got.header("Content-Type"), Some(kind), "{path}");
             let length = plain.len().to_string();
             assert_eq!(
                 got.header("Content-Length"),

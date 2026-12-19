@@ -5,7 +5,9 @@
 //!
 //! A request is answered only when its method is `GET` or `HEAD` and its
 //! path is, byte for byte, a path of the table. No path is decoded,
-//! shortened or completed, so no request names anything else.
+//! shortened or completed, so no request names anything else. The build
+//! wrote each file's exact content type into the table, and fails for a
+//! file of a kind it has none for, so nothing here guesses one.
 //!
 //! The document and the manifest are never stored. Every other file has a
 //! hash of its content in its name, so it may be kept for a year: a
@@ -18,6 +20,8 @@
 pub(crate) struct File {
     /// The one path it is served at.
     pub(crate) path: &'static str,
+    /// Its exact content type.
+    pub(crate) kind: &'static str,
     pub(crate) plain: &'static [u8],
     pub(crate) brotli: Option<&'static [u8]>,
     pub(crate) gzip: Option<&'static [u8]>,
@@ -76,33 +80,40 @@ pub(crate) fn answer(
     path: &str,
     accepts: Accepts,
 ) -> Option<Answer> {
-    let with_body = match method {
+    let whole = match method {
         "GET" => true,
         "HEAD" => false,
         _ => return None,
     };
     let file = files.iter().find(|file| file.path == path)?;
-    let kind = content_type(file.path)?;
-    let (coding, body) = file.coded(accepts);
-    let mut head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: {}\r\n",
-        body.len(),
-        cache_control(file.path)
-    );
-    if let Some(coding) = coding {
-        head.push_str(&format!("Content-Encoding: {coding}\r\n"));
-    }
-    if file.brotli.or(file.gzip).is_some() {
-        head.push_str("Vary: Accept-Encoding\r\n");
-    }
-    head.push_str("Connection: close\r\n\r\n");
-    Some(Answer {
-        head: head.into_bytes(),
-        body: if with_body { body } else { b"" },
-    })
+    Some(file.answer(accepts, whole))
 }
 
 impl File {
+    /// The answer that sends this file to a request that accepts
+    /// `accepts`: `whole` with the file, or its status line and headers
+    /// alone.
+    fn answer(&self, accepts: Accepts, whole: bool) -> Answer {
+        let (coding, body) = self.coded(accepts);
+        let mut head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\n",
+            self.kind,
+            body.len(),
+            cache_control(self.path)
+        );
+        if let Some(coding) = coding {
+            head.push_str(&format!("Content-Encoding: {coding}\r\n"));
+        }
+        if self.brotli.or(self.gzip).is_some() {
+            head.push_str("Vary: Accept-Encoding\r\n");
+        }
+        head.push_str("Connection: close\r\n\r\n");
+        Answer {
+            head: head.into_bytes(),
+            body: if whole { body } else { b"" },
+        }
+    }
+
     /// The smallest form of the file that a request accepts: its coding's
     /// name, none for the plain file, and the bytes.
     fn coded(&self, accepts: Accepts) -> (Option<&'static str>, &'static [u8]) {
@@ -118,22 +129,6 @@ impl File {
             Some((coding, copy)) => (Some(coding), copy),
             None => (None, self.plain),
         }
-    }
-}
-
-/// The exact content type of the file served at `path`, by its extension.
-/// A file of another kind has none, and is not served.
-fn content_type(path: &str) -> Option<&'static str> {
-    if path == "/" {
-        return Some("text/html; charset=utf-8");
-    }
-    match path.rsplit_once('.')?.1 {
-        "js" => Some("text/javascript; charset=utf-8"),
-        "css" => Some("text/css; charset=utf-8"),
-        "webmanifest" => Some("application/manifest+json"),
-        "woff2" => Some("font/woff2"),
-        "png" => Some("image/png"),
-        _ => None,
     }
 }
 
@@ -155,27 +150,24 @@ mod tests {
     static SAMPLE: &[File] = &[
         File {
             path: "/",
+            kind: "text/html; charset=utf-8",
             plain: b"<!doctype html>",
             brotli: Some(b"brotli"),
             gzip: Some(b"gzip, longer"),
         },
         File {
             path: "/assets/font.0123456789abcdef.woff2",
+            kind: "font/woff2",
             plain: b"a font",
             brotli: None,
             gzip: None,
         },
         File {
             path: "/assets/only.0123456789abcdef.css",
+            kind: "text/css; charset=utf-8",
             plain: b"body{}",
             brotli: None,
             gzip: Some(b"gz"),
-        },
-        File {
-            path: "/assets/notes.0123456789abcdef.txt",
-            plain: b"a kind with no content type",
-            brotli: None,
-            gzip: None,
         },
     ];
 
@@ -328,7 +320,7 @@ mod tests {
     }
 
     /// Only `GET` and `HEAD`, and only a path of the table byte for byte,
-    /// are answered. A file whose kind has no content type is not served.
+    /// are answered.
     #[test]
     fn nothing_else_is_answered() {
         for method in [
@@ -355,31 +347,9 @@ mod tests {
             "assets/font.0123456789abcdef.woff2",
             "http://localhost/",
             "*",
-            "/assets/notes.0123456789abcdef.txt",
         ] {
             assert_eq!(asked("GET", path, Accepts::default()), None, "{path:?}");
             assert_eq!(asked("HEAD", path, Accepts::default()), None, "{path:?}");
-        }
-    }
-
-    /// Each kind of file has its exact content type, and no other kind
-    /// has one.
-    #[test]
-    fn each_kind_of_file_has_its_exact_content_type() {
-        for (path, kind) in [
-            ("/", Some("text/html; charset=utf-8")),
-            ("/assets/main.0.js", Some("text/javascript; charset=utf-8")),
-            ("/assets/main.0.css", Some("text/css; charset=utf-8")),
-            ("/manifest.webmanifest", Some("application/manifest+json")),
-            ("/assets/font.0.woff2", Some("font/woff2")),
-            ("/assets/icon.0.png", Some("image/png")),
-            ("/assets/main.0.js.map", None),
-            ("/assets/page.0.html", None),
-            ("/assets/js", None),
-            ("/js", None),
-            ("", None),
-        ] {
-            assert_eq!(content_type(path), kind, "{path:?}");
         }
     }
 
