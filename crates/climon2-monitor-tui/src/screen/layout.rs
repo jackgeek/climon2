@@ -115,7 +115,7 @@ impl Screen {
             rows.saturating_sub(band),
         );
         let chrome = framed.contains(at) && !self.session_area().contains(at);
-        (self.inset() > 0 && chrome).then_some(None)
+        chrome.then_some(None)
     }
 
     /// The application area a selected controller should have: the host

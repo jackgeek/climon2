@@ -109,8 +109,9 @@ pub(super) fn below(buffer: &mut Buffer, (top, left): (u16, u16), line: Style) {
     if let Some(padding) = bottom.checked_sub(1).filter(|row| *row >= top) {
         blank(buffer, Rect::new(first + 1, padding, last - first - 1, 1));
     }
-    let width = usize::from(last - first + 1);
-    buffer.set_stringn(first, bottom, BOTTOM.repeat(width), width, line);
+    // Clipped at the host's right edge.
+    let edge = BOTTOM.repeat(area.width.into());
+    buffer.set_stringn(first, bottom, edge, usize::MAX, line);
 }
 
 /// Row `y`'s two sides at columns `first` and `last`, and the padding
@@ -288,6 +289,35 @@ mod tests {
         below(&mut narrow, (4, 0), line);
         top(&mut narrow, 6, line);
         assert_eq!(narrow, Buffer::empty(Rect::new(0, 0, 6, 4)));
+    }
+
+    /// CHR-03 (pure supplement, #1475): the frame at its edge cases: a top
+    /// one or two cells wide keeps its sides, a frame exactly four cells
+    /// wide is drawn, and one with a single row above its bottom edge has
+    /// that row as padding, cleared.
+    #[test]
+    fn the_frame_is_drawn_at_its_narrowest_and_shortest() {
+        let line = Style::new();
+        let filled = |cols: u16, rows: u16| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
+            for y in 0..rows {
+                buffer.set_string(0, y, "x".repeat(cols.into()), line);
+            }
+            buffer
+        };
+        let mut one = filled(5, 3);
+        top(&mut one, 4, line);
+        assert_eq!([row(&one, 1), row(&one, 2)], ["xxxx▄", "xxxx█"]);
+        let mut two = filled(5, 3);
+        top(&mut two, 3, line);
+        assert_eq!([row(&two, 1), row(&two, 2)], ["xxx▄▄", "xxx██"]);
+        let mut four = filled(6, 4);
+        below(&mut four, (1, 2), line);
+        let rows: Vec<String> = (1..4).map(|y| row(&four, y)).collect();
+        assert_eq!(rows, ["xx█  █", "xx█  █", "xx▀▀▀▀"]);
+        let mut short = filled(6, 3);
+        below(&mut short, (1, 0), line);
+        assert_eq!([row(&short, 1), row(&short, 2)], ["█    █", "▀▀▀▀▀▀"]);
     }
 
     /// CHR-01, CHR-03, CHR-06, LNK-09 and TRM-03 (pure supplement;

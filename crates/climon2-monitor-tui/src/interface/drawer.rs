@@ -15,18 +15,14 @@ impl Interface {
         self.unhide();
         let rows = self.monitor.rows();
         let stepped = self.device.drawer.step(&rows, self.monitor.selected());
-        if stepped != Stepped::Focused {
-            let open = [
-                preferences::SessionsDrawer::Hidden,
-                preferences::SessionsDrawer::Small,
-            ][usize::from(stepped == Stepped::Opened)];
-            let choice = preferences::Choice::SessionsDrawer(open);
-            self.choose(choice);
+        let (saved, returned) = stepped_asks(stepped);
+        if let Some(open) = saved {
+            self.choose(preferences::Choice::SessionsDrawer(open));
             self.device.resessioned();
             self.resize = true;
         }
         self.reveal();
-        if stepped == Stepped::Closed {
+        if returned {
             self.ask(library::Action::Look(Look::Acknowledge));
         }
     }
@@ -182,6 +178,17 @@ impl Interface {
     }
 }
 
+/// What a `Ctrl+S` step asks: the drawer's state to save once it opened or
+/// closed, and whether the focus came back to the session, whose
+/// attention is then acknowledged.
+fn stepped_asks(stepped: Stepped) -> (Option<preferences::SessionsDrawer>, bool) {
+    match stepped {
+        Stepped::Opened => (Some(preferences::SessionsDrawer::Small), false),
+        Stepped::Focused => (None, false),
+        Stepped::Closed => (Some(preferences::SessionsDrawer::Hidden), true),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Runtime, Stopping, started, started_with};
@@ -287,6 +294,36 @@ mod tests {
         interface.show().unwrap();
     }
 
+    /// DRW-01 (pure supplement, #857): opening saves the small drawer and
+    /// closing the hidden one, focusing saves nothing, and only closing
+    /// gives the focus back to the session.
+    #[test]
+    fn each_step_saves_its_state_and_only_closing_returns_the_focus() {
+        assert_eq!(stepped_asks(Stepped::Opened), (Some(Saved::Small), false));
+        assert_eq!(stepped_asks(Stepped::Focused), (None, false));
+        assert_eq!(stepped_asks(Stepped::Closed), (Some(Saved::Hidden), true));
+    }
+
+    /// DRW-01 (Monitor supplement, #929): opening and closing the drawer
+    /// each ask for the session's resize after the read; moving the focus
+    /// into it does not.
+    #[test]
+    fn opening_and_closing_ask_for_a_resize_and_focusing_does_not() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let step = |interface: &mut Interface| {
+            interface.sessions_drawer();
+            std::mem::take(&mut interface.resize)
+        };
+        assert!(step(interface), "opened");
+        interface.device.drawer.unfocus();
+        assert!(!step(interface), "focused");
+        assert!(step(interface), "closed");
+    }
+
     fn report(code: u8, column: u16, row: u16, end: char) -> Vec<u8> {
         format!("\x1b[<{code};{};{}{end}", column + 1, row + 1).into_bytes()
     }
@@ -305,6 +342,12 @@ mod tests {
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
         interface.input(b"\x13").unwrap();
+        // A wheel notch on the session, and a click on its frame, leave
+        // the focus in the drawer.
+        interface.input(&report(64, 30, 6, 'M')).unwrap();
+        interface.input(&report(0, 30, 1, 'M')).unwrap();
+        interface.input(&report(0, 30, 1, 'm')).unwrap();
+        assert_eq!(state(interface), (Some(44), Presence::Glanced, true));
         interface.input(&report(0, 30, 6, 'M')).unwrap();
         interface.input(&report(0, 30, 6, 'm')).unwrap();
         assert_eq!(state(interface), (Some(44), Presence::Viewed, false));

@@ -472,6 +472,25 @@ pub(super) mod tests {
         assert_eq!(small.committed(), Some(Width::Cells(100)));
     }
 
+    /// DRW-02 (pure supplement, #511): a new drawer opened large lists rows
+    /// down to its last line, keeping none for a hub monitor's strip until
+    /// told there is one.
+    #[test]
+    fn a_new_drawer_keeps_no_line_for_a_strip_until_told() {
+        let rows = letters(7);
+        let place = Place {
+            area: Rect::new(0, 0, 20, 7),
+            edge: Edge::Border,
+        };
+        let mut drawer = SessionsDrawer::new(false, Width::Percent(20));
+        drawer.enlarge(&rows, None);
+        let listed = lines(&drawn(&drawer, &rows, place, (None, None)));
+        assert!(listed[5].contains(" c"), "{listed:?}");
+        drawer.keep_strip(true);
+        let kept = lines(&drawn(&drawer, &rows, place, (None, None)));
+        assert_eq!(kept[5], format!("│{:18}│", ""), "{kept:?}");
+    }
+
     /// DRW-02, DRW-03 and DRW-08 (pure supplement, #858): the large
     /// drawer's input asks nothing while it is closed; open, a move asks
     /// nothing, Delete asks for the confirmation, Enter closes it and asks

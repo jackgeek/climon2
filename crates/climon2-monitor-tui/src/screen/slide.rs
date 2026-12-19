@@ -262,16 +262,17 @@ impl super::Screen {
         sliding: bool,
         top: u16,
     ) -> Option<crate::drawer::Place> {
-        let placed = drawer.is_large() || self.left() > 0;
+        let placed = drawer.is_large() || self.left() != 0;
         let open = placed.then(|| drawer.shown(self.size.cols));
         let width = if sliding {
             self.drawer_slide.full()
         } else {
             open.unwrap_or(0)
         };
+        let width = std::num::NonZeroU16::new(width)?;
+        self.desire()?;
         let area = self.slid_area((top, 0));
-        (width > 0 && self.desire().is_some())
-            .then(|| self.drawer_in(area, width, drawer.is_large()))
+        Some(self.drawer_in(area, width.get(), drawer.is_large()))
     }
 
     /// Where the drawers show at `now`: the status drawer's or bar's rows
