@@ -43,7 +43,8 @@ When `CLIMON2_MUTATION_STAGE_TIMEOUTS` names that file, each stage of a mutant i
 first and its tests then run under a timeout: an earlier stage's own, and for the run as
 a whole the suite's, so that a mutant's run ends before the mutator's timeout for the
 whole command (the factor times its unloaded run of the suite) would kill it. A stage that
-outlives its timeout fails, so the mutator counts the mutant as killed.
+outlives its timeout fails, so the mutator counts the mutant as killed. Where the test
+programs have timeouts of their own (below), an earlier stage has none: they bound it.
 
 When `CLIMON2_MUTATION_TIMINGS` names a file, each stage of a mutant appends a line to it
 for its build and one for its tests: the time, the worker, the mutated source, the stage,
@@ -57,7 +58,11 @@ and writes each one's timeout, TIMEOUT_FACTOR times its longest run and at least
 seconds, to the file named as STAGE_TIMEOUTS with `.programs` added. Every later run that
 is given the stage timeouts gives the test programs those: a mutant that makes one
 program hang is killed at that program's timeout, not at its stage's, which is ten times
-the run of every program in the stage.
+the run of every program in the stage. Those timeouts are measured unloaded, and the
+workers' load can stretch an unchanged program past one (#1568). So a mutant's runs are
+told, as `CLIMON2_TEST_TWIN`, where its build's folders lie in the unchanged warm build,
+and the timeout factor (`CLIMON2_MUTATION_TIMEOUT_FACTOR`): `parallel-tests.py` holds a
+program that outlives its timeout to the factor times its twin's run there.
 
 While it times the earlier stages, the measurement has `parallel-tests.py` report each
 crate's unit-test program that takes over a second unloaded, with its slowest tests

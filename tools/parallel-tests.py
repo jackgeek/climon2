@@ -33,6 +33,15 @@ where the file already has one. Where `CLIMON2_TEST_PROGRAM_TIMEOUTS` names a fi
 timeouts by those names, a program that outlives its own is killed and has failed, with
 exit status 124.
 
+Such a timeout is measured on a quiet machine, and a busy one can stretch an unchanged
+program past it (#1568). So where `CLIMON2_TEST_TWIN` gives the timeout factor and, for
+each folder of the build the programs come from, the same folder of an unchanged build,
+a program that outlives its timeout is not yet failed. Its twin, the same program from
+the unchanged build, runs then, under the same load, with a temporary directory of its
+own; the program has the factor times the twin's run, or its own timeout if longer, and
+is killed only past that. Where the twin fails, the program has LIMIT, and what the twin
+wrote is printed. A program with no twin built keeps its own timeout.
+
 Without that file, as in the gate's own runs, every program has the same timeout, LIMIT.
 Only a hung program reaches it, which would otherwise hold the gate, unnamed, until the
 job's own limit (#1269).

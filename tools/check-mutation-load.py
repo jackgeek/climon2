@@ -12,7 +12,11 @@ within the mutator's timeout. Any stage that fails or outlives its timeout here 
 have hidden a surviving mutant.
 
 Each test program also runs under its own timeout, where `test-mutation.py` measured
-them (the file named as STAGE_TIMEOUTS with `.programs` added), as in a worker.
+them (the file named as STAGE_TIMEOUTS with `.programs` added), as in a worker. There, as
+in a worker, the stages have no timeouts of their own, and a program that outlives its
+timeout is held to the factor times its twin's run: the same program from the warm build,
+run then under the same load (#1568). A twin that fails is an unchanged test failing under
+load, and fails its suite. Each round names the programs it held.
 
 The timeout of a whole run is the suite's among STAGE_TIMEOUTS: the factor times the
 unloaded run of the suite that `test-mutation.py` timed, in the warm build, just before
@@ -107,13 +111,9 @@ class Suite:
         ]
         self.root = root
         self.environment = environment
-        timed = {"CLIMON2_TEST_JOBS", "CLIMON2_TEST_PROGRAM_TIMEOUTS"} <= environment.keys()
-        if twins is not None and timed:
-            # As in a worker: the programs' timeouts, held to their twins' runs in the warm
-            # build, bound each stage, which then has no timeout of its own.
+        if twins is not None:
             twin = {"factor": twins[1], "builds": [[str(target), str(twins[0])]]}
             self.environment = {**environment, "CLIMON2_TEST_TWIN": json.dumps(twin)}
-            stages = [(arguments, None) for arguments, _ in stages]
         self.log = log
         self.stages = iter(stages)
         self.started = time.monotonic()
@@ -333,8 +333,22 @@ def measure(
             "unloaded run of the suite.",
             file=sys.stderr,
         )
+    twins = None
+    if {"CLIMON2_TEST_JOBS", "CLIMON2_TEST_PROGRAM_TIMEOUTS"} <= environment.keys():
+        # As in a worker: the programs' timeouts, held to their twins' runs in the warm
+        # build, bound each stage, which then has no timeout of its own.
+        stages = [(arguments, None) for arguments, _ in stages]
+        twins = (warm, timeout_factor)
+        print(
+            "Each test program has its own timeout, held to its twin's run in the warm "
+            "build; the stages have none.",
+            file=sys.stderr,
+        )
     for arguments, stage_timeout in stages:
-        print(f"Stage `{' '.join(arguments)}` timeout: {stage_timeout:.1f}s.", file=sys.stderr)
+        if stage_timeout is not None:
+            print(
+                f"Stage `{' '.join(arguments)}` timeout: {stage_timeout:.1f}s.", file=sys.stderr,
+            )
     try:
         scratch.mkdir()
         builds = [scratch / f"worker-{worker}" for worker in range(1, workers + 1)]
@@ -344,8 +358,7 @@ def measure(
             started = time.monotonic()
             suites = [(build, logs / f"r{round_number}-{build.name}.log") for build in builds]
             failed, killed = run_suites(
-                root, cargo, environment, suites, stages + [([], None)], timeout,
-                (warm, timeout_factor),
+                root, cargo, environment, suites, stages + [([], None)], timeout, twins,
             )
             print(
                 f"Mutation load round {round_number}/{rounds}: "
