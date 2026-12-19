@@ -256,17 +256,11 @@ fn linked_on(clocks: &Clocks) -> (Package, RelayHome) {
     (hub, relay)
 }
 
-/// Waits, for minutes at most, until what `log` gives holds `line`.
+/// Waits, with give-up code, until what `log` gives holds `line`.
 fn logs(log: impl Fn() -> String, line: &str) {
-    let deadline = Instant::now() + GIVE_UP;
-    while !log().contains(line) {
-        assert!(
-            Instant::now() < deadline,
-            "never logged {line:?}:\n{}",
-            log()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    give_up::wait_for(&format!("{line:?} logged"), || {
+        log().contains(line).then_some(())
+    });
 }
 
 /// What a test build's log says once a link's thread, with its clock
@@ -740,13 +734,11 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     hub.assert_clean();
 }
 
-/// Waits, for minutes at most, until `proxy` has accepted `count` dials.
+/// Waits, with give-up code, until `proxy` has accepted `count` dials.
 fn dialled(proxy: &Proxy, count: usize) {
-    let deadline = Instant::now() + GIVE_UP;
-    while proxy.accepted().len() < count {
-        assert!(Instant::now() < deadline, "{:?}", proxy.accepted());
-        thread::sleep(Duration::from_millis(20));
-    }
+    give_up::wait_for(&format!("{count} dials accepted"), || {
+        (proxy.accepted().len() >= count).then_some(())
+    });
 }
 
 /// Moves the hub monitor's links' `clock` to `at`, where the monitor's

@@ -93,8 +93,7 @@ crates/climon2-client/tests/termination.rs real-time 11
 crates/climon2-client/tests/termination.rs real-time-helper 16
 crates/climon2-core/tests/native_layout.rs real-time 3
 crates/climon2-core/tests/native_layout.rs real-time-helper 3
-crates/climon2-daemon/src/connection.rs duration-hook 2
-crates/climon2-daemon/src/connection.rs shipped-real-clock 3
+crates/climon2-daemon/src/connection.rs shipped-real-clock 1
 crates/climon2-daemon/src/pty.rs real-time 3
 crates/climon2-daemon/src/pty.rs real-time-helper 2
 crates/climon2-daemon/src/pty.rs duration-hook 1
@@ -110,7 +109,7 @@ crates/climon2-daemon/tests/lifecycle.rs real-time 46
 crates/climon2-daemon/tests/lifecycle.rs real-time-helper 39
 crates/climon2-daemon/tests/revision1/ending.rs real-time 10
 crates/climon2-daemon/tests/revision1/ending.rs real-time-helper 4
-crates/climon2-daemon/tests/revision1/limits.rs real-time 9
+crates/climon2-daemon/tests/revision1/limits.rs real-time 5
 crates/climon2-daemon/tests/revision1/limits.rs real-time-helper 6
 crates/climon2-daemon/tests/revision1/passive.rs real-time 2
 crates/climon2-daemon/tests/revision1/startup.rs real-time 2
@@ -145,8 +144,8 @@ crates/climon2-e2e/tests/library.rs real-time-helper 2
 crates/climon2-e2e/tests/link_state.rs real-time 3
 crates/climon2-e2e/tests/link_state.rs real-time-helper 1
 crates/climon2-e2e/tests/links_dialog.rs real-time 3
-crates/climon2-e2e/tests/loss.rs real-time 29
-crates/climon2-e2e/tests/loss.rs real-time-helper 41
+crates/climon2-e2e/tests/loss.rs real-time 20
+crates/climon2-e2e/tests/loss.rs real-time-helper 31
 crates/climon2-e2e/tests/monitor.rs real-time 126
 crates/climon2-e2e/tests/monitor.rs real-time-helper 1045
 crates/climon2-e2e/tests/packaged.rs real-time 10
