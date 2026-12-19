@@ -11,7 +11,7 @@
 mod support;
 
 use climon2_link::HubStream;
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, give_up};
 use std::{
     collections::BTreeMap,
     fs,
@@ -67,15 +67,20 @@ fn toasted(hub: &Package, sessions: [[u8; 16]; 2]) {
         let id = climon2_core::SessionId::from_bytes(id);
         format!("toast shown kind=Attention session={id} on ")
     });
-    climon2_test_term::give_up::wait_for("a toast about a relay's session logged", || {
-        // Read as the monitor writes, a record may be cut mid-character.
-        let read = hub.logs().into_iter().flat_map(fs::read);
-        let logged: Vec<_> = read
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .collect();
-        let logged = logged.concat();
+    give_up::wait_for("a toast about a relay's session logged", || {
+        let logged = logging(hub);
         lines.iter().any(|line| logged.contains(line)).then_some(())
     });
+}
+
+/// What `package`'s logs hold so far, each file on lines of its own. Read
+/// as the monitor writes, a record may be cut mid-character.
+fn logging(package: &Package) -> String {
+    let read = package.logs().into_iter().flat_map(fs::read);
+    let logged: Vec<_> = read
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .collect();
+    logged.join("\n")
 }
 
 /// HOS-01 (T9, R18): a hostile relay puts escape sequences and control
@@ -412,6 +417,68 @@ fn stores(terminal: &Terminal) -> Vec<String> {
     stores.collect()
 }
 
+/// Waits until `terminal`'s host has been asked for exactly `expected`
+/// stores, and fails at the first store that is not the next of them.
+fn stores_are(terminal: &Terminal, expected: &[&str]) {
+    give_up::wait_for(&format!("{} clipboard stores", expected.len()), || {
+        let stored = stores(terminal);
+        let wanted = expected.get(..stored.len());
+        assert!(wanted.is_some_and(|wanted| stored == wanted), "{stored:?}");
+        (stored.len() == expected.len()).then_some(())
+    });
+}
+
+/// Waits until `hub`'s monitor log records `toasts` copy toasts shown
+/// about `session`, each once a frame with its full title was written to
+/// the host. A toast is on screen for under three seconds, which a slow
+/// runner can miss; the log's record of it lasts (#1173).
+fn shown(hub: &Package, session: [u8; 16], toasts: usize) {
+    let id = climon2_core::SessionId::from_bytes(session);
+    let line = format!("toast shown kind=Copy session={id} on ");
+    give_up::wait_for(&format!("{toasts} copy toasts logged"), || {
+        (logging(hub).matches(&line).count() >= toasts).then_some(())
+    });
+}
+
+/// Waits until `hub`'s monitor has read every record its copying
+/// session's client sent before its `marks`th mark of `size` bytes
+/// (`played::mark`): the monitor reads a stream's records in order, and its
+/// log then holds that many notices of a write of over `size` bytes.
+fn read_to(hub: &Package, size: u64, marks: usize) {
+    let notice = format!(" limit={size}");
+    give_up::wait_for(&format!("mark {marks} of {size} bytes logged"), || {
+        let logged = logging(hub);
+        let read = logged.lines().filter(|line| {
+            line.contains("copy too large for its session") && line.ends_with(&notice)
+        });
+        (read.count() >= marks).then_some(())
+    });
+}
+
+/// The toasts of the first two notices a copying client sends: a copy
+/// made, and a write too large for its session to hold. Each names the
+/// session, its machine and a size.
+const COPY_TOASTS: [&str; 2] = [
+    "copier on evil: copied 5 B",
+    "copier on evil: copy too large to offer (over 2048 KiB)",
+];
+
+/// Everything `terminal` was sent, as text: every frame the monitor drew,
+/// each row whole.
+fn frames(terminal: &Terminal) -> String {
+    String::from_utf8_lossy(&terminal.received()).into_owned()
+}
+
+/// Fails if `terminal` shows text of a hostile copy, or was ever sent a
+/// frame that draws some.
+fn undrawn(terminal: &Terminal) {
+    let (screen, frames) = (terminal.screen(), frames(terminal));
+    for text in ["COPY-SECRET", "xxxxxxxxxxxxxxxx"] {
+        assert!(!screen.contains(text), "{screen}");
+        assert!(!frames.contains(text), "{text} was drawn:\n{screen}");
+    }
+}
+
 /// HOS-03 (T9, C11, ADR 0023): a hostile relay sends copy records nobody
 /// asked for: notices that smuggle text or name nothing, an unknown kind,
 /// a too-large notice carrying text, bytes at every size from one to
@@ -421,6 +488,11 @@ fn stores(terminal: &Terminal) -> Vec<String> {
 /// asks for nothing and writes nothing to the host clipboard until the
 /// user presses the consent key, which then pulls the copy the last notice
 /// named and sends exactly the bytes its pull answered with, each time.
+///
+/// Each step waits until the monitor has read all the relay has sent so
+/// far (#1573): bytes that answer nothing end the run of a copy command
+/// they arrive in, so a key pressed while some are on their way stores
+/// nothing, as it should.
 #[test]
 fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key() {
     let hub = Package::new();
@@ -437,42 +509,25 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     let mut monitor = framed_monitor(&hub);
     lists(&mut monitor, &[&["evil", "copier"]]);
     monitor.send("\x1b").unwrap();
-    let toasted = |screen: &str| screen.contains("copier on evil: cop");
-    if monitor.wait_for_screen(TIMEOUT, toasted).is_err() {
-        panic!("no copy toast:\n{}", monitor.screen());
-    }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-    while std::time::Instant::now() < deadline {
-        let screen = monitor.screen();
-        assert!(!screen.contains("COPY-SECRET"), "{screen}");
-        assert!(!screen.contains("xxxxxxxxxxxxxxxx"), "{screen}");
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    shown(&hub, copier, COPY_TOASTS.len());
+    read_to(&hub, OPENED, 1);
+    undrawn(&monitor);
     assert_eq!(stores(&monitor), Vec::<String>::new(), "nothing unasked");
 
-    monitor.send("\x19").unwrap();
     let last = "ClipboardStore(Clipboard, COPY-SECRET-last)";
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while stores(&monitor) != [last] {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{:?}",
-            stores(&monitor)
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
     monitor.send("\x19").unwrap();
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while stores(&monitor) != [last, last] {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{:?}",
-            stores(&monitor)
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    stores_are(&monitor, &[last]);
+    read_to(&hub, PULLED, 1);
+    monitor.send("\x19").unwrap();
+    stores_are(&monitor, &[last, last]);
+    read_to(&hub, PULLED, 2);
+    assert_eq!(stores(&monitor), [last, last], "nothing unasked");
+    // The stores came after the toasts' frames, so those frames are read.
+    let frames = frames(&monitor);
+    for toast in COPY_TOASTS {
+        assert!(frames.contains(toast), "{toast:?} never drawn");
     }
-    let screen = monitor.screen();
-    assert!(!screen.contains("COPY-SECRET"), "{screen}");
+    undrawn(&monitor);
     leave(monitor);
     relay.finish();
     hub.assert_clean();
