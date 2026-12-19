@@ -18,8 +18,6 @@ use crate::{keys::decode, mouse::Mouse, palette::Reply, queries::Answer};
 use climon2_core::keys::ControlKey;
 use climon2_monitor::command::{Command, KeyMode, Keymap, Resolved, Routing};
 
-#[cfg(test)]
-mod cases;
 mod encode;
 mod kitty;
 mod scan;
@@ -346,6 +344,9 @@ mod tests {
         command::{Command, ConsumerCommand, KeyMode, Keymap, LibraryCommand},
         view::{Modes, MouseEncoding, MouseReporting},
     };
+
+    /// The generated key cases' replay (#1321).
+    mod cases;
 
     pub(super) const fn consumer(command: ConsumerCommand) -> Routed {
         Routed::Command(Command::Consumer(command))

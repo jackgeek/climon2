@@ -1180,7 +1180,7 @@ binary; the workspace tests that follow unify `test-hooks` through
 `key-and-search-cases.json` holds cases of the routing, search and ranking
 rules, generated from this library by `tests/cases.rs`; never edit it by
 hand. The web view's page and the terminal interface's router
-(`climon2-monitor-tui`, `router/cases.rs`) are tested against the same
+(`climon2-monitor-tui`, `router/tests/cases.rs`) are tested against the same
 file, so all three agree. A change to the default keys, the routing rules,
 the search or the palette's ranking makes the file stale, and a test fails
 until it is written again:

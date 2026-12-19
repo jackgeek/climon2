@@ -4,13 +4,16 @@
 //! through the router as a legacy host sends its keys, and gives what the
 //! file says: the command that runs, or the keys, and their bytes, that the
 //! session receives.
-use super::{Key, Routed, Router};
+use super::super::{Key, Routed, Router};
 use crate::keys::decode;
 use climon2_core::keys::{ControlKey, TakeControlKey};
 use climon2_monitor::command::{Code, Command, Key as Named, KeyMode, Keymap};
 use serde_json::{Value, json};
 
-const FILE: &str = include_str!("../../../climon2-monitor/key-and-search-cases.json");
+const FILE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../climon2-monitor/key-and-search-cases.json"
+));
 
 const ESC: u8 = 0x1b;
 
@@ -131,7 +134,7 @@ fn step(router: &mut Router, prefix: ControlKey, step: &Value) -> Option<Value> 
     if let Some(pressed) = step["press"].as_str() {
         let routed = router.read(&legacy(named(pressed)));
         let gives = gives(&routed, prefix);
-        let session = super::tests::sent(&routed, &super::tests::modes(false, false));
+        let session = super::sent(&routed, &super::modes(false, false));
         let pasted = matches!(routed.as_slice(), [Routed::Paste(_)]);
         if !pasted {
             assert_eq!(session, expected_bytes(&gives["send"]), "{step}");
@@ -196,7 +199,7 @@ fn legacy_bytes_decode_to_their_keys() {
     ] {
         let key = named(text);
         let bytes = legacy(key);
-        let mut router = super::tests::router("Ctrl+B");
+        let mut router = super::router("Ctrl+B");
         router.send_next();
         match router.read(&bytes).as_slice() {
             [Routed::Key(sent)] => assert_eq!(decode(sent), Some(key), "{text}"),
