@@ -8,6 +8,7 @@ mod limits;
 pub mod registry;
 pub mod tui;
 pub mod view;
+pub mod web;
 
 use crate::{
     keys::{ClientSettings, ControlKey, TakeControlKey},
@@ -23,6 +24,7 @@ use serde::{
 };
 use std::{fmt, io, marker::PhantomData, path::Path};
 use tui::TuiSettings;
+use web::{WebConfig, WebSettings};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConfigError {
@@ -135,9 +137,8 @@ fn chosen_directory<'de, D: Deserializer<'de>>(
 /// Everything `exec` validates before starting the daemon, and what it
 /// passes on: the client bindings, the daemon's retained history, its
 /// notification assembly limits and its largest clipboard copy, and where
-/// the session's socket goes. It
-/// checks the `tui` section too, so a mistake there shows at the first command
-/// that starts a session.
+/// the session's socket goes. It checks the `tui` and `web` sections too, so
+/// a mistake there shows at the first command that starts a session.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExecConfig {
     pub client: ClientSettings,
@@ -157,6 +158,7 @@ impl ExecConfig {
     pub fn parse(text: &[u8]) -> Result<Self, ConfigError> {
         let file = parse::<ExecFile>(text)?;
         TuiSettings::parse(file.tui.as_ref())?;
+        WebSettings::parse(file.web.as_ref())?;
         Ok(Self {
             client: file.client.settings(),
             scrollback: file.scrollback,
@@ -340,6 +342,10 @@ impl ConfigSource {
         self.parse(RelayConfig::parse)
     }
 
+    pub fn web(&self) -> Result<WebConfig, ConfigError> {
+        self.parse(WebConfig::parse)
+    }
+
     /// The file's bytes, or `None` when there is no file.
     pub fn text(&self) -> Option<&[u8]> {
         self.0.as_deref()
@@ -351,8 +357,8 @@ impl ConfigSource {
     }
 }
 
-/// Exec validates the `monitor` and `tui` sections and passes on only the
-/// daemon's notification assembly limits.
+/// Exec validates the `monitor`, `tui` and `web` sections and passes on
+/// only the daemon's notification assembly limits.
 #[derive(Deserialize)]
 struct ExecFile {
     #[serde(default, deserialize_with = "table")]
@@ -365,9 +371,11 @@ struct ExecFile {
     monitor: MonitorSettings,
     #[serde(default)]
     tui: Option<toml::Value>,
+    #[serde(default)]
+    web: Option<toml::Value>,
 }
 
-/// Unnamed `scrollback`, `runtime`, `monitor` and `tui` are unknown here, so
+/// Unnamed `scrollback`, `runtime`, `monitor`, `tui` and `web` are unknown here, so
 /// serde ignores them entirely.
 #[derive(Deserialize)]
 struct AttachFile {
@@ -375,7 +383,8 @@ struct AttachFile {
     client: RawClient,
 }
 
-/// Unnamed `scrollback` is unknown here: the monitor never changes it.
+/// Unnamed `scrollback` and `web` are unknown here: the monitor never
+/// changes them.
 #[derive(Deserialize)]
 struct MonitorFile {
     #[serde(default, deserialize_with = "table")]
