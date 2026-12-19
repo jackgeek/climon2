@@ -312,16 +312,21 @@ impl Router {
             return Some(Routed::Captured(key, decoded));
         }
         let pending = self.routing.pending();
-        match self.routing.press(decoded) {
+        let resolved = self.routing.press(decoded);
+        // A key Send next key awaits leaves a pending prefix pending, and
+        // goes as it is.
+        let completed = pending && !self.routing.pending();
+        self.routed(resolved, completed, key)
+    }
+
+    /// What `key` means as `resolved`, `completed` when it followed a
+    /// prefix.
+    fn routed(&self, resolved: Resolved, completed: bool, key: Key) -> Option<Routed> {
+        match resolved {
             Resolved::Await => None,
             Resolved::Run(command) => Some(Routed::Command(command)),
             Resolved::SendPrefixed => Some(Routed::Unknown(self.prefix, key)),
-            // A key Send next key awaits leaves a pending prefix pending,
-            // and goes as it is.
-            Resolved::Send => {
-                let completed = pending && !self.routing.pending();
-                Some(Routed::Key(self.literal(completed, key)))
-            }
+            Resolved::Send => Some(Routed::Key(self.literal(completed, key))),
         }
     }
 
