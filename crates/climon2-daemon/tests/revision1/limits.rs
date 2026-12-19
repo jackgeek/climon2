@@ -21,10 +21,6 @@ use climon2_core::{
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -218,55 +214,43 @@ fn reader(mut stream: UnixStream, count: usize) -> JoinHandle<(UnixStream, Vec<S
     })
 }
 
-/// Reads up to `count` Title changed records from `stream` on another
-/// thread, pausing 250 ms after each while `paced` holds: the daemon sees
-/// progress several times a second, far from its five seconds without any,
-/// yet the reader drains about 16 KB a second, far slower than a flood of
-/// long titles arrives. It stops early when the stream ends, between frames
-/// or inside one, as a failed connection's may.
-fn paced_reader(
-    mut stream: UnixStream,
-    count: usize,
-    paced: Arc<AtomicBool>,
-) -> JoinHandle<Vec<String>> {
-    thread::spawn(move || {
-        let mut titles = Vec::new();
-        while titles.len() < count {
-            let frame = match wire::read_frame(&mut stream, limit()) {
-                Ok(Some(frame)) => frame,
-                Ok(None) | Err(WireError::Fatal(FatalCode::TruncatedFrame)) => break,
-                Err(error) => panic!("the paced reader failed: {error:?}"),
-            };
-            match ServerMessage::from_frame(&frame).unwrap() {
-                ServerMessage::TitleChanged(changed) => titles.push(changed.title.unwrap()),
-                other => panic!("expected Title changed, got {other:?}"),
-            }
-            if paced.load(Ordering::SeqCst) {
-                thread::sleep(Duration::from_millis(250));
-            }
+/// Reads up to `count` Title changed records from `stream`. It stops early
+/// when the stream ends, between frames or inside one, as a failed
+/// connection's may.
+fn drain(stream: &mut UnixStream, count: usize) -> Vec<String> {
+    let mut titles = Vec::new();
+    while titles.len() < count {
+        let frame = match wire::read_frame(stream, limit()) {
+            Ok(Some(frame)) => frame,
+            Ok(None) | Err(WireError::Fatal(FatalCode::TruncatedFrame)) => break,
+            Err(error) => panic!("the drained stream failed: {error:?}"),
+        };
+        match ServerMessage::from_frame(&frame).unwrap() {
+            ServerMessage::TitleChanged(changed) => titles.push(changed.title.unwrap()),
+            other => panic!("expected Title changed, got {other:?}"),
         }
-        titles
-    })
+    }
+    titles
 }
 
-/// LIM-01 (Contract, queue bound): a passive monitor that keeps reading,
-/// but far slower than 5,000 long titles (about 20 MB of Title changed)
-/// arrive, falls behind until its output queue would exceed its 16 MiB
-/// bound, and is then explicitly failed: its stream ends after a gap-free
-/// prefix of the titles. It made progress throughout, so its five seconds
-/// without progress never ran out: the queue bound failed it. Meanwhile
-/// another monitor receives every title in order, the daemon reads the
-/// command's whole output (the fixture acknowledges the flood only once it
-/// is written) and still answers a probe: the congested connection stalls
-/// no other, nor the PTY, nor control.
+/// LIM-01 (Contract, queue bound): a passive monitor that reads nothing
+/// while 5,000 long titles (about 20 MB of Title changed) arrive falls
+/// behind until its output queue would exceed its 16 MiB bound, and is then
+/// explicitly failed: when it reads, its stream ends after a gap-free
+/// prefix of the titles. The daemon's clock stands still, so its five
+/// seconds without progress never run out: the queue bound failed it. It
+/// falls behind by construction, not by reading slower than the daemon
+/// writes, so the outcome does not depend on how fast the machine runs
+/// (#1598). Meanwhile another monitor receives every title in order, the
+/// daemon reads the command's whole output (the fixture acknowledges the
+/// flood only once it is written) and still answers a probe: the congested
+/// connection stalls no other, nor the PTY, nor control.
 #[test]
 fn a_monitor_falling_behind_beyond_its_queue_bound_is_failed_alone() {
     const TITLES: usize = 5000;
-    let session = Session::start("script");
+    let session = clocked("script");
     detached(&session);
-    let paced = Arc::new(AtomicBool::new(true));
-    let (slow, _) = monitor(&session, &["title-v1"]);
-    let slow = paced_reader(slow, TITLES, paced.clone());
+    let (mut slow, _) = monitor(&session, &["title-v1"]);
     let (fast, _) = monitor(&session, &["title-v1"]);
     let fast = reader(fast, TITLES);
     let issued = crate::issue(&session, &format!("long-titles 1 {TITLES}"));
@@ -278,28 +262,26 @@ fn a_monitor_falling_behind_beyond_its_queue_bound_is_failed_alone() {
         (Lifecycle::Detached, 0, false)
     );
     // Every title was queued for it before the fast monitor read the last.
-    paced.store(false, Ordering::SeqCst);
-    let received = slow.join().unwrap();
-    assert!(received.len() < TITLES, "the slow monitor kept up");
+    let received = drain(&mut slow, TITLES);
+    assert!(received.len() < TITLES, "the slow monitor was not failed");
     assert_eq!(received, long_titles(received.len()));
     leave(&mut fast, 2);
     end_script(session);
 }
 
-/// LIM-01 (Contract, queue bound, below it): a passive monitor reading far
-/// slower than 3,000 long titles (about 12 MB of Title changed, within its
-/// 16 MiB bound) arrive falls behind but is never failed. While it is
-/// behind, another monitor receives every title and a later one, the
-/// command's output is read, and a probe is answered; once it reads at full
-/// speed it receives every title too, in order, without a gap.
+/// LIM-01 (Contract, queue bound, below it): a passive monitor that reads
+/// nothing while 3,000 long titles (about 12 MB of Title changed, within
+/// its 16 MiB bound) arrive falls behind but is never failed. The daemon's
+/// clock stands still, so no step depends on how fast the machine runs
+/// (#1598). While it is behind, another monitor receives every title and a
+/// later one, the command's output is read, and a probe is answered; once
+/// it reads it receives every title too, in order, without a gap.
 #[test]
 fn a_monitor_behind_within_its_queue_bound_receives_every_title() {
     const TITLES: usize = 3000;
-    let session = Session::start("script");
+    let session = clocked("script");
     detached(&session);
-    let paced = Arc::new(AtomicBool::new(true));
-    let (slow, _) = monitor(&session, &["title-v1"]);
-    let slow = paced_reader(slow, TITLES + 1, paced.clone());
+    let (mut slow, _) = monitor(&session, &["title-v1"]);
     let (fast, _) = monitor(&session, &["title-v1"]);
     let fast = reader(fast, TITLES);
     let issued = crate::issue(&session, &format!("long-titles 1 {TITLES}"));
@@ -312,11 +294,9 @@ fn a_monitor_behind_within_its_queue_bound_receives_every_title() {
         crate::advertised_state(&session),
         (Lifecycle::Detached, 0, false)
     );
-    assert!(!slow.is_finished(), "the slow monitor caught up too soon");
-    paced.store(false, Ordering::SeqCst);
     let mut expected = long_titles(TITLES);
     expected.push("after".into());
-    assert_eq!(slow.join().unwrap(), expected);
+    assert_eq!(drain(&mut slow, TITLES + 1), expected);
     leave(&mut fast, 2);
     end_script(session);
 }
@@ -348,7 +328,7 @@ fn revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_
     const TITLES: usize = 1000;
     let session = clocked("script");
     detached(&session);
-    let (stalled, _) = monitor(&session, &["title-v1"]);
+    let (mut stalled, _) = monitor(&session, &["title-v1"]);
     let (fast, _) = monitor(&session, &["title-v1"]);
     let others: Vec<_> = (0..62).map(|_| monitor(&session, &[]).0).collect();
     assert!(!served(&session), "a 65th connection was served");
@@ -361,9 +341,7 @@ fn revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_
     assert!(!served(&session), "the stalled monitor was lost too soon");
     advance(&session, 5_000);
     assert!(served(&session), "the stalled monitor kept its slot");
-    let received = paced_reader(stalled.try_clone().unwrap(), TITLES, Arc::default())
-        .join()
-        .unwrap();
+    let received = drain(&mut stalled, TITLES);
     assert!(received.len() < TITLES, "the stalled monitor was not lost");
     assert_eq!(received, long_titles(received.len()));
     drop((stalled, others));
