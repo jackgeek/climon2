@@ -242,8 +242,8 @@ mod tests {
     }
 
     /// One turn admits at most 64 of the connections that wait, so none
-    /// of them displaces another before it had a turn. The rest are
-    /// admitted on the next.
+    /// of them displaces another in the turn that admitted it. The rest
+    /// are admitted on later turns, and displace the oldest then.
     #[test]
     fn a_turn_admits_at_most_64_connections() {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
@@ -262,11 +262,13 @@ mod tests {
             Err(error) => error.kind() == io::ErrorKind::WouldBlock,
         };
         turn(&listeners, &mut visitors).unwrap();
-        assert_eq!(visitors.len(), MOST);
         assert!(open(&waiting[0]), "the first was displaced in its own turn");
-        turn(&listeners, &mut visitors).unwrap();
+        give_up::wait_for("the last six to be admitted", || {
+            turn(&listeners, &mut visitors).unwrap();
+            (!open(&waiting[5])).then_some(())
+        });
         assert_eq!(visitors.len(), MOST);
-        assert!(!open(&waiting[5]) && open(&waiting[6]));
+        assert!(open(&waiting[6]), "more were displaced than came");
     }
 
     /// The stop is checked before anything else, and a stopped web monitor

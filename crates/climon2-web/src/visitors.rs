@@ -265,12 +265,17 @@ mod tests {
             sent += more;
         }
         assert!(sent > TURN_MOST, "the connection took only {sent} bytes");
+        let arrived = |visitors: &Visitors| {
+            let visitor = visitors.0.front().expect("the visitor");
+            visitor.stream.peek(&mut [0]).ok()
+        };
+        give_up::wait_for("the request", || arrived(&visitors));
         visitors.attend(&[true]);
         // Answered, and still there with more to discard.
         assert_eq!(visitors.len(), 1);
-        let visitor = visitors.0.front().unwrap();
-        assert!(visitor.answered);
-        assert_eq!(visitor.stream.peek(&mut [0]).unwrap(), 1);
+        assert!(visitors.0.front().unwrap().answered);
+        let more = give_up::wait_for("more to discard", || arrived(&visitors));
+        assert_eq!(more, 1);
     }
 
     /// Only a read that found nothing yet leaves a connection open.
