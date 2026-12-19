@@ -183,6 +183,18 @@ fn tick() -> Duration {
     Duration::from_millis(2)
 }
 
+/// The earliest on the turn clock of the next job look `look`, the status
+/// detector's next work `due`, and the initial attach window's end
+/// `attach` while it is still ahead of the turn at `now`.
+#[cfg(unix)]
+fn earliest(look: Duration, due: Option<Duration>, attach: Duration, now: Duration) -> Duration {
+    let starting = (now < attach).then_some(attach);
+    [due, starting]
+        .into_iter()
+        .flatten()
+        .fold(look, Duration::min)
+}
+
 /// What a status sample reads: the active viewport's characters and size,
 /// and the application's title.
 fn sample(vt: &Vt) -> Sample {
@@ -334,12 +346,12 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// initial attach window's end while it is ahead.
     #[cfg(unix)]
     fn next_deadline(&self) -> Duration {
-        let starting =
-            (self.moment.monotonic < self.initial_deadline).then_some(self.initial_deadline);
-        [self.status.next_due(), starting]
-            .into_iter()
-            .flatten()
-            .fold(self.pty.next_look(), Duration::min)
+        earliest(
+            self.pty.next_look(),
+            self.status.next_due(),
+            self.initial_deadline,
+            self.moment.monotonic,
+        )
     }
 
     /// Work the loop looks at every tick: the command's end and the
@@ -1236,6 +1248,30 @@ fn holds_exit(lifecycle: Lifecycle, initial_deadline: Duration, now: Duration) -
 #[cfg(test)]
 mod tests {
     use super::{finished_at, flush_deadline, holds_exit};
+
+    /// #1461: an idle session sleeps until its earliest deadline: the next
+    /// job look, the status detector's next work, or the initial attach
+    /// window's end, which counts only while it is still ahead.
+    #[cfg(unix)]
+    #[test]
+    fn an_idle_session_sleeps_until_its_earliest_deadline() {
+        use super::earliest;
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(earliest(ms(1_000), None, ms(5_000), ms(0)), ms(1_000));
+        assert_eq!(
+            earliest(ms(9_000), Some(ms(600)), ms(5_000), ms(0)),
+            ms(600)
+        );
+        assert_eq!(
+            earliest(ms(9_000), Some(ms(7_000)), ms(5_000), ms(4_999)),
+            ms(5_000)
+        );
+        assert_eq!(earliest(ms(9_000), None, ms(5_000), ms(5_000)), ms(9_000));
+        assert_eq!(
+            earliest(ms(9_000), Some(ms(7_000)), ms(5_000), ms(6_000)),
+            ms(7_000)
+        );
+    }
     use crate::control::Control;
     use climon2_core::{lifetime::Lifetime, protocol::TerminalSize};
     use std::time::{Duration, Instant};

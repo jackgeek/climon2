@@ -672,7 +672,7 @@ mod tests {
         looks.carried(&Err(io::ErrorKind::WouldBlock.into()));
         assert_eq!(looks.due(), ACTIVE + QUIET_LOOKS);
 
-        carried(&mut looks, 3);
+        carried(&mut looks, 1);
         assert_eq!(looks.due(), ACTIVE + OBSERVE_JOBS);
         let noted = ACTIVE + QUIET_LOOKS * 5;
         turns.at(noted);

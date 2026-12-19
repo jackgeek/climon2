@@ -199,7 +199,8 @@ mod hooked {
             let Some(wake) = &self.wake else {
                 return;
             };
-            while wake.recv(&mut [0; 16]).is_ok() {
+            // A datagram longer than the empty buffer is still taken whole.
+            while wake.recv(&mut []).is_ok() {
                 self.woken = true;
             }
         }
@@ -256,6 +257,39 @@ mod hooked {
                 self.acknowledged = Some(self.millis);
             }
             Ok(())
+        }
+    }
+
+    /// #1461: before any readable value the clock reads zero; the turns
+    /// and the idle sleeps are counted from none and written just before
+    /// each acknowledgement; and the loop sleeps until woken only once the
+    /// test woke it, reading the clock every pause until then.
+    #[cfg(all(test, unix))]
+    mod tests {
+        use super::{Clock, HookedClock, PAUSE, sibling};
+        use std::{fs, os::unix::net::UnixDatagram, time::Duration};
+
+        fn turn(clock: &mut HookedClock, path: &std::path::Path, millis: &str) {
+            fs::write(path, millis).unwrap();
+            clock.turn_starting().unwrap();
+            clock.now();
+            clock.turn_ended().unwrap();
+        }
+
+        #[test]
+        fn the_clock_counts_its_turns_and_sleeps_and_sleeps_until_woken_once_woken() {
+            let home = tempfile::tempdir().unwrap();
+            let path = home.path().join("clock");
+            let mut clock = HookedClock::new(path.clone());
+            assert_eq!(clock.now().monotonic, Duration::ZERO);
+            turn(&mut clock, &path, "1000");
+            assert_eq!(fs::read_to_string(sibling(&path, ".turns")).unwrap(), "1 0");
+            assert_eq!(clock.rest(Duration::from_secs(9)), PAUSE);
+            let socket = UnixDatagram::unbound().unwrap();
+            socket.send_to(b"wake", sibling(&path, ".wake")).unwrap();
+            turn(&mut clock, &path, "2000");
+            assert_eq!(fs::read_to_string(sibling(&path, ".turns")).unwrap(), "2 1");
+            assert_eq!(clock.rest(Duration::from_secs(9)), Duration::MAX);
         }
     }
 }
