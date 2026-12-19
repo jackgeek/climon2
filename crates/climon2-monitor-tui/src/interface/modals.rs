@@ -1,6 +1,6 @@
 //! Input no application takes: the command palette, the key bindings
 //! screen, the dialogs, the large sessions drawer, the Delete confirmation
-//! and the placeholder's command, and the canvas a closed modal uncovers.
+//! and the take control screen's command, and the canvas a closed modal uncovers.
 use super::*;
 
 impl Interface {
@@ -66,25 +66,25 @@ impl Interface {
     }
 
     /// Input with no dialog open: for the confirmation, the focused
-    /// sessions drawer, or the placeholder's command.
+    /// sessions drawer, or the take control screen's command.
     fn below_dialogs(&mut self, input: &Routed) -> Option<Ending> {
         if self.device.deleting.is_some() {
             self.confirmation_input(input);
         } else if self.device.drawer.is_focused() {
             self.drawer_key(input);
-        } else if let Some(command) = self.placeholder_command(input) {
+        } else if let Some(command) = self.take_control_command(input) {
             return self.command(command);
         }
         None
     }
 
-    /// The command a key runs on the placeholder: the take-control key's.
-    fn placeholder_command(&self, input: &Routed) -> Option<Command> {
+    /// The command a key runs on the take control screen: the take-control key's.
+    fn take_control_command(&self, input: &Routed) -> Option<Command> {
         let Routed::Key(key) = input else {
             return None;
         };
         let key = keys::decode(key)?;
-        self.keymap.local(Scope::Placeholder, key)
+        self.keymap.local(Scope::TakeControlScreen, key)
     }
 
     /// Input for the key bindings screen (#853): changed keys take effect
@@ -231,11 +231,11 @@ mod tests {
         interface.collected();
     }
 
-    /// INP-05 (pure supplement, #851): on the placeholder only the
+    /// INP-05 (pure supplement, #851): on the take control screen only the
     /// take-control key is a command, and only as a key; with no session
     /// selected it does nothing.
     #[test]
-    fn only_the_take_control_key_is_a_placeholder_command() {
+    fn only_the_take_control_key_is_a_take_control_screen_command() {
         use crate::router::Key;
         use climon2_monitor::command::LibraryCommand;
         let directory = tempfile::tempdir().unwrap();
@@ -247,9 +247,9 @@ mod tests {
         let other = super::Routed::Key(Key::Bytes(b"u".to_vec()));
         let focus = super::Routed::Focus(true);
         let taking = Command::Library(LibraryCommand::TakeControl);
-        assert_eq!(interface.placeholder_command(&take), Some(taking));
-        assert_eq!(interface.placeholder_command(&other), None);
-        assert_eq!(interface.placeholder_command(&focus), None);
+        assert_eq!(interface.take_control_command(&take), Some(taking));
+        assert_eq!(interface.take_control_command(&other), None);
+        assert_eq!(interface.take_control_command(&focus), None);
         interface.modal_input(&other);
         interface.modal_input(&take);
         assert_eq!(interface.device.context().modal, None);

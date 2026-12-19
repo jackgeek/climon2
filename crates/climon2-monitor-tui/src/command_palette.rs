@@ -517,7 +517,7 @@ mod tests {
     /// Take control cannot run: the session is controlled here.
     fn available(command: Command, _: &Context) -> Result<(), Unavailable> {
         if command == TAKE {
-            return Err(Unavailable::NoPlaceholder);
+            return Err(Unavailable::NoTakeControlScreen);
         }
         Ok(())
     }
@@ -642,7 +642,7 @@ mod tests {
         let all: Vec<Command> = Command::all().collect();
         let mut expected = names(&all[..12]);
         expected[0] = padded("Command palette", "Ctrl+P, Ctrl+5 then P");
-        expected[9] = padded("Take control", "You already have control");
+        expected[9] = padded("Take control", "Only on the take control screen");
         assert_eq!(shown, expected);
         assert_eq!(highlighted, Some(0));
         let mut short = CommandPalette::new(vec![EXIT], 64);
@@ -738,7 +738,7 @@ mod tests {
         let (buffer, _) = drawn(&palette);
         assert_eq!(
             entries(&palette).0,
-            [padded("Take control", "You already have control")]
+            [padded("Take control", "Only on the take control screen")]
         );
         assert!(buffer[(17, 3)].modifier.contains(Modifier::ITALIC));
         assert!(buffer[(62, 3)].modifier.contains(Modifier::ITALIC));

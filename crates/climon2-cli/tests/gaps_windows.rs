@@ -31,9 +31,9 @@ climon2_test_term::outside_relay!();
 
 const MODEL: HostModel = HostModel::WindowsTerminal;
 const RECONNECTING: &str = "Reconnecting...";
-/// The hub monitor's start of a non-controller placeholder: what a
+/// The hub monitor's start of a take control screen: what a
 /// selected session it does not control shows.
-const PLACEHOLDER: &str = "This session is ";
+const TAKE_CONTROL_SCREEN: &str = "This session is ";
 /// The release every packaged program of this build names.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
 const LINKED: &str = " p Pair  c Cut the link  f Forget  s Stop";
@@ -167,7 +167,7 @@ fn detach(relay: &RelayHome, terminal: &mut Terminal, title: &str, id: &str) {
 /// takes control of Alpha again by itself, and not of Beta, which was not
 /// selected. Then the link drops again and a local client takes control of
 /// Alpha during the gap: after the reconnect the hub monitor shows the
-/// placeholder, and the local client keeps control.
+/// take control screen, and the local client keeps control.
 #[test]
 fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
     support::pair::outside(|| {
@@ -201,7 +201,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         settle();
         assert!(!controlled(&relay, &beta), "Beta was not selected");
         assert!(
-            !monitor.screen().contains(PLACEHOLDER),
+            !monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );
@@ -214,10 +214,10 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
             local = Some(attached);
         });
         let local = local.unwrap();
-        shows(&mut monitor, PLACEHOLDER);
+        shows(&mut monitor, TAKE_CONTROL_SCREEN);
         settle();
         assert!(
-            monitor.screen().contains(PLACEHOLDER),
+            monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );
@@ -238,7 +238,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
 /// LOSS-06 at the Pair and Fault layers: a local client takes control of
 /// Alpha from the hub monitor and holds it through the drop, then detaches
 /// during the gap, so nobody controls Alpha at the reconnect. The hub
-/// monitor, which was not its controller at the drop, shows the placeholder
+/// monitor, which was not its controller at the drop, shows the take control screen
 /// and takes nothing.
 #[test]
 fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
@@ -262,16 +262,16 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
         shows(&mut monitor, &hub_size());
         let mut local = attach(&relay, &alpha);
         shows(&mut local, "SIZE 24 80");
-        shows(&mut monitor, PLACEHOLDER);
+        shows(&mut monitor, TAKE_CONTROL_SCREEN);
 
         gap(&mut relay, &mut monitor, &cutting, 0, |relay| {
             detach(relay, &mut local, "Alpha", &alpha);
             controlled_until(relay, &alpha, false);
         });
-        shows(&mut monitor, PLACEHOLDER);
+        shows(&mut monitor, TAKE_CONTROL_SCREEN);
         settle();
         assert!(
-            monitor.screen().contains(PLACEHOLDER),
+            monitor.screen().contains(TAKE_CONTROL_SCREEN),
             "{}",
             monitor.screen()
         );

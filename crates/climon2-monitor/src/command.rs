@@ -43,7 +43,7 @@ pub enum LibraryCommand {
     /// Sends the target session's held copy to the user's clipboard.
     Copy,
     /// Takes control of the selected session while it shows the
-    /// placeholder.
+    /// take control screen.
     TakeControl,
 }
 
@@ -84,11 +84,11 @@ pub enum ConsumerCommand {
 }
 
 /// Where a command's keys act: everywhere, or only inside one element, as
-/// the take-control key acts only on the placeholder.
+/// the take-control key acts only on the take control screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scope {
     Everywhere,
-    Placeholder,
+    TakeControlScreen,
     AnnotationsEditor,
     LinksDialog,
 }
@@ -122,7 +122,7 @@ const fn entry(
 use Command::{Consumer as C, Library as L};
 use ConsumerCommand as K;
 use LibraryCommand as A;
-use Scope::{AnnotationsEditor, Everywhere, LinksDialog, Placeholder};
+use Scope::{AnnotationsEditor, Everywhere, LinksDialog, TakeControlScreen};
 
 /// The command table, in the palette's order (docs/tui/keyboard.md,
 /// "Commands and default keys"). A plain key is a prefix command; the
@@ -195,7 +195,7 @@ const TABLE: [Entry; 29] = [
         L(A::TakeControl),
         "session.take_control",
         "Take control",
-        Placeholder,
+        TakeControlScreen,
         &[],
     ),
     entry(
@@ -477,8 +477,8 @@ pub enum Unavailable {
     Covered,
     InAnnotationsEditorOnly,
     InLinksDialogOnly,
-    /// The selected session does not show the placeholder.
-    NoPlaceholder,
+    /// The selected session does not show the take control screen.
+    NoTakeControlScreen,
     /// A relay command that acts on a relay, with none highlighted.
     NoRelay,
     /// Disconnect relay, on a relay that is not dialled.
@@ -497,7 +497,7 @@ const REASONS: [&str; 9] = [
     "Not while this is open",
     "Only in the annotations editor",
     "Open the links dialog first",
-    "You already have control",
+    "Only on the take control screen",
     "No relay highlighted",
     "The relay is not dialled",
     "The relay is already dialled",
@@ -526,8 +526,8 @@ pub(crate) fn target<'a>(
 /// What the library knows of the session a command would act on.
 pub(crate) struct Situation<'a> {
     pub(crate) selected: Option<&'a SessionAt>,
-    /// Whether `target` shows the placeholder.
-    pub(crate) placeholder: &'a dyn Fn(&SessionAt) -> bool,
+    /// Whether `target` shows the take control screen.
+    pub(crate) take_control_screen: &'a dyn Fn(&SessionAt) -> bool,
 }
 
 /// Whether `command` can run now, and if not, why.
@@ -569,7 +569,7 @@ fn relayed(command: Command, relay: Option<HighlightedRelay>) -> Result<(), Unav
 }
 
 /// Whether `command` can act on `target`: a session command needs one,
-/// and take control needs it to show the placeholder.
+/// and take control needs it to show the take control screen.
 fn targeted(
     command: Command,
     target: Option<&SessionAt>,
@@ -579,8 +579,8 @@ fn targeted(
         return failed(command.on_session(), Unavailable::NoSession);
     };
     failed(
-        command == L(A::TakeControl) && !(situation.placeholder)(id),
-        Unavailable::NoPlaceholder,
+        command == L(A::TakeControl) && !(situation.take_control_screen)(id),
+        Unavailable::NoTakeControlScreen,
     )
 }
 
@@ -595,7 +595,7 @@ fn within(command: Command, modal: Option<Modal>) -> Result<(), Unavailable> {
     match (command.scope(), modal) {
         (AnnotationsEditor, Some(Modal::AnnotationsEditor))
         | (LinksDialog, Some(Modal::LinksDialog))
-        | (Everywhere | Placeholder, _) => Ok(()),
+        | (Everywhere | TakeControlScreen, _) => Ok(()),
         (AnnotationsEditor, _) => Err(Unavailable::InAnnotationsEditorOnly),
         (LinksDialog, _) => Err(Unavailable::InLinksDialogOnly),
     }
@@ -621,7 +621,7 @@ mod tests {
         let shows = |id: &SessionAt| *id == at(9);
         let situation = Situation {
             selected,
-            placeholder: &shows,
+            take_control_screen: &shows,
         };
         availability(command, context, &situation)
     }
@@ -717,10 +717,11 @@ mod tests {
     }
 
     /// The relay commands and Revert field are unavailable outside their
-    /// element, with why; take control is available only on the
-    /// placeholder.
+    /// element, with why; CTL-02 and SET-05 (Library, #1468): take control
+    /// is available only on the take control screen, and elsewhere is
+    /// unavailable with `Only on the take control screen`.
     #[test]
-    fn an_elements_commands_need_it_open_and_take_control_the_placeholder() {
+    fn an_elements_commands_need_it_open_and_take_control_its_screen() {
         let selected = at(1);
         let outside = Context::default();
         for command in [
@@ -747,8 +748,11 @@ mod tests {
         assert_eq!(check(C(K::RevertField), &drawer, Some(&selected)), Ok(()));
         let take = L(A::TakeControl);
         let held = check(take, &outside, Some(&selected));
-        assert_eq!(held, Err(Unavailable::NoPlaceholder));
-        assert_eq!(held.unwrap_err().to_string(), "You already have control");
+        assert_eq!(held, Err(Unavailable::NoTakeControlScreen));
+        assert_eq!(
+            held.unwrap_err().to_string(),
+            "Only on the take control screen"
+        );
         assert_eq!(check(take, &outside, Some(&at(9))), Ok(()));
         assert_eq!(Unavailable::Covered.to_string(), "Not while this is open");
     }

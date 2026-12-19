@@ -3833,7 +3833,7 @@ fn without_key_hints_the_top_row_shows_no_hint() {
 
 /// Spec #73 Enter ("never exposing cached output") and CTL-05 (revoked):
 /// when another client takes control of the selected session, the monitor
-/// shows it is no longer controlling and paints only the placeholder
+/// shows it is no longer controlling and paints only the take control screen
 /// (#110), so its now-cached screen never shows. The session's screen then changes
 /// while the other client controls it; Enter takes control back, and only
 /// the new restoration is painted, never the cache.
@@ -3857,8 +3857,8 @@ fn a_revoked_session_shows_no_cached_output_until_enter_takes_control_again() {
     let mut attach = Terminal::spawn(attach, ROWS, COLS).unwrap();
     attach.wait_for_text("VISIBLE", TIMEOUT).unwrap();
     // The whole frame, since a host read can split it after its top row:
-    // only the placeholder (#110), never the cached screen.
-    shows(&mut terminal, &placeholder_screen("Taken", RUNNING));
+    // only the take control screen (#110), never the cached screen.
+    shows(&mut terminal, &take_control_screen("Taken", RUNNING));
     assert!(!terminal.cursor().visible);
     fs::write(package.isolation.home().join("change"), b"").unwrap();
     attach.wait_for_text("CHANGED", TIMEOUT).unwrap();
@@ -4442,7 +4442,7 @@ fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
     package.assert_clean();
 }
 
-/// The non-controller placeholder (#110), as the client executable words
+/// The take control screen (#110), as the client executable words
 /// it, once another client took control; while no other client is known to
 /// have taken it, it says only that the monitor does not control it
 /// (#400); and its takeover hint with the default take-control key.
@@ -4621,7 +4621,7 @@ fn attached_ready(attach: &mut Terminal) {
         .unwrap();
 }
 
-/// Waits until the attached client `attach`, after its placeholder, shows
+/// Waits until the attached client `attach`, after its take control screen, shows
 /// the [`watched`] session again: a grant's restoration, painted.
 fn restored(attach: &mut Terminal) {
     attach
@@ -4638,20 +4638,20 @@ fn detach(mut attach: Terminal) {
 }
 
 /// The whole host showing `label`'s session revoked: its top row not
-/// controlling, and only the placeholder, never its cached output.
-fn placeholder_screen(label: &str, status: &str) -> String {
+/// controlling, and only the take control screen, never its cached output.
+fn take_control_screen(label: &str, status: &str) -> String {
     uncontrolled_screen(label, status, VIEWED_ELSEWHERE)
 }
 
 /// The whole host showing `label`'s session selected without acquiring
 /// it, and taken by no other client: its top row not controlling, and only
-/// the placeholder saying it is not controlled here (#400).
+/// the take control screen saying it is not controlled here (#400).
 fn not_controlled_screen(label: &str, status: &str) -> String {
     uncontrolled_screen(label, status, NOT_CONTROLLED_HERE)
 }
 
 /// The whole host showing `label`'s session not controlled: its top row,
-/// and only the placeholder that `says` with its takeover hint.
+/// and only the take control screen that `says` with its takeover hint.
 fn uncontrolled_screen(label: &str, status: &str, says: &str) -> String {
     let top = session_top_row(
         usize::from(COLS),
@@ -4669,7 +4669,7 @@ fn uncontrolled_screen(label: &str, status: &str, says: &str) -> String {
 /// typed keys reach only the selected session. Alpha's title updates in the
 /// background, under the large drawer, and switching back shows Alpha at once. When another client attaches,
 /// the last acquisition wins: the selection stays on Alpha, which shows
-/// only the placeholder with its takeover hint, never its cached output;
+/// only the take control screen with its takeover hint, never its cached output;
 /// typed keys and a host resize reach no session, the take-control key does
 /// nothing in the large drawer or the key introduction, Alpha's title still
 /// updates, and the monitor never takes control back by itself. The
@@ -4677,7 +4677,7 @@ fn uncontrolled_screen(label: &str, status: &str, says: &str) -> String {
 /// controls Alpha it is ordinary input. Beta, background throughout, then
 /// receives only what is typed once it is selected again.
 #[test]
-fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
+fn a_revoked_selection_shows_only_the_take_control_screen_until_the_take_control_key() {
     let package = Package::new();
     without_first_run_toast(&package);
     // After an empty start Alpha, the first to appear, is the initial
@@ -4715,7 +4715,7 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     let mut other = attach(&package, &alpha);
     shows(
         &mut terminal,
-        &placeholder_screen("Alpha background", RUNNING),
+        &take_control_screen("Alpha background", RUNNING),
     );
     assert!(!terminal.cursor().visible);
     terminal.send("x").unwrap();
@@ -4732,7 +4732,7 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     terminal.resize(ROWS, COLS).unwrap();
     shows(
         &mut terminal,
-        &placeholder_screen("Alpha background", RUNNING),
+        &take_control_screen("Alpha background", RUNNING),
     );
     // Alpha was sized for the monitor, then for the attached client; Beta
     // only for the monitor.
@@ -4752,7 +4752,10 @@ fn a_revoked_selection_shows_only_the_placeholder_until_the_take_control_key() {
     terminal.send("t").unwrap();
     terminal.send(ESCAPE).unwrap();
     retitle(&package, "Alpha", "Alpha revoked");
-    shows(&mut terminal, &placeholder_screen("Alpha revoked", RUNNING));
+    shows(
+        &mut terminal,
+        &take_control_screen("Alpha revoked", RUNNING),
+    );
     assert!(
         !other.screen().contains(VIEWED_ELSEWHERE),
         "{}",
@@ -4805,7 +4808,7 @@ fn with_take_control_key(package: &Package, key: Value) {
 
 /// Starts the monitor and Alpha, its initial selection, then attaches
 /// another client to Alpha, which takes it over: the monitor shows the
-/// placeholder, which says `lines`. Returns the monitor's host and the
+/// take control screen, which says `lines`. Returns the monitor's host and the
 /// attached client.
 fn taken_over(package: &Package, lines: &[&str]) -> (Terminal, Terminal) {
     let mut terminal = outer(package, "c2 monitor");
@@ -4834,12 +4837,12 @@ fn leave_taken_over(package: &Package, mut terminal: Terminal, mut other: Termin
     package.assert_clean();
 }
 
-/// #187, INP-01 (Monitor: takeover): the placeholder spells the configured
+/// #187, INP-01 (Monitor: takeover): the take control screen spells the configured
 /// take-control key, here Ctrl+B. T, the default, is then an ordinary
 /// key, which reaches no session while the monitor does not control it;
 /// Ctrl+B takes control back and the session's content returns.
 #[test]
-fn the_placeholder_names_the_configured_take_control_key() {
+fn the_take_control_screen_names_the_configured_take_control_key() {
     let package = Package::new();
     with_take_control_key(&package, json!("Ctrl+B"));
     let (mut terminal, mut other) = taken_over(
@@ -5050,7 +5053,7 @@ fn read_only_shows(terminal: &Terminal, status: &str, control: &str, lines: &[&s
 /// read-only: no terminal content, its condition, nothing acquired, and
 /// typed keys reach no session, not even the one the monitor controls in
 /// the background. Once the Starting row's client connects, it shows the
-/// not-controlled placeholder (`This session is not controlled here.`,
+/// take control screen that says it is not controlled here (`This session is not controlled here.`,
 /// #400), since no other client took it, until the take-control key
 /// acquires it.
 #[test]
@@ -5318,11 +5321,11 @@ fn answered_before_the_stop(package: &Package, other: &mut Terminal, title: &str
 
 /// INP-01 (Monitor: takeover on a too-small host; owner decision on #110,
 /// 2026-11-14): the take-control key acquires a revoked selection even on
-/// a host under four rows or five columns, where the placeholder cannot
+/// a host under four rows or five columns, where the take control screen cannot
 /// show. Nothing is resized while the host is too small; once it has room
 /// again the session is resized, painted, and takes input. When the other
-/// client takes control back, prefix+x exits from the placeholder (INP-01,
-/// the placeholder screen).
+/// client takes control back, prefix+x exits from the take control screen (INP-01,
+/// the take control screen).
 #[test]
 fn the_take_control_key_acquires_on_a_too_small_host() {
     let package = Package::new();
@@ -5332,7 +5335,7 @@ fn the_take_control_key_acquires_on_a_too_small_host() {
     // Initial selection acquires Alpha, the only session (#266).
     ready_at(&mut terminal, "Alpha", RUNNING, "29 120");
     let mut other = attach(&package, &alpha);
-    shows(&mut terminal, &placeholder_screen("Alpha", RUNNING));
+    shows(&mut terminal, &take_control_screen("Alpha", RUNNING));
     terminal.resize(3, 4).unwrap();
     shows_too_small(&mut terminal, 3, 4);
     terminal.send("t").unwrap();
@@ -5346,9 +5349,9 @@ fn the_take_control_key_acquires_on_a_too_small_host() {
     terminal.send("z").unwrap();
     received_by(&package, "Alpha", b"z");
     // The other client takes control back with its own take-control key,
-    // and prefix+x exits from the placeholder.
+    // and prefix+x exits from the take control screen.
     other.send("t").unwrap();
-    shows(&mut terminal, &placeholder_screen("Alpha", RUNNING));
+    shows(&mut terminal, &take_control_screen("Alpha", RUNNING));
     // Its grant resized Alpha back to its host, after its restoration.
     attached_ready(&mut other);
     terminal.send("\x1dx").unwrap();
@@ -5425,7 +5428,7 @@ fn keys_and_resizes_during_a_restoration_reach_no_session() {
     enter_on(&mut terminal, "Held");
     ready_at(&mut terminal, "Held", RUNNING, "29 120");
     let other = attach(&package, &restoring);
-    shows(&mut terminal, &placeholder_screen("Held", RUNNING));
+    shows(&mut terminal, &take_control_screen("Held", RUNNING));
 
     let monitor = monitor_process(&package).0;
     stop(monitor);
@@ -6330,7 +6333,7 @@ fn a_target_change_discards_the_rest_of_a_paste_and_a_pending_prefix() {
     received_by(&package, "Moved", b"\x1b[200~abc");
     let other = attach(&package, &id);
     received_by(&package, "Moved", b"\x1b[200~abc\x1b[201~");
-    shows(&mut terminal, &placeholder_screen("Moved", RUNNING));
+    shows(&mut terminal, &take_control_screen("Moved", RUNNING));
     read_alone(&mut terminal, monitor, b"def");
     detach(other);
     ready_at(&mut terminal, "Moved", RUNNING, "29 120");
@@ -6340,7 +6343,7 @@ fn a_target_change_discards_the_rest_of_a_paste_and_a_pending_prefix() {
 
     read_alone(&mut terminal, monitor, b"\x1d");
     let mut other = attach(&package, &id);
-    shows(&mut terminal, &placeholder_screen("Moved", RUNNING));
+    shows(&mut terminal, &take_control_screen("Moved", RUNNING));
     terminal.send("t").unwrap();
     other.wait_for_text(VIEWED_ELSEWHERE, TIMEOUT).unwrap();
     ready_at(&mut terminal, "Moved", RUNNING, "29 120");
@@ -6560,7 +6563,7 @@ fn a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled() 
 }
 
 /// REC-01 (Monitor, Fault: transport loss), REC-02 (Monitor, Fault: full
-/// history, reconnecting while the retry runs, placeholder after the
+/// history, reconnecting while the retry runs, take control screen after the
 /// reconnect), COM-03 and COM-05 (Monitor cases: indeterminate work never
 /// replayed, a fresh attempt sees no old delivery), DSC-05 (Monitor, Fault:
 /// loss keeps the selection) and Enter on an unconnected Starting row
@@ -6569,7 +6572,7 @@ fn a_lost_connection_keeps_its_history_read_only_while_its_retry_is_scheduled() 
 /// Open. Meanwhile the row is Starting and stays selected, its retained
 /// history read-only under exactly `Reconnecting...`. Typed keys reach no
 /// session. Once the new client opens, the overlay and the cache give way
-/// to the non-controller placeholder: the second client was never sent the
+/// to the take control screen: the second client was never sent the
 /// Acquire, Ready or any input, only its Leave at exit.
 #[test]
 fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
@@ -6597,7 +6600,7 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
     read_only_frame(
         &terminal,
         ("Unavailable", NOT_CONTROLLING),
-        "the placeholder after the reconnect",
+        "the take control screen after the reconnect",
         |lines| {
             lines.iter().any(|line| line.trim() == NOT_CONTROLLED_HERE)
                 && !lines
@@ -6964,7 +6967,7 @@ fn restored_by_succession(title: &str, text: &[u8]) -> Vec<Act> {
 /// 16,966,087-byte limit, and its client is retried passively in a new
 /// instance. The daemon holds that instance's Open until the test has seen
 /// the dropped session, so however slowly the test looks, the retry has not
-/// replaced it (#1218); then it opens to the non-controller placeholder.
+/// replaced it (#1218); then it opens to the take control screen.
 /// The other session's client goes on: its later title reaches the large
 /// drawer.
 #[test]
@@ -7048,7 +7051,7 @@ fn a_session_over_its_memory_limit_becomes_unavailable_read_only_and_is_retried(
     read_only_frame(
         &terminal,
         ("Unavailable", NOT_CONTROLLING),
-        "the placeholder after the passive retry",
+        "the take control screen after the passive retry",
         |lines| {
             lines.iter().any(|line| line.trim() == NOT_CONTROLLED_HERE)
                 && !lines.iter().any(|line| line.contains(RECONNECTING))
@@ -7214,7 +7217,7 @@ fn the_host_mirrors_the_application_mouse_tracking_level() {
     set_modes(&package, &terminal, "Track", b"\x1b[?1003h", "T4");
     host_tracks(&terminal, 1003);
     let other = attach(&package, &id);
-    shows(&mut terminal, &placeholder_screen("Track", RUNNING));
+    shows(&mut terminal, &take_control_screen("Track", RUNNING));
     host_tracks(&terminal, 1002);
     detach(other);
     ready_at(&mut terminal, "Track", RUNNING, "29 120");
@@ -8184,7 +8187,7 @@ fn glance(terminal: &mut Terminal, status: &str, label: &str) {
 }
 
 /// NOT-03 (Monitor and Fault), INP-01 (Monitor, prefix+j from the empty,
-/// large drawer, help, placeholder and live screens) and STA-08 (Monitor, jump
+/// large drawer, help, take control screen and live screens) and STA-08 (Monitor, jump
 /// case), against real daemons: prefix+j picks the connected session that
 /// needs attention with the newest change at the keypress, closes any
 /// overlay, takes control only when the monitor does not hold it, and
@@ -8195,7 +8198,7 @@ fn glance(terminal: &mut Terminal, status: &str, label: &str) {
 /// the newer, acquiring it, then from Gamma's live screen to Beta, as Gamma
 /// is acknowledged; from the key introduction to Alpha once it reports
 /// `done`, controlled in the background, so never acquired again. Another
-/// client's attach takes Alpha over, and from Alpha's placeholder prefix+j
+/// client's attach takes Alpha over, and from Alpha's take control screen prefix+j
 /// jumps to Gamma once Gamma reports `done`; then, once Alpha reports
 /// `blocked` while the other client shows it, prefix+j takes Alpha back.
 /// Beta's daemon killed after Beta reported `done` leaves it Disconnected,
@@ -8237,7 +8240,7 @@ fn prefix_j_jumps_to_the_newest_connected_attention_and_acknowledges_it_once_rea
     ready_at(&mut terminal, "Alpha", ACKNOWLEDGED, "29 120");
 
     let mut other = attach(&package, &alpha);
-    shows(&mut terminal, &placeholder_screen("Alpha", ACKNOWLEDGED));
+    shows(&mut terminal, &take_control_screen("Alpha", ACKNOWLEDGED));
     report_state(&package, "Gamma", "done");
     glance(&mut terminal, ATTENTION, "Gamma");
     terminal.send("\x1dj").unwrap();
@@ -8937,7 +8940,7 @@ fn a_covering_toast_stops_viewing_while_keys_and_drags_still_reach_the_session()
 /// while every binding works and toasts and host attention reports go on:
 /// the empty state shows no hint and no first-run toast shows by
 /// itself; the selected session's top row and the large drawer show no hint or
-/// footer; the placeholder another client's takeover leaves shows no
+/// footer; the take control screen another client's takeover leaves shows no
 /// takeover hint, yet the take-control key acquires; Beta's notification
 /// toasts as three rows, `Beta` alone, with no bell, while the host hears
 /// that attention is pending; prefix+j jumps to Beta and prefix+x exits.
@@ -8972,13 +8975,13 @@ fn without_key_hints_or_bell_no_hint_shows_and_no_bell_rings() {
     drawer_closed(&terminal);
 
     let other = attach(&package, &alpha);
-    let placeholder = centred_below(
+    let screen = centred_below(
         &plain("Alpha", RUNNING, NOT_CONTROLLING),
         ROWS,
         COLS,
         &[VIEWED_ELSEWHERE],
     );
-    shows(&mut terminal, &placeholder);
+    shows(&mut terminal, &screen);
     terminal.send("t").unwrap();
     whole_frame_shows(&terminal, "Alpha taken back", |screen| {
         screen.lines().next() == Some(plain("Alpha", RUNNING, CONTROLLING).as_str())
@@ -9336,7 +9339,7 @@ const RELEASE_AND_PARSER: u64 = 2_097_152 + 67_108_864;
 /// selects it read-only, with no terminal content, its condition and what
 /// is short, and never acquires. Once one session ends its reservation is
 /// freed and the blocked session is admitted: it shows the not-controlled
-/// placeholder (#400), sending no Acquire, until the take-control key
+/// take control screen (#400), sending no Acquire, until the take-control key
 /// acquires it.
 #[test]
 fn a_resource_blocked_session_awaits_resources_until_capacity_is_freed() {
@@ -9523,7 +9526,7 @@ fn too_many_qualified_workers_is_an_explicit_rejection_before_any_create() {
 /// release's 12 and two clients' 12 each fill it: two sessions start and a
 /// third is resource-blocked, saying so. Raising the running monitor's
 /// limit to exactly 112 admits it, and it shows the not-controlled
-/// placeholder (#400). The monitor raises its own soft limit at its start
+/// take control screen (#400). The monitor raises its own soft limit at its start
 /// (#1256), so the test lowers it to 100 once two sessions have started.
 #[cfg(target_os = "linux")]
 #[test]
@@ -9692,7 +9695,7 @@ fn not_asking(terminal: &Terminal) {
 /// still running, and once the large drawer closes the first thing it receives
 /// is what is typed then. Confirmed, Bravo is killed and its row removed;
 /// the selection falls to Alpha, now at Bravo's place, which shows the
-/// not-controlled placeholder (#400), never acquired. Alpha's daemon killed and proven gone,
+/// take control screen that says it is not controlled here (#400), never acquired. Alpha's daemon killed and proven gone,
 /// Delete offers only Remove, which removes its row though its stale
 /// metadata stays: two later discovery passes, which list new sessions,
 /// never list it again. Bravo's library logs stay.
@@ -9978,7 +9981,7 @@ fn a_held_kill_is_sent_once_and_a_refused_one_keeps_its_row_with_why() {
 /// client then hears the command's final result: the monitor asks it to
 /// stop, and while its Leave is unanswered the row stays. Once answered,
 /// the row is removed and the selection falls to Next, which shows the
-/// not-controlled placeholder (#400) and was never sent Acquire. Lost's daemon, still answering,
+/// take control screen that says it is not controlled here (#400) and was never sent Acquire. Lost's daemon, still answering,
 /// is probed by two more discovery passes and never listed or served again.
 #[test]
 fn a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup() {

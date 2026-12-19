@@ -116,13 +116,13 @@ viewing, Acknowledge and Leave (detach); a command the library has no room
 for waits, and so does the
 terminal. The library never interprets Input as keys: the executable owns the
 host terminal, raw mode, escape-prefix routing, detach, the take-control key,
-the placeholder and presentation release. A controller waits for Control
+the take control screen and presentation release. A controller waits for Control
 granted, writes the restoration and live output, drains and discards input
 typed during restoration (a replacement Restoration begin included), then
 sends Ready once typed-ahead keys are drained and the restoration is written;
 application input is sent only after that. An observer holds no authority to
 resize under, so the session hears its size once it holds control again. A revoked client shows the
-placeholder: the first line `This session is being viewed elsewhere.` and, when
+take control screen: the first line `This session is being viewed elsewhere.` and, when
 a take-control key is configured, `Press <key> to take control`. It is redrawn
 on resize. That key takes control; observer input is never sent. The escape
 prefix (default Ctrl+]) followed by `d` requests an explicit detach (Leave)
@@ -179,10 +179,10 @@ are restored on normal exit, errors, signals, and unwinding. Leave policy
 belongs exclusively to the daemon.
 
 The daemon's release bytes return the terminal to its normal-shell baseline. A
-shown placeholder is ended below itself (cursor to the last row, CR LF) when the
+shown take control screen is ended below itself (cursor to the last row, CR LF) when the
 stream ends (the command's status, a detach or an error), and with one
 non-blocking attempt on a termination signal. A session-ending revocation
-takes control away without a placeholder.
+takes control away without a take control screen.
 Only when no daemon response arrives (unexpected connection loss, or the
 five-second deadline expiring) does the client write its conservative reset:
 synchronized update ended, `CSI 0 m`, cursor shown, mouse, focus and bracketed
@@ -767,13 +767,13 @@ packaged scenarios in `climon2-e2e`.
 |---|---|
 | COM-01 parity: byte transparency (binary, Ctrl-C/Ctrl-Z, paste), raw mode only after the Open succeeds, the Open requiring only `daemon-wire-v1`, status from Command final | `raw_bridge_preserves_bytes_and_restores_termios_after_final_output`, `one_way_descriptors_are_bridged_and_restored`, `fragmented_frames_and_coalesced_resize_preserve_the_stream` |
 | COM-01 parity: keys typed during a restoration, or a replacement restoration, are dropped; Ready waits for typed-ahead keys and the written restoration | `input_typed_before_restore_end_is_drained_and_never_replayed`, `a_replacement_restoration_drops_typed_keys_until_ready`, `ready_waits_until_the_restoration_is_written`, `ready_waits_until_typed_ahead_keys_are_drained` |
-| COM-01 parity: the placeholder, its redraw on resize, the take-control key (Acquire), and an observer's size reaching the session once it holds control | `a_revoked_client_shows_the_placeholder_until_the_session_ends`, `a_resized_observer_tells_the_session_its_size_once_it_holds_control` |
+| COM-01 parity: the take control screen, its redraw on resize, the take-control key (Acquire), and an observer's size reaching the session once it holds control | `a_revoked_client_shows_the_take_control_screen_until_the_session_ends`, `a_resized_observer_tells_the_session_its_size_once_it_holds_control` |
 | COM-01 parity: paste discard across role changes | `a_paste_spanning_role_changes_is_never_replayed_or_read_as_keys` |
-| COM-01 parity: detach, confirmed or unconfirmed within the five-second deadline, from either role | `a_confirmed_leave_detaches_with_the_notice`, `unconfirmed_detach_exits_after_five_seconds_and_restores_terminal`, `pending_detach_while_stdout_is_blocked_ends_within_the_bound`, `an_observer_detaching_ignores_resizes_and_ends_the_placeholder` |
-| COM-01 parity: signals (HUP/TERM/INT, before and after the Open's answer, while observing) and terminal EOF/EIO | `raw_client_signals_restore_termios_close_connection_and_return_signal_status`, `termination_before_attached_does_not_enter_raw_mode_or_report_error`, `a_signal_while_observing_ends_the_placeholder_and_keeps_the_signal_status`, `terminal_eof_or_eio_is_silent_status_129_and_closes_connection`, `terminal_eio_is_silent_status_129_and_restores_termios`, `input_consumed_by_another_reader_after_poll_is_not_a_hang_up` |
+| COM-01 parity: detach, confirmed or unconfirmed within the five-second deadline, from either role | `a_confirmed_leave_detaches_with_the_notice`, `unconfirmed_detach_exits_after_five_seconds_and_restores_terminal`, `pending_detach_while_stdout_is_blocked_ends_within_the_bound`, `an_observer_detaching_ignores_resizes_and_ends_the_take_control_screen` |
+| COM-01 parity: signals (HUP/TERM/INT, before and after the Open's answer, while observing) and terminal EOF/EIO | `raw_client_signals_restore_termios_close_connection_and_return_signal_status`, `termination_before_attached_does_not_enter_raw_mode_or_report_error`, `a_signal_while_observing_ends_the_take_control_screen_and_keeps_the_signal_status`, `terminal_eof_or_eio_is_silent_status_129_and_closes_connection`, `terminal_eio_is_silent_status_129_and_restores_termios`, `input_consumed_by_another_reader_after_poll_is_not_a_hang_up` |
 | Exit statuses unchanged: the exit code, 128 plus a signal's number (125 on overflow), a result known at the Open | `a_signalled_command_ends_the_client_with_128_plus_the_signal`, `a_result_known_at_the_open_ends_the_client_with_that_status`, `separate_stdin_and_stdout_descriptions_both_get_their_flags_back` |
 | COM-01 parity: output and input backpressure, blocked-terminal deadlines and the bounded read-ahead | `bounded_output_backpressure_drains_every_byte_before_exit`, `input_backpressure_is_bounded_and_lossless`, `hung_up_session_during_blocked_output_sleeps_then_delivers_everything`, `hang_up_behind_blocked_output_and_input_keeps_output_and_leaves_keys`, `a_hang_up_behind_blocked_output_and_held_input_ends_within_the_closing_deadline`, `lost_session_while_stdout_is_blocked_ends_within_the_closing_deadline`, `exit_read_while_stdout_is_blocked_ends_within_the_closing_deadline`, `output_read_ahead_of_a_blocked_terminal_is_bounded`, `an_idle_client_sleeps` |
-| COM-01 parity: failures restore before one diagnostic; only a lost connection (between or inside frames) resets conservatively | `protocol_error_lost_connection_and_panic_restore_before_one_line_diagnosis`, `an_error_while_observing_ends_the_placeholder_before_the_diagnostic`, `a_lost_connection_while_observing_resets_conservatively_and_ends_the_placeholder`, `a_close_inside_a_frame_is_a_lost_connection`, `invalid_length_prefix_closes_immediately_without_a_type_byte` |
+| COM-01 parity: failures restore before one diagnostic; only a lost connection (between or inside frames) resets conservatively | `protocol_error_lost_connection_and_panic_restore_before_one_line_diagnosis`, `an_error_while_observing_ends_the_take_control_screen_before_the_diagnostic`, `a_lost_connection_while_observing_resets_conservatively_and_ends_the_take_control_screen`, `a_close_inside_a_frame_is_a_lost_connection`, `invalid_length_prefix_closes_immediately_without_a_type_byte` |
 | COM-01 parity: hello and Open refusals before raw mode (session, protocol, release, no revision 1, malformed or late hello, a refused Open, an early record, a disconnect, an unreachable socket) | `hello_rejects_mismatched_session_protocol_version_and_unexpected_frames`, `hello_deadline_is_absolute_across_partial_reply`, `attach_refusal_or_unexpected_reply_fails_without_raw_mode`, `disconnect_before_attached_names_the_session`, `nonexistent_socket_and_bad_metadata_fail_without_touching_termios` |
 | LIB-02 executable case, attach: a missing library fails before any connection | `a_missing_library_fails_attach_before_any_connection` |
 | Derived: the executable passes exactly the published `cm1_limits` table | `attach_passes_exactly_the_published_limits_table` |

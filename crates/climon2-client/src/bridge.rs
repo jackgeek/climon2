@@ -223,7 +223,7 @@ impl InputFilter {
 }
 
 /// What a non-controlling client shows (section 1.5).
-fn placeholder_lines(takeover: Option<TakeControlKey>) -> Vec<u8> {
+fn take_control_lines(takeover: Option<TakeControlKey>) -> Vec<u8> {
     let mut lines = b"This session is being viewed elsewhere.".to_vec();
     if let Some(key) = takeover {
         lines.extend(format!("\r\nPress {key} to take control").bytes());
@@ -232,21 +232,21 @@ fn placeholder_lines(takeover: Option<TakeControlKey>) -> Vec<u8> {
 }
 
 /// Line feeds from the bottom row scroll visible content into history.
-fn placeholder_start(rows: u16, takeover: Option<TakeControlKey>) -> Vec<u8> {
+fn take_control_start(rows: u16, takeover: Option<TakeControlKey>) -> Vec<u8> {
     let mut bytes = format!("\x1b[{rows};1H").into_bytes();
     bytes.resize(bytes.len() + usize::from(rows), b'\n');
     bytes.extend(b"\x1b[H");
-    bytes.extend(placeholder_lines(takeover));
+    bytes.extend(take_control_lines(takeover));
     bytes
 }
 
-fn placeholder_redraw(takeover: Option<TakeControlKey>) -> Vec<u8> {
+fn take_control_redraw(takeover: Option<TakeControlKey>) -> Vec<u8> {
     let mut bytes = b"\x1b[H\x1b[2J".to_vec();
-    bytes.extend(placeholder_lines(takeover));
+    bytes.extend(take_control_lines(takeover));
     bytes
 }
 
-fn placeholder_end(rows: u16) -> Vec<u8> {
+fn take_control_end(rows: u16) -> Vec<u8> {
     format!("\x1b[{rows};1H\r\n").into_bytes()
 }
 
@@ -275,7 +275,7 @@ struct Bridge {
     signals: Signals,
     filter: InputFilter,
     takeover: Option<TakeControlKey>,
-    /// The terminal's size, which the placeholder fills.
+    /// The terminal's size, which the take control screen fills.
     size: TerminalSize,
     /// The size the session last heard of.
     told: TerminalSize,
@@ -383,7 +383,7 @@ impl Bridge {
     }
 
     /// The conservative reset when no daemon response restored the terminal, then
-    /// the end of a shown placeholder (section 1.7.1).
+    /// the end of a shown take control screen (section 1.7.1).
     fn farewell(&self, reset: bool) -> Vec<u8> {
         let mut bytes = if reset {
             CONSERVATIVE_RESET.to_vec()
@@ -391,7 +391,7 @@ impl Bridge {
             Vec::new()
         };
         if self.role == Role::Observing {
-            bytes.extend(placeholder_end(self.size.rows));
+            bytes.extend(take_control_end(self.size.rows));
         }
         bytes
     }
@@ -552,7 +552,7 @@ impl Bridge {
         Ok(())
     }
 
-    /// Only a changed size redraws a shown placeholder.
+    /// Only a changed size redraws a shown take control screen.
     fn resized(&mut self, size: TerminalSize) {
         if size != self.size {
             self.size = size;
@@ -573,7 +573,7 @@ impl Bridge {
 
     fn redraw(&mut self) {
         if self.role == Role::Observing {
-            self.output.append(placeholder_redraw(self.takeover));
+            self.output.append(take_control_redraw(self.takeover));
         }
     }
 
@@ -608,7 +608,7 @@ impl Bridge {
     }
 
     /// A takeover leaves this client observing; a session that is ending
-    /// takes control away without a placeholder. The Open's answer came
+    /// takes control away without a take control screen. The Open's answer came
     /// before the bridge, and never comes again.
     fn revoked(&mut self, event: Event) {
         if let Event::Revoked { ending } = event {
@@ -649,7 +649,7 @@ impl Bridge {
         self.filter.role_changed();
         if role == Role::Observing {
             self.output
-                .append(placeholder_start(self.size.rows, self.takeover));
+                .append(take_control_start(self.size.rows, self.takeover));
         }
     }
 
@@ -782,8 +782,8 @@ fn watch(watch: Watch<'_>, active: bool) -> Watch<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BridgeExit, FilterAction, InputFilter, placeholder_end, placeholder_lines,
-        placeholder_redraw, placeholder_start, result,
+        BridgeExit, FilterAction, InputFilter, result, take_control_end, take_control_lines,
+        take_control_redraw, take_control_start,
     };
     use crate::attachment::Ending;
     use climon2_core::keys::{ClientSettings, ControlKey};
@@ -943,27 +943,27 @@ mod tests {
     }
 
     #[test]
-    fn the_placeholder_names_the_configured_takeover_key_or_omits_the_line() {
+    fn the_take_control_screen_names_the_configured_takeover_key_or_omits_the_line() {
         assert_eq!(
-            placeholder_lines(ControlKey::from_byte(0x0B).map(Into::into)),
+            take_control_lines(ControlKey::from_byte(0x0B).map(Into::into)),
             b"This session is being viewed elsewhere.\r\nPress Ctrl+K to take control"
         );
         assert_eq!(
-            placeholder_lines(None),
+            take_control_lines(None),
             b"This session is being viewed elsewhere."
         );
     }
 
     #[test]
-    fn the_placeholder_scrolls_visible_content_away_redraws_in_place_and_ends_below() {
+    fn the_take_control_screen_scrolls_visible_content_away_redraws_in_place_and_ends_below() {
         let key = ControlKey::from_byte(0x14).map(Into::into);
-        let lines = placeholder_lines(key);
+        let lines = take_control_lines(key);
         let mut start = b"\x1b[3;1H\n\n\n\x1b[H".to_vec();
         start.extend(&lines);
-        assert_eq!(placeholder_start(3, key), start);
+        assert_eq!(take_control_start(3, key), start);
         let mut redraw = b"\x1b[H\x1b[2J".to_vec();
         redraw.extend(&lines);
-        assert_eq!(placeholder_redraw(key), redraw);
-        assert_eq!(placeholder_end(42), b"\x1b[42;1H\r\n");
+        assert_eq!(take_control_redraw(key), redraw);
+        assert_eq!(take_control_end(42), b"\x1b[42;1H\r\n");
     }
 }

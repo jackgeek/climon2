@@ -328,7 +328,7 @@ fn an_elements_own_keys_act_only_inside_it() {
         (Scope::LinksDialog, "D", "links.disconnect"),
         (Scope::LinksDialog, "Delete", "links.forget"),
         (Scope::AnnotationsEditor, "Ctrl+R", "session.revert_field"),
-        (Scope::Placeholder, "t", "session.take_control"),
+        (Scope::TakeControlScreen, "t", "session.take_control"),
     ] {
         assert_eq!(
             keymap.local(scope, key(typed)),
@@ -344,7 +344,7 @@ fn an_elements_own_keys_act_only_inside_it() {
         }
     }
     assert_eq!(keymap.local(Scope::LinksDialog, key("x")), None);
-    assert_eq!(keymap.local(Scope::Placeholder, key("Shift+T")), None);
+    assert_eq!(keymap.local(Scope::TakeControlScreen, key("Shift+T")), None);
     let shifted = Keymap::new(
         ControlKey::from_name("Ctrl+]").unwrap(),
         TakeControlKey::from_name("Ctrl+T").unwrap(),

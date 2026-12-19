@@ -118,7 +118,7 @@ mod tests {
 
     /// CHR-01 (pure supplement; chrome.md, "In each monitor state"): the
     /// control slot shows the control held while acquiring, restoring,
-    /// controlling or on the placeholder, `History` once scrolled back, and
+    /// controlling or on the take control screen, `History` once scrolled back, and
     /// is blank for a session not connected, its retained history or a
     /// final one.
     #[test]
@@ -130,8 +130,8 @@ mod tests {
         for control in [Control::Acquiring, Control::Restoring, Control::Controlling] {
             assert_eq!(shown(control.label(), Canvas::Nothing), control.label());
         }
-        let placeholder = Canvas::Placeholder(Placeholder::NotControlled);
-        assert_eq!(shown("Not controlling", placeholder), "Not controlling");
+        let screen = Canvas::TakeControlScreen(TakeControlScreen::NotControlled);
+        assert_eq!(shown("Not controlling", screen), "Not controlling");
         assert_eq!(
             shown("Not controlling", Canvas::NoContent("Starting", None)),
             ""

@@ -210,11 +210,11 @@ impl Screen {
         None
     }
 
-    /// The lines a canvas with no view says, centred: the placeholder with
+    /// The lines a canvas with no view says, centred: the take control screen with
     /// any takeover hint, or no content, the condition and any overlay.
     fn text(&self, canvas: &Canvas<'_>) -> Vec<String> {
         match canvas {
-            Canvas::Placeholder(placeholder) => std::iter::once(says(*placeholder))
+            Canvas::TakeControlScreen(screen) => std::iter::once(says(*screen))
                 .chain(self.takeover.as_deref())
                 .map(str::to_owned)
                 .collect(),
@@ -411,27 +411,27 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// CTL-02 and INP-01 (pure supplement, #110): the non-controller
-    /// placeholder says the session is viewed elsewhere once another client
-    /// took control, and otherwise only that it is not controlled here
+    /// CTL-02 and INP-01 (pure supplement, #110): the take control screen
+    /// says the session is viewed elsewhere once another client took
+    /// control, and otherwise only that it is not controlled here
     /// (#400), centred, with the take-control key's hint only while one is
     /// bound and key hints are on; a row selected without a connected
     /// client says it has no terminal content and its condition; a blank
     /// canvas shows nothing.
     #[test]
-    fn the_placeholder_and_the_no_content_state_say_why_nothing_is_painted() {
+    fn the_take_control_screen_and_the_no_content_state_say_why_nothing_is_painted() {
         let says = [
             (
-                Placeholder::TakenOver,
+                TakeControlScreen::TakenOver,
                 "      This session is being viewed elsewhere.",
             ),
             (
-                Placeholder::NotControlled,
+                TakeControlScreen::NotControlled,
                 "       This session is not controlled here.",
             ),
         ];
-        for (placeholder, line) in says {
-            let canvas = Canvas::Placeholder(placeholder);
+        for (screen, line) in says {
+            let canvas = Canvas::TakeControlScreen(screen);
             assert_eq!(
                 shown("Ctrl+T", true, &canvas),
                 ["", "", line, "           Press Ctrl+T to take control", ""]
