@@ -51,16 +51,23 @@ pub(crate) fn start(home: &Path, bind: Bind<'_>, now: Duration) -> io::Result<Se
         port,
         since: now.as_secs(),
     };
-    let folder = home.web();
-    private::private_directory(&folder)?;
-    let lock = lock(&folder, &running)?;
-    let listeners = listen::loopback(port, bind)?;
-    let state = StateFile::write(&folder, &running)?;
-    Ok(Serving {
-        listeners,
-        _state: state,
-        _lock: lock,
-    })
+    Serving::begin(&home.web(), &running, bind)
+}
+
+impl Serving {
+    /// Takes what a web monitor holds while it runs, in the home's `web`
+    /// folder `folder`: the lock, then the listeners, then the state file.
+    fn begin(folder: &Path, running: &Running, bind: Bind<'_>) -> io::Result<Self> {
+        private::private_directory(folder)?;
+        let lock = lock(folder, running)?;
+        let listeners = listen::loopback(running.port, bind)?;
+        let state = StateFile::write(folder, running)?;
+        Ok(Self {
+            listeners,
+            _state: state,
+            _lock: lock,
+        })
+    }
 }
 
 /// The one configuration snapshot: every table of the file is checked, and

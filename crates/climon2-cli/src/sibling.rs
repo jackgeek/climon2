@@ -4,6 +4,25 @@ use crate::Error;
 use climon2_core::{layout::VersionBinary, monitor::MonitorArgs, relay::RelayArgs, web::WebArgs};
 use std::{ffi::OsString, process::Command};
 
+/// A subcommand that another program of the CLI's own version carries out
+/// whole.
+pub(crate) enum Sibling {
+    Monitor(MonitorArgs),
+    Relay(RelayArgs),
+    Web(WebArgs),
+}
+
+impl Sibling {
+    /// Hands off to the program. Returns only on failure, as [`run`] does.
+    pub(crate) fn run(&self) -> Result<u32, Error> {
+        match self {
+            Self::Monitor(arguments) => monitor(arguments),
+            Self::Relay(arguments) => relay(arguments),
+            Self::Web(arguments) => web(arguments),
+        }
+    }
+}
+
 /// `c2 monitor` and `c2 m`: this version's monitor, given the verb and its
 /// arguments, if any.
 pub fn monitor(arguments: &MonitorArgs) -> Result<u32, Error> {

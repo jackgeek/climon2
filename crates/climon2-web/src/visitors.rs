@@ -45,18 +45,32 @@ enum Head {
     Complete,
     /// More bytes are needed to tell.
     Partial,
-    /// Not an HTTP request.
+    /// Not an HTTP request this web monitor reads: not HTTP, or with a
+    /// first line and headers longer than [`HEAD_MOST`].
     Malformed,
 }
 
-/// Reads `bytes` as the start of an HTTP request.
+/// Reads `bytes` as the start of an HTTP request. What follows the first
+/// line and headers does not count toward their length.
 fn head(bytes: &[u8]) -> Head {
     let mut headers = [httparse::EMPTY_HEADER; HEADERS_MOST];
     match httparse::Request::new(&mut headers).parse(bytes) {
-        Ok(httparse::Status::Complete(_)) => Head::Complete,
-        Ok(httparse::Status::Partial) => Head::Partial,
-        Err(_) => Head::Malformed,
+        Ok(httparse::Status::Complete(length)) if length <= HEAD_MOST => Head::Complete,
+        Ok(httparse::Status::Partial) if bytes.len() < HEAD_MOST => Head::Partial,
+        _ => Head::Malformed,
     }
+}
+
+/// What one read of a visitor's connection came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    /// There may be more to read at once.
+    More,
+    /// Nothing more to read for now: the connection stays.
+    Wait,
+    /// The connection is over: the visitor left, it failed, or what it
+    /// sent is no request this web monitor reads.
+    Over,
 }
 
 /// One visitor's connection.
@@ -72,57 +86,60 @@ struct Visitor {
 impl Visitor {
     /// Reads what the visitor has sent, without waiting for more and for
     /// no more than a turn's worth, and answers its request once the head
-    /// is whole. False when the connection is over: the visitor left, it
-    /// failed, or what it sent is no request this web monitor reads.
+    /// is whole. False when the connection is over.
     fn attend(&mut self) -> bool {
         let mut buffer = [u8::default(); READ_BYTES];
-        for _ in 0..TURN_READS {
-            match self.stream.read(&mut buffer) {
-                Ok(0) => return false,
-                Ok(read) => {
-                    if !self.take(&buffer[..read]) {
-                        return false;
-                    }
-                }
-                Err(error) => return goes_on(&error),
-            }
-        }
-        // The rest waits for the next turn.
-        true
+        let mut reads = (0..TURN_READS).map(|_| self.read(&mut buffer));
+        // After a turn's worth, the rest waits for the next turn.
+        reads.find(|step| *step != Step::More) != Some(Step::Over)
     }
 
-    /// Takes `bytes` the visitor sent; false when the connection is over.
-    fn take(&mut self, bytes: &[u8]) -> bool {
+    /// Reads once, without waiting, and takes what was read.
+    fn read(&mut self, buffer: &mut [u8]) -> Step {
+        match self.stream.read(buffer) {
+            Ok(read) => self.take(&buffer[..read]),
+            Err(error) => failed(&error),
+        }
+    }
+
+    /// Takes `bytes` the visitor sent: none when it ended its side.
+    fn take(&mut self, bytes: &[u8]) -> Step {
+        if bytes.is_empty() {
+            return Step::Over;
+        }
         if self.answered {
-            return true;
+            return Step::More;
         }
         self.head.extend_from_slice(bytes);
-        if self.head.len() > HEAD_MOST {
-            return false;
-        }
         match head(&self.head) {
             Head::Complete => self.refuse(),
-            Head::Partial => true,
-            Head::Malformed => false,
+            Head::Partial => Step::More,
+            Head::Malformed => Step::Over,
         }
     }
 
     /// Sends the fixed refusal and ends this side of the connection, which
     /// stays until the visitor ends its side: closed while it still sends,
-    /// it could lose the answer. False when the answer could not be sent.
-    fn refuse(&mut self) -> bool {
+    /// it could lose the answer. Over when the answer could not be sent.
+    fn refuse(&mut self) -> Step {
         self.answered = true;
         self.head = Vec::new();
         let sent = self.stream.write_all(REFUSAL);
-        sent.and_then(|()| self.stream.shutdown(Shutdown::Write))
-            .is_ok()
+        match sent.and_then(|()| self.stream.shutdown(Shutdown::Write)) {
+            Ok(()) => Step::More,
+            Err(_) => Step::Over,
+        }
     }
 }
 
-/// Whether a connection whose read failed with `error` goes on: only when
-/// it has nothing more to read for now.
-fn goes_on(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::WouldBlock
+/// What a read that failed with `error` came to: a wait only when the
+/// connection has nothing more to read for now.
+fn failed(error: &io::Error) -> Step {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        Step::Wait
+    } else {
+        Step::Over
+    }
 }
 
 /// Every visitor's connection, oldest first.
@@ -216,6 +233,19 @@ mod tests {
         let most = "X: y\r\n".repeat(HEADERS_MOST);
         let request = format!("GET / HTTP/1.1\r\n{most}\r\n");
         assert_eq!(head(request.as_bytes()), Head::Complete);
+        // 32 KiB is read, and not one byte more, whole or not. A body
+        // after it does not count.
+        let sized = |bytes: usize| {
+            let fixed = "GET / HTTP/1.1\r\nX: \r\n\r\n".len();
+            format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(bytes - fixed))
+        };
+        let whole = sized(HEAD_MOST);
+        assert_eq!(head(whole.as_bytes()), Head::Complete);
+        assert_eq!(head(format!("{whole}a body").as_bytes()), Head::Complete);
+        assert_eq!(head(&whole.as_bytes()[..HEAD_MOST - 1]), Head::Partial);
+        assert_eq!(head(sized(HEAD_MOST + 1).as_bytes()), Head::Malformed);
+        assert_eq!(head(&vec![b'a'; HEAD_MOST - 1]), Head::Partial);
+        assert_eq!(head(&vec![b'a'; HEAD_MOST]), Head::Malformed);
     }
 
     /// 64 visitors are held at once and no more: the 65th closes the
@@ -281,8 +311,9 @@ mod tests {
     /// Only a read that found nothing yet leaves a connection open.
     #[test]
     fn only_an_empty_read_leaves_a_connection_open() {
-        assert!(goes_on(&io::Error::from(io::ErrorKind::WouldBlock)));
-        assert!(!goes_on(&io::Error::from(io::ErrorKind::ConnectionReset)));
-        assert!(!goes_on(&io::Error::from(io::ErrorKind::Interrupted)));
+        let failed = |kind| failed(&io::Error::from(kind));
+        assert_eq!(failed(io::ErrorKind::WouldBlock), Step::Wait);
+        assert_eq!(failed(io::ErrorKind::ConnectionReset), Step::Over);
+        assert_eq!(failed(io::ErrorKind::Interrupted), Step::Over);
     }
 }

@@ -15,16 +15,14 @@ mod native;
 mod ownership;
 mod sibling;
 
+use crate::sibling::Sibling;
 use climon2_core::{
     cli::{CliArgs, CommandArgs, Problem},
     layout::{ExecutableLayout, VersionBinary},
     lifetime::Start,
-    monitor::MonitorArgs,
     owner::Refusal,
-    relay::RelayArgs,
     selector::Selector,
     session::NestedStart,
-    web::WebArgs,
     wire::Annotations,
 };
 use climon2_platform::{
@@ -94,9 +92,7 @@ enum Work {
 enum Handoff {
     Attach(Selector),
     Kill(Selector),
-    Monitor(MonitorArgs),
-    Relay(RelayArgs),
-    Web(WebArgs),
+    Sibling(Sibling),
 }
 
 fn work(arguments: CliArgs) -> Result<Work, Answered> {
@@ -128,9 +124,9 @@ type Answered = Result<u32, Error>;
 /// out; the rest are answered here.
 fn sibling(arguments: CliArgs) -> Result<Handoff, Answered> {
     match arguments {
-        CliArgs::Monitor(arguments) => Ok(Handoff::Monitor(arguments)),
-        CliArgs::Relay(arguments) => Ok(Handoff::Relay(arguments)),
-        CliArgs::Web(arguments) => Ok(Handoff::Web(arguments)),
+        CliArgs::Monitor(arguments) => Ok(Handoff::Sibling(Sibling::Monitor(arguments))),
+        CliArgs::Relay(arguments) => Ok(Handoff::Sibling(Sibling::Relay(arguments))),
+        CliArgs::Web(arguments) => Ok(Handoff::Sibling(Sibling::Web(arguments))),
         other => Err(answer(&other)),
     }
 }
