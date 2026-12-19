@@ -37,14 +37,13 @@ const TOOLS: [(&str, &str, &str); 2] = [
 ];
 const LLVM_COV: &str = "0.9.1";
 /// Full-host mutation workers, and so the suites the mutation-load measurement runs at once.
-/// 8, except 2 on Linux, where each worker runs 8 test programs at once
-/// ([`usual_test_programs`]). The owner's Linux runner sets 8 in `quality.yml`: on its PC,
-/// held to 16 of the 32 CPUs, 8 such workers ran 2.4 times as many mutants in half an hour
-/// as 2 workers of 12 programs, and 12 workers, or 12 programs each, ran no more (#1563,
-/// docs/for-humans/quality-runners.md, "Raising the Linux gate's load"). Unset, as in
-/// local gates that share the PC with that runner, Linux keeps 2: at 8 the ticket gate's
-/// load round failed, its test programs outliving timeouts measured unloaded.
-const MUTATION_WORKERS: &str = if cfg!(target_os = "linux") { "2" } else { "8" };
+/// 8. On Linux each worker runs 8 test programs at once ([`usual_test_programs`]): on the
+/// owner's PC, held to 16 of the 32 CPUs, 8 such workers ran 2.4 times as many mutants in
+/// half an hour as 2 workers of 12 programs, and 12 workers, or 12 programs each, ran no
+/// more (#1563, docs/for-humans/quality-runners.md, "Raising the Linux gate's load").
+/// Local gates have it too since #1568 held each program's timeout to its unmutated
+/// twin's run under the same load, so their load round passes at it.
+const MUTATION_WORKERS: &str = "8";
 /// Caps the native gate's workers, which otherwise number the CPUs up to 16. Windows-only
 /// CRAP and mutation run on the development VM while Windows support is built
 /// (docs/for-humans/windows/quality.md, "Running the gate locally"), and 16 workers'
@@ -1218,7 +1217,7 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
         .args(paths))?;
     }
     if let Some(rounds) = scope.load_rounds() {
-        // Its stage timeouts cover each stage's build too, so it builds as the workers do.
+        // Its suites run as the workers do, in their environment.
         run(suite_environment(
             own_targets(&mut python_script(root, "check-mutation-load.py")),
             &workers,
@@ -1257,9 +1256,13 @@ fn baseline_measures(scope: Scope) -> bool {
 }
 
 /// Names the stage timeouts file to the mutator `mutation`, whose workers apply it, and
-/// has its own run of the suite write that file where no earlier run did.
+/// has its own run of the suite write that file where no earlier run did. The workers are
+/// told the timeout factor too: a test program that outlives its timeout is held to that
+/// factor times its twin's run in the unchanged build, under the same load (#1568).
 fn timed<'a>(mutation: &'a mut Command, scope: Scope, stage_timeouts: &Path) -> &'a mut Command {
-    mutation.env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts);
+    mutation
+        .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts)
+        .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", MUTATION_TIMEOUT_FACTOR);
     if baseline_measures(scope) {
         mutation.env("CLIMON2_MUTATION_MEASURE", MUTATION_TIMEOUT_FACTOR);
     }
@@ -3023,6 +3026,11 @@ No selected line holds a mutation site; nothing to mutate.
                 "{scope:?}"
             );
             assert_eq!(
+                set("CLIMON2_MUTATION_TIMEOUT_FACTOR"),
+                Some(MUTATION_TIMEOUT_FACTOR.into()),
+                "{scope:?}"
+            );
+            assert_eq!(
                 set("CLIMON2_MUTATION_MEASURE"),
                 measures.then(|| MUTATION_TIMEOUT_FACTOR.into()),
                 "{scope:?}"
@@ -3153,8 +3161,7 @@ No selected line holds a mutation site; nothing to mutate.
         );
         assert_eq!(Scope::Native.workers_variable(), NATIVE_WORKERS_VARIABLE);
         for scope in [Scope::Ticket, Scope::Full, Scope::Host] {
-            let usual = if cfg!(target_os = "linux") { "2" } else { "8" };
-            assert_eq!(scope.workers_capped(None).unwrap(), usual);
+            assert_eq!(scope.workers_capped(None).unwrap(), "8");
             assert_eq!(scope.workers_variable(), HOST_WORKERS_VARIABLE);
         }
         for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {
