@@ -1,6 +1,9 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use climon2_platform::terminal;
+use climon2_platform::{
+    terminal,
+    waiting::{self, Interest, Watch},
+};
 use std::{
     fs::File,
     os::fd::{AsRawFd, FromRawFd},
@@ -301,8 +304,19 @@ fn owned_terminal_fixture() {
                 assert_eq!(unsafe { libc::raise(signal) }, 0);
                 assert_eq!(signals.termination_signal(), None);
             }
+            let woken = || {
+                let wake = signals.wake().unwrap();
+                let mut watches = [Watch::new(wake, Interest::Read)];
+                waiting::wait(&mut watches, Duration::ZERO).unwrap() == 1
+            };
+            assert!(!woken());
+            assert_eq!(unsafe { libc::raise(libc::SIGCHLD) }, 0);
+            assert!(woken());
+            signals.take_wakes();
+            assert!(!woken());
             assert_eq!(unsafe { libc::raise(libc::SIGTERM) }, 0);
             assert_eq!(signals.termination_signal(), Some(15));
+            assert!(woken());
         }
         "tty" => {
             let accepted = std::env::var("CLIMON2_EXPECT_TTY").unwrap() == "yes";

@@ -183,6 +183,18 @@ fn tick() -> Duration {
     Duration::from_millis(2)
 }
 
+/// The earliest on the turn clock of the next job look `look`, the status
+/// detector's next work `due`, and the initial attach window's end
+/// `attach` while it is still ahead of the turn at `now`.
+#[cfg(unix)]
+fn earliest(look: Duration, due: Option<Duration>, attach: Duration, now: Duration) -> Duration {
+    let starting = (now < attach).then_some(attach);
+    [due, starting]
+        .into_iter()
+        .flatten()
+        .fold(look, Duration::min)
+}
+
 /// What a status sample reads: the active viewport's characters and size,
 /// and the application's title.
 fn sample(vt: &Vt) -> Sample {
@@ -270,10 +282,101 @@ fn end_pty(pty: &mut Pty, result: io::Result<()>) -> io::Result<()> {
 
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn run(&mut self) -> io::Result<()> {
-        while !self.tick(Instant::now())? {
-            self.pty.wait_readable(tick());
+        loop {
+            let now = Instant::now();
+            if self.tick(now)? {
+                return Ok(());
+            }
+            self.wait(now);
         }
-        Ok(())
+    }
+
+    /// Sleeps until the next turn has work (#1461): a handle has input,
+    /// output or room for queued output, or the session's next deadline
+    /// came. A session whose command prints nothing so sleeps until its
+    /// next job look or status sample, not a tick at a time.
+    fn wait(&mut self, now: Instant) {
+        #[cfg(feature = "test-hooks")]
+        if crate::startup::polled() {
+            return self.pty.wait_readable(tick());
+        }
+        self.wait_for_work(now);
+    }
+
+    /// Windows cannot wait on the command's output and the sockets at
+    /// once, so its loop looks every tick.
+    #[cfg(not(unix))]
+    fn wait_for_work(&mut self, _now: Instant) {
+        self.pty.wait_readable(tick());
+    }
+
+    #[cfg(unix)]
+    fn wait_for_work(&mut self, now: Instant) {
+        use climon2_platform::waiting::{self, Interest, Watch};
+        use std::os::fd::AsFd;
+        let sleep = self.next_turn(now);
+        let mut watches: Vec<_> = self.pty.watch().into_iter().collect();
+        watches.push(Watch::new(self.listener.as_fd(), Interest::Read));
+        let wakes = [self.signals.wake(), self.clock.wake()];
+        watches.extend(
+            wakes
+                .into_iter()
+                .flatten()
+                .map(|wake| Watch::new(wake, Interest::Read)),
+        );
+        watches.extend(self.connections.values().filter_map(Connection::watch));
+        // An interrupted or failed wait only ends this wait early.
+        let _ = waiting::wait(&mut watches, sleep);
+    }
+
+    /// How long the loop may sleep after the turn at `now`: a tick while
+    /// work is under way, otherwise until the next deadline on the turn
+    /// clock, never less than a tick.
+    #[cfg(unix)]
+    fn next_turn(&mut self, now: Instant) -> Duration {
+        if self.busy(now) {
+            return tick();
+        }
+        let remaining = self.next_deadline().saturating_sub(self.clock.elapsed());
+        self.clock.rest(remaining.max(tick()))
+    }
+
+    /// The earliest deadline of a running command's session on the turn
+    /// clock: its next job look, the status detector's next work, and the
+    /// initial attach window's end while it is ahead.
+    #[cfg(unix)]
+    fn next_deadline(&self) -> Duration {
+        earliest(
+            self.pty.next_look(),
+            self.status.next_due(),
+            self.initial_deadline,
+            self.moment.monotonic,
+        )
+    }
+
+    /// Work the loop looks at every tick: the command's end and the
+    /// session's, a synchronized update, and what is on its way to the
+    /// command or a connection.
+    #[cfg(unix)]
+    fn busy(&self, now: Instant) -> bool {
+        self.ending() || self.vt.sync_pending(now) || self.delivering()
+    }
+
+    /// The command is no longer running, or the session is finishing.
+    #[cfg(unix)]
+    fn ending(&self) -> bool {
+        !self.running() || self.finish_deadline.is_some()
+    }
+
+    /// Input on its way to the command, a restoration or a resize on its
+    /// way to an attachment, or a connection with output queued or still
+    /// without its hello.
+    #[cfg(unix)]
+    fn delivering(&self) -> bool {
+        !self.pty_writes.idle()
+            || !self.pending_restorations.is_empty()
+            || self.deliveries.values().any(Delivery::timed)
+            || self.connections.values().any(Connection::timed)
     }
 
     /// One turn: the status clock is read once at its start, so the turn's
@@ -288,6 +391,8 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// Waits while a test-hooks turn barrier holds the daemon, then reads
     /// the status clock for the whole turn.
     fn start_turn(&mut self) -> io::Result<()> {
+        #[cfg(unix)]
+        self.signals.take_wakes();
         self.clock.turn_starting()?;
         self.moment = self.clock.now();
         Ok(())
@@ -484,7 +589,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         if !self.running() {
             return Ok(());
         }
-        let observed = self.pty.observe_jobs().and_then(|()| self.pty.try_wait());
+        let clock = &self.clock;
+        let observed = self
+            .pty
+            .observe_jobs(|| clock.elapsed())
+            .and_then(|()| self.pty.try_wait());
         let Ok(status) = observed else {
             return self.fail("cannot observe the command");
         };
@@ -1139,6 +1248,30 @@ fn holds_exit(lifecycle: Lifecycle, initial_deadline: Duration, now: Duration) -
 #[cfg(test)]
 mod tests {
     use super::{finished_at, flush_deadline, holds_exit};
+
+    /// #1461: an idle session sleeps until its earliest deadline: the next
+    /// job look, the status detector's next work, or the initial attach
+    /// window's end, which counts only while it is still ahead.
+    #[cfg(unix)]
+    #[test]
+    fn an_idle_session_sleeps_until_its_earliest_deadline() {
+        use super::earliest;
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(earliest(ms(1_000), None, ms(5_000), ms(0)), ms(1_000));
+        assert_eq!(
+            earliest(ms(9_000), Some(ms(600)), ms(5_000), ms(0)),
+            ms(600)
+        );
+        assert_eq!(
+            earliest(ms(9_000), Some(ms(7_000)), ms(5_000), ms(4_999)),
+            ms(5_000)
+        );
+        assert_eq!(earliest(ms(9_000), None, ms(5_000), ms(5_000)), ms(9_000));
+        assert_eq!(
+            earliest(ms(9_000), Some(ms(7_000)), ms(5_000), ms(6_000)),
+            ms(7_000)
+        );
+    }
     use crate::control::Control;
     use climon2_core::{lifetime::Lifetime, protocol::TerminalSize};
     use std::time::{Duration, Instant};

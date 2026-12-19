@@ -180,6 +180,9 @@ mod unix {
         resize: Arc<AtomicBool>,
         termination: Arc<AtomicUsize>,
         registrations: Vec<SigId>,
+        /// The daemon's self-pipe, readable once a signal its session loop
+        /// waits for arrived.
+        wakes: Option<std::os::unix::net::UnixStream>,
     }
 
     impl Signals {
@@ -201,7 +204,35 @@ mod unix {
                     .push(unsafe { signal_hook::low_level::register(signal, || {})? });
             }
             signals.register_termination(SIGTERM)?;
+            signals.register_wakes(&[SIGTERM, SIGCHLD])?;
             Ok(signals)
+        }
+
+        /// Each of `wakes` makes [`Self::wake`] readable, so a loop waiting
+        /// on it never sleeps through the signal.
+        fn register_wakes(&mut self, wakes: &[i32]) -> io::Result<()> {
+            let (read, write) = wake_pipe()?;
+            for &signal in wakes {
+                self.registrations.push(wake_on(signal, &write)?);
+            }
+            self.wakes = Some(read);
+            Ok(())
+        }
+
+        /// Readable once a termination signal or a child's exit, or stop,
+        /// arrived since the last [`Self::take_wakes`]; only the daemon's
+        /// signals have it.
+        pub fn wake(&self) -> Option<BorrowedFd<'_>> {
+            self.wakes.as_ref().map(AsFd::as_fd)
+        }
+
+        /// Takes the wake-ups already signalled; the flags keep what each
+        /// signal said.
+        pub fn take_wakes(&self) {
+            let Some(mut wakes) = self.wakes.as_ref() else {
+                return;
+            };
+            while wakes.read(&mut [0; 64]).is_ok_and(|count| count > 0) {}
         }
 
         fn empty() -> Self {
@@ -209,6 +240,7 @@ mod unix {
                 resize: Arc::default(),
                 termination: Arc::default(),
                 registrations: Vec::new(),
+                wakes: None,
             }
         }
 
@@ -241,6 +273,21 @@ mod unix {
             let signal = self.termination.load(Ordering::SeqCst);
             std::num::NonZeroU32::new(u32::try_from(signal).ok()?).map(std::num::NonZeroU32::get)
         }
+    }
+
+    /// A self-pipe whose read end never blocks.
+    fn wake_pipe() -> io::Result<(
+        std::os::unix::net::UnixStream,
+        std::os::unix::net::UnixStream,
+    )> {
+        let (read, write) = std::os::unix::net::UnixStream::pair()?;
+        read.set_nonblocking(true)?;
+        Ok((read, write))
+    }
+
+    /// Registers `signal` to write to a copy of `write`.
+    fn wake_on(signal: i32, write: &std::os::unix::net::UnixStream) -> io::Result<SigId> {
+        signal_hook::low_level::pipe::register(signal, write.try_clone()?)
     }
 
     impl Drop for Signals {

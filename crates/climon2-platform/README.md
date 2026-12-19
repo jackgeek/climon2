@@ -407,8 +407,11 @@ link code uses none of them: its callers do, and pass time and randomness in.
   (`Answer::or_ended`), so one arriving with or after Enter still ends exec.
   `termination_signal()` and `take_resize()` are polled by the event loop,
   which must reread the size and suppress unchanged resizes.
-  `Signals::daemon()` ignores HUP/INT/PIPE and defers TERM. Registrations are
-  unregistered on drop; no terminal operations run in signal handlers.
+  `Signals::daemon()` ignores HUP/INT/PIPE and defers TERM. TERM and CHLD
+  also write to a self-pipe, `wake()`, which `take_wakes()` empties, so the
+  session loop's wait never sleeps through a termination or the command's
+  exit. Registrations are unregistered on drop; no terminal operations run in
+  signal handlers.
 - `Nonblocking::new(input, output)` makes both borrowed terminal handles
   nonblocking for the client bridge. It saves both flags before changing
   either, because stdin and stdout may share one open-file description, and

@@ -95,10 +95,8 @@ crates/climon2-core/tests/native_layout.rs real-time 3
 crates/climon2-core/tests/native_layout.rs real-time-helper 3
 crates/climon2-daemon/src/connection.rs duration-hook 2
 crates/climon2-daemon/src/connection.rs shipped-real-clock 3
-crates/climon2-daemon/src/pty.rs real-time 3
-crates/climon2-daemon/src/pty.rs real-time-helper 2
 crates/climon2-daemon/src/pty.rs duration-hook 1
-crates/climon2-daemon/src/pty.rs shipped-real-clock 10
+crates/climon2-daemon/src/pty.rs shipped-real-clock 8
 crates/climon2-daemon/src/pty/windows.rs shipped-real-clock 1
 crates/climon2-daemon/src/session.rs real-time 2
 crates/climon2-daemon/src/session.rs duration-hook 1
@@ -112,6 +110,7 @@ crates/climon2-daemon/tests/revision1/annotations.rs real-time-helper 27
 crates/climon2-daemon/tests/revision1/clipboard.rs real-time-helper 3
 crates/climon2-daemon/tests/revision1/ending.rs real-time 10
 crates/climon2-daemon/tests/revision1/ending.rs real-time-helper 46
+crates/climon2-daemon/tests/revision1/idle.rs real-time-helper 4
 crates/climon2-daemon/tests/revision1/interactive.rs real-time 1
 crates/climon2-daemon/tests/revision1/interactive.rs real-time-helper 31
 crates/climon2-daemon/tests/revision1/kept.rs real-time-helper 6
