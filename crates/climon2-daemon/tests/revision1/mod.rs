@@ -33,7 +33,6 @@ use std::{
     io::{Read, Write},
     num::NonZeroU32,
     os::unix::net::UnixStream,
-    time::{Duration, Instant},
 };
 
 /// The daemon's release-constant request and server frame limit.
@@ -46,9 +45,7 @@ fn limit() -> FrameLimit {
 /// A peer that completed the frozen hello: its next frame selects a protocol.
 fn peer(session: &Session) -> UnixStream {
     let stream = session.connect();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
+    give_up::limit_reads(&stream);
     stream
 }
 
@@ -251,11 +248,7 @@ fn hold(session: &Session) {
     let held = path.with_extension("held");
     let _ = fs::remove_file(&held);
     fs::write(path.with_extension("hold"), b"").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !held.exists() {
-        assert!(Instant::now() < deadline, "the daemon was never held");
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    give_up::wait_for("the daemon to be held", || held.exists().then_some(()));
 }
 
 /// Sets the clock `ms` after [`T0`] while the daemon is held, then releases
@@ -273,11 +266,9 @@ fn release_at(session: &Session, ms: u64) {
 
 fn await_clock(path: &std::path::Path, value: &str, ms: u64) {
     let acknowledged = path.with_extension("ack");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while fs::read_to_string(&acknowledged).unwrap_or_default() != value {
-        assert!(Instant::now() < deadline, "the clock never reached {ms}");
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    give_up::wait_for(&format!("the clock to reach {ms}"), || {
+        (fs::read_to_string(&acknowledged).unwrap_or_default() == value).then_some(())
+    });
 }
 
 /// The command fixture's process ID, which it records as it starts.
@@ -411,9 +402,7 @@ fn end_by_kill(mut session: Session) {
 
 /// Waits until the hello `state` reports the session terminating.
 fn terminating(session: &Session) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while crate::advertised_state(session).0 != Lifecycle::Terminating {
-        assert!(Instant::now() < deadline, "termination never committed");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    give_up::wait_for("termination to commit", || {
+        (crate::advertised_state(session).0 == Lifecycle::Terminating).then_some(())
+    });
 }

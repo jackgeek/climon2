@@ -351,7 +351,7 @@ fn requests_are_identified_by_type_and_direction() {
             "{code:#x}"
         );
     }
-    for code in [0x00, 0x01, 0x10, 0x2f, 0x3e, 0x3f, 0x50, 0x7f, 0xff] {
+    for code in [0x00, 0x01, 0x10, 0x2f, 0x3f, 0x50, 0x7f, 0xff] {
         assert_eq!(
             request(code, leave),
             Err(FatalCode::UnknownMessageType),

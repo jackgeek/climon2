@@ -46,6 +46,11 @@ Initial metadata directly with the current annotations (#607 amendment).
 Without it the session's
 [annotations](../../../../GLOSSARY.md#annotations) are unavailable and
 read-only.
+Optional `clipboard-v1` selects [Clipboard](event-clipboard.md) notices and
+[Pull clipboard](request-pull-clipboard.md); a notice of the copy the
+daemon already holds then follows Initial metadata, after Annotations
+changed where that was selected too (#476 amendment, ADR 0023). Without it
+the connection learns of no copy and may pull none.
 
 Monitor mode registers an eligible
 [passive monitor connection](../../../../GLOSSARY.md#attachment-and-control),

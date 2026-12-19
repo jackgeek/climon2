@@ -1,8 +1,9 @@
-//! Clipboard copies (`clipboard-v1`, #476) through the packaged product: a
-//! session's OSC 52 writes never reach a host by themselves. Direct attach
-//! (`c2 exec` and `c2 attach`) strips them and has no way to accept one,
-//! and the monitor toasts each copy and writes one to the host only on
-//! the copy command (Ctrl+Y). No setting lets a copy through: pass-through
+//! Clipboard copies (`clipboard-v1`, #476, ADR 0023) through the packaged
+//! product: a session's OSC 52 writes never reach a host by themselves.
+//! Direct attach (`c2 exec` and `c2 attach`) strips them and has no way to
+//! accept one. The session's daemon holds the last copy, the monitor toasts
+//! each one, and only the copy command (Ctrl+Y) pulls the copy and writes
+//! it to the host. No setting lets a copy through: pass-through
 //! was removed. The host is the test terminal, which records each clipboard
 //! store it was asked for. Nothing here needs a test hook, so every test also
 //! runs against a release archive.
@@ -12,15 +13,9 @@
 mod support;
 
 use base64::Engine;
-use climon2_test_term::{Terminal, controlled_bash};
+use climon2_test_term::{Terminal, controlled_bash, give_up};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    process::Stdio,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path, process::Stdio};
 use support::{Package, TIMEOUT, detach, scripted_to, type_until};
 
 const ROWS: u16 = 30;
@@ -103,7 +98,8 @@ const PATIENT: [&str; 5] = [
 
 /// Saves Don't show again, so the monitor opens without the key
 /// introduction, and writes `client` as the config file's client section
-/// beside patient deadlines.
+/// beside patient deadlines and a largest copy of 64 KiB, which `c2 exec`
+/// gives each session's daemon and the monitor applies itself.
 fn configure(package: &Package, client: Value) {
     let home = package.isolation.climon2_home();
     fs::write(
@@ -115,7 +111,8 @@ fn configure(package: &Package, client: Value) {
         .iter()
         .map(|name| ((*name).to_owned(), json!(60_000)))
         .collect();
-    let config = json!({ "client": client, "monitor": { "limits": { "deadlines": deadlines } } });
+    let limits = json!({ "deadlines": deadlines, "payload": { "clipboard_kib": 64 } });
+    let config = json!({ "client": client, "monitor": { "limits": limits } });
     fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
 }
 
@@ -139,11 +136,9 @@ fn copying(package: &Package, title: &str) {
 fn print(package: &Package, title: &str, bytes: &[u8]) {
     let home = package.isolation.home();
     let pending = home.join(format!("{title}.copy"));
-    let deadline = Instant::now() + TIMEOUT;
-    while pending.exists() {
-        assert!(Instant::now() < deadline, "{title} never printed");
-        thread::sleep(Duration::from_millis(20));
-    }
+    give_up::wait_for(&format!("{title} to print"), || {
+        (!pending.exists()).then_some(())
+    });
     let staged = home.join(format!("{title}.copy.new"));
     fs::write(&staged, bytes).unwrap();
     fs::rename(staged, pending).unwrap();
@@ -172,15 +167,9 @@ fn stored(text: &str) -> String {
 /// Waits until the host has been asked for exactly `expected` stores.
 fn stores_are(terminal: &Terminal, expected: &[&str]) {
     let expected: Vec<_> = expected.iter().map(|text| stored(text)).collect();
-    let deadline = Instant::now() + TIMEOUT;
-    while stores(terminal) != expected {
-        assert!(
-            Instant::now() < deadline,
-            "stores {:?}, not {expected:?}",
-            stores(terminal)
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    give_up::wait_for(&format!("the stores {expected:?}"), || {
+        (stores(terminal) == expected).then_some(())
+    });
 }
 
 /// Waits until the host shows every one of `texts`.
@@ -242,11 +231,7 @@ fn finish(package: &Package) {
                 .count()
         })
     };
-    let deadline = Instant::now() + TIMEOUT;
-    while left() > 0 {
-        assert!(Instant::now() < deadline, "sessions never ended");
-        thread::sleep(Duration::from_millis(50));
-    }
+    give_up::wait_for("the sessions to end", || (left() == 0).then_some(()));
 }
 
 /// The session the monitor selected at startup, on screen once the
@@ -271,18 +256,20 @@ fn on_screen(terminal: &mut Terminal) -> (&'static str, &'static str) {
     }
 }
 
-/// CLP-01 (Monitor, against real daemons; #476, amended by #851): a copy
-/// from a session that is not selected raises a toast naming the session
-/// and the size, never the text, and nothing reaches the host clipboard
-/// until the copy command, `Ctrl+Y`, which does nothing while the session
-/// on screen holds no copy and nothing over the session list. Once the
-/// copying session is selected it sends its copy, as one OSC 52 write the
-/// host stores, and says so. A newer copy replaces the session's own,
-/// another session's copy does not, a too-large report keeps the previous
-/// copy and says so, and pressing `Ctrl+Y` twice copies twice; over the key
-/// bindings screen and the Delete confirmation it does nothing (KEY-04), and
-/// Enter on the confirmation's focused Cancel then deletes nothing. Each
-/// write that did nothing would have come before the next store.
+/// CLP-01 (Monitor, against real daemons; #476, amended by #851 and ADR
+/// 0023): a copy from a session that is not selected raises a toast naming
+/// the session and the size, never the text, and nothing reaches the host
+/// clipboard until the copy command, `Ctrl+Y`, which writes nothing while
+/// the session on screen has no copy, saying so, and nothing over the
+/// session list. Once the copying session is selected it pulls the copy
+/// from the session's daemon and sends it, as one OSC 52 write the host
+/// stores, and says so. A newer copy replaces the session's own, another
+/// session's copy does not, a write past the session's limit keeps the
+/// previous copy and says so, and each `Ctrl+Y` pulls and copies again;
+/// over the key bindings screen and the Delete confirmation it does nothing
+/// (KEY-04), and Enter on the confirmation's focused Cancel then deletes
+/// nothing. Each write that did nothing would have come before the next
+/// store.
 #[test]
 fn the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key() {
     let package = Package::new();
@@ -293,6 +280,7 @@ fn the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key() {
     let copied = format!("{other}: copied 5 B");
     shows(&mut terminal, &[&copied]);
     terminal.send("\x19").unwrap();
+    shows(&mut terminal, &["This session has no copy"]);
     terminal.send(format!("\x1dg{other}")).unwrap();
     terminal.send("\x19").unwrap();
     chosen(&mut terminal, other);
@@ -309,6 +297,7 @@ fn the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key() {
         &[&too_large, "the previous copy is still available"],
     );
     terminal.send("\x19").unwrap();
+    stores_are(&terminal, &["Hello", "Newer"]);
     terminal.send("\x19").unwrap();
     stores_are(&terminal, &["Hello", "Newer", "Newer"]);
     terminal.send("\x1d?").unwrap();
@@ -383,6 +372,53 @@ fn a_retired_passthrough_setting_still_offers_the_session_on_screen() {
     terminal.send("\x1dx").unwrap();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
     assert_eq!(stores(&terminal).len(), 1);
+    finish(&package);
+    package.assert_clean();
+}
+
+/// CLP-02 (Monitor, against a real daemon; ADR 0023): the session's daemon
+/// holds the copy, so a monitor that starts after the copy was made can
+/// still pull it. The copy already there raises no toast. A copy far
+/// larger than a terminal read arrives whole and exact as one write, and
+/// the next copy is announced and replaces it.
+#[test]
+fn a_monitor_that_starts_later_pulls_the_copy_the_daemon_holds() {
+    let package = Package::new();
+    configure(&package, json!({}));
+    copying(&package, "Early");
+    let large: Vec<u8> = (0..60_000_u32).map(|at| b'a' + (at % 23) as u8).collect();
+    print(&package, "Early", &osc52(&large));
+    print(&package, "Early", b"printed");
+    let mut command = package.command("c2");
+    command.arg("monitor");
+    let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
+    terminal
+        .wait_for_screen(TIMEOUT, |screen| {
+            let top = screen.lines().next().unwrap_or_default();
+            top.starts_with("Early") && top.contains("Controlling")
+        })
+        .unwrap_or_else(|_| panic!("never controlled:\n{}", terminal.screen()));
+    assert!(
+        !terminal.screen().contains("copied"),
+        "{}",
+        terminal.screen()
+    );
+    terminal.send("\x19").unwrap();
+    let large = String::from_utf8(large).unwrap();
+    stores_are(&terminal, &[&large]);
+    shows(&mut terminal, &["Sent to your terminal's clipboard"]);
+    assert!(
+        !terminal.screen().contains("copied"),
+        "{}",
+        terminal.screen()
+    );
+    print(&package, "Early", &osc52(b"Later!"));
+    shows(&mut terminal, &["Early: copied 6 B"]);
+    terminal.send("\x19").unwrap();
+    stores_are(&terminal, &[&large, "Later!"]);
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(stores(&terminal).len(), 2);
     finish(&package);
     package.assert_clean();
 }

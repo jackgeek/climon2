@@ -10,7 +10,7 @@ mod writes;
 
 use crate::{
     args::Options,
-    clipboard,
+    clipboard::{self, Written},
     connection::{Connection, Failure, Received},
     control::{Authority, CommandEnd, ConnectionId, Control, Effect, Lifecycle, SessionEnd},
     pty::Pty,
@@ -23,8 +23,8 @@ use climon2_core::{
     protocol::{Frame, HANGUP_GRACE, HelloReply, PROTOCOL_VERSION, PTY_DRAIN_CAP, TerminalSize},
     title::default_title,
     wire::{
-        Annotations, Clipboard, CommandResult, Counter, GrantReason, Notification, Progress,
-        RevocationReason, Status,
+        Annotations, CommandResult, Counter, GrantReason, Notification, Progress, RevocationReason,
+        Status,
     },
 };
 use climon2_platform::{
@@ -97,6 +97,9 @@ struct Session<'a, C> {
     progress: Tracker,
     /// The session's name, colour and note, held for its life (#607).
     annotations: Annotations,
+    /// The last clipboard copy the command made, held for the session's
+    /// life (ADR 0023).
+    copies: wire::Copies,
 }
 
 pub(crate) fn serve(
@@ -139,6 +142,7 @@ pub(crate) fn serve(
         assembler: Assembler::new(options.assembly),
         progress: Tracker::default(),
         annotations: options.annotations.clone(),
+        copies: wire::Copies::default(),
     }
     .run();
     end_pty(pty, result)
@@ -170,8 +174,14 @@ fn session_vt(options: &Options) -> io::Result<Vt> {
     let config = VtConfig {
         max_history_rows: options.max_history_rows,
         default_title: default_title(&options.command, &options.arguments),
+        clipboard_bytes: copy_bytes(options),
     };
     Ok(Vt::new(geometry, config))
+}
+
+/// The largest clipboard copy the session holds, in bytes.
+fn copy_bytes(options: &Options) -> usize {
+    usize::try_from(options.clipboard.bytes()).expect("at most 64 MiB")
 }
 
 /// How long the loop waits for output before its next turn starts anyway.
@@ -202,7 +212,7 @@ enum Change {
     Status(Status),
     Notification(Notification),
     Progress(Progress),
-    Clipboard(Clipboard),
+    Clipboard(Written),
 }
 
 /// What the command's output drives, and the changes it made, in stream
@@ -212,6 +222,8 @@ struct Observer<'a> {
     assembler: &'a mut Assembler,
     progress: &'a mut Tracker,
     now: &'a Now,
+    /// The largest clipboard copy the session holds, in bytes.
+    copy_bytes: usize,
     changes: Vec<Change>,
 }
 
@@ -221,14 +233,14 @@ impl Observer<'_> {
     /// the terminal's other replies; a terminal signal drives detection,
     /// sampling the terminal as of its place in the output; a progress
     /// report changes the retained progress; notification data may
-    /// complete a notification; a clipboard write is reported by value
-    /// (#476).
+    /// complete a notification; a clipboard write is a copy to hold, or
+    /// one too large to (#476, ADR 0023).
     fn observe(&mut self, vt: &Vt, observed: Signal<'_>, replies: &mut Vec<u8>) {
         if let Some(interpreted) = status::interpret(observed) {
             self.apply(interpreted, vt, replies);
         }
         self.changes
-            .extend(clipboard::copy(observed).map(Change::Clipboard));
+            .extend(clipboard::copy(observed, self.copy_bytes).map(Change::Clipboard));
     }
 
     fn apply(&mut self, interpreted: Interpreted<'_>, vt: &Vt, replies: &mut Vec<u8>) {
@@ -516,6 +528,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.end_sync(now);
         self.start_restorations(now);
         self.deliver(now);
+        self.deliver_copies();
         self.lose_marked()?;
         self.report_exit(now)
     }
@@ -550,6 +563,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             assembler: &mut self.assembler,
             progress: &mut self.progress,
             now: &self.moment,
+            copy_bytes: copy_bytes(self.options),
             changes: Vec::new(),
         };
         let fed = self.vt.feed_observed(bytes, now, |vt, observed, replies| {

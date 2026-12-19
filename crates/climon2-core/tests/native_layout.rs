@@ -306,6 +306,7 @@ fn assertions() -> Assertions {
         [changed, value, reserved, accepted_bytes]
     );
     record!(checks, Termination, [command_result, cleanup, reserved]);
+    record!(checks, CopyResult, [held, reserved, number, size]);
     record!(
         checks,
         Response,
@@ -323,7 +324,8 @@ fn assertions() -> Assertions {
             changed,
             attachment_detached,
             termination,
-            known_final
+            known_final,
+            copy
         ]
     );
     record!(
@@ -342,7 +344,7 @@ fn assertions() -> Assertions {
         [source, episode_present, episode_id, source_id, title, body]
     );
     record!(checks, Final, [command_result, status]);
-    record!(checks, Clipboard, [kind, reserved, bytes]);
+    record!(checks, Clipboard, [kind, reserved, number, size, bytes]);
     record!(checks, Annotations, [color, reserved, name, note]);
     record!(checks, Record, [tag, reserved, generation, data]);
     union_member!(
@@ -507,6 +509,7 @@ fn assertions() -> Assertions {
         FOCUS,
         BREAK,
         SET_ANNOTATIONS,
+        PULL_CLIPBOARD,
         RESULT_NONE,
         OPENED,
         INPUT_ACCEPTED,
@@ -521,6 +524,7 @@ fn assertions() -> Assertions {
         KNOWN_FINAL,
         BREAK_SENT,
         ANNOTATIONS_RESULT,
+        CLIPBOARD_RESULT,
         RESPONSE,
         INITIAL_METADATA,
         TITLE,
@@ -548,6 +552,9 @@ fn assertions() -> Assertions {
         OSC777,
         COPIED,
         COPY_TOO_LARGE,
+        COPY_CHUNK,
+        COPY_END,
+        COPY_HELD,
         ANNOTATION_NAME,
         ANNOTATION_COLOR,
         ANNOTATION_NOTE,

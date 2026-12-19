@@ -124,7 +124,8 @@ pub enum Event {
     /// What a link action its consumer asked for came to (#512).
     Link(LinkNews),
     /// Bytes for the user's clipboard, exactly as a session copied them
-    /// (#476): sent by prefix+c, and by nothing else.
+    /// (#476): one whole copy the copy command pulled (ADR 0023), sent by
+    /// nothing else. The monitor keeps none of it.
     Clipboard(Box<[u8]>),
     /// What a save of this session's annotations came to, or that another
     /// monitor changed them (#861).
@@ -203,6 +204,9 @@ pub struct Monitor {
     toasts: Toasts,
     /// Each session's held clipboard copy and what copies do (#476).
     clipboard: Clipboard,
+    /// The memory one pulled copy may take (`payload.clipboard_kib`),
+    /// which `memory.total_bytes` always keeps room for.
+    copy_allowance: usize,
     /// Each session's annotations (#861).
     annotations: annotations::Store,
     /// Client reports waiting to be applied, in fair turns within the work
@@ -291,7 +295,8 @@ impl Monitor {
             notice: Notice::default(),
             host_report: HostReport::default(),
             toasts: Toasts::new(toasts),
-            clipboard: Clipboard::default(),
+            clipboard: Clipboard::new(limits.clipboard().bytes()),
+            copy_allowance: within(limits.clipboard().pull_bytes()),
             annotations: annotations::Store::default(),
             work: work(limits.cadence()),
             memory: limits.memory(),
@@ -655,12 +660,17 @@ impl Monitor {
             histories: within(self.memory.history_bytes_total),
             total: within(self.memory.total_bytes),
         };
-        // Beside the models: the one parser, every unapplied report and
-        // every admitted reservation (#120).
+        // Beside the models: the one parser, every unapplied report, every
+        // admitted reservation (#120) and the room for one pulled copy.
         let reserved = within(self.supervisor.reserved());
-        let fixed = [Parser::BYTES, self.supervisor.backlog(), reserved]
-            .into_iter()
-            .sum();
+        let fixed = [
+            Parser::BYTES,
+            self.supervisor.backlog(),
+            reserved,
+            self.copy_allowance,
+        ]
+        .into_iter()
+        .sum();
         let caches = self.caches();
         pressure::relieve(&mut self.terminals, &caches, fixed, budgets);
     }
@@ -745,10 +755,22 @@ impl Monitor {
         self.initial.late(&self.registry)
     }
 
-    /// The attention jump's notice that no session needs attention, while
-    /// it shows at `now`.
-    pub fn notice(&self, now: Instant) -> Option<&'static str> {
+    /// What the monitor says at `now`: that the copy command's pull is
+    /// still arriving, once it has been for a second (ADR 0023); else the
+    /// newest notice while it shows, as the attention jump's that no
+    /// session needs attention or how the copy command ended.
+    pub fn notice(&self, now: Instant) -> Option<&str> {
+        if self.clipboard.fetching(now) {
+            return Some(crate::clipboard::FETCHING);
+        }
         self.notice.text(now)
+    }
+
+    /// Its consumer says `text` at `now`, as a notice: what came of an act
+    /// only the consumer can finish, as writing a copy to the user's
+    /// clipboard ([`Event::Clipboard`]).
+    pub fn notify(&mut self, now: Instant, text: &'static str) {
+        self.notice.say(now, text);
     }
 
     /// The toasts, for a consumer to place and draw the shown one.

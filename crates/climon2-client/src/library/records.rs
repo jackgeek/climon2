@@ -15,7 +15,7 @@ use climon2_core::{
         RevocationReason, StatusState,
     },
 };
-use clipboard::clipboard;
+pub(super) use clipboard::Copied;
 use std::mem;
 
 mod annotations;
@@ -122,9 +122,9 @@ pub(super) enum Report {
 /// User content a record carries by value, which the library never logs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Content {
-    /// A Clipboard (#476): a copy's exact bytes, or none for a copy too
-    /// large to offer.
-    Clipboard(Option<Box<[u8]>>),
+    /// A Clipboard (#476, ADR 0023): the notice of a copy or of a write
+    /// too large to hold, or bytes of a pulled copy and their end.
+    Clipboard(Copied),
     /// The session's whole current annotations (#607): the initial record,
     /// right after the Initial metadata, or a change.
     Annotations {
@@ -135,10 +135,7 @@ pub(super) enum Content {
 
 impl From<wire::Clipboard> for Report {
     fn from(clipboard: wire::Clipboard) -> Self {
-        Self::Content(Content::Clipboard(match clipboard {
-            wire::Clipboard::Copy(copied) => Some(copied.into_bytes().into_boxed_slice()),
-            wire::Clipboard::TooLarge => None,
-        }))
+        Self::Content(Content::Clipboard(Copied::from(clipboard)))
     }
 }
 
@@ -177,19 +174,28 @@ impl Report {
 }
 
 impl Content {
+    /// A change of the session's annotations, after the initial record:
+    /// ordinary work (#607).
+    pub(super) fn changed(value: wire::Annotations) -> Self {
+        Self::Annotations {
+            initial: false,
+            value,
+        }
+    }
+
     fn bytes(&self) -> u64 {
         match self {
-            Self::Clipboard(copy) => copy.as_deref().map_or(0, |bytes| bytes.len() as u64),
+            Self::Clipboard(copied) => copied.bytes(),
             Self::Annotations { value, .. } => annotations::bytes(value),
         }
     }
 
     fn native(&self) -> (u32, native::RecordData) {
         match self {
-            Self::Clipboard(copy) => (
+            Self::Clipboard(copied) => (
                 native::CLIPBOARD,
                 native::RecordData {
-                    clipboard: clipboard(copy.as_deref()),
+                    clipboard: copied.native(),
                 },
             ),
             Self::Annotations { value, .. } => (
@@ -344,15 +350,17 @@ impl Ending {
 /// What a command did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Done {
-    /// Input accepted, all of its bytes.
-    Input(u32),
-    /// A result with no active member, under its native result tag:
-    /// Resize's and Break's (#326).
-    Bare(u32),
+    /// A result under its native result tag whose only member, if it has
+    /// one, is the bytes accepted: Input's, all of its bytes, and Resize's
+    /// and Break's, which have none (#326).
+    Plain { tag: u32, accepted_bytes: u32 },
     /// Acquire's or Ready's authority result, under its native result tag.
     Authority(u32, wire::AuthorityResult),
     /// Whether a state the request reported changed.
     Changed(Changed),
+    /// Pull clipboard's (ADR 0023): the copy whose bytes follow, or none
+    /// when the session holds no copy.
+    Copy(Option<wire::HeldCopy>),
 }
 
 /// The results that say whether something changed.
@@ -580,8 +588,8 @@ impl Title {
 
 impl Event {
     /// The record as records of at most `chunk` bytes each (#94): a
-    /// Display's bytes in order, under its authority; any other record
-    /// whole.
+    /// Display's bytes in order, under its authority, or a pulled copy's
+    /// (ADR 0023); any other record whole.
     pub(super) fn split(self, chunk: usize) -> Vec<Self> {
         match self {
             Self::Presentation(Presentation::Screen(Screen::Display(ids, bytes))) => bytes
@@ -590,25 +598,28 @@ impl Event {
                     Self::Presentation(Presentation::Screen(Screen::Display(ids, Box::from(part))))
                 })
                 .collect(),
+            Self::Metadata(Metadata::Report(Report::Content(Content::Clipboard(copied)))) => {
+                let parts = copied.split(chunk).into_iter();
+                parts
+                    .map(|part| {
+                        Self::Metadata(Metadata::Report(Report::Content(Content::Clipboard(part))))
+                    })
+                    .collect()
+            }
             event => vec![event],
         }
     }
 
     /// The record as records that own at most `largest` bytes each, the
-    /// most the event allowance can hold (#1267): a Display split, and a
-    /// copy that is larger reported as too large.
+    /// most the event allowance can hold (#1267): a Display or a pulled
+    /// copy's bytes split.
     pub(super) fn fitted(self, largest: u64) -> Vec<Self> {
-        if self.payload() <= largest {
+        // A record of exactly `largest` bytes splits into itself, so the
+        // subtraction says all that a comparison could.
+        if largest.checked_sub(self.payload()).is_some() {
             return vec![self];
         }
-        match self {
-            Self::Metadata(Metadata::Report(Report::Content(Content::Clipboard(_)))) => {
-                vec![Self::Metadata(Metadata::Report(
-                    wire::Clipboard::TooLarge.into(),
-                ))]
-            }
-            event => event.split(largest as usize),
-        }
+        self.split(largest as usize)
     }
 
     /// What the record takes of the event allowance.
@@ -986,20 +997,42 @@ impl Answer {
 }
 
 impl Done {
+    /// Input accepted, all `accepted_bytes` of it.
+    pub(super) fn input(accepted_bytes: u32) -> Self {
+        Self::Plain {
+            tag: native::INPUT_ACCEPTED,
+            accepted_bytes,
+        }
+    }
+
+    /// A result with no active member, under its native result `tag`.
+    pub(super) fn bare(tag: u32) -> Self {
+        Self::Plain {
+            tag,
+            accepted_bytes: 0,
+        }
+    }
+
     /// Writes its result tag and active result into `response`, whose
     /// other bytes stay zero.
     fn native(self, response: &mut native::Response) {
         match self {
-            Self::Input(accepted_bytes) => {
-                response.result_tag = native::INPUT_ACCEPTED;
+            Self::Plain {
+                tag,
+                accepted_bytes,
+            } => {
+                response.result_tag = tag;
                 response.result.accepted_bytes = accepted_bytes;
             }
-            Self::Bare(tag) => response.result_tag = tag,
             Self::Authority(tag, result) => {
                 response.result_tag = tag;
                 response.result.authority = authority(&result);
             }
             Self::Changed(changed) => changed.native(response),
+            Self::Copy(copy) => {
+                response.result_tag = native::CLIPBOARD_RESULT;
+                response.result.copy = clipboard::pulled(copy);
+            }
         }
     }
 }
@@ -1073,5 +1106,31 @@ fn opened(
     native::Opened {
         connection_id: native::Guid { bytes: connection },
         selected,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The result tag and the input count `done` writes into a response
+    /// that was all zero.
+    fn written(done: Done) -> (u32, u32) {
+        // SAFETY: zero is valid for every field, as in `Response::native`.
+        let mut response: native::Response = unsafe { mem::zeroed() };
+        done.native(&mut response);
+        // SAFETY: the member is an integer, valid whatever was written.
+        let accepted = unsafe { response.result.accepted_bytes };
+        (response.result_tag, accepted)
+    }
+
+    /// A result with no active member writes its tag and leaves the result
+    /// zero, as the interface promises of such a tag; accepted input
+    /// writes its count.
+    #[test]
+    fn a_result_with_no_active_member_leaves_the_result_zero() {
+        let resized = written(Done::bare(native::RESIZE_ACCEPTED));
+        assert_eq!(resized, (native::RESIZE_ACCEPTED, 0));
+        assert_eq!(written(Done::input(7)), (native::INPUT_ACCEPTED, 7));
     }
 }

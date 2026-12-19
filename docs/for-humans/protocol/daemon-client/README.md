@@ -15,7 +15,7 @@ Use the [overview](../README.md), [domain glossary](../../../../GLOSSARY.md),
 and [technical terms](../TERMS.md) alongside each message page.
 
 An encoder and validator for the [framing](../TERMS.md#frame), the shared
-types and all fourteen [request](../TERMS.md#request) and sixteen server
+types and all fifteen [request](../TERMS.md#request) and sixteen server
 messages of this revision, including the binary [Input](request-input.md),
 [Display](event-display.md) and [Clipboard](event-clipboard.md) records, now exists in
 [`climon2-core`](../../../../crates/climon2-core/README.md). Its tests decode
@@ -36,7 +36,8 @@ output-driven status detection from [OSC](../TERMS.md#osc) 7501 program status a
 shell markers ([#92](https://github.com/jackgeek/climon2/issues/92)),
 `notification-v1` and `progress-v1` from OSC 9, OSC 99, OSC 777 and OSC 9;4
 ([#98](https://github.com/jackgeek/climon2/issues/98)), `clipboard-v1` from
-OSC 52 ([#476](https://github.com/jackgeek/climon2/issues/476)), and
+OSC 52 ([#476](https://github.com/jackgeek/climon2/issues/476)), held and
+pulled ([#1273](https://github.com/jackgeek/climon2/issues/1273)), and
 keeps that traffic within its [bounds](#implemented-bounds) with counters
 that never wrap ([#90](https://github.com/jackgeek/climon2/issues/90)): the
 [hello advertisement](hello-reply.md#revision-1-advertisement), framing and
@@ -54,7 +55,7 @@ with takeover,
 [leave policy](../../../../GLOSSARY.md#attachment-and-control), the
 [promotion](../../../../GLOSSARY.md#attachment-and-control) of passive registrations
 and the [canonical presentation](../../../../GLOSSARY.md#restoration-and-presentation)
-of monitor-mode connections. It serves all fourteen requests, Break only on
+of monitor-mode connections. It serves all fifteen requests, Break only on
 Windows ([#326](https://github.com/jackgeek/climon2/issues/326)), and
 [Yield](request-yield.md) and [Retake](request-retake.md) for a monitor that
 selected `yield-v1`
@@ -69,7 +70,8 @@ with Command final, and for standalone Kill
 ([#96](https://github.com/jackgeek/climon2/issues/96)), and for
 `notification-v1` and `progress-v1`
 ([#98](https://github.com/jackgeek/climon2/issues/98)), and for
-`annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850)), and the
+`annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850)), and for
+`clipboard-v1` ([#1273](https://github.com/jackgeek/climon2/issues/1273)), and the
 [client executable](../../../../GLOSSARY.md#sessions) drives that library for
 ordinary attach and kill ([#100](https://github.com/jackgeek/climon2/issues/100),
 [#101](https://github.com/jackgeek/climon2/issues/101); on Windows, kill
@@ -116,12 +118,14 @@ Every page inherits the shared wire rules on this page:
 portable framing, strict JSON/binary types, IDs, capabilities, ordering,
 acceptance/errors, bounded delivery and unresolved owners. Hello advertises
 support; first Open/Kill validates before effects without a separate exchange.
-There are fourteen request types and sixteen server types, including Response,
+There are fifteen request types and sixteen server types, including Response,
 the `annotations-v1` pair: Set annotations and Annotations changed
-([#607](https://github.com/jackgeek/climon2/issues/607)), and the `yield-v1`
+([#607](https://github.com/jackgeek/climon2/issues/607)), the `yield-v1`
 pair: Yield and Retake
-([ADR 0019](../../../adr/0019-control-follows-showing.md)).
-Requests use types `0x30` to `0x3d` and server messages `0x40` to `0x4f`.
+([ADR 0019](../../../adr/0019-control-follows-showing.md)), and the
+`clipboard-v1` pair: Pull clipboard and Clipboard
+([#1273](https://github.com/jackgeek/climon2/issues/1273)).
+Requests use types `0x30` to `0x3e` and server messages `0x40` to `0x4f`.
 Input, Display and Clipboard bodies are binary; every other body is a UTF-8
 JSON object. The hello reply advertises each direction's frame-length
 ceiling.
@@ -135,7 +139,9 @@ Ready, Acquire, Focus, standalone Kill, Set viewing and Acknowledge
 ([#326](https://github.com/jackgeek/climon2/issues/326)), Response, Initial metadata, Title changed, Status changed,
 Notification and Progress changed ([#98](https://github.com/jackgeek/climon2/issues/98)), the control and restoration
 records, Display, Geometry, Command final with the final status, Fatal
-error, Clipboard ([#476](https://github.com/jackgeek/climon2/issues/476)),
+error, Pull clipboard and Clipboard
+([#476](https://github.com/jackgeek/climon2/issues/476),
+[#1273](https://github.com/jackgeek/climon2/issues/1273)),
 Set annotations and Annotations changed
 ([#850](https://github.com/jackgeek/climon2/issues/850)), and Yield and
 Retake ([#1308](https://github.com/jackgeek/climon2/issues/1308)); each page
@@ -157,6 +163,7 @@ states what is implemented.
 | `0x3b` | [Set annotations](request-set-annotations.md) | Client -> daemon | Change the session's name, colour or note (#607 amendment). |
 | `0x3c` | [Yield](request-yield.md) | Client -> daemon | Give up a session the monitor stops showing, and stay connected (ADR 0019 amendment). |
 | `0x3d` | [Retake](request-retake.md) | Client -> daemon | Take back yielded control, only if nobody has controlled the session since (ADR 0019 amendment). |
+| `0x3e` | [Pull clipboard](request-pull-clipboard.md) | Client -> daemon | Ask for the clipboard copy the daemon holds (#476 amendment, ADR 0023). |
 | `0x40` | [Response](response.md) | Daemon -> client | Correlated explicit outcome/result/error. |
 | `0x41` | [Initial metadata](event-initial-metadata.md) | Daemon -> client | Atomic current availability/state before gap-free changes. |
 | `0x42` | [Title changed](event-title-changed.md) | Daemon -> client | Inert [Unicode](../TERMS.md#unicode-and-utf-8) title. |
@@ -171,7 +178,7 @@ states what is implemented.
 | `0x4b` | [Geometry](event-geometry.md) | Daemon -> client | Actual daemon geometry. |
 | `0x4c` | [Command final](event-command-final.md) | Daemon -> client | Authoritative exit/signal and selected terminal status. |
 | `0x4d` | [Fatal error](event-fatal-error.md) | Daemon -> client | Best-effort connection failure diagnostic. |
-| `0x4e` | [Clipboard](event-clipboard.md) | Daemon -> client | One clipboard copy by value, or too large (#476 amendment). |
+| `0x4e` | [Clipboard](event-clipboard.md) | Daemon -> client | Notice of the held clipboard copy or of a write too large, and a pulled copy's bytes in chunks (#476 amendment, ADR 0023). |
 | `0x4f` | [Annotations changed](event-annotations-changed.md) | Daemon -> client | Whole current annotations, right after Initial metadata and after each change (#607 amendment). |
 
 ## Transport and startup
@@ -295,7 +302,7 @@ Session daemons keep that distinction
 | `progress-v1` | Retained normalized progress and changes. |
 | `focus-v1` | Optional non-user core [application Focus](request-focus.md), with truthful state/forwarding outcomes; #63 amendment. |
 | `break-v1` | Optional core [Break](request-break.md): Ctrl+Break for the command's console. Only Windows session daemons advertise it; #326 amendment. |
-| `clipboard-v1` | Optional [Clipboard](event-clipboard.md) copies reported by value; stands alone; #476 amendment. |
+| `clipboard-v1` | Optional core clipboard copies: a [Clipboard](event-clipboard.md) notice for each copy the daemon holds, never its bytes, and [Pull clipboard](request-pull-clipboard.md) from any connection that selected it, answered with the bytes in chunks; stands alone; #476 amendment, rewritten by ADR 0023. |
 | `annotations-v1` | Optional core session annotations: [Annotations changed](event-annotations-changed.md) right after Initial metadata and after each change, and [Set annotations](request-set-annotations.md) from any connection that selected it; depends on no other family. #607 amendment. |
 | `yield-v1` | Optional core [Yield](request-yield.md) and [Retake](request-retake.md), and the grant reason `retake`. Only a monitor-mode Open selects it. [ADR 0019](../../../adr/0019-control-follows-showing.md) amendment. |
 
@@ -445,6 +452,9 @@ restoration. Later immediate causal changes precede their correlated success
 response; a successful [Set annotations](request-set-annotations.md) sends
 its [Annotations changed](event-annotations-changed.md) before answering.
 Set annotations needs no attachment, control, authority IDs or readiness.
+Neither does [Pull clipboard](request-pull-clipboard.md), whose
+[Clipboard](event-clipboard.md) chunks and end record follow its success
+response.
 Deferred resize
 acceptance does not pretend actual geometry has already been reported.
 
@@ -679,7 +689,11 @@ revision-1 connections, as daemon policy rather than wire values
 
 Frames never exceed the advertised 1,048,576 bytes in either direction: a
 request's prefix that declares more is `frame_too_large`, and the daemon
-sends no larger frame. Display carries at most 65,535 bytes and a title
+sends no larger frame. Display carries at most 65,535 bytes, and so does a
+[Clipboard](event-clipboard.md) chunk: a pulled copy of any size the
+session's limit allows is sent in such chunks, queued only as the
+connection takes them, so a pull raises neither the frame ceiling nor the
+output queue's bound. A title carries
 at most 4,096 [UTF-8](../TERMS.md#unicode-and-utf-8) bytes (the
 sequence's `0;` or `2;` does not count; a longer title sequence is
 ignored, never truncated), so every metadata record stays within 16,384

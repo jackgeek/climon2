@@ -1,4 +1,4 @@
-//! Requests: client to session daemon, types `0x30` through `0x3d`.
+//! Requests: client to session daemon, types `0x30` through `0x3e`.
 use super::{
     AuthorityIds, Counter, Families, FatalCode, Frame, Geometry, Input, Requested, SetAnnotations,
     record::{self, ControlRecord, Decoder, by_name, flat_authority, nullable},
@@ -287,6 +287,15 @@ pub struct Retake {
     pub period: Counter,
 }
 
+/// Pull clipboard `0x3e`: fetch the copy the session daemon holds, which
+/// needs `clipboard-v1` (ADR 0023). It names no authority: any connection
+/// that selected the family may pull, whatever its control.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PullClipboard {
+    pub request_id: Counter,
+}
+
 impl ControlRecord for Open {
     const CODE: u8 = 0x30;
 }
@@ -335,6 +344,10 @@ impl ControlRecord for Retake {
     const CODE: u8 = 0x3d;
 }
 
+impl ControlRecord for PullClipboard {
+    const CODE: u8 = 0x3e;
+}
+
 /// Every request the session daemon decodes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Request {
@@ -352,9 +365,10 @@ pub enum Request {
     SetAnnotations(SetAnnotations),
     Yield(Yield),
     Retake(Retake),
+    PullClipboard(PullClipboard),
 }
 
-const DECODERS: [(u8, Decoder<Request>); 14] = [
+const DECODERS: [(u8, Decoder<Request>); 15] = [
     (Open::CODE, |body| record::decode(body).map(Request::Open)),
     (Input::CODE, |body| Input::decode(body).map(Request::Input)),
     (Resize::CODE, |body| {
@@ -381,6 +395,9 @@ const DECODERS: [(u8, Decoder<Request>); 14] = [
     (Retake::CODE, |body| {
         record::decode(body).map(Request::Retake)
     }),
+    (PullClipboard::CODE, |body| {
+        record::decode(body).map(Request::PullClipboard)
+    }),
 ];
 
 impl Request {
@@ -405,7 +422,8 @@ impl Request {
         | Self::Break(Break { request_id, .. })
         | Self::SetAnnotations(SetAnnotations { request_id, .. })
         | Self::Yield(Yield { request_id })
-        | Self::Retake(Retake { request_id, .. })) = self;
+        | Self::Retake(Retake { request_id, .. })
+        | Self::PullClipboard(PullClipboard { request_id })) = self;
         *request_id
     }
 }

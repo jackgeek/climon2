@@ -348,7 +348,7 @@ impl Interface {
         match event {
             library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
             library::Event::Bell => self.ring(),
-            library::Event::Clipboard(text) => self.output.queue(&clipboard::write(&text)),
+            library::Event::Clipboard(text) => self.copied(&text),
             event => self.shown_event(event),
         }
     }

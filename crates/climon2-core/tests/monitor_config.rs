@@ -71,9 +71,14 @@ const ROWS: Kind = Kind {
     max: 100_000,
     native: "u32",
 };
+const KIB: Kind = Kind {
+    min: 1,
+    max: 65_536,
+    native: "u32",
+};
 
 /// Every `monitor.limits` setting, in its group, with its range.
-const FIELDS: [(&str, Kind); 58] = [
+const FIELDS: [(&str, Kind); 59] = [
     ("memory.total_bytes", BYTES64),
     ("memory.client_bytes", BYTES64),
     ("memory.history_bytes_per_session", BYTES64),
@@ -103,6 +108,7 @@ const FIELDS: [(&str, Kind); 58] = [
     ("payload.notification_body_bytes", COUNT32),
     ("payload.assembly_records", COUNT32),
     ("payload.assembly_bytes", BYTES64),
+    ("payload.clipboard_kib", KIB),
     ("scheduling.probes", COUNT32),
     ("scheduling.loads", COUNT32),
     ("scheduling.starts", COUNT32),
@@ -191,7 +197,8 @@ fn defaults() -> Value {
                     "notification_title_bytes": 4096,
                     "notification_body_bytes": 8192,
                     "assembly_records": 32,
-                    "assembly_bytes": 65_536
+                    "assembly_bytes": 65_536,
+                    "clipboard_kib": 1024
                 },
                 "scheduling": {"probes": 8, "loads": 2, "starts": 8, "newer_start_burst": 8},
                 "discovery": {
@@ -353,14 +360,13 @@ fn cfg01_hints_moved_to_tui_and_bell_is_not_read() {
 /// the event bytes must fit the client and total budgets;
 /// the client budget, and the total containing it, must hold the client
 /// library's share: one request byte, two event bytes, a one-byte frame and
-/// its 1,048,576-byte instance allocation (#119), and the session's
-/// 65,536-byte clipboard copy (#476).
+/// its 1,048,576-byte instance allocation (#119).
 #[test]
 fn cfg01_every_setting_accepts_the_lower_limit_of_its_range() {
     let settings: Vec<_> = FIELDS
         .iter()
         .map(|(path, kind)| match *path {
-            "memory.total_bytes" | "memory.client_bytes" => (*path, json!(1_114_116)),
+            "memory.total_bytes" | "memory.client_bytes" => (*path, json!(1_048_580)),
             "queues.event_bytes" | "queues.event_records" => (*path, json!(2)),
             _ => (*path, json!(kind.min)),
         })
@@ -665,19 +671,19 @@ fn cfg01_client_queues_fit_the_client_budget() {
     }
 }
 
-/// LIM-01 (Monitor: the client budget split, #119; the held copy, #476):
-/// the client library's share of a client's budget, its request and event
-/// queues, one wire frame and its 1,048,576-byte instance allocation
-/// (3,407,872 bytes by default), and the session's 65,536-byte clipboard
-/// copy fit that budget: accepted at the limit, refused one byte short, and
-/// an overflowing share is refused rather than wrapped.
+/// LIM-01 (Monitor: the client budget split, #119; no held copy since ADR
+/// 0023): the client library's share of a client's budget, its request and
+/// event queues, one wire frame and its 1,048,576-byte instance allocation
+/// (3,407,872 bytes by default), fits that budget: accepted at the limit,
+/// refused one byte short, and an overflowing share is refused rather than
+/// wrapped.
 #[test]
 fn lim01_the_client_library_share_fits_the_client_budget() {
     let small_history = at("memory.history_bytes_per_session", 1);
-    accepted(&[small_history.clone(), at("memory.client_bytes", 3_473_408)]);
+    accepted(&[small_history.clone(), at("memory.client_bytes", 3_407_872)]);
     assert!(
-        refused(&[small_history, at("memory.client_bytes", 3_473_407)]).contains(
-            "the client library's share (monitor.limits.queues.request_bytes + monitor.limits.queues.event_bytes + monitor.limits.payload.wire_frame_bytes + its 1048576-byte instance allocation) and its 65536-byte clipboard copy (3473408) may not exceed monitor.limits.memory.client_bytes (3473407)"
+        refused(&[small_history, at("memory.client_bytes", 3_407_871)]).contains(
+            "the client library's share (monitor.limits.queues.request_bytes + monitor.limits.queues.event_bytes + monitor.limits.payload.wire_frame_bytes + its 1048576-byte instance allocation) (3407872) may not exceed monitor.limits.memory.client_bytes (3407871)"
         )
     );
     let overflowing = [
@@ -685,17 +691,16 @@ fn lim01_the_client_library_share_fits_the_client_budget() {
         ("memory.client_bytes", json!(MAX64 - 1)),
         ("queues.event_bytes", json!(MAX64 - 1)),
     ];
-    let share = MAX64 - 1 + 262_144 + 1_048_576 + 1_048_576 + 65_536;
+    let share = MAX64 - 1 + 262_144 + 1_048_576 + 1_048_576;
     assert!(refused(&overflowing).contains(&format!(
-        "its 1048576-byte instance allocation) and its 65536-byte clipboard copy ({share}) may not exceed monitor.limits.memory.client_bytes ({})",
+        "its 1048576-byte instance allocation) ({share}) may not exceed monitor.limits.memory.client_bytes ({})",
         MAX64 - 1
     )));
 }
 
 /// The largest event allowance a client's budget at its limit holds beside
-/// the default request queue, wire frame, library instance and clipboard
-/// copy.
-const LARGEST_EVENTS: u64 = MAX64 - 262_144 - 1_048_576 - 1_048_576 - 65_536;
+/// the default request queue, wire frame and library instance.
+const LARGEST_EVENTS: u64 = MAX64 - 262_144 - 1_048_576 - 1_048_576;
 
 /// CFG-01 (Contract): each progress reserve sits inside its event allowance
 /// and leaves room for ordinary work, up to the largest allowance.
@@ -848,9 +853,9 @@ const LARGEST: MandatoryAllocation = MandatoryAllocation {
 /// The current model and recent page together, and beside them the client
 /// library's default share of the client's budget: 262,144 request bytes,
 /// 1,048,576 event bytes, one 1,048,576-byte wire frame and its
-/// 1,048,576-byte instance allocation (#119), and the session's 65,536-byte
-/// clipboard copy (#476). A client's budget holds them.
-const MODEL_AND_PAGE: u64 = 16_966_087 + 3_407_872 + 65_536;
+/// 1,048,576-byte instance allocation (#119). A client's budget holds
+/// them.
+const MODEL_AND_PAGE: u64 = 16_966_087 + 3_407_872;
 
 /// The parser too, which the aggregate budget holds once beside them.
 const WITH_PARSER: u64 = MODEL_AND_PAGE + 2_097_152;
@@ -892,7 +897,7 @@ fn cfg01_the_total_holds_the_parser_and_the_largest_current_model_and_recent_pag
     assert_eq!(
         hold(&total_of(WITH_PARSER - 1)),
         short(
-            "the parser and the current model and recent page of a 500x200 session, its client library's share and its clipboard copy (22536647) may not exceed monitor.limits.memory.total_bytes (22536646)"
+            "the parser and the current model and recent page of a 500x200 session and its client library's share (22471111) may not exceed monitor.limits.memory.total_bytes (22471110)"
         )
     );
 }
@@ -908,7 +913,7 @@ fn cfg01_the_client_budget_holds_the_largest_current_model_and_recent_page() {
     assert_eq!(
         hold(&[at("memory.client_bytes", MODEL_AND_PAGE - 1)]),
         short(
-            "the current model and recent page of a 500x200 session, its client library's share and its clipboard copy (20439495) may not exceed monitor.limits.memory.client_bytes (20439494)"
+            "the current model and recent page of a 500x200 session and its client library's share (20373959) may not exceed monitor.limits.memory.client_bytes (20373958)"
         )
     );
 }
@@ -1239,7 +1244,7 @@ fn the_monitor_reads_its_library_discovery_and_scheduling_limits() {
         }
     );
     let model = limits.model();
-    assert_eq!((model.bytes, model.history_rows), (30_081_024, 250));
+    assert_eq!((model.bytes, model.history_rows), (30_146_560, 250));
     let retry = limits.retry();
     assert_eq!(
         (retry.initial_ms, retry.cap_ms, retry.jitter_percent),

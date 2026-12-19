@@ -120,6 +120,8 @@ tagged! {
         Break(Authority) = 11,
         /// `CM1_SET_ANNOTATIONS` (#862).
         SetAnnotations(SetAnnotations) = 12,
+        /// `CM1_PULL_CLIPBOARD` (ADR 0023), which has no arguments.
+        PullClipboard = 13,
     }
 }
 
@@ -301,12 +303,27 @@ layout! {
 }
 
 layout! {
-    /// `cm1_clipboard` (#517): `CM1_COPIED` with the copied bytes, or
-    /// `CM1_COPY_TOO_LARGE` with none. The relay bounds nothing: each end
-    /// applies its own 65,536-byte limit.
+    /// `cm1_clipboard` (#517, ADR 0023): the notice of a copy
+    /// (`CM1_COPIED`, its number and size), of a write too large
+    /// (`CM1_COPY_TOO_LARGE`, the session's limit as the size), bytes of a
+    /// pulled copy (`CM1_COPY_CHUNK`) or their end (`CM1_COPY_END`). The
+    /// relay bounds nothing and holds no copy: the hub monitor applies its
+    /// own limit.
     pub struct Clipboard {
         pub kind: u32,
+        pub number: u64,
+        pub size: u64,
         pub bytes: Vec<u8>,
+    }
+}
+
+layout! {
+    /// `cm1_copy_result` (ADR 0023): whether the session holds a copy,
+    /// and the number and size of the one whose bytes follow.
+    pub struct CopyResult {
+        pub held: u8,
+        pub number: u64,
+        pub size: u64,
     }
 }
 
@@ -398,6 +415,8 @@ tagged! {
         BreakSent = 12,
         /// `CM1_ANNOTATIONS_RESULT` (#862): whether it changed.
         Annotations(u8) = 13,
+        /// `CM1_CLIPBOARD_RESULT` (ADR 0023): the copy a pull named.
+        Clipboard(CopyResult) = 14,
     }
 }
 
@@ -473,7 +492,8 @@ tagged! {
         Geometry(GeometryChange) = 13,
         /// `CM1_DIAGNOSTIC`.
         Diagnostic(Error) = 14,
-        /// `CM1_CLIPBOARD`: a clipboard copy (#517).
+        /// `CM1_CLIPBOARD`: a notice of a clipboard copy, or bytes of a
+        /// pulled one (#517, ADR 0023).
         Clipboard(Clipboard) = 15,
         /// `CM1_ANNOTATIONS`: a session's annotations (#862).
         Annotations(Annotations) = 16,
