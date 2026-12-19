@@ -10,6 +10,9 @@ workspace = true
 
 [dev-dependencies]
 base64 = "0.22.1"
+# Only to decode the compressed copies of the web monitor's page with
+# decoders the web monitor's build does not use (#1329).
+brotli-decompressor = "6.4.2"
 climon2-core = { path = "../climon2-core" }
 # Only for monitor Open's families, which the content capture asks for (#518),
 # and the admission rule, to count what the default limits admit (#1222).
@@ -23,6 +26,7 @@ climon2-link-peers = { path = "../climon2-link-peers" }
 # Only so that Cargo builds the second-release fixture's library (#97).
 climon2-second-release = { path = "../climon2-second-release" }
 climon2-test-term = { path = "../climon2-test-term" }
+flate2 = "1.1.11"
 # Only to read the times the relay stamps on its log (#1158).
 time = { workspace = true, features = ["parsing"] }
 libc = "0.2.191"
