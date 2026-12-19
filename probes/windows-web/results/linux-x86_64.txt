@@ -1,0 +1,48 @@
+probes/windows-web on Linux, 2026-12-19. NOTHING IN THIS FOLDER WAS MEASURED ON WINDOWS.
+
+No step of this probe has run on Windows yet: the session that wrote it ran on
+Linux and could not reach a Windows machine. docs/agents/windows-web-probes-handoff.md
+says how to run it on the Windows 11 VM, and docs/research/windows-web-probes.md
+says what each step is expected to show and what is already measured.
+
+This file holds what could be shown without Windows.
+
+Machine: Arch Linux, x86_64, kernel 7.2.15-1-omarchy. rustc 1.96.0 (ac68faa20 2026-05-25). C compiler: cc (GCC) 16.2.1 20260810.
+
+1. The Windows-only code compiles for Windows.
+   `cargo check --locked --target x86_64-pc-windows-msvc` passes, without the
+   `https` feature: its TLS library is C and needs a Windows C compiler, which
+   this machine has not. So `roots` has never been compiled for Windows. No
+   PowerShell was available either: no script in scripts/ has been parsed or run.
+
+2. The HTTPS client's crates, resolved for Windows.
+   roots-tree-x86_64-pc-windows-msvc.txt is every crate `cargo tree --locked
+   --features https --target x86_64-pc-windows-msvc -e normal,build` lists. The
+   certificate check is rustls-webpki with webpki-roots. No crate in it reads
+   Windows' certificate store: no schannel, rustls-native-certs,
+   rustls-platform-verifier or native-tls.
+
+3. The HTTPS client on Linux.
+   roots-linux-x86_64.jsonl: `probe roots` with the URLs of scripts/roots.ps1.
+   One host of each push service (Google, Mozilla, Apple, Microsoft) presented a
+   certificate that Mozilla's list accepts; the HTTP statuses are those of a
+   request for a root page that does not exist. The host with a self-signed
+   certificate was refused (UnknownIssuer). That host is unreliable: on other
+   tries the same day it reset the connection or timed out, which shows nothing,
+   and such a try is run again.
+
+4. The QR drawings and the decoder (`cargo test --locked`).
+   The tests draw each of the four ways as a console with exact half blocks
+   would show it, on a light and on a dark console, and decode the picture:
+   test qr::tests::plain_removes_the_colour_sequences_only ... ok
+   test qr::tests::the_crates_drawing_reads_as_drawn_only_on_a_light_console ... ok
+   test qr::tests::the_swapped_drawing_reads_as_drawn_only_on_a_dark_console ... ok
+   test qr::tests::drawings_that_set_their_colours_read_on_either_console ... ok
+   test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+   So the decoder used on the screenshots reads a code only with dark modules
+   dark: the crate's own drawing reads as drawn on a light console only, the
+   swapped one on a dark console only, and the two that set their own colours
+   on both. What a real Windows console draws is for the VM.
+
+5. `bind-pair`, `bind` and `connect` run on Linux and report as designed.
+   Their Linux results say nothing about Windows and are not kept.

@@ -1,0 +1,40 @@
+[package]
+name = "windows-web-probes"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Throwaway measuring code for issue #1431. Deliberately outside the workspace,
+# never built by CI's workspace jobs and never shipped. Build it on Windows
+# with `cargo build --release --locked --features https`. The `https` feature
+# brings the web monitor's outbound HTTPS client (ADR 0024), whose TLS library
+# needs a C compiler; without it everything else still builds.
+[workspace]
+
+[[bin]]
+name = "probe"
+path = "src/main.rs"
+
+[features]
+https = ["dep:ureq"]
+
+[dependencies]
+serde_json = "1"
+socket2 = { version = "0.6", features = ["all"] }
+qrcode = { version = "0.15.0", default-features = false }
+rqrr = { version = "0.10", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"], optional = true }
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = [
+  "Win32_Foundation",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Threading",
+  "Win32_System_WindowsProgramming",
+]
