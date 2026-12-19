@@ -163,7 +163,7 @@ fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
         .as_deref()
         .filter(|machine| *machine != LOCAL)
         .map(|machine| (machine, cells.saturating_sub(label + 2)))
-        .filter(|(_, room)| *room > 0);
+        .filter(|(_, room)| *room != 0);
     if let Some((machine, room)) = machine {
         let shown = truncate(machine, room);
         let x = area.right() - 1 - shown.width() as u16;

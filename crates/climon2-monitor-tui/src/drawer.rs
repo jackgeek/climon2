@@ -639,6 +639,13 @@ pub(super) mod tests {
         short[0].machine = Some("a-long-machine".to_owned());
         let buffer = drawn(&drawer, &short, narrow, (None, None));
         assert_eq!(lines(&buffer)[1], "│  Running  a-lon… │");
+        // One cell of room left for the machine shows its `…`.
+        let one = Place {
+            area: Rect::new(0, 0, 15, 5),
+            ..narrow
+        };
+        let buffer = drawn(&drawer, &short, one, (None, None));
+        assert_eq!(lines(&buffer)[1], "│  Running  … │");
     }
 
     /// DRW-02 (pure supplement): the highlighted row is reversed on all its
