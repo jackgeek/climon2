@@ -501,6 +501,14 @@ mod tests {
         (visitor, visitors)
     }
 
+    /// Whether the wait finds something to do for the one visitor: bytes
+    /// it sent, or room for more of its answer.
+    fn ready(visitors: &Visitors) -> bool {
+        let mut watches: Vec<_> = visitors.watches().collect();
+        climon2_platform::waiting::wait(&mut watches, std::time::Duration::ZERO).unwrap();
+        watches[0].ready()
+    }
+
     /// The page's largest file: its script.
     fn script() -> &'static page::File {
         let largest = page::FILES.iter().max_by_key(|file| file.plain.len());
@@ -577,11 +585,6 @@ mod tests {
         let request = format!("GET {} HTTP/1.1\r\n\r\n", file.path);
         visitor.write_all(request.as_bytes()).unwrap();
         visitor.shutdown(Shutdown::Write).unwrap();
-        let ready = |visitors: &Visitors| {
-            let mut watches: Vec<_> = visitors.watches().collect();
-            climon2_platform::waiting::wait(&mut watches, std::time::Duration::ZERO).unwrap();
-            watches[0].ready()
-        };
         // The web monitor reads the request and the end, and writes until
         // the connection takes no more. Then it has nothing to do.
         give_up::wait_for("nothing more to do for the visitor", || {
@@ -622,16 +625,11 @@ mod tests {
     #[test]
     fn a_visitor_is_watched_for_room_only_while_its_answer_is_on_its_way() {
         let (mut visitor, mut visitors) = visited();
-        let room = |visitors: &Visitors| {
-            let mut watches: Vec<_> = visitors.watches().collect();
-            climon2_platform::waiting::wait(&mut watches, std::time::Duration::ZERO).unwrap();
-            watches[0].ready()
-        };
         // Nothing sent, nothing to write: an idle connection is not ready.
-        assert!(!room(&visitors));
+        assert!(!ready(&visitors));
         let request = format!("GET {} HTTP/1.1\r\n\r\n", script().path);
         visitor.write_all(request.as_bytes()).unwrap();
-        give_up::wait_for("the request", || room(&visitors).then_some(()));
+        give_up::wait_for("the request", || ready(&visitors).then_some(()));
         visitors.attend(&[true]);
         // The answer is on its way and the connection has room, or will
         // once the visitor reads.
@@ -639,8 +637,29 @@ mod tests {
         give_up::wait_for("room for more of the answer", || {
             let _ = visitor.set_nonblocking(true);
             let _ = visitor.read(&mut [0; READ_BYTES]);
-            room(&visitors).then_some(())
+            ready(&visitors).then_some(())
         });
+    }
+
+    /// A visitor that has not ended its side is still heard while its
+    /// answer is on its way: with no room to write, what it sends makes
+    /// the web monitor attend to it, and is read and discarded.
+    #[test]
+    fn a_visitor_is_still_heard_while_its_answer_is_on_its_way() {
+        let (mut visitor, mut visitors) = visited();
+        let request = format!("GET {} HTTP/1.1\r\n\r\n", script().path);
+        visitor.write_all(request.as_bytes()).unwrap();
+        // The visitor reads nothing, so the connection soon takes no more.
+        let stalled = |visitors: &mut Visitors| {
+            visitors.attend(&[true]);
+            (visitors.0.front().unwrap().answering() && !ready(visitors)).then_some(())
+        };
+        give_up::wait_for("the connection to take no more", || stalled(&mut visitors));
+        visitor.write_all(b"more").unwrap();
+        give_up::wait_for("what the visitor sent", || ready(&visitors).then_some(()));
+        // It is read, and nothing is left to do until there is room.
+        give_up::wait_for("nothing more to do", || stalled(&mut visitors));
+        assert_eq!(visitors.len(), 1);
     }
 
     /// An answer that cannot be written ends the connection.
