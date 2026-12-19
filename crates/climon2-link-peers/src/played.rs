@@ -104,7 +104,8 @@ pub enum Played {
     Withholding(&'static [u8]),
     /// As `Titled`, and delivers every [`copies`] record after its Open,
     /// bytes and an unknown record that answer nothing with each Viewing
-    /// request, and answers Pull clipboard with [`pulled`].
+    /// request, and answers Pull clipboard with [`pulled`]. Its Open's
+    /// records and each pull's end with a [`mark`].
     Copying(&'static [u8]),
     /// As `Titled`, and sends the Annotations record of [`annotated`]'s
     /// case after Initial metadata, or before it, selecting
@@ -295,6 +296,10 @@ pub const LAST: &[u8] = b"COPY-SECRET-last";
 pub const HUGE: u64 = 1 << 40;
 /// The copy number of [`LAST`].
 const LAST_NUMBER: u64 = 3;
+/// The size the [`mark`] that ends [`copies`] names, in bytes.
+pub const OPENED: u64 = 3 << 20;
+/// The size the [`mark`] that ends [`pulled`] names, in bytes.
+pub const PULLED: u64 = 4 << 20;
 
 /// A clipboard record of `kind` naming copy `number` of `size` bytes and
 /// carrying `bytes`.
@@ -312,12 +317,23 @@ pub fn chunk(bytes: &[u8]) -> Data {
     copy(native::COPY_CHUNK, 0, 0, bytes)
 }
 
+/// The last record of what a copying client sends at one time: the notice
+/// of a write of over `size` bytes, too large to hold, which carries no
+/// text and changes no copy. The hub monitor reads a stream's records in
+/// order and logs this notice with its size, so once its log holds it, it
+/// has read every record sent before it. A test waits for that before its
+/// next step: bytes that answer nothing and are still on their way end
+/// the run of a copy command they arrive in (#1573).
+pub fn mark(size: u64) -> Data {
+    copy(native::COPY_TOO_LARGE, 0, size, b"")
+}
+
 /// What a copying client says after its Open, none of it asked for: a
 /// notice that smuggles text, notices that name nothing, an unknown kind,
 /// a too-large notice that smuggles text, bytes of every size from one to
 /// well past any chunk and an end that answer no pull, the notice of a
 /// copy of [`HUGE`] bytes, the notice of [`LAST`], and an older notice
-/// again.
+/// again. The [`mark`] of [`OPENED`] ends them.
 pub fn copies() -> Vec<Data> {
     let mut sent = vec![
         copy(native::COPIED, 1, 5, SECRET),
@@ -337,12 +353,14 @@ pub fn copies() -> Vec<Data> {
     sent.push(copy(native::COPIED, 2, HUGE, b""));
     sent.push(copy(native::COPIED, LAST_NUMBER, LAST.len() as u64, b""));
     sent.push(copy(native::COPIED, 1, 5, b""));
+    sent.push(mark(OPENED));
     sent
 }
 
 /// What a copying client answers to the Pull clipboard `request`: its
 /// answer names [`LAST`], whose bytes follow in two chunks and end; then
-/// more bytes and a second end that answer nothing.
+/// more bytes and a second end that answer nothing, and the [`mark`] of
+/// [`PULLED`].
 pub fn pulled(request: &client::Request) -> Vec<Data> {
     let named = client::CopyResult {
         held: 1,
@@ -358,6 +376,7 @@ pub fn pulled(request: &client::Request) -> Vec<Data> {
         end(),
         chunk(SECRET),
         end(),
+        mark(PULLED),
     ]
 }
 

@@ -1231,9 +1231,11 @@ fn committed_termination_rejects_new_interactive_work_and_leave_still_works() {
 /// Ready sent before its Restoration complete is `not_ready` and changes
 /// nothing, so Input stays `not_ready`, while Resize is already accepted.
 /// Once the restoration is complete, Ready succeeds and Input is admitted.
+/// The daemon's clock stands still, so a reader the test is slow to drain
+/// is never lost for taking no output for five seconds (#1575).
 #[test]
 fn ready_needs_the_complete_current_restoration() {
-    let mut session = Session::start("script");
+    let mut session = super::clocked("script");
     let mut first = ready_attachment(&session, &[]);
     crate::issue(&session, "colors 4000");
     crate::issue(&session, "text colors-done");

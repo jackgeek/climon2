@@ -37,11 +37,13 @@ const TOOLS: [(&str, &str, &str); 2] = [
 ];
 const LLVM_COV: &str = "0.9.1";
 /// Full-host mutation workers, and so the suites the mutation-load measurement runs at once.
-/// On Linux, where the workers share 24 test programs at once ([`usual_test_programs`]), 2
-/// (owner decision, 2026-12-02): each then runs 12 programs at once, and so do the gate's
-/// unloaded runs of the suite, which use a worker's number. With 8 workers of 2 programs
-/// the same gate took 41 minutes, not 20. Elsewhere 8.
-const MUTATION_WORKERS: &str = if cfg!(target_os = "linux") { "2" } else { "8" };
+/// 8. On Linux each worker runs 8 test programs at once ([`usual_test_programs`]): on the
+/// owner's PC, held to 16 of the 32 CPUs, 8 such workers ran 2.4 times as many mutants in
+/// half an hour as 2 workers of 12 programs, and 12 workers, or 12 programs each, ran no
+/// more (#1563, docs/for-humans/quality-runners.md, "Raising the Linux gate's load").
+/// Local gates have it too since #1568 held each program's timeout to its unmutated
+/// twin's run under the same load, so their load round passes at it.
+const MUTATION_WORKERS: &str = "8";
 /// Caps the native gate's workers, which otherwise number the CPUs up to 16. Windows-only
 /// CRAP and mutation run on the development VM while Windows support is built
 /// (docs/for-humans/windows/quality.md, "Running the gate locally"), and 16 workers'
@@ -66,8 +68,8 @@ const WORKER_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_JOBS";
 /// Unset, [`usual_test_programs`] gives it; where this is `0`, `cargo test` runs the suite.
 const GATE_TEST_JOBS_VARIABLE: &str = "CLIMON2_GATE_TEST_JOBS";
 /// The same for each mutation worker, and so for the stage-timeout measurement and the
-/// load rounds, which must run the tests as the workers do. Unset, the workers share
-/// the programs [`usual_test_programs`] gives.
+/// load rounds, which must run the tests as the workers do. Unset, [`usual_test_programs`]
+/// gives it.
 const WORKER_TEST_JOBS_VARIABLE: &str = "CLIMON2_MUTATION_WORKER_TEST_JOBS";
 /// Rounds of the full gate's mutation-load measurement (`cargo xtask check --full`).
 const MUTATION_LOAD_ROUNDS: &str = "5";
@@ -738,30 +740,29 @@ fn test_jobs(given: Option<OsString>, usual: String) -> Option<OsString> {
 }
 
 /// The usual test programs at once on `os` with `cpus` CPUs, as the gate's own runs of
-/// the suite and the programs its mutation workers share. On Linux 8 and 24, measured on
-/// the owner's 32-CPU runner: 24 was the most that passed. At 32 the hub monitor's
-/// ten-second shutdown deadline passed in an end-to-end test (it exited 125), and at 64
-/// the machine's load average passed 250 and every suite of a load round failed on tests
-/// that ran out of time. Elsewhere the same shares of the CPUs, a quarter and three
-/// quarters, at least one each (#1147): the owner's Intel MacBook has 16, for 4 and 12.
-fn usual_test_programs(os: &str, cpus: usize) -> (u16, u16) {
+/// the suite and as each of its `workers` mutation workers. On Linux 16 and 8 each,
+/// measured on the owner's 32-CPU PC with the gate held to 16 CPUs (#1563): its tests
+/// now wait on clocks they control, so a test that fails under this load gets its own
+/// ticket. Elsewhere a quarter of the CPUs, and three quarters shared among the
+/// workers, at least one each (#1147): the owner's Intel MacBook has 16, for 4 and 12.
+fn usual_test_programs(os: &str, cpus: usize, workers: &str) -> (u16, u16) {
     if os == "linux" {
-        return (8, 24);
+        return (16, 8);
     }
     let share = |part: usize| u16::try_from(cpus * part / 4).unwrap_or(u16::MAX).max(1);
-    (share(1), share(3))
+    (share(1), shared_test_jobs(workers, share(3)))
 }
 
 /// [`usual_test_programs`] on this machine, as one CPU where its CPUs cannot be counted.
-fn usual_here() -> (u16, u16) {
+fn usual_here(workers: &str) -> (u16, u16) {
     let cpus = thread::available_parallelism().map_or(1, |cpus| cpus.get());
-    usual_test_programs(env::consts::OS, cpus)
+    usual_test_programs(env::consts::OS, cpus, workers)
 }
 
 /// A command that takes `cargo test`'s arguments and runs those tests for the gate
 /// itself: several test programs at once, as [`GATE_TEST_JOBS_VARIABLE`] says.
 pub(crate) fn cargo_test(root: &Path) -> io::Result<Command> {
-    let usual = usual_here().0.to_string();
+    let usual = usual_here("1").0.to_string();
     let jobs = test_jobs(env::var_os(GATE_TEST_JOBS_VARIABLE), usual);
     cargo_test_at_once(root, jobs)
 }
@@ -792,7 +793,7 @@ fn cargo_test_at_once(root: &Path, jobs: Option<OsString>) -> io::Result<Command
 fn suite_environment<'a>(command: &'a mut Command, workers: &str) -> &'a mut Command {
     let jobs = test_jobs(
         env::var_os(WORKER_TEST_JOBS_VARIABLE),
-        shared_test_jobs(workers, usual_here().1),
+        usual_here(workers).1.to_string(),
     );
     worker_test_jobs(command, jobs);
     if SUITE != [["--workspace"]] {
@@ -823,9 +824,9 @@ fn worker_limits(command: &mut Command, jobs: Option<OsString>) -> &mut Command 
 }
 
 /// Each of `workers` workers' share of `total` test programs at once, at least one.
-fn shared_test_jobs(workers: &str, total: u16) -> String {
+fn shared_test_jobs(workers: &str, total: u16) -> u16 {
     let workers = workers.parse::<u16>().unwrap_or(u16::MAX).max(1);
-    (total / workers).max(1).to_string()
+    (total / workers).max(1)
 }
 
 /// Tells a quality script how many test programs each of its test runs has running at
@@ -1216,7 +1217,7 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
         .args(paths))?;
     }
     if let Some(rounds) = scope.load_rounds() {
-        // Its stage timeouts cover each stage's build too, so it builds as the workers do.
+        // Its suites run as the workers do, in their environment.
         run(suite_environment(
             own_targets(&mut python_script(root, "check-mutation-load.py")),
             &workers,
@@ -1255,9 +1256,13 @@ fn baseline_measures(scope: Scope) -> bool {
 }
 
 /// Names the stage timeouts file to the mutator `mutation`, whose workers apply it, and
-/// has its own run of the suite write that file where no earlier run did.
+/// has its own run of the suite write that file where no earlier run did. The workers are
+/// told the timeout factor too: a test program that outlives its timeout is held to that
+/// factor times its twin's run in the unchanged build, under the same load (#1568).
 fn timed<'a>(mutation: &'a mut Command, scope: Scope, stage_timeouts: &Path) -> &'a mut Command {
-    mutation.env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts);
+    mutation
+        .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts)
+        .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", MUTATION_TIMEOUT_FACTOR);
     if baseline_measures(scope) {
         mutation.env("CLIMON2_MUTATION_MEASURE", MUTATION_TIMEOUT_FACTOR);
     }
@@ -3021,6 +3026,11 @@ No selected line holds a mutation site; nothing to mutate.
                 "{scope:?}"
             );
             assert_eq!(
+                set("CLIMON2_MUTATION_TIMEOUT_FACTOR"),
+                Some(MUTATION_TIMEOUT_FACTOR.into()),
+                "{scope:?}"
+            );
+            assert_eq!(
                 set("CLIMON2_MUTATION_MEASURE"),
                 measures.then(|| MUTATION_TIMEOUT_FACTOR.into()),
                 "{scope:?}"
@@ -3038,28 +3048,36 @@ No selected line holds a mutation site; nothing to mutate.
         assert_eq!(test_jobs(Some("3".into()), "16".into()), Some("3".into()));
         assert_eq!(test_jobs(Some("0".into()), "16".into()), None);
         assert_eq!(test_jobs(None, "0".into()), None);
-        // (gate's own runs, programs the workers share), by OS and CPUs.
-        for (os, cpus, usual) in [
-            ("linux", 32, (8, 24)),
-            ("linux", 4, (8, 24)),
-            ("macos", 16, (4, 12)),
-            ("macos", 12, (3, 9)),
-            ("windows", 16, (4, 12)),
-            ("windows", 8, (2, 6)),
-            ("windows", 2, (1, 1)),
-            ("macos", 1, (1, 1)),
+        // (gate's own runs, each worker's), by OS, CPUs and workers. On Linux each worker
+        // runs 8 however many there are (#1563); elsewhere the workers share three
+        // quarters of the CPUs.
+        for (os, cpus, workers, usual) in [
+            ("linux", 32, "8", (16, 8)),
+            ("linux", 32, "2", (16, 8)),
+            ("linux", 4, "1", (16, 8)),
+            ("macos", 16, "1", (4, 12)),
+            ("macos", 16, "4", (4, 3)),
+            ("macos", 12, "1", (3, 9)),
+            ("windows", 16, "8", (4, 1)),
+            ("windows", 8, "1", (2, 6)),
+            ("windows", 2, "1", (1, 1)),
+            ("macos", 1, "1", (1, 1)),
         ] {
-            assert_eq!(usual_test_programs(os, cpus), usual, "{os} {cpus}");
+            assert_eq!(
+                usual_test_programs(os, cpus, workers),
+                usual,
+                "{os} {cpus} {workers}"
+            );
         }
         // The workers share the programs, and each runs at least one.
         for (workers, total, each) in [
-            ("1", 24, "24"),
-            ("2", 24, "12"),
-            ("3", 24, "8"),
-            ("8", 24, "3"),
-            ("40", 24, "1"),
-            ("4", 12, "3"),
-            ("8", 12, "1"),
+            ("1", 24, 24),
+            ("2", 24, 12),
+            ("3", 24, 8),
+            ("8", 24, 3),
+            ("40", 24, 1),
+            ("4", 12, 3),
+            ("8", 12, 1),
         ] {
             assert_eq!(shared_test_jobs(workers, total), each, "{workers} {total}");
         }
@@ -3143,8 +3161,7 @@ No selected line holds a mutation site; nothing to mutate.
         );
         assert_eq!(Scope::Native.workers_variable(), NATIVE_WORKERS_VARIABLE);
         for scope in [Scope::Ticket, Scope::Full, Scope::Host] {
-            let usual = if cfg!(target_os = "linux") { "2" } else { "8" };
-            assert_eq!(scope.workers_capped(None).unwrap(), usual);
+            assert_eq!(scope.workers_capped(None).unwrap(), "8");
             assert_eq!(scope.workers_variable(), HOST_WORKERS_VARIABLE);
         }
         for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {

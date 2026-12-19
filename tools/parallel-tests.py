@@ -33,6 +33,15 @@ where the file already has one. Where `CLIMON2_TEST_PROGRAM_TIMEOUTS` names a fi
 timeouts by those names, a program that outlives its own is killed and has failed, with
 exit status 124.
 
+Such a timeout is measured on a quiet machine, and a busy one can stretch an unchanged
+program past it (#1568). So where `CLIMON2_TEST_TWIN` gives the timeout factor and, for
+each folder of the build the programs come from, the same folder of an unchanged build,
+a program that outlives its timeout is not yet failed. Its twin, the same program from
+the unchanged build, runs then, under the same load, with a temporary directory of its
+own; the program has the factor times the twin's run, or its own timeout if longer, and
+is killed only past that. Where the twin fails, the program has LIMIT, and what the twin
+wrote is printed. A program with no twin built keeps its own timeout.
+
 Without that file, as in the gate's own runs, every program has the same timeout, LIMIT.
 Only a hung program reaches it, which would otherwise hold the gate, unnamed, until the
 job's own limit (#1269).
@@ -66,21 +75,24 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 # Cargo's exit status for failed tests.
 FAILED = 101
 # Set for this script and its callers only, never for a test program.
 PRIVATE = (
     "CLIMON2_TEST_JOBS", "CLIMON2_TESTS_ABANDON", "CLIMON2_TEST_PROGRAM_TIMES",
-    "CLIMON2_TEST_PROGRAM_TIMEOUTS", "CLIMON2_TEST_UNIT_BUDGET",
+    "CLIMON2_TEST_PROGRAM_TIMEOUTS", "CLIMON2_TEST_UNIT_BUDGET", "CLIMON2_TEST_TWIN",
 )
+# The variables that name a temporary directory, which a program's twin gets one of its own in.
+TEMPORARY = ("TMPDIR", "TMP", "TEMP", "CLIMON2_TEST_TMP")
 # The seconds a program may take where the caller gave no timeouts. The slowest took 194 s
 # on the Windows VM, the slowest runner (2026-12-17), and a hung test gives itself up after
 # 300 s; the Windows job ends after 7200 s.
@@ -351,20 +363,118 @@ def end(process, mark, output):
     print(f"Processes {sorted(doomed)} outlived their test program.", file=sys.stderr)
 
 
-def run_contained(program, output, timeout):
-    """Runs `program` with its output in the file `output` and returns its exit status:
+class Twin(NamedTuple):
+    """A test program's twin: the same program from the unchanged build, and the factor
+    by which the program's timeout is measured."""
+    program: Program
+    factor: float
+
+
+class Run(NamedTuple):
+    """How a test program's run ended: its exit status, the timeout it was held to, and
+    what its twin's run showed, or None where no twin ran."""
+    code: int
+    limit: Optional[float]
+    twin: Optional[str]
+
+
+def twin_of(program):
+    """`program`'s twin, where `CLIMON2_TEST_TWIN` maps the folders of the build it comes
+    from to those of the unchanged build, and that build holds it; otherwise None."""
+    given = os.environ.get("CLIMON2_TEST_TWIN")
+    if given is None:
+        return None
+    twin = json.loads(given)
+    builds = dict(twin["builds"])
+    # A folder's name ends where a path separator or a list separator follows it.
+    pattern = re.compile("|".join(
+        re.escape(folder) + r"(?=$|[\\/:;])"
+        for folder in sorted(builds, key=len, reverse=True)
+    ))
+
+    def moved(text):
+        return pattern.sub(lambda found: builds[found[0]], text)
+
+    copy = Program(
+        moved(program.folder),
+        {name: moved(value) for name, value in program.environment.items()},
+        [moved(argument) for argument in program.command],
+    )
+    if copy.command[0] == program.command[0] or not Path(copy.command[0]).is_file():
+        return None
+    return Twin(copy, float(twin["factor"]))
+
+
+def own_temporary_directory(environment):
+    """`environment` with a new temporary directory of its own, beside the one it names,
+    so that a program and its twin share no file; and that directory."""
+    given = environment.get("TMPDIR")
+    parent = Path(given).parent if given else Path(tempfile.gettempdir())
+    directory = processes().short_directory(parent)
+    named = {"TMPDIR", *(name for name in TEMPORARY if name in environment)}
+    return {**environment, **{name: str(directory) for name in named}}, directory
+
+
+def run_twin(twin):
+    """Runs `twin` to its end, or to the limit of a hung program, with everything it
+    started ended after it. Returns its exit status, its seconds and what it wrote."""
+    environment, directory = own_temporary_directory(twin.program.environment)
+    program = twin.program._replace(environment=environment)
+    started = time.monotonic()
+    try:
+        with tempfile.NamedTemporaryFile() as output:
+            code = run_contained(program, output, LIMIT).code
+            seconds = time.monotonic() - started
+            output.seek(0)
+            return code, seconds, output.read()
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def held(name, twin, timeout):
+    """The timeout a program named `name`, which has outlived its own `timeout`, is
+    held to once its `twin` has run under the same load, and what to say of that run:
+    the factor times the twin's run, or `timeout` if longer, where the twin passed, and
+    otherwise the limit of a hung program."""
+    code, seconds, written = run_twin(twin)
+    ran = (
+        f"`{name}` outlived its {timeout:.1f}s program timeout, so its unmutated twin "
+        f"ran under the same load: it "
+    )
+    if code == 0:
+        limit = max(timeout, twin.factor * seconds)
+        return limit, f"{ran}took {seconds:.1f}s, which gives it {limit:.1f}s"
+    said = (
+        f"{ran}failed after {seconds:.1f}s, which leaves it the {LIMIT:.1f}s limit of a "
+        f"hung program. The twin wrote:\n{written.decode(errors='replace')}"
+    )
+    return max(timeout, LIMIT), said
+
+
+def run_contained(program, output, timeout, name=None):
+    """Runs `program` with its output in the file `output` and returns how it ended:
     TIMED_OUT once it outlives `timeout` seconds, when it is ended with everything it
-    started."""
+    started. Where it has a twin, a program that outlives `timeout` is held to the
+    timeout its twin's run gives it, and only then ended."""
     mark = f"{os.getpid()}-{next(MARKS)}"
+    started = time.monotonic()
     process = subprocess.Popen(
         program.command, cwd=program.folder, env={**program.environment, MARK: mark},
         stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
     )
     try:
-        return process.wait(timeout)
+        return Run(process.wait(timeout), timeout, None)
     except subprocess.TimeoutExpired:
-        end(process, mark, output)
-        return TIMED_OUT
+        pass
+    twin = None if name is None else twin_of(program)
+    limit, said = timeout, None
+    if twin is not None:
+        limit, said = held(name, twin, timeout)
+        with suppress(subprocess.TimeoutExpired):
+            remaining = max(0.0, started + limit - time.monotonic())
+            return Run(process.wait(remaining), limit, said)
+    end(process, mark, output)
+    return Run(TIMED_OUT, limit, said)
 
 
 def run_program(program, heading, timeout=None, times=None):
@@ -376,7 +486,7 @@ def run_program(program, heading, timeout=None, times=None):
     started = time.monotonic()
     # Named, as macOS finds what holds a file by its name; on Windows any temporary file is.
     with tempfile.NamedTemporaryFile() as output:
-        code = run_contained(program, output, timeout)
+        code, limit, twin = run_contained(program, output, timeout, named(program, heading))
         seconds = time.monotonic() - started
         if code == 0 and times is not None:
             times[named(program, heading)] = seconds
@@ -388,11 +498,13 @@ def run_program(program, heading, timeout=None, times=None):
             tests = unfinished(program, written.decode(errors="replace").replace("\r", ""))
             killed = (
                 f"\nKilled `{named(program, heading)}`: "
-                f"it outlived its {timeout:.1f}s program timeout\n{tests}"
+                f"it outlived its {limit:.1f}s program timeout\n{tests}"
             )
         with PRINTING:
             print(heading, flush=True)
             sys.stdout.buffer.write(written)
+            if twin is not None:
+                print(twin)
             if killed is not None:
                 print(killed)
             if slow is not None:

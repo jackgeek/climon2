@@ -26,7 +26,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// The largest counter value; no counter follows it.
@@ -374,22 +374,24 @@ fn revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_
 /// LIM-01 (Contract, existing Ready deadline on revision 1): an interactive
 /// controller that receives its whole restoration but never confirms Ready
 /// is lost when the restoration deadline, 30 s for a restoration this
-/// small, passes: its stream ends, and as an unexpected departure it
-/// promotes the registered monitor (`successor`). The size-scaled part of
-/// the deadline, a second per 4 MiB, is the unit test
+/// small, passes on the daemon's clock: its stream ends, and as an
+/// unexpected departure it promotes the registered monitor (`successor`).
+/// A millisecond earlier it is still the controller. The size-scaled part
+/// of the deadline, a second per 4 MiB, is the unit test
 /// `session::delivery::tests::the_deadline_allows_a_second_per_four_mebibytes_of_prefix`.
 #[test]
 fn a_revision1_controller_withholding_ready_is_lost_at_the_restoration_deadline() {
-    let session = Session::start("lines");
-    let opened = Instant::now();
+    let session = clocked("lines");
     let mut withholding = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
     let (watching, _) = monitor(&session, &[]);
-    watching
-        .set_read_timeout(Some(Duration::from_secs(90)))
-        .unwrap();
     let mut watching = Attached::passive(watching);
+    advance(&session, 29_999);
+    assert_eq!(
+        withholding.resize(91, 37),
+        Outcome::Ok(Success::ResizeAccepted {})
+    );
+    advance(&session, 30_000);
     watching.granted(GrantReason::Successor, geometry(91, 37));
-    assert!(opened.elapsed() >= Duration::from_secs(30));
     withholding.lost();
     watching.confirm_ready();
     watching.leave();

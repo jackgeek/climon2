@@ -43,7 +43,8 @@ When `CLIMON2_MUTATION_STAGE_TIMEOUTS` names that file, each stage of a mutant i
 first and its tests then run under a timeout: an earlier stage's own, and for the run as
 a whole the suite's, so that a mutant's run ends before the mutator's timeout for the
 whole command (the factor times its unloaded run of the suite) would kill it. A stage that
-outlives its timeout fails, so the mutator counts the mutant as killed.
+outlives its timeout fails, so the mutator counts the mutant as killed. Where the test
+programs have timeouts of their own (below), an earlier stage has none: they bound it.
 
 When `CLIMON2_MUTATION_TIMINGS` names a file, each stage of a mutant appends a line to it
 for its build and one for its tests: the time, the worker, the mutated source, the stage,
@@ -57,7 +58,11 @@ and writes each one's timeout, TIMEOUT_FACTOR times its longest run and at least
 seconds, to the file named as STAGE_TIMEOUTS with `.programs` added. Every later run that
 is given the stage timeouts gives the test programs those: a mutant that makes one
 program hang is killed at that program's timeout, not at its stage's, which is ten times
-the run of every program in the stage.
+the run of every program in the stage. Those timeouts are measured unloaded, and the
+workers' load can stretch an unchanged program past one (#1568). So a mutant's runs are
+told, as `CLIMON2_TEST_TWIN`, where its build's folders lie in the unchanged warm build,
+and the timeout factor (`CLIMON2_MUTATION_TIMEOUT_FACTOR`): `parallel-tests.py` holds a
+program that outlives its timeout to the factor times its twin's run there.
 
 While it times the earlier stages, the measurement has `parallel-tests.py` report each
 crate's unit-test program that takes over a second unloaded, with its slowest tests
@@ -122,10 +127,12 @@ WINDOWS_STILL_ACTIVE = 259
 
 class Build(NamedTuple):
     """Where a run builds: the folder Cargo runs in, or None for this process's own; Cargo's
-    target folder; and whether that held a warm build when the run began."""
+    target folder; whether that held a warm build when the run began; and for a mutant's
+    build, each of its folders paired with the same folder of the unchanged build."""
     folder: Optional[Path]
     target: Path
     warm: bool
+    unchanged: tuple = ()
 
 
 # The build of a run that is no worker's: in place, in the warm build.
@@ -203,7 +210,8 @@ def build_of(cargo, workspace, source):
     root = workspace.parents[3]
     if sys.platform == "win32":
         return kept_build(cargo, root, workspace, source)
-    return Build(None, Path(TARGET), seeded(root / TARGET, workspace / TARGET))
+    warm = seeded(root / TARGET, workspace / TARGET)
+    return Build(None, Path(TARGET), warm, ((str(workspace), str(root)),))
 
 
 def kept_build(cargo, root, workspace, source):
@@ -216,7 +224,8 @@ def kept_build(cargo, root, workspace, source):
     last = kept / "mutated"
     discard_outdated(root, target, kept / "sources", last)
     forget_last(cargo, folder, target, last, source.relative_to(workspace).as_posix())
-    return Build(folder, target, seeded(root / TARGET, target))
+    unchanged = ((str(target), str(root / TARGET)), (str(folder), str(root)))
+    return Build(folder, target, seeded(root / TARGET, target), unchanged)
 
 
 def junction(link, overlay):
@@ -358,6 +367,13 @@ def stage_timeouts():
     }
 
 
+def programs_timed():
+    """Whether each test program of a stage runs under a timeout of its own, which
+    `parallel-tests.py` holds to the run of its twin in the unchanged build."""
+    programs = program_timeouts(os.environ.get("CLIMON2_MUTATION_STAGE_TIMEOUTS"))
+    return "CLIMON2_TEST_JOBS" in os.environ and programs is not None and programs.is_file()
+
+
 def limit(own, deadline):
     """The sooner of a stage's own timeout and the run's deadline, in seconds from now."""
     limits = [] if own is None else [own]
@@ -378,6 +394,9 @@ def run():
     timeouts = stage_timeouts()
     budget = timeouts.get(SUITE)
     deadline = None if budget is None else started + budget
+    if programs_timed():
+        # Each program's own timeout bounds a stage; only the run's deadline stays.
+        timeouts = {}
     build, builds, runs = stages(cargo, workspace, source)
     for stage, command in builds:
         build_only = lambda: subprocess.run(command, cwd=build.folder).returncode
@@ -449,6 +468,10 @@ def contain(command, timeout, build=IN_PLACE):
     programs = program_timeouts(os.environ.get("CLIMON2_MUTATION_STAGE_TIMEOUTS"))
     if programs is not None and programs.is_file():
         environment["CLIMON2_TEST_PROGRAM_TIMEOUTS"] = str(programs.resolve())
+        factor = os.environ.get("CLIMON2_MUTATION_TIMEOUT_FACTOR")
+        if build.unchanged and factor is not None:
+            twin = {"factor": float(factor), "builds": build.unchanged}
+            environment["CLIMON2_TEST_TWIN"] = json.dumps(twin)
     if "CLIMON2_TEST_JOBS" in environment:
         # The sweep below ends what a failed run of several test programs leaves running.
         environment["CLIMON2_TESTS_ABANDON"] = "1"

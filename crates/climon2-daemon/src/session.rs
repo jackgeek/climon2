@@ -102,16 +102,33 @@ struct Session<'a, C> {
     copies: wire::Copies,
 }
 
+/// The turn clock and its first reading, which opens the session's initial
+/// attach window.
+pub(crate) struct Opening {
+    clock: Box<dyn Clock>,
+    moment: Now,
+}
+
+impl Opening {
+    /// Read before the daemon reports itself ready, so the attach window is
+    /// open by the time a CLI can attach, and a clock moved once the CLI has
+    /// heard of the session moves it (#1577).
+    pub(crate) fn now() -> Self {
+        let mut clock = status::daemon_clock();
+        let moment = clock.now();
+        Self { clock, moment }
+    }
+}
+
 pub(crate) fn serve(
     options: &Options,
     listener: &SocketListener,
     pty: &mut Pty,
     signals: &Signals,
+    Opening { clock, moment }: Opening,
     cleanup: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
     let vt = session_vt(options)?;
-    let mut clock = status::daemon_clock();
-    let moment = clock.now();
     let status = Detector::new(&moment, sample(&vt), status::first_episode(), SystemRandom);
     let result = Session {
         options,
@@ -311,7 +328,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.socket_freshness.refresh(now)?;
         self.incoming()?;
         self.pump(now)?;
-        self.outgoing(now)
+        self.outgoing()
     }
 
     fn pump(&mut self, now: Instant) -> io::Result<()> {
@@ -620,16 +637,17 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             return;
         }
         for (id, (authority, host)) in std::mem::take(&mut self.pending_restorations) {
-            self.snapshot(id, authority, host, now);
+            self.snapshot(id, authority, host);
         }
     }
 
-    /// The snapshot for a restoration, of a grant or a replacement.
-    fn snapshot(&mut self, id: u64, authority: Authority, host: TerminalSize, now: Instant) {
+    /// The snapshot for a restoration, of a grant or a replacement; its
+    /// deadline runs on the turn clock.
+    fn snapshot(&mut self, id: u64, authority: Authority, host: TerminalSize) {
         let Some(delivery) = self.deliveries.get_mut(&id) else {
             return;
         };
-        let lead = delivery.restore(&mut self.vt, authority, host, now);
+        let lead = delivery.restore(&mut self.vt, authority, host, self.moment.monotonic);
         self.controller = Some(id);
         self.send_output(id, &lead);
     }
@@ -702,10 +720,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     // Outgoing frames and deadlines.
 
-    fn outgoing(&mut self, now: Instant) -> io::Result<()> {
+    fn outgoing(&mut self) -> io::Result<()> {
         self.flush_connections()?;
         self.lose_marked()?;
-        self.deadlines(now)
+        self.deadlines()
     }
 
     fn flush_connections(&mut self) -> io::Result<()> {
@@ -731,9 +749,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.effects(Vec::new())
     }
 
-    fn deadlines(&mut self, now: Instant) -> io::Result<()> {
+    fn deadlines(&mut self) -> io::Result<()> {
         self.stalled()?;
-        self.restore_deadlines(now)
+        self.restore_deadlines()
     }
 
     /// A reader that took no queued bytes for the no-progress period, on
@@ -751,7 +769,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         Ok(())
     }
 
-    fn restore_deadlines(&mut self, now: Instant) -> io::Result<()> {
+    /// A grant whose restoration deadline passed on the turn clock without
+    /// `Ready` is lost.
+    fn restore_deadlines(&mut self) -> io::Result<()> {
+        let now = self.moment.monotonic;
         let expired: Vec<_> = self
             .deliveries
             .iter()
