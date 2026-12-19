@@ -188,7 +188,7 @@ pub(super) fn wait(waker: Option<&Waker>, links: &[&Link], deadline: Option<Inst
 /// The time left before `deadline`, if any.
 pub(super) fn remaining(deadline: Instant) -> Option<Duration> {
     deadline
-        .checked_duration_since(Instant::now())
+        .checked_duration_since(super::clock::now())
         .filter(|left| !left.is_zero())
 }
 
