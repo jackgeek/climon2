@@ -8,7 +8,9 @@
 //! No wait here has a bound on real time beyond its give-up limit. Where
 //! the specification says a monitor acts at once and not after a wait, a
 //! test build's monitors run their links on a hook clock that stands
-//! still, so the wait never ends and only the store can move them. A
+//! still, so the wait never ends and only the store can move them, and
+//! their relay's clock stands still with it, so no link it holds is lost
+//! to a silence that only a slow machine made. A
 //! release archive has no hook: there the scenario shows only that the
 //! effect comes.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -530,21 +532,28 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
     hub.assert_clean();
 }
 
-/// The links' clock of a home's monitors in a test build: it stands still
-/// from before each starts, so no wait for a redial ever ends on it, and
-/// a dial nobody answers never gives up. Against a release archive there
-/// is none, and time is real.
+/// The links' clocks of a home's monitors and of their relay in a test
+/// build: each stands still from before its process starts, so no wait
+/// for a redial ever ends on it, and a dial nobody answers never gives up.
+/// The relay's must stand still with the monitors': a monitor on a clock
+/// standing still sends no keepalive, and a relay on real time would lose
+/// its link 15 seconds after it last heard it, however long a loaded
+/// machine takes to reach the scenario's next step (#1600). Against a
+/// release archive there are none, and time is real.
 struct Still {
-    clock: Option<StillClock>,
+    hub: Option<StillClock>,
+    relay: Option<StillClock>,
     _folder: tempfile::TempDir,
 }
 
 impl Still {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let clock = (!archive()).then(|| StillClock::stopped(folder.path().join("hub-clock")));
+        let still =
+            |name: &str| (!archive()).then(|| StillClock::stopped(folder.path().join(name)));
         Self {
-            clock,
+            hub: still("hub-clock"),
+            relay: still("relay-clock"),
             _folder: folder,
         }
     }
@@ -552,17 +561,20 @@ impl Still {
     /// What names the clock to a monitor: nothing against a release
     /// archive, which has no hook to read it.
     fn hook(&self) -> Vec<(&str, &str)> {
-        if archive() {
-            return Vec::new();
-        }
-        let file = self
-            .clock
-            .as_ref()
-            .map(|clock| clock.file().to_str().unwrap());
-        file.map(|file| ("CLIMON2_MONITOR_LINK_CLOCK", file))
-            .into_iter()
-            .collect()
+        named("CLIMON2_MONITOR_LINK_CLOCK", self.hub.as_ref())
     }
+
+    /// A relay, in a home of its own, whose clock stands still with the
+    /// monitors', each time it starts.
+    fn relay(&self) -> RelayHome {
+        RelayHome::start_with(&named("CLIMON2_RELAY_CLOCK", self.relay.as_ref()))
+    }
+}
+
+/// The hook variable `name` naming `clock`'s file, if there is a clock.
+fn named<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
+    let file = clock.map(|clock| clock.file().to_str().unwrap());
+    file.map(|file| (name, file)).into_iter().collect()
 }
 
 /// `c2 <args>` in `hub`'s home, which must succeed.
@@ -676,7 +688,7 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
 #[test]
 fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let listed: [&[&str]; 1] = [&["yak", RELAYED]];
     let (mut first, _) = start_in(&hub, &listed, &still.hook());
@@ -720,7 +732,7 @@ fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
 #[test]
 fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let listed: [&[&str]; 1] = [&["yak", RELAYED]];
     let (mut first, _) = start_in(&hub, &listed, &still.hook());
