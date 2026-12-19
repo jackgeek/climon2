@@ -584,6 +584,7 @@ creates or changes the file.
 c2 config set scrollback.max_rows 50000
 c2 config set client.escape_prefix Ctrl+A
 c2 config set tui.theme.status.running '{ color = "blue", inverted = true }'
+c2 config set web.header.items '[{ item = "status" }, { item = "label", width = 240 }]'
 c2 config unset scrollback.max_rows
 ```
 
@@ -594,7 +595,10 @@ Programs already running keep the value they started with.
 
 - **The value.** Type a text value as it is, with no quotes. A number, `true`
   or `false` is written as in the file, and a style as one inline table in
-  quotes for the shell.
+  quotes for the shell. A list is one inline array in quotes for the shell,
+  with each entry of a list of items as an inline table, as in the example
+  above; `set` writes it on one line, and `[]` is an empty list. The list is
+  checked as when the file is read, so an item named twice is refused.
 - **What stays.** For a setting your file sets, `set` replaces only the
   value's own text. Your comments,
   the order of your lines, your spacing and your line endings stay as they
@@ -639,10 +643,10 @@ Programs already running keep the value they started with.
   hold; and a change after which a file that every command accepts would be
   refused by one, such as a limit set below another limit your file sets.
   `set` refuses a setting climon2 no longer uses and names what replaced it,
-  while `unset` removes one. `tui.status_bar.items` is more than one line, so
-  both verbs refuse it; so does `unset` for a setting written inside an
-  inline table, `set` for a new setting in a table written with dotted keys
-  or inline, and both for a style written as a table under its own header.
+  while `unset` removes one. `unset` refuses a setting written inside an
+  inline table, `set` a new setting in a table written with dotted keys or
+  inline, and both a style written as a table under its own header and a
+  list of items written as `[[...]]` tables.
   Edit the file by hand for these. A refusal exits 125 and leaves the file
   untouched.
 - **A file that is already invalid.** `set` still writes a value that is

@@ -690,7 +690,8 @@ once, when it starts. Besides it, the web monitor uses `client.escape_prefix`,
 
 A list that names one entry twice is refused, naming the second, such as
 `web.addresses[2]: "https://a.example" is listed twice`. `c2 config set`
-writes every `web` setting but the two item lists, which you edit by hand.
+writes every `web` setting, the two item lists as one inline array, such as
+`[{ item = "status" }, { item = "label", width = 240 }]`.
 
 ## Who reads what
 
@@ -942,6 +943,12 @@ item = "links"
 [[tui.status_bar.items]]
 item = "palette_hint"
 ```
+
+`c2 config set tui.status_bar.items` takes the list as one inline array in
+quotes for the shell, such as
+`'[{ item = "label", width = "40%" }, { item = "status" }]'`, and writes it
+on one line. A list you wrote as `[[tui.status_bar.items]]` tables, as above,
+is yours to edit by hand.
 
 Without the setting, the drawer and the bar look as the
 [chrome specification](../behaviour/monitor/chrome.md#choosing-the-items)

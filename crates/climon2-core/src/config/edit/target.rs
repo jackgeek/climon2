@@ -1,7 +1,8 @@
 //! What a path given to `c2 config set` or `unset` names, and how the
 //! value on the command line is read for it. The registry's type decides:
 //! a text setting takes the argument as typed, and a number, a true-or-false
-//! setting and a style take a TOML literal.
+//! setting, a style and a list take a TOML literal: a list is one inline
+//! array, as `[{ item = "status" }]`.
 use crate::config::{
     registry::{self, Kind, Retired, Setting, SettingDefault},
     view,
@@ -32,11 +33,10 @@ enum Reading {
     Either(fn(&Value) -> bool),
 }
 
-/// What `path` names, or why neither verb takes it. `file` is where
-/// `config.toml` is.
-pub(super) fn of(path: &str, file: &str) -> Result<Target, String> {
+/// What `path` names, or why neither verb takes it.
+pub(super) fn of(path: &str) -> Result<Target, String> {
     if let Some(setting) = registry::find(path) {
-        return live(setting, file);
+        return Ok(live(setting));
     }
     let retired = registry::retired().iter().find(|r| r.path == path);
     retired.map(gone).ok_or_else(|| view::not_a_setting(path))
@@ -46,26 +46,28 @@ fn keys(path: &str) -> Vec<String> {
     path.split('.').map(str::to_owned).collect()
 }
 
-/// A setting that is one line of the file: every one but the status bar
-/// items.
-fn live(setting: &Setting, file: &str) -> Result<Target, String> {
-    let path = setting.path;
-    match (setting.default, setting.kind) {
-        (SettingDefault::Value(default), kind) => Ok(Target {
-            keys: keys(path),
-            tail: format!("; the default, {}, applies.", view::default_text(default)),
-            unset: format!("the default, {}", view::default_text(default)),
-            reading: Ok(reading(kind)),
-        }),
-        (_, Kind::Directory) => Ok(Target {
-            keys: keys(path),
-            tail: "; climon2 makes a folder for this climon2 home.".to_owned(),
-            unset: "a folder climon2 makes for this climon2 home".to_owned(),
-            reading: Ok(Reading::Text),
-        }),
-        _ => Err(format!(
-            "{path} is more than one line, so `c2 config` cannot change it. Edit {file} by hand."
-        )),
+/// A setting the registry has. One with no single default, as the item
+/// lists, says what leaving it unset does.
+fn live(setting: &Setting) -> Target {
+    let (tail, unset) = match (setting.default, setting.kind) {
+        (SettingDefault::Value(default), _) => {
+            let default = view::default_text(default);
+            (
+                format!("; the default, {default}, applies."),
+                format!("the default, {default}"),
+            )
+        }
+        (_, Kind::Directory) => (
+            "; climon2 makes a folder for this climon2 home.".to_owned(),
+            "a folder climon2 makes for this climon2 home".to_owned(),
+        ),
+        (SettingDefault::Unset { meaning, .. }, _) => (format!(". {meaning}"), "unset".to_owned()),
+    };
+    Target {
+        keys: keys(setting.path),
+        tail,
+        unset,
+        reading: Ok(reading(setting.kind)),
     }
 }
 

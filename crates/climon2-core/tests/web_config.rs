@@ -4,7 +4,8 @@
 //! under test: each end of each range, one past it, the wrong type and a
 //! wrong form, each refused by the web monitor's read and by `exec` with
 //! the same message; a mistake in another table stops the web monitor;
-//! and the defaults when left out. `c2 config set` and `unset` write them.
+//! and the defaults when left out. `c2 config set` and `unset` write them,
+//! the item lists as inline arrays.
 use climon2_core::config::{
     AttachConfig, ConfigError, ExecConfig, MonitorConfig, RelayConfig,
     edit::{Change, Request, apply},
@@ -384,8 +385,8 @@ fn change(text: &str, path: &str, change: Change) -> Result<String, String> {
     Ok(outcome.text.expect("the change is written"))
 }
 
-/// `c2 config set` writes each `web` setting that is one line, and
-/// `unset` removes it; a wrong value writes nothing.
+/// `c2 config set` writes each `web` setting, the item lists as one
+/// inline array, and `unset` removes it; a wrong value writes nothing.
 #[test]
 fn c2_config_set_and_unset_write_the_web_settings() {
     for (path, value, line) in [
@@ -403,6 +404,16 @@ fn c2_config_set_and_unset_write_the_web_settings() {
             "extra_push_hosts = [\"push.example.com\"]",
         ),
         ("web.limits.show_bytes", "1048576", "show_bytes = 1048576"),
+        (
+            "web.header.items",
+            "[{ item = \"status\", width = \"10%\" }]",
+            "items = [{ item = \"status\", width = \"10%\" }]",
+        ),
+        (
+            "web.strip.items",
+            "[{ item = \"label\", width = 240 }]",
+            "items = [{ item = \"label\", width = 240 }]",
+        ),
     ] {
         let written = change("", path, Change::Set(value.to_owned())).unwrap();
         assert!(written.contains(line), "{path}: {written}");

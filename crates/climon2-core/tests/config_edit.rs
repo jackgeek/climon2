@@ -280,14 +280,60 @@ fn a_path_that_is_no_setting_is_refused_by_both_verbs() {
     }
 }
 
+/// A list of items is set as one TOML inline array, checked as the
+/// loader checks it, and `unset` removes it whichever lines it spans.
 #[test]
-fn the_setting_that_is_not_one_line_is_refused_by_both_verbs() {
-    let items = format!(
-        "tui.status_bar.items is more than one line, so `c2 config` cannot change it. \
-         Edit {FILE} by hand."
+fn a_list_of_items_is_set_as_one_inline_array_and_unset() {
+    let items = "tui.status_bar.items";
+    let list = r#"[{ item = "status" }, { item = "label", width = "50%" }]"#;
+    let outcome = set("[tui.status_bar]\n", items, list).unwrap();
+    assert_eq!(
+        outcome.text.as_deref(),
+        Some(format!("[tui.status_bar]\nitems = {list}\n").as_str())
     );
-    assert_eq!(set("", "tui.status_bar.items", "[]"), Err(items.clone()));
-    assert_eq!(unset("", "tui.status_bar.items"), Err(items));
+    assert_eq!(
+        outcome.lines,
+        [
+            format!("{items} = {list} in {FILE} (was unset)"),
+            REMINDER.to_owned()
+        ]
+    );
+    let spread = "[tui.status_bar]\nitems = [ # mine\n  { item = \"status\" },\n]\nx = 1\n";
+    let changed = written(set(spread, items, "[]"));
+    assert_eq!(changed, "[tui.status_bar]\nitems = []\nx = 1\n");
+    assert_eq!(written(unset(spread, items)), "[tui.status_bar]\nx = 1\n");
+    assert_eq!(
+        said(unset("", items)),
+        [format!(
+            "{FILE} does not set {items}. The status drawer and the status bar show their \
+             default items."
+        )]
+    );
+    let twice = r#"[{ item = "status" }, { item = "status" }]"#;
+    let refused = set("", items, twice).unwrap_err();
+    assert!(
+        refused.starts_with(&format!("{items} cannot be {twice}: ")),
+        "{refused}"
+    );
+    let refused = set("", items, "status").unwrap_err();
+    assert_eq!(
+        refused,
+        format!("{items} takes a TOML value, and `status` is not one.")
+    );
+}
+
+/// Items written as tables of their own, `[[...]]`, are no one value:
+/// both verbs leave them to be edited by hand.
+#[test]
+fn items_written_as_tables_of_their_own_are_refused_by_both_verbs() {
+    let items = "tui.status_bar.items";
+    let tables = "[[tui.status_bar.items]]\nitem = \"status\"\n";
+    let by_hand = format!(
+        "{items} is written as a table of its own in {FILE}, so `c2 config` cannot change it. \
+         Edit the file by hand."
+    );
+    assert_eq!(set(tables, items, "[]"), Err(by_hand.clone()));
+    assert_eq!(unset(tables, items), Err(by_hand));
 }
 
 /// #1283: the limits nothing used, deleted before the first release, are no

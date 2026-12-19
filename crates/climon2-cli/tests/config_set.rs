@@ -151,8 +151,8 @@ fn each_refusal_exits_125_and_leaves_the_bytes_and_the_time() {
             "scrollback.max_rows cannot be 100001: scrollback.max_rows must be an integer from 0 to 100000",
         ),
         (
-            &["unset", "tui.status_bar.items"],
-            "tui.status_bar.items is more than one line",
+            &["set", "web.header.items", r#"[{ item = "nope" }]"#],
+            r#"web.header.items cannot be [{ item = "nope" }]: web.header.items"#,
         ),
         (
             &["unset", "client.escape_prefix"],
@@ -462,6 +462,57 @@ fn on_a_saved_defaults_view_set_adds_one_line_below_the_commented_one() {
     // And the view shows the value as the file's.
     let shown = stdout(&cli(&home, &["config", "--changed"]));
     assert!(shown.contains("max_rows = 50000"), "{shown}");
+}
+
+/// A list of items is given as one TOML inline array: `set` writes it on
+/// one line, checked as the loader checks it, and `unset` takes it out
+/// again, leaving the rest of the file as it was.
+#[test]
+fn a_list_of_items_is_set_as_one_inline_array_and_unset() {
+    let root = tempfile::tempdir().unwrap();
+    let saved = stdout(&cli(root.path(), &["config", "--defaults"]));
+    let home = home(root.path(), &saved);
+    let file = home.join("config.toml");
+    let header = "web.header.items";
+    let list = r#"[{ item = "status" }, { item = "label", width = 240 }]"#;
+    let output = cli(&home, &["config", "set", header, list]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{header} = {list} in {} (was unset)\n{REMINDER}",
+            file.display()
+        )
+    );
+    // The saved view writes no [web.header] header, so one is added.
+    let headed = format!("{saved}\n[web.header]\n");
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(text, format!("{headed}items = {list}\n"));
+    let shown = stdout(&cli(&home, &["config", "--changed"]));
+    assert!(
+        shown.contains("[[web.header.items]]\nitem = \"label\"\nwidth = 240"),
+        "{shown}"
+    );
+    // The same item twice is refused, and nothing is written.
+    let twice = r#"[{ item = "status" }, { item = "status" }]"#;
+    let output = cli(&home, &["config", "set", "web.strip.items", twice]);
+    assert_eq!(output.status.code(), Some(125), "{output:?}");
+    assert!(
+        stderr(&output).contains(&format!("web.strip.items cannot be {twice}: ")),
+        "{output:?}"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    let output = cli(&home, &["config", "unset", header]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{header} removed from {}. The wide layout's header shows its default items.\n{REMINDER}",
+            file.display()
+        )
+    );
+    // The header stays, as it does for every setting `unset` removes.
+    assert_eq!(fs::read_to_string(&file).unwrap(), headed);
 }
 
 #[test]
