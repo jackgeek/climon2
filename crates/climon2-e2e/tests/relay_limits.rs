@@ -515,15 +515,25 @@ fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
         log.contains(&format!("session stream fell behind session={flood} ")),
         "{log}"
     );
-    let still = support::scripted(&relay.package, "c2", &["list"]);
-    assert!(
-        String::from_utf8_lossy(&still.stdout).contains(&flood),
-        "the session ended: {still:?}"
-    );
+    runs_on(&relay.package, &flood);
 
     kill_session(&relay.package, &flood);
     relay.stop();
     hub.assert_clean();
+}
+
+/// Waits until `c2 list` in `package`'s home shows the session `id`.
+/// `c2 list` leaves out a session whose daemon misses its hello probe's
+/// 2-second deadline, as a busy daemon on a loaded machine can (#1547),
+/// so one look proves nothing: a live session is listed at a later look,
+/// and one that ended never is, until the give-up ends the test.
+fn runs_on(package: &Package, id: &str) {
+    give_up::wait_for(&format!("session {id} listed"), || {
+        let listed = support::scripted(package, "c2", &["list"]);
+        String::from_utf8_lossy(&listed.stdout)
+            .contains(id)
+            .then_some(())
+    });
 }
 
 /// A hub monitor stand-in that takes control of the session `flood` and
