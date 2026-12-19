@@ -23,10 +23,12 @@ In one write, the same one that enters the alternate screen, the TUI sends:
    [Alt sends Escape](#alt-sends-escape));
 4. `CSI c`, primary device attributes, last.
 
-The colour queries are left out when nothing needs RGB values: with
-`tui.color` `"never"` or `NO_COLOR` set, or with `tui.animations` false and
-`tui.theme.drawer.background` set to a colour rather than `"auto"` (the
-[drawer tint](colours.md#the-drawer-tint) needs them). The kitty, Alt and
+The colour queries are sent whenever colour is on, and left out only with
+`tui.color` `"never"` or `NO_COLOR` set. Until
+[#1455](https://github.com/jackgeek/climon2/issues/1455) they were also left
+out with `tui.animations` false and `tui.theme.drawer.background` set to a
+colour; the [contrast check](colours.md#querying-the-terminals-colours) and
+the look #1455 adds need them at rest too. The kitty, Alt and
 primary device attributes queries are always sent; no setting turns them off.
 The queries go once per run.
 

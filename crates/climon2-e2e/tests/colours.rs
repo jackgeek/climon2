@@ -56,6 +56,11 @@ fn style(cell: &Cell) -> (Color, bool, bool) {
 /// Saves Don't show again and patient deadlines, as `monitor.rs` does, so
 /// the monitor opens on its empty state on a loaded host.
 fn without_introduction(package: &Package) {
+    configured(package, json!({}));
+}
+
+/// [`without_introduction`], with `tui` as the `tui` settings.
+fn configured(package: &Package, tui: Value) {
     let home = package.isolation.climon2_home();
     fs::write(
         home.join("monitor-preferences.toml"),
@@ -66,7 +71,7 @@ fn without_introduction(package: &Package) {
         "load_ms": 60_000, "start_ms": 60_000, "operation_ms": 60_000,
         "restoration_stall_ms": 60_000, "delivery_stall_ms": 60_000,
     });
-    let config = json!({"monitor": {"limits": {"deadlines": deadlines}}});
+    let config = json!({"monitor": {"limits": {"deadlines": deadlines}}, "tui": tui});
     fs::write(home.join("config.toml"), toml::to_string(&config).unwrap()).unwrap();
 }
 
@@ -320,8 +325,18 @@ const READABLE_HOST: &[(usize, [u8; 3])] = &[(8, [0x90; 3]), (257, [0; 3])];
 /// label is then drawn in `wanted`, and the live one in its own colour,
 /// with nothing dim.
 fn lost_label_drawn(colours: &'static [(usize, [u8; 3])], late: &str, wanted: Color) {
+    lost_label_drawn_with(json!({}), colours, late, wanted);
+}
+
+/// [`lost_label_drawn`] with `tui` as the `tui` settings.
+fn lost_label_drawn_with(
+    tui: Value,
+    colours: &'static [(usize, [u8; 3])],
+    late: &str,
+    wanted: Color,
+) {
     let package = Package::new();
-    without_introduction(&package);
+    configured(&package, tui);
     let working = "printf '\\033]7501;state=working\\033\\\\'";
     kept(&package, "alive", working, ":");
     let lost = kept(&package, "lost", ":", ":");
@@ -374,6 +389,18 @@ fn chr_09_an_unreadable_bright_black_label_takes_the_default_foreground() {
     lost_label_drawn(UNREADABLE_HOST, "", Color::Default);
     lost_label_drawn(READABLE_HOST, "", gray);
     lost_label_drawn(&[], UNREADABLE, gray);
+}
+
+/// CHR-09 and TRM-07 (Monitor, #1469): with animations off and the drawer
+/// tint set to a colour the monitor still asks for the host's colours, so
+/// an unreadable bright black label takes the default foreground and a
+/// readable one stays bright black.
+#[test]
+fn chr_09_the_check_runs_with_animations_and_the_tint_off() {
+    let still = || json!({"animations": false, "theme": {"drawer": {"background": "red"}}});
+    let gray = Color::Ansi(AnsiColor::BrightBlack);
+    lost_label_drawn_with(still(), UNREADABLE_HOST, "", Color::Default);
+    lost_label_drawn_with(still(), READABLE_HOST, "", gray);
 }
 
 /// CHR-10 (Monitor, `NO_COLOR`, #848): set and not empty, no cell has a

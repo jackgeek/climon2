@@ -3,6 +3,7 @@
 //! for a palette index, OSC 10 for the default foreground and OSC 11 for
 //! the default background. Pure: the input router hands each reply over,
 //! whenever it arrives. A colour no reply gave stays unknown.
+use crate::mix::{contrast, mix};
 
 /// A colour as 8-bit red, green and blue.
 pub(crate) type Rgb = [u8; 3];
@@ -70,11 +71,7 @@ impl Palette {
     /// either is unknown.
     pub(crate) fn tint(&self) -> Option<Rgb> {
         let (foreground, background) = self.foreground.zip(self.background)?;
-        let blend = |at: usize| {
-            let (to, from) = (f64::from(foreground[at]), f64::from(background[at]));
-            (from + (to - from) * TINT).round() as u8
-        };
-        Some([blend(0), blend(1), blend(2)])
+        Some(mix(background, foreground, TINT))
     }
 }
 
@@ -85,11 +82,7 @@ impl Palette {
     /// fade is one step.
     pub(crate) fn faded(&self, colour: ratatui::style::Color, share: f64) -> Option<Rgb> {
         let (from, to) = self.rgb(colour, Ground::Fore).zip(self.background)?;
-        let blend = |at: usize| {
-            let (to, from) = (f64::from(to[at]), f64::from(from[at]));
-            (from + (to - from) * share).round() as u8
-        };
-        Some([blend(0), blend(1), blend(2)])
+        Some(mix(from, to, share))
     }
 
     /// Whether both default colours are known, so any cell drawn in them or
@@ -176,28 +169,6 @@ fn channel(hex: &str) -> Option<u8> {
     let value = u32::from_str_radix(hex, 16).ok().filter(|_| digits)?;
     let most = (1u32 << (4 * hex.len())) - 1;
     u8::try_from((value * 255 + most / 2) / most).ok()
-}
-
-/// WCAG's contrast ratio of two colours: the lighter's relative luminance
-/// plus 0.05 over the darker's plus 0.05.
-fn contrast(one: Rgb, other: Rgb) -> f64 {
-    let (one, other) = (luminance(one), luminance(other));
-    (one.max(other) + 0.05) / (one.min(other) + 0.05)
-}
-
-/// WCAG's relative luminance of an sRGB colour.
-fn luminance(rgb: Rgb) -> f64 {
-    // A channel of 10 is 0.0392 and one of 11 is 0.0431, either side of
-    // WCAG's 0.04045.
-    let linear = |channel: u8| {
-        let scaled = f64::from(channel) / 255.0;
-        if channel <= 10 {
-            scaled / 12.92
-        } else {
-            ((scaled + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
 }
 
 #[cfg(test)]
@@ -304,27 +275,5 @@ mod tests {
         let mut light = Palette::default();
         light.keep(reply(Slot::Foreground, [0, 0, 0]));
         assert_eq!(light.tint(), None, "no background");
-    }
-
-    /// WCAG's ratio: 21 for black on white, 1 for a colour on itself, and
-    /// the threshold between #767676 (4.54) and #777777 (4.48) on white.
-    #[test]
-    fn the_contrast_ratio_is_wcags() {
-        let ratio = |one, other| (contrast(one, other) * 100.0).round() / 100.0;
-        assert_eq!(ratio([0, 0, 0], [0xff; 3]), 21.0);
-        assert_eq!(ratio([0xff; 3], [0, 0, 0]), 21.0);
-        assert_eq!(ratio([0x12, 0x34, 0x56], [0x12, 0x34, 0x56]), 1.0);
-        assert_eq!(ratio([0x76; 3], [0xff; 3]), 4.54);
-        assert_eq!(ratio([0x77; 3], [0xff; 3]), 4.48);
-        assert_eq!(ratio([0xff, 0, 0], [0xff; 3]), 4.0);
-        assert_eq!(ratio([0, 0xff, 0], [0, 0, 0]), 15.3);
-        assert_eq!(ratio([0, 0, 0xff], [0, 0, 0]), 2.44);
-        assert_eq!(ratio([0x0a; 3], [0, 0, 0]), 1.06);
-        let near = |rgb, expected: f64| (luminance(rgb) - expected).abs() < 1e-12;
-        assert!(near([10; 3], 10.0 / 255.0 / 12.92));
-        assert!(near(
-            [11; 3],
-            ((11.0 / 255.0 + 0.055) / 1.055_f64).powf(2.4)
-        ));
     }
 }

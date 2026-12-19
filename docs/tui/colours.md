@@ -62,11 +62,12 @@ effects. See the
 Acceptance scenario TRM-02 allows these queries; the host is never queried
 on a session's behalf, and no session byte causes a query.
 
-The TUI does not query colours when nothing needs RGB values: in
-[monochrome](#monochrome), or with animations off (`tui.animations` false) and
-`theme.drawer.background` set to a colour rather than `"auto"`. The
+The TUI does not query colours in [monochrome](#monochrome), where nothing
+needs RGB values. Otherwise it always queries, with animations off too: the
+bright black contrast check needs the values at rest, and the
 [drawer tint](#the-drawer-tint) needs them whenever chrome may be turned off,
-which can happen at any time.
+which can happen at any time. (Until #1455 it also skipped the queries with
+animations off and `theme.drawer.background` set to a colour.)
 
 ## The drawer tint
 
@@ -181,7 +182,7 @@ it colour.
 
 ```toml
 [tui]
-animations = true   # false: nothing moves, and the terminal is not queried
+animations = true   # false: nothing moves
 color = "auto"      # "auto" | "never"
 
 [tui.theme.status]
