@@ -23,13 +23,22 @@ httparse = "1.10"
 # Writes the state file.
 serde_json.workspace = true
 
+# The build script checks the pinned Bun's SHA-256 before it runs it
+# (ADR 0021). Build dependencies are held to ADR 0024's list too.
+[build-dependencies]
+sha2 = { version = "=0.11.2", default-features = false }
+
 [dev-dependencies]
+# The tests of the page's build include the build script's own modules.
+sha2 = { version = "=0.11.2", default-features = false }
 tempfile = "3.27.0"
 
 # The Web layer's harness, which starts the executable in a test home.
 [target.'cfg(unix)'.dev-dependencies]
 climon2-test-term = { path = "../climon2-test-term" }
-nix = { version = "0.31", features = ["signal"] }
+# Signals for the program's tests, and small socket buffers for the test of
+# an answer that a visitor does not read.
+nix = { version = "0.31", features = ["signal", "socket"] }
 
 [lints]
 workspace = true

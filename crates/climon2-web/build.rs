@@ -1,0 +1,54 @@
+//! Builds the web monitor's page and compiles it in (ADR 0021): the pinned
+//! Bun (`build/bun.rs`) builds the page of the `page` folder
+//! (`build/page.rs`), and the table of its files is written for
+//! `src/page.rs` to include. No built file is in the repository, so
+//! building `climon2-web` needs Bun: this fetches the pinned one, or uses
+//! the one `CLIMON2_BUN` names if it is the pinned one.
+//!
+//! On Windows the web monitor serves nothing yet (#1433), and no page is
+//! built for it.
+#[path = "build/bun.rs"]
+mod bun;
+#[path = "build/page.rs"]
+mod page;
+
+use std::{env, fs, io, path::PathBuf, process::ExitCode};
+
+const BUN_PIN: &str = "../../pins/bun.txt";
+const XTERM_PIN: &str = "../../pins/xterm.txt";
+
+fn main() -> ExitCode {
+    for input in ["build.rs", "build", BUN_PIN, XTERM_PIN] {
+        println!("cargo::rerun-if-changed={input}");
+    }
+    for source in page::SOURCES {
+        println!("cargo::rerun-if-changed=page/{source}");
+    }
+    for variable in [bun::NAMED_VARIABLE, bun::CACHE_VARIABLE] {
+        println!("cargo::rerun-if-env-changed={variable}");
+    }
+    if env::var_os("CARGO_CFG_UNIX").is_none() {
+        return ExitCode::SUCCESS;
+    }
+    match built() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("climon2-web: the page could not be built: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn built() -> io::Result<()> {
+    let variable = |name: &str| env::var_os(name).map(PathBuf::from);
+    let (Some(out), Some(manifest)) = (variable("OUT_DIR"), variable("CARGO_MANIFEST_DIR")) else {
+        return Err(io::Error::other(
+            "Cargo set no OUT_DIR or CARGO_MANIFEST_DIR",
+        ));
+    };
+    let pin = fs::read_to_string(manifest.join(BUN_PIN))?;
+    let bun = bun::pinned(&pin, |name| env::var_os(name), &out.join("bun"))?;
+    let pins = manifest.join(XTERM_PIN);
+    let built = page::build(&bun, &manifest.join("page"), &pins, &out.join("page"))?;
+    fs::write(out.join("page.rs"), page::table(&built, &out)?)
+}

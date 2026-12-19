@@ -1,0 +1,7 @@
+# The page's packages (ADR 0021). A version is written exactly, the lockfile
+# decides what is installed, and no package's script runs. The build of
+# climon2-web passes the same rules on its command line.
+[install]
+exact = true
+frozenLockfile = true
+ignoreScripts = true
