@@ -561,12 +561,19 @@ impl Still {
     /// What names the clock to a monitor: nothing against a release
     /// archive, which has no hook to read it.
     fn hook(&self) -> Vec<(&str, &str)> {
+        if archive() {
+            return Vec::new();
+        }
         named("CLIMON2_MONITOR_LINK_CLOCK", self.hub.as_ref())
     }
 
     /// A relay, in a home of its own, whose clock stands still with the
-    /// monitors', each time it starts.
+    /// monitors', each time it starts: against a release archive, one on
+    /// real time.
     fn relay(&self) -> RelayHome {
+        if archive() {
+            return RelayHome::start();
+        }
         RelayHome::start_with(&named("CLIMON2_RELAY_CLOCK", self.relay.as_ref()))
     }
 }
