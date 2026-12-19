@@ -21,12 +21,14 @@ pub(crate) fn mix(from: Rgb, to: Rgb, share: f64) -> Rgb {
     expect(dead_code, reason = "drawn first by the collapsed drawer (#1455)")
 )]
 pub(crate) fn ink(background: Rgb) -> Rgb {
-    const BLACK: Rgb = [0, 0, 0];
-    const WHITE: Rgb = [0xff, 0xff, 0xff];
+    let (black, white): (Rgb, Rgb) = ([0; 3], [0xff; 3]);
     let reads = |ink: &Rgb| contrast(*ink, background);
     let better = |one: &Rgb, other: &Rgb| reads(one).total_cmp(&reads(other));
-    // `max_by` keeps the last of equals: black.
-    [WHITE, BLACK].into_iter().max_by(better).unwrap_or(BLACK)
+    // `max_by` keeps the last of equals: black. It always finds one.
+    [white, black]
+        .into_iter()
+        .max_by(better)
+        .unwrap_or_default()
 }
 
 /// WCAG's contrast ratio of two colours: the lighter's relative luminance
