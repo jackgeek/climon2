@@ -102,16 +102,33 @@ struct Session<'a, C> {
     copies: wire::Copies,
 }
 
+/// The turn clock and its first reading, which opens the session's initial
+/// attach window.
+pub(crate) struct Opening {
+    clock: Box<dyn Clock>,
+    moment: Now,
+}
+
+impl Opening {
+    /// Read before the daemon reports itself ready, so the attach window is
+    /// open by the time a CLI can attach, and a clock moved once the CLI has
+    /// heard of the session moves it (#1577).
+    pub(crate) fn now() -> Self {
+        let mut clock = status::daemon_clock();
+        let moment = clock.now();
+        Self { clock, moment }
+    }
+}
+
 pub(crate) fn serve(
     options: &Options,
     listener: &SocketListener,
     pty: &mut Pty,
     signals: &Signals,
+    Opening { clock, moment }: Opening,
     cleanup: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
     let vt = session_vt(options)?;
-    let mut clock = status::daemon_clock();
-    let moment = clock.now();
     let status = Detector::new(&moment, sample(&vt), status::first_episode(), SystemRandom);
     let result = Session {
         options,
