@@ -1,5 +1,8 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "../../climon2-test-term/src/fixture.rs"]
+mod fixture;
+
 use climon2_platform::presentation;
 use std::{
     fs::File,
@@ -38,12 +41,7 @@ fn owned_presentation_fixture() {
 fn fixture(mode: &str, configure: impl FnOnce(&mut Command)) -> String {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args([
-            "--ignored",
-            "--exact",
-            "owned_presentation_fixture",
-            "--nocapture",
-        ])
+        .args(fixture::fixture_args("owned_presentation_fixture"))
         .env(FIXTURE, mode)
         .stdout(Stdio::null())
         .stderr(Stdio::piped());

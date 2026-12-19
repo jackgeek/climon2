@@ -1173,7 +1173,7 @@ fn the_tests_start_exec_outside_the_session_they_run_in() {
     const MARKER: &str = "CLIMON2_TEST_IN_A_SESSION";
     if std::env::var_os(MARKER).is_none() {
         let finished = Outside::new(std::env::current_exe().unwrap())
-            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .args(climon2_test_term::fixture_args(NAME))
             .env(MARKER, "1")
             .env("CLIMON2_SESSION_ID", "outer")
             .env("CLIMON2_SESSION_DEPTH", "1")
@@ -1340,7 +1340,9 @@ fn console_size(pid: u32) -> String {
     use std::os::windows::process::CommandExt;
     // CREATE_NO_WINDOW: the probe leaves its own console for `pid`'s.
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "climon2_console_size_probe", "--nocapture"])
+        .args(climon2_test_term::fixture_args(
+            "climon2_console_size_probe",
+        ))
         .env(CONSOLE_OF, pid.to_string())
         .creation_flags(0x0800_0000)
         .output()

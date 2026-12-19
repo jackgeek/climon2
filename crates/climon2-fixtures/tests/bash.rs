@@ -80,11 +80,9 @@ fn linux_system_bash_is_a_qualified_interactive_profile() {
 
 fn select_profile(ci: bool, path: &Path) -> Output {
     let mut command = Command::new(env::current_exe().unwrap());
-    command.args([
-        "--exact",
+    command.args(climon2_test_term::fixture_args(
         "controlled_bash_ignores_startup_files_and_runs_the_fixture",
-        "--nocapture",
-    ]);
+    ));
     command.env("CLIMON2_TEST_BASH", path);
     command.env_remove("CI");
     if ci {
