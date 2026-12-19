@@ -17,6 +17,7 @@ pub mod dialog;
 pub mod drawer;
 #[cfg(unix)]
 mod exit;
+mod fixture;
 pub mod give_up;
 #[cfg(unix)]
 mod hello;
@@ -46,6 +47,7 @@ mod windows;
 pub use cell::{AnsiColor, Cell, Color, Cursor, CursorShape, Rendition, Underline, Width};
 #[cfg(unix)]
 pub use exit::{ChildProcess, exit_within};
+pub use fixture::fixture_args;
 #[cfg(unix)]
 pub use hello::hello_peer;
 pub use input::{Mouse, MouseButton};

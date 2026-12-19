@@ -562,11 +562,9 @@ fn every_outcome_is_structured_and_no_pass_prints() {
     let directory = tempfile::tempdir().unwrap();
     let [stdout, stderr] = ["stdout", "stderr"].map(|name| directory.path().join(name));
     let child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
+        .args(climon2_test_term::fixture_args(
             "every_outcome_is_structured_and_no_pass_prints",
-            "--nocapture",
-        ])
+        ))
         .env(CHILD, "1")
         .stdout(fs::File::create(&stdout).unwrap())
         .stderr(fs::File::create(&stderr).unwrap())

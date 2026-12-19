@@ -1,3 +1,6 @@
+#[path = "../../climon2-test-term/src/fixture.rs"]
+mod fixture;
+
 use climon2_core::SessionId;
 use climon2_platform::logging::{
     LogFile, Role, client_log_name, library_log, library_log_name, prune, timestamp,
@@ -362,11 +365,9 @@ fn a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends() {
     }
     let home = tempfile::tempdir().unwrap();
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
+        .args(fixture::fixture_args(
             "a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends",
-            "--nocapture",
-        ])
+        ))
         .env(CHILD, home.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -441,11 +442,9 @@ fn daemon_stderr_and_panics_are_captured() {
     }
     let home = tempfile::tempdir().unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
+        .args(fixture::fixture_args(
             "daemon_stderr_and_panics_are_captured",
-            "--nocapture",
-        ])
+        ))
         .env(CHILD, home.path())
         .output()
         .unwrap();

@@ -34,7 +34,7 @@ fn with_local_app_data(test: &str, root: impl FnOnce(&Path) -> OsString, body: i
     }
     let folder = climon2_test_term::local_app_data();
     let output = Command::new(std::env::current_exe().unwrap())
-        .args([test, "--exact", "--nocapture"])
+        .args(climon2_test_term::fixture_args(test))
         .env(CHILD, "1")
         .env("LOCALAPPDATA", root(folder.path()))
         .output()
