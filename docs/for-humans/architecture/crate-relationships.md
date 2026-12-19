@@ -358,7 +358,8 @@ consumes what that source consumes, `core` and `platform`, and not
 `climon2-client` itself. Its daemon binary runs the `climon2-daemon` library
 behind a thin main with that version compiled in, and its installer binary,
 on Unix only, runs the `climon2-install` library behind a thin main that
-installs the release beside it as that version (#1580). `climon2-e2e` and `xtask`
+installs the release beside it as that version, or as the version its
+`--as` option names (#1580, #1594). `climon2-e2e` and `xtask`
 consume the package as dev-dependencies only so that Cargo builds its
 `cdylib`; no code links it. Their tests find both artifacts through
 `climon2-fixtures`' `second_release` module, a dev-dependency of each. The

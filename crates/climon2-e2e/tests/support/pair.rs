@@ -550,6 +550,19 @@ pub fn command_line(pid: i32) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
+/// Whether process `pid` runs a command line that ends with `end`. Once
+/// the process has ended, as a relay does whose upgrade restart could not
+/// run the new version, the test fails at once, not at the give-up of the
+/// wait that asks (#1594).
+pub fn runs(pid: i32, end: &str) -> bool {
+    let line = command_line(pid);
+    assert!(
+        !line.is_empty() && !line.ends_with("<defunct>"),
+        "process {pid} ended before it ran {end:?}"
+    );
+    line.ends_with(end)
+}
+
 /// Waits until a relay shows the address it listens on, and gives it.
 fn listening(terminal: &mut Terminal) -> SocketAddr {
     terminal

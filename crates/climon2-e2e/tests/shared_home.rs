@@ -44,11 +44,12 @@ use std::{
 };
 use support::{
     Package, TIMEOUT,
+    forker::Forker,
     library::{archive, install_second_release},
     pair::{
-        RelayHome, command_line, fingerprint, framed_monitor, framed_monitor_in,
-        framed_monitor_with, hub_monitor_in, hub_size, leave, links_file, lists, pair, piped,
-        rename, rows, says, times,
+        RelayHome, fingerprint, framed_monitor, framed_monitor_in, framed_monitor_with,
+        hub_monitor_in, hub_size, leave, links_file, lists, pair, piped, rename, rows, runs, says,
+        times,
     },
     remote::{
         enter, finish, logged, past_restoration, received_by, sessions_until, shows, watched,
@@ -510,16 +511,20 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
     let paired = record(&hub)["public_key"].clone();
     let pid = relay.pid();
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     says(&hub, "monitor", &why("relay restarting for an upgrade"), 2);
     // The relay's process runs the new version's relay, and each monitor
     // links with it.
     let new = format!("/{SECOND}/climon2-relay --listen 127.0.0.1:0");
     let deadline = Instant::now() + TIMEOUT;
-    while !command_line(pid).ends_with(&new) {
+    while !runs(pid, &new) {
         assert!(Instant::now() < deadline, "no relay of the new version");
         thread::sleep(Duration::from_millis(50));
     }
+    forker.stop();
     says(&relay.package, "relay", "relay link up", 5);
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
