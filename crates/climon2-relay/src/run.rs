@@ -1,6 +1,5 @@
 //! The relay's run on every platform: its start, its screen and how it
-//! stops. How it restarts for an upgrade is each platform's (`unix.rs`,
-//! `windows.rs`).
+//! stops, or restarts for an upgrade (`upgrade.rs`).
 use crate::{
     Error, authority,
     dashboard::{self, Act, Change, Context, Invite, Over},
@@ -8,7 +7,7 @@ use crate::{
     host::{Ending, Event, Host},
     keys::{self, Key},
     links, screen, start,
-    upgrade::{Restart, Upgrade},
+    upgrade::{self, Restart, Upgrade},
 };
 use climon2_core::{
     cli::{Usage, UsageError},
@@ -90,7 +89,10 @@ fn serve(startup: start::Startup, capped: &dyn Fn() -> bool) -> io::Result<Endin
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
         over: Over::Nothing,
-        upgrade: Upgrade::watching(crate::native::watched(serving.executables.as_ref())),
+        upgrade: Upgrade::watching(
+            crate::native::watched(serving.executables.as_ref()),
+            upgrade::WAIT,
+        ),
         log: Log::new(capped),
     };
     let mut shown = relay.view();
@@ -118,7 +120,7 @@ fn ended(
 ) -> io::Result<Ending> {
     match outcome {
         Outcome::Ended(ending) => Ok(ending),
-        Outcome::Restart(restart) => crate::native::restarted(serving, release, restart),
+        Outcome::Restart(restart) => upgrade::restarted(serving, release, restart),
     }
 }
 
@@ -216,7 +218,7 @@ impl Relay<'_> {
             remembered: self.links.remembered(),
             over: self.over.clone(),
             wall: clock::wall().as_secs(),
-            upgrade: self.upgrade.shown(),
+            upgrade: self.upgrade.coming(),
             firewall: self
                 .addresses
                 .iter()
@@ -412,7 +414,7 @@ mod tests {
             desk: Desk::new(Invitations::new(introduction)),
             links,
             over: Over::Nothing,
-            upgrade: Upgrade::watching(None),
+            upgrade: Upgrade::watching(None, upgrade::WAIT),
             log: Log::new(&|| false),
         }
     }
@@ -539,7 +541,7 @@ mod tests {
         let (_folder, home) = installed("1.0.0");
         let links = Asked::default();
         let mut relay = Relay {
-            upgrade: Upgrade::watching(Some(&home)),
+            upgrade: Upgrade::watching(Some(&home), upgrade::WAIT),
             ..relay(&links)
         };
         assert_eq!(relay.due(), None);

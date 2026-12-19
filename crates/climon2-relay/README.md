@@ -268,7 +268,8 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   a link ended; its connection's thread waits until every stream's client
   is cleaned up and joined.
 - **Upgrade restart** (#509; resolution #194, items 15-19). The relay
-  reads its installation's `current` every half second (`upgrade.rs`). Once
+  reads its installation's `current` every half second
+  (`climon2_platform::upgrade`, shared with the web monitor). Once
   it names a version other than the one current at the start, the relay
   restarts into it at once, even with a hub monitor linked. While an
   invitation is live it waits until none is, at most 5 minutes from when it
