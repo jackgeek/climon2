@@ -3,7 +3,12 @@
 //! on one connection, so no visitor holds up another or the stop.
 use crate::visitors::{MOST, Visitors};
 use climon2_platform::waiting::{self, Interest, Watch};
-use std::{io, net::TcpListener, os::fd::AsFd, time::Duration};
+use std::{
+    io,
+    net::{TcpListener, TcpStream},
+    os::fd::AsFd,
+    time::Duration,
+};
 
 /// How long one wait for a connection or for bytes lasts before the stop
 /// is checked again.
@@ -31,7 +36,7 @@ fn turn(listeners: &[TcpListener], visitors: &mut Visitors) -> io::Result<()> {
     let (accepting, visiting) = ready.split_at(listeners.len());
     visitors.attend(visiting);
     for (listener, _) in listeners.iter().zip(accepting).filter(|(_, ready)| **ready) {
-        admit(listener, visitors);
+        admit(|| waiting_on(listener), visitors);
     }
     Ok(())
 }
@@ -51,18 +56,23 @@ fn ready(listeners: &[TcpListener], visitors: &Visitors) -> io::Result<Vec<bool>
     }
 }
 
-/// Admits the connections waiting on `listener`, which never waits for
-/// one: at most as many in a turn as are held at once, so connections
-/// that keep coming cannot keep the web monitor from its visitors or from
-/// its stop. A failed accept ends the turn's admissions on this listener:
-/// the next turn tries again.
-fn admit(listener: &TcpListener, visitors: &mut Visitors) {
+/// Admits the connections that `waiting` gives until it has none: at most
+/// as many in a turn as are held at once, so connections that keep coming
+/// cannot keep the web monitor from its visitors or from its stop. The
+/// next turn admits the rest.
+fn admit(mut waiting: impl FnMut() -> Option<TcpStream>, visitors: &mut Visitors) {
     for _ in 0..MOST {
-        let Ok((stream, _)) = listener.accept() else {
+        let Some(stream) = waiting() else {
             return;
         };
         visitors.admit(stream);
     }
+}
+
+/// A connection that waits on `listener`, which never waits for one. A
+/// failed accept is none: the next turn tries again.
+fn waiting_on(listener: &TcpListener) -> Option<TcpStream> {
+    listener.accept().ok().map(|(stream, _)| stream)
 }
 
 #[cfg(test)]
@@ -73,7 +83,7 @@ mod tests {
     use climon2_test_term::give_up;
     use std::{
         io::{Read, Write},
-        net::{SocketAddr, TcpStream},
+        net::SocketAddr,
         sync::atomic::{AtomicU32, Ordering},
         thread,
     };
@@ -269,6 +279,31 @@ mod tests {
         });
         assert_eq!(visitors.len(), MOST);
         assert!(open(&waiting[6]), "more were displaced than came");
+    }
+
+    /// A turn's admissions from one listener end at 64, with more waiting,
+    /// and sooner when no more wait.
+    #[test]
+    fn a_turns_admissions_end_at_64() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let connected = || {
+            let client = TcpStream::connect(address).unwrap();
+            (client, listener.accept().unwrap().0)
+        };
+        let (_clients, mut waiting): (Vec<_>, Vec<_>) = (0..70).map(|_| connected()).unzip();
+        let mut visitors = Visitors::default();
+        admit(|| waiting.pop(), &mut visitors);
+        assert_eq!((waiting.len(), visitors.len()), (6, 64));
+        let mut asked = 0;
+        admit(
+            || {
+                asked += 1;
+                None
+            },
+            &mut visitors,
+        );
+        assert_eq!((asked, visitors.len()), (1, 64));
     }
 
     /// The stop is checked before anything else, and a stopped web monitor

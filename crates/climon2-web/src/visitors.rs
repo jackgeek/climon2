@@ -89,9 +89,7 @@ impl Visitor {
     /// is whole. False when the connection is over.
     fn attend(&mut self) -> bool {
         let mut buffer = [u8::default(); READ_BYTES];
-        let mut reads = (0..TURN_READS).map(|_| self.read(&mut buffer));
-        // After a turn's worth, the rest waits for the next turn.
-        reads.find(|step| *step != Step::More) != Some(Step::Over)
+        turn(|| self.read(&mut buffer))
     }
 
     /// Reads once, without waiting, and takes what was read.
@@ -135,6 +133,14 @@ impl Visitor {
             Err(_) => Step::Over,
         }
     }
+}
+
+/// One visitor's turn: takes a `step` at a time until one is not
+/// [`Step::More`], and [`TURN_READS`] of them at most. What is left after
+/// that waits for the next turn. False when the connection is over.
+fn turn(mut step: impl FnMut() -> Step) -> bool {
+    let mut steps = (0..TURN_READS).map(|_| step());
+    steps.find(|step| *step != Step::More) != Some(Step::Over)
 }
 
 /// What a read that failed with `error` came to: a wait only when the
@@ -305,12 +311,34 @@ mod tests {
             visitor.stream.peek(&mut [0]).ok()
         };
         give_up::wait_for("the request", || arrived(&visitors));
+        // Only a visitor said to have something to read is read.
+        visitors.attend(&[]);
+        visitors.attend(&[false]);
+        assert!(!visitors.0.front().unwrap().answered);
         visitors.attend(&[true]);
         // Answered, and still there with more to discard.
         assert_eq!(visitors.len(), 1);
         assert!(visitors.0.front().unwrap().answered);
         let more = give_up::wait_for("more to discard", || arrived(&visitors));
         assert_eq!(more, 1);
+    }
+
+    /// A turn is 16 reads at most. It ends sooner at the first read that
+    /// finds nothing more, or that finds the connection over.
+    #[test]
+    fn a_turn_is_at_most_16_reads() {
+        let mut reads = 0;
+        let stays = turn(|| {
+            reads += 1;
+            Step::More
+        });
+        assert!(stays);
+        assert_eq!(reads, 16);
+        for (last, stays) in [(Step::Wait, true), (Step::Over, false)] {
+            let mut steps = [Step::More, Step::More, last, Step::More].into_iter();
+            assert_eq!(turn(|| steps.next().unwrap()), stays, "{last:?}");
+            assert_eq!(steps.len(), 1, "{last:?}");
+        }
     }
 
     /// Only a read that found nothing yet leaves a connection open.
