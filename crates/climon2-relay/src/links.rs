@@ -2134,10 +2134,13 @@ mod tests {
 
         /// Waits until the relay's screen would show `state`.
         fn shows(&self, wanted: impl Fn(&State) -> bool) -> crate::authority::Shown {
-            wait_for("the relay's screen to show the state the test wants", || {
-                let shown = self.links.shown();
-                wanted(&shown.state).then_some(shown)
-            })
+            wait_for(
+                "the relay's screen to show the state the test wants",
+                || {
+                    let shown = self.links.shown();
+                    wanted(&shown.state).then_some(shown)
+                },
+            )
         }
     }
 
@@ -3242,7 +3245,10 @@ mod tests {
         );
         wait_for("the event line that the pairing is deleted", || {
             let events = relay.links.shown().events;
-            events.iter().any(|event| event.ends_with(&line)).then_some(())
+            events
+                .iter()
+                .any(|event| event.ends_with(&line))
+                .then_some(())
         });
         let [kept] = relay.remembered().try_into().unwrap();
         assert_eq!(kept.public_key.as_bytes(), other.public().as_bytes());
