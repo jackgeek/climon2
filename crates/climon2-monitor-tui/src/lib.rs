@@ -362,7 +362,9 @@ impl Device {
             library::Event::Attention(_)
             | library::Event::Bell
             | library::Event::Clipboard(_)
-            | library::Event::Annotations(..) => {}
+            | library::Event::Annotations(..)
+            | library::Event::Presentation(..)
+            | library::Event::Superseded(_) => {}
         }
     }
 }

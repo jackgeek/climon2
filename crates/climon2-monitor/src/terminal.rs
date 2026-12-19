@@ -14,9 +14,13 @@ use climon2_vt::{Geometry, Limits, Model, Parser, Rejected, view::View};
 mod acquiring;
 mod answers;
 mod held;
+mod presenting;
 mod report;
 use acquiring::Acquiring;
 use held::{Held, Phase, Readiness};
+pub(crate) use presenting::Live;
+use presenting::Presenting;
+pub use presenting::{Restoration, Unrestored};
 use report::Report;
 
 /// Why the daemon revoked this monitor's control.
@@ -130,6 +134,9 @@ pub(crate) struct Terminal {
     /// Another client took the control this monitor last held on this
     /// connection: it was revoked, and not granted again since (#400).
     taken: bool,
+    /// A consumer's copy of the model, made from a restoration it asked
+    /// for, and what that copy is to hear next (#1317).
+    presenting: Presenting,
 }
 
 impl Terminal {
@@ -152,6 +159,7 @@ impl Terminal {
             rejection: None,
             dropped: false,
             taken: false,
+            presenting: Presenting::default(),
         }
     }
 
@@ -241,15 +249,24 @@ impl Terminal {
             held.phase = Phase::Stale;
         }
         if held.phase != Phase::Stale {
+            // Only a staged restoration takes bytes the current model does
+            // not.
+            let current = held.phase != Phase::Restoring;
             let fed = model.feed(parser, bytes);
+            if current {
+                self.presenting.fed(bytes, fed.is_ok());
+            }
             self.rejected(fed);
         }
     }
 
+    /// The staged restoration replaces the model whole: a consumer's copy
+    /// of the model it replaced is superseded.
     fn complete(&mut self) -> Option<Request> {
         let held = self.held.as_mut().filter(|_| self.finished.is_none())?;
         let model = self.model.as_mut()?;
-        (held.phase == Phase::Restoring && model.apply()).then(|| {
+        let applied = held.phase == Phase::Restoring && model.apply();
+        applied.then(|| {
             held.phase = Phase::Applied {
                 ready: Readiness::Submitted,
                 painted: false,
@@ -257,6 +274,7 @@ impl Terminal {
             held.live = true;
             self.cached = true;
             self.error = None;
+            self.presenting.superseded();
             Request::Ready(held.authority)
         })
     }

@@ -75,7 +75,7 @@ pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
 pub use shutdown::{Verdict, now as shutdown_now};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
 pub use state::SessionState;
-pub use terminal::{Authority, Control};
+pub use terminal::{Authority, Control, Restoration, Unrestored};
 
 /// What a piece of the monitor writes to its log, for its tests (#515): the
 /// records a closure makes on this thread, at every level, as the monitor's

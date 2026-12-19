@@ -431,6 +431,22 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   frame shows the restoration again. The control label ignores visibility
   (owner decision, 2026-11-14): `Controlling` once the restoration is applied
   and Ready accepted, even while the canvas is covered.
+- **A restoration on demand** (`terminal/presenting.rs`,
+  `monitor/presenting.rs`, #1317, ADR 0012): `Monitor::restoration(id,
+  budget)` serializes a restoration of the terminal content a session's
+  canvas shows (the live model, the view frozen at the command's end, or
+  the history kept once it is not connected), at the model's columns and
+  rows and within the budget (`Unrestored::TooLarge` when the screen alone
+  does not fit; `older_omitted` when history was left out). From then on
+  each Display the current model takes comes as `Event::Presentation`, in
+  order with every other event, so a fresh terminal fed the restoration
+  and then these bytes holds what the model holds. Bytes a staged
+  restoration takes never come. When the model changes other than by
+  taking bytes (a restoration from the daemon is applied, or output is
+  refused part-way) `Event::Superseded` comes once and the bytes stop until
+  a consumer asks again. Shortening history for memory relief does not
+  supersede: a copy may keep older history than the model. Nothing is kept
+  once delivered, and with no restoration asked for no event comes.
 - **Canvas.** The selected session's active screen is painted directly below
   the top row at the model's geometry, clipped to the host, with blank
   margins: each cell's character and combining marks, a wide character over

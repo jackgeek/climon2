@@ -927,3 +927,5 @@ fn ann_06_a_lost_connection_answers_the_saves_it_leaves() {
 
 #[path = "streams/copies.rs"]
 mod copies;
+#[path = "streams/presenting.rs"]
+mod presenting;
