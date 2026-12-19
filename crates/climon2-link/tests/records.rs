@@ -10,6 +10,7 @@ use climon2_link::{
     Advertisement, Ended, Hello, HubClose, HubEnd, Input, Link, MonitorInstance, Output, Refused,
     RelayClose, RelayEnd, RelayStream, Time,
 };
+use std::collections::BTreeSet;
 use std::time::Duration;
 use wire::{SECOND, StandIn, hub_end, hub_key, relay_end, relay_key, step};
 
@@ -614,14 +615,25 @@ fn a_failed_end_does_nothing_more() {
     assert_eq!(relay.link(), &Link::Ended(Ended::Failed));
 }
 
-/// REV-04: capability tokens travel only in Hello. Link revision 1 sends
-/// none, and each end ignores tokens it does not know: a Hello that lists
-/// them establishes the link as one that lists none.
+/// REV-04: capability tokens travel only in Hello. Each end learns the
+/// tokens the other lists, and ignores those it does not list itself: a
+/// Hello that lists only tokens this end does not know establishes a link
+/// with no capability in use.
 #[test]
 fn rev_04_unknown_capability_tokens_are_ignored() {
-    let tokens: [&[u8]; 2] = [b"credit-v9", b"x"];
+    let tokens: [&[u8]; 3] = [b"credit-v9", b"x", b"x"];
+    let learnt: BTreeSet<String> = ["credit-v9".to_owned(), "x".to_owned()].into();
     let hub_hello = hello_body(b"2.4.0", b"atlas", &tokens, 1_048_576);
-    assert!(relay_accepts_hello(&hub_hello));
+    let mut relay = relay_end(relay_key(), &[hub_key().public()]);
+    let mut stand_in = StandIn::dial(&mut relay, [0x11; 32], relay_key().public());
+    let bytes = stand_in.record(&hub_hello);
+    let output = step(&mut relay, SECOND, Input::Bytes(&bytes));
+    assert_eq!(stand_in.open(&output.bytes), [on_control(RELAY_HELLO)]);
+    let Link::Established(peer) = relay.link() else {
+        panic!("linked");
+    };
+    assert_eq!(peer.hello.capabilities(), &learnt, "each token once");
+    assert!(peer.shared.is_empty());
 
     let mut hub = hub_end(hub_key(), relay_key().public());
     let mut stand_in = StandIn::answer(&mut hub, [0x22; 32]);
@@ -632,9 +644,62 @@ fn rev_04_unknown_capability_tokens_are_ignored() {
     let Link::Established(peer) = hub.link() else {
         panic!("linked");
     };
-    let stated = wire::relay_hello().from_monitor(MonitorInstance::from_bytes(wire::INSTANCE));
-    assert_eq!(peer.hello, stated, "the tokens are not kept");
+    assert_eq!(peer.hello.capabilities(), &learnt);
+    assert!(peer.shared.is_empty());
     assert_eq!(stand_in.first.bytes.len(), 2 + 5 + 43 + 16, "no token sent");
+}
+
+/// `count` distinct capability tokens of at least `length` bytes.
+fn tokens(count: usize, length: usize) -> Vec<String> {
+    (0..count).map(|n| format!("{n:0>length$}")).collect()
+}
+
+/// An end lists its capability tokens within the Hello page's limits: at
+/// most 64 tokens of at most 64 bytes, in a Hello record of at most 4,096
+/// bytes. A token listed twice is listed once.
+#[test]
+fn a_hello_lists_capabilities_within_the_published_limits() {
+    let hello = || Hello::new("2", "", 16_384).unwrap();
+    let list = |tokens: &[String]| hello().listing(tokens.iter().map(String::as_str));
+    for fits in [tokens(64, 1), tokens(1, 64), Vec::new()] {
+        let listed = list(&fits).expect("within the limits");
+        assert_eq!(listed.capabilities(), &fits.iter().cloned().collect());
+    }
+    assert_eq!(list(&tokens(65, 2)), None, "65 tokens");
+    assert_eq!(list(&tokens(1, 65)), None, "a long token");
+    let twice = hello().listing(["a", "a", "b"]).unwrap();
+    assert_eq!(twice.capabilities().len(), 2);
+
+    // The record is the tag, 34 bytes of fixed fields and lengths, then 4
+    // bytes and the token for each token: 59 of 64 bytes and one of 46
+    // make 4,096 bytes.
+    let mut most = tokens(59, 64);
+    most.push("y".repeat(46));
+    assert!(list(&most).is_some(), "a record of 4,096 bytes");
+    most.pop();
+    most.push("y".repeat(47));
+    assert_eq!(list(&most), None, "a record of 4,097 bytes");
+}
+
+/// An end sends the tokens it lists in its Hello, each once and in order,
+/// and the end that receives them learns them.
+#[test]
+fn a_hello_sends_the_tokens_it_lists() {
+    let relay_hello = wire::relay_hello()
+        .listing(["zeta-v1", "alpha-v1"])
+        .unwrap();
+    let mut relay = RelayEnd::new(wire::revision_1(), support::pairing::uninvited()).linking(
+        relay_key(),
+        vec![hub_key().public()],
+        relay_hello.clone(),
+    );
+    let mut stand_in = StandIn::dial(&mut relay, [0x11; 32], relay_key().public());
+    let bytes = stand_in.record(&wire::HELLO);
+    let output = step(&mut relay, SECOND, Input::Bytes(&bytes));
+    let listed = hello_body(b"2.5.1", b"forge", &[b"alpha-v1", b"zeta-v1"], 16_384);
+    let zeroed = [&listed[..listed.len() - 16], &[0; 16]].concat();
+    assert_eq!(stand_in.open(&output.bytes), [on_control(&zeroed)]);
+    assert!(matches!(relay.link(), Link::Established(peer) if peer.shared.is_empty()));
 }
 
 /// Each reason reads as the Close page names it, for the screens and logs

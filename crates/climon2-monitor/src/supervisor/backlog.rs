@@ -33,6 +33,7 @@ fn carried(event: &ClientEvent) -> usize {
         | ClientEvent::Termination(Termination::Refused(text) | Termination::Unconfirmed(text)) => {
             text.capacity()
         }
+        ClientEvent::Copy(heard) => heard.bytes(),
         _ => 0,
     }
 }

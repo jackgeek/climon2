@@ -81,10 +81,11 @@ How the commands behave on Windows is in [Commands](commands.md#on-windows).
 
 A program copies text by writing OSC 52, an escape sequence asking the
 terminal to set its clipboard. A session's copies never reach your terminal
-by themselves. In the [monitor](monitor.md#copies), each copy shows a toast,
-and the escape prefix then `c` sends it to your clipboard. `c2 exec` and
-`c2 attach` drop every copy: they have no way to ask you first. A program
-asking to read your clipboard gets nothing.
+by themselves. The session keeps its last copy, up to 1 MiB by default. In
+the [monitor](monitor.md#copies), each copy shows a toast, and `Ctrl+Y`
+fetches it and sends it to your clipboard. `c2 exec` and `c2 attach` drop
+every copy: they have no way to ask you first. A program asking to read
+your clipboard gets nothing.
 
 The monitor writes the copy as OSC 52 too, and cannot tell whether your
 terminal accepted it. These need the feature switched on:
@@ -99,6 +100,33 @@ terminal accepted it. These need the feature switched on:
 Windows Terminal, kitty, WezTerm, Alacritty, foot and Ghostty accept copies
 with their default settings. GNOME Terminal and other VTE-based terminals,
 macOS Terminal and GNU screen do not support OSC 52 at all.
+
+#### Large copies
+
+The monitor always writes a copy as one OSC 52 sequence, and some terminals
+limit how long one may be. None of them tells the monitor. So after a copy
+over about 439 KiB the monitor says
+`Sent to your terminal's clipboard. Check it: some terminals cut or drop a copy this large`.
+Paste it somewhere and look at its end. These limits were read from each
+terminal's source code in December 2026, at the version named:
+
+| Terminal | Largest copy it takes | A larger copy |
+|---|---|---|
+| iTerm2 (3.5.14 to 3.7.9) | About 768 KiB | Is cut short. The shortened text goes on the clipboard, and the rest may show on the screen. |
+| tmux (3.8a), with `set-clipboard on` | About 768 KiB | Is dropped. Raise `input-buffer-size` to take more: `set -g input-buffer-size 2097152` takes a copy of 1 MiB. The option needs tmux 3.6 or later. |
+| xterm (patch 414), built with ReGIS or SIXEL graphics | About 439 KiB | Is ignored. Raise the `maxStringParse` resource to take more. |
+| xterm (patch 414), built without them | About 14 KiB | Is ignored. Raise `maxStringParse`. |
+
+Inside tmux, the outer terminal's limit applies as well, because tmux
+passes the copy on to it. kitty, Ghostty, WezTerm, Alacritty, foot and
+Windows Terminal take a copy of 1 MiB with their default settings. Of
+those, kitty stops at 512 MB and Ghostty at about 6 MiB.
+
+A session's own limit and the monitor's are one setting,
+`monitor.limits.payload.clipboard_kib` (see
+[Copies](monitor.md#copies)). No value of it makes a terminal take more.
+Set at or below your terminal's limit, it makes climon2 refuse a larger
+copy and say so, where the terminal would cut or drop it silently.
 
 ### Windows limitations
 

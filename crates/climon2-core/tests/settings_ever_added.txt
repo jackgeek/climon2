@@ -37,6 +37,7 @@ monitor.limits.memory.history_bytes_total: integer 1 to 9223372036854775807
 monitor.limits.memory.total_bytes: integer 1 to 9223372036854775807
 monitor.limits.payload.assembly_bytes: integer 1 to 9223372036854775807
 monitor.limits.payload.assembly_records: integer 1 to 4294967295
+monitor.limits.payload.clipboard_kib: integer 1 to 65536
 monitor.limits.payload.metadata_record_bytes: integer 1 to 4294967295
 monitor.limits.payload.notification_body_bytes: integer 1 to 4294967295
 monitor.limits.payload.notification_title_bytes: integer 1 to 4294967295

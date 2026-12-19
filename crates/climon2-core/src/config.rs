@@ -15,7 +15,7 @@ use crate::{
     layout::{HomeLayout, RuntimeLayout},
 };
 pub use limits::{
-    Admission, Assembly, Backoff, Cadence, DiscoveryLimits, Fitted, Lanes, Limits,
+    Admission, Assembly, Backoff, Cadence, ClipboardLimit, DiscoveryLimits, Fitted, Lanes, Limits,
     MandatoryAllocation, MemoryLimits, ModelLimits, RelayLimits,
 };
 use serde::{
@@ -135,16 +135,17 @@ fn chosen_directory<'de, D: Deserializer<'de>>(
 }
 
 /// Everything `exec` validates before starting the daemon, and what it
-/// passes on: the client bindings, the daemon's retained history and its
-/// notification assembly limits, and where the session's socket goes. It
-/// checks the `tui` and `web` sections too, so a mistake there shows at the
-/// first command that starts a session.
+/// passes on: the client bindings, the daemon's retained history, its
+/// notification assembly limits and its largest clipboard copy, and where
+/// the session's socket goes. It checks the `tui` and `web` sections too, so
+/// a mistake there shows at the first command that starts a session.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExecConfig {
     pub client: ClientSettings,
     pub scrollback: ScrollbackSettings,
     pub runtime: RuntimeSettings,
     pub assembly: Assembly,
+    pub clipboard: ClipboardLimit,
 }
 
 /// Everything `attach` validates: the client bindings only.
@@ -163,6 +164,7 @@ impl ExecConfig {
             scrollback: file.scrollback,
             runtime: file.runtime,
             assembly: file.monitor.limits.assembly(),
+            clipboard: file.monitor.limits.clipboard(),
         })
     }
 }

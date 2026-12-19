@@ -32,7 +32,7 @@ climon2-daemon --session-id GUID --home CANONICAL_ABSOLUTE_HOME \
   --socket ABSOLUTE_SOCKET --version SEMVER --cli-pid PID \
   --lifetime ordinary|kept --readiness-fd FD --rows ROWS --cols COLS \
   --scrollback-max-rows ROWS --assembly-records COUNT --assembly-bytes BYTES \
-  --assembly-ms MILLISECONDS --cwd ABSOLUTE_CWD \
+  --assembly-ms MILLISECONDS --clipboard-kib KIB --cwd ABSOLUTE_CWD \
   [--log FILTER] -- COMMAND [ARG...]
 ```
 
@@ -43,6 +43,10 @@ notification assembly limits (`payload.assembly_records`,
 `payload.assembly_bytes` and `deadlines.assembly_ms` of `monitor.limits`)
 that `exec` validated, each in its setting's range; they stay fixed for the
 session's lifetime (#98).
+`--clipboard-kib` is the largest clipboard copy the daemon holds, in units of
+1,024 bytes: `payload.clipboard_kib` of `monitor.limits` as `exec` validated
+it, 1 through 65,536. It too is fixed for the session's lifetime (ADR 0023,
+#1273).
 `--lifetime` is the session's startup policy, its
 [lifetime policy](../../GLOSSARY.md#sessions): `ordinary` for `c2 exec`,
 `kept` for `c2 exec --keep` and `c2 exec --detached` (see the leave policy below). Any other
@@ -144,7 +148,7 @@ length outside 1 to 1,048,576 bytes, any other type (refused as soon as its
 type byte arrives), malformed JSON, another protocol or the deadline closes
 the connection without a byte. Hello advertises the frozen tokens and
 `state`, then `daemon-wire-v1`, `monitor-v1`, `title-v1`, `status-v1`,
-`notification-v1`, `progress-v1`, `focus-v1`, `clipboard-v1` and `annotations-v1`, and `daemon_wire_v1` with 1,048,576-byte request and server
+`notification-v1`, `progress-v1`, `focus-v1`, `clipboard-v1`, `annotations-v1` and `yield-v1`, and `daemon_wire_v1` with 1,048,576-byte request and server
 frame limits (`core::hello::advertise_revision1`). Every frame after hello is
 [daemon wire revision 1](../../docs/for-humans/protocol/daemon-client/README.md), the
 only protocol after hello since the version-private one was retired (#104):
@@ -172,12 +176,26 @@ selected (unavailable otherwise), the stored effective status when
 once the daemon knows it (null before). `notification-v1` is selected only
 with `status-v1`: optional without it, it is dropped; required without it,
 the Open is rejected with `unsupported_capability`.
-Each OSC 52 clipboard write in the command's output goes as a
+The daemon holds the last OSC 52 clipboard write in the command's output, in
+memory, for the session's life (ADR 0023, #1273): up to `--clipboard-kib`
+units of 1,024 bytes, each held write replacing the one before it and taking
+the next copy number. It tells every connection that selected `clipboard-v1`,
+whatever its control, with a
 [Clipboard](../../docs/for-humans/protocol/daemon-client/event-clipboard.md)
-record, after the live output read with it, to every connection that
-selected `clipboard-v1`, whatever its control (#476): the decoded bytes up
-to 65,536, or too large. Reads, primary-only, empty and invalid writes
-report nothing (`clipboard::copy`), and the daemon logs only a copy's size.
+notice after the live output read with the write: the copy's number and
+size, never its bytes, or that a write was too large, with the session's
+limit, which leaves the held copy as it was. A connection that opens while a
+copy is held gets a held notice after its Initial metadata, after the
+Annotations changed where that follows. Reads, primary-only, empty and
+invalid writes report nothing (`clipboard::copy`).
+[Pull clipboard](../../docs/for-humans/protocol/daemon-client/request-pull-clipboard.md)
+answers with the held copy's number and size, or with none, and then sends
+that copy's bytes as chunks of at most 65,535 bytes and an end record. The
+chunks come from one snapshot, so a copy made meanwhile does not change them.
+A connection has one pull in flight: a second is `invalid_state`. Chunks are
+queued only while the connection has less than 1 MiB waiting, so a pull
+raises neither the frame ceiling nor the output queue's bound. The daemon
+logs a copy's number and size, never its bytes.
 The daemon holds the session's
 [annotations](../../GLOSSARY.md#annotations), its name, colour and note, in
 memory for the session's life (ADR 0015, #850), starting with any
@@ -214,6 +232,30 @@ Open or on a standalone Kill's connection, which leave nothing to convert.
 Registrations share the
 connection cap, the 16 MiB queue and the five-second no-progress loss.
 
+A monitor Open may select `yield-v1` (ADR 0019, #1308); an interactive Open
+never does: optional there it is dropped, and required it rejects the Open
+with `unsupported_capability`. With it, a monitor
+[yields](../../GLOSSARY.md#attachment-and-control) a session it stops
+showing.
+[Yield](../../docs/for-humans/protocol/daemon-client/request-yield.md) ends
+the connection's attachment and keeps the connection, which is the newest
+registration again: a controller gets its release, control is handed back
+to the most recently controlling remaining attachment, and nobody is
+promoted, so with no attachment left the session runs on with no
+controller, ordinary or kept (`control::yielding::yield_control`). All of
+it precedes the success, `yielded` with `changed: true`; a registration's
+own Yield is a no-op (`changed: false`).
+[Retake](../../docs/for-humans/protocol/daemon-client/request-retake.md)
+names a control period. It is granted, as an Acquire by a registration is
+but for reason `retake`, only while the session has no controller and that
+period is the last one issued (`control::yielding::unclaimed`); otherwise
+it is answered `retake_declined` with no effect. The daemon compares the
+period alone, so Retake gives a client nothing its own Acquire would not.
+Both are `unsupported_capability` unless the connection's Open selected
+`yield-v1`, and `session_terminating` during committed termination; a
+Retake that would be granted is `resource_limit` once the last period is
+issued (`session/wire/yielding.rs`).
+
 Every revision-1 connection shares these bounds (#90): it counts toward
 the 64 connections, and output that would take its queue past 16 MiB (each
 queued frame charges its allocation and its 32-byte place in the queue
@@ -226,7 +268,7 @@ largest frame either way is the advertised 1,048,576 bytes
 metadata record stays within 16,384 bytes. Request IDs, control periods and
 restoration IDs never wrap: the last request ID,
 18,446,744,073,709,551,615, can be served but no request follows it, and
-once the last period or restoration ID is issued (`control::Issued`, which
+once the last period or restoration ID is issued (`control::authority::Issued`, which
 hands out a `Fresh` pair only while both can advance), work that needs a
 new one is refused before its effects with `resource_limit`: an
 interactive Open, an Acquire by anyone but the controller and a Resize
@@ -417,13 +459,16 @@ ends, its unwritten input is discarded and, if an application paste is open
 while mode 2004 is set, closing-marker cleanup bytes are queued. A PTY write
 failure is an authoritative session failure.
 
-Control is a pure state machine (`control.rs`): each attach, Acquire,
+Control is a pure state machine (`control.rs` and the modules under
+`control/`): each attach, Acquire,
 hand-back and promotion is granted at once under a new authority, a control
 period with its first restoration ID (attaches in one iteration are each
 granted and the last wins), the previous controller gets its release then
 Control revoked, and a departing controller hands back to the most recently
 controlling attachment still present, otherwise promotes the newest passive
-registration, which it keeps in acceptance order. A host change before readiness replaces the restoration
+registration, which it keeps in acceptance order. A yield is the one
+departure that promotes nobody, and a retake the one grant that depends on
+the periods issued so far. A host change before readiness replaces the restoration
 within its period under a new restoration ID, and Ready needs the complete
 current restoration. Only the controller's size drives the
 PTY and VT; the session geometry is its host size clamped to 2..=500 columns
@@ -630,10 +675,11 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | Scenario | Named tests |
 |---|---|
 | COM-01 (Contract): hello advertises revision 1 beside the frozen tokens and `state`, exactly as the published complete reply does; Open selects only supported families; a peer that does not select an optional family receives nothing for it | `hello_advertises_revision1_beside_the_frozen_tokens_and_state`, `monitor_open_selects_supported_families_then_reports_initial_metadata`, `a_monitor_without_title_v1_receives_nothing_for_titles` |
-| CLP-02 (Contract, #476): OSC 52 writes reach every connection that selected `clipboard-v1`, in output order, by value up to 65,536 bytes; larger or unheld ones are too large; reads, primary-only, empty and invalid writes report nothing; none reaches the controller's host output or a connection without the family | `clipboard_writes_reach_every_subscribed_connection_in_order`, and the pure `clipboard` tests |
+| CLP-02 (Contract, #476, ADR 0023): each OSC 52 write is announced to every connection that selected `clipboard-v1`, in output order, by copy number and size and never by value, up to the session's limit; a larger one, or one too long to hold, is too large and names that limit; reads, primary-only, empty and invalid writes report nothing; none reaches the controller's host output or a connection without the family | `each_copy_is_announced_to_every_subscribed_connection_in_order`, and the pure `clipboard` tests |
+| CLP-02 (Contract, ADR 0023, the pull): any connection that selected the family pulls the held copy, or learns there is none; one without it is `unsupported_capability`; a connection that opens later is told of the held copy after its Initial metadata and pulls it; a pull's bytes are one snapshot, in chunks of at most 65,535 bytes, and a second pull in flight is `invalid_state`; a copy larger than the daemon queues at once arrives whole | `any_subscribed_connection_pulls_the_held_copy`, `a_connection_that_opens_later_learns_of_the_held_copy_and_pulls_it`, `a_pull_carries_one_snapshot_and_a_connection_has_one_pull_in_flight`, `a_copy_larger_than_the_daemon_queues_at_once_is_pulled_whole` |
 | Annotations (Contract, #850): the initial value follows Initial metadata, before any grant; each change reaches every subscriber, passive, controlling or revoked, with the whole value and before the sender's Response; partial sets, null and empty clearing, last write wins, no record for no change; none reaches a connection without the family | `annotations_follow_initial_metadata_and_each_change_reaches_every_subscriber` |
 | Annotations (Contract, #850): a Set without the family or role is `unsupported_capability`, an empty or invalid one `invalid_argument` with nothing changed, a wrong type `invalid_record`, and one under committed termination `session_terminating` | `a_set_without_the_family_is_unsupported_capability`, `an_invalid_set_is_rejected_atomically`, `a_malformed_set_is_connection_fatal`, `committed_termination_rejects_a_set` |
-| CLP-03 (Contract, #476, pass-through removed 2026-11-30): the daemon has no clipboard mode and refuses a `--clipboard` option; every write is stripped from the controller's output, as CLP-02 shows | `daemon_refuses_a_clipboard_mode`, `clipboard_writes_reach_every_subscribed_connection_in_order` |
+| CLP-03 (Contract, #476, pass-through removed 2026-11-30): the daemon has no clipboard mode and refuses a `--clipboard` option; every write is stripped from the controller's output, as CLP-02 shows | `daemon_refuses_a_clipboard_mode`, `each_copy_is_announced_to_every_subscribed_connection_in_order` |
 | COM-01 (Contract, interactive case): an interactive Open selects the supported families, `focus-v1` included | `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | COM-01 (Contract after retirement): the daemon speaks only the frozen hello and revision 1. Traffic that never completes a valid hello of protocol 1 (a revision-1 or retired private type instead, malformed JSON, another protocol, a zero or oversized length, or the two-second deadline) is closed without a byte, and a hello at the 1,048,576-byte limit is answered; after hello every frame is revision 1, the first one too, so a retired private type or a second hello is `unknown_message_type` and an oversized or zero length is refused from its prefix | `traffic_instead_of_a_hello_closes_only_its_connection`, `probes_and_an_unfinished_hello_never_hold_a_revision1_controller`, `a_hello_at_the_frozen_limit_is_answered`, `revision1_traffic_that_breaks_the_rules_is_connection_fatal` |
 | COM-02 (Contract): broken framing, non-strict JSON or UTF-8, malformed binary Input headers, server, retired private and unknown types, non-increasing request IDs and truncation are connection-fatal with their exact codes; a frame at the 1,048,576-byte limit is served and one byte more refused from its prefix; fragmented and coalesced frames are each answered in order; a Fatal error replaces a stalled stream's unstarted backlog without splitting a frame; out-of-state requests are rejected, never fatal | `revision1_traffic_that_breaks_the_rules_is_connection_fatal`, `malformed_binary_input_is_connection_fatal`, `a_request_at_the_frame_limit_is_served_and_one_byte_more_is_fatal`, `coalesced_and_fragmented_revision1_frames_are_each_answered_in_order`, `a_fatal_error_replaces_a_backlog_without_splitting_a_frame`, `requests_that_need_an_attachment_are_refused_and_the_stream_goes_on`, `requests_on_an_interactive_attachment_get_their_documented_results` |
@@ -655,6 +701,9 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | CTL-04 (Contract): a departing controller, by Leave or by loss, hands control back to the most recently controlling remaining attachment first, otherwise the newest registration is promoted (`successor`) at the session's geometry, with no resize or input; the leave policy applies only after succession, so a registered monitor keeps the session alive; the promotion's restoration is canonical at the effective geometry, while an ordinary attachment on an oversized host keeps its Derived restoration; a loss after the command exited still promotes, and its restoration precedes Command final | `departures_hand_control_back_first_then_promote_the_newest_registration`, `monitor_mode_restorations_are_canonical_at_the_effective_geometry_whatever_the_host`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
 | CTL-04 (Fault, races): a Leave read after a promotion detaches the promoted attachment (`attachment_detached: true`), and one read first removes the registration, which is then never promoted; a committed Kill overrides succession, and a registration promoted before the Kill ends with the session as an attachment | `leave_racing_a_promotion_removes_the_registration_or_the_attachment_atomically`, `a_committed_kill_overrides_succession`, `a_registration_promoted_before_a_kill_ends_as_an_attachment` |
 | CTL-04 (Fault, `rejection-overflow` and `CLIMON2_DAEMON_HOLD` hooks): a connection lost to its own output queue's overflow departs at once, before anything the daemon reads later in the same pass. A registration lost in the pass that reads the final attachment's Leave is never promoted, and the session stays detached. A non-controlling attachment lost in the pass that reads the controller's Leave is never handed control: an ordinary session stays detached as if it had left first, and a registration behind it is promoted under the very next control period. A controller lost in the pass that reads a registration's Leave promotes that registration first, so it leaves as an attachment | `a_registration_lost_to_an_overflow_is_never_promoted`, `an_attachment_lost_to_an_overflow_never_inherits_control`, `an_attachment_lost_to_an_overflow_yields_to_the_next_registration`, `a_controller_lost_to_an_overflow_promotes_before_a_later_leave` |
+| CTL-06 (Contract, `yield-v1`): a monitor's Yield ends its attachment and keeps its connection, a passive monitor connection again that receives no Display; a yielding controller hands control back to the most recently controlling remaining attachment (`hand_back`) and no registration is promoted; a non-controlling attachment's Yield changes nothing for the controller; with no attachment left an ordinary or kept session runs on detached, with no controller, and outlives the loss of every monitor; a registration's Yield is a no-op; Yield is `session_terminating` during committed termination, and once the counters are exhausted the remaining attachments are failed | `a_yield_hands_control_back_and_promotes_nobody`, `a_yield_without_control_ends_only_the_attachment`, `a_yield_with_no_attachment_left_leaves_the_session_running_without_a_controller`, `committed_termination_refuses_a_yield_and_a_retake`, and the unit tests in `control::yielding::tests` |
+| CTL-07 (Contract, `yield-v1`): a Retake naming the control period last held is granted at once while the session has no controller and no period has started since: Control granted (`retake`), its restoration, and a success naming the new authority; it is declined with no effect while the session has a controller, once another client has controlled the session since, even after that control ended, and for a period never issued; `session_terminating` during committed termination, and `resource_limit` (LIM-05, `CLIMON2_DAEMON_ISSUED` hook) when it would be granted but the last period is issued | `a_retake_is_granted_only_while_nobody_has_controlled_the_session_since`, `committed_termination_refuses_a_yield_and_a_retake`, `a_retake_is_refused_once_the_last_control_period_is_issued`, and the unit tests in `control::yielding::tests` |
+| COM-01 (Contract, `yield-v1` selection, and the `CLIMON2_DAEMON_WITHHOLD` hook): the hello advertises `yield-v1` and only a monitor-mode Open selects it; an interactive Open drops it when optional and is rejected when it requires it, as is a Kill requiring it; Yield and Retake are `unsupported_capability` without effects on a connection that did not select it or opened nothing. A session daemon that withholds the family does not advertise or select it and behaves as before: a monitor keeps the control it took, its Leave hands control back and the final attachment's Leave promotes the registration | `yield_and_retake_need_the_family_a_monitor_open_selected`, `a_session_daemon_without_the_family_behaves_as_before`, `hello_advertises_revision1_beside_the_frozen_tokens_and_state` |
 | STA-01, NOT-01 and STA-07 (Contract, controllable clock): changed output is running at its sample; ten seconds of inactivity report needs_attention with no transient idle and nothing a millisecond earlier; accepted Input clears pending and acknowledged attention before its acceptance; repeated Input re-arms the two-second window, ending idle exactly then; pending requests coalesce with hidden activity and no new time, acknowledgement keeps the episode, a later request starts the next one, and viewing never acknowledges; tied and distinct change times are exact | `inactivity_requests_attention_atomically_and_input_clears_both_attention_paths`, `repeated_input_re_arms_the_two_second_user_window`, `requests_coalesce_while_pending_and_re_arm_after_acknowledgement` |
 | STA-01 (Contract, final states): the final status rides Command final, never Status changed, and a later deadline, Set viewing or Acknowledge changes nothing | `a_final_status_rejects_late_deadlines_viewing_and_acknowledgement`, `interactive_open_selects_supported_families_and_rejects_without_effects` |
 | STA-02 (Contract, controllable clock): restyled characters, cursor-only moves, identical redraws, an identical screen swap and a resize are no activity; a change at the deadline is checked first; a resize during agent work restarts it; the last sample is clamped to the deadline; uninterrupted silence reports nothing | `only_changed_characters_or_title_are_activity_at_controlled_deadlines` |
@@ -677,15 +726,16 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | LIM-01 (Contract, release-constant bounds) and STA-06 (Contract, inert text): a 4,096-byte title and an 8,192-byte body of multi-byte characters split across OSC 99 chunks arrive whole, one byte more is ignored; base64 split inside a four-character group decodes once joined, and base64 that does not decode reports nothing; invalid UTF-8 is replaced; observed sequences never reach host output | `notification_titles_and_bodies_are_bounded_and_inert` |
 | STA-06 and LIM-01 (pure): OSC 9, OSC 777 and OSC 99 parsing; progress syntax and normalization against the cached number; assembly by identifier, auxiliary data, records, bytes (identifiers and base64 as received) and lifetime at the limit and one past; base64 joined and decoded once at completion; text and record bounds, in one OSC 99 chunk and after base64 decoding too; a notification requests attention and carries the pending episode | the `status::signals::tests` OSC 9, 777 and 99 tests, the 3 `status::progress::tests`, the 11 `status::assembly::tests` and the notification test of `status::tests` |
 | LIM-01 (pure, exec-provided assembly limits): the three assembly arguments are required and range-checked | the assembly test of `args::tests` in `src/args.rs` |
+| LIM-01 (pure, exec-provided clipboard limit, ADR 0023): `--clipboard-kib` is required and within 1 through 65,536 | `daemon_requires_a_valid_clipboard_limit` in `src/args.rs` |
 | STA-03, STA-04 and STA-05 (pure, injected clock and random source): root-only report effects, coalescing and remembered working; the fallback grace's restarts, exact expiry, independence from input and its ends; full resets; shell boundaries, prompt exclusion and what they keep; no signal after the final status | 9 further `status::tests` unit tests and `a_final_result_stops_observation_and_rejects_late_events` in `src/status.rs` |
 | STA-03 and STA-05 (pure, upstream validation): root reports of each state, queries, child reports, malformed pairs, unknown states, every limit at the bound and one past, base64 text values, and OSC 133 markers | the first 6 `status::signals::tests` unit tests in `src/status/signals.rs` |
 | CTL-05 (Contract and Fault, stale authority from a raw peer): Input, Resize and Ready under an earlier period or a superseded restoration are `stale_period` or `stale_restoration`; Ready needs the complete current restoration; late authority never re-enables input | `stale_and_superseded_authority_is_rejected_and_never_re_enables_input`, `ready_needs_the_complete_current_restoration` |
 | INP-03 (Contract): bracketed-paste bytes reach the application exactly; an open application paste is closed when admission ends; a focus report never lands inside a paste that earlier Input requests carry | `bracketed_paste_is_exact_and_an_open_paste_is_closed_when_admission_ends`, `focus_reports_follow_the_input_accepted_before_them` |
 | TRM-02 (Contract): the daemon alone answers session queries; titles stay inert text and title-looking output stays text | `session_queries_are_answered_by_the_daemon_alone`, `titles_reach_an_attachment_as_inert_text` |
 | LIM-01 (Contract, queue bound): a monitor reading far slower than about 20 MB of titles arrive, though it makes progress throughout, is failed at its 16 MiB queue bound: its stream ends after a gap-free prefix, while another monitor receives every title, the fixture's output is read and a probe is answered; one behind by about 12 MB, within the bound, receives every title; unit cases: the queue holds exactly 16 MiB of frames and their per-frame overhead (524,288 empty frames) and refuses one byte more, and written or replaced frames release their charge | `a_monitor_falling_behind_beyond_its_queue_bound_is_failed_alone`, `a_monitor_behind_within_its_queue_bound_receives_every_title`, `connection::tests::the_output_queue_holds_sixteen_mebibytes_of_frames_and_their_overhead`, `connection::tests::written_and_replaced_frames_release_their_charge` (unit) |
-| LIM-01 (Contract, existing bounds on revision 1): 64 revision-1 connections are served and a 65th is closed unanswered; a stalled monitor frees its slot only after five seconds without progress; a revision-1 controller withholding Ready is lost at the 30 s restoration deadline and promotes the registered monitor (the size-scaled part is the unit test `session::delivery::tests::the_deadline_allows_a_second_per_four_mebibytes_of_prefix`); a stalled restoration reader is lost after five seconds | `revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds`, `a_revision1_controller_withholding_ready_is_lost_at_the_restoration_deadline`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
+| LIM-01 (Contract, existing bounds on revision 1): 64 revision-1 connections are served and a 65th is closed unanswered; a stalled monitor frees its slot only once the controllable clock is five seconds past its last progress, not a millisecond sooner; a revision-1 controller withholding Ready is lost at the 30 s restoration deadline and promotes the registered monitor (the size-scaled part is the unit test `session::delivery::tests::the_deadline_allows_a_second_per_four_mebibytes_of_prefix`); a stalled restoration reader is lost after five seconds | `revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds`, `a_revision1_controller_withholding_ready_is_lost_at_the_restoration_deadline`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
 | LIM-01 (Contract and Fault, frame and text bounds): a request at 1,048,576 bytes is served and one byte more refused; a 1,048,576-byte server frame is queued and one byte more never sent; a title of 4,096 bytes arrives whole and one past it is ignored, never truncated; the most escaped title fits a 16,384-byte metadata record as Title changed and Initial metadata | `a_request_at_the_frame_limit_is_served_and_one_byte_more_is_fatal`, `connection::tests::a_server_frame_over_the_limit_is_never_queued` (unit), `an_oversized_title_is_ignored_never_truncated`, `the_most_escaped_title_fits_a_metadata_record` |
-| LIM-05 (Contract and Fault, `CLIMON2_DAEMON_ISSUED` hook): the last control period and restoration ID are issued, then an interactive Open (its stream ends) and an Acquire by a non-controlling attachment or a registration are refused with `resource_limit` without effects, while the controller's own Acquire is a no-op; its Leave hands back to nobody, so the other attachment's stream ends and the registration is not promoted; a monitor-mode Resize takes the last restoration ID and the next one needing a new ID is `resource_limit`, as is an interactive Open with periods left; the last request ID is served and nothing follows it, one past it is `invalid_request_id`; pure decisions for each refusal, hand-back and promotion | `the_last_control_period_is_issued_then_new_control_is_refused_without_effects`, `the_last_restoration_id_is_issued_then_a_resize_needing_another_is_refused`, `the_last_request_id_is_served_and_no_request_follows_it`, `control::tests::the_last_counters_are_issued_then_an_attach_is_refused_without_effects` and the other `control::tests` exhaustion cases (unit) |
+| LIM-05 (Contract and Fault, `CLIMON2_DAEMON_ISSUED` hook): the last control period and restoration ID are issued, then an interactive Open (its stream ends) and an Acquire by a non-controlling attachment or a registration are refused with `resource_limit` without effects, while the controller's own Acquire is a no-op; its Leave hands back to nobody, so the other attachment's stream ends and the registration is not promoted; a monitor-mode Resize takes the last restoration ID and the next one needing a new ID is `resource_limit`, as is an interactive Open with periods left; the last request ID is served and nothing follows it, one past it is `invalid_request_id`; pure decisions for each refusal, hand-back and promotion | `the_last_control_period_is_issued_then_new_control_is_refused_without_effects`, `the_last_restoration_id_is_issued_then_a_resize_needing_another_is_refused`, `the_last_request_id_is_served_and_no_request_follows_it`, `control::authority::tests::the_last_counters_are_issued_then_an_attach_is_refused_without_effects` and the other exhaustion cases of `control::authority::tests` and `control::succession::tests` (unit) |
 | FOC-01 (Contract): Focus emits no duplicates, newly enabled reporting receives the current state, and new readiness synchronizes the latest intent without replay; a focus report follows the Input accepted before it, however the requests were read | `focus_reaches_the_application_once_per_change_and_resynchronizes_on_new_readiness`, `focus_reports_follow_the_input_accepted_before_them` |
 
 Every wait for a daemon is bounded: `Session::finish`, its drop and
@@ -731,8 +781,9 @@ session failure: the controller receives the hung-up command's Command
 final, its release bytes, then Control revoked (`session_ending`).
 `CLIMON2_DAEMON_FAULT=pty-write-partial` makes every PTY write take at most one
 byte after a 5 ms pause, forcing the partial writes the ordering tests need.
-`CLIMON2_DAEMON_CLOCK=PATH` replaces the turn clock that the status detector
-and the initial attach window read (every other daemon deadline stays real):
+`CLIMON2_DAEMON_CLOCK=PATH` replaces the turn clock that the status detector,
+the initial attach window and the five-second no-progress loss read (every
+other daemon deadline stays real):
 PATH holds
 milliseconds, read as both the monotonic reading and the UTC time since the
 Unix epoch, at the start of every turn, and once a turn that read a new
@@ -764,11 +815,9 @@ arrive only if the loop reads again as soon as output is waiting.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
 reaches their exhaustion.
-`CLIMON2_DAEMON_NO_PROGRESS_MS=N` loses a reader with queued output only after
-N milliseconds without progress, instead of five seconds, so a test whose
-reader waits on purpose never races the machine's speed (LIM-02's relayed
-flood, #1296); `the_no_progress_test_hook_sets_when_a_stalled_monitor_is_lost`
-shows that at 0 ms a monitor that reads nothing during a flood is lost.
+`CLIMON2_DAEMON_WITHHOLD=<family token>` makes the daemon withhold that
+capability family, neither advertising nor selecting it, so a test meets a
+session daemon without `yield-v1`.
 These fault
 branches and the extra generic fixture binary are absent from ordinary release
 builds. The ignored libtest function is a subprocess fixture, not a skipped
@@ -791,7 +840,7 @@ before it ends its session cannot leave that session running forever.
 | HDL-01 no initial attach hold, pure decision: only an unattached ordinary session keeps an early exit until its initial deadline | `session::tests::only_an_unattached_ordinary_session_holds_an_early_exit_until_its_initial_deadline` (unit) |
 | HDL-01 survives the deliberate Leave and the unexpected loss of its last attachment, then accepts another | `a_kept_session_survives_the_leave_and_the_loss_of_its_last_attachment` |
 | HDL-01 and CTL-04 kept-session succession over revision-1 attachments: the last attachment's loss promotes a registered monitor (`successor`), and the promoted monitor's own loss leaves the session detached; its command still reaches a later attachment | `a_kept_session_promotes_a_monitor_and_outlives_its_loss` |
-| HDL-01 pure decisions: `detached` from startup, the initial deadline ends nothing, the last attachment's detach or loss keeps it `detached`, Kill ends it | `control::tests::a_new_kept_session_is_detached_and_outlives_its_initial_deadline`, `control::tests::a_kept_session_survives_the_departure_of_its_last_attachment` (unit) |
+| HDL-01 pure decisions: `detached` from startup, the initial deadline ends nothing, the last attachment's detach or loss keeps it `detached`, Kill ends it | `control::succession::tests::a_new_kept_session_is_detached_and_outlives_its_initial_deadline`, `control::succession::tests::a_kept_session_survives_the_departure_of_its_last_attachment` (unit) |
 | HDL-01 Kill with zero clients, confirmed after cleanup | `kill_ends_a_kept_session_with_zero_clients` |
 | HDL-01 ordinary leave policy unchanged | `every_unexpected_departure_hangs_up_then_kills_after_the_real_grace`, `an_unattached_session_ends_after_the_initial_deadline` |
 | Startup policy: a missing or unknown `--lifetime` is an invalid invocation | `repeated_unknown_zero_pid_and_relative_options_are_invalid_invocations`; `args::tests::daemon_requires_a_known_lifetime` (unit) |

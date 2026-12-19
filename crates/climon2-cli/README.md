@@ -210,7 +210,9 @@ startup when it cannot use them. Nothing logs them or writes them to metadata.
 Daemon startup uses the exact private interface documented in
 `../climon2-daemon/README.md`, including `--scrollback-max-rows` and the
 notification assembly limits (`--assembly-records`, `--assembly-bytes`,
-`--assembly-ms`, from `monitor.limits`) from the validated configuration and `--lifetime ordinary|kept`; readiness fd and
+`--assembly-ms`, from `monitor.limits`) and the largest clipboard copy
+(`--clipboard-kib`, from `monitor.limits.payload.clipboard_kib`, ADR 0023)
+from the validated configuration and `--lifetime ordinary|kept`; readiness fd and
 untouched command arguments are appended inside the platform spawn callback. The
 real five-second readiness deadline cleans metadata/socket on failure. After
 Ready, an armed guard sends TERM to the daemon, waits up to six seconds, then
@@ -355,7 +357,8 @@ two tests of those limits each keep the product's for the one they test:
 - `attach_overwrites_an_inherited_kill_envelope`
 - `a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon`
   (uses `CLIMON2_CLI_HOLD`; also LIM-01, exec-provided assembly limits: a
-  later edit leaves the daemon's notification assembly limits unchanged)
+  later edit leaves the daemon's notification assembly limits and its
+  largest clipboard copy unchanged)
 
 Kept-session exec (`exec --keep` and `exec --detached`, HDL-01, #423 and the
 confirmed kept-session scenarios) is proven through the installed launcher in `../climon2-e2e/tests/kept.rs`;
@@ -424,6 +427,7 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 |---|---|
 | CFG-01 (exec case): exec refuses invalid `monitor` settings, as it does an invalid `scrollback`, before a session exists | `invalid_exec_config_is_rejected_before_session_side_effects` (`tests/exec.rs`) |
 | LIM-01 (exec-provided assembly limits): exec passes the notification assembly limits it validated to the daemon, and a later configuration edit leaves them unchanged | `a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon` (`tests/exec.rs`) |
+| LIM-01 (exec-provided clipboard limit, ADR 0023): exec passes the largest clipboard copy it validated to the daemon, and a later configuration edit leaves it unchanged | `a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon` (`tests/exec.rs`) |
 | CFG-01 (attach case): attach ignores an invalid `monitor` section, validating only `client` | `attach_validates_only_the_client_configuration` (`tests/attach.rs`) |
 | DSC-06 (CLI part): `list` discovery, stale cleanup, probing, ordering and output are unchanged after discovery moved into `climon2-discovery` | `tests/list.rs`: `malformed_metadata_is_hidden_warned_and_never_deleted`, `stale_cleanup_requires_connection_refusal_and_proven_dead_identity`, `uncertain_linux_daemon_identity_is_warned_and_metadata_is_retained` (Linux), `already_missing_stale_socket_does_not_report_cleanup_failure`, `gone_pid_is_stale_but_wrong_or_malformed_hello_never_is`, `list_args_fit_the_real_stdout_terminal_width`, `live_daemon_list_preserves_the_controlling_session_and_json_arguments`, `failed_hello_retains_artifacts_under_a_single_two_second_deadline`, `stalled_partial_hello_does_not_block_past_the_discovery_deadline`, `stale_metadata_cannot_unlink_a_regular_file_as_a_socket`, `frozen_probes_are_concurrent_and_sort_newest_first`, `malformed_hello_extensions_are_logged_and_the_session_stays_live` |
 | DSC-06 (CLI part): `attach` and `kill` select exactly one live session and refuse the sessions they cannot serve, as before | `tests/attach.rs`: `a_selector_must_match_exactly_one_live_session`, `a_session_without_attach_capabilities_is_refused`, `a_session_cannot_attach_to_itself`, `attach_needs_a_terminal`, `a_session_of_an_uninstalled_version_names_that_version`, `kill_selects_exactly_one_live_session`, `kill_refuses_an_older_session_without_capabilities`, `kill_of_an_uninstalled_version_names_that_version_and_ignores_config`, `attach_validates_only_the_client_configuration` |
@@ -514,7 +518,7 @@ comment names the scenarios it proves.
 | STR-04 Pair: a client library that fails to load is a failed start | `tests/streams_windows.rs`: `str_04_a_library_that_fails_to_load_is_a_failed_start` |
 | STR-05 Pair: a remote session's status arrives through its own stream | `tests/streams_windows.rs`: `str_01_the_hub_monitor_drives_a_remote_session_as_a_local_one` |
 | STR-06 Pair: a local client always takes a remote session back | `tests/streams_windows.rs`: `str_06_a_local_client_always_takes_a_remote_session_back` |
-| STR-07 Pair: a remote copy is offered and sent only on the consent key | `tests/streams_windows.rs`: `str_07_a_remote_copy_is_offered_and_sent_only_on_prefix_c` |
+| STR-07 Pair, Fault (ADR 0023): a remote copy is announced, and pulled across the link and sent only on the copy key; one made during a link gap is announced when the link returns | `tests/streams_windows.rs`: `str_07_a_remote_copy_is_announced_and_pulled_only_on_the_copy_key`, `str_07_a_copy_made_during_a_link_gap_is_announced_when_the_link_returns` |
 | LIM-07 Pair: remote sessions count against the hub monitor's own limits | `tests/limits_windows.rs`: `lim_07_remote_sessions_count_against_the_hub_monitors_own_limits` |
 | LIM-09 Pair: a full relay is awaited and admits once it has room | `tests/limits_windows.rs`: `lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room` |
 | LIM-10 Pair: a flooding remote session never stalls the link | `tests/limits_windows.rs`: `lim_10_a_flooding_remote_session_never_stalls_the_link` |

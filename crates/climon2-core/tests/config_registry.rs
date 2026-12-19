@@ -607,6 +607,7 @@ fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
             limits.lanes(),
             limits.admission(),
             limits.assembly(),
+            limits.clipboard(),
             limits.history_rows(),
         )
     );
@@ -640,12 +641,13 @@ fn handed(text: &str) -> Result<BTreeMap<Artefact, String>, String> {
         (
             Artefact::SessionDaemon,
             format!(
-                "--socket {:?} --scrollback-max-rows {} --assembly-records {} --assembly-bytes {} --assembly-ms {}",
+                "--socket {:?} --scrollback-max-rows {} --assembly-records {} --assembly-bytes {} --assembly-ms {} --clipboard-kib {}",
                 exec.runtime,
                 exec.scrollback.max_rows.get(),
                 exec.assembly.records(),
                 exec.assembly.bytes(),
-                exec.assembly.lifetime_ms()
+                exec.assembly.lifetime_ms(),
+                exec.clipboard.kib()
             ),
         ),
         (

@@ -922,27 +922,52 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   report. Once a started monitor has released the host on exit, it writes
   the root `state=clear`, before main prints any diagnostic.
 
-## Clipboard copies (#476)
+## Clipboard copies (#476, ADR 0023, #1273)
 
-`clipboard.rs` is pure. The supervisor reads each `CM1_CLIPBOARD` record
-into a `ClientEvent::Copy`, and `monitor/copying.rs` hands it to
-`Clipboard::offer` with the session's label and placement: on screen
-(selected, session list closed), highlighted in the open list, or
-elsewhere. The library asks its consumer which row the open list
-highlights (`Consumer::highlighted`). The session's copy, local or remote,
-is held, replacing its last one (a too-large report keeps it), and a toast
-queues through `Toasts::copied`, outside the attention ledger. Prefix+c is
-the terminal interface's `keys::Action::Copy`, taken in every state, the
-Delete confirmation and key introduction included; it asks the library for
-`Choice::Copy`, which takes the active session's copy from `Clipboard::send`,
-hands it over as `Event::Clipboard` and shows the notice; nothing else
-raises one. The terminal interface
-(`../climon2-monitor-tui/src/clipboard.rs`) writes each `Event::Clipboard`
-to the host as one OSC 52 write, ended by BEL. A dismissed row's copy is
-forgotten. Offered, too-large and sent copies are logged with the session
-and size, never the bytes. Each session's client budget reserves 65,536
-bytes for its held copy beside the library's share
-(`config::Limits::model`).
+`clipboard.rs` and `clipboard/pull.rs` are pure. A session's daemon holds
+its last copy; the monitor keeps only the number and size of the copy it
+knows for each session, local or remote, and no copy.
+
+- **Notices.** The supervisor reads each `CM1_CLIPBOARD` record into a
+  `ClientEvent::Copy(Heard)`, and `monitor/copying.rs` hands a notice to
+  `Clipboard::noticed` with the session's label, a remote session's
+  followed by ` on ` and its machine. A toast queues through
+  `Toasts::copied`, outside the attention ledger, when the notice names a
+  copy number newer than the one known: `CM1_COPIED` always, `CM1_COPY_HELD`
+  only on a later connection to the session, so the copy already there when
+  the monitor first connects raises none and one made while disconnected
+  raises one. A copy larger than `payload.clipboard_kib` toasts as too
+  large for this monitor, and a `CM1_COPY_TOO_LARGE` as too large to offer,
+  with the session's limit. A record that names nothing (a zero, an empty
+  chunk, an unknown kind) is ignored.
+- **The pull.** The copy command (`Ctrl+Y`, #851) asks the library for
+  `Choice::Copy`. `Clipboard::run` starts a run for the active session (the
+  session list's highlighted row while it is open, `Consumer::highlighted`,
+  else the selected session), unless it already knows how the run ends: no
+  copy known, a copy over the monitor's limit, or a session that has ended
+  or cannot be reached. Otherwise the supervisor submits
+  `CM1_PULL_CLIPBOARD`. The run checks the result's size and every chunk
+  against the monitor's limit and the size stated, and hands over the copy
+  only when its end arrives with exactly that many bytes. There is room for
+  one pull: a run for another session abandons the one in flight, whose
+  bytes are discarded as they arrive, and a second run for the same session
+  is served by the pull in flight. A session's connection carries one pull
+  at a time, so a new run for it waits for the abandoned one to end.
+  Nothing is pulled ahead of the command, and nothing is kept after it.
+- **The ending.** A whole copy goes out as `Event::Clipboard`, which the
+  terminal interface (`../climon2-monitor-tui/src/clipboard.rs`) writes to
+  the host as one OSC 52 write, ended by BEL, whatever its size, and then
+  says so. Every other ending is a notice and writes nothing. After a
+  second unfinished, the notice reads `Fetching the copy…`.
+- **Memory.** `memory.total_bytes` always keeps room for one pulled copy and
+  its write to the host (`config::ClipboardLimit::pull_bytes`), counted as
+  fixed when histories give way, so a pull never asks for room. A session's
+  client budget counts no copy. A pulled chunk waiting to be applied is
+  charged to its client like any report.
+- **Secrecy.** A removed session's known copy is forgotten. Announced and
+  too-large copies are logged with the session and size, and a pull's
+  ending with the session, never the bytes; the bytes are never drawn or
+  kept in history.
 
 ## Toasts and bell (#115)
 
@@ -1213,8 +1238,10 @@ here as they implement them; `<…>` marks a value filled in at run time.
 | Sessions drawer rows too long for the drawer (#113, owner decision on #112) | the text that fits, then `…` | `drawer/draw.rs`, `drawer/large/draw.rs` |
 | Top row's error slot, or the body with nothing selected, for 3 seconds after prefix+j finds no session (#114, owner decision 2026-11-16) | `No sessions need attention` | `attention.rs` |
 | Toast standing for those a full queue left out (#115, owner wording 2026-11-16) | `More events occurred. Check sessions list` | `toast.rs` |
-| Toast for a clipboard copy (#476, owner wording 2026-11-29; no key hint since #851) | `<label>: copied <size>`; `<label>: copy too large to offer (over 64 KiB)` over `the previous copy is still available` when one is held | `clipboard.rs` |
-| Top row's error slot, or the body with nothing selected, for 3 seconds after the copy command, `Ctrl+Y`, sent a copy (#476, #851) | `Sent to your terminal's clipboard` | `clipboard.rs` |
+| Toast for a clipboard copy (#476, owner wording 2026-11-29; no key hint since #851; ADR 0023) | `<label>: copied <size>`; `<label>: copy too large to offer (over <session's limit>)` over `the previous copy is still available` when a copy is known; `<label>: copy too large for this monitor (<size>, limit <limit>)` | `clipboard.rs` |
+| Top row's error slot, or the body with nothing selected, for 3 seconds after the copy command, `Ctrl+Y`, sent a copy (#476, #851); the second when its OSC 52 write is over 600,000 bytes (ADR 0023) | `Sent to your terminal's clipboard`; `Sent to your terminal's clipboard. Check it: some terminals cut or drop a copy this large` | `../climon2-monitor-tui/src/clipboard.rs` |
+| The same slot after a run of the copy command that handed over no copy (ADR 0023) | `This session has no copy`; `The copy went with the session`; `Cannot reach the session`; `The copy did not arrive`; `Copy too large for this monitor (<size>, limit <limit>)`; `Copy too large: more arrived than its size` | `clipboard/pull.rs` |
+| The same slot while a run has been unfinished for a second (ADR 0023) | `Fetching the copy…` | `clipboard/pull.rs` |
 | Over a not-connected row's retained history or its no-content state while a passive retry is scheduled or running (#116) | `Reconnecting...` | `screen.rs` |
 | Over the same once recovery is permanently rejected (#116) | `Not reconnecting: <diagnostic>` | `screen.rs` |
 | Over the same, and in the top row's error slot, once discovery proved the session's daemon gone (#116, owner decision 2026-11-16) | `Session no longer exists` | `screen.rs` |
@@ -1399,8 +1426,8 @@ client is the client-instance interface's other adapter.
   supervisor opens a stream with Open stream, credited the session's whole
   event queue (`queues.event_bytes`). Stream opened publishes the client and
   sends monitor Open, or a Kill-only client's Kill, as request 1 or 2, with
-  the families a local monitor asks for but `clipboard-v1`, which no link
-  carries until #517; Stream refused is a create that
+  the families a local monitor asks for, `clipboard-v1` included (#517);
+  Stream refused is a create that
   failed, retried passively unless the revision is unsupported; Stream ended
   is the run report, read as a local client's terminal evidence is. `Remote`
   implements `Instance`: requests and Kills go out as Requests, shutdown as
@@ -1974,7 +2001,10 @@ release has shipped it.
 Status: built (#851) in `src/command.rs` and `src/command/keymap.rs`;
 `keybindings.toml` is loaded, checked and saved by `Bindings` in
 `src/command/bindings.rs` (#853), which also checks a key the key
-bindings screen captures and names the keys it marks.
+bindings screen captures and names the keys it marks. A web view's checks
+are the same calls (#1320): `Bindings::check_named` checks a key named in
+the file's text, and `Monitor::available_on` and `Monitor::availability`
+answer for the session a consumer keeps.
 
 The library owns the table of
 [commands](../../docs/for-humans/behaviour/monitor/keys.md#terms) that both
@@ -2012,6 +2042,16 @@ the terminal interface and the planned web monitor use.
   not, why (`No session selected`). It applies "only exit and the attention
   jump under a modal element"
   ([Commands while a modal element is open](../../docs/for-humans/behaviour/monitor/keys.md#commands-while-a-modal-element-is-open)).
+  A consumer that keeps its own session, as a web view does, or as a
+  palette keeps the target it opened on, names it: the library answers for
+  that session, counting one it no longer lists as none, and lists every
+  command in the palette's order with its answer (#1320).
+- **Key checks.** A key a user binds passes the same checks whichever
+  consumer captured it: inside the shared vocabulary, not the prefix, not
+  kept by the terminal or the shell, and not take control's. Each refusal
+  has the TUI's reason, and a key another command has names that command
+  and asks first. A web view names the key in the file's text; the TUI
+  passes the key it decoded.
 - **KEY-05 target.** A session command acts on the highlighted row while the
   sessions drawer has focus and on the selected session otherwise; the
   library resolves that target from the same context.
@@ -2306,6 +2346,8 @@ library through its own interface.
 | SET-07, SET-08 (Library, #975): a later release's version, fields, unknown command and unbindable entry survive a write of another command byte for byte; an unknown or retired command's entry is ignored without a notice and takes no key; a reset removes an ignored entry, and a reset of every command keeps unknown ones; a file that counts as missing is kept as a new backup; `bindings` written inline, dotted or as tables is still changed | `set07_a_later_releases_file_survives_a_write_byte_for_byte`, `set08_an_unknown_or_retired_commands_entry_is_ignored`, `set08_a_reset_removes_an_ignored_entry`, `set08_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set07_entries_written_another_way_are_still_changed` (`tests/bindings.rs`) |
 | SET-08 (Monitor supplement, #975): the saved key bindings file's first problem is one notice toast; `R` and `Shift+R` remove an ignored entry from the screen | `set08_the_saved_key_bindings_files_problem_is_one_toast` (`../climon2-monitor-tui/src/interface/notices.rs`); `set08_an_ignored_entry_can_be_reset` (`../climon2-monitor-tui/src/bindings.rs`) |
 | KEY-13 (Library, #975): the keyboard documentation lists exactly the registered commands, with their IDs, names and default keys | `key_13_the_keyboard_documentation_lists_every_command` (`tests/keys.rs`) |
+| WKEY-03 (Library supplement, #1320): a key named in the file's text is refused, asks first or binds with its notes exactly as a key a host sent | `wkey_03_a_named_key_is_checked_as_a_sent_key_is` (`tests/bindings.rs`) |
+| WKEY-06 (Library supplement, #1320): whether a command can run, and why not, for the session a consumer names, one no longer listed counting as none; every command listed in the palette's order with its answer | `wkey_06_a_command_is_available_for_the_session_a_consumer_names`, `wkey_06_the_library_lists_every_command_with_why_it_cannot_run` (`tests/keys.rs`) |
 | KEY-09, SET-03 (Library, pure, #853): a captured key is refused with its reason (the prefix, a kept key, `Ctrl+Alt`, `Alt+Shift+O`, take control, outside the vocabulary), an Alt key and a legacy host's Ctrl key are noted, and `Shift` with a letter is a prefix command; a decoded key is checked as its name would be | `key_09_captured_keys_are_refused_with_their_reasons_or_noted` (`tests/bindings.rs`); `a_decoded_key_is_checked_as_its_name_would_be` (`../climon2-core/src/keys/key.rs`) |
 | KEY-08, KEY-09 (Monitor, pure, #853): the screen's header, columns, groups, markers, sources and reason line; navigation, delete, reset one and all with a confirmation; capture with refusals, a paste ignored, Escape cancelling and replacement asking with Cancel focused; a saved file's problem and a failed save shown; the router hands every key on while capturing; a captured key acts at once | `key_08_the_screen_lists_every_command_by_group`, `key_08_the_highlighted_row_shows_its_keys_and_reasons_in_full`, `key_08_delete_and_reset_one_and_all_are_saved`, `key_09_capture_refuses_with_reasons_and_asks_before_replacing`, `set08_problems_and_failed_saves_show_on_the_screen` (`../climon2-monitor-tui/src/bindings.rs`); `while_capturing_every_key_goes_on_as_sent` (`../climon2-monitor-tui/src/router/mod.rs`); `a_key_captured_on_the_key_bindings_screen_acts_at_once` (`../climon2-monitor-tui/src/interface/input.rs`) |
 | KEY-08, SET-08 (Monitor, #853): prefix+? opens the key bindings screen with the saved file's problem; a key captured for exit acts at once, is saved with every other byte of a later release's file kept (#975), and survives a restart | `key_08_a_rebinding_survives_a_restart` (e2e, `tests/keys.rs`) |
@@ -2314,8 +2356,9 @@ library through its own interface.
 | KEY-07 (Library): ordered-subsequence matching ignoring case with the letters it used, a closer match scoring higher; with a query, score order with table-order ties; with none, recent commands first, then table order | `key_07_the_matcher_finds_the_query_in_order_ignoring_case`, `key_07_a_closer_match_scores_higher`, `key_07_matches_sort_by_score_with_ties_in_table_order`, `key_07_an_empty_query_lists_recent_commands_first` (`tests/palette.rs`) |
 | KEY-07 (pure supplement, #852): the titled box 60% wide below the top row with 12 entries scrolling, keys right-aligned, matched letters in `palette.match`, unavailable entries italic with their reason; editing and pasting the query; Enter and a click run only what can run, on what the palette was opened over, and it comes first next time; Send next key passes one key through, on a kitty host as its legacy bytes | `key_07_the_palette_is_a_titled_box_of_twelve_entries_below_the_top_row`, `key_07_the_query_matches_names_in_order_and_marks_the_letters`, `key_07_enter_runs_what_can_run_and_it_comes_first_next_time`, `key_07_twelve_entries_show_and_the_list_scrolls_to_the_highlight`, `key_07_a_click_on_an_entry_runs_it_and_elsewhere_does_nothing` (`../climon2-monitor-tui/src/command_palette.rs`); `send_next_key_passes_one_key_through_unchanged` (`../climon2-monitor-tui/src/router/mod.rs`); `key_07_the_palette_keys_and_send_next_key_work_on_a_kitty_host` (`../climon2-monitor-tui/src/router/kitty.rs`); `the_palette_runs_a_command_as_its_key_does` (`../climon2-monitor-tui/src/interface/input.rs`) |
 | KEY-07 (Monitor): Ctrl+P and prefix P open the palette; typed, edited and pasted queries; Enter on an unavailable command does nothing; a run command acts as its key; recent commands first for an empty query; a click outside does nothing and on an entry runs it; Send next key sends a command's key to the session | `key_07_the_palette_finds_and_runs_commands` (e2e, `tests/keys.rs`) |
-| CLP-01 (Monitor, amended by #851): `Ctrl+Y` copies the target session's copy, nothing over a modal element | `the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key` (e2e, `tests/clipboard.rs`) |
-| CLP-01 (pure supplement, #476): one OSC 52 write ending in BEL per send, none with nothing held; one held copy per session, replaced by a newer one, kept past too large, forgotten on removal; the toast wording, never a key, never the text; sizes in bytes and KiB | `a_held_copy_is_sent_exactly_each_time`, `each_session_holds_its_last_copy_until_it_is_removed`, `toasts_name_the_session_and_size_never_the_text`, `sizes_are_bytes_then_kib` (`src/clipboard.rs`); `a_copy_is_one_clipboard_write_ended_by_bel` (`../climon2-monitor-tui/src/clipboard.rs`) |
+| CLP-01 (Monitor, amended by #851 and ADR 0023): a copy toasts and nothing reaches the host until `Ctrl+Y`, which pulls the target session's copy from its daemon and writes it, says so when there is none, and does nothing over a modal element | `the_monitor_offers_each_copy_and_writes_one_only_on_the_copy_key` (e2e, `tests/clipboard.rs`) |
+| CLP-02 (Monitor, ADR 0023): a monitor that starts after a copy was made toasts nothing for it and still pulls it | `a_monitor_that_starts_later_pulls_the_copy_the_daemon_holds` (e2e, `tests/clipboard.rs`) |
+| CLP-01 (pure supplement, #476, ADR 0023): each record read as what it says or ignored; a toast for each newer copy, none for the copy already there unless it was made while disconnected; too-large toasts naming the limit that refused; the toast wording, never a key, never the text; sizes in bytes and KiB; a run asking and handing over the whole copy at its end, ending without asking when it cannot succeed, handing over nothing past its bounds or when refused or cut off; the newest run winning the one pull; one OSC 52 write ending in BEL, with the check notice past 600,000 bytes | `a_record_is_read_as_what_it_says_or_ignored`, `a_pull_result_names_the_copy_or_none`, `a_newer_copy_toasts_and_a_known_one_does_not`, `a_copy_already_there_toasts_only_when_made_while_disconnected`, `too_large_toasts_name_the_limit_that_refused`, `sizes_are_bytes_then_kib`, `a_remote_session_is_named_with_its_machine`, `a_run_asks_and_hands_over_the_whole_copy_at_its_end`, `a_run_that_cannot_succeed_ends_without_asking`, `a_pull_that_breaks_its_bounds_hands_over_nothing`, `a_refused_pull_ends_its_run_as_the_sessions_reach_says`, `a_lost_connection_ends_its_run_and_a_removed_session_is_forgotten`, `the_newest_run_wins_and_an_abandoned_pulls_bytes_are_discarded`, `a_second_run_for_the_same_session_is_served_by_the_pull_in_flight`, `a_run_waits_for_its_sessions_abandoned_pull_to_end`, `a_run_unfinished_after_a_second_is_fetching` (`src/clipboard/tests.rs`); `a_copy_is_one_clipboard_write_ended_by_bel`, `a_write_past_600_000_bytes_says_to_check_it` (`../climon2-monitor-tui/src/clipboard.rs`) |
 | NOT-01, NOT-02, FOC-01, INP-05 (pure supplement, #115): once-per-run deduplication and viewed suppression; the three-toast queue and its overflow toast; the timings at each boundary; the hold and bell starting when the full title has been written; no title, so no bell, for a toast dismissed before it; early dismissal; drawing, colour and erasing; clockwise border order; covering, hits, clicks and dismissal over a covered canvas; wide characters at the left edge; gestures under way | `each_episode_and_final_outcome_toasts_once_unless_viewed`, `the_queue_holds_three_toasts_and_one_more_stands_for_the_rest`, `the_hold_starts_when_the_title_has_been_written`, `a_toast_dismissed_before_its_title_never_titles`, `a_dismissed_toast_ends_early_and_the_next_begins` (`src/toast.rs`), `a_toast_draws_holds_fades_and_erases_on_time`, `an_early_dismissal_erases_only_what_was_drawn`, `a_toast_draws_its_border_and_label_in_its_colour`, `the_border_runs_clockwise_from_the_top_left_corner`, `the_toast_takes_reports_outside_gestures_and_a_click_dismisses_it`, `a_wide_character_cut_by_the_toast_is_blanked` (`../climon2-monitor-tui/src/toast.rs`); `attention_episodes_and_finals_learned_while_running_are_announced` (`src/registry.rs`); `each_gesture_keeps_the_target_its_press_found` (`../climon2-monitor-tui/src/mouse.rs`) |
 | DSC-02 (Monitor), LIM-06 (Monitor, start case): stalled newer starts with one start slot and a burst of one start newest first with the oldest's turn after each newer start; every session started; the large sessions drawer lists them and prefix+x exits meanwhile (#120) | `stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_responds` (e2e) |
 | DSC-02, LIM-06 (pure supplement): newest first with ascending ID ties; the oldest's turn after exactly the burst, not before; continuous newer arrivals never starve the oldest; retries in arrival order alternate with first starts; ineligible sessions (stalled release, admission interval) keep their place and block no other (#120) | `first_starts_run_newest_first_with_ascending_id_ties`, `the_oldest_gets_a_turn_after_each_burst_of_newer_starts`, `continuous_newer_arrivals_never_starve_the_oldest`, `retries_and_first_starts_take_turns`, `ineligible_sessions_keep_their_place_and_block_no_other` (`src/supervisor/queue.rs`) |
@@ -2359,6 +2402,8 @@ library through its own interface.
 | HOS-06 (Library, #862): an Annotations record breaking a limit, before Initial metadata, or on a stream whose Open did not select `annotations-v1` ends only its stream, reported once, and is never read; one at the limits is read | the `hos_06_` tests of `src/relayed/checked.rs` |
 | HOS-06 (Monitor, Fault, #862): a hostile relay's bad Annotations records end only their streams, logged as `relay broke the rules of a session stream`; the link and the at-limits session carry on, its name inert text | `hos_06_bad_annotations_end_only_their_own_stream` (e2e, `tests/hostile.rs`) |
 | STR-02 (Contract, #862): the hub monitor's Open asks for `annotations-v1`, and a save crosses as Set annotations | `str_02_the_monitor_open_asks_for_the_clipboard_and_annotations_families` (`tests/streams.rs`); `set_annotations_crosses_as_its_record` (`src/relayed/record/requests.rs`) |
+| STR-07 (Monitor, ADR 0023): a remote copy is announced by an ordinary record and pulled only by the copy command, every run again; a session with no copy, and a copy over the hub monitor's limit, are answered without asking the relay; the hub monitor bounds the size stated and the bytes received; a copy made while the link was down is announced on reconnecting, and a link that drops during a pull says the copy did not arrive | `str_07_a_remote_copy_is_announced_and_pulled_by_the_copy_command`, `str_07_a_session_with_no_copy_is_answered_without_asking`, `str_07_a_copy_larger_than_the_hub_monitors_limit_is_refused_without_asking`, `str_07_the_hub_monitor_bounds_the_size_stated_and_the_bytes_received`, `str_07_a_copy_made_while_the_link_was_down_is_announced_on_reconnecting` (`tests/streams/copies.rs`) |
+| HOS-03, LOG-07 (Monitor, ADR 0023): notices, bytes and ends a relay sends unasked, text smuggled in them included, raise toasts with sizes only, ask for nothing and hand over nothing before the copy command; a remote copy's bytes reach no log at any level | `hos_03_remote_copies_never_write_the_clipboard_unasked`, `log_07_a_remote_copy_reaches_no_log_at_any_level` |
 | ANN-01, ANN-03 to ANN-08, ANN-10 (pure supplement, #861): host keys and pastes as the editor takes them; name and note editing, Enter, Tab and Shift+Tab saving only a changed field, cleared as unset, never trimmed; limits and paste normalisation; Revert field; clicks on fields and swatches; a failed save's draft, focus and message and the two Escapes; Escape, exit and the jump saving first; read-only editing nothing; a change elsewhere; the layout inside the drawer, below the bar, on a 4-row host; colours drawn and named | `ann_04_the_hosts_keys_are_the_editors`, `ann_04_the_name_is_edited_and_enter_saves_it`, `ann_04_the_note_takes_lines`, `ann_05_limits_and_paste_normalisation`, `ann_04_revert_and_clicks`, `ann_06_a_failed_save_keeps_the_draft_and_escape_warns_first`, `ann_08_escape_saves_then_closes_and_read_only_edits_nothing`, `ann_07_a_change_elsewhere_keeps_the_draft` (`../climon2-monitor-tui/src/annotations/mod.rs`), `ann_04_typing_backspace_delete_and_moving_by_character`, `ann_04_home_end_up_and_down_move_by_line` (`../climon2-monitor-tui/src/annotations/text.rs`), `ann_02_inside_the_drawer_the_note_grows_to_half_the_host`, `ann_10_a_four_row_host_shows_the_field_being_edited`, `ann_04_a_click_finds_its_field_and_swatch`, `ann_03_colours_are_drawn_and_named` (`../climon2-monitor-tui/src/annotations/draw.rs`), `ann_04_the_cursor_is_in_the_focused_name` (`../climon2-monitor-tui/src/screen/editing.rs`) |
 | ANN-03, ANN-06, ANN-07 (pure supplement, #1203): one save for each of the seventeen choices, along both rows and across (#1210), or by swatch, and none for the stored colour, leaving the picker or Escape; one save at a time, then the latest choice; Revert field; a choice still waiting saved before the editor closes; a failed save back on the stored colour, one Escape closing; a colour changed elsewhere in place with no message; the border in the stored colour | `ann_03_each_choice_is_saved_along_both_rows_and_across`, `ann_03_a_swatch_clicked_is_saved`, `ann_03_a_held_key_sends_one_colour_at_a_time`, `ann_03_a_colour_still_waiting_is_saved_before_the_editor_closes`, `ann_03_a_failed_colour_save_returns_to_the_colour_stored`, `ann_03_a_colour_changed_elsewhere_shows_in_place_and_revert_saves` (`../climon2-monitor-tui/src/annotations/picker.rs`), `ann_03_the_border_shows_the_colour_stored_and_never_previews` (`../climon2-monitor-tui/src/screen/editing.rs`) |
 | ANN-06 (Library, #1203): saves a lost connection leaves unanswered are answered: stored when their values came back, failed otherwise | `ann_06_a_lost_connection_answers_its_saves` (`src/annotations.rs`), `ann_06_a_lost_connection_answers_the_saves_it_leaves` (`tests/streams.rs`) |

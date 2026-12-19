@@ -6,8 +6,11 @@
 //! Windows-only code, as `cargo xtask windows-changed` decides against its
 //! base, and none otherwise (owner decision, 2026-11-28). A pull request into
 //! the TUI redo feature branch (#845), or into one of its ticket branches,
-//! runs neither macOS nor Windows (owner decision, 2026-12-11). Any other run
-//! leaves both to the repository variables.
+//! runs neither macOS nor Windows (owner decision, 2026-12-11). A pull
+//! request into the TUI look feature branch (#1455), or into one of its ticket
+//! branches, runs no Windows job and leaves macOS to the repository variables
+//! (owner decision, 2026-12-18). Any other run leaves both to the repository
+//! variables.
 #![cfg(unix)]
 
 use std::{
@@ -117,6 +120,9 @@ fn a_run_that_is_not_a_feature_pull_request_leaves_both_to_the_switches() {
             "x/monitor-ui-redo/1",
             "monitor-ui-redo/850-x",
         ),
+        ("pull_request", "main", "feature/tui-look"),
+        ("pull_request", "feature/tui-look-2", "tui-look/1460-x"),
+        ("pull_request", "x/tui-look/1", "tui-look/1460-x"),
     ] {
         let run = platforms(event, base_ref, head, "true");
         assert_eq!(
@@ -191,6 +197,22 @@ fn a_tui_redo_pull_request_runs_no_macos_or_windows_job() {
             // Even a pull request that changes Windows-only code skips Windows.
             let run = platforms("pull_request", base_ref, head, "true");
             assert_eq!(decided(&run), ("off", "off"), "{base_ref} {head}");
+            assert!(run.cargo.is_empty(), "{base_ref} {head}");
+        }
+    }
+}
+
+#[test]
+fn a_tui_look_pull_request_runs_macos_but_no_windows_job() {
+    for base_ref in ["feature/tui-look", "tui-look/1460-drawers"] {
+        for head in [
+            "tui-look/1461-dialogs",
+            "tui-look/win-1461-dialogs",
+            "spec/1455-tui-web-look",
+        ] {
+            // Even a pull request that changes Windows-only code skips Windows.
+            let run = platforms("pull_request", base_ref, head, "true");
+            assert_eq!(decided(&run), ("switch", "off"), "{base_ref} {head}");
             assert!(run.cargo.is_empty(), "{base_ref} {head}");
         }
     }

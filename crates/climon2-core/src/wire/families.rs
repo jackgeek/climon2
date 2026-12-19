@@ -29,9 +29,12 @@ pub enum Family {
     ClipboardV1,
     /// A session's name, colour and note (#607).
     AnnotationsV1,
+    /// Yield and Retake: a monitor gives up a session it stops showing and
+    /// takes it back only if nobody controlled it since (ADR 0019).
+    YieldV1,
 }
 
-const FAMILIES: [(Family, &str); 10] = [
+const FAMILIES: [(Family, &str); 11] = [
     (Family::DaemonWireV1, "daemon-wire-v1"),
     (Family::MonitorV1, "monitor-v1"),
     (Family::TitleV1, "title-v1"),
@@ -42,6 +45,7 @@ const FAMILIES: [(Family, &str); 10] = [
     (Family::BreakV1, "break-v1"),
     (Family::ClipboardV1, "clipboard-v1"),
     (Family::AnnotationsV1, "annotations-v1"),
+    (Family::YieldV1, "yield-v1"),
 ];
 
 impl Family {

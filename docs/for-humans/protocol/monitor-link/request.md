@@ -1,6 +1,6 @@
-# Request — `0x41` to `0x4c`
+# Request — `0x41` to `0x4d`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every request and its order; the hub monitor sends a remote session's requests with it and the relay submits each as it arrives (#503); no released program speaks it yet. Set annotations `0x4c` is added by [#616](https://github.com/jackgeek/climon2/issues/616); the hub monitor sends it and the relay submits it unchanged ([#862](https://github.com/jackgeek/climon2/issues/862)).**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every request and its order; the hub monitor sends a remote session's requests with it and the relay submits each as it arrives (#503); no released program speaks it yet. Set annotations `0x4c` is added by [#616](https://github.com/jackgeek/climon2/issues/616); the hub monitor sends it and the relay submits it unchanged ([#862](https://github.com/jackgeek/climon2/issues/862)). Pull clipboard `0x4d` is added by [#1273](https://github.com/jackgeek/climon2/issues/1273); the hub monitor sends it when its copy command runs and the relay submits it unchanged.**
 The [hub monitor](../../../../GLOSSARY.md#monitor-links) sends one client
 interface [request](../TERMS.md#request) on a
 [session stream](../../../../GLOSSARY.md#monitor-links). The
@@ -44,6 +44,7 @@ values: columns and rows.
 | `0x4a` | [Focus](../monitor-client/request-focus.md) | Authority, value `u8`. |
 | `0x4b` | [Break](../monitor-client/request-break.md) | Authority. |
 | `0x4c` | [Set annotations](../monitor-client/request-set-annotations.md) | Fields `u32`, colour `u32`, name `bytes`, note `bytes`. |
+| `0x4d` | [Pull clipboard](../monitor-client/request-pull-clipboard.md) | Nothing: the body is the request ID alone. |
 
 ## Example
 
@@ -68,6 +69,12 @@ The tag `4c`, request ID 12, fields 3 (name and colour), colour 7, then an
 empty name and an empty note. A field left out of the fields still travels,
 as zero or empty.
 
+A Pull clipboard, request 9:
+
+```text
+4d 00 00 00 00 00 00 00 09
+```
+
 ## Rules
 
 - Requests are allowed after [Stream opened](stream-opened.md) and before the
@@ -86,7 +93,7 @@ as zero or empty.
   never queued or replayed.
 - Delete on the hub monitor is a Kill request followed by a dismissal the hub
   monitor keeps for itself. The relay never deletes anything.
-- A tag from `0x41` to `0x4c` with a malformed body is a
+- A tag from `0x41` to `0x4d` with a malformed body is a
   [stream violation](README.md#protocol-violations).
 - Set annotations is sent only on a stream whose Open selected
   `annotations-v1`, as for a local session. Any connected hub monitor may
@@ -96,8 +103,16 @@ as zero or empty.
   Response carries the Changed result. A relay that drops or alters a Set
   annotations is lying about its own sessions, which the threat model
   allows ([Event](event.md#rules)).
+- Pull clipboard is sent only on a stream whose Open selected
+  `clipboard-v1`, and only when the hub monitor's copy command runs for the
+  session: nothing is pulled ahead of it. Any connected hub monitor may send
+  it, controlling or not. It is an ordinary request: the relay submits it
+  unchanged, holds no copy and answers nothing itself. Its Response carries
+  the Clipboard result, and the copy's bytes follow as Clipboard
+  [events](event.md#rules).
 
 Owned by [#195](https://github.com/jackgeek/climon2/issues/195) for what is
 carried and [#480](https://github.com/jackgeek/climon2/issues/480) for the
 encoding. [#616](https://github.com/jackgeek/climon2/issues/616) owns Set
-annotations on a link.
+annotations on a link, and
+[#1273](https://github.com/jackgeek/climon2/issues/1273) Pull clipboard.
