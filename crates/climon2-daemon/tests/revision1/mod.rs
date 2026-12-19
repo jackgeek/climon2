@@ -5,6 +5,7 @@
 mod annotations;
 mod clipboard;
 mod ending;
+mod idle;
 mod interactive;
 mod kept;
 mod limits;
@@ -229,17 +230,36 @@ fn clocked_with(mode: &str, configure: impl FnOnce(&mut std::process::Command)) 
     })
 }
 
-/// Sets the controllable clock `ms` milliseconds after [`T0`] and waits,
-/// bounded, until a daemon turn that read it has ended: the daemon then
-/// acknowledges the value, and that turn's records are queued before the
-/// answer to any later request.
+/// Sets the controllable clock `ms` milliseconds after [`T0`], wakes the
+/// daemon, and waits, bounded, until a daemon turn that read it has ended:
+/// the daemon then acknowledges the value, and that turn's records are
+/// queued before the answer to any later request.
 fn advance(session: &Session, ms: u64) {
     let value = (T0 + ms).to_string();
     let path = clock_file(session);
     let staged = path.with_extension("tmp");
     fs::write(&staged, &value).unwrap();
     fs::rename(&staged, &path).unwrap();
+    wake(&path);
     await_clock(&path, &value, ms);
+}
+
+/// Wakes the daemon of the controllable clock at `path`, which otherwise
+/// sleeps while time stands still, so its next turn reads the clock and
+/// the `.hold` file. A daemon not yet listening reads both at its first
+/// turn, and one that ended has nothing to read, so neither is woken.
+fn wake(path: &std::path::Path) {
+    let socket = std::os::unix::net::UnixDatagram::unbound().unwrap();
+    let _ = socket.send_to(b"w", path.with_extension("wake"));
+}
+
+/// The turns the daemon of `session` had started when it acknowledged
+/// the controllable clock's last value, and the sleeps it had taken with
+/// nothing under way.
+fn turns(session: &Session) -> (u64, u64) {
+    let counts = fs::read_to_string(clock_file(session).with_extension("turns")).unwrap();
+    let (turns, sleeps) = counts.split_once(' ').unwrap();
+    (turns.parse().unwrap(), sleeps.parse().unwrap())
 }
 
 /// Holds the daemon at the start of its next turn, through the controllable
@@ -250,6 +270,7 @@ fn hold(session: &Session) {
     let held = path.with_extension("held");
     let _ = fs::remove_file(&held);
     fs::write(path.with_extension("hold"), b"").unwrap();
+    wake(&path);
     let deadline = Instant::now() + Duration::from_secs(20);
     while !held.exists() {
         assert!(Instant::now() < deadline, "the daemon was never held");

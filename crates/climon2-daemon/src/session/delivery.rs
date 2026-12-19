@@ -230,6 +230,18 @@ impl Delivery {
             .is_some_and(|granted| granted.restoration.is_some())
     }
 
+    /// Work the session loop looks at every tick: a restoration in
+    /// progress or awaiting `Ready` under its deadline, or a host resize
+    /// to present.
+    #[cfg(unix)]
+    pub fn timed(&self) -> bool {
+        self.resized.is_some()
+            || self
+                .granted
+                .as_ref()
+                .is_some_and(|granted| granted.awaiting_ready.is_some() || self.restoring())
+    }
+
     /// The authority whose restoration deadline (section 1.10) passed
     /// without `Ready`.
     pub fn expired(&self, now: Instant) -> Option<Authority> {

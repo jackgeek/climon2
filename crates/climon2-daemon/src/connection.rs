@@ -5,6 +5,8 @@ use climon2_core::{
     wire::{self, ControlRecord, Counter, FatalCode, FrameLimit, Request},
 };
 use climon2_platform::runtime::SocketStream;
+#[cfg(unix)]
+use climon2_platform::waiting::{Interest, Watch};
 use std::{
     collections::VecDeque,
     io::{self, Read, Write},
@@ -129,6 +131,26 @@ impl Connection {
 
     pub fn stalled(&self, now: Instant) -> bool {
         !self.available() && super::passed(self.last_progress + no_progress(), now)
+    }
+
+    /// Work the session loop looks at every tick: output queued, or a
+    /// hello still due.
+    #[cfg(unix)]
+    pub fn timed(&self) -> bool {
+        !self.available() || self.protocol == Protocol::AwaitingHello
+    }
+
+    /// What the session loop's wait watches the connection for: frames
+    /// while it receives, and room while output is queued.
+    #[cfg(unix)]
+    pub fn watch(&self) -> Option<Watch<'_>> {
+        let interest = match (self.receiving(), self.available()) {
+            (true, true) => Interest::Read,
+            (true, false) => Interest::ReadWrite,
+            (false, false) => Interest::Write,
+            (false, true) => return None,
+        };
+        Some(Watch::stream(&self.stream, interest))
     }
 
     pub fn should_close(&self) -> bool {

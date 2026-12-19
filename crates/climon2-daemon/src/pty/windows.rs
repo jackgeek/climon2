@@ -81,7 +81,7 @@ impl Pty {
         self.hosted.wait_readable(timeout);
     }
 
-    pub fn read_output(&self, bytes: &mut [u8]) -> io::Result<usize> {
+    pub fn read_output(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         self.hosted.read(bytes)
     }
 
@@ -123,7 +123,7 @@ impl Pty {
 
     /// Windows has no terminal job groups to record: the session job holds
     /// every process.
-    pub fn observe_jobs(&mut self) -> io::Result<()> {
+    pub fn observe_jobs(&mut self, _clock: impl Fn() -> Duration) -> io::Result<()> {
         Ok(())
     }
 }

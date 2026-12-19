@@ -55,6 +55,12 @@ impl PtyWrites {
         }
     }
 
+    /// Nothing is owed to the PTY.
+    #[cfg(unix)]
+    pub fn idle(&self) -> bool {
+        self.writing.is_none() && self.daemon.is_empty() && self.input.is_empty()
+    }
+
     /// Offers bytes in order until `write` takes less than offered; returns
     /// the input bytes written, for the paste tracker.
     pub fn write_with(

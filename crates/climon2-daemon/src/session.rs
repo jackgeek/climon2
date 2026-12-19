@@ -174,13 +174,18 @@ fn session_vt(options: &Options) -> io::Result<Vt> {
     Ok(Vt::new(geometry, config))
 }
 
-/// How long the loop waits for output before its next turn starts anyway.
+/// How long the loop sleeps at most while work is under way that it looks
+/// at every turn.
+const TICK: Duration = Duration::from_millis(2);
+
+/// How long the loop waits for output before its next turn starts anyway
+/// while a test hook it finds by looking at a file is configured.
+#[cfg(feature = "test-hooks")]
 fn tick() -> Duration {
-    #[cfg(feature = "test-hooks")]
     if crate::startup::ticks_held() {
         return Duration::from_secs(3_600);
     }
-    Duration::from_millis(2)
+    TICK
 }
 
 /// What a status sample reads: the active viewport's characters and size,
@@ -270,10 +275,101 @@ fn end_pty(pty: &mut Pty, result: io::Result<()>) -> io::Result<()> {
 
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn run(&mut self) -> io::Result<()> {
-        while !self.tick(Instant::now())? {
-            self.pty.wait_readable(tick());
+        loop {
+            let now = Instant::now();
+            if self.tick(now)? {
+                return Ok(());
+            }
+            self.wait(now);
         }
-        Ok(())
+    }
+
+    /// Sleeps until the next turn has work (#1461): a handle has input,
+    /// output or room for queued output, or the session's next deadline
+    /// came. A session whose command prints nothing so sleeps until its
+    /// next job look or status sample, not a tick at a time.
+    fn wait(&mut self, now: Instant) {
+        #[cfg(feature = "test-hooks")]
+        if crate::startup::polled() {
+            return self.pty.wait_readable(tick());
+        }
+        self.wait_for_work(now);
+    }
+
+    /// Windows cannot wait on the command's output and the sockets at
+    /// once, so its loop looks every tick.
+    #[cfg(windows)]
+    fn wait_for_work(&mut self, _now: Instant) {
+        self.pty.wait_readable(TICK);
+    }
+
+    #[cfg(unix)]
+    fn wait_for_work(&mut self, now: Instant) {
+        use climon2_platform::waiting::{self, Interest, Watch};
+        use std::os::fd::AsFd;
+        let sleep = self.next_turn(now);
+        let mut watches: Vec<_> = self.pty.watch().into_iter().collect();
+        watches.push(Watch::new(self.listener.as_fd(), Interest::Read));
+        let wakes = [self.signals.wake(), self.clock.wake()];
+        watches.extend(
+            wakes
+                .into_iter()
+                .flatten()
+                .map(|wake| Watch::new(wake, Interest::Read)),
+        );
+        watches.extend(self.connections.values().filter_map(Connection::watch));
+        // An interrupted or failed wait only ends this wait early.
+        let _ = waiting::wait(&mut watches, sleep);
+    }
+
+    /// How long the loop may sleep after the turn at `now`: a tick while
+    /// work is under way, otherwise until the next deadline on the turn
+    /// clock, never less than a tick.
+    #[cfg(unix)]
+    fn next_turn(&mut self, now: Instant) -> Duration {
+        if self.busy(now) {
+            return TICK;
+        }
+        let remaining = self.next_deadline().saturating_sub(self.clock.elapsed());
+        self.clock.rest(remaining.max(TICK))
+    }
+
+    /// The earliest deadline of a running command's session on the turn
+    /// clock: its next job look, the status detector's next work, and the
+    /// initial attach window's end while it is ahead.
+    #[cfg(unix)]
+    fn next_deadline(&self) -> Duration {
+        let starting =
+            (self.moment.monotonic < self.initial_deadline).then_some(self.initial_deadline);
+        [self.status.next_due(), starting]
+            .into_iter()
+            .flatten()
+            .fold(self.pty.next_look(), Duration::min)
+    }
+
+    /// Work the loop looks at every tick: the command's end and the
+    /// session's, a synchronized update, and what is on its way to the
+    /// command or a connection.
+    #[cfg(unix)]
+    fn busy(&self, now: Instant) -> bool {
+        self.ending() || self.vt.sync_pending(now) || self.delivering()
+    }
+
+    /// The command is no longer running, or the session is finishing.
+    #[cfg(unix)]
+    fn ending(&self) -> bool {
+        !self.running() || self.finish_deadline.is_some()
+    }
+
+    /// Input on its way to the command, a restoration or a resize on its
+    /// way to an attachment, or a connection with output queued or still
+    /// without its hello.
+    #[cfg(unix)]
+    fn delivering(&self) -> bool {
+        !self.pty_writes.idle()
+            || !self.pending_restorations.is_empty()
+            || self.deliveries.values().any(Delivery::timed)
+            || self.connections.values().any(Connection::timed)
     }
 
     /// One turn: the status clock is read once at its start, so the turn's
@@ -288,6 +384,8 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// Waits while a test-hooks turn barrier holds the daemon, then reads
     /// the status clock for the whole turn.
     fn start_turn(&mut self) -> io::Result<()> {
+        #[cfg(unix)]
+        self.signals.take_wakes();
         self.clock.turn_starting()?;
         self.moment = self.clock.now();
         Ok(())
@@ -484,7 +582,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         if !self.running() {
             return Ok(());
         }
-        let observed = self.pty.observe_jobs().and_then(|()| self.pty.try_wait());
+        let clock = &self.clock;
+        let observed = self
+            .pty
+            .observe_jobs(|| clock.elapsed())
+            .and_then(|()| self.pty.try_wait());
         let Ok(status) = observed else {
             return self.fail("cannot observe the command");
         };
