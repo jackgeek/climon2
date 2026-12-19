@@ -478,6 +478,30 @@ it reads again; the monitor itself never waits in a write. The
 Unix monitor, client-library and detached `exec` suites themselves do not
 build on Windows yet.
 
+### The monitor's look in the real hosts
+
+The [new look](https://github.com/jackgeek/climon2/issues/1455) depends on
+what the host terminal does with what the monitor writes, which neither host
+model can show. [#1471](https://github.com/jackgeek/climon2/issues/1471)
+measures it in Windows Terminal and in the VS Code integrated terminal, with
+the probe in `probes/terminal-look`:
+
+- whether the host answers OSC 10, 11 and 4, and draws 24-bit colour exactly;
+- whether it keeps a title stack for `CSI 22 ; 0 t` and `CSI 23 ; 0 t`, and
+  shows `🔗` in an OSC 2 title;
+- whether SGR mouse reports carry Alt and Shift, whether a right-click
+  reaches the monitor while it takes the mouse, and the host's own Shift-drag
+  selection;
+- whether a 64 KiB OSC 52 copy arrives whole;
+- how the half and eighth blocks draw in the host's default font.
+
+**None of these is measured on Windows yet.** Until they are, the limits the
+specification already states for any host apply: without the colour replies
+or 24-bit colour, highlights are reversed and nothing behind a dialog is
+darkened; without a title stack, the host keeps `🔗 climon2` after the
+monitor exits. The facts, and what is expected of each host, are in
+`docs/research/windows-terminal-look.md`.
+
 ## Monitor link scenarios
 
 Monitor links ([#488](https://github.com/jackgeek/climon2/issues/488)) run on
