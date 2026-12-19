@@ -1,7 +1,7 @@
 //! Where this process runs (#133): its machine and, on Linux, its PID
 //! namespace. A climon2 home's owner record holds its owner's (ADR 0014), and
 //! a session daemon records its own as `daemon_origin` for diagnostics (ADR
-//! 0005). Part of the process-identity seam (ADR 0003, seam 10), kept apart
+//! 0005). Part of the process-identity seam (ADR 0003, the `process` seam), kept apart
 //! from `process` so each body lives in its own native file.
 use climon2_core::metadata::SessionOrigin;
 use std::{io, sync::OnceLock};

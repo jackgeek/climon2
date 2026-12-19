@@ -241,7 +241,7 @@ The launcher has no workspace crate dependencies. Cycles through
 and daemon tests consume the harness, which consumes their libraries and other
 runtime libraries. It consumes `core` directly for the frozen framing of its
 raw-socket hello peer.
-Linux support adds native bodies inside `climon2-platform`, not another
+Linux support adds platform files inside `climon2-platform` (ADR 0003), not another
 workspace crate or runtime dependency edge. The test harness consumes those
 same Unix seams on Linux and macOS; Linux's ownership exec adapter is a
 test-only executable of the existing harness crate. On Windows the harness
