@@ -759,8 +759,9 @@ it has started and the sleeps it took with nothing under way, separated by a
 space. The daemon binds a datagram socket at `PATH.wake`; a test that sends it
 a datagram whenever it changes PATH or creates `PATH.hold` makes the daemon
 sleep, once idle, until the next datagram, as time moves only when the test
-sets it. Until its first datagram the daemon reads PATH every 2 ms, for tests
-that set the clock without waking it. A failure to write these files is a
+sets it. Until its first datagram, or when `PATH.wake` is too long to bind,
+the daemon reads PATH every 2 ms, for tests that set the clock without waking
+it. A failure to write these files is a
 session I/O failure.
 `CLIMON2_DAEMON_FIRST_EPISODE=N` starts attention
 episodes at counter N, to reach exhaustion.

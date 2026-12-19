@@ -143,7 +143,7 @@ mod hooked {
         #[cfg(unix)]
         woken: bool,
         #[cfg(unix)]
-        wake: std::os::unix::net::UnixDatagram,
+        wake: Option<std::os::unix::net::UnixDatagram>,
     }
 
     /// The pause between two looks for the `.hold` file, and between two
@@ -151,17 +151,14 @@ mod hooked {
     const PAUSE: Duration = Duration::from_millis(2);
 
     /// The nonblocking wake-up socket bound at `path`, replacing any left
-    /// there. A test that cannot wake the daemon could not drive it, so
-    /// failing to bind ends the daemon.
+    /// there; none where it cannot be bound, as when the path is too long
+    /// for a socket, and the daemon then reads the clock every [`PAUSE`].
     #[cfg(unix)]
-    fn bound(path: &Path) -> std::os::unix::net::UnixDatagram {
+    fn bound(path: &Path) -> Option<std::os::unix::net::UnixDatagram> {
         let _ = fs::remove_file(path);
-        let socket = std::os::unix::net::UnixDatagram::bind(path)
-            .expect("the controllable clock's wake-up socket binds");
-        socket
-            .set_nonblocking(true)
-            .expect("the wake-up socket is nonblocking");
-        socket
+        let socket = std::os::unix::net::UnixDatagram::bind(path).ok()?;
+        socket.set_nonblocking(true).ok()?;
+        Some(socket)
     }
 
     /// `path` with `suffix` appended to its file name.
@@ -199,7 +196,10 @@ mod hooked {
         /// Takes every wake-up datagram already received.
         #[cfg(unix)]
         fn drain(&mut self) {
-            while self.wake.recv(&mut [0; 16]).is_ok() {
+            let Some(wake) = &self.wake else {
+                return;
+            };
+            while wake.recv(&mut [0; 16]).is_ok() {
                 self.woken = true;
             }
         }
@@ -237,7 +237,7 @@ mod hooked {
         #[cfg(unix)]
         fn wake(&self) -> Option<BorrowedFd<'_>> {
             use std::os::fd::AsFd;
-            Some(self.wake.as_fd())
+            self.wake.as_ref().map(AsFd::as_fd)
         }
 
         /// Time moves only when the test sets it, and a test that wakes the
