@@ -1,7 +1,7 @@
 Run of probes/web-monitor-crates with `cargo run --locked`, 2026-12-19.
 Machine: Arch Linux, x86_64. rustc 1.96.0 (ac68faa20 2026-05-25). C compiler: cc (GCC) 16.2.1 20260810.
 Neither CMake nor NASM is installed. A first build with two jobs took 30 seconds.
-Not yet run on macOS or Windows.
+Run on macOS and Windows too: macos-x86_64.txt and windows-x86_64.txt.
 
 platform: linux x86_64
 web push: RFC 8291 worked example reproduced, 144 bytes; a sender key drawn from the system agrees
