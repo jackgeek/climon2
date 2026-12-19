@@ -861,6 +861,24 @@ workers leaves the rest idle. So the gate does not yet keep 16 CPUs busy;
 it used about 9 of them. The gate's own runs of the suite, such as its
 coverage run, went from 8 programs at once to 16.
 
+A **load round** rehearses the workers' load on the unchanged workspace:
+`tools/check-mutation-load.py` runs as many suites at once as there are
+workers, each under the stage and program timeouts measured unloaded, and
+fails if any suite fails. Three rounds at eight workers of 8 programs, on
+the same 16 CPUs while the runner's own gate ran, failed 7 of 8 suites in
+the first round. Every failure was one of the gate's own timeouts, not a
+test's assertion: three test programs that are slow under load outlived
+their program timeouts, and a small stage outlived its 3.5 s timeout while
+Cargo waited for its package cache lock. The runner's gate has no load
+round, so there such a timeout counts a mutant as killed. Making the
+timeouts hold at this load is
+[#1568](https://github.com/jackgeek/climon2/issues/1568). Until then, a gate
+run without `CLIMON2_MUTATION_WORKERS`, such as a local `cargo xtask check`
+on the PC, keeps two workers on Linux, because its load round would fail at
+eight. An earlier run on an older `main` also failed the daemon's
+no-progress hook test, which
+[#1447](https://github.com/jackgeek/climon2/issues/1447) has since fixed.
+
 The next step should come from the gates' own records. Each Linux gate, and
 each Linux slice of the full mutation pass, samples the PC every 30 seconds
 while it mutates, with `tools/machine-load.py`, and ends its step with a
