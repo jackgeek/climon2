@@ -33,7 +33,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, Once, Weak},
     thread,
     time::{Duration, Instant},
 };
@@ -209,6 +209,7 @@ impl Installed {
                 .status()
                 .unwrap();
             assert!(copied.success(), "cp -a {}: {copied}", staged.display());
+            assert_hooked(&installed.home().join(VERSION));
         }
         assert_eq!(
             fs::read_to_string(installed.home().join("current")).unwrap(),
@@ -245,6 +246,43 @@ impl Installed {
     fn home(&self) -> PathBuf {
         self.directory.path().join("executable home")
     }
+}
+
+/// What every test-hooks build contains, and a plain build does not.
+const HOOK_MARKER: &[u8] = b"CLIMON2_TEST_HOOKS_ENABLED";
+
+/// The files of the version folder `folder` built without their test
+/// hooks.
+pub fn unhooked(folder: &Path) -> Vec<PathBuf> {
+    climon2_install::version_files()
+        .into_iter()
+        .map(|name| folder.join(name))
+        .filter(|path| !hooked(&fs::read(path).unwrap()))
+        .collect()
+}
+
+/// Whether `bytes` carry [`HOOK_MARKER`].
+pub fn hooked(bytes: &[u8]) -> bool {
+    bytes
+        .windows(HOOK_MARKER.len())
+        .any(|window| window == HOOK_MARKER)
+}
+
+/// Fails at once where a workspace installation holds a program built
+/// without its test hooks. A per-crate build (`cargo build -p`, or a
+/// crate's own `--test build`) leaves plain programs in Cargo's target
+/// folder, and a scenario then waits out [`TIMEOUT`] for a fault or a hook
+/// clock that never acts (#1556). The programs Cargo built do not change
+/// while a test program runs, so the first installation's are checked.
+fn assert_hooked(folder: &Path) {
+    static CHECKED: Once = Once::new();
+    CHECKED.call_once(|| {
+        let plain = unhooked(folder);
+        assert!(
+            plain.is_empty(),
+            "built without test hooks: {plain:?}; run `cargo test --workspace --no-run` before these tests"
+        );
+    });
 }
 
 pub struct Package {
