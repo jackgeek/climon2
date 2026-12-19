@@ -298,6 +298,7 @@ crates/climon2-monitor/tests/remote.rs real-time 3
 crates/climon2-monitor/tests/remote.rs real-time-helper 21
 crates/climon2-monitor/tests/shown.rs real-time 3
 crates/climon2-monitor/tests/shown.rs real-time-helper 28
+crates/climon2-monitor/tests/snapshot.rs real-time-helper 2
 crates/climon2-monitor/tests/status.rs real-time 9
 crates/climon2-monitor/tests/status.rs real-time-helper 16
 crates/climon2-monitor/tests/store.rs real-time 3
