@@ -47,7 +47,7 @@ and daemon wire pages assign exact agreed schemas, separately from implementatio
 | Client to session daemon: after hello | Wire revision 1 only, agreed and partly implemented; the version-private protocol it replaced is retired ([#104](https://github.com/jackgeek/climon2/issues/104)). Session daemons serve passive monitor connections, interactive attachments and standalone Kill, with the command's final result, heuristic `status-v1` status and acknowledgement, `notification-v1` notifications and `progress-v1` progress ([#98](https://github.com/jackgeek/climon2/issues/98)), `clipboard-v1` copies ([#476](https://github.com/jackgeek/climon2/issues/476)), and monitors that acquire and inherit control with [canonical presentation](../../../GLOSSARY.md#restoration-and-presentation) | [Post-hello boundary](daemon-client/post-hello.md), [complete wire rules](daemon-client/README.md). |
 | Monitor to [client library](../../../GLOSSARY.md#sessions) | Complete native revision-1 specification agreed. The library implements its [compatibility check](monitor-client/request-hello.md) bootstrap and description ([#75](https://github.com/jackgeek/climon2/issues/75)) and the instance lifecycle of its [function table](TERMS.md#function-table) ([#85](https://github.com/jackgeek/climon2/issues/85)), opens [passive monitor connections](../../../GLOSSARY.md#attachment-and-control) through monitor-mode Open, Leave and their records ([#93](https://github.com/jackgeek/climon2/issues/93)), takes control and relays display through interactive Open, Acquire, Input, Resize, Ready, Focus and the control, restoration, Display and Geometry records ([#94](https://github.com/jackgeek/climon2/issues/94)), relays status with Set viewing and Acknowledge ([#95](https://github.com/jackgeek/climon2/issues/95)), and relays Command final and Kill on its own auxiliary connection ([#96](https://github.com/jackgeek/climon2/issues/96)), and relays notifications and progress ([#98](https://github.com/jackgeek/climon2/issues/98)). The shared loader that finds, opens and validates libraries is implemented ([#84](https://github.com/jackgeek/climon2/issues/84)). The monitor loads libraries through it and opens one passive client per live session ([#106](https://github.com/jackgeek/climon2/issues/106)), and acquires the session selected with Enter, applying its restorations and submitting Ready and Resize ([#108](https://github.com/jackgeek/climon2/issues/108)), Input ([#109](https://github.com/jackgeek/climon2/issues/109), [#111](https://github.com/jackgeek/climon2/issues/111)) and Focus ([#111](https://github.com/jackgeek/climon2/issues/111)); it reports viewing and acknowledges attention ([#114](https://github.com/jackgeek/climon2/issues/114)), retries lost clients passively ([#116](https://github.com/jackgeek/climon2/issues/116)), sends Kill for Delete ([#117](https://github.com/jackgeek/climon2/issues/117)), shuts every instance down with Leave ([#118](https://github.com/jackgeek/climon2/issues/118)) and reserves each load and client before admitting it ([#120](https://github.com/jackgeek/climon2/issues/120)). | [Library embedding](library-embedding.md), [native contract/header/examples](monitor-client/README.md), and [shared communication contract](#shared-in-process-communication-contract). |
 | [Client executable](../../../GLOSSARY.md#sessions) to same-release library | Same-release loading implemented: the client executable loads its own version folder's library through the shared loader and drives ordinary attach (interactive Open, Input, Resize, Acquire, Ready and Leave, requiring only `daemon-wire-v1`; [#101](https://github.com/jackgeek/climon2/issues/101)), with Set viewing and one Acknowledge after an explicit attach or takeover when `status-v1` is selected ([#102](https://github.com/jackgeek/climon2/issues/102)), and kill ([#100](https://github.com/jackgeek/climon2/issues/100)) through it, with a fixed `cm1_limits` table. On Windows it drives only kill so far ([#318](https://github.com/jackgeek/climon2/issues/318)) | [Library embedding](library-embedding.md). |
-| Monitor to [host](../../../GLOSSARY.md#sessions) | Program-status advertising ([#114](https://github.com/jackgeek/climon2/issues/114)), the toast bell ([#115](https://github.com/jackgeek/climon2/issues/115)) and clipboard writes on the consent key ([#476](https://github.com/jackgeek/climon2/issues/476)) implemented | [Reports and bell](#monitor-to-host-status-and-bell). |
+| Monitor to [host](../../../GLOSSARY.md#sessions) | Program-status advertising ([#114](https://github.com/jackgeek/climon2/issues/114)), the toast bell ([#115](https://github.com/jackgeek/climon2/issues/115)) and clipboard writes on the consent key ([#476](https://github.com/jackgeek/climon2/issues/476)) implemented; the monitor's own title and text selection copies agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455), not implemented | [Reports and bell](#monitor-to-host-status-and-bell). |
 
 Current local runtime communication is implemented on macOS and x86_64
 GNU/Linux. The frozen [session metadata](../../../GLOSSARY.md#sessions)
@@ -220,13 +220,27 @@ clipboard only on the user's consent key
 ([#476](https://github.com/jackgeek/climon2/issues/476)), never asking the
 host anything.
 
+Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455), not yet
+implemented:
+
+- The monitor sets the host's title with its own OSC 2 sequence,
+  `🔗 climon2 (n)` while n sessions need attention and `🔗 climon2` while none
+  do. The title is separate from the OSC 7501 reports: neither replaces the
+  other, and a host may show both, either or neither. It saves the host's
+  title on the [title stack](TERMS.md#title-stack) at start and restores it at orderly exit, next to
+  the root `clear`. A session's own title never reaches the host.
+- A [text selection](../../../GLOSSARY.md#restoration-and-presentation) the
+  user copies with a right-click or Copy selection is also written as one
+  OSC 52 write, capped at 64 KiB.
+
 | Monitor -> host operation | When | Reference |
 |---|---|---|
 | Root `blocked`, `kind=question` | Connected pending attention exists | [Attention report](monitor-host/report-attention.md). |
 | Root `working` | Monitoring continues without pending attention | [Monitoring report](monitor-host/report-monitoring.md). |
 | Root `clear` | Orderly exit cleanup; attempted before a fail-stop | [Clear report](monitor-host/report-clear.md). |
 | Bell | Each toast's full title is first written, if configured on | [Bell](monitor-host/bell.md). |
-| Clipboard write | Prefix+c with a copy held | [Clipboard write](monitor-host/clipboard-write.md). |
+| Clipboard write | Prefix+c with a copy held; planned, a copied text selection | [Clipboard write](monitor-host/clipboard-write.md). |
+| Title | Planned: pushed at start, set once the terminal is set up and when the count changes, popped at orderly exit | [Title](monitor-host/title.md). |
 
 Upstream framing/field/record limits and unknown-key behavior apply.
 These fixed reports fit the existing supported states; no new negotiation,
@@ -286,7 +300,7 @@ on that candidate without silent fallback. Startup
 selection succeeds only after control and the current complete restoration
 have been applied. [Revocation](../../../GLOSSARY.md#attachment-and-control) before
 [readiness](../../../GLOSSARY.md#protocol-and-plugin-concepts) leaves a non-controlling
-[placeholder](../../../GLOSSARY.md#attachment-and-control) requiring explicit user action, not repeated automatic takeover.
+[take control screen](../../../GLOSSARY.md#attachment-and-control) requiring explicit user action, not repeated automatic takeover.
 The monitor remains open on empty startup, all-unavailable or all-final states
 and continues discovery. Explicit selection is never redirected because its
 target fails.
@@ -359,9 +373,15 @@ never acknowledges. Application focus uses optional non-user core Focus.
 The monitor retains a per-session `climon2-vt` model and bounded local scrollback
 for disconnected read-only inspection. Overlay exactly `Reconnecting...` while
 automatic passive recovery is scheduled or active. Permanent rejection instead
-shows an explicit disconnected/error overlay. Connected revoked cache has no
-inspection route; reconnect removes the overlay but leaves a non-controller
-placeholder until explicit acquisition. No prefix+h/prefix+r binding is added.
+shows an explicit disconnected/error overlay. Agreed in
+[#1455](https://github.com/jackgeek/climon2/issues/1455), not yet
+implemented: the overlay becomes the
+[read-only history tab](../behaviour/monitor/chrome.md#read-only-history), for
+example `Disconnected · Reconnecting... · read-only history`, or
+`<label> · Not reconnecting: <why> · read-only history` once recovery stops.
+Connected revoked cache has no
+inspection route; reconnect removes the overlay but leaves a non-controller's
+take control screen until explicit acquisition. No prefix+h/prefix+r binding is added.
 Automatic exponential backoff covers uncertain transport loss, recoverable
 startup failure (including missing libraries), and safe worker panics.
 Permanent protocol/interface rejection, invalid configuration and definitive
@@ -401,7 +421,10 @@ An empty title restores the command/arguments fallback.
 The permanent top row uses title/fallback as a label only; overflowing label
 text is truncated statically, ending with `…` at a
 [display-cell](TERMS.md#display-cell)-safe width, and nothing marquees;
-status/control/error stay stationary and full details remain in the selector. No host-title change is made.
+status/control/error stay stationary and full details remain in the selector. No session title ever changes the host's title: the monitor's
+[own title](monitor-host/title.md), agreed in
+[#1455](https://github.com/jackgeek/climon2/issues/1455), is fixed text with
+a count.
 
 Plugin implementation, configuration, and interface examples are deferred;
 the earlier title-plugin release requirement is superseded. Older daemons
@@ -430,7 +453,7 @@ library implement it ([#607](https://github.com/jackgeek/climon2/issues/607),
 Switching away retains a client and its existing control until
 [revocation](../../../GLOSSARY.md#attachment-and-control). Background clients receive
 neither application input nor monitor resize requests. A revoked client shows a
-[placeholder](../../../GLOSSARY.md#attachment-and-control), not live screen mirroring,
+[take control screen](../../../GLOSSARY.md#attachment-and-control), not live screen mirroring,
 and must not automatically take control back. Core title/status data continues
 to flow regardless of control, as does structured notification/progress
 metadata ([#98](https://github.com/jackgeek/climon2/issues/98)); future plugin implementation remains deferred.

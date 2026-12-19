@@ -39,8 +39,8 @@ How the commands behave on Windows is in [Commands](commands.md#on-windows).
   bindings. A paste that is not bracketed and contains Ctrl+] or Ctrl+T can
   trigger them.
 - **Bindings hide keys from apps.** The escape prefix is always caught (press
-  it twice to send it). The take-control key is caught in the placeholder. You
-  can change or turn off both in the config file.
+  it twice to send it). The take-control key is caught on the take control
+  screen. You can change both in the config file, but not turn them off.
 - **Repeats on reattach.** Every attach sends all saved history again, so your
   terminal's scrollback can hold copies of it.
 - **Not restored on attach:** scroll region, tab stops, character sets,

@@ -56,6 +56,21 @@ the monitor's reader and writer to it.
 kept within the drawer's limits each time the drawer is drawn. There is no
 command to forget it: removing the line from the file brings back the setting.
 
+### Agreed, not implemented: the collapsed drawer
+
+[#1455](https://github.com/jackgeek/climon2/issues/1455) adds one field. The
+table above gains its row when the preferences registry does.
+
+| Field | Values | When missing | Changed by |
+|---|---|---|---|
+| `sessions_drawer_collapsed` | `true` or `false` | `false` | "Toggle collapsed sessions drawer" ([sessions drawer](sessions-drawer.md#the-collapsed-drawer)) |
+
+It is kept apart from `sessions_drawer`, as `drawers_hidden` is, so the
+drawer's state and whether it is collapsed are saved separately. The field
+only adds to the file: a file without it behaves as today's does. The new
+setting `tui.chrome_dimensions.session_drawer.small.min_width` floors only a
+percentage width, so a `small_width` saved in cells may be under it.
+
 ## The saved key bindings file
 
 ```toml

@@ -7,23 +7,25 @@ part of the redesigned monitor interface whose design record is
 bell setting of the [selector's toasts](selector.md#toasts-and-bell), and the
 four-row toast lane decided on
 [#115](https://github.com/jackgeek/climon2/issues/115). [Chrome](chrome.md)
-defines the drawers and the status drawer, the
-[sessions drawer](sessions-drawer.md) the small and large drawers,
+defines the drawers, the band and the dialogs, the
+[sessions drawer](sessions-drawer.md) the small, collapsed and large drawers,
 [keys](keys.md) the command palette and modal elements, and the
-[annotations editor](annotations.md) the status drawer grown downward to edit
-a session's name, colour and note
-([owner decision on #861](https://github.com/jackgeek/climon2/issues/861#issuecomment-7622684574)).
+[annotations editor](annotations.md) the panel under the session that edits
+a session's name, colour and note.
 Today's monitor shows every toast here, the link toasts since
 [#863](https://github.com/jackgeek/climon2/issues/863), and does not yet
 narrow the viewport for a small sessions drawer.
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455)
+amends the borders, the machine chip, link toasts' colours, and toasts behind
+dialogs and in Snapshot mode; those amendments are agreed, not implemented.
 
 ## Terms
 
 A **toast** is a small box the monitor shows for a few seconds over everything
 else, to report an event. The **viewport** is the part of the
 [host](../../../../GLOSSARY.md#sessions) a toast is placed in: the host minus
-the status drawer's 3 rows or the status bar's 1 row (neither while every
-drawer is hidden), and minus a small sessions drawer's width. Drawers that
+the [band](chrome.md#the-band) or the status bar (neither while every
+drawer is hidden), and minus a small or collapsed sessions drawer's width. Drawers that
 cover the session, and the annotations editor, do not change the viewport; a
 toast is drawn over them.
 
@@ -77,8 +79,12 @@ One line of text, cut with `…` at a cell-safe width, inside the border:
 
 - **A session's toast:** its label, `name • title` with the name in the
   session's colour, or the title alone for an unnamed session. A remote
-  session's label starts with its machine name and `: `
-  (`laptop: web • npm run dev`).
+  session's toast starts with its machine as a
+  [machine chip](chrome.md#the-machine-chip), then a space, then the label:
+  ` laptop ` then `web • npm run dev`. The chip is styled by
+  `tui.theme.machine`, reversed by default. A local session has no chip.
+- **A copy toast** names its session the same way, so a remote session's
+  starts with the chip: ` laptop ` then `web • npm run dev: copied 1.2 KiB`.
 - **Notices:** the notice text.
 
 There is no hint row: the jump hint goes, as do the key hints of the planned
@@ -105,14 +111,17 @@ Three events about them raise a notice toast, wherever the user is:
 
 | Event | Toast |
 |---|---|
-| A relay's link that was up goes down, for any reason but its user's disconnect or forget | `<relay>: <label>`, the label its rows now show (`buildbox: Link lost`, `yak: Relay full`) |
-| A relay is marked as no longer remembering this home | `<relay>: Pair again` |
+| A relay's link that was up goes down, for any reason but its user's disconnect or forget | The relay's chip, a space, then the label its rows now show (` buildbox ` then `Link lost`, ` yak ` then `Relay full`) |
+| A relay is marked as no longer remembering this home | The relay's chip, a space, then `Pair again` |
 | The monitor cannot read the home's pairing store | `relay changes not followed: <error>`, when the [store notice](links-dialog.md#the-store-notice) starts |
 
-A failed redial, a link coming back up and a successful pairing raise none.
-Identical notices merge, as every notice does.
+The relay's name is drawn as a [machine chip](chrome.md#the-machine-chip),
+styled by `tui.theme.machine`. A failed redial, a link coming back up and a
+successful pairing raise none. Identical notices merge, as every notice does.
 
 ## Border colour
+
+Every toast has a rounded border (`╭─╮│╰╯`) in its colour:
 
 | Raised by | Border | Setting |
 |---|---|---|
@@ -121,13 +130,26 @@ Identical notices merge, as every notice does.
 | A succeeded outcome | `Succeeded`'s colour, green | `theme.status.succeeded` |
 | A clipboard copy | cyan | `theme.toast.copy` |
 | The overflow toast | bright black | `theme.toast.overflow` |
-| A notice, link toasts included | bright black | `theme.toast.notice` |
+| A link toast about a relay's link or `Pair again` | its label's colour (`Link lost`'s, `Relay full`'s, `Pair again`'s, …) | the label's `theme.status` entry |
+| Any other notice, the store notice included | bright black | `theme.toast.notice` |
 | The first-run toast | magenta | `theme.toast.hint` |
 
-A border takes only the colour, never the state's bold or inverted style. The
+A border takes only the colour, never the state's bold, inverted or fill
+style. The
 border draws clockwise from the top-left wherever the toast is. It fades from
 its colour to the background when both RGB values are known, and otherwise in
 one step.
+
+## Behind dialogs and in Snapshot mode
+
+Toasts show over [dialogs](chrome.md#dialogs) and are never darkened with
+what lies behind a dialog.
+
+While [Snapshot mode](text-selection.md#snapshot-mode) freezes the screen, a
+toast showing when it started stays in the picture, and new toasts wait in the
+queue until the mode ends. The bell still rings, and attention can still
+arrive, meanwhile: a toast that would ring rings when it is held, and not
+again when it shows after the mode ends.
 
 ## The bell
 
@@ -160,4 +182,4 @@ These are unchanged:
 
 TST-01 to TST-08 in the
 [acceptance matrix](acceptance.md#toasts-redesigned-interface), and LNK-08
-for the link toasts.
+for the link toasts. TST-01 and TST-02 hold on small hosts as written.
