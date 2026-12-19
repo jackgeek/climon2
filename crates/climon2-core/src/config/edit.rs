@@ -70,7 +70,7 @@ const REMINDER: &str = "Programs already running keep the value they started wit
 /// why it is refused. A refusal writes nothing. With no file, the text
 /// that comes back is that of a new one.
 pub fn apply(request: &Request<'_>, text: Option<&[u8]>) -> Result<Outcome, String> {
-    let target = target::of(request.path, request.file)?;
+    let target = target::of(request.path)?;
     let wanted = wanted(request, &target)?;
     let exists = text.is_some();
     let text = text.unwrap_or_default();

@@ -23,7 +23,7 @@ struct Place {
 fn place(setting: &Setting) -> Place {
     let path = setting.path;
     match setting.kind {
-        Kind::StatusItems => Place {
+        Kind::StatusItems | Kind::WebItems => Place {
             header: None,
             key: path,
         },
@@ -145,7 +145,7 @@ fn example_value(example: &str) -> Value {
 /// `[[...]]` table per status bar item, or the one line of `key`.
 fn spelled(setting: &Setting, key: &str, value: &Value) -> impl Iterator<Item = String> {
     let lines = match setting.kind {
-        Kind::StatusItems => items(setting.path, value),
+        Kind::StatusItems | Kind::WebItems => items(setting.path, value),
         _ => vec![format!("{key} = {value}")],
     };
     lines.into_iter()
@@ -198,6 +198,7 @@ pub(super) fn allowed(kind: Kind) -> Option<String> {
         .or_else(|| sized(kind))
         .or_else(|| keyed(kind))
         .or_else(|| coloured(kind))
+        .or_else(|| named(kind))
 }
 
 fn ranged(kind: Kind) -> Option<String> {
@@ -233,6 +234,17 @@ fn coloured(kind: Kind) -> Option<String> {
     match kind {
         Kind::Background => Some(format!("\"auto\", {COLOURS}.")),
         Kind::Color | Kind::Border => Some(format!("Its color: {COLOURS}.")),
+        _ => None,
+    }
+}
+
+fn named(kind: Kind) -> Option<String> {
+    match kind {
+        Kind::Origins { most } => Some(format!(
+            "At most {most} \"https://\" origins: a host name and an optional port, no path."
+        )),
+        Kind::Hosts => Some("Exact host names, with no wildcard.".to_owned()),
+        Kind::Plugin => Some("\"none\", or a transport plugin's name.".to_owned()),
         _ => None,
     }
 }

@@ -15,6 +15,7 @@
 mod limits;
 mod retired;
 mod tui;
+mod web;
 
 pub use retired::{Replacement, Retired, retired};
 
@@ -40,7 +41,7 @@ pub struct Setting {
 /// that nothing uses cannot be added (#1283).
 pub type Given = &'static [Artefact];
 
-/// One of the four reads of `config.toml`, each by the program that
+/// One of the five reads of `config.toml`, each by the program that
 /// performs it.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Read {
@@ -52,6 +53,8 @@ pub enum Read {
     Monitor,
     /// The relay, before it starts.
     Relay,
+    /// The web monitor, before it starts serving.
+    Web,
 }
 
 /// A program or library handed a setting's value (#968, "Given to"). That
@@ -70,6 +73,9 @@ pub enum Artefact {
     Monitor,
     /// The relay: its limits.
     Relay,
+    /// The web monitor: its configuration, the shared settings it reads
+    /// and what its limits return.
+    WebMonitor,
 }
 
 /// A setting's type, with its range or allowed values.
@@ -105,6 +111,18 @@ pub enum Kind {
     StatusItems,
     /// An absolute path a session's socket fits under.
     Directory,
+    /// A list of at most `most` `https` origins: a host name and an
+    /// optional port, no path.
+    Origins {
+        most: u16,
+    },
+    /// A list of exact host names, with no wildcard.
+    Hosts,
+    /// `"none"` or a transport plugin's name.
+    Plugin,
+    /// A list of tables, each an `item` and an optional `width` in CSS
+    /// pixels or a percentage.
+    WebItems,
 }
 
 /// What a setting is when the file leaves it out.
@@ -136,6 +154,8 @@ pub enum Value {
     Border {
         color: &'static str,
     },
+    /// A list of text values.
+    List(&'static [&'static str]),
 }
 
 impl Setting {
@@ -175,22 +195,32 @@ impl Setting {
     }
 }
 
-const EXEC_AND_MONITOR: &[Read] = &[Read::Exec, Read::Monitor];
+/// The reads of a table the monitor and the web monitor both read. The web
+/// monitor checks every table (#1300, user story 13).
+const MONITORS: &[Read] = &[Read::Exec, Read::Monitor, Read::Web];
+const RELAY: &[Read] = &[Read::Relay, Read::Web];
 
 /// Every table's settings with the reads that check that table.
 static SETTINGS: LazyLock<Vec<Setting>> = LazyLock::new(|| {
-    let tables: [(&'static [Read], &[Setting]); 11] = [
-        (&[Read::Exec, Read::Attach, Read::Monitor], &CLIENT),
-        (&[Read::Exec], &SCROLLBACK),
-        (&[Read::Exec, Read::Monitor, Read::Relay], &RUNTIME),
-        (EXEC_AND_MONITOR, &limits::MONITOR_FIRST),
-        (EXEC_AND_MONITOR, &limits::MONITOR_SHARED),
-        (EXEC_AND_MONITOR, &limits::MONITOR_LAST),
-        (&[Read::Relay], &limits::RELAY_MEMORY),
-        (&[Read::Relay], &limits::RELAY_SHARED),
-        (EXEC_AND_MONITOR, &tui::TUI),
-        (EXEC_AND_MONITOR, &tui::THEME),
-        (EXEC_AND_MONITOR, &tui::KEYS),
+    let tables: [(&'static [Read], &[Setting]); 12] = [
+        (
+            &[Read::Exec, Read::Attach, Read::Monitor, Read::Web],
+            &CLIENT,
+        ),
+        (&[Read::Exec, Read::Web], &SCROLLBACK),
+        (
+            &[Read::Exec, Read::Monitor, Read::Relay, Read::Web],
+            &RUNTIME,
+        ),
+        (MONITORS, &limits::MONITOR_FIRST),
+        (MONITORS, &limits::MONITOR_SHARED),
+        (MONITORS, &limits::MONITOR_LAST),
+        (RELAY, &limits::RELAY_MEMORY),
+        (RELAY, &limits::RELAY_SHARED),
+        (MONITORS, &tui::TUI),
+        (MONITORS, &tui::THEME),
+        (MONITORS, &tui::KEYS),
+        (&[Read::Exec, Read::Web], &web::WEB),
     ];
     let checked = |(checked_by, settings): (&'static [Read], &[Setting])| {
         let checked = move |setting: &Setting| Setting {
@@ -209,7 +239,12 @@ const CLIENT: [Setting; 2] = [
         Value::Text("Ctrl+]"),
         "The key that starts a command in an attached session.",
     )
-    .to(&[Artefact::Cli, Artefact::Client, Artefact::Monitor]),
+    .to(&[
+        Artefact::Cli,
+        Artefact::Client,
+        Artefact::Monitor,
+        Artefact::WebMonitor,
+    ]),
     Setting::new(
         "client.take_control_key",
         Kind::TakeControlKey,
@@ -221,6 +256,7 @@ const CLIENT: [Setting; 2] = [
         Artefact::Client,
         Artefact::ClientLibrary,
         Artefact::Monitor,
+        Artefact::WebMonitor,
     ]),
 ];
 
@@ -249,6 +285,7 @@ const RUNTIME: [Setting; 1] = [Setting {
         Artefact::SessionDaemon,
         Artefact::Monitor,
         Artefact::Relay,
+        Artefact::WebMonitor,
     ],
 }];
 
