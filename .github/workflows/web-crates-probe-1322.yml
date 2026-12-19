@@ -1,0 +1,76 @@
+# TEMPORARY (#1322): runs probes/web-monitor-crates on the owner's MacBook and
+# Windows VM, which ADR 0024 needs before PR #1463 merges. Removed in the
+# commit that adds the two results.
+#
+# It runs on push only, never on pull_request, as every job on the owner's
+# machines does (docs/for-humans/quality-runners.md). It prints no environment:
+# the runners' .env files hold settings that are not this job's to show.
+name: Web monitor crates probe (#1322, temporary)
+
+on:
+  push:
+    branches: [web-monitor/1322-dependencies]
+    # Not the results: committing one machine's result must not run the probe
+    # again on both.
+    paths:
+      - .github/workflows/web-crates-probe-1322.yml
+      - probes/web-monitor-crates/**
+      - "!probes/web-monitor-crates/results/**"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Web monitor crates probe / ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-x86_64
+            runner: [self-hosted, macOS, X64, climon2-quality]
+          - name: windows-x86_64
+            runner: [self-hosted, Windows, X64, climon2-quality]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: probes/web-monitor-crates
+    steps:
+      # clean: false, as the gates check out: a clean checkout would delete the
+      # build caches the gates keep in this folder.
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+      # The runner's temporary folder is emptied for every job, so the probe
+      # leaves nothing in the checkout.
+      - name: Build outside the checkout
+        run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/web-crates-probe" >> "$GITHUB_ENV"
+      - name: Record the machine
+        run: |
+          {
+            echo "Run of probes/web-monitor-crates with \`cargo run --locked\`, $(date -u +%Y-%m-%d), at commit $GITHUB_SHA."
+            if [ "$RUNNER_OS" = macOS ]; then
+              echo "Machine: macOS $(sw_vers -productVersion), $(uname -m). $(rustc --version). C compiler: $(cc --version | head -1)."
+            else
+              echo "Machine: $(cmd //c ver | tr -d '\r' | grep .), $(uname -m). $(rustc --version). C compiler: MSVC, found by the build."
+            fi
+            for tool in cmake nasm; do
+              if command -v "$tool" > /dev/null; then echo "$tool is installed."; else echo "$tool is not installed."; fi
+            done
+          } | tee "$RUNNER_TEMP/${{ matrix.name }}.txt"
+      - name: Build the probe
+        run: |
+          started=$SECONDS
+          cargo build --locked
+          echo "A first build took $((SECONDS - started)) seconds." | tee -a "$RUNNER_TEMP/${{ matrix.name }}.txt"
+      - name: Run the probe
+        run: |
+          echo >> "$RUNNER_TEMP/${{ matrix.name }}.txt"
+          cargo run --locked | tee -a "$RUNNER_TEMP/${{ matrix.name }}.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web-crates-probe-${{ matrix.name }}
+          path: ${{ runner.temp }}/${{ matrix.name }}.txt
