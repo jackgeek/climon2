@@ -24,6 +24,12 @@ impl Counter {
     }
 }
 
+impl From<NonZeroU64> for Counter {
+    fn from(value: NonZeroU64) -> Self {
+        Self(value)
+    }
+}
+
 impl FromStr for Counter {
     type Err = ContractError;
 

@@ -12,6 +12,17 @@ use preferences::{Choice, Switch};
 
 impl Interface {
     /// Raises a toast of `kind` saying `text`, about no session.
+    /// A copy the copy command pulled goes to the host as one clipboard
+    /// write, and the notice says it was sent: the monitor cannot tell
+    /// whether the host honours the write (#476 item 9, ADR 0023).
+    pub(super) fn copied(&mut self, text: &[u8]) {
+        let write = crate::clipboard::write(text);
+        self.output.queue(&write);
+        let sent = crate::clipboard::sent(write.len());
+        let now = library::Clock::now(&library::System);
+        self.monitor.notify(now, sent);
+    }
+
     pub(super) fn notice(&mut self, kind: Kind, text: String) {
         let notice = library::Toasting::Notice(kind, text);
         self.ask(library::Action::Look(library::Look::Toast(notice)));

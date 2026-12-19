@@ -397,7 +397,9 @@ impl<E> Local<E> {
 /// bytes.
 fn native_request(request_id: u64, request: &Request, generation: u64) -> native::Request {
     let (tag, args) = match *request {
-        Request::Acquire | Request::Annotate(_) => unauthorized(request, generation),
+        Request::Acquire | Request::Annotate(_) | Request::PullClipboard => {
+            unauthorized(request, generation)
+        }
         Request::Ready(held)
         | Request::Acknowledge(held)
         | Request::Focus(held, _)
@@ -436,10 +438,15 @@ fn native_request(request_id: u64, request: &Request, generation: u64) -> native
 }
 
 /// A request that carries no authority: Acquire under the created
-/// `generation`, or Set annotations.
+/// `generation`, Set annotations, or Pull clipboard, which has no
+/// arguments at all.
 fn unauthorized(request: &Request, generation: u64) -> (u32, native::RequestArgs) {
     match request {
         Request::Annotate(change) => annotate(change),
+        Request::PullClipboard => (
+            native::PULL_CLIPBOARD,
+            native::RequestArgs { generation: 0 },
+        ),
         _ => (native::ACQUIRE, native::RequestArgs { generation }),
     }
 }
@@ -684,6 +691,20 @@ mod tests {
             // SAFETY: the tag names the active member.
             assert_eq!(triple(unsafe { request.args.authority }), (4, 5, 6));
         }
+    }
+
+    /// ADR 0023 (pure supplement, the header's `CM1_PULL_CLIPBOARD`): Pull
+    /// clipboard names no authority and carries no arguments, whatever
+    /// generation the instance has.
+    #[test]
+    fn pull_clipboard_becomes_its_native_request_without_arguments() {
+        let request = native_request(12, &Request::PullClipboard, 7);
+        assert_eq!(
+            (request.tag, request.reserved, request.request_id),
+            (native::PULL_CLIPBOARD, 0, 12)
+        );
+        // SAFETY: every member of the arguments is plain data.
+        assert_eq!(unsafe { request.args.generation }, 0);
     }
 
     /// ANN-03 and ANN-05 (pure supplement, the header's

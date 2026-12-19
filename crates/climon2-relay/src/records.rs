@@ -265,11 +265,14 @@ unsafe fn ended(ended: &native::Final) -> Final {
     }
 }
 
-/// A clipboard copy (#517), passed on as the library gave it: the relay
-/// applies no bound, so the hub monitor's own bound is the one that counts.
+/// A clipboard record (#517, ADR 0023), passed on as the library gave it:
+/// the relay holds no copy and applies no bound, so the hub monitor's own
+/// limit is the one that counts.
 unsafe fn clipboard(copy: &native::Clipboard) -> Clipboard {
     Clipboard {
         kind: copy.kind,
+        number: copy.number,
+        size: copy.size,
         // SAFETY: as the caller promises.
         bytes: unsafe { bytes(copy.bytes) },
     }
@@ -695,12 +698,36 @@ mod tests {
                         clipboard: native::Clipboard {
                             kind: native::COPIED,
                             reserved: 0,
-                            bytes: counted_text(b"copied \xff"),
+                            number: 7,
+                            size: 300,
+                            bytes: counted_text(b""),
                         },
                     },
                 ),
                 Data::Clipboard(Clipboard {
                     kind: native::COPIED,
+                    number: 7,
+                    size: 300,
+                    bytes: Vec::new(),
+                }),
+            ),
+            (
+                record(
+                    native::CLIPBOARD,
+                    native::RecordData {
+                        clipboard: native::Clipboard {
+                            kind: native::COPY_CHUNK,
+                            reserved: 0,
+                            number: 0,
+                            size: 0,
+                            bytes: counted_text(b"copied \xff"),
+                        },
+                    },
+                ),
+                Data::Clipboard(Clipboard {
+                    kind: native::COPY_CHUNK,
+                    number: 0,
+                    size: 0,
                     bytes: b"copied \xff".to_vec(),
                 }),
             ),
@@ -711,12 +738,16 @@ mod tests {
                         clipboard: native::Clipboard {
                             kind: native::COPY_TOO_LARGE,
                             reserved: 0,
+                            number: 0,
+                            size: 1_048_576,
                             bytes: counted_text(b""),
                         },
                     },
                 ),
                 Data::Clipboard(Clipboard {
                     kind: native::COPY_TOO_LARGE,
+                    number: 0,
+                    size: 1_048_576,
                     bytes: Vec::new(),
                 }),
             ),
@@ -778,7 +809,7 @@ mod tests {
             },
         );
         assert_eq!(event(&unknown), None);
-        let unknown = response(14, native::ResponseResult { changed: 0 });
+        let unknown = response(15, native::ResponseResult { changed: 0 });
         assert_eq!(event(&unknown), None);
     }
 }

@@ -197,6 +197,8 @@ pub enum GrantReason {
     HandBack,
     /// Promotion of a passive monitor connection.
     Successor,
+    /// A granted Retake: control a monitor yielded, taken back (ADR 0019).
+    Retake,
 }
 
 /// Control revoked `0x47`: a revocation, which ends this attachment's control

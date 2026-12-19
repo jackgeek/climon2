@@ -4,10 +4,13 @@ mod support;
 
 use climon2_vt::{
     Signal,
-    token::{CLIPBOARD_BODY, MAX_BODY},
+    token::{MAX_BODY, clipboard_body},
 };
 use std::time::Instant;
 use support::*;
+
+/// The longest OSC 52 body that the test terminal observes whole.
+const CLIPBOARD_BODY: usize = clipboard_body(COPY_BYTES);
 
 /// One observed signal, owned.
 #[derive(Debug, PartialEq, Eq)]

@@ -43,7 +43,7 @@ pub(crate) fn submitted(request: &Request) -> Submitted<'_> {
 type Builder = fn(&Arguments, &mut [Vec<Bytes>; 2]) -> Option<(u32, native::RequestArgs)>;
 
 /// How each request kind becomes its native request.
-const BUILDERS: [Builder; 12] = [
+const BUILDERS: [Builder; 13] = [
     |arguments, tokens| {
         let Arguments::Open(open) = arguments else {
             return None;
@@ -154,6 +154,11 @@ const BUILDERS: [Builder; 12] = [
         };
         let args = native::RequestArgs { set_annotations };
         Some((native::SET_ANNOTATIONS, args))
+    },
+    // Pull clipboard (ADR 0023) has no arguments: the member is all zero.
+    |arguments, _| {
+        let args = native::RequestArgs { generation: 0 };
+        matches!(arguments, Arguments::PullClipboard).then_some((native::PULL_CLIPBOARD, args))
     },
 ];
 
@@ -402,6 +407,14 @@ mod tests {
         let set = unsafe { held.request().args.set_annotations };
         assert!(set.name.data.is_null() && set.name.length == 0);
         assert!(set.note.data.is_null() && set.note.length == 0);
+
+        // ADR 0023: Pull clipboard has no arguments, and names no
+        // generation: the library sends it to whatever role is open.
+        let pull = request(Arguments::PullClipboard);
+        let held = submitted(&pull);
+        let native = *held.request();
+        assert_eq!((native.tag, native.request_id), (native::PULL_CLIPBOARD, 9));
+        assert_eq!(unsafe { native.args.generation }, 0);
 
         let bare = request(Arguments::Kill(Vec::new()));
         let held = submitted(&bare);

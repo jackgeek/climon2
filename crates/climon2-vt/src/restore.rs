@@ -4,10 +4,14 @@
 
 use crate::{
     history::Ledger,
+    modes::{DIRECT, SHARED, transitions},
     presentation::{Mode, Presentation},
-    render::{cells, content, goto, render, wrapped},
+    render::{cells, content, cursor, cursors, goto, render, screen, wrapped},
 };
-use alacritty_terminal::{Grid, term::cell::Cell};
+use alacritty_terminal::{
+    Grid,
+    term::{TermMode, cell::Cell},
+};
 
 pub(crate) const NOTICE_TEXT: &[u8] = b"[climon2: older session scrollback was discarded]";
 pub(crate) const NOTICE: &[u8] = b"\x1b[0m[climon2: older session scrollback was discarded]\r\n";
@@ -264,14 +268,56 @@ impl Restoration {
     /// (all of them until they fill the rows above the bottom one), and only
     /// they are scrolled off: a blank row more would enter the history.
     fn after_history(&self, out: &mut Vec<u8>) {
-        if self.view.soft {
-            out.extend_from_slice(b"\r\n");
-        }
-        let above = usize::from(self.host_rows - 1);
         let printed = match self.layout {
             Layout::Canonical => self.view.lines,
-            Layout::Direct | Layout::Derived => above,
+            // Every row above the bottom one: preserved host content.
+            Layout::Direct | Layout::Derived => usize::MAX,
         };
-        scroll_off(self.host_rows, printed.min(above), out);
+        after_rows(self.view.soft, self.host_rows, printed, out);
     }
+}
+
+/// C1 after `printed` history lines, the last soft-wrapped if `soft`: the
+/// cursor is on the host's bottom row, blank unless the last row was
+/// soft-wrapped; scroll the printed lines above it, as many of them as lie
+/// above it, into native scrollback.
+pub(crate) fn after_rows(soft: bool, host_rows: u16, printed: usize, out: &mut Vec<u8>) {
+    if soft {
+        out.extend_from_slice(b"\r\n");
+    }
+    let above = usize::from(host_rows - 1);
+    scroll_off(host_rows, printed.min(above), out);
+}
+
+/// C2 and C3 for one screen: its non-blank lines at their positions, then
+/// its saved and current cursors.
+pub(crate) fn painted(grid: &Grid<Cell>, direct: bool, out: &mut Vec<u8>) {
+    screen(grid, out);
+    cursors(grid, direct, out);
+}
+
+/// Enters the alternate screen, saving the normal screen's cursor.
+pub(crate) const ALTERNATE: &[u8] = b"\x1b[?1049h";
+
+/// C5: every input and display mode and the cursor style, then, in Direct
+/// presentation, the Direct-only modes and the cursor after them.
+pub(crate) fn modes(
+    mode: TermMode,
+    style: &[u8],
+    active: &Grid<Cell>,
+    direct: bool,
+    out: &mut Vec<u8>,
+) {
+    transitions(None, mode, SHARED, out);
+    out.extend_from_slice(style);
+    if direct {
+        direct_modes(mode, active, out);
+    }
+}
+
+/// Origin, autowrap, insert and new-line modes; setting or resetting
+/// origin may move the cursor, so it is re-established after them.
+pub(crate) fn direct_modes(mode: TermMode, active: &Grid<Cell>, out: &mut Vec<u8>) {
+    transitions(None, mode, DIRECT, out);
+    cursor(active, true, out);
 }

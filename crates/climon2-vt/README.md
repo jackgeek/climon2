@@ -30,10 +30,14 @@ host Direct/Derived presentation below is unchanged.
   what every larger host is clamped to. `push_bound()` is the most rows
   one engine step can push into history; the engine keeps twice that as
   counting headroom beyond `max_history_rows`.
-- `Vt::new(geometry, VtConfig { max_history_rows, default_title })`.
+- `Vt::new(geometry, VtConfig { max_history_rows, default_title, clipboard_bytes })`.
+  `clipboard_bytes` is the largest clipboard copy, in bytes, whose OSC 52
+  write is observed whole (ADR 0023): the session daemon passes its
+  session's limit.
 - `Vt::feed(bytes, now) -> Fed { live, replies, dropped, titles, focus_enabled }`: the front filter
-  holds partial tokens across reads (4096-byte body cap, or `CLIPBOARD_BODY`,
-  91,480 bytes, for an OSC 52 write; oversized tokens are dropped and only
+  holds partial tokens across reads (4096-byte body cap, or
+  `clipboard_body(clipboard_bytes)`, the base64 length of the largest copy
+  and 4,096 bytes more, for an OSC 52 write; oversized tokens are dropped and only
   counted), feeds complete tokens to the engine in steps of
   at most 64 bytes, and applies the live output policy: write `replies` to
   the PTY; `live` is the filtered output for a Direct controller (queries,
@@ -61,7 +65,7 @@ host Direct/Derived presentation below is unchanged.
   appends to `replies` reaches the program in order with the engine's own
   replies. The session daemon interprets OSC 7501 and OSC 133 this way
   (#92), and OSC 52 clipboard writes (#476); the strings stay stripped from
-  `live`. An OSC 52 write past `CLIPBOARD_BODY` whose data stayed valid
+  `live`. An OSC 52 write past `clipboard_body` whose data stayed valid
   base64 (`token::Base64`, checked as it streams) is observed as
   `Signal::ClipboardOverflow { selection }`, never reaching the engine.
 - `Vt::application_title()`: the application's current title, `None` while
@@ -112,8 +116,9 @@ host Direct/Derived presentation below is unchanged.
   region and origin mode can home the cursor, so release ends with absolute
   positioning, not a cursor save/restore that could reinstate application modes.
 - `token::Tokenizer`: the front filter's tokenizer, public for differential
-  testing against vte. `Tokenizer::clipboard()` is the session daemon's,
-  which holds OSC 52 writes up to `CLIPBOARD_BODY`; monitor models use
+  testing against vte. `Tokenizer::clipboard(bytes)` is the session daemon's,
+  which holds the OSC 52 write of a copy of up to `bytes` bytes, a body of
+  up to `clipboard_body(bytes)`; monitor models use
   `Tokenizer::new()` and keep the 4096-byte bound for every token.
 
 ## Monitor models
@@ -188,6 +193,19 @@ place.
   arrives this way: the owner decided that a monitor-mode geometry change is
   always followed by a restoration at that geometry (ADR 0007), a wire
   amendment that #89 made.
+- `Model::restoration(budget) -> Result<Redraw { bytes, older_omitted },
+  ScreenTooLarge { needed, budget }>` serializes the current model as a
+  canonical restoration (#1316): bytes that redraw its screens, both cursors
+  (a pending wrap included), every mode and cursor style, and its history in
+  a fresh terminal of its geometry, as `Vt::canonical` does for the session
+  daemon, made from the model alone. The screen, cursors and modes are
+  counted first and must fit `budget` alone, or nothing is returned and
+  `needed` says what they take. Then history is counted from the newest row
+  back and cut at a whole row; the bytes still print it oldest first, from
+  the top of the fresh terminal, before the screen. `older_omitted` says the
+  budget left rows out or the model had already discarded older ones; no
+  truncation notice is printed in the bytes. A staged restoration is not
+  read. Nothing the model paints changes (E1 aside, below).
 - `Model::footprint()` is the allocation capacity charged against `bytes`, the
   engine's allocation plus `Model::RESERVE` and growth charges;
   `Model::screen()` and `Model::history()` are text views of the current model,
@@ -320,14 +338,16 @@ monitor's evidence.
 | TRM-05, LIM-03 (crate cases): explicit history truncation at the row limit and one past it, when the allocation bound refuses growth (at the bound and one byte below), when shortening discards rows and not when it discards none, while the alternate screen is active, and replaced whole by an applied restoration, whose first scroll took room from that history (#166); none when output exactly fills the admitted chunks (SU, ED 2, line feeds); a history full at its limit reporting it once output could push a row out (owner decision) | `tests/view.rs`: `history_is_truncated_one_row_past_its_limit`, `history_the_bound_stops_growing_is_truncated`, `shortened_history_is_truncated_only_when_rows_are_discarded`, `the_alternate_screen_shows_no_history_until_it_is_left`, `a_restoration_replaces_a_truncated_history_whole`, `output_filling_the_admitted_history_exactly_discards_nothing`, `a_history_full_at_its_limit_reports_truncation_once_output_could_push_a_row_out` |
 | TRM-05 (crate cases, #112): the normal screen's view scrolls a row at a time between the live screen and the oldest row (the notice above it once truncated), never on the alternate screen, which keeps its place; it stays anchored while output pushes rows (one at a time, several in one read, by wrapping), not for a scroll region below the top row or cursor movement; eviction one row past its anchor moves it to the notice above the oldest row retained, and so does shortening beneath it; clearing history or RIS returns it live, and so does an applied restoration | `tests/scrolled.rs`: `scrolling_stays_within_history_and_live`, `a_scrolled_view_stays_anchored_while_output_continues`, `eviction_moves_the_view_to_the_notice_above_the_oldest_row`, `clearing_history_returns_a_scrolled_view_to_live`, `the_alternate_screen_is_never_scrolled`, `shortening_history_beneath_a_scrolled_view_moves_it_to_the_notice`, `an_applied_restoration_is_live` |
 | TRM-01 (crate case, #112): a synchronized update is open from `CSI ? 2026 h` to `CSI ? 2026 l` or RIS, a second begin changing nothing | `tests/scrolled.rs`: `a_synchronized_update_is_open_from_its_begin_to_its_end` |
+| TRM-01, TRM-03 and TRM-05 (crate cases, #1316): a model's restoration, fed to a fresh model of its size, gives the same cells, colours, rendition, history, cursor (position, visibility, shape, blink, pending wrap) and modes over the monitor's terminal fixtures (colours, wide and combining characters, the alternate screen, scroll regions, cursor shapes, input modes, soft wraps, the smallest and largest sizes), and both go on alike; reading it changes nothing the model paints | `tests/redraw.rs`: `a_restoration_rebuilds_the_model_in_a_fresh_model`, `the_largest_model_with_long_history_rebuilds_whole`, `a_restoration_changes_nothing_the_model_paints` |
+| WLIM-06 and story 79 (crate cases, #1316): a model's restoration under a budget at, a byte under and part way past a whole row: the screen first, then history from the newest row back cut at a whole row, saying older history was left out, also when the model discarded it; a screen alone over the budget is refused with what it needs | `tests/redraw.rs`: `a_budget_at_the_whole_restoration_leaves_nothing_out`, `a_budget_under_a_row_cuts_history_at_a_whole_row`, `a_screen_over_the_budget_is_refused`, `history_the_model_discarded_is_left_out`, `a_cut_restoration_rebuilds_the_newest_rows_and_the_whole_screen` |
 | ADR 0007 (#83): no engine type in the public interface, the views included | `xtask/tests/vt_interface.rs`: `the_virtual_terminal_interface_names_no_engine_type` |
 
 ## Limitations
 
 Scroll region, tab stops, character sets, palette, keyboard-protocol modes,
 hyperlinks and the host title are not restored. A restoration taken while the
-application is on the alternate screen sets the normal saved cursor to the
-normal current cursor (E1). Combining marks per cell are unbounded in
+application is on the alternate screen, the daemon's or a model's, sets the
+normal saved cursor to the normal current cursor (E1). Combining marks per cell are unbounded in
 Alacritty 0.26.0; only `Model` bounds them, by allocation. A model's bound is
 tracked allocation capacity, not resident memory, and its charges are upper
 bounds, so it can reject output before memory is strictly exhausted.

@@ -98,14 +98,14 @@ fn sigterm() -> CommandResult {
 fn server_messages_are_identified_by_type_and_direction() {
     let title = br#"{"title":null}"#;
     assert!(server(TITLE_CHANGED, title).is_ok());
-    for code in 0x30..=0x3b {
+    for code in 0x30..=0x3e {
         assert_eq!(
             server(code, title),
             Err(FatalCode::WrongDirection),
             "{code:#x}"
         );
     }
-    for code in [0x00, 0x01, 0x27, 0x2f, 0x3c, 0x3f, 0x50, 0x7f, 0xff] {
+    for code in [0x00, 0x01, 0x27, 0x2f, 0x3f, 0x50, 0x7f, 0xff] {
         assert_eq!(
             server(code, title),
             Err(FatalCode::UnknownMessageType),
@@ -210,6 +210,25 @@ fn every_documented_success_result_round_trips() {
             },
         ),
         (r#"{"kind":"break_sent"}"#.into(), Success::BreakSent {}),
+        (
+            r#"{"kind":"yielded","changed":true}"#.into(),
+            Success::Yielded { changed: true },
+        ),
+        (
+            r#"{"kind":"yielded","changed":false}"#.into(),
+            Success::Yielded { changed: false },
+        ),
+        (
+            r#"{"kind":"retaken","period":"5","restoration_id":"9"}"#.into(),
+            Success::Retaken {
+                period: counter(5),
+                restoration_id: counter(9),
+            },
+        ),
+        (
+            r#"{"kind":"retake_declined"}"#.into(),
+            Success::RetakeDeclined {},
+        ),
     ] {
         let body = response("ok", &result, "null");
         assert_eq!(
@@ -238,6 +257,12 @@ fn success_results_reject_undocumented_shapes() {
         r#"{"kind":"focus","changed":true,"focused":false,"accepted_bytes":1}"#,
         r#"{"kind":"focus","changed":true,"focused":false,"accepted_bytes":2}"#,
         r#"{"kind":"focus","changed":true,"focused":false,"accepted_bytes":4}"#,
+        r#"{"kind":"yielded"}"#,
+        r#"{"kind":"yielded","changed":true,"period":"5"}"#,
+        r#"{"kind":"retaken","period":"5"}"#,
+        r#"{"kind":"retaken","period":"0","restoration_id":"9"}"#,
+        r#"{"kind":"retaken","changed":true,"period":"5","restoration_id":"9"}"#,
+        r#"{"kind":"retake_declined","period":"5"}"#,
         r#"{"kind":"Acknowledgement","changed":true}"#,
         r#"{"kind":"handshake"}"#,
         r#"{"changed":true}"#,
@@ -1179,6 +1204,7 @@ fn grant_and_revocation_reasons_are_their_documented_names() {
         ("acquire", GrantReason::Acquire),
         ("hand_back", GrantReason::HandBack),
         ("successor", GrantReason::Successor),
+        ("retake", GrantReason::Retake),
     ] {
         assert_eq!(
             round_trip(CONTROL_GRANTED, &grant(&format!(r#""{name}""#))),

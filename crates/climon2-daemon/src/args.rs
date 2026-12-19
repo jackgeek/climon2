@@ -1,5 +1,8 @@
 use climon2_core::{
-    SessionId, VersionName, config::Assembly, lifetime::Lifetime, protocol::TerminalSize,
+    SessionId, VersionName,
+    config::{Assembly, ClipboardLimit},
+    lifetime::Lifetime,
+    protocol::TerminalSize,
     wire::Annotations,
 };
 use std::{collections::BTreeMap, ffi::OsString, io, path::PathBuf};
@@ -17,6 +20,9 @@ pub(crate) struct Options {
     /// The notification assembly limits `exec` validated, fixed for the
     /// session's lifetime.
     pub assembly: Assembly,
+    /// The largest clipboard copy `exec` validated, fixed for the session's
+    /// lifetime (ADR 0023).
+    pub clipboard: ClipboardLimit,
     pub lifetime: Lifetime,
     /// `--home-owner forced`, from `exec --force`: the home is used even when
     /// another host owns it or its record cannot be read (ADR 0014).
@@ -42,7 +48,8 @@ impl Options {
     ) -> io::Result<Self> {
         let (id, version, cli_pid) = identity(&mut fields)?;
         let (home, socket, cwd) = locations(&mut fields)?;
-        let (readiness_fd, size, (max_history_rows, assembly)) = transport(&mut fields)?;
+        let (readiness_fd, size, limits) = transport(&mut fields)?;
+        let (max_history_rows, assembly, clipboard) = limits;
         let (lifetime, force, log) = policy(fields)?;
         Ok(Self {
             id,
@@ -55,6 +62,7 @@ impl Options {
             size,
             max_history_rows,
             assembly,
+            clipboard,
             lifetime,
             force,
             command,
@@ -160,9 +168,7 @@ fn locations(fields: &mut BTreeMap<OsString, OsString>) -> io::Result<(PathBuf, 
     ))
 }
 
-fn transport(
-    fields: &mut BTreeMap<OsString, OsString>,
-) -> io::Result<(u32, TerminalSize, (u32, Assembly))> {
+fn transport(fields: &mut BTreeMap<OsString, OsString>) -> io::Result<(u32, TerminalSize, Fixed)> {
     let limits = limits(fields)?;
     let size = size(fields)?;
     Ok((number(fields, "--readiness-fd")?, size, limits))
@@ -176,12 +182,20 @@ fn assembly(fields: &mut BTreeMap<OsString, OsString>) -> io::Result<Assembly> {
     Assembly::new(records, bytes, lifetime_ms).ok_or_else(invalid)
 }
 
-/// The session's retained history rows and notification assembly limits,
-/// fixed for its lifetime.
-fn limits(fields: &mut BTreeMap<OsString, OsString>) -> io::Result<(u32, Assembly)> {
+/// The session's retained history rows, notification assembly limits and
+/// largest clipboard copy, fixed for its lifetime.
+type Fixed = (u32, Assembly, ClipboardLimit);
+
+fn limits(fields: &mut BTreeMap<OsString, OsString>) -> io::Result<Fixed> {
     let rows = number(fields, "--scrollback-max-rows")?;
     let rows = (rows <= 100_000).then_some(rows).ok_or_else(invalid)?;
-    Ok((rows, assembly(fields)?))
+    Ok((rows, assembly(fields)?, clipboard(fields)?))
+}
+
+/// The largest clipboard copy, in units of 1,024 bytes, within its
+/// setting's range.
+fn clipboard(fields: &mut BTreeMap<OsString, OsString>) -> io::Result<ClipboardLimit> {
+    ClipboardLimit::new(number(fields, "--clipboard-kib")?).ok_or_else(invalid)
 }
 
 fn size(fields: &mut BTreeMap<OsString, OsString>) -> io::Result<TerminalSize> {
@@ -227,13 +241,15 @@ fn number<T: std::str::FromStr>(
 mod tests {
     use super::*;
 
-    const ASSEMBLY: [&str; 6] = [
+    const ASSEMBLY: [&str; 8] = [
         "--assembly-records",
         "32",
         "--assembly-bytes",
         "65536",
         "--assembly-ms",
         "5000",
+        "--clipboard-kib",
+        "1024",
     ];
 
     fn arguments(max_rows: Option<&str>) -> Vec<OsString> {
@@ -358,6 +374,24 @@ mod tests {
         assert!(Options::parse(replaced("--assembly-ms", Some("3600001"))).is_err());
         let past = Some("9223372036854775808");
         assert!(Options::parse(replaced("--assembly-bytes", past)).is_err());
+    }
+
+    /// ADR 0023 (exec-provided clipboard limit): the daemon requires the
+    /// largest clipboard copy `exec` validated, in units of 1,024 bytes
+    /// within its setting's range, 1 through 65,536, and keeps it.
+    #[test]
+    fn daemon_requires_a_valid_clipboard_limit() {
+        let parsed = Options::parse(arguments(Some("10000"))).unwrap().clipboard;
+        assert_eq!(parsed, ClipboardLimit::new(1024).unwrap());
+        for kib in [1, 65_536] {
+            let value = kib.to_string();
+            let parsed = Options::parse(replaced("--clipboard-kib", Some(&value)));
+            assert_eq!(parsed.unwrap().clipboard.kib(), kib);
+        }
+        for value in [None, Some("0"), Some("65537"), Some("-1"), Some("x")] {
+            let parsed = Options::parse(replaced("--clipboard-kib", value));
+            assert!(parsed.is_err(), "{value:?}");
+        }
     }
 
     /// #476 (owner decision, 2026-11-30: pass-through is removed): a
