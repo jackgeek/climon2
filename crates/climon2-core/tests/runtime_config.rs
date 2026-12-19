@@ -206,7 +206,7 @@ fn c2_config_marks_a_wrong_folder_and_names_the_commands_that_refuse_it() {
             "directory = \"run\""
         ]
     );
-    let refused = "# exec, monitor and relay refuse this file.\n";
+    let refused = "# exec, monitor, relay and web refuse this file.\n";
     assert!(wrong.text.ends_with(refused), "{}", wrong.text);
 
     let json: serde_json::Value =
