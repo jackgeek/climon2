@@ -6,7 +6,8 @@
 //!   package, or the executable itself) and returns once it serves, or with
 //!   the command's output when it ended instead.
 //! - [`WebMonitor::start_on_free_port`] does so on a port the harness finds
-//!   free, so tests that run side by side never share one.
+//!   free, so tests that run side by side never share one. A test that
+//!   needs a port no web monitor can have holds one with [`taken_port`].
 //! - [`WebMonitor::listeners`] asks the operating system what the process
 //!   listens on. [`WebMonitor::ask`] sends one request and reads the answer
 //!   to its end.
@@ -91,19 +92,30 @@ pub fn loopback_addresses(port: u16) -> Vec<SocketAddr> {
     [Some(fourth), sixth].into_iter().flatten().collect()
 }
 
-/// A port nothing listens on, on either loopback address, at the moment
-/// this returns. Another program can take it before a web monitor does:
-/// [`WebMonitor::start_on_free_port`] allows for that.
-pub fn free_port() -> u16 {
-    give_up::wait_for("a port free on every loopback address", || {
+/// A port and the listeners that hold it for the caller, one for each of
+/// [`loopback_addresses`] in that order. While a listener lives no other
+/// program can listen at its address; dropping it frees that address
+/// alone.
+///
+/// A test that needs a port to be taken, or to stay unused, holds it this
+/// way. A port that is only found free can be taken by any program before
+/// the test uses it.
+pub fn taken_port() -> (u16, Vec<TcpListener>) {
+    give_up::wait_for("a port to hold on every loopback address", || {
         let fourth = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
         let port = fourth.local_addr().ok()?.port();
-        let free = |address: &SocketAddr| TcpListener::bind(address).is_ok();
-        loopback_addresses(port)[1..]
-            .iter()
-            .all(free)
-            .then_some(port)
+        let rest = loopback_addresses(port).into_iter().skip(1);
+        let rest: io::Result<Vec<_>> = rest.map(TcpListener::bind).collect();
+        let held = std::iter::once(fourth).chain(rest.ok()?).collect();
+        Some((port, held))
     })
+}
+
+/// A port nothing listened on, on either loopback address, a moment ago.
+/// Another program can take it before a web monitor does:
+/// [`WebMonitor::start_on_free_port`] allows for that.
+fn free_port() -> u16 {
+    taken_port().0
 }
 
 /// A web monitor that runs in a test home.
@@ -396,14 +408,22 @@ mod tests {
         assert_eq!(file, Path::new("/home/u/.climon2/web/state.json"));
     }
 
+    /// A taken port is held at every loopback address, each by its own
+    /// listener.
     #[test]
-    fn a_free_port_can_be_listened_on_at_every_loopback_address() {
-        let port = free_port();
+    fn a_taken_port_is_held_at_every_loopback_address() {
+        let (port, held) = taken_port();
         let addresses = loopback_addresses(port);
         assert_eq!(addresses[0], SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
         assert_eq!(addresses.len(), 1 + usize::from(has_ipv6_loopback()));
         for address in &addresses[1..] {
             assert_eq!(*address, SocketAddr::from((Ipv6Addr::LOCALHOST, port)));
+        }
+        let holds: Vec<_> = held.iter().map(|one| one.local_addr().unwrap()).collect();
+        assert_eq!(holds, addresses);
+        for address in &addresses {
+            let error = TcpListener::bind(address).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AddrInUse, "{address}");
         }
     }
 

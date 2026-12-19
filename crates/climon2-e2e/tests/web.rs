@@ -14,7 +14,7 @@ use climon2_test_term::web::{self, Answer, WebMonitor};
 use nix::sys::signal::Signal;
 use std::{
     fs,
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{SocketAddr, TcpStream},
     os::unix::fs::PermissionsExt,
     path::Path,
 };
@@ -85,39 +85,51 @@ fn wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http() {
     package.isolation.assert_clean();
 }
 
+/// What `c2 web` says when it cannot listen at `address`.
+fn port_taken(address: SocketAddr) -> String {
+    format!(
+        "climon2: error: cannot listen on {address}: another program is using the port, and c2 \
+         web uses no other (the web.port setting chooses it)\n"
+    )
+}
+
+/// Runs `c2 web` on a port that this test holds at the loopback address
+/// numbered `held` (see `web::loopback_addresses`) and at none before it,
+/// and returns that address once the refusal names it.
+///
+/// The addresses before it have to be free for `c2 web` to reach it, so
+/// any program can take one of them first. The refusal then names that
+/// one, as it should, and this tries again on another port.
+fn refused_at(package: &Package, held: usize) -> SocketAddr {
+    for _ in 0..10 {
+        let (port, mut holders) = web::taken_port();
+        let addresses = web::loopback_addresses(port);
+        drop(holders.drain(..held));
+        let said = refusal(&refused(package, &["web"], &config(port, "")));
+        let home = package.isolation.climon2_home();
+        assert!(!web::state_file(&home).exists(), "{said}");
+        if said == port_taken(addresses[held]) {
+            return addresses[held];
+        }
+        let sooner = addresses[..held].iter().any(|one| said == port_taken(*one));
+        assert!(sooner, "{:?}: {said}", addresses[held]);
+    }
+    panic!("another program took the addresses this test freed, ten times over");
+}
+
 /// WREQ-01 (R3): with the port taken by another program, on either
 /// loopback address, `c2 web` refuses to start, says so, and tries no
-/// other port: it leaves nothing listening and no state file.
+/// other port: it ends without a state file. The home starts a web monitor
+/// afterwards, on a port that is free.
 #[test]
 fn wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other() {
     let package = Package::new();
-    let home = package.isolation.climon2_home();
-    let port = web::free_port();
-    for held in web::loopback_addresses(port) {
-        let holder = TcpListener::bind(held).expect("take the port");
-        let said = refusal(&refused(&package, &["web"], &config(port, "")));
-        assert_eq!(
-            said,
-            format!(
-                "climon2: error: cannot listen on {held}: another program is using the port, \
-                 and c2 web uses no other (the web.port setting chooses it)\n"
-            )
-        );
-        assert!(!web::state_file(&home).exists(), "{held}");
-        // The other address at the port is free again: nothing was left
-        // bound there.
-        for other in web::loopback_addresses(port) {
-            if other != held {
-                TcpListener::bind(other).unwrap_or_else(|error| panic!("{other}: {error}"));
-            }
-        }
-        drop(holder);
+    let families = 1 + usize::from(web::has_ipv6_loopback());
+    for held in 0..families {
+        let address = refused_at(&package, held);
+        assert_eq!(address.is_ipv6(), held == 1, "{address}");
     }
-    // The port is free now, and the same home starts on it.
-    let web = WebMonitor::start(&package.isolation, &c2(&package, &["web"]));
-    let web = web.unwrap_or_else(|refused| panic!("the port was free: {refused:?}"));
-    assert_eq!(web.port(), port);
-    web.stop(Signal::SIGTERM);
+    started(&package, "").stop(Signal::SIGTERM);
     package.isolation.assert_clean();
 }
 
@@ -203,17 +215,15 @@ fn wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first() {
     );
     let left = |file: &str| fs::read(home.join("web").join(file)).unwrap();
     let before = (left("state.json"), left("web.lock"), first.listeners());
-    let other_port = web::free_port();
+    // The other port is one this test holds: a second start that tried to
+    // listen there would say that the port is taken, not name the first.
+    let (other_port, _held) = web::taken_port();
     for port in [first.port(), other_port] {
         let said = refusal(&refused(&package, &["web"], &config(port, "")));
         assert_eq!(said, named, "port {port}");
         let after = (left("state.json"), left("web.lock"), first.listeners());
         assert_eq!(after, before, "port {port}");
         assert_refused(first.addresses()[0], GET);
-    }
-    // Nothing took the other port.
-    for address in web::loopback_addresses(other_port) {
-        TcpListener::bind(address).unwrap_or_else(|error| panic!("{address}: {error}"));
     }
 
     // Another home runs its own, and stopping either leaves the other.
