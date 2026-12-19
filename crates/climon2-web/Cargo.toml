@@ -5,8 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
-# Marks a test build, so that the release checks can tell one from a release
-# (ADR 0004). It gates no hook yet: the clock hook is #1327.
+# Marks a test build, so that the release checks can tell one from a release,
+# and compiles in the clock a test moves, `CLIMON2_WEB_CLOCK` (src/clock.rs;
+# ADR 0004, #1327). Release builds never enable it.
 [features]
 test-hooks = ["climon2-platform/test-hooks"]
 
@@ -22,8 +23,12 @@ climon2-platform = { path = "../climon2-platform" }
 httparse = "1.10"
 # Writes the state file.
 serde_json.workspace = true
+# Writes the records of the web monitor's log.
+tracing = "0.1.44"
 
 [dev-dependencies]
+# Its own tests build the clock hook, as a package's tests may (#322).
+climon2-web = { path = ".", features = ["test-hooks"] }
 tempfile = "3.27.0"
 
 # The Web layer's harness, which starts the executable in a test home.

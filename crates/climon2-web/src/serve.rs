@@ -1,7 +1,11 @@
 //! The web monitor's one loop: it takes connections on its listeners and
 //! attends to its visitors until it is told to stop. Nothing in it waits
 //! on one connection, so no visitor holds up another or the stop.
-use crate::visitors::{MOST, Visitors};
+use crate::{
+    clock::{Clock, Now},
+    running::StillRunning,
+    visitors::{MOST, Visitors},
+};
 use climon2_platform::waiting::{self, Interest, Watch};
 use std::{
     io,
@@ -14,18 +18,25 @@ use std::{
 /// is checked again.
 const TICK: Duration = Duration::from_millis(20);
 
-/// Serves on `listeners` until `stopped` names the signal that stops the
-/// web monitor, and returns that signal.
+/// Serves on `listeners`, from the start at `started` on `clock`, until
+/// `stopped` names the signal that stops the web monitor, and returns that
+/// signal. Each turn reads the clock once, at its start, and records what
+/// is due then.
 pub(crate) fn until_stopped(
     listeners: &[TcpListener],
+    clock: &mut dyn Clock,
+    started: Now,
     mut stopped: impl FnMut() -> Option<u32>,
 ) -> io::Result<u32> {
     let mut visitors = Visitors::default();
+    let mut running = StillRunning::since(started.monotonic);
     loop {
         if let Some(signal) = stopped() {
             return Ok(signal);
         }
+        running.record(clock.now().monotonic);
         turn(listeners, &mut visitors)?;
+        clock.turn_ended()?;
     }
 }
 
@@ -98,7 +109,7 @@ mod tests {
         let stop = AtomicU32::new(0);
         thread::scope(|scope| {
             let serving = scope.spawn(|| {
-                until_stopped(&[listener], || {
+                until_stopped(&[listener], &mut Turns::default(), START, || {
                     Some(stop.load(Ordering::SeqCst)).filter(|signal| *signal != 0)
                 })
             });
@@ -311,6 +322,61 @@ mod tests {
     #[test]
     fn a_stop_is_checked_first() {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
-        assert_eq!(until_stopped(&[listener], || Some(2)).unwrap(), 2);
+        let mut clock = Turns::default();
+        let stopped = until_stopped(&[listener], &mut clock, START, || Some(2));
+        assert_eq!(stopped.unwrap(), 2);
+        assert_eq!((clock.read, clock.ended), (0, 0));
+    }
+
+    /// Each turn reads the clock once, at its start, and tells it when the
+    /// turn ends. A turn's end that fails stops the loop with that failure.
+    #[test]
+    fn each_turn_reads_the_clock_once_and_ends_it() {
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let mut clock = Turns::default();
+        let checks = std::cell::Cell::new(0);
+        let stopped = until_stopped(&[listener], &mut clock, START, || {
+            checks.set(checks.get() + 1);
+            (checks.get() > 3).then_some(15)
+        });
+        assert_eq!(stopped.unwrap(), 15);
+        assert_eq!((clock.read, clock.ended), (3, 3));
+
+        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
+        let mut failing = Turns {
+            failing: true,
+            ..Turns::default()
+        };
+        let failed = until_stopped(&[listener], &mut failing, START, || None);
+        assert_eq!(failed.unwrap_err().to_string(), "turn not ended");
+        assert_eq!((failing.read, failing.ended), (1, 1));
+    }
+
+    const START: Now = Now {
+        monotonic: Duration::ZERO,
+        wall: Duration::ZERO,
+    };
+
+    /// A clock that stands still at the start and counts what it is told.
+    #[derive(Default)]
+    struct Turns {
+        read: u32,
+        ended: u32,
+        failing: bool,
+    }
+
+    impl Clock for Turns {
+        fn now(&mut self) -> Now {
+            self.read += 1;
+            START
+        }
+
+        fn turn_ended(&mut self) -> io::Result<()> {
+            self.ended += 1;
+            match self.failing {
+                true => Err(io::Error::other("turn not ended")),
+                false => Ok(()),
+            }
+        }
     }
 }

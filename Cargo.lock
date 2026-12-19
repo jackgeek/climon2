@@ -552,10 +552,12 @@ dependencies = [
  "climon2-core",
  "climon2-platform",
  "climon2-test-term",
+ "climon2-web",
  "httparse",
  "nix 0.31.3",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]

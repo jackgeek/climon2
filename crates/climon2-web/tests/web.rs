@@ -7,7 +7,7 @@
 
 use climon2_test_term::{
     Isolation,
-    web::{self, Answer, WebMonitor},
+    web::{self, Answer, WebClock, WebMonitor},
 };
 use nix::sys::signal::Signal;
 use std::{fs, net::TcpListener, process::Output};
@@ -139,5 +139,61 @@ fn a_refused_start_fails_with_125_and_says_why() {
         )
     );
     first.stop(Signal::SIGTERM);
+    home.assert_clean();
+}
+
+const DAY: u64 = 24 * 60 * 60 * 1000;
+
+/// The "still running" records of `log`.
+fn still_running(log: &str) -> Vec<&str> {
+    let records = log
+        .lines()
+        .filter(|line| line.contains("web monitor still running"));
+    records.collect()
+}
+
+/// #1327, D2: on a clock the test moves (`CLIMON2_WEB_CLOCK`), the log of
+/// the run gets a "still running" record at 24 hours and not a
+/// millisecond before, and the next 24 hours after that.
+#[test]
+fn a_still_running_record_comes_every_24_hours_on_the_tests_clock() {
+    let home = Isolation::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("clock"));
+    let mut command = home.command(WEB);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let mut web = WebMonitor::start_on_free_port(&home, &command, port_only)
+        .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
+    let mut seen = Vec::new();
+    for (at, hours) in [
+        (0, None),
+        (DAY - 1, None),
+        (DAY, Some(24)),
+        (2 * DAY - 1, None),
+        (2 * DAY, Some(48)),
+    ] {
+        web.move_clock(&clock, at);
+        seen.extend(hours.map(|hours| format!("hours={hours}")));
+        let log = web.log();
+        let records = still_running(&log);
+        assert_eq!(records.len(), seen.len(), "at {at} ms: {log}");
+        for (record, hours) in records.iter().zip(&seen) {
+            assert!(record.contains(" INFO "), "{record}");
+            assert!(record.ends_with(hours.as_str()), "{record}");
+        }
+    }
+    web.stop(Signal::SIGTERM);
+    home.assert_clean();
+}
+
+/// A log that cannot be opened leaves the web monitor serving.
+#[test]
+fn a_log_that_cannot_be_opened_leaves_it_serving() {
+    let home = Isolation::new();
+    fs::write(home.climon2_home().join("logs"), "not a folder").unwrap();
+    let web = started(&home);
+    let answer = web::ask(web.addresses()[0], b"GET / HTTP/1.1\r\n\r\n");
+    assert!(Answer::parse(&answer).is_some(), "{answer:?}");
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     home.assert_clean();
 }

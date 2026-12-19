@@ -8,9 +8,12 @@ the arguments it was given, as it runs the relay. Nothing else starts it. It
 runs in the foreground, with or without a terminal, until a signal stops it.
 
 So far it starts, listens and stops
-([#1325](https://github.com/jackgeek/climon2/issues/1325)). It serves
+([#1325](https://github.com/jackgeek/climon2/issues/1325)), and keeps a log
+with one kind of record
+([#1327](https://github.com/jackgeek/climon2/issues/1327)). It serves
 nothing: every request gets one fixed refusal. The page, pairing, sessions,
-its log and its limits arrive with later tickets of the specification.
+the rest of its records and its limits arrive with later tickets of the
+specification.
 
 ## What it does
 
@@ -46,6 +49,14 @@ takes the place of the oldest. One turn of the loop reads at most 64 KiB
 from a connection and admits at most 64 new ones from a listener, so no
 connection keeps the web monitor from the others or from its stop.
 
+Each turn of the loop reads the clock once, at its start
+(`src/clock.rs`), and does what is due at that time. So far that is the
+"still running" record: one at the normal level for every 24 hours the web
+monitor runs, naming the hours (`src/running.rs`). The records go to one
+log for each run, under the `web` role, in the climon2 home's
+`logs/general` folder, as the relay's go under `relay`. A log that cannot
+be opened leaves the web monitor serving without one.
+
 Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
 signal's number: 130, 143 or 129. Any other failure is the climon2 error
 code, 125, with one line on stderr.
@@ -76,7 +87,7 @@ not yet available on Windows, with status 125
 
 Its third-party crates are the closed list of
 [ADR 0024](../../docs/adr/0024-web-monitor-links-a-closed-list-of-crates.md):
-`httparse` and `serde_json` so far. It never depends on the virtual terminal
+`httparse`, `serde_json` and `tracing` so far. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
 
@@ -89,12 +100,31 @@ crate, Ratatui or the relay. The architecture guard
 - The scenarios of the
   [acceptance documents](../../docs/for-humans/behaviour/web-monitor/README.md)
   run it through `c2 web` in a package: `crates/climon2-e2e/tests/web.rs`
-  (WREQ-01, WLIFE-01, and WCMD-08 for `c2 web`).
+  (WREQ-01, WLIFE-01, WCMD-08 for `c2 web`, and the "still running" record
+  of WLOG-01).
 
 Both use the Web harness, `climon2_test_term::web`: it starts the program,
 waits for its state file, asks the operating system what it listens on,
-sends it requests and stops it. Every wait there is for an effect.
+sends it requests, moves its clock, reads its log and stops it. Every wait
+there is for an effect.
 
 A test build of the executable carries the `test-hooks` marker, as every
 shipped executable's does, so the release checks can tell it from a release.
-The feature gates no hook yet.
+The feature also compiles in the clock hook, as the session daemon's
+`CLIMON2_DAEMON_CLOCK` is compiled in. In a test build the clock reads the
+file `CLIMON2_WEB_CLOCK` names, when that variable is set:
+
+- The file holds the milliseconds the clock has moved since the web monitor
+  started. The clock stands still between the values the test writes, and
+  stands at 0 until the file says otherwise. The date moves as far, from the
+  system's date at the start.
+- Once a turn that read a new value ends, the web monitor writes that value
+  to the file's `.ack` sibling. Whatever was due at that time has then been
+  done and recorded.
+
+`WebClock` and `WebMonitor::move_clock` in the harness write the file and
+wait for the `.ack`, so a test moves the web monitor's time and waits for
+the effect, never for time to pass. A release build reads no such file:
+`cargo test -p xtask --test test_hooks` checks that the variable is named
+only in code a test build compiles, and that a packaged test that sets it
+says what it does against a release archive.

@@ -132,6 +132,8 @@ fn general_logs_are_named_and_headed_by_their_roles() {
         ),
         // #499: the relay, exec'd by the CLI as the monitor is.
         (LogFile::relay(home.path()).unwrap(), "relay", "relay-"),
+        // #1327: the web monitor, exec'd by the CLI as the relay is.
+        (LogFile::web(home.path()).unwrap(), "web", "web-"),
     ] {
         let name = log.path().file_name().unwrap().to_str().unwrap();
         let stamp = name

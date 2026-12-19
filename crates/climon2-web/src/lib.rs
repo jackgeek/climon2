@@ -11,6 +11,8 @@
 //! until [#1433](https://github.com/jackgeek/climon2/issues/1433).
 
 #[cfg(unix)]
+mod clock;
+#[cfg(unix)]
 mod listen;
 #[cfg(unix)]
 #[path = "run.rs"]
@@ -18,6 +20,8 @@ mod native;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod native;
+#[cfg(unix)]
+mod running;
 #[cfg(unix)]
 mod serve;
 #[cfg(unix)]
