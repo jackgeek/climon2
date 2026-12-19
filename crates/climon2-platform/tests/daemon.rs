@@ -1,5 +1,8 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "../../climon2-test-term/src/fixture.rs"]
+mod fixture;
+
 use climon2_platform::daemon::{self, Readiness, ReadinessWriter};
 use std::{
     fs::File,
@@ -34,12 +37,7 @@ fn issue19_descriptor_3_carries_readiness() {
     let inherited = writer.as_raw_fd();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args([
-            "--ignored",
-            "--exact",
-            "owned_daemon_fixture",
-            "--nocapture",
-        ])
+        .args(fixture::fixture_args("owned_daemon_fixture"))
         .env("CLIMON2_DAEMON_FIXTURE", "ready")
         .env("CLIMON2_READINESS_FIXTURE_FD", "3")
         .stdin(std::process::Stdio::null())
@@ -125,12 +123,7 @@ fn issue19_readiness_failure_writer_preserves_all_launch_codes_over_real_pipe() 
 
 fn launch(mode: &str) -> daemon::PendingDaemon {
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args([
-        "--ignored",
-        "--exact",
-        "owned_daemon_fixture",
-        "--nocapture",
-    ]);
+    command.args(fixture::fixture_args("owned_daemon_fixture"));
     command.env("CLIMON2_DAEMON_FIXTURE", mode);
     daemon::spawn(command, |command, fd| {
         command.env("CLIMON2_READINESS_FIXTURE_FD", fd.to_string());
@@ -271,7 +264,7 @@ fn issue19_readiness_uses_real_five_second_absolute_deadline() {
 #[test]
 fn issue158_a_daemon_holds_no_leaked_descriptor_of_its_starter() {
     let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", "owned_leak_fixture", "--nocapture"])
+        .args(fixture::fixture_args("owned_leak_fixture"))
         .stdout(std::process::Stdio::null())
         .status()
         .unwrap();
@@ -394,12 +387,7 @@ fn issue19_daemon_spawn_survives_concurrent_libnotify_initialisation() {
     let failed = (0..60)
         .filter(|_| {
             !Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "owned_fork_race_fixture",
-                    "--nocapture",
-                ])
+                .args(fixture::fixture_args("owned_fork_race_fixture"))
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status()

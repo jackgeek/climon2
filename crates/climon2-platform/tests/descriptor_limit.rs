@@ -4,6 +4,9 @@
 //! limit never changes.
 #![cfg(unix)]
 
+#[path = "../../climon2-test-term/src/fixture.rs"]
+mod fixture;
+
 use climon2_platform::descriptor_limit;
 use std::process::Command;
 
@@ -39,7 +42,7 @@ fn raising(soft: u64, hard: u64, needed: &str) -> Vec<String> {
             r#"ulimit -Sn {soft} && ulimit -Hn {hard} && exec "$0" "$@""#
         ))
         .arg(std::env::current_exe().unwrap())
-        .args(["--exact", "raising_fixture", "--ignored", "--nocapture"])
+        .args(fixture::fixture_args("raising_fixture"))
         .env("CLIMON2_NEEDED", needed)
         .output()
         .unwrap();

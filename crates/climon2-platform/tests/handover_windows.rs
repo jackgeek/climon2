@@ -47,7 +47,7 @@ fn busy(path: &Path) -> bool {
 fn copy(name: &str, part: &str, folder: &Path) -> Command {
     let mut command = Command::new(env::current_exe().unwrap());
     command
-        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .args(climon2_test_term::fixture_args(name))
         .env(PART, part)
         .env(FOLDER, folder);
     command

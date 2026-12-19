@@ -81,7 +81,7 @@ pub fn rerun_outside(timeout: Duration) -> bool {
     }
     let name = crate::current_test_name();
     let finished = Outside::new(std::env::current_exe().expect("this test binary"))
-        .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+        .args(crate::fixture_args(&name))
         .env(RERUN, "1")
         .run(timeout)
         .expect("run the test outside every job");
@@ -236,14 +236,10 @@ fn shape(code: char) -> JobShape {
 /// detached and breaking away from the provider host's job; its PID.
 fn start_relay(request: &Path) -> io::Result<u32> {
     let executable = std::env::current_exe()?;
-    let line = command_line(&[
-        executable.into_os_string(),
-        "--exact".into(),
-        "--nocapture".into(),
-        "--test-threads=1".into(),
-        RELAY.into(),
-        request.as_os_str().to_owned(),
-    ])?;
+    let mut argv = vec![executable.into_os_string()];
+    argv.extend(crate::fixture_args(RELAY).map(std::ffi::OsString::from));
+    argv.push(request.as_os_str().to_owned());
+    let line = command_line(&argv)?;
     let line = String::from_utf16_lossy(&line[..line.len() - 1]);
     // DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB
     let script = "$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly \
