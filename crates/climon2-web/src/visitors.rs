@@ -110,6 +110,11 @@ impl Visitor {
         if self.answered {
             return Step::More;
         }
+        self.request(bytes)
+    }
+
+    /// Adds `bytes` to the request's head, and answers once it is whole.
+    fn request(&mut self, bytes: &[u8]) -> Step {
         self.head.extend_from_slice(bytes);
         match head(&self.head) {
             Head::Complete => self.refuse(),
