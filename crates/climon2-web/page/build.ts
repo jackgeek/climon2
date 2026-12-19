@@ -130,11 +130,16 @@ function notice(licences: string[]): string {
   return `/*!\n${lines.map((line) => ` * ${line}`.trimEnd()).join("\n")}\n */\n`;
 }
 
-/** One package's name, version and licence, as its own files state them. */
-async function licence(name: string): Promise<string> {
-  const folder = join("node_modules", name);
+/**
+ * One package's name, version and licence, as its own files state them.
+ * The licence goes into the page, so it must be the pinned file.
+ */
+async function licence(name: string, pins: Map<string, string>): Promise<string> {
+  const folder = `node_modules/${name}`;
   const { version } = JSON.parse(await readFile(join(folder, "package.json"), "utf8"));
-  return `${name} ${version}\n\n${await readFile(join(folder, "LICENSE"), "utf8")}`;
+  const text = await readFile(join(folder, "LICENSE"));
+  vouch(`${folder}/LICENSE`, text, pins);
+  return `${name} ${version}\n\n${new TextDecoder().decode(text)}`;
 }
 
 /** Bundles `entry` and everything it imports into one minified file. */
@@ -201,7 +206,10 @@ async function main(): Promise<void> {
   const out = argument("out");
   process.chdir(import.meta.dir);
 
-  const banner = notice([await licence("@xterm/xterm"), await licence("@xterm/addon-fit")]);
+  const banner = notice([
+    await licence("@xterm/xterm", pins),
+    await licence("@xterm/addon-fit", pins),
+  ]);
   const script = await bundle("src/main.ts", banner);
   const sheet = await bundle("src/main.css", banner);
   const inputs = [...script.inputs, ...sheet.inputs].sort();

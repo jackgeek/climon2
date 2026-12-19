@@ -239,6 +239,20 @@ fn the_build_refuses_a_packaged_file_that_is_not_the_pinned_one() {
     assert!(refused.contains(unlisted), "{refused}");
     assert!(!changed.work.join("out/site").exists());
 
+    // A licence goes into the page too, and is held to its pin.
+    let licence = pins
+        .lines()
+        .find(|line| line.starts_with("file @xterm/addon-fit/LICENSE "))
+        .unwrap();
+    let differs = format!("file @xterm/addon-fit/LICENSE {}", "0".repeat(64));
+    fs::write(&other, pins.replace(licence, &differs)).unwrap();
+    let refused = changed.build(&other).unwrap_err().to_string();
+    assert!(
+        refused.contains("node_modules/@xterm/addon-fit/LICENSE is not the pinned file"),
+        "{refused}"
+    );
+    assert!(!changed.work.join("out/site").exists());
+
     fs::write(&other, &pins).unwrap();
     changed.build(&other).unwrap();
 }
