@@ -30,13 +30,18 @@ use support::{LIBRARY, Package, TIMEOUT, quote, run_installer, type_until};
 /// shares with its children, such as its pipes or a terminal, waits until
 /// every child that inherited it is killed: `LIVE` forks later, or when the
 /// forker stops.
+///
+/// macOS caps the processes one user may run at a few thousand, and two tests
+/// each keep a forker running at once beside the test's own processes, so
+/// there it keeps fewer children alive: the hazard it recreates, ETXTBSY, is
+/// Linux's alone.
 struct Forker {
     forking: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<VecDeque<Pid>>>,
 }
 
 impl Forker {
-    const LIVE: usize = 1000;
+    const LIVE: usize = if cfg!(target_os = "linux") { 1000 } else { 100 };
 
     /// Starts forking, and returns once the first child is forked.
     fn start() -> Self {
