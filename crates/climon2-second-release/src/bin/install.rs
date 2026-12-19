@@ -3,6 +3,9 @@
 //! `install --dir DIRECTORY`, it installs the release beside it, as this
 //! package's version, into the executable home DIRECTORY with the
 //! `climon2-install` library, as the second release's own installer would.
+//! With `--as VERSION` after that, it installs the release beside it as
+//! VERSION instead, as the installer of a release of that version would
+//! (#1594).
 //! A test that installs that release over a live executable home runs it as
 //! a process of its own: an installation in the test's process holds each
 //! file open for writing while the test's other threads fork, and Linux
@@ -27,15 +30,17 @@ fn main() -> ExitCode {
 
 #[cfg(unix)]
 fn install(arguments: Vec<std::ffi::OsString>) -> std::io::Result<()> {
-    let [option, destination] = arguments.as_slice() else {
-        return Err(std::io::Error::other("usage: install --dir DIRECTORY"));
+    let usage = || std::io::Error::other("usage: install --dir DIRECTORY [--as VERSION]");
+    let (destination, version) = match arguments.as_slice() {
+        [option, destination] if option == "--dir" => (destination, RELEASE),
+        [option, destination, named, version] if option == "--dir" && named == "--as" => {
+            (destination, version.to_str().ok_or_else(usage)?)
+        }
+        _ => return Err(usage()),
     };
-    if option != "--dir" {
-        return Err(std::io::Error::other("usage: install --dir DIRECTORY"));
-    }
     let executable = std::env::current_exe()?.canonicalize()?;
     let release = executable.parent().expect("an executable is in a folder");
-    let payload = climon2_install::Payload::from_directory(release, RELEASE)?;
+    let payload = climon2_install::Payload::from_directory(release, version)?;
     climon2_install::install(&payload, std::path::Path::new(destination)).map(drop)
 }
 

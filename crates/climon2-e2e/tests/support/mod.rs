@@ -4,6 +4,9 @@ pub mod control;
 /// The large sessions drawer as a host shows it (#858).
 #[allow(dead_code)]
 pub mod drawer;
+/// Only the suites that write or install executables use it (#1594).
+#[allow(dead_code)]
+pub mod forker;
 /// Only the Library-layer suites use it.
 #[allow(dead_code)]
 pub mod library;
@@ -817,13 +820,19 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
 /// Runs the installer `install` in the release folder `payload`, which
 /// installs that release into `destination`.
 pub fn run_installer(payload: &Path, destination: &Path) {
+    run_installer_with(payload, destination, &[]);
+}
+
+/// [`run_installer`], with `arguments` after the destination.
+pub fn run_installer_with(payload: &Path, destination: &Path, arguments: &[&str]) {
     let mut installer = Command::new(payload.join("install"));
     installer
         .env_clear()
         .env("HOME", payload)
         .env("PATH", "/usr/bin:/bin")
         .arg("--dir")
-        .arg(destination);
+        .arg(destination)
+        .args(arguments);
     if let Some(profile) = env::var_os("LLVM_PROFILE_FILE") {
         installer.env("LLVM_PROFILE_FILE", profile);
     }

@@ -15,8 +15,9 @@ use climon2_test_term::give_up::wait_for;
 use std::{fs, path::PathBuf};
 use support::{
     Package,
+    forker::Forker,
     library::{VERSION, archive, install_second_release},
-    pair::{RelayHome, command_line, pair},
+    pair::{RelayHome, command_line, pair, runs},
     remote::logged,
 };
 
@@ -126,10 +127,14 @@ fn a_relay_stuck_in_a_library_load_restarts_once_its_wait_is_over() {
     }
     let mut stuck = Stuck::new();
     let pid = stuck.relay.pid();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&stuck.relay.package);
     stuck.wait_out("the new version's relay to run", || {
-        command_line(pid).ends_with(&format!("/{SECOND}/climon2-relay {LISTEN}"))
+        runs(pid, &format!("/{SECOND}/climon2-relay {LISTEN}"))
     });
+    forker.stop();
     stuck.relay.wait_for(" Linked with ");
     stuck.gave_up();
     // The new relay is stuck as the old one was. Its load fails, once its

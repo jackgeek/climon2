@@ -7,93 +7,13 @@ use climon2_fixtures::second_release;
 use climon2_test_term::{
     Terminal, bin_path, controlled_bash, copy_executable, daemon_clock, give_up,
 };
-use nix::unistd::Pid;
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
-use std::collections::VecDeque;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-    mpsc,
-};
-use std::{fs, path::Path, thread};
-use support::{LIBRARY, Package, TIMEOUT, quote, run_installer, type_until};
+use std::{fs, path::Path};
+use support::{LIBRARY, Package, TIMEOUT, forker::Forker, quote, run_installer, type_until};
 
-/// Linux refuses to execute a file any process holds open for writing
-/// (ETXTBSY), and a child forked by another test thread holds every
-/// descriptor it inherited until it execs. A [`Forker`] is such a thread: its
-/// children hold what they inherited until it kills them.
-///
-/// It keeps `LIVE` children, killing the oldest before it forks another.
-/// Unbounded, it forked tens of thousands of children a second and reaped
-/// none until the end. A step that waits for the end of what a process
-/// shares with its children, such as its pipes or a terminal, waits until
-/// every child that inherited it is killed: `LIVE` forks later, or when the
-/// forker stops.
-struct Forker {
-    forking: Arc<AtomicBool>,
-    thread: Option<thread::JoinHandle<VecDeque<Pid>>>,
-}
-
-impl Forker {
-    const LIVE: usize = 1000;
-
-    /// Starts forking, and returns once the first child is forked.
-    fn start() -> Self {
-        let forking = Arc::new(AtomicBool::new(true));
-        let (forked, first) = mpsc::channel();
-        let thread = {
-            let forking = Arc::clone(&forking);
-            thread::spawn(move || {
-                let mut children = VecDeque::new();
-                while forking.load(Ordering::SeqCst) {
-                    if children.len() == Self::LIVE {
-                        end(children.pop_front().unwrap());
-                    }
-                    // The child only waits for signals, async-signal-safe,
-                    // holding every descriptor it inherited meanwhile, as a
-                    // child does until it execs.
-                    match unsafe { nix::unistd::fork() }.unwrap() {
-                        nix::unistd::ForkResult::Child => loop {
-                            nix::unistd::pause();
-                        },
-                        nix::unistd::ForkResult::Parent { child } => children.push_back(child),
-                    }
-                    let _ = forked.send(());
-                }
-                children
-            })
-        };
-        first.recv().unwrap();
-        Self {
-            forking,
-            thread: Some(thread),
-        }
-    }
-
-    /// Stops forking, and kills every child.
-    fn stop(&mut self) {
-        self.forking.store(false, Ordering::SeqCst);
-        if let Some(thread) = self.thread.take() {
-            thread.join().unwrap().into_iter().for_each(end);
-        }
-    }
-}
-
-impl Drop for Forker {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-/// Kills and reaps `child`.
-fn end(child: Pid) {
-    nix::sys::signal::kill(child, nix::sys::signal::Signal::SIGKILL).unwrap();
-    nix::sys::wait::waitpid(child, None).unwrap();
-}
-
-/// A private package installed while another thread forks: every executable
-/// it installed runs as soon as it exists.
+/// A private package installed while another thread forks ([`Forker`]):
+/// every executable it installed runs as soon as it exists.
 #[test]
 fn a_fork_during_a_private_installation_leaves_its_executables_runnable() {
     use std::os::unix::fs::PermissionsExt;
