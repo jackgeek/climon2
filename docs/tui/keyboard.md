@@ -170,11 +170,13 @@ Name, Colour and Note are three. Modal elements and the band are not areas
 
 `focus.next` and `focus.previous` are built into routing on prefix `Tab` and
 prefix `Shift+Tab`, as prefix prefix is; they cannot be removed or rebound.
-From the session both move the keys to the small drawer, as `Ctrl+S` does,
-opening it small or bringing it back if needed; inside the interface they jump
+From the session both move the keys to the small drawer, opening it small,
+widening it from collapsed or bringing it back if needed, and clear the saved
+collapse; inside the interface they jump
 a whole area at a time and come back to the session after the last. Plain
 `Tab` and `Shift+Tab` inside the interface walk the stops and wrap within it.
-Under a modal element both commands do nothing and use up their key.
+Under a dialog both commands do nothing and use up their key; from the
+annotations editor they move the keys on.
 `sessions.focus` keeps its three steps and is still the only key that closes
 the drawer. The keys specification has the full rules.
 

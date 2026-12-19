@@ -315,7 +315,7 @@ _Avoid_: Freeze, pause, copy mode, snapshot (the snapshot point)
 
 **Text selection**:
 A run or rectangle of a session's text, or of the screen in snapshot mode, that the user marked with the mouse to copy to the host's clipboard.
-_Avoid_: Selection (the selected session), highlight, clipboard copy (what a session's command asked to copy)
+_Avoid_: Selection (the selected session), highlight, clipboard copy (what a session's command asked to copy). The command name **Copy selection** is the one exception: it copies the text selection.
 
 **Retained history**:
 The newest normal-screen history rows, at most `scrollback.max_rows`, that a session keeps for restoration; not a recording of every output byte or alternate-screen change.

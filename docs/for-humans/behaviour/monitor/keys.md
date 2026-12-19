@@ -205,11 +205,14 @@ into routing, as the prefix then the prefix is, so they cannot be removed or
 given another key, and the palette and the key bindings screen show their keys
 as fixed.
 
-- **From the session,** both do what `Ctrl+S` does from the session: the keys
-  go to the small drawer, with the highlight on the selected session. This
-  holds even when the drawer was last used large. A closed drawer opens small,
-  or collapsed while the collapse is saved, and a hidden one comes back along
-  with every other hidden drawer.
+- **From the session,** both move the keys into the small drawer, with the
+  highlight on the selected session, as `Ctrl+S` does from the session. Unlike
+  `Ctrl+S`, they always give the small drawer, even when the drawer was last
+  used large or is collapsed. A closed drawer opens small, a collapsed one
+  widens to small, and a hidden one comes back small along with every other
+  hidden drawer. Each of these clears the saved collapse, as
+  [Toggle collapsed sessions drawer](sessions-drawer.md#the-collapsed-drawer)
+  does, so a later `Ctrl+S` also gives the small drawer.
 - **Inside the interface,** they jump a whole area at a time, in the order
   session, drawer, editor (while it is open), and come back to the session
   after the last area: `focus.next` forward and `focus.previous` the other

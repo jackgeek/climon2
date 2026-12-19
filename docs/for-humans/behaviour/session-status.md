@@ -615,7 +615,7 @@ band.
 | ST-12 | red | | `L` | `link_lost` |
 | ST-13 | bright black | | `H` | `on_hold` |
 | ST-14 | magenta | | `G` | `upgrade` |
-| ST-15 | bright black | | `D` | `link_disconnected` |
+| ST-15 | white | | `D` | `link_disconnected` |
 | ST-16 | white | | `L` | `dialling` |
 | ST-17 | red | | `T` | `terminating` |
 | ST-18 | bright black | | `X` | `removing` |
@@ -632,8 +632,9 @@ STATE column and drawn as `Disconnected` is
 on a row and has no letter. `Link lost` and `Dialling` share `L`. A bright
 black label is drawn in the default foreground instead when its contrast
 with the background is too low, as the monitor's
-[chrome](monitor/chrome.md#colour) describes; since `Disconnected` and
-`Pair again` are white by default, that check no longer covers them. In
+[chrome](monitor/chrome.md#colour) describes; since both `Disconnected`
+labels and `Pair again` are white by default, that check no longer covers
+them. In
 monochrome, with no colours, only `Needs attention` stands out. Acceptance
 scenario STA-09 covers this table, and STA-10 the
 [machine chip](monitor/chrome.md#the-machine-chip) drawn beside a remote
@@ -641,7 +642,8 @@ session's label.
 
 #### The changed defaults
 
-Six defaults changed; the rest are as they were.
+Seven defaults changed; the rest are as they were. Both `Disconnected`
+labels, the session's and the link's, are now white.
 
 | Status | Old default | New default |
 |---|---|---|
@@ -649,6 +651,7 @@ Six defaults changed; the rest are as they were.
 | `acknowledged` | `{ color = "cyan", inverted = true }` | `{ color = "cyan" }` |
 | `idle` | `{ color = "default", inverted = true }` | `{ color = "white" }` |
 | `disconnected` | `{ color = "bright-black" }` | `{ color = "white" }` |
+| `link_disconnected` | `{ color = "bright-black" }` | `{ color = "white" }` |
 | `dialling` | `{ color = "cyan" }` | `{ color = "white" }` |
 | `pair_again` | `{ color = "bright-black" }` | `{ color = "white" }` |
 

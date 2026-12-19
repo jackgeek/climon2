@@ -121,7 +121,7 @@ Every other label is plain text in its colour. Until the 2026-12-18
 amendment all four live daemon statuses (ST-01 to ST-04) were inverted
 (owner decision on the
 [look prototype](https://github.com/jackgeek/climon2/issues/615),
-2026-11-30); six defaults changed, as the
+2026-11-30); seven defaults changed, as the
 [changed defaults](../for-humans/behaviour/session-status.md#the-changed-defaults)
 list.
 
@@ -141,7 +141,7 @@ list.
 | ST-12 | `Link lost` | `link_lost` | red | |
 | ST-13 | `On hold` | `on_hold` | bright-black | |
 | ST-14 | `Upgrade` | `upgrade` | magenta | |
-| ST-15 | `Disconnected` (link) | `link_disconnected` | bright-black | |
+| ST-15 | `Disconnected` (link) | `link_disconnected` | white | |
 | ST-16 | `Dialling` | `dialling` | white | |
 | ST-17 | `Terminating` | `terminating` | red | |
 | ST-18 | `Removing` | `removing` | bright-black | |
@@ -232,7 +232,7 @@ disconnected       = { color = "white" }
 link_lost          = { color = "red" }
 on_hold            = { color = "bright-black" }
 upgrade            = { color = "magenta" }
-link_disconnected  = { color = "bright-black" }
+link_disconnected  = { color = "white" }
 dialling           = { color = "white" }
 terminating        = { color = "red" }
 removing           = { color = "bright-black" }

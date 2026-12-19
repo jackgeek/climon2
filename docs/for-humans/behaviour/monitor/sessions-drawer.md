@@ -48,9 +48,9 @@ first, as [default keys](keys.md#default-keys) says.
 `Ctrl+S` opens the drawer with the focus in it; with the drawer already open
 it moves the focus into it; with the focus already in it, it closes the
 drawer. `Ctrl+G` opens it large. Prefix `Tab` and prefix `Shift+Tab` move the
-focus from the session into the drawer as `Ctrl+S` does from the session,
-even when the drawer was last large; [areas and Tab](keys.md#areas-and-tab)
-gives the rest. Any state can move to any other. Opening goes to the state
+focus from the session into the small drawer, even when the drawer was last
+large or is collapsed, and clear the saved collapse;
+[areas and Tab](keys.md#areas-and-tab) gives the rest. Any state can move to any other. Opening goes to the state
 last used, small or collapsed, or small on first use.
 
 The large drawer never resizes the session. Opened from small or collapsed,
@@ -117,7 +117,9 @@ the collapsed drawer shows no machine.
 
 Keys, clicks and the wheel act in the collapsed drawer as in the small one,
 except that `+` and `-` do nothing. `Ctrl+S` hides the collapsed drawer and
-brings it back collapsed.
+brings it back collapsed. Prefix `Tab` and prefix `Shift+Tab` from the session
+widen it to small instead, and clear the saved collapse
+([Areas and Tab](keys.md#areas-and-tab)).
 
 The band shows `≪` above the small drawer and `≫` above the collapsed one. A
 click on either runs **Toggle collapsed sessions drawer**
