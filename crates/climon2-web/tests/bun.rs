@@ -1,10 +1,10 @@
 //! #1329 (spec #1300, ADR 0021): the pinned Bun that builds the page.
-//! These tests include the build script's own module (`build/bun.rs`), so
+//! These tests include the build script's own module (`builder/bun.rs`), so
 //! they hold the code that `build.rs` runs: no Bun runs unless its bytes
 //! are the pinned program's, whether it was named, kept or just fetched.
 #![cfg(unix)]
 
-#[path = "../build/bun.rs"]
+#[path = "../builder/bun.rs"]
 mod bun;
 #[allow(dead_code)]
 mod support;

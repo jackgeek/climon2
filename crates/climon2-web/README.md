@@ -87,7 +87,7 @@ that copy, Brotli first. Nothing is compressed while serving.
 
 ### How it is built
 
-Cargo builds the page when it builds this crate (`build.rs`, `build/`). No
+Cargo builds the page when it builds this crate (`build.rs`, `builder/`). No
 built file is in the repository.
 
 1. **Bun.** The build runs one Bun: the release that `pins/bun.txt` names,

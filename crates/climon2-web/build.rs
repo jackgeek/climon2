@@ -1,15 +1,19 @@
 //! Builds the web monitor's page and compiles it in (ADR 0021): the pinned
-//! Bun (`build/bun.rs`) builds the page of the `page` folder
-//! (`build/page.rs`), and the table of its files is written for
+//! Bun (`builder/bun.rs`) builds the page of the `page` folder
+//! (`builder/page.rs`), and the table of its files is written for
 //! `src/page.rs` to include. No built file is in the repository, so
 //! building `climon2-web` needs Bun: this fetches the pinned one, or uses
 //! the one `CLIMON2_BUN` names if it is the pinned one.
 //!
 //! On Windows the web monitor serves nothing yet (#1433), and no page is
 //! built for it.
-#[path = "build/bun.rs"]
+//!
+//! The modules are in `builder`, not `build`: the mutator leaves a folder
+//! named `build` out of the copy of the workspace that it tests a mutant
+//! in.
+#[path = "builder/bun.rs"]
 mod bun;
-#[path = "build/page.rs"]
+#[path = "builder/page.rs"]
 mod page;
 
 use std::{env, fs, io, path::PathBuf, process::ExitCode};
@@ -18,7 +22,7 @@ const BUN_PIN: &str = "../../pins/bun.txt";
 const XTERM_PIN: &str = "../../pins/xterm.txt";
 
 fn main() -> ExitCode {
-    for input in ["build.rs", "build", BUN_PIN, XTERM_PIN] {
+    for input in ["build.rs", "builder", BUN_PIN, XTERM_PIN] {
         println!("cargo::rerun-if-changed={input}");
     }
     for source in page::SOURCES {

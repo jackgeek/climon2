@@ -77,8 +77,9 @@ pub fn build(bun: &Path, page: &Path, pins: &Path, work: &Path) -> io::Result<Bu
     })
 }
 
-/// Copies the file or the folder `from` to `to`.
-fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
+/// Copies the file or the folder `from` to `to`. A link is followed, so
+/// the copy holds files of its own and shares none with the source.
+pub fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
     if !from.is_dir() {
         return fs::copy(from, to).map(drop);
     }

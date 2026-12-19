@@ -1,6 +1,6 @@
 //! #1329 (spec #1300, ADR 0021): the page's build, and the program that
 //! holds what it built. These tests include the build script's own
-//! modules (`build/bun.rs`, `build/page.rs`), so they run the build that
+//! modules (`builder/bun.rs`, `builder/page.rs`), so they run the build that
 //! `build.rs` runs, with the pinned Bun (`tests/bun.rs` has its tests).
 //!
 //! WREQ-18 at Contract: two builds of the same files give the same build,
@@ -11,9 +11,9 @@
 //! files, never taken from the build under test.
 #![cfg(unix)]
 
-#[path = "../build/bun.rs"]
+#[path = "../builder/bun.rs"]
 mod bun;
-#[path = "../build/page.rs"]
+#[path = "../builder/page.rs"]
 mod page;
 #[allow(dead_code)]
 mod support;
@@ -27,7 +27,6 @@ use std::{
     collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
 };
 use support::{held, pinned_bun, scratch, sha256};
 
@@ -56,12 +55,9 @@ impl Changed {
     fn new(name: &str) -> Self {
         let folder = scratch(name);
         let page = folder.join("sources");
-        let copied = Command::new("cp")
-            .arg("-R")
-            .arg(Path::new(CRATE).join("page"))
-            .arg(&page)
-            .status();
-        assert!(copied.unwrap().success());
+        // A copy of every file, whatever links lead to it: a test changes
+        // the copy, never the page's own sources.
+        page::copy_all(&Path::new(CRATE).join("page"), &page).unwrap();
         // Packages a developer installed beside the sources are no source.
         let _ = fs::remove_dir_all(page.join("node_modules"));
         Self {
