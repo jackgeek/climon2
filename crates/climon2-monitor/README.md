@@ -1175,6 +1175,25 @@ repeats an exit just before the deadline however slow the machine is
 binary; the workspace tests that follow unify `test-hooks` through
 `climon2-test-term` into the same sibling path.
 
+## Key and search cases (#1321)
+
+`key-and-search-cases.json` holds cases of the routing, search and ranking
+rules, generated from this library by `tests/cases.rs`; never edit it by
+hand. The web view's page and the terminal interface's router
+(`climon2-monitor-tui`, `router/cases.rs`) are tested against the same
+file, so all three agree. A change to the default keys, the routing rules,
+the search or the palette's ranking makes the file stale, and a test fails
+until it is written again:
+
+```text
+CLIMON2_KEY_CASES=write cargo test -p climon2-monitor --test cases
+```
+
+[`command::Routing`](src/command/routing.rs) holds the routing rules one key
+after another: the key mode, a pending prefix, which a change of the
+target, what covers it or control drops, a paste, and Send next key to
+session.
+
 ## On-screen strings
 
 Owner decision on #73 (2026-11-16): every user-visible monitor string lives

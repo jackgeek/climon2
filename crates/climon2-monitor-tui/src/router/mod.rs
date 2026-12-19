@@ -16,8 +16,10 @@
 //! follows goes after it.
 use crate::{keys::decode, mouse::Mouse, palette::Reply, queries::Answer};
 use climon2_core::keys::ControlKey;
-use climon2_monitor::command::{Command, KeyMode, Keymap, Resolved};
+use climon2_monitor::command::{Command, KeyMode, Keymap, Resolved, Routing};
 
+#[cfg(test)]
+mod cases;
 mod encode;
 mod kitty;
 mod scan;
@@ -105,17 +107,12 @@ impl Begin {
 /// Classifies host input, however the host splits its reads.
 pub(crate) struct Router {
     prefix: u8,
-    /// Each command's keys, which say what a key does.
-    keymap: Keymap,
-    mode: KeyMode,
-    /// A lone prefix waits for the key after it.
-    pending: bool,
+    /// The library's routing rules: the key mode, each command's keys, a
+    /// pending prefix and Send next key to session (#1321).
+    routing: Routing,
     /// Every key goes on as the host sent it, running no command and
     /// starting no prefix: the key bindings screen captures one (#853).
     capturing: bool,
-    /// The next key goes to the session unchanged: Send next key to
-    /// session ran from the palette (#852).
-    sending: bool,
     scan: Scan,
     /// The Escape that began the current sequence already reached the
     /// application.
@@ -212,11 +209,8 @@ impl Router {
     pub(crate) fn new(prefix: ControlKey, keymap: Keymap, mode: KeyMode) -> Self {
         Self {
             prefix: prefix.byte(),
-            keymap,
-            mode,
-            pending: false,
+            routing: Routing::new(keymap, mode),
             capturing: false,
-            sending: false,
             scan: Scan::Ground,
             released: false,
             kitty: false,
@@ -240,33 +234,34 @@ impl Router {
 
     /// The key mode the keys after this read are resolved in.
     pub(crate) fn switch(&mut self, mode: KeyMode) {
-        self.mode = mode;
+        self.routing.switch(mode);
     }
 
     /// The keys after this read are resolved by `keymap` (#853).
     pub(crate) fn rebind(&mut self, keymap: Keymap) {
-        self.keymap = keymap;
+        self.routing.rebind(keymap);
     }
 
     /// While `capturing`, every key after this read goes on as the host
     /// sent it (#853).
     pub(crate) fn capture(&mut self, capturing: bool) {
         self.capturing = capturing;
-        self.pending &= !capturing;
+        if capturing {
+            self.routing.drop_prefix();
+        }
     }
 
     /// A target change (spec #73, "Target changes"): a pending prefix is
     /// discarded.
     pub(crate) fn retarget(&mut self) {
-        self.pending = false;
-        self.sending = false;
+        self.routing.retarget();
     }
 
     /// Send next key to session (#852): the next key after this read goes
     /// to the session unchanged, whatever it is bound to. A target change
     /// or a paste first discards it, as it does a pending prefix.
     pub(crate) fn send_next(&mut self) {
-        self.sending = true;
+        self.routing.send_next();
     }
 
     /// After a read whose keys go to an application: a lone Escape it ended
@@ -277,7 +272,7 @@ impl Router {
     /// sequence follows; if one does, only its rest is sent.
     pub(crate) fn release(&mut self) -> Option<Routed> {
         let lone = matches!(self.scan, Scan::Escape) && !self.released;
-        let releasable = lone && !self.pending && self.prefix != ESC && !self.kitty;
+        let releasable = lone && !self.routing.pending() && self.prefix != ESC && !self.kitty;
         self.released |= releasable;
         releasable.then_some(Routed::Key(Key::Escape))
     }
@@ -305,48 +300,30 @@ impl Router {
     /// A paste that begins after a pending prefix discards it: it is
     /// [`Begin::Prefixed`], and no prefix is pending after it.
     fn pasted_after(&mut self, mut pasted: Pasted) -> Pasted {
-        self.sending = false;
-        if std::mem::take(&mut self.pending) {
+        if self.routing.paste() {
             pasted.begin = Begin::Prefixed(self.prefix);
         }
         pasted
     }
 
-    /// Applies the prefix and the key mode, as the registry resolves
-    /// `decoded`, the key `key` names; a key it cannot name is no
-    /// command's. A key Send next key awaits goes to the session as it is,
-    /// and a key the key bindings screen captures goes to it with the key
-    /// it names.
+    /// What `key` does as the library's routing resolves `decoded`, the
+    /// key `key` names; a key it cannot name is no command's. A key the
+    /// key bindings screen captures goes to it with the key it names.
     fn key(&mut self, key: Key, decoded: Option<climon2_monitor::command::Key>) -> Option<Routed> {
         if self.capturing {
             return Some(Routed::Captured(key, decoded));
         }
-        if std::mem::take(&mut self.sending) {
-            return Some(Routed::Key(key));
-        }
-        self.resolved(key, decoded)
-    }
-
-    /// What `key` does as the registry resolves `decoded` in the key mode,
-    /// after any pending prefix.
-    fn resolved(
-        &mut self,
-        key: Key,
-        decoded: Option<climon2_monitor::command::Key>,
-    ) -> Option<Routed> {
-        let pending = std::mem::take(&mut self.pending);
-        let resolved = decoded.map_or(
-            [Resolved::Send, Resolved::SendPrefixed][usize::from(pending)],
-            |decoded| self.keymap.resolve(self.mode, pending, decoded),
-        );
-        match resolved {
-            Resolved::Await => {
-                self.pending = true;
-                None
-            }
+        let pending = self.routing.pending();
+        match self.routing.press(decoded) {
+            Resolved::Await => None,
             Resolved::Run(command) => Some(Routed::Command(command)),
             Resolved::SendPrefixed => Some(Routed::Unknown(self.prefix, key)),
-            Resolved::Send => Some(Routed::Key(self.literal(pending, key))),
+            // A key Send next key awaits leaves a pending prefix pending,
+            // and goes as it is.
+            Resolved::Send => {
+                let completed = pending && !self.routing.pending();
+                Some(Routed::Key(self.literal(completed, key)))
+            }
         }
     }
 
@@ -702,6 +679,16 @@ mod tests {
                 Routed::Unknown(0x1b, Key::Bytes(b"z".to_vec()))
             ]
         );
+    }
+
+    /// KEY-07 (pure input-router supplement, #852), with Ctrl+[ as the
+    /// prefix: Send next key passes a bare Escape on as the Escape key,
+    /// never as a doubled prefix's literal byte.
+    #[test]
+    fn send_next_passes_a_bare_escape_on_as_escape() {
+        let mut router = router("Ctrl+[");
+        router.send_next();
+        assert_eq!(router.read(b"\x1bx"), [ESCAPE, bytes(b"x")]);
     }
 
     /// INP-04 (pure input-router supplement): a target change discards a
