@@ -6619,7 +6619,8 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
 /// read-only under exactly `Reconnecting...` while retries run, then, once
 /// discovery proves its daemon gone, under `Session no longer exists`,
 /// which its top row's error slot also says, and retries stop. A wheel
-/// notch scrolls the read-only history. `c2 kill` from another
+/// notch scrolls the read-only history; one on the small sessions drawer
+/// beside it does not. `c2 kill` from another
 /// terminal ends Ended, which stays listed Failed with its signal; Enter
 /// selects it read-only with no terminal content, the monitor never having
 /// controlled it, and it is never retried. A session created then still
@@ -6675,6 +6676,35 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
             && lines[1].starts_with("line11")
             && overlaid_by(&lines, GONE)
     });
+    // CHR-06 and DRW-04 (#1475): a wheel notch on the small sessions
+    // drawer scrolls the drawer, never the read-only history beside it.
+    // Closing the drawer after it, once it has slid out, proves the notch
+    // was read.
+    terminal.send("\x13").unwrap();
+    whole_frame_shows(&terminal, "the small drawer beside the history", |screen| {
+        let row = screen.lines().nth(1).unwrap_or_default();
+        row.starts_with("──") && row.contains("line11")
+    });
+    terminal.mouse(Mouse::WheelUp, 10, 2).unwrap();
+    terminal.send("\x13").unwrap();
+    whole_frame_shows(
+        &terminal,
+        "the history unscrolled by the drawer",
+        |screen| {
+            let row = screen.lines().nth(1).unwrap_or_default();
+            row.starts_with("line")
+                && screen
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .contains("History")
+        },
+    );
+    assert!(
+        terminal.row(1).starts_with("line11"),
+        "{}",
+        terminal.screen()
+    );
 
     support::kill_session(&package, &ended);
     terminal.send("\x1dg").unwrap();
