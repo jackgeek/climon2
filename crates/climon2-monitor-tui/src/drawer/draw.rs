@@ -3,7 +3,7 @@
 //! highlighted row reversed but for its status label; a `▌` marking the
 //! selected session; a rounded border titled ` sessions ` with chrome on,
 //! the tint or an edge with it off. Pure.
-use super::{Place, SessionsDrawer, lines};
+use super::{Edge, Place, SessionsDrawer, lines};
 use crate::{
     paint::HostCursor,
     theme::{self, Theme},
@@ -185,24 +185,40 @@ pub(crate) fn empty(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
     frame(look, place, buffer);
 }
 
-/// The drawer's frame in `place`: with chrome on, a rounded border in the
-/// selected session's colour, bright black without one (#861), with
-/// ` sessions ` set into its top as text in the same colour; with it off,
-/// the tint, or a bright black `│` edge against the session where there is
-/// none.
+/// The drawer's frame in `place`: a large drawer with chrome on, a rounded
+/// border in the selected session's colour, bright black without one
+/// (#861), with ` sessions ` set into its top as text in the same colour;
+/// the small drawer, a bright black `─` rule along its top under the
+/// band's heading; with chrome off, or under 8 rows, the tint as well, or
+/// a bright black `│` edge against the session where there is none.
 pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
     let area = place.area;
     let border = look.colour().unwrap_or(BRIGHT_BLACK);
     let line = Style::new().fg(look.theme.colour(border));
-    if place.bordered {
-        Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(line)
-            .render(area, buffer);
-        let title = look.colour().map_or(line, |colour| look.theme.text(colour));
-        retitle(area, (line, title), buffer);
-        return;
+    match place.edge {
+        Edge::Border => {
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(line)
+                .render(area, buffer);
+            let title = look.colour().map_or(line, |colour| look.theme.text(colour));
+            retitle(area, (line, title), buffer);
+        }
+        Edge::Plain => set_apart(look, area, line, buffer),
+        Edge::Ruled { framed } => {
+            if !framed {
+                set_apart(look, area, line, buffer);
+            }
+            let rule = Style::new().fg(look.theme.colour(BRIGHT_BLACK));
+            let width = usize::from(area.width);
+            buffer.set_stringn(area.x, area.y, "─".repeat(width), width, rule);
+        }
     }
+}
+
+/// The tint over `area`, or a `│` edge in `line` down its right where
+/// there is none: chrome off.
+fn set_apart(look: &Look<'_>, area: Rect, line: Style, buffer: &mut Buffer) {
     match look.tint {
         Some(tint) => buffer.set_style(area, Style::new().bg(tint)),
         None => {

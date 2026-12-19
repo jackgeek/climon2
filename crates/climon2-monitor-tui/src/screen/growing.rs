@@ -207,7 +207,7 @@ mod tests {
         let lines: Vec<u8> = (0..7)
             .flat_map(|row| format!("line{row}\r\n").into_bytes())
             .collect();
-        let session = model(60, 7, &lines[..lines.len() - 2]);
+        let session = model(56, 7, &lines[..lines.len() - 2]);
         let values = Annotations::default();
         let editing = editor.map(|editor| Editing {
             editor,
@@ -221,9 +221,16 @@ mod tests {
         (screen.desire().unwrap().rows, resized, frame)
     }
 
+    /// Each row's text, the session frame's sides and the blanks at
+    /// either end trimmed.
     fn rows(frame: &Frame) -> Vec<String> {
         (0..10)
-            .map(|y| text(&frame.buffer, y).trim_end().to_owned())
+            .map(|y| {
+                let row = text(&frame.buffer, y);
+                let inside = row.trim_end().strip_suffix('█').unwrap_or(&row);
+                let inside = inside.strip_prefix("█ ").unwrap_or(inside);
+                inside.trim_end().to_owned()
+            })
             .collect()
     }
 
@@ -251,14 +258,14 @@ mod tests {
         shot(&mut screen, (start, 0), (Some(&editor), &colours));
         let (half_rows, _, half) = shot(&mut screen, (start, 60), (Some(&editor), &colours));
         let (_, _, open) = shot(&mut screen, (start, 150), (Some(&editor), &colours));
-        assert_eq!(half_rows, 7);
+        assert_eq!(half_rows, 5);
         assert_eq!(
             rows(&half)[3],
             "│ Colour [∅] ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌  none                  │"
         );
         assert!(rows(&half)[4].starts_with('╰'), "its bottom border first");
         assert_eq!(rows(&half)[5..7], ["line2", "line3"]);
-        let fg = |frame: &Frame, row| frame.buffer[(0, row)].fg;
+        let fg = |frame: &Frame, row| frame.buffer[(2, row)].fg;
         // Rows 3 to 7 are covered: the edge, at row 5, has reached row 5
         // and come two thirds of the way to row 6 and half to row 7.
         assert_eq!(fg(&half, 5), Color::Rgb(0, 0, 0));
@@ -266,17 +273,17 @@ mod tests {
         assert_eq!(fg(&half, 7), Color::Rgb(100, 100, 100));
         assert_eq!(fg(&half, 8), Color::Reset);
         assert!(rows(&open)[7].starts_with('╰'));
-        assert_eq!(rows(&open)[8], "line5");
+        assert_eq!(rows(&open)[8], "", "the frame's padding");
         assert_eq!(fg(&open, 8), Color::Reset);
         shot(&mut screen, (start, 200), (None, &colours));
         let (_, _, closing) = shot(&mut screen, (start, 290), (None, &colours));
-        assert!(rows(&closing)[0].starts_with("╭─ laptop: Paint"));
+        assert!(rows(&closing)[0].starts_with(" Paint"));
         assert!(rows(&closing)[4].starts_with('╰'), "{:?}", rows(&closing));
         assert_eq!(fg(&closing, 6), Color::Rgb(67, 67, 67));
         let (sized, resized, shut) = shot(&mut screen, (start, 350), (None, &colours));
         assert_eq!(rows(&shut), rows(&closed));
         assert_eq!(fg(&shut, 6), Color::Reset);
-        assert_eq!((sized, resized), (7, false), "never resized");
+        assert_eq!((sized, resized), (5, false), "never resized");
     }
 
     /// CHR-12 (pure supplement, #911): with chrome off the fields grow
@@ -297,7 +304,7 @@ mod tests {
         shot(&mut screen, (start, 0), (Some(&editor), &colours));
         let (_, _, half) = shot(&mut screen, (start, 60), (Some(&editor), &colours));
         let shown = rows(&half);
-        assert!(shown[0].starts_with("laptop: Paint"), "{shown:?}");
+        assert!(shown[0].starts_with("Paint"), "{shown:?}");
         assert_eq!(shown[1], " Name");
         assert!(shown[2].starts_with(" Colour [∅]"));
         assert_eq!(shown[3..5], ["line2", "line3"]);
@@ -320,7 +327,7 @@ mod tests {
         shot(&mut screen, (start, 0), (Some(&editor), &colours));
         screen.overran(Duration::from_secs(1));
         let (_, _, half) = shot(&mut screen, (start, 60), (Some(&editor), &colours));
-        assert_eq!(half.buffer[(0, 6)].fg, Color::Reset);
+        assert_eq!(half.buffer[(2, 6)].fg, Color::Reset);
     }
 
     /// #911 (pure supplement): an editor closed the instant it opened
@@ -338,7 +345,7 @@ mod tests {
         screen.overran(Duration::from_secs(1));
         shot(&mut screen, (start, 10), (Some(&editor), &colours));
         let (_, _, half) = shot(&mut screen, (start, 70), (Some(&editor), &colours));
-        assert_eq!(half.buffer[(0, 6)].fg, Color::Rgb(67, 67, 67));
+        assert_eq!(half.buffer[(2, 6)].fg, Color::Rgb(67, 67, 67));
     }
 
     /// Colours with the host's replies, so covered rows fade.

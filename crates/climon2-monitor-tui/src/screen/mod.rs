@@ -22,6 +22,7 @@ use ratatui::{
 use std::{io, num::NonZeroU16, time::Instant};
 use unicode_width::UnicodeWidthStr;
 
+mod band;
 mod canvas;
 mod covering;
 mod editing;
@@ -41,14 +42,17 @@ use status::Status;
 use top::*;
 pub(crate) use top::{error, labelled, named};
 
-/// The status drawer's height: a top border, one inside row and a bottom
-/// border.
+/// The status drawer's height, which the annotations editor still grows
+/// from with chrome on: a top border, one inside row and a bottom border.
 const DRAWER_ROWS: u16 = 3;
-/// The status bar's height.
-const BAR_ROWS: u16 = 1;
-/// The least host height that shows the status drawer with chrome on;
-/// below it the status bar shows instead.
-const DRAWER_HOST_ROWS: u16 = 8;
+/// The band's height, and the status bar's (chrome.md, "The band").
+const BAND_ROWS: u16 = 1;
+/// The session frame and its padding, on each side of the session
+/// (chrome.md, "The session frame").
+const FRAME: u16 = 2;
+/// The least host height that shows the session frame with chrome on;
+/// below it the status bar shows, with no frame.
+const FRAME_HOST_ROWS: u16 = 8;
 /// The monitor's own host mouse tracking: button events (DEC 1002), as it
 /// entered the host.
 const OWN_TRACKING: u16 = 1002;
@@ -115,19 +119,20 @@ fn overlay(recovery: &Recovery) -> String {
     }
 }
 
-/// How the monitor draws its chrome (chrome.md): `on` draws the status
-/// drawer, off the status bar, and `hidden` hides every drawer, giving the
-/// session the whole host.
+/// How the monitor draws its chrome (chrome.md): `on` draws the band and
+/// the session frame, off the status bar, and `hidden` hides every drawer,
+/// giving the session the whole host.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Chrome {
     pub(crate) on: bool,
     pub(crate) hidden: bool,
 }
 
-/// What shows above the session.
+/// What shows round the session: the band with the session frame, the
+/// status bar alone, or nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Top {
-    Drawer,
+    Band,
     Bar,
     Hidden,
 }
@@ -170,8 +175,6 @@ pub(crate) struct Scene<'a> {
     pub(crate) theme: Theme,
     /// The key mode, which the status drawer shows (#851).
     pub(crate) mode: KeyMode,
-    /// The selected session's machine, while it is remote.
-    pub(crate) machine: Option<&'a str>,
     /// Whether the store notice holds, which the links slot says.
     pub(crate) store_notice: bool,
     /// The drawers' background with chrome off, if it can be made.
@@ -370,7 +373,7 @@ impl Screen {
         let palette = Command::Consumer(ConsumerCommand::Palette);
         let take = Command::Library(LibraryCommand::TakeControl);
         let top = [KeyMode::Direct, KeyMode::Prefixed]
-            .map(|mode| first(palette, mode).map(|key| format!("{key}: commands")));
+            .map(|mode| first(palette, mode).map(|key| format!("{key}: Commands")));
         self.palette_hint = match top {
             [Some(direct), Some(prefixed)] if hints => Some([direct, prefixed]),
             _ => None,
@@ -457,80 +460,129 @@ impl Screen {
     }
 
     /// Where the sessions drawer is drawn `shown` columns wide: from
-    /// below the status drawer or bar to the bottom of the host, with a
-    /// border while chrome is on; nowhere while it takes no columns and is
-    /// not `large`, which covers the session without taking any (#858).
+    /// below the band to the bottom of the host; nowhere while it takes no
+    /// columns and is not `large`, which covers the session without taking
+    /// any (#858).
     pub(crate) fn drawer(&self, (shown, large): (u16, bool)) -> Option<crate::drawer::Place> {
-        let below = self.overlay();
         let placed = large || self.left() != 0;
-        (placed && self.desire().is_some()).then_some(crate::drawer::Place {
-            area: Rect {
-                width: shown.min(below.width),
-                ..below
-            },
-            bordered: self.chrome.on,
-        })
+        let band = self.band();
+        let area = Rect::new(0, band, self.size.cols, self.size.rows.saturating_sub(band));
+        (placed && self.desire().is_some()).then(|| self.drawer_in(area, shown, large))
     }
 
-    /// The session's area: the overlay less the small sessions drawer's
-    /// columns.
-    pub(crate) fn session_area(&self) -> Rect {
-        let overlay = self.overlay();
-        let left = self.left().min(overlay.width);
-        Rect {
-            x: left,
-            width: overlay.width - left,
-            ..overlay
+    /// The sessions drawer `shown` columns wide in `area`: a large one
+    /// bordered with chrome on, the small one ruled, beside the session
+    /// frame while it shows.
+    pub(super) fn drawer_in(&self, area: Rect, shown: u16, large: bool) -> crate::drawer::Place {
+        use crate::drawer::Edge;
+        let edge = match large {
+            true if self.chrome.on => Edge::Border,
+            true => Edge::Plain,
+            false => Edge::Ruled {
+                framed: self.framed(),
+            },
+        };
+        crate::drawer::Place {
+            area: Rect {
+                width: shown.min(area.width),
+                ..area
+            },
+            edge,
         }
     }
 
-    /// What shows above the session: nothing while the drawers are hidden,
-    /// the status drawer with chrome on and room for it, otherwise the
-    /// status bar (chrome.md, "Status drawer or status bar").
+    /// The session's area: the overlay less the small sessions drawer's
+    /// columns, and less the session frame and its padding while they
+    /// show.
+    pub(crate) fn session_area(&self) -> Rect {
+        let overlay = self.overlay();
+        let left = self.left().min(overlay.width);
+        inset(
+            Rect {
+                x: left,
+                width: overlay.width - left,
+                ..overlay
+            },
+            self.inset(),
+        )
+    }
+
+    /// What shows round the session: nothing while the drawers are hidden,
+    /// the band and the session frame with chrome on and room for them,
+    /// otherwise the status bar (chrome.md, "Chrome on and off").
     pub(crate) fn top(&self) -> Top {
         if self.chrome.hidden {
             Top::Hidden
-        } else if self.chrome.on && self.size.rows >= DRAWER_HOST_ROWS {
-            Top::Drawer
+        } else if self.framed() {
+            Top::Band
         } else {
             Top::Bar
         }
     }
 
-    /// The host row the session's area starts at: below the status drawer
-    /// or bar, if either shows.
-    pub(crate) fn origin(&self) -> u16 {
-        match self.top() {
-            Top::Drawer => DRAWER_ROWS,
-            Top::Bar => BAR_ROWS,
-            Top::Hidden => 0,
-        }
+    /// Whether chrome draws the band with the session frame, rather than
+    /// the status bar, when the band shows: chrome on, on a host of at
+    /// least 8 rows.
+    pub(super) fn framed(&self) -> bool {
+        self.chrome.on && self.size.rows >= FRAME_HOST_ROWS
     }
 
-    /// Whether host cell `(column, row)`, from 0, is on the status drawer
-    /// or bar, and the part of it a click there acts on, if any.
+    /// The band's rows: none while every drawer is hidden.
+    pub(crate) fn band(&self) -> u16 {
+        BAND_ROWS * u16::from(self.top() != Top::Hidden)
+    }
+
+    /// The cells the session frame and its padding take on each side while
+    /// they show.
+    fn inset(&self) -> u16 {
+        FRAME * u16::from(self.top() == Top::Band)
+    }
+
+    /// The host row the session's area starts at: below the band, and the
+    /// session frame's top edge and padding, while they show.
+    pub(crate) fn origin(&self) -> u16 {
+        self.band() + self.inset()
+    }
+
+    /// Whether host cell `(column, row)`, from 0, is chrome round the
+    /// session, on the band or the session frame, and the part of the band
+    /// a click there acts on, if any.
     pub(crate) fn on_status(&self, (column, row): (u16, u16)) -> Option<Option<Spot>> {
-        let spot = self
-            .spots
-            .iter()
-            .find(|(_, area)| area.contains(ratatui::layout::Position::new(column, row)));
-        (row < self.origin()).then(|| spot.map(|(spot, _)| *spot))
+        let at = ratatui::layout::Position::new(column, row);
+        if row < self.band() {
+            let spot = self.spots.iter().find(|(_, area)| area.contains(at));
+            return Some(spot.map(|(spot, _)| *spot));
+        }
+        let (left, band) = (self.left(), self.band());
+        let (cols, rows) = (self.size.cols, self.size.rows);
+        let framed = Rect::new(
+            left,
+            band,
+            cols.saturating_sub(left),
+            rows.saturating_sub(band),
+        );
+        let chrome = framed.contains(at) && !self.session_area().contains(at);
+        (self.inset() > 0 && chrome).then_some(None)
     }
 
     /// The application area a selected controller should have: the host
-    /// width less the small sessions drawer by its height less the status
-    /// drawer or bar, or none when the
-    /// host is too small to show a session. While a drawer slides in, the
-    /// session keeps the room it had until it stops (#860).
+    /// less the small sessions drawer's columns, the band's row and, while
+    /// it shows, the session frame and its padding, or none when the host
+    /// is too small to show a session. While a drawer slides in, the
+    /// session keeps the room it had until it stops (#860): the frame
+    /// comes and goes with the band.
     pub(crate) fn desire(&self) -> Option<TerminalSize> {
         let TerminalSize { cols, rows } = self.size;
+        let top = self.status_slide.sized();
+        let frame = FRAME * u16::from(top > BAND_ROWS);
         (cols >= MIN_HOST_COLS && rows >= MIN_HOST_ROWS).then(|| TerminalSize {
-            cols: cols.saturating_sub(self.drawer_slide.sized()),
-            rows: rows.saturating_sub(self.status_slide.sized()),
+            cols: cols.saturating_sub(self.drawer_slide.sized() + 2 * frame),
+            rows: rows.saturating_sub(top + frame),
         })
     }
 
-    /// Where overlays are drawn: every row of the session's area.
+    /// Where overlays are drawn: every row below the band and any session
+    /// frame's top.
     pub(crate) fn overlay(&self) -> Rect {
         let top = self.origin().min(self.size.rows);
         Rect::new(0, top, self.size.cols, self.size.rows - top)
@@ -622,6 +674,18 @@ impl Screen {
 fn exiting(waiting: usize) -> String {
     let sessions = ["sessions", "session"][usize::from(waiting == 1)];
     format!("Exiting: waiting for {waiting} {sessions}")
+}
+
+/// `area` less `cells` on its left, right and bottom: the session frame and
+/// its padding, whose top lies above `area`.
+fn inset(area: Rect, cells: u16) -> Rect {
+    let x = (area.x + cells).min(area.right());
+    Rect {
+        x,
+        width: area.width.saturating_sub(2 * cells),
+        height: area.height.saturating_sub(cells),
+        ..area
+    }
 }
 
 /// The host mouse tracking an application with `reporting` asks for: none
@@ -750,15 +814,16 @@ mod tests {
     };
 
     /// TRM-03, TRM-04 and CHR-03 (pure supplement; chrome.md, "The
-    /// session's area"): the session's area is the host less the status
-    /// drawer's 3 rows with chrome on, the status bar's 1 row with chrome
-    /// off or on a host under 8 rows, and nothing while the drawers are
-    /// hidden; a host under four rows or five columns is too small, at
-    /// each limit and one below it.
+    /// session's area"): the session's area is the host less the band's
+    /// row and the session frame's and padding's four rows and four
+    /// columns with chrome on, the status bar's 1 row with chrome off or
+    /// on a host under 8 rows, and nothing while the drawers are hidden; a
+    /// host under four rows or five columns is too small, at each limit
+    /// and one below it.
     #[test]
-    fn the_sessions_area_is_the_host_less_the_drawer_or_bar_unless_too_small() {
-        assert_eq!(desire(120, 30, ON), Some((120, 27)));
-        assert_eq!(desire(120, 8, ON), Some((120, 5)));
+    fn the_sessions_area_is_the_host_less_the_band_and_frame_or_bar_unless_too_small() {
+        assert_eq!(desire(120, 30, ON), Some((116, 25)));
+        assert_eq!(desire(120, 8, ON), Some((116, 3)));
         assert_eq!(desire(120, 7, ON), Some((120, 6)));
         assert_eq!(desire(120, 30, OFF), Some((120, 29)));
         assert_eq!(desire(120, 30, HIDDEN), Some((120, 30)));
@@ -771,12 +836,13 @@ mod tests {
         }
     }
 
-    /// DRW-01 and TRM-03 (pure supplement, #857): the open small sessions
-    /// drawer lies left of the session's area, the two filling every column
-    /// below the status drawer or bar; shut, hidden or with no room for it
-    /// on a narrow host, it lies nowhere and the session has every column.
-    /// On a host too small for a session even the large drawer lies
-    /// nowhere.
+    /// DRW-01, CHR-03 and TRM-03 (pure supplement, #857): the open small
+    /// sessions drawer lies left of the session frame, from under the band
+    /// to the bottom, and the session's area inside the frame and its
+    /// padding; shut, hidden or with no room for it on a narrow host, it
+    /// lies nowhere and the frame has every column. With chrome off there
+    /// is no frame. On a host too small for a session even the large
+    /// drawer lies nowhere.
     #[test]
     fn drw_01_the_small_drawer_and_the_session_share_the_hosts_columns() {
         let small = Some(climon2_core::config::tui::Width::Cells(12));
@@ -788,15 +854,17 @@ mod tests {
             (drawer, screen.session_area())
         };
         let host = (60, 12);
-        let beside = (Some(Rect::new(0, 3, 12, 9)), Rect::new(12, 3, 48, 9));
+        let beside = (Some(Rect::new(0, 1, 12, 11)), Rect::new(14, 3, 44, 7));
         assert_eq!(placed(host, ON, small, (12, false)), beside);
-        let alone = (None, Rect::new(0, 3, 60, 9));
+        let unframed = (Some(Rect::new(0, 1, 12, 11)), Rect::new(12, 1, 48, 11));
+        assert_eq!(placed(host, OFF, small, (12, false)), unframed);
+        let alone = (None, Rect::new(2, 3, 56, 7));
         assert_eq!(placed(host, ON, None, (12, false)), alone);
         let whole = (None, Rect::new(0, 0, 60, 12));
         assert_eq!(placed(host, HIDDEN, small, (12, false)), whole);
-        let narrow = (None, Rect::new(0, 3, 17, 9));
+        let narrow = (None, Rect::new(2, 3, 13, 7));
         assert_eq!(placed((17, 12), ON, small, (12, false)), narrow);
-        let large = (Some(Rect::new(0, 3, 60, 9)), Rect::new(0, 3, 60, 9));
+        let large = (Some(Rect::new(0, 1, 60, 11)), Rect::new(2, 3, 56, 7));
         assert_eq!(placed(host, ON, None, (60, true)), large);
         for size in [(60, 3), (4, 12)] {
             assert_eq!(placed(size, ON, None, (60, true)).0, None, "{size:?}");

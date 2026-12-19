@@ -53,6 +53,8 @@ pub(crate) enum Spot {
     Links,
     /// Opens the command palette.
     Hint,
+    /// The drawer's heading's `⌕`: opens the sessions list.
+    Search,
 }
 
 impl Spot {
@@ -62,6 +64,7 @@ impl Spot {
             Self::Label => ConsumerCommand::Annotations,
             Self::Links => ConsumerCommand::Links,
             Self::Hint => ConsumerCommand::Palette,
+            Self::Search => ConsumerCommand::SessionsList,
         })
     }
 }
@@ -175,8 +178,19 @@ impl Status<'_> {
         area: Rect,
         (theme, tint): (Theme, Option<Color>),
     ) -> Vec<(Spot, Rect)> {
-        let base = tint.map_or_else(|| Style::new().reversed(), |tint| Style::new().bg(tint));
-        buffer.set_style(area, base);
+        buffer.set_style(area, base(tint));
+        self.header(buffer, area, theme)
+    }
+
+    /// The header on the row `area`: the label, the slots and the hint,
+    /// or the items the setting lists, over what is drawn there. Returns
+    /// where the parts a click acts on were drawn.
+    pub(super) fn header(
+        &self,
+        buffer: &mut Buffer,
+        area: Rect,
+        theme: Theme,
+    ) -> Vec<(Spot, Rect)> {
         if let Some(listed) = self.items {
             let items = self.listed(listed, area.width, theme);
             return draw(buffer, area, items);
@@ -293,6 +307,12 @@ impl Status<'_> {
     }
 }
 
+/// The status bar's background: the drawer `tint`, or reverse video
+/// without one.
+pub(super) fn base(tint: Option<Color>) -> Style {
+    tint.map_or_else(|| Style::new().reversed(), |tint| Style::new().bg(tint))
+}
+
 /// The top border's items without the setting: the label, then the hint.
 const BORDER_ITEMS: [StatusItem; 2] = [
     StatusItem {
@@ -334,7 +354,7 @@ fn reserved(width: SetWidth, row: u16) -> u16 {
 const BRIGHT_BLACK: Color = Color::DarkGray;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::links_slot::tests::{on, relay};
     use super::*;
 
@@ -355,7 +375,7 @@ mod tests {
             .collect()
     }
 
-    pub(super) fn running() -> Status<'static> {
+    pub(in crate::screen) fn running() -> Status<'static> {
         Status {
             label: "api • vim notes.txt".to_owned(),
             status: Some(("Running", SessionState::Running)),
@@ -363,7 +383,7 @@ mod tests {
             mode: "Direct",
             error: None,
             links: None,
-            hint: Some("Ctrl+P: commands"),
+            hint: Some("Ctrl+P: Commands"),
             items: None,
             colour: None,
         }
@@ -384,8 +404,8 @@ mod tests {
     }
 
     /// CHR-06 (pure supplement; chrome.md, "Mouse"): a click on the label
-    /// opens the annotations editor, on the links slot the links dialog
-    /// and on the hint the command palette.
+    /// opens the annotations editor, on the links slot the links dialog,
+    /// on the hint the command palette and on `⌕` the sessions list.
     #[test]
     fn each_spot_opens_its_own_element() {
         let opens = |spot: Spot| spot.command();
@@ -393,6 +413,7 @@ mod tests {
         assert_eq!(opens(Spot::Label), consumer(ConsumerCommand::Annotations));
         assert_eq!(opens(Spot::Links), consumer(ConsumerCommand::Links));
         assert_eq!(opens(Spot::Hint), consumer(ConsumerCommand::Palette));
+        assert_eq!(opens(Spot::Search), consumer(ConsumerCommand::SessionsList));
     }
 
     /// CHR-01 and CHR-13 (pure supplement; chrome.md, "The status
@@ -408,7 +429,7 @@ mod tests {
         assert_eq!(
             drawer(&status, 75),
             [
-                "╭─ api • vim notes.txt ──────────────────────────────── Ctrl+P: commands ─╮",
+                "╭─ api • vim notes.txt ──────────────────────────────── Ctrl+P: Commands ─╮",
                 "│  Running             Controlling       Direct     connection refused    │",
                 "╰─────────────────────────────────────────────────────────────────────────╯",
             ]
@@ -447,7 +468,7 @@ mod tests {
         };
         assert_eq!(
             bar(&status, 84),
-            "vim    Running             Controlling       Direct        ○● yak   Ctrl+P: commands"
+            "vim    Running             Controlling       Direct        ○● yak   Ctrl+P: Commands"
         );
         assert_eq!(
             bar(&status, 70),
@@ -459,7 +480,7 @@ mod tests {
         };
         assert_eq!(
             bar(&unlinked, 75),
-            "vim    Running             Controlling       Direct        Ctrl+P: commands"
+            "vim    Running             Controlling       Direct        Ctrl+P: Commands"
         );
         assert_eq!(bar(&unlinked, 10), "vim       ");
     }
@@ -659,7 +680,7 @@ mod tests {
         };
         assert_eq!(
             bar(&status, 50),
-            "Direct   vim   Ctrl+P: commands   refused         "
+            "Direct   vim   Ctrl+P: Commands   refused         "
         );
     }
 
@@ -683,7 +704,7 @@ mod tests {
         assert_eq!(
             drawer(&status, 40),
             [
-                "╭─ api … ─────────── Ctrl+P: commands ─╮",
+                "╭─ api … ─────────── Ctrl+P: Commands ─╮",
                 "│ connectio…    Running                │",
                 "╰──────────────────────────────────────╯",
             ]

@@ -493,7 +493,6 @@ impl Interface {
             session: self.monitor.session(&rows),
             theme: device.colours.theme(),
             mode: self.mode,
-            machine: machine(&rows, self.monitor.selected()),
             store_notice: self.monitor.store_notice().is_some(),
             tint: device.colours.tint(device.background),
             editing: device
@@ -617,12 +616,6 @@ fn selected_colour(
 ) -> Option<ratatui::style::Color> {
     let row = rows.iter().find(|row| Some(&row.id) == selected)?;
     row.annotations.color.map(crate::annotations::draw_colour)
-}
-
-/// The machine of the selected session, `selected`, as `rows` show it,
-/// while it is remote: a local session's label names no machine.
-fn machine<'a>(rows: &'a [View], selected: Option<&library::SessionAt>) -> Option<&'a str> {
-    remote(rows.iter().find(|row| Some(&row.id) == selected)?)
 }
 
 /// The machine of the session `row` shows, while it is remote.
@@ -806,32 +799,6 @@ mod tests {
         let set = b"[tui.animation_ms]\ndrawer_text_fade_out = 40\ndrawer_text_fade_in = 70\n";
         assert_eq!(fades(set), (40, 70));
         assert_eq!(fades(STILL), (0, 0));
-    }
-
-    /// CHR-01 (pure supplement): with the local sessions' rows naming this
-    /// machine, as they do beside remote ones, the selected session's label
-    /// is given its own row's machine while that is remote, and none while
-    /// it is this machine or nothing is selected.
-    #[test]
-    fn chr_01_only_a_remote_sessions_label_is_given_its_machine() {
-        use climon2_monitor::{LOCAL, PublicKey, SessionAt, SessionState, View};
-        let local = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
-        let [laptop, pi] = [1, 2]
-            .map(|byte| SessionAt::remote(PublicKey::from_bytes([byte; 32]), local.id.clone()));
-        let row = |id: &SessionAt, machine: &str| View {
-            id: id.clone(),
-            status: "Idle".to_owned(),
-            state: SessionState::Idle,
-            machine: Some(machine.to_owned()),
-            label: "vim".to_owned(),
-            since: std::time::SystemTime::UNIX_EPOCH,
-            annotations: Default::default(),
-        };
-        let rows = [row(&local, LOCAL), row(&laptop, "laptop"), row(&pi, "pi")];
-        assert_eq!(super::machine(&rows, Some(&local)), None);
-        assert_eq!(super::machine(&rows, Some(&laptop)), Some("laptop"));
-        assert_eq!(super::machine(&rows, Some(&pi)), Some("pi"));
-        assert_eq!(super::machine(&rows, None), None);
     }
 
     /// #861 (pure supplement): the palette's and the links dialog's borders

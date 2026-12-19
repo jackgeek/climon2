@@ -19,12 +19,14 @@ impl Screen {
         let mut underlines = Underlines::new();
         let below = self.overlay();
         let slid = self.slid(scene.now);
-        let session = self.slid_area(slid);
-        let cursor = self.upper(scene, (&mut buffer, &mut underlines), session);
+        let session = self.canvas_area(slid);
+        let cursor = self.upper(scene, (&mut buffer, &mut underlines), slid);
         let tinted = scene.tint.is_some();
         let edited =
             (scene.editing.as_ref()).and_then(|editing| self.editor_layout(editing, tinted));
-        let below_editor = slid.0.max(self.grow(scene.now, edited.as_ref()));
+        // The drawer's rule runs beside the frame's top edge, as it slides.
+        let band = slid.0.saturating_sub(FRAME * u16::from(self.framed()));
+        let below_editor = band.max(self.grow(scene.now, edited.as_ref()));
         let search = self.sessions_drawer(scene, &mut buffer, (below_editor, slid.1));
         self.clear = Vec::new();
         let editing = self.editor(scene, edited, (session, &mut buffer));
@@ -64,42 +66,72 @@ impl Screen {
         }
     }
 
-    /// The status drawer or bar and what lies below it, before any modal
-    /// element: why the host is too small, or the selected session's canvas,
-    /// or the body with nothing selected. Returns the canvas's cursor, if
-    /// any.
+    /// The band and what lies below it, before any modal element: why the
+    /// host is too small, or the selected session's canvas, or the body
+    /// with nothing selected, in the session frame while it shows, as the
+    /// drawers show, `slid`. Returns the canvas's cursor, if any, and only
+    /// where the canvas shows.
     fn upper(
         &mut self,
         scene: &Scene<'_>,
         (buffer, underlines): (&mut Buffer, &mut Underlines),
-        below: Rect,
+        slid: (u16, u16),
     ) -> Option<HostCursor> {
         if self.desire().is_none() {
             top_row(buffer, TOO_SMALL);
             return None;
         }
-        self.status(scene, buffer, below.y);
-        match &scene.session {
+        let status = self.shown(scene);
+        let line = frame_line(&status, scene.theme);
+        let spots = self.status(scene, &status, buffer, slid);
+        self.spots = spots;
+        let below = self.canvas_area(slid);
+        let cursor = match &scene.session {
             Some(session) => self.canvas(session.id, &session.canvas, (buffer, underlines), below),
             None => {
                 self.body(scene, buffer, below);
                 None
             }
+        };
+        if self.top() == Top::Band {
+            band::below(buffer, slid, line);
         }
+        let shows = |cursor: &HostCursor| below.contains((cursor.column, cursor.row).into());
+        cursor.filter(shows)
     }
 
-    /// The status drawer, the status bar or, while the drawers are hidden,
-    /// nothing, as chrome and the host's size decide, its bottom `shown`
-    /// rows on the host's top rows as it slides (#860); where it drew the
-    /// parts a click acts on is kept for the clicks.
-    fn status(&mut self, scene: &Scene<'_>, buffer: &mut Buffer, shown: u16) {
-        let status = self.shown(scene);
-        let (form, rows) = self.form();
+    /// The band, with the session frame's top while it shows, or the
+    /// status bar or, while the drawers are hidden, nothing, as chrome and
+    /// the host's size decide, its bottom `slid` rows on the host's top
+    /// rows as it slides (#860); where it drew the parts a click acts on
+    /// is kept for the clicks. While the annotations editor is open with
+    /// chrome on, it grows from the status drawer instead, until #1493
+    /// moves it under the session.
+    fn status(
+        &self,
+        scene: &Scene<'_>,
+        status: &Status<'_>,
+        buffer: &mut Buffer,
+        (shown, left): (u16, u16),
+    ) -> Vec<(Spot, Rect)> {
+        let framed = self.framed();
+        let rows = BAND_ROWS + FRAME * u16::from(framed);
         let area = Rect::new(0, 0, self.size.cols, rows);
         let mut drawn = Buffer::empty(area);
-        let spots = match form {
-            Top::Drawer => status.drawer(&mut drawn, area, scene.theme),
-            _ => status.bar(&mut drawn, area, (scene.theme, scene.tint)),
+        let spots = if framed && scene.editing.is_some() {
+            status.drawer(&mut drawn, area, scene.theme)
+        } else {
+            let form = band::Form {
+                framed,
+                theme: scene.theme,
+                tint: scene.tint,
+            };
+            let row = Rect { height: 1, ..area };
+            let spots = band::band(status, &mut drawn, (row, left), form);
+            if framed {
+                band::top(&mut drawn, left, frame_line(status, scene.theme));
+            }
+            spots
         };
         let shown = shown.min(rows);
         let shows = Rect {
@@ -108,14 +140,14 @@ impl Screen {
             ..area
         };
         shifted(&drawn, shows, buffer, (0, 0));
-        self.spots = Some(spots)
+        Some(spots)
             .filter(|_| self.top() != Top::Hidden)
-            .unwrap_or_default();
+            .unwrap_or_default()
     }
 
-    /// What the status drawer or bar shows of `scene` (chrome.md, "In each
-    /// monitor state"): with a session selected, its label, after its
-    /// machine for a remote one, its status, control and error; otherwise
+    /// What the band or bar shows of `scene` (chrome.md, "In each monitor
+    /// state"): with a session selected, its label, its status, control
+    /// and error; otherwise
     /// that none is selected. The key mode, the links and the hint always.
     fn shown<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
         let status = self.selected_status(scene);
@@ -125,8 +157,9 @@ impl Screen {
         }
     }
 
-    /// What the status drawer or bar shows of the selected session, its
-    /// label `name • title` in its colour (#861).
+    /// What the band shows of the selected session, its label
+    /// `name • title` in its colour (#861), with no machine: the links
+    /// slot says where it comes from (LNK-09).
     fn selected_status<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
         let status = Status {
             label: NO_SELECTION.to_owned(),
@@ -148,7 +181,7 @@ impl Screen {
             .color
             .map(crate::annotations::draw_colour);
         Status {
-            label: labelled(scene.machine, &named(session.annotations, session.label)),
+            label: named(session.annotations, session.label),
             status: Some((session.status, session.state)),
             control: control_slot(session),
             error: error(scene.notice, session.error, scene.late),
@@ -324,6 +357,12 @@ impl Screen {
     }
 }
 
+/// The session frame's line: the selected session's colour, bright black
+/// without one (chrome.md, "The session frame").
+fn frame_line(status: &Status<'_>, theme: Theme) -> Style {
+    Style::new().fg(theme.colour(status.colour.unwrap_or(Color::DarkGray)))
+}
+
 /// The body's state with nothing selected: prefix+j's `notice` while it
 /// shows (owner decision on #114), otherwise the startup progress while the
 /// initial collection lasts, otherwise the empty state until a row exists,
@@ -383,10 +422,10 @@ pub(super) mod tests {
     fn the_palette_hint_follows_the_key_mode() {
         let size = TerminalSize { cols: 80, rows: 24 };
         let screen = Screen::new(size, &keymap("t"), true);
-        assert_eq!(screen.hint(KeyMode::Direct), Some("Ctrl+P: commands"));
+        assert_eq!(screen.hint(KeyMode::Direct), Some("Ctrl+P: Commands"));
         assert_eq!(
             screen.hint(KeyMode::Prefixed),
-            Some("Ctrl+5 then P: commands")
+            Some("Ctrl+5 then P: Commands")
         );
         let quiet = Screen::new(size, &keymap("t"), false);
         assert_eq!(quiet.hint(KeyMode::Direct), None);
@@ -636,7 +675,6 @@ pub(super) mod tests {
             }),
             theme: Theme::new(None),
             mode: KeyMode::Direct,
-            machine: None,
             store_notice: false,
             tint: None,
             editing: None,
@@ -748,7 +786,6 @@ pub(super) mod tests {
             }),
             theme: Theme::new(None),
             mode: KeyMode::Direct,
-            machine: Some("laptop"),
             store_notice: false,
             tint: None,
             editing,
@@ -823,38 +860,60 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// CHR-01, CHR-03, CHR-06, LNK-09 and TRM-03 (pure supplement): with
-    /// chrome on the status drawer takes the top three rows, the remote
-    /// session's label after its machine, and the canvas and its cursor
-    /// start below it; under 8 rows, or with chrome off, the status bar
-    /// takes one; hidden, the canvas starts at the top. A click finds the
-    /// label, the links slot and the hint where they were drawn, and any
-    /// other cell of the drawer as the drawer's.
+    /// CHR-01, CHR-03, CHR-06, LNK-09 and TRM-03 (pure supplement;
+    /// chrome.md, "The band" and "The session frame"): with chrome on the
+    /// band takes the top row, the remote session's label without its
+    /// machine, and half blocks frame the session below it in bright black,
+    /// as it has no colour, one cell of padding inside them, so the canvas
+    /// and its cursor start two rows and two columns in; under 8 rows, or
+    /// with chrome off, the status bar takes one row and there is no frame;
+    /// hidden, the canvas starts at the top. A click finds the label where
+    /// it was drawn, and any other cell of the band or the frame is
+    /// chrome's.
     #[test]
-    fn the_canvas_starts_below_the_status_drawer_or_bar() {
+    fn the_canvas_starts_inside_the_session_frame_below_the_band() {
         let on = Chrome {
             on: true,
             hidden: false,
         };
         let session = model(60, 7, b"top\r\nnext");
         let (screen, frame) = chromed(10, on, &session);
+        let row = |y| text(&frame.buffer, y);
         assert_eq!(
-            text(&frame.buffer, 0),
-            "╭─ laptop: Paint ─────────────────────── Ctrl+P: commands ─╮"
+            row(0).trim_end(),
+            " Paint    Idle                Controlling       Direct"
         );
-        assert!(text(&frame.buffer, 1).ends_with("○● │"));
-        assert!(text(&frame.buffer, 2).starts_with("╰──"));
-        assert_eq!(text(&frame.buffer, 3).trim_end(), "top");
-        assert_eq!(frame.cursor.map(|cursor| cursor.row), Some(4));
+        assert_eq!(row(1), "▄".repeat(60));
+        assert_eq!(row(2), format!("█{:58}█", ""));
+        assert_eq!(row(3), format!("█ {:56} █", "top"));
+        assert_eq!(row(8), format!("█{:58}█", ""), "the padding");
+        assert_eq!(row(9), "▀".repeat(60));
+        for (x, y) in [(0, 1), (0, 5), (59, 5), (30, 9)] {
+            assert_eq!(frame.buffer[(x, y)].fg, Color::DarkGray, "{x}, {y}");
+        }
+        assert_eq!(frame.buffer[(2, 3)].fg, Color::Reset);
+        let cursor = frame.cursor.map(|cursor| (cursor.column, cursor.row));
+        assert_eq!(cursor, Some((6, 4)));
         assert_eq!(screen.on_status((3, 0)), Some(Some(Spot::Label)));
-        assert_eq!(screen.on_status((45, 0)), Some(Some(Spot::Hint)));
-        assert_eq!(screen.on_status((57, 1)), Some(Some(Spot::Links)));
-        assert_eq!(screen.on_status((20, 1)), Some(None));
-        assert_eq!(screen.on_status((20, 2)), Some(None));
-        assert_eq!(screen.on_status((3, 3)), None);
+        assert_eq!(screen.on_status((50, 0)), Some(None));
+        for chrome in [
+            (20, 1),
+            (20, 2),
+            (0, 5),
+            (1, 5),
+            (58, 5),
+            (59, 5),
+            (30, 8),
+            (30, 9),
+        ] {
+            assert_eq!(screen.on_status(chrome), Some(None), "{chrome:?}");
+        }
+        for session in [(2, 3), (57, 7)] {
+            assert_eq!(screen.on_status(session), None, "{session:?}");
+        }
         let short = model(60, 6, b"top");
         let (screen, frame) = chromed(7, on, &short);
-        assert!(text(&frame.buffer, 0).starts_with("laptop: Paint"));
+        assert!(text(&frame.buffer, 0).starts_with("Paint"));
         assert_eq!(text(&frame.buffer, 1).trim_end(), "top");
         assert_eq!(screen.on_status((3, 1)), None);
         let off = Chrome { on: false, ..on };
@@ -867,10 +926,48 @@ pub(super) mod tests {
         assert_eq!(screen.on_status((3, 0)), None);
     }
 
-    /// DRW-01 and TRM-03 (pure supplement, #857): the open small sessions
-    /// drawer runs from below the status drawer to the bottom, framed with
-    /// chrome on and edged with it off, and the canvas and its cursor start
-    /// right of it, the session's area the host less its columns.
+    /// CHR-02 and CHR-10 (pure supplement; chrome.md, "Colour"): the
+    /// session frame takes the session's colour, black too, and bright
+    /// black without one; in monochrome it has no colour.
+    #[test]
+    fn chr_02_the_session_frame_takes_the_sessions_colour() {
+        let line = |colour, theme| {
+            let status = Status {
+                colour,
+                ..Status::default()
+            };
+            frame_line(&status, theme).fg
+        };
+        let plain = Theme::new(None);
+        assert_eq!(line(Some(Color::Green), plain), Some(Color::Green));
+        assert_eq!(line(Some(Color::Black), plain), Some(Color::Black));
+        assert_eq!(line(None, plain), Some(Color::DarkGray));
+        let mono = Theme::new(Some(std::ffi::OsStr::new("1")));
+        assert_eq!(line(Some(Color::Green), mono), Some(Color::Reset));
+    }
+
+    /// TRM-01 (pure supplement): a canvas wider and taller than the
+    /// session's area, as before a resize reaches it, is drawn inside the
+    /// frame's padding, and a cursor outside the area is not shown.
+    #[test]
+    fn trm_01_the_canvas_and_its_cursor_stay_inside_the_frame() {
+        let on = Chrome {
+            on: true,
+            hidden: false,
+        };
+        let wide = format!("{}\r\n{}", "x".repeat(60), "y".repeat(59));
+        let session = model(60, 7, wide.as_bytes());
+        let (_, frame) = chromed(10, on, &session);
+        assert_eq!(text(&frame.buffer, 3), format!("█ {} █", "x".repeat(56)));
+        assert_eq!(frame.cursor, None);
+    }
+
+    /// DRW-01, CHR-02 and TRM-03 (pure supplement, #857): the open small
+    /// sessions drawer runs from below the band to the bottom, its heading
+    /// on the band and its bright black rule under it, beside the session
+    /// frame with chrome on and edged with it off, and the canvas and its
+    /// cursor start inside the frame right of it. A click on `⌕` opens the
+    /// sessions list.
     #[test]
     fn the_canvas_starts_right_of_the_small_sessions_drawer() {
         let on = Chrome {
@@ -878,17 +975,22 @@ pub(super) mod tests {
             hidden: false,
         };
         let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
-        let session = model(48, 7, b"top\r\nnext");
+        let session = model(44, 7, b"top\r\nnext");
         let (screen, frame) = drawered(10, on, &session, &drawer);
-        assert_eq!(screen.desire().map(|size| size.cols), Some(48));
-        assert_eq!(text(&frame.buffer, 3).trim_end(), "╭─ sessions╮top");
-        assert_eq!(text(&frame.buffer, 4).trim_end(), "│          │next");
-        assert_eq!(text(&frame.buffer, 9).trim_end(), "╰──────────╯");
+        assert_eq!(screen.desire().map(|size| size.cols), Some(44));
+        let row = |y| text(&frame.buffer, y);
+        assert!(row(0).starts_with(" c2     ⌕ ≪  Paint"), "{}", row(0));
+        assert_eq!(row(1), format!("{}{}", "─".repeat(12), "▄".repeat(48)));
+        assert_eq!(frame.buffer[(5, 1)].fg, Color::DarkGray, "the rule");
+        assert_eq!(row(3), format!("{:12}█ {:44} █", "", "top"));
         let cursor = frame.cursor.map(|cursor| (cursor.column, cursor.row));
-        assert_eq!(cursor, Some((16, 4)));
+        assert_eq!(cursor, Some((18, 4)));
+        assert_eq!(screen.on_status((8, 0)), Some(Some(Spot::Search)));
+        assert_eq!(screen.on_status((10, 0)), Some(None));
         let off = Chrome { on: false, ..on };
         let (_, frame) = drawered(10, off, &session, &drawer);
-        assert_eq!(text(&frame.buffer, 1).trim_end(), "           │top");
+        assert_eq!(text(&frame.buffer, 1).trim_end(), "────────────top");
+        assert_eq!(text(&frame.buffer, 2).trim_end(), "           │next");
         let hidden = Chrome { hidden: true, ..on };
         let (screen, frame) = drawered(10, hidden, &session, &drawer);
         assert_eq!(screen.desire().map(|size| size.cols), Some(60));

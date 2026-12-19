@@ -216,10 +216,10 @@ mod tests {
             library::Consumer::highlighted(&interface.device, &rows)
         };
         interface.input(b"\x1dg").unwrap();
-        assert_eq!(state(interface), (Some(60), Presence::Covered, true));
+        assert_eq!(state(interface), (Some(56), Presence::Covered, true));
         assert_eq!(highlighted(interface), Some(None));
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(state(interface), (Some(60), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(56), Presence::Viewed, false));
         assert_eq!(highlighted(interface), None);
     }
 
@@ -235,14 +235,14 @@ mod tests {
         let mut stopping = Stopping(started_with(&home, b""), runtime);
         let interface = &mut stopping.0;
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(60), Presence::Glanced, true));
+        assert_eq!(state(interface), (Some(56), Presence::Glanced, true));
         // Long after the drawer stopped, on no real clock: the interface
         // started before the drawer opened.
         let later = interface.asked + std::time::Duration::from_secs(3600);
         interface.settle(later);
-        assert_eq!(state(interface), (Some(48), Presence::Glanced, true));
+        assert_eq!(state(interface), (Some(44), Presence::Glanced, true));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(60), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(56), Presence::Viewed, false));
     }
 
     /// DRW-01, DRW-03, DRW-05 and DRW-09 (Monitor supplement, #857) on a
@@ -260,19 +260,19 @@ mod tests {
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
         let (glanced, viewed) = (Presence::Glanced, Presence::Viewed);
-        assert_eq!(state(interface), (Some(60), viewed, false));
+        assert_eq!(state(interface), (Some(56), viewed, false));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(48), glanced, true));
+        assert_eq!(state(interface), (Some(44), glanced, true));
         assert_eq!(saved(interface).sessions_drawer, Saved::Small);
         interface.input(b"ab\x1b[200~cd\x1b[201~\t").unwrap();
-        assert_eq!(state(interface), (Some(48), glanced, true));
+        assert_eq!(state(interface), (Some(44), glanced, true));
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(state(interface), (Some(48), viewed, false));
+        assert_eq!(state(interface), (Some(44), viewed, false));
         interface.input(b"\x13+").unwrap();
-        assert_eq!(state(interface), (Some(47), glanced, true));
+        assert_eq!(state(interface), (Some(43), glanced, true));
         assert_eq!(saved(interface).small_width, Some(13));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(60), viewed, false));
+        assert_eq!(state(interface), (Some(56), viewed, false));
         assert_eq!(saved(interface).sessions_drawer, Saved::Hidden);
         interface.input(b"\x13\x1b\x1b[I").unwrap();
         interface.collected();
@@ -282,7 +282,7 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        assert_eq!(state(interface), (Some(47), viewed, false));
+        assert_eq!(state(interface), (Some(43), viewed, false));
         interface.collected();
         interface.show().unwrap();
     }
@@ -307,19 +307,19 @@ mod tests {
         interface.input(b"\x13").unwrap();
         interface.input(&report(0, 30, 6, 'M')).unwrap();
         interface.input(&report(0, 30, 6, 'm')).unwrap();
-        assert_eq!(state(interface), (Some(48), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(44), Presence::Viewed, false));
         interface.input(&report(0, 11, 6, 'M')).unwrap();
         interface.input(&report(32, 20, 6, 'M')).unwrap();
-        assert_eq!(state(interface).0, Some(48), "not during the drag");
+        assert_eq!(state(interface).0, Some(44), "not during the drag");
         interface.show().unwrap();
         interface.input(&report(32, 30, 2, 'M')).unwrap();
         interface.input(&report(0, 30, 2, 'm')).unwrap();
-        assert_eq!(state(interface).0, Some(29));
+        assert_eq!(state(interface).0, Some(25));
         assert_eq!(saved(interface).small_width, Some(31));
         interface.input(b"\x1dh").unwrap();
         assert_eq!(state(interface).0, Some(60));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(29), Presence::Glanced, true));
+        assert_eq!(state(interface), (Some(25), Presence::Glanced, true));
         assert!(!saved(interface).drawers_hidden);
         interface.collected();
         interface.show().unwrap();
@@ -344,7 +344,7 @@ mod tests {
         interface.input(b"\x10").unwrap();
         assert!(interface.device.palette.is_open());
         interface.input(b"\x1b\x1b[I\x1dj").unwrap();
-        assert_eq!(state(interface), (Some(48), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(44), Presence::Viewed, false));
         interface.collected();
         interface.show().unwrap();
     }
@@ -374,7 +374,7 @@ mod tests {
         let interface = &mut stopping.0;
         let (covered, glanced, viewed) = (Presence::Covered, Presence::Glanced, Presence::Viewed);
         interface.input(b"\x07").unwrap();
-        assert_eq!(large(interface), (true, Some(60), covered, Saved::Hidden));
+        assert_eq!(large(interface), (true, Some(56), covered, Saved::Hidden));
         let context = interface.device.context();
         assert_eq!(
             context.modal,
@@ -382,15 +382,15 @@ mod tests {
         );
         interface.input(b"ab\x1b[200~cd\x1b[201~").unwrap();
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(large(interface), (false, Some(60), viewed, Saved::Hidden));
+        assert_eq!(large(interface), (false, Some(56), viewed, Saved::Hidden));
         interface.input(b"\x13/").unwrap();
-        assert_eq!(large(interface), (true, Some(48), covered, Saved::Small));
+        assert_eq!(large(interface), (true, Some(44), covered, Saved::Small));
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(large(interface), (false, Some(48), glanced, Saved::Small));
+        assert_eq!(large(interface), (false, Some(44), glanced, Saved::Small));
         interface.input(b"\x1dg").unwrap();
-        assert_eq!(large(interface), (true, Some(48), covered, Saved::Small));
+        assert_eq!(large(interface), (true, Some(44), covered, Saved::Small));
         interface.input(b"\x1dj").unwrap();
-        assert_eq!(large(interface), (false, Some(48), viewed, Saved::Small));
+        assert_eq!(large(interface), (false, Some(44), viewed, Saved::Small));
         interface.input(b"\x07").unwrap();
         interface.input(b"\x13").unwrap();
         assert!(
