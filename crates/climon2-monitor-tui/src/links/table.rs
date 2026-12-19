@@ -77,7 +77,7 @@ mod tests {
             assert_eq!(rows, 9, "the rows that fit");
             reversed.trim().split(' ').next().unwrap().to_owned()
         };
-        assert_eq!(highlighted(&dialog), "relay-01-with-…");
+        assert_eq!(highlighted(&dialog), "relay-01-with…");
         let moves = [
             (vec![UP], "relay-01"),
             (vec![DOWN, DOWN], "relay-03"),

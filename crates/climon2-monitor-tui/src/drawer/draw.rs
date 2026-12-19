@@ -151,14 +151,13 @@ pub(super) fn marker(look: &Look<'_>, lines: Rect, buffer: &mut Buffer) {
 }
 
 /// The status line in `area`: the label on the left in its state's style
-/// alone, and for a remote session its machine on the right with one space
-/// after it, at least one space between. The machine is cut first, then
-/// the label, each with `…`.
+/// alone, padded one space each side, and for a remote session its machine
+/// on the right with one space after it, at least one space between. The
+/// machine is cut first, then the label, each with `…`.
 fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
     let style = theme.status(row.state);
-    let pad = usize::from(style.add_modifier.contains(Modifier::REVERSED));
     let cells = usize::from(area.width);
-    let label = row.status.width() + 2 * pad;
+    let label = row.status.width() + 2;
     let machine = row
         .machine
         .as_deref()
@@ -170,9 +169,8 @@ fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
         let x = area.right() - 1 - shown.width() as u16;
         buffer.set_stringn(x, area.y, shown, room, Style::new());
     }
-    let room = cells.saturating_sub(2 * pad);
-    let text = truncate(&row.status, room);
-    let padded = format!("{0}{text}{0}", " ".repeat(pad));
+    let text = truncate(&row.status, cells.saturating_sub(2));
+    let padded = theme::padded(&text);
     let width = padded.width().min(cells) as u16;
     buffer.set_stringn(area.x, area.y, padded, cells, Style::new());
     theme::restyle(buffer, Rect { width, ..area }, style);

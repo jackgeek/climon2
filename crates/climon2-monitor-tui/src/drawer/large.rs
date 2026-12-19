@@ -454,7 +454,8 @@ mod tests {
     /// DRW-02 (pure supplement, large layout, chrome on, under 60 cells
     /// inside): the search first, with its cursor; a bright black line
     /// under it joined to the border; one line per row with the status
-    /// and machine columns and the title, cut with `…`; the highlighted
+    /// and machine columns, each label padded, and the title, cut with
+    /// `…`; the highlighted
     /// row reversed but for its status label, the selected one marked;
     /// a hub monitor's strip last, or why the search refused an edit.
     #[test]
@@ -478,7 +479,7 @@ mod tests {
                 format!("│ l{:22}│", ""),
                 format!("├{}┤", "─".repeat(24)),
                 "│▌ Running  laptop Alpha │".to_owned(),
-                "│ Idle      local  日本… │".to_owned(),
+                "│  Idle     local  日本… │".to_owned(),
                 format!("│● laptop{:16}│", ""),
                 format!("╰{}╯", "─".repeat(24)),
             ]
@@ -493,7 +494,8 @@ mod tests {
         );
         let reversed = |x: u16, y: u16| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
         assert!(reversed(15, 4) && !reversed(2, 4), "all but the label");
-        assert!(!reversed(15, 3) && reversed(2, 3), "an inverted label");
+        assert!(!reversed(15, 3) && !reversed(2, 3), "not highlighted");
+        assert_eq!(buffer[(2, 3)].fg, ratatui::style::Color::Green, "Running");
         assert!(buffer[(20, 3)].modifier.contains(Modifier::BOLD));
         typed(&mut large, "abcd", &rows);
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
@@ -604,11 +606,11 @@ mod tests {
         assert_eq!(shown[1], format!("{}┬{}┤", "─".repeat(29), "─".repeat(30)));
         assert_eq!(
             shown[2],
-            format!("{:29}│ {:29}│", " Running Alpha", "Unnamed")
+            format!("{:29}│ {:29}│", "  Running  Alpha", "Unnamed")
         );
         assert_eq!(
             shown[3],
-            format!("{:29}│ {:29}│", " Idle    Beta", "No note")
+            format!("{:29}│ {:29}│", "  Idle     Beta", "No note")
         );
         assert!(buffer[(31, 2)].modifier.contains(Modifier::ITALIC));
         let mut buffer = Buffer::empty(place.area);
@@ -627,7 +629,7 @@ mod tests {
             bordered: false,
         };
         let (buffer, _) = drawn(&large, &rows, narrow, (None, None));
-        assert_eq!(lines(&buffer)[2], format!("{:59}│", " Running Alpha"));
+        assert_eq!(lines(&buffer)[2], format!("{:59}│", "  Running  Alpha"));
         let mut large = opened(&rows, Some(1));
         typed(&mut large, "zz", &rows);
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
@@ -654,7 +656,7 @@ mod tests {
         let shown = lines(&buffer);
         assert_eq!(
             shown[2],
-            format!("{:29}│ {:29}│", " Running api • Alpha", "api")
+            format!("{:29}│ {:29}│", "  Running  api • Alpha", "api")
         );
         assert_eq!(shown[3], format!("{:29}│ {:29}│", "", "x".repeat(29)));
         assert_eq!(

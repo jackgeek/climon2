@@ -34,9 +34,10 @@ const TITLE: &str = " links ";
 
 /// The table's headings.
 const HEADINGS: [&str; 5] = ["NAME", "STATE", "VERSION", "ADDRESS", "LAST LINKED"];
-/// The cells of the columns of a set width: STATE holds `Disconnected`,
-/// LAST LINKED a date; VERSION is cut beyond 14.
-const STATE: usize = 12;
+/// The cells of the columns of a set width: STATE holds `Disconnected`
+/// padded one space each side, LAST LINKED a date; VERSION is cut beyond
+/// 14.
+const STATE: usize = 14;
 const VERSION: usize = 14;
 const LAST: usize = 11;
 /// The most cells NAME takes: the rest go to ADDRESS.
@@ -425,15 +426,18 @@ fn widths(room: usize) -> [usize; 5] {
 }
 
 /// A relay's table row, `highlighted` or not, in `room` cells: its
-/// state's cells styled alone, as every state label (#848).
+/// state's cells styled alone and padded one space each side, as every
+/// state label (#848, #1473); `Linked`, which has no state style, is plain.
 fn table_row(
     relay: &RelayView,
     (theme, widths, room): (Theme, [usize; 5], usize),
     highlighted: bool,
 ) -> Part {
+    let state = relay.value.map(|state| theme.status(state));
+    let label = [relay.state.to_owned(), crate::theme::padded(relay.state)];
     let cells = [
         relay.name.clone(),
-        relay.state.to_owned(),
+        label[usize::from(state.is_some())].clone(),
         relay.release.clone().unwrap_or_else(|| "-".to_owned()),
         relay.address.clone(),
         relay.last_linked.clone(),
@@ -450,7 +454,7 @@ fn table_row(
     Part::Row {
         line: fit(line, room),
         highlighted,
-        state: relay.value.map(|state| theme.status(state)),
+        state,
     }
 }
 
@@ -662,7 +666,7 @@ mod tests {
 
     /// STA-09 (pure supplement, #848): in a dialog whose NAME column is
     /// narrower than a state, the state is shown whole, every cell of it in
-    /// its state's colour.
+    /// its state's colour, `Pair again` white (#1473).
     #[test]
     fn sta_09_a_narrow_name_column_leaves_the_state_whole() {
         let listed = relays();
@@ -675,7 +679,7 @@ mod tests {
         let x = u16::try_from(lines[y][..x].width()).unwrap();
         let y = u16::try_from(y).unwrap();
         let colours: Vec<_> = (x..x + 10).map(|x| buffer[(x, y)].fg).collect();
-        assert_eq!(colours, [Color::DarkGray; 10]);
+        assert_eq!(colours, [Color::Gray; 10]);
     }
 
     /// LNK-04 (pure supplement): a form's field in a dialog with one cell

@@ -65,6 +65,10 @@ impl Palette {
 /// How far the drawer tint blends the background toward the foreground.
 const TINT: f64 = 0.08;
 
+/// How much of a filled label's colour its quiet fill mixes into the
+/// background (docs/tui/colours.md, "Fill and brighten").
+const FILL: f64 = 0.3;
+
 impl Palette {
     /// The drawer tint (chrome.md, "Chrome on and off"): the background
     /// blended 8% toward the foreground, each channel rounded; none while
@@ -76,6 +80,14 @@ impl Palette {
 }
 
 impl Palette {
+    /// The quiet fill behind text in `colour`: the background moved 30%
+    /// toward that colour, each channel rounded; none while either RGB
+    /// value is unknown.
+    pub(crate) fn fill(&self, colour: ratatui::style::Color) -> Option<Rgb> {
+        let (ink, background) = self.rgb(colour, Ground::Fore).zip(self.background)?;
+        Some(mix(background, ink, FILL))
+    }
+
     /// `colour`, an ANSI colour or RGB, `share` (0 to 1) of the way to the
     /// background, each channel rounded: a toast's fade (toasts.md,
     /// "Border colour"). None while either RGB value is unknown, when the
@@ -226,6 +238,31 @@ mod tests {
             assert_eq!(read(unread), None, "{unread:?}");
         }
         assert_eq!(reply(b"11;rgb:\xff/0/0"), None);
+    }
+
+    /// STA-09 (pure supplement, #1473): the quiet fill is the background
+    /// moved 30% toward the label's colour, each channel rounded; the
+    /// default foreground is the host's; none until both RGB values are
+    /// known.
+    #[test]
+    fn the_fill_mixes_30_percent_of_the_colour_into_the_background() {
+        use ratatui::style::Color;
+        let mut palette = Palette::default();
+        palette.keep(index(2, [0, 200, 100]));
+        assert_eq!(palette.fill(Color::Green), None, "no background yet");
+        palette.keep(Reply {
+            slot: Slot::Background,
+            rgb: [10, 20, 30],
+        });
+        assert_eq!(palette.fill(Color::Green), Some([7, 74, 51]));
+        assert_eq!(palette.fill(Color::Rgb(250, 250, 250)), Some([82, 89, 96]));
+        assert_eq!(palette.fill(Color::Red), None, "red unknown");
+        assert_eq!(palette.fill(Color::Reset), None, "no foreground yet");
+        palette.keep(Reply {
+            slot: Slot::Foreground,
+            rgb: [110, 120, 130],
+        });
+        assert_eq!(palette.fill(Color::Reset), Some([40, 50, 60]));
     }
 
     /// CHR-09 (pure supplement): bright black is unreadable only once the

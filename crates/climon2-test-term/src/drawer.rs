@@ -14,7 +14,7 @@ pub struct Large {
     /// The search text.
     pub search: String,
     /// Each listed row: its host row and its text after the marker's
-    /// column, trimmed: an inverted status label's padding is not text.
+    /// column, trimmed: a status label's padding is not text.
     pub rows: Vec<(usize, String)>,
     /// The annotations pane's lines, trimmed, while there is one.
     pub pane: Vec<String>,

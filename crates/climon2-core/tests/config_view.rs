@@ -112,19 +112,19 @@ max_rows = 50000"
     let theme = block(&view, "[tui.theme.status]");
     let running = "\
 # How a running session is drawn.
-# Default: { color = \"blue\", inverted = true }
+# Default: { color = \"green\", fill = true }
 running = { color = \"green\" }";
     assert!(theme.contains(running), "{theme}");
     assert!(
         theme.starts_with(
-            "[tui.theme.status]\n# A style is { color, bold, inverted, italic }. \
+            "[tui.theme.status]\n# A style is { color, bold, inverted, italic, fill }. \
              A member left out keeps its default.\n"
         ),
         "{theme}"
     );
     assert!(view.ends_with("\n# mode = \"direct\"\n"), "{view}");
     let styles = view
-        .matches("\n# A style is { color, bold, inverted, italic }.")
+        .matches("\n# A style is { color, bold, inverted, italic, fill }.")
         .count();
     assert_eq!(styles, 1, "only the first theme table says what a style is");
 }
@@ -660,7 +660,7 @@ fn every_kind_of_setting_says_what_it_may_hold() {
         "a percentage of the terminal. At least 8 cells, or \"1%\" to \"100%\".\n",
         "\"default\" draws none. \"auto\", a colour name, \"color(N)\" or \"#rrggbb\".\n",
         "# The border of a hint toast. Its color: a colour name, \"color(N)\" or \"#rrggbb\".\n",
-        "# How a running session is drawn.\n# running = { color = \"blue\", inverted = true }\n",
+        "# How a running session is drawn.\n# running = { color = \"green\", fill = true }\n",
         "# needs_attention = { color = \"yellow\", bold = true, inverted = true }\n",
         "# unavailable = { color = \"default\", italic = true }\n",
         "# hint = { color = \"magenta\" }\n",
@@ -762,7 +762,9 @@ fn json_holds_every_field_in_registry_order() {
     assert_eq!(animations["value"], true);
     assert_eq!(animations["allowed"], Value::Null);
     let running = setting(&object, "tui.theme.status.running");
-    let style = json!({ "color": "blue", "bold": false, "inverted": true, "italic": false });
+    let style = json!({
+        "color": "green", "bold": false, "inverted": false, "italic": false, "fill": true,
+    });
     assert_eq!(running["value"], style);
     assert_eq!(running["default"], style);
     let items = setting(&object, "tui.status_bar.items");

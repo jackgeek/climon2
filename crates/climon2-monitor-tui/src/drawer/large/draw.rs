@@ -61,19 +61,19 @@ impl Large {
     }
 
     /// The matching rows in view, each after the marker's column: a status
-    /// column as wide as the widest status label, an inverted one padded
-    /// with a space each side, then a space, a machine column as wide as
+    /// column as wide as the widest status label, each padded with a space
+    /// each side, then a space, a machine column as wide as
     /// the widest machine and a space while there is one, then
     /// `name • title`, or an unnamed session's title alone.
     fn list(&self, look: &Look<'_>, list: Rect, place: Place, buffer: &mut Buffer) {
         let rows = look.rows;
-        let labels: Vec<String> = rows.iter().map(|row| label(look, row)).collect();
+        let labels: Vec<String> = rows.iter().map(label).collect();
         let status = widest(labels.iter().map(String::as_str));
         let machine = widest(rows.iter().filter_map(|row| row.machine.as_deref()));
         let matching = self.matching(rows);
         let first = self.first(matching.len(), place);
         for (line, row) in list.rows().zip(matching.into_iter().skip(first)) {
-            let label = label(look, row);
+            let label = label(row);
             let machine = row.machine.as_deref().map(|name| padded(name, machine));
             let columns = padded(&label, status) + &machine.unwrap_or_default();
             self.row(look, row, (line, &columns, label.width()), buffer);
@@ -197,15 +197,9 @@ fn divider(pane: Rect, line: Style, buffer: &mut Buffer) {
     }
 }
 
-/// `row`'s status label as the list shows it: an inverted one with a space
-/// each side.
-fn label(look: &Look<'_>, row: &View) -> String {
-    let style = look.theme.status(row.state);
-    if style.add_modifier.contains(Modifier::REVERSED) {
-        format!(" {} ", row.status)
-    } else {
-        row.status.clone()
-    }
+/// `row`'s status label as the list shows it: with a space each side.
+fn label(row: &View) -> String {
+    theme::padded(&row.status)
 }
 
 /// The `count` cells of the one-row `line` from its cell `from`, as far as
@@ -358,7 +352,7 @@ mod tests {
         let shown = lines(buffer);
         let labels = shown[3..3 + count].iter().map(|line| {
             let line = line.split('│').nth(1).unwrap();
-            line.chars().skip(13).collect::<String>().trim_end().into()
+            line.chars().skip(15).collect::<String>().trim_end().into()
         });
         labels.collect()
     }
@@ -366,7 +360,7 @@ mod tests {
     /// The text of the list's row `row`, after its marker and status
     /// label, in the cells `kept` keeps.
     fn kept(buffer: &Buffer, row: u16, kept: impl Fn(&Cell) -> bool) -> String {
-        let cells = (6..buffer.area.width - 1).map(|x| &buffer[(x, row + 3)]);
+        let cells = (8..buffer.area.width - 1).map(|x| &buffer[(x, row + 3)]);
         cells
             .filter(|cell| kept(cell))
             .map(|cell| cell.symbol())
@@ -393,13 +387,13 @@ mod tests {
         assert_eq!(
             shown(WIDE),
             [
-                "api • vim notes…",
+                "api • vim not…",
                 "make test",
-                "web • npm run d…",
-                "a title too lon…",
-                "a-very-long-ses…",
-                "日本語 • 東京タ…",
-                "日本語日本語日…",
+                "web • npm run…",
+                "a title too l…",
+                "a-very-long-s…",
+                "日本語 • 東京…",
+                "日本語日本語…",
             ]
         );
         assert_eq!(
@@ -408,16 +402,16 @@ mod tests {
                 "api • vim notes.txt",
                 "make test",
                 "web • npm run dev",
-                "a title too long for the…",
-                "a-very-long-session-name…",
+                "a title too long for t…",
+                "a-very-long-session-na…",
                 "日本語 • 東京タワー",
-                "日本語日本語日本語 • 東…",
+                "日本語日本語日本語 • …",
             ]
         );
         let whole = lines(&drawn(&rows, 0, NARROW, None));
         assert_eq!(
             whole[5],
-            format!("│ Idle laptop web • npm run dev{:8}│", "")
+            format!("│  Idle  laptop web • npm run dev{:6}│", "")
         );
     }
 
@@ -443,7 +437,7 @@ mod tests {
             (1, Color::Green, "web"),
             (3, Color::DarkGray, "db"),
             (4, Color::Green, "日 本 "),
-            (5, Color::Green, "a-very-long-session-name…"),
+            (5, Color::Green, "a-very-long-session-na…"),
         ];
         let buffer = drawn(&rows, 1, NARROW, None);
         for (row, colour, name) in names {
@@ -451,7 +445,7 @@ mod tests {
             assert_eq!(kept(&buffer, row, coloured), name);
         }
         let label = |cell: &Cell| cell.fg == Color::Reset;
-        assert!(kept(&buffer, 0, label).ends_with(" local   • vim notes.txt and …"));
+        assert!(kept(&buffer, 0, label).ends_with(" local   • vim notes.txt an…"));
         assert!(kept(&buffer, 2, label).contains("make test"));
         assert_eq!(buffer[(NARROW - 1, 8)].fg, Color::Cyan, "the border's own");
         let mono = drawn(&rows, 1, NARROW, Some("1"));
@@ -465,11 +459,11 @@ mod tests {
         for buffer in [buffer, mono] {
             let has = |modifier| move |cell: &Cell| cell.modifier.contains(modifier);
             let bold = |row| kept(&buffer, row, has(Modifier::BOLD));
-            assert_eq!(bold(0), "vim notes.txt and …");
+            assert_eq!(bold(0), "vim notes.txt an…");
             assert_eq!(bold(1), "");
             let reversed = |row| kept(&buffer, row, has(Modifier::REVERSED));
             assert_eq!(reversed(0), "");
-            assert_eq!(reversed(1), format!(" laptop web • top{:16}", ""));
+            assert_eq!(reversed(1), format!(" laptop web • top{:14}", ""));
             let status = &buffer[(2, 4)];
             assert!(!has(Modifier::REVERSED)(status), "its status label");
         }
