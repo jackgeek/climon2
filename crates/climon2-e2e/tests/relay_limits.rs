@@ -793,19 +793,31 @@ fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
     // Every time below is one the relay stamped on its log, so none
     // depends on how fast this machine runs the test.
     let ended = |session: &str| format!("session stream ended session={session}");
-    let gave_up = logged_at(&relay.package, &ended(&stuck));
     // The relay logs the link lost before it asks any client to leave, so
     // its wait for the Leave starts after this line. No link comes after
     // the hub monitor's, so the last such line is its link's.
     let lost = logged_at(&relay.package, "relay link lost");
-    let waited = gave_up - lost;
-    assert!(
-        waited >= time::Duration::milliseconds(LEAVE_MS.into()),
-        "{waited}"
-    );
-    // Not delayed: the other session's Leave was done before the relay gave
-    // up on the stopped daemon.
+    // Not delayed: the other session's Leave is done while the stopped
+    // daemon's is still awaited.
     let answered = logged_at(&relay.package, &ended(relay.session()));
+    if std::env::var_os("CLIMON2_E2E_ARCHIVE").is_none() {
+        // A test build's relay sets its clients' deadlines on a clock that
+        // stands still (#1608): the stopped daemon's Leave is not given up
+        // on until the clock passes its deadline, then it is.
+        assert!(
+            !logged(&relay.package, "relay-").contains(&ended(&stuck)),
+            "given up on before the Leave deadline"
+        );
+        relay.package.client_clock().set(u64::from(LEAVE_MS) + 1);
+    }
+    let gave_up = logged_at(&relay.package, &ended(&stuck));
+    if std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some() {
+        let waited = gave_up - lost;
+        assert!(
+            waited >= time::Duration::milliseconds(LEAVE_MS.into()),
+            "{waited}"
+        );
+    }
     assert!(answered < gave_up, "{answered} {gave_up}");
     kill(paused, Signal::SIGCONT).unwrap();
 

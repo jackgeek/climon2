@@ -22,7 +22,7 @@ use std::{
 
 mod allocation;
 mod allowance;
-mod clock;
+pub(crate) mod clock;
 mod connection;
 mod failure;
 mod families;

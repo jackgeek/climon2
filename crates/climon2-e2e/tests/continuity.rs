@@ -858,30 +858,9 @@ stty raw -echo
 dd bs=1 count=1 >/dev/null 2>&1 || exec sleep 1000
 "#;
 
-/// The variable naming the hook file of the clock the client library's
-/// deadlines run on in a test build (#1599).
-const CLIENT_CLOCK: &str = "CLIMON2_CLIENT_CLOCK";
-
-/// A file that stands the client library's clock still: its two-second
-/// hello and other deadlines pass only when a test moves it, never because
-/// the machine is slow (#1599).
-fn still_client_clock(package: &Package) -> PathBuf {
-    let file = package.isolation.home().join("client-clock");
-    fs::write(&file, "=0").unwrap();
-    file
-}
-
-/// Whether the binaries under test are a release archive's, which have no
-/// test hooks.
-fn archive() -> bool {
-    std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some()
-}
-
 /// Section 6.1.11: detach, natural exit with modes left set, kill, and a
 /// non-controlling departure each return the host to the documented baseline
-/// with exact termios and ordinary shell input. In a test build each
-/// client's clock stands still, so a slow daemon is waited for (#1599); a
-/// release archive has no such clock, and its clients keep the system's.
+/// with exact termios and ordinary shell input.
 #[test]
 fn installed_client_releases_the_host_on_every_ending() {
     let Some(bash) = controlled_bash() else {
@@ -890,11 +869,7 @@ fn installed_client_releases_the_host_on_every_ending() {
     let package = Package::new();
     let home = package.isolation.home().to_owned();
     let tui = script(&package, &bash, "tui.sh", &[ACKNOWLEDGER, TUI].concat());
-    let clock = (!archive()).then(|| still_client_clock(&package));
-    let hook = clock.as_ref().map_or(String::new(), |clock| {
-        format!("{CLIENT_CLOCK}={} ", quote(clock))
-    });
-    let exec = |base: &Path| format!("{hook}c2 exec {} {}", quote(&tui), quote(base));
+    let exec = |base: &Path| format!("c2 exec {} {}", quote(&tui), quote(base));
     let ready = |terminal: &mut Terminal| {
         terminal.wait_for_text("TUI-READY", TIMEOUT).unwrap();
         terminal.wait_for_input_ready(TIMEOUT).unwrap();
@@ -930,12 +905,7 @@ fn installed_client_releases_the_host_on_every_ending() {
     let mut observer = outer(&package, &bash, &exec(&base), ROWS, COLS);
     ready(&mut observer);
     let id = session_id(&package);
-    let mut attach = package.command("c2");
-    attach.args(["attach", &id]);
-    if let Some(clock) = &clock {
-        attach.env(CLIENT_CLOCK, clock);
-    }
-    let mut controller = Terminal::spawn(attach, ROWS, COLS).unwrap();
+    let mut controller = climon2(&package, &["attach", &id], ROWS, COLS);
     ready(&mut controller);
     observer.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
     observer.send(DETACH).unwrap();
