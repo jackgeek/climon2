@@ -311,7 +311,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.socket_freshness.refresh(now)?;
         self.incoming()?;
         self.pump(now)?;
-        self.outgoing(now)
+        self.outgoing()
     }
 
     fn pump(&mut self, now: Instant) -> io::Result<()> {
@@ -620,16 +620,17 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             return;
         }
         for (id, (authority, host)) in std::mem::take(&mut self.pending_restorations) {
-            self.snapshot(id, authority, host, now);
+            self.snapshot(id, authority, host);
         }
     }
 
-    /// The snapshot for a restoration, of a grant or a replacement.
-    fn snapshot(&mut self, id: u64, authority: Authority, host: TerminalSize, now: Instant) {
+    /// The snapshot for a restoration, of a grant or a replacement; its
+    /// deadline runs on the turn clock.
+    fn snapshot(&mut self, id: u64, authority: Authority, host: TerminalSize) {
         let Some(delivery) = self.deliveries.get_mut(&id) else {
             return;
         };
-        let lead = delivery.restore(&mut self.vt, authority, host, now);
+        let lead = delivery.restore(&mut self.vt, authority, host, self.moment.monotonic);
         self.controller = Some(id);
         self.send_output(id, &lead);
     }
@@ -702,10 +703,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     // Outgoing frames and deadlines.
 
-    fn outgoing(&mut self, now: Instant) -> io::Result<()> {
+    fn outgoing(&mut self) -> io::Result<()> {
         self.flush_connections()?;
         self.lose_marked()?;
-        self.deadlines(now)
+        self.deadlines()
     }
 
     fn flush_connections(&mut self) -> io::Result<()> {
@@ -731,9 +732,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.effects(Vec::new())
     }
 
-    fn deadlines(&mut self, now: Instant) -> io::Result<()> {
+    fn deadlines(&mut self) -> io::Result<()> {
         self.stalled()?;
-        self.restore_deadlines(now)
+        self.restore_deadlines()
     }
 
     /// A reader that took no queued bytes for the no-progress period, on
@@ -751,7 +752,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         Ok(())
     }
 
-    fn restore_deadlines(&mut self, now: Instant) -> io::Result<()> {
+    /// A grant whose restoration deadline passed on the turn clock without
+    /// `Ready` is lost.
+    fn restore_deadlines(&mut self) -> io::Result<()> {
+        let now = self.moment.monotonic;
         let expired: Vec<_> = self
             .deliveries
             .iter()
