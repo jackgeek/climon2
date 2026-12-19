@@ -49,6 +49,59 @@ command should have a sensible, intuitive default key.
 Keys that work only in one place are not commands: see
 [Keys in one place](#keys-in-one-place).
 
+### The commands and keys the monitor has today
+
+Until [#1455](https://github.com/jackgeek/climon2/issues/1455) ships, the
+monitor has these commands and default keys. KEY-13 checks this table against
+the code; each ticket that changes a command or a default key changes this
+table in the same pull request.
+[#1498](https://github.com/jackgeek/climon2/issues/1498) moves the defaults to
+the table below; [#1479](https://github.com/jackgeek/climon2/issues/1479),
+[#1499](https://github.com/jackgeek/climon2/issues/1499),
+[#1507](https://github.com/jackgeek/climon2/issues/1507) and
+[#1508](https://github.com/jackgeek/climon2/issues/1508) add the new commands,
+and [#1501](https://github.com/jackgeek/climon2/issues/1501) the six groups.
+Once all of them have shipped, this table is the planned one and the planned
+heading goes.
+
+| ID | Name | Default keys |
+|---|---|---|
+| `palette` | Command palette | `Ctrl+P`, prefix `P` |
+| `mode.direct` | Direct keys mode | prefix `1` |
+| `mode.prefixed` | Prefixed keys mode | prefix `2` |
+| `sessions.focus` | Open sessions drawer | `Ctrl+S` |
+| `sessions.large` | Open sessions list | `Ctrl+G`, prefix `G` |
+| `sessions.next` | Next session | `Alt+Down`, prefix `Down` |
+| `sessions.previous` | Previous session | `Alt+Up`, prefix `Up` |
+| `attention.jump` | Jump to session needing attention | prefix `J` |
+| `clipboard.copy` | Copy session clipboard | `Ctrl+Y` |
+| `session.take_control` | Take control | `T`, on the take control screen only |
+| `session.delete` | Delete session | prefix `K` |
+| `session.annotations` | Edit annotations | prefix `D` |
+| `session.rename` | Rename session | prefix `R` |
+| `session.colour` | Colour session | prefix `C` |
+| `session.note` | Edit session note | prefix `N` |
+| `session.revert_field` | Revert field | `Ctrl+R`, in the annotations editor only |
+| `session.send_prefix` | Send prefix to session | prefix prefix |
+| `session.send_key` | Send next key to session | prefix, then the key |
+| `drawers.toggle` | Hide all drawers | prefix `H` |
+| `chrome.toggle` | Toggle chrome | none; palette only |
+| `bell.toggle` | Toggle bell | none; palette only |
+| `keys.list` | Key bindings | prefix `?` |
+| `links.open` | Monitor links | prefix `L` |
+| `links.pair` | Pair relay | `P`, in the links dialog only |
+| `links.edit` | Edit relay | `E`, in the links dialog only |
+| `links.disconnect` | Disconnect relay | `D`, in the links dialog only |
+| `links.reconnect` | Reconnect relay | `R`, in the links dialog only |
+| `links.forget` | Forget relay | `Delete`, in the links dialog only |
+| `exit` | Exit the monitor | prefix `X` |
+
+### Planned: one default key per command (#1455)
+
+This part, to the next heading, is what
+[#1455](https://github.com/jackgeek/climon2/issues/1455) specifies. It is not
+built yet.
+
 Each command has **one default key**, the same in both modes: Direct mode
 presses it alone where a free key exists, and Prefixed mode presses the
 prefix, then the same key (`Ctrl+E`, or `Ctrl+5 then Ctrl+E`). A key below
