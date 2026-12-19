@@ -3,8 +3,15 @@
 //! job once and panics if the crate cannot. It contacts nothing outside this
 //! machine.
 
-use aws_lc_rs::{aead, agreement, hkdf, hmac, rand::SecureRandom as _, signature};
+use aes_gcm::{Aes128Gcm, aead::AeadInOut as _};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use hkdf::Hkdf;
+use hmac::{Hmac, KeyInit as _, Mac as _};
+use p256::ecdsa::signature::{Signer as _, Verifier as _};
+use p256::ecdsa::{DerSignature, Signature, SigningKey, VerifyingKey};
+use p256::elliptic_curve::{Generate as _, sec1::ToSec1Point as _};
+use p256::{PublicKey, SecretKey};
+use sha2::{Digest as _, Sha256};
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 
@@ -13,23 +20,24 @@ fn b64(text: &str) -> Vec<u8> {
     B64.decode(text).expect("base64url")
 }
 
-struct Len(usize);
-impl hkdf::KeyType for Len {
-    fn len(&self) -> usize {
-        self.0
-    }
+fn hex(text: &str) -> Vec<u8> {
+    let digit = |at: usize| u8::from_str_radix(&text[at..at + 2], 16).expect("hex");
+    (0..text.len()).step_by(2).map(digit).collect()
 }
 
-fn expand(prk: &hkdf::Prk, info: &[u8], len: usize) -> Vec<u8> {
+fn expand(prk: &Hkdf<Sha256>, info: &[u8], len: usize) -> Vec<u8> {
     let mut out = vec![0; len];
-    prk.expand(&[info], Len(len))
-        .expect("length")
-        .fill(&mut out)
-        .expect("fill");
+    prk.expand(info, &mut out).expect("length");
     out
 }
 
+/// A key agreement key's public half, as the 65 bytes Web Push sends.
+fn public_bytes(key: &SecretKey) -> Vec<u8> {
+    key.public_key().to_sec1_point(false).as_bytes().to_vec()
+}
+
 /// RFC 8291, section 5 and appendix A: the worked example, byte for byte.
+/// `p256` loads the example's own sender key, so every step can be compared.
 fn web_push_vector() {
     let plaintext = b"When I grow up, I want to be a watermelon";
     let as_private = b64("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw");
@@ -42,35 +50,36 @@ fn web_push_vector() {
     let salt = b64("DGv6ra1nlYgDCS1FRnbzlw");
     let auth = b64("BTBZMqHH6r4Tts7J_aSIgg");
 
-    let private = agreement::PrivateKey::from_private_key(&agreement::ECDH_P256, &as_private)
-        .expect("sender key");
+    let private = SecretKey::from_slice(&as_private).expect("sender key");
+    assert_eq!(public_bytes(&private), as_public);
+    let peer = PublicKey::from_sec1_bytes(&ua_public).expect("receiver key");
+    let ecdh = private.diffie_hellman(&peer);
     assert_eq!(
-        private.compute_public_key().expect("public").as_ref(),
-        &as_public[..]
+        ecdh.raw_secret_bytes().as_slice(),
+        b64("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs")
     );
-    let peer = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, &ua_public);
-    let ecdh = agreement::agree(&private, peer, (), |shared| Ok(shared.to_vec())).expect("ecdh");
-    assert_eq!(ecdh, b64("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs"));
 
     let mut key_info = b"WebPush: info\0".to_vec();
     key_info.extend_from_slice(&ua_public);
     key_info.extend_from_slice(&as_public);
-    let prk_key = hkdf::Salt::new(hkdf::HKDF_SHA256, &auth).extract(&ecdh);
+    let prk_key = ecdh.extract::<Sha256>(Some(&auth));
     let ikm = expand(&prk_key, &key_info, 32);
     assert_eq!(ikm, b64("S4lYMb_L0FxCeq0WhDx813KgSYqU26kOyzWUdsXYyrg"));
 
-    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, &salt).extract(&ikm);
+    let prk = Hkdf::<Sha256>::new(Some(&salt), &ikm);
     let cek = expand(&prk, b"Content-Encoding: aes128gcm\0", 16);
     let nonce = expand(&prk, b"Content-Encoding: nonce\0", 12);
     assert_eq!(cek, b64("oIhVW04MRdy2XN9CiKLxTg"));
     assert_eq!(nonce, b64("4h_95klXJ5E_qnoN"));
 
-    let key = aead::LessSafeKey::new(aead::UnboundKey::new(&aead::AES_128_GCM, &cek).expect("key"));
+    let cipher = Aes128Gcm::new_from_slice(&cek).expect("key");
+    let nonce = nonce.as_slice().try_into().expect("nonce");
     let mut record = plaintext.to_vec();
     record.push(2);
-    let nonce = aead::Nonce::try_assume_unique_for_key(&nonce).expect("nonce");
-    key.seal_in_place_append_tag(nonce, aead::Aad::empty(), &mut record)
+    let tag = cipher
+        .encrypt_inout_detached(&nonce, b"", record.as_mut_slice().into())
         .expect("seal");
+    record.extend_from_slice(&tag);
 
     let mut body = salt.clone();
     body.extend_from_slice(&4096u32.to_be_bytes());
@@ -83,78 +92,156 @@ fn web_push_vector() {
          pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
     );
     assert_eq!(body, expected);
+
+    // What the web monitor does for each notification: a sender key drawn
+    // from the operating system. Both ends then reach one shared secret.
+    let sender = SecretKey::try_generate().expect("random key");
+    let receiver = SecretKey::try_generate().expect("random key");
+    assert_eq!(
+        (public_bytes(&sender).len(), public_bytes(&sender)[0]),
+        (65, 4)
+    );
+    assert_ne!(public_bytes(&sender), public_bytes(&receiver));
+    assert_eq!(
+        sender
+            .diffie_hellman(&receiver.public_key())
+            .raw_secret_bytes(),
+        receiver
+            .diffie_hellman(&sender.public_key())
+            .raw_secret_bytes()
+    );
+    // A point that is not on the curve is no key.
+    let mut off_curve = ua_public.clone();
+    off_curve[64] ^= 1;
+    assert!(PublicKey::from_sec1_bytes(&off_curve).is_err());
     println!(
-        "web push: RFC 8291 worked example reproduced, {} bytes",
+        "web push: RFC 8291 worked example reproduced, {} bytes; a sender key drawn from the system agrees",
         body.len()
     );
 }
 
-/// The credential's 64-byte signature, a passkey's DER signature, VAPID's
-/// signing, the passkey challenge's HMAC and random bytes.
+/// The credential's 64-byte signature, a passkey's DER signature, the
+/// passkey challenge's HMAC, SHA-256 and random bytes.
 fn signatures() {
-    let rng = aws_lc_rs::rand::SystemRandom::new();
-    let fixed = signature::EcdsaKeyPair::generate(&signature::ECDSA_P256_SHA256_FIXED_SIGNING)
-        .expect("generate");
-    use signature::KeyPair as _;
-    let public = fixed.public_key().as_ref().to_vec();
+    // Signing with a given key gives the known answer of RFC 6979, A.2.5.
+    let known = SigningKey::from_slice(&hex(
+        "C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721",
+    ))
+    .expect("signing key");
+    let answer: Signature = known.sign(b"sample");
+    assert_eq!(
+        answer.to_bytes().as_slice(),
+        hex(concat!(
+            "EFD48B2AACB6A8FD1140DD9CD45E81D69D2C877B56AAF991C34D0EA84EAF3716",
+            "F7CB1C942D657C41D436C7A1B6E29F65F3E900DBB9AFF4064DC4AB2F843ACDA8"
+        ))
+    );
+
+    let key = SigningKey::try_generate().expect("random key");
+    let public = key.verifying_key().to_sec1_point(false).as_bytes().to_vec();
     assert_eq!((public.len(), public[0]), (65, 4));
     let message = b"climon2 web sign-in\0nonce";
-    let signed = fixed.sign(&rng, message).expect("sign");
-    assert_eq!(signed.as_ref().len(), 64);
-    let verify = |algorithm, signature: &[u8], message: &[u8]| {
-        signature::UnparsedPublicKey::new(algorithm, &public)
-            .verify(message, signature)
-            .is_ok()
+    let signed: Signature = key.sign(message);
+    let fixed = signed.to_bytes();
+    assert_eq!(fixed.len(), 64);
+    let verifier = VerifyingKey::from_sec1_bytes(&public).expect("public key");
+    // Each encoding is read by its own reader, so one is never taken for the other.
+    let verify_fixed = |signature: &[u8], message: &[u8]| {
+        Signature::from_slice(signature).is_ok_and(|read| verifier.verify(message, &read).is_ok())
     };
-    assert!(verify(
-        &signature::ECDSA_P256_SHA256_FIXED,
-        signed.as_ref(),
-        message
-    ));
-    assert!(!verify(
-        &signature::ECDSA_P256_SHA256_FIXED,
-        signed.as_ref(),
-        b"other"
-    ));
+    let verify_der = |signature: &[u8], message: &[u8]| {
+        DerSignature::from_bytes(signature)
+            .is_ok_and(|read| verifier.verify(message, &read).is_ok())
+    };
+    assert!(verify_fixed(&fixed, message));
+    assert!(!verify_fixed(&fixed, b"other"));
 
     // The same key signing in DER, as an authenticator does.
-    let pkcs8 = fixed.to_pkcs8v1().expect("pkcs8");
-    let der_pair = signature::EcdsaKeyPair::from_pkcs8(
-        &signature::ECDSA_P256_SHA256_ASN1_SIGNING,
-        pkcs8.as_ref(),
-    )
-    .expect("reload");
-    let der = der_pair.sign(&rng, message).expect("sign");
-    assert_eq!(der.as_ref()[0], 0x30);
-    assert!(verify(
-        &signature::ECDSA_P256_SHA256_ASN1,
-        der.as_ref(),
-        message
-    ));
-    assert!(!verify(
-        &signature::ECDSA_P256_SHA256_FIXED,
-        der.as_ref(),
-        message
-    ));
+    let der: DerSignature = key.sign(message);
+    let der = der.as_bytes();
+    assert_eq!(der[0], 0x30);
+    assert!(verify_der(der, message));
+    assert!(!verify_der(der, b"other"));
+    assert!(!verify_fixed(der, message));
+    assert!(!verify_der(&fixed, message));
 
     // A point that is not on the curve is refused.
     let mut off_curve = public.clone();
     off_curve[64] ^= 1;
-    assert!(
-        signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, &off_curve)
-            .verify(message, signed.as_ref())
-            .is_err()
+    assert!(VerifyingKey::from_sec1_bytes(&off_curve).is_err());
+
+    // SHA-256 of "abc" (FIPS 180-4) and HMAC-SHA-256, RFC 4231 test case 2.
+    assert_eq!(
+        Sha256::digest(b"abc").as_slice(),
+        hex("BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD")
     );
+    let mac = |data: &[u8]| {
+        let mut mac = Hmac::<Sha256>::new_from_slice(b"Jefe").expect("key");
+        mac.update(data);
+        mac
+    };
+    let tag = mac(b"what do ya want for nothing?").finalize().into_bytes();
+    assert_eq!(
+        tag.as_slice(),
+        hex("5BDCC146BF60754E6A042426089575C75A003F089D2739839DEC58B964EC3843")
+    );
+    assert!(
+        mac(b"what do ya want for nothing?")
+            .verify_slice(&tag)
+            .is_ok()
+    );
+    assert!(mac(b"something else").verify_slice(&tag).is_err());
 
-    let key = hmac::Key::new(hmac::HMAC_SHA256, &[7; 32]);
-    let tag = hmac::sign(&key, b"climon2 web passkey\0");
-    assert_eq!(tag.as_ref().len(), 32);
-    assert!(hmac::verify(&key, b"climon2 web passkey\0", tag.as_ref()).is_ok());
+    let mut nonce = [[0u8; 32]; 2];
+    getrandom::fill(&mut nonce[0]).expect("random");
+    getrandom::fill(&mut nonce[1]).expect("random");
+    assert_ne!(nonce[0], [0u8; 32]);
+    assert_ne!(nonce[0], nonce[1]);
+    println!(
+        "signatures: RFC 6979 answer reproduced; fixed and DER ECDSA P-256, SHA-256, HMAC-SHA-256 and random bytes work"
+    );
+}
 
-    let mut nonce = [0u8; 32];
-    rng.fill(&mut nonce).expect("random");
-    assert_ne!(nonce, [0u8; 32]);
-    println!("signatures: fixed and DER ECDSA P-256, HMAC-SHA-256 and random bytes work");
+/// The token that names the web monitor to a push service (RFC 8292): two
+/// JSON objects and one ES256 signature, 64 bytes.
+fn push_service_token() {
+    // The RFC's own example, section 2.4: its token verifies under its key.
+    let example = "eyJ0eXAiOiJKV1QiLCJhbGciOiJFUzI1NiJ9.eyJhdWQiOiJodHRwczovL3\
+        B1c2guZXhhbXBsZS5uZXQiLCJleHAiOjE0NTM1MjM3NjgsInN1YiI6Im1ha\
+        Wx0bzpwdXNoQGV4YW1wbGUuY29tIn0.i3CYb7t4xfxCDquptFOepC9GAu_H\
+        LGkMlMuCGSK2rpiUfnK9ojFwDXb1JrErtmysazNjjvW2L9OkSSHzvoD1oA";
+    let example_key = b64(
+        "BA1Hxzyi1RUM1b5wjxsn7nGxAszw2u61m164i3MrAIxHF6YK5h4SDYic-dR uU_RCPCfA5aq9ojSwk5Y2EmClBPs",
+    );
+    let verifies = |token: &str, public: &[u8]| {
+        let (signed, signature) = token.rsplit_once('.').expect("three parts");
+        let signature = Signature::from_slice(&b64(signature)).expect("64 bytes");
+        VerifyingKey::from_sec1_bytes(public)
+            .expect("public key")
+            .verify(signed.as_bytes(), &signature)
+            .is_ok()
+    };
+    assert!(verifies(example, &example_key));
+
+    // The web monitor's own: the same two objects, signed by a key of its own.
+    let header = br#"{"typ":"JWT","alg":"ES256"}"#;
+    let claims =
+        br#"{"aud":"https://push.example.net","exp":1453523768,"sub":"mailto:push@example.com"}"#;
+    let signed = format!("{}.{}", B64.encode(header), B64.encode(claims));
+    assert_eq!(
+        Some(signed.as_str()),
+        example.rsplit_once('.').map(|parts| parts.0)
+    );
+    let key = SigningKey::try_generate().expect("random key");
+    let signature: Signature = key.sign(signed.as_bytes());
+    let token = format!("{signed}.{}", B64.encode(signature.to_bytes()));
+    let public = key.verifying_key().to_sec1_point(false);
+    assert!(verifies(&token, public.as_bytes()));
+    assert!(!verifies(&token, &example_key));
+    println!(
+        "push service token: RFC 8292 example verified; an ES256 token written, {} characters",
+        token.len()
+    );
 }
 
 /// One port answers plain HTTP and upgrades to a WebSocket: `httparse`
@@ -333,6 +420,7 @@ fn main() {
     );
     web_push_vector();
     signatures();
+    push_service_token();
     http_and_websocket();
     https_client();
     passkey_structures();

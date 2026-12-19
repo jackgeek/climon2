@@ -18,9 +18,18 @@ path = "src/main.rs"
 [dependencies]
 httparse = "1.10.1"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
-aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "ecdh", "getrandom"] }
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes"] }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 ciborium = "0.2.2"
 coset = "0.4.2"
 qrcode = { version = "0.15.0", default-features = false }
+# The workspace already links these four. Its lock file holds the versions
+# the link code pins: hkdf 0.13.0, hmac 0.13.0 and sha2 0.11.2. This folder
+# locks for itself, and sha2 0.11.2 was withdrawn from crates.io after the
+# workspace locked it, so the probe runs sha2 0.11.3.
+hkdf = { version = "0.13.0", default-features = false }
+hmac = { version = "0.13.0", default-features = false }
+sha2 = { version = "0.11.2", default-features = false }
+getrandom = { version = "0.4.3", default-features = false }
 base64 = "0.22.1"
