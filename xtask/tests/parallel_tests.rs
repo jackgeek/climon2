@@ -505,3 +505,175 @@ fn a_unit_test_program_over_the_budget_is_reported_with_its_slowest_tests() {
         .unwrap();
     assert!(!text(&within).contains("Slow unit tests"), "within it");
 }
+
+/// `parallel-tests.py`, for which the program timeout of `twin` in the build `build`, 600
+/// s, has passed once its test has begun (its listing of its tests is no run). Where `FIXTURE_HANG` is set, the longer timeout
+/// its unmutated twin gives it has passed too, once that twin has ended.
+const TIMEOUT_PASSED: &str = r#"
+import importlib.util, os, subprocess, sys, time
+spec = importlib.util.spec_from_file_location("parallel_tests", os.environ["FIXTURE_SCRIPT"])
+script = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(script)
+really = subprocess.Popen.wait
+def wait(self, timeout=None):
+    mutant = "/build/" in self.args[0] and "/twin-" in self.args[0] and "--list" not in self.args
+    if timeout is None or not mutant:
+        return really(self, timeout)
+    notes = os.environ["FIXTURE_NOTES"]
+    if timeout == 600:
+        while not os.path.exists(f"{notes}/mutant_begun"):
+            if self.poll() is not None:
+                return really(self, timeout)
+            time.sleep(0.01)
+        raise subprocess.TimeoutExpired(self.args, timeout)
+    if "FIXTURE_HANG" not in os.environ:
+        return really(self, timeout)
+    assert os.path.exists(f"{notes}/twin_ran"), "held before its twin ran"
+    raise subprocess.TimeoutExpired(self.args, timeout)
+subprocess.Popen.wait = wait
+sys.exit(script.main(sys.argv[1:]))
+"#;
+
+/// A test that passes at once in the unchanged build, `twin-build`, or with
+/// `FIXTURE_TWIN_FAILS` fails there. Elsewhere, as the mutant, it waits for its twin to
+/// have run, or with `FIXTURE_HANG` for ever.
+const TWIN: &str = r#"
+use std::{env, fs, path::Path, thread, time::{Duration, Instant}};
+#[test]
+fn twin() {
+    assert_eq!(env::var_os("CLIMON2_TEST_TWIN"), None);
+    let notes = env::var("FIXTURE_NOTES").unwrap();
+    let notes = Path::new(&notes);
+    if env::current_exe().unwrap().to_string_lossy().contains("/twin-build/") {
+        fs::write(notes.join("twin_ran"), "").unwrap();
+        assert!(env::var_os("FIXTURE_TWIN_FAILS").is_none(), "the twin failed");
+        return;
+    }
+    fs::write(notes.join("mutant_begun"), "").unwrap();
+    if env::var_os("FIXTURE_HANG").is_some() {
+        loop { thread::park() }
+    }
+    let started = Instant::now();
+    while !notes.join("twin_ran").exists() {
+        assert!(started.elapsed() < Duration::from_secs(300), "the twin never ran");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+"#;
+
+/// Runs `first`'s `twin` test program, built into `build`, under a 600 s program timeout
+/// that passes as soon as the program has begun, with its twin in `twin-build` where
+/// `twin_built`, and `hang` for a mutant that never ends. `environment` goes to the run.
+fn run_held(twin_built: bool, hang: bool, environment: &[(&str, &str)]) -> (Workspace, Output) {
+    let workspace = Workspace::new();
+    let root = workspace.temp.path();
+    fs::write(root.join("first/tests/twin.rs"), TWIN).unwrap();
+    let passed = root.join("timeout-passed.py");
+    fs::write(&passed, TIMEOUT_PASSED).unwrap();
+    let build = root.join("build");
+    let target = ["--test", "twin", "--target-dir"];
+    let built = workspace
+        .command(
+            "1",
+            &[&target[..], &[build.to_str().unwrap(), "--no-run"]].concat(),
+        )
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", text(&built));
+    if twin_built {
+        let copied = Command::new("cp")
+            .arg("-a")
+            .arg(&build)
+            .arg(root.join("twin-build"))
+            .status()
+            .unwrap();
+        assert!(copied.success());
+    }
+    let timeouts = root.join("timeouts.json");
+    fs::write(&timeouts, r#"{"first tests/twin.rs": 600.0}"#).unwrap();
+    let twin = serde_json::json!({
+        "factor": 10.0,
+        "builds": [[build.to_str().unwrap(), root.join("twin-build").to_str().unwrap()]],
+    });
+    let mut command = workspace.command_of(
+        &passed,
+        "1",
+        "1",
+        &[&target[..], &[build.to_str().unwrap()]].concat(),
+    );
+    command
+        .env("FIXTURE_SCRIPT", script())
+        .env("CLIMON2_TEST_PROGRAM_TIMEOUTS", &timeouts)
+        .env("CLIMON2_TEST_TWIN", twin.to_string());
+    if hang {
+        command.env("FIXTURE_HANG", "1");
+    }
+    command.envs(environment.iter().copied());
+    let output = command.output().unwrap();
+    (workspace, output)
+}
+
+/// #1568: at the Linux gate's load a test program can outlive its timeout, measured
+/// unloaded, without any fault of the mutant. So a program that outlives its timeout is not
+/// failed until its twin, the same program from the unchanged build, has run under the
+/// same load: it then has ten times the twin's run, or its own timeout if longer. A mutant
+/// that load alone slowed ends within that and passes.
+#[test]
+fn a_program_past_its_timeout_is_held_to_ten_times_its_unmutated_twins_run() {
+    let (_workspace, output) = run_held(true, false, &[]);
+    let said = text(&output);
+    assert!(output.status.success(), "{said}");
+    assert!(
+        said.contains(
+            "`first tests/twin.rs` outlived its 600.0s program timeout, so its unmutated twin \
+             ran under the same load: it took "
+        ),
+        "{said}"
+    );
+    assert!(said.contains("test twin ... ok"), "{said}");
+}
+
+/// #1568: a mutant that still has not ended once ten times its twin's run has passed is
+/// killed and has failed; a program with no twin built is killed at its own timeout, as
+/// before.
+#[test]
+fn a_held_program_that_outlives_its_twins_measure_or_has_no_twin_is_killed() {
+    let (workspace, output) = run_held(true, true, &[]);
+    let said = text(&output);
+    assert_eq!(output.status.code(), Some(101), "{said}");
+    assert!(workspace.noted("twin_ran"), "{said}");
+    for expected in [
+        "so its unmutated twin ran under the same load: it took ",
+        "Killed `first tests/twin.rs`: it outlived its 600.0s program timeout",
+        "error: test failed, to rerun pass `-p first --test twin`",
+    ] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
+
+    let (workspace, output) = run_held(false, true, &[]);
+    let said = text(&output);
+    assert_eq!(output.status.code(), Some(101), "{said}");
+    assert!(!workspace.noted("twin_ran"), "{said}");
+    assert!(!said.contains("twin ran"), "{said}");
+    assert!(
+        said.contains("Killed `first tests/twin.rs`: it outlived its 600.0s program timeout"),
+        "{said}"
+    );
+}
+
+/// #1568: a twin that fails is an unchanged test failing under the same load, so it says
+/// nothing of the mutant: the program then has the limit of a hung program, and what the
+/// twin wrote is printed after it, where a load round finds it.
+#[test]
+fn a_program_whose_twin_fails_has_the_limit_of_a_hung_program() {
+    let (_workspace, output) = run_held(true, false, &[("FIXTURE_TWIN_FAILS", "1")]);
+    let said = text(&output);
+    assert!(output.status.success(), "{said}");
+    for expected in [
+        "so its unmutated twin ran under the same load: it failed after ",
+        "which leaves it the 1200.0s limit of a hung program. The twin wrote:\n",
+        "the twin failed",
+    ] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
+}
