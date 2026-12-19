@@ -581,7 +581,7 @@ A recording of one scripted real session, holding the client interface events it
 _Avoid_: Session capture, sample data
 
 **Second-release fixture**:
-A clearly labelled, test-only second release, installed beside the release under test in a sibling version folder: the client library source built with its own release identity and without test hooks, and a session daemon with its release compiled in and a private behaviour of its own, so that a call or a connection crossing releases shows. Its daemon does not offer `annotations-v1`, as a release from before that family would. It is never shipped.
+A clearly labelled, test-only second release, installed beside the release under test in a sibling version folder: the client library source built with its own release identity and without test hooks, a session daemon with its release compiled in and a private behaviour of its own, and an installer that installs it as that release, so that a call or a connection crossing releases shows. Its daemon does not offer `annotations-v1`, as a release from before that family would. It is never shipped.
 _Avoid_: Fake release, old version
 
 **Terminal oracle**:

@@ -814,7 +814,9 @@ fn extract_payload(archive: &std::ffi::OsStr, directory: &Path) -> (PathBuf, Str
     (directory.join(root), version.to_owned())
 }
 
-fn run_installer(payload: &Path, destination: &Path) {
+/// Runs the installer `install` in the release folder `payload`, which
+/// installs that release into `destination`.
+pub fn run_installer(payload: &Path, destination: &Path) {
     let mut installer = Command::new(payload.join("install"));
     installer
         .env_clear()
