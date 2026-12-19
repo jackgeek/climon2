@@ -60,11 +60,13 @@ fn ready(listeners: &[TcpListener], visitors: &Visitors) -> io::Result<Vec<bool>
         .iter()
         .map(|listener| Watch::new(listener.as_fd(), Interest::Read));
     let mut watches: Vec<_> = listening.chain(visitors.watches()).collect();
-    match waiting::wait(&mut watches, TICK) {
-        Err(error) if error.kind() != io::ErrorKind::Interrupted => Err(error),
-        Err(_) => Ok(vec![false; watches.len()]),
-        Ok(_) => Ok(watches.iter().map(Watch::ready).collect()),
+    // An interrupted wait leaves every watch as it was made: not ready.
+    if let Err(error) = waiting::wait(&mut watches, TICK)
+        && error.kind() != io::ErrorKind::Interrupted
+    {
+        return Err(error);
     }
+    Ok(watches.iter().map(Watch::ready).collect())
 }
 
 /// Admits the connections that `waiting` gives until it has none: at most
