@@ -15,13 +15,8 @@ use nix::{
     unistd::Pid,
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
-use support::{Package, TIMEOUT, selected};
+use std::{fs, path::Path};
+use support::{Package, selected};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -135,8 +130,8 @@ fn row_of(terminal: &Terminal, title: &str) -> Option<(usize, usize, String)> {
     })
 }
 
-/// Waits until `check` holds of `terminal`, giving up after [`TIMEOUT`];
-/// `what` names it for a failure.
+/// Waits until `check` holds of `terminal`, giving up as
+/// [`give_up::wait_for`] does; `what` names it for a failure.
 fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
     until_found(terminal, what, |terminal| check(terminal).then_some(()));
 }
@@ -145,18 +140,7 @@ fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
 /// comes from the very read the wait ended on: a second read could show a
 /// later redraw, half painted on a slow machine (#1170).
 fn until_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&Terminal) -> Option<T>) -> T {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        if let Some(found) = find(terminal) {
-            return found;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{what} never held:\n{}",
-            terminal.screen()
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    give_up::wait_for(what, || find(terminal))
 }
 
 /// Whether the label `status` at `row`, `column` of `terminal` is drawn as
@@ -225,15 +209,13 @@ fn leave(package: &Package, terminal: &mut Terminal) {
             entries.filter(pty).count()
         })
     };
-    let deadline = Instant::now() + TIMEOUT;
-    while left() > 0 {
+    give_up::wait_for("the sessions to end", || {
         // Not `package.list()`, which checks a session it saw in the table
         // is still running when it lists them again.
         let listed = support::scripted(package, "c2", &["list", "--json"]);
         assert_eq!(listed.status.code(), Some(0), "{listed:?}");
-        assert!(Instant::now() < deadline, "sessions never ended");
-        thread::sleep(Duration::from_millis(20));
-    }
+        (left() == 0).then_some(())
+    });
     package.assert_clean();
 }
 
