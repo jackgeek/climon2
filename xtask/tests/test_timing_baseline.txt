@@ -234,7 +234,7 @@ crates/climon2-monitor-tui/src/interface.rs shipped-real-clock 9
 crates/climon2-monitor-tui/src/interface/commands.rs shipped-real-clock 1
 crates/climon2-monitor-tui/src/lib.rs shipped-real-clock 1
 crates/climon2-monitor-tui/src/screen/frame.rs real-time 1
-crates/climon2-monitor-tui/src/screen/frame.rs real-time-helper 19
+crates/climon2-monitor-tui/src/screen/frame.rs real-time-helper 10
 crates/climon2-monitor-tui/src/screen/mod.rs real-time 1
 crates/climon2-monitor/src/attention.rs real-time 1
 crates/climon2-monitor/src/cadence.rs real-time 2
