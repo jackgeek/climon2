@@ -674,7 +674,7 @@ impl Monitor {
         let backlog = self.supervisor.backlog();
         [Parser::BYTES, backlog, reserved, self.snapshots.bytes()]
             .into_iter()
-            .fold(0, usize::saturating_add)
+            .sum()
     }
 
     /// Every terminal's cache as the pressure policy sees it.
