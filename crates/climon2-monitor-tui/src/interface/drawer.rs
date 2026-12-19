@@ -101,14 +101,15 @@ impl Interface {
         let on = place
             .area
             .contains(ratatui::layout::Position::new(column, row));
-        if on || self.device.drawer.is_dragging() {
-            let rows = self.monitor.rows();
-            let cols = self.host_cols();
-            let asked = self.device.drawer.mouse(mouse, &rows, place, cols);
-            self.drawer_asked(asked);
-            return true;
+        let taken = on || self.device.drawer.is_dragging();
+        if !taken {
+            return self.session_clicked(mouse);
         }
-        self.session_clicked(mouse)
+        let rows = self.monitor.rows();
+        let cols = self.host_cols();
+        let asked = self.device.drawer.mouse(mouse, &rows, place, cols);
+        self.drawer_asked(asked);
+        taken
     }
 
     /// A click on the session's area while the drawer has the focus gives
@@ -322,6 +323,22 @@ mod tests {
         interface.device.drawer.unfocus();
         assert!(!step(interface), "focused");
         assert!(step(interface), "closed");
+    }
+
+    /// DRW-09 (Monitor supplement, #857): `+` with the focus in the drawer
+    /// widens it and asks for the session's resize after the read.
+    #[test]
+    fn a_width_change_asks_for_a_resize() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.sessions_drawer();
+        interface.resize = false;
+        interface.drawer_key(&Routed::Key(crate::router::Key::Bytes(b"+".to_vec())));
+        assert!(interface.resize);
+        assert_eq!(saved(interface).small_width, Some(13));
     }
 
     fn report(code: u8, column: u16, row: u16, end: char) -> Vec<u8> {

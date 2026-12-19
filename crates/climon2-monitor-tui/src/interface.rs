@@ -801,6 +801,27 @@ mod tests {
         assert_eq!(fades(STILL), (0, 0));
     }
 
+    /// TST-01 (pure supplement, #859): a toast names a session's machine
+    /// only while it is remote, whose rows name it, never this machine.
+    #[test]
+    fn only_a_remote_rows_machine_is_named() {
+        use climon2_monitor::{LOCAL, PublicKey, SessionAt, SessionState, View};
+        let local = SessionAt::local("00000000-0000-4000-8000-000000000001".parse().unwrap());
+        let laptop = SessionAt::remote(PublicKey::from_bytes([1; 32]), local.id.clone());
+        let row = |id: &SessionAt, machine: Option<&str>| View {
+            id: id.clone(),
+            status: "Idle".to_owned(),
+            state: SessionState::Idle,
+            machine: machine.map(str::to_owned),
+            label: "vim".to_owned(),
+            since: std::time::SystemTime::UNIX_EPOCH,
+            annotations: Default::default(),
+        };
+        assert_eq!(super::remote(&row(&local, Some(LOCAL))), None);
+        assert_eq!(super::remote(&row(&local, None)), None);
+        assert_eq!(super::remote(&row(&laptop, Some("laptop"))), Some("laptop"));
+    }
+
     /// #861 (pure supplement): the palette's and the links dialog's borders
     /// take the selected session's colour, not another row's, and none
     /// while nothing is selected.
