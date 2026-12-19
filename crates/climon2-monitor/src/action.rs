@@ -60,7 +60,7 @@ pub enum Choice {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Drive {
     /// Takes control of the selected session while it shows the
-    /// non-controller placeholder.
+    /// take control screen.
     TakeControl,
     /// Application input for the current target, as opaque bytes. It is
     /// refused without control.

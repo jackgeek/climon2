@@ -710,11 +710,11 @@ fn takes_control(heard: &[HubRecord]) -> bool {
         .any(|request| matches!(request.arguments, client::Arguments::TakeControl(_)))
 }
 
-/// Whether the selected session shows the non-controller placeholder.
-fn shows_placeholder(monitor: &Monitor) -> bool {
+/// Whether the selected session shows the take control screen.
+fn shows_take_control_screen(monitor: &Monitor) -> bool {
     let rows = monitor.rows();
     let session = monitor.session(&rows);
-    session.is_some_and(|session| matches!(session.canvas, Canvas::Placeholder(_)))
+    session.is_some_and(|session| matches!(session.canvas, Canvas::TakeControlScreen(_)))
 }
 
 /// Whether the selected session is Disconnected, its history shown while
@@ -767,12 +767,12 @@ fn loss_06_control_held_at_the_drop_is_taken_back_after_the_reconnect() {
 }
 
 /// After the reconnect, recovery is passive: the selected session shows
-/// the placeholder, and nothing on the new link takes control.
+/// the take control screen, and nothing on the new link takes control.
 fn passive(monitor: &mut Monitor, again: &Served) {
     until(monitor, running);
     settle(monitor);
     assert!(!taking(monitor));
-    assert!(shows_placeholder(monitor));
+    assert!(shows_take_control_screen(monitor));
     assert!(!takes_control(&again.heard()), "{:?}", again.heard());
 }
 
@@ -799,7 +799,7 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
         data: client::Data::Revoked(revoked),
     };
     served.send(1, climon2_link::RelayStream::Event(event));
-    until(&mut monitor, shows_placeholder);
+    until(&mut monitor, shows_take_control_screen);
     served.drop_link();
     until(&mut monitor, redialled);
     let again = relay.serve(own);
@@ -867,7 +867,7 @@ fn loss_06_a_selection_change_leaves_recovery_passive() {
         settle(&mut monitor);
         assert!(!taking(&monitor), "{away_and_back}");
         assert!(!takes_control(&again.heard()), "{:?}", again.heard());
-        assert_eq!(shows_placeholder(&monitor), away_and_back);
+        assert_eq!(shows_take_control_screen(&monitor), away_and_back);
         assert_eq!(leave(&mut monitor), Verdict::Clean, "{away_and_back}");
     }
 }

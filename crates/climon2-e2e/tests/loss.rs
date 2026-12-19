@@ -988,9 +988,9 @@ fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
 /// redial a relay whose link it lost ([`kept`]): it never waits before.
 const REDIAL_WAITS: &str = "test hook: redial wait kept at ";
 
-/// The hub monitor's start of a non-controller placeholder: what a
+/// The hub monitor's start of a take control screen: what a
 /// selected session it does not control shows.
-const PLACEHOLDER: &str = "This session is ";
+const TAKE_CONTROL_SCREEN: &str = "This session is ";
 
 /// A hub monitor that waits 5 seconds before each redial, reading
 /// `clocks`' hub clock.
@@ -1079,7 +1079,7 @@ fn rows() -> [&'static [&'static str]; 3] {
 /// hub monitor takes control of Alpha again by itself, and not of Beta,
 /// which was not selected. Then the link drops again and a local client
 /// takes control of Alpha during the gap: after the reconnect the hub
-/// monitor shows the placeholder, and the local client keeps control.
+/// monitor shows the take control screen, and the local client keeps control.
 #[test]
 fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
     let clocks = Clocks::new();
@@ -1111,7 +1111,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
     settle();
     assert!(!controlled(&relay.package, &beta), "Beta was not selected");
     assert!(
-        !monitor.screen().contains(PLACEHOLDER),
+        !monitor.screen().contains(TAKE_CONTROL_SCREEN),
         "{}",
         monitor.screen()
     );
@@ -1132,10 +1132,10 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         },
     );
     let mut attach = attach.unwrap();
-    shows(&mut monitor, PLACEHOLDER);
+    shows(&mut monitor, TAKE_CONTROL_SCREEN);
     settle();
     assert!(
-        monitor.screen().contains(PLACEHOLDER),
+        monitor.screen().contains(TAKE_CONTROL_SCREEN),
         "{}",
         monitor.screen()
     );
@@ -1158,7 +1158,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
 /// Alpha from the hub monitor and holds it through the drop, then
 /// detaches during the gap, so nobody controls Alpha at the reconnect.
 /// The hub monitor, which was not its controller at the drop, shows the
-/// placeholder and takes nothing.
+/// take control screen and takes nothing.
 #[test]
 fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
     let clocks = Clocks::new();
@@ -1175,7 +1175,7 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
     command.args(["attach", &alpha]);
     let mut local = Terminal::spawn(command, 24, 80).unwrap();
     shows(&mut local, "SIZE 24 80");
-    shows(&mut monitor, PLACEHOLDER);
+    shows(&mut monitor, TAKE_CONTROL_SCREEN);
 
     gap(
         (&clocks, 0),
@@ -1187,10 +1187,10 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
             controlled_until(machine, &alpha, false);
         },
     );
-    shows(&mut monitor, PLACEHOLDER);
+    shows(&mut monitor, TAKE_CONTROL_SCREEN);
     settle();
     assert!(
-        monitor.screen().contains(PLACEHOLDER),
+        monitor.screen().contains(TAKE_CONTROL_SCREEN),
         "{}",
         monitor.screen()
     );

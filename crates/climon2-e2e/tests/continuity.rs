@@ -20,7 +20,7 @@ use support::{
 };
 
 const TAKE_CONTROL: &[u8] = b"t";
-const PLACEHOLDER: &str = "This session is being viewed elsewhere.";
+const TAKE_CONTROL_SCREEN: &str = "This session is being viewed elsewhere.";
 const NOTICE: &str = "[climon2: older session scrollback was discarded]";
 const ROWS: u16 = 30;
 const COLS: u16 = 160;
@@ -401,7 +401,7 @@ fn installed_alternate_screen_is_reattached_and_quitting_shows_normal_content() 
 }
 
 /// Section 6.1.3: an attach takes control and the previous client shows the
-/// placeholder; T takes control back; the non-controller's input is
+/// take control screen; T takes control back; the non-controller's input is
 /// discarded; the controller's size drives the session; a detach leaves the
 /// other client running; command exit reaches every attached client.
 #[test]
@@ -414,14 +414,14 @@ fn installed_clients_share_a_session_with_exactly_one_controller() {
     let id = session_id(&package);
     let mut b = climon2(&package, &["attach", &id], 40, 100);
     prompt(&mut b);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT).unwrap();
     a.wait_for_text("Press T to take control", TIMEOUT).unwrap();
     prove_readiness(&mut b, "b");
     b.send("stty size\n").unwrap();
     b.wait_for_text("40 100", TIMEOUT).unwrap();
 
     a.send(TAKE_CONTROL).unwrap();
-    b.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    b.wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT).unwrap();
     a.wait_for_text("40 100", TIMEOUT).unwrap();
     prove_readiness(&mut a, "a");
     b.send("echo B-STALE\n").unwrap();
@@ -436,7 +436,7 @@ fn installed_clients_share_a_session_with_exactly_one_controller() {
     a.wait_for_text("A-CONTINUES-2", TIMEOUT).unwrap();
     let mut c = climon2(&package, &["attach", &id], ROWS, COLS);
     prompt(&mut c);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT).unwrap();
     prove_readiness(&mut c, "c");
     c.send("exit 5\n").unwrap();
     assert_eq!(c.wait_exit(TIMEOUT).unwrap(), 5);
@@ -574,7 +574,7 @@ fn installed_config_rebinds_the_client_keys() {
     let id = session_id(&package);
     let mut b = climon2(&package, &["attach", &id], ROWS, COLS);
     prompt(&mut b);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT).unwrap();
     prove_readiness(&mut b, "b");
     a.send(TAKE_CONTROL).unwrap();
     b.send("echo B-CONTROLS-$((1+1))\n").unwrap();
@@ -584,7 +584,7 @@ fn installed_config_rebinds_the_client_keys() {
         "{}",
         a.screen()
     );
-    assert!(a.screen().contains(PLACEHOLDER));
+    assert!(a.screen().contains(TAKE_CONTROL_SCREEN));
     b.wait_for_input_ready(TIMEOUT).unwrap();
     b.send(DETACH).unwrap();
     b.send("\x15echo LITERAL-$((2+2))\n").unwrap();
@@ -907,7 +907,9 @@ fn installed_client_releases_the_host_on_every_ending() {
     let id = session_id(&package);
     let mut controller = climon2(&package, &["attach", &id], ROWS, COLS);
     ready(&mut controller);
-    observer.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    observer
+        .wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT)
+        .unwrap();
     observer.send(DETACH).unwrap();
     assert_released(&package, &mut observer, 0);
     drop(observer);
@@ -960,7 +962,7 @@ fn attach_recorder(package: &Package, id: &str) -> Terminal {
 fn wait_controlling(terminal: &mut Terminal) {
     terminal
         .wait_for_screen(TIMEOUT, |screen| {
-            screen.contains("REC-READY") && !screen.contains(PLACEHOLDER)
+            screen.contains("REC-READY") && !screen.contains(TAKE_CONTROL_SCREEN)
         })
         .unwrap();
     terminal.wait_for_input_ready(TIMEOUT).unwrap();
@@ -998,7 +1000,7 @@ fn installed_interrupted_paste_is_closed_once_without_stale_payload() {
     a.send(PASTE_START).unwrap();
     wait_contents(&rec, |bytes| bytes.ends_with(b"first"));
     let mut b = attach_recorder(&package, &id);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT).unwrap();
     a.send(format!("{PASTE_REST}A-STALE")).unwrap();
     acknowledge(&mut b, &rec, "b");
     b.send("B-AFTER").unwrap();
@@ -1011,7 +1013,7 @@ fn installed_interrupted_paste_is_closed_once_without_stale_payload() {
         json!({"lifecycle": "attached", "attachments": 2, "controlled": true}),
         "the remaining payload took no client action"
     );
-    assert!(a.screen().contains(PLACEHOLDER));
+    assert!(a.screen().contains(TAKE_CONTROL_SCREEN));
     kill_session(&package, &id);
     assert_eq!(a.wait_exit(TIMEOUT).unwrap(), 129);
     assert_eq!(b.wait_exit(TIMEOUT).unwrap(), 129);
@@ -1046,7 +1048,7 @@ fn installed_interrupted_paste_is_closed_once_without_stale_payload() {
     a.send(PASTE_START).unwrap();
     wait_contents(&rec, |bytes| bytes.ends_with(b"first"));
     let mut b = attach_recorder(&package, &id);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT).unwrap();
     acknowledge(&mut b, &rec, "b");
     detach(&mut b, &id);
     drop(b);
@@ -1240,12 +1242,12 @@ fn ordinary_attach_sends_no_host_query_on_a_kitty_or_a_legacy_host() {
     let id = session_id(&package);
     let mut b = climon2(&package, &["attach", &id], ROWS, COLS);
     prompt(&mut b);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT).unwrap();
     a.send(TAKE_CONTROL).unwrap();
-    b.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    b.wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT).unwrap();
     prove_readiness(&mut a, "a");
     b.send(TAKE_CONTROL).unwrap();
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(TAKE_CONTROL_SCREEN, TIMEOUT).unwrap();
     prove_readiness(&mut b, "b");
     for (name, terminal) in [("kitty", &a), ("legacy", &b)] {
         assert_eq!(terminal.host_requests(), Vec::<String>::new(), "{name}");

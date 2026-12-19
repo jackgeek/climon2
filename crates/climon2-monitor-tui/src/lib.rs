@@ -426,7 +426,7 @@ const _: fn(&library::Action) = |action| match action {
     | library::Action::Choose(Choice::Delete(_))
     // The copy command (#476).
     | library::Action::Choose(Choice::Copy)
-    // The take-control key on the non-controller placeholder.
+    // The take-control key on the take control screen.
     | library::Action::Drive(Drive::TakeControl)
     // Keys typed while the selected session takes input.
     | library::Action::Drive(Drive::Input(_))

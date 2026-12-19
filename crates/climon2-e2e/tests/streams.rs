@@ -244,7 +244,7 @@ fn client_library(package: &Package) -> PathBuf {
 /// STR-06 at the Pair and Fault layers (U14, and the standing requirement
 /// of #198): while the hub monitor controls a remote session, `c2 attach`
 /// and a local monitor on the relay's machine each take it; the hub
-/// monitor shows the placeholder, and a local client that loses control to
+/// monitor shows the take control screen, and a local client that loses control to
 /// the hub monitor sees the ordinary viewed-elsewhere screen, naming no
 /// remote controller. With the on-path proxy silently carrying nothing,
 /// the link not yet declared lost, a local client still takes it at once.

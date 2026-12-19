@@ -10,7 +10,7 @@ use climon2_core::protocol::TerminalSize;
 use climon2_monitor::SessionAt;
 use climon2_monitor::command::{Command, ConsumerCommand, KeyMode, Keymap, LibraryCommand};
 use climon2_monitor::view::{self as vt, Content, CursorShape, Modes, MouseReporting, Underline};
-pub(crate) use climon2_monitor::{Canvas, Placeholder, Session};
+pub(crate) use climon2_monitor::{Canvas, Session, TakeControlScreen};
 use climon2_monitor::{GONE, Recovery, View, toast::Toasts, truncate};
 use ratatui::{
     buffer::{Buffer, CellDiffOption},
@@ -60,10 +60,10 @@ const UNSELECTED: &str = "No session selected.";
 /// starting (#266).
 const LATE_INCOMPLETE: &str = "Discovery incomplete: some sessions are still starting";
 const TOO_SMALL: &str = "Terminal too small";
-/// The non-controller placeholder once another client took control, as
+/// The take control screen once another client took control, as
 /// the client executable words it.
 const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
-/// The non-controller placeholder while no other client is known to have
+/// The take control screen while no other client is known to have
 /// taken control: a session selected without acquiring it (#400).
 const NOT_CONTROLLED: &str = "This session is not controlled here.";
 /// A selected session with no terminal content to show (spec #73,
@@ -96,11 +96,11 @@ const UNDERLINES: [(Underline, u8); 4] = [
     (Underline::Dashed, 5),
 ];
 
-/// What the non-controller placeholder says of who controls the session.
-fn says(placeholder: Placeholder) -> &'static str {
-    match placeholder {
-        Placeholder::TakenOver => VIEWED_ELSEWHERE,
-        Placeholder::NotControlled => NOT_CONTROLLED,
+/// What the take control screen says of who controls the session.
+fn says(screen: TakeControlScreen) -> &'static str {
+    match screen {
+        TakeControlScreen::TakenOver => VIEWED_ELSEWHERE,
+        TakeControlScreen::NotControlled => NOT_CONTROLLED,
     }
 }
 
@@ -210,7 +210,7 @@ pub(crate) struct Screen {
     /// The command palette's hint, in Direct and in Prefixed mode, unless
     /// key hints are off.
     palette_hint: Option<[String; 2]>,
-    /// The placeholder's takeover hint, while a take-control key is bound
+    /// The take control screen's takeover hint, while a take-control key is bound
     /// and key hints are on.
     takeover: Option<String>,
     size: TerminalSize,
@@ -287,7 +287,7 @@ struct Coherent {
 impl Screen {
     /// The empty state names the exit command's key in its key hint, the
     /// status drawer the command palette's, spelled for the key mode, and
-    /// the placeholder the take-control key, as `keymap` gives them, unless
+    /// the take control screen the take-control key, as `keymap` gives them, unless
     /// `hints` is off or the command has no key.
     pub(crate) fn new(size: TerminalSize, keymap: &Keymap, hints: bool) -> Self {
         let mut screen = Self {

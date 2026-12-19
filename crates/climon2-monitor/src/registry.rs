@@ -676,7 +676,7 @@ impl Row {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Kind {
     /// Connected and not known to be final: selected and acquired, and the
-    /// non-controller placeholder while the monitor does not control it.
+    /// take control screen while the monitor does not control it.
     Connected,
     /// Starting, or Unavailable with no connected client: selected
     /// but never acquired, with no terminal content to show.

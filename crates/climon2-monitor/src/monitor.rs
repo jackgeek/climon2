@@ -24,7 +24,7 @@ use crate::{
     relayed::Relays,
     relays::{Paired, RelayView},
     remote::{Dialling, Heard, LinkClock, LinkState, Links, Remote, Standing},
-    session::{Session, control, placeholder, retained, selected, shown},
+    session::{Session, control, retained, selected, shown, take_control_screen},
     shutdown::{self, Verdict},
     subject::Subject,
     supervisor::{self, Context, Supervisor},
@@ -610,13 +610,13 @@ impl Monitor {
     }
 
     /// Taking control acquires the selected session while it shows the
-    /// non-controller placeholder; the monitor never takes control back by
+    /// take control screen; the monitor never takes control back by
     /// itself.
     fn take_control(&mut self, consumer: &dyn Consumer) {
         let revoked = self.selected.clone().filter(|id| {
             self.registry
                 .kind(id)
-                .is_some_and(|kind| placeholder(kind, self.control(id)))
+                .is_some_and(|kind| take_control_screen(kind, self.control(id)))
         });
         if let Some(id) = revoked {
             self.acquire(&id, consumer);

@@ -232,7 +232,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     let prefixed = entry("Prefixed keys mode", "Ctrl+5 then 2");
     palette_shows(&mut terminal, "", &[&palette, &direct, &prefixed]);
     terminal.send("take").unwrap();
-    let take = entry("Take control", "You already have control");
+    let take = entry("Take control", "Only on the take control screen");
     palette_shows(&mut terminal, "take", &[&take]);
     terminal.send("\r\x7f\x7f\x7f\x7f").unwrap();
     palette_shows(&mut terminal, "", &[&palette]);

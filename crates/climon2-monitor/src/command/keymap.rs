@@ -139,7 +139,7 @@ impl Keymap {
     }
 
     /// The command whose key `key` is inside the element `scope` names,
-    /// without the prefix: the take-control key on the placeholder, an
+    /// without the prefix: the take-control key on the take control screen, an
     /// annotations editor's or a links dialog's own command.
     pub fn local(&self, scope: Scope, key: Key) -> Option<Command> {
         self.bound(scope, key)
@@ -243,6 +243,6 @@ fn modal(scope: Scope) -> Option<Modal> {
     match scope {
         Scope::AnnotationsEditor => Some(Modal::AnnotationsEditor),
         Scope::LinksDialog => Some(Modal::LinksDialog),
-        Scope::Everywhere | Scope::Placeholder => None,
+        Scope::Everywhere | Scope::TakeControlScreen => None,
     }
 }
