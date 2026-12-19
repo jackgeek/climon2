@@ -109,13 +109,13 @@ crates/climon2-daemon/tests/lifecycle.rs real-time 46
 crates/climon2-daemon/tests/lifecycle.rs real-time-helper 39
 crates/climon2-daemon/tests/revision1/ending.rs real-time 10
 crates/climon2-daemon/tests/revision1/ending.rs real-time-helper 4
-crates/climon2-daemon/tests/revision1/limits.rs real-time 5
+crates/climon2-daemon/tests/revision1/limits.rs real-time 2
 crates/climon2-daemon/tests/revision1/limits.rs real-time-helper 6
 crates/climon2-daemon/tests/revision1/passive.rs real-time 2
 crates/climon2-daemon/tests/revision1/startup.rs real-time 2
 crates/climon2-daemon/tests/revision1/succession.rs real-time 6
 crates/climon2-daemon/tests/revision1/succession.rs real-time-helper 9
-crates/climon2-daemon/tests/revision1/terminal.rs real-time 6
+crates/climon2-daemon/tests/revision1/terminal.rs real-time 5
 crates/climon2-daemon/tests/revision1/terminal.rs real-time-helper 3
 crates/climon2-daemon/tests/revision1/termination.rs real-time 17
 crates/climon2-daemon/tests/revision1/termination.rs real-time-helper 6
