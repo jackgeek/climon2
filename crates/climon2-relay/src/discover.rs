@@ -205,15 +205,14 @@ mod tests {
         assert_eq!(scan.pass_time.as_millis(), 700);
     }
 
-    /// Waits until `discovery` has heard `count` things, at most 10 s.
+    /// Waits until `discovery` has heard `count` things.
     fn hear(discovery: &Discovery, count: usize) -> Vec<Heard> {
-        let deadline = Instant::now() + Duration::from_secs(10);
         let mut heard = Vec::new();
-        while heard.len() < count {
-            assert!(Instant::now() < deadline, "heard only {heard:?}");
+        let what = format!("discovery to hear {count} things");
+        wait_for(&what, || {
             heard.extend(discovery.heard());
-            thread::sleep(Duration::from_millis(10));
-        }
+            (heard.len() >= count).then_some(())
+        });
         heard
     }
 

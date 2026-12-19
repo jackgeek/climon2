@@ -336,6 +336,7 @@ mod tests {
     use crate::authority::{Linked, Sessions, State};
     use climon2_core::pairing::PublicKey as StoredKey;
     use climon2_link::{Introduction, Invitations};
+    use climon2_test_term::give_up::wait_for;
     use std::{cell::RefCell, net::Ipv4Addr};
 
     /// Links that record what was asked of them, linked or listening.
@@ -545,12 +546,10 @@ mod tests {
         assert_eq!(relay.due(), None);
         std::fs::write(home.current(), "1.1.0\n").unwrap();
         assert_eq!(pressed(Some(Key::Pair), &mut relay), None);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while relay.view().upgrade.is_none() {
+        let waiting = wait_for("the relay to notice the new version", || {
             assert_eq!(relay.due(), None, "a live invitation holds the restart");
-            assert!(std::time::Instant::now() < deadline, "never noticed");
-        }
-        let waiting = relay.view().upgrade.unwrap();
+            relay.view().upgrade
+        });
         assert_eq!((waiting.into.as_str(), waiting.waiting), ("1.1.0", true));
 
         let introduction = Introduction::new([7; 32], "buildbox").unwrap();
