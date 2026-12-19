@@ -103,23 +103,25 @@ fn capitalised(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// A layers cell: `Web`, `Contract, Web`, `Page, all`. `all` follows
-/// `Page` alone, once.
+/// `Page` alone, last, once.
 fn layers(id: &str, cell: &str) -> Result<(BTreeSet<Layer>, bool), String> {
+    let (cell, all_browsers) = all_browsers(cell);
     let mut layers = BTreeSet::new();
-    let mut all_browsers = false;
-    let mut last = None;
     for name in cell.split(',').map(str::trim) {
-        if name == "all" && last == Some(Layer::Page) && !all_browsers {
-            all_browsers = true;
-            continue;
-        }
         let layer = Layer::parse(name).ok_or_else(|| format!("{id}: unknown layer {name:?}"))?;
         if !layers.insert(layer) {
             return Err(format!("{id}: layer {name} is named twice"));
         }
-        last = Some(layer);
     }
     Ok((layers, all_browsers))
+}
+
+/// A layers cell without its closing `all`, and whether `Page` had one.
+fn all_browsers(cell: &str) -> (&str, bool) {
+    match cell.strip_suffix(", all") {
+        Some(rest) if rest.ends_with("Page") => (rest, true),
+        _ => (cell, false),
+    }
 }
 
 /// The scenario of a row whose first cell was meant as an ID.
@@ -157,25 +159,40 @@ fn rows(document: &str) -> Result<Vec<Scenario>, String> {
 /// order. A malformed row, an ID listed twice or a Windows form with no
 /// scenario of its own is an error naming the document.
 fn scenarios(documents: &[(&str, &str)]) -> Result<Vec<Scenario>, String> {
-    let mut scenarios: Vec<Scenario> = Vec::new();
+    let mut scenarios = Vec::new();
     for (path, document) in documents {
-        for scenario in rows(document).map_err(|error| format!("{path}: {error}"))? {
-            if scenarios.iter().any(|seen| seen.id == scenario.id) {
-                return Err(format!("{path}: scenario {} is listed twice", scenario.id));
-            }
-            scenarios.push(scenario);
-        }
+        let rows = rows(document).map_err(|error| format!("{path}: {error}"))?;
+        add(path, rows, &mut scenarios)?;
     }
+    windows_forms(&scenarios)?;
+    Ok(scenarios)
+}
+
+/// Appends `rows`, read from `path`, to `scenarios`: an ID already there is
+/// an error.
+fn add(path: &str, rows: Vec<Scenario>, scenarios: &mut Vec<Scenario>) -> Result<(), String> {
+    for row in rows {
+        if scenarios.iter().any(|seen| seen.id == row.id) {
+            return Err(format!("{path}: scenario {} is listed twice", row.id));
+        }
+        scenarios.push(row);
+    }
+    Ok(())
+}
+
+/// An error naming the first Windows form whose scenario is not listed.
+fn windows_forms(scenarios: &[Scenario]) -> Result<(), String> {
     let ids: BTreeSet<&str> = scenarios
         .iter()
         .map(|scenario| scenario.id.as_str())
         .collect();
-    match ids.iter().find(|id| {
+    let orphan = ids.iter().find(|id| {
         id.strip_suffix("-W")
             .is_some_and(|base| !ids.contains(base))
-    }) {
+    });
+    match orphan {
         Some(form) => Err(format!("{form} is a Windows form of no scenario")),
-        None => Ok(scenarios),
+        None => Ok(()),
     }
 }
 
@@ -226,24 +243,27 @@ fn goal_rows(criteria: &str) -> Vec<GoalRow<'_>> {
         .collect()
 }
 
-/// What is wrong with one goal's row, given every scenario by ID.
-fn row_problems(row: &GoalRow<'_>, scenarios: &BTreeMap<&str, &Scenario>) -> Vec<String> {
-    let goal = row.id;
-    let mut problems = Vec::new();
-    let browser_only = match row.browser_only {
-        "" => false,
-        "Yes" => true,
-        other => {
-            problems.push(format!(
-                "{goal}: Browser only says {other:?}, not Yes or nothing"
-            ));
-            false
-        }
-    };
-    if row.scenarios.is_empty() {
-        problems.push(format!("{goal} has no scenario"));
+/// Whether a goal's row marks it as shown in a browser only.
+fn browser_only(row: &GoalRow<'_>) -> Result<bool, String> {
+    match row.browser_only {
+        "" => Ok(false),
+        "Yes" => Ok(true),
+        other => Err(format!(
+            "{}: Browser only says {other:?}, not Yes or nothing",
+            row.id
+        )),
     }
+}
+
+/// The scenarios a goal's row names, and a problem for each word meant as
+/// an ID that names none.
+fn named<'s>(
+    row: &GoalRow<'_>,
+    scenarios: &BTreeMap<&str, &'s Scenario>,
+) -> (Vec<&'s Scenario>, Vec<String>) {
+    let goal = row.id;
     let mut named = Vec::new();
+    let mut problems = Vec::new();
     for id in &row.scenarios {
         match scenarios.get(id) {
             Some(scenario) => named.push(*scenario),
@@ -253,22 +273,59 @@ fn row_problems(row: &GoalRow<'_>, scenarios: &BTreeMap<&str, &Scenario>) -> Vec
             None => problems.push(format!("{goal} names {id}, which is not a scenario ID")),
         }
     }
+    (named, problems)
+}
+
+/// The goal's problem if its scenarios miss the layer it needs: Web, or
+/// Page for a goal shown in a browser only.
+fn coverage(goal: &str, browser_only: bool, named: &[&Scenario]) -> Option<String> {
     let at = |layer| {
         named
             .iter()
             .any(|scenario| scenario.layers.contains(&layer))
     };
-    if !browser_only && !at(Layer::Web) {
-        problems.push(format!(
+    match (browser_only, at(Layer::Web), at(Layer::Page)) {
+        (false, false, _) => Some(format!(
             "{goal} has no scenario at the Web layer and is not marked browser only"
-        ));
-    }
-    if browser_only && !at(Layer::Page) {
-        problems.push(format!(
+        )),
+        (true, _, false) => Some(format!(
             "{goal} is marked browser only and has no scenario at the Page layer"
-        ));
+        )),
+        _ => None,
     }
+}
+
+/// What is wrong with one goal's row, given every scenario by ID.
+fn row_problems(row: &GoalRow<'_>, scenarios: &BTreeMap<&str, &Scenario>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let browser_only = browser_only(row).unwrap_or_else(|problem| {
+        problems.push(problem);
+        false
+    });
+    if row.scenarios.is_empty() {
+        problems.push(format!("{} has no scenario", row.id));
+    }
+    let (named, unknown) = named(row, scenarios);
+    problems.extend(unknown);
+    problems.extend(coverage(row.id, browser_only, &named));
     problems
+}
+
+/// The problem with how many rows the table gives the goal `id` named
+/// `name`, and with the name they give it: none if one row names it so.
+fn rows_of(id: &str, name: &str, rows: &[GoalRow<'_>]) -> Option<String> {
+    let listed: Vec<&GoalRow<'_>> = rows.iter().filter(|row| row.id == id).collect();
+    match listed[..] {
+        [] => Some(format!(
+            "{id} {name} has no row in the security goals table"
+        )),
+        [row] if row.name != name => Some(format!(
+            "{id} is {name:?} in the threat model and {:?} in the table",
+            row.name
+        )),
+        [_] => None,
+        _ => Some(format!("{id} has {} rows in the table", listed.len())),
+    }
 }
 
 /// Everything wrong with the security goals table of `criteria` against
@@ -282,21 +339,10 @@ fn goal_problems(threat_model: &str, criteria: &str, scenarios: &[Scenario]) -> 
         .collect();
     let goals = defined_goals(threat_model);
     let rows = goal_rows(criteria);
-    let mut problems = Vec::new();
-    for (id, name) in &goals {
-        let listed: Vec<&GoalRow<'_>> = rows.iter().filter(|row| row.id == id).collect();
-        match listed[..] {
-            [] => problems.push(format!(
-                "{id} {name} has no row in the security goals table"
-            )),
-            [row] if row.name != name => problems.push(format!(
-                "{id} is {name:?} in the threat model and {:?} in the table",
-                row.name
-            )),
-            [_] => {}
-            _ => problems.push(format!("{id} has {} rows in the table", listed.len())),
-        }
-    }
+    let mut problems: Vec<String> = goals
+        .iter()
+        .filter_map(|(id, name)| rows_of(id, name, &rows))
+        .collect();
     for row in &rows {
         if !goals.iter().any(|(id, _)| id == row.id) {
             problems.push(format!("{} is not a goal of the threat model", row.id));
@@ -321,8 +367,8 @@ struct Claim {
 /// web monitor family before its first colon: `WREQ-01 Web: …` or
 /// `WREQ-02 and WREQ-03 Contract, Web: …`. Every ID before the colon
 /// takes every layer named there, and is a supplement if the word
-/// `supplement` is there: `WKEY-03 (Library supplement, #1320): …`. The tests are the backticked test names
-/// of the row's other cells. None if the row names no such scenario.
+/// `supplement` is there: `WKEY-03 (Library supplement, #1320): …`. The
+/// tests are the backticked test names of the row's other cells. None if the row names no such scenario.
 fn row_claims(row: &[&str], families: &BTreeSet<&str>) -> Option<Vec<Claim>> {
     let (first, rest) = row.split_first()?;
     let head = first.split(':').next().unwrap_or_default();
@@ -350,6 +396,43 @@ fn row_claims(row: &[&str], families: &BTreeSet<&str>) -> Option<Vec<Claim>> {
     )
 }
 
+/// What is wrong with the scenario a claim names: none listed, or layers
+/// it does not require.
+fn scenario_problems(claim: &Claim, scenarios: &BTreeMap<&str, &Scenario>) -> Vec<String> {
+    let id = &claim.id;
+    match scenarios.get(id.as_str()) {
+        None => vec![format!("claims {id}, which no acceptance document lists")],
+        Some(scenario) => claim
+            .layers
+            .difference(&scenario.layers)
+            .map(|layer| {
+                format!(
+                    "claims {id} at {}, a layer it does not require",
+                    layer.name()
+                )
+            })
+            .collect(),
+    }
+}
+
+/// What is wrong with a claim's tests: none, or one whose path ends in a
+/// name not in `defined`.
+fn test_problems(claim: &Claim, defined: &BTreeSet<String>) -> Vec<String> {
+    let id = &claim.id;
+    if claim.tests.is_empty() {
+        return vec![format!("claims {id} with no test")];
+    }
+    claim
+        .tests
+        .iter()
+        .filter(|test| {
+            let path = test.trim_end_matches("::*");
+            !defined.contains(path.rsplit("::").next().unwrap_or(path))
+        })
+        .map(|test| format!("claims {id} with `{test}`, which no crate defines"))
+        .collect()
+}
+
 /// What is wrong with one claim, given every scenario by ID and every name
 /// a test path can end in.
 fn claim_problems(
@@ -357,33 +440,11 @@ fn claim_problems(
     scenarios: &BTreeMap<&str, &Scenario>,
     defined: &BTreeSet<String>,
 ) -> Vec<String> {
-    let id = &claim.id;
-    let mut problems = Vec::new();
-    match scenarios.get(id.as_str()) {
-        None => problems.push(format!("claims {id}, which no acceptance document lists")),
-        Some(scenario) => problems.extend(claim.layers.difference(&scenario.layers).map(|layer| {
-            format!(
-                "claims {id} at {}, a layer it does not require",
-                layer.name()
-            )
-        })),
-    }
+    let mut problems = scenario_problems(claim, scenarios);
     if claim.layers.is_empty() && !claim.supplement {
-        problems.push(format!("claims {id} at no layer"));
+        problems.push(format!("claims {} at no layer", claim.id));
     }
-    if claim.tests.is_empty() {
-        problems.push(format!("claims {id} with no test"));
-    }
-    for test in &claim.tests {
-        let last = test
-            .trim_end_matches("::*")
-            .rsplit("::")
-            .next()
-            .unwrap_or(test);
-        if !defined.contains(last) {
-            problems.push(format!("claims {id} with `{test}`, which no crate defines"));
-        }
-    }
+    problems.extend(test_problems(claim, defined));
     problems
 }
 
@@ -703,8 +764,11 @@ See [THR-01](#thr-01).
             ["THR-01 names WREV-1, which is not a scenario ID"]
         );
         assert_eq!(
-            with("| THR-01 Revocation | WREV-01 | No |\n"),
-            ["THR-01: Browser only says \"No\", not Yes or nothing"]
+            with("| THR-01 Revocation | WACC-01 | No |\n"),
+            [
+                "THR-01: Browser only says \"No\", not Yes or nothing",
+                "THR-01 has no scenario at the Web layer and is not marked browser only"
+            ]
         );
         assert_eq!(
             with("| THR-01 Revocations | WREV-01 | |\n"),
