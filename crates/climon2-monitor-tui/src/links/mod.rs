@@ -535,10 +535,10 @@ mod tests {
         assert_eq!(
             inside(&lines),
             [
-                "NAME             STATE         VERSION         ADDRESS           LAST LINKED",
-                "buildbox         Linked        0.4.2           10.0.0.1:7222     2026-11-28",
-                "yak              Link lost     0.4.2           10.0.0.2:7222     2026-11-28",
-                "pi               Pair again    -               10.0.0.3:7222     2026-11-28",
+                "NAME            STATE           VERSION         ADDRESS          LAST LINKED",
+                "buildbox        Linked          0.4.2           10.0.0.1:7222    2026-11-28",
+                "yak              Link lost      0.4.2           10.0.0.2:7222    2026-11-28",
+                "pi               Pair again     -               10.0.0.3:7222    2026-11-28",
                 &separator(76),
                 &format!("Fingerprint {print} · paired 2026-11-27"),
                 &separator(76),
@@ -633,9 +633,10 @@ mod tests {
         assert_eq!(buffer[(10, 11)].bg, Color::Reset, "as tall as its content");
     }
 
-    /// STA-09 and LNK-02 (pure supplement, #848): the STATE column draws
-    /// each state but `Linked` in its state's colour and style, and only
-    /// its own cells, on the highlighted row too.
+    /// STA-09 and LNK-02 (pure supplement, #848, #1473): the STATE column
+    /// draws each state but `Linked` in its state's colour and style,
+    /// padded one space each side, and only its own cells, on the
+    /// highlighted row too.
     #[test]
     fn sta_09_the_state_column_takes_each_states_style() {
         let mut dialog = opened();
@@ -655,19 +656,14 @@ mod tests {
         };
         let reversed = Modifier::REVERSED;
         let plain = Modifier::empty();
-        let gray = (Color::DarkGray, plain);
+        let white = (Color::Gray, plain);
         let red = (Color::Red, plain);
-        let mut wanted = vec![(Color::Reset, plain)];
-        wanted.extend([gray; 10]);
-        wanted.push((Color::Reset, plain));
-        assert_eq!(state(&dialog, "pi ", "Pair again"), wanted);
+        // The label and the space each side of it.
+        assert_eq!(state(&dialog, "pi ", "Pair again"), vec![white; 12]);
         let wanted = vec![(Color::Reset, reversed); 8];
         assert_eq!(state(&dialog, "buildbox", "Linked"), wanted, "Linked");
         dialog.input(&DOWN, &listed);
-        let mut wanted = vec![(Color::Reset, reversed)];
-        wanted.extend([red; 9]);
-        wanted.push((Color::Reset, reversed));
-        assert_eq!(state(&dialog, "yak", "Link lost"), wanted);
+        assert_eq!(state(&dialog, "yak", "Link lost"), vec![red; 11]);
     }
 
     /// LNK-03 (pure supplement): the relay a relay command acts on is the

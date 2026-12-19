@@ -74,7 +74,7 @@ fn opened(header: Option<&str>, styled: &mut bool) -> Vec<String> {
 }
 
 const STYLE: &str =
-    "# A style is { color, bold, inverted, italic }. A member left out keeps its default.";
+    "# A style is { color, bold, inverted, italic, fill }. A member left out keeps its default.";
 
 fn setting_lines(setting: &Setting, key: &str, found: &Found) -> Vec<String> {
     match setting.default {
@@ -253,9 +253,15 @@ pub(super) fn written(default: Default) -> String {
             bold,
             inverted,
             italic,
+            fill,
         } => inline(
             color,
-            [("bold", bold), ("inverted", inverted), ("italic", italic)],
+            [
+                ("bold", bold),
+                ("inverted", inverted),
+                ("italic", italic),
+                ("fill", fill),
+            ],
         ),
         Default::Border { color } => inline(color, []),
         plain => toml::Value::try_from(plain)

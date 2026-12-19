@@ -3434,14 +3434,17 @@ fn top_says(top: &str, said: &str) -> bool {
         return top.starts_with(said);
     };
     // The label, the status, control and key mode slots and their gaps.
-    let at = label.chars().count() + 3 + 18 + 3 + 15 + 3 + 8 + 3;
-    let rest: String = top.chars().skip(at).collect();
-    let rest = rest.trim_end();
-    let rest = rest.strip_suffix(SESSIONS_HINT).unwrap_or(rest).trim_end();
+    // The status slot is 18 cells, or its padded label's width when wider
+    // (#1473), as `Awaiting resources` is.
     let error = error.trim_end();
-    top.starts_with(&format!("{label}   "))
-        && !rest.is_empty()
-        && (error.starts_with(rest) || rest.starts_with(error))
+    let ends = |status: usize| {
+        let at = label.chars().count() + 3 + status + 3 + 15 + 3 + 8 + 3;
+        let rest: String = top.chars().skip(at).collect();
+        let rest = rest.trim_end();
+        let rest = rest.strip_suffix(SESSIONS_HINT).unwrap_or(rest).trim_end();
+        !rest.is_empty() && (error.starts_with(rest) || rest.starts_with(error))
+    };
+    top.starts_with(&format!("{label}   ")) && (18..=22).any(ends)
 }
 
 /// The top row of `label`'s session, selected and controlled by the
@@ -5251,7 +5254,7 @@ fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     whole_frame_shows(&terminal, "the failed acquisition", |screen| {
         let top = screen.lines().next().unwrap_or_default();
         top_says(top, TIMED_OUT)
-            && top.contains(&format!("   {:<18}   {:<15}   ", "Disconnected", ""))
+            && top.contains(&format!("   {:<18}   {:<15}   ", " Disconnected ", ""))
     });
     terminal.send("k").unwrap();
     kill(Pid::from_raw(daemon), Signal::SIGCONT).unwrap();
@@ -9203,7 +9206,7 @@ fn stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_respo
             let failed = large
                 .texts()
                 .iter()
-                .filter(|row| row.starts_with("Unavailable fake"))
+                .filter(|row| row.starts_with("Unavailable  fake"))
                 .count();
             failed == ids.len()
         })
@@ -9614,12 +9617,11 @@ const REMOVE_FOCUSED: &str = "[ Remove ]";
 
 /// The Delete confirmation's four lines inside its border for `label`,
 /// `status` and `offer`, as `label` and `status` would show if they were
-/// the widest (#117). An inverted status has a space each side (#848).
+/// the widest (#117). Every status has a space each side (#848, #1473).
 fn confirmation(label: &str, status: &str, offer: &str) -> [String; 4] {
     let buttons = format!("[ Cancel ]  [ {offer} ]");
-    let inverted = ["Needs attention", "Acknowledged", "Running", "Idle"].contains(&status);
     let padded = format!(" {status} ");
-    let status = if inverted { padded.as_str() } else { status };
+    let status = padded.as_str();
     let width = [label, status, &buttons]
         .iter()
         .map(|line| line.chars().count())
@@ -10035,7 +10037,7 @@ fn a_lost_kill_is_never_sent_again_and_removal_waits_for_the_outcome_and_cleanup
     listed_with(&terminal, "Terminating", "Lost");
     fs::write(home.join("leave"), b"").unwrap();
     whole_frame_shows(&terminal, "Lost removed", |screen| {
-        !screen.contains("Lost") && screen.contains("Unavailable Next")
+        !screen.contains("Lost") && screen.contains("Unavailable  Next")
     });
     terminal.send(ESCAPE).unwrap();
     shows(&mut terminal, &not_controlled_screen("Next", "Unavailable"));
@@ -10122,7 +10124,7 @@ fn a_session_ending_while_asked_is_only_removed_after_its_cleanup() {
     listed_with(&terminal, "Removing", "Ending");
     fs::write(home.join("leave"), b"").unwrap();
     whole_frame_shows(&terminal, "Ending removed", |screen| {
-        !screen.contains("Ending") && screen.contains("Unavailable Stay")
+        !screen.contains("Ending") && screen.contains("Unavailable  Stay")
     });
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);

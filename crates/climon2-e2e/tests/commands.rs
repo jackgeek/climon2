@@ -152,7 +152,17 @@ fn close(monitor: &mut Terminal, title: &str) {
 /// and one too long for its column cut with `…` as the dialog cuts it
 /// (LNK-02): a host name may be longer than the NAME column (#1038).
 fn table_row(cells: &[&str]) -> String {
-    let widths = [20, 12, 14, 59, 11];
+    // Every state but `Linked` is a status label, padded one space each
+    // side (#1473).
+    let shown = |cells: &[&str]| -> Vec<String> {
+        let state = |(at, cell): (usize, &&str)| match (at, *cell) {
+            (1, state) if state != "Linked" => format!(" {state} "),
+            (_, cell) => cell.to_owned(),
+        };
+        cells.iter().enumerate().map(state).collect()
+    };
+    // STATE holds `Disconnected` and a space each side (#1473).
+    let widths = [20, 14, 14, 57, 11];
     let cut = |cell: &str, width: usize| -> String {
         if cell.chars().count() > width {
             cell.chars().take(width - 1).chain(['…']).collect()
@@ -160,7 +170,7 @@ fn table_row(cells: &[&str]) -> String {
             cell.to_owned()
         }
     };
-    let padded: Vec<_> = cells
+    let padded: Vec<_> = shown(cells)
         .iter()
         .zip(widths)
         .map(|(cell, width)| format!("{:width$}", cut(cell, width)))

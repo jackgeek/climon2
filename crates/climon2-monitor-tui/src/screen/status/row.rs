@@ -226,9 +226,9 @@ mod tests {
         assert_eq!(inside(15), "│  Running    │");
     }
 
-    /// #658: a status label wider than the slot's 18 cells, a Windows
-    /// NTSTATUS, widens the slot to show it whole, the error taking the
-    /// cell it gives up; an 18-cell label fills the slot exactly.
+    /// #658: a status label wider than the slot's 18 cells with its
+    /// padding, a Windows NTSTATUS or an 18-cell label (#1473), widens the
+    /// slot to show it whole, the error giving up the cells it takes.
     #[test]
     fn a_status_wider_than_its_slot_shows_whole() {
         let status = |label| Status {
@@ -240,11 +240,11 @@ mod tests {
         };
         assert_eq!(
             bar(&status("Failed (0xC000013A)"), 75),
-            "vim   Failed (0xC000013A)   Controlling       Direct     connection refused"
+            "vim    Failed (0xC000013A)    Controlling       Direct     connection refus"
         );
         assert_eq!(
             bar(&status("Failed (signal 15)"), 75),
-            "vim   Failed (signal 15)   Controlling       Direct     connection refused "
+            "vim    Failed (signal 15)    Controlling       Direct     connection refuse"
         );
     }
 

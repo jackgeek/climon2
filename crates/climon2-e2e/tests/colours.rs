@@ -1,7 +1,8 @@
-//! #848: the packaged monitor draws each session state's label in its
-//! colour and style (STA-09), takes bright black labels to the default
-//! foreground once the host's colour replies show bright black unreadable
-//! (CHR-09), and draws no colour under `NO_COLOR` (CHR-10). Real sessions
+//! #848, #1473: the packaged monitor draws each session state's label in
+//! its colour and style, padded one space each side, `Running` on a quiet
+//! fill where the host allows (STA-09); the contrast check covers only the
+//! bright black labels left at their default (CHR-09); and it draws no
+//! colour under `NO_COLOR` or `tui.color = "never"` (CHR-10). Real sessions
 //! in real PTYs, read through the terminal oracle's cells. Nothing here
 //! needs a test hook, so every test also runs against a release archive.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -24,19 +25,19 @@ const COLS: u16 = 120;
 /// Escape waits for the byte after it, so the report makes it take effect
 /// at once.
 const ESCAPE: &str = "\x1b\x1b[I";
-/// A low-contrast host: bright black `#303030` on a black background.
-const UNREADABLE: &str = "\x1b]4;8;rgb:3030/3030/3030\x1b\\\x1b]11;rgb:0000/0000/0000\x07";
 
 /// How the state table draws each label: its colour, bold and inverted
-/// (docs/tui/colours.md, "Session state colours").
+/// (docs/tui/colours.md, "Session state colours"). Only `Needs attention`
+/// is solid (#1473).
 fn drawn(label: &str) -> (Color, bool, bool) {
     let ansi = Color::Ansi;
     match label {
         "Needs attention" => (ansi(AnsiColor::Yellow), true, true),
-        "Acknowledged" => (ansi(AnsiColor::Cyan), false, true),
-        "Running" => (ansi(AnsiColor::Blue), false, true),
-        "Idle" => (Color::Default, false, true),
-        "Succeeded" => (ansi(AnsiColor::Green), false, false),
+        "Acknowledged" => (ansi(AnsiColor::Cyan), false, false),
+        "Running" | "Succeeded" => (ansi(AnsiColor::Green), false, false),
+        "Idle" | "Disconnected" | "Dialling" | "Pair again" => {
+            (ansi(AnsiColor::White), false, false)
+        }
         "Unavailable" | "Link lost" | "Terminating" => (ansi(AnsiColor::Red), false, false),
         failed if failed.starts_with("Failed (") => (ansi(AnsiColor::Red), false, false),
         _ => (ansi(AnsiColor::BrightBlack), false, false),
@@ -144,9 +145,8 @@ fn until_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&Terminal) -> O
 }
 
 /// Whether the label `status` at `row`, `column` of `terminal` is drawn as
-/// `wanted` says, an inverted label with a cell of its style on each side
-/// when `padded`, and the cell after it not in its colour, unless that is
-/// the default.
+/// `wanted` says, with a cell of its style on each side when `padded`, and
+/// the cell after it not in its colour, unless that is the default.
 fn labelled(
     terminal: &Terminal,
     (row, column): (usize, usize),
@@ -155,7 +155,7 @@ fn labelled(
 ) -> bool {
     let cells = terminal.cells(row);
     let width = status.chars().count();
-    let pad = usize::from(padded && wanted.2);
+    let pad = usize::from(padded);
     let start = column - pad;
     let own = cells[start..column + width + pad]
         .iter()
@@ -164,9 +164,18 @@ fn labelled(
     own && (wanted.0 == Color::Default || after != Some(wanted.0))
 }
 
+/// The background of each cell of the label `status` at `row`, `column`
+/// of `terminal`, with the cell of padding on each side.
+fn behind(terminal: &Terminal, (row, column): (usize, usize), status: &str) -> Vec<Color> {
+    let cells = terminal.cells(row);
+    let width = status.chars().count();
+    let own = &cells[column - 1..=column + width];
+    own.iter().map(|cell| cell.background).collect()
+}
+
 /// Waits until the open large drawer lists `title` with a status that
-/// `shown` accepts, drawn as the state table says, an inverted one padded
-/// with a cell of its style on each side, and returns that status.
+/// `shown` accepts, drawn as the state table says, padded with a cell of
+/// its style on each side, and returns that status.
 fn label_drawn(terminal: &Terminal, title: &str, shown: impl Fn(&str) -> bool) -> String {
     let drawn_as = |terminal: &Terminal| {
         let (row, column, status) = row_of(terminal, title)?;
@@ -183,8 +192,7 @@ fn nothing_dim(terminal: &Terminal) -> bool {
 }
 
 /// A live daemon status: what a session reporting `working` shows, or,
-/// once a heuristic of a release archive's daemon took over, another
-/// inverted one.
+/// once a heuristic of a release archive's daemon took over, another one.
 fn live(status: &str) -> bool {
     ["Running", "Idle", "Needs attention", "Acknowledged"].contains(&status)
 }
@@ -219,12 +227,11 @@ fn leave(package: &Package, terminal: &mut Terminal) {
     package.assert_clean();
 }
 
-/// STA-09 (Monitor; the sessions list, the top row and the Delete
-/// confirmation, #848): only each status label's own cells take its
-/// state's colour and style: a live status inverted, Succeeded green,
-/// Failed (exit 2) red and Disconnected bright black, none dim. In the
-/// Delete confirmation an inverted label has a space each side in its
-/// style.
+/// STA-09 (Monitor; the sessions list, the status bar and the Delete
+/// confirmation, #848, #1473): only each status label's own cells, and a
+/// cell of padding each side, take its state's colour and style: Running
+/// green, Succeeded green, Failed (exit 2) red and Disconnected white, only
+/// Needs attention solid, none dim.
 #[test]
 fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
     let package = Package::new();
@@ -253,8 +260,8 @@ fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
     // The status bar: the selected session's status, in its slot.
     let top = |terminal: &Terminal| {
         let line = terminal.screen().lines().next()?.to_owned();
-        // After the label and its gap; an inverted label has a cell of
-        // its style each side (#855).
+        // After the label and its gap; a status label has a cell of its
+        // style each side (#855, #1473).
         let at = line.find("   ")? + 3;
         let slot = line[at..].split("   ").next()?;
         let status = slot.trim().to_owned();
@@ -303,20 +310,14 @@ const READABLE_HOST: &[(usize, [u8; 3])] = &[(8, [0x90; 3]), (257, [0; 3])];
 
 /// A monitor on a host answering its colour queries with `colours`,
 /// listing a live session and a lost one; once the host's answers are in,
-/// `late` arrives, then a search for the lost one. Its `Disconnected`
-/// label is then drawn in `wanted`, and the live one in its own colour,
-/// with nothing dim.
-fn lost_label_drawn(colours: &'static [(usize, [u8; 3])], late: &str, wanted: Color) {
-    lost_label_drawn_with(json!({}), colours, late, wanted);
+/// a search for the lost one. Its `Disconnected` label is then drawn in
+/// `wanted`, and the live one in its own colour, with nothing dim.
+fn lost_label_drawn(colours: &'static [(usize, [u8; 3])], wanted: Color) {
+    lost_label_drawn_with(json!({}), colours, wanted);
 }
 
 /// [`lost_label_drawn`] with `tui` as the `tui` settings.
-fn lost_label_drawn_with(
-    tui: Value,
-    colours: &'static [(usize, [u8; 3])],
-    late: &str,
-    wanted: Color,
-) {
+fn lost_label_drawn_with(tui: Value, colours: &'static [(usize, [u8; 3])], wanted: Color) {
     let package = Package::new();
     configured(&package, tui);
     let working = "printf '\\033]7501;state=working\\033\\\\'";
@@ -343,13 +344,13 @@ fn lost_label_drawn_with(
     until(&terminal, "lost disconnected", |terminal| {
         row_of(terminal, "lost").is_some_and(|(_, _, status)| status == "Disconnected")
     });
-    terminal.send(format!("{late}lost")).unwrap();
+    terminal.send("lost").unwrap();
     until(&terminal, "lost alone", |terminal| {
         row_of(terminal, "alive").is_none() && row_of(terminal, "lost").is_some()
     });
     until(&terminal, &format!("lost in {wanted:?}"), |terminal| {
         row_of(terminal, "lost").is_some_and(|(row, column, status)| {
-            let drawn = ((wanted, false, false), false);
+            let drawn = ((wanted, false, false), true);
             status == "Disconnected" && labelled(terminal, (row, column), &status, drawn)
         })
     });
@@ -359,35 +360,121 @@ fn lost_label_drawn_with(
     leave(&package, &mut terminal);
 }
 
-/// CHR-09 and TRM-07 (Monitor, #848, #854): the first frame paints at once
-/// in bright black; a host whose answers show bright black unreadable on
-/// its background has the bright black label drawn in the default
-/// foreground, leaving other labels alone; a readable answer, no answer,
-/// and an unreadable one after the wait for the answers ended, which turns
-/// nothing on, leave it bright black. No cell is ever dim.
+/// CHR-09 (Monitor, #848, #1473): the contrast check no longer covers
+/// `Disconnected`, white by default, which stays white on a host whose
+/// bright black is unreadable; set to bright black, it is not left at its
+/// default, so it stays bright black on that host and on a readable one.
+/// No cell is ever dim.
 #[test]
-fn chr_09_an_unreadable_bright_black_label_takes_the_default_foreground() {
+fn chr_09_the_check_covers_no_disconnected_label_nor_a_set_colour() {
     let gray = Color::Ansi(AnsiColor::BrightBlack);
-    lost_label_drawn(UNREADABLE_HOST, "", Color::Default);
-    lost_label_drawn(READABLE_HOST, "", gray);
-    lost_label_drawn(&[], UNREADABLE, gray);
+    let white = Color::Ansi(AnsiColor::White);
+    lost_label_drawn(UNREADABLE_HOST, white);
+    let set = || json!({"theme": {"status": {"disconnected": {"color": "bright-black"}}}});
+    lost_label_drawn_with(set(), UNREADABLE_HOST, gray);
+    lost_label_drawn_with(set(), READABLE_HOST, gray);
 }
 
-/// CHR-09 and TRM-07 (Monitor, #1469): with animations off and the drawer
-/// tint set to a colour the monitor still asks for the host's colours, so
-/// an unreadable bright black label takes the default foreground and a
-/// readable one stays bright black.
-#[test]
-fn chr_09_the_check_runs_with_animations_and_the_tint_off() {
-    let still = || json!({"animations": false, "theme": {"drawer": {"background": "red"}}});
-    let gray = Color::Ansi(AnsiColor::BrightBlack);
-    lost_label_drawn_with(still(), UNREADABLE_HOST, "", Color::Default);
-    lost_label_drawn_with(still(), READABLE_HOST, "", gray);
+/// A host that answers green as `#00c864` on a black background.
+const FILL_HOST: &[(usize, [u8; 3])] = &[(2, [0, 200, 100]), (257, [0; 3])];
+/// Running's quiet fill on [`FILL_HOST`]: black moved 30% toward green.
+const FILL: Color = Color::Rgb(0, 60, 30);
+
+/// `tui` settings that give every live status but `Running`, which keeps
+/// its default, the default `Running` look, green on a fill, so a release
+/// archive's heuristics cannot change what a live label shows; with
+/// `inverted`, every live status is inverted too.
+fn live_filled(inverted: bool) -> Value {
+    let filled = || json!({"color": "green", "fill": true, "inverted": inverted});
+    let mut status = json!({
+        "needs_attention": filled(),
+        "acknowledged": filled(),
+        "idle": filled(),
+    });
+    if inverted {
+        status["running"] = filled();
+    }
+    json!({"theme": {"status": status}})
 }
 
-/// CHR-10 (Monitor, `NO_COLOR`, #848): set and not empty, no cell has a
-/// colour, while a live status stays inverted; set and empty, it is
-/// ignored and Failed is red.
+/// A monitor with `tui` as its settings, run with `environment` set, on a
+/// host answering its colour queries with `colours`, listing a live
+/// session: once the host's answers are in, the live label and a cell each
+/// side of it are drawn on `wanted`, green, inverted as `tui` says.
+fn live_label_on(
+    tui: Value,
+    colours: &'static [(usize, [u8; 3])],
+    environment: &str,
+    wanted: Color,
+) {
+    let package = Package::new();
+    let inverted = tui["theme"]["status"]["running"]["inverted"] == json!(true);
+    configured(&package, tui);
+    let working = "printf '\\033]7501;state=working\\033\\\\'";
+    kept(&package, "alive", working, ":");
+    let options = Options {
+        colours,
+        ..Options::default()
+    };
+    let bash = Path::new("/bin/bash");
+    let command = format!("{environment} c2 monitor");
+    let mut terminal = support::outer_with(&package, bash, &command, (ROWS, COLS), options);
+    selected(&terminal, &["alive"]);
+    give_up::wait_for("the host's answers", || {
+        monitor_log(&package)
+            .contains("host queries answered")
+            .then_some(())
+    });
+    terminal.send("\x1dg").unwrap();
+    let green = (Color::Ansi(AnsiColor::Green), false, inverted);
+    until(&terminal, &format!("alive on {wanted:?}"), |terminal| {
+        row_of(terminal, "alive").is_some_and(|(row, column, status)| {
+            live(&status)
+                && labelled(terminal, (row, column), &status, (green, true))
+                && behind(terminal, (row, column), &status)
+                    .iter()
+                    .all(|background| *background == wanted)
+        })
+    });
+    assert!(nothing_dim(&terminal), "{}", terminal.screen());
+    leave(&package, &mut terminal);
+}
+
+/// STA-09 and SET-01 (Monitor, #1473): `Running`, and a live status whose
+/// settings give it `fill`, is green on its colour mixed 30% into the
+/// host's background, padding included, where the host answered both
+/// colours and `COLORTERM` says it takes 24-bit colour; without 24-bit
+/// colour or without the answers it is plain green; `inverted` wins over
+/// `fill`.
+#[test]
+fn sta_09_running_is_green_on_a_quiet_fill_where_the_host_allows() {
+    let direct = "COLORTERM=truecolor";
+    live_label_on(live_filled(false), FILL_HOST, direct, FILL);
+    live_label_on(live_filled(false), FILL_HOST, "COLORTERM=", Color::Default);
+    live_label_on(live_filled(false), &[], direct, Color::Default);
+    live_label_on(
+        live_filled(true),
+        FILL_HOST,
+        "COLORTERM=24bit",
+        Color::Default,
+    );
+}
+
+/// TRM-07 (Monitor, #1469, #1473): with animations off and the drawer tint
+/// set to a colour the monitor still asks for the host's colours, so
+/// `Running` takes its quiet fill.
+#[test]
+fn trm_07_the_colours_are_asked_for_with_animations_and_the_tint_off() {
+    let mut still = live_filled(false);
+    still["animations"] = json!(false);
+    still["theme"]["drawer"] = json!({"background": "red"});
+    live_label_on(still, FILL_HOST, "COLORTERM=truecolor", FILL);
+}
+
+/// CHR-10 (Monitor, `NO_COLOR`, #848, #1473): set and not empty, no cell
+/// has a colour, while bold and inverted still apply, so only `Needs
+/// attention` would stand out; set and empty, it is ignored and Failed is
+/// red.
 #[test]
 fn chr_10_no_color_draws_no_colour_unless_it_is_empty() {
     let package = Package::new();
@@ -402,16 +489,16 @@ fn chr_10_no_color_draws_no_colour_unless_it_is_empty() {
         row_of(terminal, "done").is_some()
     });
     step(&package, "done");
-    let plain = |terminal: &Terminal, title: &str, inverted: bool| {
+    let plain = |terminal: &Terminal, title: &str| {
         row_of(terminal, title).is_some_and(|(row, column, status)| {
-            let bold = status == "Needs attention";
-            let wanted = ((Color::Default, bold, inverted), false);
+            let solid = status == "Needs attention";
+            let wanted = ((Color::Default, solid, solid), true);
             labelled(terminal, (row, column), &status, wanted)
                 && (title != "done" || status == "Succeeded")
         })
     };
     until(&terminal, "colourless labels", |terminal| {
-        plain(terminal, "alive", true) && plain(terminal, "done", false)
+        plain(terminal, "alive") && plain(terminal, "done")
     });
     // No monitor cell has a colour.
     let coloured = (0..usize::from(ROWS)).any(|row| {
@@ -435,5 +522,36 @@ fn chr_10_no_color_draws_no_colour_unless_it_is_empty() {
     step(&package, "failed");
     label_drawn(&terminal, "failed", |status| status == "Failed (exit 2)");
     label_drawn(&terminal, "alive", live);
+    leave(&package, &mut terminal);
+}
+
+/// CHR-10 (Monitor, #1473): with `tui.color = "never"` no cell has a
+/// colour or a fill, on a host that answers its colours and takes 24-bit
+/// colour too.
+#[test]
+fn chr_10_color_never_draws_no_colour() {
+    let package = Package::new();
+    configured(&package, json!({"color": "never"}));
+    let working = "printf '\\033]7501;state=working\\033\\\\'";
+    kept(&package, "alive", working, ":");
+    let options = Options {
+        colours: FILL_HOST,
+        ..Options::default()
+    };
+    let bash = Path::new("/bin/bash");
+    let command = "COLORTERM=truecolor c2 monitor";
+    let mut terminal = support::outer_with(&package, bash, command, (ROWS, COLS), options);
+    selected(&terminal, &["alive"]);
+    terminal.send("\x1dg").unwrap();
+    until(&terminal, "alive", |terminal| {
+        row_of(terminal, "alive").is_some_and(|(_, _, status)| live(&status))
+    });
+    let coloured = (0..usize::from(ROWS)).any(|row| {
+        terminal
+            .cells(row)
+            .iter()
+            .any(|cell| cell.foreground != Color::Default || cell.background != Color::Default)
+    });
+    assert!(!coloured, "{}", terminal.screen());
     leave(&package, &mut terminal);
 }

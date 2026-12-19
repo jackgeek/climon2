@@ -178,7 +178,10 @@ fn controlled(relay: &RelayHome, id: &str) -> bool {
 /// with `offered` in its key bar.
 fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
     monitor.send("\x1b\x1b[I\x1dl").unwrap();
-    let row = format!("{name:20}  {state}");
+    // A state but `Linked` is a status label, padded one space each side
+    // (#1473).
+    let pad = [" ", ""][usize::from(state == "Linked")];
+    let row = format!("{name:20}  {pad}{state}");
     let holds = |screen: &str| {
         let inside = |line: &str| {
             let text = line.split('│').nth(1).unwrap_or_default().trim().to_owned();
