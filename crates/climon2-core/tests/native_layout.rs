@@ -278,6 +278,7 @@ fn assertions() -> Assertions {
     record!(checks, Resize, [authority, geometry]);
     record!(checks, Flag, [authority, value, reserved]);
     record!(checks, SetAnnotations, [fields, color, name, note]);
+    record!(checks, Retake, [generation, period]);
     record!(checks, Request, [tag, reserved, request_id, args]);
     union_member!(
         checks,
@@ -291,7 +292,8 @@ fn assertions() -> Assertions {
             authority,
             flag,
             required,
-            set_annotations
+            set_annotations,
+            retake
         ]
     );
     record!(checks, Opened, [connection_id, selected]);
@@ -510,6 +512,8 @@ fn assertions() -> Assertions {
         BREAK,
         SET_ANNOTATIONS,
         PULL_CLIPBOARD,
+        YIELD,
+        RETAKE,
         RESULT_NONE,
         OPENED,
         INPUT_ACCEPTED,
@@ -525,6 +529,9 @@ fn assertions() -> Assertions {
         BREAK_SENT,
         ANNOTATIONS_RESULT,
         CLIPBOARD_RESULT,
+        YIELDED,
+        RETAKEN,
+        RETAKE_DECLINED,
         RESPONSE,
         INITIAL_METADATA,
         TITLE,
@@ -545,6 +552,7 @@ fn assertions() -> Assertions {
         TAKE_CONTROL,
         HAND_BACK,
         SUCCESSOR,
+        RETAKE_CONTROL,
         TAKEOVER,
         SESSION_ENDING,
         OSC9,

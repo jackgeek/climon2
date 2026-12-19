@@ -603,9 +603,20 @@ impl<'a> Driver<'a> {
         match effect {
             Effect::Record(event) => self.offer(event),
             Effect::Opened(response, opened) => self.opened(response, opened),
-            Effect::Answered(response) => self.taken.answer(response),
+            Effect::Answered(response) => self.answered(response),
             Effect::Left(response, departure) => self.left(response, departure),
         }
+    }
+
+    /// A command's outcome. A Yield's success also ends the restoration
+    /// under way, if one is: no complete or revocation follows it (ADR
+    /// 0019). Nothing waits for room when a response is read, so its
+    /// beginning, if any, is already queued.
+    fn answered(&mut self, response: Response) {
+        if response.yielded() {
+            self.restored(Restoring::Ends);
+        }
+        self.taken.answer(response);
     }
 
     fn offer(&mut self, event: Event) {

@@ -36,6 +36,11 @@ pub const OPTIONAL: [&str; 7] = [
     "annotations-v1",
 ];
 
+/// Yield and Retake (ADR 0019), which a local monitor Open also asks for.
+/// A hub monitor does not ask for it across a link, whose own capability
+/// carries Yield and Retake (#1312).
+pub const YIELD: &str = "yield-v1";
+
 /// What an instance is for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Role {
@@ -176,15 +181,16 @@ fn first<E>(client: &Local<E>, role: Role) -> Result<(), String> {
 }
 
 /// Submits monitor Open (request 1): `daemon-wire-v1` and `monitor-v1`
-/// required, the title, status, notification, progress, focus, clipboard
-/// and annotations families optional. Submit copies everything before it
-/// returns.
+/// required, the title, status, notification, progress, focus, clipboard,
+/// annotations and yield families optional. Submit copies everything
+/// before it returns.
 fn submit_open<E>(client: &Local<E>) -> Result<(), String> {
     let tokens = |names: &[&str]| -> Vec<Bytes> {
         names.iter().map(|name| bytes(name.as_bytes())).collect()
     };
     let required = tokens(&REQUIRED);
-    let optional = tokens(&OPTIONAL);
+    let mut optional = tokens(&OPTIONAL);
+    optional.push(bytes(YIELD.as_bytes()));
     let request = Request {
         tag: native::OPEN,
         reserved: 0,

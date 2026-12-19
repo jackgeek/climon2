@@ -28,6 +28,7 @@ use climon2_core::{
 use std::time::Instant;
 
 mod pull;
+mod yielding;
 
 use pull::Pull;
 
@@ -222,6 +223,14 @@ impl Act {
                 result: annotated,
                 input: None,
             },
+            Self::Yield => Expects {
+                result: yielding::yielded,
+                input: None,
+            },
+            Self::Retake(_) => Expects {
+                result: yielding::retaken,
+                input: None,
+            },
         }
     }
 
@@ -232,6 +241,7 @@ impl Act {
             Self::Held(_, held) => held.family(),
             Self::Annotate(_) => Some(Family::AnnotationsV1),
             Self::Pull => Some(Family::ClipboardV1),
+            Self::Yield | Self::Retake(_) => Some(Family::YieldV1),
         }
     }
 
@@ -242,6 +252,8 @@ impl Act {
             Self::Held(authority, held) => held.frame(request_id, authority),
             Self::Annotate(change) => wire::SetAnnotations::new(request_id, &change).to_frame(),
             Self::Pull => wire::PullClipboard { request_id }.to_frame(),
+            Self::Yield => wire::Yield { request_id }.to_frame(),
+            Self::Retake(period) => wire::Retake { request_id, period }.to_frame(),
         }
     }
 }
@@ -899,10 +911,14 @@ impl Stream {
     }
 
     /// A command's answer, which begins a pull's bytes when it names a
-    /// copy.
+    /// copy, and ends the control the role held when it is a Yield's
+    /// success (ADR 0019): no revocation follows it.
     fn commanded(&mut self, id: u64, expects: Expects, verdict: Verdict) -> Result<Effect, Fault> {
         let effect = answered(id, expects, verdict)?;
         self.pull.answered(&effect)?;
+        if matches!(&effect, Effect::Answered(response) if response.yielded()) {
+            self.held = None;
+        }
         Ok(effect)
     }
 
