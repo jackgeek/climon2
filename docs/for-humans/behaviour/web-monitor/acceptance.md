@@ -115,7 +115,9 @@ scenario was about:
 |---|---|
 | Every pull request that needs the checks, x86-64 GNU/Linux | Contract, Web, and Page in all three browsers |
 | The macOS test job | Contract and Web |
-| Release qualification | Everything, on Linux and on both macOS architectures at Web, with the `Page, all` rows against the release's own files |
+| The Windows test job | Contract and Web, with each [Windows form](#windows) in its scenario's place |
+| The Windows Page job | A small set of the Page layer, in Chromium, which [Windows](#windows) names |
+| Release qualification | Everything, on Linux and on both macOS architectures at Web, with the `Page, all` rows against the release's own files. On Windows, what the two Windows jobs run |
 
 A release carries no clock hook, so a `Page, all` row that needs the web
 monitor's clock moved proves against a release only what real time can.
@@ -201,6 +203,36 @@ changed an earlier one, the scenario states the later rule.
 | W | [Define the browser protocol document: message names, close codes and paths](https://github.com/jackgeek/climon2/issues/1143) |
 | CL | [Change a session's clipboard copy from sent by value to pulled on demand, and raise its limit to 1 MiB](https://github.com/jackgeek/climon2/issues/1263) |
 | EV | This ticket's own decisions, listed in its resolution |
+| WN | [The amendment that brought Windows into the specification](https://github.com/jackgeek/climon2/issues/1300#issuecomment-7846537525), not numbered |
+
+## Windows
+
+The specification first left Windows out. The owner brought it in on
+2026-12-18: `c2 web` and each of its verbs must work on the Windows that
+climon2 supports. Nothing of it is built there yet. The Windows work comes
+after Linux and macOS, and the web monitor is released only once it passes on
+Windows too.
+
+Every Contract and Web scenario also runs on Windows, in the Windows test
+job. Five have a [Windows form](README.md#shared-terms), each in the same
+table as its scenario: `WREQ-01-W`, `WREV-07-W`, `WCMD-07-W`, `WLIFE-02-W`
+and `WLIFE-03-W`. A scenario later found unable to hold on Windows gets a
+form with its reason, agreed with the developer, and is never skipped
+silently.
+
+Where a row says that only the user can read or open a file, on Windows that
+means the [private descriptor](README.md#shared-terms).
+[ADR 0025](../../../adr/0025-web-monitor-windows-security.md) records what
+protects the web monitor on Windows and the limits a user must accept there.
+
+The Page layer runs in full on Linux only. On Windows a small set, the
+**Windows set**, runs in Chromium: pair and sign in, show a session and type,
+lose the connection and come back to the same session, and be revoked and
+see only the pairing page. The page built on Windows must be byte for byte
+the page built on Linux, and a test fails when it is not. So the full run on
+Linux stands for the page a Windows web monitor serves.
+
+`WMEAS-01` to `WMEAS-03` are recorded as not run on Windows.
 
 ## The check by hand
 
@@ -214,6 +246,12 @@ the versions and what was seen are kept as release evidence.
 | WMAN-02 | Lock the phone for a minute, then unlock it. | The web view returns by itself to the same session. |
 | WMAN-03 | With the phone locked, let a session need attention, then tap the notification. | The web view opens on that session. |
 | WMAN-04 | Copy a session's clipboard copy and paste it in another app. | The text is the one the session copied. |
+
+Windows adds two checks by hand, `WINM-21` and `WINM-22` of the
+[Windows checklist](../../windows/qualification.md#manual-checklist), run once
+for each release candidate: `c2 web` on Windows reached from a phone through
+a dev tunnel, and an upgrade with that phone connected. Like the four above,
+they gate the first release that has a web monitor, not the work before it.
 
 ## Limits
 
@@ -235,7 +273,12 @@ meet.
 - **Real transports and push services** may change. No gate would notice.
 - **Passkeys in WebKit and Firefox.** Pairing with a passkey is simulated in
   Chromium only, and is untested in the other two.
-- **Windows** is outside this specification.
+- **Windows.** No scenario delivers a sign-out or a shutdown to the web
+  monitor: a test cannot. It handles both as a closed console, which
+  `WLIFE-02-W` does deliver. Only the Windows set of the Page layer runs
+  on Windows, and no measurement is run there. The Windows facts the
+  decisions rest on are
+  [not all measured yet](../../../research/windows-web-probes.md).
 
 ## Decisions with no scenario
 

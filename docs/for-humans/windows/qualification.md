@@ -538,6 +538,20 @@ Windows Terminal and VS Code, and the exact candidate archive installed with
 the default profile, the user's PowerShell profile loaded, default host
 settings.
 
+`WINM-21` and `WINM-22` are for the
+[web monitor](../../../GLOSSARY.md#web-monitor), the program `c2 web` runs to
+show the user's sessions in their browsers
+([#1431](https://github.com/jackgeek/climon2/issues/1431)). It is not built on
+Windows yet, so neither can pass until it is. A **dev tunnel** is Microsoft's
+service that gives a program on this machine an address on the internet, and
+a **public address** is that address. To **pair** a phone's browser is to
+admit it once, by a code that `c2 web pair` also draws as a QR code. Both
+items need a phone and a dev tunnel, and no second computer. They are the
+only evidence that a real phone reaches a web monitor on Windows, and that
+the QR code reads in each host. Like the web monitor's own
+[check by hand](../behaviour/web-monitor/acceptance.md#the-check-by-hand),
+they gate the first release that has a web monitor.
+
 Run every item in Windows Terminal, then in the VS Code integrated terminal,
 except `WINM-12`, which is for VS Code alone. Each item is a scenario in the
 release's evidence records, in the Host manual layer, and passes only with a
@@ -565,6 +579,8 @@ passed record for every host its row names:
 | `WINM-18` | Pair this machine's hub monitor with a relay on macOS or Linux, and drive one of its sessions | The hub monitor lists the session, takes control and types into it | Host manual | Windows Terminal, VS Code |
 | `WINM-19` | Close the Windows relay's tab or panel while a hub monitor is linked | The hub monitor shows why the link ended, and the relay's sessions keep running | Host manual | Windows Terminal, VS Code |
 | `WINM-20` | Once per release candidate, with a hub monitor on macOS or Linux linked to a relay on this machine, sign out of Windows; if it is cheap to repeat, shut down instead (`WLNK-04`) | The hub monitor shows the link ended because the relay stopped, not as a lost connection | Host manual | Windows Terminal, VS Code |
+| `WINM-21` | Once per release candidate, run `c2 web` with a public address that a dev tunnel serves, then `c2 web pair`. Scan the QR code with a phone, approve the pairing, and type into a session from the phone | The phone reads the code, pairs, shows the session, and what it types arrives | Host manual | Windows Terminal, VS Code |
+| `WINM-22` | Once per release candidate, with that phone showing a session, install a newer version of climon2 | The web monitor restarts by itself. The page on the phone comes back by itself and shows the same session | Host manual | Windows Terminal, VS Code |
 
 `WINM-04`, `WINM-05` and `WINM-12` use a kept session because closing the
 host, or reloading a VS Code task terminal, ends the attached client as an

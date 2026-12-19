@@ -16,8 +16,10 @@ for its limits by
 [Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134),
 for relays in a web view by
 [Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135),
-and for annotations and typed text by
-[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138).
+for annotations and typed text by
+[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138),
+and for Windows by
+[the amendment that brought Windows into the specification](https://github.com/jackgeek/climon2/issues/1300#issuecomment-7846537525).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -89,7 +91,8 @@ encrypted to the receiving browser before it leaves the web monitor.
 climon2 does not defend against:
 
 - the user's own compromised browser, device or OS account;
-- root or an administrator on the serving machine;
+- root or an administrator on the serving machine, and on Windows anyone
+  else whom Windows lets read every file, such as a Backup Operator;
 - a malicious or compromised transport provider;
 - anyone using a browser profile the user paired, including an unlocked stolen
   phone, until the user revokes it;
@@ -525,6 +528,48 @@ device's keyboard are the user's own, which this model does not defend
 against, and either may keep or learn words typed into a page whatever the
 page asks. A user who does not want typed words kept turns those features off
 in the browser and in the keyboard's settings.
+
+## The web monitor on Windows
+
+Decided on
+[the amendment that brought Windows into the specification](https://github.com/jackgeek/climon2/issues/1300#issuecomment-7846537525)
+and recorded in
+[ADR 0025](../adr/0025-web-monitor-windows-security.md). The goals above hold
+on Windows unchanged. What differs is how the serving machine keeps other OS
+users out:
+
+- Windows has no file modes. The web monitor's files and the folders that
+  hold them carry climon2's private descriptor: the user as owner, and an
+  access list that names that user alone. The web monitor checks it before
+  each use and refuses a file or folder whose descriptor differs. It never
+  repairs one.
+- The socket that `c2 web`'s commands use is in the runtime directory, which
+  carries the same descriptor. On macOS and Linux the web monitor also checks
+  that each connection comes from the same OS user. Windows does not report
+  who connected, so on Windows the directory's descriptor is the only
+  barrier, as it is for a session daemon.
+- The web monitor binds its two loopback addresses so that no other program
+  can listen on them at its port while it runs. When it restarts for an
+  upgrade the port never closes, so no other OS user can take it then.
+- The web monitor changes no firewall rule and registers nothing with
+  Windows.
+
+A Windows user must accept these limits:
+
+- An administrator, and anyone else whom Windows lets read every file, such
+  as a Backup Operator, can read the files and use the socket whatever the
+  descriptor says.
+- A roaming profile copies the climon2 home, and the web monitor's files
+  with it, to the domain's profile server at each sign-out. Whoever can read
+  that copy can read them. [THR-15](#thr-15) and [THR-16](#thr-16) say what
+  the files are worth: they let nobody in, and a notification carries no
+  authority.
+- A user who chooses the runtime directory must put it where no other user
+  can replace it, because nothing on Windows stands behind the directory.
+
+Some of the Windows facts these decisions rest on are
+[not measured yet](../research/windows-web-probes.md). A measurement that
+contradicts a decision reopens it.
 
 ## Decisions still open
 

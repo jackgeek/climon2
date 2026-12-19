@@ -27,6 +27,16 @@ A **scenario** is one set-up and action with the result that must be seen.
 Each has an ID, such as `WSIGN-04`, that never changes or moves to another
 scenario.
 
+`c2 web` must also work on Windows. A scenario whose behaviour differs there
+has a **Windows form**: a second row with the same ID and a `-W` suffix, run
+on Windows in the scenario's place. Windows has no file modes. There, a file
+or folder that only the user can open is one that carries climon2's
+**private descriptor**
+([ADR 0003](../../../adr/0003-platform-and-shell-seams.md), "Private files and
+folders"): the user as owner and one access-control entry granting that user
+full control, with nothing inherited. A **second account** is another Windows
+account that is not an administrator.
+
 ## Contents
 
 | Document | Purpose |
