@@ -92,9 +92,17 @@ fn row(screen: &str, row: usize) -> &str {
     screen.lines().nth(row).unwrap_or_default()
 }
 
-/// Whether the status drawer's label is `label`.
+/// Whether the label is `label`: the band's, or while the editor is open
+/// with chrome on the title ` annotations: <label> ` of the status drawer
+/// it grows from (until #1493 moves it under the session).
 fn labelled(screen: &str, label: &str) -> bool {
-    screen.starts_with(&format!("╭─ {label} "))
+    if label.starts_with("annotations: ") {
+        return screen.starts_with(&format!("╭─ {label} "));
+    }
+    let band = screen.lines().next().unwrap_or_default();
+    // After the open sessions drawer's heading, ` c2 … ⌕ ≪ `, if any.
+    let header = band.split_once('≪').map_or(band, |(_, header)| header);
+    header.trim_start().starts_with(&format!("{label} "))
 }
 
 /// Waits for a monitor showing `title`, selected.
@@ -148,16 +156,16 @@ fn ann_01_each_field_is_saved_and_shown() {
     let mut terminal = monitor(&package, ROWS);
     started(&terminal, "editee");
     shows(&terminal, "the hint", |screen| {
-        row(screen, 0).contains("commands")
+        row(screen, 0).contains("Commands")
     });
     // The session records its size on its own clock: the count is taken
     // once it has recorded the monitor's.
-    sized(&package, "editee", ROWS - 3, COLS);
+    sized(&package, "editee", ROWS - 5, COLS - 4);
     let before = sizes(&package, "editee").len();
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "the editor on the name", |screen| {
         labelled(screen, "annotations: editee")
-            && !row(screen, 0).contains("commands")
+            && !row(screen, 0).contains("Commands")
             && row(screen, 1).contains("Running")
             && row(screen, 2).starts_with("│ Name")
             && row(screen, 3).starts_with("│ Colour [∅]")
@@ -178,7 +186,7 @@ fn ann_01_each_field_is_saved_and_shown() {
         row(screen, 3).contains("[▌]") && row(screen, 3).contains("green")
     });
     shows(&terminal, "the border in the green saved", |_| {
-        terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Green)
+        terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Green)
     });
     terminal.send("\r").unwrap();
     terminal.send("first\rsecond").unwrap();
@@ -188,7 +196,7 @@ fn ann_01_each_field_is_saved_and_shown() {
     terminal.send(ESCAPE).unwrap();
     shows(&terminal, "the editor closed", |screen| {
         labelled(screen, "api • editee")
-            && row(screen, 0).contains("commands")
+            && row(screen, 0).contains("Commands")
             && !screen.contains("Colour")
     });
     assert!(
@@ -198,7 +206,7 @@ fn ann_01_each_field_is_saved_and_shown() {
     let mut other = monitor(&package, ROWS);
     started(&other, "api • editee");
     shows(&other, "the green border", |_| {
-        other.cells(0)[0].foreground == Color::Ansi(AnsiColor::Green)
+        other.cells(1)[0].foreground == Color::Ansi(AnsiColor::Green)
     });
     other.send("\x1dn").unwrap();
     shows(&other, "the note stored", |screen| {
@@ -233,7 +241,7 @@ fn annotations_given_to_exec_are_listed_and_shown() {
     let mut terminal = monitor(&package, ROWS);
     started(&terminal, "api • started");
     shows(&terminal, "the green border", |_| {
-        terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Green)
+        terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Green)
     });
     terminal.send("\x1dn").unwrap();
     shows(&terminal, "the note", |screen| {
@@ -288,10 +296,10 @@ fn drw_02_the_large_drawer_lists_names_wide_and_narrow() {
     finished(&package);
 }
 
-/// CHR-10 (Monitor, #1210): a session coloured black has its name and title
-/// in bright black on the status drawer, and its name and the drawer's own
-/// title in the sessions drawer, while both borders and its marker are black;
-/// bright black, one Down from it in the picker, has bright black for all.
+/// CHR-10 (Monitor, #1210, #1475): a session coloured black has its name
+/// and title in bright black on the band, and its name in the sessions
+/// drawer, while the session frame and its marker are black; bright black,
+/// one Down from it in the picker, has bright black for all.
 #[test]
 fn chr_10_a_black_session_is_named_in_bright_black() {
     let package = Package::new();
@@ -305,15 +313,16 @@ fn chr_10_a_black_session_is_named_in_bright_black() {
     shows(&terminal, "named", |screen| labelled(screen, "api • night"));
     terminal.send("\x13").unwrap();
     for lines in [black, gray] {
+        // The band's label after the drawer's 24 columns and a cell, the
+        // session frame beside the drawer, and the drawer's row under its
+        // rule.
         let cells = [
-            (0, 0, "╭", lines),
-            (1, 0, "│", lines),
-            (0, 3, "a", gray),
-            (0, 9, "n", gray),
-            (3, 0, "╭", lines),
-            (3, 3, "s", gray),
-            (4, 1, "▌", lines),
-            (5, 2, "a", gray),
+            (1, 24, "▄", lines),
+            (2, 24, "█", lines),
+            (0, 25, "a", gray),
+            (0, 31, "n", gray),
+            (2, 0, "▌", lines),
+            (3, 1, "a", gray),
         ];
         shows(&terminal, "the text and the lines", |screen| {
             labelled(screen, "api • night")
@@ -383,7 +392,7 @@ fn ann_03_each_colour_chosen_is_saved_at_once() {
     click(&mut first, 3, 2 + 7 + 7 * 3 + 1);
     both(&first, &second, "cyan");
     shows(&first, "the border in the cyan saved", |_| {
-        first.cells(0)[0].foreground == Color::Ansi(AnsiColor::Cyan)
+        first.cells(1)[0].foreground == Color::Ansi(AnsiColor::Cyan)
     });
     first.send("\x12").unwrap();
     both(&first, &second, "none");
@@ -395,7 +404,7 @@ fn ann_03_each_colour_chosen_is_saved_at_once() {
     shows(&second, "closed", |screen| labelled(screen, "painted"));
     for terminal in [&first, &second] {
         shows(terminal, "the border still red", |_| {
-            terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Red)
+            terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Red)
         });
     }
     exited(second);
@@ -523,7 +532,7 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
         row(screen, 3).contains("red")
     });
     shows(&terminal, "the border in the red saved", |_| {
-        terminal.cells(0)[0].foreground == Color::Ansi(AnsiColor::Red)
+        terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Red)
     });
     click(&mut terminal, 20, 10);
     terminal.send("\rnoted\x1dx").unwrap();
@@ -531,7 +540,7 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
     let mut other = monitor(&package, ROWS);
     started(&other, "web • clicked");
     shows(&other, "the red border", |_| {
-        (other.cells(0)[0].foreground == Color::Ansi(AnsiColor::Red))
+        (other.cells(1)[0].foreground == Color::Ansi(AnsiColor::Red))
             .then_some(())
             .is_some()
     });
@@ -565,7 +574,7 @@ fn ann_08_an_ended_session_is_read_only() {
     started(&terminal, "ended");
     fs::write(package.isolation.home().join("finish"), b"").unwrap();
     shows(&terminal, "the session ended", |screen| {
-        labelled(screen, "ended") && row(screen, 1).contains("Succeeded")
+        labelled(screen, "ended") && row(screen, 0).contains("Succeeded")
     });
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "read-only", |screen| {
@@ -607,7 +616,7 @@ fn chr_12_the_editor_slides_over_the_session_and_keys_act_on_its_end_state() {
     };
     let mut terminal = Terminal::spawn_with(command, ROWS, COLS, options).unwrap();
     started(&terminal, "editee");
-    sized(&package, "editee", ROWS - 3, COLS);
+    sized(&package, "editee", ROWS - 5, COLS - 4);
     let before = sizes(&package, "editee").len();
     terminal.send("\x1drapi").unwrap();
     shows(&terminal, "the editor open on the name typed", |screen| {

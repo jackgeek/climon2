@@ -97,7 +97,7 @@ impl Screen {
             hint: None,
             ..status
         };
-        if self.form().0 != Top::Drawer {
+        if self.form().0 != Top::Band {
             return status;
         }
         Status {

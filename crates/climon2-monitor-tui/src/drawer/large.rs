@@ -271,7 +271,7 @@ mod tests {
     /// A bordered drawer 20 wide whose list shows three rows.
     pub(super) const PLACE: Place = Place {
         area: Rect::new(0, 1, 20, 7),
-        bordered: true,
+        edge: crate::drawer::Edge::Border,
     };
 
     pub(super) fn opened(rows: &[View], selected: Option<usize>) -> Large {
@@ -439,7 +439,7 @@ mod tests {
         let rows = letters(3);
         let inside = |height: u16| Place {
             area: Rect::new(0, 0, 20, height + 2),
-            bordered: true,
+            edge: crate::drawer::Edge::Border,
         };
         let mut large = opened(&rows, None);
         let none = large.parts(inside(0));
@@ -468,7 +468,7 @@ mod tests {
         typed(&mut large, "l", &rows);
         let place = Place {
             area: Rect::new(0, 0, 26, 7),
-            bordered: true,
+            edge: crate::drawer::Edge::Border,
         };
         let (buffer, cursor) = drawn(&large, &rows, place, (Some(&id(0)), Some("● laptop")));
         assert_eq!(
@@ -563,7 +563,7 @@ mod tests {
         let large = opened(&rows, None);
         let place = Place {
             area: Rect::new(0, 0, 20, 3),
-            bordered: true,
+            edge: crate::drawer::Edge::Border,
         };
         let (buffer, cursor) = drawn(&large, &rows, place, (None, None));
         assert_eq!(
@@ -596,7 +596,7 @@ mod tests {
         let large = opened(&rows, Some(1));
         let place = Place {
             area: Rect::new(0, 0, 61, 5),
-            bordered: false,
+            edge: crate::drawer::Edge::Plain,
         };
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
         let shown = lines(&buffer);
@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(lines(&buffer)[1], format!("{edge} "), "no edge on the tint");
         let narrow = Place {
             area: Rect::new(0, 0, 60, 5),
-            bordered: false,
+            edge: crate::drawer::Edge::Plain,
         };
         let (buffer, _) = drawn(&large, &rows, narrow, (None, None));
         assert_eq!(lines(&buffer)[2], format!("{:59}│", " Running Alpha"));
@@ -648,7 +648,7 @@ mod tests {
         let large = opened(&rows, Some(1));
         let place = Place {
             area: Rect::new(0, 0, 61, 5),
-            bordered: false,
+            edge: crate::drawer::Edge::Plain,
         };
         let (buffer, _) = drawn(&large, &rows, place, (None, None));
         let shown = lines(&buffer);

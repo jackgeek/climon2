@@ -17,7 +17,9 @@ use std::{fs, process::Stdio};
 use support::{Package, library::archive, scripted_to};
 
 const ROWS: u16 = 30;
-const COLS: u16 = 120;
+/// Wide enough for the band to hold the session's long label and the
+/// error after its slots (#1475).
+const COLS: u16 = 160;
 
 /// Saves Don't show again and gives a loaded host patient deadlines.
 fn configure(package: &Package) {
@@ -100,9 +102,9 @@ fn a_session_that_ends_while_the_monitor_connects_shows_as_gone() {
     });
     terminal.send("\r").unwrap();
     shows(&terminal, "the session selected, gone", |screen| {
-        let top = screen.lines().nth(1).unwrap_or_default();
-        top.starts_with("│ Unavailable ")
-            && top.contains("Session no longer exists")
+        let band = screen.lines().next().unwrap_or_default();
+        band.contains("   Unavailable ")
+            && band.contains("Session no longer exists")
             && no_outcome(screen)
     });
     terminal.send("\x1dx").unwrap();

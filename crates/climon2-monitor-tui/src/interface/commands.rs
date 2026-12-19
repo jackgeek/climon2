@@ -302,11 +302,11 @@ mod tests {
             let rows = screen.desire().map(|size| size.rows);
             (screen.top(), rows, choices.chrome, choices.drawers_hidden)
         };
-        assert_eq!(state(interface), (Top::Drawer, Some(9), true, false));
+        assert_eq!(state(interface), (Top::Band, Some(7), true, false));
         interface.command(chrome);
         assert_eq!(state(interface), (Top::Bar, Some(11), false, false));
         interface.command(chrome);
-        assert_eq!(state(interface), (Top::Drawer, Some(9), true, false));
+        assert_eq!(state(interface), (Top::Band, Some(7), true, false));
         interface.command(hide);
         assert_eq!(state(interface), (Top::Hidden, Some(12), true, true));
         interface.command(chrome);

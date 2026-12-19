@@ -715,43 +715,33 @@ fn empty_monitor(rows: u16, cols: u16, lines: &[&str]) -> String {
 /// drawer saying no session is selected, with the key mode inside, then
 /// the empty state's `lines` centred in the rows below it.
 fn drawer_monitor(rows: u16, cols: u16, lines: &[&str]) -> String {
-    centred_below(&empty_drawer(cols, None), rows, cols, lines)
+    framed_below(rows, cols, None, lines)
 }
 
 /// [`expected_screen`] with chrome on, as a monitor with no saved
-/// preferences opens: the status drawer, with the palette's hint in its
-/// title, above the empty state.
+/// preferences opens: the band, with the palette's hint, above the
+/// framed empty state.
 fn drawer_screen(rows: u16, cols: u16, prefix: &str) -> String {
     let exit = format!("Press {} then X to exit.", shown(prefix));
-    centred_below(
-        &empty_drawer(cols, Some(SESSIONS_HINT)),
-        rows,
-        cols,
-        &[EMPTY, &exit],
-    )
+    framed_below(rows, cols, Some(SESSIONS_HINT), &[EMPTY, &exit])
 }
 
-/// The status drawer `cols` wide with no session selected: the label and
-/// any `hint` set into its top border, and the key mode, Direct, in its
-/// slot inside.
-fn empty_drawer(cols: u16, hint: Option<&str>) -> String {
-    let inner = usize::from(cols) - 2;
-    let right = hint.map_or(String::new(), |hint| format!(" {hint} ─"));
-    let left = format!("─ {TOP_ROW} ");
-    let line = inner - left.chars().count() - right.chars().count();
-    // The status and control slots, blank, and the key mode, which is
-    // dropped when the row inside has no room for it.
-    let slots = if inner - 2 >= 47 {
-        format!("{:<39}Direct", "")
-    } else {
-        String::new()
-    };
-    [
-        format!("╭{left}{}{right}╮", "─".repeat(line)),
-        format!("│ {slots:<width$} │", width = inner - 2),
-        format!("╰{}╯", "─".repeat(inner)),
-    ]
-    .join("\n")
+/// A host `rows` by `cols` with chrome on and no session selected (#1475):
+/// the band, its header one cell in from each end with any `hint`, then
+/// half blocks framing the empty state's `lines`, centred in the session's
+/// area inside the frame and its padding as [`centred_below`] centres them.
+fn framed_below(rows: u16, cols: u16, hint: Option<&str>, lines: &[&str]) -> String {
+    let wide = usize::from(cols);
+    let header = support::status_bar(wide - 2, TOP_ROW, ["", "", "Direct"], None, hint);
+    let padding = format!("█{:width$}█", "", width = wide - 2);
+    let inside = centred_below("", rows - 4, cols - 4, lines);
+    let body = inside.lines().skip(1).map(|line| format!("█ {line} █"));
+    [format!(" {header} "), "▄".repeat(wide), padding.clone()]
+        .into_iter()
+        .chain(body)
+        .chain([padding, "▀".repeat(wide)])
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A host `rows` by `cols` showing the top row `top` (or the rows of a
@@ -1580,14 +1570,13 @@ fn with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_s
     let monitor = monitor_process(&package).0;
     read_alone(&mut terminal, monitor, b"\x1b\x1b");
     terminal.resize(29, 81).unwrap();
-    // The test terminal has 29 rows at once; the status drawer's top
-    // border, closed at column 81, shows the monitor has drawn at the new
-    // size (#1107).
-    let drawer = empty_drawer(81, None);
-    let border = drawer.lines().next().unwrap();
+    // The test terminal has 29 rows at once; the session frame's bottom
+    // edge, on the last row and 81 cells long, shows the monitor has
+    // drawn at the new size (#1107).
+    let bottom = "▀".repeat(81);
     whole_frame_shows(&terminal, "the key bindings at 29 by 81", |screen| {
         screen.lines().count() == 29
-            && screen.lines().next() == Some(border)
+            && screen.lines().nth(28) == Some(bottom.as_str())
             && screen.contains(" key bindings ")
     });
     read_alone(&mut terminal, monitor, b"\x1b");
@@ -6630,7 +6619,8 @@ fn a_lost_connection_keeps_its_history_read_only_until_a_passive_reconnect() {
 /// read-only under exactly `Reconnecting...` while retries run, then, once
 /// discovery proves its daemon gone, under `Session no longer exists`,
 /// which its top row's error slot also says, and retries stop. A wheel
-/// notch scrolls the read-only history. `c2 kill` from another
+/// notch scrolls the read-only history; one on the small sessions drawer
+/// beside it does not. `c2 kill` from another
 /// terminal ends Ended, which stays listed Failed with its signal; Enter
 /// selects it read-only with no terminal content, the monitor never having
 /// controlled it, and it is never retried. A session created then still
@@ -6686,6 +6676,35 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
             && lines[1].starts_with("line11")
             && overlaid_by(&lines, GONE)
     });
+    // CHR-06 and DRW-04 (#1475): a wheel notch on the small sessions
+    // drawer scrolls the drawer, never the read-only history beside it.
+    // Closing the drawer after it, once it has slid out, proves the notch
+    // was read.
+    terminal.send("\x13").unwrap();
+    whole_frame_shows(&terminal, "the small drawer beside the history", |screen| {
+        let row = screen.lines().nth(1).unwrap_or_default();
+        row.starts_with("──") && row.contains("line11")
+    });
+    terminal.mouse(Mouse::WheelUp, 10, 2).unwrap();
+    terminal.send("\x13").unwrap();
+    whole_frame_shows(
+        &terminal,
+        "the history unscrolled by the drawer",
+        |screen| {
+            let row = screen.lines().nth(1).unwrap_or_default();
+            row.starts_with("line")
+                && screen
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .contains("History")
+        },
+    );
+    assert!(
+        terminal.row(1).starts_with("line11"),
+        "{}",
+        terminal.screen()
+    );
 
     support::kill_session(&package, &ended);
     terminal.send("\x1dg").unwrap();

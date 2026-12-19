@@ -15,18 +15,14 @@ impl Interface {
         self.unhide();
         let rows = self.monitor.rows();
         let stepped = self.device.drawer.step(&rows, self.monitor.selected());
-        if stepped != Stepped::Focused {
-            let open = [
-                preferences::SessionsDrawer::Hidden,
-                preferences::SessionsDrawer::Small,
-            ][usize::from(stepped == Stepped::Opened)];
-            let choice = preferences::Choice::SessionsDrawer(open);
-            self.choose(choice);
+        let (saved, returned) = stepped_asks(stepped);
+        if let Some(open) = saved {
+            self.choose(preferences::Choice::SessionsDrawer(open));
             self.device.resessioned();
             self.resize = true;
         }
         self.reveal();
-        if stepped == Stepped::Closed {
+        if returned {
             self.ask(library::Action::Look(Look::Acknowledge));
         }
     }
@@ -105,14 +101,15 @@ impl Interface {
         let on = place
             .area
             .contains(ratatui::layout::Position::new(column, row));
-        if on || self.device.drawer.is_dragging() {
-            let rows = self.monitor.rows();
-            let cols = self.host_cols();
-            let asked = self.device.drawer.mouse(mouse, &rows, place, cols);
-            self.drawer_asked(asked);
-            return true;
+        let taken = on || self.device.drawer.is_dragging();
+        if !taken {
+            return self.session_clicked(mouse);
         }
-        self.session_clicked(mouse)
+        let rows = self.monitor.rows();
+        let cols = self.host_cols();
+        let asked = self.device.drawer.mouse(mouse, &rows, place, cols);
+        self.drawer_asked(asked);
+        taken
     }
 
     /// A click on the session's area while the drawer has the focus gives
@@ -182,6 +179,17 @@ impl Interface {
     }
 }
 
+/// What a `Ctrl+S` step asks: the drawer's state to save once it opened or
+/// closed, and whether the focus came back to the session, whose
+/// attention is then acknowledged.
+fn stepped_asks(stepped: Stepped) -> (Option<preferences::SessionsDrawer>, bool) {
+    match stepped {
+        Stepped::Opened => (Some(preferences::SessionsDrawer::Small), false),
+        Stepped::Focused => (None, false),
+        Stepped::Closed => (Some(preferences::SessionsDrawer::Hidden), true),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{Runtime, Stopping, started, started_with};
@@ -216,10 +224,10 @@ mod tests {
             library::Consumer::highlighted(&interface.device, &rows)
         };
         interface.input(b"\x1dg").unwrap();
-        assert_eq!(state(interface), (Some(60), Presence::Covered, true));
+        assert_eq!(state(interface), (Some(56), Presence::Covered, true));
         assert_eq!(highlighted(interface), Some(None));
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(state(interface), (Some(60), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(56), Presence::Viewed, false));
         assert_eq!(highlighted(interface), None);
     }
 
@@ -235,14 +243,14 @@ mod tests {
         let mut stopping = Stopping(started_with(&home, b""), runtime);
         let interface = &mut stopping.0;
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(60), Presence::Glanced, true));
+        assert_eq!(state(interface), (Some(56), Presence::Glanced, true));
         // Long after the drawer stopped, on no real clock: the interface
         // started before the drawer opened.
         let later = interface.asked + std::time::Duration::from_secs(3600);
         interface.settle(later);
-        assert_eq!(state(interface), (Some(48), Presence::Glanced, true));
+        assert_eq!(state(interface), (Some(44), Presence::Glanced, true));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(60), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(56), Presence::Viewed, false));
     }
 
     /// DRW-01, DRW-03, DRW-05 and DRW-09 (Monitor supplement, #857) on a
@@ -260,19 +268,19 @@ mod tests {
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
         let (glanced, viewed) = (Presence::Glanced, Presence::Viewed);
-        assert_eq!(state(interface), (Some(60), viewed, false));
+        assert_eq!(state(interface), (Some(56), viewed, false));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(48), glanced, true));
+        assert_eq!(state(interface), (Some(44), glanced, true));
         assert_eq!(saved(interface).sessions_drawer, Saved::Small);
         interface.input(b"ab\x1b[200~cd\x1b[201~\t").unwrap();
-        assert_eq!(state(interface), (Some(48), glanced, true));
+        assert_eq!(state(interface), (Some(44), glanced, true));
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(state(interface), (Some(48), viewed, false));
+        assert_eq!(state(interface), (Some(44), viewed, false));
         interface.input(b"\x13+").unwrap();
-        assert_eq!(state(interface), (Some(47), glanced, true));
+        assert_eq!(state(interface), (Some(43), glanced, true));
         assert_eq!(saved(interface).small_width, Some(13));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(60), viewed, false));
+        assert_eq!(state(interface), (Some(56), viewed, false));
         assert_eq!(saved(interface).sessions_drawer, Saved::Hidden);
         interface.input(b"\x13\x1b\x1b[I").unwrap();
         interface.collected();
@@ -282,9 +290,55 @@ mod tests {
         let runtime = Runtime::prepared(&home);
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
-        assert_eq!(state(interface), (Some(47), viewed, false));
+        assert_eq!(state(interface), (Some(43), viewed, false));
         interface.collected();
         interface.show().unwrap();
+    }
+
+    /// DRW-01 (pure supplement, #857): opening saves the small drawer and
+    /// closing the hidden one, focusing saves nothing, and only closing
+    /// gives the focus back to the session.
+    #[test]
+    fn each_step_saves_its_state_and_only_closing_returns_the_focus() {
+        assert_eq!(stepped_asks(Stepped::Opened), (Some(Saved::Small), false));
+        assert_eq!(stepped_asks(Stepped::Focused), (None, false));
+        assert_eq!(stepped_asks(Stepped::Closed), (Some(Saved::Hidden), true));
+    }
+
+    /// DRW-01 (Monitor supplement, #929): opening and closing the drawer
+    /// each ask for the session's resize after the read; moving the focus
+    /// into it does not.
+    #[test]
+    fn opening_and_closing_ask_for_a_resize_and_focusing_does_not() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let step = |interface: &mut Interface| {
+            interface.sessions_drawer();
+            std::mem::take(&mut interface.resize)
+        };
+        assert!(step(interface), "opened");
+        interface.device.drawer.unfocus();
+        assert!(!step(interface), "focused");
+        assert!(step(interface), "closed");
+    }
+
+    /// DRW-09 (Monitor supplement, #857): `+` with the focus in the drawer
+    /// widens it and asks for the session's resize after the read.
+    #[test]
+    fn a_width_change_asks_for_a_resize() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        interface.sessions_drawer();
+        interface.resize = false;
+        interface.drawer_key(&Routed::Key(crate::router::Key::Bytes(b"+".to_vec())));
+        assert!(interface.resize);
+        assert_eq!(saved(interface).small_width, Some(13));
     }
 
     fn report(code: u8, column: u16, row: u16, end: char) -> Vec<u8> {
@@ -305,21 +359,27 @@ mod tests {
         let mut stopping = Stopping(started(&home), runtime);
         let interface = &mut stopping.0;
         interface.input(b"\x13").unwrap();
+        // A wheel notch on the session, and a click on its frame, leave
+        // the focus in the drawer.
+        interface.input(&report(64, 30, 6, 'M')).unwrap();
+        interface.input(&report(0, 30, 1, 'M')).unwrap();
+        interface.input(&report(0, 30, 1, 'm')).unwrap();
+        assert_eq!(state(interface), (Some(44), Presence::Glanced, true));
         interface.input(&report(0, 30, 6, 'M')).unwrap();
         interface.input(&report(0, 30, 6, 'm')).unwrap();
-        assert_eq!(state(interface), (Some(48), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(44), Presence::Viewed, false));
         interface.input(&report(0, 11, 6, 'M')).unwrap();
         interface.input(&report(32, 20, 6, 'M')).unwrap();
-        assert_eq!(state(interface).0, Some(48), "not during the drag");
+        assert_eq!(state(interface).0, Some(44), "not during the drag");
         interface.show().unwrap();
         interface.input(&report(32, 30, 2, 'M')).unwrap();
         interface.input(&report(0, 30, 2, 'm')).unwrap();
-        assert_eq!(state(interface).0, Some(29));
+        assert_eq!(state(interface).0, Some(25));
         assert_eq!(saved(interface).small_width, Some(31));
         interface.input(b"\x1dh").unwrap();
         assert_eq!(state(interface).0, Some(60));
         interface.input(b"\x13").unwrap();
-        assert_eq!(state(interface), (Some(29), Presence::Glanced, true));
+        assert_eq!(state(interface), (Some(25), Presence::Glanced, true));
         assert!(!saved(interface).drawers_hidden);
         interface.collected();
         interface.show().unwrap();
@@ -344,7 +404,7 @@ mod tests {
         interface.input(b"\x10").unwrap();
         assert!(interface.device.palette.is_open());
         interface.input(b"\x1b\x1b[I\x1dj").unwrap();
-        assert_eq!(state(interface), (Some(48), Presence::Viewed, false));
+        assert_eq!(state(interface), (Some(44), Presence::Viewed, false));
         interface.collected();
         interface.show().unwrap();
     }
@@ -374,7 +434,7 @@ mod tests {
         let interface = &mut stopping.0;
         let (covered, glanced, viewed) = (Presence::Covered, Presence::Glanced, Presence::Viewed);
         interface.input(b"\x07").unwrap();
-        assert_eq!(large(interface), (true, Some(60), covered, Saved::Hidden));
+        assert_eq!(large(interface), (true, Some(56), covered, Saved::Hidden));
         let context = interface.device.context();
         assert_eq!(
             context.modal,
@@ -382,15 +442,15 @@ mod tests {
         );
         interface.input(b"ab\x1b[200~cd\x1b[201~").unwrap();
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(large(interface), (false, Some(60), viewed, Saved::Hidden));
+        assert_eq!(large(interface), (false, Some(56), viewed, Saved::Hidden));
         interface.input(b"\x13/").unwrap();
-        assert_eq!(large(interface), (true, Some(48), covered, Saved::Small));
+        assert_eq!(large(interface), (true, Some(44), covered, Saved::Small));
         interface.input(b"\x1b\x1b[I").unwrap();
-        assert_eq!(large(interface), (false, Some(48), glanced, Saved::Small));
+        assert_eq!(large(interface), (false, Some(44), glanced, Saved::Small));
         interface.input(b"\x1dg").unwrap();
-        assert_eq!(large(interface), (true, Some(48), covered, Saved::Small));
+        assert_eq!(large(interface), (true, Some(44), covered, Saved::Small));
         interface.input(b"\x1dj").unwrap();
-        assert_eq!(large(interface), (false, Some(48), viewed, Saved::Small));
+        assert_eq!(large(interface), (false, Some(44), viewed, Saved::Small));
         interface.input(b"\x07").unwrap();
         interface.input(b"\x13").unwrap();
         assert!(

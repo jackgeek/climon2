@@ -126,9 +126,9 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     let package = Package::new();
     configure(&package);
     recording(&package);
-    let mut terminal = monitor(&package, "Direct", "Ctrl+P: commands");
+    let mut terminal = monitor(&package, "Direct", "Ctrl+P: Commands");
     terminal.send("\x1d2").unwrap();
-    let prefixed = "Ctrl+5 then P: commands";
+    let prefixed = "Ctrl+5 then P: Commands";
     top_row(&mut terminal, "Prefixed", prefixed);
     terminal.send("\x07").unwrap();
     received(&package, b"\x07");
@@ -143,7 +143,7 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     received(&package, b"\x07a");
     top_row(&mut terminal, "Prefixed", prefixed);
     terminal.send("\x1d1").unwrap();
-    top_row(&mut terminal, "Direct", "Ctrl+P: commands");
+    top_row(&mut terminal, "Direct", "Ctrl+P: Commands");
     terminal.send("\x07").unwrap();
     listed_then_closed(&mut terminal);
     terminal.send("\x1d\x07").unwrap();
@@ -225,7 +225,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     let package = Package::new();
     configure(&package);
     recording(&package);
-    let mut terminal = monitor(&package, "Direct", "Ctrl+P: commands");
+    let mut terminal = monitor(&package, "Direct", "Ctrl+P: Commands");
     terminal.send("\x10").unwrap();
     let palette = entry("Command palette", "Ctrl+P, Ctrl+5 then P");
     let direct = entry("Direct keys mode", "Ctrl+5 then 1");
@@ -240,7 +240,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     palette_shows(&mut terminal, "keys mode", &[&direct, &prefixed]);
     terminal.send("\x1b[B\r").unwrap();
     palette_closed(&mut terminal);
-    let hint = "Ctrl+5 then P: commands";
+    let hint = "Ctrl+5 then P: Commands";
     top_row(&mut terminal, "Prefixed", hint);
 
     terminal.send("\x1dp").unwrap();
@@ -251,7 +251,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
     terminal.send("\x1b[<0;2;26M\x1b[<0;2;26m").unwrap();
     terminal.send("\x1b[<0;40;6M\x1b[<0;40;6m").unwrap();
     palette_closed(&mut terminal);
-    top_row(&mut terminal, "Direct", "Ctrl+P: commands");
+    top_row(&mut terminal, "Direct", "Ctrl+P: Commands");
 
     terminal.send("\x10send next").unwrap();
     palette_shows(&mut terminal, "send next", &["Send next key to session"]);

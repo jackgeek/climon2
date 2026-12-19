@@ -108,7 +108,7 @@ pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> st
 
 /// The palette's hint in Direct mode, on the right of the status bar.
 #[allow(dead_code)]
-pub const PALETTE_HINT: &str = "Ctrl+P: commands";
+pub const PALETTE_HINT: &str = "Ctrl+P: Commands";
 
 /// The statuses drawn inverted, which take a space on each side.
 const INVERTED: [&str; 4] = ["Needs attention", "Acknowledged", "Running", "Idle"];
