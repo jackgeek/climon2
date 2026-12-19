@@ -43,7 +43,7 @@ pub(crate) fn is_id(text: &str) -> bool {
 }
 
 /// A Markdown table row's cells, trimmed, or none for any other line.
-fn cells(line: &str) -> Option<Vec<&str>> {
+pub(crate) fn cells(line: &str) -> Option<Vec<&str>> {
     let inner = line.strip_prefix('|')?.strip_suffix('|')?;
     Some(inner.split('|').map(str::trim).collect())
 }
