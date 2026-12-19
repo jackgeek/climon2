@@ -137,7 +137,7 @@ crates/climon2-e2e/tests/continuity.rs real-time-helper 7
 crates/climon2-e2e/tests/dashboard.rs real-time 3
 crates/climon2-e2e/tests/dashboard.rs real-time-helper 1
 crates/climon2-e2e/tests/forget.rs real-time 6
-crates/climon2-e2e/tests/hostile.rs real-time 11
+crates/climon2-e2e/tests/hostile.rs real-time 2
 crates/climon2-e2e/tests/keys.rs real-time 6
 crates/climon2-e2e/tests/keys.rs real-time-helper 6
 crates/climon2-e2e/tests/library.rs real-time-helper 2
