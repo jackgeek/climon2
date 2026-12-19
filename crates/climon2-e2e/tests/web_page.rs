@@ -12,14 +12,17 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::web::{self, Answer};
+use climon2_test_term::{
+    give_up,
+    web::{self, Answer},
+};
 use nix::sys::signal::Signal;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Read,
-    net::SocketAddr,
+    io::{Read, Write},
+    net::{Shutdown, SocketAddr, TcpStream},
     path::{Path, PathBuf},
 };
 use support::{Package, web::started};
@@ -275,6 +278,40 @@ fn wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it() {
         text, 4,
         "the document, the manifest, the script and the stylesheet"
     );
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    package.isolation.assert_clean();
+}
+
+/// A client that ends its side of the connection once it has asked, as
+/// TCP lets it, gets each file whole, as one that keeps its side open
+/// does, and the fixed refusal for anything else.
+#[test]
+fn a_client_that_ends_its_side_once_it_has_asked_gets_its_whole_answer() {
+    let package = Package::new();
+    let web = started(&package, "");
+    let address = web.addresses()[0];
+    let asked_and_ended = |path: &str| {
+        let mut stream = TcpStream::connect(address).unwrap();
+        give_up::limit_tcp_reads(&stream);
+        let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        Answer::parse(&answer).unwrap_or_else(|| panic!("{path} was not answered in HTTP"))
+    };
+    for (path, plain) in &page(address) {
+        // More than once: the request and the end may arrive together or
+        // apart.
+        for _ in 0..8 {
+            let answer = asked_and_ended(path);
+            assert_eq!(answer.status, OK, "{path}");
+            assert_eq!(&answer.body, plain, "{path}");
+        }
+    }
+    let refused = asked_and_ended("/nothing");
+    assert_eq!(refused.status, "HTTP/1.1 404 Not Found");
+    assert_eq!(refused.body, b"Not found\n");
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     package.isolation.assert_clean();
 }

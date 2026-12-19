@@ -106,6 +106,9 @@ struct Sending {
     answer: Answer,
     /// How many bytes of the head and then of the body are written.
     sent: usize,
+    /// Whether the visitor has ended its side: nothing more comes from
+    /// it, and it may still take its answer.
+    ended: bool,
 }
 
 impl Sending {
@@ -166,7 +169,7 @@ impl Visitor {
     /// Takes `bytes` the visitor sent: none when it ended its side.
     fn take(&mut self, bytes: &[u8]) -> Step {
         if bytes.is_empty() {
-            return Step::Over;
+            return self.end();
         }
         let Stage::Asking(asked) = &mut self.stage else {
             return Step::More;
@@ -174,12 +177,27 @@ impl Visitor {
         asked.extend_from_slice(bytes);
         match head(asked) {
             Head::Complete(answer) => {
-                self.stage = Stage::Answering(Sending { answer, sent: 0 });
+                self.stage = Stage::Answering(Sending {
+                    answer,
+                    sent: 0,
+                    ended: false,
+                });
                 Step::More
             }
             Head::Partial => Step::More,
             Head::Malformed => Step::Over,
         }
+    }
+
+    /// The visitor ended its side. Its connection is over, unless an
+    /// answer is still on its way to it: it may have asked and then ended
+    /// its side to say that it asks nothing more.
+    fn end(&mut self) -> Step {
+        let Stage::Answering(sending) = &mut self.stage else {
+            return Step::Over;
+        };
+        sending.ended = true;
+        Step::Wait
     }
 
     /// Writes once, without waiting, what comes next of an answer that is
@@ -205,7 +223,19 @@ impl Visitor {
         self.stream.shutdown(Shutdown::Write).is_ok()
     }
 
+    /// What the visitor is waited on for: what it sends, and, while its
+    /// answer is on its way, room to write more of it. Once it has ended
+    /// its side it sends nothing, and only the room is waited for.
+    fn interest(&self) -> Interest {
+        match &self.stage {
+            Stage::Answering(Sending { ended: true, .. }) => Interest::Write,
+            Stage::Answering(_) => Interest::ReadWrite,
+            Stage::Asking(_) | Stage::Answered => Interest::Read,
+        }
+    }
+
     /// Whether the visitor's answer is still on its way.
+    #[cfg(test)]
     fn answering(&self) -> bool {
         matches!(self.stage, Stage::Answering(_))
     }
@@ -252,14 +282,9 @@ impl Visitors {
     /// A wait slot for each visitor, in order: for bytes it sent, and,
     /// while its answer is on its way, for room to write more of it.
     pub(crate) fn watches(&self) -> impl Iterator<Item = Watch<'_>> {
-        self.0.iter().map(|visitor| {
-            let interest = if visitor.answering() {
-                Interest::ReadWrite
-            } else {
-                Interest::Read
-            };
-            Watch::new(visitor.stream.as_fd(), interest)
-        })
+        self.0
+            .iter()
+            .map(|visitor| Watch::new(visitor.stream.as_fd(), visitor.interest()))
     }
 
     /// Attends to each visitor whose slot of `ready`, in the order of
@@ -423,6 +448,7 @@ mod tests {
                 body: &BODY,
             },
             sent: 0,
+            ended: false,
         };
         let mut pieces = Vec::new();
         while !sending.done() {
@@ -451,6 +477,7 @@ mod tests {
                 body: &LONG,
             },
             sent: 0,
+            ended: false,
         };
         let [head, body] = long.next();
         assert_eq!((head.len(), body.len()), (TURN_MOST, 0));
@@ -538,6 +565,58 @@ mod tests {
         assert!(!visitors.0.front().unwrap().answering());
     }
 
+    /// A visitor that ends its side once it has asked still gets its whole
+    /// answer. Nothing more comes from it, so while the answer is on its
+    /// way it is watched for room to write alone: the end it sent does not
+    /// keep the web monitor busy. Its connection is over once it has the
+    /// answer.
+    #[test]
+    fn a_visitor_that_ends_its_side_after_asking_still_gets_its_answer() {
+        let (mut visitor, mut visitors) = visited();
+        let file = script();
+        let request = format!("GET {} HTTP/1.1\r\n\r\n", file.path);
+        visitor.write_all(request.as_bytes()).unwrap();
+        visitor.shutdown(Shutdown::Write).unwrap();
+        let ready = |visitors: &Visitors| {
+            let mut watches: Vec<_> = visitors.watches().collect();
+            climon2_platform::waiting::wait(&mut watches, std::time::Duration::ZERO).unwrap();
+            watches[0].ready()
+        };
+        // The web monitor reads the request and the end, and writes until
+        // the connection takes no more. Then it has nothing to do.
+        give_up::wait_for("nothing more to do for the visitor", || {
+            visitors.attend(&[true]);
+            assert_eq!(visitors.len(), 1, "the visitor lost its answer");
+            (!ready(&visitors)).then_some(())
+        });
+        assert!(visitors.0.front().unwrap().answering());
+        let roomy = file.plain.len();
+        setsockopt(&visitors.0.front().unwrap().stream, sockopt::SndBuf, &roomy).unwrap();
+        setsockopt(&visitor, sockopt::RcvBuf, &roomy).unwrap();
+        let mut answer = Vec::new();
+        visitor.set_nonblocking(true).unwrap();
+        give_up::wait_for("the whole answer", || {
+            visitors.attend(&[true]);
+            let mut buffer = [0; READ_BYTES];
+            match visitor.read(&mut buffer) {
+                Ok(0) => Some(()),
+                Ok(read) => {
+                    answer.extend_from_slice(&buffer[..read]);
+                    None
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
+                Err(error) => panic!("{error}"),
+            }
+        });
+        let expected = answered(&request);
+        assert_eq!(answer.len(), expected.head.len() + file.plain.len());
+        assert!(answer.starts_with(&expected.head));
+        assert!(answer.ends_with(file.plain));
+        // Both sides have ended: the next turn finds the connection over.
+        visitors.attend(&[true]);
+        assert_eq!(visitors.len(), 0);
+    }
+
     /// A visitor is watched for what it sends, and for room to write only
     /// while its answer is on its way.
     #[test]
@@ -575,6 +654,7 @@ mod tests {
         visitor.stage = Stage::Answering(Sending {
             answer: answered("GET / HTTP/1.1\r\n\r\n"),
             sent: 0,
+            ended: false,
         });
         assert!(!visitor.send());
         // With nothing on its way there is nothing to write, and it stays.

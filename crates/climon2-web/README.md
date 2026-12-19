@@ -45,7 +45,8 @@ it has bytes; once its request's first line and headers are whole
 (`httparse`), it gets a file of [the page](#the-page) or the fixed
 `404 Not Found`, and the web monitor ends its side when the answer is
 written. An answer is written only as fast as the connection takes it, and
-its body is the compiled-in file itself, never a copy. A request that is not
+its body is the compiled-in file itself, never a copy. A client that ends
+its side once it has asked still gets its whole answer. A request that is not
 HTTP, or whose first line and headers pass 32 KiB, gets no answer. At most
 64 connections are held at once: the newest takes the place of the oldest.
 One turn of the loop reads at most 64 KiB from a connection, writes at most
