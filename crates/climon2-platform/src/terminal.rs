@@ -211,14 +211,9 @@ mod unix {
         /// Each of `wakes` makes [`Self::wake`] readable, so a loop waiting
         /// on it never sleeps through the signal.
         fn register_wakes(&mut self, wakes: &[i32]) -> io::Result<()> {
-            let (read, write) = std::os::unix::net::UnixStream::pair()?;
-            read.set_nonblocking(true)?;
+            let (read, write) = wake_pipe()?;
             for &signal in wakes {
-                self.registrations
-                    .push(signal_hook::low_level::pipe::register(
-                        signal,
-                        write.try_clone()?,
-                    )?);
+                self.registrations.push(wake_on(signal, &write)?);
             }
             self.wakes = Some(read);
             Ok(())
@@ -278,6 +273,21 @@ mod unix {
             let signal = self.termination.load(Ordering::SeqCst);
             std::num::NonZeroU32::new(u32::try_from(signal).ok()?).map(std::num::NonZeroU32::get)
         }
+    }
+
+    /// A self-pipe whose read end never blocks.
+    fn wake_pipe() -> io::Result<(
+        std::os::unix::net::UnixStream,
+        std::os::unix::net::UnixStream,
+    )> {
+        let (read, write) = std::os::unix::net::UnixStream::pair()?;
+        read.set_nonblocking(true)?;
+        Ok((read, write))
+    }
+
+    /// Registers `signal` to write to a copy of `write`.
+    fn wake_on(signal: i32, write: &std::os::unix::net::UnixStream) -> io::Result<SigId> {
+        signal_hook::low_level::pipe::register(signal, write.try_clone()?)
     }
 
     impl Drop for Signals {
