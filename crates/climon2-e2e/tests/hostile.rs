@@ -412,13 +412,15 @@ fn stores(terminal: &Terminal) -> Vec<String> {
     stores.collect()
 }
 
-/// HOS-03 (T9, C11): a hostile relay sends copy records, repeatedly and
-/// at every size from one byte to 200,000, among them an empty copy, an
-/// unknown kind and a too-large report carrying text. The hub monitor
-/// toasts them naming the session and its machine, applies its own
-/// 65,536-byte bound, draws none of the text, and writes nothing to the
-/// host clipboard until the user presses the consent key, which then
-/// sends the one copy it holds, exactly, each time.
+/// HOS-03 (T9, C11, ADR 0023): a hostile relay sends copy records nobody
+/// asked for: notices that smuggle text or name nothing, an unknown kind,
+/// a too-large notice carrying text, bytes at every size from one to
+/// 200,000 and ends that answer no pull, and the notice of a copy far
+/// larger than the hub monitor's limit. The hub monitor toasts the notices
+/// naming the session, its machine and sizes only, draws none of the text,
+/// asks for nothing and writes nothing to the host clipboard until the
+/// user presses the consent key, which then pulls the copy the last notice
+/// named and sends exactly the bytes its pull answered with, each time.
 #[test]
 fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key() {
     let hub = Package::new();

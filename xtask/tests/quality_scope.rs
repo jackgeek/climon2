@@ -9,6 +9,9 @@
 //! decisions, 2026-11-28). The TUI redo feature's
 //! branches (`feature/monitor-ui-redo` and `monitor-ui-redo/*`, #845) are
 //! gated the same way, with no Windows exception (owner decision, 2026-12-11).
+//! The TUI look feature's branches (`feature/tui-look` and `tui-look/*`,
+//! #1455) are gated as the TUI redo's, except that a manual run on a ticket
+//! branch runs the Linux and the macOS gate (owner decision, 2026-12-18).
 #![cfg(unix)]
 
 use std::{fs, path::Path, process::Command};
@@ -39,7 +42,8 @@ fn commit(dir: &Path, name: &str) -> String {
 }
 
 /// A checkout whose `origin/main` is `main`, whose `origin/feature/monitor-links`
-/// and `origin/feature/monitor-ui-redo` are `feature`, one commit on, and whose
+/// `origin/feature/monitor-ui-redo` and `origin/feature/tui-look` are `feature`,
+/// one commit on, and whose
 /// `ticket` is one commit on from that.
 struct Repo {
     dir: tempfile::TempDir,
@@ -72,6 +76,10 @@ fn repo() -> Repo {
             "refs/remotes/origin/feature/monitor-ui-redo",
             "HEAD",
         ],
+    );
+    git(
+        path,
+        &["update-ref", "refs/remotes/origin/feature/tui-look", "HEAD"],
     );
     let ticket = commit(path, "ticket");
     Repo {
@@ -174,6 +182,8 @@ fn a_push_to_the_features_branches_runs_no_gate() {
         (&repo.ticket, "monitor-ui-redo/850-annotations"),
         (&repo.ticket, "monitor-ui-redo/win-850-annotations"),
         (&repo.feature, "feature/monitor-ui-redo"),
+        (&repo.ticket, "tui-look/1460-drawers"),
+        (&repo.feature, "feature/tui-look"),
     ] {
         let (_, gates) = scope(&repo, head, "push", branch, &repo.main);
         assert_eq!(gates, "", "{branch}");
@@ -246,6 +256,32 @@ fn a_manual_run_on_the_tui_redo_feature_branch_runs_every_gate_against_main() {
 }
 
 #[test]
+fn a_manual_run_on_a_tui_look_ticket_branch_runs_linux_and_macos_against_its_feature_branch() {
+    let repo = repo();
+    for branch in [
+        "tui-look/1460-drawers",
+        // The TUI look has no Stack W: a win- name gets no Windows gate.
+        "tui-look/win-1460-drawers",
+    ] {
+        let outcome = scope(&repo, &repo.ticket, "workflow_dispatch", branch, "");
+        assert_eq!(outcome, outputs(&repo.feature, "linux,macos"), "{branch}");
+    }
+}
+
+#[test]
+fn a_manual_run_on_the_tui_look_feature_branch_runs_every_gate_against_main() {
+    let repo = repo();
+    let outcome = scope(
+        &repo,
+        &repo.feature,
+        "workflow_dispatch",
+        "feature/tui-look",
+        "",
+    );
+    assert_eq!(outcome, outputs(&repo.main, ALL));
+}
+
+#[test]
 fn other_branches_select_against_main_and_manual_runs_allow_every_gate() {
     let repo = repo();
     for event in ["push", "workflow_dispatch"] {
@@ -258,6 +294,8 @@ fn other_branches_select_against_main_and_manual_runs_allow_every_gate() {
             "x/monitor-links/win-544",
             "feature/monitor-ui-redo-2",
             "x/monitor-ui-redo/1",
+            "feature/tui-look-2",
+            "x/tui-look/1",
         ] {
             let outcome = scope(&repo, &repo.ticket, event, branch, &repo.feature);
             let gates = if event == "push" { "linux" } else { ALL };

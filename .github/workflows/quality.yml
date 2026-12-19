@@ -17,8 +17,9 @@ name: Quality
 # decision, 2026-12-17, #1262). The macOS gate waits for neither.
 #
 # The base job asks tools/quality-scope.sh which gates a run has. A push to one
-# of the monitor links or TUI redo feature's branches has none; a manual run
-# there gates a stack of ticket branches from its top (#488, #845).
+# of the monitor links, TUI redo or TUI look feature's branches has none; a
+# manual run there gates a stack of ticket branches from its top (#488, #845,
+# #1455).
 #
 # A job runs only while its platform is listed in the repository variable
 # CLIMON2_OWN_RUNNERS (for example "linux,windows,macos"), so a push never waits

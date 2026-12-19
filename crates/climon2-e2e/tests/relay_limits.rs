@@ -24,8 +24,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     net::TcpStream,
-    path::{Path, PathBuf},
-    process::Stdio,
+    path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
@@ -651,10 +650,11 @@ impl Typist {
 /// every operation the relay's default limits allow, and only after them
 /// the credit: each request is answered, and none is refused.
 /// The relay's client reads nothing from the session daemon until that
-/// credit, so the daemon's test hook keeps a reader that takes nothing for
-/// ten minutes, not five seconds (#1296): how slow the machine runs never
-/// decides the outcome. In a test build only: a release archive has no
-/// hook, and its daemon would race the stand-in.
+/// credit, so the daemon reads the controllable clock `CLIMON2_DAEMON_CLOCK`,
+/// which nothing advances: its five seconds without progress never pass
+/// (#1296, #1447), and how slow the machine runs never decides the outcome.
+/// In a test build only: a release archive has no clock hook, and its
+/// daemon would race the stand-in.
 #[test]
 fn lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request() {
     if support::library::archive() {
@@ -670,7 +670,7 @@ fn lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request() {
         go.display(),
         flooded.display()
     );
-    let flood = patiently_kept(&relay.package, &script);
+    let flood = support::remote::kept(&relay.package, &script);
     let hub = Package::new();
     pair(&hub, &mut relay);
     let typist = Typist {
@@ -694,20 +694,6 @@ fn lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request() {
     kill_session(&relay.package, &flood);
     relay.stop();
     hub.assert_clean();
-}
-
-/// A kept session of `package`'s that runs `script` in bash, as [`kept`]
-/// starts one, whose daemon loses a reader only after ten minutes without
-/// progress (`CLIMON2_DAEMON_NO_PROGRESS_MS`, a test hook): its full ID.
-fn patiently_kept(package: &Package, script: &str) -> String {
-    let args = ["exec", "--detached", "/bin/bash", "-c", script];
-    let patient = [("CLIMON2_DAEMON_NO_PROGRESS_MS", Path::new("600000"))];
-    let output = support::scripted_with(package, "c2", &args, Stdio::piped(), &patient);
-    assert_eq!(output.status.code(), Some(0), "{output:?}");
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .trim_end()
-        .to_owned()
 }
 
 /// ADV-06 at the Relay and Pair layers (LM3, RT2; the owner's decision of

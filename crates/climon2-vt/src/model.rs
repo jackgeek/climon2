@@ -6,6 +6,7 @@ use crate::{
     cost,
     engine::Parser,
     geometry::Geometry,
+    redraw::{Redraw, ScreenTooLarge},
     view::View,
 };
 
@@ -200,6 +201,17 @@ impl Model {
     /// Return the current model's view to the live screen.
     pub fn return_live(&mut self) {
         self.current.return_live();
+    }
+
+    /// The current model's restoration for a fresh terminal of its
+    /// geometry, at most `budget` bytes: its screen, both cursors and every
+    /// mode, which alone must fit or nothing is restored, then as much of
+    /// its history as fits, from the newest row back and cut at a whole
+    /// row. Scroll region, tab stops, character sets, hyperlinks and the
+    /// title are not restored. Reading the normal screen beneath the
+    /// alternate screen sets its saved cursor to its current cursor (E1).
+    pub fn restoration(&mut self, budget: usize) -> Result<Redraw, ScreenTooLarge> {
+        self.current.redraw(budget)
     }
 
     /// What the current model shows, for painting.

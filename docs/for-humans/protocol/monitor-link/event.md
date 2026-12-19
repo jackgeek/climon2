@@ -1,6 +1,6 @@
 # Event — `0x81` to `0x90`
 
-**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every event, its order and its credit; the relay sends each record its client delivers with it, and the hub monitor reads each one with the reader it reads a local client's records with (#503); no released program speaks it yet. Clipboard `0x8f` is added by [#517](https://github.com/jackgeek/climon2/issues/517). Annotations `0x90` is added by [#616](https://github.com/jackgeek/climon2/issues/616); the relay forwards it unchanged and the hub monitor checks each one against the annotations limits before it reads it ([#862](https://github.com/jackgeek/climon2/issues/862)).**
+**Status: agreed in [#480](https://github.com/jackgeek/climon2/issues/480). The `climon2-link` crate implements the encoding of every event, its order and its credit; the relay sends each record its client delivers with it, and the hub monitor reads each one with the reader it reads a local client's records with (#503); no released program speaks it yet. Clipboard `0x8f` is added by [#517](https://github.com/jackgeek/climon2/issues/517) and rewritten in place, before any release, by [#1273](https://github.com/jackgeek/climon2/issues/1273): a notice or a pulled copy's bytes, with the Clipboard result that answers a pull. Annotations `0x90` is added by [#616](https://github.com/jackgeek/climon2/issues/616); the relay forwards it unchanged and the hub monitor checks each one against the annotations limits before it reads it ([#862](https://github.com/jackgeek/climon2/issues/862)).**
 The [relay](../../../../GLOSSARY.md#monitor-links) sends one client interface
 [event](../TERMS.md#event) on a
 [session stream](../../../../GLOSSARY.md#monitor-links), exactly as the
@@ -56,7 +56,7 @@ A union is encoded as its active member alone.
 | `0x8c` | [Session ended](../monitor-client/event-session-ended.md) | Command result, Available status. |
 | `0x8d` | [Geometry](../monitor-client/event-geometry.md) | Period `u64`, Geometry. |
 | `0x8e` | [Diagnostic](../monitor-client/event-diagnostic.md) | `error`. |
-| `0x8f` | [Clipboard copy](../monitor-client/event-clipboard.md) | Kind `u32`, copied `bytes`. |
+| `0x8f` | [Clipboard copy](../monitor-client/event-clipboard.md) | Kind `u32`, copy number `u64`, size `u64`, copied `bytes`. A field the kind does not name is zero or empty. |
 | `0x90` | [Annotations](../monitor-client/event-annotations.md) | Colour `u32`, then name and note, each as Optional text. |
 
 ### Response results
@@ -77,6 +77,7 @@ states. Each member is encoded as:
 | Attachment detached | `u8`. |
 | Termination | Optional command, cleanup `u32`. |
 | Known final | Command result. |
+| Clipboard result | Held `u8`, copy number `u64`, size `u64`. Pull clipboard's result, `CM1_CLIPBOARD_RESULT`. |
 
 ## Example
 
@@ -85,6 +86,15 @@ Display, generation 3, control period 2, restoration 1, the two bytes `hi`:
 ```text
 8a 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00
 02 00 00 00 00 00 00 00 01 00 00 00 02 68 69
+```
+
+The Clipboard notice of a session's third copy, five bytes long, in
+generation 3: kind 1, copy number 3, size 5, and no bytes.
+
+```text
+8f 00 00 00 00 00 00 00 03 00 00 00 01 00 00 00
+00 00 00 00 03 00 00 00 00 00 00 00 05 00 00 00
+00
 ```
 
 ## Rules
@@ -100,14 +110,25 @@ Display, generation 3, control period 2, restoration 1, the two bytes `hi`:
 - The session's status and notifications arrive only as events on its stream.
   Nothing raised while the link was down is replayed. After a reconnect, the
   new client's Initial metadata carries the current status.
-- A clipboard copy crosses as an ordinary event of the stream, and the hub
-  monitor asks for `clipboard-v1` in its Open as it does for a local
-  session. The relay adds no bound of its own. The hub monitor applies its
-  own 65,536-byte bound to the record, whatever kind the relay states: a
-  copy of more bytes is treated as too large and its content is dropped, an
-  empty copy and an unknown kind are ignored. It offers a copy only through
-  its consent key, as for a local session. A copy made while the link is
-  down is lost, like a notification raised then.
+- A [clipboard copy](../../../../GLOSSARY.md#status-and-attention)'s
+  notices cross as ordinary events of the stream, and the hub monitor asks
+  for `clipboard-v1` in its Open as it does for a local session. A notice
+  names a copy's number and size and carries no bytes. After a reconnect,
+  the new client's notice of the copy its session holds follows its Initial
+  metadata, so a copy made while the link was down is announced then.
+- A pulled copy's bytes cross as ordinary Clipboard events under the
+  stream's [credit](credit.md), after the Response that names the copy, and
+  end with the end event. The relay holds no copy and adds no bound of its
+  own: no record carries a whole copy.
+- The hub monitor trusts none of it. It applies its own limit
+  ([`payload.clipboard_kib`](../../behaviour/monitor/operational-limits.md#payloads-and-parser-state))
+  to the size a Clipboard result states and to the bytes that arrive. Over
+  either, at an end before the size stated, and when the link drops first,
+  it drops the content and writes nothing. It ignores a notice that names
+  no copy, an empty chunk, an unknown kind, any bytes a notice carries, and
+  chunks and ends that answer no pull of its own. It writes a copy only on
+  its copy command, as for a local session, and only once every byte has
+  arrived.
 - Annotations cross as ordinary events of the stream. The
   [hub monitor](../../../../GLOSSARY.md#monitor-links) asks for
   `annotations-v1` in its Open whenever [Stream opened](stream-opened.md)

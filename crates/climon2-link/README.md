@@ -609,7 +609,10 @@ operating system adds files. A changed byte in a recorded file is a failure
 to explain, not a reason to record again. When Stream opened gained its
 Largest input (#1281), the field's four bytes, 65,536 as the default limits
 give, were added to that one record of each file, and nothing was recorded
-again.
+again. When a clipboard copy stopped crossing by value (ADR 0023, #1273),
+the one Clipboard event of the Windows `clipboard` file, and its record, were
+rewritten by hand as the notice of copy 1, five bytes long. The Linux and
+macOS files hold no Clipboard event, and nothing was recorded again.
 
 ## Arbitrary bytes
 

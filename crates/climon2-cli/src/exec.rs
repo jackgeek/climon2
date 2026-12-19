@@ -2,7 +2,7 @@ use crate::Error;
 use climon2_core::{
     SessionId,
     cli::CommandArgs,
-    config::{Assembly, ConfigSource, ExecConfig},
+    config::{Assembly, ClipboardLimit, ConfigSource, ExecConfig},
     layout::{ExecutableLayout, HomeLayout, VersionBinary},
     lifetime::Start,
     metadata::SessionMetadata,
@@ -181,6 +181,8 @@ struct Startup<'a> {
     force: bool,
     max_history_rows: u32,
     assembly: Assembly,
+    /// The largest clipboard copy the session's daemon holds (ADR 0023).
+    clipboard: ClipboardLimit,
     metadata: PathBuf,
     socket: PathBuf,
     cwd: PathBuf,
@@ -211,6 +213,7 @@ impl Startup<'_> {
             cwd,
             max_history_rows: config.scrollback.max_rows.get(),
             assembly: config.assembly,
+            clipboard: config.clipboard,
             annotations: Annotations::default(),
         })
     }
@@ -278,6 +281,8 @@ impl Startup<'_> {
             .arg(self.assembly.bytes().to_string())
             .arg("--assembly-ms")
             .arg(self.assembly.lifetime_ms().to_string())
+            .arg("--clipboard-kib")
+            .arg(self.clipboard.kib().to_string())
             .arg("--cwd")
             .arg(&self.cwd);
         if let Some(filter) = filter {

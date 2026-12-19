@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Whether one run of check.yml runs its macOS and Windows jobs
 # (docs/for-humans/quality-runners.md, "The monitor links feature's
-# branches" and "The TUI redo feature's branches"). Prints `macos=` and
+# branches", "The TUI redo feature's branches" and "The TUI look feature's
+# branches"). Prints `macos=` and
 # `windows=` lines for $GITHUB_OUTPUT, each one of:
 #
 #   switch  the repository variables decide, as for any other run
@@ -37,6 +38,14 @@ fi
 if [[ "$EVENT" == pull_request \
   && ("$BASE_REF" == feature/monitor-ui-redo || "$BASE_REF" == monitor-ui-redo/*) ]]; then
   macos=off
+  windows=off
+fi
+# A pull request into the TUI look feature branch (#1455), or into one of its
+# ticket branches, is tested on Linux and macOS: it skips Windows whatever it
+# changes, and the repository variables decide macOS (owner decision,
+# 2026-12-18).
+if [[ "$EVENT" == pull_request \
+  && ("$BASE_REF" == feature/tui-look || "$BASE_REF" == tui-look/*) ]]; then
   windows=off
 fi
 echo "macos=$macos"

@@ -42,7 +42,8 @@ and `CM1_KILL`. An instance opens a
 interactive attachment to its [session daemon](../../../../GLOSSARY.md#sessions)
 over [daemon wire revision 1](../daemon-client/README.md), delivers
 Response, Initial metadata, Title, Status, Notification, Progress,
-Clipboard ([#476](https://github.com/jackgeek/climon2/issues/476)), Command
+Clipboard ([#476](https://github.com/jackgeek/climon2/issues/476),
+[#1273](https://github.com/jackgeek/climon2/issues/1273)), Command
 final, Control granted and revoked, Restoration begin and complete, Display,
 Geometry and diagnostic records, and attempts
 [Leave](../daemon-client/request-leave.md) once on shutdown. It sends
@@ -128,6 +129,7 @@ shutdown/handle release, notification and measurements are indexed in
 | [Application focus](request-focus.md) | Monitor -> client -> daemon | Optional non-user core focus state/forwarding report. |
 | [Break](request-break.md) | Caller -> client -> daemon | Optional core Ctrl+Break for the command's console, Windows only. |
 | [Set annotations](request-set-annotations.md) | Monitor -> client -> daemon | Optional core change of a session's name, colour or note from any connection. |
+| [Pull clipboard](request-pull-clipboard.md) | Monitor -> client -> daemon | Optional core request for the clipboard copy the daemon holds, from any connection (#476 amendment, ADR 0023). |
 | [Detach](request-detach.md) | Monitor -> client | Request deliberate detach. |
 | [Kill](request-kill.md) | Monitor -> client | Confirm command termination and daemon cleanup through a standalone role. |
 | [Extension request](request-extension.md) | Either endpoint, through client | Request negotiated plugin work regardless of control. |
@@ -140,7 +142,7 @@ shutdown/handle release, notification and measurements are indexed in
 | [Session status](event-session-status.md) | Daemon core -> client -> monitor | Supply effective activity/attention status and its change timestamp. |
 | [Notification metadata](event-notification.md) | Daemon core -> client -> subscriber | Relay a recognized logical notification independently of control. |
 | [Progress metadata](event-progress.md) | Daemon core -> client -> subscriber | Relay progress information without implying attention or control. |
-| [Clipboard copy](event-clipboard.md) | Daemon core -> client -> subscriber | Relay a clipboard copy by value, never setting a clipboard (#476 amendment). |
+| [Clipboard copy](event-clipboard.md) | Daemon core -> client -> subscriber | Give notice of the clipboard copy the daemon holds, and deliver a pulled copy's bytes, never setting a clipboard (#476 amendment, ADR 0023). |
 | [Annotations](event-annotations.md) | Daemon core -> client -> monitor | Supply a session's current name, colour and note and their changes regardless of control. |
 | [Session end](event-session-ended.md) | Client -> monitor | Report command/session completion. |
 | [Client outcome](event-outcome.md) | Client -> monitor, when possible | Report client completion or failure. |
@@ -151,7 +153,7 @@ shutdown/handle release, notification and measurements are indexed in
 |---|---|
 | [client-v1.h](client-v1.h) | The C header: authoritative declarations, numeric tags and field order. |
 | [examples.c](examples.c) | C examples of each call; they compile but do not link to a shipped library. |
-| [layout.c](layout.c) | Compile-time checks of the header's struct layouts, and that the `annotations-v1` additions fit without changing them. |
+| [layout.c](layout.c) | Compile-time checks of the header's struct layouts, and that the `annotations-v1` and `clipboard-v1` additions fit without changing them. |
 | [check.py](check.py) | CI check that the header and examples compile and every page is indexed here. |
 
 ## Representation and compatibility
@@ -198,13 +200,17 @@ prevent private dependency cross-binding.
 Published revision-1 layouts and semantics are frozen. Incompatible changes,
 including added operation/event variants, require a new revision. New releases
 may continue supporting 1. Capability selection changes available optional
-behavior, not struct layouts. Two amendments added a variant behind a new
-optional family, so a caller that never asks for the family never meets it:
-`CM1_BREAK` under `break-v1`
-([#326](https://github.com/jackgeek/climon2/issues/326)) and
-`CM1_CLIPBOARD` under `clipboard-v1`
-([#476](https://github.com/jackgeek/climon2/issues/476)). Neither changes
-an existing layout; the record union keeps its size. Unknown core tags, invalid active fields and
+behavior, not struct layouts. Two amendments added variants behind a new
+optional family, so a caller that never asks for the family never meets
+them: `CM1_BREAK` under `break-v1`
+([#326](https://github.com/jackgeek/climon2/issues/326)), and
+`CM1_CLIPBOARD`, `CM1_PULL_CLIPBOARD` and `CM1_CLIPBOARD_RESULT` under
+`clipboard-v1` ([#476](https://github.com/jackgeek/climon2/issues/476),
+[#1273](https://github.com/jackgeek/climon2/issues/1273)). Neither changes
+a layout another family uses; the record union and the result union keep
+their sizes. `cm1_clipboard` itself was rewritten before any release
+delivered it
+([ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)). Unknown core tags, invalid active fields and
 nonzero named `reserved` fields reject explicitly. Validate only the active
 union member, not padding or inactive storage. Zero-initialized records are
 convenient construction, not permission to omit required active fields.
@@ -212,7 +218,9 @@ There is no generic extension tag or unknown-field skipping.
 
 `CM1_BREAK` ([#326](https://github.com/jackgeek/climon2/issues/326)) was
 nevertheless added within revision 1, and the `annotations-v1`
-declarations ([#850](https://github.com/jackgeek/climon2/issues/850)) follow
+declarations ([#850](https://github.com/jackgeek/climon2/issues/850)) and
+the `clipboard-v1` pull
+([#1273](https://github.com/jackgeek/climon2/issues/1273)) follow
 it: each takes the next unused tag of its list and adds
 only a union member that fits within the union's existing size, so no
 published struct grows, moves or changes meaning. Each is gated by a
@@ -475,6 +483,7 @@ fabricate supported empty/clear values.
 | `CM1_FOCUS` / `flag` | Current ready authority plus desired 0/1 state, selected focus or valid retained-controller focus-out; selected `focus-v1`. Never user Input or acknowledgement. | [Focus `0x39`](../daemon-client/request-focus.md); `CM1_FOCUS_RESULT` / `flag` changed/value and accepted_bytes 0 or 3. |
 | `CM1_BREAK` / `authority` | Current ready authority; selected `break-v1`, which only Windows session daemons advertise. Never user Input. | [Break `0x3a`](../daemon-client/request-break.md); `CM1_BREAK_SENT`, no active result member. |
 | `CM1_SET_ANNOTATIONS` / `set_annotations` | Field mask plus colour, name and note; selected `annotations-v1`. Any opened role, controlling or not; no authority. #607 amendment. | [Set annotations `0x3b`](../daemon-client/request-set-annotations.md); `CM1_ANNOTATIONS_RESULT` / `changed`. |
+| `CM1_PULL_CLIPBOARD` / no arguments | Selected `clipboard-v1`. Any opened role, controlling or not; no authority. One pull at a time for each instance. #476 amendment, ADR 0023. | [Pull clipboard `0x3e`](../daemon-client/request-pull-clipboard.md); `CM1_CLIPBOARD_RESULT` / `copy` with whether a copy is held, its number and its size. Its bytes follow as `CM1_CLIPBOARD` records. |
 
 Shutdown's internal Leave has no public request ID and is recorded separately
 in terminal evidence. If an explicit Leave is already executing, join that
@@ -519,7 +528,7 @@ public request ID except the correlated Response payload.
 | `CM1_GEOMETRY` / `geometry` | Period and effective geometry, no restoration field; [wire `0x4b`](../daemon-client/event-geometry.md). |
 | `CM1_FINAL` / `final` | Authoritative command and terminal status if selected, unavailable otherwise; [wire `0x4c`](../daemon-client/event-command-final.md). |
 | `CM1_DIAGNOSTIC` / `diagnostic` | Explicit origin/code/message; [wire fatal `0x4d`](../daemon-client/event-fatal-error.md) when deliverable, or content-free library diagnostic. A fatal failure also persists in terminal evidence. |
-| `CM1_CLIPBOARD` / `clipboard` | Kind copied with 1 to 65,536 exact bytes, or too large with none; `clipboard-v1`; [wire `0x4e`](../daemon-client/event-clipboard.md). #476 amendment. |
+| `CM1_CLIPBOARD` / `clipboard` | Kind copied or held with the copy's number and size, too large with the session's limit as its size, chunk with exact bytes of a pulled copy, or end; `clipboard-v1`; [wire `0x4e`](../daemon-client/event-clipboard.md). #476 amendment, ADR 0023. |
 | `CM1_ANNOTATIONS` / `annotations` | Whole current name, colour and note, `annotations-v1`; [wire `0x4f`](../daemon-client/event-annotations-changed.md), first right after `CM1_INITIAL_METADATA` (wire [`0x41`](../daemon-client/event-initial-metadata.md)), then after each change. #607 amendment. |
 
 Open success precedes exactly one Initial metadata barrier, then gap-free
@@ -674,15 +683,16 @@ this section.
   `focus-v1`, `break-v1` ([#326](https://github.com/jackgeek/climon2/issues/326)),
   `clipboard-v1` ([#476](https://github.com/jackgeek/climon2/issues/476)) and
   `annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850)):
-  every revision-1 family. An optional `clipboard-v1` is requested only when
-  `drain_payload_bytes` holds a 65,536-byte copy.
+  every revision-1 family. `clipboard-v1` is requested whatever the limits:
+  no record carries a whole copy
+  ([#1273](https://github.com/jackgeek/climon2/issues/1273)).
   A required family outside the description is `CM1_UNSUPPORTED_OPERATION`
   with `unsupported_capability`; an optional one is not requested.
 - **Startup.** Create refuses a path that breaks the platform's `cm1_path`
   rule (on Unix, `PATH_MAX` bytes or more; on Windows, more than 32767 code
   units or an odd byte length), and a `filter` the current logger's grammar does not accept, with
   `CM1_INVALID_ARGUMENT` (`invalid_argument`).
-- **Admission.** `submit` checks the tag (`CM1_OPEN` to `CM1_SET_ANNOTATIONS`), reserved
+- **Admission.** `submit` checks the tag (`CM1_OPEN` to `CM1_PULL_CLIPBOARD`), reserved
   zero and a nonzero ID before the operation's arguments. A token list is null
   and zero or a pointer and a positive count; tokens are nonempty UTF-8, each
   named once across both lists. A request's footprint, `sizeof(cm1_request)`
@@ -702,8 +712,7 @@ this section.
   full, or when it leaves so many Responses undrained that they fill the
   room themselves. The library keeps less room only under limits that could
   not also hold one record of the largest size: one record's charge plus the
-  greatest of `chunk_bytes`, `metadata_record_bytes` and the lesser of
-  65,536 and `drain_payload_bytes`. Nor does it accept a request whose
+  greater of `chunk_bytes` and `metadata_record_bytes`. Nor does it accept a request whose
   outcome would leave no room for one more record of
   `metadata_record_bytes`, even with nothing waiting
   ([#1267](https://github.com/jackgeek/climon2/issues/1267)).
@@ -720,19 +729,20 @@ this section.
   exceeds it alone, because create refuses `drain_payload_bytes` below
   `metadata_record_bytes` or `chunk_bytes`. A Display owns its bytes. `drain` is `CM1_FULL` while `deliveries` deliveries are
   outstanding. Every received [frame](../TERMS.md#frame), type byte included,
-  must fit `metadata_record_bytes`, except a Display, and every title
-  `title_bytes`; any breach fails the connection with library
+  must fit `metadata_record_bytes`, except a Display and a Clipboard, and
+  every title `title_bytes`; any breach fails the connection with library
   `resource_limit`. A Display is bounded only by the daemon's server frames,
   which the hello fits to `wire_frame_bytes`, since the daemon never learns
   `chunk_bytes`: the library delivers it as `CM1_DISPLAY` records of at most
   `chunk_bytes` bytes each, in order, under its authority
-  ([#94](https://github.com/jackgeek/climon2/issues/94)).
+  ([#94](https://github.com/jackgeek/climon2/issues/94)). A Clipboard chunk
+  is bounded and delivered the same way, as `CM1_COPY_CHUNK` records.
 - **Records under small limits.** Create accepts limits whose event room,
   `event_bytes` less `progress_bytes`, cannot hold the largest record and its
   charge. No record then waits for room that can never come
   ([#1267](https://github.com/jackgeek/climon2/issues/1267)). A Display
-  arrives as records smaller than `chunk_bytes`, and a Clipboard copy that
-  cannot fit as `CM1_COPY_TOO_LARGE`. Where that event room cannot hold two
+  arrives as records smaller than `chunk_bytes`, and so does a Clipboard
+  chunk. Where that event room cannot hold two
   records of `metadata_record_bytes`, the progress reserve gives way. Where
   `event_bytes` cannot, a frame must fit half of it less one record's charge,
   or it fails the connection with library `resource_limit`.
@@ -811,16 +821,22 @@ this section.
   whose progress availability differs from the selection fail it with
   transport `invalid_record`. A notification is charged its record and its
   text; a progress record its record alone.
-- **Clipboard copies** ([#476](https://github.com/jackgeek/climon2/issues/476)).
+- **Clipboard copies** ([#476](https://github.com/jackgeek/climon2/issues/476),
+  [#1273](https://github.com/jackgeek/climon2/issues/1273)).
   With `clipboard-v1` selected, each Clipboard after the Initial metadata is
-  delivered as `CM1_CLIPBOARD`: `CM1_COPIED` with the copy's exact bytes, or
-  `CM1_COPY_TOO_LARGE` with null and zero, whatever the control. It is
-  ordinary work, charged its record and its bytes. A Clipboard frame is
-  bounded by its copy fitting one delivery's `drain_payload_bytes`, not by
-  `metadata_record_bytes`; a larger one fails the connection with library
-  `resource_limit`. One before the Initial metadata or without the family
-  selected, and one the shared codec refuses, fail it with transport
-  `invalid_record`.
+  delivered as `CM1_CLIPBOARD`, whatever the control: a notice
+  (`CM1_COPIED`, `CM1_COPY_HELD` or `CM1_COPY_TOO_LARGE`) with its number
+  and size and no bytes, a `CM1_COPY_CHUNK` with exact bytes, or a
+  `CM1_COPY_END`. The library holds no copy: it passes on what the daemon
+  sends. Each is ordinary work, a notice charged its record alone and a
+  chunk its record and its bytes. `CM1_PULL_CLIPBOARD` waits, like other
+  commands, for the Initial metadata; without `clipboard-v1` selected it is
+  `unsupported_capability`, rejected without being sent. Its success must
+  carry `CM1_CLIPBOARD_RESULT`. Chunks must follow a result that named a
+  copy and add up to exactly its size before their end; one before the
+  Initial metadata or without the family selected, one the shared codec
+  refuses, and one that breaks that order fail the connection with
+  transport `invalid_record`.
 - **Presentation.** Control granted, revoked, Restoration begin and
   complete, Display and Geometry follow the Initial metadata and name the
   authority the role holds: a grant only when none is held; a revocation,

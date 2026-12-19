@@ -442,9 +442,16 @@ const ASSEMBLY: [&str; 6] = [
     "5000",
 ];
 
+/// The documented largest clipboard copy, in units of 1,024 bytes, unless
+/// the test gave its own.
+const CLIPBOARD: [&str; 2] = ["--clipboard-kib", "1024"];
+
 fn command_tail(command: &mut Command, fd: u32, home: &Path, mode: &str, missing: bool) {
     if !command.get_args().any(|argument| argument == ASSEMBLY[0]) {
         command.args(ASSEMBLY);
+    }
+    if !command.get_args().any(|argument| argument == CLIPBOARD[0]) {
+        command.args(CLIPBOARD);
     }
     command.args([
         "--scrollback-max-rows",
@@ -1325,6 +1332,12 @@ fn record_lines() -> ! {
     std::process::exit(1);
 }
 
+/// The `bytes` bytes the fixture's `copy` command copies: every byte
+/// value, in a run that no chunk boundary repeats.
+fn patterned(bytes: usize) -> Vec<u8> {
+    (0..bytes).map(|at| (at % 251) as u8).collect()
+}
+
 /// Prints what the test appends to `script`, one command per line, and
 /// acknowledges each in `acks`: `rows A B` prints numbered rows, `same N`
 /// prints `N` identical rows and `clear` erases the scrollback. Title commands
@@ -1333,9 +1346,10 @@ fn record_lines() -> ! {
 /// write) and `long-titles A B` (the same, each padded with `x` to 4,000
 /// bytes); `text TEXT` prints TEXT as a line, `colors N` prints `N` rows
 /// whose every cell changes colour, `print TEXT` prints TEXT with each `\e`
-/// replaced by ESC and no line end, `reset` is `ESC c`, and `exit` ends the
-/// fixture with status 0, `exit N` with status `N` and `signal N` by signal
-/// `N`.
+/// replaced by ESC and no line end, `copy N` writes the `N` bytes of
+/// [`patterned`] to the clipboard with OSC 52, `reset` is `ESC c`, and
+/// `exit` ends the fixture with status 0, `exit N` with status `N` and
+/// `signal N` by signal `N`.
 fn follow_script() -> ! {
     print!("fixture-ready\r\n");
     io::stdout().flush().unwrap();
@@ -1389,6 +1403,12 @@ fn follow_script() -> ! {
                 ["print", ..] => {
                     let text = command["print ".len()..].replace("\\e", "\x1b");
                     write!(out, "{text}").unwrap();
+                }
+                ["copy", bytes] => {
+                    let copy = patterned(bytes.parse().unwrap());
+                    let base64 = base64::engine::general_purpose::STANDARD;
+                    let encoded = base64::Engine::encode(&base64, copy);
+                    write!(out, "\x1b]52;c;{encoded}\x1b\\").unwrap();
                 }
                 ["colors", rows] => {
                     for _ in 0..rows.parse().unwrap() {

@@ -277,6 +277,7 @@ mod tests {
         let config = VtConfig {
             max_history_rows: 100,
             default_title: "t".into(),
+            clipboard_bytes: 65_536,
         };
         let mut vt = Vt::new(geometry, config);
         vt.feed(b"history\r\n", NOW());
