@@ -1023,3 +1023,27 @@ fn debug_hook_client_panic_after_exec_logs_and_uses_daemon_leave_policy() {
         name.starts_with("client-") && fs::read_to_string(path).unwrap().contains("client panic")
     }));
 }
+
+/// #1556: a scenario on a program built without its test hooks waits out
+/// [`TIMEOUT`] for a fault or a hook clock that never acts, so a workspace
+/// installation names every such program at once. The workspace's own
+/// holds none, a release archive's holds only plain ones, and a version
+/// folder with one plain program names that one.
+#[test]
+fn an_installation_names_its_programs_built_without_test_hooks() {
+    let package = Package::new();
+    let installed = package.executable_home().join(env!("CARGO_PKG_VERSION"));
+    let plain = support::unhooked(&installed);
+    let archive = std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
+    let files = climon2_install::version_files();
+    assert_eq!(plain.len(), [0, files.len()][usize::from(archive)]);
+    let folder = package.isolation.home().join("version");
+    fs::create_dir(&folder).unwrap();
+    for name in &files {
+        let marker =
+            [&b"CLIMON2_TEST_HOOKS_ENABLED"[..], b""][usize::from(name == "climon2-monitor")];
+        fs::write(folder.join(name), [b"program ", marker].concat()).unwrap();
+    }
+    assert_eq!(support::unhooked(&folder), [folder.join("climon2-monitor")]);
+    package.assert_clean();
+}
