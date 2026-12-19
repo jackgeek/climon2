@@ -24,6 +24,7 @@ use climon2_core::{
 use climon2_embed::load::{self, Load, Refusal};
 use climon2_link::{StaticKey, display_name};
 use climon2_platform::{
+    handover::Handover,
     home,
     home_lock::{self, Held, Taken},
     host_name,
@@ -113,7 +114,7 @@ impl Startup {
             restarted: false,
             config,
         };
-        start.claimed(home, crate::native::handed(environment))
+        start.claimed(home, climon2_platform::upgrade::handed(environment))
     }
 }
 
@@ -396,7 +397,9 @@ fn already_running(holder: &str) -> String {
 /// The listeners and the lock that `value` hands over to this relay from
 /// the one it replaces. One that is not them all is a start failure.
 fn take_over(value: &OsString, home: &HomeLayout) -> io::Result<(Vec<LinkListener>, Held)> {
-    crate::native::take_over(value, &home.links().join(LOCK)).map_err(|error| {
+    let lock = home.links().join(LOCK);
+    let taken = Handover::take(value, &lock).map(Handover::into_parts);
+    taken.map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("cannot take over from the relay that restarted for an upgrade: {error}"),

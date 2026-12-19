@@ -10,9 +10,9 @@
 //! Expectations come from the link loss (#198), authority (#197) and
 //! keepalive (#477) resolutions.
 //!
-//! The 15 seconds of silence and the 60 seconds before a refusing relay is
-//! dialled again are not bounded in real time, so no check of them fails on
-//! a slow machine. In a test build both ends' hook clocks stand still from
+//! The 15 seconds of silence, the backoff before a lost relay is dialled
+//! again and the 60 seconds before a refusing relay is are not bounded in
+//! real time, so no check of them fails on a slow machine. In a test build both ends' hook clocks stand still from
 //! before each process starts ([`Clocks`]), and those times are checked to
 //! the millisecond on them. A release archive has no hooks: there a loss is
 //! waited for, and holds only that it came no sooner than it may.
@@ -256,17 +256,11 @@ fn linked_on(clocks: &Clocks) -> (Package, RelayHome) {
     (hub, relay)
 }
 
-/// Waits, for minutes at most, until what `log` gives holds `line`.
+/// Waits, with give-up code, until what `log` gives holds `line`.
 fn logs(log: impl Fn() -> String, line: &str) {
-    let deadline = Instant::now() + GIVE_UP;
-    while !log().contains(line) {
-        assert!(
-            Instant::now() < deadline,
-            "never logged {line:?}:\n{}",
-            log()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    give_up::wait_for(&format!("{line:?} logged"), || {
+        log().contains(line).then_some(())
+    });
 }
 
 /// What a test build's log says once a link's thread, with its clock
@@ -740,39 +734,70 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     hub.assert_clean();
 }
 
+/// Waits, with give-up code, until `proxy` has accepted `count` dials.
+fn dialled(proxy: &Proxy, count: usize) {
+    give_up::wait_for(&format!("{count} dials accepted"), || {
+        (proxy.accepted().len() >= count).then_some(())
+    });
+}
+
+/// Moves the hub monitor's links' `clock` to `at`, where the monitor's
+/// next dial is due, having held that it does not dial a millisecond
+/// sooner: then waits for that dial, the `dials`th the proxy accepts, and
+/// for the monitor to take its failure and wait again at `at`.
+///
+/// The link's thread writes its `redial wait kept` line at `at - 1` only
+/// when it has compared that very reading with the moment of the next dial
+/// and found it not yet come. A monitor that dialled at that reading
+/// writes the line too, once it waits for the dial after, but only after
+/// the proxy accepted its dial: so the proxy has accepted none by then.
+/// The line at `at` shows that the monitor took this dial's failure, so the
+/// clock is never moved before the next wait starts from `at`.
+fn redials_at(hub: &Package, proxy: &Proxy, clock: &StillClock, (dials, at): (usize, u64)) {
+    clock.set(at - 1);
+    logs(|| logged(hub, "monitor"), &kept("redial wait", at - 1));
+    assert_eq!(proxy.accepted().len(), dials - 1, "sooner than {at} ms");
+    clock.set(at);
+    dialled(proxy, dials);
+    logs(|| logged(hub, "monitor"), &kept("redial wait", at));
+}
+
 /// LOSS-07 at the Pair and Fault layers (K5-6): with the relay gone, every
 /// redial fails, and the hub monitor dials again after 1, 2, 4 and then 4
 /// seconds, its configured backoff with no jitter, from its own start
 /// without end; once the relay is back it links by itself.
+///
+/// In a test build the hub monitor's links' clock stands still from before
+/// the monitor starts, so the loss comes at 0 and each wait is exact: the
+/// monitor dials at 1, 3, 7, 11 and 15 seconds of that clock and never a
+/// millisecond sooner (#1456). A release archive has no hook, so there the
+/// scenario waits, giving up only after minutes, for the five redials.
 #[test]
 fn loss_07_a_lost_relay_is_redialled_by_the_backoff_until_it_returns() {
+    let clocks = Clocks::new();
     let (hub, mut relay) = linked(&["yak"]);
     let proxy = Proxy::faithful(relay.listen());
     readdress(&hub, &proxy.address().to_string());
     let retry = json!({"limits": {"retry":
         {"initial_ms": 1000, "cap_ms": 4000, "jitter_percent": 0}}});
-    let mut monitor = hub_monitor_in(&hub, retry, &[]);
+    let mut monitor = hub_monitor_in(&hub, retry, &clocks.hub_hook());
     lists(&mut monitor, &[&["Idle", "yak", RELAYED]]);
     relay.kill();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while proxy.accepted().len() < 6 {
-        assert!(Instant::now() < deadline, "{:?}", proxy.accepted());
-        thread::sleep(Duration::from_millis(50));
+    match &clocks.hub {
+        Some(clock) => {
+            // The monitor took the loss at 0 and waits for its first redial.
+            logs(|| logged(&hub, "monitor"), &kept("redial wait", 0));
+            for dial in [(2, 1_000), (3, 3_000), (4, 7_000), (5, 11_000), (6, 15_000)] {
+                redials_at(&hub, &proxy, clock, dial);
+            }
+            relay.start_again();
+            clock.set(19_000);
+        }
+        None => {
+            dialled(&proxy, 6);
+            relay.start_again();
+        }
     }
-    let accepted = proxy.accepted();
-    let gaps: Vec<_> = accepted[1..6]
-        .windows(2)
-        .map(|pair| pair[1] - pair[0])
-        .collect();
-    for (gap, wait) in gaps.iter().zip([2, 4, 4, 4]) {
-        let wait = Duration::from_secs(wait);
-        let early = Duration::from_millis(50);
-        assert!(
-            *gap + early >= wait && *gap < wait + Duration::from_secs(1),
-            "{gaps:?}"
-        );
-    }
-    relay.start_again();
     lists(&mut monitor, &[&["Idle", "yak", RELAYED]]);
 
     leave(monitor);
@@ -889,14 +914,6 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     let clocks = Clocks::new();
     let retry = json!({"limits": {"retry": {"jitter_percent": 0}}});
     let mut monitor = hub_monitor_in(&hub, retry, &clocks.hub_hook());
-    let dialled = |count: usize| {
-        let deadline = Instant::now() + GIVE_UP;
-        while proxy.accepted().len() < count {
-            assert!(Instant::now() < deadline, "{:?}", proxy.accepted());
-            thread::sleep(Duration::from_millis(20));
-        }
-        proxy.accepted()[count - 1]
-    };
     // The pairing, its first link and the monitor's first, which the
     // stand-in closes as busy once the monitor lists its session.
     lists(&mut monitor, &[&["stand-in", "busy-cmd"]]);
@@ -910,17 +927,12 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     assert_eq!(proxy.accepted().len(), 3);
     match &clocks.hub {
         Some(clock) => {
-            for (dials, minute) in [(4, 60_000), (5, 120_000), (6, 180_000)] {
-                clock.set(minute - 1);
-                logs(|| logged(&hub, "monitor"), &kept("redial wait", minute - 1));
-                assert_eq!(proxy.accepted().len(), dials - 1, "sooner");
-                clock.set(minute);
-                dialled(dials);
+            for dial in [(4, 60_000), (5, 120_000), (6, 180_000)] {
                 // The monitor took this refusal at the minute and waits
                 // for the next one (#956): the strip can still show the
                 // last refusal's wait, and a clock moved before the
                 // monitor took this one would start its wait from there.
-                logs(|| logged(&hub, "monitor"), &kept("redial wait", minute));
+                redials_at(&hub, &proxy, clock, dial);
                 attempted(&mut monitor, a_minute);
             }
         }

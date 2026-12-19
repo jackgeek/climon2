@@ -19,3 +19,7 @@ The opening exchange happens before authentication. The dialer sends a fixed mar
 - Every connection negotiates afresh. Neither end remembers the revision used before, and a remembered pairing is not tied to a revision, so an upgrade never forces re-pairing.
 - With no shared revision the link is refused, and each end names the machine that must upgrade. The refusal is unauthenticated, so an on-path attacker can forge one; that gains only the denial of service they already have.
 - Within a revision an unknown record tag is a protocol error that ends the link. It is never skipped.
+
+## Amendment
+
+Link revision 1 was changed in place before any release, which this decision allows because a revision is frozen only once it ships. Its Hello always had room for capability tokens, but each end listed none and dropped the tokens it received. Since [#1311](https://github.com/jackgeek/climon2/issues/1311) each end keeps the other's tokens, and a capability is in use when both Hellos list it. No token is defined yet. The first planned is the link capability for Yield and Retake ([ADR 0019](0019-control-follows-showing.md)), which adds records to revision 1 without a new revision.

@@ -16,7 +16,8 @@ use climon2_core::{
         SetViewing, Success,
     },
 };
-use std::{fs, io::Write, num::NonZeroU32, os::unix::net::UnixStream, time::Duration};
+use climon2_test_term::give_up;
+use std::{fs, io::Write, num::NonZeroU32, os::unix::net::UnixStream};
 
 pub(super) fn geometry(cols: u32, rows: u32) -> Geometry {
     Geometry {
@@ -513,9 +514,7 @@ fn interactive_open_is_granted_at_the_requested_geometry_in_the_documented_order
     let mut session = Session::start("zero-size");
     crate::zero_size_started(&session);
     let mut stream = UnixStream::connect(&session.socket).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
+    give_up::limit_reads(&stream);
     let mut bytes = crate::hello_bytes();
     let opening = open(1, &[], &[], Mode::Interactive(geometry(100, 30))).to_frame();
     let opening = encoded(&opening);

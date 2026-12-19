@@ -579,7 +579,7 @@ pub fn no_error() -> client::Error {
 }
 
 /// An accepted request's Response with `answer`.
-fn accepted(request: &client::Request, answer: Answer) -> Data {
+pub fn accepted(request: &client::Request, answer: Answer) -> Data {
     Data::Response(Response {
         request_id: request.id,
         outcome: native::OK,
@@ -703,6 +703,8 @@ fn played(request: &client::Request, generation: u64) -> Vec<Data> {
         )],
         Arguments::Leave(_) | Arguments::Break(_) => vec![accepted(request, Answer::None)],
         Arguments::SetAnnotations(_) => vec![accepted(request, Answer::Annotations(1))],
+        // A test answers each pull itself, as its case needs.
+        Arguments::PullClipboard => Vec::new(),
     }
 }
 
@@ -931,18 +933,20 @@ pub fn started(root: &Path) -> Monitor {
 }
 
 /// A clock the test moves by hand: it stands still until advanced, its
-/// date with it.
+/// date with it. Where it stands at first it reads once from the monitor's
+/// own clock; no time passes on it but what the test adds.
 #[derive(Clone)]
 pub struct Manual(Arc<(Instant, std::time::SystemTime, Mutex<Duration>)>);
 
 impl Manual {
     pub fn new() -> Self {
-        Self::dated(std::time::SystemTime::now())
+        Self::dated(climon2_monitor::Clock::wall(&Clock))
     }
 
     /// A clock whose date reads `wall` until advanced.
     pub fn dated(wall: std::time::SystemTime) -> Self {
-        Self(Arc::new((Instant::now(), wall, Mutex::new(Duration::ZERO))))
+        let made = climon2_monitor::Clock::now(&Clock);
+        Self(Arc::new((made, wall, Mutex::new(Duration::ZERO))))
     }
 
     /// Moves the clock on by `by`.

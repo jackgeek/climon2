@@ -1245,9 +1245,10 @@ fn assert_unconfirmed_by(
 
 /// Section 1.3 config-edit race: the configuration is read once, before the
 /// daemon starts. An edit after validation but before the client starts
-/// changes neither the client's settings nor the daemon's retention or its
-/// notification assembly limits (LIM-01, exec-provided assembly limits):
-/// the daemon keeps the values `exec` validated for the session's lifetime.
+/// changes neither the client's settings nor the daemon's retention, its
+/// notification assembly limits (LIM-01, exec-provided assembly limits) or
+/// its largest clipboard copy (ADR 0023): the daemon keeps the values
+/// `exec` validated for the session's lifetime.
 #[test]
 fn a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon() {
     let layout = Layout::new();
@@ -1258,7 +1259,7 @@ fn a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon() {
         "scrollback.max_rows = 123\n\
          client.escape_prefix = \"Ctrl+B\"\n\
          [monitor.limits]\n\
-         payload = { assembly_records = 2, assembly_bytes = 40 }\n\
+         payload = { assembly_records = 2, assembly_bytes = 40, clipboard_kib = 7 }\n\
          deadlines.assembly_ms = 1000\n",
     )
     .unwrap();
@@ -1291,7 +1292,8 @@ fn a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon() {
     let arguments = String::from_utf8(daemon.stdout).unwrap();
     assert!(
         arguments.contains(
-            "--scrollback-max-rows 123 --assembly-records 2 --assembly-bytes 40 --assembly-ms 1000 "
+            "--scrollback-max-rows 123 --assembly-records 2 --assembly-bytes 40 --assembly-ms 1000 \
+             --clipboard-kib 7 "
         ),
         "{arguments}"
     );

@@ -3,7 +3,7 @@
 //! connections, its frame and text bounds, and the control period,
 //! restoration ID and request ID at the end of their range.
 use super::{
-    assert_closed, assert_fatal, assert_rejected, counter, end_by_kill, frame,
+    advance, assert_closed, assert_fatal, assert_rejected, clocked, counter, end_by_kill, frame,
     interactive::{Attached, detached, geometry, ready_attachment, rejected},
     leave, limit, message, monitor, open,
     passive::end_script,
@@ -337,33 +337,30 @@ fn served(session: &Session) -> bool {
 /// revision 1): 64 revision-1 connections, passive monitors, are served and
 /// a 65th connection is closed unanswered. One monitor stops reading while
 /// 1,000 long titles (about 4 MB, within its queue bound) arrive; the
-/// others keep their slots. Only after five seconds without progress is
-/// the stalled monitor lost, which frees its slot for a new connection,
-/// and its stream ends after a gap-free prefix of the titles.
+/// others keep their slots. Only once the daemon's controllable clock is
+/// five seconds past the stalled monitor's last progress, not a
+/// millisecond sooner, is it lost, which frees its slot for a new
+/// connection, and its stream ends after a gap-free prefix of the titles.
+/// The clock stands still while the flood arrives, so no step depends on
+/// how fast the machine runs (#1447).
 #[test]
 fn revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds() {
     const TITLES: usize = 1000;
-    let session = Session::start("script");
+    let session = clocked("script");
     detached(&session);
     let (stalled, _) = monitor(&session, &["title-v1"]);
     let (fast, _) = monitor(&session, &["title-v1"]);
     let others: Vec<_> = (0..62).map(|_| monitor(&session, &[]).0).collect();
     assert!(!served(&session), "a 65th connection was served");
     let fast = reader(fast, TITLES);
-    let flooded = Instant::now();
     let issued = crate::issue(&session, &format!("long-titles 1 {TITLES}"));
     let (mut fast, titles) = fast.join().unwrap();
     assert_eq!(titles, long_titles(TITLES));
     acknowledged(&session, issued);
-    let deadline = flooded + Duration::from_secs(60);
-    while !served(&session) {
-        assert!(
-            Instant::now() < deadline,
-            "the stalled monitor kept its slot"
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
-    assert!(flooded.elapsed() >= Duration::from_secs(5));
+    advance(&session, 4_999);
+    assert!(!served(&session), "the stalled monitor was lost too soon");
+    advance(&session, 5_000);
+    assert!(served(&session), "the stalled monitor kept its slot");
     let received = paced_reader(stalled.try_clone().unwrap(), TITLES, Arc::default())
         .join()
         .unwrap();
@@ -371,31 +368,6 @@ fn revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_
     assert_eq!(received, long_titles(received.len()));
     drop((stalled, others));
     leave(&mut fast, 2);
-    end_script(session);
-}
-
-/// Test-hook evidence for `CLIMON2_DAEMON_NO_PROGRESS_MS`, which LIM-02's
-/// relayed flood relies on (#1296): the hook sets the no-progress period.
-/// At 0 ms, a monitor that reads nothing while 1,000 long titles (about
-/// 4 MB, within its queue bound) arrive is lost once the daemon has output
-/// it cannot write: read only after the fixture wrote the whole flood, its
-/// stream ends after a gap-free prefix of the titles. At the five seconds
-/// a daemon without the hook keeps, it would have received every title.
-#[test]
-fn the_no_progress_test_hook_sets_when_a_stalled_monitor_is_lost() {
-    const TITLES: usize = 1000;
-    let session = Session::configured("script", |command, _| {
-        command.env("CLIMON2_DAEMON_NO_PROGRESS_MS", "0");
-    });
-    detached(&session);
-    let (stalled, _) = monitor(&session, &["title-v1"]);
-    let issued = crate::issue(&session, &format!("long-titles 1 {TITLES}"));
-    acknowledged(&session, issued);
-    let received = paced_reader(stalled, TITLES, Arc::default())
-        .join()
-        .unwrap();
-    assert!(received.len() < TITLES, "the stalled monitor was not lost");
-    assert_eq!(received, long_titles(received.len()));
     end_script(session);
 }
 

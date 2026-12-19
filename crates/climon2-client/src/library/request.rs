@@ -85,6 +85,8 @@ pub(super) enum Act {
     Held(AuthorityIds, Held),
     /// Set annotations, which names no authority (#607).
     Annotate(Change),
+    /// Pull clipboard, which names no authority either (ADR 0023).
+    Pull,
 }
 
 /// An act under a named authority. Input owns its exact bytes.
@@ -177,7 +179,7 @@ fn header(request: &native::Request) -> Result<(u64, Parser), Failure> {
 type Parser = unsafe fn(&native::Request, Capacity) -> Result<(Operation, u64), Failure>;
 
 /// Every request this release performs, by tag.
-const PARSERS: [(u32, Parser); 12] = [
+const PARSERS: [(u32, Parser); 13] = [
     (native::OPEN, open_request),
     (native::LEAVE, leave),
     (native::KILL, kill),
@@ -190,6 +192,7 @@ const PARSERS: [(u32, Parser); 12] = [
     (native::FOCUS, focus),
     (native::BREAK, break_request),
     (native::SET_ANNOTATIONS, annotations::set_annotations),
+    (native::PULL_CLIPBOARD, pull_clipboard),
 ];
 
 fn nonzero(generation: u64) -> Result<u64, Failure> {
@@ -211,6 +214,16 @@ unsafe fn leave(request: &native::Request, _: Capacity) -> Result<(Operation, u6
     // SAFETY: guaranteed by the caller.
     let generation = nonzero(unsafe { request.args.generation })?;
     Ok((Operation::Leave(generation), REQUEST))
+}
+
+/// `CM1_PULL_CLIPBOARD` (ADR 0023) has no arguments. Like Set annotations
+/// it goes to the open role, whatever its generation or control.
+fn pull_clipboard(_: &native::Request, _: Capacity) -> Result<(Operation, u64), Failure> {
+    let pull = Command {
+        generation: None,
+        act: Act::Pull,
+    };
+    Ok((Operation::Command(pull), REQUEST))
 }
 
 /// # Safety
