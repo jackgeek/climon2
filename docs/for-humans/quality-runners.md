@@ -621,7 +621,10 @@ of the suite, which keeps it inside the mutator's own timeout. On Windows each
 entry of the suite also gets 10 times its own run, and at least a minute, so a
 mutant that makes one crate's tests hang ends after that entry's time, not
 after the whole suite's. A mutant that outlives a timeout counts as killed, as
-one that fails a test does.
+one that fails a test does. Where each test program has a timeout of its own
+(see [Test programs at once](#test-programs-at-once)), an earlier stage or a
+Windows entry has none: the programs' timeouts bound it, and only the whole
+run's timeout is left over them.
 
 The mutator runs several mutants at once, each in a **worker**: a folder that
 stands in for the checkout, with a copy of the one file being mutated. It
@@ -798,9 +801,36 @@ its longest run, and at least ten seconds. A mutant that makes one program
 hang is then killed at that program's timeout. Without it the mutant waited
 out its stage's, which is 10 times the run of every program in the stage: 36
 seconds for the library tests and 288 for the monitor's integration tests, in
-a gate where 15 of 113 mutants hung. The load rounds run their suites under
-the same program timeouts, so a program that load alone would push past its
-timeout fails the measurement before any mutant runs.
+a gate where 15 of 113 mutants hung.
+
+Those timeouts are measured on a quiet machine, and a busy one stretches a
+test program's run: at eight workers of 8 programs, a few programs took
+more than 10 times their quiet run with nothing wrong with them
+([#1568](https://github.com/jackgeek/climon2/issues/1568)). So a program
+that outlives its timeout is not yet failed. Its **twin**, the same test
+program from the gate's unchanged build, runs then, beside the workers'
+other work, so it sees the same load. The program now has 10 times the
+twin's run, or its own timeout if that is longer, and fails only if it
+outlives that too. Only a program much slower than its unchanged self is
+killed, never one the load alone slowed. A mutant that hangs costs more
+this way on a busy machine: it is killed at 10 times its twin's run there,
+not at 10 times a quiet run. The log says what the twin showed:
+
+```text
+`climon2-e2e tests/pair.rs` outlived its 16.8s program timeout, so its unmutated twin ran under the same load: it took 22.7s, which gives it 227.0s
+```
+
+If the twin fails, the program has the 20-minute limit of a hung program,
+and the twin's output follows that line. A twin runs with a temporary
+directory of its own, so it shares no file with the program. A program whose
+twin is not built, which only happens in a worker with no warm build, keeps
+its timeout as it is.
+
+The load rounds run their suites the same way, with the same program
+timeouts and twins from the warm build. A round fails when a suite fails or
+when a twin fails, which is an unchanged test failing under load, and it
+names the programs it held past their timeouts: load came that close to
+killing a mutant.
 
 ### A second for a crate's unit tests
 
@@ -870,14 +900,26 @@ the first round. Every failure was one of the gate's own timeouts, not a
 test's assertion: three test programs that are slow under load outlived
 their program timeouts, and a small stage outlived its 3.5 s timeout while
 Cargo waited for its package cache lock. The runner's gate has no load
-round, so there such a timeout counts a mutant as killed. Making the
-timeouts hold at this load is
-[#1568](https://github.com/jackgeek/climon2/issues/1568). Until then, a gate
-run without `CLIMON2_MUTATION_WORKERS`, such as a local `cargo xtask check`
-on the PC, keeps two workers on Linux, because its load round would fail at
-eight. An earlier run on an older `main` also failed the daemon's
-no-progress hook test, which
+round, so there such a timeout counts a mutant as killed. An earlier run on
+an older `main` also failed the daemon's no-progress hook test, which
 [#1447](https://github.com/jackgeek/climon2/issues/1447) has since fixed.
+
+[#1568](https://github.com/jackgeek/climon2/issues/1568) made the timeouts
+hold at this load. A program past its timeout is held to 10 times its
+twin's run (see [Test programs at once](#test-programs-at-once)), and where
+the programs have timeouts the stages have none, so Cargo's lock waits no
+longer count. In the load rounds that followed, on the same 16 CPUs while
+the runner's gate ran, no suite was killed at a timeout. Each round held
+about 22 programs past their timeouts, among them the three that had
+failed, and several twins themselves took longer than the timeout measured
+on a quiet machine: `climon2-e2e tests/pair.rs`, with a 16.8 s timeout, took
+22.7 s unchanged. What failed were tests' own assertions under load, each
+now an issue of its own:
+[#1573](https://github.com/jackgeek/climon2/issues/1573),
+[#1574](https://github.com/jackgeek/climon2/issues/1574),
+[#1575](https://github.com/jackgeek/climon2/issues/1575) and
+[#1576](https://github.com/jackgeek/climon2/issues/1576). Local gates, such
+as `cargo xtask check` on the PC, now have eight workers on Linux too.
 
 The next step should come from the gates' own records. Each Linux gate, and
 each Linux slice of the full mutation pass, samples the PC every 30 seconds
