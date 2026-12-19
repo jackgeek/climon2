@@ -85,7 +85,10 @@ families are the requested ones it supports: every required family, plus the
 optional families it advertises. `notification-v1` needs `status-v1`
 ([#98](https://github.com/jackgeek/climon2/issues/98)): without `status-v1`
 selected, an optional `notification-v1` is not selected, and a required one
-rejects the Open with `unsupported_capability`. It adds no family the request did not name,
+rejects the Open with `unsupported_capability`. `yield-v1` needs monitor
+mode ([#1308](https://github.com/jackgeek/climon2/issues/1308)) in the same
+way: an interactive Open does not select an optional `yield-v1`, and one
+that requires it is rejected with `unsupported_capability`. It adds no family the request did not name,
 since core and monitor support are implicit. Each successful Open gets a
 fresh random `connection_id`.
 

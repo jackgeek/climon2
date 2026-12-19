@@ -53,6 +53,9 @@ Shared types are in [core wire types](README.md#shared-types).
 | [Kill](request-kill.md) | `kind:"termination"`, `command_result:CommandResult`, `cleanup:"complete"`. |
 | [Focus](request-focus.md) (#63 amendment) | `kind:"focus"`, `changed:bool`, `focused:bool`, `accepted_bytes:u32` (0 or 3). |
 | [Set annotations](request-set-annotations.md) (#607 amendment) | `kind:"annotations"`, `changed:bool`. |
+| [Yield](request-yield.md) (ADR 0019 amendment) | `kind:"yielded"`, `changed:bool`. |
+| [Retake](request-retake.md) (ADR 0019 amendment), granted | `kind:"retaken"`, `period:Counter`, `restoration_id:Counter`. |
+| [Retake](request-retake.md), declined | `kind:"retake_declined"`. |
 
 Initial role rejection may carry
 `{"kind":"known_final","command_result":<CommandResult>}`; a rejection

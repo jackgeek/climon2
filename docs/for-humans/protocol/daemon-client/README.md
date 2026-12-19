@@ -15,7 +15,7 @@ Use the [overview](../README.md), [domain glossary](../../../../GLOSSARY.md),
 and [technical terms](../TERMS.md) alongside each message page.
 
 An encoder and validator for the [framing](../TERMS.md#frame), the shared
-types and all twelve [request](../TERMS.md#request) and sixteen server
+types and all fourteen [request](../TERMS.md#request) and sixteen server
 messages of this revision, including the binary [Input](request-input.md),
 [Display](event-display.md) and [Clipboard](event-clipboard.md) records, now exists in
 [`climon2-core`](../../../../crates/climon2-core/README.md). Its tests decode
@@ -54,8 +54,13 @@ with takeover,
 [leave policy](../../../../GLOSSARY.md#attachment-and-control), the
 [promotion](../../../../GLOSSARY.md#attachment-and-control) of passive registrations
 and the [canonical presentation](../../../../GLOSSARY.md#restoration-and-presentation)
-of monitor-mode connections. It serves all twelve requests, Break only on
-Windows ([#326](https://github.com/jackgeek/climon2/issues/326)). The
+of monitor-mode connections. It serves all fourteen requests, Break only on
+Windows ([#326](https://github.com/jackgeek/climon2/issues/326)), and
+[Yield](request-yield.md) and [Retake](request-retake.md) for a monitor that
+selected `yield-v1`
+([#1308](https://github.com/jackgeek/climon2/issues/1308)); the client
+library does not send those two yet
+([#1309](https://github.com/jackgeek/climon2/issues/1309)). The
 [client library](../../../../GLOSSARY.md#sessions) speaks this revision for
 passive monitor connections ([#93](https://github.com/jackgeek/climon2/issues/93)),
 for control, display and Focus ([#94](https://github.com/jackgeek/climon2/issues/94)),
@@ -111,10 +116,12 @@ Every page inherits the shared wire rules on this page:
 portable framing, strict JSON/binary types, IDs, capabilities, ordering,
 acceptance/errors, bounded delivery and unresolved owners. Hello advertises
 support; first Open/Kill validates before effects without a separate exchange.
-There are twelve request types and sixteen server types, including Response
-and the `annotations-v1` pair: Set annotations and Annotations changed
-([#607](https://github.com/jackgeek/climon2/issues/607)).
-Requests use types `0x30` to `0x3b` and server messages `0x40` to `0x4f`.
+There are fourteen request types and sixteen server types, including Response,
+the `annotations-v1` pair: Set annotations and Annotations changed
+([#607](https://github.com/jackgeek/climon2/issues/607)), and the `yield-v1`
+pair: Yield and Retake
+([ADR 0019](../../../adr/0019-control-follows-showing.md)).
+Requests use types `0x30` to `0x3d` and server messages `0x40` to `0x4f`.
 Input, Display and Clipboard bodies are binary; every other body is a UTF-8
 JSON object. The hello reply advertises each direction's frame-length
 ceiling.
@@ -129,9 +136,10 @@ Ready, Acquire, Focus, standalone Kill, Set viewing and Acknowledge
 Notification and Progress changed ([#98](https://github.com/jackgeek/climon2/issues/98)), the control and restoration
 records, Display, Geometry, Command final with the final status, Fatal
 error, Clipboard ([#476](https://github.com/jackgeek/climon2/issues/476)),
-and Set annotations and Annotations changed
-([#850](https://github.com/jackgeek/climon2/issues/850)); each page states
-what is implemented.
+Set annotations and Annotations changed
+([#850](https://github.com/jackgeek/climon2/issues/850)), and Yield and
+Retake ([#1308](https://github.com/jackgeek/climon2/issues/1308)); each page
+states what is implemented.
 
 | Code | Message | Direction | Purpose |
 |---|---|---|---|
@@ -147,6 +155,8 @@ what is implemented.
 | `0x39` | [Focus](request-focus.md) | Client -> daemon | Optional non-user core application focus (#63 amendment). |
 | `0x3a` | [Break](request-break.md) | Client -> daemon | Ctrl+Break for the command's console, Windows only (#326 amendment). |
 | `0x3b` | [Set annotations](request-set-annotations.md) | Client -> daemon | Change the session's name, colour or note (#607 amendment). |
+| `0x3c` | [Yield](request-yield.md) | Client -> daemon | Give up a session the monitor stops showing, and stay connected (ADR 0019 amendment). |
+| `0x3d` | [Retake](request-retake.md) | Client -> daemon | Take back yielded control, only if nobody has controlled the session since (ADR 0019 amendment). |
 | `0x40` | [Response](response.md) | Daemon -> client | Correlated explicit outcome/result/error. |
 | `0x41` | [Initial metadata](event-initial-metadata.md) | Daemon -> client | Atomic current availability/state before gap-free changes. |
 | `0x42` | [Title changed](event-title-changed.md) | Daemon -> client | Inert [Unicode](../TERMS.md#unicode-and-utf-8) title. |
@@ -287,6 +297,7 @@ Session daemons keep that distinction
 | `break-v1` | Optional core [Break](request-break.md): Ctrl+Break for the command's console. Only Windows session daemons advertise it; #326 amendment. |
 | `clipboard-v1` | Optional [Clipboard](event-clipboard.md) copies reported by value; stands alone; #476 amendment. |
 | `annotations-v1` | Optional core session annotations: [Annotations changed](event-annotations-changed.md) right after Initial metadata and after each change, and [Set annotations](request-set-annotations.md) from any connection that selected it; depends on no other family. #607 amendment. |
+| `yield-v1` | Optional core [Yield](request-yield.md) and [Retake](request-retake.md), and the grant reason `retake`. Only a monitor-mode Open selects it. [ADR 0019](../../../adr/0019-control-follows-showing.md) amendment. |
 
 Core support is implicit in a revision-1 request; monitor support is implicit
 in monitor mode. Unknown optional requested families are not selected.
@@ -303,6 +314,10 @@ capabilities show annotations unavailable, and a client shows them read-only.
 The optional hello field [`annotations`](hello-reply.md#optional-fields) is a
 snapshot for a reader that opens no connection state, and does not stand in
 for the family.
+`yield-v1` is advertised the same way, and only a monitor-mode Open selects
+it: in an interactive Open an optional `yield-v1` is not selected, and a
+required one rejects the Open. Without it a monitor cannot yield, so it
+keeps the control it has until another client takes it.
 
 ## Correlation and context
 
@@ -346,7 +361,24 @@ promotion races. Promote before final-participant
 
 Inheritance does not change monitor selection, resize, send input or acknowledge
 attention; the monitor keeps to this ([#110](https://github.com/jackgeek/climon2/issues/110)). Promotion creates ordinary attachment membership, which persists
-on switching away or [revocation](../../../../GLOSSARY.md#attachment-and-control).
+through [revocation](../../../../GLOSSARY.md#attachment-and-control), and
+until the connection leaves or yields.
+
+With `yield-v1`, a monitor that stops
+[showing](../../../../GLOSSARY.md#attachment-and-control) a session
+[yields](../../../../GLOSSARY.md#attachment-and-control) it
+([ADR 0019](../../../adr/0019-control-follows-showing.md)).
+[Yield](request-yield.md) ends the connection's attachment and keeps the
+connection, which is a passive registration again, the newest. A yielding
+controller hands control back like any departing controller, but a yield
+never promotes: with no attachment left the session runs on with no
+controller, whether it is an ordinary session or a kept session. The leave
+policy treats a yield as a deliberate departure, so it ends no session.
+[Retake](request-retake.md) names the control period the monitor last held.
+It is granted, with grant reason `retake`, only while the session has no
+controller and no control period has started since that one; otherwise it
+is declined with no effect. Neither request reserves a session: any client
+that can connect may Acquire at any time.
 Old authority is invalid immediately: receipt of revocation need not precede
 a new grant. Committed termination overrides succession and rejects new
 interactive work; Leave and repeated standalone Kill remain possible.
@@ -660,7 +692,8 @@ request can then increase it, so any is `invalid_request_id`. Once the last
 [restoration ID](../../../../GLOSSARY.md#protocol-and-plugin-concepts) is
 issued, work that needs a new one is refused before its effects with
 `resource_limit`: an interactive [Open](request-open.md), an
-[Acquire](request-acquire.md) by anyone but the controller, and a
+[Acquire](request-acquire.md) by anyone but the controller, a
+[Retake](request-retake.md) that would otherwise be granted, and a
 [Resize](request-resize.md) whose restoration would need a new ID. No
 registration is then promoted, and a departing controller hands control back
 to nobody: since no attachment can control again, each remaining one is
@@ -716,7 +749,11 @@ policy only after it, in kept sessions too), Leave, a committed Kill,
 an output queue overflow racing a hand-back, a promotion or a Leave (the lost
 connection departs first and never inherits control), and canonical
 restorations at the effective geometry, with a Restoration begin after every
-geometry change. For `status-v1` they cover, on a controllable
+geometry change. For `yield-v1` they cover a Yield's hand-back, that it
+promotes nobody and leaves an ordinary or kept session running with no
+controller, a Retake granted and declined, both refused during committed
+termination and without the family selected, and a session daemon that does
+not offer the family behaving as before (CTL-06, CTL-07, COM-01). For `status-v1` they cover, on a controllable
 clock, the activity and attention transitions, the re-armed user window,
 both input-clearing paths, coalescing and re-armed episodes, atomic
 inactivity attention, sampling and clamped deadlines, effective-only change

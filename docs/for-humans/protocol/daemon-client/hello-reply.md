@@ -141,12 +141,13 @@ tokens and `state`: `daemon-wire-v1`, `monitor-v1`, `title-v1`,
 `status-v1`, `notification-v1`, `progress-v1`
 ([#98](https://github.com/jackgeek/climon2/issues/98)), `focus-v1` and
 `clipboard-v1` ([#476](https://github.com/jackgeek/climon2/issues/476)),
-`annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850)), and on
+`annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850)),
+`yield-v1` ([#1308](https://github.com/jackgeek/climon2/issues/1308)), and on
 Windows `break-v1` ([#326](https://github.com/jackgeek/climon2/issues/326)),
 with `max_request_frame_bytes` and `max_server_frame_bytes` both
 1,048,576, the release constant from the
 [operational limits](../../behaviour/monitor/operational-limits.md#payloads-and-parser-state).
-It advertises only the families it implements: all ten on Windows, and
+It advertises only the families it implements: all eleven on Windows, and
 every one but `break-v1` on Linux and macOS, which have no Ctrl+Break. The
 [post-hello boundary](post-hello.md#after-hello) explains that every frame
 after hello is then a revision-1 frame.
@@ -172,3 +173,8 @@ The [#607 amendment](request-set-annotations.md) adds optional core
 `annotations-v1` in the same way, selecting Set annotations and Annotations
 changed through Open. The [`annotations`](#optional-fields) field is separate:
 it is no part of the family, and neither implies the other.
+The [ADR 0019 amendment](request-yield.md) adds optional core `yield-v1` in
+the same way, selecting [Yield](request-yield.md) and
+[Retake](request-retake.md) through a monitor-mode Open. A session whose
+daemon does not advertise it stays usable: its monitor keeps the control it
+has, as before the amendment.

@@ -40,8 +40,9 @@ most recently controlling attachment, otherwise promote the newest accepted
 passive registration, before final-participant
 [leave policy](../../../../GLOSSARY.md#attachment-and-control).
 Committed termination overrides [succession](README.md#membership-and-succession).
-Switching [monitor](../../../../GLOSSARY.md#sessions) selection is not Leave;
-inherited control does not select,
+Switching [monitor](../../../../GLOSSARY.md#sessions) selection is not Leave:
+a monitor that stops showing a session keeps its connection and, with
+`yield-v1`, sends [Yield](request-yield.md). Inherited control does not select,
 resize, send input or acknowledge;
 the monitor keeps to both ([#110](https://github.com/jackgeek/climon2/issues/110)).
 

@@ -405,6 +405,7 @@ fn advertised_families_are_the_known_revision1_tokens() {
         (Family::BreakV1, "break-v1"),
         (Family::ClipboardV1, "clipboard-v1"),
         (Family::AnnotationsV1, "annotations-v1"),
+        (Family::YieldV1, "yield-v1"),
     ] {
         assert_eq!(family.token(), token);
         assert_eq!(Family::from_token(token), Some(family));
