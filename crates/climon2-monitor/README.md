@@ -2001,7 +2001,10 @@ release has shipped it.
 Status: built (#851) in `src/command.rs` and `src/command/keymap.rs`;
 `keybindings.toml` is loaded, checked and saved by `Bindings` in
 `src/command/bindings.rs` (#853), which also checks a key the key
-bindings screen captures and names the keys it marks.
+bindings screen captures and names the keys it marks. A web view's checks
+are the same calls (#1320): `Bindings::check_named` checks a key named in
+the file's text, and `Monitor::available_on` and `Monitor::availability`
+answer for the session a consumer keeps.
 
 The library owns the table of
 [commands](../../docs/for-humans/behaviour/monitor/keys.md#terms) that both
@@ -2039,6 +2042,16 @@ the terminal interface and the planned web monitor use.
   not, why (`No session selected`). It applies "only exit and the attention
   jump under a modal element"
   ([Commands while a modal element is open](../../docs/for-humans/behaviour/monitor/keys.md#commands-while-a-modal-element-is-open)).
+  A consumer that keeps its own session, as a web view does, or as a
+  palette keeps the target it opened on, names it: the library answers for
+  that session, counting one it no longer lists as none, and lists every
+  command in the palette's order with its answer (#1320).
+- **Key checks.** A key a user binds passes the same checks whichever
+  consumer captured it: inside the shared vocabulary, not the prefix, not
+  kept by the terminal or the shell, and not take control's. Each refusal
+  has the TUI's reason, and a key another command has names that command
+  and asks first. A web view names the key in the file's text; the TUI
+  passes the key it decoded.
 - **KEY-05 target.** A session command acts on the highlighted row while the
   sessions drawer has focus and on the selected session otherwise; the
   library resolves that target from the same context.
@@ -2333,6 +2346,8 @@ library through its own interface.
 | SET-07, SET-08 (Library, #975): a later release's version, fields, unknown command and unbindable entry survive a write of another command byte for byte; an unknown or retired command's entry is ignored without a notice and takes no key; a reset removes an ignored entry, and a reset of every command keeps unknown ones; a file that counts as missing is kept as a new backup; `bindings` written inline, dotted or as tables is still changed | `set07_a_later_releases_file_survives_a_write_byte_for_byte`, `set08_an_unknown_or_retired_commands_entry_is_ignored`, `set08_a_reset_removes_an_ignored_entry`, `set08_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set07_entries_written_another_way_are_still_changed` (`tests/bindings.rs`) |
 | SET-08 (Monitor supplement, #975): the saved key bindings file's first problem is one notice toast; `R` and `Shift+R` remove an ignored entry from the screen | `set08_the_saved_key_bindings_files_problem_is_one_toast` (`../climon2-monitor-tui/src/interface/notices.rs`); `set08_an_ignored_entry_can_be_reset` (`../climon2-monitor-tui/src/bindings.rs`) |
 | KEY-13 (Library, #975): the keyboard documentation lists exactly the registered commands, with their IDs, names and default keys | `key_13_the_keyboard_documentation_lists_every_command` (`tests/keys.rs`) |
+| WKEY-03 (Library supplement, #1320): a key named in the file's text is refused, asks first or binds with its notes exactly as a key a host sent | `wkey_03_a_named_key_is_checked_as_a_sent_key_is` (`tests/bindings.rs`) |
+| WKEY-06 (Library supplement, #1320): whether a command can run, and why not, for the session a consumer names, one no longer listed counting as none; every command listed in the palette's order with its answer | `wkey_06_a_command_is_available_for_the_session_a_consumer_names`, `wkey_06_the_library_lists_every_command_with_why_it_cannot_run` (`tests/keys.rs`) |
 | KEY-09, SET-03 (Library, pure, #853): a captured key is refused with its reason (the prefix, a kept key, `Ctrl+Alt`, `Alt+Shift+O`, take control, outside the vocabulary), an Alt key and a legacy host's Ctrl key are noted, and `Shift` with a letter is a prefix command; a decoded key is checked as its name would be | `key_09_captured_keys_are_refused_with_their_reasons_or_noted` (`tests/bindings.rs`); `a_decoded_key_is_checked_as_its_name_would_be` (`../climon2-core/src/keys/key.rs`) |
 | KEY-08, KEY-09 (Monitor, pure, #853): the screen's header, columns, groups, markers, sources and reason line; navigation, delete, reset one and all with a confirmation; capture with refusals, a paste ignored, Escape cancelling and replacement asking with Cancel focused; a saved file's problem and a failed save shown; the router hands every key on while capturing; a captured key acts at once | `key_08_the_screen_lists_every_command_by_group`, `key_08_the_highlighted_row_shows_its_keys_and_reasons_in_full`, `key_08_delete_and_reset_one_and_all_are_saved`, `key_09_capture_refuses_with_reasons_and_asks_before_replacing`, `set08_problems_and_failed_saves_show_on_the_screen` (`../climon2-monitor-tui/src/bindings.rs`); `while_capturing_every_key_goes_on_as_sent` (`../climon2-monitor-tui/src/router/mod.rs`); `a_key_captured_on_the_key_bindings_screen_acts_at_once` (`../climon2-monitor-tui/src/interface/input.rs`) |
 | KEY-08, SET-08 (Monitor, #853): prefix+? opens the key bindings screen with the saved file's problem; a key captured for exit acts at once, is saved with every other byte of a later release's file kept (#975), and survives a restart | `key_08_a_rebinding_survives_a_restart` (e2e, `tests/keys.rs`) |
