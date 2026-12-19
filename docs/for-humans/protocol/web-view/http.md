@@ -1,7 +1,11 @@
 # HTTP paths
 
 **Status: agreed in
-[#1143](https://github.com/jackgeek/climon2/issues/1143), not implemented.**
+[#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far
+([#1329](https://github.com/jackgeek/climon2/issues/1329)): `GET` and `HEAD`
+of the document, of the manifest and of the script, the stylesheet, the font
+and the two icons under `/assets/`, each cached as the table says, and the
+404 refusal for everything else. Nothing more of this page is implemented.**
 Every HTTP request a [web monitor](../../../../GLOSSARY.md#web-monitor)
 answers. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
