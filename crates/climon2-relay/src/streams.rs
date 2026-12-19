@@ -848,8 +848,6 @@ pub(crate) mod tests {
         time::{Duration, Instant},
     };
 
-    const WAIT: Duration = Duration::from_secs(20);
-
     mod several {
         //! The session streams of several linked monitors of one hub home (#708;
         //! spec #705): one relay's embedding and admission, and a connection's
@@ -1673,16 +1671,11 @@ pub(crate) mod tests {
         })
     }
 
+    /// The fake instance of the session `last` names, once one is created.
     pub(crate) fn the_fake(last: u8) -> &'static Fake {
         let id = crate::advertise::tests::id(last).bytes();
-        let deadline = Instant::now() + WAIT;
-        loop {
-            if let Some(fake) = world().fakes.get(&id) {
-                return fake;
-            }
-            assert!(Instant::now() < deadline, "no instance was created");
-            thread::sleep(Duration::from_millis(5));
-        }
+        let what = format!("an instance of session {last:#04x} to be created");
+        wait_for(&what, || world().fakes.get(&id).copied())
     }
 
     /// The name of the log each instance of the session `last` names was
@@ -2035,12 +2028,13 @@ pub(crate) mod tests {
         now: Instant,
         mut done: impl FnMut(&mut Streams<'_>, &Link) -> bool,
     ) {
-        let deadline = Instant::now() + WAIT;
-        while !done(streams, link) {
-            assert!(Instant::now() < deadline, "sent {:?}", link.sent);
+        wait_for("what the streams send at one moment", || {
+            if done(streams, link) {
+                return Some(());
+            }
             serve(streams, link, now);
-            thread::sleep(Duration::from_millis(2));
-        }
+            None
+        });
     }
 
     fn shut_down(fake: &Fake) -> bool {

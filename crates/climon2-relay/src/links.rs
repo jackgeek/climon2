@@ -1019,6 +1019,7 @@ mod tests {
     use climon2_link::Carrier;
     use climon2_link::{HubEnd, HubRecord, HubStream, Invitation, OpenStream, Pin, RelayStream};
     use climon2_platform::link_socket;
+    use climon2_test_term::give_up::wait_for;
     use std::{sync::mpsc::Sender, thread::JoinHandle};
 
     const WAIT: Duration = Duration::from_secs(20);
@@ -1127,10 +1128,6 @@ mod tests {
         use super::*;
         use std::sync::atomic::AtomicUsize;
 
-        /// How long a wait for an effect lasts before the test gives up: a slow
-        /// machine is never why one of these tests fails.
-        const GENEROUS: Duration = Duration::from_secs(300);
-
         fn instance(byte: u8) -> MonitorInstance {
             MonitorInstance::from_bytes([byte; 16])
         }
@@ -1150,7 +1147,7 @@ mod tests {
             /// "laptop", and holds its link.
             fn monitor(&self, own: &StaticKey, byte: u8) -> Holding {
                 let holding = self.hold_as(own.clone(), "laptop", instance(byte));
-                if holding.established.recv_timeout(GENEROUS).is_err() {
+                if !holding.linked() {
                     let (ended, shown) = (holding.held.join(), self.links.shown());
                     panic!(
                         "monitor {byte} did not link: {ended:?}
@@ -1184,15 +1181,10 @@ mod tests {
 
             /// Waits until what the relay's screen would show is as `wanted` says.
             fn until(&self, wanted: impl Fn(&Shown) -> bool) -> Shown {
-                let deadline = Instant::now() + GENEROUS;
-                loop {
+                wait_for("the relay's screen to show what the test wants", || {
                     let shown = self.links.shown();
-                    if wanted(&shown) {
-                        return shown;
-                    }
-                    assert!(Instant::now() < deadline, "{shown:?}");
-                    thread::sleep(Duration::from_millis(10));
-                }
+                    wanted(&shown).then_some(shown)
+                })
             }
         }
 
@@ -1450,11 +1442,9 @@ mod tests {
                     drive(&mut hub, &mut wire, &mut System, between).unwrap();
                     hub.link().clone()
                 });
-                let deadline = Instant::now() + GENEROUS;
-                while self.fed.started() == before {
-                    assert!(Instant::now() < deadline, "no discovery started");
-                    thread::sleep(Duration::from_millis(10));
-                }
+                wait_for("the link's discovery to start", || {
+                    (self.fed.started() != before).then_some(())
+                });
                 Watching {
                     sessions,
                     letting_go,
@@ -1475,12 +1465,10 @@ mod tests {
         impl Watching {
             /// Waits until `count` sessions have been advertised to it.
             fn told(&self, count: usize) {
-                let deadline = Instant::now() + GENEROUS;
-                while self.sessions.load(Ordering::Relaxed) != count {
-                    let told = self.sessions.load(Ordering::Relaxed);
-                    assert!(Instant::now() < deadline, "{told} of {count}");
-                    thread::sleep(Duration::from_millis(10));
-                }
+                let what = format!("{count} sessions to be advertised");
+                wait_for(&what, || {
+                    (self.sessions.load(Ordering::Relaxed) == count).then_some(())
+                });
             }
 
             fn let_go(self) -> Link<HubClose, RelayClose> {
@@ -1517,7 +1505,6 @@ mod tests {
         //! A link whose relay does something slow (#740).
 
         use super::*;
-        use climon2_test_term::give_up::wait_for;
 
         /// How long an end sends nothing before it sends a keepalive.
         const KEEPALIVE: Duration = Duration::from_secs(5);
@@ -2075,7 +2062,13 @@ mod tests {
     impl Holding {
         /// Waits until the link is established; false if it ended first.
         fn linked(&self) -> bool {
-            self.established.recv_timeout(WAIT).is_ok()
+            wait_for("the link to be established or to end", || {
+                match self.established.try_recv() {
+                    Ok(()) => Some(true),
+                    Err(TryRecvError::Disconnected) => Some(false),
+                    Err(TryRecvError::Empty) => None,
+                }
+            })
         }
 
         /// How the link ended, once the relay ended it.
@@ -2141,15 +2134,10 @@ mod tests {
 
         /// Waits until the relay's screen would show `state`.
         fn shows(&self, wanted: impl Fn(&State) -> bool) -> crate::authority::Shown {
-            let deadline = std::time::Instant::now() + WAIT;
-            loop {
+            wait_for("the relay's screen to show the state the test wants", || {
                 let shown = self.links.shown();
-                if wanted(&shown.state) {
-                    return shown;
-                }
-                assert!(std::time::Instant::now() < deadline, "{shown:?}");
-                thread::sleep(Duration::from_millis(5));
-            }
+                wanted(&shown.state).then_some(shown)
+            })
         }
     }
 
@@ -2357,12 +2345,7 @@ mod tests {
         );
         // The client is destroyed once its owner thread has let it go,
         // which can come after the link's end on a loaded machine.
-        let fake = crate::streams::tests::the_fake(0x2e);
-        let deadline = std::time::Instant::now() + WAIT;
-        while !fake.calls().contains(&"destroy".to_owned()) {
-            assert!(std::time::Instant::now() < deadline, "{:?}", fake.calls());
-            thread::sleep(TICK);
-        }
+        destroyed(crate::streams::tests::the_fake(0x2e));
     }
 
     /// LOSS-02 (#198, item 1): when a link is lost every stream's client is
@@ -2374,12 +2357,16 @@ mod tests {
         let streamed = relay.stream(own, 0x22, false);
         assert!(matches!(streamed.records[..], [RelayStream::Opened(_)]));
         let fake = crate::streams::tests::the_fake(0x22);
-        let deadline = std::time::Instant::now() + WAIT;
-        while !fake.calls().contains(&"destroy".to_owned()) {
-            assert!(std::time::Instant::now() < deadline, "{:?}", fake.calls());
-            thread::sleep(Duration::from_millis(10));
-        }
+        destroyed(fake);
         assert!(fake.calls().contains(&"shutdown".to_owned()));
+    }
+
+    /// Waits until `fake`'s client is destroyed, once its owner thread has
+    /// let it go, which can come after the link's end on a loaded machine.
+    fn destroyed(fake: &crate::streams::tests::Fake) {
+        wait_for("the client to be destroyed", || {
+            fake.calls().contains(&"destroy".to_owned()).then_some(())
+        });
     }
 
     fn session(advertisement: &Advertisement) -> [u8; 16] {
@@ -2505,11 +2492,9 @@ mod tests {
         };
         drive(&mut hub, &mut wire, &mut System, linked).unwrap();
         let silent = std::time::Instant::now();
-        let deadline = silent + WAIT;
-        while relay.fed.started() == before {
-            assert!(std::time::Instant::now() < deadline, "no discovery started");
-            thread::sleep(Duration::from_millis(10));
-        }
+        wait_for("the link's discovery to start", || {
+            (relay.fed.started() != before).then_some(())
+        });
         let long = "x".repeat(60_000);
         for last in 0..100 {
             relay.fed.feed(Heard::Found(live(last, &long)));
@@ -2523,14 +2508,7 @@ mod tests {
             silent.elapsed()
         );
         relay.links.clock.move_on(Duration::from_secs(15));
-        let deadline = std::time::Instant::now() + Duration::from_secs(300);
-        while !lost() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the relay never heard the silence"
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
+        wait_for("the relay to hear the silence", || lost().then_some(()));
         drop(wire);
     }
 
@@ -2550,14 +2528,9 @@ mod tests {
 
         let heard = vec![Heard::Found(live(1, "vim"))];
         relay.advertised(own.clone(), vec![(heard, 1)]);
-        let deadline = std::time::Instant::now() + WAIT;
-        while !relay.fed.stopped(0) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "discovery never stopped"
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
+        wait_for("the first discovery to stop", || {
+            relay.fed.stopped(0).then_some(())
+        });
         let heard = vec![
             Heard::Found(live(1, "vim")),
             Heard::Passed { complete: false },
@@ -2661,14 +2634,11 @@ mod tests {
         /// How many connections have failed before authentication, once
         /// the relay has counted `wanted`.
         fn unauthenticated(&self, wanted: u64) -> u64 {
-            let deadline = std::time::Instant::now() + WAIT;
-            loop {
+            let what = format!("{wanted} connections to be counted as unauthenticated");
+            wait_for(&what, || {
                 let total = self.links.unauthenticated.lock().unwrap().total();
-                if total >= wanted || std::time::Instant::now() > deadline {
-                    return total;
-                }
-                thread::sleep(TICK);
-            }
+                (total >= wanted).then_some(total)
+            })
         }
     }
 
@@ -2707,18 +2677,13 @@ mod tests {
         let holding = relay.hold(own, "counted-laptop");
         assert!(holding.linked());
         holding.let_go();
-        let deadline = std::time::Instant::now() + WAIT;
-        let line = loop {
+        let line = wait_for("the link's counters in the log", || {
             let log = crate::tests::everywhere();
-            let found = log
-                .lines()
-                .find(|line| line.contains("relay link counters hub=\"counted-laptop\""));
-            if let Some(line) = found {
-                break line.to_owned();
-            }
-            assert!(std::time::Instant::now() < deadline, "no counters: {log}");
-            thread::sleep(TICK);
-        };
+            let mut lines = log.lines();
+            let found =
+                lines.find(|line| line.contains("relay link counters hub=\"counted-laptop\""));
+            found.map(str::to_owned)
+        });
         let count = |field: &str| -> u64 {
             let at = line.find(&format!("{field}=")).unwrap() + field.len() + 1;
             let digits: String = line[at..]
@@ -2894,7 +2859,6 @@ mod tests {
 
     /// Waits until `relay`'s events report `count` failed pairing attempts.
     fn failures(relay: &Running, count: usize) {
-        let deadline = std::time::Instant::now() + WAIT;
         let failed = |relay: &Running| {
             let events = relay.links.shown().events;
             let failed = events
@@ -2902,10 +2866,8 @@ mod tests {
                 .filter(|event| event.contains("pairing attempt failed"));
             failed.count()
         };
-        while failed(relay) < count {
-            assert!(std::time::Instant::now() < deadline, "never reported");
-            thread::sleep(Duration::from_millis(5));
-        }
+        let what = format!("{count} failed pairing attempts to be reported");
+        wait_for(&what, || (failed(relay) >= count).then_some(()));
     }
 
     /// PAIR-03 (RT10): the failed attempt that uses the invitation up is
@@ -2934,11 +2896,9 @@ mod tests {
         let (own, _) = relay.pair(relay.mint(), "laptop");
         let holding = relay.hold(own, "laptop");
         assert!(holding.linked());
-        let deadline = std::time::Instant::now() + WAIT;
-        while relay.fed.started() == 0 {
-            assert!(std::time::Instant::now() < deadline, "no discovery");
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait_for("the link's discovery to start", || {
+            (relay.fed.started() != 0).then_some(())
+        });
         relay.fed.feed(Heard::Found(live(1, "vim")));
         let shown = relay.shows(
             |state| matches!(state, State::Linked(_, sessions) if !sessions.served.is_empty()),
@@ -3117,20 +3077,16 @@ mod tests {
         );
     }
 
-    /// What arrives on `wire` within `WAIT`: bytes, the end of the stream
-    /// or its failure. A wire waits for bytes only a tick at a time, so a
-    /// loaded relay's reply can take several.
+    /// What arrives on `wire`: bytes, the end of the stream or its
+    /// failure. A wire waits for bytes only a tick at a time, so a loaded
+    /// relay's reply can take several.
     fn arrived(wire: &mut Wire, buffer: &mut [u8]) -> io::Result<usize> {
-        let deadline = std::time::Instant::now() + WAIT;
-        loop {
-            match wire.receive(buffer, Some(WAIT)) {
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-                    let waited = std::time::Instant::now() < deadline;
-                    assert!(waited, "nothing arrived in {WAIT:?}");
-                }
-                other => return other,
+        wait_for("bytes or the end of the stream", || {
+            match wire.receive(buffer, None) {
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => None,
+                other => Some(other),
             }
-        }
+        })
     }
 
     /// REV-08 (RT14): links that start from a store recording a hold, as
@@ -3284,21 +3240,10 @@ mod tests {
             " laptop {} forgot this relay; its pairing is deleted",
             own.public().fingerprint()
         );
-        let deadline = std::time::Instant::now() + WAIT;
-        while !relay
-            .links
-            .shown()
-            .events
-            .iter()
-            .any(|event| event.ends_with(&line))
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{:?}",
-                relay.links.shown()
-            );
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait_for("the event line that the pairing is deleted", || {
+            let events = relay.links.shown().events;
+            events.iter().any(|event| event.ends_with(&line)).then_some(())
+        });
         let [kept] = relay.remembered().try_into().unwrap();
         assert_eq!(kept.public_key.as_bytes(), other.public().as_bytes());
         assert_eq!(relay.link(own, "laptop"), closed(RelayClose::NotPaired));
