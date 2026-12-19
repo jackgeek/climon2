@@ -26,7 +26,9 @@ pub mod status;
 pub use climon2_link_peers::{hostile, played, proxy, replay, stand_in};
 
 use climon2_install::{Payload, install};
-use climon2_test_term::{Isolation, Modes, Options, Terminal, bin_path, process_command};
+use climon2_test_term::{
+    Isolation, Modes, Options, Terminal, bin_path, hook_clock::StillClock, process_command,
+};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
 use std::{
@@ -285,17 +287,49 @@ fn assert_hooked(folder: &Path) {
     });
 }
 
+/// The variable naming the hook file of the clock a test build's client
+/// library and client executable set and check their deadlines on (#1599,
+/// #1608).
+const CLIENT_CLOCK: &str = "CLIMON2_CLIENT_CLOCK";
+
 pub struct Package {
     pub isolation: Isolation,
     installed: Arc<Installed>,
+    /// The clients' clock, which stands still from each client's first
+    /// reading unless a test moves it: no session's start, operation or
+    /// result fails because a loaded machine answered late (#1608).
+    client_clock: StillClock,
 }
 
 impl Package {
     pub fn new() -> Self {
+        Self::of(Isolation::new(), Installed::shared())
+    }
+
+    fn of(isolation: Isolation, installed: Arc<Installed>) -> Self {
+        let client_clock = StillClock::stopped(isolation.home().join("client-clock"));
         Self {
-            isolation: Isolation::new(),
-            installed: Installed::shared(),
+            isolation,
+            installed,
+            client_clock,
         }
+    }
+
+    /// The clock every client of this package sets and checks its
+    /// deadlines on, standing still until the test moves it. A release
+    /// archive's clients have no such clock: a test that moves it takes
+    /// an archive path.
+    #[allow(dead_code)]
+    pub fn client_clock(&self) -> &StillClock {
+        &self.client_clock
+    }
+
+    /// Lets this package's clients keep the system's clock, for a test of
+    /// a deadline that real time runs out. Called before any client
+    /// starts: one that already stands still stays still.
+    #[allow(dead_code)]
+    pub fn run_client_clock(&self) {
+        fs::write(self.client_clock.file(), "0").unwrap();
     }
 
     pub fn previous_archive() -> Option<Self> {
@@ -311,10 +345,7 @@ impl Package {
             "previous archive must be a different release"
         );
         run_installer(&payload, &installed.home());
-        Some(Self {
-            isolation: Isolation::new(),
-            installed: Arc::new(installed),
-        })
+        Some(Self::of(Isolation::new(), Arc::new(installed)))
     }
 
     pub fn install_current_release(&self) {
@@ -325,10 +356,7 @@ impl Package {
     }
 
     pub fn private() -> Self {
-        Self {
-            isolation: Isolation::new(),
-            installed: Arc::new(Installed::new()),
-        }
+        Self::of(Isolation::new(), Arc::new(Installed::new()))
     }
 
     pub fn executable_home(&self) -> PathBuf {
@@ -345,6 +373,10 @@ impl Package {
                 bin_path("climon2-fixture").parent().unwrap().display()
             ),
         );
+        // A release archive's clients have no test hooks.
+        if env::var_os("CLIMON2_E2E_ARCHIVE").is_none() {
+            command.env(CLIENT_CLOCK, self.client_clock.file());
+        }
         command
     }
 

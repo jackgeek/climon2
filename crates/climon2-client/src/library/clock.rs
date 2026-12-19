@@ -1,23 +1,38 @@
-//! The clock every deadline of the library is set and checked on: the
+//! The clock every deadline of the library, and the client executable's
+//! wait for a session's result, is set and checked on: the
 //! system's, or in a test build the hook clock that the file
 //! `CLIMON2_CLIENT_CLOCK` names says (`climon2_platform::hook_clock`, ADR
 //! 0004). A scenario whose client must not give up because the machine is
 //! slow stands that clock still with `=0`; the hello's two seconds and
-//! every other limit then pass only when the file moves it (#1599).
+//! every other limit then pass only when the file moves it (#1599). A wait
+//! on a clock that stands still looks at it again every [`LOOK`], so a
+//! test that moves it past a deadline sees that deadline pass (#1608).
 
 /// Now, on the system's clock.
 #[cfg(not(feature = "test-hooks"))]
-pub(super) fn now() -> std::time::Instant {
+pub(crate) fn now() -> std::time::Instant {
     std::time::Instant::now()
 }
 
 #[cfg(feature = "test-hooks")]
-pub(super) use hooked::now;
+pub(crate) use hooked::{now, waited};
+
+/// The longest a wait lasts, while the clock stands still, before it looks
+/// at the clock again.
+#[cfg(feature = "test-hooks")]
+const LOOK: std::time::Duration = std::time::Duration::from_millis(20);
 
 #[cfg(feature = "test-hooks")]
 mod hooked {
+    use super::LOOK;
     use climon2_platform::hook_clock::HookClock;
-    use std::{sync::OnceLock, time::Instant};
+    use std::{
+        sync::{
+            OnceLock,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::{Duration, Instant},
+    };
 
     /// The variable that names the clock's file.
     const VARIABLE: &str = "CLIMON2_CLIENT_CLOCK";
@@ -28,6 +43,8 @@ mod hooked {
         /// then.
         made: Instant,
         clock: HookClock,
+        /// Whether it stood still at its last reading.
+        still: AtomicBool,
     }
 
     impl Moved {
@@ -35,24 +52,46 @@ mod hooked {
             Self {
                 made: Instant::now(),
                 clock,
+                still: AtomicBool::new(false),
             }
         }
 
         fn now(&self) -> Instant {
             let reading = self.clock.read(self.made.elapsed());
+            self.still.store(reading.still.is_some(), Ordering::Relaxed);
             // A file may name a time no clock reaches.
             self.made.checked_add(reading.time).unwrap_or(self.made)
         }
+
+        /// How long a wait for something `left` away lasts: all of it on a
+        /// clock that ran at its last reading, at most [`LOOK`] on one that
+        /// stood still.
+        fn waited(&self, left: Duration) -> Duration {
+            if self.still.load(Ordering::Relaxed) {
+                left.min(LOOK)
+            } else {
+                left
+            }
+        }
+    }
+
+    /// The process's clock, made at its first use.
+    fn clock() -> &'static Moved {
+        static CLOCK: OnceLock<Moved> = OnceLock::new();
+        CLOCK.get_or_init(|| Moved::new(HookClock::named_by(VARIABLE)))
     }
 
     /// Now, on the clock the file `CLIMON2_CLIENT_CLOCK` names says, read
     /// from the process's first reading on; without the variable, the
     /// system's.
-    pub(in super::super) fn now() -> Instant {
-        static CLOCK: OnceLock<Moved> = OnceLock::new();
-        CLOCK
-            .get_or_init(|| Moved::new(HookClock::named_by(VARIABLE)))
-            .now()
+    pub(crate) fn now() -> Instant {
+        clock().now()
+    }
+
+    /// How long a wait for something `left` away, as the last [`now`]
+    /// found, lasts before it looks at the clock again.
+    pub(crate) fn waited(left: Duration) -> Duration {
+        clock().waited(left)
     }
 
     #[cfg(test)]
@@ -91,6 +130,22 @@ mod hooked {
             assert_eq!(clock.now(), origin);
             std::fs::write(&file, "=2001").unwrap();
             assert_eq!(clock.now() - origin, Duration::from_millis(2001));
+        }
+
+        /// A wait on a clock that stood still at its last reading looks at
+        /// it again within [`LOOK`]; on one that ran, it lasts as long as
+        /// asked.
+        #[test]
+        fn a_wait_on_a_standstill_looks_at_the_clock_again_within_a_look() {
+            let long = LOOK * 100;
+            let (still, _file, _folder) = holding("=0");
+            still.now();
+            assert_eq!(still.waited(long), LOOK);
+            assert_eq!(still.waited(LOOK / 2), LOOK / 2);
+            let (running, _file, _folder) = holding("0");
+            running.now();
+            assert_eq!(running.waited(long), long);
+            assert_eq!(waited(long), long, "the system's clock runs");
         }
     }
 }
