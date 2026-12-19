@@ -37,12 +37,14 @@ const TOOLS: [(&str, &str, &str); 2] = [
 ];
 const LLVM_COV: &str = "0.9.1";
 /// Full-host mutation workers, and so the suites the mutation-load measurement runs at once.
-/// 8, on Linux each running 8 test programs at once ([`usual_test_programs`]). On the
-/// owner's PC, limited to 16 of its 32 CPUs, 8 such workers ran 2.4 times as many mutants
-/// in half an hour as the 2 workers of 12 programs it had from 2026-12-02 to 2026-12-19;
-/// 12 workers, or 12 programs each, ran no more (#1563,
-/// docs/for-humans/quality-runners.md, "Test programs at once").
-const MUTATION_WORKERS: &str = "8";
+/// 8, except 2 on Linux, where each worker runs 8 test programs at once
+/// ([`usual_test_programs`]). The owner's Linux runner sets 8 in `quality.yml`: on its PC,
+/// held to 16 of the 32 CPUs, 8 such workers ran 2.4 times as many mutants in half an hour
+/// as 2 workers of 12 programs, and 12 workers, or 12 programs each, ran no more (#1563,
+/// docs/for-humans/quality-runners.md, "Raising the Linux gate's load"). Unset, as in
+/// local gates that share the PC with that runner, Linux keeps 2: at 8 the ticket gate's
+/// load round failed, its test programs outliving timeouts measured unloaded.
+const MUTATION_WORKERS: &str = if cfg!(target_os = "linux") { "2" } else { "8" };
 /// Caps the native gate's workers, which otherwise number the CPUs up to 16. Windows-only
 /// CRAP and mutation run on the development VM while Windows support is built
 /// (docs/for-humans/windows/quality.md, "Running the gate locally"), and 16 workers'
@@ -3151,7 +3153,8 @@ No selected line holds a mutation site; nothing to mutate.
         );
         assert_eq!(Scope::Native.workers_variable(), NATIVE_WORKERS_VARIABLE);
         for scope in [Scope::Ticket, Scope::Full, Scope::Host] {
-            assert_eq!(scope.workers_capped(None).unwrap(), "8");
+            let usual = if cfg!(target_os = "linux") { "2" } else { "8" };
+            assert_eq!(scope.workers_capped(None).unwrap(), usual);
             assert_eq!(scope.workers_variable(), HOST_WORKERS_VARIABLE);
         }
         for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {

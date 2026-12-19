@@ -113,10 +113,10 @@ jobs:
     timeout-minutes: 720
     env:
       CLIMON2_MUTATION_BASE: ${{ needs.base.outputs.sha }}
-      # Eight workers, each running 8 test programs at once, as xtask's Linux
-      # defaults, to keep about 16 of the PC's 32 CPUs busy; the Windows VM has
-      # the rest (owner decision, 2026-12-19, #1563;
-      # docs/for-humans/quality-runners.md, "Test programs at once").
+      # Eight workers, each running 8 test programs at once (xtask's Linux
+      # default), towards keeping 16 of the PC's 32 CPUs busy; the Windows VM
+      # has the rest (owner decision, 2026-12-19, #1563;
+      # docs/for-humans/quality-runners.md, "Raising the Linux gate's load").
       CLIMON2_MUTATION_WORKERS: "8"
       # Each worker's Cargo gets 4 build jobs and 4 test threads.
       CLIMON2_MUTATION_WORKER_JOBS: "4"
