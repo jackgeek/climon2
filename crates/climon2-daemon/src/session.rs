@@ -293,7 +293,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     /// Windows cannot wait on the command's output and the sockets at
     /// once, so its loop looks every tick.
-    #[cfg(windows)]
+    #[cfg(not(unix))]
     fn wait_for_work(&mut self, _now: Instant) {
         self.pty.wait_readable(tick());
     }
