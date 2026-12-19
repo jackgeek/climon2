@@ -113,10 +113,11 @@ jobs:
     timeout-minutes: 720
     env:
       CLIMON2_MUTATION_BASE: ${{ needs.base.outputs.sha }}
-      # Two workers, which share 24 test programs at once: 12 each, and so 12 in
-      # the gate's unloaded runs of the suite too (owner decision, 2026-12-02,
+      # Eight workers, each running 8 test programs at once, as xtask's Linux
+      # defaults, to keep about 16 of the PC's 32 CPUs busy; the Windows VM has
+      # the rest (owner decision, 2026-12-19, #1563;
       # docs/for-humans/quality-runners.md, "Test programs at once").
-      CLIMON2_MUTATION_WORKERS: "2"
+      CLIMON2_MUTATION_WORKERS: "8"
       # Each worker's Cargo gets 4 build jobs and 4 test threads.
       CLIMON2_MUTATION_WORKER_JOBS: "4"
       # The rest of the gate, such as its own baseline, gets 4 build jobs and 4
@@ -150,12 +151,21 @@ jobs:
         run: cargo xtask clear-test-tmp
       - name: Set up pinned quality tools
         run: cargo xtask setup-quality
+      # The machine's load, CPU busy share and memory in use are sampled through
+      # the gate and summarized in its log and summary, so the next step in its
+      # load is chosen from data (#1563).
       - name: Qualify changed host source
         run: |
+          rm -f "$RUNNER_TEMP/machine-load"
+          python3 tools/machine-load.py sample "$RUNNER_TEMP/machine-load" &
+          sampler=$!
           started=$SECONDS
           status=0
           cargo xtask mutate || status=$?
-          echo "- Linux gate on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+          kill "$sampler"
+          load=$(python3 tools/machine-load.py summary "$RUNNER_TEMP/machine-load")
+          echo "$load"
+          echo "- Linux gate on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min. $load" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: Clear the gate's test directories
         if: always()

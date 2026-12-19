@@ -503,7 +503,7 @@ sudo pacman -S --needed base-devel git rustup python clang shellcheck vim less
 ```
 
 `/bin/bash` must be GNU bash 5, which it is on Arch. The workflow runs the
-Linux gate with two mutation workers (`CLIMON2_MUTATION_WORKERS`); see
+Linux gate with eight mutation workers (`CLIMON2_MUTATION_WORKERS`); see
 [Sharing the PC](#sharing-the-pc) and
 [Test programs at once](#test-programs-at-once).
 
@@ -670,10 +670,13 @@ inside the VM. One run's two gates never overlap, because the
 [Windows gate waits](#what-runs-where). Two different branches' gates still
 can: while one branch's Windows gate runs, the Linux runner is free to take
 the next branch's Linux gate. So the workflow limits their mutation workers,
-set in `quality.yml`: two on Linux, eight on Windows. Linux had four until
-2026-12-02, when its workers began to run several test programs at once (see
-[Test programs at once](#test-programs-at-once)); what follows is how the
-counts were first found, with both gates running at once.
+set in `quality.yml`: eight on Linux, eight on Windows. The PC has 32 CPUs and
+the VM has 16 of them, so the Linux gate aims to keep the other 16 busy (owner
+decision, 2026-12-19). Linux had four workers until 2026-12-02, when its
+workers began to run several test programs at once, and two until
+2026-12-19 (see [Test programs at once](#test-programs-at-once) and
+[Raising the Linux gate's load](#raising-the-linux-gates-load)); what follows
+is how the counts were first found, with both gates running at once.
 
 How many is a trade-off. With 6 workers each, with 2 build jobs and 2 test
 threads per worker, end-to-end tests missed their deadlines on both gates.
@@ -752,8 +755,8 @@ for each program, and uses that instead.
 
 | Variable | Usual value | What it sets |
 | --- | --- | --- |
-| `CLIMON2_GATE_TEST_JOBS` | 8 on Linux; elsewhere a quarter of the CPUs | Test programs at once in the gate's own runs: its tests and its coverage run |
-| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 24 on Linux, shared among the workers: 12 each for 2 workers, 3 each for 8; elsewhere three quarters of the CPUs, shared the same way | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
+| `CLIMON2_GATE_TEST_JOBS` | 16 on Linux; elsewhere a quarter of the CPUs | Test programs at once in the gate's own runs: its tests and its coverage run |
+| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 8 on Linux, for each worker however many there are; elsewhere three quarters of the CPUs, shared among the workers: 3 each for 4 workers on 16 CPUs | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
 
 Setting either to `0` gives that part of the gate back to `cargo test`.
 `cargo xtask test` alone still uses `cargo test`.
@@ -775,15 +778,16 @@ depends on `climon2-platform` or `climon2-install`, so it would have saved
 about 5% of the coverage run, and on Windows the CLI's tests start the daemon
 and relay programs without depending on their crates, so it was unsafe.
 
-The workers share 24 because more fails tests. With 32, the hub monitor in an
+From 2026-12-02 to 2026-12-19 the Linux workers shared 24 programs, two
+workers of 12, because more failed tests. With 32, the hub monitor in an
 end-to-end test could not confirm its clients' shutdown inside its ten-second
 deadline and exited 125. With 64, the PC's load average passed 250 and every
-suite of a load round failed on tests that ran out of time. Fewer workers with more programs
-each make the gate's unloaded runs of the suite faster, since those runs use
-a worker's number. So the Linux gate has two workers, in `quality.yml` and
-when `CLIMON2_MUTATION_WORKERS` is unset (owner decision, 2026-12-02): the
-same gate of 10 mutants took 41 minutes with eight workers and under 20 with
-two.
+suite of a load round failed on tests that ran out of time. Eight workers of
+3 programs each were slower than two of 12: the same gate of 10 mutants took
+41 minutes, not under 20, since the gate's unloaded runs of the suite use a
+worker's number. Since then the tests have moved onto clocks they control,
+and the Linux gate now runs eight workers of 8 programs each (see
+[Raising the Linux gate's load](#raising-the-linux-gates-load)).
 
 A mutant's run stops at its first failing test program and ends the others,
 so a killed mutant costs no more than that program.
@@ -814,6 +818,60 @@ program over the second, with its slowest tests, as a line that starts
 programs are over: the relay's (2.4 s, one test) and the monitor's (1.4 s,
 its supervisor's shutdown tests, 1.1 s each). Pace a slow unit test by an
 event, or move its wait onto a clock the test moves.
+
+## Raising the Linux gate's load
+
+With two workers the Linux gate kept about 6 of the PC's 32 CPUs busy, and
+a big gate, such as a bundle of several pull requests, waited on an idle
+machine for hours. Its counts were set when many tests waited on real time
+and failed under load. Those tests now wait on clocks they control, so on
+2026-12-19 the owner decided to raise the gate's load step by step until it
+fully uses 16 cores; the Windows VM has the other 16. A test that fails
+under the higher load is a finding: it gets its own flaky-test issue and is
+fixed, and the load is not lowered for it
+([#1563](https://github.com/jackgeek/climon2/issues/1563)).
+
+The first step was measured on the PC on 2026-12-19. Each candidate ran
+`cargo xtask mutate` on the same 660 mutants for 30 minutes from the
+mutator's start. Each was held to CPUs 0-15 with `taskset`, and ran in a
+systemd scope limited to 40 GB, whose control group (cgroup) counts the CPU
+time and memory of every process the run started. A bundle gate ran on the
+runner throughout, on any CPU, so the busy share of CPUs 0-15 includes some
+of its work; the CPUs the candidate itself used come from its control group,
+recorded from the fourth run on.
+
+| Workers | Programs each | Mutants run in 30 min | CPUs the gate used | CPUs 0-15 busy | Memory |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 12 | 66 | not recorded | 6.2 of 16 | 10 GB |
+| 4 | 12 | 105 | not recorded | 11.9 of 16 | 15 GB |
+| 6 | 8 | 136 | not recorded | 9.5 of 16 | 21 GB |
+| 8 | 8 | 156 | 8.9 | 9.3 of 16 | 27 GB |
+| 12 | 6 | 159 | 10.1 | 11.0 of 16 | 22 GB, 4.9 GB of it not cache |
+| 8 | 12 | 153 | 9.2 | 10.6 of 16 | 25 GB, 6.3 GB of it not cache |
+
+Memory is the control group's peak, which counts the files the workers'
+builds wrote that Linux still caches in memory and can drop when it needs
+the room. The memory the gate's processes and its test folders in
+`/tmp` held never passed 6.3 GB.
+
+Eight workers of 8 programs ran 2.4 times as many mutants as the two of 12.
+More workers, or more programs each, ran no more: the mutator makes its
+workers afresh for each mutated file, and a file with fewer mutants than
+workers leaves the rest idle. So the gate does not yet keep 16 CPUs busy;
+it used about 9 of them. The gate's own runs of the suite, such as its
+coverage run, went from 8 programs at once to 16.
+
+The next step should come from the gates' own records. Each Linux gate, and
+each Linux slice of the full mutation pass, samples the PC every 30 seconds
+while it mutates, with `tools/machine-load.py`, and ends its step with a
+line such as:
+
+```text
+Machine load: 120 samples over 60 min. Load average 20.1 mean, 59.6 peak. CPUs busy 33% mean (10.6 of 32), 45% peak (14.4). Memory in use 30.2 GiB peak of 60.6 GiB.
+```
+
+The same line goes to the job's summary. It counts the whole PC: the VM's
+work and agents' builds too.
 
 ## The Mac's test threads
 
