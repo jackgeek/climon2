@@ -429,6 +429,15 @@ before it.
 | CLP-02 Fault: a pull's bytes past the size its answer named, or ended before it, `invalid_record` | `installed_library_fails_the_connection_when_a_pull_breaks_its_stated_size` |
 | CLP-02 Library: `clipboard-v1` is requested whatever `drain_payload_bytes` is | `installed_library_offers_the_clipboard_family_whatever_a_delivery_holds` |
 
+### Library layer: Yield and Retake (`tests/yielding_library.rs`, ADR 0019, #1309)
+
+| Scenario | Named test |
+|---|---|
+| CTL-06 and CTL-07 Contract, through the client library against a real daemon: an Open asking for `yield-v1` selects it; the only attachment's Yield releases its presentation, answers `CM1_YIELDED` changed and leaves the session detached with no controller; a passive Yield answers changed 0; a Retake of the yielded period is granted, `CM1_RETAKE_CONTROL` in a new period with its restoration before `CM1_RETAKEN` naming that authority; a Retake while controlling is `CM1_RETAKE_DECLINED` | `installed_library_yields_and_retakes_by_the_period_it_held` |
+| CTL-06 and CTL-07 Contract, hand-back: a Yield after taking control from the terminal client hands control back to it, so a Retake of the yielded period is declined and changes nothing | `installed_library_hands_back_on_a_yield_and_declines_a_later_retake` |
+| CTL-06 and CTL-07 Fault, a daemon without `yield-v1`: the fake daemon peer is not offered the family, and Yield and Retake are rejected `unsupported_capability` by the library, never sent | `installed_library_never_sends_yield_or_retake_to_a_daemon_without_the_family` |
+| CTL-06 and CTL-07 Contract, a real daemon withholding `yield-v1` by its test hook (test build only): the Open does not select it, and the library rejects Yield and Retake itself | `installed_library_rejects_yield_and_retake_when_the_daemon_withholds_the_family` |
+
 ### Clipboard copies (`tests/clipboard.rs`, #476, #1273)
 
 Packaged, against real daemons, with no test hook, so each runs in a test
