@@ -26,6 +26,7 @@ use crate::{
     remote::{Dialling, Heard, LinkClock, LinkState, Links, Remote, Standing},
     session::{Session, control, placeholder, retained, selected, shown},
     shutdown::{self, Verdict},
+    snapshot,
     subject::Subject,
     supervisor::{self, Context, Supervisor},
     terminal::{Authority, Control, Paste, Presentation, Request, Terminal},
@@ -167,6 +168,7 @@ mod heard;
 mod input;
 mod leaving;
 mod linking;
+mod snapshotting;
 
 /// The monitor: the rows it tracks, each session's terminal, the selection
 /// and the toasts.
@@ -210,6 +212,9 @@ pub struct Monitor {
     work: cadence::Work<SessionAt, ClientEvent>,
     /// The memory budgets history is kept within (#119).
     memory: MemoryLimits,
+    /// What the snapshots its consumer holds take of `memory.total_bytes`
+    /// (#1318).
+    snapshots: snapshot::Held,
     /// When each session was last inspected: painted selected.
     inspected: BTreeMap<SessionAt, Instant>,
     /// What its consumer has yet to deliver.
@@ -295,6 +300,7 @@ impl Monitor {
             annotations: annotations::Store::default(),
             work: work(limits.cadence()),
             memory: limits.memory(),
+            snapshots: snapshot::Held::default(),
             inspected: BTreeMap::new(),
             events: Vec::new(),
             leaving: None,
@@ -655,14 +661,20 @@ impl Monitor {
             histories: within(self.memory.history_bytes_total),
             total: within(self.memory.total_bytes),
         };
-        // Beside the models: the one parser, every unapplied report and
-        // every admitted reservation (#120).
-        let reserved = within(self.supervisor.reserved());
-        let fixed = [Parser::BYTES, self.supervisor.backlog(), reserved]
-            .into_iter()
-            .sum();
         let caches = self.caches();
-        pressure::relieve(&mut self.terminals, &caches, fixed, budgets);
+        let unmodelled = self.unmodelled();
+        pressure::relieve(&mut self.terminals, &caches, unmodelled, budgets);
+    }
+
+    /// What the monitor tracks of `memory.total_bytes` beside the models:
+    /// the one parser, every unapplied report, every admitted reservation
+    /// (#120) and the snapshots its consumer holds (#1318).
+    fn unmodelled(&self) -> usize {
+        let reserved = within(self.supervisor.reserved());
+        let backlog = self.supervisor.backlog();
+        [Parser::BYTES, backlog, reserved, self.snapshots.bytes()]
+            .into_iter()
+            .fold(0, usize::saturating_add)
     }
 
     /// Every terminal's cache as the pressure policy sees it.
