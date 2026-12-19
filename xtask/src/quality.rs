@@ -3151,8 +3151,7 @@ No selected line holds a mutation site; nothing to mutate.
         );
         assert_eq!(Scope::Native.workers_variable(), NATIVE_WORKERS_VARIABLE);
         for scope in [Scope::Ticket, Scope::Full, Scope::Host] {
-            let usual = if cfg!(target_os = "linux") { "2" } else { "8" };
-            assert_eq!(scope.workers_capped(None).unwrap(), usual);
+            assert_eq!(scope.workers_capped(None).unwrap(), "8");
             assert_eq!(scope.workers_variable(), HOST_WORKERS_VARIABLE);
         }
         for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {
