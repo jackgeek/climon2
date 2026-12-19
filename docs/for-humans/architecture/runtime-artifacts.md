@@ -407,7 +407,7 @@ machine boundary
 terminal interface that serves a web view to browsers over
 [WebSocket](../protocol/TERMS.md#websocket), where xterm.js shows session
 content. The page is compiled into the `climon2-web` executable, so it adds no
-file to the version folder. The code that does its cryptography and its
+file to the version folder (#1329, below). The code that does its cryptography and its
 TLS, and the list of certificate authorities it accepts when it contacts a
 [push service](../../../GLOSSARY.md#web-monitor), are compiled in too, so it
 takes none of them from the machine it runs on
@@ -426,8 +426,9 @@ No native client library is assumed inside a browser. How a browser signs in
 and what it exchanges with the web monitor are agreed, and unimplemented, in
 the [web view protocol](../protocol/web-view/README.md);
 same-[UID](../protocol/TERMS.md#uid)/private-directory local checks do not define
-them. Of the web monitor only its start is built (#1325, below): it shows no
-session yet, and each dashed arrow at `climon2-web` is still planned.
+them. Of the web monitor only its start and its page's files are built
+(#1325 and #1329, below): it shows no session yet, and each dashed arrow at
+`climon2-web` is still planned.
 
 **Current (#1325):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-web` executable. `c2 web` and `c2 w` reach it through the
@@ -440,9 +441,20 @@ monitor lock of its climon2 home (`web/web.lock`) and listens on TCP at
 runs, `web/state.json` in the home holds its process ID, its port, when it
 started and its version. The `web` folder and both files are readable by
 their owner alone, and they are private to climon2: their form can change
-with any version. It answers every HTTP request with one fixed refusal. On
+with any version. On
 Windows no version folder holds a `climon2-web.exe` yet
 ([#1433](https://github.com/jackgeek/climon2/issues/1433)).
+
+**Current (#1329):** the `climon2-web` executable holds its page: the
+document, one script, one stylesheet, the terminal's font, two icons and the
+web app manifest, with a compressed copy of each text file. It answers a
+request for one of them from memory, and every other HTTP request with one
+fixed refusal. No file of the page is in the version folder or anywhere else
+on disk, and the executable has no way to read one from there. The page is
+built when the executable is: building `climon2-web` needs Bun, which the
+crate's build script fetches and checks against the hashes in `pins/bun.txt`
+([development](../development.md#what-you-need)). Bun is not in any release
+and never runs on a user's machine. The page shows an empty terminal so far.
 
 **Current (#499):** every version folder on macOS and x86-64 GNU/Linux ships
 the `climon2-relay` executable. `c2 relay` and `c2 r` reach it through the
