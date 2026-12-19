@@ -917,8 +917,9 @@ on a quiet machine: `climon2-e2e tests/pair.rs`, with a 16.8 s timeout, took
 now an issue of its own:
 [#1573](https://github.com/jackgeek/climon2/issues/1573),
 [#1574](https://github.com/jackgeek/climon2/issues/1574),
-[#1575](https://github.com/jackgeek/climon2/issues/1575) and
-[#1576](https://github.com/jackgeek/climon2/issues/1576). Local gates, such
+[#1575](https://github.com/jackgeek/climon2/issues/1575),
+[#1576](https://github.com/jackgeek/climon2/issues/1576) and
+[#1577](https://github.com/jackgeek/climon2/issues/1577). Local gates, such
 as `cargo xtask check` on the PC, now have eight workers on Linux too.
 
 The next step should come from the gates' own records. Each Linux gate, and
