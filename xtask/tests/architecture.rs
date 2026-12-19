@@ -6,6 +6,9 @@ use std::{
     process::Command,
 };
 
+#[path = "architecture/web.rs"]
+mod web;
+
 const PACKAGES: &[&str] = &[
     "climon2-launcher",
     "climon2-core",
@@ -55,6 +58,10 @@ struct Dependency {
     name: String,
     kind: Option<String>,
     path: Option<PathBuf>,
+    /// Where a crate that is not in this repository comes from.
+    source: Option<String>,
+    features: Vec<String>,
+    uses_default_features: bool,
     /// The platform a `[target.'...']` table limits the dependency to.
     target: Option<String>,
 }
@@ -422,6 +429,9 @@ fn dependency_guard_rejects_forbidden_edges() {
             name: to.to_owned(),
             kind: kind.map(str::to_owned),
             path: path.map(PathBuf::from),
+            source: None,
+            features: Vec::new(),
+            uses_default_features: true,
             target: None,
         }];
         assert_eq!(dependency_violations(&package).len(), 1, "{from} -> {to}");
@@ -476,6 +486,9 @@ fn dependency_guard_accepts_shared_and_test_only_edges() {
             name: to.to_owned(),
             kind: kind.map(str::to_owned),
             path: Some(PathBuf::from(".")),
+            source: None,
+            features: Vec::new(),
+            uses_default_features: true,
             target: None,
         }];
         assert!(dependency_violations(&package).is_empty(), "{from} -> {to}");
@@ -662,6 +675,9 @@ fn interface_guard_rejects_terminal_http_and_websocket_dependencies() {
         name: name.to_owned(),
         kind: kind.map(str::to_owned),
         path: path.map(PathBuf::from),
+        source: None,
+        features: Vec::new(),
+        uses_default_features: true,
         target: None,
     };
     for forbidden in [

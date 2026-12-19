@@ -16,8 +16,11 @@ for its limits by
 [Define the web monitor's limits and how web views count against the monitor's](https://github.com/jackgeek/climon2/issues/1134),
 for relays in a web view by
 [Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135),
-and for annotations and typed text by
-[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138).
+for annotations and typed text by
+[Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138),
+and for who vouches for a push service, and whose code does the web
+monitor's cryptography, by
+[Record which Rust crates the web monitor may depend on](https://github.com/jackgeek/climon2/issues/1322).
 
 This document says who climon2 defends the user against, who it trusts, and
 what it promises. It covers the
@@ -69,6 +72,9 @@ Two other boundaries have their own records and are not repeated here:
 - **Subscription**: what a paired browser gives the web monitor so that it can
   send that browser notifications: an address at the push service, a public
   key and a secret.
+- **Certificate authority**: an organisation that vouches for who runs a
+  host. A program that connects to the host over HTTPS accepts it only when
+  an authority the program trusts has signed the host's certificate.
 
 ## Who is trusted
 
@@ -77,12 +83,16 @@ Two other boundaries have their own records and are not repeated here:
 | A paired browser and the web monitor | Everything. |
 | The transport provider, if the chosen transport has one | Reading and altering all traffic, including the page's own script. The web monitor says so when it starts. No other third party is trusted with any of it. |
 | A push service, once a paired browser has notifications turned on | Knowing that the web monitor exists, the serving machine's IP address, and when, how often and to which device a notification goes. Delivering, delaying or dropping notifications. Never what one says, and nothing at the web monitor. |
+| The certificate authorities in Mozilla's list, as compiled into the web monitor | Vouching that a host the web monitor sends a notification to is a push service's. Nothing else. |
 | An installed transport plugin | Running as the user, as code the user chose to install. What it passes on from a provider, such as who a visitor is, is trusted only as much as that provider. |
 
 A provider is trusted because nothing climon2 does in the browser could
 prevent it: the script that would do the protecting arrives through the
 provider. A push service is trusted with less because a notification is
-encrypted to the receiving browser before it leaves the web monitor.
+encrypted to the receiving browser before it leaves the web monitor. For the
+same reason a certificate authority that vouches wrongly gives away no more
+than a push service is trusted with: whoever it vouched for, if they are on
+the network path, takes the push service's place and gains nothing further.
 
 ## Outside the model
 
@@ -247,6 +257,12 @@ and recorded in
   web monitor for five minutes.
 - A passkey, opted into after pairing, lets a browser pair again without a
   code. The web monitor stores only its public part.
+- The code that checks a browser's signature, and a passkey's, comes from
+  RustCrypto, a project that publishes cryptography written in Rust
+  ([ADR 0024](../adr/0024-web-monitor-links-a-closed-list-of-crates.md)).
+- **Stated limit:** RustCrypto says of that code that it has never been
+  independently audited. The web monitor's tests hold it to published known
+  answers, which is not an audit. This is an accepted risk.
 - A pairing ends after 30 days without use. The user can list and revoke
   paired browsers on the serving machine and in any web view, and revoke all
   of them even when the web monitor is not responding.
@@ -277,6 +293,24 @@ and recorded in
 - A browser whose push service is on any other host cannot turn notifications
   on until the user lists that host. Nothing is sent there. The serving
   machine names the host; a web view is told only whether notifications work.
+- The web monitor accepts a push service's certificate only when it leads to
+  a certificate authority in Mozilla's list. That list is compiled into the
+  web monitor and is the same on Linux, macOS and Windows
+  ([ADR 0024](../adr/0024-web-monitor-links-a-closed-list-of-crates.md)). The
+  serving machine's own list of authorities is never used.
+- **Stated limits:** the web monitor does not look up whether a certificate
+  was revoked, and its list of authorities changes only with a climon2
+  upgrade. On a network that replaces certificates with its own, and for a
+  listed host that uses a private authority, notifications do not work.
+  Nothing else is affected.
+- RustCrypto's code encrypts each notification and signs what names the web
+  monitor to a push service. A second library, AWS-LC, which Amazon
+  maintains, does the HTTPS connection to a push service and nothing else.
+- **Stated limit:** RustCrypto says of its code for signatures and for
+  agreeing a key that it has never been independently audited, and that it
+  has not been assessed for whether the time it takes depends on a secret.
+  This is an accepted risk
+  ([ADR 0024](../adr/0024-web-monitor-links-a-closed-list-of-crates.md)).
 - A device may keep a session's older notification beside a newer one. The
   web monitor asks for the older one to be replaced, and the device decides:
   an iPhone keeps both.
