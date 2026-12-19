@@ -5,7 +5,7 @@
 
 use crate::{
     cell::{Cell, Cursor},
-    input::{Host, Mouse},
+    input::{Click, Host, Mouse, MouseButton, MouseModifiers},
     signals::{HostSignal, Signals},
 };
 use alacritty_terminal::{
@@ -446,7 +446,35 @@ impl Terminal {
     /// real terminal does only with SGR encoding (`CSI ? 1006 h`) and a
     /// tracking mode that reports the action on.
     pub fn mouse(&mut self, action: Mouse, row: usize, column: usize) -> io::Result<()> {
-        self.inject(|host| host.mouse(action, row, column))
+        self.mouse_with(action, MouseModifiers::NONE, row, column)
+    }
+
+    /// [`Terminal::mouse`] with `modifiers` held, which add to the report's
+    /// `Cb` (Shift 4, Alt 8).
+    pub fn mouse_with(
+        &mut self,
+        action: Mouse,
+        modifiers: MouseModifiers,
+        row: usize,
+        column: usize,
+    ) -> io::Result<()> {
+        self.inject(|host| host.mouse(action, modifiers, row, column))
+    }
+
+    /// Clicks `button` once, twice or three times at the visible-screen cell
+    /// (`row`, `column`) with `modifiers` held, sending every press and
+    /// release report of the click in one write: the program reads a double
+    /// or triple click whole, so what it makes of one never depends on real
+    /// time between presses. Refused as [`Terminal::mouse`] refuses a press.
+    pub fn click(
+        &mut self,
+        button: MouseButton,
+        click: Click,
+        modifiers: MouseModifiers,
+        row: usize,
+        column: usize,
+    ) -> io::Result<()> {
+        self.inject(|host| host.click(button, click, modifiers, row, column))
     }
 
     /// Pastes `text` unchanged between `CSI 200 ~` and `CSI 201 ~`, as a real
@@ -527,8 +555,8 @@ impl Terminal {
         self.screen.0.lock().expect("screen lock").requests.clone()
     }
 
-    /// Every OSC 7501 report and bell the host received, in the order its parser
-    /// acted on them.
+    /// Every OSC 7501 report, OSC 2 title, title-stack push and pop, and bell
+    /// the host received, in the order its parser acted on them.
     pub fn host_signals(&self) -> Vec<HostSignal> {
         self.screen
             .0
