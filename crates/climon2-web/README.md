@@ -8,12 +8,14 @@ the arguments it was given, as it runs the relay. Nothing else starts it. It
 runs in the foreground, with or without a terminal, until a signal stops it.
 
 So far it starts, listens and stops
-([#1325](https://github.com/jackgeek/climon2/issues/1325)), and serves the
+([#1325](https://github.com/jackgeek/climon2/issues/1325)), keeps a log
+with one kind of record
+([#1327](https://github.com/jackgeek/climon2/issues/1327)), and serves the
 files of its page, which are compiled into it
 ([#1329](https://github.com/jackgeek/climon2/issues/1329)). The page shows an
 empty terminal. Every other request gets one fixed refusal. The request
-checks and fixed headers, pairing, sessions, its log and its limits arrive
-with later tickets of the specification.
+checks and fixed headers, pairing, sessions, the rest of its records and its
+limits arrive with later tickets of the specification.
 
 ## What it does
 
@@ -52,6 +54,14 @@ HTTP, or whose first line and headers pass 32 KiB, gets no answer. At most
 One turn of the loop reads at most 64 KiB from a connection, writes at most
 64 KiB to it, and admits at most 64 new ones from a listener, so no
 connection keeps the web monitor from the others or from its stop.
+
+Each turn of the loop reads the clock once, at its start
+(`src/clock.rs`), and does what is due at that time. So far that is the
+"still running" record: one at the normal level for every 24 hours the web
+monitor runs, naming the hours (`src/running.rs`). The records go to one
+log for each run, under the `web` role, in the climon2 home's
+`logs/general` folder, as the relay's go under `relay`. A log that cannot
+be opened leaves the web monitor serving without one.
 
 Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
 signal's number: 130, 143 or 129. Any other failure is the climon2 error
@@ -158,8 +168,8 @@ Windows.
 
 Its third-party crates are the closed list of
 [ADR 0024](../../docs/adr/0024-web-monitor-links-a-closed-list-of-crates.md):
-`httparse` and `serde_json` so far, and `sha2` for its build script, which
-checks the pinned Bun with it. It never depends on the virtual terminal
+`httparse`, `serde_json` and `tracing` so far, and `sha2` for its build
+script, which checks the pinned Bun with it. It never depends on the virtual terminal
 crate, Ratatui or the relay. The architecture guard
 (`xtask/tests/architecture.rs`) holds all of it.
 
@@ -186,14 +196,33 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
 - The scenarios of the
   [acceptance documents](../../docs/for-humans/behaviour/web-monitor/README.md)
   run it through `c2 web` in a package: `crates/climon2-e2e/tests/web.rs`
-  (WREQ-01, WLIFE-01, and WCMD-08 for `c2 web`) and
-  `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except the notification
-  worker's script, which does not exist yet, and the Web part of WREQ-18).
+  (WREQ-01, WLIFE-01, WCMD-08 for `c2 web`, and the "still running" record
+  of WLOG-01) and `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
+  the notification worker's script, which does not exist yet, and the Web
+  part of WREQ-18).
 
 Both use the Web harness, `climon2_test_term::web`: it starts the program,
 waits for its state file, asks the operating system what it listens on,
-sends it requests and stops it. Every wait there is for an effect.
+sends it requests, moves its clock, reads its log and stops it. Every wait
+there is for an effect.
 
 A test build of the executable carries the `test-hooks` marker, as every
 shipped executable's does, so the release checks can tell it from a release.
-The feature gates no hook yet.
+The feature also compiles in the clock hook, as the session daemon's
+`CLIMON2_DAEMON_CLOCK` is compiled in. In a test build the clock reads the
+file `CLIMON2_WEB_CLOCK` names, when that variable is set:
+
+- The file holds the milliseconds the clock has moved since the web monitor
+  started. The clock stands still between the values the test writes, and
+  stands at 0 until the file says otherwise. The date moves as far, from the
+  system's date at the start.
+- Once a turn that read a new value ends, the web monitor writes that value
+  to the file's `.ack` sibling. Whatever was due at that time has then been
+  done and recorded.
+
+`WebClock` and `WebMonitor::move_clock` in the harness write the file and
+wait for the `.ack`, so a test moves the web monitor's time and waits for
+the effect, never for time to pass. A release build reads no such file:
+`cargo test -p xtask --test test_hooks` checks that the variable is named
+only in code a test build compiles, and that a packaged test that sets it
+says what it does against a release archive.

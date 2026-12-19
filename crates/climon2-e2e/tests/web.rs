@@ -1,8 +1,8 @@
 //! #1325 (spec #1300): the packaged web monitor, started by `c2 web` in a
 //! test home, at the Web layer: real programs, no browser. The scenarios
 //! are rows of the web monitor acceptance documents
-//! (`docs/for-humans/behaviour/web-monitor/`): WREQ-01, WLIFE-01, and
-//! WCMD-08 for `c2 web`. Every expectation is written here from those rows
+//! (`docs/for-humans/behaviour/web-monitor/`): WREQ-01, WLIFE-01,
+//! WCMD-08 for `c2 web`, and the "still running" record of WLOG-01. Every expectation is written here from those rows
 //! and the specification's settings table, never taken from the code under
 //! test.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -10,7 +10,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::web::{self, Answer, WebMonitor};
+use climon2_test_term::web::{self, Answer, WebClock, WebMonitor};
 use nix::sys::signal::Signal;
 use std::{
     fs,
@@ -20,6 +20,7 @@ use std::{
 };
 use support::{
     Package,
+    library::archive,
     web::{c2, config, refusal, refused, started},
 };
 
@@ -491,5 +492,49 @@ fn wcmd_08_with_no_config_file_c2_web_uses_port_7280() {
             );
         }
     }
+    package.isolation.assert_clean();
+}
+
+/// 24 hours, in milliseconds.
+const DAY: u64 = 24 * 60 * 60 * 1000;
+
+/// The "still running" records of a web monitor's log.
+fn still_running(log: &str) -> Vec<&str> {
+    let records = log
+        .lines()
+        .filter(|line| line.contains("web monitor still running"));
+    records.collect()
+}
+
+/// WLOG-01 (D1-2, #1327): the run's log, under the `web` role, gets a
+/// "still running" record when 24 hours have passed on the test's clock,
+/// and not a millisecond before. A release archive has no clock hook: real
+/// time shows only the log, with no such record when it starts.
+#[test]
+fn wlog_01_a_still_running_record_comes_at_24_hours_and_not_before() {
+    let package = Package::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("web-clock"));
+    let mut command = c2(&package, &["web"]);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let mut web =
+        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, ""))
+            .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    let log = web.log();
+    assert!(log.contains(" role=web "), "{log}");
+    if !archive() {
+        web.move_clock(&clock, DAY - 1);
+        let log = web.log();
+        assert_eq!(still_running(&log), Vec::<&str>::new(), "{log}");
+        web.move_clock(&clock, DAY);
+    }
+    let log = web.log();
+    let records = still_running(&log);
+    assert_eq!(records.len(), usize::from(!archive()), "{log}");
+    for record in records {
+        assert!(record.contains(" INFO "), "{record}");
+        assert!(record.ends_with(" hours=24"), "{record}");
+    }
+    assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     package.isolation.assert_clean();
 }

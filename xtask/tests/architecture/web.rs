@@ -35,6 +35,9 @@ const WEB_ALLOWLIST: &[&str] = &[
     "serde",
     "serde_json",
     "base64",
+    // Already linked elsewhere in the workspace: the records of the web
+    // monitor's log, written as every other climon2 program writes its own.
+    "tracing",
     // Already linked elsewhere in the workspace: RustCrypto's key
     // derivation, HMAC-SHA-256 and SHA-256, and random bytes from the
     // operating system.

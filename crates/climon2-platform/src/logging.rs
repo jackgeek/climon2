@@ -36,11 +36,12 @@ pub enum Role {
     Client,
     Monitor,
     Relay,
+    Web,
 }
 
 impl Role {
     /// Each role's name, in declaration order.
-    const NAMES: [&'static str; 5] = ["cli", "daemon", "client", "monitor", "relay"];
+    const NAMES: [&'static str; 6] = ["cli", "daemon", "client", "monitor", "relay", "web"];
 
     fn name(self) -> &'static str {
         Self::NAMES[self as usize]
@@ -106,7 +107,7 @@ pub fn library_log_name(at: SystemTime, pid: u32) -> io::Result<String> {
 
 fn session_log_name(role: Role) -> io::Result<String> {
     match role {
-        Role::Client | Role::Monitor | Role::Relay => {
+        Role::Client | Role::Monitor | Role::Relay | Role::Web => {
             role.process_log_name(SystemTime::now(), std::process::id())
         }
         Role::Cli | Role::Daemon => Ok(format!("{}.log", role.name())),
@@ -120,7 +121,9 @@ fn session_log_name(role: Role) -> io::Result<String> {
 fn general_log_name(role: Role, at: SystemTime, pid: u32) -> io::Result<String> {
     match role {
         Role::Cli => Ok(format!("{}-{pid}.log", file_stamp(at)?)),
-        Role::Daemon | Role::Client | Role::Monitor | Role::Relay => role.process_log_name(at, pid),
+        Role::Daemon | Role::Client | Role::Monitor | Role::Relay | Role::Web => {
+            role.process_log_name(at, pid)
+        }
     }
 }
 
@@ -196,6 +199,12 @@ impl LogFile {
     /// The relay's general log, named apart from the CLI's.
     pub fn relay(home: &Path) -> io::Result<Self> {
         Self::general_as(home, Role::Relay)
+    }
+
+    /// The web monitor's general log, one for each run (spec #1300, D1),
+    /// named apart from the CLI's.
+    pub fn web(home: &Path) -> io::Result<Self> {
+        Self::general_as(home, Role::Web)
     }
 
     fn general_as(home: &Path, role: Role) -> io::Result<Self> {
