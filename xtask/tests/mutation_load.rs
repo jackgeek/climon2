@@ -1048,3 +1048,23 @@ fn a_worker_build_that_cannot_be_copied_fails_the_measurement() {
     assert_eq!(rounds, 0, "{output}");
     assert_eq!(fixture.target_entries(), ["flake-logs", "mutation-tests"]);
 }
+
+/// #1568: a twin that fails is the unchanged test failing under load, the finding a load
+/// round looks for, so it fails the measurement even though the program it ran for passed.
+#[test]
+fn a_twin_that_fails_under_load_fails_the_measurement() {
+    let fixture = PASSING.fixture().at_once(Some("2"));
+    // Slow in a worker's build; in the warm build, where only a twin runs, it fails.
+    let slow = "#[test]\nfn slow() {\n    assert!(load_fixture::under_load(), \"twin failure\");\n    \
+                std::thread::sleep(std::time::Duration::from_secs(3));\n}\n";
+    fs::write(fixture.root().join("tests/slow.rs"), slow).unwrap();
+    fs::write(
+        fixture.root().join("stage-timeouts.json.programs"),
+        SLOW_IN_TWO_SECONDS,
+    )
+    .unwrap();
+    let (success, output) = fixture.measure_with_timeout_factor(1, 1, "10");
+    assert!(!success, "{output}");
+    assert!(output.contains("1/1 suites failed"), "{output}");
+    assert!(output.contains("r1-worker-1.log"), "{output}");
+}
