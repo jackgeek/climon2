@@ -134,10 +134,22 @@ fn blank(buffer: &mut Buffer, area: Rect) {
     }
 }
 
+/// The session frame's line: the selected session's colour, bright black
+/// without one (chrome.md, "The session frame").
+pub(super) fn line(status: &Status<'_>, theme: Theme) -> Style {
+    Style::new().fg(theme.colour(status.colour.unwrap_or(Color::DarkGray)))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::status::tests::running;
+    use super::super::{
+        Chrome,
+        frame::tests::{chromed, drawered, text},
+        status::tests::running,
+        tests::model,
+    };
     use super::*;
+    use climon2_core::config::tui::Width;
 
     /// The text of `buffer`'s row `y`.
     fn row(buffer: &Buffer, y: u16) -> String {
@@ -276,5 +288,151 @@ mod tests {
         below(&mut narrow, (4, 0), line);
         top(&mut narrow, 6, line);
         assert_eq!(narrow, Buffer::empty(Rect::new(0, 0, 6, 4)));
+    }
+
+    /// CHR-01, CHR-03, CHR-06, LNK-09 and TRM-03 (pure supplement;
+    /// chrome.md, "The band" and "The session frame"): with chrome on the
+    /// band takes the top row, the remote session's label without its
+    /// machine, and half blocks frame the session below it in bright black,
+    /// as it has no colour, one cell of padding inside them, so the canvas
+    /// and its cursor start two rows and two columns in; under 8 rows, or
+    /// with chrome off, the status bar takes one row and there is no frame;
+    /// hidden, the canvas starts at the top. A click finds the label where
+    /// it was drawn, and any other cell of the band or the frame is
+    /// chrome's.
+    #[test]
+    fn the_canvas_starts_inside_the_session_frame_below_the_band() {
+        let on = Chrome {
+            on: true,
+            hidden: false,
+        };
+        let session = model(60, 7, b"top\r\nnext");
+        let (screen, frame) = chromed(10, on, &session);
+        let row = |y| text(&frame.buffer, y);
+        assert_eq!(
+            row(0).trim_end(),
+            " Paint    Idle                Controlling       Direct"
+        );
+        assert_eq!(row(1), "▄".repeat(60));
+        assert_eq!(row(2), format!("█{:58}█", ""));
+        assert_eq!(row(3), format!("█ {:56} █", "top"));
+        assert_eq!(row(8), format!("█{:58}█", ""), "the padding");
+        assert_eq!(row(9), "▀".repeat(60));
+        for (x, y) in [(0, 1), (0, 5), (59, 5), (30, 9)] {
+            assert_eq!(frame.buffer[(x, y)].fg, Color::DarkGray, "{x}, {y}");
+        }
+        assert_eq!(frame.buffer[(2, 3)].fg, Color::Reset);
+        let cursor = frame.cursor.map(|cursor| (cursor.column, cursor.row));
+        assert_eq!(cursor, Some((6, 4)));
+        assert_eq!(screen.on_status((3, 0)), Some(Some(Spot::Label)));
+        assert_eq!(screen.on_status((50, 0)), Some(None));
+        for chrome in [
+            (20, 1),
+            (20, 2),
+            (0, 5),
+            (1, 5),
+            (58, 5),
+            (59, 5),
+            (30, 8),
+            (30, 9),
+        ] {
+            assert_eq!(screen.on_status(chrome), Some(None), "{chrome:?}");
+        }
+        for session in [(2, 3), (57, 7)] {
+            assert_eq!(screen.on_status(session), None, "{session:?}");
+        }
+        let short = model(60, 6, b"top");
+        let (screen, frame) = chromed(7, on, &short);
+        assert!(text(&frame.buffer, 0).starts_with("Paint"));
+        assert_eq!(text(&frame.buffer, 1).trim_end(), "top");
+        assert_eq!(screen.on_status((3, 1)), None);
+        let off = Chrome { on: false, ..on };
+        let (_, frame) = chromed(10, off, &session);
+        assert_eq!(text(&frame.buffer, 1).trim_end(), "top");
+        let hidden = Chrome { hidden: true, ..on };
+        let (screen, frame) = chromed(10, hidden, &session);
+        assert_eq!(text(&frame.buffer, 0).trim_end(), "top");
+        assert_eq!(frame.cursor.map(|cursor| cursor.row), Some(1));
+        assert_eq!(screen.on_status((3, 0)), None);
+    }
+
+    /// CHR-02 and CHR-10 (pure supplement; chrome.md, "Colour"): the
+    /// session frame takes the session's colour, black too, and bright
+    /// black without one; in monochrome it has no colour.
+    #[test]
+    fn chr_02_the_session_frame_takes_the_sessions_colour() {
+        let line = |colour, theme| {
+            let status = Status {
+                colour,
+                ..Status::default()
+            };
+            line(&status, theme).fg
+        };
+        let plain = Theme::new(None);
+        assert_eq!(line(Some(Color::Green), plain), Some(Color::Green));
+        assert_eq!(line(Some(Color::Black), plain), Some(Color::Black));
+        assert_eq!(line(None, plain), Some(Color::DarkGray));
+        let mono = Theme::new(Some(std::ffi::OsStr::new("1")));
+        assert_eq!(line(Some(Color::Green), mono), Some(Color::Reset));
+    }
+
+    /// TRM-01 (pure supplement): a canvas wider and taller than the
+    /// session's area, as before a resize reaches it, is drawn inside the
+    /// frame's padding, and a cursor outside the area is not shown.
+    #[test]
+    fn trm_01_the_canvas_and_its_cursor_stay_inside_the_frame() {
+        let on = Chrome {
+            on: true,
+            hidden: false,
+        };
+        let wide = format!("{}\r\n{}", "x".repeat(60), "y".repeat(59));
+        let session = model(60, 7, wide.as_bytes());
+        let (_, frame) = chromed(10, on, &session);
+        assert_eq!(text(&frame.buffer, 3), format!("█ {} █", "x".repeat(56)));
+        assert_eq!(frame.cursor, None);
+    }
+
+    /// DRW-01, CHR-02 and TRM-03 (pure supplement, #857): the open small
+    /// sessions drawer runs from below the band to the bottom, its heading
+    /// on the band and its bright black rule under it, beside the session
+    /// frame with chrome on and edged with it off, and the canvas and its
+    /// cursor start inside the frame right of it. A click on `⌕` opens the
+    /// sessions list.
+    #[test]
+    fn the_canvas_starts_right_of_the_small_sessions_drawer() {
+        let on = Chrome {
+            on: true,
+            hidden: false,
+        };
+        let drawer = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+        let session = model(44, 7, b"top\r\nnext");
+        let (screen, frame) = drawered(10, on, &session, &drawer);
+        assert_eq!(screen.desire().map(|size| size.cols), Some(44));
+        let row = |y| text(&frame.buffer, y);
+        assert!(row(0).starts_with(" c2     ⌕ ≪  Paint"), "{}", row(0));
+        assert_eq!(row(1), format!("{}{}", "─".repeat(12), "▄".repeat(48)));
+        assert_eq!(frame.buffer[(5, 1)].fg, Color::DarkGray, "the rule");
+        assert_eq!(row(3), format!("{:12}█ {:44} █", "", "top"));
+        let cursor = frame.cursor.map(|cursor| (cursor.column, cursor.row));
+        assert_eq!(cursor, Some((18, 4)));
+        assert_eq!(screen.on_status((8, 0)), Some(Some(Spot::Search)));
+        assert_eq!(screen.on_status((10, 0)), Some(None));
+        let off = Chrome { on: false, ..on };
+        let (_, frame) = drawered(10, off, &session, &drawer);
+        assert_eq!(text(&frame.buffer, 1).trim_end(), "────────────top");
+        assert_eq!(text(&frame.buffer, 2).trim_end(), "           │next");
+        let hidden = Chrome { hidden: true, ..on };
+        let (screen, frame) = drawered(10, hidden, &session, &drawer);
+        assert_eq!(screen.desire().map(|size| size.cols), Some(60));
+        assert_eq!(text(&frame.buffer, 0).trim_end(), "top");
+        // DRW-04: the session's mouse tracking and cursor reach the host
+        // only while the drawer does not have the focus.
+        let clicks = model(48, 7, b"\x1b[?1000h");
+        let (_, frame) = drawered(10, on, &clicks, &drawer);
+        assert_eq!(frame.tracking, Some(1000));
+        let mut focused = crate::drawer::SessionsDrawer::new(true, Width::Cells(12));
+        focused.step(&[], None);
+        let (_, frame) = drawered(10, on, &clicks, &focused);
+        assert_eq!((frame.tracking, frame.cursor), (None, None));
     }
 }

@@ -29,6 +29,7 @@ mod editing;
 mod fade;
 mod frame;
 mod growing;
+mod layout;
 mod slide;
 mod status;
 mod top;
@@ -36,6 +37,7 @@ mod top;
 use canvas::*;
 pub(crate) use editing::Editing;
 use frame::*;
+use layout::inset;
 use slide::shifted;
 pub(crate) use status::Spot;
 use status::Status;
@@ -452,142 +454,6 @@ impl Screen {
         }
     }
 
-    /// The host columns the small sessions drawer takes from the session:
-    /// none while it or every drawer is hidden.
-    pub(crate) fn left(&self) -> u16 {
-        let width = self.sessions.filter(|_| self.top() != Top::Hidden);
-        width.map_or(0, |width| crate::drawer::clamped(width, self.size.cols))
-    }
-
-    /// Where the sessions drawer is drawn `shown` columns wide: from
-    /// below the band to the bottom of the host; nowhere while it takes no
-    /// columns and is not `large`, which covers the session without taking
-    /// any (#858).
-    pub(crate) fn drawer(&self, (shown, large): (u16, bool)) -> Option<crate::drawer::Place> {
-        let placed = large || self.left() != 0;
-        let band = self.band();
-        let area = Rect::new(0, band, self.size.cols, self.size.rows.saturating_sub(band));
-        (placed && self.desire().is_some()).then(|| self.drawer_in(area, shown, large))
-    }
-
-    /// The sessions drawer `shown` columns wide in `area`: a large one
-    /// bordered with chrome on, the small one ruled, beside the session
-    /// frame while it shows.
-    pub(super) fn drawer_in(&self, area: Rect, shown: u16, large: bool) -> crate::drawer::Place {
-        use crate::drawer::Edge;
-        let edge = match large {
-            true if self.chrome.on => Edge::Border,
-            true => Edge::Plain,
-            false => Edge::Ruled {
-                framed: self.framed(),
-            },
-        };
-        crate::drawer::Place {
-            area: Rect {
-                width: shown.min(area.width),
-                ..area
-            },
-            edge,
-        }
-    }
-
-    /// The session's area: the overlay less the small sessions drawer's
-    /// columns, and less the session frame and its padding while they
-    /// show.
-    pub(crate) fn session_area(&self) -> Rect {
-        let overlay = self.overlay();
-        let left = self.left().min(overlay.width);
-        inset(
-            Rect {
-                x: left,
-                width: overlay.width - left,
-                ..overlay
-            },
-            self.inset(),
-        )
-    }
-
-    /// What shows round the session: nothing while the drawers are hidden,
-    /// the band and the session frame with chrome on and room for them,
-    /// otherwise the status bar (chrome.md, "Chrome on and off").
-    pub(crate) fn top(&self) -> Top {
-        if self.chrome.hidden {
-            Top::Hidden
-        } else if self.framed() {
-            Top::Band
-        } else {
-            Top::Bar
-        }
-    }
-
-    /// Whether chrome draws the band with the session frame, rather than
-    /// the status bar, when the band shows: chrome on, on a host of at
-    /// least 8 rows.
-    pub(super) fn framed(&self) -> bool {
-        self.chrome.on && self.size.rows >= FRAME_HOST_ROWS
-    }
-
-    /// The band's rows: none while every drawer is hidden.
-    pub(crate) fn band(&self) -> u16 {
-        BAND_ROWS * u16::from(self.top() != Top::Hidden)
-    }
-
-    /// The cells the session frame and its padding take on each side while
-    /// they show.
-    fn inset(&self) -> u16 {
-        FRAME * u16::from(self.top() == Top::Band)
-    }
-
-    /// The host row the session's area starts at: below the band, and the
-    /// session frame's top edge and padding, while they show.
-    pub(crate) fn origin(&self) -> u16 {
-        self.band() + self.inset()
-    }
-
-    /// Whether host cell `(column, row)`, from 0, is chrome round the
-    /// session, on the band or the session frame, and the part of the band
-    /// a click there acts on, if any.
-    pub(crate) fn on_status(&self, (column, row): (u16, u16)) -> Option<Option<Spot>> {
-        let at = ratatui::layout::Position::new(column, row);
-        if row < self.band() {
-            let spot = self.spots.iter().find(|(_, area)| area.contains(at));
-            return Some(spot.map(|(spot, _)| *spot));
-        }
-        let (left, band) = (self.left(), self.band());
-        let (cols, rows) = (self.size.cols, self.size.rows);
-        let framed = Rect::new(
-            left,
-            band,
-            cols.saturating_sub(left),
-            rows.saturating_sub(band),
-        );
-        let chrome = framed.contains(at) && !self.session_area().contains(at);
-        (self.inset() > 0 && chrome).then_some(None)
-    }
-
-    /// The application area a selected controller should have: the host
-    /// less the small sessions drawer's columns, the band's row and, while
-    /// it shows, the session frame and its padding, or none when the host
-    /// is too small to show a session. While a drawer slides in, the
-    /// session keeps the room it had until it stops (#860): the frame
-    /// comes and goes with the band.
-    pub(crate) fn desire(&self) -> Option<TerminalSize> {
-        let TerminalSize { cols, rows } = self.size;
-        let top = self.status_slide.sized();
-        let frame = FRAME * u16::from(top > BAND_ROWS);
-        (cols >= MIN_HOST_COLS && rows >= MIN_HOST_ROWS).then(|| TerminalSize {
-            cols: cols.saturating_sub(self.drawer_slide.sized() + 2 * frame),
-            rows: rows.saturating_sub(top + frame),
-        })
-    }
-
-    /// Where overlays are drawn: every row below the band and any session
-    /// frame's top.
-    pub(crate) fn overlay(&self) -> Rect {
-        let top = self.origin().min(self.size.rows);
-        Rect::new(0, top, self.size.cols, self.size.rows - top)
-    }
-
     /// Whether a frame shows the selected session's canvas: nothing
     /// `covered` it and the host has room for a session.
     pub(crate) fn shows_canvas(&self, covered: bool) -> bool {
@@ -674,18 +540,6 @@ impl Screen {
 fn exiting(waiting: usize) -> String {
     let sessions = ["sessions", "session"][usize::from(waiting == 1)];
     format!("Exiting: waiting for {waiting} {sessions}")
-}
-
-/// `area` less `cells` on its left, right and bottom: the session frame and
-/// its padding, whose top lies above `area`.
-fn inset(area: Rect, cells: u16) -> Rect {
-    let x = (area.x + cells).min(area.right());
-    Rect {
-        x,
-        width: area.width.saturating_sub(2 * cells),
-        height: area.height.saturating_sub(cells),
-        ..area
-    }
 }
 
 /// The host mouse tracking an application with `reporting` asks for: none
