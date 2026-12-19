@@ -88,7 +88,8 @@ mod tests {
         thread,
     };
 
-    const REQUEST: &[u8] = b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    /// A request for what is no file of the page.
+    const REQUEST: &[u8] = b"GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n";
 
     /// Serves on a loopback listener until `visit` returns, then stops
     /// with signal 15 and gives what `visit` returned.
@@ -125,13 +126,72 @@ mod tests {
         }
     }
 
-    /// Every request gets the one fixed refusal, whatever it asks for and
-    /// however its bytes arrive, and then the connection ends.
+    /// Every file of the page is answered whole, with the head and the
+    /// body that the page gives, and then the connection ends. Several
+    /// visitors asking at once each get their own file.
     #[test]
-    fn every_request_gets_the_fixed_refusal() {
+    fn every_file_of_the_page_is_answered_whole() {
+        use crate::page::{self, Accepts};
+        served(|address| {
+            let asked: Vec<_> = page::FILES
+                .iter()
+                .map(|file| {
+                    let mut stream = visitor(address);
+                    let request = format!("GET {} HTTP/1.1\r\nHost: localhost\r\n\r\n", file.path);
+                    stream.write_all(request.as_bytes()).unwrap();
+                    (file, stream)
+                })
+                .collect();
+            for (file, stream) in asked.iter().rev() {
+                let expected = page::answer(page::FILES, "GET", file.path, Accepts::default());
+                let expected = expected.expect("a file of the page is answered");
+                assert_eq!(expected.body, file.plain);
+                let answer = answer(stream);
+                assert_eq!(
+                    answer,
+                    [&expected.head[..], file.plain].concat(),
+                    "{}",
+                    file.path
+                );
+            }
+        });
+    }
+
+    /// A visitor that asks for the page's largest file and reads none of
+    /// it holds up nobody: others are answered meanwhile, and it gets the
+    /// whole file once it reads.
+    #[test]
+    fn a_visitor_that_does_not_read_its_answer_holds_up_nobody() {
+        use crate::page;
+        let largest = page::FILES
+            .iter()
+            .max_by_key(|file| file.plain.len())
+            .unwrap();
+        served(|address| {
+            let mut slow = visitor(address);
+            let request = format!("GET {} HTTP/1.1\r\n\r\n", largest.path);
+            slow.write_all(request.as_bytes()).unwrap();
+            for _ in 0..3 {
+                let mut stream = visitor(address);
+                stream.write_all(REQUEST).unwrap();
+                assert_eq!(answer(&stream), REFUSAL);
+                let mut stream = visitor(address);
+                stream.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
+                assert!(answer(&stream).starts_with(b"HTTP/1.1 200 OK\r\n"));
+            }
+            assert!(answer(&slow).ends_with(largest.plain));
+        });
+    }
+
+    /// Every request that is not for a file of the page gets the one fixed
+    /// refusal, whatever it asks for and however its bytes arrive, and
+    /// then the connection ends.
+    #[test]
+    fn every_other_request_gets_the_fixed_refusal() {
         served(|address| {
             for request in [
                 REQUEST,
+                b"GET /index.html HTTP/1.1\r\nHost: localhost\r\n\r\n",
                 b"GET /socket?build=1 HTTP/1.1\r\nHost: example.com\r\n\r\n",
                 b"POST /pair HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\nbody",
                 b"DELETE /../etc HTTP/1.0\r\n\r\n",
@@ -188,8 +248,11 @@ mod tests {
     #[test]
     fn a_head_over_32_kib_ends_the_connection_unanswered() {
         let head_of = |bytes: usize| {
-            let fixed = "GET / HTTP/1.1\r\nX: \r\n\r\n".len();
-            format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(bytes - fixed))
+            let fixed = "GET /x HTTP/1.1\r\nX: \r\n\r\n".len();
+            format!(
+                "GET /x HTTP/1.1\r\nX: {}\r\n\r\n",
+                "a".repeat(bytes - fixed)
+            )
         };
         served(|address| {
             let mut stream = visitor(address);

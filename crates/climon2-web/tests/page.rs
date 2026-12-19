@@ -1,0 +1,501 @@
+//! #1329 (spec #1300, ADR 0021): the page's build, and the program that
+//! holds what it built. These tests include the build script's own
+//! modules (`build/bun.rs`, `build/page.rs`), so they run the build that
+//! `build.rs` runs, with the pinned Bun (`tests/bun.rs` has its tests).
+//!
+//! WREQ-18 at Contract: two builds of the same files give the same build,
+//! a changed file gives another, the bundle holds xterm.js 6.0.0 and its
+//! fit addon beside climon2's own code and nothing else, their licences
+//! are in the notices, and no source map is served. Every expectation is
+//! written here from the acceptance row, ADR 0021 and the packages' own
+//! files, never taken from the build under test.
+#![cfg(unix)]
+
+#[path = "../build/bun.rs"]
+mod bun;
+#[path = "../build/page.rs"]
+mod page;
+#[allow(dead_code)]
+mod support;
+
+use climon2_test_term::{
+    Isolation,
+    web::{self, Answer, WebMonitor},
+};
+use nix::sys::signal::Signal;
+use std::{
+    collections::BTreeSet,
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
+use support::{held, pinned_bun, scratch, sha256};
+
+const CRATE: &str = env!("CARGO_MANIFEST_DIR");
+const NOTICES: &str = include_str!("../../../pins/THIRD-PARTY-NOTICES.txt");
+const FONT_PIN: &str = include_str!("../../../pins/jetbrains-mono.txt");
+
+fn xterm_pin() -> PathBuf {
+    Path::new(CRATE).join("../../pins/xterm.txt")
+}
+
+/// The crate's page, built in a folder of the test's own.
+fn built(name: &str) -> page::Built {
+    let page = Path::new(CRATE).join("page");
+    page::build(&pinned_bun(), &page, &xterm_pin(), &scratch(name)).expect("the page builds")
+}
+
+/// A copy of the page's sources that a test may change, and where it is
+/// built.
+struct Changed {
+    page: PathBuf,
+    work: PathBuf,
+}
+
+impl Changed {
+    fn new(name: &str) -> Self {
+        let folder = scratch(name);
+        let page = folder.join("sources");
+        let copied = Command::new("cp")
+            .arg("-R")
+            .arg(Path::new(CRATE).join("page"))
+            .arg(&page)
+            .status();
+        assert!(copied.unwrap().success());
+        // Packages a developer installed beside the sources are no source.
+        let _ = fs::remove_dir_all(page.join("node_modules"));
+        Self {
+            page,
+            work: folder.join("work"),
+        }
+    }
+
+    /// Replaces `from` with `to` in the source file `file`.
+    fn replace(&self, file: &str, from: &str, to: &str) {
+        let path = self.page.join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{file} has no {from:?}");
+        fs::write(path, text.replace(from, to)).unwrap();
+    }
+
+    fn build(&self, pins: &Path) -> io::Result<page::Built> {
+        page::build(&pinned_bun(), &self.page, pins, &self.work)
+    }
+}
+
+/// Every file below `folder`, by its path below it, with its SHA-256.
+fn tree(folder: &Path) -> BTreeSet<(String, String)> {
+    let mut files = BTreeSet::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(next) = folders.pop() {
+        for entry in fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let below = path.strip_prefix(folder).unwrap().to_str().unwrap();
+                files.insert((below.to_owned(), sha256(&fs::read(&path).unwrap())));
+            }
+        }
+    }
+    files
+}
+
+/// WREQ-18 (A2): two builds of the same files, in two folders, give the
+/// same build and the same bytes of every file. A changed page file gives
+/// another build, and a new name to that file alone.
+#[test]
+fn wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another() {
+    let (first, second) = (built("same-1"), built("same-2"));
+    assert_ne!(first.folder, second.folder);
+    assert_eq!(first.build.len(), 16);
+    assert!(first.build.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(first.build, second.build);
+    assert_eq!(first.paths, second.paths);
+    assert_eq!(
+        tree(&first.folder.join("site")),
+        tree(&second.folder.join("site"))
+    );
+    // The program under test holds this build.
+    assert_eq!(climon2_web::BUILD, first.build);
+
+    let changed = Changed::new("changed-file");
+    changed.replace("src/main.css", "margin: 0;", "margin: 1px;");
+    let other = changed.build(&xterm_pin()).unwrap();
+    assert_ne!(other.build, first.build);
+    let renamed: Vec<_> = other
+        .paths
+        .iter()
+        .filter(|path| !first.paths.contains(path))
+        .collect();
+    assert_eq!(renamed.len(), 1, "{renamed:?}");
+    assert!(renamed[0].starts_with("/assets/main.") && renamed[0].ends_with(".css"));
+    assert_eq!(other.paths.len(), first.paths.len());
+    // The document names the stylesheet by its new name, and states the
+    // new build.
+    let document = fs::read_to_string(other.file("/")).unwrap();
+    assert!(
+        document.contains(&format!("href=\"{}\"", renamed[0])),
+        "{document}"
+    );
+    assert!(
+        document.contains(&format!("data-build=\"{}\"", other.build)),
+        "{document}"
+    );
+
+    // A change to the document alone changes the build too.
+    let changed = Changed::new("changed-document");
+    changed.replace(
+        "src/index.html",
+        "<title>climon2</title>",
+        "<title>climon 2</title>",
+    );
+    let other = changed.build(&xterm_pin()).unwrap();
+    assert_ne!(other.build, first.build);
+    assert_eq!(other.paths, first.paths);
+}
+
+/// WREQ-18 (A4-5): beside climon2's own code, the script and the
+/// stylesheet hold xterm.js 6.0.0 and its fit addon and nothing else. The
+/// page names exactly those two packages, each at one exact version, and
+/// the lockfile holds no other.
+#[test]
+fn wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle() {
+    let built = built("bundle");
+    let inputs = fs::read_to_string(built.folder.join("inputs.txt")).unwrap();
+    let (own, packaged): (Vec<_>, Vec<_>) =
+        inputs.lines().partition(|input| input.starts_with("src/"));
+    assert_eq!(own, ["src/main.css", "src/main.ts"]);
+    assert_eq!(
+        packaged,
+        [
+            "node_modules/@xterm/addon-fit/lib/addon-fit.mjs",
+            "node_modules/@xterm/xterm/css/xterm.css",
+            "node_modules/@xterm/xterm/lib/xterm.mjs",
+        ]
+    );
+    let installed = built.folder.join("../page/node_modules");
+    let version = |package: &str| {
+        let manifest = fs::read_to_string(installed.join(package).join("package.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        manifest["version"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(version("@xterm/xterm"), "6.0.0");
+    assert_eq!(version("@xterm/addon-fit"), "0.11.0");
+    assert_eq!(held(&installed), ["@xterm"]);
+    assert_eq!(held(&installed.join("@xterm")), ["addon-fit", "xterm"]);
+
+    let page = Path::new(CRATE).join("page");
+    let manifest = fs::read_to_string(page.join("package.json")).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(
+        manifest["dependencies"],
+        serde_json::json!({ "@xterm/addon-fit": "0.11.0", "@xterm/xterm": "6.0.0" })
+    );
+    for absent in [
+        "devDependencies",
+        "optionalDependencies",
+        "trustedDependencies",
+        "scripts",
+    ] {
+        assert!(manifest.get(absent).is_none(), "package.json has {absent}");
+    }
+    let lock = fs::read_to_string(page.join("bun.lock")).unwrap();
+    let locked: Vec<_> = lock
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('"')?.split_once("\": [\""))
+        .map(|(_, rest)| rest.split_once('"').unwrap().0)
+        .collect();
+    assert_eq!(locked, ["@xterm/addon-fit@0.11.0", "@xterm/xterm@6.0.0"]);
+    // Each locked package states the hash of its archive.
+    assert_eq!(lock.matches("\"sha512-").count(), 2, "{lock}");
+}
+
+/// A file of a package goes into the page only if it is pinned with its
+/// hash: the build fails on one that differs and on one that is not
+/// listed, and says which.
+#[test]
+fn the_build_refuses_a_packaged_file_that_is_not_the_pinned_one() {
+    let changed = Changed::new("pins");
+    let pins = fs::read_to_string(xterm_pin()).unwrap();
+    let script = pins
+        .lines()
+        .find(|line| line.starts_with("file @xterm/xterm/lib/xterm.mjs "))
+        .unwrap();
+    let other = changed.page.join("../other-pins.txt");
+
+    let differs = format!("file @xterm/xterm/lib/xterm.mjs {}", "0".repeat(64));
+    fs::write(&other, pins.replace(script, &differs)).unwrap();
+    let refused = changed.build(&other).unwrap_err().to_string();
+    assert!(
+        refused.contains("node_modules/@xterm/xterm/lib/xterm.mjs is not the pinned file"),
+        "{refused}"
+    );
+
+    fs::write(&other, pins.replace(script, "")).unwrap();
+    let refused = changed.build(&other).unwrap_err().to_string();
+    let unlisted = "node_modules/@xterm/xterm/lib/xterm.mjs is neither the page's own source nor a \
+                    pinned file";
+    assert!(refused.contains(unlisted), "{refused}");
+    assert!(!changed.work.join("out/site").exists());
+
+    fs::write(&other, &pins).unwrap();
+    changed.build(&other).unwrap();
+}
+
+/// A3: no package's script runs, and the lockfile decides what is
+/// installed: a build whose packages the lockfile does not hold fails
+/// rather than fetch them.
+#[test]
+fn no_install_script_runs_and_the_lockfile_decides() {
+    let changed = Changed::new("scripts");
+    let ran = changed.page.join("../ran");
+    let scripts = format!(
+        "\"private\": true,\n  \"scripts\": {{ \"preinstall\": \"touch {0}\", \"postinstall\": \"touch {0}\" }},",
+        ran.display()
+    );
+    changed.replace("package.json", "\"private\": true,", &scripts);
+    changed.build(&xterm_pin()).unwrap();
+    assert!(!ran.exists(), "an install script ran");
+
+    let changed = Changed::new("lockfile");
+    changed.replace(
+        "package.json",
+        "\"@xterm/xterm\": \"6.0.0\"",
+        "\"@xterm/xterm\": \"5.5.0\"",
+    );
+    let refused = changed.build(&xterm_pin()).unwrap_err().to_string();
+    assert!(refused.contains("lockfile"), "{refused}");
+    assert!(!changed.work.join("page/node_modules").exists());
+}
+
+/// A reference to a file the page does not have fails the build, so the
+/// document, the stylesheet and the manifest name only what is served.
+#[test]
+fn a_reference_to_a_file_the_page_lacks_fails_the_build() {
+    let changed = Changed::new("reference");
+    changed.replace(
+        "src/index.html",
+        "/assets/icon-192.png",
+        "/assets/icon-64.png",
+    );
+    let refused = changed.build(&xterm_pin()).unwrap_err().to_string();
+    assert!(
+        refused.contains("/assets/icon-64.png names no file of the page"),
+        "{refused}"
+    );
+}
+
+/// WREQ-18 (A6): the script's source map is a build output that is not
+/// among the served files, and no served file points at one.
+#[test]
+fn wreq_18_the_source_map_is_built_and_not_served() {
+    let built = built("maps");
+    assert!(built.folder.join("maps/main.js.map").is_file());
+    for (file, _) in tree(&built.folder.join("site")) {
+        assert!(!file.contains(".map"), "{file}");
+        let bytes = fs::read(built.folder.join("site").join(&file)).unwrap();
+        let points = bytes
+            .windows(16)
+            .any(|window| window == b"sourceMappingURL");
+        assert!(!points, "{file} points at a source map");
+    }
+    assert!(built.paths.iter().all(|path| !path.contains(".map")));
+}
+
+/// WREQ-18 (A6, LK12): the notices hold the licence of each package in
+/// the bundle, word for word as the package states it, and the font's.
+/// The script and the stylesheet are headed by the packages' licences.
+#[test]
+fn wreq_18_the_notices_hold_the_licences_of_what_the_page_includes() {
+    let built = built("notices");
+    let installed = built.folder.join("../page/node_modules");
+    for package in ["@xterm/xterm", "@xterm/addon-fit"] {
+        let licence = fs::read_to_string(installed.join(package).join("LICENSE")).unwrap();
+        assert!(licence.contains("Permission is hereby granted, free of charge"));
+        assert!(
+            NOTICES.contains(licence.trim()),
+            "the notices lack {package}'s licence"
+        );
+        for served in [".js", ".css"] {
+            let path = built
+                .paths
+                .iter()
+                .find(|path| path.ends_with(served))
+                .unwrap();
+            let text = fs::read_to_string(built.file(path)).unwrap();
+            assert!(text.starts_with("/*!\n * climon2's web view"), "{path}");
+            let head = &text[..text.find("\n */\n").expect("the heading comment's end")];
+            for line in licence.trim().lines() {
+                assert!(
+                    head.contains(format!(" * {line}").trim_end()),
+                    "{path} lacks {line:?}"
+                );
+            }
+            assert!(head.contains(&format!(" * {package} ")), "{path}");
+        }
+    }
+    for line in [
+        "Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)",
+        "SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007",
+        "Copyright (c) Microsoft Corporation",
+    ] {
+        assert!(NOTICES.contains(line), "the notices lack {line:?}");
+    }
+}
+
+/// The font the page ships is the pinned release's, unchanged, and the
+/// notices hold its licence as the release states it.
+#[test]
+fn the_shipped_font_is_the_pinned_release_unchanged() {
+    let pinned = |entry: &str| {
+        let line = FONT_PIN
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("file {entry} ")));
+        line.unwrap_or_else(|| panic!("no pin for {entry}"))
+            .to_owned()
+    };
+    for font in ["JetBrainsMono-Regular.woff2", "JetBrainsMono-Bold.woff2"] {
+        let shipped = fs::read(Path::new(CRATE).join("page/src/fonts").join(font)).unwrap();
+        assert_eq!(
+            sha256(&shipped),
+            pinned(&format!("fonts/webfonts/{font}")),
+            "{font}"
+        );
+    }
+    let licence = NOTICES
+        .find("Copyright 2020 The JetBrains Mono Project Authors")
+        .map(|start| &NOTICES[start..])
+        .expect("the font's licence");
+    let end = "OTHER DEALINGS IN THE FONT SOFTWARE.\n";
+    let licence = &licence[..licence.find(end).expect("the licence's end") + end.len()];
+    assert_eq!(sha256(licence.as_bytes()), pinned("OFL.txt"));
+}
+
+/// The table names each served file below Cargo's output folder, with the
+/// compressed copies the build made and no others, in the build's order.
+#[test]
+fn the_table_names_each_file_and_the_copies_it_has() {
+    let root = scratch("table");
+    let folder = root.join("page/out");
+    for (file, bytes) in [
+        ("site/index.html", "<html>"),
+        ("site/index.html.br", "br"),
+        ("site/index.html.gz", "gz"),
+        ("site/assets/font.0f.woff2", "font"),
+        ("site/assets/only.0f.css", "css"),
+        ("site/assets/only.0f.css.gz", "gz"),
+    ] {
+        fs::create_dir_all(folder.join(file).parent().unwrap()).unwrap();
+        fs::write(folder.join(file), bytes).unwrap();
+    }
+    let built = page::Built {
+        folder: folder.clone(),
+        build: "0123456789abcdef".to_owned(),
+        paths: ["/", "/assets/font.0f.woff2", "/assets/only.0f.css"]
+            .map(str::to_owned)
+            .to_vec(),
+    };
+    assert_eq!(built.file("/"), folder.join("site/index.html"));
+    assert_eq!(built.file("/assets/x.js"), folder.join("site/assets/x.js"));
+    let named = |file: &str| {
+        format!("include_bytes!(concat!(env!(\"OUT_DIR\"), \"/page/out/site/{file}\"))")
+    };
+    let expected = format!(
+        "// Generated by build.rs from the page's build. Not a source file.\n\
+         pub const BUILD: &str = \"0123456789abcdef\";\n\
+         pub(crate) static FILES: &[File] = &[\n    \
+         File {{ path: \"/\", plain: {}, brotli: Some({}), gzip: Some({}) }},\n    \
+         File {{ path: \"/assets/font.0f.woff2\", plain: {}, brotli: None, gzip: None }},\n    \
+         File {{ path: \"/assets/only.0f.css\", plain: {}, brotli: None, gzip: Some({}) }},\n\
+         ];\n",
+        named("index.html"),
+        named("index.html.br"),
+        named("index.html.gz"),
+        named("assets/font.0f.woff2"),
+        named("assets/only.0f.css"),
+        named("assets/only.0f.css.gz"),
+    );
+    assert_eq!(page::table(&built, &root).unwrap(), expected);
+    // A file outside the output folder cannot be named.
+    assert!(page::table(&built, &root.join("elsewhere")).is_err());
+}
+
+/// Only the page's sources are copied to where it is built, so packages
+/// installed beside them are never used, and a build replaces what the
+/// last one left.
+#[test]
+fn a_build_reads_only_the_pages_sources_and_replaces_the_last() {
+    assert_eq!(
+        page::SOURCES,
+        ["package.json", "bun.lock", "bunfig.toml", "build.ts", "src"]
+    );
+    let changed = Changed::new("sources");
+    let beside = changed.page.join("node_modules/@xterm/xterm");
+    fs::create_dir_all(&beside).unwrap();
+    fs::write(beside.join("package.json"), "not a package").unwrap();
+    fs::create_dir_all(changed.work.join("page/src")).unwrap();
+    fs::write(
+        changed.work.join("page/src/left.ts"),
+        "left by the last build",
+    )
+    .unwrap();
+    let built = changed.build(&xterm_pin()).unwrap();
+    assert_eq!(built.folder, changed.work.join("out"));
+    assert!(!changed.work.join("page/src/left.ts").exists());
+    assert_eq!(
+        held(&changed.work.join("page")),
+        [
+            "build.ts",
+            "bun.lock",
+            "bunfig.toml",
+            "node_modules",
+            "package.json",
+            "src",
+        ]
+    );
+    assert_eq!(built.build, climon2_web::BUILD);
+}
+
+/// WREQ-18 (A1): the program holds the page that the build makes. Every
+/// file of a fresh build is answered by the running program, byte for
+/// byte, in a home and a working folder that hold no page file. So is
+/// each compressed copy the build made (WREQ-15, A17): the program
+/// compresses nothing itself.
+#[test]
+fn wreq_18_the_program_answers_with_the_page_that_was_built() {
+    let built = built("program");
+    let home = Isolation::new();
+    let command = home.command(env!("CARGO_BIN_EXE_climon2-web"));
+    let web =
+        WebMonitor::start_on_free_port(&home, &command, |port| format!("[web]\nport = {port}\n"))
+            .unwrap_or_else(|refused| panic!("the web monitor did not start: {refused:?}"));
+    let address = web.addresses()[0];
+    assert_eq!(built.paths.len(), 8);
+    let mut copies = 0;
+    for path in &built.paths {
+        let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let answer = web::ask(address, request.as_bytes());
+        let answer = Answer::parse(&answer).expect("an HTTP answer");
+        assert_eq!(answer.status, "HTTP/1.1 200 OK", "{path}");
+        assert_eq!(answer.body, fs::read(built.file(path)).unwrap(), "{path}");
+        // WREQ-15 (A17): a compressed copy is the one the build made.
+        for (coding, ending) in [("br", "br"), ("gzip", "gz")] {
+            let mut copy = built.file(path).into_os_string();
+            copy.push(format!(".{ending}"));
+            let Ok(copy) = fs::read(copy) else { continue };
+            copies += 1;
+            let request = format!(
+                "GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: {coding}\r\n\r\n"
+            );
+            let answer = web::ask(address, request.as_bytes());
+            let answer = Answer::parse(&answer).expect("an HTTP answer");
+            assert_eq!(answer.header("Content-Encoding"), Some(coding), "{path}");
+            assert_eq!(answer.body, copy, "{path} as {coding}");
+        }
+    }
+    assert_eq!(copies, 8, "the four text files, each in both codings");
+    let stopped = web.stop(Signal::SIGTERM);
+    assert_eq!(stopped.status.code(), Some(143));
+    home.assert_clean();
+}

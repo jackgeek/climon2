@@ -1,18 +1,22 @@
 //! The connections of visitors: everyone who reaches the web monitor
-//! without a credential, which so far is everyone. A visitor's request gets
-//! one fixed refusal, whatever it asks for. Nothing is served yet: the
-//! closed list of paths, the request checks and the fixed headers arrive
-//! with [#1331](https://github.com/jackgeek/climon2/issues/1331).
+//! without a credential, which so far is everyone. A visitor's request for
+//! a file of the page gets that file ([`crate::page`]), and any other
+//! request gets one fixed refusal. The request checks and the fixed
+//! headers arrive with
+//! [#1331](https://github.com/jackgeek/climon2/issues/1331).
 //!
 //! No visitor can make the web monitor wait or hold more than a bounded
 //! amount: a connection is only read when it has bytes, and for at most
 //! [`TURN_MOST`] bytes before the others get their turn; a request's head
-//! is at most [`HEAD_MOST`] bytes; and at most [`MOST`] visitors exist at
-//! once, the newest taking the place of the oldest.
+//! is at most [`HEAD_MOST`] bytes; an answer is written only as fast as
+//! the visitor takes it, at most [`TURN_MOST`] bytes a turn, and its body
+//! is the compiled-in file itself, never a copy; and at most [`MOST`]
+//! visitors exist at once, the newest taking the place of the oldest.
+use crate::page::{self, Accepts, Answer};
 use climon2_platform::waiting::{Interest, Watch};
 use std::{
     collections::VecDeque,
-    io::{self, Read, Write},
+    io::{self, IoSlice, Read, Write},
     net::{Shutdown, TcpStream},
     os::fd::AsFd,
 };
@@ -27,11 +31,12 @@ const HEADERS_MOST: usize = 64;
 const READ_BYTES: usize = 4096;
 /// The most reads of one visitor in one turn.
 const TURN_READS: usize = 16;
-/// The most bytes read from one visitor before the others get their turn.
-#[cfg(test)]
+/// The most bytes read from one visitor, and the most written to it,
+/// before the others get their turn.
 pub(crate) const TURN_MOST: usize = TURN_READS * READ_BYTES;
 
-/// The one answer every request gets. It repeats nothing from the request.
+/// The one answer to every request that is not for a file of the page. It
+/// repeats nothing from the request.
 pub(crate) const REFUSAL: &[u8] = b"HTTP/1.1 404 Not Found\r\n\
     Content-Type: text/plain; charset=utf-8\r\n\
     Content-Length: 10\r\n\
@@ -42,7 +47,8 @@ pub(crate) const REFUSAL: &[u8] = b"HTTP/1.1 404 Not Found\r\n\
 /// What the bytes read so far are of a request's first line and headers.
 #[derive(Debug, Eq, PartialEq)]
 enum Head {
-    Complete,
+    /// The whole head, and the answer to its request.
+    Complete(Answer),
     /// More bytes are needed to tell.
     Partial,
     /// Not an HTTP request this web monitor reads: not HTTP, or with a
@@ -54,11 +60,32 @@ enum Head {
 /// line and headers does not count toward their length.
 fn head(bytes: &[u8]) -> Head {
     let mut headers = [httparse::EMPTY_HEADER; HEADERS_MOST];
-    match httparse::Request::new(&mut headers).parse(bytes) {
-        Ok(httparse::Status::Complete(length)) if length <= HEAD_MOST => Head::Complete,
+    let mut request = httparse::Request::new(&mut headers);
+    match request.parse(bytes) {
+        Ok(httparse::Status::Complete(length)) if length <= HEAD_MOST => {
+            Head::Complete(answer(&request))
+        }
         Ok(httparse::Status::Partial) if bytes.len() < HEAD_MOST => Head::Partial,
         _ => Head::Malformed,
     }
+}
+
+/// The answer to a request whose head is whole: the file of the page it
+/// names, in a coding it accepts, or the fixed refusal.
+fn answer(request: &httparse::Request<'_, '_>) -> Answer {
+    let mut accepts = Accepts::default();
+    let codings = request
+        .headers
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case("Accept-Encoding"));
+    for value in codings.filter_map(|header| std::str::from_utf8(header.value).ok()) {
+        accepts.read(value);
+    }
+    let (method, path) = (request.method.unwrap_or(""), request.path.unwrap_or(""));
+    page::answer(page::FILES, method, path, accepts).unwrap_or(Answer {
+        head: REFUSAL.to_vec(),
+        body: b"",
+    })
 }
 
 /// What one read of a visitor's connection came to.
@@ -73,23 +100,59 @@ enum Step {
     Over,
 }
 
+/// An answer on its way to a visitor.
+#[derive(Debug)]
+struct Sending {
+    answer: Answer,
+    /// How many bytes of the head and then of the body are written.
+    sent: usize,
+}
+
+impl Sending {
+    /// What is written next: the rest of the head and the rest of the
+    /// body, [`TURN_MOST`] bytes of the two at most. Both are empty once
+    /// all is written.
+    fn next(&self) -> [&[u8]; 2] {
+        let Answer { head, body } = &self.answer;
+        let head = &head[self.sent.min(head.len())..];
+        let head = &head[..head.len().min(TURN_MOST)];
+        let body = &body[self.sent.saturating_sub(self.answer.head.len())..];
+        [head, &body[..body.len().min(TURN_MOST - head.len())]]
+    }
+
+    /// Whether all of the answer is written.
+    fn done(&self) -> bool {
+        self.sent == self.answer.head.len() + self.answer.body.len()
+    }
+}
+
+/// How far a visitor's one request has come.
+#[derive(Debug)]
+enum Stage {
+    /// What it has sent of its request's head.
+    Asking(Vec<u8>),
+    /// Its answer, not yet all written. What it sends meanwhile is
+    /// discarded.
+    Answering(Sending),
+    /// It has its answer; what it sends after that is discarded.
+    Answered,
+}
+
 /// One visitor's connection.
 #[derive(Debug)]
 struct Visitor {
     stream: TcpStream,
-    /// What it has sent of its request's head, until it is answered.
-    head: Vec<u8>,
-    /// Whether it has its answer; what it sends after that is discarded.
-    answered: bool,
+    stage: Stage,
 }
 
 impl Visitor {
     /// Reads what the visitor has sent, without waiting for more and for
-    /// no more than a turn's worth, and answers its request once the head
-    /// is whole. False when the connection is over.
+    /// no more than a turn's worth, answers its request once the head is
+    /// whole, and writes what the visitor takes of the answer. False when
+    /// the connection is over.
     fn attend(&mut self) -> bool {
         let mut buffer = [u8::default(); READ_BYTES];
-        turn(|| self.read(&mut buffer))
+        turn(|| self.read(&mut buffer)) && self.send()
     }
 
     /// Reads once, without waiting, and takes what was read.
@@ -105,33 +168,46 @@ impl Visitor {
         if bytes.is_empty() {
             return Step::Over;
         }
-        if self.answered {
+        let Stage::Asking(asked) = &mut self.stage else {
             return Step::More;
-        }
-        self.request(bytes)
-    }
-
-    /// Adds `bytes` to the request's head, and answers once it is whole.
-    fn request(&mut self, bytes: &[u8]) -> Step {
-        self.head.extend_from_slice(bytes);
-        match head(&self.head) {
-            Head::Complete => self.refuse(),
+        };
+        asked.extend_from_slice(bytes);
+        match head(asked) {
+            Head::Complete(answer) => {
+                self.stage = Stage::Answering(Sending { answer, sent: 0 });
+                Step::More
+            }
             Head::Partial => Step::More,
             Head::Malformed => Step::Over,
         }
     }
 
-    /// Sends the fixed refusal and ends this side of the connection, which
-    /// stays until the visitor ends its side: closed while it still sends,
-    /// it could lose the answer. Over when the answer could not be sent.
-    fn refuse(&mut self) -> Step {
-        self.answered = true;
-        self.head = Vec::new();
-        let sent = self.stream.write_all(REFUSAL);
-        match sent.and_then(|()| self.stream.shutdown(Shutdown::Write)) {
-            Ok(()) => Step::More,
-            Err(_) => Step::Over,
+    /// Writes once, without waiting, what comes next of an answer that is
+    /// on its way. When all of it is written, ends this side of the
+    /// connection, which stays until the visitor ends its side: closed
+    /// while it still sends, it could lose the answer. False when the
+    /// answer could not be written.
+    fn send(&mut self) -> bool {
+        let Stage::Answering(sending) = &mut self.stage else {
+            return true;
+        };
+        match self
+            .stream
+            .write_vectored(&sending.next().map(IoSlice::new))
+        {
+            Ok(written) => sending.sent += written,
+            Err(error) => return failed(&error) == Step::Wait,
         }
+        if !sending.done() {
+            return true;
+        }
+        self.stage = Stage::Answered;
+        self.stream.shutdown(Shutdown::Write).is_ok()
+    }
+
+    /// Whether the visitor's answer is still on its way.
+    fn answering(&self) -> bool {
+        matches!(self.stage, Stage::Answering(_))
     }
 }
 
@@ -143,8 +219,8 @@ fn turn(mut step: impl FnMut() -> Step) -> bool {
     steps.find(|step| *step != Step::More) != Some(Step::Over)
 }
 
-/// What a read that failed with `error` came to: a wait only when the
-/// connection has nothing more to read for now.
+/// What a read or a write that failed with `error` came to: a wait only
+/// when the connection takes or gives nothing more for now.
 fn failed(error: &io::Error) -> Step {
     if error.kind() == io::ErrorKind::WouldBlock {
         Step::Wait
@@ -169,21 +245,26 @@ impl Visitors {
         }
         self.0.push_back(Visitor {
             stream,
-            head: Vec::new(),
-            answered: false,
+            stage: Stage::Asking(Vec::new()),
         });
     }
 
-    /// A wait slot for each visitor, in order.
+    /// A wait slot for each visitor, in order: for bytes it sent, and,
+    /// while its answer is on its way, for room to write more of it.
     pub(crate) fn watches(&self) -> impl Iterator<Item = Watch<'_>> {
-        self.0
-            .iter()
-            .map(|visitor| Watch::new(visitor.stream.as_fd(), Interest::Read))
+        self.0.iter().map(|visitor| {
+            let interest = if visitor.answering() {
+                Interest::ReadWrite
+            } else {
+                Interest::Read
+            };
+            Watch::new(visitor.stream.as_fd(), interest)
+        })
     }
 
     /// Attends to each visitor whose slot of `ready`, in the order of
-    /// [`Self::watches`], says it has something to read, and drops those
-    /// whose connections are over.
+    /// [`Self::watches`], says it has something to read or room for more
+    /// of its answer, and drops those whose connections are over.
     pub(crate) fn attend(&mut self, ready: &[bool]) {
         let mut ready = ready.iter().copied();
         self.0
@@ -200,6 +281,7 @@ impl Visitors {
 mod tests {
     use super::*;
     use climon2_test_term::give_up;
+    use nix::sys::socket::{setsockopt, sockopt};
     use std::net::TcpListener;
 
     /// The refusal is a whole HTTP answer whose stated length is its
@@ -222,15 +304,17 @@ mod tests {
         assert_eq!(body, "Not found\n");
     }
 
+    /// Whether `bytes` are a whole head.
+    fn whole(bytes: &[u8]) -> bool {
+        matches!(head(bytes), Head::Complete(_))
+    }
+
     /// A request's head is whole at its blank line, partial before it, and
     /// anything that is not HTTP is malformed.
     #[test]
     fn a_head_is_whole_at_its_blank_line() {
-        assert_eq!(
-            head(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"),
-            Head::Complete
-        );
-        assert_eq!(head(b"POST /pair HTTP/1.1\r\n\r\nbody"), Head::Complete);
+        assert!(whole(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+        assert!(whole(b"POST /pair HTTP/1.1\r\n\r\nbody"));
         assert_eq!(head(b""), Head::Partial);
         assert_eq!(
             head(b"GET / HTTP/1.1\r\nHost: localhost\r\n"),
@@ -243,20 +327,261 @@ mod tests {
         assert_eq!(head(request.as_bytes()), Head::Malformed);
         let most = "X: y\r\n".repeat(HEADERS_MOST);
         let request = format!("GET / HTTP/1.1\r\n{most}\r\n");
-        assert_eq!(head(request.as_bytes()), Head::Complete);
+        assert!(whole(request.as_bytes()));
         // 32 KiB is read, and not one byte more, whole or not. A body
         // after it does not count.
         let sized = |bytes: usize| {
             let fixed = "GET / HTTP/1.1\r\nX: \r\n\r\n".len();
             format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(bytes - fixed))
         };
-        let whole = sized(HEAD_MOST);
-        assert_eq!(head(whole.as_bytes()), Head::Complete);
-        assert_eq!(head(format!("{whole}a body").as_bytes()), Head::Complete);
-        assert_eq!(head(&whole.as_bytes()[..HEAD_MOST - 1]), Head::Partial);
+        let exact = sized(HEAD_MOST);
+        assert!(whole(exact.as_bytes()));
+        assert!(whole(format!("{exact}a body").as_bytes()));
+        assert_eq!(head(&exact.as_bytes()[..HEAD_MOST - 1]), Head::Partial);
         assert_eq!(head(sized(HEAD_MOST + 1).as_bytes()), Head::Malformed);
         assert_eq!(head(&vec![b'a'; HEAD_MOST - 1]), Head::Partial);
         assert_eq!(head(&vec![b'a'; HEAD_MOST]), Head::Malformed);
+    }
+
+    /// The answer to `request`, which is a whole head.
+    fn answered(request: &str) -> Answer {
+        match head(request.as_bytes()) {
+            Head::Complete(answer) => answer,
+            other => panic!("{request:?} is {other:?}"),
+        }
+    }
+
+    /// The document's bytes in each form, as the page holds them.
+    fn document() -> &'static page::File {
+        page::FILES.iter().find(|file| file.path == "/").unwrap()
+    }
+
+    /// A request for a file of the page is answered with it. A request for
+    /// anything else, or with another method, gets the fixed refusal and
+    /// no body.
+    #[test]
+    fn a_request_for_a_file_of_the_page_is_answered_with_it() {
+        let got = answered("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(got.head.starts_with(b"HTTP/1.1 200 OK\r\n"));
+        assert_eq!(got.body, document().plain);
+        let head = answered("HEAD / HTTP/1.1\r\n\r\n");
+        assert_eq!((head.head, head.body), (got.head, &b""[..]));
+        for refused in [
+            "POST / HTTP/1.1\r\n\r\n",
+            "GET /nothing HTTP/1.1\r\n\r\n",
+            "GET /?x HTTP/1.1\r\n\r\n",
+            "GET http://localhost/ HTTP/1.1\r\n\r\n",
+            "OPTIONS * HTTP/1.1\r\n\r\n",
+        ] {
+            let answer = answered(refused);
+            assert_eq!(
+                (&answer.head[..], answer.body),
+                (REFUSAL, &b""[..]),
+                "{refused}"
+            );
+        }
+    }
+
+    /// The compressed copy a request gets is the one its `Accept-Encoding`
+    /// headers accept, whatever the header's case and however many there
+    /// are. A value that is not text accepts nothing.
+    #[test]
+    fn a_request_gets_the_copy_its_headers_accept() {
+        let body = |headers: &str| answered(&format!("GET / HTTP/1.1\r\n{headers}\r\n")).body;
+        let file = document();
+        let (brotli, gzip) = (file.brotli.unwrap(), file.gzip.unwrap());
+        assert_eq!(body(""), file.plain);
+        assert_eq!(
+            body("Accept: br\r\nX-Accept-Encoding: gzip\r\n"),
+            file.plain
+        );
+        assert_eq!(body("Accept-Encoding: gzip, deflate, br\r\n"), brotli);
+        assert_eq!(body("accept-encoding: gzip\r\n"), gzip);
+        assert_eq!(
+            body("ACCEPT-ENCODING: gzip\r\nAccept-Encoding: br\r\n"),
+            brotli
+        );
+        assert_eq!(
+            body("Accept-Encoding: br\r\nAccept-Encoding: br;q=0\r\n"),
+            file.plain
+        );
+        let request = b"GET / HTTP/1.1\r\nAccept-Encoding: br\xff\r\nAccept-Encoding: gzip\r\n\r\n";
+        let Head::Complete(answer) = head(request) else {
+            panic!("not whole");
+        };
+        assert_eq!(answer.body, gzip);
+    }
+
+    /// An answer is written head first, then body, in pieces of 64 KiB at
+    /// most, and nothing is left once all of it is written.
+    #[test]
+    fn an_answer_is_written_in_pieces_of_64_kib_at_most() {
+        static BODY: [u8; 2 * TURN_MOST + 5] = [b'b'; 2 * TURN_MOST + 5];
+        let mut sending = Sending {
+            answer: Answer {
+                head: b"head".to_vec(),
+                body: &BODY,
+            },
+            sent: 0,
+        };
+        let mut pieces = Vec::new();
+        while !sending.done() {
+            let [head, body] = sending.next();
+            pieces.push((head.len(), body.len()));
+            sending.sent += head.len() + body.len();
+        }
+        assert_eq!(
+            pieces,
+            [(4, TURN_MOST - 4), (0, TURN_MOST), (0, 9)],
+            "the head, then the body"
+        );
+        assert_eq!(sending.next(), [b"", b""]);
+        // Part of a piece written: the next piece starts where it ended.
+        sending.sent = 1;
+        assert!(!sending.done());
+        let [head, body] = sending.next();
+        assert_eq!((head, body.len()), (&b"ead"[..], TURN_MOST - 3));
+        sending.sent = 4 + 2 * TURN_MOST + 2;
+        assert_eq!(sending.next(), [&b""[..], b"bbb"]);
+        // A head longer than a piece is cut too, and the body waits.
+        static LONG: [u8; 3] = [b'b'; 3];
+        let mut long = Sending {
+            answer: Answer {
+                head: vec![b'h'; TURN_MOST + 1],
+                body: &LONG,
+            },
+            sent: 0,
+        };
+        let [head, body] = long.next();
+        assert_eq!((head.len(), body.len()), (TURN_MOST, 0));
+        long.sent = TURN_MOST;
+        assert_eq!(long.next(), [&b"h"[..], b"bbb"]);
+        long.sent = TURN_MOST + 4;
+        assert!(long.done());
+    }
+
+    /// A visitor with the web monitor's end of its connection, which
+    /// holds little that the visitor has not read.
+    fn visited() -> (TcpStream, Visitors) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let visitor = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        give_up::limit_tcp_reads(&visitor);
+        setsockopt(&visitor, sockopt::RcvBuf, &READ_BYTES).unwrap();
+        let stream = listener.accept().unwrap().0;
+        setsockopt(&stream, sockopt::SndBuf, &READ_BYTES).unwrap();
+        let mut visitors = Visitors::default();
+        visitors.admit(stream);
+        (visitor, visitors)
+    }
+
+    /// The page's largest file: its script.
+    fn script() -> &'static page::File {
+        let largest = page::FILES.iter().max_by_key(|file| file.plain.len());
+        largest.filter(|file| file.path.ends_with(".js")).unwrap()
+    }
+
+    /// An answer larger than a connection takes at once is written only as
+    /// fast as the visitor reads it, and arrives whole. While it is on its
+    /// way the visitor is watched for room to write, and not after.
+    #[test]
+    fn a_large_answer_is_written_as_fast_as_the_visitor_takes_it() {
+        let (mut visitor, mut visitors) = visited();
+        let file = script();
+        let request = format!("GET {} HTTP/1.1\r\n\r\n", file.path);
+        visitor.write_all(request.as_bytes()).unwrap();
+        // The visitor reads nothing: the web monitor writes until the
+        // connection takes no more, and is then no further on.
+        let sent = |visitors: &Visitors| match &visitors.0.front().expect("the visitor").stage {
+            Stage::Asking(_) => None,
+            Stage::Answering(sending) => Some(sending.sent),
+            Stage::Answered => panic!("the connection took the whole answer unread"),
+        };
+        let mut before = None;
+        let stalled = give_up::wait_for("the connection to take no more", || {
+            let from = sent(&visitors);
+            visitors.attend(&[true]);
+            let now = sent(&visitors);
+            // One turn writes 64 KiB at most.
+            assert!(now.unwrap_or(0) - from.unwrap_or(0) <= TURN_MOST);
+            let stalled = now.filter(|_| now == before);
+            before = now;
+            stalled
+        });
+        assert!(stalled > 0 && stalled < file.plain.len(), "{stalled}");
+        assert!(visitors.0.front().unwrap().answering());
+        // Now it reads, and gets the head and the whole file. Both ends
+        // hold more from here on, so that the rest is not moved a few
+        // kilobytes at a time.
+        let roomy = file.plain.len();
+        setsockopt(&visitors.0.front().unwrap().stream, sockopt::SndBuf, &roomy).unwrap();
+        setsockopt(&visitor, sockopt::RcvBuf, &roomy).unwrap();
+        let mut answer = Vec::new();
+        visitor.set_nonblocking(true).unwrap();
+        give_up::wait_for("the whole answer", || {
+            visitors.attend(&[true]);
+            let mut buffer = [0; READ_BYTES];
+            match visitor.read(&mut buffer) {
+                Ok(0) => Some(()),
+                Ok(read) => {
+                    answer.extend_from_slice(&buffer[..read]);
+                    None
+                }
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => None,
+                Err(error) => panic!("{error}"),
+            }
+        });
+        let expected = answered(&request);
+        assert_eq!(answer.len(), expected.head.len() + file.plain.len());
+        assert!(answer.starts_with(&expected.head));
+        assert!(answer.ends_with(file.plain));
+        assert_eq!(visitors.len(), 1);
+        assert!(!visitors.0.front().unwrap().answering());
+    }
+
+    /// A visitor is watched for what it sends, and for room to write only
+    /// while its answer is on its way.
+    #[test]
+    fn a_visitor_is_watched_for_room_only_while_its_answer_is_on_its_way() {
+        let (mut visitor, mut visitors) = visited();
+        let room = |visitors: &Visitors| {
+            let mut watches: Vec<_> = visitors.watches().collect();
+            climon2_platform::waiting::wait(&mut watches, std::time::Duration::ZERO).unwrap();
+            watches[0].ready()
+        };
+        // Nothing sent, nothing to write: an idle connection is not ready.
+        assert!(!room(&visitors));
+        let request = format!("GET {} HTTP/1.1\r\n\r\n", script().path);
+        visitor.write_all(request.as_bytes()).unwrap();
+        give_up::wait_for("the request", || room(&visitors).then_some(()));
+        visitors.attend(&[true]);
+        // The answer is on its way and the connection has room, or will
+        // once the visitor reads.
+        assert!(visitors.0.front().unwrap().answering());
+        give_up::wait_for("room for more of the answer", || {
+            let _ = visitor.set_nonblocking(true);
+            let _ = visitor.read(&mut [0; READ_BYTES]);
+            room(&visitors).then_some(())
+        });
+    }
+
+    /// An answer that cannot be written ends the connection.
+    #[test]
+    fn an_answer_that_cannot_be_written_ends_the_connection() {
+        let (_visitor, mut visitors) = visited();
+        let visitor = visitors.0.front_mut().unwrap();
+        // This side of the connection is ended already, so nothing can be
+        // written to it.
+        visitor.stream.shutdown(Shutdown::Write).unwrap();
+        visitor.stage = Stage::Answering(Sending {
+            answer: answered("GET / HTTP/1.1\r\n\r\n"),
+            sent: 0,
+        });
+        assert!(!visitor.send());
+        // With nothing on its way there is nothing to write, and it stays.
+        visitor.stage = Stage::Answered;
+        assert!(visitor.send());
+        visitor.stage = Stage::Asking(Vec::new());
+        assert!(visitor.send());
     }
 
     /// 64 visitors are held at once and no more: the 65th closes the
@@ -314,11 +639,16 @@ mod tests {
         // Only a visitor said to have something to read is read.
         visitors.attend(&[]);
         visitors.attend(&[false]);
-        assert!(!visitors.0.front().unwrap().answered);
+        let stage = |visitors: &Visitors| match visitors.0.front().unwrap().stage {
+            Stage::Asking(_) => "asking",
+            Stage::Answering(_) => "answering",
+            Stage::Answered => "answered",
+        };
+        assert_eq!(stage(&visitors), "asking");
         visitors.attend(&[true]);
         // Answered, and still there with more to discard.
         assert_eq!(visitors.len(), 1);
-        assert!(visitors.0.front().unwrap().answered);
+        assert_eq!(stage(&visitors), "answered");
         let more = give_up::wait_for("more to discard", || arrived(&visitors));
         assert_eq!(more, 1);
     }
@@ -341,7 +671,8 @@ mod tests {
         }
     }
 
-    /// Only a read that found nothing yet leaves a connection open.
+    /// Only a read that found nothing yet, or a write that found no room
+    /// yet, leaves a connection open.
     #[test]
     fn only_an_empty_read_leaves_a_connection_open() {
         let failed = |kind| failed(&io::Error::from(kind));
