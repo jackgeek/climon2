@@ -18,7 +18,8 @@ for relays in a web view by
 [Define how remote sessions, link states and link management appear in the web view](https://github.com/jackgeek/climon2/issues/1135),
 for annotations and typed text by
 [Define the rules of the annotations drawer in the web view](https://github.com/jackgeek/climon2/issues/1138),
-and for who vouches for a push service by
+and for who vouches for a push service, and whose code does the web
+monitor's cryptography, by
 [Record which Rust crates the web monitor may depend on](https://github.com/jackgeek/climon2/issues/1322).
 
 This document says who climon2 defends the user against, who it trusts, and
@@ -256,6 +257,12 @@ and recorded in
   web monitor for five minutes.
 - A passkey, opted into after pairing, lets a browser pair again without a
   code. The web monitor stores only its public part.
+- The code that checks a browser's signature, and a passkey's, comes from
+  RustCrypto, a project that publishes cryptography written in Rust
+  ([ADR 0024](../adr/0024-web-monitor-links-a-closed-list-of-crates.md)).
+- **Stated limit:** RustCrypto says of that code that it has never been
+  independently audited. The web monitor's tests hold it to published known
+  answers, which is not an audit. This is an accepted risk.
 - A pairing ends after 30 days without use. The user can list and revoke
   paired browsers on the serving machine and in any web view, and revoke all
   of them even when the web monitor is not responding.
@@ -296,6 +303,14 @@ and recorded in
   upgrade. On a network that replaces certificates with its own, and for a
   listed host that uses a private authority, notifications do not work.
   Nothing else is affected.
+- RustCrypto's code encrypts each notification and signs what names the web
+  monitor to a push service. A second library, AWS-LC, which Amazon
+  maintains, does the HTTPS connection to a push service and nothing else.
+- **Stated limit:** RustCrypto says of its code for signatures and for
+  agreeing a key that it has never been independently audited, and that it
+  has not been assessed for whether the time it takes depends on a secret.
+  This is an accepted risk
+  ([ADR 0024](../adr/0024-web-monitor-links-a-closed-list-of-crates.md)).
 - A device may keep a session's older notification beside a newer one. The
   web monitor asks for the older one to be replaced, and the device decides:
   an iPhone keeps both.

@@ -16,12 +16,14 @@ const WEB_ALLOWLIST: &[&str] = &[
     "httparse",
     // WebSocket: everything after the upgrade.
     "tungstenite",
-    // All cryptography: checking a browser's and a passkey's ECDSA P-256
-    // signature, signing for a push service, Web Push encryption,
-    // HMAC-SHA-256 and random bytes. TLS uses the same library.
-    "aws-lc-rs",
+    // The web monitor's own cryptography, RustCrypto's: checking a
+    // browser's and a passkey's ECDSA P-256 signature, signing for a push
+    // service, and Web Push's key agreement and AES-128-GCM.
+    "p256",
+    "aes-gcm",
     // The outbound HTTPS request to a push service, with rustls and the
-    // certificate roots compiled in.
+    // certificate roots compiled in. TLS's cryptography library, AWS-LC,
+    // comes with it and is never named by the web monitor itself.
     "ureq",
     // A passkey's attestation object and public key.
     "ciborium",
@@ -33,6 +35,13 @@ const WEB_ALLOWLIST: &[&str] = &[
     "serde",
     "serde_json",
     "base64",
+    // Already linked elsewhere in the workspace: RustCrypto's key
+    // derivation, HMAC-SHA-256 and SHA-256, and random bytes from the
+    // operating system.
+    "hkdf",
+    "hmac",
+    "sha2",
+    "getrandom",
 ];
 
 /// The crates ADR 0024 brings into the workspace for the web monitor alone:
@@ -40,7 +49,8 @@ const WEB_ALLOWLIST: &[&str] = &[
 const WEB_ONLY: &[&str] = &[
     "httparse",
     "tungstenite",
-    "aws-lc-rs",
+    "p256",
+    "aes-gcm",
     "ureq",
     "ciborium",
     "coset",
@@ -52,6 +62,11 @@ const WEB_ONLY: &[&str] = &[
 const WEB_FEATURES: &[(&str, &[&str])] = &[
     // No TLS of its own.
     ("tungstenite", &["handshake"]),
+    // Signatures, key agreement and keys drawn from the operating system.
+    // No reader of key files, no serialisation.
+    ("p256", &["ecdsa", "ecdh", "getrandom"]),
+    // AES alone. It draws no randomness of its own.
+    ("aes-gcm", &["aes"]),
     // No other TLS library or certificate check, no compression, no cookies.
     ("ureq", &["rustls"]),
     // No image library.
@@ -87,7 +102,10 @@ fn web_violations(package: &Package, allowlist: &[&str]) -> Vec<String> {
         } else if dependency.source.as_deref() != Some(CRATES_IO) {
             Some("not from crates.io")
         } else if recorded_features(&dependency.name).is_some_and(|features| {
-            dependency.uses_default_features || dependency.features != features
+            // A manifest may name the same features in any order.
+            let named = |feature| dependency.features.iter().any(|built| built == feature);
+            let same = dependency.features.len() == features.len() && features.iter().all(named);
+            dependency.uses_default_features || !same
         }) {
             Some("not built with the recorded features alone")
         } else {
@@ -168,6 +186,14 @@ fn the_web_monitor_links_only_the_recorded_crates() {
 #[test]
 fn web_guard_rejects_each_sample_crate_for_its_own_rule() {
     const CLEAN: &[(&str, &str)] = &[("src/lib.rs", "")];
+    const SAMPLE_LIST: &[&str] = &[
+        "httparse",
+        "qrcode",
+        "ureq",
+        "tungstenite",
+        "p256",
+        "aes-gcm",
+    ];
     for (manifest, violation) in [
         (
             "[dependencies]\ntokio = \"1\"\n",
@@ -177,9 +203,11 @@ fn web_guard_rejects_each_sample_crate_for_its_own_rule() {
             "[dependencies]\nhttparse = \"1\"\nhyper = \"1\"\n",
             "sample -> hyper: outside the list",
         ),
+        // TLS's own cryptography library reaches the web monitor through
+        // `ureq` alone: the web monitor never names it.
         (
-            "[dependencies]\nhttparse = \"1\"\nrenamed = { package = \"p256\", version = \"0.14\" }\n",
-            "sample -> p256: outside the list",
+            "[dependencies]\nhttparse = \"1\"\nrenamed = { package = \"aws-lc-rs\", version = \"1\" }\n",
+            "sample -> aws-lc-rs: outside the list",
         ),
         (
             "[dependencies]\nring = { version = \"0.17\", optional = true }\n",
@@ -222,10 +250,33 @@ fn web_guard_rejects_each_sample_crate_for_its_own_rule() {
             "[dependencies]\ntungstenite = { version = \"0.30\", default-features = false }\n",
             "sample -> tungstenite: not built with the recorded features alone",
         ),
+        // Its default features bring readers of key files.
+        (
+            "[dependencies]\np256 = \"0.14\"\n",
+            "sample -> p256: not built with the recorded features alone",
+        ),
+        (
+            "[dependencies]\np256 = { version = \"0.14\", default-features = false, features = [\"ecdsa\", \"ecdh\", \"getrandom\", \"pem\"] }\n",
+            "sample -> p256: not built with the recorded features alone",
+        ),
+        // Fewer features than the record names is another build too.
+        (
+            "[dependencies]\np256 = { version = \"0.14\", default-features = false, features = [\"ecdsa\", \"ecdh\"] }\n",
+            "sample -> p256: not built with the recorded features alone",
+        ),
+        // As many features as the record names, and another TLS library.
+        (
+            "[dependencies]\nureq = { version = \"3\", default-features = false, features = [\"native-tls\"] }\n",
+            "sample -> ureq: not built with the recorded features alone",
+        ),
+        (
+            "[dependencies]\naes-gcm = \"0.11\"\n",
+            "sample -> aes-gcm: not built with the recorded features alone",
+        ),
     ] {
         let (_directory, package) = sample_crate(manifest, CLEAN);
         assert_eq!(
-            web_violations(&package, &["httparse", "qrcode", "ureq", "tungstenite"]),
+            web_violations(&package, SAMPLE_LIST),
             [violation],
             "{manifest}"
         );
@@ -240,8 +291,10 @@ fn web_guard_accepts_the_recorded_crates_and_test_only_ones() {
     let listed: String = WEB_ALLOWLIST
         .iter()
         .map(|name| match recorded_features(name) {
+            // In another order than the record's, which is no other build.
             Some(features) => format!(
-                "{name} = {{ version = \"*\", default-features = false, features = {features:?} }}\n"
+                "{name} = {{ version = \"*\", default-features = false, features = {:?} }}\n",
+                features.iter().rev().collect::<Vec<_>>()
             ),
             None => format!("{name} = \"*\"\n"),
         })
@@ -249,7 +302,7 @@ fn web_guard_accepts_the_recorded_crates_and_test_only_ones() {
     let manifest = format!(
         "[dependencies]\n{listed}climon2-platform = {{ path = \"platform\" }}\n\
          [build-dependencies]\nserde_json = \"1\"\n\
-         [dev-dependencies]\np256 = \"0.14\"\ntempfile = \"3\"\n"
+         [dev-dependencies]\naws-lc-rs = \"1\"\ntempfile = \"3\"\n"
     );
     let files = [
         ("src/lib.rs", ""),
