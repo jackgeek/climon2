@@ -2,7 +2,7 @@
 //! `climon2-library-host` fixture through the shared validated loader and the
 //! frozen C ABI only.
 
-use super::{LIBRARY, Package, TIMEOUT};
+use super::{LIBRARY, Package, TIMEOUT, hooked};
 use climon2_core::layout::ExecutableHome;
 use climon2_fixtures::second_release;
 use climon2_install::{Payload, install};
@@ -110,10 +110,6 @@ pub fn scenario_command(package: &Package, name: &str, input: &Value) -> Command
     command
 }
 
-/// What every test-hooks build contains, and the second-release fixture's
-/// library must not.
-const HOOK_MARKER: &[u8] = b"CLIMON2_TEST_HOOKS_ENABLED";
-
 /// Packages a release as a release archive lays it out, the launcher and a
 /// version folder of the installed release's executables with `daemon` and
 /// `library` instead of its own, and installs it as `version` with the real
@@ -153,9 +149,7 @@ pub fn install_second_release(package: &Package) {
     let (daemon, library) = second_release_artifacts();
     let bytes = fs::read(&library).unwrap();
     assert!(
-        !bytes
-            .windows(HOOK_MARKER.len())
-            .any(|window| window == HOOK_MARKER),
+        !hooked(&bytes),
         "{} carries the test-hook marker",
         library.display()
     );
