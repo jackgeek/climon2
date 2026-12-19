@@ -26,6 +26,8 @@ cargo xtask install --dir "$HOME/tools/climon2"
 
 - The pinned Rust toolchain, a C compiler and libclang.
 - ShellCheck, Python 3.11 or newer, GNU bash 5.x, vim and less.
+- `curl` and `unzip`, and the network for the first build: see
+  [Bun, for the web monitor's page](#bun-for-the-web-monitors-page).
 
 Interactive tests use `CLIMON2_TEST_BASH` if set. Otherwise they look for
 Homebrew bash on macOS, or `/bin/bash` and `/usr/bin/bash` on Linux. macOS
