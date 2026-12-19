@@ -1,10 +1,13 @@
-//! The four reads of a `config.toml` (#1056): `exec`, `attach`, the monitor
-//! with its terminal model check, and the relay, each with the real loader.
-//! The whole file through all four finds the first error across settings;
+//! The five reads of a `config.toml` (#1056): `exec`, `attach`, the monitor
+//! with its terminal model check, the relay, and the web monitor with the
+//! same check (#1323), each with the real loader. The whole file through
+//! all five finds the first error across settings;
 //! each setting the file sets, alone through them, finds whether it is
 //! wrong on its own.
 use super::Held;
-use crate::config::{AttachConfig, ConfigError, ExecConfig, Fitted, MonitorConfig, RelayConfig};
+use crate::config::{
+    AttachConfig, ConfigError, ExecConfig, Fitted, MonitorConfig, RelayConfig, web::WebConfig,
+};
 use toml::{Table, Value};
 
 /// One command's read of a file: the limits it fitted, or its refusal.
@@ -12,11 +15,12 @@ type Read = fn(&[u8], Held) -> Result<Vec<Fitted>, ConfigError>;
 
 /// Every read, named by the command that makes it, in the order the
 /// refusing commands are named.
-const READS: [(&str, Read); 4] = [
+const READS: [(&str, Read); 5] = [
     ("exec", exec),
     ("attach", attach),
     ("monitor", monitor),
     ("relay", relay),
+    ("web", web),
 ];
 
 fn exec(text: &[u8], _: Held) -> Result<Vec<Fitted>, ConfigError> {
@@ -34,6 +38,13 @@ fn monitor(text: &[u8], held: Held) -> Result<Vec<Fitted>, ConfigError> {
 
 fn relay(text: &[u8], _: Held) -> Result<Vec<Fitted>, ConfigError> {
     RelayConfig::parse(text).map(|config| config.limits.fitted())
+}
+
+/// The monitor's read reports the limits that gave way, which are the web
+/// monitor's too.
+fn web(text: &[u8], held: Held) -> Result<Vec<Fitted>, ConfigError> {
+    WebConfig::parse(text).and_then(|config| config.admitted(held))?;
+    Ok(Vec::new())
 }
 
 /// What the reads make of a whole file.

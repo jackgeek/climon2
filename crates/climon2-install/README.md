@@ -5,7 +5,7 @@ The installer. On macOS and GNU/Linux it ships as `install`, on Windows as
 `src/windows.rs` by a `cfg` on that one module declaration.
 
 The macOS and GNU/Linux installer is shipped as `install` beside the launcher `c2` and the release's
-`<version>/{climon2-cli,climon2-daemon,climon2-client,climon2-monitor,climon2-relay}` executables
+`<version>/{climon2-cli,climon2-daemon,climon2-client,climon2-monitor,climon2-relay,climon2-web}` executables
 and client library (`libclimon2_client.dylib` on macOS, `libclimon2_client.so`
 on Linux). The client library is published atomically with the rest of its
 version.

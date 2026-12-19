@@ -59,6 +59,8 @@ const WINDOWS_TRIGGERS: &[&str] = &[
     "crates/climon2-install/tests/windows.rs",
     "crates/climon2-link-peers/",
     "crates/climon2-relay/tests/",
+    // The web monitor's Windows refusal, until #1433 builds it there.
+    "crates/climon2-web/tests/windows.rs",
     "crates/climon2-cli/tests/host_models_windows.rs",
     "crates/climon2-cli/tests/sessions_windows.rs",
     "crates/climon2-cli/tests/fullscreen_windows.rs",
@@ -336,6 +338,8 @@ mod tests {
             "crates/climon2-install/tests/archive_windows.rs",
             "crates/climon2-relay/src/windows.rs",
             "crates/climon2-relay/tests/relay.rs",
+            "crates/climon2-web/src/windows.rs",
+            "crates/climon2-web/tests/windows.rs",
             "crates/climon2-cli/tests/host_models_windows.rs",
             "crates/climon2-cli/tests/sessions_windows.rs",
             "crates/climon2-cli/tests/fullscreen_windows.rs",

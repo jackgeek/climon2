@@ -526,6 +526,7 @@ dependencies = [
  "climon2-platform",
  "climon2-relay",
  "climon2-test-net",
+ "climon2-web",
  "nix 0.31.3",
  "portable-pty",
  "serde_json",
@@ -541,6 +542,20 @@ dependencies = [
  "alacritty_terminal",
  "unicode-width",
  "vt100",
+]
+
+[[package]]
+name = "climon2-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "climon2-config",
+ "climon2-core",
+ "climon2-platform",
+ "climon2-test-term",
+ "httparse",
+ "nix 0.31.3",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -969,6 +984,12 @@ checksum = "cc627f471c528ff0c4a49e1d5e60450c8f6461dd6d10ba9dcd3a61d3dff7728d"
 dependencies = [
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "httparse"
+version = "1.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "hybrid-array"

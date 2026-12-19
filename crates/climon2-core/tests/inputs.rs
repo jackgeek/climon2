@@ -935,13 +935,14 @@ fn issue29_nested_ordinals_include_teens_centuries_and_explicit_depth_overflow()
 }
 
 /// #287: each command and its single-letter shortcut, as the spec lists them.
-const SHORTCUTS: [(&str, &str); 8] = [
+const SHORTCUTS: [(&str, &str); 9] = [
     ("exec", "e"),
     ("attach", "a"),
     ("kill", "k"),
     ("list", "l"),
     ("monitor", "m"),
     ("relay", "r"),
+    ("web", "w"),
     ("home", "h"),
     ("config", "c"),
 ];
@@ -996,7 +997,7 @@ fn shortcuts_parse_exactly_as_their_full_commands() {
 
 /// #287: every command has exactly one single-letter shortcut, no two
 /// commands share one, and no shortcut is another command's name. #499: `r`,
-/// once reserved, is `relay`'s.
+/// once reserved, is `relay`'s. #1325: `w` is `web`'s.
 #[test]
 fn every_command_has_its_own_single_letter_shortcut() {
     let commands: Vec<_> = cli::commands().collect();
