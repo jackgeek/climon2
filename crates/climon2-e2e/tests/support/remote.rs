@@ -89,7 +89,8 @@ pub fn listed(package: &Package) -> Vec<String> {
 }
 
 /// A kept session running `script` in bash on `package`'s machine,
-/// its daemon reading a status clock nothing advances ([`T0`]).
+/// its daemon reading a turn clock nothing advances ([`T0`]): its status
+/// never times out, and it never loses a reader for taking no progress.
 pub fn kept(package: &Package, script: &str) -> String {
     let clock = package.isolation.home().join("clock");
     fs::write(&clock, T0.to_string()).unwrap();
