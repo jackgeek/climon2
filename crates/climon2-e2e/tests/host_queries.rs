@@ -430,6 +430,38 @@ fn trm_07_without_primary_device_attributes_the_wait_ends_after_one_second() {
     finish(&package);
 }
 
+/// TRM-07 (Monitor, #1469): with animations off and the drawer tint set to
+/// a colour, the monitor still asks the host for its colours, all of them
+/// before the kitty, Alt and primary device attributes queries; with
+/// `tui.color` `"never"` it asks only those three.
+#[test]
+fn trm_07_the_colour_queries_go_whenever_colour_is_on() {
+    let colours: Vec<u8> = (0..16)
+        .flat_map(|index| format!("\x1b]4;{index};?\x1b\\").into_bytes())
+        .chain(b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\".iter().copied())
+        .collect();
+    let rest = b"\x1b[?u\x1b[?1036$p\x1b[c";
+    for (color, asked) in [("auto", true), ("never", false)] {
+        let package = Package::new();
+        let tui = format!(
+            "[tui]\nanimations = false\ncolor = \"{color}\"\n\
+             [tui.theme.drawer]\nbackground = \"red\"\n"
+        );
+        configure(&package, &tui);
+        recording(&package);
+        let mut terminal = monitor(&package, "", Options::default());
+        controlling(&terminal);
+        let written = terminal.received();
+        let all = [colours.clone(), rest.to_vec()].concat();
+        assert_eq!(count(&written, &all), usize::from(asked), "{color:?}");
+        assert_eq!(count(&written, b"\x1b]4;"), 16 * usize::from(asked));
+        assert_eq!(count(&written, rest), 1, "{color:?}");
+        terminal.send("\x1dx").unwrap();
+        assert_released(&package, &mut terminal, 0);
+        finish(&package);
+    }
+}
+
 /// KEY-03 (Monitor; #857 for the drawer): with `Ctrl+[` as the prefix, on a
 /// legacy host a bare Escape is the prefix and can neither close the
 /// session list nor take the focus from the small sessions drawer; on a

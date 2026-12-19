@@ -144,8 +144,6 @@ crates/climon2-e2e/tests/clipboard.rs real-time 9
 crates/climon2-e2e/tests/clipboard.rs real-time-helper 12
 crates/climon2-e2e/tests/clipboard_link.rs real-time 13
 crates/climon2-e2e/tests/clipboard_link.rs real-time-helper 8
-crates/climon2-e2e/tests/colours.rs real-time 6
-crates/climon2-e2e/tests/colours.rs real-time-helper 26
 crates/climon2-e2e/tests/commands.rs real-time 9
 crates/climon2-e2e/tests/commands.rs real-time-helper 9
 crates/climon2-e2e/tests/content.rs real-time 1
@@ -233,7 +231,7 @@ crates/climon2-measure/src/harness/forward.rs real-time 2
 crates/climon2-monitor-tui/src/frames.rs real-time 2
 crates/climon2-monitor-tui/src/interface.rs real-time 2
 crates/climon2-monitor-tui/src/interface.rs shipped-real-clock 9
-crates/climon2-monitor-tui/src/interface/input.rs shipped-real-clock 1
+crates/climon2-monitor-tui/src/interface/commands.rs shipped-real-clock 1
 crates/climon2-monitor-tui/src/lib.rs shipped-real-clock 1
 crates/climon2-monitor-tui/src/screen/frame.rs real-time 1
 crates/climon2-monitor-tui/src/screen/frame.rs real-time-helper 19

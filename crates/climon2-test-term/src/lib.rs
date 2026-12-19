@@ -48,7 +48,7 @@ pub use cell::{AnsiColor, Cell, Color, Cursor, CursorShape, Rendition, Underline
 pub use exit::{ChildProcess, exit_within};
 #[cfg(unix)]
 pub use hello::hello_peer;
-pub use input::{Mouse, MouseButton};
+pub use input::{Click, Mouse, MouseButton, MouseModifiers};
 pub use inside::inside_session;
 #[cfg(unix)]
 pub use isolation::{Isolation, bin_path, client_library_path, copy_executable, process_command};

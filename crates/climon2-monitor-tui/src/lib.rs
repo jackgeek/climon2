@@ -23,6 +23,7 @@ mod interface;
 mod keys;
 mod links;
 mod logging;
+mod mix;
 mod mouse;
 mod paint;
 mod pair;

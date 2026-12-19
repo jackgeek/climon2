@@ -69,6 +69,20 @@ fn outer_rows(package: &Package, rows: u16, command: &str) -> Terminal {
     )
 }
 
+/// Of the signals the host heard, those from the monitor: all but the outer
+/// shell's own title, which [`titled`] sets before the monitor starts.
+fn from_monitor(signals: &[HostSignal]) -> &[HostSignal] {
+    let outer = HostSignal::Title(format!("\x1b]2;{TITLE}\x07").into_bytes());
+    signals
+        .strip_prefix(std::slice::from_ref(&outer))
+        .unwrap_or(signals)
+}
+
+/// Every signal the host heard from the monitor ([`from_monitor`]).
+fn monitor_signals(terminal: &Terminal) -> Vec<HostSignal> {
+    from_monitor(&terminal.host_signals()).to_vec()
+}
+
 /// `command`, after the outer shell titles the host and writes a line.
 fn titled(command: &str) -> String {
     format!("printf '\\033]2;{TITLE}\\007'; printf 'BEFORE-MONITOR\\n'; {command}")
@@ -133,7 +147,7 @@ const CLEAR: &[u8] = b"\x1b]7501;state=clear\x1b\\";
 /// `released`, the root clear last. A monitor that never started told the
 /// host nothing.
 fn assert_host_reports(terminal: &Terminal, released: bool) {
-    let mut signals = terminal.host_signals();
+    let mut signals = monitor_signals(terminal);
     signals.retain(|signal| *signal != HostSignal::Bell);
     let clear = HostSignal::Osc7501(CLEAR.to_vec());
     let reports = signals.strip_suffix(std::slice::from_ref(&clear));
@@ -8422,12 +8436,19 @@ fn host_heard(terminal: &mut Terminal, reports: &[&[u8]]) {
         .map(|report| HostSignal::Osc7501(report.to_vec()))
         .collect();
     let reports = |signals: &[HostSignal]| {
-        let reports = signals.iter().filter(|signal| **signal != HostSignal::Bell);
+        let reports = from_monitor(signals)
+            .iter()
+            .filter(|signal| **signal != HostSignal::Bell);
         reports.eq(&expected)
     };
     terminal
         .wait_for_host_signals(TIMEOUT, |signals| reports(signals))
-        .unwrap_or_else(|_| panic!("expected {expected:?}, heard {:?}", terminal.host_signals()));
+        .unwrap_or_else(|_| {
+            panic!(
+                "expected {expected:?}, heard {:?}",
+                monitor_signals(terminal)
+            )
+        });
 }
 
 /// NOT-04 (Contract and Monitor), against real daemons: the host hears the
@@ -8467,7 +8488,7 @@ fn the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit() {
     terminal.send("\x1dg").unwrap();
     listed_with(&terminal, ATTENTION, "Alpha");
     assert_eq!(
-        terminal.host_signals(),
+        monitor_signals(&terminal),
         [WORKING, BLOCKED].map(|report| HostSignal::Osc7501(report.to_vec()))
     );
     terminal.send("\x1dj").unwrap();
@@ -8484,7 +8505,7 @@ fn the_host_hears_the_attention_state_once_per_change_and_the_clear_on_exit() {
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     assert_eq!(
-        terminal.host_signals(),
+        monitor_signals(&terminal),
         [WORKING, BLOCKED, WORKING, BLOCKED, WORKING, CLEAR]
             .map(|report| HostSignal::Osc7501(report.to_vec()))
     );

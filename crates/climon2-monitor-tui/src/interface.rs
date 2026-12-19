@@ -3,13 +3,15 @@
 use super::*;
 
 mod annotations;
+mod commands;
 mod drawer;
 mod input;
+mod modals;
 mod notices;
 mod relays;
 
 pub(crate) use annotations::EDITOR_HOST_ROWS;
-use input::asking;
+use modals::asking;
 
 /// The terminal interface: the monitor it steps, what it shows, and the
 /// keys and mouse reports that act on them.
