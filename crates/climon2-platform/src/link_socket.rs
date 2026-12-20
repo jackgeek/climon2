@@ -28,9 +28,10 @@
 //!   (#548). So no read or write here blocks with a timeout: each waits for
 //!   the socket to be ready, then reads or writes without blocking.
 //! - A Windows timeout can fire about 8 ms before the time it was given. So
-//!   every deadline is measured on the monotonic clock (`clock.rs`) and a
-//!   wait that ends early is waited out to it: none is given up on sooner
-//!   than it says.
+//!   a wait that ends early is waited out to its deadline, by `waiting::wait`
+//!   for every wait on a socket, and here, on the monotonic clock
+//!   (`clock.rs`), for a dial and a read: none is given up on sooner than it
+//!   says.
 //!
 //! Binding a listener, watching a socket, limiting unsent bytes and reading
 //! whether a handed socket listens are each platform's: on Unix
@@ -213,16 +214,15 @@ impl LinkListener {
     /// the order they were made, or `TimedOut` when none arrives within
     /// `deadline`: one wait for every address a relay listens on.
     pub fn accept_any(listeners: &[Self], deadline: Duration) -> io::Result<LinkStream> {
-        let ready = whole(crate::clock::monotonic, deadline, |left| {
-            let mut watches: Vec<_> = listeners
-                .iter()
-                .map(|listener| os::watch(&listener.0, Interest::Read))
-                .collect();
-            if waiting::wait(&mut watches, left)? == 0 {
-                return Err(expired(io::ErrorKind::TimedOut.into()));
-            }
-            Ok(watches.iter().position(|watch| watch.ready()))
-        })?;
+        let mut watches: Vec<_> = listeners
+            .iter()
+            .map(|listener| os::watch(&listener.0, Interest::Read))
+            .collect();
+        if waiting::wait(&mut watches, deadline)? == 0 {
+            return Err(expired(io::ErrorKind::TimedOut.into()));
+        }
+        let ready = watches.iter().position(|watch| watch.ready());
+        drop(watches);
         let ready = ready.ok_or_else(|| expired(io::ErrorKind::TimedOut.into()))?;
         listeners[ready].accepted()
     }
@@ -320,13 +320,11 @@ impl LinkStream {
     /// connection can take more, and says whether bytes have arrived. With
     /// neither, the wait is `TimedOut`.
     pub fn wait_to_send_or_read(&self, deadline: Duration) -> io::Result<bool> {
-        whole(crate::clock::monotonic, deadline, |left| {
-            let mut watches = [os::watch(&self.0, Interest::ReadWrite)];
-            if waiting::wait(&mut watches, left)? == 0 {
-                return Err(expired(io::ErrorKind::TimedOut.into()));
-            }
-            Ok(watches[0].readable())
-        })
+        let mut watches = [os::watch(&self.0, Interest::ReadWrite)];
+        if waiting::wait(&mut watches, deadline)? == 0 {
+            return Err(expired(io::ErrorKind::TimedOut.into()));
+        }
+        Ok(watches[0].readable())
     }
 
     /// Sends what of `bytes` the connection takes within `deadline`, and

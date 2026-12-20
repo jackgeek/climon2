@@ -309,7 +309,8 @@ crates/climon2-platform/tests/pty_windows.rs real-time-helper 16
 crates/climon2-platform/tests/seam_clock.rs real-time 2
 crates/climon2-platform/tests/seam_handover.rs real-time 4
 crates/climon2-platform/tests/seam_home_lock.rs real-time 2
-crates/climon2-platform/tests/seam_link_socket.rs real-time-helper 1
+crates/climon2-platform/tests/seam_link_socket.rs real-time 4
+crates/climon2-platform/tests/seam_link_socket.rs real-time-helper 9
 crates/climon2-platform/tests/support/silent_listener.rs real-time 1
 crates/climon2-platform/tests/support/silent_listener.rs real-time-helper 1
 crates/climon2-platform/tests/terminal.rs real-time 3

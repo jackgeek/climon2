@@ -5,11 +5,17 @@
 //! a connect deadline needs is made each platform's way
 //! (`support/silent_listener.rs`).
 //!
-//! No test here reads a clock. That an expired wait is a `TimedOut` error
-//! is asserted here; that it gives up no sooner than its deadline, though
-//! Windows can end a wait about 8 ms early, is asserted on a clock the test
-//! moves, by `link_socket.rs`'s own tests.
+//! The one thing timed here is that a wait gives up no sooner than its
+//! deadline ([`expires`]): the wait ends in the system's `poll`, which no
+//! clock a test moves reaches, so only the real time it took shows that the
+//! caller's deadline was handed on. It is a lower bound, which a slow
+//! machine cannot fail. How a deadline is counted down, though Windows can
+//! end a wait about 8 ms early, is asserted on a clock the test moves, by
+//! `link_socket.rs`'s own tests.
 
+#[allow(dead_code, reason = "only `wait_for` is used here")]
+#[path = "../../climon2-test-term/src/give_up.rs"]
+mod give_up;
 #[path = "support/silent_listener.rs"]
 mod silent_listener;
 #[path = "support/unread_peer.rs"]
@@ -21,7 +27,7 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
     sync::{Arc, mpsc},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use unread_peer::taken_unread;
 
@@ -52,12 +58,15 @@ fn pair() -> (LinkStream, LinkStream) {
     (dialled, accepted)
 }
 
-/// Runs `wait`, which must give up on its deadline with a timed-out
-/// error. A wait that ignores its deadline never returns.
+/// Runs `wait`, which must give up on `SHORT`: with a timed-out error, no
+/// sooner than the deadline. A wait that ignores its deadline never returns.
 fn expires<T: std::fmt::Debug>(wait: impl FnOnce() -> io::Result<T>) {
+    let started = Instant::now();
     let error = wait().expect_err("nothing arrived, so the wait expires");
+    let waited = started.elapsed();
 
     assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+    assert!(waited >= SHORT, "gave up after only {waited:?}");
 }
 
 fn read_exactly(stream: &mut LinkStream, length: usize) -> Vec<u8> {
@@ -261,9 +270,11 @@ fn an_accept_that_finds_its_connection_gone_still_gives_up_by_its_deadline() {
 
         let outcomes: Vec<_> = (0..CALLERS)
             .map(|_| {
-                reports
-                    .recv()
-                    .unwrap_or_else(|_| panic!("round {round}: a caller left no word"))
+                // A caller that waits for a later connection never reports:
+                // the give-up limit ends the test then.
+                give_up::wait_for("every caller to give up or accept", || {
+                    reports.try_recv().ok()
+                })
             })
             .collect();
         let accepted = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
@@ -429,10 +440,11 @@ fn a_bounded_write_longer_than_the_connection_holds_never_waits_for_its_peer() {
                 .map(|took| (took, long.len())),
         );
     });
-    let (took, given) = taken
-        .recv()
-        .expect("the write gives what it took")
-        .expect("the stream takes bytes or none");
+    // A write that waits for its peer to read never returns: the give-up
+    // limit ends the test then.
+    let (took, given) =
+        give_up::wait_for("the write to give what it took", || taken.try_recv().ok())
+            .expect("the stream takes bytes or none");
     assert!(took > 0 && took <= given, "took {took} of {given} bytes");
 }
 
@@ -609,10 +621,13 @@ fn one_write_to_a_limited_stream_takes_no_more_than_the_limit() {
 fn full_then_expires(stream: &mut LinkStream) {
     for _ in 0..5 {
         taken_unread(stream);
+        let started = Instant::now();
         match stream.wait_to_send_or_read(SHORT) {
             Ok(readable) => assert!(!readable, "nothing was sent to it"),
             Err(error) => {
+                let waited = started.elapsed();
                 assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+                assert!(waited >= SHORT, "gave up after only {waited:?}");
                 return;
             }
         }

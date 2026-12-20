@@ -111,11 +111,12 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `LinkStream::read(&mut [u8], deadline)` reads what has arrived, `Ok(0)` at
   the end of the stream; `write_all` sends. Every expired deadline is
   `TimedOut`, and `dial` and `read` refuse a zero deadline as `InvalidInput`.
-  Every deadline is measured on the monotonic clock and waited out whole,
-  as a Windows timeout can fire about 8 ms early; no read or write blocks
-  with a timeout, as one that times out leaves a Windows socket in no known
-  state. `src/link_socket.rs` holds these rules and the contract, and its
-  own tests drive them on a clock they move.
+  Every deadline is waited out whole, as a Windows timeout can fire about
+  8 ms early; no read or write blocks with a timeout, as one that times out
+  leaves a Windows socket in no known state. `src/link_socket.rs` holds
+  these rules and the contract. Its own tests drive the countdown of a
+  deadline and the linger of a closed stream on a clock they move; the
+  contract suite checks that no wait gives up sooner than its deadline.
   On Unix (`src/link_socket.unix.rs`) unsent bytes are limited with
   `TCP_NOTSENT_LOWAT`, whose number, and how a handed socket is read as
   listening, are Linux's and macOS's own (`src/link_socket.linux.rs`,
