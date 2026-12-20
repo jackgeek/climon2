@@ -246,10 +246,11 @@ these tests cover.
 ## Source ownership
 
 Windows-only code lives only in registered `windows.rs` files, listed
-explicitly as the Linux and macOS files are. Outside them, `cfg(windows)` may
-appear only on a `mod` declaration. A source check that runs on Linux, as part
-of the [ticket gate](../../../GLOSSARY.md), fails on any other use, because such
-code would be compiled only on Windows and mutated nowhere.
+explicitly as the Linux and macOS files are, or in `.windows.rs` platform files.
+The `platform_files` workspace test, which runs on Linux as part of the
+[ticket gate](../../../GLOSSARY.md), fails on a platform condition anywhere
+else, because such code would be compiled only on Windows and mutated nowhere.
+[Platform files](../architecture/platform-files.md) says where the code goes.
 
 | Source | Tests must pass on | CRAP and mutation run on |
 | --- | --- | --- |

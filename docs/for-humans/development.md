@@ -10,6 +10,11 @@ Two diagrams show how the code fits together:
 - The [workspace crate diagram](architecture/crate-relationships.md)
   shows which climon2 crates use which, including test tools.
 
+Code that calls one operating system goes in a platform file, as
+[Platform files](architecture/platform-files.md) describes. The workspace test
+`cargo test -p xtask --test platform_files`, part of every workspace test run,
+fails on platform code anywhere else and names where it should go.
+
 ```sh
 cargo test --workspace --locked
 cargo xtask setup-quality
