@@ -57,7 +57,7 @@ matter most:
   `crates/climon2-platform/src/daemon/windows.rs`, which starts the session
   daemon; `crates/climon2-platform/src/pty/windows.rs`, which hosts the
   session's command in the bundled ConPTY and its session job;
-  `crates/climon2-platform/src/peer/windows.rs`,
+  `crates/climon2-platform/src/peer.windows.rs`,
   `crates/climon2-platform/src/terminal/windows.rs` and
   `crates/climon2-platform/src/logging/windows.rs`, the daemon's
   connections, signals and captured stderr; and

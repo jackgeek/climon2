@@ -6,11 +6,11 @@ use crate::runtime::{SocketListener, SocketStream};
 use std::io;
 
 /// The next connection; every stream is accepted as authenticated.
-pub fn accept(listener: &SocketListener) -> io::Result<SocketStream> {
+pub(super) fn accept(listener: &SocketListener) -> io::Result<SocketStream> {
     listener.accept().map(|(stream, _)| stream)
 }
 
 /// There is nothing to compare: the directory's DACL already admitted it.
-pub fn authenticate(_stream: &SocketStream) -> io::Result<()> {
+pub(super) fn authenticate(_stream: &SocketStream) -> io::Result<()> {
     Ok(())
 }

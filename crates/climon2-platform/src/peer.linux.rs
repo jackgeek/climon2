@@ -1,7 +1,11 @@
+//! Who is at the other end of a connection on Linux: the credentials the
+//! kernel recorded when the connection was made, read with `SO_PEERCRED`.
+
+pub(super) use super::unix::{accept, authenticate};
 use crate::runtime::SocketStream;
 use std::{io, os::fd::AsRawFd};
 
-pub fn uid(stream: &SocketStream) -> io::Result<u32> {
+pub(super) fn uid(stream: &SocketStream) -> io::Result<u32> {
     let mut credentials = std::mem::MaybeUninit::<libc::ucred>::uninit();
     let mut length = size_of::<libc::ucred>() as libc::socklen_t;
     crate::syscall::checked(unsafe {

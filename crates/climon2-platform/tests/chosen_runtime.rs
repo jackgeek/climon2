@@ -10,6 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "support/user.rs"]
+mod user;
+
 /// A place for homes and chosen folders, short enough for a socket's path.
 struct Place(tempfile::TempDir);
 
@@ -119,7 +122,7 @@ fn another_users_folder_is_refused() {
     let error = RuntimeDirectory::configured(&place.home("home"), &directory)
         .err()
         .unwrap();
-    let problem = match climon2_platform::peer::effective_uid() {
+    let problem = match user::effective_uid() {
         0 => "group or other permissions",
         _ => "wrong owner",
     };

@@ -49,9 +49,7 @@ crates/climon2-platform/src/origin.rs 5
 crates/climon2-platform/src/origin/linux.rs 1
 crates/climon2-platform/src/origin/macos.rs 4
 crates/climon2-platform/src/origin/windows.rs 6
-crates/climon2-platform/src/peer.rs 9
-crates/climon2-platform/src/peer/linux.rs 8
-crates/climon2-platform/src/peer/macos.rs 4
+crates/climon2-platform/src/peer.rs 1
 crates/climon2-platform/src/presentation.rs 14
 crates/climon2-platform/src/presentation/windows.rs 8
 crates/climon2-platform/src/process.rs 35

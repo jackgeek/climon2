@@ -158,6 +158,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "seam_home_lock",
         "--test",
+        "seam_peer",
+        "--test",
         "seam_host_name",
         "--test",
         "seam_home",
@@ -3622,14 +3624,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "macos"),
             ),
             (
-                "crates/climon2-platform/src/peer/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/peer/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-platform/src/runtime/linux.rs",
                 cfg!(target_os = "linux"),
             ),
@@ -3706,7 +3700,6 @@ No selected line holds a mutation site; nothing to mutate.
                 "crates/climon2-platform/src/process/windows.rs",
                 cfg!(windows),
             ),
-            ("crates/climon2-platform/src/peer/windows.rs", cfg!(windows)),
             (
                 "crates/climon2-platform/src/terminal/windows.rs",
                 cfg!(windows),

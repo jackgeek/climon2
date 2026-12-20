@@ -5,6 +5,9 @@ use climon2_core::SessionId;
 use climon2_platform::{peer, runtime};
 use std::{fs, os::unix::fs::PermissionsExt};
 
+#[path = "support/user.rs"]
+mod user;
+
 #[test]
 #[cfg(target_os = "linux")]
 fn live_socket_and_directory_are_refreshed_before_tmp_cleanup() {
@@ -60,7 +63,7 @@ fn production_runtime_isolates_homes_and_authenticates_real_sockets() {
             .unwrap()
             .to_str()
             .unwrap()
-            .starts_with(&format!("climon2-{}-", peer::effective_uid()))
+            .starts_with(&format!("climon2-{}-", user::effective_uid()))
     );
     assert_eq!(
         fs::symlink_metadata(first_runtime.path())
@@ -80,7 +83,6 @@ fn production_runtime_isolates_homes_and_authenticates_real_sockets() {
     let listener = runtime::bind(&path).unwrap();
     let client = runtime::SocketStream::connect(&path).unwrap();
     let accepted = peer::accept(&listener).unwrap();
-    assert_eq!(peer::uid(&accepted).unwrap(), peer::effective_uid());
     peer::authenticate(&client).unwrap();
     drop((accepted, client, listener));
     fs::remove_file(path).unwrap();

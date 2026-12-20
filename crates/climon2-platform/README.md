@@ -90,10 +90,16 @@ dispatch or shell-specific logic.
   `SIGPIPE`). Native files `src/connection/{linux,macos,windows}.rs` (#312,
   #318).
 - `peer::accept(&SocketListener)` returns only authenticated streams.
-  `peer::{uid,authenticate}` support already accepted streams; authentication
-  must happen before hello and callers must drop rejected streams.
-- Linux authenticates with `SO_PEERCRED`; macOS uses `getpeereid`. Both require
-  the effective user's UID.
+  `peer::authenticate` checks a stream already accepted or connected;
+  authentication must happen before hello and callers must drop rejected
+  streams. These two are the seam's whole interface, declared once in
+  `src/peer.rs`.
+- Linux authenticates with `SO_PEERCRED` (`src/peer.linux.rs`); macOS uses
+  `getpeereid` (`src/peer.macos.rs`). Both require the effective user's UID,
+  in shared code (`src/peer.unix.rs`) whose inline tests hold the refusal of
+  any other user. `tests/seam_peer.rs` is the contract suite every platform
+  runs: this user's own connection is accepted and authenticated from either
+  end.
 
 ## Monitor links
 
@@ -619,7 +625,7 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   corpus of `cmd.exe`'s special characters through a real `.cmd` in the
   pinned ConPTY: `cmd.exe` gets the command line std gives it, and the
   arguments reach the program the script runs unchanged.
-- `src/peer/windows.rs`: `accept` and `authenticate` check nothing: Windows
+- `src/peer.windows.rs`: `accept` and `authenticate` check nothing: Windows
   AF_UNIX has no peer credentials, and the private runtime directory keeps
   other users out.
 - `src/terminal/windows.rs`: a detached daemon's `Signals`, which never
