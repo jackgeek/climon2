@@ -41,10 +41,6 @@ crates/climon2-platform/src/logging/windows.rs 5
 crates/climon2-platform/src/logging/writer.rs 1
 crates/climon2-platform/src/native_path.rs 6
 crates/climon2-platform/src/native_path/windows.rs 2
-crates/climon2-platform/src/origin.rs 5
-crates/climon2-platform/src/origin/linux.rs 1
-crates/climon2-platform/src/origin/macos.rs 4
-crates/climon2-platform/src/origin/windows.rs 6
 crates/climon2-platform/src/peer.rs 9
 crates/climon2-platform/src/peer/linux.rs 8
 crates/climon2-platform/src/peer/macos.rs 4
@@ -70,7 +66,6 @@ crates/climon2-platform/tests/daemon.rs 4
 crates/climon2-platform/tests/hangup.rs 1
 crates/climon2-platform/tests/library.rs 4
 crates/climon2-platform/tests/logging.rs 8
-crates/climon2-platform/tests/origin.rs 1
 crates/climon2-platform/tests/presentation.rs 1
 crates/climon2-platform/tests/process.rs 10
 crates/climon2-platform/tests/production_runtime.rs 2

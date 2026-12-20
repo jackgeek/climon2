@@ -238,8 +238,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Missing stable identity makes Linux cleanup fail safely, retaining metadata.
   A kernel boot ID that is not a canonical GUID is an error (#178), as any other
   unreadable identity: a session does not start, and no process counts as gone.
-- `origin::current() -> io::Result<SessionOrigin>`, in its own module with a
-  native file per OS (`src/origin/{linux,macos,windows}.rs`), is where this
+- `origin::current() -> io::Result<SessionOrigin>`, declared once in
+  `src/origin.rs` with a platform file per OS (`src/origin.linux.rs`,
+  `src/origin.macos.rs`, `src/origin.windows.rs`), is where this
   process runs (#133): on Linux the PID namespace as the inode of
   `/proc/self/ns/pid` and the machine ID from `/etc/machine-id`, absent when
   it is not 32 hex digits (`uninitialized`, for one) or when it does not survive a reboot: the last mount holding it
@@ -247,8 +248,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   systemd's transient `/run/machine-id` or a live system's root;
   on macOS the hardware UUID from `gethostuuid`, as 32 lowercase hex digits;
   on Windows `MachineGuid`. It is read once per process; a failed read is not
-  kept. `origin::{Sources, current_at}` (Linux) read the same from injected
-  paths. A daemon records it as `daemon_origin` for diagnostics (ADR 0005).
+  kept. The Linux file's private `Sources` and `current_at` read the same
+  from injected paths, for its unit tests. A daemon records it as `daemon_origin` for diagnostics (ADR 0005).
 - `owner::check(home) -> Result<(), Refusal>` is the home owner check of ADR
   0014, which every command that uses a home and the daemon make first: a
   home without an `owner` record is claimed for this host (an owner-only file
@@ -550,7 +551,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   `WaitForMultipleObjects` takes at most 64 events, so a wait on more watches
   the first 64, and any event already signalled, beyond them too, ends it at
   once (#327, the monitor's instances).
-- `src/origin/windows.rs`: `origin::current`, the machine's `MachineGuid`
+- `src/origin.windows.rs`: `origin::current`, the machine's `MachineGuid`
   from `HKLM\SOFTWARE\Microsoft\Cryptography` in the 64-bit view (#133),
   which the home owner record holds.
 - `src/process/windows.rs`: `start_time`, `is_same_process` and
@@ -869,9 +870,13 @@ raising process starts: `issue1256_a_raised_limit_is_put_back_for_the_next_progr
 `issue312_an_immediate_exit_ends_with_its_code_and_flushes_nothing`,
 `linux_origin_is_the_machine_id_and_the_pid_namespace` (Linux) and
 `macos_origin_is_the_hardware_uuid` (macOS, checked against `ioreg`).
-`tests/origin.rs` (Linux, #133):
+The inline tests of `src/origin.linux.rs` (#133):
 `issue133_only_a_stable_machine_id_is_part_of_the_origin`, through injected
-sources.
+sources, and `the_pid_namespace_is_this_processs_own`, against the link
+`/proc/self/ns/pid` names. Those of `src/origin.macos.rs` and
+`src/origin.windows.rs`: `the_origin_is_the_machine_alone`.
+`tests/seam_origin.rs`, the contract suite every platform runs:
+`issue133_this_processs_origin_is_one_place_at_every_read`.
 
 `tests/seam_owner.rs` (the contract suite every platform runs, #133, ADR
 0014), with injected origins:
