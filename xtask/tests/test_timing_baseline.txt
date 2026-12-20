@@ -279,7 +279,7 @@ crates/climon2-platform/src/daemon.rs shipped-real-clock 2
 crates/climon2-platform/src/daemon/windows.rs shipped-real-clock 2
 crates/climon2-platform/src/handoff/windows.rs shipped-real-clock 1
 crates/climon2-platform/src/home_lock.windows.rs shipped-real-clock 1
-crates/climon2-platform/src/key_storage/retry.rs shipped-real-clock 1
+crates/climon2-platform/src/key_storage.retry.rs shipped-real-clock 1
 crates/climon2-platform/src/link_socket.rs real-time 10
 crates/climon2-platform/src/link_socket.rs shipped-real-clock 4
 crates/climon2-platform/src/process.rs shipped-real-clock 2

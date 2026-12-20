@@ -9,7 +9,7 @@
 //! so that every platform's tests prove them on a clock they move.
 //!
 //! The second is the user's. A test build waits minutes instead, unless the
-//! test itself refuses the file (`key_storage/hook.rs`).
+//! test itself refuses the file (`key_storage.hook.rs`).
 
 use super::Unsound;
 #[cfg(feature = "test-hooks")]

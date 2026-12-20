@@ -39,9 +39,6 @@ matter most:
 - A **registered native file** is a source file listed in xtask's native-source
   registry as belonging to one operating system. Today the registry lists
   `linux.rs` and `macos.rs` files, and twenty-three `windows.rs` files:
-  `crates/climon2-platform/src/key_storage/windows.rs`, how a monitor-link key
-  file is opened, checked and replaced
-  ([#546](https://github.com/jackgeek/climon2/issues/546));
   `crates/climon2-platform/src/link_socket/windows.rs`, the monitor-link
   listener's exclusive port
   ([#547](https://github.com/jackgeek/climon2/issues/547));

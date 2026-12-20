@@ -3672,10 +3672,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "linux"),
             ),
             (
-                "crates/climon2-platform/src/key_storage/windows.rs",
-                cfg!(windows),
-            ),
-            (
                 "crates/climon2-platform/src/link_socket/windows.rs",
                 cfg!(windows),
             ),

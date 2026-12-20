@@ -5,8 +5,8 @@
 //! through while climon2's readers hold the file with delete sharing, and
 //! falls back to `MoveFileExW` where the file system has no such rename. A
 //! read or a replace refused by a holder is retried for up to a second
-//! (`retry.rs`). Windows cannot flush a folder, so nothing more makes the
-//! rename durable.
+//! (`key_storage.retry.rs`). Windows cannot flush a folder, so nothing more
+//! makes the rename durable.
 
 use super::{Unsound, retry};
 use std::{

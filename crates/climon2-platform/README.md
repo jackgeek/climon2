@@ -133,10 +133,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `io::Error` (#787). A name is one
   plain file name. The rules are shared; each platform's body says how a key
   file is opened, what makes it reachable by others and how it is replaced.
-  On Unix (`src/key_storage/unix.rs`) a key file is opened with
+  On Unix (`src/key_storage.unix.rs`) a key file is opened with
   `O_NOFOLLOW`, must be `0600` and owned by the user, is replaced by `rename`
   and made durable by flushing the folder. On Windows
-  (`src/key_storage/windows.rs`, ADR 0013) it is opened as itself with
+  (`src/key_storage.windows.rs`, ADR 0013) it is opened as itself with
   `FILE_FLAG_OPEN_REPARSE_POINT`, must be a plain file, not a reparse point,
   holding exactly the private descriptor, and is replaced by a
   POSIX-semantics rename (`FileRenameInfoEx`) on the handle that created and
@@ -147,7 +147,7 @@ link code uses none of them: its callers do, and pass time and randomness in.
   the file, and the temporary file is removed. A read a holder refuses is
   retried for the same second, for every caller. A holder's refusal is the
   same three codes for both: 5, 32 and 33.
-  Unix never retries. The retry's rules are in `src/key_storage/retry.rs`,
+  Unix never retries. The retry's rules are in `src/key_storage.retry.rs`,
   apart from the Windows calls, so its tests prove the one-second bound on
   every platform on a clock they move. In a test build on Windows,
   `key_storage::hook` stands a thread's retry clock still, so the tests of a
@@ -170,7 +170,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
   platform with the same expectations; `tests/support/key_files.rs` says
   what owner-only is on each (a mode on Unix, the private descriptor on
-  Windows) and makes each kind of damage. `tests/key_storage_windows.rs` adds
+  Windows) and makes each kind of damage. The inline tests of
+  `src/key_storage.unix.rs` hold what only Unix has: the owner check
+  against another user, the single look and the folder flush.
+  `tests/key_storage_windows.rs` adds
   WLNK-01 and WLNK-02, and `tests/cross_account_windows.rs` checks that a
   second account is denied `links/` and every key file in it, and a hub
   monitor's `links/status/` folder, status file and held lock (SEC-07-W).
