@@ -7,20 +7,35 @@
 
 #[path = "../../climon2-test-term/src/fixture.rs"]
 mod fixture;
+#[allow(dead_code, reason = "only `wait_for` is used here")]
+#[path = "../../climon2-test-term/src/give_up.rs"]
+mod give_up;
 
 use climon2_core::enclosing::{DEPTH_VARIABLE, ID_VARIABLE, SessionTerminal, TERMINAL_VARIABLE};
 use climon2_platform::{enclosing, process};
 use std::{
-    fs::File,
-    io,
-    os::{fd::FromRawFd, unix::process::CommandExt},
+    ffi::CStr,
+    fs::{File, OpenOptions},
+    io::{self, Read},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{fs::OpenOptionsExt, process::CommandExt},
+    },
+    path::PathBuf,
     process::{Command, Stdio},
+    sync::Mutex,
+    thread,
 };
 
 const ID: &str = "0d5c0000-0000-4000-8000-000000000001";
 const ROLE: &str = "enclosing_role";
 const INSIDE: &str = "result=inside";
 const OUTSIDE: &str = "result=outside";
+
+/// Held while a descriptor that may be inherited exists, and while a child
+/// is started: `openpty` gives descriptors without close-on-exec, and a
+/// role started meanwhile by another test would keep that test's terminal.
+static FORKING: Mutex<()> = Mutex::new(());
 
 /// The role this binary plays when a test starts it: it reports whether it
 /// runs inside the session its environment names.
@@ -34,16 +49,21 @@ fn enclosing_role() {
     eprintln!("{verdict}");
 }
 
-/// A pseudoterminal, its main side kept so the terminal stays open.
+/// A pseudoterminal. Its main side is kept and read, so the terminal stays
+/// open and output on it never waits for a reader: macOS holds a process
+/// that exits until the terminal it wrote to is drained.
 struct Pty {
     _main: File,
-    terminal: File,
+    /// Kept, so reading the main side never finds the terminal closed.
+    _terminal: File,
+    path: PathBuf,
 }
 
 impl Pty {
     fn open() -> Self {
         let (mut main, mut terminal) = (-1, -1);
         let _allocation = climon2_platform::pty::allocation().unwrap();
+        let forking = FORKING.lock().unwrap();
         // Both pointers are to live descriptors; the rest may be null.
         let opened = unsafe {
             libc::openpty(
@@ -57,22 +77,40 @@ impl Pty {
         assert_eq!(opened, 0, "openpty: {}", io::Error::last_os_error());
         // openpty returned both descriptors, which nothing else owns.
         let (main, terminal) = unsafe { (File::from_raw_fd(main), File::from_raw_fd(terminal)) };
+        for file in [&main, &terminal] {
+            // A live descriptor of this test's own.
+            let set = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+            assert_eq!(set, 0, "close-on-exec: {}", io::Error::last_os_error());
+        }
+        drop(forking);
+        // The terminal descriptor is live; the name is copied at once.
+        let name = unsafe { libc::ttyname(terminal.as_raw_fd()) };
+        assert!(!name.is_null(), "ttyname: {}", io::Error::last_os_error());
+        let path = PathBuf::from(unsafe { CStr::from_ptr(name) }.to_str().unwrap());
+        let mut reader = main.try_clone().unwrap();
+        thread::spawn(move || io::copy(&mut reader, &mut io::sink()));
         Self {
             _main: main,
-            terminal,
+            _terminal: terminal,
+            path,
         }
     }
 
     /// The terminal as a session's own, its daemon this test.
     fn named(&self) -> SessionTerminal {
-        let device = process::Terminal::from_file(&self.terminal)
-            .unwrap()
-            .device();
+        let device = process::Terminal::from_path(&self.path).unwrap().device();
         enclosing::terminal(device).unwrap()
     }
 
+    /// The terminal, opened without becoming anyone's controlling terminal.
     fn stdio(&self) -> Stdio {
-        self.terminal.try_clone().unwrap().into()
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NOCTTY)
+            .open(&self.path)
+            .unwrap()
+            .into()
     }
 }
 
@@ -110,9 +148,20 @@ fn is_inside(terminal: SessionTerminal, input: Stdio, output: Stdio) -> bool {
             Ok(())
         });
     }
-    let output = command.output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let errors = String::from_utf8(output.stderr).unwrap();
+    let mut child = {
+        let _forking = FORKING.lock().unwrap();
+        command.spawn().unwrap()
+    };
+    // The role's report is a line, which the pipe holds whole.
+    let status = give_up::wait_for("the role to exit", || child.try_wait().unwrap());
+    let mut errors = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut errors)
+        .unwrap();
+    assert!(status.success(), "{status:?}: {errors}");
     match (errors.contains(INSIDE), errors.contains(OUTSIDE)) {
         (true, false) => true,
         (false, true) => false,
