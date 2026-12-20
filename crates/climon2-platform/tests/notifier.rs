@@ -1,8 +1,13 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[allow(dead_code, reason = "only `wait_for` is used here")]
+#[path = "../../climon2-test-term/src/give_up.rs"]
+mod give_up;
+
 use climon2_platform::{
     connection,
     notifier::Notifier,
+    runtime::SocketStream,
     waiting::{self, Interest, Watch},
 };
 use std::{
@@ -61,10 +66,7 @@ fn a_notification_descriptor_cleared_twice_returns_at_once() {
         notifier.set(false);
         cleared.send(()).unwrap();
     });
-    assert!(
-        done.recv_timeout(Duration::from_secs(1)).is_ok(),
-        "a redundant clear blocked"
-    );
+    give_up::wait_for("a redundant clear to return", || done.try_recv().ok());
 }
 
 /// #312: a quiet socket's send to a closed peer fails with EPIPE. (Rust
@@ -72,6 +74,7 @@ fn a_notification_descriptor_cleared_twice_returns_at_once() {
 #[test]
 fn issue312_a_send_to_a_closed_peer_fails_with_epipe() {
     let (ours, peer) = UnixStream::pair().unwrap();
+    let ours = SocketStream::from(ours);
     connection::quiet(&ours).unwrap();
     assert_eq!(connection::send(&ours, b"ab").unwrap(), 2);
     drop(peer);

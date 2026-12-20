@@ -172,6 +172,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "owner_windows",
         "--test",
+        "seam_runtime",
+        "--test",
         "seam_clock",
         "--test",
         "seam_randomness",
@@ -3630,14 +3632,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "macos"),
             ),
             (
-                "crates/climon2-platform/src/runtime/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/runtime/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-platform/src/library/linux.rs",
                 cfg!(target_os = "linux"),
             ),
@@ -3696,10 +3690,6 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/waiting/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/runtime/windows.rs",
                 cfg!(windows),
             ),
             (

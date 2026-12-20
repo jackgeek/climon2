@@ -4,16 +4,17 @@
 //! with the private descriptor; the socket file inherits its DACL. Sockets go through socket2. A socket file
 //! is an NTFS reparse point tagged `IO_REPARSE_TAG_AF_UNIX`, which std reports
 //! as a regular file, so a stale socket is recognised by that tag.
+use super::{SocketListener, SocketStream};
 use socket2::{Domain, SockAddr, Socket, Type};
 use std::{
     fs::{self, File, OpenOptions},
     io,
+    marker::PhantomData,
     os::windows::{
         fs::OpenOptionsExt,
         io::{AsRawHandle, AsSocket, BorrowedSocket},
     },
     path::{Path, PathBuf},
-    time::Instant,
 };
 use windows_sys::Win32::{
     Foundation::FALSE,
@@ -30,40 +31,45 @@ pub(super) const SOCKET_PATH_MAX: usize = 107;
 
 pub(super) const EXAMPLE_DIRECTORY: &str = r"C:\Users\you\c2-run";
 
-pub type SocketStream = Socket;
+pub(super) type Stream = Socket;
+pub(super) type Listener = Socket;
+pub(super) type Address = SockAddr;
 
 /// A connected socket2 socket is already this platform's stream.
-pub(crate) fn into_stream(socket: Socket) -> SocketStream {
+pub(super) fn into_stream(socket: Socket) -> Stream {
     socket
 }
 
-/// A bound, listening AF_UNIX socket.
-pub struct SocketListener(Socket);
+pub(super) fn connect(path: &Path) -> io::Result<Stream> {
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    socket.connect(&SockAddr::unix(path)?)?;
+    Ok(socket)
+}
 
-impl SocketListener {
-    /// The next connection, as std's `UnixListener::accept` gives it.
-    pub fn accept(&self) -> io::Result<(SocketStream, SockAddr)> {
-        self.0.accept()
-    }
-
-    /// As std's `UnixListener::set_nonblocking`: accept then fails with
-    /// `WouldBlock` instead of waiting.
-    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
-        self.0.set_nonblocking(nonblocking)
-    }
+/// The system's temporary folder, where a test build's tests put what must
+/// have a short path when the harness names no folder of its own.
+#[cfg(feature = "test-hooks")]
+pub(super) fn temp_folder() -> PathBuf {
+    std::env::temp_dir()
 }
 
 /// Nothing ages `%LOCALAPPDATA%`, so Windows has no freshness refresh (ADR
 /// 0003): the daemon's hourly refresh does nothing here.
-pub struct SocketFreshness;
+pub(super) struct SocketFreshness<T>(PhantomData<T>);
 
-impl SocketFreshness {
-    pub fn new(_socket: &Path, _now: Instant) -> Self {
-        Self
+impl<T> SocketFreshness<T> {
+    pub(super) fn new(_socket: &Path, _now: T) -> Self {
+        Self(PhantomData)
     }
 
-    pub fn refresh(&mut self, _now: Instant) -> io::Result<()> {
+    pub(super) fn refresh(&mut self, _now: T) -> io::Result<()> {
         Ok(())
+    }
+}
+
+impl AsSocket for SocketStream {
+    fn as_socket(&self) -> BorrowedSocket<'_> {
+        self.0.as_socket()
     }
 }
 
@@ -88,9 +94,8 @@ pub(super) fn runtime_root() -> io::Result<(PathBuf, Option<u32>)> {
     Ok((root, None))
 }
 
-pub fn bind(path: &Path) -> io::Result<SocketListener> {
-    super::within_budget(path)?;
-    listening(&SockAddr::unix(path)?).map(SocketListener)
+pub(super) fn bind(path: &Path) -> io::Result<Listener> {
+    listening(&SockAddr::unix(path)?)
 }
 
 fn listening(address: &SockAddr) -> io::Result<Socket> {
@@ -103,7 +108,7 @@ fn listening(address: &SockAddr) -> io::Result<Socket> {
 
 /// A missing path is no socket to remove; anything there but an AF_UNIX
 /// socket file is refused.
-pub fn validate_stale_socket(path: &Path) -> io::Result<()> {
+pub(super) fn validate_stale_socket(path: &Path) -> io::Result<()> {
     match open_itself(path) {
         Ok(file) => require_socket(&file),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -140,4 +145,14 @@ fn require_socket(file: &File) -> io::Result<()> {
         return Err(io::Error::other("stale socket path is not a socket"));
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "test-hooks"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_temporary_folder_is_the_systems() {
+        assert_eq!(temp_folder(), std::env::temp_dir());
+    }
 }

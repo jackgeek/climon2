@@ -72,12 +72,32 @@ dispatch or shell-specific logic.
   not a reparse point of any tag and whose owner and DACL read back exactly as
   the private descriptor; otherwise it fails with the "unsafe runtime
   directory" error and changes nothing.
-- `runtime::PATH_MAX` is the longest path the system accepts, in bytes with
-  its NUL.
-- `runtime::bind(&Path)` binds under umask 077. Bind before starting worker
-  threads: umask is process-wide; the lock serializes only this helper's calls.
-- `runtime::{SocketListener,SocketStream}` name the Unix transport types
-  without exposing libc types in callers' signatures.
+- `runtime::bind(&Path)` binds under umask 077 on Linux and macOS and puts
+  the process's umask back. Bind before starting worker threads: umask is
+  process-wide; the lock serializes only this helper's calls.
+- `runtime::{SocketListener, SocketStream}` are neutral wrapper structs
+  (#1585) over each platform's socket: std's `UnixListener` and `UnixStream`
+  on Linux and macOS, `socket2::Socket` on Windows. They offer what std's
+  types do that callers use: `connect`, `accept` (with an opaque
+  `SocketAddress`), `incoming`, `set_nonblocking`, `set_read_timeout`,
+  `shutdown`, and `Read` and `Write` on the stream and on a shared reference
+  to it. The platform files give them `AsFd` and `AsRawFd`
+  (`src/runtime.unix.rs`) or `AsSocket` (`src/runtime.windows.rs`), so
+  only platform files see a descriptor or a socket handle; on Linux and
+  macOS a std `UnixStream` (such as one of `UnixStream::pair`'s) converts
+  `From` it.
+- `runtime::SocketFreshness` keeps a live socket and its directory from
+  looking abandoned to a cleaner of `/tmp`: on Linux
+  (`src/runtime.linux.rs`) a refresh an hour or more after the last sets
+  both timestamps to now; macOS (`src/runtime.macos.rs`) and Windows leave
+  them alone. Its times are any one clock's readings the caller chooses:
+  the daemon passes `Instant`, tests a `Duration` of their own.
+- `runtime::temp_root()` (with `test-hooks`) is where tests put what needs
+  a short path: the test run's own folder `CLIMON2_TEST_TMP` names, else
+  `/tmp`, or on Windows the system's temporary folder. A Linux or macOS test
+  build puts climon2's own runtime directories there too. The neutral
+  `src/runtime.rs` holds the directory choice and the socket-path budget;
+  `src/runtime.unix.rs` the Unix root, bind and stale-socket check.
 - `connection::nobody_listening(&io::Error)` is true when a connect found the
   socket missing (ENOENT) or refusing (ECONNREFUSED), read as std's
   `NotFound` and `ConnectionRefused` kinds; on Windows a missing path and a
@@ -525,16 +545,16 @@ link code uses none of them: its callers do, and pass time and randomness in.
 Registered native files give the Windows bodies (#316; ADR 0003, "Windows
 I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness"):
 
-- `src/runtime/windows.rs`: `RuntimeDirectory::prepare` uses
+- `src/runtime.windows.rs`: `RuntimeDirectory::prepare` uses
   `%LOCALAPPDATA%\c2` as its root (created when missing and not checked;
   `LOCALAPPDATA` must be absolute) and names the directory `<hash8>`, with no
   uid. The directory is prepared by `private::private_directory`, so an
   unsafe one fails with the "unsafe runtime directory" error; the socket file
   inherits its one ACE. The socket-path budget is 107 bytes; over it,
   `socket_path` and `bind` fail, and `exec`'s own failure is 125.
-  `SocketStream` is `socket2::Socket`, and `bind` returns a `SocketListener`
-  whose `accept` returns the stream and its address, and whose
-  `set_nonblocking` is std's. `SocketFreshness` does nothing: nothing ages
+  `SocketStream` and `SocketListener` wrap a `socket2::Socket`; `connect`
+  makes an AF_UNIX stream socket and connects it to the path.
+  `SocketFreshness` does nothing: nothing ages
   `%LOCALAPPDATA%`. `validate_stale_socket` accepts a
   missing path and a reparse point tagged `IO_REPARSE_TAG_AF_UNIX` (std
   reports a socket as a regular file), and refuses anything else, links and
@@ -701,8 +721,30 @@ console events and close wait.
 
 ## Behavioral evidence
 
-`tests/runtime.rs`:
-`issue18_home_is_created_then_canonicalized_and_socket_is_private_and_authenticated`.
+`tests/seam_runtime.rs` is the `runtime` seam's contract suite, which every
+platform runs: a chosen folder of 61 bytes holds a socket that binds
+(`a_chosen_folder_of_61_bytes_holds_a_session_socket_that_binds`); a
+connection carries bytes both ways
+(`a_connected_stream_carries_bytes_both_ways`,
+`incoming_gives_the_next_connection`); a stream shut for writing writes no
+more (`a_stream_shut_for_writing_writes_no_more`); nonblocking reads and
+accepts fail with `WouldBlock`
+(`nonblocking_reads_and_accepts_fail_instead_of_waiting`); and only a socket
+or nothing may be removed as a stale socket
+(`only_a_socket_or_nothing_may_be_removed_as_a_stale_socket`).
+
+`tests/runtime_unix.rs` (Linux and macOS):
+`issue18_home_is_created_then_canonicalized_and_socket_is_private_and_authenticated`,
+`bind_admits_a_103_byte_path_and_refuses_104_bytes`,
+`binding_puts_the_process_umask_back`,
+`a_link_to_a_socket_is_refused_as_a_stale_socket`,
+`production_runtime_isolates_homes_and_authenticates_real_sockets`, and the
+chosen folder's checks (#134), such as
+`a_folder_others_could_use_is_refused_and_never_repaired`.
+`tests/runtime_linux.rs`:
+`live_socket_and_directory_are_refreshed_before_tmp_cleanup`.
+`tests/runtime_macos.rs`:
+`a_refresh_leaves_the_socket_and_its_directory_as_they_were`.
 
 `tests/seam_private.rs` is the `private` seam's contract suite, which every
 platform runs with the same expectations (`tests/support/key_files.rs` says
@@ -812,8 +854,9 @@ in a child of the test binary.
 `a_socket_path_over_107_bytes_is_refused_and_fails_with_125`,
 `bind_admits_a_107_byte_path_and_refuses_108_bytes`,
 `a_session_socket_binds_and_connects_in_the_real_runtime_directory`,
-`a_stale_socket_or_a_missing_path_may_be_removed_as_a_socket` and
-`anything_but_a_socket_file_is_refused_as_a_stale_socket`.
+`a_stale_socket_or_a_missing_path_may_be_removed_as_a_socket`,
+`anything_but_a_socket_file_is_refused_as_a_stale_socket` and
+`a_refresh_leaves_the_socket_and_its_directory_as_they_were`.
 `tests/connection_windows.rs`:
 `a_bound_socket_accepts_a_connection_that_carries_bytes_both_ways`,
 `a_connection_waits_for_real_readiness_until_the_deadline`,

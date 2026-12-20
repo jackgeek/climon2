@@ -1,41 +1,35 @@
 //! Private runtime directories and bounded AF_UNIX sockets (#18; Windows #316).
-//! Whether the user chose the directory or climon2 names it is decided here;
-//! where climon2 puts its own, the socket types and how a stale socket is
-//! recognised are native.
+//! Whether the user chose the directory or climon2 names it is decided here,
+//! and so is the socket path's budget; the rest is the platform's:
+//!
+//! - Where climon2 puts its own directory: `/tmp` on Linux and macOS
+//!   (`runtime.unix.rs`), named by the effective uid; `%LOCALAPPDATA%\c2` on
+//!   Windows (`runtime.windows.rs`), which has no uid to name it by.
+//! - How many bytes a socket's path may have: 103 on Linux and macOS, 107
+//!   on Windows (ADR 0003).
+//! - How a stale socket is recognised: by its file type on Linux and macOS,
+//!   by its `IO_REPARSE_TAG_AF_UNIX` reparse tag on Windows, where std
+//!   reports a socket file as a regular file.
+//! - Whether a live socket's timestamps are refreshed: only on Linux, whose
+//!   `/tmp` cleaners age files (`runtime.linux.rs`); macOS
+//!   (`runtime.macos.rs`) and Windows leave them alone.
 use climon2_core::{SessionId, config::RuntimeSettings, layout::RuntimeLayout};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read, Write},
+    net::Shutdown,
+    ops::Sub,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
-
-pub use native::*;
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use unix as native;
-
-#[cfg(windows)]
-#[path = "runtime/windows.rs"]
-mod native;
-
-#[cfg(target_os = "linux")]
-#[path = "runtime/linux.rs"]
-mod linux;
-#[cfg(target_os = "linux")]
-pub use linux::SocketFreshness;
-
-#[cfg(target_os = "macos")]
-#[path = "runtime/macos.rs"]
-mod macos;
-#[cfg(target_os = "macos")]
-pub use macos::SocketFreshness;
 
 /// The most bytes a socket's path may have: the system's own limit (ADR
 /// 0003).
-const SOCKET_PATH_MAX: usize = native::SOCKET_PATH_MAX;
+const SOCKET_PATH_MAX: usize = os::SOCKET_PATH_MAX;
 
 /// A runtime directory a user might choose, as an absolute path of this
 /// platform's: `c2 config` shows it as `runtime.directory`'s example.
-pub const EXAMPLE_DIRECTORY: &str = native::EXAMPLE_DIRECTORY;
+pub const EXAMPLE_DIRECTORY: &str = os::EXAMPLE_DIRECTORY;
 
 pub fn canonical_home(path: &Path) -> io::Result<PathBuf> {
     if !path.is_absolute() {
@@ -73,7 +67,7 @@ impl RuntimeDirectory {
     /// climon2's own directory for `home`, whatever `config.toml` says.
     /// `home` is the result of the invocation's single `canonical_home` call.
     pub fn prepare(home: &Path) -> io::Result<Self> {
-        let (root, uid) = native::runtime_root()?;
+        let (root, uid) = os::runtime_root()?;
         let layout = RuntimeLayout::new(&root, uid, home).map_err(io::Error::other)?;
         crate::private::private_directory(layout.directory())?;
         Ok(Self(layout))
@@ -95,14 +89,25 @@ impl RuntimeDirectory {
 /// test build reads it.
 pub const TEST_TMP: &str = "CLIMON2_TEST_TMP";
 
+/// In a test build, where tests put what must have a short path, such as a
+/// socket's folder: the test run's own directory where the harness names
+/// one in [`TEST_TMP`], so it goes when the run's does (#978); else the
+/// platform's temporary folder, `/tmp` on Linux and macOS and the system's
+/// temporary folder on Windows. On Linux and macOS a test build also puts
+/// climon2's own runtime directories here.
+#[cfg(feature = "test-hooks")]
+pub fn temp_root() -> PathBuf {
+    test_temp_root(std::env::var_os(TEST_TMP))
+}
+
 /// The directory `given`, [`TEST_TMP`]'s value, names when it is absolute,
-/// else `/tmp`.
-#[cfg(all(feature = "test-hooks", unix))]
+/// else the platform's temporary folder.
+#[cfg(feature = "test-hooks")]
 fn test_temp_root(given: Option<std::ffi::OsString>) -> PathBuf {
     given
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .unwrap_or_else(os::temp_folder)
 }
 
 /// A socket path the platform's budget admits, checked before binding.
@@ -115,106 +120,151 @@ fn within_budget(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-mod unix {
-    use std::{
-        fs, io,
-        os::unix::{
-            fs::FileTypeExt,
-            net::{UnixListener, UnixStream},
-        },
-        path::{Path, PathBuf},
-        sync::Mutex,
-    };
+/// A listening socket at `path`, made private: on Linux and macOS with no
+/// permission for group or others, on Windows inheriting its private
+/// directory's descriptor. A path over the platform's budget is refused
+/// before anything is made.
+pub fn bind(path: &Path) -> io::Result<SocketListener> {
+    within_budget(path)?;
+    os::bind(path).map(SocketListener)
+}
 
-    static UMASK: Mutex<()> = Mutex::new(());
+/// A missing path is no socket to remove; anything there but a socket is
+/// refused, so clearing a stale session's socket removes nothing else.
+pub fn validate_stale_socket(path: &Path) -> io::Result<()> {
+    os::validate_stale_socket(path)
+}
 
-    /// 103 bytes: the conservative limit of Linux and macOS.
-    pub(super) const SOCKET_PATH_MAX: usize = 103;
+/// A connected stream socket.
+#[derive(Debug)]
+pub struct SocketStream(os::Stream);
 
-    pub(super) const EXAMPLE_DIRECTORY: &str = "/home/you/.c2-run";
-
-    pub type SocketListener = UnixListener;
-    pub type SocketStream = UnixStream;
-
-    /// A connected socket2 socket as this platform's stream.
-    pub(crate) fn into_stream(socket: socket2::Socket) -> SocketStream {
-        std::os::fd::OwnedFd::from(socket).into()
+impl SocketStream {
+    /// A connection to the socket listening at `path`.
+    pub fn connect(path: impl AsRef<Path>) -> io::Result<Self> {
+        os::connect(path.as_ref()).map(Self)
     }
 
-    /// [`temp_root`] and the effective uid, which names the directory.
-    pub(super) fn runtime_root() -> io::Result<(PathBuf, Option<u32>)> {
-        Ok((temp_root(), Some(crate::peer::effective_uid())))
+    /// As std's `UnixStream::set_nonblocking`: a read or write that would
+    /// wait fails with `WouldBlock` instead.
+    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        self.0.set_nonblocking(nonblocking)
     }
 
-    /// `/tmp`: short, so every socket path in it fits.
-    #[cfg(not(feature = "test-hooks"))]
-    fn temp_root() -> PathBuf {
-        PathBuf::from("/tmp")
+    /// As std's `UnixStream::set_read_timeout`.
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.0.set_read_timeout(timeout)
     }
 
-    /// In a test build, the test run's own directory where the harness names
-    /// one in [`TEST_TMP`](super::TEST_TMP), so a killed test's runtime
-    /// directory goes when the run's does (#978); else `/tmp`.
-    #[cfg(feature = "test-hooks")]
-    pub fn temp_root() -> PathBuf {
-        super::test_temp_root(std::env::var_os(super::TEST_TMP))
+    /// As std's `UnixStream::shutdown`.
+    pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        self.0.shutdown(how)
+    }
+}
+
+/// A connected socket2 socket as a [`SocketStream`].
+pub(crate) fn into_stream(socket: socket2::Socket) -> SocketStream {
+    SocketStream(os::into_stream(socket))
+}
+
+impl Read for SocketStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buffer)
+    }
+}
+
+impl Read for &SocketStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        (&self.0).read(buffer)
+    }
+}
+
+impl Write for SocketStream {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.write(bytes)
     }
 
-    pub fn validate_stale_socket(path: &Path) -> io::Result<()> {
-        match fs::symlink_metadata(path) {
-            Ok(metadata) => require_socket(&metadata),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn require_socket(metadata: &fs::Metadata) -> io::Result<()> {
-        if !metadata.file_type().is_socket() {
-            return Err(io::Error::other("stale socket path is not a socket"));
-        }
+    /// A socket buffers nothing of its own to flush.
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
 
-    /// The longest path, in bytes with its NUL, the system accepts.
-    pub const PATH_MAX: usize = libc::PATH_MAX as usize;
-
-    pub fn bind(path: &Path) -> io::Result<SocketListener> {
-        super::within_budget(path)?;
-        let _lock = UMASK
-            .lock()
-            .map_err(|_| io::Error::other("socket creation lock poisoned"))?;
-        // umask is process-wide. The daemon binds before creating worker threads.
-        let mask = Mask(unsafe { libc::umask(0o077) });
-        let result = UnixListener::bind(path);
-        drop(mask);
-        result
+impl Write for &SocketStream {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        (&self.0).write(bytes)
     }
 
-    struct Mask(libc::mode_t);
-
-    impl Drop for Mask {
-        fn drop(&mut self) {
-            unsafe { libc::umask(self.0) };
-        }
+    /// A socket buffers nothing of its own to flush.
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
-#[cfg(all(test, feature = "test-hooks", unix))]
-mod tests {
-    use super::*;
+/// A bound, listening socket.
+#[derive(Debug)]
+pub struct SocketListener(os::Listener);
 
-    #[test]
-    fn a_test_run_keeps_its_runtime_directories_in_the_directory_it_names() {
-        assert_eq!(
-            test_temp_root(Some("/tmp/c2-run".into())),
-            Path::new("/tmp/c2-run")
-        );
+impl SocketListener {
+    /// The next connection and its peer's address, unchecked, as std's
+    /// `UnixListener::accept` gives them: `peer::accept` is the one that
+    /// checks who connected.
+    pub fn accept(&self) -> io::Result<(SocketStream, SocketAddress)> {
+        let (stream, address) = self.0.accept()?;
+        Ok((SocketStream(stream), SocketAddress(address)))
     }
 
-    #[test]
-    fn without_an_absolute_test_directory_the_root_is_tmp() {
-        assert_eq!(test_temp_root(None), Path::new("/tmp"));
-        assert_eq!(test_temp_root(Some("relative".into())), Path::new("/tmp"));
+    /// As std's `UnixListener::incoming`: [`accept`](Self::accept)'s
+    /// streams, one by one, without end.
+    pub fn incoming(&self) -> impl Iterator<Item = io::Result<SocketStream>> + '_ {
+        std::iter::repeat_with(|| self.accept().map(|(stream, _)| stream))
+    }
+
+    /// As std's `UnixListener::set_nonblocking`: accept then fails with
+    /// `WouldBlock` instead of waiting.
+    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        self.0.set_nonblocking(nonblocking)
     }
 }
+
+/// The address a connection to a [`SocketListener`] came from. A client's
+/// socket is unnamed, so nothing reads it.
+#[derive(Debug)]
+pub struct SocketAddress(#[allow(dead_code, reason = "a client's socket is unnamed")] os::Address);
+
+/// Keeps a live socket and its directory from looking abandoned to an
+/// age-based cleaner of temporary files. On Linux a refresh an hour or more
+/// after the last one sets the socket's and its directory's timestamps to
+/// now, and fails if either is gone; macOS's and Windows's refreshes do
+/// nothing and succeed. Times are readings of one clock the caller
+/// chooses: the daemon's [`Instant`], or a test's own.
+pub struct SocketFreshness<T = Instant>(os::SocketFreshness<T>);
+
+impl<T: Copy + Sub<Output = Duration>> SocketFreshness<T> {
+    pub fn new(socket: &Path, now: T) -> Self {
+        Self(os::SocketFreshness::new(socket, now))
+    }
+
+    pub fn refresh(&mut self, now: T) -> io::Result<()> {
+        self.0.refresh(now)
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[path = "runtime.linux.rs"]
+mod linux;
+#[cfg(unix)]
+#[path = "runtime.unix.rs"]
+mod unix;
+#[cfg(target_os = "linux")]
+use linux as os;
+#[cfg(target_os = "macos")]
+#[path = "runtime.macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as os;
+#[cfg(windows)]
+#[path = "runtime.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;

@@ -656,7 +656,7 @@ remain in those crates' READMEs and test doc comments. In particular:
 
 - Unsafe runtime directory refusal:
   `issue18_private_directory_refuses_symlink_file_and_permissive_mode_without_repair`
-  in platform `tests/runtime.rs`.
+  in platform `tests/private_unix.rs`.
 - Empty readiness pipe and absolute deadlines:
   `issue19_empty_readiness_kills_daemon_and_cleans_metadata_before_socket` and
   `issue19_readiness_uses_real_five_second_absolute_deadline` in platform

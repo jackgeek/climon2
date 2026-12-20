@@ -44,13 +44,15 @@ pub fn parse(encoding: u32, bytes: &[u8]) -> Option<PathBuf> {
 
 #[cfg(unix)]
 mod unix {
-    use crate::runtime::PATH_MAX;
     use climon2_core::native;
     use std::{
         ffi::OsString,
         os::unix::ffi::{OsStrExt, OsStringExt},
         path::{Path, PathBuf},
     };
+
+    /// The longest path, in bytes with its NUL, the system accepts.
+    const PATH_MAX: usize = libc::PATH_MAX as usize;
 
     pub const ENCODING: u32 = native::NATIVE_UNIX;
 
