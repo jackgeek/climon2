@@ -466,10 +466,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
   the library handed out.
 - `native_path::NativePath::new(&Path).native()` is a path as it crosses the
   native interface (`cm1_path`), and `native_path::parse(encoding, bytes)`
-  reads one back: native Unix bytes as `CM1_NATIVE_UNIX`, refusing NUL,
+  reads one back; `encode` and `decode` are the two halves without the
+  encoding. `native_path::ENCODING` is the platform's one encoding: native
+  Unix bytes as `CM1_NATIVE_UNIX` (`src/native_path.unix.rs`), refusing NUL,
   relative paths and `PATH_MAX` bytes or more; on Windows UTF-16LE code units
-  as `CM1_NATIVE_WINDOWS` (`src/native_path/windows.rs`, #318). Each refuses
+  as `CM1_NATIVE_WINDOWS` (`src/native_path.windows.rs`, #318). Each refuses
   the other encoding, and `native_path::RULE` words the refusal.
+  `tests/seam_native_path.rs` is the contract every platform runs;
+  `tests/native_path_unix.rs` and `tests/native_path_windows.rs` state each
+  platform's encoding, rule and limits.
 - `library::Loader::new(ExecutableHome)` loads the client libraries of one
   climon2 executable home. `climon2_core::layout::ExecutableHome` is absolute
   and canonical by construction and owns each library's path,
@@ -642,7 +647,7 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   output (ADR 0008); the waker is a loopback UDP socket connected to itself,
   the only kind of handle that can wake the instance's `WSAPoll`.
 - `src/connection/windows.rs`: sends with no setup.
-- `src/native_path/windows.rs`: `CM1_NATIVE_WINDOWS` paths, at most 32767
+- `src/native_path.windows.rs`: `CM1_NATIVE_WINDOWS` paths, at most 32767
   code units, with unpaired surrogates kept.
 - `src/process/windows.rs` adds `out_of_descriptors` (`WSAEMFILE` or
   `ERROR_TOO_MANY_OPEN_FILES`).
