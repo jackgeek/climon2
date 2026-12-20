@@ -48,9 +48,9 @@ fn start_sized(home: &Isolation, args: &[&str], rows: u16, cols: u16) -> Termina
 /// Presses the pair key and gives the new invitation's PIN, once the pair
 /// box shows it whole, with the listen address as a hint.
 fn mint(terminal: &mut Terminal, address: SocketAddr) -> String {
-    let pin = climon2_test_term::invitation::mint(terminal, TIMEOUT).unwrap();
+    let pin = climon2_test_term::invitation::mint(terminal).unwrap();
     let hint = format!("│ Address {address} (a hint)");
-    terminal.wait_for_text(&hint, TIMEOUT).unwrap();
+    terminal.wait_for_text(&hint).unwrap();
     climon2_test_term::blanket::pin(&pin);
     pin
 }
@@ -66,7 +66,7 @@ fn scripted(home: &Isolation, args: &[&str]) -> Output {
         .current_dir(home.home())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    climon2_test_term::output_within(&mut relay, TIMEOUT)
+    climon2_test_term::output(&mut relay)
 }
 
 /// Whether `screen` is the whole listening screen: the status bar on the
@@ -107,7 +107,7 @@ fn listening_detail(terminal: &mut Terminal) -> String {
             .map(str::to_owned);
         shown.borrow().is_some()
     };
-    if terminal.wait_for_screen(TIMEOUT, whole).is_err() {
+    if terminal.wait_for_screen(whole).is_err() {
         panic!("no whole listening screen:\n{}", terminal.screen());
     }
     shown.into_inner().expect("the matched screen showed it")
@@ -191,7 +191,7 @@ fn start_on_free_port(avoid: &[u16], launch: impl Fn(u16) -> Terminal) -> (Termi
         let refused = format!("climon2: error: cannot listen on 127.0.0.1:{port}: ");
         let listened = std::cell::Cell::new(false);
         terminal
-            .wait_for_screen(TIMEOUT, |screen| {
+            .wait_for_screen(|screen| {
                 listened.set(drawn(screen));
                 listened.get() || screen.replace('\n', "").contains(&refused)
             })
@@ -199,7 +199,7 @@ fn start_on_free_port(avoid: &[u16], launch: impl Fn(u16) -> Terminal) -> (Termi
         if listened.get() {
             return (terminal, port);
         }
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+        assert_eq!(terminal.wait_exit().unwrap(), 125);
         last = terminal.screen();
     }
     panic!("no free port in {PORT_ATTEMPTS} tries; the last screen:\n{last}");
@@ -209,10 +209,7 @@ fn start_on_free_port(avoid: &[u16], launch: impl Fn(u16) -> Terminal) -> (Termi
 /// log named.
 fn assert_stopped(terminal: &mut Terminal, status: u32) {
     // A Unix status is an i32 and a Windows one a u32.
-    assert_eq!(
-        i64::from(terminal.wait_exit(TIMEOUT).unwrap()),
-        i64::from(status)
-    );
+    assert_eq!(i64::from(terminal.wait_exit().unwrap()), i64::from(status));
     assert_eq!(terminal.modes(), Modes::BASELINE, "{}", terminal.screen());
     let screen = terminal.screen();
     assert!(!screen.contains("Listening"), "{screen}");
@@ -340,9 +337,9 @@ fn closed_terminal_input_stops_the_relay_with_129() {
     let mut terminal = Terminal::spawn(shell, ROWS, COLS).unwrap();
     listening(&mut terminal);
     input.hang_up();
-    terminal.wait_for_text("STATUS=129", TIMEOUT).unwrap();
+    terminal.wait_for_text("STATUS=129").unwrap();
     assert_eq!(terminal.modes(), Modes::BASELINE, "{}", terminal.screen());
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// A relay redraws for its terminal's new size: the key bar stays on the
@@ -363,7 +360,7 @@ fn the_relay_redraws_when_its_terminal_is_resized() {
             && rows[0].trim_end() == " Listening"
             && rows[1].starts_with(&detail)
     };
-    if terminal.wait_for_screen(TIMEOUT, redrawn).is_err() {
+    if terminal.wait_for_screen(redrawn).is_err() {
         panic!("not redrawn at 6 by 40:\n{}", terminal.screen());
     }
     terminal.send("s").unwrap();
@@ -399,7 +396,7 @@ fn a_terminal_that_stops_reading_holds_the_relay_up_without_ending_it() {
             && rows[usize::from(ROWS) - 1].trim_end() == KEYS
             && rows[1].starts_with(&detail)
     };
-    if terminal.wait_for_screen(TIMEOUT, redrawn).is_err() {
+    if terminal.wait_for_screen(redrawn).is_err() {
         panic!(
             "not drawn on after the terminal read again:\n{}",
             terminal.screen()
@@ -446,7 +443,7 @@ fn a_usage_error_is_2_and_touches_no_home() {
     assert!(!home.climon2_home().join("logs").exists());
     // In a terminal too: the screen is never entered.
     let mut terminal = start(&home, &["--nope"]);
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 2);
+    assert_eq!(terminal.wait_exit().unwrap(), 2);
     assert!(terminal.screen().contains("usage: c2 relay [-f]"));
     assert!(!terminal.screen().contains("Listening"));
 }
@@ -459,7 +456,7 @@ fn a_second_relay_in_one_home_fails_naming_the_first_and_two_homes_run_two() {
     let mut first = start(&home, &["--listen", "127.0.0.1:0"]);
     let address = listening(&mut first);
     let mut second = start(&home, &["--listen", "127.0.0.1:0"]);
-    assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(second.wait_exit().unwrap(), 125);
     let refusal = second.screen().replace('\n', "");
     let named = format!(
         "climon2: error: a relay is already running in this climon2 home (pid {}, listening on {address}) (logs: ",
@@ -493,7 +490,7 @@ fn a_port_in_use_is_a_start_failure() {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = taken.local_addr().unwrap();
     let mut terminal = start(&home, &["--listen", &address.to_string()]);
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     let screen = terminal.screen().replace('\n', "");
     let reason = format!("climon2: error: cannot listen on {address}: ");
     assert!(screen.contains(&reason), "{}", terminal.screen());
@@ -524,7 +521,7 @@ fn adv_03_the_relay_refuses_to_start_in_a_nested_session() {
     nested.env(session.0, session.1);
     nested.env("CLIMON2_SESSION_DEPTH", "2");
     let mut terminal = home.terminal(nested, ROWS, COLS);
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     let screen = terminal.screen().replace('\n', "");
     let reason = "climon2: error: c2 relay cannot start in a nested session (its environment came through 2 sessions)";
     assert!(screen.contains(reason), "{}", terminal.screen());
@@ -566,13 +563,13 @@ fn a_relay_with_no_flag_listens_where_the_last_one_did() {
         let refused = format!("cannot listen on {first}: ");
         let listened = std::cell::Cell::new(false);
         terminal
-            .wait_for_screen(TIMEOUT, |screen| {
+            .wait_for_screen(|screen| {
                 listened.set(drawn(screen));
                 listened.get() || screen.replace('\n', "").contains(&refused)
             })
             .unwrap();
         if !listened.get() {
-            assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+            assert_eq!(terminal.wait_exit().unwrap(), 125);
             continue;
         }
         assert_eq!(listening(&mut terminal), first);
@@ -600,7 +597,7 @@ fn a_relay_says_that_addresses_it_could_not_read_are_left_alone() {
 
     let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 80);
     let said = "these addresses are not remembered: cannot read links";
-    terminal.wait_for_text(said, TIMEOUT).unwrap();
+    terminal.wait_for_text(said).unwrap();
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
     assert!(remembered.is_dir());
@@ -649,7 +646,7 @@ fn the_default_listen_address_is_loopback_7222() {
     // Which it was is read from the very screen the wait matched.
     let listened = std::cell::Cell::new(false);
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             listened.set(listening_on_default(screen));
             listened.get() || screen.replace('\n', "").contains(refused)
         })
@@ -658,7 +655,7 @@ fn the_default_listen_address_is_loopback_7222() {
         terminal.send("s").unwrap();
         assert_stopped(&mut terminal, 0);
     } else {
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+        assert_eq!(terminal.wait_exit().unwrap(), 125);
     }
 }
 
@@ -689,7 +686,7 @@ fn bad_configuration_is_a_start_failure() {
     let home = Isolation::new();
     configure(&home, "relay = []");
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     let screen = terminal.screen().replace('\n', "");
     assert!(
         screen.contains("climon2: error: config.toml is invalid: "),
@@ -782,7 +779,7 @@ ui.fps = 0
     listening(&mut terminal);
     configure(&home, "relay.limits.memory.total_bytes = 0");
     terminal.send("p").unwrap();
-    terminal.wait_for_text(" PIN ", TIMEOUT).unwrap();
+    terminal.wait_for_text(" PIN ").unwrap();
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
     let recorded = fs::read_to_string(relay_log(&home)).unwrap();
@@ -816,7 +813,7 @@ fn refusal(home: &Isolation) -> String {
     let mut relay = home.command(RELAY);
     relay.args(["--listen", "127.0.0.1:0"]);
     let mut terminal = home.terminal(relay, 12, 400);
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     let screen = terminal.screen();
     let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
     rows.concat()
@@ -984,15 +981,12 @@ fn rev_02_a_hub_monitor_sharing_no_link_revision_shows_incompatible() {
             && screen.contains(&format!("│ PIN {pin}"))
             && rows[23] == KEYS
     };
-    if terminal.wait_for_screen(TIMEOUT, shown).is_err() {
+    if terminal.wait_for_screen(shown).is_err() {
         panic!("wanted {expected:#?}\n{}", terminal.screen());
     }
     let again = dial_incompatible(address, climon2_link::Purpose::Link);
     terminal
-        .wait_for_text(
-            &format!(" Incompatible: {again} (unauthenticated)"),
-            TIMEOUT,
-        )
+        .wait_for_text(&format!(" Incompatible: {again} (unauthenticated)"))
         .unwrap();
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
@@ -1009,7 +1003,7 @@ const FORGETTING: &str = "Forgetting closes its link now. It needs a new PIN to 
 
 /// Waits until the screen shows `text`, or fails with the screen.
 fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!("{text:?} never shown:\n{}", terminal.screen());
     }
 }
@@ -1017,7 +1011,7 @@ fn shows(terminal: &mut Terminal, text: &str) {
 /// Waits until the screen no longer shows `text`.
 fn hides(terminal: &mut Terminal, text: &str) {
     if terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains(text))
+        .wait_for_screen(|screen| !screen.contains(text))
         .is_err()
     {
         panic!("{text:?} still shown:\n{}", terminal.screen());
@@ -1108,7 +1102,7 @@ fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
             && rows.get(1) == Some(&detail.as_str())
             && rows.get(23) == Some(&KEYS)
     };
-    if terminal.wait_for_screen(TIMEOUT, drawn).is_err() {
+    if terminal.wait_for_screen(drawn).is_err() {
         panic!("not the whole dashboard:\n{}", terminal.screen());
     }
 
@@ -1131,7 +1125,7 @@ fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
         }
         whole && expiry.is_some()
     };
-    if terminal.wait_for_screen(TIMEOUT, pairing).is_err() {
+    if terminal.wait_for_screen(pairing).is_err() {
         panic!("not the whole pairing screen:\n{}", terminal.screen());
     }
     // A new invitation has five minutes, less however long this machine took
@@ -1145,7 +1139,7 @@ fn rly_04_an_unlinked_relay_shows_its_dashboard_and_boxes() {
     hides(&mut terminal, "│ PIN ");
     shows(&mut terminal, " invitation cancelled");
     let listening = |screen: &str| screen.lines().next().map(str::trim_end) == Some(" Listening");
-    if terminal.wait_for_screen(TIMEOUT, listening).is_err() {
+    if terminal.wait_for_screen(listening).is_err() {
         panic!("not listening again:\n{}", terminal.screen());
     }
 
@@ -1183,7 +1177,7 @@ fn pair_03_each_failed_attempt_is_reported_and_the_third_uses_it_up() {
         screen.matches("pairing attempt failed").count() == 1
             && screen.contains(" pairing attempt failed from 127.0.0.1:")
     };
-    if terminal.wait_for_screen(TIMEOUT, one_event).is_err() {
+    if terminal.wait_for_screen(one_event).is_err() {
         panic!("not one failed attempt event:\n{}", terminal.screen());
     }
     assert!(failed(pair_with(address, &wrong(&pin), [9; 32], "laptop")));

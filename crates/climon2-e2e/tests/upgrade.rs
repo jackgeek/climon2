@@ -14,12 +14,9 @@ mod support;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_test_term::Terminal;
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::{fs, thread, time::Duration};
 use support::{
-    Package, TIMEOUT,
+    Package,
     library::{VERSION, install_second_release},
     pair::{
         RelayHome, command_line, hub_monitor, leave, links_file, lists, pair, pair_piped, rename,
@@ -40,11 +37,8 @@ fn relay_of(version: &str) -> String {
 
 /// Waits until `done` holds, saying `what` if it never does.
 fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (done()).then_some(()));
+    assert!(reached.is_some(), "{what}");
 }
 
 /// A relay of the release under test, paired with `hub` as `yak`, with

@@ -191,7 +191,7 @@ fn link(user: &User, hub: &User) -> io::Result<(Terminal, Forwarder)> {
     )?;
     let listen = listening(&mut terminal)?;
     let forwarder = Forwarder::start(listen, LINK_RATE)?;
-    let pin = invitation::mint(&mut terminal, SETUP)?;
+    let pin = invitation::mint(&mut terminal)?;
     let address = forwarder.address().to_string();
     hub.piped(&pairing(&address), &format!("{pin}\n"))?;
     Ok((terminal, forwarder))

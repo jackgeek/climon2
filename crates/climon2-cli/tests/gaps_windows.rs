@@ -18,10 +18,10 @@ use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use support::{
-    TIMEOUT, drawer,
+    drawer,
     hub::{Hub, LINKS, escape, hub_size, in_box, lists, names},
     pair::{RELAYED, RelayHome, host_name, links_file, says, times},
     remote::*,
@@ -106,7 +106,7 @@ fn chosen(terminal: &mut Terminal, title: &str) {
 
 /// Waits until `terminal` no longer shows `text`.
 fn hides(terminal: &mut Terminal, text: &str) {
-    let gone = terminal.wait_for_screen(TIMEOUT, |screen| !screen.contains(text));
+    let gone = terminal.wait_for_screen(|screen| !screen.contains(text));
     assert!(gone.is_ok(), "{text:?} still shown:\n{}", terminal.screen());
 }
 
@@ -372,11 +372,8 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
         row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
         row(&mut monitor, &["held", "On hold"]);
         // Its pairing's first link, then the starting monitor's dial.
-        let deadline = Instant::now() + TIMEOUT;
-        while held.dials() < 2 {
-            assert!(Instant::now() < deadline, "{}", held.dials());
-            thread::sleep(Duration::from_millis(20));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| (held.dials() >= 2).then_some(()));
+        assert!(reached.is_some(), "{}", held.dials());
 
         // The proxy takes no more dials, and the relay's link is lost;
         // the relay comes back where the proxy never reaches.

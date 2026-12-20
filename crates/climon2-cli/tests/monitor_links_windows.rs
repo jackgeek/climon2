@@ -35,7 +35,7 @@ use std::{
     time::Duration,
 };
 use support::{
-    Home, Package, TIMEOUT, drawer,
+    Home, Package, drawer,
     hub::{Hub, LINKS, boxed, dialog_room, dialog_shown, escape, in_box, lists, shows, strip_says},
     requests::{Baseline, untouched},
     wait,
@@ -65,7 +65,7 @@ fn a_ctrl_c_at_the_pin_prompt_ends_the_pairing_with_130(model: HostModel) {
         Terminal::spawn_hosted(command, 24, 100, Options::default(), settings).unwrap();
     wait(&mut terminal, &home, "PIN: ");
     terminal.send([0x03]).unwrap();
-    let status = terminal.wait_exit(TIMEOUT).unwrap();
+    let status = terminal.wait_exit().unwrap();
     assert_eq!(status, 130, "{status:#x}: {}", terminal.screen());
 }
 
@@ -206,7 +206,7 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
         let first = screen.lines().next().unwrap_or_default();
         top.iter().all(|text| first.contains(text)) && screen.contains(overlay)
     };
-    if monitor.wait_for_screen(TIMEOUT, shown).is_err() {
+    if monitor.wait_for_screen(shown).is_err() {
         panic!("{top:?} and {overlay:?} never shown:\n{}", monitor.screen());
     }
 }
@@ -342,7 +342,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why(model: HostModel) {
     );
     let calm = |screen: &str| !screen.contains("Reconnecting...");
     assert!(
-        monitor.wait_for_screen(TIMEOUT, calm).is_ok(),
+        monitor.wait_for_screen(calm).is_ok(),
         "{}",
         monitor.screen()
     );
@@ -431,7 +431,7 @@ fn lists_monitor_links(monitor: &mut Terminal) {
         let links = screen.lines().find(|line| line.contains("Monitor links"));
         links.is_some_and(|line| line.contains("Ctrl+5 then L"))
     };
-    if monitor.wait_for_screen(TIMEOUT, listed).is_err() {
+    if monitor.wait_for_screen(listed).is_err() {
         panic!("no Monitor links binding:\n{}", monitor.screen());
     }
 }
@@ -491,7 +491,7 @@ fn open(monitor: &mut Terminal) -> Vec<String> {
 fn close(monitor: &mut Terminal) {
     escape(monitor);
     let gone = |screen: &str| !dialog_shown(screen);
-    if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
+    if monitor.wait_for_screen(gone).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
 }
@@ -689,7 +689,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state(model: HostModel) {
     close(&mut monitor);
     let bare = |screen: &str| !drawer::any(screen) && !dialog_shown(screen);
     assert!(
-        monitor.wait_for_screen(TIMEOUT, bare).is_ok(),
+        monitor.wait_for_screen(bare).is_ok(),
         "{}",
         monitor.screen()
     );
@@ -758,7 +758,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
     monitor.send("\x7f\x7fbox\r").unwrap();
     row(&mut monitor, &["box", "Linked"]);
     let saved = |screen: &str| !screen.contains("Edit the relay");
-    assert!(monitor.wait_for_screen(TIMEOUT, saved).is_ok());
+    assert!(monitor.wait_for_screen(saved).is_ok());
     assert_eq!(names(&hub), ["box", "pi"]);
     close(&mut monitor);
     lists(&mut monitor, &[&["box", "yak-cmd"], &["pi", "pi-cmd"]]);
@@ -782,7 +782,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
     );
     monitor.send("\r").unwrap();
     let cancelled = |screen: &str| !screen.contains("┌ Forget the relay ");
-    assert!(monitor.wait_for_screen(TIMEOUT, cancelled).is_ok());
+    assert!(monitor.wait_for_screen(cancelled).is_ok());
     assert_eq!(names(&hub), ["box", "pi"], "Cancel forgets nothing");
     monitor.send("\x1b[3~").unwrap();
     in_box(&mut monitor, " Forget the relay ", &["Forget box?"]);
@@ -793,7 +793,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first(model: HostModel) {
                 && !lines.iter().any(|line| line.starts_with("box"))
         })
     };
-    if monitor.wait_for_screen(TIMEOUT, forgotten).is_err() {
+    if monitor.wait_for_screen(forgotten).is_err() {
         panic!("{}", monitor.screen());
     }
     assert_eq!(names(&hub), ["pi"]);
@@ -917,7 +917,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text(model: Hos
     escape(&mut monitor);
     escape(&mut monitor);
     let closed = |screen: &str| !dialog_shown(screen);
-    assert!(monitor.wait_for_screen(TIMEOUT, closed).is_ok());
+    assert!(monitor.wait_for_screen(closed).is_ok());
     untouched(&monitor, &baseline, &hub.home);
     hub.leave(monitor);
 
@@ -1023,7 +1023,7 @@ fn pair_10_a_console_is_prompted_and_echoes_the_typing() {
     terminal.send(&pin).unwrap();
     wait(&mut terminal, &home, &format!("PIN: {pin}"));
     terminal.send("\r").unwrap();
-    let status = terminal.wait_exit(TIMEOUT).unwrap();
+    let status = terminal.wait_exit().unwrap();
     assert_eq!(status, 0, "{status:#x}: {}", terminal.screen());
     assert!(terminal.screen().contains("paired with stand-in"));
     relay.finish();

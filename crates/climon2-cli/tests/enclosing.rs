@@ -6,14 +6,11 @@ use climon2_core::enclosing::{SessionTerminal, TERMINAL_VARIABLE};
 use climon2_platform::enclosing;
 use climon2_test_term::{Terminal, inside_session};
 use portable_pty::CommandBuilder;
-use std::time::Duration;
 
 const CLI: &str = env!("CARGO_BIN_EXE_climon2-cli");
 const ID: &str = "0d5c0000-0000-4000-8000-000000000001";
 const WITHIN: &str = "Within 2nd climon2 session";
 const USAGE: &str = "climon2: error: no command given";
-/// Only ends a hung test.
-const TIMEOUT: Duration = Duration::from_secs(300);
 
 /// `program` inside session [`ID`] at depth 2.
 fn inside(program: &str) -> CommandBuilder {
@@ -25,7 +22,7 @@ fn inside(program: &str) -> CommandBuilder {
 /// What bare `c2`, run by `command`, shows.
 fn shown(command: CommandBuilder) -> String {
     let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 2);
+    assert_eq!(terminal.wait_exit().unwrap(), 2);
     let screen = terminal.screen();
     assert!(screen.contains(USAGE), "{screen}");
     screen

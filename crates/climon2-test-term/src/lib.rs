@@ -52,7 +52,7 @@ pub use input::{Mouse, MouseButton};
 pub use inside::inside_session;
 #[cfg(unix)]
 pub use isolation::{Isolation, bin_path, client_library_path, copy_executable, process_command};
-pub use output::output_within;
+pub use output::output;
 #[cfg(unix)]
 pub use shell::controlled_bash;
 pub use signals::HostSignal;

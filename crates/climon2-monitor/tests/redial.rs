@@ -9,11 +9,7 @@ mod common;
 use climon2_link::{PublicKey, RelayClose};
 use climon2_monitor::{Action, Change, LinkState, Linking, Monitor};
 use common::*;
-use std::{
-    sync::Arc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 /// No jitter, a first delay of 1 second and a cap of 8.
 const STEADY: &str =
@@ -410,7 +406,7 @@ fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
     let clock = Manual::new();
     let mut monitor = started_on(&root, STEADY, Arc::new(clock.clone()));
     let key = relay.identity.public();
-    let started = Instant::now();
+    let started = std::time::Instant::now();
     let next = climon2_monitor::Clock::now(&clock) + SECOND;
     let failed = LinkState::Redialling {
         why: "link lost",
@@ -420,7 +416,7 @@ fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
         assert_eq!(monitor.link_state(&key), Some(LinkState::Dialling));
         assert!(started.elapsed() < Duration::from_secs(13), "never gave up");
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
     }
     let waited = started.elapsed();
     assert!(waited >= Duration::from_millis(9_900), "{waited:?}");

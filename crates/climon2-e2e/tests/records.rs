@@ -330,7 +330,7 @@ fn of(package: &Package, role: &str, text: &str, monitor: &str, count: usize) ->
 /// never does.
 fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
     let held = |screen: &str| done(screen.lines().next().unwrap_or_default());
-    if monitor.wait_for_screen(TIMEOUT, held).is_err() {
+    if monitor.wait_for_screen(held).is_err() {
         panic!("{what}:\n{}", monitor.screen());
     }
 }
@@ -472,7 +472,7 @@ fn marked(package: &Package, script: &str) {
         .envs(isolated.iter_full_env_as_str())
         .env("SECRET_ENV", "ENVIRONMENT-MARK")
         .current_dir(&folder);
-    let output = climon2_test_term::output_within(&mut command, TIMEOUT);
+    let output = climon2_test_term::output(&mut command);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
 

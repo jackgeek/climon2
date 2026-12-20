@@ -21,7 +21,6 @@ use windows_sys::Win32::System::Console::{
 };
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 
-const TIMEOUT: Duration = Duration::from_secs(300);
 const ROLE: &str = "CLIMON2_HANDOFF_ROLE";
 const FOLDER: &str = "CLIMON2_HANDOFF_FOLDER";
 
@@ -160,30 +159,27 @@ impl Drop for Ended {
 }
 
 fn wait_for(path: &Path, terminal: &Terminal) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !path.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "no {}; screen:\n{}",
-            path.display(),
-            terminal.screen()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (path.exists()).then_some(()));
+    assert!(
+        reached.is_some(),
+        "no {}; screen:\n{}",
+        path.display(),
+        terminal.screen()
+    );
 }
 
 #[test]
 fn the_waiter_exits_with_the_childs_full_status() {
     for status in [7u32, 259, 0xC000_013A, u32::MAX] {
         let (mut terminal, _folder) = hosted(&format!("waiter status {status}"));
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), status);
+        assert_eq!(terminal.wait_exit().unwrap(), status);
     }
 }
 
 #[test]
 fn a_child_that_cannot_start_is_the_reason_returned() {
     let (mut terminal, folder) = hosted("missing");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     assert_eq!(
         fs::read_to_string(folder.path().join("error")).unwrap(),
         "NotFound"
@@ -193,7 +189,7 @@ fn a_child_that_cannot_start_is_the_reason_returned() {
 #[test]
 fn ctrl_c_and_ctrl_break_reach_the_child_not_the_waiter() {
     let (mut terminal, folder) = hosted("waiter ctrl");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 42);
+    assert_eq!(terminal.wait_exit().unwrap(), 42);
     assert_eq!(
         fs::read_to_string(folder.path().join("seen")).unwrap(),
         "3",
@@ -206,7 +202,7 @@ fn on_close_the_waiter_exits_with_the_childs_status() {
     let (mut terminal, folder) = hosted("waiter brief");
     wait_for(&folder.path().join("ready"), &terminal);
     terminal.close();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 5);
+    assert_eq!(terminal.wait_exit().unwrap(), 5);
 }
 
 #[test]
@@ -221,7 +217,7 @@ fn on_close_the_waiter_gives_up_after_three_seconds() {
     );
     let closed = Instant::now();
     terminal.close();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 129);
+    assert_eq!(terminal.wait_exit().unwrap(), 129);
     let waited = closed.elapsed();
     assert!(waited >= Duration::from_secs(3), "{waited:?}");
 }

@@ -3,7 +3,7 @@
 //! climon2 home, joined over loopback TCP, with a real session daemon behind
 //! the relay. Each home is a [`Package`] of the one installed release.
 
-use super::{Package, TIMEOUT, scripted};
+use super::{Package, scripted};
 use climon2_test_term::{Terminal, give_up, process_command};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
@@ -158,7 +158,7 @@ fn spawn_hub(
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
     terminal.send("\x1dg").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| drawn(screen).is_some())
+        .wait_for_screen(|screen| drawn(screen).is_some())
         .unwrap();
     terminal
 }
@@ -218,7 +218,7 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
 /// where the monitor printed why it failed (#831).
 pub fn leave(mut terminal: Terminal) {
     terminal.send("\x1dx").unwrap();
-    let status = terminal.wait_exit(TIMEOUT).unwrap();
+    let status = terminal.wait_exit().unwrap();
     assert_eq!(status, 0, "{}", terminal.screen());
 }
 
@@ -348,7 +348,7 @@ impl RelayHome {
             nix::sys::signal::Signal::SIGKILL,
         )
         .unwrap();
-        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 137);
+        assert_eq!(self.terminal.wait_exit().unwrap(), 137);
     }
 
     /// Starts the relay again on the address it listened on, after it was
@@ -373,7 +373,7 @@ impl RelayHome {
 
     /// Waits until `done` holds of the relay's whole screen.
     pub fn wait_for_screen(&mut self, done: impl Fn(&str) -> bool) {
-        if self.terminal.wait_for_screen(TIMEOUT, done).is_err() {
+        if self.terminal.wait_for_screen(done).is_err() {
             panic!("the relay's screen is {:?}", self.screen());
         }
     }
@@ -381,7 +381,7 @@ impl RelayHome {
     /// Waits until the relay's terminal closes, and gives its status and
     /// what is left on its screen.
     pub fn exited(&mut self) -> (i32, String) {
-        let status = self.terminal.wait_exit(TIMEOUT).unwrap();
+        let status = self.terminal.wait_exit().unwrap();
         (status, self.terminal.screen())
     }
 
@@ -413,7 +413,7 @@ impl RelayHome {
     /// the listen address as a hint: a new one, as minting again revokes
     /// the PIN shown before.
     pub fn mint(&mut self) -> String {
-        let minted = climon2_test_term::invitation::mint(&mut self.terminal, TIMEOUT);
+        let minted = climon2_test_term::invitation::mint(&mut self.terminal);
         let pin = minted.unwrap_or_else(|error| panic!("no new PIN shown: {error}"));
         self.wait_for(&format!("│ Address {} (a hint)", self.listen));
         climon2_test_term::blanket::pin(&pin);
@@ -424,7 +424,7 @@ impl RelayHome {
     /// monitor is linked (RT13), and waits for it to exit cleanly.
     fn quit(&mut self) {
         self.press_stop();
-        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(self.terminal.wait_exit().unwrap(), 0);
     }
 
     /// Presses the stop key, and confirms the stop if the relay asks,
@@ -457,7 +457,7 @@ impl RelayHome {
     }
 
     pub fn wait_for(&mut self, text: &str) {
-        if self.terminal.wait_for_text(text, TIMEOUT).is_err() {
+        if self.terminal.wait_for_text(text).is_err() {
             panic!("{text:?} never shown:\n{}", self.terminal.screen());
         }
     }
@@ -542,7 +542,7 @@ pub fn command_line(pid: i32) -> String {
 /// Waits until a relay shows the address it listens on, and gives it.
 fn listening(terminal: &mut Terminal) -> SocketAddr {
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
             rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
         })

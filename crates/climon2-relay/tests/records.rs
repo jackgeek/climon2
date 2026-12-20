@@ -59,7 +59,7 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
         shown.set(shown_address(screen));
         shown.get().is_some()
     };
-    if terminal.wait_for_screen(TIMEOUT, drawn).is_err() {
+    if terminal.wait_for_screen(drawn).is_err() {
         panic!("no whole listening screen:\n{}", terminal.screen());
     }
     shown.get().expect("the matched screen showed it")
@@ -67,7 +67,7 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
 
 /// Waits until the screen shows `text`, or fails with the screen.
 fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!("{text:?} never shown:\n{}", terminal.screen());
     }
 }
@@ -77,7 +77,7 @@ fn shows(terminal: &mut Terminal, text: &str) {
 #[cfg_attr(not(unix), allow(dead_code))]
 fn hides(terminal: &mut Terminal, text: &str) {
     if terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains(text))
+        .wait_for_screen(|screen| !screen.contains(text))
         .is_err()
     {
         panic!("{text:?} still shown:\n{}", terminal.screen());
@@ -86,7 +86,7 @@ fn hides(terminal: &mut Terminal, text: &str) {
 
 /// Presses the pair key and gives the PIN once the box shows it whole.
 fn mint(terminal: &mut Terminal) -> String {
-    let pin = climon2_test_term::invitation::mint(terminal, TIMEOUT).unwrap();
+    let pin = climon2_test_term::invitation::mint(terminal).unwrap();
     climon2_test_term::blanket::pin(&pin);
     pin
 }
@@ -94,7 +94,7 @@ fn mint(terminal: &mut Terminal) -> String {
 /// Stops the relay from its menu and waits for it to exit cleanly.
 fn stop(terminal: &mut Terminal) {
     terminal.send("s").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// Every general log the relay's runs left in `home`, oldest first.
@@ -171,7 +171,7 @@ fn until_events(terminal: &mut Terminal, count: usize) -> Vec<String> {
         }
         whole
     };
-    if terminal.wait_for_screen(TIMEOUT, held).is_err() {
+    if terminal.wait_for_screen(held).is_err() {
         panic!("not {count} events: {:#?}", events(&terminal.screen()));
     }
     matched.into_inner()
@@ -246,7 +246,7 @@ fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
         let shown = events(screen);
         shown.len() == 200 && shown[0].contains(" paired with oldest ")
     };
-    if terminal.wait_for_screen(TIMEOUT, full).is_err() {
+    if terminal.wait_for_screen(full).is_err() {
         panic!("not 200 events: {:#?}", events(&terminal.screen()));
     }
     mint_and_cancel(&mut terminal, 1);

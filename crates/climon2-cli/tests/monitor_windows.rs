@@ -175,16 +175,14 @@ const PROBE_CODE: &str = "126 ";
 /// specification says.
 fn keys_flow(terminal: &mut Terminal, home: &Home, name: &str) {
     let path = work(home).join(format!("{name}.got"));
-    let deadline = Instant::now() + TIMEOUT;
-    while !fs::read_to_string(&path).is_ok_and(|codes| codes.starts_with(PROBE_CODE)) {
-        assert!(
-            Instant::now() < deadline,
-            "no key reached {name}\n{}",
-            home.logs()
-        );
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        if fs::read_to_string(&path).is_ok_and(|codes| codes.starts_with(PROBE_CODE)) {
+            return Some(());
+        }
         terminal.send(PROBE).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-    }
+        None
+    });
+    assert!(reached.is_some(), "no key reached {name}\n{}", home.logs());
     // A probe typed last may still be on its way.
     std::thread::sleep(Duration::from_millis(500));
 }
@@ -210,7 +208,7 @@ fn outer(package: &Package, home: &Home, pwsh: &Path, model: HostModel, command:
         &format!("'BEFORE-' + 'MONITOR'; {command}; \"OUTER-STATUS=$LASTEXITCODE\""),
     );
     // Keys typed before the monitor owns the console would reach the shell.
-    let opened = terminal.wait_for_screen(TIMEOUT, support::hub::owns_the_console);
+    let opened = terminal.wait_for_screen(support::hub::owns_the_console);
     if let Err(error) = opened {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
@@ -219,7 +217,7 @@ fn outer(package: &Package, home: &Home, pwsh: &Path, model: HostModel, command:
 
 /// Waits until the top row starts with `start`.
 fn top_row_starts(terminal: &mut Terminal, home: &Home, start: &str) {
-    let shown = terminal.wait_for_screen(TIMEOUT, |screen| {
+    let shown = terminal.wait_for_screen(|screen| {
         screen
             .lines()
             .next()
@@ -239,14 +237,14 @@ fn top_row_starts(terminal: &mut Terminal, home: &Home, start: &str) {
 /// match whatever `name` is (#390).
 fn select(terminal: &mut Terminal, home: &Home, name: &str) {
     terminal.send("\x1dg").unwrap();
-    let listed = terminal.wait_for_screen(TIMEOUT, |screen| choosable(screen, name));
+    let listed = terminal.wait_for_screen(|screen| choosable(screen, name));
     if let Err(error) = listed {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
     terminal.send(format!("{name}\r")).unwrap();
     // Keys reach a session only once the monitor controls it.
     top_row_starts(terminal, home, name);
-    let controlling = terminal.wait_for_screen(TIMEOUT, |screen| {
+    let controlling = terminal.wait_for_screen(|screen| {
         screen
             .lines()
             .next()
@@ -423,7 +421,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
         })
     };
     terminal
-        .wait_for_screen(TIMEOUT, newer)
+        .wait_for_screen(newer)
         .unwrap_or_else(|error| panic!("{error}\nLOGS:\n{}", home.logs()));
     top_row_starts(&mut terminal, &home, "Flood");
     terminal.send("ab").unwrap();
@@ -457,7 +455,7 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
     terminal.resize(24, 100).unwrap();
     wait(&mut terminal, &home, "SIZE 23 100");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen.lines().next().is_some_and(|row| {
                 row.starts_with("Alpha") && row.trim_end().ends_with("Ctrl+P: commands")
             })
@@ -501,7 +499,7 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
     kept(&package, &home, &pwsh, "Beta");
     glance(&mut terminal, &home, "Beta");
     report_state(&home, "Beta", "idle");
-    let toast = terminal.wait_for_screen(TIMEOUT, |screen| {
+    let toast = terminal.wait_for_screen(|screen| {
         screen
             .lines()
             .any(|line| line.contains('│') && line.contains("Beta"))
@@ -510,7 +508,7 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
     terminal
-        .wait_for_host_signals(TIMEOUT, |signals| {
+        .wait_for_host_signals(|signals| {
             signals.contains(&HostSignal::Bell)
                 && signals.contains(&HostSignal::Osc7501(BLOCKED.to_vec()))
         })
@@ -518,7 +516,7 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
     terminal.send("\x1dj").unwrap();
     top_row_starts(&mut terminal, &home, "Beta");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .lines()
                 .next()
@@ -569,7 +567,7 @@ fn closing_the_console_ends_the_monitor_and_leaves_sessions_running(model: HostM
     let mut terminal = outer(&package, &home, &pwsh, model, "c2 monitor");
     select(&mut terminal, &home, "Alpha");
     terminal.close();
-    terminal.wait_exit(TIMEOUT).unwrap();
+    terminal.wait_exit().unwrap();
     let monitors = || {
         Command::new("tasklist")
             .args([
@@ -707,7 +705,7 @@ impl Drop for Oplock {
 /// drops.
 fn glance(terminal: &mut Terminal, home: &Home, label: &str) {
     terminal.send("\x1dg").unwrap();
-    let listed = terminal.wait_for_screen(TIMEOUT, |screen| {
+    let listed = terminal.wait_for_screen(|screen| {
         support::drawer::large(screen)
             .is_some_and(|large| large.texts().iter().any(|row| row.contains(label)))
     });
@@ -715,7 +713,7 @@ fn glance(terminal: &mut Terminal, home: &Home, label: &str) {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
     terminal.send("\r").unwrap();
-    let closed = terminal.wait_for_screen(TIMEOUT, |screen| !support::drawer::any(screen));
+    let closed = terminal.wait_for_screen(|screen| !support::drawer::any(screen));
     if let Err(error) = closed {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
@@ -723,9 +721,8 @@ fn glance(terminal: &mut Terminal, home: &Home, label: &str) {
 
 /// Waits until the top row contains `text`.
 fn top_row_contains(terminal: &mut Terminal, home: &Home, text: &str) {
-    let shown = terminal.wait_for_screen(TIMEOUT, |screen| {
-        screen.lines().next().is_some_and(|row| row.contains(text))
-    });
+    let shown = terminal
+        .wait_for_screen(|screen| screen.lines().next().is_some_and(|row| row.contains(text)));
     if let Err(error) = shown {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
@@ -764,7 +761,7 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
     // it waits for turns slow.
     kept(&package, &home, &pwsh, "Alpha");
     terminal.send("\x1dg").unwrap();
-    let listed = terminal.wait_for_screen(TIMEOUT, |screen| {
+    let listed = terminal.wait_for_screen(|screen| {
         support::drawer::large(screen)
             .is_some_and(|large| large.texts().iter().any(|row| row.starts_with("Starting")))
     });
@@ -784,9 +781,8 @@ fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
 
 /// Waits until the monitor's general log says its release loads slowly.
 fn loading_slowly_logged(home: &Home) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !home.logs().contains("client library loading slowly") {
-        assert!(Instant::now() < deadline, "{}", home.logs());
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (home.logs().contains("client library loading slowly")).then_some(())
+    });
+    assert!(reached.is_some(), "{}", home.logs());
 }

@@ -72,12 +72,12 @@ impl Driver for App {
             Self::Vim => {
                 terminal.type_text(&format!("Go{ADDED}")).unwrap();
                 terminal
-                    .wait_for_screen(TIMEOUT, |screen| screen.contains("-- INSERT --"))
+                    .wait_for_screen(|screen| screen.contains("-- INSERT --"))
                     .unwrap_or_else(|error| panic!("{error}"));
                 // A lone Escape, which the client passes on once no byte follows.
                 terminal.press(Key::Escape, Modifiers::NONE).unwrap();
                 terminal
-                    .wait_for_screen(TIMEOUT, |screen| !screen.contains("-- INSERT --"))
+                    .wait_for_screen(|screen| !screen.contains("-- INSERT --"))
                     .unwrap_or_else(|error| panic!("{error}"));
             }
             Self::Edit => {
@@ -215,7 +215,7 @@ fn enter_edit_detach_reattach_resize_and_quit(app: App, model: HostModel) {
     app.save_and_quit(&mut terminal);
     wait(&mut terminal, &home, "before-42");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains(ADDED))
+        .wait_for_screen(|screen| !screen.contains(ADDED))
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(!terminal.modes().alternate_screen, "{}", terminal.screen());
     let saved = fs::read_to_string(&document).unwrap();
@@ -302,7 +302,7 @@ fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
                 .unwrap();
         assert_eq!(killed.status.code(), Some(0), "{app:?} {killed:?}");
         assert_eq!(
-            terminal.wait_exit(TIMEOUT).unwrap(),
+            terminal.wait_exit().unwrap(),
             status,
             "{app:?}: {}\nLOGS:\n{}",
             terminal.screen(),

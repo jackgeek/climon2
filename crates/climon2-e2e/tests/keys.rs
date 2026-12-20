@@ -50,18 +50,17 @@ fn recording(package: &Package) {
 /// Waits until the session has received exactly `expected`.
 fn received(package: &Package, expected: &[u8]) {
     let path = package.isolation.home().join("got");
-    let deadline = Instant::now() + TIMEOUT;
-    while fs::read(&path).unwrap_or_default() != expected {
-        assert!(
-            Instant::now() < deadline,
-            "received {:?}",
-            fs::read(&path)
-                .unwrap_or_default()
-                .escape_ascii()
-                .to_string()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (fs::read(&path).unwrap_or_default() == expected).then_some(())
+    });
+    assert!(
+        reached.is_some(),
+        "received {:?}",
+        fs::read(&path)
+            .unwrap_or_default()
+            .escape_ascii()
+            .to_string()
+    );
 }
 
 /// `c2 monitor` on its own host, once it controls Alpha in `mode` and its
@@ -79,7 +78,7 @@ fn top_row(terminal: &mut Terminal, mode: &str, hint: &str) {
     let fields = ["Running", "Controlling", mode];
     let expected = support::status_bar(usize::from(COLS), "Alpha", fields, None, Some(hint));
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen.lines().next() == Some(expected.as_str()) && screen.contains("RAW")
         })
         .unwrap_or_else(|_| panic!("never showed {expected:?}:\n{}", terminal.screen()));
@@ -92,7 +91,7 @@ fn listed_then_closed(terminal: &mut Terminal) {
         large.is_some_and(|large| large.texts().iter().any(|row| row.contains("Alpha")))
     };
     terminal
-        .wait_for_screen(TIMEOUT, shows)
+        .wait_for_screen(shows)
         .unwrap_or_else(|_| panic!("no session list:\n{}", terminal.screen()));
     terminal.send("\x1b\x1b[I").unwrap();
     support::drawer::wait_closed(terminal);
@@ -135,7 +134,7 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     terminal.send("\x1d\x07").unwrap();
     listed_then_closed(&mut terminal);
     terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
 
     let mut terminal = monitor(&package, "Prefixed", prefixed);
@@ -149,7 +148,7 @@ fn key_06_the_key_mode_switches_at_once_and_is_kept_across_a_restart() {
     terminal.send("\x1d\x07").unwrap();
     received(&package, b"\x07a\x07");
     terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     finished(&package);
 }
@@ -181,7 +180,7 @@ fn palette_entries(screen: &str) -> Vec<String> {
 /// `first`.
 fn palette_shows(terminal: &mut Terminal, query: &str, first: &[&str]) {
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             let lines: Vec<&str> = screen.lines().collect();
             let titled = lines
                 .get(1)
@@ -199,7 +198,7 @@ fn palette_shows(terminal: &mut Terminal, query: &str, first: &[&str]) {
 /// Waits until the palette is gone.
 fn palette_closed(terminal: &mut Terminal) {
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains("┌ commands "))
+        .wait_for_screen(|screen| !screen.contains("┌ commands "))
         .unwrap_or_else(|_| panic!("the palette stayed:\n{}", terminal.screen()));
 }
 
@@ -267,7 +266,7 @@ fn key_07_the_palette_finds_and_runs_commands() {
         &["Send next key to session", &direct, &prefixed],
     );
     terminal.send("exit\r").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     finished(&package);
 }
@@ -284,7 +283,7 @@ fn empty_monitor(package: &Package) -> Terminal {
 
 fn waits_for(terminal: &mut Terminal, text: &str) {
     terminal
-        .wait_for_text(text, TIMEOUT)
+        .wait_for_text(text)
         .unwrap_or_else(|_| panic!("never showed {text:?}:\n{}", terminal.screen()));
 }
 
@@ -329,10 +328,10 @@ fn key_08_a_rebinding_survives_a_restart() {
     waits_for(&mut terminal, "Your terminal sends this as Ctrl+O");
     terminal.send("\x1b\x1b[I").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains(" key bindings "))
+        .wait_for_screen(|screen| !screen.contains(" key bindings "))
         .unwrap_or_else(|_| panic!("the screen stayed:\n{}", terminal.screen()));
     terminal.send("\x0f").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
 
     let mut terminal = empty_monitor(&package);
@@ -340,9 +339,9 @@ fn key_08_a_rebinding_survives_a_restart() {
     waits_for(&mut terminal, "Saved key bindings: session.take_control");
     terminal.send("\x1b\x1b[I").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains(" key bindings "))
+        .wait_for_screen(|screen| !screen.contains(" key bindings "))
         .unwrap();
     terminal.send("\x0f").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }

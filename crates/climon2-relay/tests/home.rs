@@ -71,7 +71,7 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
         shown.set(shown_address(screen));
         shown.get().is_some()
     };
-    if terminal.wait_for_screen(GENEROUS, drawn).is_err() {
+    if terminal.wait_for_screen(drawn).is_err() {
         panic!("no whole listening screen:\n{}", terminal.screen());
     }
     shown.get().expect("the matched screen showed it")
@@ -79,7 +79,7 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
 
 /// Waits until one screen is as `wanted` says, or fails with the screen.
 fn until(terminal: &mut Terminal, what: &str, wanted: impl Fn(&str) -> bool) {
-    if terminal.wait_for_screen(GENEROUS, wanted).is_err() {
+    if terminal.wait_for_screen(wanted).is_err() {
         panic!("never {what}:\n{}", terminal.screen());
     }
 }
@@ -103,7 +103,7 @@ fn shows_under(terminal: &mut Terminal, status: &str, text: &str, count: usize) 
 
 /// Presses the pair key and gives the PIN once the box shows it whole.
 fn mint(terminal: &mut Terminal) -> String {
-    let pin = climon2_test_term::invitation::mint(terminal, GENEROUS).unwrap();
+    let pin = climon2_test_term::invitation::mint(terminal).unwrap();
     climon2_test_term::blanket::pin(&pin);
     pin
 }
@@ -286,7 +286,7 @@ fn ended(linked: Vec<Linked>) -> Vec<HubLink> {
 /// to exit cleanly.
 fn stop(terminal: &mut Terminal) {
     terminal.send("s").unwrap();
-    assert_eq!(terminal.wait_exit(GENEROUS).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// HOME-04 at the Relay layer (A2, A4, R5, R6): the relay links 8
@@ -540,7 +540,7 @@ fn home_06_a_new_pairing_and_a_stop_reach_every_linked_monitor() {
     shows(&mut terminal, "│   Cancel     [ Stop ]");
     terminal.send("\r").unwrap();
     assert_eq!(ended(newly), vec![closed(RelayClose::Stopping); 2]);
-    assert_eq!(terminal.wait_exit(GENEROUS).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     home.assert_clean();
 }
 

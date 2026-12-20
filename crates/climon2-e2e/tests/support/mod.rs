@@ -97,7 +97,7 @@ pub fn selected(terminal: &Terminal, titles: &[&str]) -> String {
 #[allow(dead_code)]
 pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
     let found = std::cell::RefCell::new(None);
-    terminal.wait_for_screen(TIMEOUT, |screen| {
+    terminal.wait_for_screen(|screen| {
         found.replace(find(screen));
         found.borrow().is_some()
     })?;
@@ -412,7 +412,7 @@ impl Package {
             quote(&report)
         ));
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
         let sessions: Vec<Value> = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
         if let Some(session) = sessions.first() {
             assert!(
@@ -519,7 +519,7 @@ impl Drop for Package {
         let mut command = self.command("c2");
         command.arg("list");
         if let Ok(mut terminal) = Terminal::spawn(command, 30, 120) {
-            let _ = terminal.wait_exit(TIMEOUT);
+            let _ = terminal.wait_exit();
         }
     }
 }
@@ -606,7 +606,7 @@ pub fn others_requests(terminal: &Terminal) -> Vec<String> {
 #[allow(dead_code)]
 pub fn assert_released(package: &Package, terminal: &mut Terminal, status: i32) {
     terminal
-        .wait_for_text(&format!("OUTER-DONE={status}"), TIMEOUT)
+        .wait_for_text(&format!("OUTER-DONE={status}"))
         .unwrap();
     assert_eq!(terminal.modes(), Modes::BASELINE, "{}", terminal.screen());
     let home = package.isolation.home();
@@ -616,10 +616,8 @@ pub fn assert_released(package: &Package, terminal: &mut Terminal, status: i32) 
         "termios restored"
     );
     terminal.send("plain words\n").unwrap();
-    terminal
-        .wait_for_text("TYPED=plain words", TIMEOUT)
-        .unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    terminal.wait_for_text("TYPED=plain words").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// `stty -g` settings without macOS's transient `PENDIN`, which the kernel
@@ -746,17 +744,11 @@ pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
 pub fn detach(terminal: &mut Terminal, id: &str) {
     terminal.wait_for_input_ready(TIMEOUT).unwrap();
     terminal.send(DETACH).unwrap();
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        0,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 0, "{}", terminal.screen());
     terminal
         .wait_for_bytes(
             format!("climon2: detached from session {id}; reattach with: c2 attach {id}")
                 .as_bytes(),
-            TIMEOUT,
         )
         .unwrap();
 }

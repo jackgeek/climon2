@@ -21,7 +21,6 @@ use std::{
     fs,
     num::NonZeroU16,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 /// The `lines` fixture's record: each line it read, with its terminal size.
@@ -302,14 +301,10 @@ fn leave_racing_a_promotion_removes_the_registration_or_the_attachment_atomicall
 
 /// Waits until the hello `state` reports `expected`.
 fn advertises(session: &Session, expected: (Lifecycle, u32, bool)) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while crate::advertised_state(session) != expected {
-        assert!(
-            Instant::now() < deadline,
-            "the session never became {expected:?}"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (crate::advertised_state(session) == expected).then_some(())
+    });
+    assert!(reached.is_some(), "the session never became {expected:?}");
 }
 
 /// CTL-04 and HDL-01 (Contract, kept-session succession over revision-1
@@ -352,11 +347,8 @@ fn in_one_pass(hold: &Path, queue: impl FnOnce()) {
 /// Waits for the daemon to announce a held pass of its session loop by
 /// creating `held`, the marker the `CLIMON2_DAEMON_HOLD` hook writes.
 fn held_pass(held: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !held.exists() {
-        assert!(Instant::now() < deadline, "the daemon never held its input");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (held.exists()).then_some(()));
+    assert!(reached.is_some(), "the daemon never held its input");
 }
 
 /// Test-hook evidence for the `CLIMON2_DAEMON_HOLD` hook that CTL-04's

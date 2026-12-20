@@ -161,8 +161,8 @@ impl Terminal {
 
     /// Waits until exactly `count` bytes sent to this terminal are still unread
     /// by the programs on it, as the terminal device itself reports. It gives
-    /// up only as [`crate::give_up`] does: `_timeout` is not read (#1682).
-    pub fn wait_for_unread_input(&self, count: usize, _timeout: Duration) -> io::Result<()> {
+    /// up only as [`crate::give_up`] does.
+    pub fn wait_for_unread_input(&self, count: usize) -> io::Result<()> {
         let device = self.device()?;
         let mut unread_now = 0;
         let waited = crate::give_up::poll_for(|| match unread(&device) {
@@ -200,7 +200,7 @@ impl Terminal {
     /// inside its write holds the terminal's write lock until the host
     /// reads, so this suits programs that write without waiting, as the
     /// monitor does (#285).
-    pub fn wait_for_output_blocked(&self, _timeout: Duration) -> io::Result<()> {
+    pub fn wait_for_output_blocked(&self) -> io::Result<()> {
         let device = self.opened(std::fs::OpenOptions::new().write(true))?;
         let waited = crate::give_up::poll_for(|| match full(&device) {
             Ok(true) => Some(Ok(())),
@@ -273,9 +273,8 @@ impl Terminal {
 
     /// Waits until the program exited and its output ended, giving its
     /// exit code (128 plus the signal that ended it). It gives up only as
-    /// [`crate::give_up`] does, after minutes: `_timeout` is not read
-    /// (#1682), and goes once no caller passes it.
-    pub fn wait_exit(&mut self, _timeout: Duration) -> io::Result<i32> {
+    /// [`crate::give_up`] does, after minutes.
+    pub fn wait_exit(&mut self) -> io::Result<i32> {
         crate::give_up::poll_for(|| self.exited().transpose())
             .unwrap_or_else(|| Err(self.not_exited()))
     }

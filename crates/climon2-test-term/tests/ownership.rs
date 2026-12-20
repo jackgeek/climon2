@@ -32,7 +32,7 @@ fn terminal_descendants_remain_owned_after_removing_the_environment_marker() {
         "exec /usr/bin/env -i /bin/sh -c 'sleep 30 & echo CHILD=$!; read answer'",
     ]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text("CHILD=", TIMEOUT).unwrap();
+    terminal.wait_for_text("CHILD=").unwrap();
     let screen = terminal.screen();
     let child: i32 = screen
         .split("CHILD=")

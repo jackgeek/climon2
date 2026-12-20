@@ -523,15 +523,8 @@ fn release_at(row: u16, col: u16) -> Vec<u8> {
 /// Waits for a fixture's marker file. Fixtures write theirs after their own
 /// output, which a loaded host can take well over five seconds to produce.
 fn wait_file(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !path.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "{} never appeared",
-            path.display()
-        );
-        thread::sleep(Duration::from_millis(2));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (path.exists()).then_some(()));
+    assert!(reached.is_some(), "{} never appeared", path.display());
 }
 
 fn count(haystack: &[u8], needle: &[u8]) -> usize {
@@ -660,11 +653,8 @@ fn numbered_rows(restored: &[u8]) -> Vec<u32> {
 
 fn job_pid(home: &Path, job: &str) -> u32 {
     let ready = home.join(format!("job-{job}-ready"));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !ready.exists() {
-        assert!(Instant::now() < deadline, "job {job} never started");
-        thread::sleep(Duration::from_millis(5));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (ready.exists()).then_some(()));
+    assert!(reached.is_some(), "job {job} never started");
     fs::read_to_string(home.join(format!("job-{job}-pid")))
         .unwrap()
         .parse()

@@ -560,9 +560,8 @@ impl Terminal {
 
     /// Waits until `text` shows on the visible screen. Like every wait of a
     /// terminal without `_within`, it gives up only as [`give_up`] does,
-    /// after minutes, so a loaded machine never fails it: `_timeout` is not
-    /// read (#1682), and goes once no caller passes it.
-    pub fn wait_for_text(&mut self, text: &str, _timeout: Duration) -> io::Result<()> {
+    /// after minutes, so a loaded machine never fails it.
+    pub fn wait_for_text(&mut self, text: &str) -> io::Result<()> {
         self.wait(|screen| screen.text().contains(text))
     }
 
@@ -577,7 +576,6 @@ impl Terminal {
     /// cells of row `row`, asked again whenever the screen changes.
     pub fn wait_for_screen_and_row(
         &mut self,
-        _timeout: Duration,
         row: usize,
         condition: impl Fn(&str, &[Cell]) -> bool,
     ) -> io::Result<()> {
@@ -598,11 +596,7 @@ impl Terminal {
     }
 
     /// Waits until `condition` holds for the visible screen text.
-    pub fn wait_for_screen(
-        &mut self,
-        _timeout: Duration,
-        condition: impl Fn(&str) -> bool,
-    ) -> io::Result<()> {
+    pub fn wait_for_screen(&mut self, condition: impl Fn(&str) -> bool) -> io::Result<()> {
         self.wait(|screen| condition(&screen.text()))
     }
 
@@ -619,12 +613,7 @@ impl Terminal {
     /// Waits until `bytes` arrive among those received after the first
     /// `mark` ([`Terminal::received_total`] earlier), searching only those
     /// that are still kept.
-    pub fn wait_for_bytes_since(
-        &self,
-        mark: u64,
-        bytes: &[u8],
-        _timeout: Duration,
-    ) -> io::Result<()> {
+    pub fn wait_for_bytes_since(&self, mark: u64, bytes: &[u8]) -> io::Result<()> {
         self.wait(|screen| received_since(screen, mark, bytes))
     }
 
@@ -639,7 +628,7 @@ impl Terminal {
         self.wait_within(timeout, |screen| received_since(screen, mark, bytes))
     }
 
-    pub fn wait_for_bytes(&mut self, bytes: &[u8], _timeout: Duration) -> io::Result<()> {
+    pub fn wait_for_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.wait(|screen| received_since(screen, 0, bytes))
     }
 
@@ -652,7 +641,6 @@ impl Terminal {
     /// Waits until `condition` holds for every host signal received so far.
     pub fn wait_for_host_signals(
         &mut self,
-        _timeout: Duration,
         condition: impl Fn(&[HostSignal]) -> bool,
     ) -> io::Result<()> {
         self.wait(|screen| condition(screen.signals.recorded()))

@@ -95,7 +95,7 @@ fn assert_probe_sees_shell(probe: &str, test_process_shell: Option<&str>, expect
         Some(shell) => command.env("SHELL", shell),
         None => command.env_remove("SHELL"),
     };
-    let output = climon2_test_term::output_within(&mut command, Duration::from_secs(30));
+    let output = climon2_test_term::output(&mut command);
     assert!(
         output.status.success(),
         "{probe} with SHELL {test_process_shell:?} did not see {expected:?}:\n{}{}",
@@ -124,7 +124,7 @@ fn terminal_shell_probe() {
     command.args(["-c", "printf 'SHELL=[%s]\\n' \"$SHELL\"; read line"]);
     let mut terminal = climon2_test_term::Terminal::spawn(command, 24, 80).unwrap();
     let seen = format!("SHELL=[{}]", expected.to_str().unwrap());
-    if let Err(error) = terminal.wait_for_text(&seen, Duration::from_secs(5)) {
+    if let Err(error) = terminal.wait_for_text(&seen) {
         panic!("{error}: screen:\n{}", terminal.screen());
     }
 }

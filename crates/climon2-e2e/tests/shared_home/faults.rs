@@ -15,10 +15,6 @@ use nix::sys::signal::{Signal, kill};
 
 /// The silence limit of link revision 1, in milliseconds.
 const SILENCE_MS: u64 = 15_000;
-/// How long a release archive's relay is waited for to notice a link that
-/// went silent: its silence limit, with room for a loaded machine. It
-/// only ends a hung test.
-const GIVE_UP: Duration = Duration::from_secs(300);
 /// How many readings the relay's clock is moved through, a millisecond
 /// apart, at most, before a stopped monitor's link has heard all it sent.
 const SETTLING: u64 = 10;
@@ -204,7 +200,7 @@ fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
     // A killed monitor's connection closes at once: no clock moves.
     let before = ended(&relay);
     kill(killed_pid, Signal::SIGKILL).unwrap();
-    killed.wait_exit(TIMEOUT).unwrap();
+    killed.wait_exit().unwrap();
     says(&relay.package, "relay", " ended: ", before + 1);
     says(&relay.package, "relay", &lost(2), 1);
     untouched(&mut controlling, &relay, "after the kill");
@@ -233,11 +229,9 @@ fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
             assert_eq!(first_heard(&log, eve + 1, silent), None, "{log}");
         }
         None => {
-            let deadline = Instant::now() + GIVE_UP;
-            while ended(&relay) == before {
-                assert!(Instant::now() < deadline, "the silent link was kept");
-                thread::sleep(Duration::from_millis(100));
-            }
+            let reached =
+                climon2_test_term::give_up::poll_for(|| (ended(&relay) != before).then_some(()));
+            assert!(reached.is_some(), "the silent link was kept");
         }
     }
     says(&relay.package, "relay", &lost(1), 1);

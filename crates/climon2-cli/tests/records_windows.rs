@@ -300,7 +300,7 @@ fn of(home: &Home, role: &str, text: &str, monitor: &str, count: usize) -> Vec<S
 /// never does.
 fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
     let held = |screen: &str| done(screen.lines().next().unwrap_or_default());
-    if monitor.wait_for_screen(TIMEOUT, held).is_err() {
+    if monitor.wait_for_screen(held).is_err() {
         panic!("{what}:\n{}", monitor.screen());
     }
 }

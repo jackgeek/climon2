@@ -275,9 +275,8 @@ impl Terminal {
 
     /// Waits until the program exited and the pseudoconsole's output ended,
     /// and returns the program's full 32-bit exit status. It gives up only
-    /// as [`crate::give_up`] does, after minutes: `_timeout` is not read
-    /// (#1682), and goes once no caller passes it.
-    pub fn wait_exit(&mut self, _timeout: Duration) -> io::Result<u32> {
+    /// as [`crate::give_up`] does, after minutes.
+    pub fn wait_exit(&mut self) -> io::Result<u32> {
         crate::give_up::poll_for(|| self.exited().transpose())
             .unwrap_or_else(|| Err(self.not_exited()))
     }

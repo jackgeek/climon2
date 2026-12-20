@@ -164,7 +164,7 @@ fn the_shell_subset(shell: Shell) {
     terminal.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     // Windows PowerShell drops what was typed before its prompt is back.
     terminal
-        .wait_for_screen(support::TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .lines()
                 .map(str::trim)

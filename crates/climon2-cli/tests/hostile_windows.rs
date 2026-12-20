@@ -287,7 +287,7 @@ fn an_unexpected_host_request_fails_naming_its_sender() {
             "[Console]::Write(\"$([char]27)[6n\" + 'FORCED-' + 'SENDER')",
         );
         let written = |screen: &str| screen.contains("FORCED-SENDER");
-        if terminal.wait_for_screen(TIMEOUT, written).is_err() {
+        if terminal.wait_for_screen(written).is_err() {
             panic!("{}", terminal.screen());
         }
 

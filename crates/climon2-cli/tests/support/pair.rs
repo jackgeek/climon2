@@ -7,7 +7,7 @@
 //!
 //! The Unix suites' harness is `climon2-e2e`'s `support/pair.rs`; the two
 //! share the link peers (`climon2-link-peers`), not this file.
-use super::{Home, Package, TIMEOUT, enter, hub::Hub, wait};
+use super::{Home, Package, enter, hub::Hub, wait};
 use climon2_test_term::{
     HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh, give_up,
 };
@@ -214,7 +214,7 @@ impl RelayHome {
     /// listen address as a hint: a new one, as minting again revokes the PIN
     /// shown before. The PIN is registered for the blanket checks.
     pub fn mint(&mut self) -> String {
-        let minted = climon2_test_term::invitation::mint(&mut self.terminal, TIMEOUT);
+        let minted = climon2_test_term::invitation::mint(&mut self.terminal);
         let pin = minted.unwrap_or_else(|error| panic!("no new PIN shown: {error}"));
         self.wait_for(&format!("│ Address {} (a hint)", self.listen));
         climon2_test_term::blanket::pin(&pin);
@@ -228,7 +228,7 @@ impl RelayHome {
 
     /// Waits until `done` holds of the relay's whole screen.
     pub fn wait_for_screen(&mut self, done: impl Fn(&str) -> bool) {
-        if self.terminal.wait_for_screen(TIMEOUT, done).is_err() {
+        if self.terminal.wait_for_screen(done).is_err() {
             panic!("the relay's screen is {:?}", self.screen());
         }
     }
@@ -428,7 +428,7 @@ impl Launch<'_> {
             shown.set(address.filter(|_| drawn));
             shown.get().is_some()
         };
-        if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
+        if let Err(error) = terminal.wait_for_screen(whole) {
             panic!("{error}\nLOGS:\n{}", self.home.logs());
         }
         (terminal, shown.get().expect("the matched screen showed it"))

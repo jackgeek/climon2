@@ -220,15 +220,17 @@ fn leave(package: &Package, terminal: &mut Terminal) {
             entries.filter(pty).count()
         })
     };
-    let deadline = Instant::now() + TIMEOUT;
-    while left() > 0 {
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        if left() == 0 {
+            return Some(());
+        }
         // Not `package.list()`, which checks a session it saw in the table
         // is still running when it lists them again.
         let listed = support::scripted(package, "c2", &["list", "--json"]);
         assert_eq!(listed.status.code(), Some(0), "{listed:?}");
-        assert!(Instant::now() < deadline, "sessions never ended");
-        thread::sleep(Duration::from_millis(20));
-    }
+        None
+    });
+    assert!(reached.is_some(), "sessions never ended");
     package.assert_clean();
 }
 

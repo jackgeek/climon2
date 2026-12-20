@@ -136,7 +136,7 @@ fn str_08_a_remote_sessions_annotations_are_read_and_saved() {
     assert!(!relay.screen().contains("api"), "{}", relay.screen());
     leave(monitor);
     local.send("\x1dx").unwrap();
-    local.wait_exit(support::TIMEOUT).unwrap();
+    local.wait_exit().unwrap();
     finish(&relay.package);
     relay.stop();
     hub.assert_clean();
@@ -211,7 +211,7 @@ fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
 /// Exits `terminal`'s monitor with prefix+x.
 fn exit(mut terminal: Terminal) {
     terminal.send("\x1dx").unwrap();
-    assert_eq!(terminal.wait_exit(support::TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// STR-09 (Monitor, Pair; AN6, AN8): while the hub monitor edits a remote

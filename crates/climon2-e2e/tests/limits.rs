@@ -10,11 +10,11 @@
 mod support;
 
 use serde_json::{Value, json};
-use std::{path::Path, thread, time::Duration};
+use std::{path::Path, thread};
 use support::{
     Package,
     control::*,
-    library::{CHARGE, observe_within, scenario_command},
+    library::{CHARGE, observe, scenario_command},
     passive::*,
 };
 
@@ -434,10 +434,6 @@ fn restoring_peer(steps: Vec<Value>) -> Value {
 /// a paced restoration stall.
 const STALL_MS: u64 = 5_000;
 
-/// How long a restoration case's host may take: the longest case lasts
-/// about 15 s unloaded.
-const HOST_BOUND: Duration = Duration::from_secs(60);
-
 /// `count` Displays of the restoration, each followed by 250 ms.
 fn paced(count: usize) -> Vec<Value> {
     (0..count)
@@ -597,7 +593,7 @@ fn run_restoration(package: &Package, root: &Path, case: &Restoration) -> (Vec<V
             .collect(),
     );
     let input = json!({ "root": root.to_str().unwrap(), "steps": plan.steps });
-    let report = observe_within(scenario_command(package, "script", &input), HOST_BOUND);
+    let report = observe(scenario_command(package, "script", &input));
     assert_all_released(&report["ledger"]);
     let records = (labels.iter())
         .flat_map(|label| drained(&report, &plan.steps, label))

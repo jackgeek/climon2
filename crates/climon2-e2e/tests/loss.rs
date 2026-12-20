@@ -31,7 +31,7 @@ use std::{
     time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT,
+    Package,
     library::archive,
     pair::{
         RelayHome, host_name, hub_monitor, hub_monitor_in, hub_size, leave, links_file, lists,
@@ -194,7 +194,7 @@ fn chosen(terminal: &mut Terminal, title: &str) {
 
 /// Waits until `terminal` no longer shows `text`.
 fn hides(terminal: &mut Terminal, text: &str) {
-    let gone = terminal.wait_for_screen(TIMEOUT, |screen| !screen.contains(text));
+    let gone = terminal.wait_for_screen(|screen| !screen.contains(text));
     assert!(gone.is_ok(), "{text:?} still shown:\n{}", terminal.screen());
 }
 
@@ -280,15 +280,8 @@ fn kept_link(at: u64, heard: u64) -> String {
 
 /// Waits, for minutes at most, until the screen `screen` gives shows `text`.
 fn shows_at_last(screen: impl Fn() -> String, text: &str) {
-    let deadline = Instant::now() + GIVE_UP;
-    while !screen().contains(text) {
-        assert!(
-            Instant::now() < deadline,
-            "{text:?} never shown:\n{}",
-            screen()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (screen().contains(text)).then_some(()));
+    assert!(reached.is_some(), "{text:?} never shown:\n{}", screen());
 }
 
 /// One end notices silence 15 seconds after it last heard a unit, and not
@@ -520,11 +513,8 @@ fn loss_01_units_sent_before_the_cut_and_heard_late_move_the_silence_on() {
     cutting.proxy.refuse(true);
     cutting.keep_back(0, Direction::ToRelay);
     monitor.send("late").unwrap();
-    let deadline = Instant::now() + GIVE_UP;
-    while cutting.kept_back() == 0 {
-        assert!(Instant::now() < deadline, "the hub monitor sent nothing");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (cutting.kept_back() != 0).then_some(()));
+    assert!(reached.is_some(), "the hub monitor sent nothing");
     cutting.cut(0, Some(Direction::ToRelay));
     let lost = format!(" Link lost, waiting for {}", host_name());
     let late = kept_link(SILENCE - 1, SILENCE - 1);
@@ -615,9 +605,9 @@ impl Controlled {
 
     fn finish(mut self, relay: &RelayHome) {
         self.local.send("\x1dx").unwrap();
-        assert_eq!(self.local.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(self.local.wait_exit().unwrap(), 0);
         finish(&relay.package);
-        assert_eq!(self.attach.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(self.attach.wait_exit().unwrap(), 0);
     }
 }
 
@@ -715,11 +705,10 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
 
     relay.kill();
     shows(&mut attach, "SIZE 24 80");
-    let deadline = Instant::now() + TIMEOUT;
-    while listed(&relay.package).contains(&gamma) {
-        assert!(Instant::now() < deadline, "the ordinary session ran on");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (!listed(&relay.package).contains(&gamma)).then_some(())
+    });
+    assert!(reached.is_some(), "the ordinary session ran on");
     let listed = listed(&relay.package);
     assert!(
         listed.contains(&alpha) && listed.contains(&kept),
@@ -728,7 +717,7 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
 
     leave(monitor);
     finish(&relay.package);
-    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(attach.wait_exit().unwrap(), 0);
     relay.start_again();
     relay.stop();
     hub.assert_clean();
@@ -867,7 +856,7 @@ fn next_attempt(screen: &str) -> Option<u64> {
 /// seconds that `wanted` takes.
 fn attempted(monitor: &mut Terminal, wanted: impl Fn(u64) -> bool) {
     let said = |screen: &str| next_attempt(screen).is_some_and(&wanted);
-    if monitor.wait_for_screen(TIMEOUT, said).is_err() {
+    if monitor.wait_for_screen(said).is_err() {
         panic!("the strip never said so:\n{}", monitor.screen());
     }
 }
@@ -1026,11 +1015,9 @@ fn controlled(package: &support::Package, id: &str) -> bool {
 /// Waits until session `id` on `package`'s machine has a controller, or
 /// has none, as `wanted` says.
 fn controlled_until(package: &support::Package, id: &str, wanted: bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while controlled(package, id) != wanted {
-        assert!(Instant::now() < deadline, "{id} controlled is not {wanted}");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (controlled(package, id) == wanted).then_some(()));
+    assert!(reached.is_some(), "{id} controlled is not {wanted}");
 }
 
 /// The link through `cutting`'s connection `connection` goes silent to
@@ -1160,7 +1147,7 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
 
     leave(monitor);
     finish(&relay.package);
-    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(attach.wait_exit().unwrap(), 0);
     drop(cutting);
     relay.stop();
     hub.assert_clean();

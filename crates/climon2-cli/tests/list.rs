@@ -260,12 +260,7 @@ fn list_args_fit_the_real_stdout_terminal_width() {
     let mut command = isolation.command(bin_path("climon2-cli"));
     command.arg("list");
     let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
-    assert_eq!(
-        terminal
-            .wait_exit(std::time::Duration::from_secs(3))
-            .unwrap(),
-        0
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     let screen = terminal.screen();
     let row = screen
         .lines()

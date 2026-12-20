@@ -68,7 +68,7 @@ pub fn ordinary(package: &Package, title: &str) -> String {
         command.env("CLIMON2_DAEMON_CLOCK", &clock);
     }
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text("SIZE 24 80", TIMEOUT).unwrap();
+    terminal.wait_for_text("SIZE 24 80").unwrap();
     let id = package
         .list()
         .iter()
@@ -167,11 +167,8 @@ pub fn sessions(package: &Package) -> Vec<String> {
 
 /// Waits until `done` holds of `package`'s session metadata.
 pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done(&sessions(package)) {
-        assert!(Instant::now() < deadline, "{:?}", sessions(package));
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (done(&sessions(package))).then_some(()));
+    assert!(reached.is_some(), "{:?}", sessions(package));
 }
 
 /// Opens the large sessions drawer, searches for `text` and selects its
@@ -188,7 +185,7 @@ pub fn sessions_until(package: &Package, done: impl Fn(&[String]) -> bool) {
 pub fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send("\x1dg").unwrap();
     let open = |screen: &str| super::drawer::large(screen).is_some();
-    monitor.wait_for_screen(TIMEOUT, open).unwrap();
+    monitor.wait_for_screen(open).unwrap();
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
     monitor.send("\x1b[B").unwrap();
@@ -209,7 +206,7 @@ fn highlighted(monitor: &Terminal, text: &str) -> bool {
 
 /// Waits until `terminal` shows `text`.
 pub fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!("{text:?} never shown:\n{}", terminal.screen());
     }
 }

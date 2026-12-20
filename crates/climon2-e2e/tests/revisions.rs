@@ -11,12 +11,9 @@ mod support;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_link::{Advertisement, Session};
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::{fs, thread, time::Duration};
 use support::{
-    Package, TIMEOUT,
+    Package,
     library::install_second_release,
     pair::{RelayHome, hub_monitor, leave, links_file, lists, pair, pair_piped, rename},
     scripted,
@@ -203,11 +200,10 @@ printf '\033]2;daemon:%s\007' "${CLIMON2_SECOND_RELEASE_DAEMON:-none}"; sleep 0.
 
 /// Waits until `package`'s monitor log holds `text`.
 fn monitor_logged(package: &Package, text: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !monitor_log(package).contains(text) {
-        assert!(Instant::now() < deadline, "{}", monitor_log(package));
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (monitor_log(package).contains(text)).then_some(())
+    });
+    assert!(reached.is_some(), "{}", monitor_log(package));
 }
 
 /// REV-06 at the Pair layer (V11-13): the relay's machine runs a session of

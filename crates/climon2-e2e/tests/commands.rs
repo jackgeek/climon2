@@ -116,7 +116,7 @@ fn in_box(monitor: &mut Terminal, title: &str, wanted: &[&str]) {
                 .all(|text| lines.iter().any(|line| line.starts_with(text)))
         })
     };
-    if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
+    if monitor.wait_for_screen(holds).is_err() {
         panic!("{wanted:?} never in {title:?}:\n{}", monitor.screen());
     }
 }
@@ -136,7 +136,7 @@ fn closed(monitor: &mut Terminal, title: &str) {
         form => form.trim().to_owned(),
     };
     let gone = |screen: &str| !screen.contains(&top);
-    if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
+    if monitor.wait_for_screen(gone).is_err() {
         panic!("{title:?} stayed:\n{}", monitor.screen());
     }
 }
@@ -182,7 +182,7 @@ fn none_listed(monitor: &mut Terminal) {
 /// Waits until `monitor`'s status strip is `said`.
 fn strip_says(monitor: &mut Terminal, said: &str) {
     let told = |screen: &str| strip(screen).as_deref() == Some(said);
-    if monitor.wait_for_screen(TIMEOUT, told).is_err() {
+    if monitor.wait_for_screen(told).is_err() {
         panic!("the strip: {:?}", strip(&monitor.screen()));
     }
 }
@@ -736,7 +736,7 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     }
 
     signal(quick_pid, nix::sys::signal::Signal::SIGKILL);
-    quick.wait_exit(TIMEOUT).unwrap();
+    quick.wait_exit().unwrap();
     let kept = status_files(&hub);
     let one = monitors_until(&hub, |monitors| monitors.len() == 1);
     assert_eq!(one["monitors"][0]["pid"], i64::from(patient_pid), "{one}");

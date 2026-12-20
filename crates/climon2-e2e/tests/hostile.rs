@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use support::{
-    Package, TIMEOUT,
+    Package,
     hostile::{Answer, Heard, HostileRelay, Plan},
     kill_session,
     pair::{RelayHome, framed_monitor_with, kept, leave, lists, pair, pair_piped, rename},
@@ -146,7 +146,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     // Each bare Escape is taken once a focus report follows it.
     monitor.send("\x1b\x1b[I\x1b\x1b[I").unwrap();
     let closed = |screen: &str| !screen.contains("╭─ links ");
-    monitor.wait_for_screen(TIMEOUT, closed).unwrap();
+    monitor.wait_for_screen(closed).unwrap();
     assert_eq!(monitor.title(), None);
     assert_eq!(support::others_requests(&monitor), Vec::<String>::new());
     assert!(monitor.modes().alternate_screen);
@@ -202,7 +202,7 @@ fn types(monitor: &mut Terminal, mark: &str) {
 
 /// Waits until `terminal` shows `text`.
 fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!("{text:?} never shown:\n{}", terminal.screen());
     }
 }
@@ -379,7 +379,7 @@ fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
 
     monitor.send("\x1dx").unwrap();
     let asked = std::time::Instant::now();
-    assert_eq!(monitor.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(monitor.wait_exit().unwrap(), 125);
     let took = asked.elapsed();
     assert!(took >= std::time::Duration::from_secs(2), "{took:?}");
     assert!(took < std::time::Duration::from_secs(5), "{took:?}");
@@ -438,7 +438,7 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
     lists(&mut monitor, &[&["evil", "copier"]]);
     monitor.send("\x1b").unwrap();
     let toasted = |screen: &str| screen.contains("copier on evil: cop");
-    if monitor.wait_for_screen(TIMEOUT, toasted).is_err() {
+    if monitor.wait_for_screen(toasted).is_err() {
         panic!("no copy toast:\n{}", monitor.screen());
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
@@ -452,25 +452,13 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
 
     monitor.send("\x19").unwrap();
     let last = "ClipboardStore(Clipboard, COPY-SECRET-last)";
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while stores(&monitor) != [last] {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{:?}",
-            stores(&monitor)
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (stores(&monitor) == [last]).then_some(()));
+    assert!(reached.is_some(), "{:?}", stores(&monitor));
     monitor.send("\x19").unwrap();
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while stores(&monitor) != [last, last] {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{:?}",
-            stores(&monitor)
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (stores(&monitor) == [last, last]).then_some(()));
+    assert!(reached.is_some(), "{:?}", stores(&monitor));
     let screen = monitor.screen();
     assert!(!screen.contains("COPY-SECRET"), "{screen}");
     leave(monitor);
@@ -545,7 +533,7 @@ fn hos_06_bad_annotations_end_only_their_own_stream() {
     paired(&hub, &relay);
     let mut monitor = framed_monitor(&hub);
     let named = |screen: &str| screen.contains(ANNOTATED_NAME);
-    if monitor.wait_for_screen(TIMEOUT, named).is_err() {
+    if monitor.wait_for_screen(named).is_err() {
         panic!("the valid name never shown:\n{}", monitor.screen());
     }
     // The hub monitor logs a stream violation before its Close stream is

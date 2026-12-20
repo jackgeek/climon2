@@ -2,17 +2,16 @@
 //! `climon2-library-host` fixture through the shared validated loader and the
 //! frozen C ABI only.
 
-use super::{LIBRARY, Package, TIMEOUT, hooked};
+use super::{LIBRARY, Package, hooked};
 use climon2_core::layout::ExecutableHome;
 use climon2_fixtures::second_release;
 use climon2_install::{Payload, install};
-use climon2_test_term::{bin_path, copy_executable, output_within, process_command};
+use climon2_test_term::{bin_path, copy_executable, output, process_command};
 use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
 };
 
 /// `sizeof(cm1_record)` on every supported target.
@@ -70,14 +69,8 @@ pub fn host_at(
 
 /// The host's one JSON report. It must exit successfully and nothing, neither
 /// the library nor the loader, may write to its standard error.
-pub fn observe(host: Command) -> Value {
-    observe_within(host, TIMEOUT)
-}
-
-/// [`observe`], within `bound`: for a host whose steps also wait on what
-/// the test does outside it (#102).
-pub fn observe_within(mut host: Command, bound: Duration) -> Value {
-    let output = output_within(&mut host, bound);
+pub fn observe(mut host: Command) -> Value {
+    let output = output(&mut host);
     assert!(output.status.success(), "{output:?}");
     assert!(
         output.stderr.is_empty(),

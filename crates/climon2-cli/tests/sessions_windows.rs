@@ -252,7 +252,7 @@ fn a_command_ended_by_terminate_process_reports_1_and_leaves_no_descendant() {
     let (mut terminal, leader, child) = exec_owned(&package, &home);
     end_process(owned_pid(&home, "command.pid"));
     assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
+        terminal.wait_exit().unwrap(),
         1,
         "{}\nLOGS:\n{}",
         terminal.screen(),
@@ -280,12 +280,7 @@ fn a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy() 
     let killed = Instant::now();
     end_process(client);
     // The CLI and the launcher pass the client's status on unchanged.
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        1,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 1, "{}", terminal.screen());
     assert!(leader.ends_within(TIMEOUT), "{}", home.logs());
     assert!(child.ends_within(TIMEOUT), "{}", home.logs());
     assert!(
@@ -310,12 +305,7 @@ fn a_killed_daemon_is_reported_with_its_logs_its_command_dies_and_list_reclaims_
     let (mut terminal, leader, child) = exec_owned(&package, &home);
     let [session]: [SessionMetadata; 1] = home.sessions().try_into().unwrap();
     end_process(session.daemon_pid);
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        125,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 125, "{}", terminal.screen());
     let screen = terminal.screen().replace('\n', "");
     assert_eq!(screen.matches("climon2: error:").count(), 1, "{screen}");
     assert!(screen.contains("lost connection to session"), "{screen}");
@@ -415,12 +405,7 @@ fn no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private() {
         &home,
         &format!("input-received={}", INPUT_SECRET.len()),
     );
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        23,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 23, "{}", terminal.screen());
     drop(terminal);
     no_sessions(&home);
 

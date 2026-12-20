@@ -962,12 +962,7 @@ fn ctrl_c_during_kill_interrupts_the_client_and_kill_exits_with_its_status() {
     home.wait_for_client_instances(&id, 2);
     std::thread::sleep(Duration::from_secs(1));
     killing.press(Key::Char('c'), Modifiers::CTRL).unwrap();
-    assert_eq!(
-        killing.wait_exit(Duration::from_secs(300)).unwrap(),
-        130,
-        "{}",
-        killing.screen()
-    );
+    assert_eq!(killing.wait_exit().unwrap(), 130, "{}", killing.screen());
     home.wait_until_ended(&install);
 }
 
@@ -981,12 +976,7 @@ fn an_ordinary_exec_that_cannot_start_its_client_stops_its_daemon() {
     let (install, home) = (Install::new(&["climon2-client.exe"]), Home::new());
     let arguments: Vec<&str> = ["exec", "--"].iter().chain(HELD).copied().collect();
     let mut execing = hosted_cli(&install, &home, &arguments);
-    assert_eq!(
-        execing.wait_exit(Duration::from_secs(300)).unwrap(),
-        125,
-        "{}",
-        execing.screen()
-    );
+    assert_eq!(execing.wait_exit().unwrap(), 125, "{}", execing.screen());
     assert!(
         execing.screen().replace('\n', "").contains(concat!(
             "needs climon2 ",
@@ -1008,12 +998,7 @@ fn warm_the_client(install: &Install, home: &Home, id: &str) {
     home.wait_for_client_attached(id);
     attaching.press(Key::Char(']'), Modifiers::CTRL).unwrap();
     attaching.type_text("d").unwrap();
-    assert_eq!(
-        attaching.wait_exit(Duration::from_secs(300)).unwrap(),
-        0,
-        "{}",
-        attaching.screen()
-    );
+    assert_eq!(attaching.wait_exit().unwrap(), 0, "{}", attaching.screen());
 }
 
 /// The session a test starts another inside.
@@ -1095,7 +1080,7 @@ fn release_the_only_session(terminal: &mut Terminal, home: &Home) {
     home.wait_for_client_attached(&id);
     fs::write(home.work().join("release"), b"").unwrap();
     assert_eq!(
-        terminal.wait_exit(Duration::from_secs(300)).unwrap(),
+        terminal.wait_exit().unwrap(),
         0xC000_013A,
         "{}",
         terminal.screen()
@@ -1121,9 +1106,7 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
     };
 
     let mut cancelled = nested_cli(&install, &home, &[]);
-    cancelled
-        .wait_for_text(PROMPT, Duration::from_secs(300))
-        .unwrap();
+    cancelled.wait_for_text(PROMPT).unwrap();
     cancelled.type_text("typed, not Enter").unwrap();
     std::thread::sleep(Duration::from_secs(1));
     let screen = cancelled.screen();
@@ -1134,7 +1117,7 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
     assert!(home.sessions().is_empty());
     cancelled.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     assert_eq!(
-        cancelled.wait_exit(Duration::from_secs(300)).unwrap(),
+        cancelled.wait_exit().unwrap(),
         130,
         "{}",
         cancelled.screen()
@@ -1144,9 +1127,7 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
     assert_eq!(session_logs(), 1);
 
     let mut started = nested_cli(&install, &home, &[]);
-    started
-        .wait_for_text(PROMPT, Duration::from_secs(300))
-        .unwrap();
+    started.wait_for_text(PROMPT).unwrap();
     std::thread::sleep(Duration::from_secs(1));
     assert!(home.sessions().is_empty(), "{}", started.screen());
     started.press(Key::Enter, Modifiers::NONE).unwrap();
@@ -1222,9 +1203,7 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     command.env("CLIMON2_CLI_HOLD", &hold);
     command.env("CLIMON2_PROMPT_TRACE", hold.with_extension("trace"));
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
-    terminal
-        .wait_for_text(PROMPT, Duration::from_secs(300))
-        .unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     terminal.resize(40, 120).unwrap();
     give_up::wait_for("the console to report 120x40", || {
         (console_size(terminal.pid()) == "120x40").then_some(())
@@ -1310,9 +1289,7 @@ fn a_nested_session_is_released_only_once_its_client_has_attached() {
     let mut command = nested_command(&install, &home, &["--keep"], HELD);
     command.env("CLIMON2_CLI_HOLD", &hold);
     let mut terminal = Terminal::spawn(command, 24, 100).unwrap();
-    terminal
-        .wait_for_text(PROMPT, Duration::from_secs(300))
-        .unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
     let id = the_only_session(&terminal, &home);
     explained(

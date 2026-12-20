@@ -115,7 +115,7 @@ fn closed(monitor: &mut Terminal, title: &str) {
         form => form.trim().to_owned(),
     };
     let gone = |screen: &str| !screen.contains(&top);
-    if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
+    if monitor.wait_for_screen(gone).is_err() {
         panic!("{title:?} stayed:\n{}", monitor.screen());
     }
 }

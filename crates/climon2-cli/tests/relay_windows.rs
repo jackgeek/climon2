@@ -135,7 +135,7 @@ fn relay(
         shown.set(address(screen).filter(|_| drawn(screen)));
         shown.get().is_some()
     };
-    if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
+    if let Err(error) = terminal.wait_for_screen(whole) {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
     let address = shown.get().expect("the matched screen showed it");
@@ -197,7 +197,7 @@ fn the_relay_listens_and_stops_from_its_menu_under_vs_code() {
 /// Mints an invitation from the relay's pair key and gives its PIN, once
 /// the pair box shows it whole.
 fn mint(terminal: &mut Terminal, home: &Home) -> String {
-    let minted = climon2_test_term::invitation::mint(terminal, TIMEOUT);
+    let minted = climon2_test_term::invitation::mint(terminal);
     minted.unwrap_or_else(|error| panic!("no PIN shown: {error}\n{}", home.logs()))
 }
 

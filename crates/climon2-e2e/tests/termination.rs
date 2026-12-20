@@ -12,7 +12,7 @@ mod support;
 
 use serde_json::{Value, json};
 use support::{
-    Package, TIMEOUT,
+    Package,
     control::Session,
     library::{archive, scenario},
     passive::*,
@@ -69,7 +69,7 @@ fn installed_library_relays_each_real_command_final_apart_from_signals() {
         let clean = (CLIENT_STOPPED, RETRY_NONE, LEAVE_NOT_REQUIRED);
         assert_terminal(terminal, generation, clean, None);
         assert_all_released(&report["ledger"]);
-        session.terminal.wait_exit(TIMEOUT).unwrap();
+        session.terminal.wait_exit().unwrap();
         package.assert_clean();
     }
 }
@@ -147,7 +147,7 @@ fn installed_library_kills_a_real_session_only_after_termination_and_cleanup() {
     assert_final(finals[0], 1, &hangup);
     assert_terminal(terminal, 1, clean, None);
     assert_all_released(&report["ledger"]);
-    session.terminal.wait_exit(TIMEOUT).unwrap();
+    session.terminal.wait_exit().unwrap();
     package.assert_clean();
 }
 
@@ -203,7 +203,7 @@ fn installed_library_recovers_only_through_a_fresh_instance_after_join() {
     assert_all_released(&report["ledger"]);
     session.end();
     let mut session = session;
-    session.terminal.wait_exit(TIMEOUT).unwrap();
+    session.terminal.wait_exit().unwrap();
     package.assert_clean();
 }
 
@@ -247,7 +247,7 @@ fn installed_library_keeps_a_real_role_when_its_kill_cannot_reach_the_daemon() {
     assert_left(terminal, 1);
     assert_all_released(&report["ledger"]);
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -300,7 +300,7 @@ fn installed_library_classifies_real_failures_for_retry() {
     let passive = (CLIENT_FAILED, RETRY_PASSIVE, LEAVE_NOT_REQUIRED);
     assert_terminal(terminal, 1, passive, Some((ORIGIN_TRANSPORT, "io_error")));
     assert_all_released(&report["ledger"]);
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 125);
     assert!(package.list().is_empty());
 
     if !archive() {
@@ -321,7 +321,7 @@ fn installed_library_classifies_real_failures_for_retry() {
         assert_all_released(&report["ledger"]);
         session.end();
         let mut session = session;
-        assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     }
     package.assert_clean();
 }

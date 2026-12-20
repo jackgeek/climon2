@@ -117,15 +117,13 @@ pub fn controlled(relay: &RelayHome, id: &str) -> bool {
 /// Waits until session `id` on `relay`'s machine has a controller, or has
 /// none, as `wanted` says.
 pub fn controlled_until(relay: &RelayHome, id: &str, wanted: bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while controlled(relay, id) != wanted {
-        assert!(
-            Instant::now() < deadline,
-            "{id} controlled is not {wanted}\nLOGS:\n{}",
-            super::evidence()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (controlled(relay, id) == wanted).then_some(()));
+    assert!(
+        reached.is_some(),
+        "{id} controlled is not {wanted}\nLOGS:\n{}",
+        super::evidence()
+    );
 }
 
 /// A session titled `title`, reporting `working`, that writes whatever
@@ -153,15 +151,12 @@ while (-not (Test-Path "$Dir\finish")) {
 /// session has taken what was there before.
 fn hand(relay: &RelayHome, name: &str, text: &[u8]) {
     let pending = relay.work().join(name);
-    let deadline = Instant::now() + TIMEOUT;
-    while pending.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "{name} was never taken\nLOGS:\n{}",
-            super::evidence()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (!pending.exists()).then_some(()));
+    assert!(
+        reached.is_some(),
+        "{name} was never taken\nLOGS:\n{}",
+        super::evidence()
+    );
     let staged = relay.work().join(format!("{name}.new"));
     fs::write(&staged, text).unwrap();
     fs::rename(staged, pending).unwrap();
@@ -226,16 +221,13 @@ pub fn sessions(relay: &RelayHome) -> Vec<String> {
 
 /// Waits until `done` holds of `relay`'s session metadata.
 pub fn sessions_until(relay: &RelayHome, done: impl Fn(&[String]) -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done(&sessions(relay)) {
-        assert!(
-            Instant::now() < deadline,
-            "{:?}\nLOGS:\n{}",
-            sessions(relay),
-            super::evidence()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (done(&sessions(relay))).then_some(()));
+    assert!(
+        reached.is_some(),
+        "{:?}\nLOGS:\n{}",
+        sessions(relay),
+        super::evidence()
+    );
 }
 
 /// The library logs a client of session `id` created in `relay`'s home, by
@@ -268,15 +260,13 @@ pub fn enter(monitor: &mut Terminal, text: &str) {
     monitor.send(text).unwrap();
     lists(monitor, &[&["Running", text]]);
     monitor.send("\x1b[B").unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while !highlighted(monitor, text) {
-        assert!(
-            Instant::now() < deadline,
-            "{text} never highlighted:\n{}",
-            monitor.screen()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (highlighted(monitor, text)).then_some(()));
+    assert!(
+        reached.is_some(),
+        "{text} never highlighted:\n{}",
+        monitor.screen()
+    );
     monitor.send("\r").unwrap();
 }
 
@@ -292,7 +282,7 @@ fn highlighted(monitor: &Terminal, text: &str) -> bool {
 
 /// Waits until `terminal` shows `text`.
 pub fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!(
             "{text:?} never shown:\n{}\nLOGS:\n{}",
             terminal.screen(),
@@ -347,7 +337,7 @@ pub fn local_monitor(relay: &RelayHome) -> Terminal {
     fs::write(home.join("monitor-preferences.toml"), suppressed).unwrap();
     fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
     let mut terminal = run(relay, "c2 m", 28, 110);
-    let opened = terminal.wait_for_screen(TIMEOUT, super::hub::owns_the_console);
+    let opened = terminal.wait_for_screen(super::hub::owns_the_console);
     if let Err(error) = opened {
         panic!("{error}\nLOGS:\n{}", relay.home.logs());
     }

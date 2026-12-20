@@ -252,7 +252,7 @@ impl Hub {
         wait(&mut terminal, &self.home, "OUTER> ");
         enter(&mut terminal, "c2 m; \"OUTER-STATUS=$LASTEXITCODE\"");
         // Keys typed before the monitor owns the console would reach the shell.
-        let opened = terminal.wait_for_screen(TIMEOUT, owns_the_console);
+        let opened = terminal.wait_for_screen(owns_the_console);
         if let Err(error) = opened {
             panic!("{error}\nLOGS:\n{}", self.home.logs());
         }
@@ -365,7 +365,7 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
 /// Waits until the large drawer's strip starts with `said`.
 pub fn strip_says(terminal: &mut Terminal, said: &str) {
     let explained = |screen: &str| strip(screen).is_some_and(|strip| strip.starts_with(said));
-    if terminal.wait_for_screen(TIMEOUT, explained).is_err() {
+    if terminal.wait_for_screen(explained).is_err() {
         panic!(
             "{said:?} never in the strip:\n{}\nLOGS:\n{}",
             terminal.screen(),
@@ -376,7 +376,7 @@ pub fn strip_says(terminal: &mut Terminal, said: &str) {
 
 /// Waits until `text` shows.
 pub fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!(
             "{text:?} never shown:\n{}\nLOGS:\n{}",
             terminal.screen(),
@@ -414,7 +414,7 @@ pub fn in_box(terminal: &mut Terminal, title: &str, wanted: &[&str]) -> Vec<Stri
         }
         all
     };
-    if terminal.wait_for_screen(TIMEOUT, found).is_err() {
+    if terminal.wait_for_screen(found).is_err() {
         panic!(
             "{wanted:?} never in {title:?}:\n{}\nLOGS:\n{}",
             terminal.screen(),

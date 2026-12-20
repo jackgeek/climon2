@@ -357,11 +357,8 @@ fn the_end_of_the_commands_output_while_it_runs_is_no_final_result() {
     let mut controlling = ready_attachment(&session, &[]);
     let (mut early, _) = monitor(&session, &[]);
     let closed = session.directory.path().join("terminal-closed");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !closed.exists() {
-        assert!(Instant::now() < deadline, "the command kept its terminal");
-        thread::sleep(Duration::from_millis(5));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (closed.exists()).then_some(()));
+    assert!(reached.is_some(), "the command kept its terminal");
     // The daemon reads the command's terminal right after it answers this
     // hello, so the Open below is served after it read the end of output.
     let mut late = peer(&session);
