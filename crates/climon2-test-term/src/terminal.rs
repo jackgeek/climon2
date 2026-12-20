@@ -646,21 +646,14 @@ impl Terminal {
         self.wait(|screen| condition(screen.signals.recorded()))
     }
 
-    /// Polls the screen until `condition` holds, asking it again only once
-    /// more output arrived; fails at once on a reader error or the end of
-    /// output, and as hung once [`give_up`] gives up.
+    /// Asks `condition` of the screen now and again each time the reader
+    /// changes it, so even a screen that lasts a moment is seen; fails at
+    /// once on a reader error or the end of output, and as hung once
+    /// [`give_up`] gives up.
     fn wait(&self, condition: impl Fn(&Screen) -> bool) -> io::Result<()> {
-        let screen = &self.screen.0;
-        let mut asked = None;
-        crate::give_up::poll_for(|| {
-            let state = screen.lock().expect("screen lock");
-            if asked == Some(state.total) && state.error.is_none() && !state.eof {
-                return None;
-            }
-            asked = Some(state.total);
-            settled(&state, &condition)
-        })
-        .unwrap_or_else(|| Err(not_met(&screen.lock().expect("screen lock"))))
+        let (screen, changed) = &*self.screen;
+        crate::give_up::notified_for(screen, changed, |state| settled(state, &condition))
+            .unwrap_or_else(|| Err(not_met(&screen.lock().expect("screen lock"))))
     }
 
     /// [`Terminal::wait`] that fails once `timeout` passed.
