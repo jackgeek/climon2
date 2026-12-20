@@ -653,7 +653,7 @@ specifies. The macOS library's install name is its build path; nothing links
 against it.
 
 On Linux the library target links the GCC unwinder (`gcc_eh`) statically, from
-the Linux-only `src/library/linux.rs`, because Rust's standard library would
+the Linux-only `src/library.linux.rs`, because Rust's standard library would
 otherwise need the shared `libgcc_s.so.1`; unwinding never leaves the library.
 The `.so` therefore needs only `libc.so.6` and the dynamic loader, exports only
 the bootstrap, and has no soname, RPATH or RUNPATH, as library embedding

@@ -28,7 +28,6 @@ mod qualify;
 mod quality;
 mod release;
 mod test_tmp;
-mod windows_source;
 
 use mutation_slice::{Selection, Slice};
 
@@ -50,8 +49,8 @@ check --full is the full gate, run before a feature branch merges to main with
 CLIMON2_MUTATION_BASE=origin/main: 5 load rounds, then mutation of whole files changed
 since that merge base.
 --mutate-all mutates every shipped file; --print-mutation-plan prints the selection and exits.
-test runs the Windows source-ownership check, then fmt, clippy and workspace tests,
-including packaged acceptance, plus ShellCheck.
+test runs ShellCheck, then fmt, clippy and workspace tests, including packaged acceptance and
+the platform_files test of where platform code lives.
 Before the workspace tests it checks that xtask's tests compile in a build of xtask alone, and
 runs the monitor terminal interface's build test alone, against its plain binary.
 setup-quality installs the pinned Python quality tools and cargo-llvm-cov.
@@ -292,11 +291,10 @@ fn test() -> io::Result<()> {
     cargo_steps(&[WORKSPACE_TESTS])
 }
 
-/// What `cargo xtask test` checks before its workspace tests: the Windows
-/// source-ownership check, ShellCheck, then [`SOURCE_STEPS`].
+/// What `cargo xtask test` checks before its workspace tests: ShellCheck,
+/// then [`SOURCE_STEPS`].
 fn source_checks() -> io::Result<()> {
     let root = workspace_root();
-    windows_source::check(root)?;
     quality::run(Command::new("shellcheck").arg(root.join("install.sh")))?;
     cargo_steps(&SOURCE_STEPS)
 }
