@@ -228,9 +228,9 @@ crates/climon2-monitor/src/remote/roster.rs real-time 1
 crates/climon2-monitor/src/remote/shown.rs real-time 1
 crates/climon2-monitor/src/remote/watch.rs real-time 5
 crates/climon2-monitor/src/shutdown.rs shipped-real-clock 1
-crates/climon2-monitor/src/supervisor.rs real-time 49
+crates/climon2-monitor/src/supervisor.rs real-time 48
 crates/climon2-monitor/src/supervisor.rs real-time-helper 170
-crates/climon2-monitor/src/supervisor.rs shipped-real-clock 10
+crates/climon2-monitor/src/supervisor.rs shipped-real-clock 1
 crates/climon2-monitor/src/supervisor/queue.rs real-time 1
 crates/climon2-monitor/src/toast.rs real-time 1
 crates/climon2-monitor/src/toast.rs real-time-helper 11
