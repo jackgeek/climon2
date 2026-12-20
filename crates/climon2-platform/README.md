@@ -133,10 +133,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `io::Error` (#787). A name is one
   plain file name. The rules are shared; each platform's body says how a key
   file is opened, what makes it reachable by others and how it is replaced.
-  On Unix (`src/key_storage/unix.rs`) a key file is opened with
+  On Unix (`src/key_storage.unix.rs`) a key file is opened with
   `O_NOFOLLOW`, must be `0600` and owned by the user, is replaced by `rename`
   and made durable by flushing the folder. On Windows
-  (`src/key_storage/windows.rs`, ADR 0013) it is opened as itself with
+  (`src/key_storage.windows.rs`, ADR 0013) it is opened as itself with
   `FILE_FLAG_OPEN_REPARSE_POINT`, must be a plain file, not a reparse point,
   holding exactly the private descriptor, and is replaced by a
   POSIX-semantics rename (`FileRenameInfoEx`) on the handle that created and
@@ -147,7 +147,7 @@ link code uses none of them: its callers do, and pass time and randomness in.
   the file, and the temporary file is removed. A read a holder refuses is
   retried for the same second, for every caller. A holder's refusal is the
   same three codes for both: 5, 32 and 33.
-  Unix never retries. The retry's rules are in `src/key_storage/retry.rs`,
+  Unix never retries. The retry's rules are in `src/key_storage.retry.rs`,
   apart from the Windows calls, so its tests prove the one-second bound on
   every platform on a clock they move. In a test build on Windows,
   `key_storage::hook` stands a thread's retry clock still, so the tests of a
