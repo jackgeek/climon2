@@ -710,6 +710,18 @@ On Linux it also adopts orphaned processes, so parents alone find them. The
 tests write to a file rather than to the mutator's pipe, so a process the
 search missed could not stall the mutator either.
 
+A cancelled gate is killed before the script can do this. GitHub then kills
+the processes it listed, one at a time. A test that keeps forking adds new
+ones while it waits to be killed, and a daemon that clears its environment is
+not on the list at all. Two cancelled gates left about 1,200 such processes
+running for half a day
+([#1748](https://github.com/jackgeek/climon2/issues/1748)). So each gate also
+runs `tools/test-mutation.py sweep target` before it starts and again after
+it ends, cancelled or not. That ends every process whose executable is in the
+workspace's `target` folder, and what those processes started. The
+end-to-end tests' forking helper also makes each child it forks end when its
+test program ends.
+
 The second bounds each job. `quality.yml` gives each a `timeout-minutes`, a
 clear margin over the longest passing run of its gate. GitHub fails a job
 that reaches it, ends the job's processes, and the runner takes the next job.

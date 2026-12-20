@@ -6,10 +6,15 @@
 //! certainty instead of a chance: a test that writes an executable in its
 //! own process while one runs, and then runs that executable, fails at once
 //! with "Text file busy" (exit 126) instead of hanging under load.
+//!
+//! A child ends with the test process that forked it, however that process
+//! ends: killed at a timeout, or with its run cancelled, its children once
+//! outlived it by hours, a thousand at a time (#1748).
 
 use nix::sys::{signal, wait};
 use nix::unistd::{self, ForkResult, Pid};
 use std::collections::VecDeque;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
@@ -85,18 +90,14 @@ impl Forking {
         let thread = {
             let forking = Arc::clone(&forking);
             thread::spawn(move || {
+                let lifeline = Lifeline::new();
                 let mut children = VecDeque::new();
                 while forking.load(Ordering::SeqCst) {
                     if children.len() == Self::LIVE {
                         end(children.pop_front().unwrap());
                     }
-                    // The child only waits for signals, async-signal-safe,
-                    // holding every descriptor it inherited meanwhile, as a
-                    // child does until it execs.
                     match unsafe { unistd::fork() }.unwrap() {
-                        ForkResult::Child => loop {
-                            unistd::pause();
-                        },
+                        ForkResult::Child => lifeline.outlive_not(),
                         ForkResult::Parent { child } => children.push_back(child),
                     }
                     let _ = forked.send(());
@@ -117,6 +118,49 @@ impl Drop for Forking {
         self.forking.store(false, Ordering::SeqCst);
         if let Some(thread) = self.thread.take() {
             thread.join().unwrap().into_iter().for_each(end);
+        }
+    }
+}
+
+/// A pipe whose write end only the test process holds, so its read end
+/// reads its end once that process has ended, however it ended.
+struct Lifeline {
+    read: OwnedFd,
+    write: OwnedFd,
+}
+
+impl Lifeline {
+    /// Neither end is inherited across an exec: a program another test
+    /// thread starts, which may outlive this process, never holds it open.
+    fn new() -> Self {
+        #[cfg(target_os = "linux")]
+        let (read, write) = unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC).unwrap();
+        // macOS has no pipe2: a program started between these calls may hold
+        // an end, and the children then end with it as well.
+        #[cfg(not(target_os = "linux"))]
+        let (read, write) = unistd::pipe().unwrap();
+        #[cfg(not(target_os = "linux"))]
+        for end in [&read, &write] {
+            use nix::fcntl::{FcntlArg, FdFlag, fcntl};
+            fcntl(end, FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).unwrap();
+        }
+        Self { read, write }
+    }
+
+    /// In a forked child: holds every descriptor it inherited, as a child
+    /// does until it execs, until the test process that forked it has
+    /// ended, then exits. Only async-signal-safe calls, as a child of a
+    /// process with other threads may make.
+    fn outlive_not(&self) -> ! {
+        unsafe {
+            libc::close(self.write.as_raw_fd());
+            let mut byte = 0u8;
+            // Nothing writes to it: a read returns at its end, or when a
+            // signal interrupts it.
+            while libc::read(self.read.as_raw_fd(), (&raw mut byte).cast(), 1) < 0
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
+            {}
+            libc::_exit(0)
         }
     }
 }

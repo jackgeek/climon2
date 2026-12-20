@@ -40,6 +40,13 @@ package's unit tests and integration tests is made as two for the same reason: a
 the unit tests, which take a second, need not wait out the integration tests' time.
 Without sources nothing is mutated, so nothing is timed.
 
+With `sweep DIRECTORY...`, kills every process whose executable lies under one of the
+directories, with its descendants, and fails if any outlives the sweep. The quality jobs
+sweep their workspace's `target` before and after each gate, cancelled or not: a run the
+runner kills ends before its own sweep, and the runner's one pass over the processes its
+job started kills only those it lists, so a test process forking as it went once left a
+thousand children, and a daemon that cleared its environment escaped it (#1748).
+
 The mutator runs the unmutated suite itself, with no arguments and unloaded, before its
 workers start. When `CLIMON2_MUTATION_MEASURE` gives a timeout factor, that run does the
 timing: it writes the suite's timeouts to the file `CLIMON2_MUTATION_STAGE_TIMEOUTS`
@@ -586,17 +593,19 @@ def adopt_orphans():
 
 def sweep(directories):
     """Kills every process this one started, and every process whose executable lies under
-    one of `directories`, with their descendants."""
+    one of `directories`, with their descendants, and returns those still there after the
+    last round: none, unless they outlived every round."""
     roots = owned(directories)
     for _ in range(SWEEP_ROUNDS):
         doomed = belonging(processes(), os.getpid(), roots)
         if not doomed:
-            return
+            return set()
         for pid in doomed:
             kill(pid)
         reap()
         time.sleep(SWEEP_PAUSE)
     print(f"Processes {sorted(doomed)} outlived the stage's cleanup.", file=sys.stderr)
+    return doomed
 
 
 def owned(directories):
@@ -863,6 +872,8 @@ def main(arguments):
     adopt_orphans()
     if not arguments:
         return run()
+    if arguments[0] == "sweep":
+        return 1 if sweep(arguments[1:]) else 0
     root, cargo, timeout_factor, output, *sources = arguments
     # Without sources nothing is mutated.
     early = earlier(cargo, [Path(root) / source for source in sources]) if sources else None
