@@ -452,6 +452,50 @@ fn a_named_suite_runs_the_mutated_packages_tests_first() {
     assert_eq!(run.stages(), ["full", "unit", "integration", "full"]);
 }
 
+/// #1623: where `CLIMON2_MUTATION_RUNS` gives the mutated file runs of its own, its mutant
+/// runs those alone: no earlier stage and no other run of the suite, named or not. A
+/// mutant of a file it does not name keeps today's stages.
+#[test]
+fn a_mutant_of_a_suffixed_file_runs_the_platform_package_tests_and_no_other() {
+    const PLATFORM_FILE: &str = "crates/climon2-platform/src/host_name.linux.rs";
+    let runs = format!(r#"{{"{PLATFORM_FILE}":[["-p","climon2-platform"]]}}"#);
+    let platform_workspace = |fixture: &Fixture| {
+        let workspace = fixture.root().join(OVERLAY);
+        let package = workspace.join("crates/climon2-platform");
+        fs::create_dir_all(package.join("src")).unwrap();
+        fs::create_dir_all(package.join("tests")).unwrap();
+        fs::write(package.join("Cargo.toml"), "").unwrap();
+        fs::write(workspace.join(PLATFORM_FILE), "").unwrap();
+        fs::write(package.join("tests/host_name_linux.rs"), "").unwrap();
+        workspace
+    };
+    let only = ["full test -p climon2-platform --locked --target-dir target/mutation-tests"];
+    for suite in [
+        None,
+        Some(r#"[["-p","first"],["-p","climon2-platform","--lib"]]"#),
+    ] {
+        let mut fixture = Fixture::new().with("CLIMON2_MUTATION_RUNS", &runs);
+        if let Some(suite) = suite {
+            fixture = fixture.with("CLIMON2_MUTATION_SUITE", suite);
+        }
+        let run = fixture.run(&platform_workspace(&fixture));
+        assert!(run.status.success(), "{}", run.output);
+        assert_eq!(run.calls, only, "suite {suite:?}");
+    }
+
+    let fixture = Fixture::new()
+        .with("CLIMON2_MUTATION_RUNS", &runs)
+        .with("MUTATION_RUNNER_FAILURE", "full");
+    let run = fixture.run(&platform_workspace(&fixture));
+    assert_eq!(run.status.code(), Some(1), "{}", run.output);
+    assert_eq!(run.calls, only);
+
+    let fixture = Fixture::new().with("CLIMON2_MUTATION_RUNS", &runs);
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(run.stages(), ["unit", "integration", "full"]);
+}
+
 /// `CLIMON2_MUTATION_TIMINGS` names a file that gets a line for each stage's build and one for
 /// its tests, with the worker, the mutated source, the stage and its exit status.
 #[test]

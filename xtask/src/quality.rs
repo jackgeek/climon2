@@ -1264,6 +1264,19 @@ fn timed<'a>(mutation: &'a mut Command, scope: Scope, stage_timeouts: &Path) -> 
     mutation
 }
 
+/// Tells the mutator `mutation`, whose workers read it, the test runs chosen for the
+/// mutants of each of `paths` that has its own (`crate::mutant_runs`); the others keep the
+/// suite.
+fn chosen_runs<'a, 'p>(
+    mutation: &'a mut Command,
+    paths: impl IntoIterator<Item = &'p Path>,
+) -> &'a mut Command {
+    match crate::mutant_runs::told_here(paths) {
+        Some(runs) => mutation.env("CLIMON2_MUTATION_RUNS", runs),
+        None => mutation.env_remove("CLIMON2_MUTATION_RUNS"),
+    }
+}
+
 /// One mutator run for every target, so the full-workspace baseline runs once.
 /// Its workers apply `stage_timeouts`, measured for at least every target.
 fn mutate(
@@ -1275,6 +1288,11 @@ fn mutate(
 ) -> io::Result<()> {
     clear_mutation_history(root)?;
     let mut mutation = mutation_command(root)?;
+    let paths = run_plan
+        .targets
+        .iter()
+        .map(|planned| planned.target.path.as_path());
+    chosen_runs(&mut mutation, paths);
     suite_environment(timed(&mut mutation, scope, stage_timeouts), workers).args([
         "--use-existing-coverage",
         "--mutate-all",
@@ -3026,6 +3044,28 @@ No selected line holds a mutation site; nothing to mutate.
                 "{scope:?}"
             );
         }
+    }
+
+    /// #1623: the mutator's workers are told the runs chosen for the files that have
+    /// them, and nothing, not even an inherited value, where no file has.
+    #[test]
+    fn the_mutator_tells_its_workers_the_runs_chosen_by_file() {
+        let value = |paths: &[&str]| {
+            let mut mutation = Command::new("mutator");
+            chosen_runs(&mut mutation, paths.iter().map(Path::new));
+            let found = mutation
+                .get_envs()
+                .find(|(key, _)| *key == "CLIMON2_MUTATION_RUNS");
+            found.map(|(_, value)| value.map(OsStr::to_owned))
+        };
+        assert_eq!(
+            value(&["crates/climon2-platform/src/host_name.unix.rs"]),
+            Some(Some(
+                r#"{"crates/climon2-platform/src/host_name.unix.rs":[["-p","climon2-platform"]]}"#
+                    .into()
+            ))
+        );
+        assert_eq!(value(&["crates/climon2-cli/src/main.rs"]), Some(None));
     }
 
     /// Gate speed-up (2026-12-02): the gate's own runs of the suite and its workers' start

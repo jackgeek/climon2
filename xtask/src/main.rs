@@ -19,6 +19,7 @@ mod fixtures;
 #[cfg(unix)]
 mod library;
 mod measure;
+mod mutant_runs;
 mod mutation_plan;
 mod mutation_slice;
 // Only the Windows dist reads PE files; the reader's tests run everywhere.

@@ -120,6 +120,26 @@ taken before coverage, so mutants on lines no test runs are not tried.
 `cargo xtask check --print-mutation-plan` prints the same choice locally,
 with a [`CLIMON2_MUTATION_BASE`](development.md#the-quality-gate) set.
 
+**Which tests judge a mutant.** `xtask` chooses a mutant's test runs by its
+file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
+
+- A mutant of a [platform file](../../GLOSSARY.md), one named with a
+  `.unix.rs`, `.linux.rs`, `.macos.rs` or `.windows.rs` suffix, runs the
+  `climon2-platform` package's tests and nothing else, on every system: no
+  earlier stage and no other run of the suite.
+- A mutant of a launcher or installer file listed in
+  `xtask/src/native-sources.txt`, on macOS or Windows, runs that package's own
+  tests and that system's [smoke test](../../GLOSSARY.md). This starts at each
+  system's switch, when its smoke test exists. Until then the file keeps the
+  suite.
+- A mutant of any other file runs the suite, as before: the whole workspace on
+  Linux and macOS, and the runs listed as `WINDOWS_SUITE` on Windows.
+
+While platform code moves into platform files, a file still listed in
+`xtask/src/native-sources.txt` without a suffix keeps the suite. The gate
+passes the chosen runs to `tools/test-mutation.py` in
+`CLIMON2_MUTATION_RUNS`. The rule lives in `xtask/src/mutant_runs.rs`.
+
 **One run, so one baseline.** A gate starts the mutator once for every file.
 Each run first passes the whole unchanged workspace once (the baseline), which
 takes minutes, so one run per file would repeat it. But the mutator takes only
