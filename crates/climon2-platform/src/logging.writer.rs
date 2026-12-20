@@ -147,16 +147,8 @@ mod tests {
         assert!(may_run(&folder.path().join("missing.log")));
     }
 
-    /// Neither is a process that cannot be looked up. Unix only: no process
-    /// has the pid 0 on Windows, and asking about it there is no error.
-    #[cfg(unix)]
-    #[test]
-    fn a_process_that_cannot_be_looked_up_may_run() {
-        let folder = tempfile::tempdir().unwrap();
-        let log = folder.path().join("one.log");
-        std::fs::write(&log, format!("pid=0{}\n", Writer::this())).unwrap();
-        assert!(may_run(&log));
-    }
+    // Neither is a process that cannot be looked up: on Unix alone, so its
+    // test is in `logging.unix.rs`.
 
     /// Only the first line names the writer, and only its start is read.
     #[test]

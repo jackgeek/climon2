@@ -1,3 +1,22 @@
+//! Logs (#25): each process's general log, each session's role logs, the
+//! client library's instance logs, their pruning, and the capture of the
+//! daemon's standard error into its log.
+//!
+//! What a log is called, where it goes, what its header says and when it is
+//! pruned is the same on every platform. Which process writes a log, and
+//! whether it still runs, is in `logging.writer.rs`.
+//!
+//! [`LogFile::capture_stderr`] works the same way on each platform: the
+//! process's standard error becomes the write end of a pipe, and a thread
+//! copies what the pipe reads into the log. Ending the capture puts back the
+//! standard error the process had, closes the pipe and waits for the thread
+//! to copy the rest. On Unix (`logging.unix.rs`) descriptor 2 is the pipe
+//! while captured, so a child started meanwhile inherits it, and a failure
+//! to end the capture is written to the restored standard error. On Windows
+//! (`logging.windows.rs`) the process's standard error handle is the pipe,
+//! which Rust looks up on every write; the daemon starts there with no
+//! standard handles, so a failure to end the capture has nowhere to be told
+//! and is dropped.
 use climon2_core::{
     SessionId, Timestamp,
     diagnostics::{CappedWriter, subscriber},
@@ -10,19 +29,10 @@ use std::{
 };
 use time::{OffsetDateTime, macros::format_description};
 
-pub use native::StderrCapture;
 use writer::Writer;
 
+#[path = "logging.writer.rs"]
 mod writer;
-
-#[cfg(unix)]
-mod unix;
-#[cfg(unix)]
-use unix as native;
-
-#[cfg(windows)]
-#[path = "logging/windows.rs"]
-mod native;
 
 const RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// The most general logs one process opens in one role within one second:
@@ -51,6 +61,11 @@ impl Role {
     fn process_log_name(self, at: SystemTime, pid: u32) -> io::Result<String> {
         process_log_name(self.name(), at, pid)
     }
+}
+
+/// The time a log is named or dated by, from the clock seam.
+fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + crate::clock::wall()
 }
 
 fn process_log_name(name: &str, at: SystemTime, pid: u32) -> io::Result<String> {
@@ -107,7 +122,7 @@ pub fn library_log_name(at: SystemTime, pid: u32) -> io::Result<String> {
 fn session_log_name(role: Role) -> io::Result<String> {
     match role {
         Role::Client | Role::Monitor | Role::Relay => {
-            role.process_log_name(SystemTime::now(), std::process::id())
+            role.process_log_name(now(), std::process::id())
         }
         Role::Cli | Role::Daemon => Ok(format!("{}.log", role.name())),
     }
@@ -156,7 +171,7 @@ fn instance_log(home: &Path, id: &SessionId, instance: &str) -> io::Result<PathB
     crate::private::private_directory(&logs)?;
     let directory = logs.join(id.as_str());
     crate::private::private_directory(&directory)?;
-    let name = instance_log_name(SystemTime::now(), std::process::id(), instance)?;
+    let name = instance_log_name(now(), std::process::id(), instance)?;
     Ok(directory.join(name))
 }
 
@@ -199,7 +214,7 @@ impl LogFile {
     }
 
     fn general_as(home: &Path, role: Role) -> io::Result<Self> {
-        Self::general_named(home, role, SystemTime::now(), std::process::id())
+        Self::general_named(home, role, now(), std::process::id())
     }
 
     /// The general log of process `pid` in `role`, opened at `at`. A
@@ -260,6 +275,21 @@ impl LogFile {
     pub fn dispatch(&self, filter: Option<&str>) -> io::Result<tracing::Dispatch> {
         subscriber(self.writer(), filter)
     }
+
+    /// Sends this process's standard error, panic messages included, to
+    /// this log until the capture is dropped: through a pipe whose reader
+    /// thread copies into the log, as the module's documentation says.
+    pub fn capture_stderr(&self) -> io::Result<StderrCapture> {
+        os::capture_stderr(self.writer()).map(|held| StderrCapture { _held: held })
+    }
+}
+
+/// While it lives, standard error goes to the log; dropping it restores the
+/// standard error the process had and waits until everything written is
+/// copied.
+pub struct StderrCapture {
+    /// Ends the capture when dropped.
+    _held: os::StderrCapture,
 }
 
 fn old(path: &Path, now: SystemTime) -> io::Result<bool> {
@@ -396,6 +426,17 @@ pub fn prune(home: &Path, now: SystemTime) {
         tracing::warn!(errno = error.raw_os_error(), "log pruning failed");
     }
 }
+
+#[cfg(unix)]
+#[path = "logging.unix.rs"]
+mod unix;
+#[cfg(unix)]
+use unix as os;
+#[cfg(windows)]
+#[path = "logging.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;
 
 #[cfg(test)]
 mod tests {
