@@ -315,6 +315,13 @@ fn owned_terminal_fixture() {
                 assert_eq!(result.unwrap_err().to_string(), "c2 exec needs a terminal");
             }
         }
+        "standard" => {
+            use std::io::Write;
+            // Stdin is a 40 by 100 terminal and stdout another.
+            let size = terminal::size(&terminal::input().unwrap()).unwrap();
+            assert_eq!((size.cols, size.rows), (100, 40));
+            terminal::output().unwrap().write_all(b"OUTPUT").unwrap();
+        }
         "last-frame" => {
             use std::io::Write;
             let terminal = terminal::Bridged::new(terminal::input().unwrap()).unwrap();
@@ -358,6 +365,41 @@ fn issue20_tty_requires_both_stdin_and_stdout_but_not_stderr() {
             .stderr(Stdio::null());
         wait_fixture(command.spawn().unwrap());
     }
+}
+
+/// `input` is stdin's terminal and `output` stdout's, when they are two
+/// terminals.
+#[test]
+fn input_is_stdins_terminal_and_output_stdouts() {
+    use std::io::Read;
+    let (_input_master, input) = pty();
+    let (mut output_master, output) = pty();
+    let size = libc::winsize {
+        ws_row: 40,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    assert_eq!(
+        unsafe { libc::ioctl(input.as_raw_fd(), libc::TIOCSWINSZ, &size) },
+        0
+    );
+    let mut command = terminal_fixture("standard");
+    command
+        .stdin(Stdio::from(input))
+        .stdout(Stdio::from(output))
+        .stderr(Stdio::null());
+    let child = command.spawn().unwrap();
+    drop(command);
+    // The fixture's harness writes its own lines after the output.
+    let mut read = Vec::new();
+    while !read.windows(6).any(|window| window == b"OUTPUT") {
+        let mut chunk = [0u8; 64];
+        let count = output_master.read(&mut chunk).unwrap();
+        assert_ne!(count, 0, "{read:?}");
+        read.extend_from_slice(&chunk[..count]);
+    }
+    wait_fixture(child);
 }
 
 /// #139: a hang-up opening the prompt's terminal, or showing its text on a

@@ -45,3 +45,12 @@ fn a_screen_output_writes_all_it_is_given() {
         frame.len()
     );
 }
+
+/// A bridge flushes what it has written, which on every platform is
+/// nothing to do: output goes to stdout as it is written.
+#[test]
+fn a_bridge_flushes() {
+    let input = tempfile::tempfile().unwrap();
+    let mut bridged = terminal::Bridged::new(input).unwrap();
+    bridged.flush().unwrap();
+}

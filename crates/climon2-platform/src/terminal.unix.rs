@@ -246,10 +246,7 @@ impl Drop for Nonblocking {
 }
 
 fn save_flags(fd: BorrowedFd<'_>) -> io::Result<(OwnedFd, i32)> {
-    let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
-    if flags < 0 {
-        return Err(io::Error::last_os_error());
-    }
+    let flags = crate::syscall::checked(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) })?;
     Ok((fd.try_clone_to_owned()?, flags))
 }
 
@@ -593,6 +590,17 @@ pub(super) mod tests {
             assert_eq!(opened, 0, "{}", io::Error::last_os_error());
             (File::from_raw_fd(master), File::from_raw_fd(slave))
         }
+    }
+
+    /// EXT-03: a terminal read that fails because the terminal is lost
+    /// reads 0 bytes, as end of file does: a pseudoterminal's master read
+    /// fails with EIO on Linux once its slave is closed.
+    #[test]
+    fn a_lost_terminal_reads_nothing() {
+        let (mut master, slave) = pty();
+        drop(slave);
+        let mut bytes = [0u8; 8];
+        assert_eq!(super::read_terminal(&mut master, &mut bytes).unwrap(), 0);
     }
 
     /// EXT-03 (Monitor layer): a terminal read failing with EIO, as Linux
