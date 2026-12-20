@@ -49,6 +49,7 @@ crates/climon2-cli/tests/relay_windows.rs real-time-helper 12
 crates/climon2-cli/tests/remote_windows.rs real-time 1
 crates/climon2-cli/tests/remote_windows.rs real-time-helper 7
 crates/climon2-cli/tests/revisions_windows.rs real-time-helper 3
+crates/climon2-cli/tests/scenarios_windows_relays.rs real-time-helper 4
 crates/climon2-cli/tests/security_windows.rs real-time 1
 crates/climon2-cli/tests/security_windows.rs real-time-helper 8
 crates/climon2-cli/tests/sessions_windows.rs real-time 7
@@ -140,7 +141,6 @@ crates/climon2-e2e/tests/streams.rs real-time 5
 crates/climon2-e2e/tests/streams.rs real-time-helper 4
 crates/climon2-e2e/tests/support/mod.rs real-time 3
 crates/climon2-e2e/tests/support/remote.rs real-time 3
-crates/climon2-e2e/tests/upgrade.rs real-time 1
 crates/climon2-embed/src/stall.rs real-time 3
 crates/climon2-embed/tests/local.rs real-time 7
 crates/climon2-embed/tests/local.rs real-time-helper 5
@@ -161,9 +161,6 @@ crates/climon2-fixtures/tests/leaks.rs real-time 3
 crates/climon2-fixtures/tests/leaks.rs real-time-helper 5
 crates/climon2-install/src/swap.rs shipped-real-clock 2
 crates/climon2-install/tests/lock.rs real-time 1
-crates/climon2-launcher/src/handoff/windows.rs shipped-real-clock 4
-crates/climon2-launcher/tests/windows.rs real-time 24
-crates/climon2-launcher/tests/windows.rs real-time-helper 16
 crates/climon2-link-peers/src/capture/hub.rs real-time 7
 crates/climon2-link-peers/src/capture/hub.rs real-time-helper 2
 crates/climon2-link-peers/src/hostile.rs real-time 10
