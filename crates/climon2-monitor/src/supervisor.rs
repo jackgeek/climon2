@@ -6084,17 +6084,10 @@ mod tests {
                 counted.fetch_add(1, Ordering::SeqCst);
                 Ok(FAKE_LIBRARY)
             });
-            let directory = tempfile::tempdir().unwrap();
-            let limits = climon2_core::config::Limits::default().library();
-            let first = Identifiers::default();
-            let lanes = (8, 20_000);
-            let mut context = context(directory.path(), lanes, load, (limits, NEVER), first);
-            context.admission.release_bytes = 1 << 20;
-            context.admission.total_bytes = total;
-            context.admission.admission_ms = 60_000;
-            let clock = Still::new();
-            context.clock = clock.clone();
-            let mut state = super::State::new(context, unshared());
+            let (mut state, clock, _home) = on_still(load, |admission| {
+                admission.release_bytes = 1 << 20;
+                admission.total_bytes = total;
+            });
             let subject = metadata(&session(53, 1), "2026-11-16T10:00:00.000Z");
             let version = subject.version().unwrap().clone();
             state.command(Command::Start(Box::new(subject)));
@@ -6117,6 +6110,40 @@ mod tests {
             assert_eq!(again, until + interval, "not reconsidered");
             assert_eq!(loads.load(Ordering::SeqCst), usize::from(loaded));
         }
+    }
+
+    /// LIM-04 and the admission rate limit (#120, #1725): a session whose
+    /// instance waits for admission where it would run is resource-blocked
+    /// until one `retry.admission_ms` from then, on the supervisor's clock.
+    #[test]
+    fn a_session_awaiting_admission_waits_one_interval_on_the_supervisor_clock() {
+        let (mut state, clock, _home) = on_still(fake_library(), |_| {});
+        clock.advance(Duration::from_secs(5));
+        let subject = metadata(&session(54, 1), "2026-11-16T10:00:00.000Z");
+        state.await_admission(subject, "short".into());
+        let entry = state.queue.entries().next().expect("a waiting session");
+        let until = crate::Clock::now(&*clock) + Duration::from_secs(60);
+        assert_eq!(entry.blocked, Some(("short".into(), until)));
+    }
+
+    /// A supervisor state a test drives itself, on no thread, scheduling by
+    /// a clock that stands still until the test moves it, with an admission
+    /// interval of a minute, its admission changed by `adjust`; and its
+    /// climon2 home.
+    fn on_still(
+        load: Load,
+        adjust: impl FnOnce(&mut Admission),
+    ) -> (super::State, Arc<Still>, tempfile::TempDir) {
+        let directory = tempfile::tempdir().unwrap();
+        let limits = climon2_core::config::Limits::default().library();
+        let first = Identifiers::default();
+        let lanes = (8, 20_000);
+        let mut context = context(directory.path(), lanes, load, (limits, NEVER), first);
+        context.admission.admission_ms = 60_000;
+        adjust(&mut context.admission);
+        let clock = Still::new();
+        context.clock = clock.clone();
+        (super::State::new(context, unshared()), clock, directory)
     }
 
     /// The supervisor's clock in a test: it stands still, at whatever
