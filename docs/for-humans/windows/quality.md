@@ -57,10 +57,9 @@ matter most:
   `crates/climon2-platform/src/daemon/windows.rs`, which starts the session
   daemon; `crates/climon2-platform/src/pty/windows.rs`, which hosts the
   session's command in the bundled ConPTY and its session job;
-  `crates/climon2-platform/src/peer/windows.rs`,
-  `crates/climon2-platform/src/terminal/windows.rs` and
+  `crates/climon2-platform/src/peer/windows.rs` and
   `crates/climon2-platform/src/logging/windows.rs`, the daemon's
-  connections, signals and captured stderr; and
+  connections and captured stderr; and
   `crates/climon2-daemon/src/pty/windows.rs`, the daemon's side of its
   pseudoconsole ([#317](https://github.com/jackgeek/climon2/issues/317));
   `crates/climon2-platform/src/library/windows.rs`,
@@ -74,8 +73,7 @@ matter most:
   ([#322](https://github.com/jackgeek/climon2/issues/322));
   `crates/climon2-platform/src/handoff/windows.rs`, the CLI's spawn-and-wait
   hand-off to the client ([#321](https://github.com/jackgeek/climon2/issues/321),
-  which also gave `terminal/windows.rs` the client's console and
-  `waiting/windows.rs` its waits on events);
+  which also gave `waiting/windows.rs` its waits on events);
   `crates/climon2-launcher/src/handoff/windows.rs`, the launcher's
   hand-off; `crates/climon2-install/src/windows.rs` and
   `crates/climon2-install/src/user_path/windows.rs`, the installer and its

@@ -1,7 +1,9 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+#![cfg(unix)]
 
 #[path = "../../climon2-test-term/src/fixture.rs"]
 mod fixture;
+#[path = "../../climon2-test-term/src/give_up.rs"]
+mod give_up;
 
 use climon2_platform::terminal;
 use std::{
@@ -9,7 +11,6 @@ use std::{
     os::fd::{AsRawFd, FromRawFd},
     process::{Child, Command, Stdio},
     sync::Mutex,
-    time::{Duration, Instant},
 };
 
 static RAW_TEST: Mutex<()> = Mutex::new(());
@@ -113,6 +114,20 @@ fn issue20_signals_coalesce_resize_and_report_exit_signal() {
     assert_eq!(signals.termination_signal(), Some(15));
     // Unix terminals have no Ctrl+Break (#326): no signal is one.
     assert!(!signals.take_break());
+}
+
+/// The signals that stop a client are HUP, INT and TERM, and a client's
+/// signals hear each of them as its termination.
+#[test]
+fn a_client_hears_each_stopping_signal_as_its_termination() {
+    // A prompt's signals would hear these signals too.
+    let _lock = RAW_TEST.lock().unwrap();
+    assert_eq!(terminal::STOPPING_SIGNALS, [1, 2, 15]);
+    let signals = terminal::Signals::client().unwrap();
+    for &signal in terminal::STOPPING_SIGNALS {
+        assert_eq!(unsafe { libc::raise(signal as libc::c_int) }, 0);
+        assert_eq!(signals.termination_signal(), Some(signal));
+    }
 }
 
 /// Reads `master` until what it has read ends with `text`.
@@ -269,19 +284,8 @@ fn terminal_fixture(mode: &str) -> Command {
 }
 
 fn wait_fixture(mut child: Child) {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "terminal fixture status: {status}");
-            return;
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("terminal fixture exceeded deadline");
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let status = give_up::wait_for("the terminal fixture to exit", || child.try_wait().unwrap());
+    assert!(status.success(), "terminal fixture status: {status}");
 }
 
 #[test]

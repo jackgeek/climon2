@@ -63,9 +63,6 @@ crates/climon2-platform/src/pty/windows.rs 49
 crates/climon2-platform/src/runtime.rs 20
 crates/climon2-platform/src/runtime/linux.rs 3
 crates/climon2-platform/src/runtime/windows.rs 13
-crates/climon2-platform/src/terminal.rs 63
-crates/climon2-platform/src/terminal/macos.rs 4
-crates/climon2-platform/src/terminal/windows.rs 44
 crates/climon2-platform/src/waiting.rs 21
 crates/climon2-platform/src/waiting/windows.rs 29
 crates/climon2-platform/tests/chosen_runtime.rs 1
@@ -83,7 +80,6 @@ crates/climon2-platform/tests/pty.rs 1
 crates/climon2-platform/tests/runtime.rs 1
 crates/climon2-platform/tests/seam_handover.rs 1
 crates/climon2-platform/tests/seam_link_socket.rs 3
-crates/climon2-platform/tests/terminal.rs 1
 crates/climon2-platform/tests/waiting.rs 1
 crates/climon2-relay/src/discover.rs 1
 crates/climon2-relay/src/lib.rs 2
