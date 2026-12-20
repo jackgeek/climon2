@@ -36,8 +36,6 @@ crates/climon2-platform/src/logging.rs 4
 crates/climon2-platform/src/logging/unix.rs 9
 crates/climon2-platform/src/logging/windows.rs 5
 crates/climon2-platform/src/logging/writer.rs 1
-crates/climon2-platform/src/native_path.rs 6
-crates/climon2-platform/src/native_path/windows.rs 2
 crates/climon2-platform/src/notifier.rs 7
 crates/climon2-platform/src/notifier/linux.rs 13
 crates/climon2-platform/src/notifier/macos.rs 13

@@ -144,6 +144,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "native_path_windows",
         "--test",
+        "seam_native_path",
+        "--test",
         "terminal_windows",
         "--test",
         "handoff_windows",
@@ -3723,10 +3725,6 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/connection/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/native_path/windows.rs",
                 cfg!(windows),
             ),
             (

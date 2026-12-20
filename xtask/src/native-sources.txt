@@ -33,7 +33,6 @@ windows crates/climon2-platform/src/command/windows.rs
 windows crates/climon2-daemon/src/pty/windows.rs
 windows crates/climon2-platform/src/notifier/windows.rs
 windows crates/climon2-platform/src/connection/windows.rs
-windows crates/climon2-platform/src/native_path/windows.rs
 windows crates/climon2-platform/src/handoff/windows.rs
 windows crates/climon2-platform/src/handover/windows.rs
 windows crates/climon2-install/src/windows.rs
