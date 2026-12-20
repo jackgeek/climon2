@@ -127,6 +127,13 @@ pub enum Kind {
     Tool,
 }
 
+/// The one exception to rule 1: test code that models the timing of a
+/// real host, which the harness reproduces and no test waits on. VS Code's
+/// integrated terminal waits 250 ms as it closes a tab before it closes the
+/// pseudoconsole (docs/for-humans/windows/qualification.md, "Host
+/// models"). Its pauses are neither faults nor helpers that use real time.
+pub const HOST_TIMINGS: [&str; 1] = ["crates/climon2-test-term/src/windows/host_timing.rs"];
+
 /// A source file by its path in the repository, `/` between its parts.
 pub struct Source<'a> {
     pub path: &'a str,
@@ -153,6 +160,11 @@ impl Source<'_> {
             "crates" => parts.next().unwrap_or_default(),
             _ => top,
         }
+    }
+
+    /// Whether the file models a real host's own timing ([`HOST_TIMINGS`]).
+    pub fn models_host(&self) -> bool {
+        HOST_TIMINGS.contains(&self.path)
     }
 
     /// Whether the file is give-up code: a `give_up.rs` among test code.
@@ -185,7 +197,9 @@ pub fn violations(tree: &[Source]) -> Vec<Violation> {
 /// Each fault in one file, in order.
 fn file_violations(source: &Source, file: &syn::File, helpers: &Helpers) -> Vec<Violation> {
     let mut found = Vec::new();
-    if source.gives_up() {
+    if source.models_host() {
+        // Its pauses are the host's own, the one exception to rule 1.
+    } else if source.gives_up() {
         let mut walker = GiveUp {
             consts: &Consts::of(file),
             file: source.path,

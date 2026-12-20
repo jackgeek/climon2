@@ -9,6 +9,7 @@
 mod apps;
 mod conpty;
 mod host;
+mod host_timing;
 mod isolation;
 mod job;
 mod keys;
