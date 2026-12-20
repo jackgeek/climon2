@@ -821,23 +821,20 @@ fn frame_ended(output: &[u8]) -> bool {
 /// was read. A host read can split a frame, so the screen alone may show one
 /// half painted. `what` names the condition for a failure.
 fn whole_frame_shows(terminal: &Terminal, what: &str, condition: impl Fn(&str) -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    let mut screen = String::new();
+    let shown = give_up::poll_for(|| {
         let before = terminal.received_total();
         let ended = frame_ended(&terminal.received_tail(256));
-        let screen = terminal.screen();
+        screen = terminal.screen();
         // A condition may read the terminal too: nothing may arrive until
         // it has.
         let shown = ended && condition(&screen);
-        if shown && terminal.received_total() == before {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{what} never shown in a whole frame:\n{screen}"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+        (shown && terminal.received_total() == before).then_some(())
+    });
+    assert!(
+        shown.is_some(),
+        "{what} never shown in a whole frame:\n{screen}"
+    );
 }
 
 /// What `find` finds on a screen that shows only whole frames, as
@@ -965,11 +962,9 @@ fn state(pid: i32) -> String {
 /// Stops `pid`, and returns once it no longer runs.
 fn stop(pid: i32) {
     kill(Pid::from_raw(pid), Signal::SIGSTOP).unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while !state(pid).starts_with('T') {
-        assert!(Instant::now() < deadline, "{pid} never stopped");
-        thread::sleep(Duration::from_millis(5));
-    }
+    give_up::wait_for(&format!("{pid} to stop"), || {
+        state(pid).starts_with('T').then_some(())
+    });
 }
 
 /// Has `monitor` read `bytes` in one read of their own: they all reach its
@@ -1658,11 +1653,7 @@ fn finish_sessions(package: &Package, finish: &str) {
                 .count()
         })
     };
-    let deadline = Instant::now() + TIMEOUT;
-    while metadata() > 0 {
-        assert!(Instant::now() < deadline, "sessions never ended");
-        thread::sleep(Duration::from_millis(20));
-    }
+    give_up::wait_for("every session to end", || (metadata() == 0).then_some(()));
 }
 
 /// Every `logs/<id>/library-*.log` the monitor's library instances created.
@@ -2285,12 +2276,10 @@ fn serve_heard(
     }
 }
 
-/// Waits until `path` exists, for at most [`TIMEOUT`].
+/// Waits until `path` exists, or until the wait is given up: a caller then
+/// goes on without it.
 fn await_file(path: &Path) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !path.exists() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
+    let _ = give_up::poll_for(|| path.exists().then_some(()));
 }
 
 /// Daemon wire revision 1 frame types, from the daemon wire reference.
@@ -3450,14 +3439,12 @@ fn top_row_is(terminal: &mut Terminal, expected: &str) {
 /// Waits until the host shows its cursor at `row` and `column`: a frame's
 /// cursor follows its cells, and a host read can split them.
 fn cursor_at(terminal: &Terminal, row: usize, column: usize) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    let at = || {
         let cursor = terminal.cursor();
-        if (cursor.row, cursor.column, cursor.visible) == (row, column, true) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "cursor {cursor:?}");
-        thread::sleep(Duration::from_millis(10));
+        (cursor.row, cursor.column, cursor.visible) == (row, column, true)
+    };
+    if give_up::poll_for(|| at().then_some(())).is_none() {
+        panic!("cursor {:?}", terminal.cursor());
     }
 }
 
@@ -3482,24 +3469,19 @@ fn settled_sizes(package: &Package, title: &str) -> Vec<String> {
     let probed = home.join(format!("{title}.probed"));
     let _ = fs::remove_file(&probed);
     fs::write(home.join(format!("{title}.probe")), b"").unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while !probed.exists() {
-        assert!(Instant::now() < deadline, "{title} never read its size");
-        thread::sleep(Duration::from_millis(20));
-    }
+    give_up::wait_for(&format!("{title} to read its size"), || {
+        probed.exists().then_some(())
+    });
     sizes(package, title)
 }
 
 /// Waits until session `title` has had exactly the sizes `expected`.
 fn sized_to(package: &Package, title: &str, expected: &[&str]) {
-    let deadline = Instant::now() + TIMEOUT;
-    while sizes(package, title) != expected {
-        assert!(
-            Instant::now() < deadline,
+    if give_up::poll_for(|| (sizes(package, title) == expected).then_some(())).is_none() {
+        panic!(
             "{title} sizes {:?}, not {expected:?}",
             sizes(package, title)
         );
-        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -3946,19 +3928,13 @@ fn recording(title: &str, echo: &str) -> String {
 /// Waits until the [`recorder`] session has received exactly `expected`.
 fn received(package: &Package, expected: &[u8]) {
     let path = package.isolation.home().join("got");
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        let got = fs::read(&path).unwrap_or_default();
-        if got == expected {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
+    let got = || fs::read(&path).unwrap_or_default();
+    if give_up::poll_for(|| (got() == expected).then_some(())).is_none() {
+        panic!(
             "the session received {:?}, not {:?}",
-            got.escape_ascii().to_string(),
+            got().escape_ascii().to_string(),
             expected.escape_ascii().to_string()
         );
-        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -4500,19 +4476,13 @@ fn say(package: &Package, title: &str) {
 /// `expected`.
 fn received_by(package: &Package, title: &str, expected: &[u8]) {
     let path = package.isolation.home().join(format!("{title}.got"));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        let got = fs::read(&path).unwrap_or_default();
-        if got == expected {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
+    let got = || fs::read(&path).unwrap_or_default();
+    if give_up::poll_for(|| (got() == expected).then_some(())).is_none() {
+        panic!(
             "{title} received {:?}, not {:?}",
-            got.escape_ascii().to_string(),
+            got().escape_ascii().to_string(),
             expected.escape_ascii().to_string()
         );
-        thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -4555,17 +4525,9 @@ fn first_row_starts(terminal: &Terminal, text: &str) {
 /// The `c2 list` state of the session whose arguments contain `text`, once
 /// it is `expected`.
 fn listed_as(package: &Package, text: &str, expected: &Value) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        let state = listed(package, text)["state"].clone();
-        if state == *expected {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{text} is {state}, not {expected}"
-        );
-        thread::sleep(Duration::from_millis(50));
+    let state = || listed(package, text)["state"].clone();
+    if give_up::poll_for(|| (state() == *expected).then_some(())).is_none() {
+        panic!("{text} is {}, not {expected}", state());
     }
 }
 

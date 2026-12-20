@@ -650,7 +650,7 @@ pub fn scripted(package: &Package, launcher: &str, args: &[&str]) -> Output {
 }
 
 /// Like [`scripted`], with stdout going to `stdout`. A CLI still running at
-/// the deadline is killed and reaped, and the test fails.
+/// the give-up is killed and reaped, and the test fails.
 #[allow(dead_code)]
 pub fn scripted_to(package: &Package, launcher: &str, args: &[&str], stdout: Stdio) -> Output {
     scripted_with(package, launcher, args, stdout, &[])
@@ -678,14 +678,10 @@ pub fn scripted_with(
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while cli.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            cli.kill().unwrap();
-            cli.wait().unwrap();
-            panic!("{launcher} {args:?} was still running after {TIMEOUT:?}");
-        }
-        thread::sleep(Duration::from_millis(10));
+    if climon2_test_term::give_up::poll_for(|| cli.try_wait().unwrap()).is_none() {
+        cli.kill().unwrap();
+        cli.wait().unwrap();
+        panic!("{launcher} {args:?} was still running when its wait was given up");
     }
     cli.wait_with_output().unwrap()
 }
@@ -693,15 +689,9 @@ pub fn scripted_with(
 /// The contents of `path` once it exists.
 #[allow(dead_code)]
 pub fn wait_file(path: &Path) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    while !path.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "{} never appeared",
-            path.display()
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    climon2_test_term::give_up::wait_for(&format!("{} to appear", path.display()), || {
+        path.exists().then_some(())
+    });
     fs::read_to_string(path).unwrap()
 }
 
