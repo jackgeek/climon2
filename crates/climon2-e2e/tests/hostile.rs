@@ -601,7 +601,11 @@ fn hos_06_bad_annotations_end_only_their_own_stream() {
     let mut monitor = framed_monitor(&hub);
     let named = |screen: &str| screen.contains(ANNOTATED_NAME);
     if monitor.wait_for_screen(TIMEOUT, named).is_err() {
-        panic!("the valid name never shown:\n{}", monitor.screen());
+        panic!(
+            "the valid name never shown:\n{}\nthe hub monitor's logs:\n{}",
+            monitor.screen(),
+            logging(&hub)
+        );
     }
     // The hub monitor logs a stream violation before its Close stream is
     // written, so the wait is for what the relay heard, not for the log
