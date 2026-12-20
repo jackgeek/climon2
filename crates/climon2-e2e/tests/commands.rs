@@ -87,15 +87,14 @@ fn listed(hub: &Package) -> Vec<Value> {
 /// Waits until `c2 m l --json` lists the first relay in state `state`, and
 /// gives that relay as listed.
 fn listed_as(hub: &Package, state: Value) -> Value {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let first = listed(hub).remove(0);
         if first["state"] == state {
-            return first;
+            return Some(first);
         }
-        assert!(Instant::now() < deadline, "listed as {first}, not {state}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {first}, not {state}");
+        None
+    })
 }
 
 /// How many links the relay has logged coming up. Its event line
@@ -568,17 +567,16 @@ fn cells(table: &str) -> Vec<Vec<String>> {
 /// Waits until `c2 m l` prints a table whose rows, each as its cells,
 /// satisfy `done`, and gives that table.
 fn table_until(hub: &Package, done: impl Fn(&[Vec<String>]) -> bool) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let output = c2(hub, &["m", "l"]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         let table = String::from_utf8(output.stdout).unwrap();
         if done(&cells(&table)[1..]) {
-            return table;
+            return Some(table);
         }
-        assert!(Instant::now() < deadline, "listed as {table}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {table}");
+        None
+    })
 }
 
 /// Sends `signal` to the process `pid`.

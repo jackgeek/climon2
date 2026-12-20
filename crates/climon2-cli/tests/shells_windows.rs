@@ -25,7 +25,6 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
 };
 use support::{Home, Package, enter, pwsh_arguments, quoted, wait};
 
@@ -226,14 +225,13 @@ fn cmd_passes_the_shell_subset_as_outer_and_session_shell() {
 
 /// The home's one session, once its metadata is written.
 fn one_session(home: &Home) -> climon2_core::metadata::SessionMetadata {
-    let deadline = std::time::Instant::now() + support::TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         if let Ok([session]) = <[_; 1]>::try_from(home.sessions()) {
-            return session;
+            return Some(session);
         }
-        assert!(std::time::Instant::now() < deadline, "{}", home.logs());
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "{}", home.logs());
+        None
+    })
 }
 
 /// Types a line that shows a number until the session shows it: keys typed

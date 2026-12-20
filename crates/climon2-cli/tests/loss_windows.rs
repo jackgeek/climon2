@@ -31,7 +31,6 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     sync::{Arc, Mutex},
-    thread,
     time::{Duration, Instant},
 };
 use support::{
@@ -46,9 +45,6 @@ climon2_test_term::outside_relay!();
 const MODEL: HostModel = HostModel::WindowsTerminal;
 const RECONNECTING: &str = "Reconnecting...";
 
-/// How long a wait for a lost link or a redial lasts before it gives up:
-/// minutes, so that it only ends a hung test.
-const GIVE_UP: Duration = Duration::from_secs(180);
 /// The silence threshold of link revision 1.
 const SILENCE: u64 = 15_000;
 /// Further than any wait of the default backoff, whose cap is 8 seconds.
@@ -132,19 +128,18 @@ fn last_heard(log: &str, at: u64) -> Option<u64> {
 /// Waits, for minutes at most, until `find` finds something, and gives
 /// it; on giving up, shows what `evidence` gives and the logs.
 fn found<T>(find: impl Fn() -> Option<T>, evidence: impl Fn() -> String) -> T {
-    let deadline = Instant::now() + GIVE_UP;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         if let Some(found) = find() {
-            return found;
+            return Some(found);
         }
         assert!(
-            Instant::now() < deadline,
+            !gave_up,
             "never came:\n{}\nLOGS:\n{}",
             evidence(),
             support::evidence()
         );
-        thread::sleep(Duration::from_millis(50));
-    }
+        None
+    })
 }
 
 /// One end notices silence 15 seconds after it last heard a unit, and not
@@ -655,11 +650,13 @@ fn loss_07_a_lost_relay_is_redialled_by_the_backoff_until_it_returns() {
         let mut monitor = hub.monitor(MODEL);
         lists(&mut monitor, &[&["yak", RELAYED]]);
         relay.kill();
-        let deadline = Instant::now() + Duration::from_secs(45);
-        while proxy.accepted().len() < 6 {
-            assert!(Instant::now() < deadline, "{:?}", proxy.accepted());
-            thread::sleep(Duration::from_millis(50));
-        }
+        climon2_test_term::give_up::until(|gave_up| {
+            if proxy.accepted().len() >= 6 {
+                return Some(());
+            }
+            assert!(!gave_up, "{:?}", proxy.accepted());
+            None
+        });
         let accepted = proxy.accepted();
         let gaps: Vec<_> = accepted[1..6]
             .windows(2)

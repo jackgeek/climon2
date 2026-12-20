@@ -103,6 +103,22 @@ pub fn retrying<T>(what: &str, mut poll: impl FnMut(bool) -> Option<T>) -> T {
 /// How many empty polls [`retrying`] waits before it acts again.
 const RETRY_POLLS: u32 = 100;
 
+/// What `poll` finds, polled until it finds something. Once five minutes
+/// passed, `poll` is told so on its last call, `gave_up` true, so that it
+/// can fail with what it saw, as a test that shows its screen or its logs
+/// does; one that finds nothing even then fails here.
+pub fn until<T>(mut poll: impl FnMut(bool) -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        let gave_up = started.elapsed() >= LIMIT;
+        if let Some(found) = poll(gave_up) {
+            return found;
+        }
+        assert!(!gave_up, "gave up after {} s", LIMIT.as_secs());
+        thread::sleep(PAUSE);
+    }
+}
+
 /// What `poll` finds, polled until it finds something, or `None` once five
 /// minutes passed: for a wait that reports a hung test as an error of its
 /// own, showing what it waited on, as a terminal's wait shows its screen.
@@ -330,6 +346,16 @@ mod tests {
             (acts.len() == 3).then_some(polls)
         });
         assert_eq!((found, acts), (201, vec![1, 101, 201]));
+    }
+
+    #[test]
+    fn a_wait_until_returns_what_its_poll_finds_before_it_gives_up() {
+        let mut polls = Vec::new();
+        let found = until(|gave_up| {
+            polls.push(gave_up);
+            (polls.len() == 2).then_some("found")
+        });
+        assert_eq!((found, polls), ("found", vec![false, false]));
     }
 
     #[test]

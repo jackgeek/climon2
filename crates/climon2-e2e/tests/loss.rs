@@ -44,9 +44,6 @@ use support::{
 
 const RECONNECTING: &str = "Reconnecting...";
 
-/// How long a wait for a lost link or a redial lasts before it gives up:
-/// minutes, so that it only ends a hung test.
-const GIVE_UP: Duration = Duration::from_secs(180);
 /// The silence threshold of link revision 1.
 const SILENCE: u64 = 15_000;
 /// Further than any wait of the default backoff, whose cap is 8 seconds.
@@ -385,14 +382,13 @@ fn last_heard(log: &str, at: u64) -> Option<u64> {
 /// Waits, for minutes at most, until `find` finds something, and gives
 /// it; on giving up, shows what `evidence` gives.
 fn found<T>(find: impl Fn() -> Option<T>, evidence: impl Fn() -> String) -> T {
-    let deadline = Instant::now() + GIVE_UP;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         if let Some(found) = find() {
-            return found;
+            return Some(found);
         }
-        assert!(Instant::now() < deadline, "never came:\n{}", evidence());
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "never came:\n{}", evidence());
+        None
+    })
 }
 
 /// The hub monitor, whose link ended with its links' clock standing at

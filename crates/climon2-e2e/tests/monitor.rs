@@ -8044,11 +8044,13 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
     let mut terminal = outer(&package, "c2 monitor");
     flooded(&terminal, "Flood");
     let published = format!("client published session={beta}");
-    let connected = Instant::now() + TIMEOUT;
-    while !monitor_log(&package).contains(&published) {
-        assert!(Instant::now() < connected, "{}", monitor_log(&package));
-        thread::sleep(Duration::from_millis(10));
-    }
+    climon2_test_term::give_up::until(|gave_up| {
+        if monitor_log(&package).contains(&published) {
+            return Some(());
+        }
+        assert!(!gave_up, "{}", monitor_log(&package));
+        None
+    });
 
     terminal.stop_reading();
     terminal.wait_for_output_blocked().unwrap();
@@ -8066,11 +8068,13 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
     report_state(&package, "Beta", "idle");
     let late = kept(&package, &watched("Late"), "finish");
     let starting = format!("client starting session={late} ");
-    let admitted = Instant::now() + TIMEOUT;
-    while !monitor_log(&package).contains(&starting) {
-        assert!(Instant::now() < admitted, "{}", monitor_log(&package));
-        thread::sleep(Duration::from_millis(10));
-    }
+    climon2_test_term::give_up::until(|gave_up| {
+        if monitor_log(&package).contains(&starting) {
+            return Some(());
+        }
+        assert!(!gave_up, "{}", monitor_log(&package));
+        None
+    });
     thread::sleep((2 * deadline).saturating_sub(stalled.elapsed()));
     terminal.send("\x1dx").unwrap();
     let exiting = Instant::now();
@@ -9064,11 +9068,13 @@ fn served(ear: &Ear) -> Vec<&'static str> {
 
 /// Waits, within a bound, until `ear` has heard `count` Opens.
 fn until_served(ear: &Ear, count: usize) {
-    let deadline = Instant::now() + 3 * TIMEOUT;
-    while served(ear).len() < count {
-        assert!(Instant::now() < deadline, "served only {:?}", served(ear));
-        thread::sleep(Duration::from_millis(10));
-    }
+    climon2_test_term::give_up::until(|gave_up| {
+        if served(ear).len() >= count {
+            return Some(());
+        }
+        assert!(!gave_up, "served only {:?}", served(ear));
+        None
+    });
 }
 
 /// DSC-02 (Monitor) and LIM-06 (Monitor, start case; #120): with one start

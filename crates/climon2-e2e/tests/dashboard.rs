@@ -36,15 +36,13 @@ fn today() -> String {
 
 /// Waits until the relay's screen no longer shows `text`.
 fn hides(relay: &RelayHome, text: &str) {
-    let deadline = std::time::Instant::now() + support::TIMEOUT;
-    while relay.screen().contains(text) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{text:?} still shown:\n{}",
-            relay.screen()
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    climon2_test_term::give_up::until(|gave_up| {
+        if !(relay.screen().contains(text)) {
+            return Some(());
+        }
+        assert!(!gave_up, "{text:?} still shown:\n{}", relay.screen());
+        None
+    });
 }
 
 /// RLY-04, RLY-05 and STO-07 at the Pair layer: while a hub monitor is

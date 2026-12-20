@@ -293,8 +293,7 @@ fn lifecycle(session: &Session) -> Option<Lifecycle> {
 /// monitor connection's Initial metadata reports it. Each monitor that
 /// finds no result yet leaves at once.
 fn result_known(session: &Session, result: &CommandResult) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let mut stream = peer(session);
         request(&mut stream, &open(1, &[], &[], Mode::Monitor));
         assert!(matches!(message(&mut stream), ServerMessage::Response(_)));
@@ -319,14 +318,11 @@ fn result_known(session: &Session, result: &CommandResult) {
         assert_closed(&mut stream);
         if let Some(known) = known {
             assert_eq!(&known, result);
-            return;
+            return Some(());
         }
-        assert!(
-            Instant::now() < deadline,
-            "the command's result stayed unknown"
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
+        assert!(!gave_up, "the command's result stayed unknown");
+        None
+    })
 }
 
 /// COM-06 (Contract) and CTL-05 (Contract: Ready under the current

@@ -27,7 +27,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use support::{Home, Package, TIMEOUT, enter, wait};
 use windows_sys::Win32::System::Console::{
@@ -275,15 +275,14 @@ fn closed_for_stopping(hub: JoinHandle<HubLink>) {
 /// Every log in `home`, once one records the relay's stop with `status`.
 fn stopped_with(home: &Home, status: u32) -> String {
     let wanted = format!("relay stopped status={status} ");
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let logs = home.logs();
         if logs.contains(&wanted) {
-            return logs;
+            return Some(logs);
         }
-        assert!(Instant::now() < deadline, "no {wanted:?} in\n{logs}");
-        thread::sleep(Duration::from_millis(100));
-    }
+        assert!(!gave_up, "no {wanted:?} in\n{logs}");
+        None
+    })
 }
 
 /// RLY-02-W: while a hub monitor is linked, a Ctrl+Break event and a

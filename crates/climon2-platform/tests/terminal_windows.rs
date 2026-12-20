@@ -80,18 +80,13 @@ impl Report {
 
     /// The report, once the program has written it.
     fn read(&self, terminal: &Terminal) -> String {
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
+        climon2_test_term::give_up::until(|gave_up| {
             if let Ok(text) = fs::read_to_string(self.path()) {
-                return text;
+                return Some(text);
             }
-            assert!(
-                Instant::now() < deadline,
-                "no report; screen:\n{}",
-                terminal.screen()
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+            assert!(!gave_up, "no report; screen:\n{}", terminal.screen());
+            None
+        })
     }
 
     /// Whether the program has said it is ready, in a file beside the report.

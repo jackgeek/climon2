@@ -15,13 +15,8 @@ use nix::{
     unistd::Pid,
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
-use support::{Package, TIMEOUT, selected};
+use std::{fs, path::Path};
+use support::{Package, selected};
 
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
@@ -140,18 +135,13 @@ fn until(terminal: &Terminal, what: &str, check: impl Fn(&Terminal) -> bool) {
 /// comes from the very read the wait ended on: a second read could show a
 /// later redraw, half painted on a slow machine (#1170).
 fn until_found<T>(terminal: &Terminal, what: &str, find: impl Fn(&Terminal) -> Option<T>) -> T {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         if let Some(found) = find(terminal) {
-            return found;
+            return Some(found);
         }
-        assert!(
-            Instant::now() < deadline,
-            "{what} never held:\n{}",
-            terminal.screen()
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+        assert!(!gave_up, "{what} never held:\n{}", terminal.screen());
+        None
+    })
 }
 
 /// Whether the label `status` at `row`, `column` of `terminal` is drawn as

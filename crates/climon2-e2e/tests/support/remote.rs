@@ -3,16 +3,13 @@
 //! and the hub monitor and local clients that drive them.
 
 use super::{
-    Package, TIMEOUT,
+    Package,
     library::archive,
     pair::{RelayHome, links, links_file, lists, pair, rename},
 };
 use climon2_test_term::Terminal;
 use serde_json::Value;
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::fs;
 
 /// The kept session every relay home starts with.
 pub const RELAYED: &str = "/bin/bash -c until";
@@ -134,15 +131,14 @@ pub fn past_restoration(package: &Package, terminal: &mut Terminal, title: &str,
 /// `expected`.
 pub fn received_by(package: &Package, title: &str, expected: &[u8]) {
     let path = package.isolation.home().join(format!("{title}.got"));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let got = fs::read(&path).unwrap_or_default();
         if got == expected {
-            return;
+            return Some(());
         }
-        assert!(Instant::now() < deadline, "received {got:?}");
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "received {got:?}");
+        None
+    })
 }
 
 /// Ends every [`watched`] session on `package`'s machine. Stopping a

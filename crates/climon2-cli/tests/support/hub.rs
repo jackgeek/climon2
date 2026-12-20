@@ -56,11 +56,11 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 
 /// Presses a bare Escape, which a modal takes once the next byte arrives:
 /// here a focus report, which is never a key. The pseudoconsole parses its
-/// input as it arrives, and reads an Escape with a sequence right behind it
-/// in one write as something else, so the two go apart.
+/// input as it reads it, and reads an Escape with a sequence right behind
+/// it as something else, so the report goes once the Escape is read.
 pub fn escape(terminal: &mut Terminal) {
     terminal.send("\x1b").unwrap();
-    thread::sleep(Duration::from_millis(150));
+    terminal.wait_for_input_read().unwrap();
     terminal.send("\x1b[I").unwrap();
 }
 
@@ -141,13 +141,10 @@ impl Hub {
             .unwrap()
             .write_all(stdin.as_bytes())
             .unwrap();
-        let deadline = Instant::now() + TIMEOUT * 2;
-        while child.try_wait().unwrap().is_none() {
-            if Instant::now() >= deadline {
-                child.kill().unwrap();
-                panic!("c2 {args:?} was still running after {:?}", TIMEOUT * 2);
-            }
-            thread::sleep(Duration::from_millis(10));
+        let ended = climon2_test_term::give_up::poll_for(|| child.try_wait().unwrap());
+        if ended.is_none() {
+            child.kill().unwrap();
+            panic!("c2 {args:?} was still running when the test gave up");
         }
         child.wait_with_output().unwrap()
     }

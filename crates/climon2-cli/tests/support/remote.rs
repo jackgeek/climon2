@@ -2,14 +2,12 @@
 //! as `climon2-e2e`'s `support/remote.rs` is on Unix: sessions on a
 //! relay's machine that a test watches and steers through files in the
 //! relay home's work folder, and the local clients on that machine.
-use super::{TIMEOUT, hub::lists, pair::RelayHome, wait};
+use super::{hub::lists, pair::RelayHome, wait};
 use climon2_test_term::{HostSettings, JobShape, Options, Terminal};
 use std::{
     fs,
     path::PathBuf,
     process::{Command, Output},
-    thread,
-    time::{Duration, Instant},
 };
 
 pub const VIEWED_ELSEWHERE: &str = "This session is being viewed elsewhere.";
@@ -43,7 +41,7 @@ while (-not (Test-Path "$Dir\finish")) {
     $r = if (Test-Path $state) { [IO.File]::ReadAllText($state) } else { '' }
     if ($r -and $r -ne $w) { [Console]::Write("$e]7501;state=$r$e\"); $w = $r }
     $say = Join-Path $Dir "$Title.say"
-    if (Test-Path $say) {
+    if Test-Path $say {
         [Console]::Write("$e[3;1H$([IO.File]::ReadAllText($say))$e[K")
         Remove-Item $say
     }
@@ -137,7 +135,7 @@ $e = [char]27; $b = [char]7
 [Console]::Write("$e]2;$Title$b")
 $copy = Join-Path $Dir "$Title.copy"
 while (-not (Test-Path "$Dir\finish")) {
-    if (Test-Path $copy) {
+    if Test-Path $copy {
         [Console]::Write([IO.File]::ReadAllText($copy))
         Remove-Item $copy
     }
@@ -191,19 +189,14 @@ pub fn forget_received(relay: &RelayHome, title: &str) {
 /// `expected`.
 pub fn received_by(relay: &RelayHome, title: &str, expected: &str) {
     let path = relay.work().join(format!("{title}.got"));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let got = fs::read_to_string(&path).unwrap_or_default();
         if got == expected {
-            return;
+            return Some(());
         }
-        assert!(
-            Instant::now() < deadline,
-            "received {got:?}\nLOGS:\n{}",
-            super::evidence()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "received {got:?}\nLOGS:\n{}", super::evidence());
+        None
+    })
 }
 
 /// The session metadata files in `relay`'s home, sorted.

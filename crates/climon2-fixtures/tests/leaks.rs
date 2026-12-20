@@ -8,11 +8,7 @@ use std::{
     fs,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
-    thread,
-    time::{Duration, Instant},
 };
-
-const DEADLINE: Duration = Duration::from_secs(5);
 
 /// Kills the deliberate leaks even when an assertion fails, so a red run leaves nothing behind.
 struct Leaks(Vec<Pid>);
@@ -26,18 +22,13 @@ impl Drop for Leaks {
 }
 
 fn pid_from(path: &Path) -> Pid {
-    let deadline = Instant::now() + DEADLINE;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         if let Ok(pid) = fs::read_to_string(path) {
-            return Pid::from_raw(pid.parse().unwrap());
+            return Some(Pid::from_raw(pid.parse().unwrap()));
         }
-        assert!(
-            Instant::now() < deadline,
-            "{} never written",
-            path.display()
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
+        assert!(!gave_up, "{} never written", path.display());
+        None
+    })
 }
 
 fn wait_gone(pid: Pid) {

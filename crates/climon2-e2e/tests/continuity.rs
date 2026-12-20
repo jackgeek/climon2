@@ -11,12 +11,9 @@ use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    DETACH, Package, TIMEOUT, assert_released, detach, kill_session, outer, quote, type_until,
-    wait_file,
+    DETACH, Package, assert_released, detach, kill_session, outer, quote, type_until, wait_file,
 };
 
 const TAKE_CONTROL: &[u8] = b"t";
@@ -141,20 +138,19 @@ fn session_id(package: &Package) -> String {
 }
 
 fn wait_contents(path: &Path, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let contents = fs::read(path).unwrap_or_default();
         if done(&contents) {
-            return contents;
+            return Some(contents);
         }
         assert!(
-            Instant::now() < deadline,
+            !gave_up,
             "{} stayed {:?}",
             path.display(),
             String::from_utf8_lossy(&contents)
         );
-        thread::sleep(Duration::from_millis(10));
-    }
+        None
+    })
 }
 
 /// Native scrollback then the visible screen, one trimmed line per row.

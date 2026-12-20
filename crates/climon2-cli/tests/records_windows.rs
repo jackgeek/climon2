@@ -15,12 +15,9 @@ mod support;
 
 use climon2_test_term::{HostModel, Terminal};
 use serde_json::json;
-use std::{
-    env, fs, thread,
-    time::{Duration, Instant},
-};
+use std::{env, fs, thread, time::Duration};
 use support::{
-    Home, TIMEOUT,
+    Home,
     hub::{Hub, escape, lists, names},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, logged, outside, says},
     remote::{enter, watched},
@@ -280,20 +277,16 @@ const INSTANCE: &str = "monitor instance monitor=\"";
 /// them.
 fn of(home: &Home, role: &str, text: &str, monitor: &str, count: usize) -> Vec<String> {
     let named = format!("monitor=\"{monitor}\"");
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let log = logged(home, role);
         let said = lines(&log, text).into_iter();
         let about: Vec<_> = said.filter(|line| line.contains(&named)).collect();
         if about.len() >= count {
-            return about.into_iter().map(str::to_owned).collect();
+            return Some(about.into_iter().map(str::to_owned).collect());
         }
-        assert!(
-            Instant::now() < deadline,
-            "{text:?} {named} x{count}:\n{log}"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "{text:?} {named} x{count}:\n{log}");
+        None
+    })
 }
 
 /// Waits until `monitor`'s top row satisfies `done`, saying `what` if it

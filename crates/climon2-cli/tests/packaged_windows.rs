@@ -48,7 +48,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use windows_sys::Win32::System::{
     JobObjects::IsProcessInJob,
@@ -57,9 +57,6 @@ use windows_sys::Win32::System::{
 
 climon2_test_term::outside_relay!();
 
-/// Every step waits this long at most; a failed hand-off can spend the
-/// five-second start-up and leave budgets.
-const TIMEOUT: Duration = Duration::from_secs(300);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";
@@ -660,14 +657,13 @@ impl Home {
 
     /// The one session, once its metadata is written.
     fn session(&self) -> SessionMetadata {
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
+        climon2_test_term::give_up::until(|gave_up| {
             if let Ok([session]) = <[_; 1]>::try_from(self.sessions()) {
-                return session;
+                return Some(session);
             }
-            assert!(Instant::now() < deadline, "{}", self.logs());
-            std::thread::sleep(Duration::from_millis(50));
-        }
+            assert!(!gave_up, "{}", self.logs());
+            None
+        })
     }
 
     /// Waits until no session is left and `session`'s daemon has ended.

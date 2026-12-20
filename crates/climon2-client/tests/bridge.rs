@@ -2043,14 +2043,13 @@ fn invalid_length_prefix_closes_immediately_without_a_type_byte() {
         peer.begin();
         pty.wait_raw();
         peer.write(&prefix);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while pty.child.try_wait().unwrap().is_none() {
-            assert!(
-                Instant::now() < deadline,
-                "client waited for bytes after invalid prefix"
-            );
-            thread::sleep(Duration::from_millis(5));
-        }
+        climon2_test_term::give_up::until(|gave_up| {
+            if pty.child.try_wait().unwrap().is_some() {
+                return Some(());
+            }
+            assert!(!gave_up, "client waited for bytes after invalid prefix");
+            None
+        });
         let (bytes, error) = pty.finish(125);
         assert!(bytes.is_empty());
         assert!(
