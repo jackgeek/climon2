@@ -290,7 +290,9 @@ pub fn relay_outside() {
     let Some(position) = arguments.iter().position(|argument| argument == RELAY) else {
         return;
     };
-    let Some(request) = arguments.get(position + 1).map(PathBuf::from) else {
+    // The request is the last argument: libtest's own flags follow the
+    // relay's name (see `fixture_args`).
+    let Some(request) = arguments[position + 1..].last().map(PathBuf::from) else {
         return;
     };
     let status = relay(&request).unwrap_or_else(|error| {
