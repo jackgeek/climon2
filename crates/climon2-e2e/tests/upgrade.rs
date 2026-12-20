@@ -1,4 +1,5 @@
-//! #509 (spec #488): the Pair layer of REV-08. A packaged relay, linked to
+//! #509 (spec #488): the Pair layer of REV-08, and LOSS-02's upgrade
+//! restart (#1626). A packaged relay, linked to
 //! a packaged hub monitor, sees the second-release fixture installed as the
 //! current version and restarts into it in the same terminal, with its
 //! original arguments and on the same port; the hub monitor links again
@@ -13,17 +14,16 @@
 mod support;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
-use climon2_test_term::Terminal;
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use climon2_test_term::{Terminal, give_up};
+use std::fs;
 use support::{
     Package, TIMEOUT,
     forker::Forker,
     library::{VERSION, install_second_release},
-    pair::{RelayHome, hub_monitor, leave, links_file, lists, pair, pair_piped, rename, runs},
-    remote::{RELAYED, logged},
+    pair::{
+        RelayHome, hub_monitor, hub_size, leave, links_file, lists, pair, pair_piped, rename, runs,
+    },
+    remote::{self, RELAYED, VIEWED_ELSEWHERE, enter, listed, logged, ordinary, shows, watched},
 };
 
 /// What the relay leaves on the shell's screen as it restarts.
@@ -39,11 +39,7 @@ fn relay_of(version: &str) -> String {
 
 /// Waits until `done` holds, saying `what` if it never does.
 fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(50));
-    }
+    give_up::wait_for(what, || done().then_some(()));
 }
 
 /// A relay of the release under test, paired with `hub` as `yak`, with
@@ -167,6 +163,76 @@ fn issue1256_an_upgrade_restart_starts_from_the_users_descriptor_limit() {
     relay.finish();
 }
 
+/// Chooses the session titled `title` in the hub monitor's large drawer,
+/// closing an open drawer first, and waits until the drawer has closed and
+/// the top row names it.
+fn chosen(terminal: &mut Terminal, title: &str) {
+    let open = |screen: &str| support::drawer::large(screen).is_some();
+    if open(&terminal.screen()) {
+        terminal.send("\x1b\x1b[I").unwrap();
+        support::drawer::wait_closed(terminal);
+    }
+    enter(terminal, title);
+    give_up::wait_for(&format!("{title} chosen"), || {
+        let screen = terminal.screen();
+        let top = screen.lines().next().unwrap_or_default();
+        (support::names(top, title) && !open(&screen)).then_some(())
+    });
+}
+
+/// LOSS-02 and AUTH-04 at the Pair layer, the upgrade restart (L1-3, #1626):
+/// the relay restarting into a new version leaves every session it holds
+/// for the hub monitor. No session ends: control passes back to the local
+/// attachment, and the ordinary session the hub monitor alone had open runs
+/// on. The hub monitor hears why the link ended, links again without a PIN
+/// and lists every session as before.
+#[test]
+fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
+    let hub = Package::new();
+    let (mut relay, mut monitor) = linked_relay(&hub);
+    let pid = relay.pid();
+    let alpha = watched(&relay.package, "Alpha");
+    let gamma = ordinary(&relay.package, "Gamma");
+    let mut attach = relay.package.command("c2");
+    attach.args(["attach", &alpha]);
+    let mut attach = Terminal::spawn(attach, 24, 80).unwrap();
+    shows(&mut attach, "SIZE 24 80");
+    let all: [&[&str]; 3] = [&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]];
+    lists(&mut monitor, &all);
+    for title in ["Alpha", "Gamma"] {
+        chosen(&mut monitor, title);
+        shows(&mut monitor, &hub_size());
+    }
+    shows(&mut attach, VIEWED_ELSEWHERE);
+
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
+    install_second_release(&relay.package);
+    restarted(&mut relay, pid, RELINKED);
+    forker.stop();
+    shows(&mut attach, "SIZE 24 80");
+    let hub_log = logged(&hub, "monitor-");
+    assert!(
+        hub_log.contains("why=\"relay restarting for an upgrade\""),
+        "{hub_log}"
+    );
+    lists(&mut monitor, &all);
+    let listed = listed(&relay.package);
+    assert!(
+        listed.contains(&alpha) && listed.contains(&gamma),
+        "{listed:?}"
+    );
+
+    leave(monitor);
+    remote::finish(&relay.package);
+    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    relay.press_stop();
+    assert_eq!(relay.exited().0, 0);
+    relay.finish();
+    hub.assert_clean();
+}
+
 /// REV-08 (X17, RT9): with an invitation live the relay waits, still
 /// linked and still the old version, and says what it will restart into;
 /// once the invitation is used up it restarts, and the hub monitor links
@@ -185,7 +251,6 @@ fn rev_08_a_live_invitation_holds_the_restart_until_it_ends() {
     relay.wait_for(&format!(
         " Restarting into climon2 {SECOND} once the invitation ends"
     ));
-    thread::sleep(Duration::from_secs(1));
     assert!(relay.command_line().ends_with(&relay_of(VERSION)));
     assert!(relay.screen().contains(" Linked with "));
     lists(&mut monitor, &[&["yak", RELAYED]]);
