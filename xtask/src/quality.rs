@@ -2161,7 +2161,7 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path();
         let source = if gate.scope == "native" {
-            format!("crates/climon2-platform/src/process/{}.rs", env::consts::OS)
+            format!("crates/climon2-platform/src/process.{}.rs", env::consts::OS)
         } else {
             "crates/climon2-core/src/lib.rs".to_owned()
         };
