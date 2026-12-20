@@ -91,7 +91,9 @@ leaves the innermost job, and an outer job can still hold the daemon, so the
 CLI checks afterwards. If the spawn fails while the CLI is in a job, or
 `IsProcessInJob(daemon, NULL)` is true after it, the CLI ends the daemon and
 `exec` exits 125. There is no fallback route. This happens in a job that
-refuses breakaway and under PowerShell's `Start-Process -Wait`. The probes
+refuses breakaway and under PowerShell's `Start-Process -Wait`. Windows
+PowerShell 5.1 puts `c2` in that job only after `c2` starts, so a daemon `c2`
+starts before then is in no job and its session starts. The probes
 found no job around shells in Windows Terminal, VS Code terminals or VS Code
 tasks.
 
@@ -443,7 +445,7 @@ the identity check.
 | --- | --- | --- |
 | 1 | Exit statuses are full-width `u32`, passed through every hand-off unchanged. climon2's own 2, 125, 126, 127 and 129 are unchanged. | Automated: `0xC000013A`, `259` and `0xFFFFFFFF` round-trip through every hand-off |
 | 2 | There are no signal-derived statuses. Hang-up and kill report the command's close status (`0xC000013A`, or the program's own, such as vim's `0x1`); a process the session job ends reports `0xC000013A`. | Automated: the close-status scenarios in [Windows host and shell qualification](qualification.md#windows-only-scenarios) |
-| 3 | `exec` exits 125 when the daemon cannot leave the caller's job: a job that refuses breakaway, or `Start-Process -Wait`. | Automated: the three job-shape scenarios |
+| 3 | `exec` exits 125 when the daemon cannot leave the caller's job: a job that refuses breakaway, or `Start-Process -Wait` (Windows PowerShell 5.1: unless the daemon started before `c2` joined the job). | Automated: the job-shape scenarios |
 | 4 | Programs that Store `pwsh` starts are in no job, so those detached from the session's console can outlive the session. | Store `pwsh` itself in the session job: automated where it is installed, not on CI. Its programs: manual, an observation recorded with the checklist |
 | 5 | A working directory over 260 characters makes `exec` exit 126. | Automated scenario |
 | 6 | Ctrl+Break reaches the session in Windows Terminal through the attach helper; in VS Code it does nothing. | Automated: the Windows Terminal model scenario. The VS Code gap is documented only |
