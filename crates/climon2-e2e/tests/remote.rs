@@ -19,7 +19,7 @@ use nix::{
 use serde_json::Value;
 use std::{fs, thread, time::Duration};
 use support::{
-    Package, kill_session,
+    Package, UNTIMED, kill_session,
     pair::{RelayHome, hub_monitor, kept, leave, lists, pair, pair_piped, rename},
     stand_in::StandInRelay,
 };
@@ -39,7 +39,7 @@ const RELAYED: &str = "/bin/bash -c until";
 #[test]
 fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "120"]);
+    let local = kept(&hub, &UNTIMED[0].argv);
     let mut zebra = RelayHome::start_in_session();
     let mut yak = RelayHome::start();
     pair(&hub, &mut zebra);
@@ -50,31 +50,31 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 120"],
+            &["local", UNTIMED[0].command],
             &["Idle", "zebra", RELAYED],
             &["Idle", "yak", RELAYED],
         ],
     );
     assert!(!monitor.screen().contains("relay --listen"), "own session");
 
-    let later = kept(&yak.package, &["/bin/sleep", "121"]);
+    let later = kept(&yak.package, &UNTIMED[1].argv);
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 120"],
+            &["local", UNTIMED[0].command],
             &["zebra", RELAYED],
             &["yak", RELAYED],
-            &["yak", "/bin/sleep 121"],
+            &["yak", UNTIMED[1].command],
         ],
     );
     kill_session(&yak.package, &later);
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 120"],
+            &["local", UNTIMED[0].command],
             &["zebra", RELAYED],
             &["yak", RELAYED],
-            &["Failed", "yak", "/bin/sleep 121"],
+            &["Failed", "yak", UNTIMED[1].command],
         ],
     );
 
@@ -83,7 +83,7 @@ fn adv_01_two_relays_sessions_join_the_hub_monitors_list_by_machine() {
     monitor.send("\x7f\x7f\x7f\x7f\x7fyak").unwrap();
     lists(
         &mut monitor,
-        &[&["yak", RELAYED], &["Failed", "yak", "/bin/sleep 121"]],
+        &[&["yak", RELAYED], &["Failed", "yak", UNTIMED[1].command]],
     );
 
     leave(monitor);
@@ -116,13 +116,13 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
-    let stopped = kept(&relay.package, &["/bin/sleep", "121"]);
-    let ended = kept(&relay.package, &["/bin/sleep", "122"]);
+    let stopped = kept(&relay.package, &UNTIMED[1].argv);
+    let ended = kept(&relay.package, &UNTIMED[2].argv);
     let mut monitor = hub_monitor(&hub);
     let all: [&[&str]; 3] = [
         &["yak", RELAYED],
-        &["yak", "/bin/sleep 121"],
-        &["yak", "/bin/sleep 122"],
+        &["yak", UNTIMED[1].command],
+        &["yak", UNTIMED[2].command],
     ];
     lists(&mut monitor, &all);
 
@@ -132,10 +132,10 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
     lists(&mut monitor, &all);
     kill(paused, Signal::SIGCONT).unwrap();
     kill_session(&relay.package, &stopped);
-    let failed: &[&str] = &["Failed", "yak", "/bin/sleep 121"];
+    let failed: &[&str] = &["Failed", "yak", UNTIMED[1].command];
     lists(
         &mut monitor,
-        &[&["yak", RELAYED], failed, &["yak", "/bin/sleep 122"]],
+        &[&["yak", RELAYED], failed, &["yak", UNTIMED[2].command]],
     );
 
     relay.restart(|package| kill_session(package, &ended));
@@ -144,7 +144,7 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
         &[
             &["Idle", "yak", RELAYED],
             failed,
-            &["Disconnected", "yak", "/bin/sleep 122"],
+            &["Disconnected", "yak", UNTIMED[2].command],
         ],
     );
 
@@ -174,7 +174,7 @@ fn advertised(id: &str, command: &str) -> Advertisement {
 #[test]
 fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "120"]);
+    let local = kept(&hub, &UNTIMED[0].argv);
     let alpha = StandInRelay::advertising(vec![advertised(&local, "alpha-copy")]);
     let beta = StandInRelay::advertising(vec![advertised(&local, "beta-copy")]);
     for stand_in in [&alpha, &beta] {
@@ -187,7 +187,7 @@ fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 120"],
+            &["local", UNTIMED[0].command],
             &["alpha", "alpha-copy"],
             &["beta", "beta-copy"],
         ],

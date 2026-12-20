@@ -18,7 +18,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use support::{
-    Package, TIMEOUT,
+    Package, TIMEOUT, UNTIMED,
     hostile::{Answer, Heard, HostileRelay, Plan},
     kill_session,
     pair::{RelayHome, framed_monitor_with, kept, leave, lists, pair, pair_piped, rename},
@@ -97,7 +97,7 @@ fn logging(package: &Package) -> String {
 #[test]
 fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "120"]);
+    let local = kept(&hub, &UNTIMED[0].argv);
     let [first, second, refused] = [id(1), id(2), id(3)];
     let played = BTreeMap::from([
         (first, Played::Titled(TITLES[0])),
@@ -127,7 +127,7 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 120"],
+            &["local", UNTIMED[0].command],
             &["Needs attention", NAME_SHOWN, TITLES_SHOWN[0]],
             &["Needs attention", NAME_SHOWN, TITLES_SHOWN[1]],
             &[
@@ -257,13 +257,13 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
         &mut monitor,
         &[&["local", LOCAL_COMMAND], &["Idle", "yak", RELAYED]],
     );
-    let later = kept(&yak.package, &["/bin/sleep", "121"]);
+    let later = kept(&yak.package, &UNTIMED[1].argv);
     lists(
         &mut monitor,
         &[
             &["local", LOCAL_COMMAND],
             &["yak", RELAYED],
-            &["yak", "/bin/sleep 121"],
+            &["yak", UNTIMED[1].command],
         ],
     );
     drives_local(&mut monitor, "typed-after-the-break");
