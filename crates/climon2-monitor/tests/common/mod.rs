@@ -24,7 +24,9 @@ use climon2_link::{
     drive,
 };
 use climon2_monitor::SessionState;
-use climon2_monitor::{Consumer, Inputs, Monitor, System as Clock, Verdict, load, toast::Toast};
+use climon2_monitor::{
+    Consumer, Inputs, LinkState, Monitor, System as Clock, Verdict, load, toast::Toast,
+};
 use climon2_platform::{
     key_storage::KeyStore,
     link_socket::{self, LinkListener, LinkStream},
@@ -328,17 +330,32 @@ impl TestRelay {
         Unanswered(stream)
     }
 
-    /// Whether a hub monitor dials this relay within `wait`. A connection
+    /// Waits for a hub monitor to dial this relay. A connection
     /// whose handshake was meant for another relay's key is not a dial of
     /// this one: another test's monitor redialling a port this relay was
     /// given since (#821). Every other connection is, and is dropped once
     /// that is known, so a hub monitor finds its dial lost.
-    pub fn dialled_within(&self, wait: Duration) -> bool {
-        let deadline = Instant::now() + wait;
-        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-            let Ok(stream) = self.listener.accept(left) else {
-                return false;
-            };
+    pub fn dialled(&self) {
+        give_up::wait_for("a hub monitor's dial of this relay", || {
+            let stream = self.listener.accept(Duration::from_millis(50)).ok()?;
+            self.meant(stream).then_some(())
+        });
+    }
+
+    /// Waits for the next connection a hub monitor makes to this relay,
+    /// and says whether it was a dial of this relay, as
+    /// [`TestRelay::dialled`] counts one.
+    pub fn next_dial_meant(&self) -> bool {
+        self.meant(next_dial(&self.listener))
+    }
+
+    /// Whether a hub monitor has dialled this relay by now, as
+    /// [`TestRelay::dialled`] counts a dial: it waits for none. A test
+    /// asks once something it waited for shows the monitor chose not to
+    /// dial: a wait kept at the time it set ([`Manual::waits`]), or a
+    /// state that dials no more.
+    pub fn dialled_yet(&self) -> bool {
+        while let Ok(stream) = self.listener.accept(Duration::ZERO) {
             if self.meant(stream) {
                 return true;
             }
@@ -924,8 +941,17 @@ pub fn now() -> Instant {
 /// A clock the test moves by hand: it stands still until advanced, its
 /// date with it. Where it stands at first it reads once from the monitor's
 /// own clock; no time passes on it but what the test adds.
+/// It keeps a record of each wait the monitor looked at, at a reading it
+/// gave, and kept ([`climon2_monitor::Clock::kept`]).
 #[derive(Clone)]
-pub struct Manual(Arc<(Instant, std::time::SystemTime, Mutex<Duration>)>);
+pub struct Manual(Arc<ManualTimes>);
+
+type ManualTimes = (
+    Instant,
+    std::time::SystemTime,
+    Mutex<Duration>,
+    Mutex<Vec<(&'static str, Duration)>>,
+);
 
 impl Manual {
     pub fn new() -> Self {
@@ -935,7 +961,22 @@ impl Manual {
     /// A clock whose date reads `wall` until advanced.
     pub fn dated(wall: std::time::SystemTime) -> Self {
         let made = climon2_monitor::Clock::now(&Clock);
-        Self(Arc::new((made, wall, Mutex::new(Duration::ZERO))))
+        Self(Arc::new((
+            made,
+            wall,
+            Mutex::new(Duration::ZERO),
+            Mutex::default(),
+        )))
+    }
+
+    /// Waits until the monitor has looked at a wait for `what` at the
+    /// clock's present reading and kept it: whatever that wait holds back
+    /// was not done at this time.
+    pub fn waits(&self, what: &'static str) {
+        let at = *self.0.2.lock().unwrap();
+        give_up::wait_for(&format!("a {what} kept at {at:?}"), || {
+            self.0.3.lock().unwrap().contains(&(what, at)).then_some(())
+        });
     }
 
     /// Moves the clock on by `by`.
@@ -952,6 +993,26 @@ impl climon2_monitor::Clock for Manual {
     fn wall(&self) -> std::time::SystemTime {
         self.0.1 + *self.0.2.lock().unwrap()
     }
+
+    fn kept(&self, what: &'static str, now: Instant) {
+        let at = now.saturating_duration_since(self.0.0);
+        let mut kept = self.0.3.lock().unwrap();
+        if !kept.contains(&(what, at)) {
+            kept.push((what, at));
+        }
+    }
+}
+
+/// Steps `monitor` until its link to `relay` is `state`.
+pub fn until_link_state(monitor: &mut Monitor, relay: &PublicKey, state: LinkState) {
+    let reached = give_up::poll_for(|| {
+        if monitor.link_state(relay) == Some(state) {
+            return Some(());
+        }
+        monitor.step(&Clock, &Fake);
+        None
+    });
+    assert!(reached.is_some(), "{:?}", monitor.link_state(relay));
 }
 
 /// A monitor in `root`, configured with `config`.

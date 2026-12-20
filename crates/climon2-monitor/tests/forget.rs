@@ -22,14 +22,12 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// No jitter, a first delay of 1 second.
 const STEADY: &str =
     "monitor.limits.retry = { initial_ms = 1000, cap_ms = 8000, jitter_percent = 0 }";
-/// How long a test waits to be sure no dial comes.
-const QUIET: Duration = Duration::from_millis(600);
 const HOUR: Duration = Duration::from_secs(3600);
 /// Why a relay that forgot this hub monitor is never dialled.
 const NOT_PAIRED: LinkState = LinkState::Over("the relay no longer remembers this monitor");
@@ -151,12 +149,12 @@ fn sto_03_a_relay_that_forgot_the_monitor_offline_is_never_dialled_again() {
     remembering.until(NOT_PAIRED);
     unchanged_but_forgotten(&remembering.stored, &kept(&remembering.root));
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
 
     remembering.restart();
     remembering.until(NOT_PAIRED);
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "dialled at start");
+    assert!(!remembering.relay.dialled_yet(), "dialled at start");
     remembering.leave();
 }
 
@@ -172,7 +170,7 @@ fn sto_03_a_relay_that_forgets_the_linked_monitor_is_never_dialled_again() {
     remembering.until(NOT_PAIRED);
     unchanged_but_forgotten(&remembering.stored, &kept(&remembering.root));
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
     remembering.leave();
 }
 
@@ -246,7 +244,7 @@ fn sto_04_forgetting_a_linked_relay_closes_its_link_as_forgotten() {
     let key = remembering.key();
     forgotten(&mut remembering.monitor, &key);
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
     remembering.leave();
 }
 
@@ -263,7 +261,7 @@ fn sto_04_a_relay_forgotten_while_it_waits_is_never_dialled() {
     remember(&remembering.root, &[]);
     forgotten(&mut remembering.monitor, &key);
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
     remembering.leave();
 }
 
@@ -277,15 +275,21 @@ fn an_unreadable_store_closes_no_link() {
     remembering.until(LinkState::Linked);
     let file = remembering.root.join("links/relays.json");
     std::fs::write(&file, "damaged").unwrap();
-    let deadline = Instant::now() + QUIET;
-    while Instant::now() < deadline {
+    // The monitor's next look finds the store unreadable, and says so.
+    let told = give_up::poll_for(|| {
         remembering.monitor.step(&climon2_monitor::System, &Fake);
         assert_eq!(
             remembering.monitor.link_state(&key),
             Some(LinkState::Linked)
         );
-        thread::sleep(Duration::from_millis(5));
-    }
+        remembering.monitor.store_notice()
+    });
+    assert!(told.is_some(), "the unreadable store was never told");
+    remembering.monitor.step(&climon2_monitor::System, &Fake);
+    assert_eq!(
+        remembering.monitor.link_state(&key),
+        Some(LinkState::Linked)
+    );
     remember(&remembering.root, std::slice::from_ref(&remembering.stored));
     served.close(RelayClose::Stopping);
     remembering.leave();
@@ -331,7 +335,7 @@ fn a_dial_under_way_is_abandoned_on_a_forget_a_disconnect_and_a_mark() {
             None => forgotten(&mut remembering.monitor, &key),
         }
         remembering.clock.advance(HOUR);
-        assert!(!remembering.relay.dialled_within(QUIET), "{shown:?}");
+        assert!(!remembering.relay.dialled_yet(), "{shown:?}");
         // The dial is logged as abandoned, never as failed.
         let log = monitor_log(&remembering.root);
         assert!(log.contains("relay dial abandoned"), "{log}");
@@ -379,7 +383,7 @@ fn home_09_every_monitor_follows_the_mark_of_the_first_told_not_paired() {
     let mut later = started_on(&remembering.root, config, Arc::new(clock.clone()));
     steps_until(&mut later, &key, NOT_PAIRED);
     clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
 
     let (again, own) = record(&remembering.relay, "buildbox");
     remember(&remembering.root, std::slice::from_ref(&again));

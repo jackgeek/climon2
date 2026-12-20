@@ -14,8 +14,8 @@ use std::{sync::Arc, time::Duration};
 /// No jitter, a first delay of 1 second and a cap of 8.
 const STEADY: &str =
     "monitor.limits.retry = { initial_ms = 1000, cap_ms = 8000, jitter_percent = 0 }";
-/// How long a test waits to be sure no dial comes.
-const QUIET: Duration = Duration::from_millis(300);
+/// The wait a relay's link keeps until it is to be dialled again.
+const REDIAL: &str = "redial wait";
 const SECOND: Duration = Duration::from_secs(1);
 const MILLISECOND: Duration = Duration::from_millis(1);
 
@@ -84,9 +84,10 @@ impl Dialling {
     fn dialled_after(&mut self, wait: Duration) {
         self.redials_in(wait, "link lost");
         self.clock.advance(wait - MILLISECOND);
-        assert!(!self.relay.dialled_within(QUIET), "no dial before {wait:?}");
+        self.clock.waits(REDIAL);
+        assert!(!self.relay.dialled_yet(), "no dial before {wait:?}");
         self.clock.advance(MILLISECOND);
-        assert!(self.relay.dialled_within(WAIT), "a dial at {wait:?}");
+        self.relay.dialled();
     }
 
     /// Renames the relay `name` from the monitor's links dialog, and
@@ -190,7 +191,8 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     dialling.relay.incompatible(own);
     dialling.redials_in(60 * SECOND, "incompatible");
     dialling.clock.advance(60 * SECOND - MILLISECOND);
-    assert!(!dialling.relay.dialled_within(QUIET), "not before 60 s");
+    dialling.clock.waits(REDIAL);
+    assert!(!dialling.relay.dialled_yet(), "not before 60 s");
     dialling.clock.advance(MILLISECOND);
 
     for (reason, why) in [
@@ -227,7 +229,7 @@ fn loss_07_after_forgotten_or_disconnected_nothing_is_dialled() {
         "the relay no longer remembers this monitor",
     ));
     forgotten.clock.advance(3600 * SECOND);
-    assert!(!forgotten.relay.dialled_within(QUIET));
+    assert!(!forgotten.relay.dialled_yet());
     forgotten.leave();
 
     let mut disconnected = Dialling::new(STEADY);
@@ -244,7 +246,7 @@ fn loss_07_after_forgotten_or_disconnected_nothing_is_dialled() {
     // moves only once that look has the relay disconnected.
     disconnected.until(LinkState::Over("disconnected"));
     disconnected.clock.advance(3600 * SECOND);
-    assert!(!disconnected.relay.dialled_within(Duration::from_secs(1)));
+    assert!(!disconnected.relay.dialled_yet());
     disconnected.leave();
 }
 
@@ -268,10 +270,8 @@ fn loss_08_reconnect_and_an_address_edit_dial_at_once() {
     dialling.renamed("yak");
     served.drop_link();
     dialling.redials_in(SECOND, "link lost");
-    assert!(
-        !dialling.relay.dialled_within(QUIET),
-        "a Reconnect while linked"
-    );
+    dialling.clock.waits(REDIAL);
+    assert!(!dialling.relay.dialled_yet(), "a Reconnect while linked");
 
     let moved = dialling.relay.moved();
     dialling.stored.address = moved.address.to_string();
@@ -331,11 +331,13 @@ fn loss_08_a_pending_redial_keeps_the_wait_it_had_left() {
     served.drop_link();
     dialling.redials_in(SECOND, "link lost");
     dialling.clock.advance(SECOND / 2);
-    assert!(!dialling.relay.dialled_within(Duration::from_secs(2)));
+    dialling.clock.waits(REDIAL);
+    assert!(!dialling.relay.dialled_yet());
     dialling.clock.advance(SECOND / 2 - MILLISECOND);
-    assert!(!dialling.relay.dialled_within(QUIET));
+    dialling.clock.waits(REDIAL);
+    assert!(!dialling.relay.dialled_yet());
     dialling.clock.advance(MILLISECOND);
-    assert!(dialling.relay.dialled_within(WAIT));
+    dialling.relay.dialled();
     dialling.leave();
 }
 

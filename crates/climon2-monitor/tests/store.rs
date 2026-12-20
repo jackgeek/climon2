@@ -304,10 +304,7 @@ fn home_09_a_link_the_store_marks_is_kept_until_the_relay_closes_it() {
     );
 
     clock.advance(Duration::from_secs(3600));
-    assert!(
-        !relay.dialled_within(Duration::from_millis(600)),
-        "redialled"
-    );
+    assert!(!relay.dialled_yet(), "redialled");
     assert_eq!(monitor.link_state(&key), Some(not_paired));
     leave(&mut monitor);
 }

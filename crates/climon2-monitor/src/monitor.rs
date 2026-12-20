@@ -59,6 +59,14 @@ pub trait Clock {
 
     /// Now, as a date and time.
     fn wall(&self) -> SystemTime;
+
+    /// A wait for `what` was looked at, at `now`, a reading of this clock,
+    /// and its moment had not come. The system's clock lets it pass; a
+    /// test's clock may keep a record, so that the test knows the wait was
+    /// looked at, and kept, at the time it set.
+    fn kept(&self, what: &'static str, now: Instant) {
+        let _ = (what, now);
+    }
 }
 
 /// The system's clocks.

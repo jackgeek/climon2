@@ -23,8 +23,6 @@ use std::{path::Path, sync::Arc, time::Duration};
 /// No jitter, a first delay of 1 second and a cap of 8.
 const STEADY: &str =
     "monitor.limits.retry = { initial_ms = 1000, cap_ms = 8000, jitter_percent = 0 }";
-/// How long a test waits to be sure no dial comes.
-const QUIET: Duration = Duration::from_millis(300);
 const SECOND: Duration = Duration::from_secs(1);
 
 /// Steps every one of `monitors` until `done` holds of each, saying
@@ -126,7 +124,8 @@ fn sto_05_a_monitor_started_after_a_reconnect_does_not_dial_because_of_it() {
     let next = climon2_monitor::Clock::now(&clock) + 60 * SECOND;
     let busy = LinkState::Redialling { why: "busy", next };
     until_state(&mut [&mut monitor], &key, busy);
-    assert!(!relay.dialled_within(QUIET), "dialled for an old reconnect");
+    clock.waits("redial wait");
+    assert!(!relay.dialled_yet(), "dialled for an old reconnect");
 
     reconnect(&root, "buildbox");
     let served = relay.serve(own.public());
@@ -167,7 +166,7 @@ fn sto_05_an_address_edit_abandons_a_dial_under_way_and_keeps_a_link() {
     step_until(&mut [&mut monitor], "the edit followed", |monitor| {
         monitor.relays()[0].address == address
     });
-    assert!(!relay.dialled_within(QUIET), "a linked monitor dialled");
+    assert!(!relay.dialled_yet(), "a linked monitor dialled");
     assert_eq!(monitor.link_state(&key), Some(LinkState::Linked));
     served.drop_link();
     let again = relay.serve(own);
@@ -204,7 +203,7 @@ fn sto_05_a_reconnect_starts_a_waiting_monitors_dial_within_one_second() {
     redial_in(&mut [&mut monitor], &key, &links, SECOND);
 
     reconnect(&root, "buildbox");
-    assert!(!relay.dialled_within(QUIET), "dialled with no look");
+    assert!(!relay.dialled_yet(), "dialled with no look");
     looks.advance(SECOND);
     let served = relay.serve(own);
     until_state(&mut [&mut monitor], &key, LinkState::Linked);

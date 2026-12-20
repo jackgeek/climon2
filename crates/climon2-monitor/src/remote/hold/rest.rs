@@ -61,8 +61,9 @@ impl Linking {
     pub(super) fn due(&self, next: Instant) -> bool {
         let now = self.clock.now();
         let due = now >= next;
-        #[cfg(feature = "test-hooks")]
-        crate::hooks::redial_evaluated(now, due);
+        if !due {
+            self.clock.kept("redial wait", now);
+        }
         due
     }
 

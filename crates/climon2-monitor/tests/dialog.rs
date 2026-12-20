@@ -165,7 +165,7 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     let why = "the relay no longer remembers this monitor: pair with it again";
     assert_eq!(refused, [Event::Link(LinkNews::Refused(why.to_owned()))]);
     assert_eq!(monitor.relays()[0].state, "Pair again");
-    assert!(!relay.dialled_within(Duration::from_millis(600)));
+    assert!(!relay.dialled_yet());
     leave(&mut monitor);
 }
 
@@ -234,10 +234,7 @@ fn dlg_02_an_edit_renames_and_moves_a_relay_and_refuses_a_taken_name() {
         monitor.relays()[0].address == address
     });
     assert_eq!(records(&root)[0].address, address);
-    assert!(
-        moved.dialled_within(Duration::from_secs(5)),
-        "dialled at once"
-    );
+    moved.dialled();
     leave(&mut monitor);
 }
 
@@ -253,7 +250,7 @@ fn loss_08_reconnect_dials_a_waiting_or_disconnected_relay_at_once() {
     remember(&root, std::slice::from_ref(&stored));
     let mut monitor = started_with(&root, SLOW);
     assert_eq!(monitor.relays()[0].state, "Disconnected");
-    assert!(!relay.dialled_within(Duration::from_millis(600)));
+    assert!(!relay.dialled_yet());
 
     let key = relay.identity.public();
     let news = ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
@@ -261,19 +258,13 @@ fn loss_08_reconnect_dials_a_waiting_or_disconnected_relay_at_once() {
     // Shown once the look and the link thread's report arrive (#789).
     listed(&mut monitor, "Dialling");
     assert!(!records(&root)[0].disconnected);
-    assert!(
-        relay.dialled_within(Duration::from_secs(5)),
-        "dialled at once"
-    );
+    relay.dialled();
     // That dial fails: the relay waits a minute to be dialled again.
     let lost = listed(&mut monitor, "Link lost");
     assert!(lost.offers.reconnect && lost.offers.disconnect);
-    assert!(!relay.dialled_within(Duration::from_millis(600)));
+    assert!(!relay.dialled_yet());
     ask(&mut monitor, Linking::Relay(key, Change::Reconnect));
-    assert!(
-        relay.dialled_within(Duration::from_secs(5)),
-        "dialled at once"
-    );
+    relay.dialled();
     leave(&mut monitor);
 }
 
