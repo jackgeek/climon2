@@ -4,7 +4,6 @@ pub mod stand_in;
 use std::{
     fs::{self, File},
     io::{self, Read},
-    os::fd::AsRawFd,
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -56,7 +55,9 @@ pub fn write_pid(path: impl AsRef<Path>) -> io::Result<()> {
     fs::rename(&temporary, path)
 }
 
+#[cfg(unix)]
 pub fn size() -> io::Result<[u16; 2]> {
+    use std::os::fd::AsRawFd;
     let mut size = nix::libc::winsize {
         ws_row: 0,
         ws_col: 0,
@@ -71,6 +72,7 @@ pub fn size() -> io::Result<[u16; 2]> {
     Ok([size.ws_row, size.ws_col])
 }
 
+#[cfg(unix)]
 pub fn report(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     Ok(serde_json::json!({
         "argv": args,
@@ -104,8 +106,10 @@ pub fn read_until(mut done: impl FnMut(&[u8]) -> io::Result<bool>) -> io::Result
     Ok(input)
 }
 
+#[cfg(unix)]
 pub struct RawTerminal(nix::sys::termios::Termios);
 
+#[cfg(unix)]
 impl RawTerminal {
     pub fn enter() -> Result<Self, nix::Error> {
         use nix::sys::termios::{self, SetArg, SpecialCharacterIndices};
@@ -119,6 +123,7 @@ impl RawTerminal {
     }
 }
 
+#[cfg(unix)]
 impl Drop for RawTerminal {
     fn drop(&mut self) {
         if let Err(error) =

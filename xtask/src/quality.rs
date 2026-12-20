@@ -166,6 +166,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "home_lock_windows",
         "--test",
         "handover_windows",
+        "--test",
+        "library_windows",
     ],
     // Builds the daemon binary, which the CLI's exec tests start.
     &["-p", "climon2-daemon", "--test", "windows"],

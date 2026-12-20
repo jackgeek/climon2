@@ -643,7 +643,9 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;
 `climon2-client`'s `tests/library_windows.rs` proves the loader against the
-built library and altered copies of it.
+built library and altered copies of it. `tests/library_windows.rs` loads the client
+library stand-in, which `climon2_fixtures::stand_in` compiles with MSVC, exact
+or with one defect, through `Loader` (#1627).
 
 For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
 "Hand-offs" and "Client console"):
