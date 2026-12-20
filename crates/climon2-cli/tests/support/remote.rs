@@ -41,7 +41,7 @@ while (-not (Test-Path "$Dir\finish")) {
     $r = if (Test-Path $state) { [IO.File]::ReadAllText($state) } else { '' }
     if ($r -and $r -ne $w) { [Console]::Write("$e]7501;state=$r$e\"); $w = $r }
     $say = Join-Path $Dir "$Title.say"
-    if Test-Path $say {
+    if (Test-Path $say) {
         [Console]::Write("$e[3;1H$([IO.File]::ReadAllText($say))$e[K")
         Remove-Item $say
     }
@@ -135,7 +135,7 @@ $e = [char]27; $b = [char]7
 [Console]::Write("$e]2;$Title$b")
 $copy = Join-Path $Dir "$Title.copy"
 while (-not (Test-Path "$Dir\finish")) {
-    if Test-Path $copy {
+    if (Test-Path $copy) {
         [Console]::Write([IO.File]::ReadAllText($copy))
         Remove-Item $copy
     }
