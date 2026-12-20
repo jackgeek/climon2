@@ -835,9 +835,13 @@ pub fn record(relay: &TestRelay, name: &str) -> (Relay, StaticKey) {
     (relay, own)
 }
 
-/// Writes `relays` as the relays `home` remembers.
+/// Writes `relays` as the relays `home` remembers, holding the store's
+/// lock as a monitor's change of it does: a monitor that marks a record
+/// meanwhile (`links::change_relays`) writes before or after, never over
+/// this write with what it read before it.
 pub fn remember(home: &Path, relays: &[Relay]) {
     let store = KeyStore::open(&HomeLayout::at(home).unwrap().links()).unwrap();
+    let _alone = climon2_platform::home_lock::wait(&store.directory().join("relays.lock")).unwrap();
     let mut pairings = Pairings::default();
     for relay in relays {
         pairings.insert(relay.clone()).unwrap();
