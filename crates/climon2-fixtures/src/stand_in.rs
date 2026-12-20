@@ -127,11 +127,23 @@ fn msvc_arguments(output: &Path, passed: &[&str], source: &Path) -> Vec<std::ffi
         ("/Fo", output.with_extension("obj")),
     ] {
         let mut argument = std::ffi::OsString::from(flag);
-        argument.push(path);
+        argument.push(plain(&path));
         arguments.push(argument);
     }
-    arguments.push(source.into());
+    arguments.push(plain(source).into());
     arguments
+}
+
+/// `path` without the verbatim prefix `\\?\` that a canonical Windows path
+/// has: cl cannot open such a path (C1083). `\\?\UNC\server\share` becomes
+/// `\\server\share`.
+#[cfg(any(windows, test))]
+fn plain(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}");
+    }
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
 }
 
 /// Compiles the exact stand-in describing `release` to `output`, needing a
@@ -212,6 +224,25 @@ mod tests {
     fn msvc_escapes_the_release_text() {
         let (source, _) = msvc_source(r#"a"b\c"#, &[]);
         assert!(source.contains(r#"#define RELEASE "a\"b\\c""#), "{source}");
+    }
+
+    /// cl cannot open a verbatim path, which a canonical Windows path is: the
+    /// output, object and source go to it plain (C1083 on windows-2025).
+    #[test]
+    fn msvc_gets_verbatim_paths_plain() {
+        let arguments = msvc_arguments(
+            Path::new(r"\\?\D:\home\0.1.0\climon2_client.dll"),
+            &[],
+            Path::new(r"\\?\UNC\server\share\climon2_client.c"),
+        );
+        assert_eq!(
+            arguments[arguments.len() - 3..],
+            [
+                r"/FeD:\home\0.1.0\climon2_client.dll",
+                r"/FoD:\home\0.1.0\climon2_client.obj",
+                r"\\server\share\climon2_client.c",
+            ]
+        );
     }
 
     /// cl builds one DLL at `output` with the C runtime linked statically,
