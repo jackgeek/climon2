@@ -1,139 +1,21 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
-//! Fault layer for the shared client-library loader (#84). Each test owns a
-//! private climon2 executable home whose version folders hold the
+#![cfg(unix)]
+//! Fault layer for the shared client-library loader (#84), on Linux and
+//! macOS alike. Each test owns a private climon2 executable home
+//! (`support/library_home.rs`) whose version folders hold the
 //! [client library stand-in](../../../GLOSSARY.md#testing), compiled by
 //! `climon2_fixtures::stand_in` exact or with one defect, and loads it through
 //! [`Loader`] the way the monitor and the client executable will. The
 //! stand-in's calls abort, so a test process that survives a refusal proves
-//! that nothing called them.
+//! that nothing called them. What one of the two alone does is in
+//! `library_linux.rs` and `library_macos.rs`.
 
-// Only the macOS decoy test runs a fixture; the module is included on every
-// platform so that no platform condition sits below file level (ADR 0003).
-#[allow(dead_code)]
-#[path = "../../climon2-test-term/src/fixture.rs"]
-mod fixture;
+#[path = "support/library_home.rs"]
+mod library_home;
 
-use climon2_core::{VersionName, layout::ExecutableHome};
-use climon2_fixtures::stand_in::{self, DEPENDENCY};
-use climon2_platform::library::{Failure, Library, LoadError, Loader};
-use std::{
-    ffi::{CStr, CString, OsStr, c_void},
-    fs,
-    mem::MaybeUninit,
-    os::unix::ffi::OsStrExt,
-    path::{Path, PathBuf},
-    ptr,
-};
-
-fn scratch() -> tempfile::TempDir {
-    tempfile::Builder::new()
-        .prefix("loader-")
-        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
-        .unwrap()
-}
-
-fn version(text: &str) -> VersionName {
-    text.parse().unwrap()
-}
-
-/// Whether the process still has `library` loaded: `RTLD_NOLOAD` only looks
-/// it up and never loads it.
-fn loaded(library: &Path) -> bool {
-    let path = CString::new(library.as_os_str().as_bytes()).unwrap();
-    // SAFETY: a NUL-terminated path; a handle found is deliberately kept.
-    let handle = unsafe {
-        libc::dlopen(
-            path.as_ptr(),
-            libc::RTLD_NOW | libc::RTLD_LOCAL | libc::RTLD_NOLOAD,
-        )
-    };
-    !handle.is_null()
-}
-
-/// The file of the loaded image that contains `address`.
-fn image(address: *const c_void) -> PathBuf {
-    let mut info = MaybeUninit::<libc::Dl_info>::zeroed();
-    // SAFETY: dladdr only writes the supplied Dl_info.
-    assert_ne!(unsafe { libc::dladdr(address, info.as_mut_ptr()) }, 0);
-    // SAFETY: dladdr succeeded, so dli_fname is a NUL-terminated path.
-    let name = unsafe { CStr::from_ptr(info.assume_init().dli_fname) };
-    PathBuf::from(OsStr::from_bytes(name.to_bytes()))
-}
-
-/// A private climon2 executable home.
-struct Home {
-    directory: tempfile::TempDir,
-}
-
-impl Home {
-    fn new() -> Self {
-        Self {
-            directory: scratch(),
-        }
-    }
-
-    /// The canonical home, as the monitor resolves it: dyld names a loaded
-    /// image by the path it opened.
-    fn home(&self) -> ExecutableHome {
-        ExecutableHome::new(&self.directory.path().canonicalize().unwrap()).unwrap()
-    }
-
-    fn library(&self, version: &str) -> PathBuf {
-        self.home().client_library(&self::version(version))
-    }
-
-    /// `version`'s library path, with its version folder created.
-    fn folder(&self, version: &str) -> PathBuf {
-        let library = self.library(version);
-        fs::create_dir_all(library.parent().unwrap()).unwrap();
-        library
-    }
-
-    /// Installs the stand-in describing `release` as `version`'s library.
-    fn stand_in(&self, version: &str, release: &str, options: &[&str]) -> PathBuf {
-        let library = self.folder(version);
-        stand_in::compile(&library, release, options).unwrap();
-        library
-    }
-
-    /// Installs a stand-in that needs a library found nowhere.
-    fn stand_in_needing_a_missing_library(&self, version: &str) -> PathBuf {
-        let library = self.folder(version);
-        let scratch = scratch();
-        stand_in::compile_needing_a_missing_library(&library, version, scratch.path()).unwrap();
-        library
-    }
-
-    /// Installs a stand-in built for another architecture than this
-    /// process's: an x86-64 one whose ELF header names AArch64 on Linux, or
-    /// a thin library of the other Mac architecture.
-    fn stand_in_for_another_architecture(&self, version: &str) -> PathBuf {
-        if cfg!(target_os = "linux") {
-            let library = self.stand_in(version, version, &[]);
-            stand_in::name_aarch64(&library).unwrap();
-            return library;
-        }
-        let other = if cfg!(target_arch = "aarch64") {
-            "x86_64"
-        } else {
-            "arm64"
-        };
-        self.stand_in(version, version, &["-arch", other])
-    }
-
-    fn load(&self, version: &str) -> Result<&'static Library, LoadError> {
-        Loader::new(self.home()).load(&self::version(version))
-    }
-
-    /// The loader's refusal of `version`, which names that version's library.
-    fn refusal(&self, version: &str) -> LoadError {
-        let Err(error) = self.load(version) else {
-            panic!("{version} loaded");
-        };
-        assert_eq!(error.library(), self.library(version), "{error}");
-        error
-    }
-}
+use climon2_fixtures::stand_in::DEPENDENCY;
+use climon2_platform::library::{Failure, Loader};
+use library_home::{Home, image, loaded, version};
+use std::{ffi::c_void, fs, ptr};
 
 /// LIB-02 Fault (missing library; no substituted release): a version folder
 /// without its library, and a version without a folder, are refused as
@@ -460,50 +342,4 @@ fn library_the_dynamic_loader_cannot_load_is_classified_by_the_loaders_checks() 
         );
         assert!(!loaded(library), "{version}");
     }
-}
-
-/// Names the requested executable home in the child of
-/// `library_substituted_through_dyld_library_path_is_refused_even_without_a_bootstrap`.
-#[cfg(target_os = "macos")]
-const DECOY_CHILD: &str = "CLIMON2_LOADER_DECOY_HOME";
-
-/// LIB-01 Fault, macOS (exact lookup prevails over `DYLD_LIBRARY_PATH`; owner
-/// decisions on #84): in a process whose `DYLD_LIBRARY_PATH` names a
-/// directory holding a stand-in of the same file name that lacks
-/// `climon2_client_get_interface`, dyld loads that decoy for the requested
-/// path. The loader checks substitution before blaming a missing symbol on the
-/// requested file: it refuses a substituted image, naming the decoy.
-#[cfg(target_os = "macos")]
-#[test]
-fn library_substituted_through_dyld_library_path_is_refused_even_without_a_bootstrap() {
-    if let Some(home) = std::env::var_os(DECOY_CHILD) {
-        let home = ExecutableHome::new(Path::new(&home)).unwrap();
-        let Err(error) = Loader::new(home).load(&version("0.1.0")) else {
-            panic!("the decoy loaded");
-        };
-        assert_eq!(error.failure(), Failure::SubstitutedImage, "{error}");
-        let decoys = PathBuf::from(std::env::var_os("DYLD_LIBRARY_PATH").unwrap());
-        let decoy = decoys.join(climon2_core::layout::client_library_name());
-        assert!(
-            error.to_string().contains(decoy.to_str().unwrap()),
-            "{error}"
-        );
-        return;
-    }
-    let home = Home::new();
-    home.stand_in("0.1.0", "0.1.0", &[]);
-    let decoys = scratch();
-    let decoys = decoys.path().canonicalize().unwrap();
-    let decoy = decoys.join(climon2_core::layout::client_library_name());
-    stand_in::compile(&decoy, "0.1.0", &["-DNO_BOOTSTRAP"]).unwrap();
-    climon2_fixtures::run(
-        std::process::Command::new(std::env::current_exe().unwrap())
-            .args(fixture::fixture_args(
-                "library_substituted_through_dyld_library_path_is_refused_even_without_a_bootstrap",
-            ))
-            .env(DECOY_CHILD, home.home().path())
-            .env("DYLD_LIBRARY_PATH", &decoys),
-        &decoys.join("child.log"),
-    )
-    .unwrap();
 }

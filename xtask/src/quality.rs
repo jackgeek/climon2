@@ -3638,14 +3638,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "macos"),
             ),
             (
-                "crates/climon2-platform/src/library/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/library/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-platform/src/notifier/linux.rs",
                 cfg!(target_os = "linux"),
             ),
@@ -3725,10 +3717,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(windows),
             ),
             ("crates/climon2-daemon/src/pty/windows.rs", cfg!(windows)),
-            (
-                "crates/climon2-platform/src/library/windows.rs",
-                cfg!(windows),
-            ),
             (
                 "crates/climon2-platform/src/notifier/windows.rs",
                 cfg!(windows),
