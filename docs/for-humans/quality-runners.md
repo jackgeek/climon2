@@ -42,11 +42,21 @@ branch it compares the whole branch with its last common commit with
   outside `docs/for-humans/protocol/` need no private runner. Moving code
   into an ignored folder still counts at its old path.
 - Other changes need Linux coverage, even a test edit with no mutants.
-  Windows and macOS run only when their registered files change. The
-  selector and `xtask` read the same list, `xtask/src/native-sources.txt`.
-  Editing that list alongside crate source selects both machines because
+- Windows and macOS run only when a platform file of their own system
+  changes. A **platform file** is a source file compiled for some operating
+  systems only. It is one whose name carries a suffix: `.macos.rs` for the
+  MacBook and `.windows.rs` for the Windows machine. A file still listed for
+  that system in `xtask/src/native-sources.txt` counts too. A `.unix.rs`
+  file is mutated by the Linux gate only.
+- Editing that list alongside crate source selects both machines, because
   the branch and `main` can disagree on which files are native. Moving the
   list alone needs no native runner.
+
+`tools/affected.py` holds this rule. It also holds the rule for when a
+change **affects** macOS or Windows, which decides the hosted Windows jobs
+below and in [Windows quality](windows/quality.md#the-switch). Both rules are
+written there once. The selector, `merge-ready` and the hosted jobs read
+them from there.
 
 If the merge base is more than 100 first-parent commits behind `main`, an
 automatic branch gate stops before reserving hardware. Update the branch
@@ -120,6 +130,54 @@ taken before coverage, so mutants on lines no test runs are not tried.
 `cargo xtask check --print-mutation-plan` prints the same choice locally,
 with a [`CLIMON2_MUTATION_BASE`](development.md#the-quality-gate) set.
 
+**Which tests judge a mutant.** `xtask` chooses a mutant's test runs by its
+file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
+
+- A mutant of a [platform file](../../GLOSSARY.md), one named with a
+  `.unix.rs`, `.linux.rs`, `.macos.rs` or `.windows.rs` suffix, runs the
+  `climon2-platform` package's tests and nothing else, on every system: no
+  earlier stage and no other run of the suite.
+- A mutant of a launcher or installer file listed in
+  `xtask/src/native-sources.txt`, on macOS or Windows, runs that package's own
+  tests and that system's [smoke test](../../GLOSSARY.md). This starts at each
+  system's switch, when its smoke test exists. Until then the file keeps the
+  suite.
+- A mutant of any other file runs the suite, as before: the whole workspace on
+  Linux and macOS, and the runs listed as `WINDOWS_SUITE` on Windows.
+
+While platform code moves into platform files, a file still listed in
+`xtask/src/native-sources.txt` without a suffix keeps the suite. The gate
+passes the chosen runs to `tools/test-mutation.py` in
+`CLIMON2_MUTATION_RUNS`. The rule lives in `xtask/src/mutant_runs.rs`.
+
+**Whose platform file it is.** Each runner scores and mutates its own
+platform files, known by the suffix: Linux the `.unix.rs` and `.linux.rs`
+files, macOS the `.macos.rs` files, Windows the `.windows.rs` files. macOS
+compiles the `.unix.rs` files and runs their tests, but leaves their score
+and their mutants to Linux
+([#1613](https://github.com/jackgeek/climon2/issues/1613)). A file still listed
+in `xtask/src/native-sources.txt` belongs to the system its line names.
+
+**An uncovered mutant of a platform file fails the gate.** A mutant is
+**uncovered** when it sits on a line that no test reaches in the gate's
+coverage run, so the mutator does not try it. In a platform file such a
+mutant fails the gate, as a survivor does, and the gate names each one as
+`UNCOVERED <file>:<line> <change>`. The gate still runs the other mutants
+first, so their survivors are reported in the same run. There is no list of
+allowed exceptions: a line no test can reach, such as the failure branch of a
+system call, is rewritten or given a way to be tested. In any other file,
+neutral, launcher or installer, an uncovered mutant is skipped as before. The
+[rolling full mutation pass](#the-rolling-full-mutation-pass) lists them all.
+
+**The worklist.** `cargo xtask uncovered-platform-mutants` measures coverage
+of `cargo test -p climon2-platform` alone, the suite each system will use
+after its switch. It then prints every mutant of this system's own platform
+files, registry-listed ones included, that no test of that package reaches.
+The launcher's and the installer's files are left out, because they keep
+their own package's tests. The command fails on nothing it finds; it is a
+list of unit tests to write. Its coverage run replaces the gate's report in
+`target/coverage/rust/lcov.info`.
+
 **One run, so one baseline.** A gate starts the mutator once for every file.
 Each run first passes the whole unchanged workspace once (the baseline), which
 takes minutes, so one run per file would repeat it. But the mutator takes only
@@ -180,9 +238,9 @@ whatever the repository variables say. Its Windows jobs depend on its head:
 - From a Stack W branch it runs every Windows job: the neutral job's Windows
   leg, and the Windows Scope, Test, Dist and Archive jobs, with the scope
   forced to test.
-- From any other branch it runs the same Windows jobs only when it changes
-  Windows-only code, as `cargo xtask windows-changed` decides against the
-  pull request's base, so that a Windows-only edit never merges untested.
+- From any other branch it runs the same Windows jobs only when its change
+  affects Windows, as `tools/affected.py` decides against the pull request's
+  base, so that a Windows edit never merges untested.
   Otherwise it runs Linux only.
 
 The Windows Quality job never runs on these pull requests: the manual runs

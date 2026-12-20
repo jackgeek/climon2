@@ -10,6 +10,11 @@ Two diagrams show how the code fits together:
 - The [workspace crate diagram](architecture/crate-relationships.md)
   shows which climon2 crates use which, including test tools.
 
+Code that calls one operating system goes in a platform file, as
+[Platform files](architecture/platform-files.md) describes. The workspace test
+`cargo test -p xtask --test platform_files`, part of every workspace test run,
+fails on platform code anywhere else and names where it should go.
+
 ```sh
 cargo test --workspace --locked
 cargo xtask setup-quality
@@ -68,7 +73,10 @@ The [quality runners](quality-runners.md) run two more checks:
 
 Linux checks shared and Linux-only source. Windows and macOS check their
 own registered files with `cargo xtask mutate --native-only`. A push that
-changes only shared source needs neither native mutation runner. This does
+changes only shared source needs neither native mutation runner.
+`tools/affected.py` holds the rules for which machines a push needs and for
+when a change affects macOS or Windows
+([Quality runners](quality-runners.md)). This does
 not narrow the runtime tests, the unchanged worker baseline or the release
 checks.
 
@@ -165,6 +173,16 @@ It comes in two levels:
 `--mutate-all` mutates every shipped file whole, at either level.
 `cargo xtask mutate`, which the [quality runners](quality-runners.md) run,
 chooses as the ticket gate does, and does not measure load.
+
+**Platform files.** A **platform file** holds code for one kind of operating
+system and is named by its suffix: `.unix.rs`, `.linux.rs`, `.macos.rs` or
+`.windows.rs`. Every mutant of one must be reached by a test. A mutant on a
+line no test reaches, an **uncovered** mutant, fails the gate there as a
+survivor does; in any other file it is skipped. `cargo xtask
+uncovered-platform-mutants` prints the mutants of this system's platform files
+that the `climon2-platform` package's tests alone leave uncovered, and fails on
+none of them. [What a gate mutates](quality-runners.md#what-a-gate-mutates)
+has the details.
 
 **Build check.** Like `cargo xtask test`, the gate's tests first run the
 build test of `climon2-monitor-tui`, the package that builds the monitor

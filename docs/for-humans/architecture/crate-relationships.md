@@ -194,7 +194,7 @@ flowchart TB
     fixtures --> core
     fixtures --> platform
     fixtures -.->|"dev"| test_term
-    platform -.->|"dev, Unix"| fixtures
+    platform -.->|"dev"| fixtures
     platform -.->|"dev, Windows"| test_term
     client -.->|"dev, Unix"| fixtures
     embed -.->|"dev, Unix"| fixtures

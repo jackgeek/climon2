@@ -22,6 +22,13 @@ time. So when a worker's mutated file is another than its last one, it first has
 forget what it built of the last one's package. A kept build starts again when `Cargo.lock`
 or the toolchain file changes, which is what leaves old files behind.
 
+Where `CLIMON2_MUTATION_RUNS` gives the mutated file runs of its own, as a JSON object of
+workspace-relative paths, with `/` between their parts, to lists of `cargo test` argument
+lists, the mutant runs those alone, in that order, with no earlier stage and no other run
+of the suite: `xtask` chooses them by the file (`xtask/src/mutant_runs.rs`). Such a run
+that the measurement did not time has no timeout of its own; the suite's still ends the
+whole run. A file it does not name keeps the stages above.
+
 With `ROOT CARGO TIMEOUT_FACTOR STAGE_TIMEOUTS SOURCE...`, run from ROOT, times each
 earlier stage of the given sources once, then the suite, unloaded in the warm
 `target/mutation-tests` build. It writes each earlier stage's timeout, and the suite's
@@ -344,12 +351,26 @@ def earlier(cargo, sources):
     return list(stages.items())
 
 
+def chosen(workspace, source):
+    """The runs `CLIMON2_MUTATION_RUNS` gives a mutant of `source`, the mutated file in
+    `workspace`, or None where it gives none."""
+    text = os.environ.get("CLIMON2_MUTATION_RUNS")
+    if text is None:
+        return None
+    return json.loads(text).get(source.relative_to(workspace).as_posix())
+
+
 def stages(cargo, workspace, source):
     """Where the run in `workspace` builds, the builds its stages need first, and its
     stages: a mutant's of `source`, or with none the unmutated suite's."""
     if source is None:
         return IN_PLACE, [], suite(cargo)
     build = build_of(cargo, workspace, source)
+    own = chosen(workspace, source)
+    if own is not None:
+        # Each run builds what its tests need, so no run is moved past.
+        runs = [part for selection in own for part in parts(selection)]
+        return build, [], [(name(run), cargo_test(cargo, run, build.target)) for run in runs]
     first = package(source).name if build.warm else None
     runs = earlier(cargo, [source]) + suite(cargo, first, build.target)
     # Only a kept build outlives the gate's own baseline, which a copy starts from.

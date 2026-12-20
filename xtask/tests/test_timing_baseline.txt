@@ -85,7 +85,6 @@ crates/climon2-client/src/library/hooks.rs shipped-real-clock 1
 crates/climon2-client/src/ordinary.rs duration-hook 2
 crates/climon2-client/tests/bridge.rs real-time 68
 crates/climon2-client/tests/bridge.rs real-time-helper 70
-crates/climon2-client/tests/library_windows.rs real-time 3
 crates/climon2-client/tests/scaffold.rs real-time-helper 1
 crates/climon2-client/tests/termination.rs real-time 11
 crates/climon2-client/tests/termination.rs real-time-helper 16
@@ -184,9 +183,7 @@ crates/climon2-fixtures/src/bin/library/scenarios.rs real-time-helper 8
 crates/climon2-fixtures/src/bin/library/script.rs real-time 18
 crates/climon2-fixtures/src/bin/library/script.rs real-time-helper 13
 crates/climon2-fixtures/src/bin/terminal.rs real-time 7
-crates/climon2-fixtures/src/bin/terminal.rs real-time-helper 8
-crates/climon2-fixtures/src/bin/tui.rs real-time-helper 2
-crates/climon2-fixtures/src/lib.rs real-time 5
+crates/climon2-fixtures/src/bin/terminal.rs real-time-helper 4
 crates/climon2-fixtures/tests/leaks.rs real-time 6
 crates/climon2-fixtures/tests/leaks.rs real-time-helper 11
 crates/climon2-fixtures/tests/library_host.rs real-time-helper 2
@@ -387,12 +384,8 @@ crates/climon2-vt/tests/signals.rs real-time-helper 2
 crates/climon2-vt/tests/support/mod.rs real-time 1
 crates/climon2-vt/tests/support/mod.rs real-time-helper 1
 crates/climon2-vt/tests/viewport.rs real-time-helper 5
-xtask/src/quality.rs real-time 5
-xtask/src/quality.rs real-time-helper 16
 xtask/tests/fixtures/mutation-isolation/cli/tests/binary.rs real-time 1
 xtask/tests/mutation_cleanup.rs real-time 12
 xtask/tests/mutation_cleanup.rs real-time-helper 4
 xtask/tests/mutation_load.rs real-time 1
-xtask/tests/mutation_runner.rs real-time 2
-xtask/tests/mutation_runner.rs real-time-helper 2
 xtask/tests/parallel_tests.rs real-time 3
