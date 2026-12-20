@@ -159,6 +159,15 @@ mod hooked {
             assert_eq!(clock.now() - origin, Duration::from_millis(2001));
         }
 
+        /// A clock not yet read has not stood still: a wait on it lasts as
+        /// long as asked. (The process's own clock cannot show this: other
+        /// tests may have read it first.)
+        #[test]
+        fn a_wait_before_the_first_reading_lasts_as_long_as_asked() {
+            let (clock, _file, _folder) = holding("=0");
+            assert_eq!(clock.waited(LOOK * 100), LOOK * 100);
+        }
+
         /// A wait on a clock that stood still at its last reading looks at
         /// it again within [`LOOK`]; on one that ran, it lasts as long as
         /// asked.

@@ -160,6 +160,14 @@ PowerShell 5.1 and from `cmd.exe`, a session of the same shell starts, runs a
 command, passes a child's status, is interrupted by Ctrl+C, detaches,
 reattaches restored, and gives the outer shell 7 on `exit 7` and
 `0xC000013A` when killed. It too stays out of each mutant's run.
+`tests/smoke_windows.rs` and `tests/scenarios_windows.rs` with
+`tests/scenarios_windows_relays.rs` (#1661) are the two tiers that will stay
+on Windows once every other end-to-end test is Linux-only (ADR 0026,
+#1588): the smoke test, the same scenario as `packaged_windows.rs`'s, and
+the nine Windows platform scenarios, each cut down to its chain and named
+by its scenario ID. They run beside the files they were cut from until the
+Windows switch, against the zip `CLIMON2_E2E_ARCHIVE` names, and stay out
+of each mutant's run.
 
 The `test-hooks` feature adds `CLIMON2_CLI_HOLD` (the client hand-off waits
 for a file) and `CLIMON2_CLI_CWD` (it stands in for the working directory the
@@ -447,6 +455,9 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | WIN-09 Contract: Ctrl+Break under the Windows Terminal model ends a program using the default handler and the shell survives (#326) | `tests/packaged_windows.rs`: `ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives` |
 | WIN-10 Contract: `0xC000013A`, `259` and `0xFFFFFFFF` pass unchanged through the client, the CLI and the launcher | `tests/packaged_windows.rs`: `full_width_statuses_pass_through_the_client_the_cli_and_the_launcher` |
 | WIN-11 Contract: `exec` from a working directory over 260 characters exits 126 | `tests/exec_windows.rs`: `exec_from_a_working_directory_over_260_characters_exits_126` |
+| WIN-12 Contract: vim and Edit in a session edit, detach, reattach restored, follow a resize, save and quit | `tests/scenarios_windows.rs`: `win_12_vim_in_a_session_edits_detaches_reattaches_resizes_and_quits`, `win_12_edit_in_a_session_edits_detaches_reattaches_resizes_and_quits` |
+| WIN-13 Contract: the whole-run privacy sweep finds no secret in a log and every file and folder private | `tests/scenarios_windows.rs`: `win_13_no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private` |
+| WIN-14 Contract: a hub monitor shows and drives a real relayed session through its pseudoconsole, walking STR-01's chain | `tests/scenarios_windows_relays.rs`: `win_14_a_hub_monitor_shows_and_drives_a_real_session_through_its_pseudoconsole` |
 
 ## Monitor link scenarios on Windows (#550, #551, #552)
 
