@@ -94,8 +94,8 @@ impl Handover {
     /// The hand-over of `sockets` and `file`, once all have proved to be
     /// what they were named as: none stays open across a later exec.
     fn owned(sockets: Vec<TcpListener>, file: File) -> io::Result<Self> {
+        close_on_exec(file.as_raw_fd(), true)?;
         let lock = Held::from_handed(file);
-        close_on_exec(lock.descriptor(), true)?;
         let mut listeners = Vec::new();
         for socket in sockets {
             let listener = LinkListener::from_handed(socket)?;

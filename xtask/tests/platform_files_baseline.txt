@@ -24,9 +24,6 @@ crates/climon2-platform/src/daemon/windows.rs 28
 crates/climon2-platform/src/handoff/windows.rs 5
 crates/climon2-platform/src/handover.rs 9
 crates/climon2-platform/src/handover/windows.rs 29
-crates/climon2-platform/src/home_lock.rs 3
-crates/climon2-platform/src/home_lock/unix.rs 16
-crates/climon2-platform/src/home_lock/windows.rs 15
 crates/climon2-platform/src/key_storage.rs 3
 crates/climon2-platform/src/key_storage/unix.rs 4
 crates/climon2-platform/src/key_storage/windows.rs 20

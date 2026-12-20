@@ -20,7 +20,6 @@ macos crates/climon2-install/src/platform/macos.rs
 windows crates/climon2-platform/src/private/windows.rs
 windows crates/climon2-platform/src/key_storage/windows.rs
 windows crates/climon2-platform/src/link_socket/windows.rs
-windows crates/climon2-platform/src/home_lock/windows.rs
 windows crates/climon2-launcher/src/handoff/windows.rs
 windows crates/climon2-cli/src/windows.rs
 windows crates/climon2-platform/src/process/windows.rs
