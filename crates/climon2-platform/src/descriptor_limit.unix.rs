@@ -35,7 +35,9 @@ fn raised(needed: u64, kernel_most: u64) -> io::Result<(u64, u64)> {
     let limit = read()?;
     let from = limit.rlim_cur;
     let to = target(from, limit.rlim_max.min(kernel_most), needed);
-    if to > from {
+    // `target` is never below `from`, so a changed limit is a raise, and a
+    // limit that stays is not written again.
+    if to != from {
         write(to, limit.rlim_max)?;
         ORIGINAL.get_or_init(|| from);
     }
