@@ -724,6 +724,27 @@ same way:
 `issue313_the_profile_names_the_climon2_home_on_windows` and
 `issue313_local_application_data_names_the_default_executable_home_on_windows`.
 
+The `enclosing` suites (#681) stand in for a session's daemon and start the
+test binary in the role `enclosing_role`, which reports whether
+`enclosing::current` finds it inside the session its environment names.
+`tests/seam_enclosing.rs`, the contract suite every platform runs:
+`a_daemon_names_itself_and_the_device_it_gives`,
+`an_environment_naming_no_session_is_inside_none` and
+`a_terminal_whose_daemon_has_ended_is_no_ones`.
+`tests/enclosing_unix.rs` (Unix only) runs the role in a new system session
+on a pseudoterminal of its own:
+`a_terminal_is_a_processs_own_by_controlling_it_or_showing_its_output`,
+`a_process_on_no_terminal_is_outside_every_session` and
+`a_process_on_another_terminal_is_outside_the_session_it_names`.
+`tests/enclosing_windows.rs` (Windows only) hosts the role on a pseudoconsole
+of the pinned ConPTY, or on no console:
+`a_process_on_the_sessions_console_is_inside_it`,
+`a_process_on_another_console_is_outside_the_session_it_names`,
+`a_process_on_no_console_is_outside_every_session` and
+`a_daemon_names_its_start_time`. The inline tests of `src/enclosing.windows.rs`
+cover reading a console's whole process list and the errors that end it.
+`climon2-cli`'s `tests/enclosing.rs` still proves the same through bare `c2`.
+
 `tests/private_windows.rs` (#339, Windows only, run by CI's Windows Test job
 and the Windows gate) reads descriptors back independently, with Windows
 PowerShell's `Get-Acl`, and needs the right to create symbolic links (CI and
