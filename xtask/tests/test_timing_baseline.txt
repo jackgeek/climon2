@@ -185,9 +185,7 @@ crates/climon2-fixtures/src/bin/library/scenarios.rs real-time-helper 8
 crates/climon2-fixtures/src/bin/library/script.rs real-time 18
 crates/climon2-fixtures/src/bin/library/script.rs real-time-helper 13
 crates/climon2-fixtures/src/bin/terminal.rs real-time 7
-crates/climon2-fixtures/src/bin/terminal.rs real-time-helper 8
-crates/climon2-fixtures/src/bin/tui.rs real-time-helper 2
-crates/climon2-fixtures/src/lib.rs real-time 5
+crates/climon2-fixtures/src/bin/terminal.rs real-time-helper 4
 crates/climon2-fixtures/tests/leaks.rs real-time 6
 crates/climon2-fixtures/tests/leaks.rs real-time-helper 11
 crates/climon2-fixtures/tests/library_host.rs real-time-helper 2

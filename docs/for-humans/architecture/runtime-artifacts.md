@@ -334,7 +334,9 @@ through `climon2_fixtures::stand_in`, into a test-only library, exact or with
 one defect: xtask's release-check tests
 load it through the same release checks as the real library, and
 `climon2-platform`'s loader tests load it, as the faulty library, through the
-loader. The client executable's tests put it beside the executable as the
+loader. On Windows, MSVC's C compiler builds it as a DLL with the C runtime
+linked statically, as the shipped library has it (#1627). The client
+executable's tests put it beside the executable as the
 faulty library, and, with its `RECORD_STARTUP` probe, to record the limits
 the executable passes (#101). It is never shipped.
 
