@@ -58,8 +58,6 @@ crates/climon2-platform/src/origin.rs 5
 crates/climon2-platform/src/origin/linux.rs 1
 crates/climon2-platform/src/origin/macos.rs 4
 crates/climon2-platform/src/origin/windows.rs 6
-crates/climon2-platform/src/patience.rs 2
-crates/climon2-platform/src/patience/windows.rs 1
 crates/climon2-platform/src/peer.rs 9
 crates/climon2-platform/src/peer/linux.rs 8
 crates/climon2-platform/src/peer/macos.rs 4

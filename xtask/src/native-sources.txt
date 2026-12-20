@@ -28,7 +28,6 @@ windows crates/climon2-cli/src/windows.rs
 windows crates/climon2-platform/src/process/windows.rs
 windows crates/climon2-platform/src/enclosing/windows.rs
 windows crates/climon2-platform/src/origin/windows.rs
-windows crates/climon2-platform/src/patience/windows.rs
 windows crates/climon2-platform/src/descriptor_limit/windows.rs
 windows crates/climon2-platform/src/runtime/windows.rs
 windows crates/climon2-platform/src/waiting/windows.rs
