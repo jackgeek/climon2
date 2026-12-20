@@ -80,13 +80,17 @@ pub unsafe fn watch_raised<'a>(descriptor: i32) -> Watch<'a> {
 /// `descriptor` is a notification descriptor that stays open for the call.
 pub unsafe fn wait_raised(descriptor: i32, timeout: Duration) -> io::Result<()> {
     let event = descriptor as isize as HANDLE;
-    // Whole milliseconds; a timeout too long to count waits forever.
-    let milliseconds = u32::try_from(timeout.as_millis()).unwrap_or(INFINITE);
     // SAFETY: guaranteed by the caller: an open event handle.
-    if unsafe { WaitForSingleObject(event, milliseconds) } == WAIT_FAILED {
+    if unsafe { WaitForSingleObject(event, milliseconds(timeout)) } == WAIT_FAILED {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// `timeout` in the whole milliseconds a Windows wait takes; a timeout too
+/// long to count waits forever.
+fn milliseconds(timeout: Duration) -> u32 {
+    u32::try_from(timeout.as_millis()).unwrap_or(INFINITE)
 }
 
 /// An instance's waker: raised by any thread, as often as it likes, and
@@ -126,5 +130,28 @@ impl Notifier {
         socket.connect(socket.local_addr()?)?;
         socket.set_nonblocking(true)?;
         Ok(Waker(socket))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{INFINITE, milliseconds};
+    use std::time::Duration;
+
+    /// A wait counts whole milliseconds, rounded down.
+    #[test]
+    fn a_wait_counts_whole_milliseconds() {
+        assert_eq!(milliseconds(Duration::ZERO), 0);
+        assert_eq!(milliseconds(Duration::from_micros(100_900)), 100);
+        let longest = Duration::from_millis(u64::from(INFINITE - 1));
+        assert_eq!(milliseconds(longest), INFINITE - 1);
+    }
+
+    /// A timeout too long to count in a `u32` waits forever.
+    #[test]
+    fn a_timeout_too_long_to_count_waits_forever() {
+        let first_too_long = Duration::from_millis(u64::from(u32::MAX) + 1);
+        assert_eq!(milliseconds(first_too_long), INFINITE);
+        assert_eq!(milliseconds(Duration::MAX), INFINITE);
     }
 }

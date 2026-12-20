@@ -142,6 +142,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "notifier_windows",
         "--test",
+        "seam_notifier",
+        "--test",
         "native_path_windows",
         "--test",
         "terminal_windows",
@@ -3646,14 +3648,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "macos"),
             ),
             (
-                "crates/climon2-platform/src/notifier/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/notifier/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-platform/src/connection/linux.rs",
                 cfg!(target_os = "linux"),
             ),
@@ -3727,10 +3721,6 @@ No selected line holds a mutation site; nothing to mutate.
             ("crates/climon2-daemon/src/pty/windows.rs", cfg!(windows)),
             (
                 "crates/climon2-platform/src/library/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/notifier/windows.rs",
                 cfg!(windows),
             ),
             (
