@@ -238,13 +238,15 @@ impl Terminal {
 
     /// Closes the terminal as the host model closes its tab: for Windows
     /// Terminal, by closing the pseudoconsole, which sends every process on it
-    /// `CTRL_CLOSE_EVENT`; for VS Code, by closing the pseudoconsole and
-    /// then ending the shell with status 1. Closing twice does nothing more.
+    /// `CTRL_CLOSE_EVENT`; for VS Code, by waiting 250 ms, closing the
+    /// pseudoconsole and then ending the shell with status 1. Closing twice
+    /// does nothing more.
     pub fn close(&mut self) {
         if let Some(console) = self.console.take() {
             match self.settings.model {
                 HostModel::WindowsTerminal => drop(console),
                 HostModel::VsCode => {
+                    super::host_timing::vs_code_close_wait();
                     drop(console);
                     // The process handle is open; ending an exited process
                     // fails harmlessly.

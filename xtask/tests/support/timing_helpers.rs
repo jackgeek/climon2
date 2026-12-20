@@ -264,7 +264,7 @@ impl Helpers {
         };
         let mut pending: Vec<Definition> = parsed
             .iter()
-            .filter(|(source, _)| !source.gives_up())
+            .filter(|(source, _)| !source.gives_up() && !source.models_host())
             .flat_map(|(source, file)| definitions(source, file, &helpers))
             .collect();
         for definition in &pending {

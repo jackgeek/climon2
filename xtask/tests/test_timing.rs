@@ -37,6 +37,11 @@
 //!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks; and the client
 //!    library's `now` and `Moved` (`climon2-client/src/library/clock.rs`).
 //!
+//! One file of test code is exempt from rules 1 and 3, by name
+//! ([`timing::HOST_TIMINGS`]): the timing of a real host the harness
+//! models, VS Code's 250 ms wait as it closes a tab. It stands for what the
+//! host does, not a timer of a test.
+//!
 //! Test code is every file under a crate's `tests` folder, every `mod
 //! tests` and `cfg(test)` module of a crate's `src`, and all of the `src`
 //! of a crate that exists only for tests ([`TEST_SUPPORT`]). Shipped code
@@ -364,6 +369,30 @@ fn real_time_guard_names_every_use_of_the_real_clock_or_a_real_timer() {
     assert_eq!(
         faults("crates/a/tests/timed.rs", REAL_TIME),
         lines.map(|line| format!("{line} real-time"))
+    );
+}
+
+#[test]
+fn a_host_timing_file_may_pause_and_its_callers_use_no_real_time() {
+    let model = "pub(super) fn vs_code_close_wait() { thread::sleep(WAIT); }";
+    let caller = "fn close() { host_timing::vs_code_close_wait(); }";
+    let [file] = timing::HOST_TIMINGS;
+    let tree = [
+        Source {
+            path: file,
+            text: model,
+            kind: Kind::Support,
+        },
+        Source {
+            path: "crates/climon2-test-term/src/windows/host.rs",
+            text: caller,
+            kind: Kind::Support,
+        },
+    ];
+    assert!(violations(&tree).is_empty());
+    assert_eq!(
+        faults("crates/climon2-test-term/src/windows/other.rs", model),
+        ["1 real-time"]
     );
 }
 
