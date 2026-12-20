@@ -195,9 +195,6 @@ crates/climon2-fixtures/tests/library_host.rs real-time-helper 2
 crates/climon2-fixtures/tests/tui.rs real-time 3
 crates/climon2-install/src/swap.rs shipped-real-clock 2
 crates/climon2-install/tests/lock.rs real-time 1
-crates/climon2-launcher/src/handoff/windows.rs shipped-real-clock 4
-crates/climon2-launcher/tests/windows.rs real-time 24
-crates/climon2-launcher/tests/windows.rs real-time-helper 13
 crates/climon2-link-peers/src/capture/hub.rs real-time 7
 crates/climon2-link-peers/src/capture/hub.rs real-time-helper 2
 crates/climon2-link-peers/src/hostile.rs real-time 10
