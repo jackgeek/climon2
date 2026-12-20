@@ -10,7 +10,7 @@ use std::{
         process::ExitStatusExt,
     },
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Set in a child of this test binary that sends with `SIGPIPE`'s default
@@ -27,8 +27,10 @@ fn issue19_socket_connection_waits_for_real_readiness_until_the_deadline() {
     let stream = connection::connect(&path, Duration::from_secs(1)).unwrap();
     let (mut peer, _) = listener.accept().unwrap();
     connection::wait(&stream, Interest::Write, Duration::from_secs(1)).unwrap();
-    let error = connection::wait(&stream, Interest::Read, Duration::ZERO).unwrap_err();
+    let started = Instant::now();
+    let error = connection::wait(&stream, Interest::Read, Duration::from_millis(50)).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::TimedOut);
+    assert!(started.elapsed() >= Duration::from_millis(50));
     peer.write_all(b"x").unwrap();
     connection::wait(&stream, Interest::Read, Duration::from_secs(1)).unwrap();
 }
