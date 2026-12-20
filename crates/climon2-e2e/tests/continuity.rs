@@ -217,6 +217,22 @@ fn configure(package: &Package, config: &str) {
     fs::write(package.isolation.climon2_home().join("config.toml"), config).unwrap();
 }
 
+/// Waits until the daemon has answered every terminal query vim sent before
+/// it drew the file and when the terminal's first answers reached it (#1609).
+///
+/// Vim asks `CSI > c` before drawing; on the answer it asks more (`CSI ? 12
+/// $ p` among them), with nothing to show. On exit, with requests still
+/// unanswered, vim waits a moment and discards its unread input. An answer
+/// the daemon writes after that is read by the shell as typed text, so
+/// `exit` runs as `12;2$yexit` and the session never ends. Typed
+/// `:echo`, vim's answer comes after those queries in its output, and the
+/// daemon writes its replies to them before it passes that answer on: once
+/// it shows, every such reply is ahead of `:q!` in vim's input.
+fn vim_answered(terminal: &mut Terminal) {
+    terminal.send(":echo 'VIM-' . 'ANSWERED'\r").unwrap();
+    terminal.wait_for_text("VIM-ANSWERED", TIMEOUT).unwrap();
+}
+
 #[test]
 fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
     let Some(bash) = controlled_bash() else {
@@ -254,6 +270,7 @@ fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
         .wait_for_text("vim-cursor-regression", TIMEOUT)
         .unwrap();
     terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    vim_answered(&mut terminal);
     terminal.send(":q!\r").unwrap();
     prompt(&mut terminal);
     terminal.send("exit\n").unwrap();
