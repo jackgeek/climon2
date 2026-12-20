@@ -21,7 +21,7 @@ use windows_sys::Win32::{
     Foundation::{ERROR_BROKEN_PIPE, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Console::SetConsoleCtrlHandler,
-        Pipes::{CreatePipe, PeekNamedPipe},
+        Pipes::CreatePipe,
         Threading::{
             CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
             EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
@@ -100,9 +100,6 @@ pub struct Terminal {
     settings: HostSettings,
     console: Option<Console>,
     win32_input: Arc<Mutex<Win32InputMode>>,
-    /// The pseudoconsole's end of its input pipe, kept while the console is
-    /// open only to see what it has not read yet.
-    console_input: Option<OwnedHandle>,
     process: OwnedHandle,
     pid: u32,
     /// Ends every process still in it once the terminal is dropped.
@@ -161,9 +158,8 @@ impl Terminal {
             raw(&console_output),
             settings.model.flags(),
         )?;
-        // The pseudoconsole holds its own copies of its pipe ends; this one
-        // stays only to see what is unread ([`Terminal::wait_for_input_read`]).
-        drop(console_output);
+        // The pseudoconsole holds its own copies of its pipe ends.
+        drop((console_input, console_output));
         let console = Console { conpty, handle };
         let (process, pid) = start(&command, handle, job.as_deref())?;
         conpty.release(handle)?;
@@ -189,7 +185,6 @@ impl Terminal {
             settings,
             console: Some(console),
             win32_input,
-            console_input: Some(console_input),
             process,
             pid,
             _job: job,
@@ -200,36 +195,6 @@ impl Terminal {
     /// The process the terminal was spawned with.
     pub fn pid(&self) -> u32 {
         self.pid
-    }
-
-    /// Waits until the pseudoconsole has read every byte sent to it, so the
-    /// next send reaches it in a read of its own: it parses a bare Escape
-    /// with a sequence right behind it in one read as something else. It
-    /// gives up only as [`crate::give_up`] does.
-    pub fn wait_for_input_read(&self) -> io::Result<()> {
-        let Some(input) = &self.console_input else {
-            return Err(io::Error::other("the pseudoconsole is closed"));
-        };
-        let read = crate::give_up::poll_for(|| {
-            let mut unread = 0;
-            // The handle is the open read end of an anonymous pipe; nothing
-            // is copied, only the count of unread bytes is written.
-            let peeked = unsafe {
-                PeekNamedPipe(
-                    raw(input),
-                    ptr::null_mut(),
-                    0,
-                    ptr::null_mut(),
-                    &mut unread,
-                    ptr::null_mut(),
-                )
-            };
-            if peeked == 0 {
-                return Some(Err(io::Error::last_os_error()));
-            }
-            (unread == 0).then_some(Ok(()))
-        });
-        read.unwrap_or_else(|| Err(io::Error::other("the pseudoconsole never read its input")))
     }
 
     /// Whether ConPTY last asked this host for win32-input-mode.
@@ -277,8 +242,6 @@ impl Terminal {
     /// pseudoconsole and then ending the shell with status 1. Closing twice
     /// does nothing more.
     pub fn close(&mut self) {
-        // Once the console goes, a write to its input fails as it always did.
-        self.console_input = None;
         if let Some(console) = self.console.take() {
             match self.settings.model {
                 HostModel::WindowsTerminal => drop(console),
