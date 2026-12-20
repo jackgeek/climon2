@@ -3,7 +3,7 @@ use climon2_core::{
     protocol::{HelloReply, HelloRequest, read_frame, write_frame},
 };
 use climon2_platform::{daemon, process, runtime::RuntimeDirectory};
-use climon2_test_term::{TempHome, give_up};
+use climon2_test_term::{TempHome, give_up, hook_clock::StillClock};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -700,6 +700,50 @@ fn job_control_session() -> Session {
             .env("BASH_SILENCE_DEPRECATION_WARNING", "1")
             .env("JOB_FIXTURE", std::env::current_exe().unwrap());
     })
+}
+
+/// [`job_control_session`] on a timers clock that stands still ([`timed`]).
+fn timed_job_control_session() -> (Session, StillClock) {
+    timed_with("job-control", |command| {
+        command
+            .env("BASH_SILENCE_DEPRECATION_WARNING", "1")
+            .env("JOB_FIXTURE", std::env::current_exe().unwrap());
+    })
+}
+
+/// A session of `mode` whose own deadlines, the hang-up grace, the hello's
+/// two seconds and a synchronized update's latch among them, run on the
+/// daemon's timers clock (`CLIMON2_DAEMON_TIMERS_CLOCK`), standing still
+/// from its start; and that clock, which the test moves.
+fn timed(mode: &str) -> (Session, StillClock) {
+    timed_with(mode, |_| {})
+}
+
+fn timed_with(mode: &str, configure: impl FnOnce(&mut Command)) -> (Session, StillClock) {
+    let mut clock = None;
+    let session = Session::configured(mode, |command, home| {
+        let stopped = StillClock::stopped(home.join("timers"));
+        command.env("CLIMON2_DAEMON_TIMERS_CLOCK", stopped.file());
+        clock = Some(stopped);
+        configure(command);
+    });
+    (session, clock.unwrap())
+}
+
+/// Sets `clock` to `millis` and waits until the daemon's log says that
+/// it checked the deadline of `what` at that reading and kept it
+/// (`hook_clock::kept`).
+fn kept_at(session: &Session, clock: &StillClock, what: &str, millis: u64) {
+    clock.set(millis);
+    let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
+    let log = session
+        .directory
+        .path()
+        .join(format!("logs/{ID}/daemon.log"));
+    give_up::wait_for(&line, || {
+        let text = fs::read_to_string(&log).unwrap_or_default();
+        text.contains(&line).then_some(())
+    });
 }
 
 /// A shell line starting the HUP-ignoring `job-{name}` fixture, `&` for the background.

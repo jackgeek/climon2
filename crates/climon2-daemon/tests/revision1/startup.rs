@@ -17,7 +17,6 @@ use std::{
     fs,
     io::{ErrorKind, Read, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
-    time::{Duration, Instant},
 };
 
 /// COM-06 (Contract: Command final is the last record).
@@ -135,13 +134,10 @@ fn assert_closed_without_hello(stream: &mut UnixStream) {
 /// second's input reaches the command, and both get its Command final.
 #[test]
 fn probes_and_an_unfinished_hello_never_hold_a_revision1_controller() {
-    let mut session = Session::start("exit");
+    let (mut session, clock) = crate::timed("exit");
     drop(session.connect());
     assert!(session.metadata.exists());
     let mut first = ready_attachment(&session, &[]);
-    // Taken before the connect, so that no pause after it makes the daemon's
-    // two seconds look short.
-    let connecting = Instant::now();
     let mut slow = UnixStream::connect(&session.socket).unwrap();
     let trickle = crate::trickle(slow.try_clone().unwrap());
     for _ in 0..8 {
@@ -149,8 +145,11 @@ fn probes_and_an_unfinished_hello_never_hold_a_revision1_controller() {
     }
     let mut second = ready_attachment(&session, &[]);
     first.revoked(RevocationReason::Takeover);
+    // Still open at the hello's last millisecond, however it trickles;
+    // closed at two seconds.
+    crate::kept_at(&session, &clock, "hello", 1_999);
+    clock.set(2_000);
     assert_closed_without_hello(&mut slow);
-    assert!(connecting.elapsed() >= Duration::from_secs(2));
     trickle.join().unwrap();
     rejected(first.input(b"ignored\n"), "not_controller");
     second.typed(b"go\n");

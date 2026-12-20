@@ -10,20 +10,17 @@ use super::{
     terminating,
 };
 use crate::{ID, Session};
+
+/// The last millisecond of the hang-up grace, on the daemon's timers clock.
+const GRACE_LAST: u64 = HANGUP_GRACE.as_millis() as u64 - 1;
 use climon2_core::{
     hello::{HelloExtensions, Lifecycle},
-    protocol::{HANGUP_GRACE, read_frame},
+    protocol::{HANGUP_GRACE, PTY_DRAIN_CAP, read_frame},
     wire::{self, CommandResult, Input, Leave, Mode, ServerMessage, StatusState},
 };
 use climon2_platform::process;
 use climon2_test_term::give_up;
-use std::{
-    fs,
-    io::Write,
-    os::unix::net::UnixStream,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, io::Write, os::unix::net::UnixStream, thread, time::Duration};
 
 /// COM-06 (Contract, known-final result) and COM-05 (Contract, Initial metadata
 /// case).
@@ -354,16 +351,19 @@ fn the_session_ends_only_after_its_controller_confirms_ready() {
 #[test]
 fn the_final_drain_is_bounded_and_leaves_no_descendants() {
     for mode in ["drain-idle", "drain-cap"] {
-        let mut session = Session::start(mode);
+        let (mut session, clock) = crate::timed(mode);
         let mut attached = ready_attachment(&session, &[]);
         attached.typed(b"go\n");
-        let started = Instant::now();
+        // The drain starts with the clock at 0, is still on just before
+        // its idle bound, and at the cap ends however the descendant writes.
+        crate::kept_at(&session, &clock, "final drain", 0);
+        crate::kept_at(&session, &clock, "final drain", 99);
+        clock.set(u64::try_from(PTY_DRAIN_CAP.as_millis()).unwrap());
         attached.ended(&exited(23));
         assert!(
             crate::count(&attached.display, b"leader-final") > 0,
             "{mode}"
         );
-        assert!(started.elapsed() < Duration::from_millis(2800), "{mode}");
         session.finish();
     }
 }
@@ -444,23 +444,19 @@ fn every_unexpected_departure_hangs_up_then_kills_after_the_real_grace() {
         Departure::Terminated,
         Departure::UnreadInput,
     ] {
-        let mut session = Session::start("ignore-hup");
+        let (mut session, clock) = crate::timed("ignore-hup");
         let attached = ready_attachment(&session, &[]);
         let pid = fixture_pid(&session);
-        let started = Instant::now();
         departure.depart(&session, attached);
         terminating(&session);
+        crate::kept_at(&session, &clock, "hang-up grace", GRACE_LAST);
         assert!(
             process::start_time(pid).unwrap().is_some(),
             "{departure:?}: grace skipped"
         );
+        // The grace ends on its own once the clock reaches it.
+        clock.set(GRACE_LAST + 1);
         session.finish();
-        let elapsed = started.elapsed();
-        assert!(elapsed >= HANGUP_GRACE, "{departure:?}: grace skipped");
-        assert!(
-            elapsed < HANGUP_GRACE + Duration::from_secs(4),
-            "{departure:?}: grace exceeded: {elapsed:?}"
-        );
         let log = session
             .directory
             .path()
@@ -622,7 +618,7 @@ fn natural_exit_kills_jobs_left_in_the_command_session() {
 /// bounds the grace itself.
 #[test]
 fn losing_the_controller_kills_every_job_of_the_command_session_but_not_new_sessions() {
-    let mut session = crate::job_control_session();
+    let (mut session, clock) = crate::timed_job_control_session();
     let mut attached = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
     attached.confirm_ready();
     let script = crate::job("background", "&")
@@ -647,15 +643,15 @@ fn losing_the_controller_kills_every_job_of_the_command_session_but_not_new_sess
         );
     }
     assert_eq!(unsafe { libc::getsid(outsider as i32) }, outsider as i32);
-    let started = Instant::now();
     drop(attached);
     terminating(&session);
+    crate::kept_at(&session, &clock, "hang-up grace", GRACE_LAST);
     assert!(
         process::start_time(foreground).unwrap().is_some(),
         "grace skipped"
     );
+    clock.set(GRACE_LAST + 1);
     session.finish();
-    assert!(started.elapsed() >= HANGUP_GRACE, "grace skipped");
     let survivors = [("foreground", foreground), ("background", background)]
         .into_iter()
         .filter(|(_, pid)| process::start_time(*pid).unwrap().is_some())

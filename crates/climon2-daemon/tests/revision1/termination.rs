@@ -19,7 +19,6 @@ use climon2_platform::process;
 use std::{
     fs,
     os::unix::net::UnixStream,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -94,15 +93,13 @@ fn command_final_reports_each_exit_and_signal_once() {
 /// signal 9.
 #[test]
 fn a_standalone_kill_is_answered_after_termination_and_cleanup_and_later_kills_join_it() {
-    let mut session = Session::start("ignore-hup");
+    let (mut session, clock) = crate::timed("ignore-hup");
     let mut attached = ready_attachment(&session, &[]);
     let (mut watching, _) = monitor(&session, &[]);
     let command = fixture_pid(&session);
     let mut first = peer(&session);
-    let started = Instant::now();
     request(&mut first, &kill(1, 1, &[]));
     terminating(&session);
-    let committed = Instant::now();
     request(&mut first, &kill(2, 1, &[]));
     assert_rejected(&mut first, 2, "invalid_state");
     request(&mut first, &open(3, &[], &[], Mode::Monitor));
@@ -155,17 +152,21 @@ fn a_standalone_kill_is_answered_after_termination_and_cleanup_and_later_kills_j
     // Connected before the grace can end, so both are served after cleanup
     // removes the socket too.
     let mut second = peer(&session);
-    // The joining Kills go out late in the grace, which leaves the most
-    // room the five-second grace allows between a restarted grace and the
-    // end-of-grace work of a loaded host; not an ordering step.
-    thread::sleep((committed + Duration::from_secs(4)).saturating_duration_since(Instant::now()));
-    let joined = Instant::now();
+    // The joining Kill goes out four seconds into the grace, as the
+    // daemon's timers clock reads. A restarted grace would end at nine
+    // seconds; the clock stops at five.
+    crate::kept_at(&session, &clock, "hang-up grace", 4_000);
     request(&mut second, &kill(1, 1, &["daemon-wire-v1"]));
+    let grace = u64::try_from(HANGUP_GRACE.as_millis()).unwrap();
+    crate::kept_at(&session, &clock, "hang-up grace", grace - 1);
+    assert!(
+        process::start_time(command).unwrap().is_some(),
+        "grace skipped"
+    );
+    clock.set(grace);
 
     let killed = signalled(9);
     assert_eq!(message(&mut first), terminated(1, &killed));
-    assert!(started.elapsed() >= HANGUP_GRACE, "{:?}", started.elapsed());
-    assert!(joined.elapsed() < HANGUP_GRACE, "the grace restarted");
     assert!(!session.metadata.exists() && !session.socket.exists());
     assert_eq!(process::start_time(command).unwrap(), None);
     assert_closed(&mut first);

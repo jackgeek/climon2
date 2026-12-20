@@ -9,7 +9,13 @@
 
 use climon2_core::protocol::{HelloRequest, PROTOCOL_VERSION, read_frame};
 use climon2_fixtures::stand_in;
-use climon2_test_term::{client_library_path, copy_executable, give_up, process_command};
+use climon2_test_term::{
+    client_library_path, copy_executable, give_up, hook_clock::StillClock, process_command,
+};
+
+/// The file in a test's home that the client's clock reads
+/// (`CLIMON2_CLIENT_CLOCK`).
+const CLOCK: &str = "client-clock";
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -17,7 +23,6 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::{Child, Output, Stdio},
-    time::{Duration, Instant},
 };
 
 const ID: &str = "01234567-89ab-4cde-8fab-0123456789ab";
@@ -82,6 +87,28 @@ impl Peer {
     /// cleared environment; stdin is not a terminal: kill mode must never
     /// need one. Its `kill_ms` is the give-up limit, so that it does not run
     /// out on a slow machine (#1260).
+    /// Stands the client's clock still from its next reading: its
+    /// deadlines then pass only when the test moves the clock.
+    fn still_clock(&self) -> StillClock {
+        StillClock::stopped(self.home.path().join(CLOCK))
+    }
+
+    /// Sets `clock` to `millis` and waits until a client's log says that it
+    /// checked a deadline at that reading and kept it
+    /// (`hook_clock::kept`).
+    fn kept_at(&self, clock: &StillClock, millis: u64) {
+        clock.set(millis);
+        let line = format!("test hook: deadline kept at {millis} ms on a clock standing still");
+        let logs = self.home.path().join(format!("logs/{ID}"));
+        give_up::wait_for(&line, || {
+            let entries = fs::read_dir(&logs).ok()?;
+            entries
+                .filter_map(|entry| fs::read_to_string(entry.ok()?.path()).ok())
+                .any(|log| log.contains(&line))
+                .then_some(())
+        });
+    }
+
     fn command(&self) -> std::process::Command {
         self.command_at(&self.folder().join("climon2-client"))
     }
@@ -96,6 +123,7 @@ impl Peer {
             .env("HOME", self.home.path())
             .env("CLIMON2_HOME", self.home.path())
             .env("CLIMON2_CLIENT_STARTUP", KILL)
+            .env("CLIMON2_CLIENT_CLOCK", self.home.path().join(CLOCK))
             .envs([give_up::client_kill()])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -356,14 +384,16 @@ fn a_refused_partial_lost_or_unconfirmed_kill_is_a_failed_kill() {
     // The product's `kill_ms`, which starts after the client does.
     let mut command = peer.command();
     command.env_remove(give_up::client_kill().0);
-    let started = Instant::now();
+    let clock = peer.still_clock();
     let child = command.spawn().unwrap();
     let mut stream = peer.kill_request();
+    // Still waiting for the answer at the ten seconds' last millisecond.
+    peer.kept_at(&clock, 9_999);
+    clock.set(10_000);
     assert_eq!(
         failed(child),
         format!("termination of session {ID} was not confirmed")
     );
-    assert!(started.elapsed() >= Duration::from_secs(10));
     assert_eq!(receive(&mut stream), None, "the Kill was sent again");
 }
 
@@ -375,11 +405,12 @@ fn a_refused_partial_lost_or_unconfirmed_kill_is_a_failed_kill() {
 #[test]
 fn a_silent_hello_fails_at_the_hello_deadline_without_sending_the_kill() {
     let peer = Peer::new();
-    let started = Instant::now();
+    let clock = peer.still_clock();
     let child = peer.client();
     let mut stream = peer.accept();
+    peer.kept_at(&clock, 1_999);
+    clock.set(2_000);
     assert_eq!(failed(child), format!("session {ID} did not respond"));
-    assert!(started.elapsed() >= Duration::from_secs(2));
     assert_eq!(
         read_frame(&mut stream)
             .ok()

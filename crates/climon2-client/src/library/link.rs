@@ -192,9 +192,14 @@ pub(super) fn wait(waker: Option<&Waker>, links: &[&Link], deadline: Option<Inst
 
 /// The time left before `deadline`, if any.
 pub(super) fn remaining(deadline: Instant) -> Option<Duration> {
-    deadline
-        .checked_duration_since(super::clock::now())
-        .filter(|left| !left.is_zero())
+    let now = super::clock::now();
+    let left = deadline
+        .checked_duration_since(now)
+        .filter(|left| !left.is_zero());
+    if left.is_some() {
+        super::clock::kept("deadline", now);
+    }
+    left
 }
 
 /// Bytes a nonblocking call moved; none when it would block or was
