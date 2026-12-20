@@ -1,11 +1,12 @@
-//! #318: the client library on Windows. `climon2_client.dll` links the C
-//! runtime statically, exports only the bootstrap and imports only system
-//! DLLs. The shared loader opens it by exact path with
+//! #318: the client library on Windows. That `climon2_client.dll` links the
+//! C runtime statically, exports only the bootstrap and imports only system
+//! DLLs is checked where the archive is built (`xtask/src/windows_dist.rs`,
+//! #1629). The shared loader opens it by exact path with
 //! `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`, never
 //! frees it, and classifies every refusal from the loader's own results
 //! (library embedding, "Windows").
 #![cfg(windows)]
-use climon2_core::{VersionName, layout::ExecutableHome, native};
+use climon2_core::{VersionName, layout::ExecutableHome};
 use climon2_platform::library::{Failure, LoadError, Loader};
 use std::{
     fs,
@@ -34,127 +35,6 @@ fn le<const N: usize>(bytes: &[u8], offset: usize) -> u64 {
     let mut value = [0u8; 8];
     value[..N].copy_from_slice(&bytes[offset..offset + N]);
     u64::from_le_bytes(value)
-}
-
-/// What a PE32+ image exports and imports, read from its file.
-struct Pe {
-    bytes: Vec<u8>,
-    /// Each section's virtual address, virtual size and file offset.
-    sections: Vec<(u64, u64, u64)>,
-    /// Where the optional header's data directories start.
-    directories: usize,
-}
-
-impl Pe {
-    fn read(path: &Path) -> Self {
-        let bytes = fs::read(path).unwrap();
-        let header = le::<4>(&bytes, 0x3C) as usize;
-        assert_eq!(&bytes[header..header + 4], b"PE\0\0");
-        let coff = header + 4;
-        let count = le::<2>(&bytes, coff + 2) as usize;
-        let optional = coff + 20;
-        assert_eq!(le::<2>(&bytes, optional), 0x20B, "not PE32+");
-        let table = optional + le::<2>(&bytes, coff + 16) as usize;
-        let sections = (0..count)
-            .map(|index| table + 40 * index)
-            .map(|entry| {
-                (
-                    le::<4>(&bytes, entry + 12),
-                    le::<4>(&bytes, entry + 8),
-                    le::<4>(&bytes, entry + 20),
-                )
-            })
-            .collect();
-        Self {
-            bytes,
-            sections,
-            directories: optional + 112,
-        }
-    }
-
-    /// The machine the COFF header names.
-    fn machine(&self) -> u16 {
-        le::<2>(&self.bytes, le::<4>(&self.bytes, 0x3C) as usize + 4) as u16
-    }
-
-    fn offset(&self, rva: u64) -> usize {
-        let (start, _, file) = self
-            .sections
-            .iter()
-            .find(|(start, size, _)| (*start..start + size).contains(&rva))
-            .unwrap_or_else(|| panic!("no section holds RVA {rva:#x}"));
-        (rva - start + file) as usize
-    }
-
-    /// Data directory `index`'s RVA, if it has one.
-    fn directory(&self, index: usize) -> Option<u64> {
-        Some(le::<4>(&self.bytes, self.directories + 8 * index)).filter(|rva| *rva != 0)
-    }
-
-    fn text(&self, rva: u64) -> String {
-        let start = self.offset(rva);
-        let end = start + self.bytes[start..].iter().position(|b| *b == 0).unwrap();
-        String::from_utf8(self.bytes[start..end].to_vec()).unwrap()
-    }
-
-    fn exports(&self) -> Vec<String> {
-        let Some(directory) = self.directory(0).map(|rva| self.offset(rva)) else {
-            return Vec::new();
-        };
-        let names = le::<4>(&self.bytes, directory + 24) as usize;
-        let table = self.offset(le::<4>(&self.bytes, directory + 32));
-        (0..names)
-            .map(|index| self.text(le::<4>(&self.bytes, table + 4 * index)))
-            .collect()
-    }
-
-    /// The DLLs it imports, directly or delay-loaded.
-    fn imports(&self) -> Vec<String> {
-        // Import descriptors are 20 bytes with the name at 12; delay-load
-        // ones are 32 bytes with the name at 4. Each list ends in zeros.
-        [(1, 20, 12), (13, 32, 4)]
-            .into_iter()
-            .filter_map(|(index, size, name)| {
-                Some((self.offset(self.directory(index)?), size, name))
-            })
-            .flat_map(|(table, size, name)| {
-                (0..)
-                    .map(move |entry| le::<4>(&self.bytes, table + size * entry + name))
-                    .take_while(|rva| *rva != 0)
-                    .map(|rva| self.text(rva))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-}
-
-#[test]
-fn the_library_exports_only_the_bootstrap() {
-    let library = Pe::read(&built());
-    assert_eq!(library.machine(), 0x8664);
-    assert_eq!(library.exports(), [native::BOOTSTRAP.to_str().unwrap()]);
-}
-
-/// The static C runtime leaves no import of the Visual C++ runtime or the
-/// Universal C runtime, so the library loads on a clean Windows 11 and each
-/// loaded release keeps its own C runtime state.
-#[test]
-fn the_library_links_the_c_runtime_statically_and_imports_only_system_dlls() {
-    let imports = Pe::read(&built()).imports();
-    assert!(!imports.is_empty());
-    let system = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32");
-    for import in &imports {
-        let name = import.to_ascii_lowercase();
-        let runtime = ["vcruntime", "msvcp", "ucrtbase", "api-ms-win-crt-"];
-        assert!(
-            !runtime.iter().any(|prefix| name.starts_with(prefix)),
-            "{imports:?}"
-        );
-        assert!(
-            name.starts_with("api-ms-win-") || system.join(&name).is_file(),
-            "{import} is not a system DLL: {imports:?}"
-        );
-    }
 }
 
 /// This release, which the library describes.
