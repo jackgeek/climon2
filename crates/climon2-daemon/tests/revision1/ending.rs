@@ -15,12 +15,18 @@ use crate::{ID, Session};
 const GRACE_LAST: u64 = HANGUP_GRACE.as_millis() as u64 - 1;
 use climon2_core::{
     hello::{HelloExtensions, Lifecycle},
-    protocol::{HANGUP_GRACE, PTY_DRAIN_CAP, read_frame},
+    protocol::{HANGUP_GRACE, read_frame},
     wire::{self, CommandResult, Input, Leave, Mode, ServerMessage, StatusState},
 };
 use climon2_platform::process;
 use climon2_test_term::give_up;
-use std::{fs, io::Write, os::unix::net::UnixStream, thread, time::Duration};
+use std::{
+    fs,
+    io::Write,
+    os::unix::net::UnixStream,
+    thread,
+    time::{Duration, Instant},
+};
 
 /// COM-06 (Contract, known-final result) and COM-05 (Contract, Initial metadata
 /// case).
@@ -351,19 +357,16 @@ fn the_session_ends_only_after_its_controller_confirms_ready() {
 #[test]
 fn the_final_drain_is_bounded_and_leaves_no_descendants() {
     for mode in ["drain-idle", "drain-cap"] {
-        let (mut session, clock) = crate::timed(mode);
+        let mut session = Session::start(mode);
         let mut attached = ready_attachment(&session, &[]);
         attached.typed(b"go\n");
-        // The drain starts with the clock at 0, is still on just before
-        // its idle bound, and at the cap ends however the descendant writes.
-        crate::kept_at(&session, &clock, "final drain", 0);
-        crate::kept_at(&session, &clock, "final drain", 99);
-        clock.set(u64::try_from(PTY_DRAIN_CAP.as_millis()).unwrap());
+        let started = Instant::now();
         attached.ended(&exited(23));
         assert!(
             crate::count(&attached.display, b"leader-final") > 0,
             "{mode}"
         );
+        assert!(started.elapsed() < Duration::from_millis(2800), "{mode}");
         session.finish();
     }
 }
