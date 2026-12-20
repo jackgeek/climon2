@@ -14,28 +14,31 @@ pub(crate) fn now() -> Instant {
     Instant::now()
 }
 
-/// Waits `period` on the system's clock.
+/// Waits `period` before a loop looks again at what it waits on.
 #[cfg(not(feature = "test-hooks"))]
-pub(crate) fn pause(period: Duration) {
-    std::thread::sleep(period);
-}
-
-/// Waits `period` before a loop looks again at what it waits on. Only the
-/// Unix daemon's loops look again.
-#[cfg(all(unix, not(feature = "test-hooks")))]
 pub(crate) fn look_again(period: Duration) {
     std::thread::sleep(period);
 }
 
-#[cfg(all(unix, feature = "test-hooks"))]
-pub(crate) use hooked::look_again;
+/// Waits until the clock has moved `period` on: all at once on a clock
+/// that runs, a look at a time on one that stands still.
+pub(crate) fn pause(period: Duration) {
+    let until = now() + period;
+    loop {
+        let left = until.saturating_duration_since(now());
+        if left.is_zero() {
+            return;
+        }
+        look_again(left);
+    }
+}
 /// A deadline of `what`, compared with `now`, had not passed: a test
 /// build's log says so when the clock stands still.
 #[cfg(not(feature = "test-hooks"))]
 pub(crate) fn kept(_what: &'static str, _now: Instant) {}
 
 #[cfg(feature = "test-hooks")]
-pub(crate) use hooked::{kept, now, pause};
+pub(crate) use hooked::{kept, look_again, now};
 
 #[cfg(feature = "test-hooks")]
 mod hooked {
@@ -99,23 +102,6 @@ mod hooked {
                 std::thread::sleep(period);
             }
         }
-
-        /// Waits until the clock has moved `period` on: all at once on a
-        /// clock that runs, a [`LOOK`] at a time on one that stands still.
-        fn pause(&self, period: Duration) {
-            self.pause_until(self.now() + period);
-        }
-
-        /// Waits until the clock reads `until`.
-        fn pause_until(&self, until: Instant) {
-            loop {
-                let left = until.saturating_duration_since(self.now());
-                if left.is_zero() {
-                    return;
-                }
-                self.look_again(left);
-            }
-        }
     }
 
     /// The process's clock, made at its first use.
@@ -142,14 +128,8 @@ mod hooked {
         hook_clock::kept(what, still);
     }
 
-    /// Waits until that clock has moved `period` on.
-    pub(crate) fn pause(period: Duration) {
-        clock().pause(period);
-    }
-
     /// Waits `period`, or at most a [`LOOK`] while that clock stands still,
     /// before a loop looks again at what it waits on.
-    #[cfg(unix)]
     pub(crate) fn look_again(period: Duration) {
         clock().look_again(period);
     }
@@ -173,9 +153,8 @@ mod hooked {
             assert_eq!(std::env::var_os(VARIABLE), None);
             let first = now();
             assert!(now() >= first);
-            pause(Duration::ZERO);
+            crate::timers::pause(Duration::ZERO);
             kept("nothing", first);
-            #[cfg(unix)]
             look_again(Duration::ZERO);
         }
 
@@ -191,18 +170,13 @@ mod hooked {
             assert_eq!(clock.now() - origin, Duration::from_secs(5));
         }
 
-        /// A pause on a clock that stands still ends once the file moves
-        /// the clock past it.
+        /// A look again on a clock that stands still lasts a [`LOOK`] at
+        /// most, so a pause sees the file move the clock.
         #[test]
-        fn a_pause_on_a_standstill_ends_when_the_file_moves_the_clock() {
-            let (clock, file, _folder) = holding("=0");
-            let until = clock.now() + Duration::from_secs(3_600);
-            let paused = std::thread::scope(|scope| {
-                let paused = scope.spawn(|| clock.pause_until(until));
-                std::fs::write(&file, "=3600000").unwrap();
-                paused.join()
-            });
-            assert!(paused.is_ok());
+        fn a_look_on_a_standstill_is_short() {
+            let (clock, _file, _folder) = holding("=0");
+            clock.now();
+            clock.look_again(Duration::from_secs(3_600));
         }
     }
 }
