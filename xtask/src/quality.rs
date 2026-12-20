@@ -934,7 +934,7 @@ fn name_status(bytes: &[u8]) -> io::Result<Vec<ChangedFile>> {
                 let new = fields
                     .next()
                     .ok_or_else(|| io::Error::other("truncated rename"))?;
-                (new, Some(first))
+                renamed(new, first)
             }
             Some('C') => (
                 fields
@@ -947,6 +947,18 @@ fn name_status(bytes: &[u8]) -> io::Result<Vec<ChangedFile>> {
         files.push(file);
     }
     Ok(files)
+}
+
+/// A renamed file compared against its old path, unless the rename moves it into a platform
+/// file, or to a suffix another runner owns: the file is new to its runner, which has never
+/// judged its mutants, so it is selected whole (#1631).
+fn renamed(new: PathBuf, old: PathBuf) -> ChangedFile {
+    let owner = crate::platform_file::owner(&new);
+    if owner.is_some() && owner != crate::platform_file::owner(&old) {
+        (new, None)
+    } else {
+        (new, Some(old))
+    }
 }
 
 fn nul_separated(bytes: &[u8]) -> io::Result<Vec<PathBuf>> {
@@ -2908,6 +2920,75 @@ esac
         );
     }
 
+    /// #1631: a file renamed into a platform file, or to a suffix another runner owns, is new
+    /// to the runner that owns it and is selected whole; any other rename is compared with its
+    /// old path.
+    #[test]
+    fn a_rename_into_a_platform_file_is_new_and_any_other_rename_keeps_its_base() {
+        let records = [
+            (
+                "crates/p/src/seam/windows.rs",
+                "crates/p/src/seam.windows.rs",
+            ),
+            ("crates/p/src/old.rs", "crates/p/src/new.rs"),
+            ("crates/p/src/a.unix.rs", "crates/p/src/b.unix.rs"),
+            ("crates/p/src/a.unix.rs", "crates/p/src/a.linux.rs"),
+            ("crates/p/src/c.unix.rs", "crates/p/src/c.macos.rs"),
+            ("crates/p/src/d.windows.rs", "crates/p/src/d.rs"),
+        ];
+        let mut bytes = Vec::new();
+        for (old, new) in records {
+            bytes.extend_from_slice(format!("R100\0{old}\0{new}\0").as_bytes());
+        }
+        let kept = |old: &str, new: &str| (PathBuf::from(new), Some(PathBuf::from(old)));
+        assert_eq!(
+            name_status(&bytes).unwrap(),
+            vec![
+                ("crates/p/src/seam.windows.rs".into(), None),
+                kept("crates/p/src/old.rs", "crates/p/src/new.rs"),
+                kept("crates/p/src/a.unix.rs", "crates/p/src/b.unix.rs"),
+                // Linux owns both, and has judged the file's mutants already.
+                kept("crates/p/src/a.unix.rs", "crates/p/src/a.linux.rs"),
+                ("crates/p/src/c.macos.rs".into(), None),
+                kept("crates/p/src/d.windows.rs", "crates/p/src/d.rs"),
+            ]
+        );
+    }
+
+    /// #1631: a seam moved byte for byte into this runner's platform file is mutated whole,
+    /// and a neutral file moved byte for byte selects nothing.
+    #[test]
+    fn an_unedited_move_into_a_platform_file_selects_the_whole_file() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        git(root, &["init", "--quiet"]);
+        let os = match env::consts::OS {
+            "macos" => "macos",
+            "windows" => "windows",
+            _ => "linux",
+        };
+        let folder = format!("crates/climon2-platform/src/seam/{os}.rs");
+        let neutral = "crates/climon2-core/src/old.rs";
+        let source = "pub fn kept() -> u8 {\n    1\n}\n";
+        for path in [folder.as_str(), neutral] {
+            fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            fs::write(root.join(path), source).unwrap();
+        }
+        commit(root);
+        let suffixed = format!("crates/climon2-platform/src/seam.{os}.rs");
+        git(root, &["mv", &folder, &suffixed]);
+        git(root, &["mv", neutral, "crates/climon2-core/src/new.rs"]);
+        commit(root);
+
+        assert_eq!(
+            function_targets(root, OsStr::new("HEAD~1"), false).unwrap(),
+            vec![Target {
+                path: suffixed.into(),
+                items: None,
+            }]
+        );
+    }
+
     /// #449 owner decision: in the own-hardware gates a changed test selects the functions its
     /// body names, or the whole file when it names none. Every gate mutates whole a file with a
     /// changed glob import or a base that is not Rust.
@@ -3599,10 +3680,6 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/home_lock/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/host_name/windows.rs",
                 cfg!(windows),
             ),
             (

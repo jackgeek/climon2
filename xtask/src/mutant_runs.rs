@@ -122,7 +122,7 @@ mod tests {
     /// During the move a file still listed in the registry keeps today's runs.
     #[test]
     fn a_file_known_only_by_the_registry_keeps_the_suite() {
-        let path = "crates/climon2-platform/src/host_name/windows.rs";
+        let path = "crates/climon2-platform/src/home_lock/windows.rs";
         assert_eq!(judge(Path::new(path), "windows"), Judge::Suite);
         assert_eq!(chosen(path, "windows", &["macos", "windows"]), None);
     }

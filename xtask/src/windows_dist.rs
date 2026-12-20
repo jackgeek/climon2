@@ -524,13 +524,20 @@ mod tests {
         assert!(to.len() <= from.len());
         let mut needle = from.as_bytes().to_vec();
         needle.push(0);
-        let at = program
+        // Every copy: the name may also stand outside the import table,
+        // before it, where the program's own strings are.
+        let places: Vec<usize> = program
             .windows(needle.len())
-            .position(|window| window == needle)
-            .unwrap_or_else(|| panic!("{from} is not in the program"));
+            .enumerate()
+            .filter(|(_, window)| *window == needle)
+            .map(|(at, _)| at)
+            .collect();
+        assert!(!places.is_empty(), "{from} is not in the program");
         let mut renamed = program.to_vec();
-        renamed[at..at + from.len()].fill(0);
-        renamed[at..at + to.len()].copy_from_slice(to.as_bytes());
+        for at in places {
+            renamed[at..at + from.len()].fill(0);
+            renamed[at..at + to.len()].copy_from_slice(to.as_bytes());
+        }
         renamed
     }
 
