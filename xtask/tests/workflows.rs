@@ -982,6 +982,8 @@ fn the_base_job_asks_the_scope_script() {
         "          EVENT: ${{ github.event_name }}",
         "          REF: ${{ github.ref }}",
         "          BEFORE: ${{ github.event.before }}",
+        "          PR: ${{ steps.pr.outputs.pr }}",
+        "          CHANGED: ${{ inputs.changed_paths }}",
         "        run: bash tools/quality-scope.sh >> \"$GITHUB_OUTPUT\"",
     ] {
         assert!(base.contains(&line), "{line}: {base:#?}");
@@ -1011,5 +1013,82 @@ fn the_look_up_requires_every_gate_by_its_job_name() {
             script.contains(&format!("    (\"{name}\", \"{title}\"),\n")),
             "{title} missing from GATES"
         );
+    }
+}
+
+/// #1733: a push to a branch other than main gates only while an open pull
+/// request that is not a draft has that branch as its head. The base job
+/// looks that up with read access to pull requests, and a failed look-up
+/// leaves its answer empty, which the scope script takes for "run the
+/// gates". A manual run can ask to select gates by changed paths.
+#[test]
+fn the_base_job_looks_up_the_branchs_pull_request() {
+    let quality = workflow("quality.yml");
+    let base = job(&quality, "base");
+    for line in [
+        "      pull-requests: read",
+        "      - id: pr",
+        "        if: github.event_name == 'push' && github.ref != 'refs/heads/main'",
+        "        continue-on-error: true",
+        "            --jq 'if length == 0 then \"none\" elif any(.[]; .draft | not) then \"ready\" else \"draft\" end')",
+        "          echo \"pr=$state\" >> \"$GITHUB_OUTPUT\"",
+    ] {
+        assert!(base.contains(&line), "{line}: {base:#?}");
+    }
+    assert!(
+        quality.contains("  workflow_dispatch:\n    inputs:\n      changed_paths:\n"),
+        "a manual run takes changed_paths"
+    );
+}
+
+/// #1733: a draft pull request runs no Checks job. The platforms job skips
+/// for a draft, and every other job needs it, directly or through a job that
+/// does, with no condition that would run it after a skipped need.
+#[test]
+fn a_draft_pull_request_runs_no_checks_job() {
+    let check = workflow("check.yml");
+    let platforms = job(&check, "platforms");
+    assert!(
+        platforms.contains(
+            &"    if: github.event_name != 'pull_request' || !github.event.pull_request.draft"
+        ),
+        "{platforms:#?}"
+    );
+    let jobs = check.split("\njobs:\n").nth(1).expect("a jobs: block");
+    let names: Vec<&str> = jobs
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.strip_suffix(':'))
+        .filter(|name| !name.starts_with(' ') && !name.starts_with('#'))
+        .collect();
+    assert!(names.len() > 5, "{names:?}");
+    let mut gated = vec!["platforms"];
+    while gated.len() < names.len() {
+        let before = gated.len();
+        for &name in &names {
+            let lines = job(&check, name);
+            let needs = lines
+                .iter()
+                .find_map(|line| line.strip_prefix("    needs:"))
+                .unwrap_or("")
+                .trim()
+                .trim_matches(['[', ']'])
+                .split(',')
+                .map(str::trim)
+                .collect::<Vec<_>>();
+            if !gated.contains(&name) && gated.iter().any(|g| needs.contains(g)) {
+                gated.push(name);
+            }
+        }
+        assert!(
+            gated.len() > before,
+            "not behind platforms: {names:?} vs {gated:?}"
+        );
+    }
+    for name in names {
+        let lines = job(&check, name).join("\n");
+        let head = lines.split("    steps:").next().unwrap();
+        for status in ["always()", "!cancelled()", "failure()"] {
+            assert!(!head.contains(status), "{name} runs after a skipped need");
+        }
     }
 }
