@@ -216,9 +216,12 @@ link code uses none of them: its callers do, and pass time and randomness in.
   write, which the holder's writing open bars.
 - `handover::Handover` is a relay's listener and its home's lock on their
   way to the relay that replaces it for an upgrade (#509).
-  `Handover::pass(&mut Command)` gives both up, open across exec, and names
-  their descriptors in the command's environment as `CLIMON2_RELAY_HANDOVER`
-  (`<listener>,<lock>`). `Handover::take(value, lock path)` takes them in
+  `Handover::pass(&mut Command)` gives both up to the program the command
+  runs and names their descriptors in the command's environment as
+  `CLIMON2_RELAY_HANDOVER` (`<listener>,<lock>`). Only that program gets
+  them (#1742): each closes on exec in this process, and the command opens
+  them across exec as its last step before it becomes the program, so no
+  other program this process starts holds either. `Handover::take(value, lock path)` takes them in
   the next program once the first is a listening TCP socket and the second
   holds the lock on that file, and makes both close on exec again; any other
   value is an error that leaves every descriptor it named open and

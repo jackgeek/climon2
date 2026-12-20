@@ -1,6 +1,7 @@
 //! The hand-over seam's contract suite (#509): a relay's listener and its
 //! home's lock, passed to the program a command runs, stay open across
-//! exec, so the port never closes and the home stays locked; a hand-over
+//! exec, so the port never closes and the home stays locked; no other
+//! program started meanwhile gets either (#1742); a hand-over
 //! taken in the next program is the same listener and the same lock; and a
 //! value that names anything else is refused and leaves what it named
 //! alone.
@@ -23,8 +24,8 @@ use std::{
     time::Duration,
 };
 
-/// While one test's descriptors are open across exec, no other test starts
-/// a program that would inherit them.
+/// One test at a time starts a program or lets a lock go: a process forked
+/// to start a program shares every lock held then until it execs (#1727).
 static INHERITING: Mutex<()> = Mutex::new(());
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -99,6 +100,16 @@ fn closes_on_exec(descriptor: RawFd) -> bool {
     flags & libc::FD_CLOEXEC != 0
 }
 
+/// Leaves `descriptors` as the program they were handed to finds them:
+/// open across exec.
+fn as_the_next_program_finds(descriptors: &[RawFd]) {
+    for descriptor in descriptors {
+        // SAFETY: F_SETFD only sets the descriptor's flags.
+        assert_eq!(unsafe { libc::fcntl(*descriptor, libc::F_SETFD, 0) }, 0);
+        assert!(!closes_on_exec(*descriptor));
+    }
+}
+
 fn accepts(listener: &LinkListener) {
     listener.accept(WAIT).expect("a queued dial is accepted");
 }
@@ -112,7 +123,7 @@ fn the_program_a_command_runs_holds_the_listener_and_the_lock() {
     let relay = relay();
     let mut command = Command::new("/bin/sh");
     command.args(["-c", "read line"]).stdin(Stdio::piped());
-    relay.handover.pass(&mut command).unwrap();
+    relay.handover.pass(&mut command);
     let mut child = command.spawn().unwrap();
     let (listener, lock) = numbers(&named(&command));
     for descriptor in [listener, lock] {
@@ -129,6 +140,37 @@ fn the_program_a_command_runs_holds_the_listener_and_the_lock() {
     assert!(TcpStream::connect_timeout(&relay.address, WAIT).is_err());
 }
 
+/// Only the program the command runs gets them. Another program this
+/// process starts while a hand-over is prepared holds neither: with this
+/// process's own descriptors closed, the lock is free and nothing listens
+/// while that program still runs.
+#[test]
+fn a_program_started_while_a_hand_over_is_prepared_holds_neither() {
+    let _inheriting = INHERITING.lock().unwrap();
+    let relay = relay();
+    let mut command = Command::new("/bin/true");
+    relay.handover.pass(&mut command);
+    let (listener, lock) = numbers(&named(&command));
+    assert!(closes_on_exec(listener));
+    assert!(closes_on_exec(lock));
+    let mut other = Command::new("/bin/sh");
+    other.args(["-c", "read line"]).stdin(Stdio::piped());
+    let mut other = other.spawn().unwrap();
+    for descriptor in [listener, lock] {
+        // SAFETY: `pass` gave both up; nothing in this process owns them.
+        assert_eq!(unsafe { libc::close(descriptor) }, 0);
+    }
+
+    assert!(!busy(&relay.lock_path), "the other program holds the lock");
+    assert!(
+        TcpStream::connect(relay.address).is_err(),
+        "the other program holds the listener"
+    );
+
+    other.stdin.take().unwrap().write_all(b"done\n").unwrap();
+    assert!(other.wait().unwrap().success());
+}
+
 /// What is passed is taken back whole in the next program, as this process
 /// stands for it: the listener accepts a dial made before the hand-over,
 /// the lock is still held, and neither stays open across a later exec.
@@ -138,11 +180,12 @@ fn a_hand_over_taken_is_the_listener_and_the_lock_that_were_passed() {
     let relay = relay();
     let early = TcpStream::connect_timeout(&relay.address, WAIT).unwrap();
     let mut command = Command::new("/bin/true");
-    relay.handover.pass(&mut command).unwrap();
+    relay.handover.pass(&mut command);
     let value = named(&command);
     let (listener, lock) = numbers(&value);
-    assert!(!closes_on_exec(listener));
-    assert!(!closes_on_exec(lock));
+    assert!(closes_on_exec(listener));
+    assert!(closes_on_exec(lock));
+    as_the_next_program_finds(&[listener, lock]);
 
     let taken = Handover::take(&value, &relay.lock_path).unwrap();
     assert!(closes_on_exec(listener));
@@ -196,10 +239,12 @@ fn every_listener_is_handed_over_with_the_lock() {
         .map(|address| TcpStream::connect(address).unwrap())
         .collect();
     let mut command = Command::new("/bin/true");
-    Handover::new(listeners, lock).pass(&mut command).unwrap();
+    Handover::new(listeners, lock).pass(&mut command);
     let value = named(&command);
     let (numbers, lock) = all_numbers(&value);
     assert_eq!(numbers.len(), 2, "{value:?}");
+    as_the_next_program_finds(&numbers);
+    as_the_next_program_finds(&[lock]);
 
     let (taken, _lock) = Handover::take(&value, &lock_path).unwrap().into_parts();
     for descriptor in numbers.iter().chain([&lock]) {
@@ -224,7 +269,7 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
     let relay = relay();
     let path = &relay.lock_path;
     let mut command = Command::new("/bin/true");
-    relay.handover.pass(&mut command).unwrap();
+    relay.handover.pass(&mut command);
     let value = named(&command);
     let (listener, lock) = numbers(&value);
     let folder = tempfile::tempdir().unwrap();
@@ -269,7 +314,7 @@ fn a_listener_taken_over_is_non_blocking() {
     let _inheriting = INHERITING.lock().unwrap();
     let relay = relay();
     let mut command = Command::new("/bin/true");
-    relay.handover.pass(&mut command).unwrap();
+    relay.handover.pass(&mut command);
     let (listener, lock) = numbers(&named(&command));
     let blocking = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let blocking = std::os::fd::IntoRawFd::into_raw_fd(blocking);

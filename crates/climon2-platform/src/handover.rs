@@ -14,6 +14,16 @@
 //! On macOS and Linux the relay replaces itself by exec, so the descriptors
 //! stay open across it, at the same numbers. Windows (#551) hands the same
 //! two over to a relay the old one starts and waits for.
+//!
+//! Only the program the command runs gets them (#1742). In this process
+//! every descriptor closes on exec, before the hand-over, while it is
+//! prepared and after it is taken, so no other program this process starts
+//! holds the lock or a listener. The command itself opens them across
+//! exec, as its last step before it becomes the program: in the child it
+//! starts, or, when the command replaces this process, in this process.
+//! The limit is that last case: from that step until the exec a moment
+//! later, a program another thread starts would get them too. The relay's
+//! own code starts no other program.
 
 use crate::{home_lock::Held, link_socket::LinkListener};
 use std::{
@@ -22,7 +32,10 @@ use std::{
     io,
     mem::ManuallyDrop,
     net::TcpListener,
-    os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd},
+    os::{
+        fd::{AsRawFd, FromRawFd, IntoRawFd, RawFd},
+        unix::process::CommandExt,
+    },
     path::Path,
     process::Command,
 };
@@ -49,19 +62,25 @@ impl Handover {
         (self.listeners, self.lock)
     }
 
-    /// Gives the listener and the lock up to the program `command` runs:
-    /// both stay open across exec, and `command`'s environment names them.
-    /// This process no longer owns either, so neither closes when the
-    /// program is started some other way; one that cannot be handed is
-    /// closed.
-    pub fn pass(self, command: &mut Command) -> io::Result<()> {
-        let mut numbers = Vec::new();
-        for listener in self.listeners {
-            numbers.push(inheritable(listener.into_socket().into())?.to_string());
-        }
-        numbers.push(inheritable(self.lock.into_file().into())?.to_string());
+    /// Gives the listeners and the lock up to the program `command` runs,
+    /// and to no other: `command`'s environment names them, and `command`
+    /// opens them across exec as its last step before it becomes the
+    /// program. Until then each still closes on exec in this process. This
+    /// process no longer owns any of them, so none closes when the program
+    /// is started some other way, or never.
+    pub fn pass(self, command: &mut Command) {
+        let mut handed: Vec<RawFd> = self
+            .listeners
+            .into_iter()
+            .map(|listener| listener.into_socket().into_raw_fd())
+            .collect();
+        handed.push(self.lock.into_file().into_raw_fd());
+        let numbers: Vec<_> = handed.iter().map(RawFd::to_string).collect();
         command.env(VARIABLE, numbers.join(","));
-        Ok(())
+        // SAFETY: after a fork the hook only sets descriptor flags with
+        // `fcntl`, which is async-signal-safe, and reads numbers this
+        // process stored before it; it allocates nothing and takes no lock.
+        unsafe { command.pre_exec(move || open_across_exec(&handed)) };
     }
 
     /// The hand-over `value`, [`VARIABLE`]'s value, names: listening TCP
@@ -106,10 +125,12 @@ impl Handover {
     }
 }
 
-/// The number of `descriptor`, now open across exec and owned by nobody.
-fn inheritable(descriptor: OwnedFd) -> io::Result<RawFd> {
-    close_on_exec(descriptor.as_raw_fd(), false)?;
-    Ok(descriptor.into_raw_fd())
+/// Opens every one of `handed` across exec, in the process about to become
+/// the program they are handed to.
+fn open_across_exec(handed: &[RawFd]) -> io::Result<()> {
+    handed
+        .iter()
+        .try_for_each(|descriptor| close_on_exec(*descriptor, false))
 }
 
 /// Whether `descriptor` closes when this process becomes another program.

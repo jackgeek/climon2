@@ -682,9 +682,7 @@ mod tests {
     fn handed_over(serving: Serving) -> Vec<(OsString, OsString)> {
         let mut command = std::process::Command::new("/bin/true");
         let (listeners, lock) = serving.restart().unwrap();
-        climon2_platform::handover::Handover::new(listeners, lock)
-            .pass(&mut command)
-            .unwrap();
+        climon2_platform::handover::Handover::new(listeners, lock).pass(&mut command);
         command
             .get_envs()
             .map(|(name, value)| (name.to_owned(), value.unwrap().to_owned()))

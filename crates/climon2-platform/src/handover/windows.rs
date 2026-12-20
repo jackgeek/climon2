@@ -9,6 +9,12 @@
 //! listener's queue for the new relay, and no second relay can start in the
 //! home in between.
 //!
+//! The limit (#1742): a handle list names only inheritable handles, so the
+//! two are inheritable in the old relay from just before it starts the new
+//! one until it closes its copies just after. A program another thread
+//! started in that moment, with inheritance on and no handle list of its
+//! own, would get them too. The relay's own code starts no other program.
+//!
 //! - [`Handover::replace`] starts the new relay with both, names them in its
 //!   environment as [`VARIABLE`], and waits for it.
 //! - [`Handover::take`] takes them in the new relay, once each has proved to
