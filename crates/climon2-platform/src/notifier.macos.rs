@@ -2,6 +2,7 @@
 
 pub use super::unix::{Waker, wait_raised, watch_raised};
 
+use crate::syscall::checked;
 use std::{
     io,
     os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd},
@@ -61,17 +62,20 @@ impl Notifier {
         unsafe { libc::write(self.writer.as_raw_fd(), byte.as_ptr().cast(), byte.len()) };
     }
 
-    /// Reads back what was written, clearing the descriptor.
+    /// Reads back everything written, clearing the descriptor. A read that
+    /// fills the buffer may have left more behind, so it reads again; one
+    /// that does not, the empty pipe's failure among them, has emptied it.
     pub fn clear(&self) {
         let mut bytes = [u8::MAX; 64];
         // SAFETY: the buffer holds every byte read.
-        unsafe {
+        while unsafe {
             libc::read(
                 self.reader.as_raw_fd(),
                 bytes.as_mut_ptr().cast(),
                 bytes.len(),
             )
-        };
+        } == bytes.len() as isize
+        {}
     }
 }
 
@@ -82,16 +86,9 @@ impl AsFd for Notifier {
     }
 }
 
+/// Makes `descriptor` nonblocking, setting that one flag and no other.
 fn nonblocking(descriptor: RawFd) -> io::Result<()> {
-    // SAFETY (both): fcntl on an open descriptor takes no pointers.
-    let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
-    status(unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) })
-}
-
-/// A call's status: success, or the error it set.
-fn status(result: libc::c_int) -> io::Result<()> {
-    if result < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    let on: libc::c_int = 1;
+    // SAFETY: an open descriptor, and the one `int` FIONBIO reads.
+    checked(unsafe { libc::ioctl(descriptor, libc::FIONBIO, &on) }).map(drop)
 }

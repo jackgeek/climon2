@@ -454,16 +454,17 @@ link code uses none of them: its callers do, and pass time and randomness in.
 
 ## Client libraries
 
-- `notifier::Notifier` is the client library's pollable descriptor, raised and
-  cleared by `raise`, `clear` and `set(bool)`: its notification descriptor
-  (`new`) and each instance's waker (`waker`, never blocking either way).
-  Linux uses one nonblocking `eventfd`, macOS a close-on-exec pipe
-  (`DESCRIPTORS` counts 1 and 2). `descriptor()` is the raw descriptor the C
-  ABI hands out; `as_fd()` is the one a wait watches. Native files
-  `src/notifier/{linux,macos}.rs` (#312). `notifier::Waker` is the waker's
-  type (one more `Notifier` on Unix) and `Waker::watch()` its slot in a wait;
-  `notifier::wait_raised(i32, Duration)` waits on a notification descriptor
-  the library handed out.
+- `notifier::Notifier` is the client library's notification descriptor
+  (`new`), raised and cleared by `set(bool)`, and `notifier::Waker` each
+  instance's waker (`Notifier::waker`), raised and cleared by `raise` and
+  `clear`; neither ever blocks. Both are neutral wrapper structs declared once
+  in `src/notifier.rs`, and `watch()` is each one's slot in a wait. Linux
+  uses one nonblocking, close-on-exec `eventfd` (`notifier.linux.rs`), macOS
+  a nonblocking, close-on-exec pipe (`notifier.macos.rs`); on Unix a waker is
+  one more notifier (`notifier.unix.rs`). `DESCRIPTORS` counts 1 on Linux and
+  2 on macOS. `descriptor()` is the number the C ABI hands out;
+  `notifier::watch_raised(i32)` and `notifier::wait_raised(i32, Duration)`
+  watch and wait on a notification descriptor the library handed out (#312).
 - `native_path::NativePath::new(&Path).native()` is a path as it crosses the
   native interface (`cm1_path`), and `native_path::parse(encoding, bytes)`
   reads one back: native Unix bytes as `CM1_NATIVE_UNIX`, refusing NUL,
@@ -637,7 +638,7 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   `IncompatibleArchitecture` for `ERROR_BAD_EXE_FORMAT` or a PE machine other
   than x86-64, and otherwise a `MissingDependency`; no bootstrap export is a
   `MissingSymbol`.
-- `src/notifier/windows.rs`: the notification descriptor is an unnamed,
+- `src/notifier.windows.rs`: the notification descriptor is an unnamed,
   non-inheritable manual-reset event whose handle travels in the `int32_t`
   output (ADR 0008); the waker is a loopback UDP socket connected to itself,
   the only kind of handle that can wake the instance's `WSAPoll`.
@@ -689,7 +690,7 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   129.
 - `src/daemon/windows.rs` adds `stop`, which ends a ready daemon and, with it,
   its session job.
-- `src/notifier/windows.rs` adds `Notifier::watch` and `watch_raised`, the
+- `src/notifier.windows.rs` gives `Notifier::watch` and `watch_raised` the
   wait slots of a notifier's event and of a notification descriptor.
 
 `tests/terminal_windows.rs` and `tests/handoff_windows.rs` host this crate's
@@ -947,8 +948,13 @@ adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_b
 `tests/waiting.rs` (#310): `issue310_one_wait_reports_each_ready_handle_until_the_timeout`,
 `issue310_a_hung_up_peer_is_ready`, `issue310_idle_slots_wait_out_the_timeout`.
 
-`tests/notifier.rs` (#312): `issue312_a_notifier_is_readable_from_a_raise_until_cleared`,
-`issue312_a_waker_never_blocks`, `issue312_a_send_to_a_closed_peer_fails_with_epipe`.
+`tests/notifier_unix.rs` (#312): `issue312_a_notifier_is_readable_from_a_raise_until_cleared`,
+`issue312_a_waker_never_blocks`, `issue312_a_send_to_a_closed_peer_fails_with_epipe`,
+and that a signal ends a wait on a notification descriptor as `Interrupted`.
+`tests/seam_notifier.rs` is the notifier's contract suite on every platform.
+`tests/notifier_linux.rs` and `tests/notifier_macos.rs` state `DESCRIPTORS`
+and count the close-on-exec, nonblocking descriptors a notifier opens: one
+on Linux, two on macOS.
 
 Tests use isolated private directories. Direct socket fixtures use short `/tmp`
 paths so mutation workers and long checkouts do not exceed the socket limit.

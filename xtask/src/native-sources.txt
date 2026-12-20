@@ -3,7 +3,6 @@ linux crates/climon2-platform/src/origin/linux.rs
 linux crates/climon2-platform/src/peer/linux.rs
 linux crates/climon2-platform/src/runtime/linux.rs
 linux crates/climon2-platform/src/library/linux.rs
-linux crates/climon2-platform/src/notifier/linux.rs
 linux crates/climon2-platform/src/connection/linux.rs
 linux crates/climon2-install/src/platform/linux.rs
 linux crates/climon2-client/src/library/linux.rs
@@ -12,7 +11,6 @@ macos crates/climon2-platform/src/origin/macos.rs
 macos crates/climon2-platform/src/peer/macos.rs
 macos crates/climon2-platform/src/runtime/macos.rs
 macos crates/climon2-platform/src/library/macos.rs
-macos crates/climon2-platform/src/notifier/macos.rs
 macos crates/climon2-platform/src/connection/macos.rs
 macos crates/climon2-platform/src/link_socket/macos.rs
 macos crates/climon2-platform/src/terminal/macos.rs
@@ -34,7 +32,6 @@ windows crates/climon2-platform/src/pty/windows.rs
 windows crates/climon2-platform/src/command/windows.rs
 windows crates/climon2-daemon/src/pty/windows.rs
 windows crates/climon2-platform/src/library/windows.rs
-windows crates/climon2-platform/src/notifier/windows.rs
 windows crates/climon2-platform/src/connection/windows.rs
 windows crates/climon2-platform/src/native_path/windows.rs
 windows crates/climon2-platform/src/handoff/windows.rs

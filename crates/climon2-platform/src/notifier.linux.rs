@@ -2,6 +2,7 @@
 
 pub use super::unix::{Waker, wait_raised, watch_raised};
 
+use crate::syscall::checked;
 use std::{
     io,
     os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd},
@@ -18,10 +19,8 @@ impl Notifier {
 
     pub fn new() -> io::Result<Self> {
         // SAFETY: eventfd takes no pointers.
-        let descriptor = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-        if descriptor == -1 {
-            return Err(io::Error::last_os_error());
-        }
+        let descriptor =
+            checked(unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) })?;
         // SAFETY: a successful eventfd returns a new descriptor nothing else owns.
         Ok(Self(unsafe { OwnedFd::from_raw_fd(descriptor) }))
     }
