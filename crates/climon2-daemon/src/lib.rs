@@ -125,8 +125,9 @@ fn start(
     let signals = climon2_platform::terminal::Signals::daemon()
         .map_err(|_| startup::Failure::own("cannot register daemon signals"))?;
     let mut pty = pty::Pty::spawn(options, exec_listener)?;
+    let opening = session::Opening::now();
     announce(options, readiness, &mut resources, &pty)?;
-    serve(options, &mut resources, &mut pty, &signals)
+    serve(options, &mut resources, &mut pty, &signals, opening)
 }
 
 fn announce(
@@ -147,9 +148,10 @@ fn serve(
     resources: &mut startup::Resources,
     pty: &mut pty::Pty,
     signals: &climon2_platform::terminal::Signals,
+    opening: session::Opening,
 ) -> Result<(), startup::Failure> {
     let listener = resources.take_listener();
-    session::serve(options, &listener, pty, signals, || {
+    session::serve(options, &listener, pty, signals, opening, || {
         resources
             .cleanup()
             .map_err(|_| io_error("cannot remove session files"))

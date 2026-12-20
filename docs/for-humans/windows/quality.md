@@ -137,7 +137,7 @@ A pull request into the monitor links feature branch,
 `feature/monitor-links`, or into one of its `monitor-links/*` ticket branches
 runs Test, Dist, Archive and Neutral's Windows leg only when its head is a
 branch of Stack W, the feature's Windows work, whose branches are named
-`monitor-links/win-*`, or when it touches Windows-only code (see
+`monitor-links/win-*`, or when its change affects Windows (see
 [The switch](#the-switch)). Then Test and Archive run whatever the switch
 says. Otherwise it runs Linux only. Quality never runs on such a pull request.
 Instead a manual run of `quality.yml` on the top of a stack of Stack W
@@ -156,23 +156,23 @@ A repository variable, `CLIMON2_WINDOWS_TESTS`, works like
   Neutral still proves shared source compiles and `climon2-core` passes on
   Windows.
 - Release qualification runs every Windows job regardless.
-- A pull request that touches Windows-only code runs Test, Quality and
+- A pull request whose change affects Windows runs Test, Quality and
   Archive regardless. Without this, such a change would merge having run nowhere.
 
-A pull request touches Windows-only code when it changes any of:
+A change affects Windows when it changes any of:
 
-- a registered Windows file;
-- the Windows host in `climon2-test-term` (`src/windows.rs`, `src/windows/`)
-  and its tests (`tests/windows_host.rs`);
-- the Windows scenario tests, and the installer's Windows tests and archive
-  tests (`crates/climon2-install/tests/windows.rs` and
-  `archive_windows.rs`);
-- the Windows dist (`xtask/src/windows_dist.rs`) and the download script
-  (`install.ps1`), which make the zip the Archive job tests;
-- the pinned downloads under `pins/`: the ConPTY package's
-  `pins/conpty.txt`, and vim's and Microsoft Edit's, `pins/vim.txt` and
-  `pins/edit.txt`;
-- the workflow files or xtask's quality code.
+- a Windows platform file: a `.windows.rs` file, or a registered Windows file;
+- anything else in `crates/climon2-platform/`, or a workspace package it
+  depends on;
+- the launcher or the installer;
+- the Windows smoke test, platform scenarios or their support code: the CLI's
+  Windows tests and `tests/support/`, the Windows host in `climon2-test-term`,
+  and, until Windows switches, the relay's tests and the link peers;
+- the build and gate machinery: `.github/`, `tools/`, `xtask/`, `pins/`,
+  `Cargo.lock`, `rust-toolchain.toml`, `install.sh` and `install.ps1`.
+
+With no base to compare against, every change affects Windows.
+`tools/affected.py` holds this rule, and the same rule for macOS.
 
 ### The Quality job during development
 
@@ -246,10 +246,11 @@ these tests cover.
 ## Source ownership
 
 Windows-only code lives only in registered `windows.rs` files, listed
-explicitly as the Linux and macOS files are. Outside them, `cfg(windows)` may
-appear only on a `mod` declaration. A source check that runs on Linux, as part
-of the [ticket gate](../../../GLOSSARY.md), fails on any other use, because such
-code would be compiled only on Windows and mutated nowhere.
+explicitly as the Linux and macOS files are, or in `.windows.rs` platform files.
+The `platform_files` workspace test, which runs on Linux as part of the
+[ticket gate](../../../GLOSSARY.md), fails on a platform condition anywhere
+else, because such code would be compiled only on Windows and mutated nowhere.
+[Platform files](../architecture/platform-files.md) says where the code goes.
 
 | Source | Tests must pass on | CRAP and mutation run on |
 | --- | --- | --- |
@@ -293,6 +294,17 @@ gate fails unless both come out exactly so.
 `-runtime-counter-relocation`. The gate starts with a probe showing that a
 process ended by `TerminateProcess` keeps its coverage counters, and fails if
 it does not; the daemon is often ended that way in tests.
+
+**Uncovered mutants.** A `.windows.rs` file is Windows's own by its suffix,
+as a `windows.rs` file is by its registry line. A mutant of a `.windows.rs`
+file on a line the gate's coverage run shows no test reaching fails the gate,
+as a survivor does
+([#1613](https://github.com/jackgeek/climon2/issues/1613)). Registered files
+without the suffix keep the old rule, where such a mutant is skipped. On
+Windows the coverage run is still the `WINDOWS_SUITE` runs. `cargo xtask
+uncovered-platform-mutants` prints the mutants that the `climon2-platform`
+package's tests alone would leave uncovered, the list to clear before Windows
+switches to that package.
 
 **Timeouts.** On Windows a mutant's tests are the `WINDOWS_SUITE` runs, in
 order. Before any mutant runs, the mutator runs them once on the unchanged
@@ -403,10 +415,10 @@ which apply to Windows alone:
 
 | IDs | Scenarios | Layer |
 | --- | --- | --- |
-| `WIN-01` to `WIN-11` | The Windows-only scenario groups | Contract |
+| `WIN-01` to `WIN-14` | The Windows-only scenario groups | Contract |
 | `WINM-01` to `WINM-16` | The manual checklist items | Host manual |
 
-`WIN-01` to `WIN-11` take their results from the tests that
+`WIN-01` to `WIN-14` take their results from the tests that
 `crates/climon2-cli/README.md` names for them. Every Windows record also
 carries the runner image version (`runner_image`, such as `win25 20251110.1`)
 and the Windows build (`windows_build`, from `ver`) in its `environment`. The

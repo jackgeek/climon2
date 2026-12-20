@@ -115,10 +115,15 @@ It is the quick way to install a local build; see
 - **Format check.** Every program and library must be 64-bit x86 Windows code
   of the expected kind: the `.exe` files programs and the `.dll` files
   libraries. climon2's own files may not contain test-hook markers, as on the
-  other platforms, and the client library must export only its bootstrap
-  symbol.
+  other platforms.
+- **Client library check.** The client library must export only its bootstrap
+  symbol, and must import only DLLs that Windows ships: the `api-ms-win-*`
+  API sets and files in System32. It may not import the Universal C Runtime
+  either (`ucrtbase.dll` or `api-ms-win-crt-*`), so every release that a
+  client loads keeps its own C runtime state.
 - **Exact contents.** The build lists the finished zip and fails unless it
-  holds exactly the files above, so a `.pdb` or any other stray file cannot
+  holds exactly the files above, in one folder named
+  `climon2-<version>-windows-x86_64-msvc`, so a `.pdb` or any other stray file cannot
   ship. On Windows the client program and the client library both write
   debug symbols to `climon2_client.pdb`, and Cargo warns about the clash;
   the build copies each shipped file by its own name and checks its kind, so

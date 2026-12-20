@@ -14,6 +14,7 @@ use climon2_link::{Advertisement, Session};
 use std::{fs, thread, time::Duration};
 use support::{
     Package,
+    forker::Forker,
     library::install_second_release,
     pair::{RelayHome, hub_monitor, leave, links_file, lists, pair, pair_piped, rename},
     scripted,
@@ -216,6 +217,9 @@ fn monitor_logged(package: &Package, text: &str) {
 #[test]
 fn rev_06_the_relay_serves_each_session_through_its_own_release() {
     let hub = Package::new();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     // Installed before the relay starts, which would otherwise restart
     // into it (#509).
     let mut relay = RelayHome::start_private_after(|package| {
@@ -226,6 +230,7 @@ fn rev_06_the_relay_serves_each_session_through_its_own_release() {
     });
     let executables = relay.package.executable_home();
     let second = second_release_session(&relay.package);
+    forker.stop();
     assert!(!hub.executable_home().join(SECOND).exists());
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);

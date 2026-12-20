@@ -11,7 +11,7 @@ use syn::{spanned::Spanned, visit::Visit};
 /// function, or the type whose `impl` blocks wrap the clock. Each is the
 /// real side of a clock a test replaces with one it moves, or the hook
 /// clock a test build moves.
-pub const CLOCKS: [(&str, &str); 8] = [
+pub const CLOCKS: [(&str, &str); 11] = [
     // `climon2_platform::clock::monotonic`, `wall` and `epoch`, the clock
     // seam (ADR 0003) the link code's callers read, and the fixed instant
     // tests count their own clocks from.
@@ -27,6 +27,13 @@ pub const CLOCKS: [(&str, &str); 8] = [
     // and `Moved`, the one a test build's hook file moves.
     ("crates/climon2-monitor/src/monitor.rs", "System"),
     ("crates/climon2-monitor/src/hooks.rs", "Moved"),
+    // The client library's deadline clock: `now`, the system's, or in a
+    // test build `Moved`, the one a test build's hook file moves (#1599).
+    ("crates/climon2-client/src/library/clock.rs", "now"),
+    ("crates/climon2-client/src/library/clock.rs", "Moved"),
+    // The launcher's Windows hand-off: `System`, which its unit tests
+    // replace with a clock they move. The launcher depends on no crate.
+    ("crates/climon2-launcher/src/handoff/windows.rs", "System"),
 ];
 
 /// The ends of an environment variable's name that say it holds a period.

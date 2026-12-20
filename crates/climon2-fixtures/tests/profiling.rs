@@ -25,11 +25,9 @@ fn controlled_terminal_preserves_the_coverage_profile_sink() {
     }
     let sink = Isolation::new();
     let output = std::process::Command::new(env::current_exe().unwrap())
-        .args([
-            "--exact",
+        .args(climon2_test_term::fixture_args(
             "controlled_terminal_preserves_the_coverage_profile_sink",
-            "--nocapture",
-        ])
+        ))
         .env(CHILD, "1")
         .env("LLVM_PROFILE_FILE", sink.home().join("%p-%m.profraw"))
         .output()

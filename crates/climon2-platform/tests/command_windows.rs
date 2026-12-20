@@ -273,8 +273,9 @@ fn round_trip_script(folder: &Path) -> PathBuf {
          @>\"%~dp0line.txt\" echo(!CMDCMDLINE!\r\n\
          @endlocal\r\n\
          @set \"CLIMON2_ECHO_ARGUMENTS=%~dp0echoed.json\"\r\n\
-         @\"{}\" --exact climon2_echo_arguments --nocapture --test-threads=1 -- %*\r\n",
-        echo.display()
+         @\"{}\" {} -- %*\r\n",
+        echo.display(),
+        climon2_test_term::fixture_args("climon2_echo_arguments").join(" ")
     );
     fs::write(&script, text).unwrap();
     script
