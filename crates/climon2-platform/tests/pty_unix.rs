@@ -117,3 +117,11 @@ fn concurrent_processes_allocate_ptys_without_kernel_races() {
         .collect();
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// #311: a master read failing with EIO, the command's side gone, is the
+/// end of the output; one that would block is not.
+#[test]
+fn only_a_lost_terminal_ends_the_output() {
+    assert!(pty::output_ended(&io::Error::from_raw_os_error(libc::EIO)));
+    assert!(!pty::output_ended(&io::ErrorKind::WouldBlock.into()));
+}
