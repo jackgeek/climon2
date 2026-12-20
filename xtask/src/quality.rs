@@ -172,6 +172,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "owner_windows",
         "--test",
+        "seam_origin",
+        "--test",
         "seam_clock",
         "--test",
         "seam_randomness",

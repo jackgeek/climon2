@@ -19,7 +19,7 @@ const MACHINE_GUID_BYTES: u32 = (MACHINE_GUID_UNITS * size_of::<u16>()) as u32;
 /// `HKLM\SOFTWARE\Microsoft\Cryptography` across reboots. A climon2 home on a
 /// network share can be read from another machine, whose PIDs say nothing
 /// about this one's daemons. Windows has no PID namespaces.
-pub fn here() -> io::Result<SessionOrigin> {
+pub(super) fn here() -> io::Result<SessionOrigin> {
     let machine = machine_guid()?.parse().map_err(io::Error::other)?;
     Ok(SessionOrigin {
         machine_id: Some(machine),
@@ -53,6 +53,22 @@ fn machine_guid() -> io::Result<String> {
 }
 
 /// Windows has no PID namespaces.
-pub fn pid_namespace() -> io::Result<Option<u64>> {
+pub(super) fn pid_namespace() -> io::Result<Option<u64>> {
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Windows has no PID namespaces, read alone or as part of the origin,
+    /// and the origin names the machine. `tests/process_windows.rs` checks
+    /// the machine against `reg query`.
+    #[test]
+    fn the_origin_is_the_machine_alone() {
+        assert_eq!(pid_namespace().unwrap(), None);
+        let origin = here().unwrap();
+        assert!(origin.machine_id.is_some());
+        assert_eq!(origin.pid_namespace, None);
+    }
 }
