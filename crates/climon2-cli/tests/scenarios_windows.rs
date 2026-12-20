@@ -16,11 +16,9 @@
 //!   gives each shell and full-screen app.
 //! - Ctrl+Break through the whole chain (`WIN-09`).
 //! - Full-width exit statuses through the whole chain (`WIN-10`).
-//! - vim and Edit in a session (no scenario ID in #1588's table: the
-//!   Windows forms of "real vim edits and saves" and "real `less`
+//! - vim and Edit in a session (`WIN-12`: the Windows forms of "real vim edits and saves" and "real `less`
 //!   navigates and resizes").
-//! - The whole-run privacy sweep (no scenario ID in #1588's table: log
-//!   privacy and ADR 0003's private files and folders).
+//! - The whole-run privacy sweep (`WIN-13`: log privacy and ADR 0003's private files and folders).
 //!
 //! They run beside the old tests they were cut from (`packaged_windows.rs`,
 //! `shells_windows.rs`, `fullscreen_windows.rs`, `sessions_windows.rs`)
@@ -721,20 +719,20 @@ fn the_app_in_a_session(app: App) {
     assert!(home.sessions().is_empty(), "{}", home.logs());
 }
 
-/// vim and Edit in a session: vim leaves insert mode with a lone Escape,
+/// `WIN-12`, vim and Edit in a session: vim leaves insert mode with a lone Escape,
 /// which the client passes on once no byte follows it.
 #[test]
-fn vim_in_a_session_edits_detaches_reattaches_resizes_and_quits() {
+fn win_12_vim_in_a_session_edits_detaches_reattaches_resizes_and_quits() {
     if rerun_outside(OUTSIDE) {
         return;
     }
     the_app_in_a_session(App::Vim);
 }
 
-/// vim and Edit in a session: Edit starts only once its first device
+/// `WIN-12`, vim and Edit in a session: Edit starts only once its first device
 /// attributes request is answered through the session's pseudoconsole.
 #[test]
-fn edit_in_a_session_edits_detaches_reattaches_resizes_and_quits() {
+fn win_12_edit_in_a_session_edits_detaches_reattaches_resizes_and_quits() {
     if rerun_outside(OUTSIDE) {
         return;
     }
@@ -788,7 +786,7 @@ const ARGV_SECRET: &str = "argv-secret ' literal spaces -- -78";
 const ENV_SECRET: &str = "env-secret-not-for-logs-91b";
 const INPUT_SECRET: &str = "input-secret-not-for-logs-72c";
 
-/// The whole-run privacy sweep, driven through `pwsh`: with
+/// `WIN-13`, the whole-run privacy sweep, driven through `pwsh`: with
 /// `CLIMON2_LOG=trace`, a session's environment, argument and typed-input
 /// secrets reach its command and appear in no log, and every log file,
 /// metadata file and managed folder the whole run made carries exactly the
@@ -796,7 +794,7 @@ const INPUT_SECRET: &str = "input-secret-not-for-logs-72c";
 /// folders"). Each call that makes one is proved in `climon2-platform`; the
 /// sweep over everything a real run made is proved only here.
 #[test]
-fn privacy_no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private() {
+fn win_13_no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private() {
     if rerun_outside(OUTSIDE) {
         return;
     }

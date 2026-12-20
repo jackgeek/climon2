@@ -403,10 +403,10 @@ which apply to Windows alone:
 
 | IDs | Scenarios | Layer |
 | --- | --- | --- |
-| `WIN-01` to `WIN-11` | The Windows-only scenario groups | Contract |
+| `WIN-01` to `WIN-14` | The Windows-only scenario groups | Contract |
 | `WINM-01` to `WINM-16` | The manual checklist items | Host manual |
 
-`WIN-01` to `WIN-11` take their results from the tests that
+`WIN-01` to `WIN-14` take their results from the tests that
 `crates/climon2-cli/README.md` names for them. Every Windows record also
 carries the runner image version (`runner_image`, such as `win25 20251110.1`)
 and the Windows build (`windows_build`, from `ver`) in its `environment`. The

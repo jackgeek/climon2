@@ -15,8 +15,7 @@
 //! - The waiting old relay (`REV-08-W`): a relay restarted into a new
 //!   version waits for it through the console's events and its closing.
 //! - One hub monitor scenario showing a real session's content through a
-//!   pseudoconsole (no scenario ID in #1588's table; it is `STR-01`'s
-//!   chain).
+//!   pseudoconsole (`WIN-14`, which walks `STR-01`'s chain).
 //!
 //! They run beside the old tests they were cut from (`relay_windows.rs`,
 //! `revisions_windows.rs`, `upgrade_windows.rs`, `streams_windows.rs`)
@@ -285,13 +284,13 @@ fn received(relay: &RelayHome, title: &str, expected: &str) {
     });
 }
 
-/// One hub monitor scenario showing a real session's content through a
-/// pseudoconsole, `STR-01`'s chain: a packaged hub monitor opens a real
+/// `WIN-14`, one hub monitor scenario showing a real session's content
+/// through a pseudoconsole, walking `STR-01`'s chain: a packaged hub monitor opens a real
 /// session on a packaged relay's machine. The session's pseudoconsole
 /// draws its size at the hub monitor's, which the hub monitor shows; the
 /// hub monitor takes control, and what it types reaches the session.
 #[test]
-fn str_01_a_hub_monitor_shows_and_drives_a_real_session_through_its_pseudoconsole() {
+fn win_14_a_hub_monitor_shows_and_drives_a_real_session_through_its_pseudoconsole() {
     outside(|| {
         let Some((relay, hub, mut monitor)) = linked_relay() else {
             return;

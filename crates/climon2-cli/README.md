@@ -455,6 +455,9 @@ the zero-size case's fixture prints the size and exits, so that test types nothi
 | WIN-09 Contract: Ctrl+Break under the Windows Terminal model ends a program using the default handler and the shell survives (#326) | `tests/packaged_windows.rs`: `ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives` |
 | WIN-10 Contract: `0xC000013A`, `259` and `0xFFFFFFFF` pass unchanged through the client, the CLI and the launcher | `tests/packaged_windows.rs`: `full_width_statuses_pass_through_the_client_the_cli_and_the_launcher` |
 | WIN-11 Contract: `exec` from a working directory over 260 characters exits 126 | `tests/exec_windows.rs`: `exec_from_a_working_directory_over_260_characters_exits_126` |
+| WIN-12 Contract: vim and Edit in a session edit, detach, reattach restored, follow a resize, save and quit | `tests/scenarios_windows.rs`: `win_12_vim_in_a_session_edits_detaches_reattaches_resizes_and_quits`, `win_12_edit_in_a_session_edits_detaches_reattaches_resizes_and_quits` |
+| WIN-13 Contract: the whole-run privacy sweep finds no secret in a log and every file and folder private | `tests/scenarios_windows.rs`: `win_13_no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private` |
+| WIN-14 Contract: a hub monitor shows and drives a real relayed session through its pseudoconsole, walking STR-01's chain | `tests/scenarios_windows_relays.rs`: `win_14_a_hub_monitor_shows_and_drives_a_real_session_through_its_pseudoconsole` |
 
 ## Monitor link scenarios on Windows (#550, #551, #552)
 
