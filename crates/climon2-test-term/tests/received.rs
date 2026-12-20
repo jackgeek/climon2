@@ -29,7 +29,7 @@ fn a_wait_since_a_mark_sees_only_later_bytes() {
     let mark = terminal.received_total();
     assert!(
         terminal
-            .wait_for_bytes_since(mark, b"MARK-ONE", Duration::from_millis(200))
+            .wait_for_bytes_since_within(mark, b"MARK-ONE", Duration::from_millis(200))
             .is_err()
     );
     terminal

@@ -161,7 +161,7 @@ fn input(terminal: &mut Terminal, token: &str, bound: Duration) -> Option<Durati
     let mark = terminal.received_total();
     let start = Instant::now();
     terminal.send(token).ok()?;
-    let echoed = terminal.wait_for_bytes_since(mark, token.as_bytes(), bound);
+    let echoed = terminal.wait_for_bytes_since_within(mark, token.as_bytes(), bound);
     let elapsed = start.elapsed();
     let _ = terminal.send("\r");
     echoed.ok().map(|()| elapsed)

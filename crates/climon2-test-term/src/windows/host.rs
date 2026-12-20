@@ -274,33 +274,57 @@ impl Terminal {
     }
 
     /// Waits until the program exited and the pseudoconsole's output ended,
-    /// and returns the program's full 32-bit exit status.
-    pub fn wait_exit(&mut self, timeout: Duration) -> io::Result<u32> {
+    /// and returns the program's full 32-bit exit status. It gives up only
+    /// as [`crate::give_up`] does, after minutes: `_timeout` is not read
+    /// (#1682), and goes once no caller passes it.
+    pub fn wait_exit(&mut self, _timeout: Duration) -> io::Result<u32> {
+        crate::give_up::poll_for(|| self.exited().transpose())
+            .unwrap_or_else(|| Err(self.not_exited()))
+    }
+
+    /// [`Terminal::wait_exit`] that fails once `timeout` passed, for a tool
+    /// that measures time.
+    pub fn wait_exit_within(&mut self, timeout: Duration) -> io::Result<u32> {
         let deadline = Instant::now() + timeout;
         loop {
-            self.poll_exit()
-                .map_err(|error| self.screen.0.lock().expect("screen lock").failure(error))?;
-            let (screen, changed) = &*self.screen;
-            let state = screen.lock().expect("screen lock");
-            state.check()?;
-            if let Some(code) = self.exit.filter(|_| state.eof) {
+            if let Some(code) = self.exited()? {
                 return Ok(code);
             }
             if Instant::now() >= deadline {
-                return Err(state.failure(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "child did not exit and end its pseudoconsole output",
-                )));
+                return Err(self.not_exited());
             }
+            let (screen, changed) = &*self.screen;
             let _guard = changed
                 .wait_timeout(
-                    state,
+                    screen.lock().expect("screen lock"),
                     deadline
                         .saturating_duration_since(Instant::now())
                         .min(Duration::from_millis(5)),
                 )
                 .expect("screen wait");
         }
+    }
+
+    /// The program's exit status once it exited and the pseudoconsole's
+    /// output ended.
+    fn exited(&mut self) -> io::Result<Option<u32>> {
+        self.poll_exit()
+            .map_err(|error| self.screen.0.lock().expect("screen lock").failure(error))?;
+        let state = self.screen.0.lock().expect("screen lock");
+        state.check()?;
+        Ok(self.exit.filter(|_| state.eof))
+    }
+
+    /// The error of a wait for an exit that did not come, showing the screen.
+    fn not_exited(&self) -> io::Error {
+        self.screen
+            .0
+            .lock()
+            .expect("screen lock")
+            .failure(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "child did not exit and end its pseudoconsole output",
+            ))
     }
 }
 

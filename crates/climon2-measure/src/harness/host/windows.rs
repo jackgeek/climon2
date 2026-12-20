@@ -340,7 +340,7 @@ pub(crate) fn pid(terminal: &Terminal) -> i32 {
 /// start line: a pseudoconsole does not show whether the client reads its
 /// input raw yet, and the client draws only once it does.
 pub(crate) fn input_ready(terminal: &mut Terminal, title: &str, bound: Duration) -> io::Result<()> {
-    terminal.wait_for_text(&format!("started {title}"), bound)
+    terminal.wait_for_text_within(&format!("started {title}"), bound)
 }
 
 /// The process whose own handles and memory are the client's: the last of

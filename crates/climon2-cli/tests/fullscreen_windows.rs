@@ -318,7 +318,7 @@ fn input_reaches_the_shell(terminal: &mut Terminal) {
         enter(terminal, &format!("4000000 + {attempt}"));
         let shown = (4_000_000 + attempt).to_string();
         if terminal
-            .wait_for_text(&shown, Duration::from_secs(2))
+            .wait_for_text_within(&shown, Duration::from_secs(2))
             .is_ok()
         {
             return;

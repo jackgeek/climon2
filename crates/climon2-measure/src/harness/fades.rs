@@ -118,7 +118,7 @@ fn change(terminal: &mut Terminal, toward: Toward, row: usize) -> (Option<Durati
     if pressed.is_err() {
         return (None, false);
     }
-    let done = terminal.wait_for_screen_and_row(PROBE, row, |screen, cells| {
+    let done = terminal.wait_for_screen_and_row_within(PROBE, row, |screen, cells| {
         let fading = faded(cells);
         seen.set(seen.get() || fading);
         ended(toward, screen) && !fading
@@ -143,7 +143,7 @@ impl Bench {
         probes.record(Probe::Readiness, Some(ready));
         select(&mut terminal, "s001", false)?;
         terminal.send(FOCUS)?;
-        terminal.wait_for_screen(SETUP, |screen| {
+        terminal.wait_for_screen_within(SETUP, |screen| {
             small(screen).is_some() && shows(screen, "s001", false)
         })?;
         let rest = small(&terminal.screen()).unwrap_or_default();

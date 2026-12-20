@@ -740,7 +740,7 @@ pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
         terminal.wait_for_input_ready(TIMEOUT).unwrap();
         terminal.send(command).unwrap();
         if terminal
-            .wait_for_text(output, Duration::from_secs(1))
+            .wait_for_text_within(output, Duration::from_secs(1))
             .is_ok()
         {
             return;

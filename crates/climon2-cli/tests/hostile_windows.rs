@@ -104,7 +104,7 @@ fn types(monitor: &mut Terminal, mark: &str) {
     let deadline = Instant::now() + TIMEOUT;
     loop {
         monitor.send(format!("{mark}\r")).unwrap();
-        if monitor.wait_for_text(mark, Duration::from_secs(1)).is_ok() {
+        if monitor.wait_for_text_within(mark, Duration::from_secs(1)).is_ok() {
             break;
         }
         assert!(Instant::now() < deadline, "{mark:?} never written back");

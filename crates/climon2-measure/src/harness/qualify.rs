@@ -36,7 +36,7 @@ impl Bench {
         let baseline = unseen(&self.measure, User::new(&self.candidate, None)?)?;
         let mut fleet = Fleet::of(User::new(&self.candidate, None)?, baseline);
         let mut terminal = self.spawn(case, &fleet, &["monitor"])?;
-        terminal.wait_for_text("No sessions to show.", SETUP)?;
+        terminal.wait_for_text_within("No sessions to show.", SETUP)?;
         let mut counts = Vec::new();
         for target in [0, 1, 11] {
             while fleet.sessions.len() < target {

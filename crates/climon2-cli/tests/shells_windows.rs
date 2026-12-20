@@ -249,7 +249,7 @@ fn input_reaches_the_session(terminal: &mut Terminal, shell: Shell) {
         enter(terminal, &line);
         let shown = (3_000_000 + attempt).to_string();
         if terminal
-            .wait_for_text(&shown, Duration::from_secs(2))
+            .wait_for_text_within(&shown, Duration::from_secs(2))
             .is_ok()
         {
             return;

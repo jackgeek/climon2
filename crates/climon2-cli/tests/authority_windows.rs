@@ -85,7 +85,7 @@ fn take_control(monitor: &mut Terminal) {
             monitor.send("t").unwrap();
         }
         let controlling = |screen: &str| screen.contains("Controlling");
-        let _ = monitor.wait_for_screen(Duration::from_secs(2), controlling);
+        let _ = monitor.wait_for_screen_within(Duration::from_secs(2), controlling);
     }
 }
 

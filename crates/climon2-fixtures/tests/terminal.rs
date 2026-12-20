@@ -429,9 +429,9 @@ fn timed_waits_dump_screen_signals_and_bytes_and_drop_cleans_ignored_sighup() {
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
     terminal.wait_for_text("still-alive", TIMEOUT).unwrap();
     for result in [
-        terminal.wait_for_text("missing", Duration::from_millis(100)),
-        terminal.wait_for_bytes(b"absent", Duration::from_millis(100)),
-        terminal.wait_exit(Duration::from_millis(100)).map(|_| ()),
+        terminal.wait_for_text_within("missing", Duration::from_millis(100)),
+        terminal.wait_for_bytes_within(b"absent", Duration::from_millis(100)),
+        terminal.wait_exit_within(Duration::from_millis(100)).map(|_| ()),
     ] {
         let error = result.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);

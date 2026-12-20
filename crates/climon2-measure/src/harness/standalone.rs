@@ -84,7 +84,7 @@ impl Bench {
             let _ = terminal.send(format!("{PREFIX}d"));
         }
         for terminal in &mut terminals {
-            let _ = terminal.wait_exit(PROBE);
+            let _ = terminal.wait_exit_within(PROBE);
         }
         Ok(Measured {
             admitted: None,
@@ -137,7 +137,7 @@ impl Bench {
                 let _ = terminal.send(format!("{PREFIX}d"));
             }
             for terminal in &mut terminals {
-                let _ = terminal.wait_exit(PROBE);
+                let _ = terminal.wait_exit_within(PROBE);
                 display_bytes += terminal.received_total();
             }
             drop(terminals);

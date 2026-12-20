@@ -278,35 +278,63 @@ impl Terminal {
         ready != 0 && (ready < 0 || master.revents & nix::libc::POLLIN != 0)
     }
 
-    pub fn wait_exit(&mut self, timeout: Duration) -> io::Result<i32> {
+    /// Waits until the program exited and its output ended, giving its
+    /// exit code (128 plus the signal that ended it). It gives up only as
+    /// [`crate::give_up`] does, after minutes: `_timeout` is not read
+    /// (#1682), and goes once no caller passes it.
+    pub fn wait_exit(&mut self, _timeout: Duration) -> io::Result<i32> {
+        crate::give_up::poll_for(|| self.exited().transpose())
+            .unwrap_or_else(|| Err(self.not_exited()))
+    }
+
+    /// [`Terminal::wait_exit`] that fails once `timeout` passed, for a tool
+    /// that measures time.
+    pub fn wait_exit_within(&mut self, timeout: Duration) -> io::Result<i32> {
         let deadline = Instant::now() + timeout;
         loop {
-            self.poll_exit()
-                .map_err(|error| self.screen.0.lock().expect("screen lock").failure(error))?;
-            let (screen, changed) = &*self.screen;
-            let state = screen.lock().expect("screen lock");
-            state.check()?;
-            if self.exit.is_some() && !self.output_pending() {
-                self.slave = None;
-            }
-            if let Some(code) = self.exit.filter(|_| state.eof) {
+            if let Some(code) = self.exited()? {
                 return Ok(code);
             }
             if Instant::now() >= deadline {
-                return Err(state.failure(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "child did not exit and close its PTY",
-                )));
+                return Err(self.not_exited());
             }
+            let (screen, changed) = &*self.screen;
             let _guard = changed
                 .wait_timeout(
-                    state,
+                    screen.lock().expect("screen lock"),
                     deadline
                         .saturating_duration_since(Instant::now())
                         .min(Duration::from_millis(5)),
                 )
                 .expect("screen wait");
         }
+    }
+
+    /// The program's exit code once it exited and its output ended; the
+    /// terminal's side of the program's terminal is closed once the
+    /// program exited and nothing is left to read, so its output ends.
+    fn exited(&mut self) -> io::Result<Option<i32>> {
+        self.poll_exit()
+            .map_err(|error| self.screen.0.lock().expect("screen lock").failure(error))?;
+        let (screen, _) = &*self.screen;
+        let state = screen.lock().expect("screen lock");
+        state.check()?;
+        if self.exit.is_some() && !self.output_pending() {
+            self.slave = None;
+        }
+        Ok(self.exit.filter(|_| state.eof))
+    }
+
+    /// The error of a wait for an exit that did not come, showing the screen.
+    fn not_exited(&self) -> io::Error {
+        self.screen
+            .0
+            .lock()
+            .expect("screen lock")
+            .failure(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "child did not exit and close its PTY",
+            ))
     }
 }
 

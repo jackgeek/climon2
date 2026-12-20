@@ -250,10 +250,10 @@ pub(super) fn exit(terminal: &mut Terminal) -> Option<Duration> {
     let start = Instant::now();
     terminal.send(format!("{PREFIX}x")).ok()?;
     let released = terminal
-        .wait_for_bytes_since(mark, ALTERNATE_OFF, PROBE)
+        .wait_for_bytes_since_within(mark, ALTERNATE_OFF, PROBE)
         .ok()
         .map(|()| start.elapsed());
-    let _ = terminal.wait_exit(SETUP);
+    let _ = terminal.wait_exit_within(SETUP);
     released
 }
 
@@ -267,19 +267,19 @@ fn attention(terminal: &mut Terminal, session: &Session, probes: &mut Probes) ->
     let start = Instant::now();
     ask(session, "attention")?;
     let presented = terminal
-        .wait_for_screen(PROBE, |screen| screen.contains(TOAST_CORNER))
+        .wait_for_screen_within(PROBE, |screen| screen.contains(TOAST_CORNER))
         .ok()
         .map(|()| start.elapsed());
     probes.record(Probe::Attention, presented);
     if presented.is_some() {
         let first = Instant::now();
         let shown = terminal
-            .wait_for_screen(PROBE, |screen| toasted(screen, &session.title))
+            .wait_for_screen_within(PROBE, |screen| toasted(screen, &session.title))
             .ok()
             .map(|()| first.elapsed());
         probes.record(Probe::ToastText, shown);
         let gone = terminal
-            .wait_for_screen(Duration::from_secs(10), |screen| {
+            .wait_for_screen_within(Duration::from_secs(10), |screen| {
                 !toasted(screen, &session.title)
             })
             .ok()
@@ -306,7 +306,7 @@ fn status_sampler(
         .notes
         .push("a heuristic session, h001, arrives at the window's start for STA-02".into());
     Ok(terminal
-        .wait_for_screen(SAMPLER, |screen| toasted(screen, "h001"))
+        .wait_for_screen_within(SAMPLER, |screen| toasted(screen, "h001"))
         .ok()
         .map(|()| start.elapsed()))
 }

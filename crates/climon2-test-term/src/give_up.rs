@@ -82,18 +82,34 @@ pub fn wait_for<T>(what: &str, poll: impl FnMut() -> Option<T>) -> T {
     waiting(what, poll, || started.elapsed())
 }
 
-/// [`wait_for`] on the clock `waited` reads. The poll comes before the
-/// limit, so a test starved past the limit still gets its last look.
-fn waiting<T>(what: &str, mut poll: impl FnMut() -> Option<T>, waited: impl Fn() -> Duration) -> T {
-    loop {
-        if let Some(found) = poll() {
-            return found;
-        }
-        assert!(
-            waited() < LIMIT,
+/// What `poll` finds, polled until it finds something, or `None` once five
+/// minutes passed: for a wait that reports a hung test as an error of its
+/// own, showing what it waited on, as a terminal's wait shows its screen.
+pub fn poll_for<T>(poll: impl FnMut() -> Option<T>) -> Option<T> {
+    let started = Instant::now();
+    polling(poll, || started.elapsed())
+}
+
+/// [`wait_for`] on the clock `waited` reads.
+fn waiting<T>(what: &str, poll: impl FnMut() -> Option<T>, waited: impl Fn() -> Duration) -> T {
+    polling(poll, waited).unwrap_or_else(|| {
+        panic!(
             "gave up waiting for {what} after {} s",
             LIMIT.as_secs()
-        );
+        )
+    })
+}
+
+/// [`poll_for`] on the clock `waited` reads. The poll comes before the
+/// limit, so a test starved past the limit still gets its last look.
+fn polling<T>(mut poll: impl FnMut() -> Option<T>, waited: impl Fn() -> Duration) -> Option<T> {
+    loop {
+        if let Some(found) = poll() {
+            return Some(found);
+        }
+        if waited() >= LIMIT {
+            return None;
+        }
         thread::sleep(PAUSE);
     }
 }
@@ -154,6 +170,24 @@ mod tests {
     #[should_panic(expected = "gave up waiting for the prompt after 300 s")]
     fn a_wait_is_given_up_at_five_minutes_naming_what_it_waited_for() {
         waiting::<()>("the prompt", || None, || Duration::from_secs(300));
+    }
+
+    #[test]
+    fn a_poll_given_up_at_five_minutes_finds_nothing() {
+        let polls = Cell::new(0);
+        let found = polling(
+            || {
+                polls.set(polls.get() + 1);
+                None::<()>
+            },
+            || Duration::from_secs(300),
+        );
+        assert_eq!((found, polls.get()), (None, 1));
+    }
+
+    #[test]
+    fn a_poll_returns_what_it_finds() {
+        assert_eq!(poll_for(|| Some(3)), Some(3));
     }
 
     #[test]

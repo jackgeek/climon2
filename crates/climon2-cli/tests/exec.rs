@@ -303,7 +303,9 @@ fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
         terminal.wait_for_input_ready(TIMEOUT).unwrap();
         terminal.send(command).unwrap();
         // How long until the command is typed again, not a limit.
-        terminal.wait_for_text(output, Duration::from_secs(1)).ok()
+        terminal
+            .wait_for_text_within(output, Duration::from_secs(1))
+            .ok()
     });
 }
 

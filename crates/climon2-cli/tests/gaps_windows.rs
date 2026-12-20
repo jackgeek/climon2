@@ -93,7 +93,7 @@ fn chosen(terminal: &mut Terminal, title: &str) {
             drawer::wait_closed(terminal);
         }
         enter(terminal, title);
-        let settled = terminal.wait_for_screen(Duration::from_secs(3), |screen| {
+        let settled = terminal.wait_for_screen_within(Duration::from_secs(3), |screen| {
             let top = screen.lines().next().unwrap_or_default();
             names(top, title) && !open(screen)
         });

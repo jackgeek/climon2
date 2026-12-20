@@ -205,7 +205,7 @@ pub(super) fn pairing(address: &str) -> [&str; 5] {
 
 /// Waits until the relay shows the address it listens on, and gives it.
 fn listening(terminal: &mut Terminal) -> io::Result<SocketAddr> {
-    terminal.wait_for_screen(SETUP, |screen| {
+    terminal.wait_for_screen_within(SETUP, |screen| {
         let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
         rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
     })?;
