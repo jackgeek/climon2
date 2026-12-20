@@ -77,6 +77,8 @@ TESTS = {
     "windows": (
         "crates/climon2-cli/tests/smoke_windows.rs",
         "crates/climon2-cli/tests/scenarios_windows.rs",
+        # The scenarios split by topic: relay and hub monitor (#1661).
+        "crates/climon2-cli/tests/scenarios_windows_relays.rs",
         "crates/climon2-cli/tests/support/",
         # The harness's Windows host, which the Windows tests drive.
         "crates/climon2-test-term/src/windows.rs",
