@@ -4,11 +4,12 @@
 //! shows the session, `c2 attach` restores its screen, and `exit 7` in the
 //! session reaches the outer shell.
 //!
-//! #324: `WIN-03`, the three job shapes (qualification.md, "Host models").
+//! #324: `WIN-03`, the job-shape scenarios (qualification.md, "Host models").
 //! From a shell in a job that allows breakaway, `exec` starts a session that
-//! survives the host. From one in a job that refuses it, and through
-//! `Start-Process -Wait` from each PowerShell, `exec` exits 125 and leaves no
-//! session. Also the Windows forms of two Unix scenarios: nested `pwsh`
+//! survives the host. From one in a job that refuses it, and through `pwsh`'s
+//! `Start-Process -Wait`, `exec` exits 125 and leaves no session. Through
+//! Windows PowerShell 5.1's, which puts `c2` in its job late (#1711), no
+//! daemon is left in the job. Also the Windows forms of two Unix scenarios: nested `pwsh`
 //! sessions, whose inner daemon leaves the outer session's job, and the
 //! refusal of a session attaching to itself.
 //!
@@ -439,38 +440,84 @@ fn from_a_job_that_refuses_breakaway_exec_exits_125() {
     assert!(home.sessions().is_empty());
 }
 
-/// `WIN-03`: `c2` run through `Start-Process -Wait`, which puts it in a job
-/// that refuses breakaway, exits 125 and leaves no session, from `pwsh` and
-/// from Windows PowerShell 5.1.
+/// `WIN-03`: `c2` run through `pwsh`'s `Start-Process -Wait`, which puts it
+/// in a job that refuses breakaway before it runs, exits 125 and leaves no
+/// session.
 #[test]
-fn through_start_process_wait_from_each_powershell_exec_exits_125() {
+fn through_start_process_wait_from_pwsh_exec_exits_125() {
     if rerun_outside(OUTSIDE) {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
         return;
     };
-    for shell in [pwsh, windows_powershell()] {
-        let (package, home) = (Package::new(), Home::new());
-        let mut terminal = host(&package, &home, &shell, JobShape::None);
-        enter(
-            &mut terminal,
-            "$c2 = Start-Process -Wait -PassThru -NoNewWindow c2 \
-             -ArgumentList 'exec','--detached','--','cmd','/d'; \
-             \"EXEC-STATUS=$($c2.ExitCode)\"",
-        );
-        wait(&mut terminal, &home, "EXEC-STATUS=125");
-        assert!(
-            terminal
-                .screen()
-                .replace('\n', "")
-                .contains("cannot leave the job"),
-            "{}: {}",
-            shell.display(),
-            terminal.screen()
-        );
-        assert!(home.sessions().is_empty(), "{}", shell.display());
+    let (package, home) = (Package::new(), Home::new());
+    let mut terminal = host(&package, &home, &pwsh, JobShape::None);
+    enter(&mut terminal, START_PROCESS_WAIT_EXEC);
+    wait(&mut terminal, &home, "EXEC-STATUS=125");
+    assert_refused(&terminal, &home);
+}
+
+/// `WIN-03` from Windows PowerShell 5.1, whose `Start-Process -Wait` puts
+/// `c2` in its job only after `c2` has started running (#1711). `exec` exits
+/// 125 and leaves no session when `c2` is in that job by the time it starts
+/// the daemon; when it is not yet, the daemon starts outside every job and
+/// `exec` exits 0. Either way, no daemon is ever left in the job.
+#[test]
+fn through_start_process_wait_from_windows_powershell_no_daemon_stays_in_the_job() {
+    if rerun_outside(OUTSIDE) {
+        return;
     }
+    if controlled_pwsh().is_none() {
+        return;
+    }
+    let (package, home) = (Package::new(), Home::new());
+    let mut terminal = host(&package, &home, &windows_powershell(), JobShape::None);
+    enter(&mut terminal, START_PROCESS_WAIT_EXEC);
+    let ended = terminal.wait_for_screen(TIMEOUT, |screen| exec_status(screen).is_some());
+    if let Err(error) = ended {
+        panic!("{error}\nLOGS:\n{}", home.logs());
+    }
+    let screen = terminal.screen();
+    let status = exec_status(&screen).unwrap();
+    if status == "125" {
+        assert_refused(&terminal, &home);
+        return;
+    }
+    assert_eq!(status, "0", "{screen}");
+    let [session] = home.sessions().try_into().unwrap();
+    assert_eq!(process::is_same_daemon(&session).ok(), Some(true));
+    assert!(!in_any_job(session.daemon_pid));
+}
+
+/// Typed in a hosted shell: `c2 exec --detached` through
+/// `Start-Process -Wait`, then the status it exited with.
+const START_PROCESS_WAIT_EXEC: &str = "$c2 = Start-Process -Wait -PassThru -NoNewWindow c2 \
+     -ArgumentList 'exec','--detached','--','cmd','/d'; \
+     \"EXEC-STATUS=$($c2.ExitCode)\"";
+
+/// The status `START_PROCESS_WAIT_EXEC` printed, once the next prompt shows
+/// after it, so the line is whole. The typed command's own
+/// `EXEC-STATUS=$(...)` holds no digits, so it never counts.
+fn exec_status(screen: &str) -> Option<&str> {
+    let (_, after) = screen.rsplit_once("EXEC-STATUS=")?;
+    let (status, rest) = after.split_once('\n')?;
+    let status = status.trim_end();
+    let whole = !status.is_empty() && status.bytes().all(|byte| byte.is_ascii_digit());
+    (whole && rest.contains("OUTER> ")).then_some(status)
+}
+
+/// `exec` said its daemon cannot leave the job and left no session.
+fn assert_refused(terminal: &Terminal, home: &Home) {
+    assert!(
+        terminal
+            .screen()
+            .replace('\n', "")
+            .contains("cannot leave the job"),
+        "{}",
+        terminal.screen()
+    );
+    assert!(home.sessions().is_empty());
 }
 
 /// The Windows form of the nested bash scenario: `c2 exec pwsh` inside a

@@ -89,14 +89,15 @@ downloads that version from the NuGet feed of Microsoft's package feed proxy,
 hashes, and fails if any differs. It keeps the two files in
 `target/conpty/<version>` and checks them again before each use.
 
-Job shape is a separate harness setting, not part of a host model. Three
+Job shape is a separate harness setting, not part of a host model. Four
 scenarios use it:
 
 | Shape | Required result |
 | --- | --- |
 | The shell is in a job that allows breakaway | `exec` succeeds and the session survives the host |
 | The shell is in a job that refuses breakaway | `exec` exits 125 |
-| `c2` is run through `Start-Process -Wait`, from each PowerShell | `exec` exits 125 |
+| `c2` is run through `Start-Process -Wait` from `pwsh` | `exec` exits 125 |
+| `c2` is run through `Start-Process -Wait` from Windows PowerShell 5.1 | `exec` exits 125, or exits 0 with the daemon in no job |
 
 Built so far ([#320](https://github.com/jackgeek/climon2/issues/320)): the
 Windows Terminal model and the job-shape setting, in `climon2-test-term`'s
@@ -123,7 +124,7 @@ optionally inside jobs of the shapes above, outer job first
 tests use it for every job shape.
 
 Built so far ([#324](https://github.com/jackgeek/climon2/issues/324)): the
-three job-shape scenarios, `WIN-03`, in
+four job-shape scenarios, `WIN-03`, in
 `crates/climon2-cli/tests/packaged_windows.rs`. Each runs again outside every
 job through the relay, then hosts a shell under the Windows Terminal model and
 types `c2 exec --detached` into it:
@@ -133,9 +134,15 @@ types `c2 exec --detached` into it:
   daemon still runs and is in no job.
 - In a job that refuses breakaway, `exec` exits 125, says the daemon cannot
   leave the job, and leaves no session.
-- `Start-Process -Wait -NoNewWindow` from `pwsh` and from Windows PowerShell
-  5.1 gives the same 125. `Start-Process` without `-Wait` starts the session,
-  so the job comes from `-Wait`.
+- `Start-Process -Wait -NoNewWindow` from `pwsh` gives the same 125.
+  `Start-Process` without `-Wait` starts the session, so the job comes from
+  `-Wait`.
+- Windows PowerShell 5.1's `Start-Process -Wait` lets `c2` run first and puts
+  it in the job afterwards, where `pwsh` puts it in the job before it runs
+  ([#1711](https://github.com/jackgeek/climon2/issues/1711)). So `exec` exits
+  125 only when the job comes before `c2` starts the daemon. When it comes
+  later, the daemon starts outside every job and `exec` exits 0. The scenario
+  accepts either result and checks that no daemon is left in the job.
 
 ## Shell profiles
 
@@ -359,7 +366,7 @@ the platform's own part is covered where the table says.
 | --- | --- | --- | --- |
 | `WIN-01` | Close, per host model | The client exits 129, the leave policy applies, and a detached session survives and reattaches | Contract |
 | `WIN-02` | Close status, per shell and app | The session reports the status measured for `pwsh`, `powershell`, `cmd.exe`, vim and Edit (`0xC000013A`; vim `0x1`) | Contract |
-| `WIN-03` | Host jobs | The three job shapes under [Host models](#host-models) | Contract |
+| `WIN-03` | Host jobs | The job-shape scenarios under [Host models](#host-models) | Contract |
 | `WIN-04` | Key input, per host model | One key table (arrows, Home and End, function keys, Alt and Ctrl combinations, Ctrl+C as byte `0x03`), sent in that model's encoding, arrives in the session as the expected bytes | Contract |
 | `WIN-05` | Console preflight | `exec` and `attach` refuse a redirected stdin or stdout as they refuse a missing terminal on Unix | Contract |
 | `WIN-06` | ConPTY files | With `conpty.dll` or `OpenConsole.exe` missing, `exec` exits 125 | Contract |
