@@ -9,7 +9,6 @@
 crates/climon2-cli/src/kill.rs 3
 crates/climon2-cli/src/lib.rs 2
 crates/climon2-cli/src/unix.rs 1
-crates/climon2-core/src/layout.rs 4
 crates/climon2-daemon/src/lib.rs 2
 crates/climon2-daemon/src/pty.rs 2
 crates/climon2-daemon/src/session/command.rs 1

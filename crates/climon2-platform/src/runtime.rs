@@ -2,11 +2,7 @@
 //! Whether the user chose the directory or climon2 names it is decided here;
 //! where climon2 puts its own, the socket types and how a stale socket is
 //! recognised are native.
-use climon2_core::{
-    SessionId,
-    config::RuntimeSettings,
-    layout::{RuntimeLayout, SOCKET_PATH_MAX},
-};
+use climon2_core::{SessionId, config::RuntimeSettings, layout::RuntimeLayout};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -32,6 +28,14 @@ pub use linux::SocketFreshness;
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::SocketFreshness;
+
+/// The most bytes a socket's path may have: the system's own limit (ADR
+/// 0003).
+const SOCKET_PATH_MAX: usize = native::SOCKET_PATH_MAX;
+
+/// A runtime directory a user might choose, as an absolute path of this
+/// platform's: `c2 config` shows it as `runtime.directory`'s example.
+pub const EXAMPLE_DIRECTORY: &str = native::EXAMPLE_DIRECTORY;
 
 pub fn canonical_home(path: &Path) -> io::Result<PathBuf> {
     if !path.is_absolute() {
@@ -124,6 +128,11 @@ mod unix {
     };
 
     static UMASK: Mutex<()> = Mutex::new(());
+
+    /// 103 bytes: the conservative limit of Linux and macOS.
+    pub(super) const SOCKET_PATH_MAX: usize = 103;
+
+    pub(super) const EXAMPLE_DIRECTORY: &str = "/home/you/.c2-run";
 
     pub type SocketListener = UnixListener;
     pub type SocketStream = UnixStream;
