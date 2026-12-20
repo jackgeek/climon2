@@ -104,39 +104,6 @@ fn lost(still: usize) -> String {
     format!("why=\"link lost\" monitors={still}")
 }
 
-/// The relay's clock in a test build, which stands still from before it
-/// starts. Against a release archive there is none, and time is real.
-struct RelayClock {
-    clock: Option<StillClock>,
-    _folder: tempfile::TempDir,
-}
-
-impl RelayClock {
-    fn stopped() -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let clock = (!archive()).then(|| StillClock::stopped(folder.path().join("relay-clock")));
-        Self {
-            clock,
-            _folder: folder,
-        }
-    }
-
-    /// What names the clock to the relay: nothing against a release
-    /// archive, which has no hook to read it.
-    fn hook(&self) -> Vec<(&str, &str)> {
-        if archive() {
-            return Vec::new();
-        }
-        let file = self
-            .clock
-            .as_ref()
-            .map(|clock| clock.file().to_str().unwrap());
-        file.map(|file| ("CLIMON2_RELAY_CLOCK", file))
-            .into_iter()
-            .collect()
-    }
-}
-
 /// [`settled`], the monitor's process given the environment `env` adds.
 fn settled_in(hub: &Package, listed: &[&[&str]], env: &[(&str, &str)]) -> (Terminal, Pid) {
     let (mut monitor, pid) = plain_in(hub, listed, env);
@@ -165,13 +132,13 @@ fn settled_in(hub: &Package, listed: &[&[&str]], env: &[(&str, &str)]) -> (Termi
 /// taken for the silent one (#834).
 #[test]
 fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
-    let (monitors, relays) = (Still::new(), RelayClock::stopped());
-    let mut relay = RelayHome::start_with(&relays.hook());
+    let still = Still::new();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let alpha = watched(&relay.package, "Alpha");
     let listed: [&[&str]; 2] = [&["yak", "Alpha"], &["yak", RELAYED]];
     let paired = record(&hub)["public_key"].clone();
-    let env = monitors.hook();
+    let env = still.hook();
     let (mut controlling, _) = settled_in(&hub, &listed, &env);
     let (exiting, _) = settled_in(&hub, &listed, &env);
     let (mut killed, killed_pid) = settled_in(&hub, &listed, &env);
@@ -214,7 +181,7 @@ fn home_02_other_monitors_ending_leave_the_controlling_one_untouched() {
     let before = ended(&relay);
     kill(suspended_pid, Signal::SIGSTOP).unwrap();
     stopped(suspended_pid);
-    match relays.clock.as_ref() {
+    match still.relay.as_ref() {
         Some(clock) => {
             let heard = settled(&relay.package, clock, silent);
             let eve = heard + SILENCE_MS - 1;

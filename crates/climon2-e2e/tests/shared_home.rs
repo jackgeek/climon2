@@ -8,7 +8,9 @@
 //! No wait here has a bound on real time beyond its give-up limit. Where
 //! the specification says a monitor acts at once and not after a wait, a
 //! test build's monitors run their links on a hook clock that stands
-//! still, so the wait never ends and only the store can move them. A
+//! still, so the wait never ends and only the store can move them, and
+//! their relay's clock stands still with it, so no link it holds is lost
+//! to a silence that only a slow machine made. A
 //! release archive has no hook: there the scenario shows only that the
 //! effect comes.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
@@ -42,11 +44,12 @@ use std::{
 };
 use support::{
     Package, TIMEOUT,
+    forker::Forker,
     library::{archive, install_second_release},
     pair::{
-        RelayHome, command_line, fingerprint, framed_monitor, framed_monitor_in,
-        framed_monitor_with, hub_monitor_in, hub_size, leave, links_file, lists, pair, piped,
-        rename, rows, says, times,
+        RelayHome, fingerprint, framed_monitor, framed_monitor_in, framed_monitor_with,
+        hub_monitor_in, hub_size, leave, links_file, lists, pair, piped, rename, rows, runs, says,
+        times,
     },
     remote::{
         enter, finish, logged, past_restoration, received_by, sessions_until, shows, watched,
@@ -508,16 +511,20 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
     let paired = record(&hub)["public_key"].clone();
     let pid = relay.pid();
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     says(&hub, "monitor", &why("relay restarting for an upgrade"), 2);
     // The relay's process runs the new version's relay, and each monitor
     // links with it.
     let new = format!("/{SECOND}/climon2-relay --listen 127.0.0.1:0");
     let deadline = Instant::now() + TIMEOUT;
-    while !command_line(pid).ends_with(&new) {
+    while !runs(pid, &new) {
         assert!(Instant::now() < deadline, "no relay of the new version");
         thread::sleep(Duration::from_millis(50));
     }
+    forker.stop();
     says(&relay.package, "relay", "relay link up", 5);
     relay.wait_for(LINKED);
     for monitor in [&mut first, &mut second] {
@@ -530,21 +537,28 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
     hub.assert_clean();
 }
 
-/// The links' clock of a home's monitors in a test build: it stands still
-/// from before each starts, so no wait for a redial ever ends on it, and
-/// a dial nobody answers never gives up. Against a release archive there
-/// is none, and time is real.
+/// The links' clocks of a home's monitors and of their relay in a test
+/// build: each stands still from before its process starts, so no wait
+/// for a redial ever ends on it, and a dial nobody answers never gives up.
+/// The relay's must stand still with the monitors': a monitor on a clock
+/// standing still sends no keepalive, and a relay on real time would lose
+/// its link 15 seconds after it last heard it, however long a loaded
+/// machine takes to reach the scenario's next step (#1600). Against a
+/// release archive there are none, and time is real.
 struct Still {
-    clock: Option<StillClock>,
+    hub: Option<StillClock>,
+    relay: Option<StillClock>,
     _folder: tempfile::TempDir,
 }
 
 impl Still {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let clock = (!archive()).then(|| StillClock::stopped(folder.path().join("hub-clock")));
+        let still =
+            |name: &str| (!archive()).then(|| StillClock::stopped(folder.path().join(name)));
         Self {
-            clock,
+            hub: still("hub-clock"),
+            relay: still("relay-clock"),
             _folder: folder,
         }
     }
@@ -555,14 +569,24 @@ impl Still {
         if archive() {
             return Vec::new();
         }
-        let file = self
-            .clock
-            .as_ref()
-            .map(|clock| clock.file().to_str().unwrap());
-        file.map(|file| ("CLIMON2_MONITOR_LINK_CLOCK", file))
-            .into_iter()
-            .collect()
+        named("CLIMON2_MONITOR_LINK_CLOCK", self.hub.as_ref())
     }
+
+    /// A relay, in a home of its own, whose clock stands still with the
+    /// monitors', each time it starts: against a release archive, one on
+    /// real time.
+    fn relay(&self) -> RelayHome {
+        if archive() {
+            return RelayHome::start();
+        }
+        RelayHome::start_with(&named("CLIMON2_RELAY_CLOCK", self.relay.as_ref()))
+    }
+}
+
+/// The hook variable `name` naming `clock`'s file, if there is a clock.
+fn named<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
+    let file = clock.map(|clock| clock.file().to_str().unwrap());
+    file.map(|file| (name, file)).into_iter().collect()
 }
 
 /// `c2 <args>` in `hub`'s home, which must succeed.
@@ -676,7 +700,7 @@ fn home_08_a_pairing_outlives_every_monitor_of_its_home() {
 #[test]
 fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let listed: [&[&str]; 1] = [&["yak", RELAYED]];
     let (mut first, _) = start_in(&hub, &listed, &still.hook());
@@ -720,7 +744,7 @@ fn home_08_pairing_again_has_every_monitor_of_the_home_redial_at_once() {
 #[test]
 fn home_09_every_monitor_follows_the_first_one_told_the_relay_forgot_the_home() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let listed: [&[&str]; 1] = [&["yak", RELAYED]];
     let (mut first, _) = start_in(&hub, &listed, &still.hook());

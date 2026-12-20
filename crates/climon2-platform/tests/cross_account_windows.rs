@@ -79,11 +79,9 @@ fn a_second_account_is_denied_the_runtime_directory_logs_and_metadata() {
         .tempdir_in(drive)
         .unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
-        .args([
+        .args(climon2_test_term::fixture_args(
             "a_second_account_is_denied_the_runtime_directory_logs_and_metadata",
-            "--exact",
-            "--nocapture",
-        ])
+        ))
         .env(CHILD, "1")
         .env("LOCALAPPDATA", parent.path().join("local"))
         .output()

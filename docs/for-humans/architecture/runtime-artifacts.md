@@ -339,14 +339,18 @@ faulty library, and, with its `RECORD_STARTUP` probe, to record the limits
 the executable passes (#101). It is never shipped.
 
 **Current (#97):** the [second-release fixture](../../../GLOSSARY.md#testing) is
-two test-only artifacts of the `climon2-second-release` crate, both release
+three test-only artifacts of the `climon2-second-release` crate, all release
 0.0.97: its library, the `cdylib` of `climon2-client`'s library source built
-without test hooks, which Cargo leaves in `deps/`; and its session daemon,
+without test hooks, which Cargo leaves in `deps/`; its session daemon,
 `climon2-second-release-daemon`, the `climon2-daemon` library behind a thin
 main that serves only 0.0.97 and gives its session's command
-`CLIMON2_SECOND_RELEASE_DAEMON`. The mixed-release Library-layer tests package
+`CLIMON2_SECOND_RELEASE_DAEMON`; and, on Unix, its installer,
+`climon2-second-release-install`, the `climon2-install` library behind a thin
+main that installs the release beside it as 0.0.97, or as the version its
+`--as` option names (#1580, #1594). The mixed-release Library-layer tests package
 both with this build's other executables as a 0.0.97 release and install it
-with the real installer in a sibling version folder, so that folder's CLI
+in a sibling version folder with the fixture's installer, which runs the real
+installer's library as a process of its own, so that folder's CLI
 starts 0.0.97 sessions served by the fixture's daemon, and its client
 executable, this build's, kills them through that folder's 0.0.97 library
 (#100). One library host loads
@@ -355,7 +359,11 @@ instances open passive monitor connections to their own release's daemons.
 xtask's tests run the release checks on the library as 0.0.97's. The
 packaged controlled-versions test runs this build's client executable from a
 0.0.97 folder beside that library, so that it attaches to a 0.0.97 session
-(#101). Neither is ever shipped. The developer accepted this fixture on 2026-11-15
+(#101), and installs that release over the live executable home with the
+fixture's installer too. Every test that installs a release over a live
+executable home does so through that separate process, so that no file it
+installs is open for writing in the test's process while the test's other
+threads fork (#1580, #1594). None is ever shipped. The developer accepted this fixture on 2026-11-15
 ([decision on #97](https://github.com/jackgeek/climon2/issues/97#issuecomment-6892644920); [ADR 0004](../../adr/0004-crate-layout-and-dependency-direction.md)).
 
 **Current (#74):** every version folder ships the `climon2-monitor` executable,
