@@ -21,8 +21,6 @@ crates/climon2-platform/src/connection/linux.rs 3
 crates/climon2-platform/src/connection/macos.rs 9
 crates/climon2-platform/src/daemon.rs 23
 crates/climon2-platform/src/daemon/windows.rs 28
-crates/climon2-platform/src/descriptor_limit.rs 16
-crates/climon2-platform/src/descriptor_limit/macos.rs 2
 crates/climon2-platform/src/enclosing.rs 2
 crates/climon2-platform/src/enclosing/unix.rs 1
 crates/climon2-platform/src/enclosing/windows.rs 14
@@ -81,7 +79,6 @@ crates/climon2-platform/src/waiting/windows.rs 29
 crates/climon2-platform/tests/chosen_runtime.rs 1
 crates/climon2-platform/tests/connection.rs 1
 crates/climon2-platform/tests/daemon.rs 4
-crates/climon2-platform/tests/descriptor_limit.rs 1
 crates/climon2-platform/tests/hangup.rs 1
 crates/climon2-platform/tests/library.rs 4
 crates/climon2-platform/tests/logging.rs 8
