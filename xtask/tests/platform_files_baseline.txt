@@ -33,13 +33,10 @@ crates/climon2-platform/src/home.rs 2
 crates/climon2-platform/src/home_lock.rs 3
 crates/climon2-platform/src/home_lock/unix.rs 16
 crates/climon2-platform/src/home_lock/windows.rs 15
-crates/climon2-platform/src/host_name.rs 2
-crates/climon2-platform/src/host_name/unix.rs 1
-crates/climon2-platform/src/host_name/windows.rs 3
 crates/climon2-platform/src/key_storage.rs 3
 crates/climon2-platform/src/key_storage/unix.rs 4
 crates/climon2-platform/src/key_storage/windows.rs 20
-crates/climon2-platform/src/lib.rs 5
+crates/climon2-platform/src/lib.rs 4
 crates/climon2-platform/src/library.rs 10
 crates/climon2-platform/src/library/macos.rs 4
 crates/climon2-platform/src/library/windows.rs 15
@@ -79,7 +76,6 @@ crates/climon2-platform/src/pty/windows.rs 49
 crates/climon2-platform/src/runtime.rs 20
 crates/climon2-platform/src/runtime/linux.rs 3
 crates/climon2-platform/src/runtime/windows.rs 13
-crates/climon2-platform/src/syscall.rs 2
 crates/climon2-platform/src/terminal.rs 63
 crates/climon2-platform/src/terminal/macos.rs 4
 crates/climon2-platform/src/terminal/windows.rs 44

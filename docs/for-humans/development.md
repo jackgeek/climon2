@@ -155,8 +155,11 @@ It comes in two levels:
   - Editing an impl or trait header (generics, bounds, where clause, self type,
     trait path or attributes), or the attributes of the module around it,
     changes every item inside.
-  - Renamed files are compared with their old path. Added, copied and
-    untracked files are mutated whole. Test-only code is skipped.
+  - Renamed files are compared with their old path, except a file renamed
+    into a platform file (`.linux.rs`, `.macos.rs`, `.windows.rs`,
+    `.unix.rs`) or to a suffix another runner owns: its runner has never
+    judged it, so it is mutated whole. Added, copied and untracked files are
+    mutated whole. Test-only code is skipped.
   - One mutation run covers every file with a chosen site, so the whole
     workspace baseline runs only once. Its `--lines` option applies to every
     file, so it gets all the lines that hold chosen sites in any file. These are
