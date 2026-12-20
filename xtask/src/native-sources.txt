@@ -12,11 +12,9 @@ macos crates/climon2-platform/src/peer/macos.rs
 macos crates/climon2-platform/src/runtime/macos.rs
 macos crates/climon2-platform/src/notifier/macos.rs
 macos crates/climon2-platform/src/connection/macos.rs
-macos crates/climon2-platform/src/link_socket/macos.rs
 macos crates/climon2-platform/src/terminal/macos.rs
 macos crates/climon2-install/src/platform/macos.rs
 windows crates/climon2-platform/src/key_storage/windows.rs
-windows crates/climon2-platform/src/link_socket/windows.rs
 windows crates/climon2-launcher/src/handoff/windows.rs
 windows crates/climon2-cli/src/windows.rs
 windows crates/climon2-platform/src/process/windows.rs

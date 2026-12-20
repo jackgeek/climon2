@@ -2,9 +2,9 @@
 //! `SO_EXCLUSIVEADDRUSE` before it binds, so that while it listens no other
 //! socket, of any account and with any option, binds its address and port,
 //! and a port another socket already holds is a start failure. It is watched
-//! through `WSAPoll`.
+//! through `WSAPoll`. Whether a handed socket listens is read through
+//! `SO_ACCEPTCONN`.
 
-use super::LinkListener;
 use crate::waiting::{Interest, Watch};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::{
@@ -71,36 +71,13 @@ pub(super) fn limit_unsent(_stream: &TcpStream, _bytes: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// A listener can be handed to the relay the upgrade restart starts
-/// (`handover/windows.rs`, #551): it stays bound while any process holds it.
-impl LinkListener {
-    /// The listening socket, which stays bound for as long as it stays open,
-    /// in this process or in one it is handed to.
-    pub(crate) fn into_socket(self) -> TcpListener {
-        self.0
-    }
-
-    /// Whether `socket`, a handle this process was handed, is a bound,
-    /// listening TCP socket. Nothing about it is changed.
-    pub(crate) fn check_handed(socket: &TcpListener) -> io::Result<()> {
-        if socket.local_addr().is_err() || !listening(socket)? {
-            return Err(io::Error::other(format!(
-                "handle {} is not a listening TCP socket",
-                socket.as_raw_socket()
-            )));
-        }
-        Ok(())
-    }
-
-    /// The listener `socket` is, once it has passed [`Self::check_handed`].
-    pub(crate) fn from_handed(socket: TcpListener) -> io::Result<Self> {
-        socket.set_nonblocking(true)?;
-        Ok(Self(socket))
-    }
+/// How a handed socket is named in an error: by its handle.
+pub(super) fn named(socket: &TcpListener) -> String {
+    format!("handle {}", socket.as_raw_socket())
 }
 
 /// Whether `socket` is listening for connections.
-fn listening(socket: &TcpListener) -> io::Result<bool> {
+pub(super) fn listening(socket: &TcpListener) -> io::Result<bool> {
     // A placeholder: the call overwrites it before it is read.
     let mut accepting = i32::default();
     let mut length = size_of::<i32>() as i32;
@@ -125,6 +102,7 @@ fn listening(socket: &TcpListener) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::link_socket::LinkListener;
     use std::net::Ipv4Addr;
     use windows_sys::Win32::Networking::WinSock::INVALID_SOCKET;
 
@@ -199,5 +177,13 @@ mod tests {
         // it, so dropping it closes nothing.
         let fake = std::mem::ManuallyDrop::new(unsafe { TcpListener::from_raw_socket(raw) });
         assert!(LinkListener::check_handed(&fake).is_err());
+    }
+
+    /// A handed socket is named by its handle.
+    #[test]
+    fn a_handed_socket_is_named_by_its_handle() {
+        let listener = bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+        let expected = format!("handle {}", listener.as_raw_socket());
+        assert_eq!(named(&listener), expected);
     }
 }

@@ -3656,10 +3656,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "macos"),
             ),
             (
-                "crates/climon2-platform/src/link_socket/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-install/src/platform/linux.rs",
                 cfg!(target_os = "linux"),
             ),
@@ -3673,10 +3669,6 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/key_storage/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/link_socket/windows.rs",
                 cfg!(windows),
             ),
             (

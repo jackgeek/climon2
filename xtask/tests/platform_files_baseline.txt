@@ -28,10 +28,6 @@ crates/climon2-platform/src/key_storage.rs 3
 crates/climon2-platform/src/key_storage/unix.rs 4
 crates/climon2-platform/src/key_storage/windows.rs 20
 crates/climon2-platform/src/lib.rs 4
-crates/climon2-platform/src/link_socket.rs 2
-crates/climon2-platform/src/link_socket/macos.rs 7
-crates/climon2-platform/src/link_socket/unix.rs 24
-crates/climon2-platform/src/link_socket/windows.rs 13
 crates/climon2-platform/src/logging.rs 4
 crates/climon2-platform/src/logging/unix.rs 9
 crates/climon2-platform/src/logging/windows.rs 5
@@ -76,7 +72,6 @@ crates/climon2-platform/tests/production_runtime.rs 2
 crates/climon2-platform/tests/pty.rs 1
 crates/climon2-platform/tests/runtime.rs 1
 crates/climon2-platform/tests/seam_handover.rs 1
-crates/climon2-platform/tests/seam_link_socket.rs 3
 crates/climon2-platform/tests/terminal.rs 1
 crates/climon2-platform/tests/waiting.rs 1
 crates/climon2-relay/src/discover.rs 1

@@ -98,9 +98,8 @@ impl Handover {
         let lock = Held::from_handed(file);
         let mut listeners = Vec::new();
         for socket in sockets {
-            let listener = LinkListener::from_handed(socket)?;
-            close_on_exec(listener.descriptor(), true)?;
-            listeners.push(listener);
+            close_on_exec(socket.as_raw_fd(), true)?;
+            listeners.push(LinkListener::from_handed(socket)?);
         }
         Ok(Self { listeners, lock })
     }
