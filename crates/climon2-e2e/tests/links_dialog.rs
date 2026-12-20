@@ -35,6 +35,15 @@ use support::{
 /// columns grow with the host.
 const DIALOG_COLS: u16 = 160;
 
+/// What the hub's local session runs: it has no time limit, so however
+/// long a loaded machine takes over the test, the session is still live
+/// when the test kills it. A `/bin/sleep 123` here could run out first,
+/// and the kill then exited 125, no live session matching (#1745).
+const LOCAL: &[&str] = &["/usr/bin/tail", "-f", "/dev/null"];
+
+/// The command the sessions drawer shows for [`LOCAL`].
+const LOCAL_COMMAND: &str = "/usr/bin/tail -f /dev/null";
+
 /// The release every packaged program of this build names.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
@@ -161,9 +170,9 @@ fn names(hub: &Package) -> Vec<String> {
 #[test]
 fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "123"]);
+    let local = kept(&hub, LOCAL);
     let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
-    lists(&mut monitor, &[&["/bin/sleep 123"]]);
+    lists(&mut monitor, &[&[LOCAL_COMMAND]]);
     let empty = open(&mut monitor);
     assert_eq!(
         empty,
@@ -177,7 +186,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         ]
     );
     close(&mut monitor);
-    lists(&mut monitor, &[&["/bin/sleep 123"]]);
+    lists(&mut monitor, &[&[LOCAL_COMMAND]]);
     monitor.send(format!("{ESCAPE}\x1d?")).unwrap();
     let listed = |screen: &str| {
         let links = screen
@@ -220,7 +229,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
     lists(
         &mut monitor,
-        &[&["local", "/bin/sleep 123"], &["yak", RELAYED]],
+        &[&["local", LOCAL_COMMAND], &["yak", RELAYED]],
     );
     let today = |screen: &str| {
         dialog(screen).is_some_and(|lines| {
