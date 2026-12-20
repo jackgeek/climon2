@@ -1,5 +1,6 @@
 //! Raising and putting back the soft `RLIMIT_NOFILE`, the work Linux and
-//! macOS share (#1256). Each passes the most its kernel allows.
+//! macOS share (#1256). Each gives the most its kernel allows as
+//! `super::os::kernel_most`.
 use crate::syscall::checked;
 use std::{io, sync::OnceLock};
 
@@ -7,10 +8,10 @@ use std::{io, sync::OnceLock};
 static ORIGINAL: OnceLock<u64> = OnceLock::new();
 
 /// Raises this process's soft limit to `needed` descriptors, or as far as
-/// the hard limit and `kernel_most` allow, and logs it. A limit already
+/// the hard limit and the kernel allow, and logs it. A limit already
 /// that high stays, and one that cannot be raised is logged and stays.
-pub(super) fn raise(needed: u64, kernel_most: u64) {
-    logged(needed, raised(needed, kernel_most));
+pub(super) fn raise(needed: u64) {
+    logged(needed, raised(needed));
 }
 
 /// Logs how raising the limit to `needed` went.
@@ -31,10 +32,10 @@ pub(super) fn restore() -> io::Result<()> {
 }
 
 /// Raises the soft limit as [`raise`] says; what it was and is.
-fn raised(needed: u64, kernel_most: u64) -> io::Result<(u64, u64)> {
+fn raised(needed: u64) -> io::Result<(u64, u64)> {
     let limit = read()?;
     let from = limit.rlim_cur;
-    let to = target(from, limit.rlim_max.min(kernel_most), needed);
+    let to = target(from, limit.rlim_max.min(super::os::kernel_most()), needed);
     // `target` is never below `from`, so a changed limit is a raise, and a
     // limit that stays is not written again.
     if to != from {
@@ -84,6 +85,12 @@ mod tests {
         assert_eq!(target(4096, u64::MAX, 1240), 4096);
         // macOS: a soft limit that already reads as unlimited stays.
         assert_eq!(target(i64::MAX as u64, 10_240, 1240), i64::MAX as u64);
+    }
+
+    /// The kernel always allows more than a shell's usual limit.
+    #[test]
+    fn the_kernel_allows_more_than_a_shells_usual_limit() {
+        assert!(super::super::os::kernel_most() > 256);
     }
 
     /// What logging `outcome` writes to a log.

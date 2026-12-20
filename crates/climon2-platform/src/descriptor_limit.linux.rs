@@ -1,11 +1,8 @@
 //! Linux keeps the hard limit within what the kernel allows, so a raise is
 //! bounded by the hard limit alone (#1256).
-use std::io;
+pub(super) use super::unix::{raise, restore};
 
-pub(super) fn raise(needed: u64) {
-    super::unix::raise(needed, u64::MAX);
-}
-
-pub(super) fn restore() -> io::Result<()> {
-    super::unix::restore()
+/// Linux sets no bound of its own beyond the hard limit.
+pub(super) fn kernel_most() -> u64 {
+    u64::MAX
 }
