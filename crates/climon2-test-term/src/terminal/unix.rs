@@ -54,6 +54,13 @@ fn with_shell(mut command: CommandBuilder) -> CommandBuilder {
     command
 }
 
+/// Held while portable-pty turns a command into a process. A command without
+/// `HOME` makes it look the home directory up with `getpwuid(3)` and copy it
+/// after the call returns; another thread's lookup rewrites that static buffer
+/// as it scans the password file, so the copy could be another line's text and
+/// the spawn fail to enter it with ENOENT (#1610).
+static SPAWNING: Mutex<()> = Mutex::new(());
+
 impl Terminal {
     pub fn spawn(command: CommandBuilder, rows: u16, cols: u16) -> io::Result<Self> {
         Self::spawn_with(command, rows, cols, Options::default())
@@ -84,10 +91,11 @@ impl Terminal {
             .and_then(|marker| marker.to_str())
             .map(str::to_owned);
         climon2_platform::process::before_fork();
-        let child = pair
-            .slave
-            .spawn_command(command)
-            .map_err(io::Error::other)?;
+        let child = {
+            let _spawning = SPAWNING.lock().expect("spawning lock");
+            pair.slave.spawn_command(command)
+        }
+        .map_err(io::Error::other)?;
         let pid = Pid::from_raw(
             i32::try_from(child.process_id().expect("Unix child pid")).expect("pid fits i32"),
         );

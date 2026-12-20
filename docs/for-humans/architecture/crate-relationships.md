@@ -194,7 +194,7 @@ flowchart TB
     fixtures --> core
     fixtures --> platform
     fixtures -.->|"dev"| test_term
-    platform -.->|"dev, Unix"| fixtures
+    platform -.->|"dev"| fixtures
     platform -.->|"dev, Windows"| test_term
     client -.->|"dev, Unix"| fixtures
     embed -.->|"dev, Unix"| fixtures
@@ -209,6 +209,7 @@ flowchart TB
     e2e -.->|"dev"| second
     second --> core
     second --> daemon
+    second --> install
     second --> platform
     measure --> core
     measure --> platform
@@ -222,7 +223,7 @@ flowchart TB
 | `climon2-link-peers` | The [link peer stand-in](../../../GLOSSARY.md#testing), a stand-in hub monitor, a hostile relay and the [on-path proxy](../../../GLOSSARY.md#testing), which speak or carry the monitor link's bytes on loopback on every platform. |
 | `climon2-e2e` | Packaged acceptance: it builds and installs a release with the real installer, then drives it in a real terminal. |
 | `climon2-fixtures` | Stand-in executables for tests: a terminal program, a full-screen TUI, a CLI, a session daemon, the library host and the client library stand-in; it also tells tests where Cargo leaves the second-release fixture. |
-| `climon2-second-release` | The test-only [second-release fixture](../../../GLOSSARY.md#testing): a client library and session daemon built as another release, for cross-release tests. |
+| `climon2-second-release` | The test-only [second-release fixture](../../../GLOSSARY.md#testing): a client library, session daemon and installer built as another release, for cross-release tests. |
 | `climon2-measure` | The PERF-01 measurement harness that `cargo xtask measure` runs against an installed candidate archive. |
 | `xtask` | Developer automation run as `cargo xtask`: the test and quality gates, mutation and coverage checks, release checks, distribution builds, local installs, the PERF-01 measurement run and release qualification. |
 
@@ -355,7 +356,10 @@ their install layout through `climon2-platform`'s `home` module.
 `climon2-client`'s library source as a package of its own version, so it
 consumes what that source consumes, `core` and `platform`, and not
 `climon2-client` itself. Its daemon binary runs the `climon2-daemon` library
-behind a thin main with that version compiled in. `climon2-e2e` and `xtask`
+behind a thin main with that version compiled in, and its installer binary,
+on Unix only, runs the `climon2-install` library behind a thin main that
+installs the release beside it as that version, or as the version its
+`--as` option names (#1580, #1594). `climon2-e2e` and `xtask`
 consume the package as dev-dependencies only so that Cargo builds its
 `cdylib`; no code links it. Their tests find both artifacts through
 `climon2-fixtures`' `second_release` module, a dev-dependency of each. The

@@ -258,6 +258,21 @@ termination scenarios run unchanged on it: together they are the COM-01
 Monitor parity case and, after the retirement, the COM-01 Contract after
 retirement case for `list`, `attach` and `kill`.
 
+## The macOS smoke test and platform scenario
+
+macOS keeps two end-to-end files of its own (#1588, #1660), each built only on
+macOS and run against the final archive by the archive job:
+
+- `tests/smoke_macos.rs`, the smoke test:
+  `installer_built_bash_smoke_lists_one_session_and_preserves_exit_seven`.
+- `tests/scenarios_macos.rs`, the one macOS platform scenario, Apple's vim
+  and `less` in a session: `installed_real_vim_edits_and_saves` and
+  `installed_real_less_navigates_and_resizes`.
+
+Until the macOS switch, their twins in `tests/packaged.rs` run too, on
+Linux and macOS. At the switch `packaged.rs` becomes Linux-only and these
+two files are all macOS runs of this crate.
+
 ## Specification mapping
 
 Each test also has a specification doc comment in `tests/packaged.rs`, for

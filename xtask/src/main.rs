@@ -16,24 +16,28 @@ mod dist;
 #[path = "windows_dist.rs"]
 mod dist;
 mod fixtures;
+#[cfg(test)]
+#[path = "../../crates/climon2-test-term/src/give_up.rs"]
+mod give_up;
 #[cfg(unix)]
 mod library;
 mod measure;
+mod mutant_runs;
 mod mutation_plan;
 mod mutation_slice;
 // Only the Windows dist reads PE files; the reader's tests run everywhere.
 #[cfg_attr(unix, allow(dead_code))]
 mod pe;
+mod platform_file;
 mod qualify;
 mod quality;
 mod release;
 mod test_tmp;
-mod windows_source;
 
 use mutation_slice::{Selection, Slice};
 
 const HELP: &str = "\
-Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|windows-changed <base>|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
+Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|uncovered-platform-mutants|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
 
 check runs test's checks, append-only fixtures, tooling proofs, coverage, crapper, mutation-load
 measurement and mutation. It runs the workspace tests in its coverage run and again, built
@@ -50,10 +54,8 @@ check --full is the full gate, run before a feature branch merges to main with
 CLIMON2_MUTATION_BASE=origin/main: 5 load rounds, then mutation of whole files changed
 since that merge base.
 --mutate-all mutates every shipped file; --print-mutation-plan prints the selection and exits.
-test runs the Windows source-ownership check, then fmt, clippy and workspace tests,
-including packaged acceptance, plus ShellCheck.
-windows-changed prints whether the changes since the merge base of <base> and HEAD must run
-the Windows Test and Quality jobs whatever CLIMON2_WINDOWS_TESTS says.
+test runs ShellCheck, then fmt, clippy and workspace tests, including packaged acceptance and
+the platform_files test of where platform code lives.
 Before the workspace tests it checks that xtask's tests compile in a build of xtask alone, and
 runs the monitor terminal interface's build test alone, against its plain binary.
 setup-quality installs the pinned Python quality tools and cargo-llvm-cov.
@@ -78,6 +80,14 @@ unless the release may be published; --tag of a release candidate publishes with
 manual checklist.
 qualify candidate names a final tag's latest release candidate, whose checklist records count,
 and fails unless the tag differs from it only in the version stamp and qualification/.
+The gates fail when a mutant of a platform file (`.unix.rs`, `.linux.rs`, `.macos.rs`,
+`.windows.rs`) is on a line no test reaches, as for a survivor; any other file's uncovered
+mutants are skipped. A platform file is a runner's own by its suffix (Linux owns `.unix.rs`)
+or its line in native-sources.txt.
+uncovered-platform-mutants is a worklist: it measures coverage of `cargo test -p
+climon2-platform` alone and prints every mutant of this system's own platform files, registry
+files included but not the launcher's or the installer's, that no test reaches. It fails
+nothing it finds.
 mutate --native-only excludes shared source; CI qualifies only host-exclusive implementations.
 mutate --mutate-slice <k> mutates the whole shipped files in slice k of 10, chosen by a hash of
 each file's path; main mutates the next slice on each squash-merge.
@@ -109,8 +119,6 @@ fn main() -> ExitCode {
         result
     } else if args == ["test"] {
         test()
-    } else if args.len() == 2 && args[0] == "windows-changed" {
-        windows_source::changed(workspace_root(), &args[1].to_string_lossy())
     } else if args == ["dist"] {
         dist::run(workspace_root())
     } else if args == ["install"] {
@@ -125,6 +133,8 @@ fn main() -> ExitCode {
         measure::run(workspace_root(), &args[1..])
     } else if args.first().is_some_and(|command| command == "qualify") {
         qualify::run(workspace_root(), &args[1..])
+    } else if args == ["uncovered-platform-mutants"] {
+        quality::uncovered_platform_worklist(workspace_root())
     } else if args == ["fixtures-check"] {
         fixtures::check(workspace_root())
     } else if let Some((selection, scope)) = mutate_options(&args) {
@@ -296,11 +306,10 @@ fn test() -> io::Result<()> {
     cargo_steps(&[WORKSPACE_TESTS])
 }
 
-/// What `cargo xtask test` checks before its workspace tests: the Windows
-/// source-ownership check, ShellCheck, then [`SOURCE_STEPS`].
+/// What `cargo xtask test` checks before its workspace tests: ShellCheck,
+/// then [`SOURCE_STEPS`].
 fn source_checks() -> io::Result<()> {
     let root = workspace_root();
-    windows_source::check(root)?;
     quality::run(Command::new("shellcheck").arg(root.join("install.sh")))?;
     cargo_steps(&SOURCE_STEPS)
 }

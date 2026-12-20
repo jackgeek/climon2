@@ -61,12 +61,7 @@ fn climon2_console_role() {
 fn hosted(role: &str) -> (Terminal, Report) {
     let report = Report::new();
     let mut command = CommandBuilder::new(env::current_exe().unwrap());
-    command.args([
-        "--exact",
-        "climon2_console_role",
-        "--nocapture",
-        "--test-threads=1",
-    ]);
+    command.args(climon2_test_term::fixture_args("climon2_console_role"));
     command.env(ROLE, role);
     command.env(REPORT, report.path());
     (Terminal::spawn(command, 30, 100).unwrap(), report)
@@ -265,12 +260,7 @@ fn write_all(console: &mut Bridged, mut bytes: &[u8]) {
 fn ttys(report: &Path) -> i32 {
     let child = |stdin: Stdio, stdout: Stdio| {
         let status = Command::new(env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "climon2_console_role",
-                "--nocapture",
-                "--test-threads=1",
-            ])
+            .args(climon2_test_term::fixture_args("climon2_console_role"))
             .env(ROLE, "tty")
             .stdin(stdin)
             .stdout(stdout)

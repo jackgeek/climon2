@@ -1,7 +1,7 @@
 use crate::control::{Authority, Target};
 use climon2_core::protocol::TerminalSize;
 use climon2_vt::{Mode, Presentation, Restoration, Vt};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Committed live bytes plus the backlog one attachment may have queued.
 pub(super) const LIVE_LIMIT: usize = 16 * 1024 * 1024;
@@ -42,7 +42,8 @@ pub(super) struct Delivery {
 
 struct Granted {
     authority: Authority,
-    awaiting_ready: Option<Instant>,
+    /// When the grant was made, on the turn clock, until `Ready`.
+    awaiting_ready: Option<Duration>,
     prefix_bytes: usize,
     restoration: Option<Restoration>,
 }
@@ -70,14 +71,14 @@ impl Delivery {
     }
 
     /// Retires any previous restoration and returns phase A of the new
-    /// one, for a grant or a replacement. Never call while the VT's
-    /// synchronized update is pending.
+    /// one, for a grant or a replacement at `now` on the turn clock. Never
+    /// call while the VT's synchronized update is pending.
     pub fn restore(
         &mut self,
         vt: &mut Vt,
         authority: Authority,
         host: TerminalSize,
-        now: Instant,
+        now: Duration,
     ) -> Vec<u8> {
         self.retire();
         let (lead, restoration) = self.snapshot(vt, host);
@@ -231,8 +232,8 @@ impl Delivery {
     }
 
     /// The authority whose restoration deadline (section 1.10) passed
-    /// without `Ready`.
-    pub fn expired(&self, now: Instant) -> Option<Authority> {
+    /// without `Ready` by `now` on the turn clock.
+    pub fn expired(&self, now: Duration) -> Option<Authority> {
         let granted = self.granted.as_ref()?;
         let started = granted.awaiting_ready?;
         (now >= deadline(started, granted.prefix_bytes)).then_some(granted.authority)
@@ -240,7 +241,7 @@ impl Delivery {
 }
 
 /// 30 s plus one second per 4 MiB of committed prefix.
-fn deadline(started: Instant, prefix_bytes: usize) -> Instant {
+fn deadline(started: Duration, prefix_bytes: usize) -> Duration {
     let allowance = Duration::from_secs((prefix_bytes / RESTORE_RATE) as u64);
     started + RESTORE_TIMEOUT + allowance
 }
@@ -258,6 +259,7 @@ mod tests {
     use super::*;
     use crate::control::{Period, Restoration};
     use climon2_vt::{Geometry, VtConfig};
+    use std::time::Instant;
 
     fn authority(number: u64) -> Authority {
         Authority {
@@ -312,7 +314,7 @@ mod tests {
 
     fn granted(vt: &mut Vt, host: TerminalSize) -> Delivery {
         let mut delivery = Delivery::new(host);
-        delivery.restore(vt, authority(1), host, NOW());
+        delivery.restore(vt, authority(1), host, Duration::ZERO);
         delivery
     }
 
@@ -338,7 +340,7 @@ mod tests {
         let mut delivery = Delivery::new(size(20, 4));
         assert_eq!(delivery.live(&vt, b"x".to_vec(), 0), Ok(Vec::new()));
         assert!(delivery.produce(&mut vt, 0, false).is_empty());
-        assert_eq!(delivery.expired(NOW() + Duration::from_secs(3600)), None);
+        assert_eq!(delivery.expired(Duration::from_secs(3600)), None);
     }
 
     #[test]
@@ -383,12 +385,12 @@ mod tests {
                 .count()
         };
         assert_eq!(
-            leaves(delivery.restore(&mut vt, authority(2), size(20, 4), NOW())),
+            leaves(delivery.restore(&mut vt, authority(2), size(20, 4), Duration::ZERO)),
             1
         );
         delivery.live(&vt, b"dropped".to_vec(), 0).unwrap();
         assert_eq!(
-            leaves(delivery.restore(&mut vt, authority(3), size(20, 4), NOW())),
+            leaves(delivery.restore(&mut vt, authority(3), size(20, 4), Duration::ZERO)),
             0
         );
         let restored = text(&restore(&mut delivery, &mut vt));
@@ -467,7 +469,7 @@ mod tests {
     #[test]
     fn the_restoration_deadline_runs_from_the_grant_until_ready() {
         let mut vt = vt(20, 4);
-        let start = NOW();
+        let start = Duration::from_secs(7);
         let mut delivery = Delivery::new(size(20, 4));
         let lead = delivery.restore(&mut vt, authority(4), size(20, 4), start);
         let due = deadline(start, lead.len());
@@ -479,7 +481,7 @@ mod tests {
 
     #[test]
     fn the_deadline_allows_a_second_per_four_mebibytes_of_prefix() {
-        let start = NOW();
+        let start = Duration::from_secs(7);
         assert_eq!(deadline(start, RESTORE_RATE - 1), start + RESTORE_TIMEOUT);
         assert_eq!(
             deadline(start, 2 * RESTORE_RATE),

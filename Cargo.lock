@@ -338,6 +338,7 @@ dependencies = [
  "climon2-core",
  "climon2-platform",
  "climon2-test-term",
+ "find-msvc-tools",
  "libc",
  "nix 0.31.3",
  "serde_json",
@@ -499,6 +500,7 @@ version = "0.0.97"
 dependencies = [
  "climon2-core",
  "climon2-daemon",
+ "climon2-install",
  "climon2-platform",
  "libc",
  "serde_json",
@@ -855,6 +857,12 @@ dependencies = [
  "cfg-if",
  "libc",
 ]
+
+[[package]]
+name = "find-msvc-tools"
+version = "0.1.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "foldhash"

@@ -2,10 +2,9 @@
 //! `climon2-library-host` fixture through the shared validated loader and the
 //! frozen C ABI only.
 
-use super::{LIBRARY, Package, hooked};
+use super::{LIBRARY, Package, hooked, run_installer_with};
 use climon2_core::layout::ExecutableHome;
 use climon2_fixtures::second_release;
-use climon2_install::{Payload, install};
 use climon2_test_term::{bin_path, copy_executable, output, process_command};
 use serde_json::Value;
 use std::{
@@ -108,12 +107,23 @@ pub fn scenario_command(package: &Package, name: &str, input: &Value) -> Command
 /// `library` instead of its own, and installs it as `version` with the real
 /// installer, which keeps the installed release and points `current` at the
 /// new one.
+///
+/// Nothing here writes an executable from the test's process, which another
+/// test thread may fork while it writes (#1594): [`copy_executable`] stages
+/// each file, and the second-release fixture's installer, a process of its
+/// own, installs them over the live executable home. A test runs this under
+/// a [`Forker`](super::forker::Forker) until the release has run, so a
+/// write that moves back into its process fails fast.
 pub fn install_release(package: &Package, version: &str, daemon: &Path, library: &Path) {
     let installed = package.executable_home();
     let staged = package.isolation.home().join(format!("release {version}"));
     let folder = staged.join(version);
     fs::create_dir_all(&folder).unwrap();
     copy_executable(&installed.join("c2"), &staged.join("c2"));
+    copy_executable(
+        &bin_path(second_release::INSTALLER),
+        &staged.join("install"),
+    );
     for name in climon2_install::version_files() {
         let source = match name.as_str() {
             LIBRARY => library.to_owned(),
@@ -122,8 +132,7 @@ pub fn install_release(package: &Package, version: &str, daemon: &Path, library:
         };
         copy_executable(&source, &folder.join(&name));
     }
-    let payload = Payload::from_directory(&staged, version).unwrap();
-    install(&payload, &installed).unwrap();
+    run_installer_with(&staged, &installed, &["--as", version]);
 }
 
 /// The second-release fixture's daemon and library, as Cargo built them.

@@ -7,6 +7,12 @@
 //! stand-in's calls abort, so a test process that survives a refusal proves
 //! that nothing called them.
 
+// Only the macOS decoy test runs a fixture; the module is included on every
+// platform so that no platform condition sits below file level (ADR 0003).
+#[allow(dead_code)]
+#[path = "../../climon2-test-term/src/fixture.rs"]
+mod fixture;
+
 use climon2_core::{VersionName, layout::ExecutableHome};
 use climon2_fixtures::stand_in::{self, DEPENDENCY};
 use climon2_platform::library::{Failure, Library, LoadError, Loader};
@@ -492,11 +498,9 @@ fn library_substituted_through_dyld_library_path_is_refused_even_without_a_boots
     stand_in::compile(&decoy, "0.1.0", &["-DNO_BOOTSTRAP"]).unwrap();
     climon2_fixtures::run(
         std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
+            .args(fixture::fixture_args(
                 "library_substituted_through_dyld_library_path_is_refused_even_without_a_bootstrap",
-                "--nocapture",
-            ])
+            ))
             .env(DECOY_CHILD, home.home().path())
             .env("DYLD_LIBRARY_PATH", &decoys),
         &decoys.join("child.log"),

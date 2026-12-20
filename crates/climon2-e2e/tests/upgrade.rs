@@ -17,10 +17,9 @@ use climon2_test_term::Terminal;
 use std::{fs, thread, time::Duration};
 use support::{
     Package,
+    forker::Forker,
     library::{VERSION, install_second_release},
-    pair::{
-        RelayHome, command_line, hub_monitor, leave, links_file, lists, pair, pair_piped, rename,
-    },
+    pair::{RelayHome, hub_monitor, leave, links_file, lists, pair, pair_piped, rename, runs},
     remote::{RELAYED, logged},
 };
 
@@ -59,7 +58,7 @@ fn linked_relay(hub: &Package) -> (RelayHome, Terminal) {
 /// its status bar starts with `state`.
 fn restarted(relay: &mut RelayHome, pid: i32, state: &str) {
     wait_until("the relay restarts into the new version", || {
-        command_line(pid).ends_with(&relay_of(SECOND))
+        runs(pid, &relay_of(SECOND))
     });
     assert_eq!(relay.pid(), pid, "the same process, in the same terminal");
     relay.wait_for_screen(|screen| {
@@ -89,8 +88,12 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
     let pid = relay.pid();
     let paired = links_file(&hub, "relays.json").unwrap();
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     restarted(&mut relay, pid, RELINKED);
+    forker.stop();
     lists(&mut monitor, &[&["yak", RELAYED]]);
     // The pairing is kept: only when it last linked moves on (#512).
     let linked = |file: &serde_json::Value| file["relays"][0]["last_linked_at"].as_u64().unwrap();
@@ -141,8 +144,12 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
 fn issue1256_an_upgrade_restart_starts_from_the_users_descriptor_limit() {
     let mut relay = RelayHome::start_private_limited(256);
     let pid = relay.pid();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     restarted(&mut relay, pid, " Listening");
+    forker.stop();
 
     let log = logged(&relay.package, "relay-");
     let raised = "descriptor limit needed=511 from=256 to=511";
@@ -165,6 +172,9 @@ fn rev_08_a_live_invitation_holds_the_restart_until_it_ends() {
     let pid = relay.pid();
     let pin = relay.mint();
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     relay.wait_for(&format!(
         " Restarting into climon2 {SECOND} once the invitation ends"
@@ -181,6 +191,7 @@ fn rev_08_a_live_invitation_holds_the_restart_until_it_ends() {
         assert_ne!(refused.status.code(), Some(0), "{refused:?}");
     }
     restarted(&mut relay, pid, RELINKED);
+    forker.stop();
     lists(&mut monitor, &[&["yak", RELAYED]]);
 
     leave(monitor);
@@ -207,8 +218,12 @@ fn rev_08_a_hold_survives_the_restart() {
         logged(&hub, "monitor-").contains("why=\"cut\"")
     });
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     restarted(&mut relay, pid, " On hold");
+    forker.stop();
     relay.wait_for(HELD);
     let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();
     assert_eq!(remembered["hold"], true);
@@ -253,8 +268,12 @@ fn rev_08_a_new_version_that_fails_to_start_shows_its_error_and_nothing_falls_ba
     let config = relay.package.isolation.climon2_home().join("config.toml");
     fs::write(&config, "relay = []").unwrap();
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     let (status, screen) = relay.exited();
+    forker.stop();
     assert_eq!(status, 125, "{screen}");
     assert!(screen.contains(&restarting_line()), "{screen}");
     assert!(

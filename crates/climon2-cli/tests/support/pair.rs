@@ -360,7 +360,7 @@ impl RelayHome {
     /// `climon2_interrupter` test must call [`interrupter`].
     pub fn interrupt(&self, event: u32) {
         let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "climon2_interrupter", "--nocapture"])
+            .args(climon2_test_term::fixture_args("climon2_interrupter"))
             .env(INTERRUPTER, format!("{} {event}", self.pid()))
             .status()
             .unwrap();

@@ -37,14 +37,15 @@ fn a_wait_since_a_mark_sees_only_later_bytes() {
 }
 
 /// A terminal keeps at most `recent` of its latest bytes, however many it
-/// received in all.
+/// received in all. The wait is for the line's end: the screen can show
+/// MARK-ONE before the line break arrives in a later read (#1610).
 #[test]
 fn a_terminal_keeps_only_its_recent_bytes() {
     let mut terminal = printer(Options {
         recent: 4,
         ..Options::default()
     });
-    terminal.wait_for_text("MARK-ONE").unwrap();
+    terminal.wait_for_bytes(b"NE\r\n").unwrap();
     assert_eq!(terminal.received(), b"NE\r\n");
     assert_eq!(terminal.received_total(), 10);
 }

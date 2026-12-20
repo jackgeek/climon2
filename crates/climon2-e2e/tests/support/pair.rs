@@ -222,6 +222,16 @@ pub fn leave(mut terminal: Terminal) {
     assert_eq!(status, 0, "{}", terminal.screen());
 }
 
+/// `c2 <args>` in `package`'s home, with `env` set over its environment.
+fn relay_command(package: &Package, args: &[&str], env: &[(String, String)]) -> CommandBuilder {
+    let mut relay = package.command("c2");
+    relay.args(args);
+    for (name, value) in env {
+        relay.env(name, value);
+    }
+    relay
+}
+
 /// A relay running in a terminal of its own, in a home of its own that has
 /// one live session.
 pub struct RelayHome {
@@ -229,6 +239,9 @@ pub struct RelayHome {
     terminal: Terminal,
     listen: SocketAddr,
     session: String,
+    /// What the relay's environment adds each time it starts, such as a
+    /// test hook it reads.
+    env: Vec<(String, String)>,
 }
 
 impl RelayHome {
@@ -296,21 +309,19 @@ impl RelayHome {
         let mut shell = package.command("/bin/sh");
         let relay = format!("ulimit -Sn {soft} && exec c2 relay --listen 127.0.0.1:0");
         shell.args(["-c", &relay]);
-        Self::shown(package, shell)
+        Self::shown(package, shell, Vec::new())
     }
 
     fn launched(package: Package, args: &[&str], env: &[(&str, &str)]) -> Self {
-        let mut relay = package.command("c2");
-        relay.args(args);
-        for (name, value) in env {
-            relay.env(name, value);
-        }
-        Self::shown(package, relay)
+        let owned = |&(name, value): &(&str, &str)| (name.to_owned(), value.to_owned());
+        let env: Vec<_> = env.iter().map(owned).collect();
+        let relay = relay_command(&package, args, &env);
+        Self::shown(package, relay, env)
     }
 
     /// The home whose relay the command `relay` starts, once the relay
     /// shows the address it listens on.
-    fn shown(package: Package, relay: CommandBuilder) -> Self {
+    fn shown(package: Package, relay: CommandBuilder, env: Vec<(String, String)>) -> Self {
         let session = kept_session(&package);
         let mut terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
         let listen = listening(&mut terminal);
@@ -319,7 +330,18 @@ impl RelayHome {
             terminal,
             listen,
             session,
+            env,
         }
+    }
+
+    /// Starts the relay again on the address it listened on, with the
+    /// environment it first started with.
+    fn relaunch(&mut self) {
+        let listen = self.listen.to_string();
+        let args = ["relay", "--listen", &listen];
+        let relay = relay_command(&self.package, &args, &self.env);
+        self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
+        assert_eq!(listening(&mut self.terminal), self.listen);
     }
 
     /// The kept session the home started with.
@@ -333,10 +355,7 @@ impl RelayHome {
     pub fn restart(&mut self, between: impl FnOnce(&Package)) {
         self.quit();
         between(&self.package);
-        let mut relay = self.package.command("c2");
-        relay.args(["relay", "--listen", &self.listen.to_string()]);
-        self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
-        assert_eq!(listening(&mut self.terminal), self.listen);
+        self.relaunch();
     }
 
     /// Kills the relay outright, as a crash or a power loss ends it: it
@@ -354,10 +373,7 @@ impl RelayHome {
     /// Starts the relay again on the address it listened on, after it was
     /// killed.
     pub fn start_again(&mut self) {
-        let mut relay = self.package.command("c2");
-        relay.args(["relay", "--listen", &self.listen.to_string()]);
-        self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
-        assert_eq!(listening(&mut self.terminal), self.listen);
+        self.relaunch();
     }
 
     /// The relay's process, by its ID.
@@ -537,6 +553,19 @@ pub fn command_line(pid: i32) -> String {
         .output()
         .unwrap();
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Whether process `pid` runs a command line that ends with `end`. Once
+/// the process has ended, as a relay does whose upgrade restart could not
+/// run the new version, the test fails at once, not at the give-up of the
+/// wait that asks (#1594).
+pub fn runs(pid: i32, end: &str) -> bool {
+    let line = command_line(pid);
+    assert!(
+        !line.is_empty() && !line.ends_with("<defunct>"),
+        "process {pid} ended before it ran {end:?}"
+    );
+    line.ends_with(end)
 }
 
 /// Waits until a relay shows the address it listens on, and gives it.
