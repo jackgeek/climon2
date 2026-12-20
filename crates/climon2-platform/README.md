@@ -22,11 +22,11 @@ dispatch or shell-specific logic.
   `home::executable_layout(VersionBinary)` the install layout around the
   running executable's real path. Its outer error is the system failing to
   name the executable; its inner `ContractError`, a path outside any version
-  folder, so a caller can word that refusal itself. On Windows the
-  registered native file `src/home/windows.rs` (#313) names the variables:
-  the climon2 home is `.climon2` in `USERPROFILE`, still overridden by
-  `CLIMON2_HOME`, and the default executable home is `climon2` in
-  `LOCALAPPDATA`.
+  folder, so a caller can word that refusal itself. The platform files name
+  the variables: `src/home.unix.rs` reads `HOME` for both, and on Windows
+  `src/home.windows.rs` (#313) names them: the climon2 home is `.climon2` in
+  `USERPROFILE`, still overridden by `CLIMON2_HOME`, and the default
+  executable home is `climon2` in `LOCALAPPDATA`.
 - `RuntimeDirectory::configured(&canonical_home, &settings)` creates/checks the
   directory `runtime.directory` names (#134), or else the home's own, as
   `RuntimeDirectory::prepare(&canonical_home)` does: the core-derived
@@ -707,16 +707,18 @@ Unix, `a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`.
 `issue311_only_a_missing_or_refusing_socket_says_nobody_listens`. The unit tests
 in `src/pty.rs` cover `set_nonblocking` and `output_ended` (#311).
 
-`tests/home.rs` (#155) runs each case in a child of the test binary, with
-the environment or path under test:
-`issue155_the_environment_names_the_climon2_home`,
-`issue155_the_canonical_climon2_home_is_created_and_resolved`,
+The home suites (#155) run each case in a child of the test binary
+(`tests/support/home_child.rs`), with the environment or path under test.
+`tests/seam_home.rs`, the contract suite every platform runs:
 `issue155_an_executable_finds_its_layout_from_its_own_path` (a hard link of
-the test binary in a version folder), and
-`issue155_an_executable_outside_a_version_folder_has_no_layout`, and (#313)
+the test binary in a version folder) and
+`issue155_an_executable_outside_a_version_folder_has_no_layout`.
+`tests/home_unix.rs` (Unix only) proves the Unix names:
+`issue155_the_environment_names_the_climon2_home`,
+`issue155_the_canonical_climon2_home_is_created_and_resolved` and (#313)
 `issue313_the_environment_names_the_default_executable_home`.
-`tests/home_windows.rs` (#313, Windows only, run by CI's Windows Test job)
-proves the Windows names the same way:
+`tests/home_windows.rs` (#313, Windows only) proves the Windows names the
+same way:
 `issue313_the_profile_names_the_climon2_home_on_windows` and
 `issue313_local_application_data_names_the_default_executable_home_on_windows`.
 
