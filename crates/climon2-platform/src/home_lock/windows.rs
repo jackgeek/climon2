@@ -133,7 +133,7 @@ fn plain(file: File, path: &Path) -> io::Result<File> {
     if kind != 0 {
         return Err(unsound(path, "not a plain file"));
     }
-    if !crate::private::native::has_private_descriptor(&file)? {
+    if !crate::private::has_private_descriptor(&file)? {
         return Err(unsound(path, "not exactly the private owner and DACL"));
     }
     Ok(file)
