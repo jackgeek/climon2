@@ -60,7 +60,7 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 /// in one write as something else, so the two go apart.
 pub fn escape(terminal: &mut Terminal) {
     terminal.send("\x1b").unwrap();
-    thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(std::time::Duration::from_millis(150));
     terminal.send("\x1b[I").unwrap();
 }
 
