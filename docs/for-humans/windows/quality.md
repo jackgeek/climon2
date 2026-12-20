@@ -42,9 +42,6 @@ matter most:
   `crates/climon2-platform/src/key_storage/windows.rs`, how a monitor-link key
   file is opened, checked and replaced
   ([#546](https://github.com/jackgeek/climon2/issues/546));
-  `crates/climon2-platform/src/link_socket/windows.rs`, the monitor-link
-  listener's exclusive port
-  ([#547](https://github.com/jackgeek/climon2/issues/547));
   `crates/climon2-platform/src/runtime/windows.rs`,
   `crates/climon2-platform/src/waiting/windows.rs`,
   `crates/climon2-platform/src/process/windows.rs` and

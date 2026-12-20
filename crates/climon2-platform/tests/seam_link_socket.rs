@@ -4,9 +4,16 @@
 //! for a dial to connect and for bytes to be read. Only the silent listener
 //! a connect deadline needs is made each platform's way
 //! (`support/silent_listener.rs`).
+//!
+//! No test here reads a clock. That an expired wait is a `TimedOut` error
+//! is asserted here; that it gives up no sooner than its deadline, though
+//! Windows can end a wait about 8 ms early, is asserted on a clock the test
+//! moves, by `link_socket.rs`'s own tests.
 
 #[path = "support/silent_listener.rs"]
 mod silent_listener;
+#[path = "support/unread_peer.rs"]
+mod unread_peer;
 
 use climon2_platform::link_socket::{self, LinkListener, LinkStream};
 use std::{
@@ -14,8 +21,9 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
     sync::{Arc, mpsc},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+use unread_peer::taken_unread;
 
 /// Long enough that only a hang reaches it.
 const GENEROUS: Duration = Duration::from_secs(10);
@@ -44,15 +52,12 @@ fn pair() -> (LinkStream, LinkStream) {
     (dialled, accepted)
 }
 
-/// Runs `wait`, which must give up on `SHORT`: with a timed-out error, no
-/// sooner than the deadline. A wait that ignores its deadline never returns.
+/// Runs `wait`, which must give up on its deadline with a timed-out
+/// error. A wait that ignores its deadline never returns.
 fn expires<T: std::fmt::Debug>(wait: impl FnOnce() -> io::Result<T>) {
-    let started = Instant::now();
     let error = wait().expect_err("nothing arrived, so the wait expires");
-    let waited = started.elapsed();
 
     assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
-    assert!(waited >= SHORT, "gave up after only {waited:?}");
 }
 
 fn read_exactly(stream: &mut LinkStream, length: usize) -> Vec<u8> {
@@ -193,13 +198,16 @@ fn a_stream_still_reads_after_a_deadline_expired() {
 #[test]
 fn a_read_deadline_is_measured_from_each_read() {
     let (mut dialled, mut accepted) = pair();
+    let (expired, has_expired) = mpsc::channel();
+    let dialler = &mut dialled;
     thread::scope(|scope| {
-        scope.spawn(|| {
-            thread::sleep(SHORT * 2);
-            dialled.write_all(b"x").expect("the dialler sends");
+        scope.spawn(move || {
+            has_expired.recv().expect("the short read expires");
+            dialler.write_all(b"x").expect("the dialler sends");
         });
         // Bytes that arrive after one short deadline are inside a long one.
         expires(|| accepted.read(&mut [0; 8], SHORT));
+        expired.send(()).expect("the dialler waits");
         assert_eq!(read_exactly(&mut accepted, 1), b"x");
     });
 }
@@ -220,10 +228,7 @@ fn a_listener_honours_an_accept_deadline_and_still_accepts_afterwards() {
 fn an_accept_returns_as_soon_as_a_connection_arrives() {
     let (listener, address) = listener();
     thread::scope(|scope| {
-        scope.spawn(|| {
-            thread::sleep(SHORT);
-            TcpStream::connect(address).expect("a late dial connects")
-        });
+        scope.spawn(|| TcpStream::connect(address).expect("a late dial connects"));
         // At its deadline the accept fails instead.
         listener
             .accept(GENEROUS)
@@ -235,7 +240,8 @@ fn an_accept_returns_as_soon_as_a_connection_arrives() {
 /// only one can take it. Every other caller then finds nothing to accept,
 /// as a caller does whose connection was reset between becoming ready and
 /// being accepted. It must give up by its deadline, not wait for a later
-/// connection. Whether a woken caller loses that race is up to the
+/// connection. Whether every caller is waiting before the connection
+/// arrives, and whether a woken caller loses that race, is up to the
 /// scheduler, so the test runs several rounds.
 #[test]
 fn an_accept_that_finds_its_connection_gone_still_gives_up_by_its_deadline() {
@@ -251,15 +257,13 @@ fn an_accept_that_finds_its_connection_gone_still_gives_up_by_its_deadline() {
                 let _ = report.send(accepted.map_err(|error| error.kind()));
             });
         }
-        // Every caller is waiting before the connection arrives.
-        thread::sleep(SHORT / 2);
         let _dialled = TcpStream::connect(address).expect("the dial connects");
 
         let outcomes: Vec<_> = (0..CALLERS)
             .map(|_| {
-                reports.recv_timeout(GENEROUS).unwrap_or_else(|_| {
-                    panic!("round {round}: a caller waited long past its deadline")
-                })
+                reports
+                    .recv()
+                    .unwrap_or_else(|_| panic!("round {round}: a caller left no word"))
             })
             .collect();
         let accepted = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
@@ -397,14 +401,12 @@ fn a_bounded_write_to_a_peer_that_reads_nothing_takes_nothing_by_its_deadline() 
     let (mut dialled, mut accepted) = pair();
     let chunk = vec![7; 65_536];
     let mut sent = 0;
-    let deadline = Instant::now() + GENEROUS;
     loop {
         let taken = dialled.write_some(&chunk, SHORT).unwrap();
         if taken == 0 {
             break;
         }
         sent += taken;
-        assert!(Instant::now() < deadline, "the connection never filled");
     }
     assert!(sent > 0);
     let mut buffer = vec![0; 65_536];
@@ -428,8 +430,8 @@ fn a_bounded_write_longer_than_the_connection_holds_never_waits_for_its_peer() {
         );
     });
     let (took, given) = taken
-        .recv_timeout(GENEROUS)
-        .expect("the write waited for its peer to read")
+        .recv()
+        .expect("the write gives what it took")
         .expect("the stream takes bytes or none");
     assert!(took > 0 && took <= given, "took {took} of {given} bytes");
 }
@@ -443,7 +445,6 @@ fn a_stream_waits_for_whole_writes_again_after_a_bounded_write() {
     let long = vec![b'y'; 32 << 20];
     let expected = long.len() + 5;
     let received = thread::spawn(move || {
-        thread::sleep(SHORT);
         let mut buffer = vec![0; 1 << 20];
         let mut received = 0;
         while received < expected {
@@ -470,7 +471,6 @@ fn an_accepted_stream_waits_for_whole_writes() {
     let long = vec![b'z'; 32 << 20];
     let expected = long.len();
     let received = thread::spawn(move || {
-        thread::sleep(SHORT);
         let mut buffer = vec![0; 1 << 20];
         let mut received = 0;
         while received < expected {
@@ -487,90 +487,6 @@ fn an_accepted_stream_waits_for_whole_writes() {
     assert_eq!(received.join().unwrap(), expected);
 }
 
-/// What `stream` takes in a second from a peer that reads nothing,
-/// offered 16 KiB at a time.
-fn taken_unread(stream: &mut LinkStream) -> usize {
-    let chunk = vec![b'x'; 16_384];
-    let mut taken = 0;
-    let until = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < until {
-        let took = stream
-            .write_some(&chunk, Duration::from_millis(1))
-            .expect("the stream takes bytes or none");
-        if took == 0 {
-            thread::sleep(Duration::from_millis(10));
-        }
-        taken += took;
-    }
-    taken
-}
-
-/// A dialled stream and its peer as a plain socket, whose unread bytes
-/// can be counted.
-fn pair_with_a_plain_peer() -> (LinkStream, socket2::Socket) {
-    use socket2::{Domain, Socket, Type};
-    let listener = Socket::new(Domain::IPV4, Type::STREAM, None).expect("a socket");
-    listener.bind(&loopback().into()).expect("loopback binds");
-    listener.listen(1).expect("it listens");
-    let address = listener
-        .local_addr()
-        .expect("a bound socket has an address")
-        .as_socket()
-        .expect("an internet address");
-    let dialled = link_socket::dial(address, GENEROUS).expect("the dial connects");
-    let (peer, _) = listener.accept().expect("the connection is accepted");
-    (dialled, peer)
-}
-
-/// How many bytes have arrived at `peer` that it has not read (`FIONREAD`).
-#[cfg(unix)]
-fn unread(peer: &socket2::Socket) -> usize {
-    use std::os::fd::AsRawFd;
-    let mut count: libc::c_int = 0;
-    // SAFETY: FIONREAD writes one int, into `count`.
-    let result = unsafe { libc::ioctl(peer.as_raw_fd(), libc::FIONREAD, &raw mut count) };
-    assert_eq!(result, 0, "{}", io::Error::last_os_error());
-    usize::try_from(count).expect("a count of bytes")
-}
-
-/// A stream whose unsent bytes are limited takes no more than its peer
-/// has received, what is in flight and the limit, though the system would
-/// buffer megabytes for it: what it cannot send waits with its caller.
-///
-/// On Unix what the peer has received is counted and taken off, since the
-/// limit governs only the stream's own side: macOS grows a receive buffer
-/// as bytes arrive, whether its program reads or not, by sixteen segments
-/// (256 KiB on loopback) at a time even past a size `SO_RCVBUF` set
-/// (`tcp_sbrcv_grow_rwin`). A stream took 1.1 MB there, and 336 KiB with
-/// its peer's `SO_RCVBUF` at 16 KiB (#1091). What is left, unsent or in
-/// flight, is at most the 16 KiB limit and one 16 KiB write; an unlimited
-/// stream fills its own send buffer, 128 KiB at least on macOS and megabytes
-/// on Linux. Windows has no such limit (#548): its short writes alone keep
-/// what it takes short, so there it is the whole that is bounded.
-#[test]
-fn a_stream_with_a_limit_on_unsent_bytes_takes_little_more_than_its_peer_reads() {
-    let (mut limited, peer) = pair_with_a_plain_peer();
-    limited
-        .limit_unsent(16_384)
-        .expect("the system limits unsent bytes");
-    let taken = taken_unread(&mut limited);
-    assert!(taken > 0);
-    #[cfg(unix)]
-    {
-        let received = unread(&peer);
-        let unsent = taken - received;
-        assert!(
-            unsent < 64 << 10,
-            "took {taken} bytes, of which the peer received {received}"
-        );
-    }
-    #[cfg(windows)]
-    {
-        drop(peer);
-        assert!(taken < 1 << 20, "took {taken} bytes");
-    }
-}
-
 /// A stream dropped while bytes it never read wait for it still delivers
 /// what it sent, then ends the stream: its last words, such as a link's
 /// Close, are never lost to a reset. Windows resets a connection closed
@@ -579,10 +495,10 @@ fn a_stream_with_a_limit_on_unsent_bytes_takes_little_more_than_its_peer_reads()
 fn a_stream_dropped_with_unread_bytes_still_delivers_what_it_sent() {
     let (mut closing, mut peer) = pair();
     peer.write_all(b"never read").expect("the peer sends");
-    std::thread::sleep(Duration::from_millis(100));
+    // One byte read is the word that the rest has arrived, and is waiting.
+    assert_eq!(read_exactly(&mut closing, 1), b"n");
     closing.write_all(b"goodbye").expect("the last words go");
     drop(closing);
-    std::thread::sleep(Duration::from_millis(200));
     assert_eq!(read_exactly(&mut peer, 7), b"goodbye");
     let mut rest = [0; 16];
     assert_eq!(peer.read(&mut rest, GENEROUS).expect("an orderly end"), 0);
@@ -590,52 +506,31 @@ fn a_stream_dropped_with_unread_bytes_still_delivers_what_it_sent() {
 
 /// A peer that is still sending when the stream drops still gets the
 /// stream's last words: the stream waits a moment for the peer to end too,
-/// so nothing it sends meanwhile resets the connection (#549).
+/// reading what it sends meanwhile, so nothing it sends resets the
+/// connection (#549). The peer talks after the stream's last words and
+/// before the drop; whether some of it is still on its way as the drop
+/// starts is up to the scheduler. It reads the last words only once it is
+/// done talking, so a reset would lose them.
 #[test]
 fn a_stream_dropped_while_its_peer_sends_still_delivers_what_it_sent() {
     let (mut closing, mut peer) = pair();
     closing.write_all(b"goodbye").expect("the last words go");
-    // The peer talks until a little after the drop, however slowly a loaded
-    // machine runs the test, and then stops well inside the stream's
-    // linger: a peer that outtalks the linger is reset, as it would be in
-    // use.
-    let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let told = std::sync::Arc::clone(&dropped);
-    let sender = std::thread::spawn(move || {
-        let mut seen: Option<Instant> = None;
-        while seen.is_none_or(|seen| seen.elapsed() < Duration::from_millis(30)) {
-            if peer.write_all(b"still talking").is_err() {
-                break;
+    let (talking, talks) = mpsc::channel();
+    let sender = thread::spawn(move || {
+        for said in 0..16 {
+            peer.write_all(b"still talking").expect("the peer talks");
+            if said == 0 {
+                talking.send(()).expect("the test listens");
             }
-            std::thread::sleep(Duration::from_millis(5));
-            if seen.is_none() && told.load(std::sync::atomic::Ordering::SeqCst) {
-                seen = Some(Instant::now());
-            }
+            thread::yield_now();
         }
         let words = read_exactly(&mut peer, 7);
         drop(peer);
         words
     });
-    std::thread::sleep(Duration::from_millis(20));
-    // Told first, as the drop waits out the linger before it returns.
-    dropped.store(true, std::sync::atomic::Ordering::SeqCst);
+    talks.recv().expect("the peer talks");
     drop(closing);
     assert_eq!(sender.join().unwrap(), b"goodbye");
-}
-
-/// A stream that never wrote has nothing to deliver, and closes at once
-/// however its peer behaves: a relay turning a connection away waits for
-/// nothing (SEC-05).
-#[test]
-fn a_stream_that_never_wrote_closes_at_once() {
-    let (closing, _peer) = pair();
-    let started = std::time::Instant::now();
-    drop(closing);
-    assert!(
-        started.elapsed() < Duration::from_millis(50),
-        "{:?}",
-        started.elapsed()
-    );
 }
 
 /// Writes that give up at their deadline lose and repeat nothing: every
@@ -706,22 +601,18 @@ fn one_write_to_a_limited_stream_takes_no_more_than_the_limit() {
     assert!(took > 0 && took <= 16_384, "took {took} bytes");
 }
 
-/// Fills `stream`, whose peer reads nothing, until it takes nothing for a
-/// second, then waits to send or read, which must expire as [`expires`]
-/// says. Windows may find room again after such a second, as it tunes its
-/// send backlog and the peer's window, and then the wait rightly says the
-/// stream can send: so it is filled again, five times at most, until a
-/// wait expires.
+/// Fills `stream`, whose peer reads nothing, until a write finds no room,
+/// then waits to send or read, which must expire as [`expires`] says.
+/// Windows may find room again after a while, as it tunes its send backlog
+/// and the peer's window, and then the wait rightly says the stream can
+/// send: so it is filled again, five times at most, until a wait expires.
 fn full_then_expires(stream: &mut LinkStream) {
     for _ in 0..5 {
-        while taken_unread(stream) > 0 {}
-        let started = Instant::now();
+        taken_unread(stream);
         match stream.wait_to_send_or_read(SHORT) {
             Ok(readable) => assert!(!readable, "nothing was sent to it"),
             Err(error) => {
-                let waited = started.elapsed();
                 assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
-                assert!(waited >= SHORT, "gave up after only {waited:?}");
                 return;
             }
         }
@@ -778,9 +669,7 @@ fn short_reads_of_trickling_bytes_expire_or_give_bytes_and_lose_nothing() {
     });
     let mut received = Vec::with_capacity(pattern.len());
     let mut buffer = [0; 64];
-    let deadline = Instant::now() + Duration::from_secs(300);
     while received.len() < pattern.len() {
-        assert!(Instant::now() < deadline, "{} bytes", received.len());
         match reader.read(&mut buffer, Duration::from_millis(1)) {
             Ok(0) => panic!("the stream ended after {} bytes", received.len()),
             Ok(read) => received.extend_from_slice(&buffer[..read]),

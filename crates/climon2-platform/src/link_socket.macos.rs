@@ -1,6 +1,14 @@
-//! macOS's reading of whether a handed-over socket listens.
+//! macOS's numbers and readings for link sockets: its own
+//! `TCP_NOTSENT_LOWAT`, and whether a handed-over socket listens, read from
+//! its TCP connection's state.
 
 use std::{io, net::TcpListener, os::fd::AsRawFd};
+
+pub(super) use super::unix::{bind, limit_unsent, named, watch};
+
+/// `TCP_NOTSENT_LOWAT` from macOS's `<netinet/tcp.h>`, which the `libc`
+/// crate does not define for Apple targets.
+pub(super) const NOTSENT_LOWAT: libc::c_int = 0x201;
 
 /// The state of a TCP connection that is listening, `TCPS_LISTEN` in
 /// macOS's `<netinet/tcp_fsm.h>`, which the `libc` crate does not define.

@@ -111,11 +111,22 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `LinkStream::read(&mut [u8], deadline)` reads what has arrived, `Ok(0)` at
   the end of the stream; `write_all` sends. Every expired deadline is
   `TimedOut`, and `dial` and `read` refuse a zero deadline as `InvalidInput`.
-  On Windows (`src/link_socket/windows.rs`, ADR 0013) a listener sets
-  `SO_EXCLUSIVEADDRUSE` before it binds and is watched through `WSAPoll`.
+  Every deadline is measured on the monotonic clock and waited out whole,
+  as a Windows timeout can fire about 8 ms early; no read or write blocks
+  with a timeout, as one that times out leaves a Windows socket in no known
+  state. `src/link_socket.rs` holds these rules and the contract, and its
+  own tests drive them on a clock they move.
+  On Unix (`src/link_socket.unix.rs`) unsent bytes are limited with
+  `TCP_NOTSENT_LOWAT`, whose number, and how a handed socket is read as
+  listening, are Linux's and macOS's own (`src/link_socket.linux.rs`,
+  `src/link_socket.macos.rs`); `tests/link_socket_unix.rs` bounds what a
+  limited stream takes. On Windows (`src/link_socket.windows.rs`, ADR 0013)
+  a listener sets `SO_EXCLUSIVEADDRUSE` before it binds and is watched
+  through `WSAPoll`, and unsent bytes are not limited.
   `tests/link_socket_windows.rs` checks WLNK-03 on loopback: no other socket
   of the account binds the listener's address, with any option, and a port
-  another socket holds is a start failure. The suite's connect deadline uses
+  another socket holds is a start failure; and that a limited stream's
+  short writes alone keep what it takes short. The suite's connect deadline uses
   a listener that never answers, made each platform's way
   (`tests/support/silent_listener.rs`): a full queue on Unix, conditional
   accept on Windows, where a full queue refuses at once.
