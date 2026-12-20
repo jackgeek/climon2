@@ -391,3 +391,11 @@ fn an_unsafe_chosen_folder_is_refused_and_left_as_it_is() {
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
     assert!(!at("none").exists());
 }
+
+/// The folder `c2 config` shows as `runtime.directory`'s example is one the
+/// loader accepts here.
+#[test]
+fn the_windows_example_folder_is_one_a_user_may_choose() {
+    assert_eq!(runtime::EXAMPLE_DIRECTORY, r"C:\Users\you\c2-run");
+    RuntimeLayout::chosen(Path::new(runtime::EXAMPLE_DIRECTORY)).unwrap();
+}
