@@ -92,22 +92,26 @@ impl Remembering {
 /// store as `c2 monitor forget` forgets it, is no longer listed or marked
 /// (#513, ST14), as one the links dialog forgets is not.
 fn forgotten(monitor: &mut Monitor, relay: &PublicKey) {
-    let deadline = Instant::now() + WAIT;
-    while monitor.link_state(relay).is_some() || !monitor.relays().is_empty() {
-        assert!(Instant::now() < deadline, "{:?}", monitor.link_state(relay));
+    let gone = give_up::poll_for(|| {
+        if monitor.link_state(relay).is_none() && monitor.relays().is_empty() {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(gone.is_some(), "{:?}", monitor.link_state(relay));
 }
 
 /// Steps `monitor` until its link to `relay` is `state`.
 fn steps_until(monitor: &mut Monitor, relay: &PublicKey, state: LinkState) {
-    let deadline = Instant::now() + WAIT;
-    while monitor.link_state(relay) != Some(state) {
-        assert!(Instant::now() < deadline, "{:?}", monitor.link_state(relay));
+    let reached = give_up::poll_for(|| {
+        if monitor.link_state(relay) == Some(state) {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{:?}", monitor.link_state(relay));
 }
 
 /// The one record `root` keeps.

@@ -763,15 +763,8 @@ impl Served {
     /// Waits until what the hub monitor sent on session streams satisfies
     /// `done`, and gives it.
     pub fn heard_until(&self, done: impl Fn(&[HubRecord]) -> bool) -> Vec<HubRecord> {
-        let deadline = Instant::now() + WAIT;
-        loop {
-            let heard = self.heard();
-            if done(&heard) {
-                return heard;
-            }
-            assert!(Instant::now() < deadline, "heard {heard:?}");
-            thread::sleep(Duration::from_millis(10));
-        }
+        let heard = give_up::poll_for(|| Some(self.heard()).filter(|heard| done(heard)));
+        heard.unwrap_or_else(|| panic!("heard {:?}", self.heard()))
     }
 
     /// Ends the link with a Close that gives `reason`, and waits until its
@@ -784,14 +777,7 @@ impl Served {
     /// The monitor instance the hub monitor's Hello stated, once the link
     /// is established.
     pub fn instance(&self) -> MonitorInstance {
-        let deadline = Instant::now() + GENEROUS;
-        loop {
-            if let Some(instance) = *self.greeted.lock().unwrap() {
-                return instance;
-            }
-            assert!(Instant::now() < deadline, "no link was established");
-            thread::sleep(Duration::from_millis(10));
-        }
+        give_up::wait_for("a link to be established", || *self.greeted.lock().unwrap())
     }
 
     /// Drops the connection and waits until its thread has.
@@ -882,10 +868,17 @@ pub fn remembered(home: &Path) -> Vec<(String, String, [u8; 32])> {
 /// relays' links close once its supervisor has reported.
 pub fn leave(monitor: &mut Monitor) -> Verdict {
     monitor.shut_down();
-    while monitor.waiting(Instant::now()).is_some() {
-        thread::sleep(Duration::from_millis(10));
-        monitor.waited();
-    }
+    // Each round after the first is waited, as a terminal consumer waits
+    // its tick, on the clock the shutdown's deadline runs on.
+    let mut rounds = 0;
+    give_up::wait_for("the monitor's shutdown", || {
+        if rounds > 0 {
+            monitor.waited();
+        }
+        rounds += 1;
+        let waiting = monitor.waiting(climon2_monitor::shutdown_now());
+        waiting.is_none().then_some(())
+    });
     monitor.left()
 }
 
@@ -1022,22 +1015,19 @@ pub fn started_looking(
 }
 
 /// Steps `monitor` until its rows, as `status|machine|label`, are `rows`,
-/// in any order, at most 10 s. Rows waiting for a client order by when
-/// each entered its condition, which these tests do not pin.
+/// in any order. Rows waiting for a client order by when each entered
+/// its condition, which these tests do not pin.
 pub fn until_rows(monitor: &mut Monitor, rows: &[&str]) {
-    let deadline = Instant::now() + Duration::from_secs(10);
     let mut rows = rows.to_vec();
     rows.sort_unstable();
-    loop {
+    let mut stayed = Vec::new();
+    let found = give_up::poll_for(|| {
         monitor.step(&Clock, &Fake);
-        let mut shown: Vec<_> = monitor.rows().into_iter().map(shown).collect();
-        shown.sort();
-        if shown == rows {
-            return;
-        }
-        assert!(Instant::now() < deadline, "the rows stayed {shown:?}");
-        thread::sleep(Duration::from_millis(10));
-    }
+        stayed = monitor.rows().into_iter().map(shown).collect();
+        stayed.sort();
+        (stayed == rows).then_some(())
+    });
+    assert!(found.is_some(), "the rows stayed {stayed:?}");
 }
 
 /// A row as `status|machine|label`, once its status is checked against

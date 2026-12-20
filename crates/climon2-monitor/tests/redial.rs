@@ -65,17 +65,15 @@ impl Dialling {
 
     /// Steps the monitor until its link to the relay is `state`.
     fn until(&mut self, state: LinkState) {
-        let deadline = Instant::now() + WAIT;
         let key = self.key();
-        while self.monitor.link_state(&key) != Some(state) {
-            assert!(
-                Instant::now() < deadline,
-                "{:?}",
-                self.monitor.link_state(&key)
-            );
+        let reached = give_up::poll_for(|| {
+            if self.monitor.link_state(&key) == Some(state) {
+                return Some(());
+            }
             self.monitor.step(&climon2_monitor::System, &Fake);
-            thread::sleep(Duration::from_millis(5));
-        }
+            None
+        });
+        assert!(reached.is_some(), "{:?}", self.monitor.link_state(&key));
     }
 
     /// Steps the monitor until the relay is to be dialled again `wait`

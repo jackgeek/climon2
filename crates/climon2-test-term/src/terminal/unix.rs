@@ -160,28 +160,22 @@ impl Terminal {
     }
 
     /// Waits until exactly `count` bytes sent to this terminal are still unread
-    /// by the programs on it, as the terminal device itself reports.
-    pub fn wait_for_unread_input(&self, count: usize, timeout: Duration) -> io::Result<()> {
+    /// by the programs on it, as the terminal device itself reports. It gives
+    /// up only as [`crate::give_up`] does: `_timeout` is not read (#1682).
+    pub fn wait_for_unread_input(&self, count: usize, _timeout: Duration) -> io::Result<()> {
         let device = self.device()?;
-        let deadline = Instant::now() + timeout;
-        loop {
-            let unread = unread(&device)?;
-            if unread == count {
-                return Ok(());
+        let mut unread_now = 0;
+        let waited = crate::give_up::poll_for(|| match unread(&device) {
+            Ok(unread) if unread == count => Some(Ok(())),
+            Ok(unread) => {
+                unread_now = unread;
+                None
             }
-            if Instant::now() >= deadline {
-                return Err(self
-                    .screen
-                    .0
-                    .lock()
-                    .expect("screen lock")
-                    .failure(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("{unread} bytes of input unread, not {count}"),
-                    )));
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
+            Err(error) => Some(Err(error)),
+        });
+        waited.unwrap_or_else(|| {
+            Err(self.failure(format!("{unread_now} bytes of input unread, not {count}")))
+        })
     }
 
     /// Whether a program's write to this terminal would wait now, its
@@ -206,24 +200,23 @@ impl Terminal {
     /// inside its write holds the terminal's write lock until the host
     /// reads, so this suits programs that write without waiting, as the
     /// monitor does (#285).
-    pub fn wait_for_output_blocked(&self, timeout: Duration) -> io::Result<()> {
+    pub fn wait_for_output_blocked(&self, _timeout: Duration) -> io::Result<()> {
         let device = self.opened(std::fs::OpenOptions::new().write(true))?;
-        let deadline = Instant::now() + timeout;
-        while !full(&device)? {
-            if Instant::now() >= deadline {
-                return Err(self
-                    .screen
-                    .0
-                    .lock()
-                    .expect("screen lock")
-                    .failure(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "the terminal's output never filled",
-                    )));
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        Ok(())
+        let waited = crate::give_up::poll_for(|| match full(&device) {
+            Ok(true) => Some(Ok(())),
+            Ok(false) => None,
+            Err(error) => Some(Err(error)),
+        });
+        waited.unwrap_or_else(|| Err(self.failure("the terminal's output never filled".into())))
+    }
+
+    /// A timed-out wait's error, showing the screen.
+    fn failure(&self, what: String) -> io::Error {
+        self.screen
+            .0
+            .lock()
+            .expect("screen lock")
+            .failure(io::Error::new(io::ErrorKind::TimedOut, what))
     }
 
     /// The terminal device the programs read, opened without becoming anyone's
