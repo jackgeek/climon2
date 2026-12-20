@@ -37,7 +37,9 @@ dispatch or shell-specific logic.
 - `private` (ADR 0003, "Private files and folders") holds every create of a
   file climon2 makes and every check of a folder it manages; `runtime`,
   logging, the PTY allocation lock, session metadata and the client
-  library's log all go through it.
+  library's log all go through it. `src/private.rs` declares each function
+  once; the Unix bodies are in `src/private.unix.rs` and the Windows ones in
+  `src/private.windows.rs`.
 - `private::private_directory(&Path)` creates mode 0700, then checks with
   `symlink_metadata`: real directory, effective UID owner, no group/other bits.
   Existing unsafe directories are refused, never repaired.
@@ -49,8 +51,8 @@ dispatch or shell-specific logic.
   `create_new_file`, then sets mode exactly 0600 whatever the umask. A file it
   cannot make private is removed again. The daemon publishes session
   metadata through it (#311).
-- On Windows the registered native file `src/private/windows.rs` (#339) gives
-  the same three functions their bodies. Every file and folder gets the
+- On Windows the platform file `src/private.windows.rs` (#339) gives the
+  same functions their bodies. Every file and folder gets the
   private descriptor when it is created: owner the process token's user SID
   (set explicitly, since an administrator's full token otherwise makes
   `BUILTIN\Administrators` the owner; see ADR 0003, "Why the owner is
@@ -61,7 +63,11 @@ dispatch or shell-specific logic.
   target; a name holding a NUL is refused. `create_private_file` is the same
   function, as Windows has no umask. Only the key store's new files are also
   opened with `DELETE` access, by `create_renamable_file`, which no other crate
-  can call (#1277). `private_directory` creates the folder
+  can call (#1277); on Unix, where a rename needs nothing of the file, it is
+  `create_private_file`. `has_private_descriptor`, also for this crate
+  alone, says whether an open file is private to its user: exactly the
+  private descriptor on Windows, the effective user's with no group or other
+  permission on Unix. `private_directory` creates the folder
   when missing, then opens the name itself and requires a directory that is
   not a reparse point of any tag and whose owner and DACL read back exactly as
   the private descriptor; otherwise it fails with the "unsafe runtime
@@ -166,7 +172,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   what owner-only is on each (a mode on Unix, the private descriptor on
   Windows) and makes each kind of damage. `tests/key_storage_windows.rs` adds
   WLNK-01 and WLNK-02, and `tests/cross_account_windows.rs` checks that a
-  second account is denied `links/` and every key file in it (SEC-07-W).
+  second account is denied `links/` and every key file in it, and a hub
+  monitor's `links/status/` folder, status file and held lock (SEC-07-W).
   `tests/pairing_store.rs` runs that store on a real folder (STO-01, STO-02):
   the three files are plain owner-only files in an owner-only folder with the
   specified fields, the next process reads them back, every way of damaging a
@@ -694,10 +701,37 @@ console events and close wait.
 
 ## Behavioral evidence
 
-`tests/runtime.rs`: `issue18_private_directory_refuses_symlink_file_and_permissive_mode_without_repair`,
-`issue18_home_is_created_then_canonicalized_and_socket_is_private_and_authenticated`,
+`tests/runtime.rs`:
+`issue18_home_is_created_then_canonicalized_and_socket_is_private_and_authenticated`.
+
+`tests/seam_private.rs` is the `private` seam's contract suite, which every
+platform runs with the same expectations (`tests/support/key_files.rs` says
+what owner-only is on each): a file is created only where nothing is
+(`an_existing_file_is_never_replaced_or_opened_by_a_creation`,
+`a_dangling_link_at_a_new_files_name_is_refused_and_nothing_appears_at_its_target`,
+`a_file_in_a_missing_folder_is_not_created_and_neither_is_the_folder`); a
+folder is created owner-only and otherwise refused and never repaired
+(`a_missing_folder_is_created_owner_only_and_passes_again_as_it_is`,
+`a_folder_whose_parent_is_missing_is_refused_and_the_parent_is_not_created`,
+`a_folder_others_could_use_is_refused_as_unsafe_and_never_repaired`,
+`a_file_standing_in_for_a_folder_is_refused_as_unsafe_and_kept`); and a file
+is read only when the name itself is a plain file
+(`a_plain_file_is_opened_and_read`,
+`a_link_to_a_plain_file_is_never_opened_for_its_target`,
+`a_folder_is_not_opened_as_a_plain_file`).
+`tests/private_unix.rs` (Unix only) holds the Unix facts:
+`issue18_private_directory_refuses_symlink_file_and_permissive_mode_without_repair`,
+`issue18_private_directory_refuses_existing_root_owned_directory_without_repair`,
 `issue311_a_private_file_is_new_owner_only_and_never_a_symlink`,
-`issue312_a_new_file_keeps_the_umask_and_never_replaces_a_file`.
+`issue312_a_new_file_keeps_the_umask_and_never_replaces_a_file`, each
+group or other permission bit refused by name
+(`a_folder_with_any_group_or_other_permission_is_refused_and_left_as_it_was`),
+a link, a file or a FIFO in a folder's place
+(`a_link_a_file_or_a_fifo_standing_in_for_a_folder_is_refused_as_no_real_directory`),
+and what `open_plain_file` refuses
+(`a_link_to_a_plain_file_is_not_opened`,
+`a_fifo_is_refused_as_not_a_plain_file_without_waiting_for_a_writer`).
+Inline tests in `src/private.unix.rs` pin `has_private_descriptor`.
 
 `tests/logging.rs` sets each log's time and the time `prune` is given (#482):
 `general_logs_are_pruned_only_after_exactly_seven_days`,
@@ -762,6 +796,11 @@ an elevated session have it):
 `a_junction_or_directory_link_standing_in_for_a_folder_is_refused`,
 `a_general_log_is_a_private_file_in_private_folders` and
 `a_junction_or_directory_link_standing_in_for_logs_is_refused_and_pruning_leaves_its_target_alone`.
+`open_plain_file` on Windows is proved there too:
+`a_plain_file_is_opened_and_read`,
+`a_file_link_is_refused_as_not_a_plain_file_whether_its_target_exists_or_not`,
+`a_folder_or_a_link_to_one_is_not_opened_as_a_plain_file` and
+`a_missing_file_is_not_found_and_not_created`.
 
 The #316 tests are Windows only and run by CI's Windows Test job and the
 Windows gate. Tests that need their own `LOCALAPPDATA` run their body again
@@ -800,8 +839,10 @@ and `redirected_output_is_80_columns_wide`.
 `tests/cross_account_windows.rs`:
 `a_second_account_is_denied_the_runtime_directory_logs_and_metadata` logs
 on as a second, non-administrator account and finds it denied the runtime
-directory, creating a file in it, a session log, a metadata file and the
-`logs` folder, while it can read an ordinary file beside them. CI's Windows
+directory, creating a file in it, a session log, a metadata file, the
+`logs` folder, `links/` with its key files, and a hub monitor's
+`links/status/` folder with its status file and held lock (SEC-07-W), while
+it can read an ordinary file beside them. CI's Windows
 jobs create that account; elsewhere the test is skipped with that reason,
 and on CI it fails without the account.
 
@@ -831,7 +872,8 @@ raising process starts: `issue1256_a_raised_limit_is_put_back_for_the_next_progr
 `issue133_only_a_stable_machine_id_is_part_of_the_origin`, through injected
 sources.
 
-`tests/owner.rs` (every OS, #133, ADR 0014), with injected origins:
+`tests/seam_owner.rs` (the contract suite every platform runs, #133, ADR
+0014), with injected origins:
 `issue133_the_first_check_claims_the_home_and_its_host_passes`,
 `issue133_another_machine_or_pid_namespace_is_refused`,
 `issue133_an_unreadable_origin_claims_nothing_and_cannot_pass_an_owner`,
@@ -844,6 +886,9 @@ sources.
 `issue133_release_removes_the_record_so_the_next_check_claims_afresh`,
 `issue133_a_claim_without_links_creates_the_record_in_place` and
 `issue133_a_leftover_temporary_record_does_not_block_a_claim`.
+`tests/owner_unix.rs` and `tests/owner_windows.rs` each hold
+`issue133_the_first_check_writes_an_owner_only_record`: mode 0600 on Unix,
+the private descriptor on Windows.
 
 `tests/hangup.rs`: `issue19_closing_real_controlling_pty_delivers_hangup`, in
 its own test binary because a child another test forks would inherit the PTY

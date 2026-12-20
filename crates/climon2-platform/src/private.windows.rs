@@ -41,7 +41,7 @@ use windows_sys::core::BOOL;
 /// A new file only this user can open, created with the private descriptor
 /// and never through a link or over any existing name: every file climon2
 /// creates is created here.
-pub fn create_new_file(path: &Path) -> io::Result<File> {
+pub(super) fn create_new_file(path: &Path) -> io::Result<File> {
     create(path, GENERIC_WRITE)
 }
 
@@ -49,7 +49,7 @@ pub fn create_new_file(path: &Path) -> io::Result<File> {
 /// this gives. For the key store's replace alone (ADR 0013, decision 4):
 /// while this handle is open, a program that does not share delete access
 /// cannot open the file.
-pub(crate) fn create_renamable_file(path: &Path) -> io::Result<File> {
+pub(super) fn create_renamable_file(path: &Path) -> io::Result<File> {
     create(path, GENERIC_WRITE | DELETE)
 }
 
@@ -77,12 +77,14 @@ fn create(path: &Path, access: u32) -> io::Result<File> {
 }
 
 /// Windows has no umask: every new file already has the private descriptor.
-pub use self::create_new_file as create_private_file;
+pub(super) fn create_private_file(path: &Path) -> io::Result<File> {
+    create_new_file(path)
+}
 
 /// An existing file to read, opened as the name itself and only when that is
 /// neither a directory nor a reparse point of any tag, so never through a
 /// link.
-pub fn open_plain_file(path: &Path) -> io::Result<File> {
+pub(super) fn open_plain_file(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
@@ -100,7 +102,7 @@ pub fn open_plain_file(path: &Path) -> io::Result<File> {
 /// is not a reparse point of any tag, owned by the user's SID and holding
 /// exactly the private DACL; otherwise it is refused with the "unsafe runtime
 /// directory" error and left as it is.
-pub fn private_directory(path: &Path) -> io::Result<()> {
+pub(super) fn private_directory(path: &Path) -> io::Result<()> {
     create_directory(path)?;
     check_directory(path)
 }
@@ -163,7 +165,7 @@ fn require_private(folder: &File, path: &Path) -> io::Result<()> {
 /// Whether `file` is owned by the user's SID and holds exactly the private
 /// DACL a new file is created with (ADR 0013): anything else lets someone
 /// other than its user reach it, or is someone else's.
-pub(crate) fn has_private_descriptor(file: &File) -> io::Result<bool> {
+pub(super) fn has_private_descriptor(file: &File) -> io::Result<bool> {
     Ok(found_sddl(file)? == sddl(&Descriptor::private(FILE)?.0)?)
 }
 
