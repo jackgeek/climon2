@@ -87,7 +87,7 @@ dispatch or shell-specific logic.
   never raises `SIGPIPE` in the client library's embedder: Linux sends with
   `MSG_NOSIGNAL`, and macOS needs `connection::quiet(&SocketStream)` once per
   socket to set `SO_NOSIGPIPE` (a no-op on Linux and Windows, which has no
-  `SIGPIPE`). Native files `src/connection/{linux,macos,windows}.rs` (#312,
+  `SIGPIPE`). Platform files `src/connection.{linux,macos,windows}.rs` (#312,
   #318).
 - `peer::accept(&SocketListener)` returns only authenticated streams.
   `peer::{uid,authenticate}` support already accepted streams; authentication
@@ -650,7 +650,7 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   non-inheritable manual-reset event whose handle travels in the `int32_t`
   output (ADR 0008); the waker is a loopback UDP socket connected to itself,
   the only kind of handle that can wake the instance's `WSAPoll`.
-- `src/connection/windows.rs`: sends with no setup.
+- `src/connection.windows.rs`: sends with no setup.
 - `src/native_path/windows.rs`: `CM1_NATIVE_WINDOWS` paths, at most 32767
   code units, with unpaired surrogates kept.
 - `src/process/windows.rs` adds `out_of_descriptors` (`WSAEMFILE` or
@@ -758,8 +758,12 @@ header fields and
 `a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts`.
 Inline tests in `src/logging.unix.rs` pin what ending a capture reports.
 
-`tests/connection.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
-`issue311_only_a_missing_or_refusing_socket_says_nobody_listens`. The unit tests
+`tests/connection_unix.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
+`issue311_only_a_missing_or_refusing_socket_says_nobody_listens` and
+`issue312_a_send_to_a_closed_peer_fails_and_raises_no_sigpipe`, which sends
+in a child of the test binary with `SIGPIPE`'s default action restored (test
+binaries ignore it). `tests/connection_macos.rs`:
+`issue312_quiet_reports_a_descriptor_that_is_not_a_socket`. The unit tests
 in `src/pty.rs` cover `set_nonblocking` and `output_ended` (#311).
 
 The home suites (#155) run each case in a child of the test binary

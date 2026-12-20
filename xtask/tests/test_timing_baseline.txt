@@ -289,7 +289,6 @@ crates/climon2-platform/src/waiting/windows.rs real-time 18
 crates/climon2-platform/src/waiting/windows.rs shipped-real-clock 3
 crates/climon2-platform/tests/command_windows.rs real-time 2
 crates/climon2-platform/tests/command_windows.rs real-time-helper 2
-crates/climon2-platform/tests/connection.rs real-time 2
 crates/climon2-platform/tests/connection_windows.rs real-time 7
 crates/climon2-platform/tests/daemon.rs real-time 13
 crates/climon2-platform/tests/handoff_windows.rs real-time 9
