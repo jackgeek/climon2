@@ -49,12 +49,7 @@ fn climon2_handoff_role() {
 fn role(role: &str, folder: &Path) -> Command {
     let mut command = Command::new(env::current_exe().unwrap());
     command
-        .args([
-            "--exact",
-            "climon2_handoff_role",
-            "--nocapture",
-            "--test-threads=1",
-        ])
+        .args(climon2_test_term::fixture_args("climon2_handoff_role"))
         .env(ROLE, role)
         .env(FOLDER, folder);
     command
@@ -132,12 +127,7 @@ fn brief(folder: &Path) -> u32 {
 fn hosted(waiter_role: &str) -> (Terminal, tempfile::TempDir) {
     let folder = tempfile::tempdir().unwrap();
     let mut command = CommandBuilder::new(env::current_exe().unwrap());
-    command.args([
-        "--exact",
-        "climon2_handoff_role",
-        "--nocapture",
-        "--test-threads=1",
-    ]);
+    command.args(climon2_test_term::fixture_args("climon2_handoff_role"));
     command.env(ROLE, waiter_role);
     command.env(FOLDER, folder.path());
     (Terminal::spawn(command, 24, 80).unwrap(), folder)

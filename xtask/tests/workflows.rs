@@ -292,7 +292,7 @@ fn a_windows_answer_of_on_runs_the_windows_tests_but_not_the_windows_quality_job
     );
     assert!(
         scope.iter().any(|line| line.trim()
-            == "if [[ \"$WINDOWS\" == on || \"$SWITCH\" != off || \"$REF_TYPE\" == tag \\"),
+            == "if [[ \"$WINDOWS\" == on || \"$SWITCH\" != off || \"$REF_TYPE\" == tag ]]; then"),
         "{scope:#?}"
     );
     let quality = job(&check, "windows-quality");
@@ -464,6 +464,29 @@ fn the_windows_test_job_runs_the_link_code() {
     assert!(test.iter().any(|line| line.trim() == run), "{test:#?}");
 }
 
+/// #1630: the Windows Test job runs the whole `climon2-platform` package,
+/// with no list of test files, as Linux and macOS do (`cargo xtask test`
+/// tests the workspace), so no platform test file is left out on Windows.
+#[test]
+fn the_windows_test_job_runs_the_whole_platform_package() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    let platform: Vec<&str> = test
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| line.starts_with("run: cargo test") && line.contains("climon2-platform"))
+        .collect();
+    assert_eq!(
+        platform,
+        ["run: cargo test --locked -p climon2-platform --no-fail-fast"]
+    );
+    let macos = job(&check, "macos");
+    assert!(
+        macos.iter().any(|line| line.trim() == "cargo xtask test"),
+        "{macos:#?}"
+    );
+}
+
 /// #1103: one CI run shows every failing test. Each `cargo test` in the
 /// checks runs all its test programs, and in the jobs with several test
 /// steps every test step after the first runs even after an earlier one
@@ -598,8 +621,9 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
         );
     }
     // The Linux and Windows gates share the owner's PC, and two branches' gates can
-    // overlap: two mutation workers on Linux and eight on Windows (2026-12-02).
-    assert!(job(&quality, "linux").contains(&"      CLIMON2_MUTATION_WORKERS: \"2\""));
+    // overlap: eight mutation workers on Linux (2026-12-19, #1563) and eight on Windows
+    // (2026-12-02).
+    assert!(job(&quality, "linux").contains(&"      CLIMON2_MUTATION_WORKERS: \"8\""));
     assert!(job(&quality, "windows").contains(&"      CLIMON2_NATIVE_MUTATION_WORKERS: \"8\""));
     for name in ["linux", "windows"] {
         // Each worker's Cargo gets 4 build jobs and 4 test threads.
@@ -616,6 +640,42 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
             !workflow(workflow_name).contains("self-hosted"),
             "{workflow_name} must stay on GitHub-hosted runners"
         );
+    }
+}
+
+/// Each Linux gate, and each Linux slice of the full mutation pass, records how busy the PC
+/// was while it mutated, so the next step in its load is chosen from data (#1563): a
+/// sampler starts before the mutation, stops after it, and its summary goes to the log
+/// and the job summary.
+#[test]
+fn the_linux_gates_record_the_machines_load_while_they_mutate() {
+    for (text, mutation) in [
+        (workflow("quality.yml"), "cargo xtask mutate ||"),
+        (
+            workflow("quality-slice.yml"),
+            "cargo xtask mutate --mutate-slice",
+        ),
+    ] {
+        let lines = job(&text, "linux");
+        let at = |wanted: &str| {
+            lines
+                .iter()
+                .position(|line| line.trim_start().starts_with(wanted))
+                .unwrap_or_else(|| panic!("{wanted}: {lines:#?}"))
+        };
+        let start = at("python3 tools/machine-load.py sample \"$RUNNER_TEMP/machine-load\" &");
+        let mutate = at(mutation);
+        let stop = at("kill \"$sampler\"");
+        let summary =
+            at("load=$(python3 tools/machine-load.py summary \"$RUNNER_TEMP/machine-load\")");
+        let printed = at("echo \"$load\"");
+        let recorded = at("echo \"- Linux ");
+        assert!(
+            start < mutate && mutate < stop && stop < summary,
+            "{lines:#?}"
+        );
+        assert!(summary < printed && summary < recorded, "{lines:#?}");
+        assert!(lines[recorded].contains("$load\" >> \"$GITHUB_STEP_SUMMARY\""));
     }
 }
 

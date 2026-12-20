@@ -15,11 +15,12 @@ use climon2_core::{
         ServerMessage, Success,
     },
 };
+use climon2_test_term::give_up;
 use std::{
     fs,
     io::Write,
     num::NonZeroU16,
-    thread,
+    os::unix::net::UnixStream,
     time::{Duration, Instant},
 };
 
@@ -451,7 +452,10 @@ fn an_open_synchronized_update_is_not_released_before_its_deadline() {
 /// before the burst: no tick ends while the test runs. The burst takes
 /// thousands of reads, so it arrives only from a pump that reads again as
 /// soon as output is waiting; one that reads once per tick stops after its
-/// first read, and the probe goes unanswered.
+/// first read. The probe's hello is sent before the burst is released, and
+/// the burst's last chunk waits until the probe is answered, so the daemon
+/// must answer it before the burst ends, with no real time involved
+/// (#1576).
 #[test]
 fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
     let mut session = Session::configured("flood", |command, home| {
@@ -462,10 +466,12 @@ fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
     let start = attached.display.len();
     attached.typed(b"go\n");
     fs::write(home.join("tick-hold"), b"").unwrap();
+    let mut probe = UnixStream::connect(&session.socket).unwrap();
+    give_up::limit_reads(&probe);
+    crate::send_hello(&mut probe);
     fs::write(home.join("flood-released"), b"").unwrap();
-    thread::sleep(Duration::from_millis(300));
-    assert!(!home.join("flood-finished").exists());
-    drop(session.connect());
+    crate::receive_hello(&mut probe);
+    fs::write(home.join("probed"), b"").unwrap();
     attached.ended(&exited(17));
     let output = &attached.display[start..];
     let mut expected = b"go\r\n".to_vec();

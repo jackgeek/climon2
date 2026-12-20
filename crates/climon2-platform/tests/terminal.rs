@@ -1,5 +1,8 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "../../climon2-test-term/src/fixture.rs"]
+mod fixture;
+
 use climon2_platform::terminal;
 use std::{
     fs::File,
@@ -260,12 +263,7 @@ fn a_prompt_reads_a_lost_terminal_as_gone() {
 fn terminal_fixture(mode: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args([
-            "--ignored",
-            "--exact",
-            "owned_terminal_fixture",
-            "--nocapture",
-        ])
+        .args(fixture::fixture_args("owned_terminal_fixture"))
         .env("CLIMON2_TERMINAL_FIXTURE", mode);
     command
 }

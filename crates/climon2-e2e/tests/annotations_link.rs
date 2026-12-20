@@ -15,6 +15,7 @@ use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_test_term::{Terminal, give_up};
 use support::{
     Package,
+    forker::Forker,
     library::install_second_release,
     pair::{RelayHome, hub_monitor, hub_monitor_with, leave, lists, pair, rename},
     remote::*,
@@ -151,6 +152,9 @@ fn str_08_a_remote_sessions_annotations_are_read_and_saved() {
 #[test]
 fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
     let hub = Package::new();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     // Installed before the relay starts, which would otherwise restart
     // into it (#509).
     let mut relay = RelayHome::start_private_after(|package| {
@@ -173,6 +177,7 @@ fn str_10_a_remote_session_whose_daemon_lacks_annotations_is_read_only() {
         &["exec", "--detached", "/bin/bash", "-c", script],
     );
     assert_eq!(output.status.code(), Some(0), "{output:?}");
+    forker.stop();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
     let mut monitor = hub_monitor(&hub);

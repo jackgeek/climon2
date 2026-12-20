@@ -653,7 +653,7 @@ specifies. The macOS library's install name is its build path; nothing links
 against it.
 
 On Linux the library target links the GCC unwinder (`gcc_eh`) statically, from
-the Linux-only `src/library/linux.rs`, because Rust's standard library would
+the Linux-only `src/library.linux.rs`, because Rust's standard library would
 otherwise need the shared `libgcc_s.so.1`; unwinding never leaves the library.
 The `.so` therefore needs only `libc.so.6` and the dynamic loader, exports only
 the bootstrap, and has no soname, RPATH or RUNPATH, as library embedding
@@ -754,9 +754,10 @@ Windows status's full 32 bits, so after `c2 kill` an attached client exits
 with the command's close status, such as `0xC000013A` (#322, #323). The library's
 notification descriptor is a manual-reset event (ADR 0008), its paths cross as
 `CM1_NATIVE_WINDOWS`, and its waker is a loopback UDP socket, all through
-`climon2-platform`'s seams. `tests/library_windows.rs` checks the built
-library's exports and imports and loads it, and altered copies of it, through
-the shared loader: by exact path, never freed, two same-named copies as two
+`climon2-platform`'s seams. The built library's exports, imports and static C
+runtime are checked where the Windows archive is built (`cargo xtask dist`).
+`tests/library_windows.rs` loads it, and altered copies of it, through the
+shared loader: by exact path, never freed, two same-named copies as two
 modules, its dependencies found only beside it or in System32, and each
 failure classified. `climon2-cli`'s `tests/exec_windows.rs` proves `c2 kill`
 end to end and the console preflight, and its `tests/packaged_windows.rs`

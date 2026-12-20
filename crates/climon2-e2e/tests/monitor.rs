@@ -4390,6 +4390,13 @@ fn a_full_input_queue_is_shown_and_only_accepted_input_arrives() {
 /// 0. The operation deadline also bounds every operation before the daemon
 /// stops, Acquire, Ready and Focus among them, so it is long enough for a
 /// loaded host to answer those.
+///
+/// With test hooks no real time passes on either deadline (#1608): the
+/// shutdown's clock stands still short of its deadline, and the test moves
+/// the client's clock on a second at a time, as real time would, until the
+/// monitor ends, so only the operation deadline can end the wait. A
+/// release archive has no such clocks: there the deadlines run in real
+/// time, and the exit comes within them and a few seconds' margin.
 #[test]
 fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
     let package = Package::new();
@@ -4400,16 +4407,31 @@ fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
     );
     let id = kept(&package, &recorder("Keys"), "finish");
     let daemon = package.metadata().daemon_pid as i32;
-    let mut terminal = outer(&package, "c2 monitor");
+    let shutdown = package.isolation.home().join("shutdown-clock");
+    let hooked = (!archive()).then(|| StillClock::stopped(shutdown.clone()));
+    let hook = format!("CLIMON2_MONITOR_SHUTDOWN_CLOCK={}", quote(&shutdown));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     record(&mut terminal, "Keys", COLS);
     let monitor = monitor_process(&package).0;
     stop(daemon);
     let started = Instant::now();
     read_alone(&mut terminal, monitor, b"k\x1dx");
-    terminal.wait_for_bytes(DONE, TIMEOUT).unwrap();
-    let took = started.elapsed();
+    if hooked.is_some() {
+        let mut client = 0;
+        give_up::wait_for("the exit at the operation deadline", || {
+            if contains(&terminal.received(), DONE) {
+                return Some(());
+            }
+            client += 1000;
+            package.client_clock().set(client);
+            None
+        });
+    } else {
+        terminal.wait_for_bytes(DONE, TIMEOUT).unwrap();
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(17), "{took:?}");
+    }
     kill(Pid::from_raw(daemon), Signal::SIGCONT).unwrap();
-    assert!(took < Duration::from_secs(17), "{took:?}");
     // Whether the client sent its Leave before the operation deadline failed
     // it depends on scheduling (release builds usually do): either way the
     // departure is unconfirmed, and the diagnostic says which evidence is
@@ -4961,6 +4983,9 @@ fn a_late_session_ends_collection_at_its_deadline_and_is_selected_once_eligible(
             &mut terminal,
             &empty_monitor(ROWS, WIDE, &["No session selected.", hint, late]),
         );
+        // Held's start began while the clients' clock stood at its origin:
+        // moved past its start deadline, Held's client fails (#1608).
+        package.client_clock().set(10_001);
         if explicit {
             terminal.send("\x1dg").unwrap();
             // Once Held's client has failed the rows keep their order.
@@ -5209,6 +5234,12 @@ const TIMED_OUT: &str = "Taken | the session daemon did not answer in time";
 #[test]
 fn a_failed_acquisition_keeps_the_selection_and_redirects_no_input() {
     let package = Package::new();
+    // Taken's Acquire must time out while every other operation of the
+    // monitor's clients is answered: they share one clock, so moving it
+    // could time out Alpha's too, and nothing shows when the Acquire is
+    // sent to move it just past that one. Its clients keep the system's
+    // clock (#1608).
+    package.run_client_clock();
     without_first_run_toast(&package);
     // Taken's Acquire times out at the default operation deadline.
     limits_config(&package, json!({"deadlines": {"operation_ms": 5000}}));
@@ -9167,7 +9198,13 @@ fn stalled_newer_starts_give_the_oldest_session_its_turn_while_the_monitor_respo
     });
     terminal.send(ESCAPE).unwrap();
     drawer_closed(&terminal);
-    until_served(&ear, 4);
+    // Each start began once the one before it failed, so after the k-th
+    // Open is served, moving the clients' clock a start deadline on fails
+    // that start alone, and the next one begins (#1608).
+    for started in 1..=4 {
+        until_served(&ear, started);
+        package.client_clock().set(1001 * started as u64);
+    }
     assert_eq!(served(&ear), [ids[3], ids[0], ids[2], ids[1]]);
     // Exit once the last start has failed: no connection is left whose
     // departure shutdown could not confirm (#118), so exit is clean.

@@ -84,6 +84,7 @@ fn defaults() -> String {
         shown: Shown::Defaults,
         form: Form::Text,
         held,
+        folder: "/home/you/.c2-run",
     };
     view::render(&request, None).unwrap().text
 }

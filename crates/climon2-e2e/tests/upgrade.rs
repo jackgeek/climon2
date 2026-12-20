@@ -1,4 +1,5 @@
-//! #509 (spec #488): the Pair layer of REV-08. A packaged relay, linked to
+//! #509 (spec #488): the Pair layer of REV-08, and LOSS-02's upgrade
+//! restart (#1626). A packaged relay, linked to
 //! a packaged hub monitor, sees the second-release fixture installed as the
 //! current version and restarts into it in the same terminal, with its
 //! original arguments and on the same port; the hub monitor links again
@@ -13,18 +14,16 @@
 mod support;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
-use climon2_test_term::Terminal;
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use climon2_test_term::{Terminal, give_up};
+use std::fs;
 use support::{
     Package, TIMEOUT,
+    forker::Forker,
     library::{VERSION, install_second_release},
     pair::{
-        RelayHome, command_line, hub_monitor, leave, links_file, lists, pair, pair_piped, rename,
+        RelayHome, hub_monitor, hub_size, leave, links_file, lists, pair, pair_piped, rename, runs,
     },
-    remote::{RELAYED, logged},
+    remote::{self, RELAYED, VIEWED_ELSEWHERE, enter, listed, logged, ordinary, shows, watched},
 };
 
 /// What the relay leaves on the shell's screen as it restarts.
@@ -40,11 +39,7 @@ fn relay_of(version: &str) -> String {
 
 /// Waits until `done` holds, saying `what` if it never does.
 fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(50));
-    }
+    give_up::wait_for(what, || done().then_some(()));
 }
 
 /// A relay of the release under test, paired with `hub` as `yak`, with
@@ -65,7 +60,7 @@ fn linked_relay(hub: &Package) -> (RelayHome, Terminal) {
 /// its status bar starts with `state`.
 fn restarted(relay: &mut RelayHome, pid: i32, state: &str) {
     wait_until("the relay restarts into the new version", || {
-        command_line(pid).ends_with(&relay_of(SECOND))
+        runs(pid, &relay_of(SECOND))
     });
     assert_eq!(relay.pid(), pid, "the same process, in the same terminal");
     relay.wait_for_screen(|screen| {
@@ -95,8 +90,12 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
     let pid = relay.pid();
     let paired = links_file(&hub, "relays.json").unwrap();
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     restarted(&mut relay, pid, RELINKED);
+    forker.stop();
     lists(&mut monitor, &[&["yak", RELAYED]]);
     // The pairing is kept: only when it last linked moves on (#512).
     let linked = |file: &serde_json::Value| file["relays"][0]["last_linked_at"].as_u64().unwrap();
@@ -147,8 +146,12 @@ fn rev_08_the_relay_restarts_into_the_new_version_and_relinks_without_a_pin() {
 fn issue1256_an_upgrade_restart_starts_from_the_users_descriptor_limit() {
     let mut relay = RelayHome::start_private_limited(256);
     let pid = relay.pid();
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     restarted(&mut relay, pid, " Listening");
+    forker.stop();
 
     let log = logged(&relay.package, "relay-");
     let raised = "descriptor limit needed=511 from=256 to=511";
@@ -158,6 +161,76 @@ fn issue1256_an_upgrade_restart_starts_from_the_users_descriptor_limit() {
     relay.press_stop();
     assert_eq!(relay.exited().0, 0);
     relay.finish();
+}
+
+/// Chooses the session titled `title` in the hub monitor's large drawer,
+/// closing an open drawer first, and waits until the drawer has closed and
+/// the top row names it.
+fn chosen(terminal: &mut Terminal, title: &str) {
+    let open = |screen: &str| support::drawer::large(screen).is_some();
+    if open(&terminal.screen()) {
+        terminal.send("\x1b\x1b[I").unwrap();
+        support::drawer::wait_closed(terminal);
+    }
+    enter(terminal, title);
+    give_up::wait_for(&format!("{title} chosen"), || {
+        let screen = terminal.screen();
+        let top = screen.lines().next().unwrap_or_default();
+        (support::names(top, title) && !open(&screen)).then_some(())
+    });
+}
+
+/// LOSS-02 and AUTH-04 at the Pair layer, the upgrade restart (L1-3, #1626):
+/// the relay restarting into a new version leaves every session it holds
+/// for the hub monitor. No session ends: control passes back to the local
+/// attachment, and the ordinary session the hub monitor alone had open runs
+/// on. The hub monitor hears why the link ended, links again without a PIN
+/// and lists every session as before.
+#[test]
+fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
+    let hub = Package::new();
+    let (mut relay, mut monitor) = linked_relay(&hub);
+    let pid = relay.pid();
+    let alpha = watched(&relay.package, "Alpha");
+    let gamma = ordinary(&relay.package, "Gamma");
+    let mut attach = relay.package.command("c2");
+    attach.args(["attach", &alpha]);
+    let mut attach = Terminal::spawn(attach, 24, 80).unwrap();
+    shows(&mut attach, "SIZE 24 80");
+    let all: [&[&str]; 3] = [&["yak", "Alpha"], &["yak", "Gamma"], &["yak", RELAYED]];
+    lists(&mut monitor, &all);
+    for title in ["Alpha", "Gamma"] {
+        chosen(&mut monitor, title);
+        shows(&mut monitor, &hub_size());
+    }
+    shows(&mut attach, VIEWED_ELSEWHERE);
+
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
+    install_second_release(&relay.package);
+    restarted(&mut relay, pid, RELINKED);
+    forker.stop();
+    shows(&mut attach, "SIZE 24 80");
+    let hub_log = logged(&hub, "monitor-");
+    assert!(
+        hub_log.contains("why=\"relay restarting for an upgrade\""),
+        "{hub_log}"
+    );
+    lists(&mut monitor, &all);
+    let listed = listed(&relay.package);
+    assert!(
+        listed.contains(&alpha) && listed.contains(&gamma),
+        "{listed:?}"
+    );
+
+    leave(monitor);
+    remote::finish(&relay.package);
+    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    relay.press_stop();
+    assert_eq!(relay.exited().0, 0);
+    relay.finish();
+    hub.assert_clean();
 }
 
 /// REV-08 (X17, RT9): with an invitation live the relay waits, still
@@ -171,11 +244,13 @@ fn rev_08_a_live_invitation_holds_the_restart_until_it_ends() {
     let pid = relay.pid();
     let pin = relay.mint();
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     relay.wait_for(&format!(
         " Restarting into climon2 {SECOND} once the invitation ends"
     ));
-    thread::sleep(Duration::from_secs(1));
     assert!(relay.command_line().ends_with(&relay_of(VERSION)));
     assert!(relay.screen().contains(" Linked with "));
     lists(&mut monitor, &[&["yak", RELAYED]]);
@@ -187,6 +262,7 @@ fn rev_08_a_live_invitation_holds_the_restart_until_it_ends() {
         assert_ne!(refused.status.code(), Some(0), "{refused:?}");
     }
     restarted(&mut relay, pid, RELINKED);
+    forker.stop();
     lists(&mut monitor, &[&["yak", RELAYED]]);
 
     leave(monitor);
@@ -213,8 +289,12 @@ fn rev_08_a_hold_survives_the_restart() {
         logged(&hub, "monitor-").contains("why=\"cut\"")
     });
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     restarted(&mut relay, pid, " On hold");
+    forker.stop();
     relay.wait_for(HELD);
     let remembered = links_file(&relay.package, "hub-monitors.json").unwrap();
     assert_eq!(remembered["hold"], true);
@@ -259,8 +339,12 @@ fn rev_08_a_new_version_that_fails_to_start_shows_its_error_and_nothing_falls_ba
     let config = relay.package.isolation.climon2_home().join("config.toml");
     fs::write(&config, "relay = []").unwrap();
 
+    // Until the release has run, a write of its executables in this
+    // process fails fast (#1594).
+    let mut forker = Forker::start();
     install_second_release(&relay.package);
     let (status, screen) = relay.exited();
+    forker.stop();
     assert_eq!(status, 125, "{screen}");
     assert!(screen.contains(&restarting_line()), "{screen}");
     assert!(

@@ -42,11 +42,21 @@ branch it compares the whole branch with its last common commit with
   outside `docs/for-humans/protocol/` need no private runner. Moving code
   into an ignored folder still counts at its old path.
 - Other changes need Linux coverage, even a test edit with no mutants.
-  Windows and macOS run only when their registered files change. The
-  selector and `xtask` read the same list, `xtask/src/native-sources.txt`.
-  Editing that list alongside crate source selects both machines because
+- Windows and macOS run only when a platform file of their own system
+  changes. A **platform file** is a source file compiled for some operating
+  systems only. It is one whose name carries a suffix: `.macos.rs` for the
+  MacBook and `.windows.rs` for the Windows machine. A file still listed for
+  that system in `xtask/src/native-sources.txt` counts too. A `.unix.rs`
+  file is mutated by the Linux gate only.
+- Editing that list alongside crate source selects both machines, because
   the branch and `main` can disagree on which files are native. Moving the
   list alone needs no native runner.
+
+`tools/affected.py` holds this rule. It also holds the rule for when a
+change **affects** macOS or Windows, which decides the hosted Windows jobs
+below and in [Windows quality](windows/quality.md#the-switch). Both rules are
+written there once. The selector, `merge-ready` and the hosted jobs read
+them from there.
 
 If the merge base is more than 100 first-parent commits behind `main`, an
 automatic branch gate stops before reserving hardware. Update the branch
@@ -120,6 +130,54 @@ taken before coverage, so mutants on lines no test runs are not tried.
 `cargo xtask check --print-mutation-plan` prints the same choice locally,
 with a [`CLIMON2_MUTATION_BASE`](development.md#the-quality-gate) set.
 
+**Which tests judge a mutant.** `xtask` chooses a mutant's test runs by its
+file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
+
+- A mutant of a [platform file](../../GLOSSARY.md), one named with a
+  `.unix.rs`, `.linux.rs`, `.macos.rs` or `.windows.rs` suffix, runs the
+  `climon2-platform` package's tests and nothing else, on every system: no
+  earlier stage and no other run of the suite.
+- A mutant of a launcher or installer file listed in
+  `xtask/src/native-sources.txt`, on macOS or Windows, runs that package's own
+  tests and that system's [smoke test](../../GLOSSARY.md). This starts at each
+  system's switch, when its smoke test exists. Until then the file keeps the
+  suite.
+- A mutant of any other file runs the suite, as before: the whole workspace on
+  Linux and macOS, and the runs listed as `WINDOWS_SUITE` on Windows.
+
+While platform code moves into platform files, a file still listed in
+`xtask/src/native-sources.txt` without a suffix keeps the suite. The gate
+passes the chosen runs to `tools/test-mutation.py` in
+`CLIMON2_MUTATION_RUNS`. The rule lives in `xtask/src/mutant_runs.rs`.
+
+**Whose platform file it is.** Each runner scores and mutates its own
+platform files, known by the suffix: Linux the `.unix.rs` and `.linux.rs`
+files, macOS the `.macos.rs` files, Windows the `.windows.rs` files. macOS
+compiles the `.unix.rs` files and runs their tests, but leaves their score
+and their mutants to Linux
+([#1613](https://github.com/jackgeek/climon2/issues/1613)). A file still listed
+in `xtask/src/native-sources.txt` belongs to the system its line names.
+
+**An uncovered mutant of a platform file fails the gate.** A mutant is
+**uncovered** when it sits on a line that no test reaches in the gate's
+coverage run, so the mutator does not try it. In a platform file such a
+mutant fails the gate, as a survivor does, and the gate names each one as
+`UNCOVERED <file>:<line> <change>`. The gate still runs the other mutants
+first, so their survivors are reported in the same run. There is no list of
+allowed exceptions: a line no test can reach, such as the failure branch of a
+system call, is rewritten or given a way to be tested. In any other file,
+neutral, launcher or installer, an uncovered mutant is skipped as before. The
+[rolling full mutation pass](#the-rolling-full-mutation-pass) lists them all.
+
+**The worklist.** `cargo xtask uncovered-platform-mutants` measures coverage
+of `cargo test -p climon2-platform` alone, the suite each system will use
+after its switch. It then prints every mutant of this system's own platform
+files, registry-listed ones included, that no test of that package reaches.
+The launcher's and the installer's files are left out, because they keep
+their own package's tests. The command fails on nothing it finds; it is a
+list of unit tests to write. Its coverage run replaces the gate's report in
+`target/coverage/rust/lcov.info`.
+
 **One run, so one baseline.** A gate starts the mutator once for every file.
 Each run first passes the whole unchanged workspace once (the baseline), which
 takes minutes, so one run per file would repeat it. But the mutator takes only
@@ -180,9 +238,9 @@ whatever the repository variables say. Its Windows jobs depend on its head:
 - From a Stack W branch it runs every Windows job: the neutral job's Windows
   leg, and the Windows Scope, Test, Dist and Archive jobs, with the scope
   forced to test.
-- From any other branch it runs the same Windows jobs only when it changes
-  Windows-only code, as `cargo xtask windows-changed` decides against the
-  pull request's base, so that a Windows-only edit never merges untested.
+- From any other branch it runs the same Windows jobs only when its change
+  affects Windows, as `tools/affected.py` decides against the pull request's
+  base, so that a Windows edit never merges untested.
   Otherwise it runs Linux only.
 
 The Windows Quality job never runs on these pull requests: the manual runs
@@ -503,7 +561,7 @@ sudo pacman -S --needed base-devel git rustup python clang shellcheck vim less
 ```
 
 `/bin/bash` must be GNU bash 5, which it is on Arch. The workflow runs the
-Linux gate with two mutation workers (`CLIMON2_MUTATION_WORKERS`); see
+Linux gate with eight mutation workers (`CLIMON2_MUTATION_WORKERS`); see
 [Sharing the PC](#sharing-the-pc) and
 [Test programs at once](#test-programs-at-once).
 
@@ -621,7 +679,10 @@ of the suite, which keeps it inside the mutator's own timeout. On Windows each
 entry of the suite also gets 10 times its own run, and at least a minute, so a
 mutant that makes one crate's tests hang ends after that entry's time, not
 after the whole suite's. A mutant that outlives a timeout counts as killed, as
-one that fails a test does.
+one that fails a test does. Where each test program has a timeout of its own
+(see [Test programs at once](#test-programs-at-once)), an earlier stage or a
+Windows entry has none: the programs' timeouts bound it, and only the whole
+run's timeout is left over them.
 
 The mutator runs several mutants at once, each in a **worker**: a folder that
 stands in for the checkout, with a copy of the one file being mutated. It
@@ -670,10 +731,13 @@ inside the VM. One run's two gates never overlap, because the
 [Windows gate waits](#what-runs-where). Two different branches' gates still
 can: while one branch's Windows gate runs, the Linux runner is free to take
 the next branch's Linux gate. So the workflow limits their mutation workers,
-set in `quality.yml`: two on Linux, eight on Windows. Linux had four until
-2026-12-02, when its workers began to run several test programs at once (see
-[Test programs at once](#test-programs-at-once)); what follows is how the
-counts were first found, with both gates running at once.
+set in `quality.yml`: eight on Linux, eight on Windows. The PC has 32 CPUs and
+the VM has 16 of them, so the Linux gate aims to keep the other 16 busy (owner
+decision, 2026-12-19). Linux had four workers until 2026-12-02, when its
+workers began to run several test programs at once, and two until
+2026-12-19 (see [Test programs at once](#test-programs-at-once) and
+[Raising the Linux gate's load](#raising-the-linux-gates-load)); what follows
+is how the counts were first found, with both gates running at once.
 
 How many is a trade-off. With 6 workers each, with 2 build jobs and 2 test
 threads per worker, end-to-end tests missed their deadlines on both gates.
@@ -752,8 +816,8 @@ for each program, and uses that instead.
 
 | Variable | Usual value | What it sets |
 | --- | --- | --- |
-| `CLIMON2_GATE_TEST_JOBS` | 8 on Linux; elsewhere a quarter of the CPUs | Test programs at once in the gate's own runs: its tests and its coverage run |
-| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 24 on Linux, shared among the workers: 12 each for 2 workers, 3 each for 8; elsewhere three quarters of the CPUs, shared the same way | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
+| `CLIMON2_GATE_TEST_JOBS` | 16 on Linux; elsewhere a quarter of the CPUs | Test programs at once in the gate's own runs: its tests and its coverage run |
+| `CLIMON2_MUTATION_WORKER_TEST_JOBS` | 8 on Linux, for each worker however many there are; elsewhere three quarters of the CPUs, shared among the workers: 3 each for 4 workers on 16 CPUs | Test programs at once in each mutation worker, in each suite of a load round, and in the run that measures the stage timeouts, so that those fit the workers |
 
 Setting either to `0` gives that part of the gate back to `cargo test`.
 `cargo xtask test` alone still uses `cargo test`.
@@ -775,15 +839,16 @@ depends on `climon2-platform` or `climon2-install`, so it would have saved
 about 5% of the coverage run, and on Windows the CLI's tests start the daemon
 and relay programs without depending on their crates, so it was unsafe.
 
-The workers share 24 because more fails tests. With 32, the hub monitor in an
+From 2026-12-02 to 2026-12-19 the Linux workers shared 24 programs, two
+workers of 12, because more failed tests. With 32, the hub monitor in an
 end-to-end test could not confirm its clients' shutdown inside its ten-second
 deadline and exited 125. With 64, the PC's load average passed 250 and every
-suite of a load round failed on tests that ran out of time. Fewer workers with more programs
-each make the gate's unloaded runs of the suite faster, since those runs use
-a worker's number. So the Linux gate has two workers, in `quality.yml` and
-when `CLIMON2_MUTATION_WORKERS` is unset (owner decision, 2026-12-02): the
-same gate of 10 mutants took 41 minutes with eight workers and under 20 with
-two.
+suite of a load round failed on tests that ran out of time. Eight workers of
+3 programs each were slower than two of 12: the same gate of 10 mutants took
+41 minutes, not under 20, since the gate's unloaded runs of the suite use a
+worker's number. Since then the tests have moved onto clocks they control,
+and the Linux gate now runs eight workers of 8 programs each (see
+[Raising the Linux gate's load](#raising-the-linux-gates-load)).
 
 A mutant's run stops at its first failing test program and ends the others,
 so a killed mutant costs no more than that program.
@@ -794,9 +859,36 @@ its longest run, and at least ten seconds. A mutant that makes one program
 hang is then killed at that program's timeout. Without it the mutant waited
 out its stage's, which is 10 times the run of every program in the stage: 36
 seconds for the library tests and 288 for the monitor's integration tests, in
-a gate where 15 of 113 mutants hung. The load rounds run their suites under
-the same program timeouts, so a program that load alone would push past its
-timeout fails the measurement before any mutant runs.
+a gate where 15 of 113 mutants hung.
+
+Those timeouts are measured on a quiet machine, and a busy one stretches a
+test program's run: at eight workers of 8 programs, a few programs took
+more than 10 times their quiet run with nothing wrong with them
+([#1568](https://github.com/jackgeek/climon2/issues/1568)). So a program
+that outlives its timeout is not yet failed. Its **twin**, the same test
+program from the gate's unchanged build, runs then, beside the workers'
+other work, so it sees the same load. The program now has 10 times the
+twin's run, or its own timeout if that is longer, and fails only if it
+outlives that too. Only a program much slower than its unchanged self is
+killed, never one the load alone slowed. A mutant that hangs costs more
+this way on a busy machine: it is killed at 10 times its twin's run there,
+not at 10 times a quiet run. The log says what the twin showed:
+
+```text
+`climon2-e2e tests/pair.rs` outlived its 16.8s program timeout, so its unmutated twin ran under the same load: it took 22.7s, which gives it 227.0s
+```
+
+If the twin fails, the program has the 20-minute limit of a hung program,
+and the twin's output follows that line. A twin runs with a temporary
+directory of its own, so it shares no file with the program. A program whose
+twin is not built, which only happens in a worker with no warm build, keeps
+its timeout as it is.
+
+The load rounds run their suites the same way, with the same program
+timeouts and twins from the warm build. A round fails when a suite fails or
+when a twin fails, which is an unchanged test failing under load, and it
+names the programs it held past their timeouts: load came that close to
+killing a mutant.
 
 ### A second for a crate's unit tests
 
@@ -814,6 +906,91 @@ program over the second, with its slowest tests, as a line that starts
 programs are over: the relay's (2.4 s, one test) and the monitor's (1.4 s,
 its supervisor's shutdown tests, 1.1 s each). Pace a slow unit test by an
 event, or move its wait onto a clock the test moves.
+
+## Raising the Linux gate's load
+
+With two workers the Linux gate kept about 6 of the PC's 32 CPUs busy, and
+a big gate, such as a bundle of several pull requests, waited on an idle
+machine for hours. Its counts were set when many tests waited on real time
+and failed under load. Those tests now wait on clocks they control, so on
+2026-12-19 the owner decided to raise the gate's load step by step until it
+fully uses 16 cores; the Windows VM has the other 16. A test that fails
+under the higher load is a finding: it gets its own flaky-test issue and is
+fixed, and the load is not lowered for it
+([#1563](https://github.com/jackgeek/climon2/issues/1563)).
+
+The first step was measured on the PC on 2026-12-19. Each candidate ran
+`cargo xtask mutate` on the same 660 mutants for 30 minutes from the
+mutator's start. Each was held to CPUs 0-15 with `taskset`, and ran in a
+systemd scope limited to 40 GB, whose control group (cgroup) counts the CPU
+time and memory of every process the run started. A bundle gate ran on the
+runner throughout, on any CPU, so the busy share of CPUs 0-15 includes some
+of its work; the CPUs the candidate itself used come from its control group,
+recorded from the fourth run on.
+
+| Workers | Programs each | Mutants run in 30 min | CPUs the gate used | CPUs 0-15 busy | Memory |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 12 | 66 | not recorded | 6.2 of 16 | 10 GB |
+| 4 | 12 | 105 | not recorded | 11.9 of 16 | 15 GB |
+| 6 | 8 | 136 | not recorded | 9.5 of 16 | 21 GB |
+| 8 | 8 | 156 | 8.9 | 9.3 of 16 | 27 GB |
+| 12 | 6 | 159 | 10.1 | 11.0 of 16 | 22 GB, 4.9 GB of it not cache |
+| 8 | 12 | 153 | 9.2 | 10.6 of 16 | 25 GB, 6.3 GB of it not cache |
+
+Memory is the control group's peak, which counts the files the workers'
+builds wrote that Linux still caches in memory and can drop when it needs
+the room. The memory the gate's processes and its test folders in
+`/tmp` held never passed 6.3 GB.
+
+Eight workers of 8 programs ran 2.4 times as many mutants as the two of 12.
+More workers, or more programs each, ran no more: the mutator makes its
+workers afresh for each mutated file, and a file with fewer mutants than
+workers leaves the rest idle. So the gate does not yet keep 16 CPUs busy;
+it used about 9 of them. The gate's own runs of the suite, such as its
+coverage run, went from 8 programs at once to 16.
+
+A **load round** rehearses the workers' load on the unchanged workspace:
+`tools/check-mutation-load.py` runs as many suites at once as there are
+workers, each under the stage and program timeouts measured unloaded, and
+fails if any suite fails. Three rounds at eight workers of 8 programs, on
+the same 16 CPUs while the runner's own gate ran, failed 7 of 8 suites in
+the first round. Every failure was one of the gate's own timeouts, not a
+test's assertion: three test programs that are slow under load outlived
+their program timeouts, and a small stage outlived its 3.5 s timeout while
+Cargo waited for its package cache lock. The runner's gate has no load
+round, so there such a timeout counts a mutant as killed. An earlier run on
+an older `main` also failed the daemon's no-progress hook test, which
+[#1447](https://github.com/jackgeek/climon2/issues/1447) has since fixed.
+
+[#1568](https://github.com/jackgeek/climon2/issues/1568) made the timeouts
+hold at this load. A program past its timeout is held to 10 times its
+twin's run (see [Test programs at once](#test-programs-at-once)), and where
+the programs have timeouts the stages have none, so Cargo's lock waits no
+longer count. In the load rounds that followed, on the same 16 CPUs while
+the runner's gate ran, no suite was killed at a timeout. Each round held
+about 22 programs past their timeouts, among them the three that had
+failed, and several twins themselves took longer than the timeout measured
+on a quiet machine: `climon2-e2e tests/pair.rs`, with a 16.8 s timeout, took
+22.7 s unchanged. What failed were tests' own assertions under load, each
+now an issue of its own:
+[#1573](https://github.com/jackgeek/climon2/issues/1573),
+[#1574](https://github.com/jackgeek/climon2/issues/1574),
+[#1575](https://github.com/jackgeek/climon2/issues/1575),
+[#1576](https://github.com/jackgeek/climon2/issues/1576) and
+[#1577](https://github.com/jackgeek/climon2/issues/1577). Local gates, such
+as `cargo xtask check` on the PC, now have eight workers on Linux too.
+
+The next step should come from the gates' own records. Each Linux gate, and
+each Linux slice of the full mutation pass, samples the PC every 30 seconds
+while it mutates, with `tools/machine-load.py`, and ends its step with a
+line such as:
+
+```text
+Machine load: 120 samples over 60 min. Load average 20.1 mean, 59.6 peak. CPUs busy 33% mean (10.6 of 32), 45% peak (14.4). Memory in use 30.2 GiB peak of 60.6 GiB.
+```
+
+The same line goes to the job's summary. It counts the whole PC: the VM's
+work and agents' builds too.
 
 ## The Mac's test threads
 

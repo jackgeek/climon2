@@ -230,8 +230,9 @@ fn sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen() {
 /// #1253: SIGTERM takes nothing from an attached client. It comes after the
 /// command's exit and before the daemon read the command's last output. The
 /// client has not confirmed Ready: it still receives that output, once, then
-/// the Command final. The session goes on, attached, until its Ready, and
-/// only then ends, with no hang-up. Linux only: Linux keeps a closed
+/// the Command final. The session goes on, attached, until its Ready, here
+/// to just before the restoration deadline on the daemon's clock, and only
+/// then ends, with no hang-up. Linux only: Linux keeps a closed
 /// terminal's unread output readable, while the macOS kernel discards it
 /// when the command's last close of its terminal finds no reader within
 /// 0.6 s, so on macOS no output is left to read after the exit of a command
@@ -248,7 +249,7 @@ fn sigterm_after_the_exit_leaves_an_attached_client_the_last_output() {
     release_at(&session, 1);
     assert_eq!(attached.next_after_display(), command_final(&exited(43)));
     assert_eq!(crate::count(&attached.display, b"early-final"), 1);
-    advance(&session, 60_000);
+    advance(&session, 29_999);
     assert_eq!(
         crate::advertised_state(&session),
         (Lifecycle::Attached, 1, true)

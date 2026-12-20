@@ -39,6 +39,9 @@ README and `<version>/{climon2-cli,climon2-daemon,climon2-client,climon2-monitor
 plus the client library, `libclimon2_client.dylib` on macOS or
 `libclimon2_client.so` on Linux.
 There are no test fixtures or Cargo dependencies inside the archive.
+The build lists the finished archive and fails unless it holds exactly these
+files, in one folder named `climon2-<version>-macos-universal` or
+`climon2-<version>-linux-x86_64-gnu`.
 
 ## Installation
 
