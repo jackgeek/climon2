@@ -867,7 +867,7 @@ fn shows(terminal: &mut Terminal, expected: &str) {
 }
 
 fn owns_host(terminal: &mut Terminal) {
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     assert_eq!(
         terminal.modes(),
         Modes {

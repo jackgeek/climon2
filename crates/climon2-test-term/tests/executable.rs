@@ -9,7 +9,6 @@ use std::{
     os::{fd::AsRawFd, unix::ffi::OsStrExt},
     process::Command,
     thread,
-    time::{Duration, Instant},
 };
 
 /// Linux refuses to execute a file that any process holds open for writing (ETXTBSY), and
@@ -30,11 +29,7 @@ fn a_fork_while_the_copy_is_written_leaves_the_copy_executable() {
     // writing until the copier reads end of file, which needs this writer closed.
     let mut writer = OpenOptions::new().write(true).open(&source).unwrap();
     writer.write_all(b"#!/bin/sh\nexit 7\n").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !copy.exists() {
-        assert!(Instant::now() < deadline, "the copy was never created");
-        thread::sleep(Duration::from_millis(1));
-    }
+    climon2_test_term::give_up::wait_for("the copy created", || copy.exists().then_some(()));
     let holder = Holder::fork(writer.as_raw_fd());
     drop(writer);
     copier.join().unwrap();

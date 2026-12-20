@@ -1552,7 +1552,7 @@ fn input_consumed_by_another_reader_after_poll_is_not_a_hang_up() {
     peer.begin();
     pty.wait_raw();
     let terminal = fs::read_link(format!("/proc/self/fd/{}", pty.slave.as_raw_fd())).unwrap();
-    let tracer = climon2_test_term::ptrace::Tracer::seize(pty.child.id(), Duration::from_secs(5));
+    let tracer = climon2_test_term::ptrace::Tracer::seize(pty.child.id());
     pty.master.write_all(b"taken").unwrap();
     // Stop at the client's terminal read: read(<terminal>, _, 32768).
     loop {

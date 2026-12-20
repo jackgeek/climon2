@@ -8,6 +8,7 @@ use super::{
     sampler::{Sampler, Watched},
     until,
 };
+use crate::harness::within::Within;
 use crate::{
     evaluate::Probe,
     matrix::{Case, Scenario},

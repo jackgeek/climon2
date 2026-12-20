@@ -63,7 +63,7 @@ fn installer_built_bash_smoke_lists_one_session_and_preserves_exit_seven() {
     command.env("PS1", "OUTER> ");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     terminal.wait_for_text("OUTER> ").unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal
         .send(format!(
             "PS1='INNER> ' c2 exec {} --noprofile --norc -i; status=$?; printf '\\nOUTER-STATUS=%s\\n' \"$status\"; exit \"$status\"\n",
@@ -112,7 +112,7 @@ fn launch_bash(package: &Package, bash: &Path) -> Terminal {
     command.env("PS1", "PACKAGED> ");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     terminal.wait_for_text("PACKAGED> ").unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal
 }
 

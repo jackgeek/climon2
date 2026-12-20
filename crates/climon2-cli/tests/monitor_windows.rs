@@ -54,8 +54,6 @@ use windows_sys::Win32::{
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
 
@@ -380,14 +378,14 @@ fn opens_lists_switches_and_types_only_into_the_selected_session(model: HostMode
 
 #[test]
 fn opens_lists_switches_and_types_only_into_the_selected_session_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         opens_lists_switches_and_types_only_into_the_selected_session(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn opens_lists_switches_and_types_only_into_the_selected_session_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         opens_lists_switches_and_types_only_into_the_selected_session(HostModel::VsCode);
     }
 }
@@ -436,7 +434,7 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
 
 #[test]
 fn a_host_that_stops_reading_recovers_once_it_reads_again_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         a_host_that_stops_reading_recovers_once_it_reads_again(HostModel::WindowsTerminal);
     }
 }
@@ -473,14 +471,14 @@ fn resizing_redraws_the_monitor_and_resizes_the_selected_session(model: HostMode
 
 #[test]
 fn resizing_redraws_the_monitor_and_resizes_the_selected_session_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         resizing_redraws_the_monitor_and_resizes_the_selected_session(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn resizing_redraws_the_monitor_and_resizes_the_selected_session_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         resizing_redraws_the_monitor_and_resizes_the_selected_session(HostModel::VsCode);
     }
 }
@@ -543,14 +541,14 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
 
 #[test]
 fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(HostModel::VsCode);
     }
 }
@@ -598,7 +596,7 @@ fn closing_the_console_ends_the_monitor_and_leaves_sessions_running(model: HostM
 
 #[test]
 fn closing_the_console_ends_the_monitor_and_leaves_sessions_running_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         closing_the_console_ends_the_monitor_and_leaves_sessions_running(
             HostModel::WindowsTerminal,
         );
@@ -607,7 +605,7 @@ fn closing_the_console_ends_the_monitor_and_leaves_sessions_running_under_window
 
 #[test]
 fn closing_the_console_ends_the_monitor_and_leaves_sessions_running_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         closing_the_console_ends_the_monitor_and_leaves_sessions_running(HostModel::VsCode);
     }
 }
@@ -741,7 +739,7 @@ fn top_row_contains(terminal: &mut Terminal, home: &Home, text: &str) {
 /// did not show for this row, which is still open (see the pull request).
 #[test]
 fn a_stalled_library_load_says_loading_slowly_and_never_holds_up_the_monitor() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some((package, home, pwsh)) = setup() else {

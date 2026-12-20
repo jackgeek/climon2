@@ -71,7 +71,7 @@ process abruptly.
 | --- | --- | --- |
 | Creation flags | `0x08` | `0` |
 | Key input | win32-input-mode: the model honours ConPTY's `CSI ? 9001 h` and sends keys in that encoding | plain VT sequences |
-| Close | closes the pseudoconsole | waits 250 ms, closes the pseudoconsole, then ends the shell with `TerminateProcess(shell, 1)` |
+| Close | closes the pseudoconsole | closes the pseudoconsole, then ends the shell with `TerminateProcess(shell, 1)` |
 | Job around the shell | none | none |
 
 Both models load the same pinned ConPTY package that climon2 ships: one

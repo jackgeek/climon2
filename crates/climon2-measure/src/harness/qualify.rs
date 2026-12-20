@@ -3,6 +3,7 @@
 
 use super::{Bench, Fleet, SETUP, connected, monitor::exit};
 use super::{candidate::User, host, sampler::Baseline};
+use crate::harness::within::Within;
 use crate::{evaluate::Requirement, matrix::Case, report::Qualification, sample};
 use climon2_platform::library::Loader;
 use std::{

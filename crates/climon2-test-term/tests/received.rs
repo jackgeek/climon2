@@ -3,9 +3,23 @@
 //! measurement harness's probes, #121), and a terminal that keeps only its
 //! configured number of recent bytes.
 
-use climon2_test_term::{Options, Terminal};
+use climon2_test_term::{Options, Terminal, Timer};
 use portable_pty::CommandBuilder;
-use std::time::Duration;
+use std::sync::{Condvar, MutexGuard};
+
+/// A timer whose time is up at its first look: the wait checks the bytes
+/// it has once.
+struct Expired;
+
+impl Timer for Expired {
+    fn expired(&mut self) -> bool {
+        true
+    }
+
+    fn pause<'a, T>(&mut self, _: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+        guard
+    }
+}
 
 /// A shell that prints MARK-ONE, then both marks once a line is typed.
 fn printer(options: Options) -> Terminal {
@@ -27,7 +41,7 @@ fn a_wait_since_a_mark_sees_only_later_bytes() {
     let mark = terminal.received_total();
     assert!(
         terminal
-            .wait_for_bytes_since_within(mark, b"MARK-ONE", Duration::from_millis(200))
+            .wait_for_bytes_since_timed(&mut Expired, mark, b"MARK-ONE")
             .is_err()
     );
     terminal.wait_for_bytes_since(0, b"MARK-ONE").unwrap();

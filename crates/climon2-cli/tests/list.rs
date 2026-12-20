@@ -877,7 +877,7 @@ fn list_args_that_exactly_fit_are_whole_and_one_cell_less_is_truncated() {
 /// metadata.
 #[test]
 fn every_probe_diagnostic_is_logged_once_with_its_errno() {
-    use climon2_test_term::{Isolation, bin_path, exit_within, hello_peer, process_command};
+    use climon2_test_term::{Isolation, bin_path, exited, hello_peer, process_command};
     use std::os::unix::fs::PermissionsExt;
     let isolation = Isolation::new();
     let home = runtime::canonical_home(&isolation.climon2_home()).unwrap();
@@ -933,7 +933,7 @@ fn every_probe_diagnostic_is_logged_once_with_its_errno() {
     if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
         command.env("LLVM_PROFILE_FILE", profile);
     }
-    let status = exit_within(command.spawn().unwrap(), std::time::Duration::from_secs(30));
+    let status = exited(command.spawn().unwrap());
     fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
 
     assert!(status.is_some_and(|status| status.success()), "{status:?}");

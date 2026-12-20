@@ -5,6 +5,7 @@
 //! packaged suites find it (`climon2_test_term::drawer`).
 
 use super::{PREFIX, PROBE, Probes, SETUP, host};
+use crate::harness::within::Within;
 use crate::{evaluate::Probe, gaps};
 use climon2_test_term::{
     Mouse, MouseButton, Terminal,

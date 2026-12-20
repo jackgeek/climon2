@@ -13,6 +13,10 @@ use std::{
 /// How long a wait lasts before its test is given up as hung.
 const LIMIT: Duration = Duration::from_secs(300);
 
+/// How long a wait for a whole run elsewhere lasts, such as a test run
+/// again outside every job: that run's own waits give up first.
+const RUN_LIMIT: Duration = Duration::from_secs(15 * 60);
+
 /// The pause between two polls.
 const PAUSE: Duration = Duration::from_millis(10);
 
@@ -82,12 +86,45 @@ pub fn wait_for<T>(what: &str, poll: impl FnMut() -> Option<T>) -> T {
     waiting(what, poll, || started.elapsed())
 }
 
+/// What `poll` finds, as [`wait_for`] gives it, for an action that can be
+/// lost with no sign of it, such as keys typed while a client restores,
+/// and that is harmless to repeat. `poll` is told to act again on its first
+/// call and after every [`RETRY_POLLS`] empty ones: about a second at rest,
+/// later on a loaded machine, which never fails the wait.
+pub fn retrying<T>(what: &str, mut poll: impl FnMut(bool) -> Option<T>) -> T {
+    let mut polls = 0_u32;
+    wait_for(what, || {
+        let again = polls.is_multiple_of(RETRY_POLLS);
+        polls = polls.wrapping_add(1);
+        poll(again)
+    })
+}
+
+/// How many empty polls [`retrying`] waits before it acts again.
+const RETRY_POLLS: u32 = 100;
+
 /// What `poll` finds, polled until it finds something, or `None` once five
 /// minutes passed: for a wait that reports a hung test as an error of its
 /// own, showing what it waited on, as a terminal's wait shows its screen.
 pub fn poll_for<T>(poll: impl FnMut() -> Option<T>) -> Option<T> {
     let started = Instant::now();
     polling(poll, || started.elapsed())
+}
+
+/// [`poll_for`] for a whole run elsewhere, such as a test run again outside
+/// every job: `None` once fifteen minutes passed, so that the run's own
+/// waits, each given up after five, end it first.
+pub fn poll_for_run<T>(mut poll: impl FnMut() -> Option<T>) -> Option<T> {
+    let started = Instant::now();
+    loop {
+        if let Some(found) = poll() {
+            return Some(found);
+        }
+        if started.elapsed() >= RUN_LIMIT {
+            return None;
+        }
+        thread::sleep(PAUSE);
+    }
 }
 
 /// [`poll_for`], with the pause between polls cut short once `file` is
@@ -132,6 +169,39 @@ pub fn received<T>(what: &str, from: &std::sync::mpsc::Receiver<T>) -> T {
     from.recv_timeout(LIMIT)
         .unwrap_or_else(|error| panic!("gave up waiting for {what}: {error}"))
 }
+
+/// Calls `sample` for ever, pausing [`SAMPLE_PAUSE`] after each call: the
+/// pace of a background sampler, which has nothing to wait for and never
+/// gives up.
+#[allow(
+    dead_code,
+    reason = "xtask's copy of this file has no sampler; this crate's ownership does"
+)]
+pub fn sample_for_ever(mut sample: impl FnMut()) -> ! {
+    loop {
+        sample();
+        thread::sleep(SAMPLE_PAUSE);
+    }
+}
+
+/// The pause between two samples of [`sample_for_ever`].
+const SAMPLE_PAUSE: Duration = Duration::from_millis(25);
+
+/// Runs `give_up` once five minutes passed, unless the [`Watch`] is dropped
+/// first: for a wait that blocks, as `waitpid(2)` does, and that giving up
+/// ends by ending what it waits on.
+pub fn watch(give_up: impl FnOnce() + Send + 'static) -> Watch {
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    thread::spawn(move || {
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(LIMIT) {
+            give_up();
+        }
+    });
+    Watch(stop)
+}
+
+/// A [`watch`] that gives up nothing once dropped.
+pub struct Watch(#[allow(dead_code)] std::sync::mpsc::Sender<()>);
 
 /// [`wait_for`] on the clock `waited` reads.
 fn waiting<T>(what: &str, poll: impl FnMut() -> Option<T>, waited: impl Fn() -> Duration) -> T {
@@ -243,6 +313,26 @@ mod tests {
     }
 
     #[test]
+    fn a_watch_dropped_in_time_gives_up_nothing() {
+        let (gave_up, given) = std::sync::mpsc::channel();
+        drop(watch(move || gave_up.send(()).unwrap()));
+        assert!(given.recv().is_err(), "the watch gave up");
+    }
+
+    #[test]
+    fn a_retrying_wait_acts_first_and_again_after_every_hundred_empty_polls() {
+        let (mut polls, mut acts) = (0, Vec::new());
+        let found = retrying("the third act", |again| {
+            polls += 1;
+            if again {
+                acts.push(polls);
+            }
+            (acts.len() == 3).then_some(polls)
+        });
+        assert_eq!((found, acts), (201, vec![1, 101, 201]));
+    }
+
+    #[test]
     fn a_receipt_is_the_message_sent() {
         let (send, receive) = std::sync::mpsc::channel();
         send.send(5).unwrap();
@@ -255,6 +345,11 @@ mod tests {
         let (send, receive) = std::sync::mpsc::channel::<()>();
         drop(send);
         received("the reply", &receive);
+    }
+
+    #[test]
+    fn a_poll_for_a_run_returns_what_it_finds() {
+        assert_eq!(poll_for_run(|| Some(4)), Some(4));
     }
 
     #[test]

@@ -32,7 +32,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 use support::{
     Home, Package, drawer,
@@ -42,9 +41,6 @@ use support::{
 };
 
 climon2_test_term::outside_relay!();
-
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 
 /// PAIR-09 at the Monitor layer on Windows: a Ctrl+C at the PIN prompt
 /// ends `c2 monitor pair` with 130 before anything is dialled, under each
@@ -74,14 +70,14 @@ macro_rules! under_both_models {
     ($scenario:ident, $windows_terminal:ident, $vs_code:ident) => {
         #[test]
         fn $windows_terminal() {
-            if !rerun_outside(OUTSIDE) {
+            if !rerun_outside() {
                 $scenario(HostModel::WindowsTerminal);
             }
         }
 
         #[test]
         fn $vs_code() {
-            if !rerun_outside(OUTSIDE) {
+            if !rerun_outside() {
                 $scenario(HostModel::VsCode);
             }
         }
@@ -996,7 +992,7 @@ fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin() {
 
 #[test]
 fn pair_10_the_pin_comes_only_from_the_prompt_or_stdin_on_windows() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         pair_10_the_pin_comes_only_from_the_prompt_or_stdin();
     }
 }
@@ -1031,7 +1027,7 @@ fn pair_10_a_console_is_prompted_and_echoes_the_typing() {
 
 #[test]
 fn pair_10_a_console_is_prompted_and_echoes_the_typing_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         pair_10_a_console_is_prompted_and_echoes_the_typing();
     }
 }
@@ -1098,7 +1094,7 @@ fn cmd_01_each_verb_works_by_name_and_by_shortcut() {
 
 #[test]
 fn cmd_01_each_verb_works_by_name_and_by_shortcut_on_windows() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         cmd_01_each_verb_works_by_name_and_by_shortcut();
     }
 }

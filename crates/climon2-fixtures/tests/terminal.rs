@@ -1,8 +1,11 @@
 use climon2_test_term::{
     AnsiColor, Cell, Color, Cursor, CursorShape, HostSignal, Isolation, Mouse, MouseButton,
-    Rendition, Terminal, Underline, Width, bin_path,
+    Rendition, Terminal, Timer, Underline, Width, bin_path,
 };
-use std::{fs, time::Duration};
+use std::{
+    fs,
+    sync::{Condvar, MutexGuard},
+};
 
 mod support;
 
@@ -408,6 +411,20 @@ fn generic_terminal_observes_resize_and_signal_exit() {
     isolation.assert_clean();
 }
 
+/// A timer whose time is up at its first look: a timed wait checks once,
+/// then fails.
+struct Expired;
+
+impl Timer for Expired {
+    fn expired(&mut self) -> bool {
+        true
+    }
+
+    fn pause<'a, T>(&mut self, _: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+        guard
+    }
+}
+
 /// #21/#31/#79: writer stays alive, waits are bounded and failure output (the
 /// screen, the host signals and the recent bytes) aids diagnosis.
 #[test]
@@ -426,11 +443,9 @@ fn timed_waits_dump_screen_signals_and_bytes_and_drop_cleans_ignored_sighup() {
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
     terminal.wait_for_text("still-alive").unwrap();
     for result in [
-        terminal.wait_for_text_within("missing", Duration::from_millis(100)),
-        terminal.wait_for_bytes_within(b"absent", Duration::from_millis(100)),
-        terminal
-            .wait_exit_within(Duration::from_millis(100))
-            .map(|_| ()),
+        terminal.wait_for_text_timed(&mut Expired, "missing"),
+        terminal.wait_for_bytes_timed(&mut Expired, b"absent"),
+        terminal.wait_exit_timed(&mut Expired).map(|_| ()),
     ] {
         let error = result.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);

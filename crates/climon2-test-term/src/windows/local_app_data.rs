@@ -62,8 +62,6 @@ const FOLDER_FLAGS: u32 = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_PO
 /// Shares a folder opened to delete it with anyone else who shares delete.
 const FOLDER_SHARING: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 const DISPOSITION_SIZE: u32 = size_of::<FILE_DISPOSITION_INFO>() as u32;
-/// How long [`end_process`] waits for a process to exit.
-const EXIT_WAIT: Duration = Duration::from_secs(10);
 
 /// A test's `LOCALAPPDATA`: a new, empty folder but for its lock file, removed
 /// when dropped.
@@ -111,10 +109,16 @@ fn parent() -> PathBuf {
 
 /// A new folder in [`parent`], to set as a test's `LOCALAPPDATA` whatever
 /// `TEMP` is.
+///
+/// The sweep counts each folder's age from when the new one was made, as
+/// the file system stamps it: no test reads the clock for it.
 pub fn local_app_data() -> LocalAppData {
     let parent = parent();
-    ready(&parent, SystemTime::now());
+    make(&parent);
     let folder = folder_in(&parent);
+    if let Some(now) = made(folder.path()) {
+        sweep(&parent, now);
+    }
     if let Some(refusal) = too_long(folder.path()) {
         panic!("{refusal}");
     }
@@ -149,11 +153,25 @@ fn folder_in(parent: &Path) -> LocalAppData {
     }
 }
 
-/// Makes `parent` where it is missing, then sweeps it. A `parent` that is a
-/// reparse point, such as a symbolic link or junction another user made first,
-/// is refused when checked: before it is made, once it is made and before it
-/// is swept.
+/// When the file system says `path` was made, or last changed where it
+/// keeps no creation time.
+fn made(path: &Path) -> Option<SystemTime> {
+    let metadata = fs::metadata(path).ok()?;
+    metadata.created().or_else(|_| metadata.modified()).ok()
+}
+
+/// [`make`], then sweeps `parent` as at `now`.
+#[cfg(test)]
 fn ready(parent: &Path, now: SystemTime) {
+    make(parent);
+    sweep(parent, now);
+}
+
+/// Makes `parent` where it is missing. A `parent` that is a reparse point,
+/// such as a symbolic link or junction another user made first, is refused
+/// when checked: before it is made, once it is made, and again before it is
+/// swept.
+fn make(parent: &Path) {
     // A check that fails as `parent` is missing, or its name is not one,
     // leaves making it to report any real problem.
     match refuse_reparse_point(parent) {
@@ -172,7 +190,6 @@ fn ready(parent: &Path, now: SystemTime) {
     // No test folder is made in one that cannot be checked once it is made.
     refuse_reparse_point(parent)
         .unwrap_or_else(|error| panic!("cannot check {}: {error}", parent.display()));
-    sweep(parent, now);
 }
 
 /// Panics if `folder` is a reparse point; fails where it cannot be checked.
@@ -356,9 +373,9 @@ fn restore(folder: &Path) {
     }
 }
 
-/// Ends process `pid`, then, where it may wait on it, waits up to ten seconds
-/// for it to exit, so that the folders it used can be removed. A process
-/// already gone is no error.
+/// Ends process `pid`, then, where it may wait on it, waits for it to exit
+/// as give-up code waits, so that the folders it used can be removed. A
+/// process already gone is no error.
 pub fn end_process(pid: u32) {
     let Some(process) = open(pid, PROCESS_TERMINATE) else {
         return;
@@ -369,11 +386,13 @@ pub fn end_process(pid: u32) {
     let Some(process) = open(pid, PROCESS_SYNCHRONIZE) else {
         return;
     };
-    let milliseconds = u32::try_from(EXIT_WAIT.as_millis()).unwrap_or(u32::MAX);
-    // The handle is open with SYNCHRONIZE.
-    let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), milliseconds) };
-    if waited != WAIT_OBJECT_0 {
-        eprintln!("process {pid} did not exit within {EXIT_WAIT:?}");
+    // The handle is open with SYNCHRONIZE; a zero timeout only polls.
+    let exited = crate::give_up::poll_for(|| {
+        let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), 0) };
+        (waited == WAIT_OBJECT_0).then_some(())
+    });
+    if exited.is_none() {
+        eprintln!("process {pid} did not exit once ended");
     }
 }
 
@@ -429,16 +448,17 @@ mod tests {
         let locked = parent.path().join("locked");
         fs::create_dir_all(locked.join("inner")).unwrap();
         let held = hold(&locked.join(LOCK)).unwrap();
+        let now = made(&unlocked).unwrap().max(made(&locked).unwrap());
 
-        sweep(parent.path(), SystemTime::now());
+        sweep(parent.path(), now);
         assert!(unlocked.is_dir() && locked.is_dir());
 
-        sweep(parent.path(), SystemTime::now() + STALE);
+        sweep(parent.path(), now + STALE);
         assert!(!unlocked.exists());
         assert!(locked.join("inner").is_dir() && locked.join(LOCK).is_file());
 
         drop(held);
-        sweep(parent.path(), SystemTime::now() + STALE);
+        sweep(parent.path(), now + STALE);
         assert!(!locked.exists());
     }
 
@@ -452,7 +472,8 @@ mod tests {
         fs::create_dir_all(folder.join("inner")).unwrap();
         fs::write(folder.join("data.txt"), "unrelated").unwrap();
 
-        sweep(parent.path(), SystemTime::now() + STALE * 24);
+        let now = made(&file).unwrap().max(made(&folder).unwrap());
+        sweep(parent.path(), now + STALE * 24);
 
         assert_eq!(fs::read_to_string(&file).unwrap(), "unrelated");
         assert!(folder.join("inner").is_dir() && folder.join("data.txt").is_file());
@@ -469,12 +490,12 @@ mod tests {
         File::create(folder.join(LOCK)).unwrap();
         let log = hold(&folder.join("daemon.log")).unwrap();
 
-        sweep(parent.path(), SystemTime::now() + STALE);
+        sweep(parent.path(), made(&folder).unwrap() + STALE);
         assert!(!folder.join("inner").exists());
         assert!(folder.join(LOCK).is_file() && folder.join("daemon.log").is_file());
 
         drop(log);
-        sweep(parent.path(), SystemTime::now() + STALE);
+        sweep(parent.path(), made(&folder).unwrap() + STALE);
         assert!(!folder.exists());
     }
 
@@ -507,7 +528,7 @@ mod tests {
         permissions.set_readonly(true);
         fs::set_permissions(&file, permissions).unwrap();
 
-        sweep(parent.path(), SystemTime::now() + STALE);
+        sweep(parent.path(), made(&folder).unwrap() + STALE);
 
         assert!(!folder.exists());
     }
@@ -531,7 +552,7 @@ mod tests {
             .open(&folder)
             .unwrap();
 
-        sweep(parent.path(), SystemTime::now() + STALE);
+        sweep(parent.path(), made(&folder).unwrap() + STALE);
         assert_eq!(fs::read_to_string(folder.join(LOCK)).unwrap(), "original");
 
         // One that shares delete, as an indexer or scanner does, does not.
@@ -542,7 +563,7 @@ mod tests {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
             .open(&folder)
             .unwrap();
-        sweep(parent.path(), SystemTime::now() + STALE);
+        sweep(parent.path(), made(&folder).unwrap() + STALE);
         drop(shared);
         assert!(!folder.exists());
     }
@@ -559,11 +580,11 @@ mod tests {
         File::create(folder.join(LOCK)).unwrap();
         let read_only = ReadOnly::set(&folder);
 
-        sweep(parent.path(), SystemTime::now() + STALE);
+        sweep(parent.path(), made(&folder).unwrap() + STALE);
         assert!(folder.join(LOCK).is_file());
 
         drop(read_only);
-        sweep(parent.path(), SystemTime::now() + STALE);
+        sweep(parent.path(), made(&folder).unwrap() + STALE);
         assert!(!folder.exists());
     }
 
@@ -597,8 +618,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let c2t = root.path().join("bad<name").join("c2t");
 
-        let payload =
-            std::panic::catch_unwind(|| ready(&c2t, SystemTime::now())).expect_err("it was made");
+        let payload = std::panic::catch_unwind(|| ready(&c2t, SystemTime::UNIX_EPOCH))
+            .expect_err("it was made");
         let refusal = payload.downcast::<String>().unwrap();
 
         assert!(
@@ -613,7 +634,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let c2t = root.path().join("c2t");
 
-        ready(&c2t, SystemTime::now());
+        ready(&c2t, SystemTime::UNIX_EPOCH);
 
         assert!(c2t.is_dir());
     }
@@ -659,9 +680,14 @@ mod tests {
         }
     }
 
+    /// A time at which every folder a test makes is stale.
+    fn later() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1 << 32)
+    }
+
     fn assert_refused(c2t: &Path) {
-        let payload = std::panic::catch_unwind(|| ready(c2t, SystemTime::now() + STALE))
-            .expect_err("it was not refused");
+        let payload =
+            std::panic::catch_unwind(|| ready(c2t, later())).expect_err("it was not refused");
         let refusal = payload.downcast::<String>().unwrap();
         assert!(
             refusal.contains(&format!("{} is a symbolic link or junction", c2t.display())),

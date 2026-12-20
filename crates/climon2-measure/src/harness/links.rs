@@ -6,6 +6,7 @@
 
 use super::{PREFIX, PROBE, Probes, host};
 use crate::evaluate::Probe;
+use crate::harness::within::Within;
 use climon2_test_term::{
     Terminal,
     dialog::{LINKS, boxed},

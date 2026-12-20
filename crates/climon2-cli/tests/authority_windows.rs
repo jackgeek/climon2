@@ -78,15 +78,13 @@ fn again(hub: &Hub, monitor: Terminal) -> Terminal {
 /// Takes control of the session `monitor` shows, with the take-control
 /// key whenever it shows it is not controlling.
 fn take_control(monitor: &mut Terminal) {
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while !monitor.screen().contains("Controlling") {
-        assert!(std::time::Instant::now() < deadline, "{}", monitor.screen());
-        if monitor.screen().contains("Not controlling") {
+    climon2_test_term::give_up::retrying("control taken", |again| {
+        let screen = monitor.screen();
+        if again && screen.contains("Not controlling") {
             monitor.send("t").unwrap();
         }
-        let controlling = |screen: &str| screen.contains("Controlling");
-        let _ = monitor.wait_for_screen_within(Duration::from_secs(2), controlling);
-    }
+        screen.contains("Controlling").then_some(())
+    });
 }
 
 /// Waits until the hub monitor's initial selection (#266) has taken

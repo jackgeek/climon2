@@ -63,7 +63,7 @@ fn exec_bash(package: &Package, bash: &Path) -> Terminal {
 
 fn prompt(terminal: &mut Terminal) {
     terminal.wait_for_text("INNER> ").unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
 }
 
 /// Waits for `marker`, then for a prompt printed after it.
@@ -75,7 +75,7 @@ fn prompt_after(terminal: &mut Terminal, marker: &str) {
                 .is_some_and(|(_, after)| after.contains("INNER> "))
         })
         .unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
 }
 
 /// Proves the client of `terminal`, just attached or just granted control, is
@@ -227,7 +227,7 @@ fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
     command.env("PS1", "OUTER> ");
     let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
     terminal.wait_for_text("OUTER> ").unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal
         .send(format!(
             "printf 'OUTER-HISTORY\\n'; PS1='INNER> ' c2 exec {} --noprofile --norc -i; printf 'OUTER-%s\\n' RETURN\n",
@@ -249,7 +249,7 @@ fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
         ))
         .unwrap();
     terminal.wait_for_text("vim-cursor-regression").unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal.send(":q!\r").unwrap();
     prompt(&mut terminal);
     terminal.send("exit\n").unwrap();
@@ -261,7 +261,7 @@ fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
         })
         .unwrap();
     terminal.wait_for_text("OUTER> ").unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal.send("echo OUTER-INPUT\n").unwrap();
     terminal.wait_for_text("OUTER-INPUT").unwrap();
     let screen = terminal.screen();
@@ -378,7 +378,7 @@ fn installed_alternate_screen_is_reattached_and_quitting_shows_normal_content() 
 
     let mut second = climon2(&package, &["attach", &id], ROWS, COLS);
     second.wait_for_text("ALT-DISPLAY").unwrap();
-    second.wait_for_input_ready(TIMEOUT).unwrap();
+    second.wait_for_input_ready().unwrap();
     assert!(second.modes().alternate_screen);
     assert!(!second.screen().contains("NORMAL-2"));
     // Quitting only ends the application: an acknowledgement file, not a key.
@@ -581,11 +581,11 @@ fn installed_config_rebinds_the_client_keys() {
         a.screen()
     );
     assert!(a.screen().contains(PLACEHOLDER));
-    b.wait_for_input_ready(TIMEOUT).unwrap();
+    b.wait_for_input_ready().unwrap();
     b.send(DETACH).unwrap();
     b.send("\x15echo LITERAL-$((2+2))\n").unwrap();
     b.wait_for_text("LITERAL-4").unwrap();
-    b.wait_for_input_ready(TIMEOUT).unwrap();
+    b.wait_for_input_ready().unwrap();
     b.send("\x01d").unwrap();
     assert_eq!(b.wait_exit().unwrap(), 0);
     b.wait_for_bytes(format!("detached from session {id}").as_bytes())
@@ -731,7 +731,7 @@ fn installed_session_answers_queries_without_the_host() {
         .send("stty raw -echo; printf KEY-READY; IFS= read -rd R key; stty sane; printf '\\nKEY=%q\\n' \"$key\"\n")
         .unwrap();
     second.wait_for_text("KEY-READY").unwrap();
-    second.wait_for_input_ready(TIMEOUT).unwrap();
+    second.wait_for_input_ready().unwrap();
     second.send("\x1b[3;5R").unwrap();
     prompt_after(&mut second, "KEY=$'\\E[3;5'");
     assert_eq!(first_requests, Vec::<String>::new());
@@ -868,7 +868,7 @@ fn installed_client_releases_the_host_on_every_ending() {
     let exec = |base: &Path| format!("c2 exec {} {}", quote(&tui), quote(base));
     let ready = |terminal: &mut Terminal| {
         terminal.wait_for_text("TUI-READY").unwrap();
-        terminal.wait_for_input_ready(TIMEOUT).unwrap();
+        terminal.wait_for_input_ready().unwrap();
         assert!(terminal.modes().alternate_screen && terminal.modes().mouse);
     };
 
@@ -942,14 +942,14 @@ fn recorder(package: &Package, bash: &Path, name: &str) -> (Terminal, PathBuf) {
         COLS,
     );
     terminal.wait_for_text("REC-READY").unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     (terminal, path)
 }
 
 fn attach_recorder(package: &Package, id: &str) -> Terminal {
     let mut terminal = climon2(package, &["attach", id], ROWS, COLS);
     terminal.wait_for_text("REC-READY").unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal
 }
 
@@ -957,7 +957,7 @@ fn wait_controlling(terminal: &mut Terminal) {
     terminal
         .wait_for_screen(|screen| screen.contains("REC-READY") && !screen.contains(PLACEHOLDER))
         .unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
 }
 
 fn is_client(pid: i32) -> bool {
@@ -1104,7 +1104,7 @@ fn installed_large_restoration_is_complete_and_ordered() {
     second.wait_for_text("€").unwrap();
     fs::write(package.isolation.home().join("live"), "").unwrap();
     second.wait_for_text("\nLIVE-4").unwrap();
-    second.wait_for_input_ready(TIMEOUT).unwrap();
+    second.wait_for_input_ready().unwrap();
 
     let received = second.received_total();
     assert!(received > 16 * 1024 * 1024 + LIVE_BYTES, "{received}");

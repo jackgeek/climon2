@@ -202,7 +202,7 @@ impl Drop for Held {
 
 #[test]
 fn an_ordinary_session_nobody_attaches_to_within_five_seconds_ends() {
-    if rerun_outside(Duration::from_secs(900)) {
+    if rerun_outside() {
         return;
     }
     let install = Install::new();

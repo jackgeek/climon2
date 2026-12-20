@@ -35,8 +35,6 @@ use support::{Home, Package, TIMEOUT, enter, pwsh_arguments, quoted, wait};
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
 /// The size the host is resized to while an app runs.
@@ -236,7 +234,7 @@ fn enter_edit_detach_reattach_resize_and_quit(app: App, model: HostModel) {
 /// after `terminal::LONE_ESCAPE` with no byte after it.
 #[test]
 fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Vim, HostModel::WindowsTerminal);
@@ -244,7 +242,7 @@ fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal
 
 #[test]
 fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Vim, HostModel::VsCode);
@@ -252,7 +250,7 @@ fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
 
 #[test]
 fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Edit, HostModel::WindowsTerminal);
@@ -260,7 +258,7 @@ fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_termina
 
 #[test]
 fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Edit, HostModel::VsCode);
@@ -272,7 +270,7 @@ fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
 /// handler, which writes as it ends, and Edit's `0xC000013A`.
 #[test]
 fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     for (app, status) in [(App::Vim, 0x1), (App::Edit, 0xC000_013A_u32)] {
@@ -314,15 +312,17 @@ fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
 
 /// Types a line that shows a number until the session's shell shows it.
 fn input_reaches_the_shell(terminal: &mut Terminal) {
-    for attempt in 1..=10 {
-        enter(terminal, &format!("4000000 + {attempt}"));
-        let shown = (4_000_000 + attempt).to_string();
-        if terminal
-            .wait_for_text_within(&shown, Duration::from_secs(2))
-            .is_ok()
-        {
-            return;
+    let mut shown = Vec::new();
+    climon2_test_term::give_up::retrying("typed input to reach the shell", |again| {
+        if again {
+            let attempt = shown.len() + 1;
+            enter(terminal, &format!("4000000 + {attempt}"));
+            shown.push((4_000_000 + attempt).to_string());
         }
-    }
-    panic!("typed input never reached the shell: {}", terminal.screen());
+        let screen = terminal.screen();
+        shown
+            .iter()
+            .any(|shown| screen.contains(shown))
+            .then_some(())
+    });
 }

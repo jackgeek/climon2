@@ -15,8 +15,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     ptr,
     sync::{Arc, Mutex},
-    thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    thread::JoinHandle,
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_BROKEN_PIPE, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT},
@@ -239,15 +238,13 @@ impl Terminal {
 
     /// Closes the terminal as the host model closes its tab: for Windows
     /// Terminal, by closing the pseudoconsole, which sends every process on it
-    /// `CTRL_CLOSE_EVENT`; for VS Code, by waiting 250 ms, closing the
-    /// pseudoconsole and then ending the shell with status 1. Closing twice
-    /// does nothing more.
+    /// `CTRL_CLOSE_EVENT`; for VS Code, by closing the pseudoconsole and
+    /// then ending the shell with status 1. Closing twice does nothing more.
     pub fn close(&mut self) {
         if let Some(console) = self.console.take() {
             match self.settings.model {
                 HostModel::WindowsTerminal => drop(console),
                 HostModel::VsCode => {
-                    thread::sleep(Duration::from_millis(250));
                     drop(console);
                     // The process handle is open; ending an exited process
                     // fails harmlessly.
@@ -281,26 +278,18 @@ impl Terminal {
             .unwrap_or_else(|| Err(self.not_exited()))
     }
 
-    /// [`Terminal::wait_exit`] that fails once `timeout` passed, for a tool
+    /// [`Terminal::wait_exit`] that fails once `timer` expires, for a tool
     /// that measures time.
-    pub fn wait_exit_within(&mut self, timeout: Duration) -> io::Result<u32> {
-        let deadline = Instant::now() + timeout;
+    pub fn wait_exit_timed(&mut self, timer: &mut impl crate::Timer) -> io::Result<u32> {
         loop {
             if let Some(code) = self.exited()? {
                 return Ok(code);
             }
-            if Instant::now() >= deadline {
+            if timer.expired() {
                 return Err(self.not_exited());
             }
             let (screen, changed) = &*self.screen;
-            let _guard = changed
-                .wait_timeout(
-                    screen.lock().expect("screen lock"),
-                    deadline
-                        .saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(5)),
-                )
-                .expect("screen wait");
+            drop(timer.pause(changed, screen.lock().expect("screen lock")));
         }
     }
 
@@ -330,10 +319,9 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         self.close();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while alive(&self.process) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
+        // Windows ends a console process that outlives its close event's
+        // handling; one alive when give-up code gives up is ended here.
+        crate::give_up::poll_for(|| (!alive(&self.process)).then_some(()));
         // The process handle is open; ending an exited process fails harmlessly.
         if alive(&self.process) && unsafe { TerminateProcess(raw(&self.process), 1) } == 0 {
             eprintln!(
@@ -342,16 +330,13 @@ impl Drop for Terminal {
                 io::Error::last_os_error()
             );
         }
-        if let Some(reader) = self.reader.take() {
-            let deadline = Instant::now() + Duration::from_secs(1);
-            while !reader.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if reader.is_finished() {
-                reader.join().expect("pseudoconsole reader panicked");
-            } else {
-                eprintln!("pseudoconsole reader did not end after the console closed");
-            }
+        // A reader that already ended is joined, so its panic fails the
+        // test; one still reading ends by itself once the console's output
+        // closes, which no test waits for.
+        if let Some(reader) = self.reader.take()
+            && reader.is_finished()
+        {
+            reader.join().expect("pseudoconsole reader panicked");
         }
     }
 }

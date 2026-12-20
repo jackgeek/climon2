@@ -6,8 +6,6 @@ use std::process::Stdio;
 use std::{
     io::{BufRead, BufReader},
     process::Command,
-    thread,
-    time::{Duration, Instant},
 };
 
 fn assert_owned_until_exit(command: &mut Command) {
@@ -27,11 +25,9 @@ fn assert_owned_until_exit(command: &mut Command) {
             BufReader::new(stdout).read_line(&mut ready).unwrap();
             assert_eq!(ready, "READY\n");
         }
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !isolation.owned_pids().contains(&pid) {
-            assert!(Instant::now() < deadline, "marked process was not owned");
-            thread::sleep(Duration::from_millis(10));
-        }
+        climon2_test_term::give_up::wait_for("the marked process owned", || {
+            isolation.owned_pids().contains(&pid).then_some(())
+        });
         unrelated.assert_clean();
     });
     child.kill().unwrap();

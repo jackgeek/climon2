@@ -87,21 +87,18 @@ impl Cutting {
 /// is tried again from a freshly opened drawer, closed with Escape first.
 fn chosen(terminal: &mut Terminal, title: &str) {
     let open = |screen: &str| drawer::large(screen).is_some();
-    for _ in 0..5 {
-        if open(&terminal.screen()) {
-            escape(terminal);
-            drawer::wait_closed(terminal);
+    climon2_test_term::give_up::retrying(&format!("{title} chosen"), |again| {
+        if again {
+            if open(&terminal.screen()) {
+                escape(terminal);
+                drawer::wait_closed(terminal);
+            }
+            enter(terminal, title);
         }
-        enter(terminal, title);
-        let settled = terminal.wait_for_screen_within(Duration::from_secs(3), |screen| {
-            let top = screen.lines().next().unwrap_or_default();
-            names(top, title) && !open(screen)
-        });
-        if settled.is_ok() {
-            return;
-        }
-    }
-    panic!("{title} never chosen:\n{}", terminal.screen());
+        let screen = terminal.screen();
+        let top = screen.lines().next().unwrap_or_default();
+        (names(top, title) && !open(&screen)).then_some(())
+    });
 }
 
 /// Waits until `terminal` no longer shows `text`.

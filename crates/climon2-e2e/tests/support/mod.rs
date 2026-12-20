@@ -756,18 +756,14 @@ pub fn sized(package: &Package, title: &str, rows: u16, cols: u16) {
 /// answer to typed input proves the client takes input; `command` must be
 /// harmless to repeat, and `output` must differ from its echo.
 pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        terminal.wait_for_input_ready(TIMEOUT).unwrap();
-        terminal.send(command).unwrap();
-        if terminal
-            .wait_for_text_within(output, Duration::from_secs(1))
-            .is_ok()
-        {
-            return;
+    let what = format!("{output:?} in answer to {command:?}");
+    climon2_test_term::give_up::retrying(&what, |again| {
+        if again {
+            terminal.wait_for_input_ready().unwrap();
+            terminal.send(command).unwrap();
         }
-        assert!(Instant::now() < deadline, "{output:?} never appeared");
-    }
+        terminal.screen().contains(output).then_some(())
+    });
 }
 
 /// Explicit detach: [`DETACH`] sent exactly once, then status 0 and the
@@ -777,7 +773,7 @@ pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
 /// ([`type_until`]) or to an acknowledgement file.
 #[allow(dead_code)]
 pub fn detach(terminal: &mut Terminal, id: &str) {
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal.send(DETACH).unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0, "{}", terminal.screen());
     terminal

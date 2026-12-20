@@ -12,13 +12,10 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::Terminal;
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use climon2_test_term::{Terminal, give_up};
+use std::{thread, time::Duration};
 use support::{
-    Package, TIMEOUT,
+    Package,
     pair::{
         RelayHome, disconnect, fingerprint, host_name, hub_monitor, kept, leave, links_file, lists,
         pair, pair_piped, rename, says, times,
@@ -39,15 +36,13 @@ fn hub_fingerprint(hub: &Package) -> String {
 /// Takes control of the session `monitor` shows, with the take-control
 /// key whenever it shows it is not controlling.
 fn take_control(monitor: &mut Terminal) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !monitor.screen().contains("Controlling") {
-        assert!(Instant::now() < deadline, "{}", monitor.screen());
-        if monitor.screen().contains("Not controlling") {
+    give_up::retrying("control taken", |again| {
+        let screen = monitor.screen();
+        if again && screen.contains("Not controlling") {
             monitor.send("t").unwrap();
         }
-        let controlling = |screen: &str| screen.contains("Controlling");
-        let _ = monitor.wait_for_screen_within(Duration::from_secs(2), controlling);
-    }
+        screen.contains("Controlling").then_some(())
+    });
 }
 
 /// Waits until the hub monitor's initial selection (#266) has taken

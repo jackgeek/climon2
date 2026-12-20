@@ -26,6 +26,7 @@ mod qualify;
 pub mod remote;
 pub mod sampler;
 mod standalone;
+mod within;
 
 use crate::{
     args,
@@ -33,6 +34,7 @@ use crate::{
     evaluate::Probe,
     fades::Fades,
     gaps::Gaps,
+    harness::within::Within,
     matrix::{Case, Population, Releases, Scenario, selected},
     relay::Relayed,
     report::{Mode, Outcome, Qualification, Record, Report, Run, outcome},

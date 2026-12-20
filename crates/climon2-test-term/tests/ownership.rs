@@ -2,22 +2,11 @@
 
 use climon2_test_term::{Isolation, Terminal};
 use portable_pty::CommandBuilder;
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
-
-const TIMEOUT: Duration = Duration::from_secs(3);
 
 fn wait_until(mut condition: impl FnMut() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !condition() {
-        assert!(
-            Instant::now() < deadline,
-            "process ownership did not converge"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    climon2_test_term::give_up::wait_for("process ownership to converge", || {
+        condition().then_some(())
+    });
 }
 
 #[test]

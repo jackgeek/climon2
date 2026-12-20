@@ -22,12 +22,6 @@ use std::{
     time::Duration,
 };
 
-/// How long a test waits for its terminal before it gives up, as in
-/// `climon2-e2e`'s tests. The limit only ends a hung test: a passing test goes
-/// on as soon as the effect appears, however slow the machine. It is no bound
-/// on the product, and no wait for something not to happen.
-const TIMEOUT: Duration = Duration::from_secs(300);
-
 struct Layout {
     directory: TempHome,
     installation: Arc<Installation>,
@@ -299,13 +293,12 @@ fn packaged_exec_preserves_final_command_status() {
 /// of that, so `command` must be harmless to repeat; once its output appears the client
 /// forwards input, and the input a test needs is then sent once.
 fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
-    give_up::wait_for(&format!("{output:?} in answer to {command:?}"), || {
-        terminal.wait_for_input_ready(TIMEOUT).unwrap();
-        terminal.send(command).unwrap();
-        // How long until the command is typed again, not a limit.
-        terminal
-            .wait_for_text_within(output, Duration::from_secs(1))
-            .ok()
+    give_up::retrying(&format!("{output:?} in answer to {command:?}"), |again| {
+        if again {
+            terminal.wait_for_input_ready().unwrap();
+            terminal.send(command).unwrap();
+        }
+        terminal.screen().contains(output).then_some(())
     });
 }
 

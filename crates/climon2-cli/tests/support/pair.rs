@@ -43,15 +43,12 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 /// The title of the session every relay home starts with.
 pub const RELAYED: &str = "RELAYED";
 
-/// How long one whole Pair test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
-
 /// Runs `body` as the calling test outside every job, through the relay its
 /// binary declares with `climon2_test_term::outside_relay!`: cargo and the
 /// CI runner run tests in a job that refuses breakaway, and a daemon must
 /// leave every job, as it does under a real host.
 pub fn outside(body: impl FnOnce()) {
-    if !climon2_test_term::rerun_outside(OUTSIDE) {
+    if !climon2_test_term::rerun_outside() {
         body();
     }
 }

@@ -37,8 +37,6 @@ use windows_sys::Win32::System::Console::{
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 12;
 const COLS: u16 = 80;
 /// The key bar of a relay nobody is linked to.
@@ -182,14 +180,14 @@ fn the_relay_listens_and_stops_from_its_menu(model: HostModel) {
 
 #[test]
 fn the_relay_listens_and_stops_from_its_menu_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         the_relay_listens_and_stops_from_its_menu(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn the_relay_listens_and_stops_from_its_menu_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         the_relay_listens_and_stops_from_its_menu(HostModel::VsCode);
     }
 }
@@ -321,14 +319,14 @@ fn console_events_stop_the_relay_with_130(model: HostModel) {
 
 #[test]
 fn console_events_stop_the_relay_with_130_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         console_events_stop_the_relay_with_130(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn console_events_stop_the_relay_with_130_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         console_events_stop_the_relay_with_130(HostModel::VsCode);
     }
 }
@@ -359,14 +357,14 @@ fn closing_the_console_stops_the_relay_with_129(model: HostModel) {
 
 #[test]
 fn closing_the_console_stops_the_relay_with_129_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         closing_the_console_stops_the_relay_with_129(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn closing_the_console_stops_the_relay_with_129_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         closing_the_console_stops_the_relay_with_129(HostModel::VsCode);
     }
 }

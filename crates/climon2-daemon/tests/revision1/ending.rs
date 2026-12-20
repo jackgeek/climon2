@@ -507,7 +507,7 @@ fn hanging_up_types_nothing_into_the_command_terminal() {
     let mut attached = ready_attachment(&session, &[]);
     let mut killer = peer(&session);
     // The hang-up scans every process's procfs entry; each call stops here.
-    let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid, Duration::from_secs(60));
+    let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid);
     request(&mut killer, &kill(1, 1, &[]));
     let master = std::path::Path::new("/dev/ptmx");
     let (write, close) = (libc::SYS_write as u64, libc::SYS_close as u64);
