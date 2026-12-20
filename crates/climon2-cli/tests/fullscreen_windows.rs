@@ -29,9 +29,8 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
 };
-use support::{Home, Package, TIMEOUT, enter, pwsh_arguments, quoted, wait};
+use support::{Home, Package, enter, pwsh_arguments, quoted, wait};
 
 climon2_test_term::outside_relay!();
 
@@ -99,10 +98,9 @@ impl Driver for App {
             // Edit draws its status bar on its last row.
             Self::Edit => {
                 let last = usize::from(rows) - 1;
-                let deadline = Instant::now() + TIMEOUT;
-                while terminal.row(last).trim().is_empty() && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
+                climon2_test_term::give_up::poll_for(|| {
+                    (!(terminal.row(last).trim().is_empty())).then_some(())
+                });
                 assert!(
                     !terminal.row(last).trim().is_empty(),
                     "no status bar on row {last}: {}",

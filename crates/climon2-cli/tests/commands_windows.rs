@@ -16,15 +16,9 @@ mod support;
 
 use climon2_test_term::{HostModel, Terminal};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    net::TcpListener,
-    process::Output,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, net::TcpListener, process::Output};
 use support::{
-    TIMEOUT, drawer,
+    drawer,
     hub::{Hub, LINKS, escape, in_box, lists, strip_says},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, outside, says, times},
     processes,
@@ -492,15 +486,14 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
 /// Waits until `c2 m l --json` lists the first relay with running
 /// monitors that satisfy `done`, and gives that relay as listed.
 fn monitors_until(hub: &Hub, done: impl Fn(&[Value]) -> bool) -> Value {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let first = listed(hub).remove(0);
         if done(first["monitors"].as_array().unwrap()) {
-            return first;
+            return Some(first);
         }
-        assert!(Instant::now() < deadline, "listed as {first}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {first}");
+        None
+    })
 }
 
 /// The cells of each row of `table`, `c2 m l`'s table, its header first.

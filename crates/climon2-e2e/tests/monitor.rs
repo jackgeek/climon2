@@ -2230,10 +2230,12 @@ fn serve_heard(
                 write_frame(connection, &Frame::new(*code, body.clone()), limit).is_ok()
             }
             Act::Await(path) | Act::Hold(path) => {
-                let bound = [TIMEOUT, 5 * TIMEOUT][usize::from(matches!(act, Act::Hold(_)))];
-                let deadline = Instant::now() + bound;
-                while !path.exists() && Instant::now() < deadline {
-                    thread::sleep(Duration::from_millis(10));
+                // A hold outlasts the test's own waits, which give up first.
+                let exists = || path.exists().then_some(());
+                if matches!(act, Act::Hold(_)) {
+                    climon2_test_term::give_up::poll_for_run(exists);
+                } else {
+                    climon2_test_term::give_up::poll_for(exists);
                 }
                 true
             }
@@ -2868,7 +2870,7 @@ fn drw_01_the_large_drawer_lists_rows_and_covers_the_session_without_resizing() 
     let home = package.isolation.home();
     // C3 was sized to the host, and only to the host.
     let winched = home.join("C3.winch");
-    let reached = climon2_test_term::give_up::poll_for(|| (winched.exists()).then_some(()));
+    let reached = climon2_test_term::give_up::poll_for(|| winched.exists().then_some(()));
     assert!(reached.is_some(), "C3 was never resized");
     terminal.send("\x1dx").unwrap();
     // Its many frames can outgrow the oracle's recent bytes under load, so
@@ -5337,7 +5339,7 @@ fn held_kept(package: &Package, title: &str, hold: &Path) -> String {
 fn hold(hold: &Path) {
     fs::write(hold, b"").unwrap();
     let held = hold.with_extension("held");
-    let reached = climon2_test_term::give_up::poll_for(|| (held.exists()).then_some(()));
+    let reached = climon2_test_term::give_up::poll_for(|| held.exists().then_some(()));
     assert!(reached.is_some(), "the daemon never held its input");
 }
 

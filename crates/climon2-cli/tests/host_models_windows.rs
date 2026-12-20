@@ -168,10 +168,7 @@ fn running(home: &Home, id: &str) -> bool {
 
 /// Waits until the home lists no session.
 fn no_sessions(home: &Home) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !home.sessions().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    climon2_test_term::give_up::poll_for(|| home.sessions().is_empty().then_some(()));
     assert!(home.sessions().is_empty(), "{}", home.logs());
 }
 

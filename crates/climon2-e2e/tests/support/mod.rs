@@ -40,7 +40,7 @@ use std::{
     process::{Command, Output, Stdio},
     sync::{Arc, Mutex, Once, Weak},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// The most bytes of input a host terminal holds unread on every platform
@@ -541,10 +541,7 @@ impl Drop for Package {
                 nix::sys::signal::Signal::SIGTERM,
             );
         }
-        let deadline = Instant::now() + Duration::from_secs(6);
-        while !self.pids().is_empty() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
+        climon2_test_term::give_up::poll_for(|| self.pids().is_empty().then_some(()));
         for pid in self.pids() {
             let _ = nix::sys::signal::kill(
                 nix::unistd::Pid::from_raw(pid),

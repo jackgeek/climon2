@@ -187,10 +187,7 @@ fn keys_flow(terminal: &mut Terminal, home: &Home, name: &str) {
 
 /// Waits until `name`'s program has read exactly `codes` after the probes.
 fn got_exactly(home: &Home, name: &str, codes: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    while got(home, name) != codes && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    climon2_test_term::give_up::poll_for(|| (got(home, name) == codes).then_some(()));
     assert_eq!(got(home, name), codes, "{name}\n{}", home.logs());
 }
 
@@ -298,10 +295,7 @@ fn running(home: &Home, id: &str) -> bool {
 /// Ends every session program; the daemons end with them.
 fn finish(home: &Home) {
     fs::write(work(home).join("finish"), b"").unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while !home.sessions().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    climon2_test_term::give_up::poll_for(|| home.sessions().is_empty().then_some(()));
 }
 
 /// Spec #73 Entry and startup, on Windows: without console handles for

@@ -214,10 +214,7 @@ fn comparable(path: &str) -> String {
 
 /// Waits until the home lists no session; a failure names every log.
 fn no_sessions(home: &Home) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !home.sessions().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    climon2_test_term::give_up::poll_for(|| home.sessions().is_empty().then_some(()));
     assert!(home.sessions().is_empty(), "{}", home.logs());
 }
 

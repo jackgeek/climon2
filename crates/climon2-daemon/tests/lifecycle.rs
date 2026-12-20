@@ -545,7 +545,7 @@ fn release_at(row: u16, col: u16) -> Vec<u8> {
 /// Waits for a fixture's marker file. Fixtures write theirs after their own
 /// output, which a loaded host can take well over five seconds to produce.
 fn wait_file(path: &Path) {
-    let reached = climon2_test_term::give_up::poll_for(|| (path.exists()).then_some(()));
+    let reached = climon2_test_term::give_up::poll_for(|| path.exists().then_some(()));
     assert!(reached.is_some(), "{} never appeared", path.display());
 }
 
@@ -675,7 +675,7 @@ fn numbered_rows(restored: &[u8]) -> Vec<u32> {
 
 fn job_pid(home: &Path, job: &str) -> u32 {
     let ready = home.join(format!("job-{job}-ready"));
-    let reached = climon2_test_term::give_up::poll_for(|| (ready.exists()).then_some(()));
+    let reached = climon2_test_term::give_up::poll_for(|| ready.exists().then_some(()));
     assert!(reached.is_some(), "job {job} never started");
     fs::read_to_string(home.join(format!("job-{job}-pid")))
         .unwrap()
@@ -1515,10 +1515,7 @@ fn close_terminal() -> ! {
         unsafe { libc::close(descriptor) };
     }
     fs::write("terminal-closed", b"").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(45);
-    while !Path::new("finish").exists() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(2));
-    }
+    climon2_test_term::give_up::poll_for(|| Path::new("finish").exists().then_some(()));
     std::process::exit(3);
 }
 
@@ -1711,11 +1708,13 @@ fn fixture_child() {
             )
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !Path::new("descendant-ready").exists() {
-            assert!(Instant::now() < deadline);
-            thread::sleep(Duration::from_millis(2));
-        }
+        climon2_test_term::give_up::until(|gave_up| {
+            if Path::new("descendant-ready").exists() {
+                return Some(());
+            }
+            assert!(!gave_up);
+            None
+        });
         print!("leader-final");
         io::stdout().flush().unwrap();
         std::process::exit(23);

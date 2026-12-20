@@ -92,7 +92,7 @@ impl Report {
     /// Whether the program has said it is ready, in a file beside the report.
     fn wait_ready(&self, terminal: &Terminal) {
         let ready = self.path().with_extension("ready");
-        let reached = climon2_test_term::give_up::poll_for(|| (ready.exists()).then_some(()));
+        let reached = climon2_test_term::give_up::poll_for(|| ready.exists().then_some(()));
         assert!(
             reached.is_some(),
             "never ready; screen:\n{}",
@@ -294,10 +294,7 @@ fn signals(report: &Path) -> i32 {
     let after_break = signals.termination_signal();
     let again = signals.take_break();
     unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) };
-    let deadline = Instant::now() + TIMEOUT;
-    while signals.termination_signal().is_none() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
+    climon2_test_term::give_up::poll_for(|| signals.termination_signal().is_some().then_some(()));
     let after_c = signals.termination_signal();
     let c_broke = signals.take_break();
     write_report(

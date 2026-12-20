@@ -196,10 +196,7 @@ impl Drop for Layout {
         for pid in self.live_pids() {
             unsafe { libc::kill(pid, libc::SIGTERM) };
         }
-        let deadline = std::time::Instant::now() + Duration::from_secs(6);
-        while !self.live_pids().is_empty() && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        climon2_test_term::give_up::poll_for(|| self.live_pids().is_empty().then_some(()));
         for pid in self.live_pids() {
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }

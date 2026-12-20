@@ -3,7 +3,7 @@
 //! `c2 m` from `pwsh` in a qualified host. Every wait reads what it needs
 //! from the very screen it matched: a pseudoconsole may repaint between two
 //! reads.
-use super::{Home, Package, TIMEOUT, drawer, enter, wait};
+use super::{Home, Package, drawer, enter, wait};
 #[allow(unused_imports)]
 pub use climon2_test_term::dialog::LINKS;
 use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
@@ -13,8 +13,6 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
 };
 
 /// A hub monitor's terminal: wide enough that its status bar shows the
@@ -276,10 +274,7 @@ impl Hub {
     /// Ends every local session program; their daemons end with them.
     pub fn finish(&self) {
         fs::write(work(&self.home).join("finish"), b"").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        while !self.home.sessions().is_empty() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(100));
-        }
+        climon2_test_term::give_up::poll_for(|| self.home.sessions().is_empty().then_some(()));
     }
 }
 
