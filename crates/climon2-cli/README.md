@@ -160,6 +160,14 @@ PowerShell 5.1 and from `cmd.exe`, a session of the same shell starts, runs a
 command, passes a child's status, is interrupted by Ctrl+C, detaches,
 reattaches restored, and gives the outer shell 7 on `exit 7` and
 `0xC000013A` when killed. It too stays out of each mutant's run.
+`tests/smoke_windows.rs` and `tests/scenarios_windows.rs` with
+`tests/scenarios_windows_relays.rs` (#1661) are the two tiers that will stay
+on Windows once every other end-to-end test is Linux-only (ADR 0026,
+#1588): the smoke test, the same scenario as `packaged_windows.rs`'s, and
+the nine Windows platform scenarios, each cut down to its chain and named
+by its scenario ID. They run beside the files they were cut from until the
+Windows switch, against the zip `CLIMON2_E2E_ARCHIVE` names, and stay out
+of each mutant's run.
 
 The `test-hooks` feature adds `CLIMON2_CLI_HOLD` (the client hand-off waits
 for a file) and `CLIMON2_CLI_CWD` (it stands in for the working directory the
