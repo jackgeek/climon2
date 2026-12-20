@@ -8,7 +8,7 @@
 
 #[cfg(unix)]
 use climon2_test_term::InputTerminal;
-use climon2_test_term::{Isolation, Modes, Terminal, process_command};
+use climon2_test_term::{Isolation, Modes, Terminal, give_up, process_command};
 #[cfg(unix)]
 use nix::{
     sys::signal::{Signal, kill},
@@ -237,19 +237,13 @@ fn the_relay_listens_shows_the_bound_address_and_stops_from_its_menu() {
     );
     assert!(terminal.modes().alternate_screen);
     // The cursor is hidden just after the frame is drawn.
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while terminal.modes().cursor_visible {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the cursor stays shown"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    TcpStream::connect_timeout(&address, TIMEOUT).expect("the listener is bound");
+    let hidden = give_up::poll_for(|| (!terminal.modes().cursor_visible).then_some(()));
+    assert!(hidden.is_some(), "the cursor stays shown");
+    TcpStream::connect(address).expect("the listener is bound");
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
     assert!(
-        TcpStream::connect_timeout(&address, TIMEOUT).is_err(),
+        TcpStream::connect(address).is_err(),
         "a stopped relay listens no more"
     );
     home.assert_clean();
@@ -295,7 +289,7 @@ fn an_idle_relay_keeps_running_whatever_else_is_typed() {
     terminal.send("\x1bs").unwrap();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(listening(&mut terminal), address);
-    TcpStream::connect_timeout(&address, TIMEOUT).expect("the relay still runs");
+    TcpStream::connect(address).expect("the relay still runs");
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
 }
@@ -391,7 +385,7 @@ fn a_terminal_that_stops_reading_holds_the_relay_up_without_ending_it() {
     let address = listening(&mut terminal);
     terminal.stop_reading();
     let mut rows = 60;
-    climon2_test_term::give_up::wait_for("the relay to fill its terminal", || {
+    give_up::wait_for("the relay to fill its terminal", || {
         rows = if rows == 60 { 61 } else { 60 };
         terminal.resize(rows, 200).unwrap();
         terminal.output_blocked().unwrap().then_some(())
@@ -478,7 +472,7 @@ fn a_second_relay_in_one_home_fails_naming_the_first_and_two_homes_run_two() {
     let other = Isolation::new();
     let mut elsewhere = start(&other, &["--listen", "127.0.0.1:0"]);
     assert_ne!(listening(&mut elsewhere), address);
-    TcpStream::connect_timeout(&address, TIMEOUT).expect("the first relay still listens");
+    TcpStream::connect(address).expect("the first relay still listens");
     elsewhere.send("s").unwrap();
     assert_stopped(&mut elsewhere, 0);
 
@@ -683,7 +677,7 @@ fn an_ipv6_literal_is_listened_on() {
     assert!(detail.ends_with(" · 0 hub monitors remembered"), "{detail}");
     let address = addresses(&detail).expect("a listen address")[0];
     assert!(address.is_ipv6(), "{address}");
-    TcpStream::connect_timeout(&address, TIMEOUT).expect("the listener is bound");
+    TcpStream::connect(address).expect("the listener is bound");
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
 }
@@ -884,7 +878,7 @@ fn sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more() {
     let home = Isolation::new();
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
     let address = listening(&mut terminal);
-    let dial = || TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+    let dial = || TcpStream::connect(address).unwrap();
     let mut held: Vec<_> = (0..8).map(|_| dial()).collect();
     std::thread::sleep(Duration::from_millis(300));
     let opened = std::time::Instant::now();
@@ -917,11 +911,11 @@ fn sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more() {
 }
 
 /// A hub monitor stand-in's byte stream: one loopback connection.
-struct Dialled(TcpStream, std::time::Instant);
+struct Dialled(TcpStream);
 
 impl climon2_link::Carrier for Dialled {
     fn now(&mut self) -> climon2_link::Time {
-        climon2_link::Time::since_start(self.1.elapsed())
+        climon2_link::Time::since_start(climon2_platform::clock::monotonic())
     }
 
     fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
@@ -952,10 +946,10 @@ impl climon2_link::Randomness for Unused {
 /// address it dialled from.
 fn dial_incompatible(address: SocketAddr, purpose: climon2_link::Purpose) -> SocketAddr {
     use climon2_link::{HubEnd, Next, Opening, Revisions};
-    let stream = TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+    let stream = TcpStream::connect(address).unwrap();
     let from = stream.local_addr().unwrap();
     let mut hub = HubEnd::new(purpose, Revisions::new(&[2, 3]).unwrap());
-    let mut wire = Dialled(stream, std::time::Instant::now());
+    let mut wire = Dialled(stream);
     climon2_link::drive(&mut hub, &mut wire, &mut Unused, |_| Ok(Next::Wait)).unwrap();
     let theirs = Revisions::published();
     assert_eq!(hub.opening(), &Opening::Incompatible { theirs });
@@ -1048,11 +1042,11 @@ fn pair_with(
     name: &str,
 ) -> climon2_link::PairingRun {
     use climon2_link::{HubEnd, Introduction, Next, Pin, Revisions};
-    let stream = TcpStream::connect_timeout(&address, TIMEOUT).unwrap();
+    let stream = TcpStream::connect(address).unwrap();
     let introduction = Introduction::new(key, name).unwrap();
     let pin = Pin::parse(pin).unwrap();
     let mut hub = HubEnd::pair(Revisions::published(), pin, introduction);
-    let mut wire = Dialled(stream, std::time::Instant::now());
+    let mut wire = Dialled(stream);
     climon2_link::drive(&mut hub, &mut wire, &mut System, |_| Ok(Next::Wait)).unwrap();
     hub.pairing().clone()
 }
@@ -1067,10 +1061,7 @@ fn wrong(pin: &str) -> String {
 /// Today in UTC, as `2026-11-28`, from the days since the Unix epoch
 /// (Howard Hinnant's civil-from-days), so no platform's `date` is needed.
 fn today() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let seconds = climon2_platform::clock::wall().as_secs();
     let days = (seconds / 86_400) as i64 + 719_468;
     let era = days.div_euclid(146_097);
     let of_era = days.rem_euclid(146_097);
@@ -1180,7 +1171,7 @@ fn pair_03_each_failed_attempt_is_reported_and_the_third_uses_it_up() {
     let mut terminal = start_sized(&home, &["--listen", "127.0.0.1:0"], 24, 100);
     let address = listening(&mut terminal);
     let pin = mint(&mut terminal, address);
-    drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+    drop(TcpStream::connect(address).unwrap());
     let failed = |run| matches!(run, climon2_link::PairingRun::Failed { counted: true });
     assert!(failed(pair_with(address, &wrong(&pin), [9; 32], "laptop")));
     shows(&mut terminal, "│ Expires in ");

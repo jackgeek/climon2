@@ -90,6 +90,17 @@ pub fn poll_for<T>(poll: impl FnMut() -> Option<T>) -> Option<T> {
     polling(poll, || started.elapsed())
 }
 
+/// The next message `from` gets, waited for.
+///
+/// # Panics
+///
+/// When none comes in five minutes, or every sender is gone first, naming
+/// `what` as the message waited for.
+pub fn received<T>(what: &str, from: &std::sync::mpsc::Receiver<T>) -> T {
+    from.recv_timeout(LIMIT)
+        .unwrap_or_else(|error| panic!("gave up waiting for {what}: {error}"))
+}
+
 /// [`wait_for`] on the clock `waited` reads.
 fn waiting<T>(what: &str, poll: impl FnMut() -> Option<T>, waited: impl Fn() -> Duration) -> T {
     polling(poll, waited)
@@ -179,6 +190,21 @@ mod tests {
             || Duration::from_secs(300),
         );
         assert_eq!((found, polls.get()), (None, 1));
+    }
+
+    #[test]
+    fn a_receipt_is_the_message_sent() {
+        let (send, receive) = std::sync::mpsc::channel();
+        send.send(5).unwrap();
+        assert_eq!(received("the five", &receive), 5);
+    }
+
+    #[test]
+    #[should_panic(expected = "gave up waiting for the reply: ")]
+    fn a_receipt_with_no_sender_left_names_what_it_waited_for() {
+        let (send, receive) = std::sync::mpsc::channel::<()>();
+        drop(send);
+        received("the reply", &receive);
     }
 
     #[test]

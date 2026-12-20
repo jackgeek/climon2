@@ -15,7 +15,7 @@ use climon2_link::{
     PublicKey, RelayClose, Revisions, StaticKey,
 };
 use climon2_platform::link_socket::{self, LinkStream};
-use climon2_test_term::{Isolation, Terminal};
+use climon2_test_term::{Isolation, Terminal, give_up};
 use std::{
     fs,
     io::{Read, Write},
@@ -26,7 +26,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const RELAY: &str = env!("CARGO_BIN_EXE_climon2-relay");
@@ -117,11 +117,11 @@ fn mint(terminal: &mut Terminal) -> String {
 /// first advertisement. A plain socket closed so is reset, and the relay
 /// then loses the stand-in's Close and records a lost link. This stream
 /// ends its own side first and reads until the relay ends too (#549).
-struct Dialled(LinkStream, Instant);
+struct Dialled(LinkStream);
 
 impl climon2_link::Carrier for Dialled {
     fn now(&mut self) -> climon2_link::Time {
-        climon2_link::Time::since_start(self.1.elapsed())
+        climon2_link::Time::since_start(climon2_platform::clock::monotonic())
     }
 
     fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
@@ -145,7 +145,7 @@ impl climon2_link::Randomness for System {
 
 fn dial(address: SocketAddr) -> Dialled {
     let stream = link_socket::dial(address, GENEROUS).unwrap();
-    Dialled(stream, Instant::now())
+    Dialled(stream)
 }
 
 /// A key for a stand-in hub home.
@@ -242,7 +242,11 @@ fn link(relay: Dialling, own: &StaticKey, name: &str, instance: u8) -> Linked {
         climon2_link::drive(&mut hub, &mut dial(relay.address), &mut System, between).unwrap();
         hub.link().clone()
     });
-    if established.recv_timeout(GENEROUS).is_err() {
+    if give_up::poll_for(|| match established.try_recv() {
+        Err(mpsc::TryRecvError::Empty) => None,
+        received => Some(received.is_ok()),
+    }) != Some(true)
+    {
         panic!("monitor {instance} did not link: {:?}", held.join());
     }
     Linked { leave, held }
@@ -363,7 +367,7 @@ impl HalfDead {
         let (held, kept) = (Arc::clone(&holding), Arc::clone(&sides));
         thread::spawn(move || {
             let (hub, _) = listener.accept().unwrap();
-            let relay = TcpStream::connect_timeout(&relay, GENEROUS).unwrap();
+            let relay = TcpStream::connect(relay).unwrap();
             let clone = |side: &TcpStream| side.try_clone().unwrap();
             kept.lock().unwrap().extend([clone(&hub), clone(&relay)]);
             let (from_relay, to_hub) = (clone(&relay), clone(&hub));
@@ -681,12 +685,10 @@ fn home_07_two_linked_monitors_are_counted_and_the_last_to_end_is_waited_for() {
     let alone = " Linked with laptop";
     // The first has been linked for a while before the second joins, so
     // that a screen that gave the newer link's span would show it.
-    let (mut longest, began) = (0, Instant::now());
-    while longest < 3 {
-        assert!(began.elapsed() < GENEROUS, "linked for {longest}s");
-        thread::sleep(LOOK);
-        longest = linked_from(&mut terminal, alone, &print, "127.0.0.1:");
-    }
+    let longest = give_up::wait_for("a link three seconds old", || {
+        let longest = linked_from(&mut terminal, alone, &print, "127.0.0.1:");
+        (longest >= 3).then_some(longest)
+    });
     let second = link(relay, &laptop, "laptop", 2);
 
     let both = " Linked with laptop · 2 monitors";
@@ -826,17 +828,20 @@ fn logged(home: &Isolation) -> String {
 /// Waits until the relay's log in `home` says `text` `count` times, and
 /// gives its lines that say `text`.
 fn says(home: &Isolation, text: &str, count: usize) -> Vec<String> {
-    let began = Instant::now();
-    loop {
+    let said = give_up::poll_for(|| {
         let log = logged(home);
-        let said: Vec<_> = log.lines().filter(|line| line.contains(text)).collect();
-        if said.len() >= count {
-            assert_eq!(said.len(), count, "{text:?}:\n{log}");
-            return said.into_iter().map(str::to_owned).collect();
-        }
-        assert!(began.elapsed() < GENEROUS, "{text:?} x{count}:\n{log}");
-        thread::sleep(LOOK);
-    }
+        let said: Vec<String> = log
+            .lines()
+            .filter(|line| line.contains(text))
+            .map(str::to_owned)
+            .collect();
+        (said.len() >= count).then_some((said, log))
+    });
+    let Some((said, log)) = said else {
+        panic!("{text:?} x{count}:\n{}", logged(home));
+    };
+    assert_eq!(said.len(), count, "{text:?}:\n{log}");
+    said
 }
 
 /// The record of `log` that is `record` about the monitor `instance`, from

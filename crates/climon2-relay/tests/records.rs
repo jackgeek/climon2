@@ -11,13 +11,12 @@ use climon2_link::{
     Hello, HubClose, HubEnd, Introduction, Link, Next, PairingRun, Pin, PublicKey, Revisions,
     StaticKey,
 };
-use climon2_test_term::{Isolation, Terminal, hook_clock::StillClock};
+use climon2_test_term::{Isolation, Terminal, give_up, hook_clock::StillClock};
 use std::{
     fs,
     net::{SocketAddr, TcpStream},
     path::PathBuf,
-    thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 const RELAY: &str = env!("CARGO_BIN_EXE_climon2-relay");
@@ -124,15 +123,11 @@ fn logged(home: &Isolation) -> String {
 /// Waits until the relay's logs in `home` hold `text` at least `count`
 /// times, and gives them.
 fn until_logged(home: &Isolation, text: &str, count: usize) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    let log = give_up::poll_for(|| {
         let log = logged(home);
-        if log.matches(text).count() >= count {
-            return log;
-        }
-        assert!(Instant::now() < deadline, "{text:?} x{count}:\n{log}");
-        thread::sleep(Duration::from_millis(20));
-    }
+        (log.matches(text).count() >= count).then_some(log)
+    });
+    log.unwrap_or_else(|| panic!("{text:?} x{count}:\n{}", logged(home)))
 }
 
 /// The lines inside the events pane on `screen`.
@@ -201,10 +196,7 @@ fn mint_and_cancel(terminal: &mut Terminal, cancels: usize) {
 // Only LOG-02, which is Unix-only, uses it.
 #[cfg_attr(not(unix), allow(dead_code))]
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
+    climon2_platform::clock::wall().as_secs()
 }
 
 /// How far ahead of UTC a time zone is whose midnight is at least six hours
@@ -318,10 +310,10 @@ fn log_04_unauthenticated_connections_are_counted_not_recorded() {
     let summed = "relay connections failed before authentication connections=";
     // The first failure is summed up at once; the 19 after it wait for the
     // minute, which starts with that summary.
-    drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+    drop(TcpStream::connect(address).unwrap());
     until_logged(&home, summed, 1);
     for _ in 1..20 {
-        drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+        drop(TcpStream::connect(address).unwrap());
     }
     let log = until_logged(&home, failed, 20);
     let individual: Vec<_> = log.lines().filter(|line| line.contains(failed)).collect();
@@ -374,7 +366,7 @@ fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
         assert!(started.contains(&field), "{field}: {started}");
     }
     assert!(started.contains(" INFO "), "{started}");
-    drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+    drop(TcpStream::connect(address).unwrap());
     until_logged(
         &home,
         "connections failed before authentication connections=1",
@@ -410,11 +402,11 @@ fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
 
 /// One TCP connection on a clock that starts with it, as a stand-in hub
 /// monitor drives the link code over it.
-struct Dialled(TcpStream, Instant);
+struct Dialled(TcpStream);
 
 impl climon2_link::Carrier for Dialled {
     fn now(&mut self) -> climon2_link::Time {
-        climon2_link::Time::since_start(self.1.elapsed())
+        climon2_link::Time::since_start(climon2_platform::clock::monotonic())
     }
 
     fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
@@ -441,10 +433,7 @@ impl climon2_link::Randomness for System {
 }
 
 fn dial(address: SocketAddr) -> Dialled {
-    Dialled(
-        TcpStream::connect_timeout(&address, TIMEOUT).unwrap(),
-        Instant::now(),
-    )
+    Dialled(TcpStream::connect(address).unwrap())
 }
 
 /// A stand-in hub monitor with the key `own`, suggesting `name`, pairs

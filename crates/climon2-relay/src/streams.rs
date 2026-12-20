@@ -981,7 +981,7 @@ pub(crate) mod tests {
             let stated = Arc::new(OnceLock::from(MonitorInstance::from_bytes([0xaa; 16])));
             let mut streams = Streams::new(&relay.embedding, 0).of(stated);
             let mut link = Link::default();
-            let start = Instant::now();
+            let start = climon2_platform::clock::epoch();
             let at = |millis| start + Duration::from_millis(millis);
             let kill = Request {
                 id: 7,
@@ -1729,7 +1729,7 @@ pub(crate) mod tests {
             if done(streams, link) {
                 return Some(());
             }
-            serve(streams, link, Instant::now());
+            serve(streams, link, climon2_platform::clock::epoch());
             None
         });
     }
@@ -1891,7 +1891,7 @@ pub(crate) mod tests {
             tail,
             ["release_communication", "release_control", "destroy"]
         );
-        serve(&mut streams, &mut link, Instant::now());
+        serve(&mut streams, &mut link, climon2_platform::clock::epoch());
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         drop(relay.folder);
     }
@@ -2061,7 +2061,7 @@ pub(crate) mod tests {
         link.credit.insert(1, EVENT);
         let busy = the_fake(0x31);
         busy.deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         let at = |millis| start + Duration::from_millis(millis);
         serve(&mut streams, &mut link, start);
         assert_eq!(link.on(1), [shown(b"one")]);
@@ -2188,7 +2188,7 @@ pub(crate) mod tests {
         let drains = |fake: &Fake| fake.calls().iter().filter(|call| *call == "drain").count();
         let before = drains(fake);
         for _ in 0..20 {
-            serve(&mut streams, &mut link, Instant::now());
+            serve(&mut streams, &mut link, climon2_platform::clock::epoch());
         }
         assert_eq!(drains(fake), before, "drained while an event waited");
         assert!(link.sent.is_empty());
@@ -2216,7 +2216,7 @@ pub(crate) mod tests {
         the_fake(0x61).deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
         the_fake(0x62).deliver(vec![display(b"ten"), display(b"won")]);
         for _ in 0..20 {
-            streams.serve(&mut link, Instant::now());
+            streams.serve(&mut link, climon2_platform::clock::epoch());
             thread::sleep(Duration::from_millis(2));
         }
         assert!(link.sent.is_empty(), "{:?}", link.sent);
@@ -2225,18 +2225,18 @@ pub(crate) mod tests {
         assert_eq!(link.on(3), [opened()]);
 
         link.room = Some(2 * EVENT);
-        streams.serve(&mut link, Instant::now());
+        streams.serve(&mut link, climon2_platform::clock::epoch());
         assert_eq!(link.on(1), [shown(b"one"), shown(b"two")]);
         assert_eq!(link.on(2), []);
         link.room = Some(0);
-        streams.serve(&mut link, Instant::now());
+        streams.serve(&mut link, climon2_platform::clock::epoch());
         assert!(link.sent.is_empty(), "a pass with no room is no turn");
         link.room = Some(2 * EVENT);
-        streams.serve(&mut link, Instant::now());
+        streams.serve(&mut link, climon2_platform::clock::epoch());
         assert_eq!(link.on(2), [shown(b"ten"), shown(b"won")]);
         assert_eq!(link.on(1), []);
         link.room = Some(1);
-        streams.serve(&mut link, Instant::now());
+        streams.serve(&mut link, climon2_platform::clock::epoch());
         assert_eq!(link.on(1), [shown(b"six")], "any room takes one event");
         streams.close();
         link.room = None;
@@ -2260,7 +2260,7 @@ pub(crate) mod tests {
         link.room = Some(0);
         let busy = the_fake(0x64);
         busy.deliver(vec![display(b"one"), display(b"two")]);
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         let at = |millis| start + Duration::from_millis(millis);
         served_at(&mut streams, &mut link, start, |_, _| {
             busy.state().queue.is_empty()
@@ -2320,7 +2320,7 @@ pub(crate) mod tests {
         link.on(1);
         the_fake(9).deliver(vec![display(b"unsent")]);
         for _ in 0..5 {
-            serve(&mut streams, &mut link, Instant::now());
+            serve(&mut streams, &mut link, climon2_platform::clock::epoch());
         }
         streams.broken(vec![1]);
         served(&mut streams, &mut link, |streams, link| {
@@ -2358,7 +2358,7 @@ pub(crate) mod tests {
             streams.live[&1].stopped.is_some()
         });
         for _ in 0..5 {
-            serve(&mut streams, &mut link, Instant::now());
+            serve(&mut streams, &mut link, climon2_platform::clock::epoch());
         }
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         assert!(!streams.idle());
