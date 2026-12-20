@@ -464,6 +464,29 @@ fn the_windows_test_job_runs_the_link_code() {
     assert!(test.iter().any(|line| line.trim() == run), "{test:#?}");
 }
 
+/// #1630: the Windows Test job runs the whole `climon2-platform` package,
+/// with no list of test files, as Linux and macOS do (`cargo xtask test`
+/// tests the workspace), so no platform test file is left out on Windows.
+#[test]
+fn the_windows_test_job_runs_the_whole_platform_package() {
+    let check = workflow("check.yml");
+    let test = job(&check, "windows-test");
+    let platform: Vec<&str> = test
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| line.starts_with("run: cargo test") && line.contains("climon2-platform"))
+        .collect();
+    assert_eq!(
+        platform,
+        ["run: cargo test --locked -p climon2-platform --no-fail-fast"]
+    );
+    let macos = job(&check, "macos");
+    assert!(
+        macos.iter().any(|line| line.trim() == "cargo xtask test"),
+        "{macos:#?}"
+    );
+}
+
 /// #1103: one CI run shows every failing test. Each `cargo test` in the
 /// checks runs all its test programs, and in the jobs with several test
 /// steps every test step after the first runs even after an earlier one
