@@ -457,6 +457,12 @@ fn every_unexpected_departure_hangs_up_then_kills_after_the_real_grace() {
             process::start_time(pid).unwrap().is_some(),
             "{departure:?}: grace skipped"
         );
+        // The command ran and was hung up, and never drained: no final
+        // drain was checked at any reading.
+        assert!(
+            !crate::daemon_log(&session).contains("final drain kept"),
+            "{departure:?}: a drain checked with none under way"
+        );
         // The grace ends on its own once the clock reaches it.
         clock.set(GRACE_LAST + 1);
         session.finish();

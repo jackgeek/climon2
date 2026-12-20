@@ -23,6 +23,12 @@ pub(crate) fn look_again(period: Duration) {
 /// Waits until the clock has moved `period` on: all at once on a clock
 /// that runs, a look at a time on one that stands still.
 pub(crate) fn pause(period: Duration) {
+    pause_on(period, now, look_again);
+}
+
+/// Waits until the clock `now` reads has moved `period` on, looking again
+/// with `look_again` while it has not.
+fn pause_on(period: Duration, now: impl Fn() -> Instant, mut look_again: impl FnMut(Duration)) {
     let until = now() + period;
     loop {
         let left = until.saturating_duration_since(now());
@@ -32,6 +38,7 @@ pub(crate) fn pause(period: Duration) {
         look_again(left);
     }
 }
+
 /// A deadline of `what`, compared with `now`, had not passed: a test
 /// build's log says so when the clock stands still.
 #[cfg(not(feature = "test-hooks"))]
@@ -44,13 +51,7 @@ pub(crate) use hooked::{kept, look_again, now};
 mod hooked {
     use super::{Duration, Instant};
     use climon2_platform::hook_clock::{self, HookClock};
-    use std::{
-        cell::Cell,
-        sync::{
-            OnceLock,
-            atomic::{AtomicBool, Ordering},
-        },
-    };
+    use std::{cell::Cell, sync::OnceLock};
 
     thread_local! {
         /// The reading the clock last gave this thread, and how far past
@@ -71,8 +72,6 @@ mod hooked {
         /// then.
         made: Instant,
         clock: HookClock,
-        /// Whether it stood still at its last reading.
-        still: AtomicBool,
     }
 
     impl Moved {
@@ -80,13 +79,11 @@ mod hooked {
             Self {
                 made: Instant::now(),
                 clock,
-                still: AtomicBool::new(false),
             }
         }
 
         fn now(&self) -> Instant {
             let reading = self.clock.read(self.made.elapsed());
-            self.still.store(reading.still.is_some(), Ordering::Relaxed);
             // A file may name a time no clock reaches.
             let now = self.made.checked_add(reading.time).unwrap_or(self.made);
             READ.set(Some((now, reading.still)));
@@ -94,9 +91,9 @@ mod hooked {
         }
 
         /// Waits `period` before a loop looks again: at most a [`LOOK`]
-        /// while the clock stood still at its last reading.
+        /// while the clock stands still.
         fn look_again(&self, period: Duration) {
-            if self.still.load(Ordering::Relaxed) {
+            if self.clock.read(self.made.elapsed()).still.is_some() {
                 std::thread::sleep(period.min(LOOK));
             } else {
                 std::thread::sleep(period);
@@ -171,12 +168,38 @@ mod hooked {
         }
 
         /// A look again on a clock that stands still lasts a [`LOOK`] at
-        /// most, so a pause sees the file move the clock.
+        /// most, so a pause sees the file move the clock: even a look
+        /// before the clock's first reading.
         #[test]
         fn a_look_on_a_standstill_is_short() {
             let (clock, _file, _folder) = holding("=0");
+            clock.look_again(Duration::from_secs(3_600));
             clock.now();
             clock.look_again(Duration::from_secs(3_600));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    /// A pause lasts until the clock has moved its whole period on, and
+    /// no longer: each look waits what is left, here on a clock that a
+    /// look moves two seconds at most.
+    #[test]
+    fn a_pause_lasts_until_the_clock_has_moved_its_period_on() {
+        let start = climon2_platform::clock::epoch();
+        let at = Cell::new(start);
+        let looks = RefCell::new(Vec::new());
+        let look = |left: Duration| {
+            looks.borrow_mut().push(left);
+            at.set(at.get() + left.min(Duration::from_secs(2)));
+        };
+        pause_on(Duration::from_secs(5), || at.get(), look);
+        assert_eq!(at.get() - start, Duration::from_secs(5));
+        let seconds = [5, 3, 1].map(Duration::from_secs);
+        assert_eq!(looks.into_inner(), seconds);
     }
 }

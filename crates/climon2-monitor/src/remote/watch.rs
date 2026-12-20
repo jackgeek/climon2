@@ -665,6 +665,63 @@ mod tests {
         thread.join().unwrap();
     }
 
+    /// A clock that stands still until the test moves it, counting its
+    /// readings.
+    struct Counted {
+        still: Arc<super::super::tests::Still>,
+        readings: std::sync::atomic::AtomicU64,
+    }
+
+    impl Clock for Counted {
+        fn now(&self) -> Instant {
+            self.readings.fetch_add(1, Ordering::SeqCst);
+            self.still.now()
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            self.still.wall()
+        }
+    }
+
+    /// #790: the watcher's thread rests a whole [`LOOK`] on its clock
+    /// after each look. While its clock stands still it reads the clock
+    /// again and again and looks no more; once the clock moves on by the
+    /// rest, it looks again.
+    #[test]
+    fn the_watchers_thread_rests_a_look_on_its_clock_between_looks() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = HomeLayout::at(folder.path()).unwrap();
+        let snapshots = Arc::new(Snapshots::default());
+        let stopping = Arc::new(AtomicBool::new(false));
+        let still = super::super::tests::Still::new();
+        let clock = Arc::new(Counted {
+            still: Arc::clone(&still),
+            readings: Default::default(),
+        });
+        let watcher = Watcher::new(
+            home.links(),
+            Arc::clone(&snapshots),
+            Arc::clone(&stopping),
+            Arc::clone(&clock) as LinkClock,
+        );
+        let thread = watcher.spawn(tracing::Dispatch::none()).unwrap();
+        snapshots.look_now();
+        let looked = || Some(snapshots.latest().look).filter(|&look| look > 0);
+        let seen = crate::give_up::wait_for("the look asked for", looked);
+        // Every look comes between two readings: three more readings
+        // hold one more look, unless the watcher rests.
+        let read = clock.readings.load(Ordering::SeqCst);
+        let rested = || (clock.readings.load(Ordering::SeqCst) >= read + 3).then_some(());
+        crate::give_up::wait_for("three more readings", rested);
+        assert_eq!(snapshots.latest().look, seen, "looked before its rest");
+        still.advance(LOOK);
+        let again = || (snapshots.latest().look > seen).then_some(());
+        crate::give_up::wait_for("the look after the rest", again);
+        stopping.store(true, Ordering::Relaxed);
+        snapshots.look_now();
+        thread.join().unwrap();
+    }
+
     /// The roster follows only a new snapshot.
     fn published(remote: &mut Remote, relays: &[Relay]) -> Vec<Stored> {
         remote.snapshots.publish(relays.to_vec());

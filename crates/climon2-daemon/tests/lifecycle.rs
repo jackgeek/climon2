@@ -736,14 +736,16 @@ fn timed_with(mode: &str, configure: impl FnOnce(&mut Command)) -> (Session, Sti
 fn kept_at(session: &Session, clock: &StillClock, what: &str, millis: u64) {
     clock.set(millis);
     let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
+    give_up::wait_for(&line, || daemon_log(session).contains(&line).then_some(()));
+}
+
+/// What `session`'s daemon has logged so far: nothing before it logs.
+fn daemon_log(session: &Session) -> String {
     let log = session
         .directory
         .path()
         .join(format!("logs/{ID}/daemon.log"));
-    give_up::wait_for(&line, || {
-        let text = fs::read_to_string(&log).unwrap_or_default();
-        text.contains(&line).then_some(())
-    });
+    fs::read_to_string(log).unwrap_or_default()
 }
 
 /// A shell line starting the HUP-ignoring `job-{name}` fixture, `&` for the background.
