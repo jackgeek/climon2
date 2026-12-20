@@ -32,7 +32,7 @@ rules while it waits. Before `exec` touches the home it resolves the command
 as the daemon will (`climon2-platform`'s `command` seam, #322); a `.bat` or
 `.cmd` command with an argument `cmd.exe` cannot pass unchanged (CR, LF or
 NUL) is a usage error, 2, and nothing starts. An ordinary `exec` that cannot start its client ends
-the daemon it started (`daemon::stop`), as Unix stops it with signals.
+the daemon it started (`daemon::stop`), as on Unix, where it signals the daemon's group.
 `src/client.rs` holds what `attach` and `kill` share: selecting one live
 session and the session version's client command.
 Every command that uses a climon2 home checks its owner first, in `logged`,

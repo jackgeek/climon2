@@ -9,7 +9,7 @@ use crate::{Error, Handoff, Work};
 use climon2_core::cli::CommandArgs;
 use climon2_platform::{
     command::{self, Refusal},
-    daemon, handoff,
+    handoff,
 };
 use std::process::Command;
 
@@ -71,9 +71,4 @@ fn kill(home: &std::path::Path, selector: &climon2_core::selector::Selector) -> 
 /// when it cannot.
 pub(crate) fn exec_client(client: Command) -> Error {
     Error::from(handoff::replace(client))
-}
-
-/// Ends a daemon this CLI started whose session must not outlive it.
-pub(crate) fn stop_daemon(pid: u32) {
-    daemon::stop(pid);
 }

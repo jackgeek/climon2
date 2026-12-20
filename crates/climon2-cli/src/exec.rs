@@ -460,6 +460,6 @@ impl Started<'_> {
     }
 
     fn stop(&self) {
-        crate::native::stop_daemon(self.pid);
+        daemon::stop(self.pid);
     }
 }

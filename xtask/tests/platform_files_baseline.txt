@@ -19,8 +19,6 @@ crates/climon2-platform/src/command/windows.rs 3
 crates/climon2-platform/src/connection.rs 4
 crates/climon2-platform/src/connection/linux.rs 3
 crates/climon2-platform/src/connection/macos.rs 9
-crates/climon2-platform/src/daemon.rs 23
-crates/climon2-platform/src/daemon/windows.rs 28
 crates/climon2-platform/src/handoff/windows.rs 5
 crates/climon2-platform/src/handover.rs 9
 crates/climon2-platform/src/handover/windows.rs 29
@@ -70,7 +68,6 @@ crates/climon2-platform/src/waiting.rs 21
 crates/climon2-platform/src/waiting/windows.rs 29
 crates/climon2-platform/tests/chosen_runtime.rs 1
 crates/climon2-platform/tests/connection.rs 1
-crates/climon2-platform/tests/daemon.rs 4
 crates/climon2-platform/tests/hangup.rs 1
 crates/climon2-platform/tests/library.rs 4
 crates/climon2-platform/tests/logging.rs 8

@@ -337,11 +337,17 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `descriptor_limit.unix.rs`; `descriptor_limit.linux.rs` and
   `descriptor_limit.macos.rs` give it each kernel's bound.
 - `daemon::spawn(Command, configure)` calls `configure(&mut Command, fd: u32)`
-  so the caller can append its readiness descriptor argument. It uses exec via
-  `Command::pre_exec(setsid)`, inherited pipe, null stdin/stdout, and the caller's
-  stderr configuration. No PTY-command environment is changed.
-- `PendingDaemon::{id,wait_ready}` exposes the PID and enforces an absolute real
-  five-second deadline. With `test-hooks` only, `CLIMON2_DAEMON_STARTUP_MS`
+  so the caller can append its readiness descriptor argument. On Unix
+  (`daemon.unix.rs`) it uses exec via `Command::pre_exec(setsid)`, inherited
+  pipe, null stdin/stdout, and the caller's stderr configuration, and in the
+  child closes every other descriptor past stdio on exec: `daemon.linux.rs`
+  with one `close_range`, `daemon.macos.rs` one descriptor at a time. No
+  PTY-command environment is changed.
+- `PendingDaemon::{id,wait_ready}` exposes the PID and enforces an absolute
+  five-second deadline, from just before the daemon is created, on the
+  monotonic clock. With `test-hooks` only, `daemon::spawn_paced` reads the
+  deadline on a `daemon::Pace` the test gives, which also does the waiting, so
+  a test of the deadline moves its own clock. With `test-hooks` only, `CLIMON2_DAEMON_STARTUP_MS`
   in the environment the `Command` gives the daemon replaces the five seconds
   (`daemon::STARTUP_MS`, #1226); `daemon::ATTACH_MS` beside it names the session
   daemon's hook for its first client's five seconds (#1247).
@@ -353,9 +359,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
   reaps the daemon, then removes the supplied paths in order. Dropping a pending
   startup also kills/reaps it; callers that want file cleanup must call
   `wait_ready`. Successful startup leaves the daemon running.
-- Daemons exclusively adopt the inherited fd through
-  `unsafe ReadinessWriter::from_inherited(fd)`, which marks it close-on-exec
-  before PTY spawn. `send(&Readiness)` uses a bounded internal binary protocol:
+- `daemon::stop(pid)` ends a ready daemon this process started whose session
+  must not outlive it, and waits until it has ended: on Unix `SIGTERM` to its
+  group, six seconds on the monotonic clock, then `SIGKILL` and a reap; on
+  Windows at once. A daemon already gone is left alone. The CLI calls it when
+  an `exec` cannot start its client.
+- Daemons exclusively adopt the inherited pipe through
+  `unsafe ReadinessWriter::from_inherited(number)`: on Unix the number is a
+  descriptor, at least 3, which it marks close-on-exec before PTY spawn; on
+  Windows a handle value, whose inheritance it clears. `send(&Readiness)` uses a bounded internal binary protocol:
   Ready byte, or Failed byte + big-endian code/UTF-8 length + message (4096-byte
   maximum, codes 125/126/127). Failure messages must contain no command content.
 
@@ -572,7 +584,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
 For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecycle.md,
 "Starting the daemon" and "Starting the command"):
 
-- `src/daemon/windows.rs`: `spawn` starts the daemon with one
+- `src/daemon.windows.rs`: `spawn` starts the daemon with one
   `CreateProcessW`: detached, breaking away only when the caller is in a
   job, suspended until `IsProcessInJob` shows it left every job, with null
   standard handles, its own folder as working directory, exactly the
@@ -687,8 +699,6 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   `wait_through_console_events` is its handler routine alone: Ctrl+C and
   Ctrl+Break are the child's, and a close waits three seconds, then exits
   129.
-- `src/daemon/windows.rs` adds `stop`, which ends a ready daemon and, with it,
-  its session job.
 - `src/notifier/windows.rs` adds `Notifier::watch` and `watch_raised`, the
   wait slots of a notifier's event and of a notification descriptor.
 
@@ -903,14 +913,26 @@ It exercises the public identity API without replacing procfs or mocking I/O.
 `src/process/linux.rs`, gives the parser other boot ID texts, which no kernel
 writes.
 
-`tests/daemon.rs`: `issue19_an_inherited_readiness_pipe_closes_on_exec`,
+`tests/daemon_unix.rs`: `issue19_an_inherited_readiness_pipe_closes_on_exec`,
 `issue19_a_readiness_descriptor_that_is_not_open_is_refused`,
 `issue19_descriptor_3_carries_readiness`,
 `issue19_dropping_a_pending_daemon_kills_and_reaps_it`,
 `issue19_the_longest_readiness_failure_message_arrives_whole`,
 `issue19_daemon_exec_is_detached_and_readiness_preserves_launch_failure`,
 `issue19_empty_readiness_kills_daemon_and_cleans_metadata_before_socket`,
-`issue19_readiness_uses_real_five_second_absolute_deadline`.
+`issue19_readiness_uses_a_five_second_absolute_deadline`,
+`issue19_interrupted_readiness_wait_keeps_its_deadline` and
+`issue158_a_daemon_holds_no_leaked_descriptor_of_its_starter`. Each daemon is
+this test binary in a fixture role, reaped through `waitpid`; the deadline
+tests read it on a clock they move. `tests/daemon_macos.rs`:
+`issue19_daemon_spawn_survives_concurrent_libnotify_initialisation`. The
+inline tests of `src/daemon.rs` prove the reply's bytes and the deadline's
+wait; those of `src/daemon.unix.rs` the pipe reads and `stop`'s grace, on a
+clock they move. `tests/daemon_windows.rs` (#317, `WIN-03`) runs a starter,
+this test binary in a fixture role, outside the test's job through the relay,
+in the jobs each test names, and proves start, the reply, `stop` and its
+status, leaving a job that allows breakaway, and the refusal in one that does
+not or in an outer job.
 
 `tests/library.rs` (Fault layer, #84) loads the
 [client library stand-in](../../GLOSSARY.md#testing), compiled by each test
