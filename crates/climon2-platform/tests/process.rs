@@ -1,5 +1,8 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[path = "../../climon2-test-term/src/fixture.rs"]
+mod fixture;
+
 use climon2_platform::process;
 use std::os::unix::process::ExitStatusExt;
 use std::{
@@ -90,12 +93,7 @@ fn reporting_fixture(mode: &str) -> (Child, File, String, process::Terminal) {
         );
     }
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args([
-        "--ignored",
-        "--exact",
-        "owned_process_fixture",
-        "--nocapture",
-    ]);
+    command.args(fixture::fixture_args("owned_process_fixture"));
     command
         .env("CLIMON2_PLATFORM_FIXTURE", mode)
         .stdin(slave)
@@ -138,12 +136,7 @@ fn spawn_member(membership: Membership) -> Child {
 fn spawn_child(mode: &str, membership: Membership) -> (Child, String) {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args([
-            "--ignored",
-            "--exact",
-            "owned_process_fixture",
-            "--nocapture",
-        ])
+        .args(fixture::fixture_args("owned_process_fixture"))
         .env("CLIMON2_PLATFORM_FIXTURE", mode)
         .stdin(Stdio::null())
         .stdout(Stdio::piped());
@@ -404,12 +397,7 @@ mod procfs_reaping {
         assert!(gone(target.id()));
         let mut probe = Probe(
             Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--ignored",
-                    "--exact",
-                    "procfs_reaping::identity_reader",
-                    "--nocapture",
-                ])
+                .args(fixture::fixture_args("procfs_reaping::identity_reader"))
                 .env("CLIMON2_REAPED_PID", target.id().to_string())
                 .stdout(Stdio::piped())
                 .spawn()
@@ -735,11 +723,9 @@ fn issue312_an_immediate_exit_ends_with_its_code_and_flushes_nothing() {
         process::exit_immediately(125);
     }
     let output = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
+        .args(fixture::fixture_args(
             "issue312_an_immediate_exit_ends_with_its_code_and_flushes_nothing",
-            "--nocapture",
-        ])
+        ))
         .env(CHILD, "1")
         .output()
         .unwrap();

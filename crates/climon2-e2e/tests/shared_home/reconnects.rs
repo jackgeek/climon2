@@ -11,7 +11,7 @@ use super::{
 use crate::support::{
     TIMEOUT,
     library::archive,
-    pair::{RelayHome, framed_monitor_in, leave, links_file, says},
+    pair::{framed_monitor_in, leave, links_file, says},
 };
 use climon2_test_term::Terminal;
 use serde_json::json;
@@ -50,7 +50,7 @@ fn press_reconnect(monitor: &mut Terminal) {
 #[test]
 fn sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let listed: [&[&str]; 1] = [&["yak", RELAYED]];
     let (mut first, _) = start_in(&hub, &listed, &still.hook());
@@ -97,7 +97,7 @@ fn sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once() {
 #[test]
 fn sto_05_an_address_edit_abandons_a_dial_under_way_but_no_link() {
     let still = Still::new();
-    let mut relay = RelayHome::start();
+    let mut relay = still.relay();
     let hub = linked_with(&mut relay);
     let silent = Silent::listening();
     let silent_address = silent.address();

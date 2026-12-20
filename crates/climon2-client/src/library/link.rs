@@ -180,7 +180,12 @@ pub(super) fn wait(waker: Option<&Waker>, links: &[&Link], deadline: Option<Inst
     // Rounded up by the wait, so a wait never ends early; no deadline
     // saturates at the longest wait.
     let timeout = deadline.map_or(Duration::MAX, |deadline| {
-        remaining(deadline).unwrap_or_default()
+        let left = remaining(deadline).unwrap_or_default();
+        // A test build's clock may stand still: the wait looks at it again
+        // soon, so a test that moves it past the deadline is seen (#1608).
+        #[cfg(feature = "test-hooks")]
+        let left = super::clock::waited(left);
+        left
     });
     let _ = waiting::wait(&mut watches, timeout);
 }
@@ -188,7 +193,7 @@ pub(super) fn wait(waker: Option<&Waker>, links: &[&Link], deadline: Option<Inst
 /// The time left before `deadline`, if any.
 pub(super) fn remaining(deadline: Instant) -> Option<Duration> {
     deadline
-        .checked_duration_since(Instant::now())
+        .checked_duration_since(super::clock::now())
         .filter(|left| !left.is_zero())
 }
 

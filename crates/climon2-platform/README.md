@@ -880,5 +880,9 @@ adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_b
 Tests use isolated private directories. Direct socket fixtures use short `/tmp`
 paths so mutation workers and long checkouts do not exceed the socket limit.
 Ignored libtest functions are owned subprocess fixtures, executed by the
-behavioral tests, not skipped requirements. Production `/tmp` naming and home
+behavioral tests, not skipped requirements. A test starts each fixture with
+the arguments of `fixture_args` (`climon2-test-term`'s `src/fixture.rs`, which
+these tests include by path): one test thread and quiet output, so libtest
+never prints a "has been running for over 60 seconds" line into a fixture's
+output (#1592). Production `/tmp` naming and home
 isolation are independently covered by core's layout tests.

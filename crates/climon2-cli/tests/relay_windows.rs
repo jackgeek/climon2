@@ -258,7 +258,7 @@ unsafe extern "system" fn ignored(_event: u32) -> i32 {
 /// Sends the console the relay runs in `event`.
 fn interrupt(home: &Home, event: u32) {
     let status = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "climon2_interrupter", "--nocapture"])
+        .args(climon2_test_term::fixture_args("climon2_interrupter"))
         .env(INTERRUPTER, format!("{} {event}", relay_pid(home)))
         .status()
         .unwrap();

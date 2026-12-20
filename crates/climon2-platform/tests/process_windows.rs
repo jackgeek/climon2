@@ -369,11 +369,9 @@ fn exit_immediately_ends_the_process_with_its_status() {
     }
     for code in [7, -1073741510] {
         let status = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
+            .args(climon2_test_term::fixture_args(
                 "exit_immediately_ends_the_process_with_its_status",
-                "--nocapture",
-            ])
+            ))
             .env(EXIT_NOW, code.to_string())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

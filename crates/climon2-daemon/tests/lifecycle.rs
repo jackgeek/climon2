@@ -19,6 +19,18 @@ use std::{
 mod revision1;
 
 const ID: &str = "01234567-89ab-4cde-8fab-0123456789ab";
+/// This test binary's arguments to run [`fixture_child`] in a terminal. With
+/// one test thread libtest never prints into the terminal that the fixture
+/// "has been running for over 60 seconds", as it does on a loaded host
+/// (#1576); quiet, it prints no test name either.
+const FIXTURE_ARGS: [&str; 6] = [
+    "--exact",
+    "fixture_child",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1",
+    "--quiet",
+];
 /// The release this build is, as the CLI passes it to every daemon it starts.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -84,7 +96,8 @@ impl Session {
     }
 
     /// A session that must start: a failed readiness wait keeps its evidence
-    /// (#158) before anything else can end the test.
+    /// (#158) before anything else can end the test. An `ignore-hup`
+    /// session's command already ignores SIGHUP when it returns.
     fn configured(mode: &str, configure: impl FnOnce(&mut Command, &Path)) -> Self {
         let (session, readiness, wait) = Self::launch(mode, configure, false, false);
         if !matches!(readiness, Ok(daemon::Readiness::Ready)) {
@@ -97,6 +110,15 @@ impl Session {
             assert_startup_command_gone(home);
         }
         assert_eq!(readiness.unwrap(), daemon::Readiness::Ready);
+        if mode == "ignore-hup" {
+            // The command must ignore SIGHUP before any test ends the session,
+            // or the hang-up ends it rather than the SIGKILL the test expects
+            // (#1574).
+            let ignored = session.directory.path().join("hup-ignored");
+            give_up::wait_for("the command to ignore SIGHUP", || {
+                ignored.exists().then_some(())
+            });
+        }
         session
     }
 
@@ -476,7 +498,7 @@ fn command_tail(command: &mut Command, fd: u32, home: &Path, mode: &str, missing
         command.arg(std::ffi::OsString::from_vec(b"invalid-\xff".to_vec()));
     } else {
         command.arg(std::env::current_exe().unwrap());
-        command.args(["--exact", "fixture_child", "--ignored", "--nocapture"]);
+        command.args(FIXTURE_ARGS);
     }
 }
 
@@ -693,7 +715,8 @@ fn job_control_session() -> Session {
 /// A shell line starting the HUP-ignoring `job-{name}` fixture, `&` for the background.
 fn job(name: &str, background: &str) -> String {
     format!(
-        "DAEMON_FIXTURE_MODE=job-{name} \"$JOB_FIXTURE\" --exact fixture_child --ignored --nocapture {background}\n"
+        "DAEMON_FIXTURE_MODE=job-{name} \"$JOB_FIXTURE\" {} {background}\n",
+        FIXTURE_ARGS.join(" ")
     )
 }
 
@@ -1273,7 +1296,7 @@ fn job_fixture(job: &str) -> ! {
         use std::os::unix::process::CommandExt;
         let mut outsider = Command::new(std::env::current_exe().unwrap());
         outsider
-            .args(["--exact", "fixture_child", "--ignored", "--nocapture"])
+            .args(FIXTURE_ARGS)
             .env("DAEMON_FIXTURE_MODE", "job-outsider")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -1601,6 +1624,8 @@ fn fixture_child() {
         unsafe {
             libc::signal(libc::SIGHUP, libc::SIG_IGN);
         }
+        // A session waits for this before its test goes on (#1574).
+        fs::write("hup-ignored", b"").unwrap();
     }
     if mode == "paste" {
         print!("\x1b[?2004hfixture-ready");
@@ -1685,7 +1710,7 @@ fn fixture_child() {
         let mut line = String::new();
         io::stdin().read_line(&mut line).unwrap();
         let _child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "fixture_child", "--ignored", "--nocapture"])
+            .args(FIXTURE_ARGS)
             .env(
                 "DAEMON_FIXTURE_MODE",
                 if mode == "drain-cap" {
@@ -1740,10 +1765,14 @@ fn fixture_child() {
         io::stdin().read_line(&mut line).unwrap();
         wait_file(Path::new("flood-released"));
         let bytes = vec![b'x'; 32768];
-        for _ in 0..256 {
+        for chunk in 0..256 {
+            if chunk == 255 {
+                give_up::wait_for("the probe's answer", || {
+                    Path::new("probed").exists().then_some(())
+                });
+            }
             io::stdout().write_all(&bytes).unwrap();
         }
-        fs::write("flood-finished", b"done").unwrap();
         std::process::exit(17);
     }
     thread::sleep(Duration::from_secs(45));

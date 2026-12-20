@@ -32,8 +32,9 @@
 //!    a test can move the time it reads. The wrappers ([`timing::CLOCKS`])
 //!    are `climon2_platform::clock::{monotonic, wall}`; the daemon's
 //!    `RealClock`, `daemon_clock` and `HookedClock`
-//!    (`climon2-daemon/src/status/clock.rs`); and the monitor's `System`
-//!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks.
+//!    (`climon2-daemon/src/status/clock.rs`); the monitor's `System`
+//!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks; and the client
+//!    library's `now` and `Moved` (`climon2-client/src/library/clock.rs`).
 //!
 //! Test code is every file under a crate's `tests` folder, every `mod
 //! tests` and `cfg(test)` module of a crate's `src`, and all of the `src`

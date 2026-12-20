@@ -500,6 +500,7 @@ version = "0.0.97"
 dependencies = [
  "climon2-core",
  "climon2-daemon",
+ "climon2-install",
  "climon2-platform",
  "libc",
  "serde_json",

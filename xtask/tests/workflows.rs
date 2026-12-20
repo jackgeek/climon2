@@ -598,8 +598,9 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
         );
     }
     // The Linux and Windows gates share the owner's PC, and two branches' gates can
-    // overlap: two mutation workers on Linux and eight on Windows (2026-12-02).
-    assert!(job(&quality, "linux").contains(&"      CLIMON2_MUTATION_WORKERS: \"2\""));
+    // overlap: eight mutation workers on Linux (2026-12-19, #1563) and eight on Windows
+    // (2026-12-02).
+    assert!(job(&quality, "linux").contains(&"      CLIMON2_MUTATION_WORKERS: \"8\""));
     assert!(job(&quality, "windows").contains(&"      CLIMON2_NATIVE_MUTATION_WORKERS: \"8\""));
     for name in ["linux", "windows"] {
         // Each worker's Cargo gets 4 build jobs and 4 test threads.
@@ -616,6 +617,42 @@ fn own_hardware_gates_run_on_push_never_on_pull_requests() {
             !workflow(workflow_name).contains("self-hosted"),
             "{workflow_name} must stay on GitHub-hosted runners"
         );
+    }
+}
+
+/// Each Linux gate, and each Linux slice of the full mutation pass, records how busy the PC
+/// was while it mutated, so the next step in its load is chosen from data (#1563): a
+/// sampler starts before the mutation, stops after it, and its summary goes to the log
+/// and the job summary.
+#[test]
+fn the_linux_gates_record_the_machines_load_while_they_mutate() {
+    for (text, mutation) in [
+        (workflow("quality.yml"), "cargo xtask mutate ||"),
+        (
+            workflow("quality-slice.yml"),
+            "cargo xtask mutate --mutate-slice",
+        ),
+    ] {
+        let lines = job(&text, "linux");
+        let at = |wanted: &str| {
+            lines
+                .iter()
+                .position(|line| line.trim_start().starts_with(wanted))
+                .unwrap_or_else(|| panic!("{wanted}: {lines:#?}"))
+        };
+        let start = at("python3 tools/machine-load.py sample \"$RUNNER_TEMP/machine-load\" &");
+        let mutate = at(mutation);
+        let stop = at("kill \"$sampler\"");
+        let summary =
+            at("load=$(python3 tools/machine-load.py summary \"$RUNNER_TEMP/machine-load\")");
+        let printed = at("echo \"$load\"");
+        let recorded = at("echo \"- Linux ");
+        assert!(
+            start < mutate && mutate < stop && stop < summary,
+            "{lines:#?}"
+        );
+        assert!(summary < printed && summary < recorded, "{lines:#?}");
+        assert!(lines[recorded].contains("$load\" >> \"$GITHUB_STEP_SUMMARY\""));
     }
 }
 

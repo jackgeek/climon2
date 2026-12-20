@@ -17,10 +17,11 @@ use std::{
 /// stage, or `build-<stage>` for its build) and
 /// hangs `MUTATION_RUNNER_HANG` after recording its process ID. As `parallel-tests.py`
 /// does for real test programs, it notes `MUTATION_RUNNER_PROGRAM_TIMES` where it is asked
-/// for the programs' times, and journals, beside the calls, the program timeouts each call
-/// was given.
+/// for the programs' times, and journals, beside the calls, the program timeouts and the
+/// twins each call was given.
 const CARGO: &str = r#"#!/bin/sh
 printf '%s\n' "${CLIMON2_TEST_PROGRAM_TIMEOUTS-none}" >> "$MUTATION_RUNNER_JOURNAL.limits"
+printf '%s\n' "${CLIMON2_TEST_TWIN-none}" >> "$MUTATION_RUNNER_JOURNAL.twins"
 if [ -n "$CLIMON2_TEST_PROGRAM_TIMES" ] && [ -n "$MUTATION_RUNNER_PROGRAM_TIMES" ]; then
     printf '%s' "$MUTATION_RUNNER_PROGRAM_TIMES" > "$CLIMON2_TEST_PROGRAM_TIMES"
 fi
@@ -420,6 +421,51 @@ fn each_test_programs_timeout_is_measured_and_given_to_a_mutants_runs() {
     let (run, _) = mutant.measure("10", &["crates/example/src/lib.rs"]);
     assert!(run.status.success(), "{}", run.output);
     assert!(!programs.exists());
+}
+
+/// #1568: at the gate's load a stage outlived its timeout, measured unloaded, while Cargo
+/// waited for a lock, and test programs outlived theirs. Where each test program has a
+/// timeout of its own, a stage has none: the programs' timeouts bound it, and a program
+/// that outlives one is held to its unmutated twin's run, which a mutant's test runs are
+/// told where to find (the same folders in the gate's unchanged build) with the timeout
+/// factor. Only the run's deadline, the suite's timeout, still bounds the whole run.
+#[test]
+fn where_programs_have_timeouts_a_stage_has_none_and_its_programs_have_twins() {
+    let fixture = Fixture::new()
+        .with("CLIMON2_TEST_JOBS", "3")
+        .with("CLIMON2_MUTATION_TIMEOUT_FACTOR", "10")
+        // Outlives the library stage's timeout, which would kill it.
+        .with("MUTATION_RUNNER_SLEEP_unit", "3")
+        .timeouts(&[("--lib", 2.0), ("suite", MINUTES)]);
+    let programs = fixture.root().join("stage-timeouts.json.programs");
+    fs::write(&programs, r#"{"example unittests src/lib.rs": 600.0}"#).unwrap();
+    let workspace = fixture.workspace(OVERLAY);
+    let run = fixture.run(&workspace);
+    assert!(run.status.success(), "{}", run.output);
+    let twins = fs::read_to_string(fixture.journal().with_extension("twins")).unwrap();
+    let given: Vec<_> = twins.lines().filter(|twin| *twin != "none").collect();
+    assert_eq!(given.len(), 3, "{twins}");
+    for twin in given {
+        let twin: serde_json::Value = serde_json::from_str(twin).unwrap();
+        let expected = serde_json::json!({
+            "factor": 10.0,
+            "builds": [[workspace.to_str().unwrap(), fixture.root().to_str().unwrap()]],
+        });
+        assert_eq!(twin, expected);
+    }
+
+    // Without the programs' timeouts the stage keeps its own, and no twin is named.
+    fs::remove_file(&programs).unwrap();
+    fs::remove_file(fixture.journal().with_extension("twins")).unwrap();
+    let run = fixture.run(&workspace);
+    assert!(!run.status.success(), "{}", run.output);
+    assert!(
+        run.output.contains("outlived its 2.0s stage timeout"),
+        "{}",
+        run.output
+    );
+    let twins = fs::read_to_string(fixture.journal().with_extension("twins")).unwrap();
+    assert!(twins.lines().all(|twin| twin == "none"), "{twins}");
 }
 
 /// Where only part of the workspace builds, `CLIMON2_MUTATION_SUITE` names the suite's runs.
