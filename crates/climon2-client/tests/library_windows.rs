@@ -8,13 +8,12 @@
 #![cfg(windows)]
 use climon2_core::{VersionName, layout::ExecutableHome};
 use climon2_platform::library::{Failure, LoadError, Loader};
+use climon2_test_term::give_up;
 use std::{
     fs,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
-    process::Command,
-    thread,
-    time::{Duration, Instant},
+    process::{Child, Command},
 };
 use windows_sys::Win32::{
     Foundation::HMODULE,
@@ -180,7 +179,7 @@ const HARD_ERRORS_SHOWN: &str = "CLIMON2_TEST_HARD_ERRORS_SHOWN";
 /// as one started from an interactive console does. A file that is no image
 /// is still refused with an error there, never by a dialog that holds the
 /// load until someone clicks OK. The load runs in a copy of this test binary
-/// that lets hard errors show; this one gives it five minutes.
+/// that lets hard errors show; this one waits for it to end.
 #[test]
 fn a_file_that_is_no_image_is_refused_without_a_hard_error_dialog() {
     if std::env::var_os(HARD_ERRORS_SHOWN).is_some() {
@@ -191,23 +190,30 @@ fn a_file_that_is_no_image_is_refused_without_a_hard_error_dialog() {
         assert_eq!(home.refusal().failure(), Failure::IncompatibleArchitecture);
         return;
     }
-    let mut copy = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "a_file_that_is_no_image_is_refused_without_a_hard_error_dialog",
-        ])
-        .env(HARD_ERRORS_SHOWN, "1")
-        .spawn()
-        .unwrap();
-    let given = Instant::now() + Duration::from_secs(300);
-    while copy.try_wait().unwrap().is_none() {
-        if Instant::now() > given {
-            copy.kill().unwrap();
-            panic!("the load waited on a hard-error dialog");
-        }
-        thread::sleep(Duration::from_millis(50));
+    let mut copy = Killed(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_file_that_is_no_image_is_refused_without_a_hard_error_dialog",
+            ])
+            .env(HARD_ERRORS_SHOWN, "1")
+            .spawn()
+            .unwrap(),
+    );
+    let status = give_up::wait_for("the copy's refusal, not a hard-error dialog", || {
+        copy.0.try_wait().unwrap()
+    });
+    assert!(status.success(), "the copy's refusal");
+}
+
+/// A child process, killed if its test ends before it does, so a copy held
+/// by a hard-error dialog does not outlive a test given up as hung.
+struct Killed(Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
     }
-    assert!(copy.wait().unwrap().success(), "the copy's refusal");
 }
 
 /// A dependency is found beside the library or in System32, never in the
