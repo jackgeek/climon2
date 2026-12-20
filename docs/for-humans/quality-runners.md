@@ -33,7 +33,28 @@ such a run runs the Windows gate too, once the Linux gate passes.
 | Windows 11 VM on that PC | `self-hosted`, `Windows`, `X64`, `climon2-quality` | `cargo xtask mutate --native-only` | Registered Windows files |
 | 2019 MacBook (Intel) | `self-hosted`, `macOS`, `X64`, `climon2-quality` | `cargo xtask mutate --native-only` | macOS-only source |
 
-On every push, a GitHub-hosted job selects the machines before asking for
+A push gates only work that is ready for review (owner decision, 2026-12-20,
+[#1733](https://github.com/jackgeek/climon2/issues/1733)). A push to `main`
+is always considered. A push to any other branch gets gates only while an
+open pull request that is not a **draft** has that branch as its head. A
+draft is a pull request marked as not ready for review. A push with no pull
+request, or with only a draft one, gets no gates, so a branch waiting to be
+bundled with others costs no machine time. If GitHub cannot say which pull
+requests the branch has, the gates run.
+
+Marking a pull request ready pushes nothing, so it starts no gate. Start
+one by hand with the `changed_paths` input, which selects the machines as a
+push would:
+
+```sh
+gh workflow run quality.yml --ref BRANCH -f changed_paths=true
+```
+
+The coordinator's merge loop does this for each pull request it marks ready
+([`tools/agents/README.md`](../../tools/agents/README.md)). A draft pull
+request also runs none of the hosted checks until it is marked ready.
+
+For each run, a GitHub-hosted job selects the machines before asking for
 them. On `main` it compares the push with the previous head. On a topic
 branch it compares the whole branch with its last common commit with
 `main` (the **merge base**), not just the latest push.
@@ -61,11 +82,13 @@ them from there.
 If the merge base is more than 100 first-parent commits behind `main`, an
 automatic branch gate stops before reserving hardware. Update the branch
 from `main`, or deliberately run the full comparison with
-`gh workflow run quality.yml --ref BRANCH`. A manual run keeps the original
-merge base and requests all enabled machines. It does not replace the need
+`gh workflow run quality.yml --ref BRANCH`. A manual run without
+`changed_paths` keeps the original merge base and requests all enabled
+machines. It does not replace the need
 to be [up to date before merging](development.md#merge-readiness).
 
-Three features' branches are gated differently: see
+Three features' branches are gated differently, whatever their pull
+requests: see
 [The monitor links feature's branches](#the-monitor-links-features-branches),
 [The TUI redo feature's branches](#the-tui-redo-features-branches) and
 [The TUI look feature's branches](#the-tui-look-features-branches).

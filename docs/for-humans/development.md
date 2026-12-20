@@ -85,7 +85,9 @@ checks.
 For a pull request into `main`, look for the commit status
 `climon2/merge-ready`. It covers the pull request's head commit and names
 the `main` commit it passed against. If `main` advances, update the branch
-and push again. Passing against the old base is not enough.
+and push again. Passing against the old base is not enough. A draft pull
+request gets no checks and no quality gates until it is marked ready
+([Quality runners](quality-runners.md#what-runs-where)).
 
 The **Merge readiness** workflow reads GitHub's results whenever **Docs**,
 **Checks** or **Quality** finishes. It runs only the reporting code from
