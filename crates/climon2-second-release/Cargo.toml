@@ -1,8 +1,10 @@
 # Test-only fixture, never shipped (#97): the second-release fixture's client
 # library, built from climon2-client's library source as a package of its own
 # version, and its session daemon, the climon2-daemon library behind a thin
-# main with that version compiled in. The version is that release's identity;
-# `climon2-e2e` installs both in a sibling version folder.
+# main with that version compiled in, and its installer, the climon2-install
+# library behind a thin main, which installs the release beside it as that
+# version (#1580). The version is that release's identity; `climon2-e2e`
+# installs the library and daemon in a sibling version folder.
 [package]
 name = "climon2-second-release"
 version = "0.0.97"
@@ -21,6 +23,10 @@ doctest = false
 name = "climon2-second-release-daemon"
 path = "src/bin/daemon.rs"
 
+[[bin]]
+name = "climon2-second-release-install"
+path = "src/bin/install.rs"
+
 # The library source's fault hooks: declared so that the source compiles,
 # and never enabled, so this release's private behaviour differs from the
 # hooked release under test.
@@ -33,6 +39,10 @@ climon2-daemon = { path = "../climon2-daemon" }
 climon2-platform = { path = "../climon2-platform" }
 libc = "0.2.191"
 tracing = "0.1.44"
+
+# The installer's library form, which only the Unix installer has (#1580).
+[target.'cfg(unix)'.dependencies]
+climon2-install = { path = "../climon2-install" }
 
 # `--all-targets` also compiles the shared library source's unit tests, which
 # use it.

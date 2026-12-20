@@ -1,5 +1,6 @@
 use crate::{
     attachment::{Attachment, Authority, Command, Confirm, Ending, Event, Held},
+    library::clock,
     polling::{Pending, invalid, ready, wait},
 };
 use climon2_core::{
@@ -17,6 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// How long a closing bridge waits for the session's result, on the
+/// client's clock ([`clock::now`]), which a test build may stand still.
 const RESULT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest one wait lasts before the bridge looks again.
 const TICK: Duration = Duration::from_millis(20);
@@ -406,7 +409,7 @@ impl Bridge {
 
     fn close_within_deadline(&mut self) {
         self.closing
-            .get_or_insert_with(|| Instant::now() + RESULT_TIMEOUT);
+            .get_or_insert_with(|| clock::now() + RESULT_TIMEOUT);
     }
 
     fn tick(&mut self) -> io::Result<Option<BridgeExit>> {
@@ -760,9 +763,10 @@ fn result(ending: Ending, known: Option<u32>) -> io::Result<BridgeExit> {
     }
 }
 
-/// Time left before `deadline`; zero once it has passed.
+/// Time left before `deadline`, on the clock it was set on; zero once it
+/// has passed.
 fn remaining(deadline: Instant) -> Duration {
-    deadline.saturating_duration_since(Instant::now())
+    deadline.saturating_duration_since(clock::now())
 }
 
 /// What one tick's wait reported for terminal input (anything at all, and

@@ -20,7 +20,8 @@ windows=switch
 # A pull request into the monitor links feature branch (#488), or into one of
 # its ticket branches, skips macOS (owner decision, 2026-11-27). It runs every
 # Windows job from a Stack W ticket branch, monitor-links/win-*, or when it
-# changes Windows-only code, and none otherwise (owner decision, 2026-11-28).
+# changes what affects Windows (tools/affected.py), and none otherwise (owner
+# decision, 2026-11-28).
 if [[ "$EVENT" == pull_request \
   && ("$BASE_REF" == feature/monitor-links || "$BASE_REF" == monitor-links/*) ]]; then
   macos=off
@@ -28,8 +29,8 @@ if [[ "$EVENT" == pull_request \
   if [[ "$HEAD_REF" == monitor-links/win-* ]]; then
     windows=on
   else
-    changed="$(cargo xtask windows-changed "$BASE")"
-    if [[ "$changed" == true ]]; then windows=on; fi
+    affected="$(python3 "$(dirname "$0")/affected.py" "$BASE")"
+    if [[ "$affected" == *windows=true* ]]; then windows=on; fi
   fi
 fi
 # A pull request into the TUI redo feature branch (#845), or into one of its

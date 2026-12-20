@@ -50,6 +50,11 @@ a time.
   brief; ask it when you need one more. Working with no coordinator, run the
   script yourself.
 
+Platform-specific code goes in a platform file in `climon2-platform`, behind
+a neutral interface, with its tests in that package:
+`docs/for-humans/architecture/platform-files.md` says how, and
+`cargo test -p xtask --test platform_files` checks it.
+
 When executable or dynamic-library artifacts, their consumption relationships,
 or their architecture decisions change, update `docs/for-humans/architecture/runtime-artifacts.md`.
 When workspace crates, their consumption relationships, or their architecture
