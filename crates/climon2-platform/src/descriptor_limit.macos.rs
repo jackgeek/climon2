@@ -1,11 +1,20 @@
-//! The most descriptors macOS lets a process have, which only a macOS
-//! runner tests (#1256).
+//! macOS bounds a raise by the most descriptors it lets a process have,
+//! which only a macOS runner tests (#1256).
 use crate::syscall::checked;
+use std::io;
+
+pub(super) fn raise(needed: u64) {
+    super::unix::raise(needed, kernel_most());
+}
+
+pub(super) fn restore() -> io::Result<()> {
+    super::unix::restore()
+}
 
 /// macOS refuses a soft limit above `kern.maxfilesperproc`, though the
 /// hard limit may read as unlimited. Where that cannot be read, its
 /// `OPEN_MAX`, which setrlimit(2) says it always accepts.
-pub(super) fn kernel_most() -> u64 {
+fn kernel_most() -> u64 {
     const OPEN_MAX: u64 = 10_240;
     // `c_int::default()`: sysctlbyname writes it before it is read, so any
     // start would do, an equivalent mutant.
@@ -39,5 +48,11 @@ mod tests {
             .unwrap();
         let reported = String::from_utf8(output.stdout).unwrap();
         assert_eq!(super::kernel_most().to_string(), reported.trim());
+    }
+
+    /// The kernel always allows more than a shell's usual limit.
+    #[test]
+    fn the_kernel_allows_more_than_a_shells_usual_limit() {
+        assert!(super::kernel_most() > 256);
     }
 }
