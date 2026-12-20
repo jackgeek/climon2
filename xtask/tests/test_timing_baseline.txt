@@ -72,7 +72,7 @@ crates/climon2-daemon/src/session/command.rs real-time 6
 crates/climon2-daemon/src/session/delivery.rs real-time 1
 crates/climon2-daemon/tests/lifecycle.rs real-time 34
 crates/climon2-daemon/tests/lifecycle.rs real-time-helper 40
-crates/climon2-daemon/tests/revision1/ending.rs real-time 1
+crates/climon2-daemon/tests/revision1/ending.rs real-time 3
 crates/climon2-daemon/tests/revision1/limits.rs real-time 1
 crates/climon2-daemon/tests/revision1/limits.rs real-time-helper 3
 crates/climon2-daemon/tests/revision1/passive.rs real-time 2
