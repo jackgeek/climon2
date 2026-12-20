@@ -151,34 +151,18 @@ fn busy(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
 }
 
-/// A held lock can be handed to the relay the upgrade restart starts
-/// (`handover/windows.rs`, #551; ADR 0013, decision 5): the lock is the open
-/// itself, so it stays held while any process keeps the handle.
-impl super::Held {
-    /// The open file that holds the lock, which keeps it for as long as it
-    /// stays open, in this process or in one it is handed to.
-    pub(crate) fn into_file(self) -> File {
-        self.0
+/// Whether `file`, a handle this process was handed, is open on the lock
+/// file at `path` while the lock is held (the hand-over seam, #551; ADR
+/// 0013, decision 5). Nothing about it is changed.
+pub(super) fn check_handed(file: &File, path: &Path) -> io::Result<()> {
+    if !holds(file, path)? {
+        return Err(io::Error::other(format!(
+            "handle {} does not hold the lock on {}",
+            file.as_raw_handle() as usize,
+            path.display()
+        )));
     }
-
-    /// Whether `file`, a handle this process was handed, is open on the
-    /// lock file at `path` while the lock is held. Nothing about it is
-    /// changed.
-    pub(crate) fn check_handed(file: &File, path: &Path) -> io::Result<()> {
-        if !holds(file, path)? {
-            return Err(io::Error::other(format!(
-                "handle {} does not hold the lock on {}",
-                file.as_raw_handle() as usize,
-                path.display()
-            )));
-        }
-        Ok(())
-    }
-
-    /// The lock `file` holds, once it has passed [`Self::check_handed`].
-    pub(crate) fn from_handed(file: File) -> Self {
-        Self(file)
-    }
+    Ok(())
 }
 
 /// Whether `file` is open on the lock file at `path` while its lock is
@@ -272,5 +256,22 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let error = opened.take().unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// #1633: no one deletes or replaces a held lock file, so the path that
+    /// named it always names it while the lock is held.
+    #[test]
+    fn a_held_lock_file_cannot_be_deleted_or_replaced() {
+        let (_folder, path) = lock_file("one.lock");
+        let Lock::Held(file) = lock(&path).unwrap() else {
+            panic!("the lock was free");
+        };
+        assert!(std::fs::remove_file(&path).is_err());
+        let (_other_folder, other) = lock_file("other.lock");
+        std::fs::write(&other, "other").unwrap();
+        assert!(std::fs::rename(&other, &path).is_err());
+        assert!(names(&file, &path).unwrap());
+        remove(file, &path).unwrap();
+        assert!(!path.exists());
     }
 }

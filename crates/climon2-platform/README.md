@@ -186,7 +186,7 @@ link code uses none of them: its callers do, and pass time and randomness in.
   link. It returns `Taken::Held`, or `Taken::Busy` with the note the holder
   left through `Held::note`. Dropping the `Held` frees the lock, and the
   operating system frees it for a holder that dies. The relay holds
-  `links/relay.lock` this way. On Windows (`src/home_lock/windows.rs`,
+  `links/relay.lock` this way. On Windows (`src/home_lock.windows.rs`,
   ADR 0013) the lock is the open itself: the holder opens the private file for
   writing and lets others only read it, so every other taker is refused with a
   sharing violation and then reads the note. `tests/home_lock_windows.rs`
@@ -194,8 +194,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   once after `TerminateProcess`. For the monitors' status files (#712),
   `home_lock::open` and `Opened::take` take a lock in two steps;
   `Held::names(&Path)` tells whether the path still names the file locked
-  (on Unix a file can be deleted between the steps; on Windows the holder's
-  open lets no one delete it, and a file deleted between the steps is
+  (on Unix a file can be deleted between the steps, or while it is held,
+  which `tests/home_lock_unix.rs` checks; on Windows the holder's open lets
+  no one delete or replace it, and a file deleted between the steps is
   `NotFound` at `take`); and `Held::remove(&Path)` deletes the lock file,
   on Unix while the lock is held and on Windows just after it goes, since
   Windows deletes no file its holder has open. `home_lock::shared(&Path)`
