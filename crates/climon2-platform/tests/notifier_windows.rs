@@ -8,7 +8,10 @@ use climon2_platform::{
     waiting,
 };
 use climon2_test_term::give_up::wait_for;
-use std::{sync::mpsc, time::Duration};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 use windows_sys::Win32::{
     Foundation::{GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::WaitForSingleObject,
@@ -55,16 +58,27 @@ fn the_notification_event_is_not_inherited() {
     assert_eq!(flags & HANDLE_FLAG_INHERIT, 0);
 }
 
-/// A wait on an unraised notification descriptor with no time left ends;
-/// one on a raised descriptor ends at once, however long it may wait. How
-/// a timeout becomes the whole milliseconds a Windows wait takes is
-/// `notifier.windows.rs`'s own unit test.
+/// A wait on an unraised notification descriptor lasts its timeout, give or
+/// take a clock tick; one on a raised descriptor ends at once, however long
+/// it may wait. How a timeout becomes the whole milliseconds a Windows wait
+/// takes is `notifier.windows.rs`'s own unit test; this one checks the wait
+/// is handed them.
 #[test]
 fn a_wait_on_the_notification_descriptor_ends_when_it_is_raised_or_at_the_timeout() {
     let notifier = Notifier::new().unwrap();
     let descriptor = notifier.descriptor();
+    // A lower bound: a loaded machine only makes the wait longer.
+    let timeout = Duration::from_millis(100);
+    let started = Instant::now();
     // SAFETY (both): the notifier keeps the descriptor open for the call.
-    unsafe { wait_raised(descriptor, Duration::ZERO) }.unwrap();
+    unsafe { wait_raised(descriptor, timeout) }.unwrap();
+    // A Windows wait can end up to a clock tick (15.625 ms) early.
+    let tick = Duration::from_millis(16);
+    assert!(
+        started.elapsed() + tick >= timeout,
+        "{:?}",
+        started.elapsed()
+    );
 
     notifier.set(true);
     let (ended, outcome) = mpsc::channel();

@@ -31,7 +31,9 @@ fn output_to_no_terminal_is_80_columns_wide() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let stderr = String::from_utf8(output.stderr).unwrap();
-    let columns = stderr.lines().find_map(|line| line.strip_prefix("columns="));
+    let columns = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("columns="));
     assert_eq!(columns, Some("80"), "{stderr}");
 }
 
