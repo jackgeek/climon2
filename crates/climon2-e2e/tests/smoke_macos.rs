@@ -15,7 +15,7 @@ mod support;
 
 use climon2_test_term::{Terminal, controlled_bash, daemon_clock};
 use portable_pty::CommandBuilder;
-use support::{Package, TIMEOUT, quote, type_until};
+use support::{Package, quote, type_until};
 
 /// #21.6/#38: real installer → PATH launcher → CLI → daemon → client, from
 /// controlled outer bash to controlled inner bash; a second real PTY lists one
@@ -29,7 +29,7 @@ fn installer_built_bash_smoke_lists_one_session_and_preserves_exit_seven() {
     let mut command = unhurried(&package, package.bash(&bash));
     command.env("PS1", "OUTER> ");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-    terminal.wait_for_text("OUTER> ", TIMEOUT).unwrap();
+    terminal.wait_for_text("OUTER> ").unwrap();
     terminal.wait_for_input_ready().unwrap();
     terminal
         .send(format!(
@@ -37,14 +37,14 @@ fn installer_built_bash_smoke_lists_one_session_and_preserves_exit_seven() {
             quote(&bash)
         ))
         .unwrap();
-    terminal.wait_for_text("INNER> ", TIMEOUT).unwrap();
+    terminal.wait_for_text("INNER> ").unwrap();
     type_until(&mut terminal, "echo $((6*7))-ok\n", "42-ok");
     let sessions = package.list();
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0]["depth"], 1);
     terminal.send("exit 7\n").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 7);
-    terminal.wait_for_text("OUTER-STATUS=7", TIMEOUT).unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 7);
+    terminal.wait_for_text("OUTER-STATUS=7").unwrap();
     drop(terminal);
     assert!(package.list().is_empty());
     package.assert_clean();

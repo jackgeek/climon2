@@ -16,7 +16,7 @@ mod support;
 use climon2_test_term::{Terminal, daemon_clock};
 use portable_pty::CommandBuilder;
 use std::fs;
-use support::{Package, TIMEOUT, type_until};
+use support::{Package, type_until};
 
 /// #16/#21.10/#38: Apple's vim, not the TUI fixture, edits and saves through
 /// the installed launcher and returns normally without client screen resets.
@@ -30,10 +30,10 @@ fn installed_real_vim_edits_and_saves() {
         "/usr/bin/vim",
         &["-Nu", "NONE", "-i", "NONE", "-n", path.to_str().unwrap()],
     );
-    terminal.wait_for_text("vim-original", TIMEOUT).unwrap();
+    terminal.wait_for_text("vim-original").unwrap();
     type_until(&mut terminal, ":echo 'probe-'.(6*7)\r", "probe-42");
     terminal.send("Govim-through-session\x1b:wq\r").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     assert_eq!(
         fs::read_to_string(path).unwrap(),
@@ -54,14 +54,14 @@ fn installed_real_less_navigates_and_resizes() {
     )
     .unwrap();
     let mut terminal = launch(&package, "/usr/bin/less", &["-R", path.to_str().unwrap()]);
-    terminal.wait_for_text("less-top", TIMEOUT).unwrap();
+    terminal.wait_for_text("less-top").unwrap();
     // `=` shows the file's position until the next key, which less then obeys.
     type_until(&mut terminal, "=", "(press RETURN)");
     terminal.resize(38, 132).unwrap();
     terminal.send("G").unwrap();
-    terminal.wait_for_text("less-bottom", TIMEOUT).unwrap();
+    terminal.wait_for_text("less-bottom").unwrap();
     terminal.send("q").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     package.assert_clean();
 }
