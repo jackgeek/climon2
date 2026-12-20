@@ -3719,7 +3719,6 @@ No selected line holds a mutation site; nothing to mutate.
                 "crates/climon2-platform/src/daemon/windows.rs",
                 cfg!(windows),
             ),
-            ("crates/climon2-platform/src/pty/windows.rs", cfg!(windows)),
             (
                 "crates/climon2-platform/src/command/windows.rs",
                 cfg!(windows),

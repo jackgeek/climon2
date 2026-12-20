@@ -30,7 +30,6 @@ windows crates/climon2-platform/src/peer/windows.rs
 windows crates/climon2-platform/src/terminal/windows.rs
 windows crates/climon2-platform/src/logging/windows.rs
 windows crates/climon2-platform/src/daemon/windows.rs
-windows crates/climon2-platform/src/pty/windows.rs
 windows crates/climon2-platform/src/command/windows.rs
 windows crates/climon2-daemon/src/pty/windows.rs
 windows crates/climon2-platform/src/library/windows.rs

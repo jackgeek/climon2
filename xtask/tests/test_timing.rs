@@ -34,8 +34,9 @@
 //!    `RealClock`, `daemon_clock` and `HookedClock`
 //!    (`climon2-daemon/src/status/clock.rs`); the monitor's `System`
 //!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks; the client library's
-//!    `now` and `Moved` (`climon2-client/src/library/clock.rs`); and the
-//!    launcher's Windows hand-off's `System` (`handoff/windows.rs`).
+//!    `now` and `Moved` (`climon2-client/src/library/clock.rs`); the
+//!    launcher's Windows hand-off's `System` (`handoff/windows.rs`); and the
+//!    Windows pseudoconsole's `System` (`climon2-platform/src/pty.windows.rs`).
 //!
 //! Test code is every file under a crate's `tests` folder, every `mod
 //! tests` and `cfg(test)` module of a crate's `src`, and all of the `src`

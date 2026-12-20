@@ -93,7 +93,7 @@ const NO_FLAGS: u32 = 0;
 
 /// A read failing because the last process left the pseudoconsole
 /// (`ERROR_BROKEN_PIPE`): the end of the command's output.
-pub fn output_ended(error: &io::Error) -> bool {
+pub(super) fn output_ended(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32)
 }
 
@@ -677,10 +677,14 @@ impl Output {
         pending.read(bytes)
     }
 
-    /// Once discarding, only waits: no output will come.
     fn wait(&self, timeout: Duration) {
+        self.wait_on(timeout, &System);
+    }
+
+    /// Once discarding, only passes `timeout` on `clock`: no output will come.
+    fn wait_on(&self, timeout: Duration, clock: &impl Pause) {
         if self.discarding.load(Ordering::Relaxed) {
-            return std::thread::sleep(timeout);
+            return clock.pause(timeout);
         }
         let mut pending = self.pending.borrow_mut();
         if pending.bytes.is_empty() {
@@ -693,6 +697,21 @@ impl Output {
     fn discard(&self) {
         self.discarding.store(true, Ordering::Relaxed);
         while self.chunks.try_recv().is_ok() {}
+    }
+}
+
+/// What a wait for output passes its time on once no output will come:
+/// [`System`], or a test's own.
+trait Pause {
+    fn pause(&self, timeout: Duration);
+}
+
+/// The system's clock.
+struct System;
+
+impl Pause for System {
+    fn pause(&self, timeout: Duration) {
+        std::thread::sleep(timeout);
     }
 }
 
@@ -865,6 +884,12 @@ pub(crate) fn check(result: BOOL) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_test_term::give_up;
+    use std::{ffi::OsString, os::windows::process::CommandExt};
+    use windows_sys::Win32::{
+        Foundation::STILL_ACTIVE,
+        System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
 
     fn line(argv: &[&str]) -> String {
         let mut line = command_line(argv);
@@ -944,5 +969,142 @@ mod tests {
             hresult(-2147024894).unwrap_err().to_string(),
             "HRESULT 0x80070002"
         );
+    }
+
+    /// A clock that only records each pause it is asked for.
+    #[derive(Default)]
+    struct Recorded(RefCell<Vec<Duration>>);
+
+    impl Pause for Recorded {
+        fn pause(&self, timeout: Duration) {
+            self.0.borrow_mut().push(timeout);
+        }
+    }
+
+    /// An output side with nothing read yet, and the sender its thread would
+    /// hold.
+    fn output(discarding: bool) -> (SyncSender<io::Result<Vec<u8>>>, Output) {
+        let (sender, chunks) = mpsc::sync_channel(QUEUED);
+        let output = Output {
+            chunks,
+            pending: RefCell::default(),
+            discarding: Arc::new(AtomicBool::new(discarding)),
+        };
+        (sender, output)
+    }
+
+    /// After a hang-up no output will come, so a wait passes its whole timeout
+    /// rather than return at once and let the daemon's loop spin.
+    #[test]
+    fn once_the_output_is_dropped_a_wait_passes_its_whole_timeout() {
+        let (_sender, output) = output(true);
+        let clock = Recorded::default();
+        output.wait_on(Duration::from_secs(7), &clock);
+        assert_eq!(*clock.0.borrow(), [Duration::from_secs(7)]);
+    }
+
+    #[test]
+    fn a_wait_for_output_already_there_takes_it_without_pausing() {
+        let (sender, output) = output(false);
+        sender.send(Ok(b"ab".to_vec())).unwrap();
+        let clock = Recorded::default();
+        output.wait_on(Duration::from_secs(7), &clock);
+        assert!(clock.0.borrow().is_empty());
+        assert_eq!(output.read(&mut [0u8; 4]).unwrap(), 2);
+    }
+
+    /// Set when the test binary runs as the Ctrl+Break helper, as the daemon
+    /// runs itself.
+    const BREAK_HELPER: &str = "CLIMON2_PTY_BREAK_HELPER";
+    /// The test that is the helper's role.
+    const HELPER_TEST: &str = "pty::windows::tests::the_break_helper";
+
+    /// The helper's role, when [`BREAK_HELPER`] is set: [`break_console`] for
+    /// the leader its last argument names, then a wait for that leader's end, by
+    /// which time the Ctrl+Break has reached this process too.
+    #[test]
+    fn the_break_helper() {
+        if std::env::var_os(BREAK_HELPER).is_none() {
+            return;
+        }
+        let leader: u32 = std::env::args().next_back().unwrap().parse().unwrap();
+        break_console(leader).unwrap();
+        // Opening by PID has no preconditions; the handle keeps the PID ours.
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, leader) };
+        assert!(!raw.is_null(), "{}", io::Error::last_os_error());
+        // `raw` is a new process handle that nothing else owns.
+        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        give_up::wait_for("the leader's end", || {
+            (exit_code(&process).unwrap() != STILL_ACTIVE as u32).then_some(())
+        });
+    }
+
+    /// This test binary in the helper's role, still to be given the leader.
+    fn helper() -> Command {
+        let mut helper = Command::new(std::env::current_exe().unwrap());
+        helper.args(["--exact", HELPER_TEST]).env(BREAK_HELPER, "1");
+        helper
+    }
+
+    /// `argv`, resolved as the daemon resolves a session's command, started in
+    /// a pseudoconsole of the pinned ConPTY.
+    fn started(argv: &[&str], cwd: &Path) -> io::Result<Hosted> {
+        let folder = climon2_test_term::ConPty::pinned().unwrap().folder();
+        let arguments: Vec<OsString> = argv[1..].iter().map(OsString::from).collect();
+        let launch = crate::command::launch(OsStr::new(argv[0]), &arguments, cwd).unwrap();
+        open(ConPty::load(folder).unwrap(), 24, 80)?.start(&launch, cwd, &[])
+    }
+
+    /// `timeout`, which keeps the default handler, so Ctrl+Break ends it.
+    fn waiting_leader() -> Hosted {
+        started(&["timeout", "/t", "60"], &std::env::temp_dir()).unwrap()
+    }
+
+    /// The leader's exit status, once it has exited.
+    fn ended(hosted: &Hosted) -> u32 {
+        give_up::wait_for("the leader's end", || hosted.try_wait().unwrap())
+    }
+
+    /// #326: `send_break` starts the helper, detached and given the leader's
+    /// PID, and its Ctrl+Break ends a program that keeps the default handler.
+    #[test]
+    fn send_break_gives_the_leaders_console_ctrl_break() {
+        let hosted = waiting_leader();
+        hosted.send_break(&mut helper()).unwrap();
+        assert_eq!(ended(&hosted), STATUS_CONTROL_C_EXIT as u32);
+    }
+
+    /// #326: a helper with no console of its own gives the leader's console
+    /// Ctrl+Break, and handles its own, so it ends as it chooses.
+    #[test]
+    fn break_console_breaks_the_leaders_console_and_the_helper_survives() {
+        let hosted = waiting_leader();
+        let status = helper()
+            .arg(hosted.pid().to_string())
+            .creation_flags(DETACHED_PROCESS)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status:?}");
+        assert_eq!(ended(&hosted), STATUS_CONTROL_C_EXIT as u32);
+    }
+
+    /// `WIN-11` (#322): `CreateProcessW` refuses a working directory over 260
+    /// characters, so the command does not start.
+    #[test]
+    fn a_working_directory_over_260_characters_fails_to_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut long = folder.path().to_path_buf();
+        while long.as_os_str().len() <= 260 {
+            long.push("a-folder-name-of-forty-characters-------");
+        }
+        let mut verbatim = OsString::from(r"\\?\");
+        verbatim.push(&long);
+        std::fs::create_dir_all(&verbatim).unwrap();
+        let start = started(&["cmd", "/d", "/c", "exit"], &long);
+        let _ = std::fs::remove_dir_all(&verbatim);
+        assert!(start.is_err());
     }
 }
