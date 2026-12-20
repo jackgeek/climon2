@@ -65,7 +65,7 @@ matter most:
   pseudoconsole ([#317](https://github.com/jackgeek/climon2/issues/317));
   `crates/climon2-platform/src/library/windows.rs`,
   `crates/climon2-platform/src/notifier/windows.rs`,
-  `crates/climon2-platform/src/connection/windows.rs` and
+  `crates/climon2-platform/src/connection.windows.rs` and
   `crates/climon2-platform/src/native_path/windows.rs`, the client library's
   loading, notification and waker, sends and native paths
   ([#318](https://github.com/jackgeek/climon2/issues/318));
