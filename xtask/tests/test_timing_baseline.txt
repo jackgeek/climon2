@@ -162,8 +162,6 @@ crates/climon2-e2e/tests/support/mod.rs real-time-helper 3
 crates/climon2-e2e/tests/support/pair.rs real-time 15
 crates/climon2-e2e/tests/support/pair.rs real-time-helper 7
 crates/climon2-e2e/tests/support/remote.rs real-time 6
-crates/climon2-e2e/tests/upgrade.rs real-time 4
-crates/climon2-e2e/tests/upgrade.rs real-time-helper 7
 crates/climon2-embed/src/stall.rs real-time 3
 crates/climon2-embed/tests/local.rs real-time 7
 crates/climon2-embed/tests/local.rs real-time-helper 5
