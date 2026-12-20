@@ -92,12 +92,8 @@ pub fn poll_for<T>(poll: impl FnMut() -> Option<T>) -> Option<T> {
 
 /// [`wait_for`] on the clock `waited` reads.
 fn waiting<T>(what: &str, poll: impl FnMut() -> Option<T>, waited: impl Fn() -> Duration) -> T {
-    polling(poll, waited).unwrap_or_else(|| {
-        panic!(
-            "gave up waiting for {what} after {} s",
-            LIMIT.as_secs()
-        )
-    })
+    polling(poll, waited)
+        .unwrap_or_else(|| panic!("gave up waiting for {what} after {} s", LIMIT.as_secs()))
 }
 
 /// [`poll_for`] on the clock `waited` reads. The poll comes before the

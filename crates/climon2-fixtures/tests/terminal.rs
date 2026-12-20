@@ -431,7 +431,9 @@ fn timed_waits_dump_screen_signals_and_bytes_and_drop_cleans_ignored_sighup() {
     for result in [
         terminal.wait_for_text_within("missing", Duration::from_millis(100)),
         terminal.wait_for_bytes_within(b"absent", Duration::from_millis(100)),
-        terminal.wait_exit_within(Duration::from_millis(100)).map(|_| ()),
+        terminal
+            .wait_exit_within(Duration::from_millis(100))
+            .map(|_| ()),
     ] {
         let error = result.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);

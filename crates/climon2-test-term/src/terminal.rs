@@ -676,7 +676,11 @@ impl Terminal {
     }
 
     /// [`Terminal::wait`] that fails once `timeout` passed.
-    fn wait_within(&self, timeout: Duration, condition: impl Fn(&Screen) -> bool) -> io::Result<()> {
+    fn wait_within(
+        &self,
+        timeout: Duration,
+        condition: impl Fn(&Screen) -> bool,
+    ) -> io::Result<()> {
         let deadline = Instant::now() + timeout;
         let (screen, changed) = &*self.screen;
         let mut state = screen.lock().expect("screen lock");
