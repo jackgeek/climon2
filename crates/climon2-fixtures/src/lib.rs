@@ -2,7 +2,9 @@ mod give_up;
 pub mod second_release;
 pub mod stand_in;
 
-pub use give_up::{BOUND, read_until, run};
+#[cfg(unix)]
+pub use give_up::limit_reads;
+pub use give_up::{BOUND, poll_for, read_until, received, run, until};
 use std::{fs, io, path::Path};
 
 /// Records this process's ID in `path` all at once: written under a temporary

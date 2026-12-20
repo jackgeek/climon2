@@ -65,18 +65,13 @@ impl Owner {
     /// Ends the thread's work and joins it, bounded: whether it was joined.
     pub fn join(mut self) -> bool {
         self.jobs = None;
-        let deadline = probe::deadline();
-        while !self.thread.is_finished() && Instant::now() < deadline {
-            thread::sleep(std::time::Duration::from_millis(10));
-        }
+        climon2_fixtures::poll_for(|| self.thread.is_finished().then_some(()));
         self.thread.is_finished() && self.thread.join().is_ok()
     }
 }
 
 pub fn wait<T>(received: &Receiver<T>) -> T {
-    received
-        .recv_timeout(probe::deadline() - Instant::now())
-        .expect("the library call returned within the host's deadline")
+    climon2_fixtures::received("the library call to return", received)
 }
 
 /// The configuration a scenario reads: `root` for paths and overrides of the
