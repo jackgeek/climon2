@@ -7,7 +7,9 @@
 //! stand-in's calls abort, so a test process that survives a refusal proves
 //! that nothing called them.
 
-#[cfg(target_os = "macos")]
+// Only the macOS decoy test runs a fixture; the module is included on every
+// platform so that no platform condition sits below file level (ADR 0003).
+#[allow(dead_code)]
 #[path = "../../climon2-test-term/src/fixture.rs"]
 mod fixture;
 
