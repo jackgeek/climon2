@@ -2,8 +2,9 @@
 //! starts with no standard handles, so a panic message would be lost; while
 //! captured, the process's standard error handle is a pipe whose reader copies
 //! into the log. Rust looks that handle up on every write.
-use super::LogFile;
+use climon2_core::diagnostics::CappedWriter;
 use std::{
+    fs::File,
     io::{self, PipeWriter, Write},
     os::windows::io::AsRawHandle,
     thread::JoinHandle,
@@ -13,28 +14,25 @@ use windows_sys::Win32::{
     System::Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHandle},
 };
 
-impl LogFile {
-    pub fn capture_stderr(&self) -> io::Result<StderrCapture> {
-        let (mut reader, writer) = io::pipe()?;
-        // Reading a standard handle has no preconditions.
-        let saved = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-        replace_stderr(writer.as_raw_handle())?;
-        let mut sink = self.writer();
-        let reader = std::thread::spawn(move || {
-            io::copy(&mut reader, &mut sink)?;
-            sink.flush()
-        });
-        Ok(StderrCapture {
-            saved,
-            writer: Some(writer),
-            reader: Some(reader),
-        })
-    }
+pub(super) fn capture_stderr(mut sink: CappedWriter<File>) -> io::Result<StderrCapture> {
+    let (mut reader, writer) = io::pipe()?;
+    // Reading a standard handle has no preconditions.
+    let saved = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+    replace_stderr(writer.as_raw_handle())?;
+    let reader = std::thread::spawn(move || {
+        io::copy(&mut reader, &mut sink)?;
+        sink.flush()
+    });
+    Ok(StderrCapture {
+        saved,
+        writer: Some(writer),
+        reader: Some(reader),
+    })
 }
 
 /// While it lives, standard error goes to the log; dropping it restores the
 /// handle the process had and waits until everything written is copied.
-pub struct StderrCapture {
+pub(super) struct StderrCapture {
     saved: HANDLE,
     writer: Option<PipeWriter>,
     reader: Option<JoinHandle<io::Result<()>>>,

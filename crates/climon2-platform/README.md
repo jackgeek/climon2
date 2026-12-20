@@ -373,7 +373,7 @@ link code uses none of them: its callers do, and pass time and randomness in.
   only once its process has ended; a session's folder only once the session
   has no metadata, every file in it is that old and no process named in one
   still runs. Age alone cannot tell, because a sleeping machine or a quiet
-  process writes nothing (`src/logging/writer.rs`):
+  process writes nothing (`src/logging.writer.rs`):
   - a pid that another process has now, by its start, does not keep a log;
   - a log whose process cannot be looked up, or that cannot be read, is kept;
   - so is one from another PID namespace until the machine restarts;
@@ -381,6 +381,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
     its age.
 
   It never waits, and a failure is only logged.
+- `LogFile::capture_stderr` sends the process's standard error, panic
+  messages included, into the log until the `StderrCapture` it returns is
+  dropped. On every platform standard error becomes the write end of a pipe
+  whose reader thread copies into the log, and dropping the capture puts
+  back the standard error the process had and waits for the thread to copy
+  the rest. On Unix (`src/logging.unix.rs`) descriptor 2 is the pipe, and a
+  failure to end the capture is written to the restored standard error. On
+  Windows (`src/logging.windows.rs`) the standard error handle is the pipe,
+  and such a failure is dropped: the daemon there has no standard handles.
 
 ## Terminal
 
@@ -624,7 +633,7 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   other users out.
 - `src/terminal/windows.rs`: a detached daemon's `Signals`, which never
   report a termination signal.
-- `src/logging/windows.rs`: `capture_stderr` makes a pipe the standard error
+- `src/logging.windows.rs`: `capture_stderr` makes a pipe the standard error
   handle and copies it into the log until dropped.
 
 For the client library and `c2 kill` (#318; library embedding, "Windows"):
@@ -733,12 +742,21 @@ and what `open_plain_file` refuses
 `a_fifo_is_refused_as_not_a_plain_file_without_waiting_for_a_writer`).
 Inline tests in `src/private.unix.rs` pin `has_private_descriptor`.
 
-`tests/logging.rs` sets each log's time and the time `prune` is given (#482):
-`general_logs_are_pruned_only_after_exactly_seven_days`,
+The logging suites set each log's time and the time `prune` is given
+(#482), from `tests/support/log_times.rs`. `tests/seam_logging.rs`, the
+contract suite every platform runs, holds the names, headers and links of
+each log, `general_logs_are_pruned_only_after_exactly_seven_days`,
 `a_running_process_keeps_its_logs_however_long_they_are_quiet`,
-`a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one`, on Linux
-`a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts` and, on
-Unix, `a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`.
+`a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one`, and the
+capture of standard error: `daemon_stderr_and_panics_are_captured` and
+`ending_the_capture_restores_stderr_after_copying_into_the_log`, each in a
+child of the test binary. `tests/logging_unix.rs` (Unix only) holds each
+log's mode, the refusal of links, and
+`a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`;
+`tests/logging_linux.rs` (Linux only) the `boot=` and `pid_namespace=`
+header fields and
+`a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts`.
+Inline tests in `src/logging.unix.rs` pin what ending a capture reports.
 
 `tests/connection.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
 `issue311_only_a_missing_or_refusing_socket_says_nobody_listens`. The unit tests
