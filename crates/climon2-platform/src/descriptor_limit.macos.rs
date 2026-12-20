@@ -1,6 +1,8 @@
-//! The most descriptors macOS lets a process have, which only a macOS
-//! runner tests (#1256).
+//! macOS bounds a raise by the most descriptors it lets a process have,
+//! which only a macOS runner tests (#1256).
 use crate::syscall::checked;
+
+pub(super) use super::unix::{raise, restore};
 
 /// macOS refuses a soft limit above `kern.maxfilesperproc`, though the
 /// hard limit may read as unlimited. Where that cannot be read, its

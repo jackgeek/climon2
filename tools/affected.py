@@ -36,8 +36,13 @@ from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 import subprocess
+import json
 import sys
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python before 3.11, as on the macOS gate's runner
+    tomllib = None
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "xtask/src/native-sources.txt"
@@ -123,6 +128,8 @@ def platform_file(path):
 @lru_cache(maxsize=None)
 def platform_packages():
     """`crates/climon2-platform/` and every workspace package it depends on."""
+    if tomllib is None:
+        return _platform_packages_by_cargo()
     workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     shared = workspace.get("workspace", {}).get("dependencies", {})
     found, todo = set(), [PLATFORM]
@@ -141,6 +148,39 @@ def platform_packages():
                         spec, within = shared.get(name, spec), ""
                     if isinstance(spec, dict) and "path" in spec:
                         todo.append(_normal(f"{within}/{spec['path']}"))
+    return {package + "/" for package in found}
+
+
+def _platform_packages_by_cargo():
+    """[`platform_packages`] read from `cargo metadata`, where Python cannot
+    read TOML: the same walk over normal and build path dependencies."""
+    metadata = json.loads(
+        subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--no-deps", "--offline"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    root = ROOT.resolve()
+
+    def folder(path):
+        return _normal(Path(path).resolve().relative_to(root).as_posix())
+
+    by_folder = {
+        folder(Path(package["manifest_path"]).parent): package
+        for package in metadata["packages"]
+    }
+    found, todo = set(), [PLATFORM]
+    while todo:
+        package = todo.pop()
+        if package in found or package not in by_folder:
+            continue
+        found.add(package)
+        for dependency in by_folder[package]["dependencies"]:
+            if dependency.get("path") and dependency.get("kind") in (None, "build"):
+                todo.append(folder(dependency["path"]))
     return {package + "/" for package in found}
 
 
