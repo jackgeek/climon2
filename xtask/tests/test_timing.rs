@@ -20,8 +20,9 @@
 //!    body uses real time, itself or through another such call, but
 //!    give-up code. Each call counts where it is made, as a call of
 //!    `wait_contents` does in `crates/climon2-daemon/tests/lifecycle.rs`.
-//!    Calls are matched by name and reach, as `support/timing_helpers.rs`
-//!    says: a method only when called on `self`.
+//!    Calls are resolved by path, `use` and reach, as
+//!    `support/timing_helpers.rs` says: a method when called on `self` or
+//!    on a local or parameter whose type the source names.
 //! 4. `duration-hook`: shipped code reads no environment variable or test
 //!    hook into a period. A function that reads the environment and gives
 //!    a `Duration` is a fault, and so is a string naming a variable
@@ -64,7 +65,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use timing::{Kind, Rule, Source, Violation, violations};
-use trees::{CLOCKED, HELPED, HOOKED};
+use trees::{CLOCKED, HELPED, HOOKED, RESOLVED};
 
 /// Set to write the baseline from the tree as it stands.
 const REGENERATE: &str = "CLIMON2_TEST_TIMING_BASELINE";
@@ -796,13 +797,33 @@ fn real_time_helper_guard_names_each_call_of_a_helper_that_uses_real_time() {
             .map(|line| format!("crates/a/tests/lifecycle.rs:{line}"));
         each.collect()
     };
-    // `harness.ready()`, on line 20, is a method of a value whose type a
-    // source scan cannot see, so it is not matched.
-    let mut expected = at(&[7, 11, 16, 17, 18, 19, 21, 23]);
+    // `harness.ready()`, on line 20, is a method of a value bound to
+    // `Harness::start()`, so it is matched.
+    let mut expected = at(&[7, 11, 16, 17, 18, 19, 20, 21, 23]);
     // Another test binary reaches the shared `support` folder, but neither
     // the other's helpers nor its own `settled`.
     expected.push("crates/a/tests/other.rs:4".to_owned());
     assert_eq!(tree_faults(&HELPED, Rule::RealTimeHelper), expected);
+}
+
+#[test]
+fn real_time_helper_guard_resolves_support_helpers_by_path_and_type() {
+    // `finish` on line 17 is the support folder's, which reads no clock,
+    // not the private one of `climon2-test-term`; `relay` on line 21 is
+    // bound again to a value of unknown type.
+    let lines = [7, 13, 14, 15, 16, 23, 25];
+    let mut expected = lines
+        .map(|line| format!("crates/climon2-e2e/tests/pair.rs:{line}"))
+        .to_vec();
+    // The helpers' own calls of each other.
+    expected.extend(
+        [
+            "crates/climon2-e2e/tests/support/pair.rs:3",
+            "crates/climon2-e2e/tests/support/pair.rs:5",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(tree_faults(&RESOLVED, Rule::RealTimeHelper), expected);
 }
 
 #[test]

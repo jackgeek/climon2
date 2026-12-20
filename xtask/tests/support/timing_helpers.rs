@@ -3,19 +3,28 @@
 //! such helper. A call of one is real time at the call site, though the
 //! clock is read elsewhere.
 //!
-//! Calls are matched by name, as a source scan can, and only where the
+//! Calls are resolved by path, as a source scan can, and only where the
 //! helper can be reached:
 //!
 //! - A free function answers `name(..)`, and `module::name(..)` where the
 //!   module is its file's, an inline module around it, its crate, `self`,
-//!   `super` or `crate`.
+//!   `super` or `crate`. A bare `name(..)` that a `use` brings in is
+//!   written with the module the `use` names, so `use support::remote::
+//!   finish` makes `finish(..)` the `remote` module's.
 //! - An associated function or method answers `Type::name(..)`,
-//!   `Self::name(..)` and `self.name(..)`. A method called on any other
-//!   value is not matched: the scan cannot see its type.
+//!   `Self::name(..)`, `self.name(..)`, and `value.name(..)` where `value`
+//!   is a parameter or local whose type the source names: `relay:
+//!   &mut RelayHome`, `let relay: RelayHome`, `let relay =
+//!   RelayHome::start()` or a `RelayHome { .. }` literal, unwrapped or
+//!   not. A method called on any other value is not matched: the scan
+//!   cannot see its type.
 //! - A helper of a test-support crate's `src` is reached from every file
-//!   that names its crate. One in a top-level file of a `tests` folder is
-//!   reached from that file and the folder named after it, one deeper in
-//!   `tests` from all of that `tests` folder, one in a test module file of
+//!   that names its crate, by a path or a `use` (a bare name only through
+//!   a `use` of it or of its module's `*`), when it is public, and only
+//!   from its own crate when it is not. One in a top-level file of a
+//!   `tests` folder is reached from that file and the folder named after
+//!   it, one deeper in `tests` (a `tests/support` module, whatever its
+//!   crate) from all of that `tests` folder, one in a test module file of
 //!   `src` from all of that `src`, and one in any other file of `src` only
 //!   from its own file.
 //! - A file that defines a function of the name calls its own.
@@ -34,8 +43,19 @@ pub enum Call {
     /// `name(..)`, `module::name(..)` or `Type::name(..)`, by its last two
     /// parts.
     Path(Option<String>, String),
-    /// `value.name(..)`, and whether the value is `self`.
-    Method(String, bool),
+    /// `value.name(..)`, and what the value is.
+    Method(String, Receiver),
+}
+
+/// The value a method is called on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Receiver {
+    /// `self`.
+    Itself,
+    /// A local or parameter whose type the scan saw: the type's last name.
+    Typed(String),
+    /// Anything else.
+    Unknown,
 }
 
 impl Call {
@@ -58,7 +78,8 @@ pub struct Helper {
     owner: Option<String>,
     /// The names a module path to it may end with, for a free function.
     modules: Vec<String>,
-    /// Its crate's name in code, when only files that name it reach it.
+    /// Its crate's name in code, when only files that name it reach it:
+    /// a function of a test-support crate's `src`.
     named_by: Option<String>,
     pub name: String,
     /// Where it is, as `<file>:<line>`.
@@ -82,7 +103,14 @@ impl Helper {
 
     fn named(&self, call: &Call) -> bool {
         match call {
-            Call::Method(name, on_self) => *on_self && self.owner.is_some() && self.name == *name,
+            Call::Method(name, receiver) => {
+                let typed = match receiver {
+                    Receiver::Itself => self.owner.is_some(),
+                    Receiver::Typed(on) => self.owner.as_deref() == Some(on.as_str()),
+                    Receiver::Unknown => false,
+                };
+                typed && self.name == *name
+            }
             Call::Path(owner, name) => self.name == *name && self.owned_by(owner.as_deref()),
         }
     }
@@ -123,6 +151,9 @@ fn code_name(source: &Source) -> String {
     source.crate_name().replace('-', "_")
 }
 
+/// The modules a path may start with to name its own crate or module.
+const RELATIVE: [&str; 3] = ["self", "super", "crate"];
+
 /// The names a module path to a free function of `source` may end with.
 fn modules(source: &Source) -> Vec<String> {
     let mut parts = source.path.rsplit('/');
@@ -133,7 +164,7 @@ fn modules(source: &Source) -> Vec<String> {
         stem => stem,
     };
     let own = [module, &code_name(source)];
-    let written = ["self", "super", "crate"].into_iter().chain(own);
+    let written = RELATIVE.into_iter().chain(own);
     written.map(str::to_owned).collect()
 }
 
@@ -146,21 +177,96 @@ pub struct Helpers {
     defined: BTreeMap<String, BTreeSet<String>>,
     /// The support crates each file names, as code writes them.
     named: BTreeMap<String, BTreeSet<String>>,
+    /// What each file's `use` declarations bring in.
+    imports: BTreeMap<String, Imports>,
+    /// The type each free function of test code returns, by name, where
+    /// every function of the name returns the same one.
+    returns: BTreeMap<String, Option<String>>,
+}
+
+/// What one file's `use` declarations bring in.
+#[derive(Default)]
+struct Imports {
+    /// Each name brought in, as `(module, name)`: the module it is
+    /// written in and its own name, which an `as` may change.
+    named: BTreeMap<String, (String, String)>,
+    /// The modules whose every name is brought in with `*`.
+    globs: BTreeSet<String>,
+}
+
+impl Imports {
+    /// The `use` declarations of `file`, wherever they are.
+    fn of(file: &syn::File) -> Self {
+        let mut imports = Imports::default();
+        imports.visit_file(file);
+        imports
+    }
+
+    /// Adds what `tree`, under the modules `prefix`, brings in.
+    fn add(&mut self, tree: &syn::UseTree, prefix: &mut Vec<String>) {
+        let module = prefix.last().cloned();
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.add(&path.tree, prefix);
+                prefix.pop();
+            }
+            syn::UseTree::Name(name) => self.brought(module, name.ident.to_string(), &name.ident),
+            syn::UseTree::Rename(rename) => {
+                self.brought(module, rename.rename.to_string(), &rename.ident);
+            }
+            syn::UseTree::Glob(_) => self.globs.extend(module),
+            syn::UseTree::Group(group) => {
+                for tree in &group.items {
+                    self.add(tree, prefix);
+                }
+            }
+        }
+    }
+
+    fn brought(&mut self, module: Option<String>, alias: String, name: &syn::Ident) {
+        if let Some(module) = module {
+            self.named.insert(alias, (module, name.to_string()));
+        }
+    }
+
+    /// `call` as the file's imports resolve it: a bare name brought in by
+    /// a `use` is written with the module it was brought from.
+    fn resolve(&self, call: &Call) -> Call {
+        match call {
+            Call::Path(None, name) => match self.named.get(name) {
+                Some((module, name)) => Call::Path(Some(module.clone()), name.clone()),
+                None => call.clone(),
+            },
+            _ => call.clone(),
+        }
+    }
+}
+
+impl<'a> Visit<'a> for Imports {
+    fn visit_item_use(&mut self, item: &'a syn::ItemUse) {
+        self.add(&item.tree, &mut Vec::new());
+    }
 }
 
 impl Helpers {
     /// The helpers in `parsed`: each function whose body uses real time,
     /// then each that calls one of those, until no more are found.
     pub fn of(parsed: &[(&Source, syn::File)]) -> Self {
+        let imports = parsed
+            .iter()
+            .map(|(source, file)| (source.path.to_owned(), Imports::of(file)));
+        let mut helpers = Helpers {
+            named: named(parsed),
+            imports: imports.collect(),
+            returns: returns(parsed),
+            ..Helpers::default()
+        };
         let mut pending: Vec<Definition> = parsed
             .iter()
             .filter(|(source, _)| !source.gives_up())
-            .flat_map(|(source, file)| definitions(source, file))
+            .flat_map(|(source, file)| definitions(source, file, &helpers))
             .collect();
-        let mut helpers = Helpers {
-            named: named(parsed),
-            ..Helpers::default()
-        };
         for definition in &pending {
             let names = helpers.defined.entry(definition.helper.file.clone());
             names.or_default().insert(definition.helper.name.clone());
@@ -180,8 +286,15 @@ impl Helpers {
         }
     }
 
+    /// The type a call of the free function `name` returns, if known.
+    pub fn returned(&self, name: &str) -> Option<String> {
+        self.returns.get(name).cloned().flatten()
+    }
+
     /// The helper `call`, made in the file at `caller`, can be a call of.
     pub fn find(&self, caller: &str, call: &Call) -> Option<&Helper> {
+        let imports = self.imports.get(caller);
+        let call = &imports.map_or_else(|| call.clone(), |imports| imports.resolve(call));
         let name = call.parts().1;
         let own = self
             .defined
@@ -189,18 +302,93 @@ impl Helpers {
             .is_some_and(|names| names.contains(name));
         self.found.get(name)?.iter().find(|helper| {
             let shadowed = own && helper.file != caller;
-            !shadowed && self.reaches(caller, helper) && helper.answers(caller, call)
+            !shadowed && self.reaches(caller, helper, call) && helper.answers(caller, call)
         })
     }
 
-    /// Whether the file at `caller` names the crate `helper` needs named.
-    fn reaches(&self, caller: &str, helper: &Helper) -> bool {
+    /// Whether the file at `caller` names the crate `helper` needs named,
+    /// and brings in a bare `call` of it with a `use`.
+    fn reaches(&self, caller: &str, helper: &Helper, call: &Call) -> bool {
         helper.named_by().is_none_or(|(file, name)| {
             let named = self.named.get(caller);
-            file == caller || named.is_some_and(|named| named.contains(name))
+            let bare = matches!(call, Call::Path(None, _));
+            file == caller
+                || named.is_some_and(|named| named.contains(name))
+                    && (!bare || self.globbed(caller, helper))
         })
     }
+
+    /// Whether the file at `caller` brings in every name of a module of
+    /// `helper` with `*`.
+    fn globbed(&self, caller: &str, helper: &Helper) -> bool {
+        let globs = self.imports.get(caller).map(|imports| &imports.globs);
+        let own = helper
+            .modules
+            .iter()
+            .filter(|module| !RELATIVE.contains(&module.as_str()));
+        own.into_iter()
+            .any(|module| globs.is_some_and(|globs| globs.contains(module)))
+    }
 }
+
+/// The type each free function of the test code of `parsed` returns, by
+/// name: `None` where two functions of the name differ.
+fn returns(parsed: &[(&Source, syn::File)]) -> BTreeMap<String, Option<String>> {
+    let mut walker = Returns::default();
+    for (source, file) in parsed {
+        for item in test_items(source, &file.items) {
+            walker.visit_item(item);
+        }
+    }
+    walker.0
+}
+
+#[derive(Default)]
+struct Returns(BTreeMap<String, Option<String>>);
+
+impl<'a> Visit<'a> for Returns {
+    fn visit_item_fn(&mut self, item: &'a syn::ItemFn) {
+        let returned = match &item.sig.output {
+            syn::ReturnType::Type(_, ty) => value_type(ty),
+            syn::ReturnType::Default => None,
+        };
+        let name = item.sig.ident.to_string();
+        let known = self.0.entry(name).or_insert_with(|| returned.clone());
+        if *known != returned {
+            *known = None;
+        }
+        syn::visit::visit_item_fn(self, item);
+    }
+}
+
+/// The last name of the type `ty` is, refers to, or holds as the value of
+/// an `Option`, `Result` or `Box`.
+pub fn value_type(ty: &syn::Type) -> Option<String> {
+    match ty {
+        syn::Type::Reference(reference) => value_type(&reference.elem),
+        syn::Type::Paren(inner) => value_type(&inner.elem),
+        syn::Type::Path(path) => {
+            let last = path.path.segments.last()?;
+            let held = match &last.arguments {
+                syn::PathArguments::AngleBracketed(held) => held.args.first(),
+                _ => None,
+            };
+            match (last.ident.to_string(), held) {
+                (wrapper, Some(syn::GenericArgument::Type(inner)))
+                    if WRAPPERS.contains(&wrapper.as_str()) =>
+                {
+                    value_type(inner)
+                }
+                (name, _) => Some(name),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The types whose value a scan sees through: what `?`, `.unwrap()` or a
+/// deref gives.
+const WRAPPERS: [&str; 3] = ["Option", "Result", "Box"];
 
 /// The support crates each file of `parsed` names.
 fn named(parsed: &[(&Source, syn::File)]) -> BTreeMap<String, BTreeSet<String>> {
@@ -239,12 +427,14 @@ impl Definition {
 }
 
 /// Every function of the test code of `source`.
-fn definitions(source: &Source, file: &syn::File) -> Vec<Definition> {
+fn definitions(source: &Source, file: &syn::File, typing: &Helpers) -> Vec<Definition> {
     let mut walker = Definitions {
         source,
+        typing,
         reach: reach(source),
         modules: modules(source),
         owner: None,
+        of_trait: false,
         found: Vec::new(),
     };
     for item in test_items(source, &file.items) {
@@ -255,28 +445,44 @@ fn definitions(source: &Source, file: &syn::File) -> Vec<Definition> {
 
 struct Definitions<'a> {
     source: &'a Source<'a>,
+    /// What types the functions of the tree return; it knows no helper
+    /// yet.
+    typing: &'a Helpers,
     reach: String,
     /// The module names of this point, innermost last.
     modules: Vec<String>,
     /// The type of the `impl` this point is in.
     owner: Option<String>,
+    /// Whether that `impl` is of a trait, whose methods are all public.
+    of_trait: bool,
     found: Vec<Definition>,
 }
 
 impl Definitions<'_> {
-    fn define(&mut self, name: &syn::Ident, body: &syn::Block) {
+    /// Defines the function `sig` with `body`, `public` or not.
+    fn define(&mut self, sig: &syn::Signature, body: &syn::Block, public: bool) {
+        let name = &sig.ident;
         let line = name.span().start().line;
+        let source = self.source;
+        let shared = source.kind == Kind::Support && !tests_path(Path::new(source.path));
+        // A private function of a test-support crate's `src` is reached
+        // only from its own crate.
+        let reach = match shared && !public {
+            true => format!("crates/{}/", source.crate_name()),
+            false => self.reach.clone(),
+        };
         let helper = Helper {
-            reach: self.reach.clone(),
+            reach,
             owner: self.owner.clone(),
             modules: self.modules.clone(),
-            named_by: (self.source.kind == Kind::Support).then(|| code_name(self.source)),
+            named_by: shared.then(|| code_name(source)),
             name: name.to_string(),
             at: format!("{}:{line}", self.source.path),
             file: self.source.path.to_owned(),
         };
-        let (mut found, none) = (Vec::new(), Helpers::default());
-        let mut walker = RealTime::new(self.source, &none, &mut found);
+        let mut found = Vec::new();
+        let mut walker = RealTime::new(self.source, self.typing, &mut found);
+        walker.bind_inputs(sig);
         walker.visit_block(body);
         let calls = std::mem::take(&mut walker.calls);
         self.found.push(Definition {
@@ -285,6 +491,11 @@ impl Definitions<'_> {
             calls,
         });
     }
+}
+
+/// Whether `vis` lets code outside its module see an item.
+fn public(vis: &syn::Visibility) -> bool {
+    !matches!(vis, syn::Visibility::Inherited)
 }
 
 /// The name of the type an `impl` is for.
@@ -304,19 +515,21 @@ impl<'a> Visit<'a> for Definitions<'_> {
 
     fn visit_item_fn(&mut self, item: &'a syn::ItemFn) {
         let outer = self.owner.take();
-        self.define(&item.sig.ident, &item.block);
+        self.define(&item.sig, &item.block, public(&item.vis));
         syn::visit::visit_item_fn(self, item);
         self.owner = outer;
     }
 
     fn visit_item_impl(&mut self, item: &'a syn::ItemImpl) {
         let outer = std::mem::replace(&mut self.owner, owner(item));
+        let outer_trait = std::mem::replace(&mut self.of_trait, item.trait_.is_some());
         syn::visit::visit_item_impl(self, item);
-        self.owner = outer;
+        (self.owner, self.of_trait) = (outer, outer_trait);
     }
 
     fn visit_impl_item_fn(&mut self, item: &'a syn::ImplItemFn) {
-        self.define(&item.sig.ident, &item.block);
+        let public = self.of_trait || public(&item.vis);
+        self.define(&item.sig, &item.block, public);
         syn::visit::visit_impl_item_fn(self, item);
     }
 }
