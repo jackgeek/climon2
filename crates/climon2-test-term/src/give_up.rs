@@ -90,6 +90,38 @@ pub fn poll_for<T>(poll: impl FnMut() -> Option<T>) -> Option<T> {
     polling(poll, || started.elapsed())
 }
 
+/// [`poll_for`], with the pause between polls cut short once `file` is
+/// ready for `events` (as `poll(2)` takes them): a poll that drains a pipe,
+/// terminal or socket runs again as soon as there is more for it, so the
+/// test never paces what it reads.
+#[cfg(unix)]
+pub fn poll_ready_for<T>(
+    file: &impl std::os::fd::AsRawFd,
+    events: i16,
+    mut poll: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    let started = Instant::now();
+    loop {
+        if let Some(found) = poll() {
+            return Some(found);
+        }
+        if started.elapsed() >= LIMIT {
+            return None;
+        }
+        let mut descriptor = libc::pollfd {
+            fd: file.as_raw_fd(),
+            events,
+            revents: 0,
+        };
+        // SAFETY: one valid `pollfd`, for the length of the call.
+        unsafe { libc::poll(&mut descriptor, 1, PAUSE_MILLISECONDS) };
+    }
+}
+
+/// [`PAUSE`] as `poll(2)` takes it.
+#[cfg(unix)]
+const PAUSE_MILLISECONDS: libc::c_int = 10;
+
 /// The next message `from` gets, waited for.
 ///
 /// # Panics
@@ -190,6 +222,24 @@ mod tests {
             || Duration::from_secs(300),
         );
         assert_eq!((found, polls.get()), (None, 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_ready_poll_returns_what_it_reads_once_its_file_has_it() {
+        use std::io::{Read, Write};
+        let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let mut polls = 0;
+        let found = poll_ready_for(&reader, libc::POLLIN, || {
+            polls += 1;
+            if polls == 2 {
+                writer.write_all(b"x").unwrap();
+            }
+            let mut byte = [0];
+            (&reader).read(&mut byte).ok().map(|_| byte[0])
+        });
+        assert_eq!((found, polls), (Some(b'x'), 2));
     }
 
     #[test]

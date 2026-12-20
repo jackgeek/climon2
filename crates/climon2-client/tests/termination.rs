@@ -23,10 +23,6 @@ use std::{
 const ID: &str = "01234567-89ab-4cde-8fab-0123456789ab";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const KILL: &str = r#"{"schema":1,"operation":"kill"}"#;
-/// Longer than the library's ten-second `kill_ms` and a loaded host's
-/// process start-up, and shorter than the `kill_ms` most of these tests give
-/// the client ([`give_up::client_kill`]).
-const BOUND: Duration = Duration::from_secs(40);
 
 struct Peer {
     home: tempfile::TempDir,
@@ -148,21 +144,17 @@ impl Peer {
 
     fn accept(&self) -> UnixStream {
         self.listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + BOUND;
-        loop {
+        let accepted = give_up::poll_ready_for(&self.listener, libc::POLLIN, || {
             match self.listener.accept() {
-                Ok((stream, _)) => {
-                    stream.set_nonblocking(false).unwrap();
-                    stream.set_read_timeout(Some(BOUND)).unwrap();
-                    return stream;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < deadline, "client did not connect");
-                    std::thread::sleep(Duration::from_millis(5));
-                }
+                Ok((stream, _)) => Some(stream),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => None,
                 Err(error) => panic!("{error}"),
             }
-        }
+        });
+        let stream = accepted.expect("client did not connect");
+        stream.set_nonblocking(false).unwrap();
+        give_up::limit_reads(&stream);
+        stream
     }
 
     /// Nothing connected to the session's socket.
@@ -225,16 +217,12 @@ fn exit(code: u32) -> Value {
     json!({ "kind": "exit", "code": code })
 }
 
-/// The client's status and output once it exits, within `BOUND`; a client
-/// still running then is killed.
+/// The client's status and output once it exits; a client still running
+/// at the give-up limit is killed.
 fn finish(mut child: Child) -> (i32, String, String) {
-    let deadline = Instant::now() + BOUND;
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            panic!("client outlived {BOUND:?}: {:?}", child.wait_with_output());
-        }
-        std::thread::sleep(Duration::from_millis(5));
+    if give_up::poll_for(|| child.try_wait().unwrap()).is_none() {
+        let _ = child.kill();
+        panic!("client never exited: {:?}", child.wait_with_output());
     }
     let Output {
         status,

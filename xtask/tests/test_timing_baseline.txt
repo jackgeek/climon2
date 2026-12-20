@@ -86,12 +86,11 @@ crates/climon2-client/src/library/connection.rs shipped-real-clock 6
 crates/climon2-client/src/library/hooks.rs shipped-real-clock 1
 crates/climon2-client/src/library/link.rs shipped-real-clock 1
 crates/climon2-client/src/ordinary.rs duration-hook 2
-crates/climon2-client/tests/bridge.rs real-time 68
-crates/climon2-client/tests/bridge.rs real-time-helper 162
+crates/climon2-client/tests/bridge.rs real-time 41
+crates/climon2-client/tests/bridge.rs real-time-helper 10
 crates/climon2-client/tests/library_windows.rs real-time 3
 crates/climon2-client/tests/scaffold.rs real-time-helper 1
-crates/climon2-client/tests/termination.rs real-time 11
-crates/climon2-client/tests/termination.rs real-time-helper 26
+crates/climon2-client/tests/termination.rs real-time 4
 crates/climon2-core/tests/native_layout.rs real-time 3
 crates/climon2-core/tests/native_layout.rs real-time-helper 3
 crates/climon2-daemon/src/connection.rs shipped-real-clock 1
