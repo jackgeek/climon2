@@ -403,17 +403,14 @@ impl Unanswered {
     /// What the hub monitor sends next: how many bytes, and none once it
     /// has left the connection.
     fn read(stream: &mut LinkStream) -> usize {
-        let deadline = Instant::now() + GENEROUS;
         let mut buffer = [0; 4096];
-        loop {
+        give_up::wait_for("the hub monitor to send or leave", || {
             match stream.read(&mut buffer, Duration::from_millis(50)) {
-                Ok(read) => return read,
-                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-                    assert!(Instant::now() < deadline, "the hub monitor went quiet");
-                }
-                Err(_) => return 0,
+                Ok(read) => Some(read),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => None,
+                Err(_) => Some(0),
             }
-        }
+        })
     }
 
     /// Waits until the hub monitor has left the connection.
@@ -422,20 +419,14 @@ impl Unanswered {
     }
 }
 
-/// The next connection made to `listener`, within [`WAIT`]. Two monitors
+/// The next connection made to `listener`. Two monitors
 /// of one home are served at once (#709), each by a thread of its own
 /// waiting here: a connection wakes both, one takes it, and the other
 /// goes on waiting for the next.
 fn next_dial(listener: &LinkListener) -> LinkStream {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match listener.accept(left) {
-            Ok(stream) => return stream,
-            Err(error) if left.is_zero() => panic!("no hub monitor dialled: {error}"),
-            Err(_) => {}
-        }
-    }
+    give_up::wait_for("a hub monitor's dial", || {
+        listener.accept(Duration::from_millis(50)).ok()
+    })
 }
 
 /// Answers what the hub monitor sent on session streams, as `streams`
@@ -923,6 +914,12 @@ pub fn home() -> (tempfile::TempDir, PathBuf) {
 /// A monitor in `root`, configured as [`CONFIG`] says.
 pub fn started(root: &Path) -> Monitor {
     started_with(root, CONFIG)
+}
+
+/// The time on the monitor's own clock, which the monitors here run on:
+/// what a consumer hands their `act` and `frame`.
+pub fn now() -> Instant {
+    climon2_monitor::Clock::now(&Clock)
 }
 
 /// A clock the test moves by hand: it stands still until advanced, its

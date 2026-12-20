@@ -18,12 +18,7 @@ use climon2_core::layout::HomeLayout;
 use climon2_link::{PublicKey, RelayClose};
 use climon2_monitor::{Action, Change, LinkState, Linking, Monitor, remembered};
 use common::*;
-use std::{
-    path::Path,
-    sync::Arc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{path::Path, sync::Arc, time::Duration};
 
 /// No jitter, a first delay of 1 second and a cap of 8.
 const STEADY: &str =
@@ -35,14 +30,16 @@ const SECOND: Duration = Duration::from_secs(1);
 /// Steps every one of `monitors` until `done` holds of each, saying
 /// `what` if it never does.
 fn step_until(monitors: &mut [&mut Monitor], what: &str, done: impl Fn(&Monitor) -> bool) {
-    let deadline = Instant::now() + GENEROUS;
-    while !monitors.iter().all(|monitor| done(monitor)) {
-        assert!(Instant::now() < deadline, "{what}");
+    let reached = give_up::poll_for(|| {
+        if monitors.iter().all(|monitor| done(monitor)) {
+            return Some(());
+        }
         for monitor in monitors.iter_mut() {
             monitor.step(&climon2_monitor::System, &Fake);
         }
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{what}");
 }
 
 /// Steps `monitors` until each one's link to `relay` is `state`.
@@ -102,7 +99,7 @@ fn sto_05_a_reconnect_has_every_waiting_monitor_dial_at_once() {
     redial_in(&mut [&mut first, &mut second], &key, &clock, 2 * SECOND);
 
     let reconnect = Action::Link(Linking::Relay(key, Change::Reconnect));
-    first.act(reconnect, Instant::now(), &Fake);
+    first.act(reconnect, now(), &Fake);
     let served = [relay.serve(own), relay.serve(own)];
     until_state(&mut [&mut first, &mut second], &key, LinkState::Linked);
     assert_eq!(records(&root)[0].reconnects, 2);

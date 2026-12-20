@@ -13,18 +13,20 @@ use climon2_monitor::{
 };
 use climon2_test_net::Refusing;
 use common::*;
-use std::{thread, time::Duration, time::Instant};
+use std::{thread, time::Duration};
 
 /// Steps `monitor` until `done` holds of it, at most [`WAIT`], and gives
 /// every event the steps brought.
 fn until(monitor: &mut Monitor, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
-    let deadline = Instant::now() + WAIT;
     let mut events = Vec::new();
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "relays {:?}", monitor.relays());
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         events.extend(monitor.step(&Clock, &Fake));
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "relays {:?}", monitor.relays());
     events
 }
 
@@ -46,7 +48,7 @@ fn listed(monitor: &mut Monitor, state: &str) -> RelayView {
 }
 
 fn ask(monitor: &mut Monitor, linking: Linking) -> Vec<Event> {
-    monitor.act(Action::Link(linking), Instant::now(), &Fake)
+    monitor.act(Action::Link(linking), now(), &Fake)
 }
 
 /// DLG-01 and REV-05 (#474, items 2 and 3): a linked relay is listed with
@@ -296,12 +298,14 @@ fn a_forgotten_relay_leaves_the_list_the_dialog_and_the_store() {
     );
     // The rows go with the watcher's next look, which this monitor's own
     // write asks for at once (#788).
-    let deadline = Instant::now() + GENEROUS;
-    while events.len() < 2 {
-        assert!(Instant::now() < deadline, "{events:?}");
+    let reached = give_up::poll_for(|| {
+        if events.len() >= 2 {
+            return Some(());
+        }
         events.extend(monitor.step(&Clock, &Fake));
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{events:?}");
     let [
         Event::Link(LinkNews::Changed),
         Event::Removed { id, before, after },
@@ -426,12 +430,14 @@ fn pair_04_a_dialog_pairing_reports_an_unreachable_relay() {
     let refused = LinkNews::Unpaired("a pairing is already under way".to_owned());
     assert_eq!(busy, [Event::Link(refused)]);
     let mut events = Vec::new();
-    let deadline = Instant::now() + WAIT;
-    while events.is_empty() {
-        assert!(Instant::now() < deadline);
+    let reached = give_up::poll_for(|| {
+        if !events.is_empty() {
+            return Some(());
+        }
         events.extend(monitor.step(&Clock, &Fake));
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some());
     let [Event::Link(LinkNews::Unpaired(why))] = events.as_slice() else {
         panic!("{events:?}");
     };
@@ -532,15 +538,13 @@ fn log_06_each_change_the_dialog_makes_is_recorded() {
         let address = nothing.address().to_string();
         let pin = climon2_monitor::Pin::parse("1357-2468").unwrap();
         ask(&mut monitor, Linking::Pair { address, pin });
-        let deadline = Instant::now() + WAIT;
-        while !monitor
-            .step(&Clock, &Fake)
-            .iter()
-            .any(|event| matches!(event, Event::Link(_)))
-        {
-            assert!(Instant::now() < deadline);
-            thread::sleep(Duration::from_millis(5));
-        }
+        give_up::wait_for("link news", || {
+            let events = monitor.step(&Clock, &Fake);
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Link(_)))
+                .then_some(())
+        });
     });
     // The pairing ran on a thread of the monitor's, which logs to its own
     // log beside the test's.

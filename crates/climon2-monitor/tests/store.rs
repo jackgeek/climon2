@@ -18,8 +18,7 @@ use common::*;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// No jitter, a first delay of 1 second.
@@ -36,12 +35,14 @@ fn relays_file(root: &Path) -> PathBuf {
 
 /// Steps `monitor` until `done` holds of it.
 fn steps_until(monitor: &mut Monitor, what: &str, done: impl Fn(&Monitor) -> bool) {
-    let deadline = Instant::now() + GENEROUS;
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "{what}");
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{what}");
 }
 
 /// Steps `monitor` until its link to `relay` is `state`.

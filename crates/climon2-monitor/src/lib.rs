@@ -80,6 +80,13 @@ pub use terminal::{Authority, Control};
 /// What a piece of the monitor writes to its log, for its tests (#515): the
 /// records a closure makes on this thread, at every level, as the monitor's
 /// log file would hold them.
+/// The integration tests' give-up code, for the unit tests' waits: the one
+/// place they touch real time (`xtask/tests/test_timing.rs`).
+#[cfg(test)]
+#[path = "../tests/common/give_up.rs"]
+#[allow(dead_code)]
+mod give_up;
+
 #[cfg(test)]
 mod tests {
     use climon2_core::diagnostics::{CappedWriter, Filter, dispatch};

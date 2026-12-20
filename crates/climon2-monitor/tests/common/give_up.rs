@@ -3,6 +3,7 @@
 //! this package.
 
 use std::{
+    sync::mpsc::Receiver,
     thread,
     time::{Duration, Instant},
 };
@@ -33,4 +34,11 @@ pub fn poll_for<T>(mut poll: impl FnMut() -> Option<T>) -> Option<T> {
         }
         thread::sleep(PAUSE);
     }
+}
+
+/// The next message `from` gets, waited for; `what` names it when none
+/// comes in five minutes, or when every sender is gone first.
+pub fn received<T>(what: &str, from: &Receiver<T>) -> T {
+    from.recv_timeout(LIMIT)
+        .unwrap_or_else(|error| panic!("gave up waiting for {what}: {error}"))
 }

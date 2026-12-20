@@ -606,11 +606,7 @@ mod tests {
         clock.advance(LOOK - Duration::from_millis(1));
         assert!(!rest.is_finished(), "rested before its clock moved on");
         clock.advance(Duration::from_millis(1));
-        let deadline = std::time::Instant::now() + Duration::from_secs(300);
-        while !rest.is_finished() {
-            assert!(std::time::Instant::now() < deadline, "still resting");
-            thread::sleep(TICK);
-        }
+        crate::give_up::wait_for("the end of the rest", || rest.is_finished().then_some(()));
         rest.join().unwrap();
     }
 
@@ -631,18 +627,12 @@ mod tests {
 
         snapshots.look_now();
         // A rest asked to end already ends at once, however long it is.
-        snapshots.rest(
-            &crate::monitor::System,
-            Instant::now() + Duration::from_secs(3600),
-        );
+        let clock = super::super::tests::Still::new();
+        let hour = clock.now() + Duration::from_secs(3600);
+        snapshots.rest(&*clock, hour);
         assert!(!*snapshots.asked.lock().unwrap(), "the ask was used up");
         let waiting = Arc::clone(&snapshots);
-        let rest = thread::spawn(move || {
-            waiting.rest(
-                &crate::monitor::System,
-                Instant::now() + Duration::from_secs(3600),
-            )
-        });
+        let rest = thread::spawn(move || waiting.rest(&*clock, hour));
         while !rest.is_finished() {
             snapshots.look_now();
             thread::yield_now();

@@ -16,11 +16,7 @@ use climon2_monitor::{
     Action, Change, Event, LinkNews, Linking, Monitor, System as Clock, links, listing, remembered,
 };
 use common::*;
-use std::{
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use std::path::Path;
 
 /// What the retired strip said on a monitor that did not hold the links.
 const ELSEWHERE: &str = "another monitor holds this home's links";
@@ -28,17 +24,19 @@ const ROW: &str = "Running|buildbox|remote-title";
 
 /// Steps `monitor` until `done` holds of it.
 fn until(monitor: &mut Monitor, done: impl Fn(&Monitor) -> bool) {
-    let deadline = Instant::now() + WAIT;
-    while !done(monitor) {
-        assert!(
-            Instant::now() < deadline,
-            "rows {:?}, strip {:?}",
-            monitor.rows(),
-            monitor.strip(None)
-        );
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         monitor.step(&Clock, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(
+        reached.is_some(),
+        "rows {:?}, strip {:?}",
+        monitor.rows(),
+        monitor.strip(None)
+    );
 }
 
 fn layout(root: &Path) -> HomeLayout {
@@ -97,18 +95,20 @@ fn sto_06_a_relay_forgotten_and_paired_again_is_dialled_again() {
 
 /// Steps `first` and `second` until `done` holds of both.
 fn both(first: &mut Monitor, second: &mut Monitor, done: impl Fn(&Monitor) -> bool) {
-    let deadline = Instant::now() + GENEROUS;
-    while !(done(first) && done(second)) {
-        assert!(
-            Instant::now() < deadline,
-            "relays {:?} and {:?}",
-            first.relays(),
-            second.relays()
-        );
+    let reached = give_up::poll_for(|| {
+        if done(first) && done(second) {
+            return Some(());
+        }
         first.step(&Clock, &Fake);
         second.step(&Clock, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(
+        reached.is_some(),
+        "relays {:?} and {:?}",
+        first.relays(),
+        second.relays()
+    );
 }
 
 /// Whether `monitor` lists one relay, named `name`, in `state`.
@@ -130,7 +130,7 @@ fn news(events: Vec<Event>) -> Vec<LinkNews> {
 
 fn ask(monitor: &mut Monitor, relay: PublicKey, change: Change) -> Vec<LinkNews> {
     let asked = Action::Link(Linking::Relay(relay, change));
-    news(monitor.act(asked, Instant::now(), &Fake))
+    news(monitor.act(asked, now(), &Fake))
 }
 
 /// STO-05 (spec #705, M1 and M6-M8) through the library: two monitors of
@@ -295,17 +295,19 @@ fn home_01_each_monitor_of_a_home_drives_a_remote_session_over_its_own_link() {
     let remote = SessionAt::remote(relay.identity.public(), id(1));
     let round = |monitor: &mut Monitor| {
         monitor.step(&Clock, &Fake);
-        monitor.frame(Instant::now(), &Fake);
+        monitor.frame(now(), &Fake);
         monitor.painted(&Fake);
     };
     let taking = |monitor: &Monitor| monitor.taking(&Fake).is_some();
-    let deadline = Instant::now() + GENEROUS;
-    while !(taking(&first) && taking(&second)) {
-        assert!(Instant::now() < deadline, "{:?}", first.rows());
+    let reached = give_up::poll_for(|| {
+        if taking(&first) && taking(&second) {
+            return Some(());
+        }
         round(&mut first);
         round(&mut second);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{:?}", first.rows());
     assert_ne!(served[0].instance(), served[1].instance());
     for monitor in [&first, &second] {
         assert_eq!(monitor.selected(), Some(&remote));
@@ -319,16 +321,13 @@ fn home_01_each_monitor_of_a_home_drives_a_remote_session_over_its_own_link() {
     // What each types crosses its own link, and no other.
     let type_in = |monitor: &mut Monitor, text: &[u8]| {
         let typed = Action::Drive(Drive::Input(text.to_vec()));
-        monitor.act(typed, Instant::now(), &Fake);
+        monitor.act(typed, now(), &Fake);
     };
     type_in(&mut first, b"one\r");
     type_in(&mut second, b"two\r");
-    let deadline = Instant::now() + GENEROUS;
     let heard = || -> Vec<_> { served.iter().map(|served| typed(&served.heard())).collect() };
-    while heard().iter().any(Vec::is_empty) {
-        assert!(Instant::now() < deadline, "typed {:?}", heard());
-        thread::sleep(Duration::from_millis(5));
-    }
+    let reached = give_up::poll_for(|| (!(heard().iter().any(Vec::is_empty))).then_some(()));
+    assert!(reached.is_some(), "typed {:?}", heard());
     let mut crossed = heard();
     crossed.sort();
     assert_eq!(crossed, [[b"one\r".to_vec()], [b"two\r".to_vec()]]);
@@ -346,13 +345,15 @@ fn home_01_each_monitor_of_a_home_drives_a_remote_session_over_its_own_link() {
     served.heard_until(|heard| typed(heard).len() == 2);
 
     let delete = Action::Choose(Choice::Delete(remote.clone()));
-    second.act(delete, Instant::now(), &Fake);
-    let deadline = Instant::now() + GENEROUS;
-    while second.listed(&remote) {
-        assert!(Instant::now() < deadline, "{:?}", second.rows());
+    second.act(delete, now(), &Fake);
+    let reached = give_up::poll_for(|| {
+        if !second.listed(&remote) {
+            return Some(());
+        }
         round(&mut second);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{:?}", second.rows());
     let killed = |record: &climon2_link::HubRecord| {
         matches!(
             &record.record,
@@ -450,7 +451,7 @@ fn a_reconnect_while_a_relay_waits_shows_it_dialling() {
     let state = |state: &'static str| move |monitor: &Monitor| monitor.relays()[0].state == state;
     until(&mut monitor, state("Link lost"));
     let reconnect = Action::Link(Linking::Relay(key, Change::Reconnect));
-    monitor.act(reconnect, Instant::now(), &Fake);
+    monitor.act(reconnect, now(), &Fake);
     until(&mut monitor, state("Dialling"));
     let served = relay.serve(own.public());
     until(&mut monitor, state("Linked"));

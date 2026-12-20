@@ -2,6 +2,10 @@
 //! whole monitor on a climon2 home of its own, given the time, a client
 //! library loader and a configuration, stepped by a consumer that is no
 //! terminal.
+#[path = "common/give_up.rs"]
+#[allow(dead_code)]
+mod give_up;
+
 use climon2_core::{
     SessionId,
     config::MonitorConfig,
@@ -83,26 +87,33 @@ fn home() -> (tempfile::TempDir, std::path::PathBuf) {
     (directory, root)
 }
 
+/// The time on the monitor's own clock, which these monitors run on.
+fn now() -> Instant {
+    climon2_monitor::Clock::now(&System)
+}
+
 /// Shuts `monitor` down, a round at a time, and returns its verdict.
 fn leave(monitor: &mut Monitor) -> Verdict {
     monitor.shut_down();
-    while monitor.waiting(Instant::now()).is_some() {
-        std::thread::sleep(Duration::from_millis(10));
+    give_up::wait_for("the monitor to leave", || {
+        let left = monitor.waiting(now()).is_none();
         monitor.waited();
-    }
+        left.then_some(())
+    });
     monitor.left()
 }
 
-/// Steps `monitor` until `done` holds of it, at most 10 s, gathering the
-/// events each step returned.
+/// Steps `monitor` until `done` holds of it, gathering the events each
+/// step returned.
 fn until(monitor: &mut Monitor, consumer: &Fake, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
-    let deadline = Instant::now() + Duration::from_secs(10);
     let mut events = Vec::new();
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "the monitor never got there");
+    give_up::wait_for("the monitor to get there", || {
+        if done(monitor) {
+            return Some(());
+        }
         events.extend(monitor.step(&System, consumer));
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        None
+    });
     events
 }
 
@@ -116,10 +127,10 @@ fn a_monitor_with_no_session_reports_no_attention_and_leaves_cleanly() {
     let mut monitor = started(&root);
     let consumer = Fake;
     assert_eq!(monitor.step(&System, &consumer), []);
-    monitor.frame(Instant::now(), &consumer);
+    monitor.frame(now(), &consumer);
     assert_eq!(monitor.painted(&consumer), [Event::Attention(false)]);
     assert_eq!(monitor.painted(&consumer), []);
-    let at = Instant::now() + Duration::from_secs(60);
+    let at = now() + Duration::from_secs(60);
     assert_eq!(monitor.act(Action::Choose(Choice::Jump), at, &consumer), []);
     assert_eq!(monitor.selected(), None);
     assert_eq!(monitor.notice(at), Some(NO_ATTENTION));
@@ -187,11 +198,7 @@ fn a_discovered_session_is_listed_and_selected_through_the_library() {
         .collect();
     assert_eq!(shown, [(&id, "Unavailable", "bash")]);
     assert_eq!(monitor.selected(), None);
-    let events = monitor.act(
-        Action::Choose(Choice::Select(id.clone())),
-        Instant::now(),
-        &consumer,
-    );
+    let events = monitor.act(Action::Choose(Choice::Select(id.clone())), now(), &consumer);
     assert_eq!(events, [Event::Selected]);
     assert_eq!(monitor.selected(), Some(&id));
     let rows = monitor.rows();
@@ -220,7 +227,7 @@ fn an_uncontrolled_session_takes_no_input_and_its_delete_goes_under_way() {
     let mut monitor = started(&root);
     let consumer = Fake;
     until(&mut monitor, &consumer, |monitor| monitor.listed(&id));
-    let now = Instant::now();
+    let now = now();
     let select = Action::Choose(Choice::Select(id.clone()));
     assert_eq!(monitor.act(select, now, &consumer), [Event::Selected]);
     let paste = Paste {

@@ -210,14 +210,16 @@ fn a_relay_paired_again_shows_dialling_while_its_link_dials() {
 
     let (again, own) = record(&remembering.relay, "buildbox");
     remember(&remembering.root, std::slice::from_ref(&again));
-    let deadline = Instant::now() + GENEROUS;
     let rows = |monitor: &Monitor| monitor.rows().into_iter().map(shown).collect::<Vec<_>>();
-    while rows(&remembering.monitor) != ["Dialling|buildbox|vim"] {
-        let shown = rows(&remembering.monitor);
-        assert!(Instant::now() < deadline, "the rows stayed {shown:?}");
+    let reached = give_up::poll_for(|| {
+        if rows(&remembering.monitor) == ["Dialling|buildbox|vim"] {
+            return Some(());
+        }
         remembering.monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    let shown = rows(&remembering.monitor);
+    assert!(reached.is_some(), "the rows stayed {shown:?}");
     let key = remembering.key();
     let state = remembering.monitor.link_state(&key);
     assert_eq!(state, Some(LinkState::Dialling));

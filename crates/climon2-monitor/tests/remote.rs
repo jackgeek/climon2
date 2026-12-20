@@ -54,10 +54,7 @@ fn adv_05_remote_sessions_are_listed_beside_local_ones_by_machine() {
     expected.sort();
     assert_eq!(ids, expected);
     let select = Action::Choose(Choice::Select(remote.clone()));
-    assert_eq!(
-        monitor.act(select, Instant::now(), &Fake),
-        [Event::Selected]
-    );
+    assert_eq!(monitor.act(select, now(), &Fake), [Event::Selected]);
     assert_eq!(monitor.selected(), Some(&remote));
     let rows = monitor.rows();
     let selected = monitor.session(&rows).unwrap();

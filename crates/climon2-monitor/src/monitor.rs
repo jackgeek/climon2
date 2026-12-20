@@ -948,7 +948,7 @@ mod tests {
     fn only_a_disconnected_cache_yields_and_only_the_selected_one_yields_last() {
         let id = SessionAt::local("0d5c0000-0000-4000-8000-000000000001".parse().unwrap());
         let other = SessionAt::local("0d5c0000-0000-4000-8000-000000000002".parse().unwrap());
-        let inspected = Some(Instant::now());
+        let inspected = Some(climon2_platform::clock::epoch());
         let kinds = [
             (Some(Kind::Connected), false),
             (Some(Kind::Unconnected), true),

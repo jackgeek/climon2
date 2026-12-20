@@ -429,7 +429,7 @@ mod tests {
     /// An arbitrary instant the tests' clock starts from: they move it on
     /// with durations and never wait for real time to pass.
     fn epoch() -> Instant {
-        Instant::now()
+        climon2_platform::clock::epoch()
     }
 
     fn ms(millis: u64) -> Duration {
