@@ -368,6 +368,9 @@ the platform's own part is covered where the table says.
 | `WIN-09` | Ctrl+Break, Windows Terminal model | A program using the default handler ends with `0xC000013A` and the shell survives; the key-up record that accompanies Ctrl+Break never reaches the session as `0x03` | Contract |
 | `WIN-10` | Full-width statuses | `0xC000013A`, `259` and `0xFFFFFFFF` pass unchanged through the launcher, the CLI and the client | Contract |
 | `WIN-11` | Long working directory | `exec` from a working directory over 260 characters exits 126 | Contract |
+| `WIN-12` | vim and Edit in a session | Each edits, detaches, reattaches restored, follows a resize, saves and quits to the shell's restored main screen | Contract |
+| `WIN-13` | Whole-run privacy sweep | No secret reaches a log, and every file and folder the run made carries exactly the private descriptor and is no reparse point | Contract |
+| `WIN-14` | Hub monitor through a pseudoconsole | A hub monitor shows a real relayed session's content and its typing reaches the session (`STR-01`'s chain) | Contract |
 
 `WIN-07`, `WIN-10` and `WIN-11` are built
 ([#322](https://github.com/jackgeek/climon2/issues/322)). `WIN-07` and

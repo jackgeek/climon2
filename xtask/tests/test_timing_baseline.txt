@@ -114,7 +114,6 @@ crates/climon2-e2e/tests/shared_home.rs real-time 6
 crates/climon2-e2e/tests/shared_home.rs real-time-helper 6
 crates/climon2-e2e/tests/shared_home/reconnects.rs real-time-helper 2
 crates/climon2-e2e/tests/streams.rs real-time 5
-crates/climon2-e2e/tests/upgrade.rs real-time 1
 crates/climon2-embed/src/stall.rs real-time 3
 crates/climon2-embed/tests/local.rs real-time 7
 crates/climon2-embed/tests/local.rs real-time-helper 5
@@ -133,9 +132,6 @@ crates/climon2-fixtures/src/bin/terminal.rs real-time 7
 crates/climon2-fixtures/src/bin/terminal.rs real-time-helper 2
 crates/climon2-install/src/swap.rs shipped-real-clock 2
 crates/climon2-install/tests/lock.rs real-time 1
-crates/climon2-launcher/src/handoff/windows.rs shipped-real-clock 4
-crates/climon2-launcher/tests/windows.rs real-time 24
-crates/climon2-launcher/tests/windows.rs real-time-helper 16
 crates/climon2-link-peers/src/capture/hub.rs real-time 7
 crates/climon2-link-peers/src/capture/hub.rs real-time-helper 2
 crates/climon2-link-peers/src/hostile.rs real-time 10

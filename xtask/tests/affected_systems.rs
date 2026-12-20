@@ -146,6 +146,10 @@ fn a_systems_smoke_test_scenarios_and_their_support_affect_that_system() {
     assert_affects(&[
         ("crates/climon2-cli/tests/smoke_windows.rs", "windows"),
         ("crates/climon2-cli/tests/scenarios_windows.rs", "windows"),
+        (
+            "crates/climon2-cli/tests/scenarios_windows_relays.rs",
+            "windows",
+        ),
         ("crates/climon2-cli/tests/support/mod.rs", "windows"),
         ("crates/climon2-test-term/src/windows.rs", "windows"),
         ("crates/climon2-test-term/src/windows/host.rs", "windows"),
