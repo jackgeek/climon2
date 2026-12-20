@@ -160,6 +160,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "seam_host_name",
         "--test",
+        "seam_home",
+        "--test",
         "seam_clock",
         "--test",
         "seam_randomness",
@@ -3665,7 +3667,6 @@ No selected line holds a mutation site; nothing to mutate.
                 "crates/climon2-client/src/library/linux.rs",
                 cfg!(target_os = "linux"),
             ),
-            ("crates/climon2-platform/src/home/windows.rs", cfg!(windows)),
             (
                 "crates/climon2-platform/src/private/windows.rs",
                 cfg!(windows),
