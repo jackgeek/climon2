@@ -252,10 +252,7 @@ fn every_crate_is_in_scope_unless_named_out_of_it() {
 fn found(files: &[(&str, &str)]) -> Vec<String> {
     let sources: Vec<Source> = files
         .iter()
-        .map(|(path, text)| Source {
-            path: *path,
-            text: *text,
-        })
+        .map(|(path, text)| Source { path, text })
         .collect();
     let found = faults(&sources);
     found
@@ -468,9 +465,8 @@ fn a_platform_file_is_included_exactly_once_from_its_neutral_or_platform_file() 
         found_owned(&lone),
         [format!("{folder}/lone.windows.rs:1 included")]
     );
-    let part = format!(
-        "#[path = \"seam.bridge.unix.rs\"]\nmod bridge;\n#[cfg(test)]\n#[path = \"seam.unix.tests.rs\"]\nmod tests;\n"
-    );
+    let part = "#[path = \"seam.bridge.unix.rs\"]\nmod bridge;\n#[cfg(test)]\n#[path = \"seam.unix.tests.rs\"]\nmod tests;\n"
+        .to_owned();
     let mut files = seam("");
     files[1].1 = part;
     files.push((format!("{folder}/seam.bridge.unix.rs"), String::new()));
