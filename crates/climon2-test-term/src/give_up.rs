@@ -203,6 +203,36 @@ pub fn watch(give_up: impl FnOnce() + Send + 'static) -> Watch {
 /// A [`watch`] that gives up nothing once dropped.
 pub struct Watch(#[allow(dead_code)] std::sync::mpsc::Sender<()>);
 
+/// What `poll` finds in the state `lock` guards, asked at once and again
+/// each time `changed` is notified, or `None` once five minutes passed: a
+/// wait that asks again as soon as a writer that changed the state lets it
+/// go, so it sees a state that lasts only until the writer's next change,
+/// as a poll at a pace may not.
+#[allow(
+    dead_code,
+    reason = "xtask's copy of this file waits on no shared state; this crate's terminal does"
+)]
+pub fn notified_for<S, T>(
+    lock: &std::sync::Mutex<S>,
+    changed: &std::sync::Condvar,
+    mut poll: impl FnMut(&S) -> Option<T>,
+) -> Option<T> {
+    let started = Instant::now();
+    let mut state = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    loop {
+        if let Some(found) = poll(&state) {
+            return Some(found);
+        }
+        let left = LIMIT.checked_sub(started.elapsed())?;
+        state = changed
+            .wait_timeout(state, left)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .0;
+    }
+}
+
 /// [`wait_for`] on the clock `waited` reads.
 fn waiting<T>(what: &str, poll: impl FnMut() -> Option<T>, waited: impl Fn() -> Duration) -> T {
     polling(poll, waited)
@@ -227,6 +257,26 @@ fn polling<T>(mut poll: impl FnMut() -> Option<T>, waited: impl Fn() -> Duration
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// A notified wait asks again on each notification, and returns what
+    /// the state it waits for gives.
+    #[test]
+    fn a_notified_wait_returns_once_a_notified_state_holds() {
+        let shared = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+        let found = thread::scope(|scope| {
+            let seen = scope.spawn(|| {
+                notified_for(&shared.0, &shared.1, |value| {
+                    (*value == 3).then_some(*value)
+                })
+            });
+            for value in 1..=3 {
+                *shared.0.lock().unwrap() = value;
+                shared.1.notify_all();
+            }
+            seen.join().unwrap()
+        });
+        assert_eq!(found, Some(3));
+    }
 
     #[test]
     fn a_wait_returns_what_its_poll_finds() {
