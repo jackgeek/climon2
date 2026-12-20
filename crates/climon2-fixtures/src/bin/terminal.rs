@@ -190,11 +190,9 @@ fn detach(script: &[&String]) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     drop(started);
-    // Until the child leads its own session, this fixture exiting would hang it up.
-    let timeout = PollTimeout::try_from(BOUND).map_err(|_| "fixture bound exceeds poll")?;
+    // Until the child leads its own session, this fixture exiting would hang it up. The
+    // child always execs or exits, closing `started`, so the poll needs no bound of its own.
     let mut descriptors = [PollFd::new(ready.as_fd(), PollFlags::POLLIN)];
-    if poll(&mut descriptors, timeout)? == 0 {
-        return Err("detached child never started its session".into());
-    }
+    poll(&mut descriptors, PollTimeout::NONE)?;
     Ok(())
 }

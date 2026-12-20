@@ -252,6 +252,17 @@ const TIMERS: &[&str] = &[
 /// The `libc` calls that do.
 const LIBC_TIMERS: &[&str] = &["nanosleep", "alarm", "clock_gettime", "poll"];
 
+/// Whether a function call of `name` in `owner` with `args` is a
+/// `nix::poll::poll` with a timeout, by path or as a `use` brings it:
+/// `poll`, of `poll` or of no path, with the descriptors and a timeout
+/// that is not [`NO_TIMER`].
+fn nix_poll(owner: Option<&str>, name: &str, args: &[&Expr]) -> bool {
+    name == "poll"
+        && matches!(owner, None | Some("poll"))
+        && args.len() == 2
+        && !NO_TIMER.contains(&text(args[1]).as_str())
+}
+
 /// The calls whose last argument may say that there is no timer, and the
 /// ways it says so.
 const OPTIONAL: &[&str] = &[
@@ -260,7 +271,14 @@ const OPTIONAL: &[&str] = &[
     "poll",
     "WaitForSingleObject",
 ];
-const NO_TIMER: &[&str] = &["None", "0", "-1", "INFINITE"];
+const NO_TIMER: &[&str] = &[
+    "None",
+    "0",
+    "-1",
+    "INFINITE",
+    "PollTimeout::ZERO",
+    "PollTimeout::NONE",
+];
 
 /// Whether a call of `name` in `owner` with `args` uses real time.
 fn timed(owner: Option<&str>, name: &str, args: &[&Expr]) -> bool {
@@ -378,7 +396,11 @@ impl<'a> RealTime<'a> {
 
     fn called(&mut self, call: &Call, args: &[&Expr], line: usize) {
         let (owner, name) = call.parts();
-        if timed(owner, name, args) {
+        // A helper of test code named `poll` counts as a helper instead.
+        let polled = matches!(call, Call::Path(..))
+            && nix_poll(owner, name, args)
+            && self.helpers.find(self.file, call).is_none();
+        if timed(owner, name, args) || polled {
             self.report(Rule::RealTime, line, format!("`{name}` uses real time"));
         }
         self.helper(call, line);

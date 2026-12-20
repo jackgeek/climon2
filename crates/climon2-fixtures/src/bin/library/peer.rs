@@ -542,8 +542,8 @@ fn unread(stream: &UnixStream) -> bool {
     use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
     use std::os::fd::AsFd;
     let mut ready = [PollFd::new(stream.as_fd(), PollFlags::POLLIN)];
-    let timeout = PollTimeout::try_from(probe::deadline() - Instant::now())
-        .expect("the probe deadline fits a poll");
+    // The ten seconds [`probe::deadline`] gives any wait of the host's.
+    let timeout = PollTimeout::from(10_000_u16);
     poll(&mut ready, timeout).is_ok_and(|count| count == 1)
 }
 

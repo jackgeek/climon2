@@ -335,6 +335,8 @@ const REAL_TIME: &str = r#"
         unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
         unsafe { WaitForSingleObject(handle, 10_000) };
         thread::sleep_ms(5);
+        nix::poll::poll(&mut fds, PollTimeout::from(100u16)).unwrap();
+        poll(&mut fds, timeout).unwrap();
     }
     fn allowed(clock: &StillClock, stream: &TcpStream) {
         let limit = Duration::from_secs(5);
@@ -345,6 +347,8 @@ const REAL_TIME: &str = r#"
         unsafe { libc::poll(&mut entry, 1, -1) };
         unsafe { WaitForSingleObject(handle, INFINITE) };
         let found = poll();
+        nix::poll::poll(&mut fds, PollTimeout::ZERO).unwrap();
+        poll(&mut fds, PollTimeout::NONE).unwrap();
         thread::park();
         give_up::wait_for("the prompt", || screen.find("$"));
     }
@@ -354,7 +358,7 @@ const REAL_TIME: &str = r#"
 fn real_time_guard_names_every_use_of_the_real_clock_or_a_real_timer() {
     let lines = [
         3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 21, 22, 23, 24, 25, 26, 27,
-        28,
+        28, 29, 30,
     ];
     assert_eq!(
         faults("crates/a/tests/timed.rs", REAL_TIME),
