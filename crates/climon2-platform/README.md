@@ -601,24 +601,30 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   output thread drops what it reads and the output wait only sleeps: nothing
   reads the output during the grace, and a program writing as it ends on the
   close, as vim does, would otherwise block until the job ends it (#328).
-- `src/command/windows.rs` (#322; docs/for-humans/windows/lifecycle.md,
-  "Command resolution and arguments"), a module only Windows has:
-  `search(command, cwd, path, pathext)` finds the file a command names, in
-  each absolute `PATH` folder in order and in each the `PATHEXT` extensions
-  in order (`.COM;.EXE;.BAT;.CMD` when unset or empty), never the current
-  directory or a relative entry; a name with an extension is tried as typed
-  first; a command holding `\`, `/` or `:` is found from `cwd` instead.
-  `launch(command, arguments, cwd)` searches with this process's `PATH` and
-  `PATHEXT` and returns the `Launch` `CreateProcessW` gets: the resolved path
-  as the application and the command as typed, then the arguments, quoted by
-  the C runtime's rules; or, for a `.bat` or `.cmd`, the system folder's
-  `cmd.exe` given `/e:ON /v:OFF /d /c ""<script>" <arguments>"` with Rust std
-  1.96.0's batch escaping. It refuses with `Refusal::NotFound`, or
+- `src/command.rs` (#322; docs/for-humans/windows/lifecycle.md,
+  "Command resolution and arguments") declares the seam on every platform:
+  `launch(command, arguments, cwd)` returns the `Launch` the system's start
+  call is given, or a `Refusal`; `representable(command, arguments, cwd)` is
+  false only for `Refusal::Unrepresentable`, the check `c2 exec` makes before
+  it starts a daemon. `src/command.windows.rs` searches with this process's
+  `PATH` and `PATHEXT`: each absolute `PATH` folder in order and in each the
+  `PATHEXT` extensions in order (`.COM;.EXE;.BAT;.CMD` when unset or empty),
+  never the current directory or a relative entry; a name with an extension
+  is tried as typed first; a command holding `\`, `/` or `:` is found from
+  `cwd` instead. Its `Launch` is the resolved path as the application and the
+  command as typed, then the arguments, quoted by the C runtime's rules; or,
+  for a `.bat` or `.cmd`, the system folder's `cmd.exe` given
+  `/e:ON /v:OFF /d /c ""<script>" <arguments>"` with Rust std 1.96.0's batch
+  escaping. It refuses with `Refusal::NotFound`, or
   `Refusal::Unrepresentable` for a batch argument holding CR, LF or NUL.
-  `tests/command_windows.rs` checks the search order and refusals, and runs a
-  corpus of `cmd.exe`'s special characters through a real `.cmd` in the
-  pinned ConPTY: `cmd.exe` gets the command line std gives it, and the
-  arguments reach the program the script runs unchanged.
+  `src/command.unix.rs` resolves nothing, since the exec finds the command,
+  and refuses only a NUL, which no exec can pass. The search's unit tests
+  are inline in `src/command.windows.rs`. `tests/command_windows.rs` checks
+  the refusals and `representable`, and runs a corpus of `cmd.exe`'s special
+  characters through a real `.cmd` in the pinned ConPTY: `cmd.exe` gets the
+  command line std gives it, and the arguments reach the program the script
+  runs unchanged. `tests/command_unix.rs` checks the Unix refusal, and
+  `tests/seam_command.rs` is the contract suite every platform runs.
 - `src/peer/windows.rs`: `accept` and `authenticate` check nothing: Windows
   AF_UNIX has no peer credentials, and the private runtime directory keeps
   other users out.

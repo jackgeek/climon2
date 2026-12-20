@@ -15,7 +15,6 @@ crates/climon2-daemon/src/session/command.rs 1
 crates/climon2-monitor-tui/src/delete.rs 1
 crates/climon2-monitor-tui/src/preferences.rs 5
 crates/climon2-monitor/src/listing/running.rs 3
-crates/climon2-platform/src/command/windows.rs 3
 crates/climon2-platform/src/connection.rs 4
 crates/climon2-platform/src/connection/linux.rs 3
 crates/climon2-platform/src/connection/macos.rs 9
@@ -27,7 +26,7 @@ crates/climon2-platform/src/handover/windows.rs 29
 crates/climon2-platform/src/key_storage.rs 3
 crates/climon2-platform/src/key_storage/unix.rs 4
 crates/climon2-platform/src/key_storage/windows.rs 20
-crates/climon2-platform/src/lib.rs 4
+crates/climon2-platform/src/lib.rs 3
 crates/climon2-platform/src/library.rs 10
 crates/climon2-platform/src/library/macos.rs 4
 crates/climon2-platform/src/library/windows.rs 15
