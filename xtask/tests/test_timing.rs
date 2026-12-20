@@ -3,8 +3,9 @@
 //! verdict, whatever the machine's load.
 //!
 //! 1. `real-time`: test code neither reads the real clock nor sets a real
-//!    timer, in any position: `Instant::now`, `SystemTime::now`,
-//!    `.elapsed()`, a sleep, a wait with a timeout. A test that needs time
+//!    timer, in any position: `Instant::now`, `SystemTime::now`, the
+//!    clock seam's `clock::monotonic` and `clock::wall`, `.elapsed()`, a
+//!    sleep, a wait with a timeout. A test that needs time
 //!    to pass moves a clock it owns, and one that waits for an effect calls
 //!    give-up code.
 //! 2. Give-up code, a file named `give_up.rs` among test code, is the one
@@ -344,6 +345,8 @@ const REAL_TIME: &str = r#"
         thread::sleep_ms(5);
         nix::poll::poll(&mut fds, PollTimeout::from(100u16)).unwrap();
         poll(&mut fds, timeout).unwrap();
+        let since = climon2_platform::clock::monotonic();
+        let dated = clock::wall().as_secs();
     }
     fn allowed(clock: &StillClock, stream: &TcpStream) {
         let limit = Duration::from_secs(5);
@@ -358,6 +361,7 @@ const REAL_TIME: &str = r#"
         poll(&mut fds, PollTimeout::NONE).unwrap();
         thread::park();
         give_up::wait_for("the prompt", || screen.find("$"));
+        let start = climon2_platform::clock::epoch();
     }
 "#;
 
@@ -365,7 +369,7 @@ const REAL_TIME: &str = r#"
 fn real_time_guard_names_every_use_of_the_real_clock_or_a_real_timer() {
     let lines = [
         3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 21, 22, 23, 24, 25, 26, 27,
-        28, 29, 30,
+        28, 29, 30, 31, 32,
     ];
     assert_eq!(
         faults("crates/a/tests/timed.rs", REAL_TIME),

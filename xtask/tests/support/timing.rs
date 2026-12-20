@@ -439,9 +439,20 @@ impl<'a> RealTime<'a> {
     }
 }
 
+/// Whether `path` names a reading of the clock seam's real clock,
+/// `climon2_platform::clock::monotonic` or `wall`. Shipped code reads the
+/// time there; test code that does reads the real clock as surely as
+/// `Instant::now`. `clock::epoch` is a fixed instant and reads no time.
+fn reads_seam_clock(path: &syn::Path) -> bool {
+    matches!(
+        tail(path),
+        (Some(owner), name) if owner == "clock" && (name == "monotonic" || name == "wall")
+    )
+}
+
 impl<'ast> Visit<'ast> for RealTime<'_> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        if reads_clock(path) {
+        if reads_clock(path) || reads_seam_clock(path) {
             let line = path.span().start().line;
             let detail = format!("`{}` reads the real clock", text(path));
             self.report(Rule::RealTime, line, detail);
