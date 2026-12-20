@@ -27,6 +27,8 @@ use std::{
 };
 
 #[cfg(unix)]
+mod give_up;
+#[cfg(unix)]
 mod unix;
 
 #[cfg(windows)]

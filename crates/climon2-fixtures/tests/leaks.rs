@@ -66,7 +66,7 @@ fn leak_check_finds_an_environment_cleared_orphan_in_the_session() {
     command.arg(&pid_file);
     command.arg(never(&isolation));
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(give_up::exit_code(&mut terminal), 0);
+    assert_eq!(terminal.exit_code(), 0);
     drop(terminal);
     let leaks = Leaks(vec![pid_from(&pid_file)]);
     assert_leak_found_then_clean(&isolation, &leaks);
@@ -88,7 +88,7 @@ fn leak_check_finds_environment_cleared_processes_in_detached_sessions() {
     command.arg(never(&isolation));
     command.args(["sleep", "300", "exit", "0"]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(give_up::exit_code(&mut terminal), 0);
+    assert_eq!(terminal.exit_code(), 0);
     drop(terminal);
     let daemon = pid_from(&daemon);
     let leaks = Leaks(vec![pid_from(&command_pid)]);
@@ -123,7 +123,7 @@ fn leak_check_finds_a_multiply_detached_process_whose_parents_exited_unsampled()
     command.args(&script);
     command.args(["exit", "0"]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(give_up::exit_code(&mut terminal), 0);
+    assert_eq!(terminal.exit_code(), 0);
     drop(terminal);
     let parents: Vec<_> = parents.iter().map(|path| pid_from(path)).collect();
     let leaks = Leaks(vec![pid_from(&leak)]);
