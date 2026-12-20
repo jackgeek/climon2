@@ -3,7 +3,7 @@
 Shared macOS, Linux and Windows seams (ADR 0003). `home`, `private`,
 `logging`, `runtime`, `connection`, `waiting`, `process` (identity and `exit`),
 `presentation`, `peer`, `daemon`, `pty`, `terminal`, `library`, `notifier`
-and `native_path` build on Windows, and `handoff` and `command` exist only
+`native_path` and `handoff` build on Windows, and `command` exists only
 there (see [Windows](#windows)). Neutral contracts remain in `climon2-core`. No runtime
 dispatch or shell-specific logic.
 
@@ -336,6 +336,14 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `restore` do nothing (#1256). The shared Unix work is in
   `descriptor_limit.unix.rs`; `descriptor_limit.linux.rs` and
   `descriptor_limit.macos.rs` give it each kernel's bound.
+- `handoff::replace(Command) -> io::Error` hands this process's place to a
+  program, after `descriptor_limit::restore()`. On Unix (`handoff.unix.rs`)
+  the program replaces the process, under the same process ID; on Windows
+  (`handoff.windows.rs`) the process starts it, waits and exits with its
+  status. On success the caller never runs again; it returns only why the
+  limit could not be put back, and then the program was not started, or why
+  the program could not start. `handoff::wait_through_console_events()` does
+  nothing on Unix (see [Windows](#windows)).
 - `daemon::spawn(Command, configure)` calls `configure(&mut Command, fd: u32)`
   so the caller can append its readiness descriptor argument. It uses exec via
   `Command::pre_exec(setsid)`, inherited pipe, null stdin/stdout, and the caller's
@@ -682,11 +690,11 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   the leader's PID, detached and unwaited; `break_console` is the helper's
   work: it attaches to the leader's console, ignores Ctrl+Break itself and
   generates it there. On Unix, `Signals::take_break` is always false.
-- `src/handoff/windows.rs`: `replace` starts a child, waits for it and exits
+- `src/handoff.windows.rs`: `replace` starts a child, waits for it and exits
   with its raw status, as the launcher hands off to the CLI;
   `wait_through_console_events` is its handler routine alone: Ctrl+C and
   Ctrl+Break are the child's, and a close waits three seconds, then exits
-  129.
+  129. The wait passes on a clock its unit tests replace.
 - `src/daemon/windows.rs` adds `stop`, which ends a ready daemon and, with it,
   its session job.
 - `src/notifier/windows.rs` adds `Notifier::watch` and `watch_raised`, the
@@ -852,6 +860,14 @@ raising process starts: `issue1256_a_raised_limit_is_put_back_for_the_next_progr
 `issue1256_a_limit_high_enough_stays`. `tests/descriptor_limit_macos.rs`:
 `issue1256_the_kernel_bounds_a_raise`, a real raise that stops at
 `kern.maxfilesperproc`.
+
+`tests/seam_handoff.rs`, on every platform, with a child of the test binary
+handing off: `the_process_ends_with_the_programs_status_and_the_caller_never_runs_again`
+and `a_program_that_cannot_start_is_the_reason_returned_to_a_caller_that_runs_on`.
+`tests/handoff_unix.rs`, with the child started by a shell that sets its
+limits: `the_program_runs_in_the_process_that_handed_off`,
+`issue1256_a_raised_limit_is_put_back_for_the_program` and
+`a_limit_that_cannot_be_put_back_stops_the_hand_off`.
 
 `tests/process.rs`: `issue26_identity_uses_start_time_and_refuses_zero_or_pid_reuse`,
 `issue19_waitpid_preserves_exit_and_real_signal_status`,
