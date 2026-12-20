@@ -672,16 +672,26 @@ mod tests {
         }
     }
 
-    /// Making `c2t` is refused, and a sweep through it removes nothing,
-    /// however old what it points to is.
+    /// Making `c2t` is refused, and so is a sweep through it, however old
+    /// what it points to is.
     fn assert_refused(c2t: &Path) {
-        let payload = std::panic::catch_unwind(|| ready(c2t)).expect_err("it was not refused");
-        let refusal = payload.downcast::<String>().unwrap();
-        assert!(
-            refusal.contains(&format!("{} is a symbolic link or junction", c2t.display())),
-            "{refusal}"
+        let refused = |what: &str, payload: Box<dyn std::any::Any + Send>| {
+            let refusal = payload.downcast::<String>().unwrap();
+            assert!(
+                refusal.contains(&format!("{} is a symbolic link or junction", c2t.display())),
+                "{what}: {refusal}"
+            );
+        };
+        // Any time long after what it points to was made.
+        let now = SystemTime::UNIX_EPOCH + STALE * 24 * 365 * 1000;
+        refused(
+            "making it",
+            std::panic::catch_unwind(|| ready(c2t)).expect_err("making it was not refused"),
         );
-        sweep(c2t, made(c2t) + STALE * 24);
+        refused(
+            "a sweep",
+            std::panic::catch_unwind(|| sweep(c2t, now)).expect_err("a sweep was not refused"),
+        );
     }
 
     /// Test folders go in `c2t` in the root, never in the root itself.
