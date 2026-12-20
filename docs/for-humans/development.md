@@ -68,7 +68,10 @@ The [quality runners](quality-runners.md) run two more checks:
 
 Linux checks shared and Linux-only source. Windows and macOS check their
 own registered files with `cargo xtask mutate --native-only`. A push that
-changes only shared source needs neither native mutation runner. This does
+changes only shared source needs neither native mutation runner.
+`tools/affected.py` holds the rules for which machines a push needs and for
+when a change affects macOS or Windows
+([Quality runners](quality-runners.md)). This does
 not narrow the runtime tests, the unchanged worker baseline or the release
 checks.
 
