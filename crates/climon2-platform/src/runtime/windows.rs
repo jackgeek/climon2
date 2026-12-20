@@ -25,6 +25,11 @@ use windows_sys::Win32::{
     System::SystemServices::IO_REPARSE_TAG_AF_UNIX,
 };
 
+/// `sun_path` holds 108 bytes of UTF-8 with its NUL.
+pub(super) const SOCKET_PATH_MAX: usize = 107;
+
+pub(super) const EXAMPLE_DIRECTORY: &str = r"C:\Users\you\c2-run";
+
 pub type SocketStream = Socket;
 
 /// A connected socket2 socket is already this platform's stream.

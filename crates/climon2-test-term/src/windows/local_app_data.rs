@@ -9,8 +9,10 @@
 //! `CLIMON2_TEST_SHORT_ROOT` names a folder to use in place of
 //! `%LOCALAPPDATA%`, and they go in its `c2t`. Each folder holds a lock file
 //! open while it is in use. A run that is killed leaves its folder behind, so
-//! each new folder first sweeps, from `c2t` only, the test folders older than
-//! any test runs whose lock no one holds. A folder's lock is removed last,
+//! each new folder, once made, sweeps from `c2t` only the test folders made
+//! longer before it than any test runs whose lock no one holds. The age is
+//! the gap between two folders' creation times, which the file system
+//! stamps: no clock is read (AGENTS.md, "no real timers"). A folder's lock is removed last,
 //! through its own handle and only once the folder can be opened to delete it
 //! too, and kept while anything else in it cannot be removed, so that a later
 //! sweep tries again (#434, #454). A `c2t` that is a symbolic link or junction
@@ -109,20 +111,24 @@ fn parent() -> PathBuf {
 
 /// A new folder in [`parent`], to set as a test's `LOCALAPPDATA` whatever
 /// `TEMP` is.
-///
-/// The sweep counts each folder's age from when the new one was made, as
-/// the file system stamps it: no test reads the clock for it.
 pub fn local_app_data() -> LocalAppData {
     let parent = parent();
-    make(&parent);
+    ready(&parent);
     let folder = folder_in(&parent);
-    if let Some(now) = made(folder.path()) {
-        sweep(&parent, now);
-    }
     if let Some(refusal) = too_long(folder.path()) {
         panic!("{refusal}");
     }
+    sweep(&parent, made(folder.path()));
     folder
+}
+
+/// When `path` was made, as its file system stamped it; where it keeps no
+/// creation time, when it was last changed. A folder this cannot read is
+/// as old as the earliest time, so nothing is old beside it.
+fn made(path: &Path) -> SystemTime {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.created().or_else(|_| metadata.modified()))
+        .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 /// Removes the test folders in `c2t` that [`local_app_data`] would sweep at
@@ -153,25 +159,11 @@ fn folder_in(parent: &Path) -> LocalAppData {
     }
 }
 
-/// When the file system says `path` was made, or last changed where it
-/// keeps no creation time.
-fn made(path: &Path) -> Option<SystemTime> {
-    let metadata = fs::metadata(path).ok()?;
-    metadata.created().or_else(|_| metadata.modified()).ok()
-}
-
-/// [`make`], then sweeps `parent` as at `now`.
-#[cfg(test)]
-fn ready(parent: &Path, now: SystemTime) {
-    make(parent);
-    sweep(parent, now);
-}
-
 /// Makes `parent` where it is missing. A `parent` that is a reparse point,
 /// such as a symbolic link or junction another user made first, is refused
-/// when checked: before it is made, once it is made, and again before it is
-/// swept.
-fn make(parent: &Path) {
+/// when checked: before it is made and once it is made; [`sweep`] checks it
+/// again before it reads it.
+fn ready(parent: &Path) {
     // A check that fails as `parent` is missing, or its name is not one,
     // leaves making it to report any real problem.
     match refuse_reparse_point(parent) {
@@ -373,9 +365,10 @@ fn restore(folder: &Path) {
     }
 }
 
-/// Ends process `pid`, then, where it may wait on it, waits for it to exit
-/// as give-up code waits, so that the folders it used can be removed. A
-/// process already gone is no error.
+/// Ends process `pid`, then, where it may wait on it, waits for it to exit,
+/// so that the folders it used can be removed. A process already gone is no
+/// error. Ending is at once; a process that never exits is given up as hung
+/// ([`crate::give_up::wait_for`]).
 pub fn end_process(pid: u32) {
     let Some(process) = open(pid, PROCESS_TERMINATE) else {
         return;
@@ -386,14 +379,11 @@ pub fn end_process(pid: u32) {
     let Some(process) = open(pid, PROCESS_SYNCHRONIZE) else {
         return;
     };
-    // The handle is open with SYNCHRONIZE; a zero timeout only polls.
-    let exited = crate::give_up::poll_for(|| {
+    crate::give_up::wait_for(&format!("process {pid} to exit"), || {
+        // The handle is open with SYNCHRONIZE; a wait of 0 only looks.
         let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), 0) };
         (waited == WAIT_OBJECT_0).then_some(())
     });
-    if exited.is_none() {
-        eprintln!("process {pid} did not exit once ended");
-    }
 }
 
 fn open(pid: u32, access: u32) -> Option<OwnedHandle> {
@@ -448,7 +438,8 @@ mod tests {
         let locked = parent.path().join("locked");
         fs::create_dir_all(locked.join("inner")).unwrap();
         let held = hold(&locked.join(LOCK)).unwrap();
-        let now = made(&unlocked).unwrap().max(made(&locked).unwrap());
+        // The later of the two, so both are at least this old.
+        let now = made(&locked);
 
         sweep(parent.path(), now);
         assert!(unlocked.is_dir() && locked.is_dir());
@@ -472,8 +463,7 @@ mod tests {
         fs::create_dir_all(folder.join("inner")).unwrap();
         fs::write(folder.join("data.txt"), "unrelated").unwrap();
 
-        let now = made(&file).unwrap().max(made(&folder).unwrap());
-        sweep(parent.path(), now + STALE * 24);
+        sweep(parent.path(), made(&folder) + STALE * 24);
 
         assert_eq!(fs::read_to_string(&file).unwrap(), "unrelated");
         assert!(folder.join("inner").is_dir() && folder.join("data.txt").is_file());
@@ -489,13 +479,14 @@ mod tests {
         fs::create_dir_all(folder.join("inner")).unwrap();
         File::create(folder.join(LOCK)).unwrap();
         let log = hold(&folder.join("daemon.log")).unwrap();
+        let stale = made(&folder) + STALE;
 
-        sweep(parent.path(), made(&folder).unwrap() + STALE);
+        sweep(parent.path(), stale);
         assert!(!folder.join("inner").exists());
         assert!(folder.join(LOCK).is_file() && folder.join("daemon.log").is_file());
 
         drop(log);
-        sweep(parent.path(), made(&folder).unwrap() + STALE);
+        sweep(parent.path(), stale);
         assert!(!folder.exists());
     }
 
@@ -528,7 +519,7 @@ mod tests {
         permissions.set_readonly(true);
         fs::set_permissions(&file, permissions).unwrap();
 
-        sweep(parent.path(), made(&folder).unwrap() + STALE);
+        sweep(parent.path(), made(&folder) + STALE);
 
         assert!(!folder.exists());
     }
@@ -551,8 +542,9 @@ mod tests {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
             .open(&folder)
             .unwrap();
+        let stale = made(&folder) + STALE;
 
-        sweep(parent.path(), made(&folder).unwrap() + STALE);
+        sweep(parent.path(), stale);
         assert_eq!(fs::read_to_string(folder.join(LOCK)).unwrap(), "original");
 
         // One that shares delete, as an indexer or scanner does, does not.
@@ -563,7 +555,7 @@ mod tests {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
             .open(&folder)
             .unwrap();
-        sweep(parent.path(), made(&folder).unwrap() + STALE);
+        sweep(parent.path(), stale);
         drop(shared);
         assert!(!folder.exists());
     }
@@ -578,13 +570,14 @@ mod tests {
         let folder = parent.path().join("stale");
         fs::create_dir(&folder).unwrap();
         File::create(folder.join(LOCK)).unwrap();
+        let stale = made(&folder) + STALE;
         let read_only = ReadOnly::set(&folder);
 
-        sweep(parent.path(), made(&folder).unwrap() + STALE);
+        sweep(parent.path(), stale);
         assert!(folder.join(LOCK).is_file());
 
         drop(read_only);
-        sweep(parent.path(), made(&folder).unwrap() + STALE);
+        sweep(parent.path(), stale);
         assert!(!folder.exists());
     }
 
@@ -618,8 +611,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let c2t = root.path().join("bad<name").join("c2t");
 
-        let payload = std::panic::catch_unwind(|| ready(&c2t, SystemTime::UNIX_EPOCH))
-            .expect_err("it was made");
+        let payload = std::panic::catch_unwind(|| ready(&c2t)).expect_err("it was made");
         let refusal = payload.downcast::<String>().unwrap();
 
         assert!(
@@ -634,7 +626,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let c2t = root.path().join("c2t");
 
-        ready(&c2t, SystemTime::UNIX_EPOCH);
+        ready(&c2t);
 
         assert!(c2t.is_dir());
     }
@@ -680,18 +672,25 @@ mod tests {
         }
     }
 
-    /// A time at which every folder a test makes is stale.
-    fn later() -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(1 << 32)
-    }
-
+    /// Making `c2t` is refused, and so is a sweep through it, however old
+    /// what it points to is.
     fn assert_refused(c2t: &Path) {
-        let payload =
-            std::panic::catch_unwind(|| ready(c2t, later())).expect_err("it was not refused");
-        let refusal = payload.downcast::<String>().unwrap();
-        assert!(
-            refusal.contains(&format!("{} is a symbolic link or junction", c2t.display())),
-            "{refusal}"
+        let refused = |what: &str, payload: Box<dyn std::any::Any + Send>| {
+            let refusal = payload.downcast::<String>().unwrap();
+            assert!(
+                refusal.contains(&format!("{} is a symbolic link or junction", c2t.display())),
+                "{what}: {refusal}"
+            );
+        };
+        // Any time long after what it points to was made.
+        let now = SystemTime::UNIX_EPOCH + STALE * 24 * 365 * 1000;
+        refused(
+            "making it",
+            std::panic::catch_unwind(|| ready(c2t)).expect_err("making it was not refused"),
+        );
+        refused(
+            "a sweep",
+            std::panic::catch_unwind(|| sweep(c2t, now)).expect_err("a sweep was not refused"),
         );
     }
 

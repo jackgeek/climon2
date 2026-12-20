@@ -1,4 +1,5 @@
-//! #501 (spec #488): the Pair layer of PAIR-01, PAIR-04 and PAIR-10. A
+//! #501 (spec #488): the Pair layer of PAIR-01, PAIR-04, PAIR-07 (#1626)
+//! and PAIR-10. A
 //! packaged relay and packaged hub monitors, each in its own climon2 home,
 //! over loopback, with a real session daemon behind the relay. The on-path
 //! proxy watches or edits what crosses, and the link peer stand-in plays a
@@ -9,6 +10,7 @@
 #[allow(dead_code)]
 mod support;
 
+use climon2_test_term::give_up;
 use serde_json::Value;
 use std::process::Output;
 use support::{
@@ -215,6 +217,49 @@ fn pair_04_an_edited_share_fails_the_pairing() {
         &format!("pairing with the relay at {address} failed: wrong PIN or interference"),
     );
     assert!(relays(&hub).is_none());
+    drop(proxy);
+    relay.stop();
+    hub.assert_clean();
+}
+
+/// PAIR-07 (P20), the half no platform decides (#1626): the hub monitor
+/// stops after the relay has verified its confirmation and before its
+/// first pinned-key handshake. The on-path proxy carries the pairing and
+/// holds back the link that follows, and a Ctrl+C stops `c2 m p` while it
+/// waits: it never says "paired" and remembers nothing. The relay consumed
+/// the invitation and remembers the hub monitor, which its user can forget.
+#[test]
+fn pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay() {
+    let mut relay = RelayHome::start();
+    let proxy = Proxy::tampering(relay.listen(), |chunk, bytes| {
+        if chunk.connection == 0 {
+            bytes.to_vec()
+        } else {
+            Vec::new()
+        }
+    });
+    let pin = relay.mint();
+    let hub = Package::new();
+    let mut terminal = pair_in_terminal(&hub, &proxy.address().to_string());
+    terminal.wait_for_text("PIN: ").unwrap();
+    terminal.send(format!("{pin}\r")).unwrap();
+    relay.wait_for(&format!(" paired with {} ", host_name()));
+    give_up::wait_for("a link dialled", || {
+        (proxy.carried().len() >= 2).then_some(())
+    });
+    terminal.send("\x03").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
+    let screen = terminal.screen();
+    assert!(!screen.contains("paired with"), "{screen}");
+    assert!(relays(&hub).is_none_or(|relays| relays["relays"] == Value::Array(Vec::new())));
+    assert!(!relay.screen().contains(&pin), "the invitation is consumed");
+    assert_eq!(hub_monitors(&relay).len(), 1);
+    relay.press("f");
+    relay.wait_for("┌ Forget a hub monitor ");
+    relay.press("\x1b");
+    // The next key waits until the box has closed: an Escape with a letter
+    // right behind it reads as one key, Alt and that letter.
+    relay.wait_for_screen(|screen| !screen.contains("┌ Forget a hub monitor "));
     drop(proxy);
     relay.stop();
     hub.assert_clean();
