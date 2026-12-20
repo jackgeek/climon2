@@ -616,6 +616,23 @@ rows appearing in the sessions drawer ([#106](https://github.com/jackgeek/climon
 and `c2 kill` leaving an independently running monitor's row in place
 ([#116](https://github.com/jackgeek/climon2/issues/116)).
 
+### Pair layer: the Linux form of scenarios Windows also runs (#1626)
+
+These scenarios had a whole-product run only in `climon2-cli`'s Windows
+tests. Each test here is that test's platform-neutral half, on Linux and
+macOS. The monitor-link scenarios are
+`docs/for-humans/behaviour/monitor-link/acceptance.md`'s.
+
+| Scenario | Named test |
+|---|---|
+| STO-01 Pair: each side keeps its pairing in its own files, with exactly the specified fields | `tests/security.rs`: `sto_01_each_side_keeps_its_pairing_in_its_own_files` |
+| SEC-01 Pair: two links of one pairing share no key or ciphertext | `tests/security.rs`: `sec_01_two_links_of_one_pairing_share_no_key_or_ciphertext` |
+| SEC-02 Pair: an altered transport unit ends the link and the hub monitor redials | `tests/security.rs`: `sec_02_an_altered_unit_ends_the_link_and_the_hub_monitor_redials` |
+| SEC-06 Pair: only the pinned key links, wherever the relay is; an impostor at the remembered address changes nothing | `tests/security.rs`: `sec_06_only_the_pinned_key_links_wherever_the_relay_is` |
+| ADV-02 Pair: each advertised session carries what it ran and nothing private, read by a stand-in hub monitor on a clock that stands still | `tests/advertisement.rs`: `adv_02_each_advertised_session_carries_what_it_ran_and_nothing_private` |
+| LOSS-02 and AUTH-04 Pair: the upgrade restart leaves each session to its succession, and the hub monitor links again without a PIN | `tests/upgrade.rs`: `loss_02_the_upgrade_restart_leaves_each_session_to_its_succession` |
+| PAIR-07 Pair: a hub monitor stopped by Ctrl+C before its first link never says paired and remembers nothing; the relay consumed the invitation and keeps it | `tests/pair.rs`: `pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay` |
+
 ### Deliberately reused preceding boundary evidence
 
 This crate closes cross-component gaps rather than duplicating every existing

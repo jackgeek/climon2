@@ -587,6 +587,11 @@ tests, which speak no post-hello protocol:
   with `--home-owner forced` (from `exec --force`; `forced` is its only value) it
   starts anyway and leaves the record as it was.
 
+`tests/invocation.rs` holds the invocation test with no platform condition
+(#317, #1626): `an_invalid_invocation_is_the_daemons_own_failure_in_its_own_words`
+checks that an invalid invocation exits 125 with nothing on stdout and
+exactly `climon2: error: invalid daemon invocation` on stderr.
+
 Every other daemon test speaks daemon wire revision 1, in
 `tests/revision1/`. The private-protocol tests, and the
 `tests/revision1/coexistence.rs` tests of both protocols sharing one session
