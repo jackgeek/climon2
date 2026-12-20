@@ -294,6 +294,17 @@ gate fails unless both come out exactly so.
 process ended by `TerminateProcess` keeps its coverage counters, and fails if
 it does not; the daemon is often ended that way in tests.
 
+**Uncovered mutants.** A `.windows.rs` file is Windows's own by its suffix,
+as a `windows.rs` file is by its registry line. A mutant of a `.windows.rs`
+file on a line the gate's coverage run shows no test reaching fails the gate,
+as a survivor does
+([#1613](https://github.com/jackgeek/climon2/issues/1613)). Registered files
+without the suffix keep the old rule, where such a mutant is skipped. On
+Windows the coverage run is still the `WINDOWS_SUITE` runs. `cargo xtask
+uncovered-platform-mutants` prints the mutants that the `climon2-platform`
+package's tests alone would leave uncovered, the list to clear before Windows
+switches to that package.
+
 **Timeouts.** On Windows a mutant's tests are the `WINDOWS_SUITE` runs, in
 order. Before any mutant runs, the mutator runs them once on the unchanged
 source with nothing else running; that run is timed, and

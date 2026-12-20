@@ -14,9 +14,6 @@ pub(crate) enum Judge {
     Suite,
 }
 
-/// The suffixes that make a file a platform file (ADR 0003).
-const SUFFIXES: &[&str] = &[".unix.rs", ".linux.rs", ".macos.rs", ".windows.rs"];
-
 /// The packages whose listed files keep their layout and get a choice of their own.
 const OWN_AND_SMOKE: &[&str] = &["climon2-launcher", "climon2-install"];
 
@@ -25,11 +22,17 @@ const OWN_AND_SMOKE: &[&str] = &["climon2-launcher", "climon2-install"];
 /// Each switch adds its system here.
 const SWITCHED: &[&str] = &[];
 
+/// Whether `path` is a launcher or installer file, which keeps its own package's tests.
+pub(crate) fn keeps_own_tests(path: &Path) -> bool {
+    OWN_AND_SMOKE
+        .iter()
+        .any(|package| path.starts_with(Path::new("crates").join(package)))
+}
+
 /// What judges a mutant of `path`, a workspace-relative source, on the system `os`.
 /// During the move a file known only by the registry keeps the suite (#1616 point 5).
 pub(crate) fn judge(path: &Path, os: &str) -> Judge {
-    let name = path.to_string_lossy();
-    if SUFFIXES.iter().any(|suffix| name.ends_with(suffix)) {
+    if crate::platform_file::is_platform_file(path) {
         return Judge::Platform;
     }
     if os == "linux" || crate::quality::native_source_os(path) != Some(os) {

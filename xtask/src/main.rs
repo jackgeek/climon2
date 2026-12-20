@@ -28,6 +28,7 @@ mod mutation_slice;
 // Only the Windows dist reads PE files; the reader's tests run everywhere.
 #[cfg_attr(unix, allow(dead_code))]
 mod pe;
+mod platform_file;
 mod qualify;
 mod quality;
 mod release;
@@ -37,7 +38,7 @@ mod windows_source;
 use mutation_slice::{Selection, Slice};
 
 const HELP: &str = "\
-Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|windows-changed <base>|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
+Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|windows-changed <base>|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|uncovered-platform-mutants|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
 
 check runs test's checks, append-only fixtures, tooling proofs, coverage, crapper, mutation-load
 measurement and mutation. It runs the workspace tests in its coverage run and again, built
@@ -82,6 +83,14 @@ unless the release may be published; --tag of a release candidate publishes with
 manual checklist.
 qualify candidate names a final tag's latest release candidate, whose checklist records count,
 and fails unless the tag differs from it only in the version stamp and qualification/.
+The gates fail when a mutant of a platform file (`.unix.rs`, `.linux.rs`, `.macos.rs`,
+`.windows.rs`) is on a line no test reaches, as for a survivor; any other file's uncovered
+mutants are skipped. A platform file is a runner's own by its suffix (Linux owns `.unix.rs`)
+or its line in native-sources.txt.
+uncovered-platform-mutants is a worklist: it measures coverage of `cargo test -p
+climon2-platform` alone and prints every mutant of this system's own platform files, registry
+files included but not the launcher's or the installer's, that no test reaches. It fails
+nothing it finds.
 mutate --native-only excludes shared source; CI qualifies only host-exclusive implementations.
 mutate --mutate-slice <k> mutates the whole shipped files in slice k of 10, chosen by a hash of
 each file's path; main mutates the next slice on each squash-merge.
@@ -129,6 +138,8 @@ fn main() -> ExitCode {
         measure::run(workspace_root(), &args[1..])
     } else if args.first().is_some_and(|command| command == "qualify") {
         qualify::run(workspace_root(), &args[1..])
+    } else if args == ["uncovered-platform-mutants"] {
+        quality::uncovered_platform_worklist(workspace_root())
     } else if args == ["fixtures-check"] {
         fixtures::check(workspace_root())
     } else if let Some((selection, scope)) = mutate_options(&args) {
