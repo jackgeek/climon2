@@ -71,6 +71,19 @@ pub fn limit_reads(stream: &std::os::unix::net::UnixStream) {
         .expect("limit the stream's reads");
 }
 
+/// The exit code of the program `terminal` hosts, once it has exited and
+/// closed its terminal.
+///
+/// # Panics
+///
+/// When the program has not exited after five minutes, or its terminal fails.
+#[cfg(unix)]
+pub fn exit_code(terminal: &mut crate::Terminal) -> i32 {
+    terminal
+        .wait_exit(LIMIT)
+        .expect("the terminal's program exited")
+}
+
 /// What `poll` finds, polled until it finds something.
 ///
 /// # Panics
@@ -154,6 +167,15 @@ mod tests {
     #[should_panic(expected = "gave up waiting for the prompt after 300 s")]
     fn a_wait_is_given_up_at_five_minutes_naming_what_it_waited_for() {
         waiting::<()>("the prompt", || None, || Duration::from_secs(300));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_exit_code_is_the_hosted_programs() {
+        let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+        command.args(["-c", "exit 7"]);
+        let mut terminal = crate::Terminal::spawn(command, 24, 80).unwrap();
+        assert_eq!(exit_code(&mut terminal), 7);
     }
 
     #[test]
