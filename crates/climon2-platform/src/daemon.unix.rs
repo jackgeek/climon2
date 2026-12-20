@@ -204,7 +204,7 @@ fn stop_paced(pid: u32, mut waited: impl FnMut() -> Duration, mut pause: impl Fn
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::Pace as _, *};
     use std::{collections::VecDeque, io::Write, os::fd::IntoRawFd, process::ChildStdin};
 
     /// A pace that never waits: before each look it writes the next of its
@@ -289,14 +289,20 @@ mod tests {
         assert_eq!(read.unwrap(), failed);
     }
 
-    /// A reply cut short by its writer's end is a failure, not a wait.
+    /// A reply cut short by its writer's end is a failure, not a wait. The
+    /// wait is a real one: a child another test forks may hold the writer
+    /// until it execs.
     #[test]
     fn a_reply_cut_short_is_a_failure() {
-        let (reader, mut writer) = pipe().unwrap();
+        let (mut reader, mut writer) = pipe().unwrap();
         writer.write_all(b"F\0").unwrap();
-        let (_, closed) = pipe().unwrap();
-        drop(std::mem::replace(&mut writer, closed));
-        let error = read_by((reader, writer), &[], SECOND * 5, Duration::ZERO).unwrap_err();
+        drop(writer);
+        let mut pace = super::super::Monotonic;
+        let mut deadline = Deadline {
+            at: pace.now() + SECOND * 60,
+            pace: &mut pace,
+        };
+        let error = read_readiness(&mut reader, &mut deadline).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
         assert_eq!(error.to_string(), "daemon readiness pipe closed");
     }
@@ -326,18 +332,24 @@ mod tests {
 
     /// A child leading a process group of its own, which runs `script`
     /// with its standard input a pipe that stays open while the returned
-    /// writer lives.
+    /// writer lives. It is returned once the script has said `ready` on its
+    /// standard output, so what the script set up before then holds.
     #[allow(
         clippy::zombie_processes,
         reason = "the test reaps it through stop, by its PID"
     )]
     fn group(script: &str) -> (u32, ChildStdin) {
         let mut child = Command::new("/bin/sh")
-            .args(["-c", script])
+            .args(["-c", &format!("{script}; echo ready; read line")])
             .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
             .process_group(0)
             .spawn()
             .unwrap();
+        let mut said = String::new();
+        let output = child.stdout.take().unwrap();
+        io::BufRead::read_line(&mut io::BufReader::new(output), &mut said).unwrap();
+        assert_eq!(said, "ready\n");
         (child.id(), child.stdin.take().unwrap())
     }
 
@@ -354,7 +366,7 @@ mod tests {
     /// and reaped. Each look before that is followed by a pause.
     #[test]
     fn a_daemon_that_outlasts_its_grace_is_killed_and_reaped() {
-        let (pid, _input) = group("trap '' TERM; read line");
+        let (pid, _input) = group("trap '' TERM");
         let mut readings = [Duration::ZERO, GRACE, GRACE + PAUSE].into_iter();
         let mut pauses = 0;
         let ended = stop_paced(pid, || readings.next().unwrap(), || pauses += 1);
@@ -367,7 +379,7 @@ mod tests {
     /// already gone is left alone.
     #[test]
     fn a_daemon_that_ends_on_terminate_is_reaped_in_its_grace() {
-        let (pid, _input) = group("read line");
+        let (pid, _input) = group(":");
         let ended = stop_paced(pid, || Duration::ZERO, std::thread::yield_now);
         assert_eq!(ended, Ended::InGrace);
         assert!(reaped(pid));
@@ -382,7 +394,7 @@ mod tests {
     /// Stop measures the grace on the monotonic clock from when it signals.
     #[test]
     fn stop_ends_a_daemon_and_reaps_it() {
-        let (pid, _input) = group("read line");
+        let (pid, _input) = group(":");
         stop(pid);
         assert!(reaped(pid));
     }
