@@ -42,11 +42,21 @@ branch it compares the whole branch with its last common commit with
   outside `docs/for-humans/protocol/` need no private runner. Moving code
   into an ignored folder still counts at its old path.
 - Other changes need Linux coverage, even a test edit with no mutants.
-  Windows and macOS run only when their registered files change. The
-  selector and `xtask` read the same list, `xtask/src/native-sources.txt`.
-  Editing that list alongside crate source selects both machines because
+- Windows and macOS run only when a platform file of their own system
+  changes. A **platform file** is a source file compiled for some operating
+  systems only. It is one whose name carries a suffix: `.macos.rs` for the
+  MacBook and `.windows.rs` for the Windows machine. A file still listed for
+  that system in `xtask/src/native-sources.txt` counts too. A `.unix.rs`
+  file is mutated by the Linux gate only.
+- Editing that list alongside crate source selects both machines, because
   the branch and `main` can disagree on which files are native. Moving the
   list alone needs no native runner.
+
+`tools/affected.py` holds this rule. It also holds the rule for when a
+change **affects** macOS or Windows, which decides the hosted Windows jobs
+below and in [Windows quality](windows/quality.md#the-switch). Both rules are
+written there once. The selector, `merge-ready` and the hosted jobs read
+them from there.
 
 If the merge base is more than 100 first-parent commits behind `main`, an
 automatic branch gate stops before reserving hardware. Update the branch
@@ -180,9 +190,9 @@ whatever the repository variables say. Its Windows jobs depend on its head:
 - From a Stack W branch it runs every Windows job: the neutral job's Windows
   leg, and the Windows Scope, Test, Dist and Archive jobs, with the scope
   forced to test.
-- From any other branch it runs the same Windows jobs only when it changes
-  Windows-only code, as `cargo xtask windows-changed` decides against the
-  pull request's base, so that a Windows-only edit never merges untested.
+- From any other branch it runs the same Windows jobs only when its change
+  affects Windows, as `tools/affected.py` decides against the pull request's
+  base, so that a Windows edit never merges untested.
   Otherwise it runs Linux only.
 
 The Windows Quality job never runs on these pull requests: the manual runs

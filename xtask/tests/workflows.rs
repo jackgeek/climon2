@@ -292,7 +292,7 @@ fn a_windows_answer_of_on_runs_the_windows_tests_but_not_the_windows_quality_job
     );
     assert!(
         scope.iter().any(|line| line.trim()
-            == "if [[ \"$WINDOWS\" == on || \"$SWITCH\" != off || \"$REF_TYPE\" == tag \\"),
+            == "if [[ \"$WINDOWS\" == on || \"$SWITCH\" != off || \"$REF_TYPE\" == tag ]]; then"),
         "{scope:#?}"
     );
     let quality = job(&check, "windows-quality");

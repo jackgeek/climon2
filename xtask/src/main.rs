@@ -33,7 +33,7 @@ mod windows_source;
 use mutation_slice::{Selection, Slice};
 
 const HELP: &str = "\
-Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|windows-changed <base>|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
+Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
 
 check runs test's checks, append-only fixtures, tooling proofs, coverage, crapper, mutation-load
 measurement and mutation. It runs the workspace tests in its coverage run and again, built
@@ -52,8 +52,6 @@ since that merge base.
 --mutate-all mutates every shipped file; --print-mutation-plan prints the selection and exits.
 test runs the Windows source-ownership check, then fmt, clippy and workspace tests,
 including packaged acceptance, plus ShellCheck.
-windows-changed prints whether the changes since the merge base of <base> and HEAD must run
-the Windows Test and Quality jobs whatever CLIMON2_WINDOWS_TESTS says.
 Before the workspace tests it checks that xtask's tests compile in a build of xtask alone, and
 runs the monitor terminal interface's build test alone, against its plain binary.
 setup-quality installs the pinned Python quality tools and cargo-llvm-cov.
@@ -109,8 +107,6 @@ fn main() -> ExitCode {
         result
     } else if args == ["test"] {
         test()
-    } else if args.len() == 2 && args[0] == "windows-changed" {
-        windows_source::changed(workspace_root(), &args[1].to_string_lossy())
     } else if args == ["dist"] {
         dist::run(workspace_root())
     } else if args == ["install"] {
