@@ -3602,10 +3602,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(windows),
             ),
             (
-                "crates/climon2-platform/src/host_name/windows.rs",
-                cfg!(windows),
-            ),
-            (
                 "crates/climon2-launcher/src/handoff/windows.rs",
                 cfg!(windows),
             ),

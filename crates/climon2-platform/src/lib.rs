@@ -37,7 +37,6 @@ pub mod process;
 pub mod pty;
 pub mod randomness;
 pub mod runtime;
-#[cfg(unix)]
 mod syscall;
 pub mod terminal;
 pub mod waiting;
