@@ -283,7 +283,7 @@ crates/climon2-platform/src/key_storage/retry.rs shipped-real-clock 1
 crates/climon2-platform/src/link_socket.rs real-time 10
 crates/climon2-platform/src/link_socket.rs shipped-real-clock 4
 crates/climon2-platform/src/logging.rs shipped-real-clock 3
-crates/climon2-platform/src/process.rs shipped-real-clock 2
+crates/climon2-platform/src/process.unix.rs shipped-real-clock 2
 crates/climon2-platform/src/pty/windows.rs shipped-real-clock 1
 crates/climon2-platform/src/terminal/windows.rs shipped-real-clock 1
 crates/climon2-platform/src/waiting/windows.rs real-time 18
@@ -301,8 +301,9 @@ crates/climon2-platform/tests/library.rs real-time-helper 1
 crates/climon2-platform/tests/logging.rs real-time 3
 crates/climon2-platform/tests/notifier.rs real-time 1
 crates/climon2-platform/tests/notifier_windows.rs real-time 5
-crates/climon2-platform/tests/process.rs real-time 10
-crates/climon2-platform/tests/process.rs real-time-helper 8
+crates/climon2-platform/tests/process_linux.rs real-time 1
+crates/climon2-platform/tests/process_linux.rs real-time-helper 2
+crates/climon2-platform/tests/process_unix.rs real-time 2
 crates/climon2-platform/tests/process_windows.rs real-time 3
 crates/climon2-platform/tests/production_runtime.rs real-time 2
 crates/climon2-platform/tests/pty.rs real-time 3

@@ -174,6 +174,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "seam_clock",
         "--test",
+        "seam_process",
+        "--test",
         "seam_randomness",
         "--test",
         "link_socket_windows",
@@ -3614,14 +3616,6 @@ No selected line holds a mutation site; nothing to mutate.
         let sources = [
             ("crates/climon2-platform/src/process.rs", true),
             (
-                "crates/climon2-platform/src/process/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/process/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-platform/src/peer/linux.rs",
                 cfg!(target_os = "linux"),
             ),
@@ -3700,10 +3694,6 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/runtime/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/process/windows.rs",
                 cfg!(windows),
             ),
             ("crates/climon2-platform/src/peer/windows.rs", cfg!(windows)),
@@ -3829,11 +3819,6 @@ No selected line holds a mutation site; nothing to mutate.
             ("crates/climon2-platform/src/a.unix.rs", "macos", false),
             ("crates/climon2-platform/src/a.macos.rs", "macos", true),
             ("crates/climon2-platform/src/a.windows.rs", "linux", false),
-            (
-                "crates/climon2-platform/src/process/linux.rs",
-                "linux",
-                true,
-            ),
             ("crates/climon2-cli/src/windows.rs", "windows", true),
             (
                 "crates/climon2-install/src/platform/linux.rs",

@@ -80,7 +80,7 @@ mod native {
 
         /// The terminal as a session's own, its daemon this test.
         pub fn named(&self) -> SessionTerminal {
-            let terminal = process::Terminal::from_path(&self.path).unwrap();
+            let terminal = process::unix::Terminal::from_path(&self.path).unwrap();
             enclosing::terminal(terminal.device()).unwrap()
         }
 

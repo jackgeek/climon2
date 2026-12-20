@@ -1,4 +1,9 @@
+//! How macOS identifies and lists processes: libproc. A process is its PID
+//! and its start time.
 use super::unix::{ProcessList, pid};
+pub(super) use super::unix::{
+    descriptor_limit, exit, exit_immediately, is_same_process, out_of_descriptors,
+};
 use climon2_core::metadata::{LinuxProcessIdentity, SessionMetadata};
 use std::{io, mem::MaybeUninit, num::NonZeroU32};
 
@@ -11,15 +16,15 @@ const SIZE_QUERY: libc::c_int = 0;
 /// Any token: the call only waits for libnotify's initialisation.
 const ANY_TOKEN: libc::c_int = 0;
 
-pub fn linux_identity(_pid: u32) -> io::Result<Option<LinuxProcessIdentity>> {
+pub(super) fn linux_identity(_pid: u32) -> io::Result<Option<LinuxProcessIdentity>> {
     Ok(None)
 }
 
-pub fn is_same_daemon(metadata: &SessionMetadata) -> io::Result<bool> {
-    super::unix::is_same_process(metadata.daemon_pid, metadata.daemon_start_time)
+pub(super) fn is_same_daemon(metadata: &SessionMetadata) -> io::Result<bool> {
+    is_same_process(metadata.daemon_pid, metadata.daemon_start_time)
 }
 
-pub fn start_time(value: u32) -> io::Result<Option<u64>> {
+pub(super) fn start_time(value: u32) -> io::Result<Option<u64>> {
     let Some(info) = bsd_info(pid(value)?)? else {
         return Ok(None);
     };
@@ -28,7 +33,7 @@ pub fn start_time(value: u32) -> io::Result<Option<u64>> {
 
 /// When the process started, in a unit that tells it apart from a later one
 /// with its PID; `None` when it's gone.
-pub fn stable_start(value: u32) -> io::Result<Option<u64>> {
+pub(super) fn stable_start(value: u32) -> io::Result<Option<u64>> {
     start_time(value)
 }
 
@@ -37,7 +42,7 @@ const NO_DEVICE: u32 = u32::MAX;
 
 /// The device number of the process's controlling terminal; `None` when it
 /// has none or is gone.
-pub fn controlling_device(value: u32) -> io::Result<Option<u32>> {
+pub(super) fn controlling_device(value: u32) -> io::Result<Option<u32>> {
     let terminal = bsd_info(pid(value)?)?.map(|info| info.e_tdev);
     Ok(terminal.filter(|device| *device != NO_DEVICE))
 }
@@ -82,7 +87,7 @@ unsafe extern "C" {
 }
 
 /// Wait out libnotify's global initialization before its macOS fork handler runs.
-pub fn before_fork() {
+pub(super) fn before_fork() {
     unsafe { notify_is_valid_token(ANY_TOKEN) };
 }
 

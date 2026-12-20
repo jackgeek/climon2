@@ -79,7 +79,7 @@ impl Terminal {
         }
         .map_err(io::Error::other)?;
         let path = pair.master.tty_name().expect("a PTY has a name");
-        let terminal = climon2_platform::process::Terminal::from_path(&path)?;
+        let terminal = climon2_platform::process::unix::Terminal::from_path(&path)?;
         crate::inside::host(&mut command, terminal.device())?;
         let input = pair.master.try_clone_reader().map_err(io::Error::other)?;
         let writer: Writer = Arc::new(Mutex::new(
@@ -90,7 +90,7 @@ impl Terminal {
             .get_env(crate::ownership::MARKER)
             .and_then(|marker| marker.to_str())
             .map(str::to_owned);
-        climon2_platform::process::before_fork();
+        climon2_platform::process::unix::before_fork();
         let child = {
             let _spawning = SPAWNING.lock().expect("spawning lock");
             pair.slave.spawn_command(command)

@@ -74,10 +74,10 @@ fn issue19_dropping_a_pending_daemon_kills_and_reaps_it() {
     let daemon = launch("partial");
     let pid = daemon.id();
     drop(daemon);
-    let reaped = climon2_platform::process::try_wait(pid);
+    let reaped = climon2_platform::process::unix::try_wait(pid);
     if matches!(reaped, Ok(None)) {
         unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-        let _ = climon2_platform::process::wait(pid);
+        let _ = climon2_platform::process::unix::wait(pid);
     }
     assert_eq!(
         reaped.err().and_then(|error| error.raw_os_error()),
@@ -200,7 +200,7 @@ fn issue19_daemon_exec_is_detached_and_readiness_preserves_launch_failure() {
     let daemon = launch("ready");
     let pid = daemon.id();
     assert_eq!(daemon.wait_ready(&[]).unwrap(), Readiness::Ready);
-    climon2_platform::process::wait(pid).unwrap();
+    climon2_platform::process::unix::wait(pid).unwrap();
     assert_eq!(
         launch("fail").wait_ready(&[]).unwrap(),
         Readiness::Failed {
@@ -305,7 +305,7 @@ fn owned_leak_fixture() {
     let closed =
         unsafe { libc::poll(&mut watch, 1, 3_000) } == 1 && reader.read(&mut [0; 1]).unwrap() == 0;
     unsafe { libc::kill(i32::try_from(pid).unwrap(), libc::SIGKILL) };
-    climon2_platform::process::wait(pid).unwrap();
+    climon2_platform::process::unix::wait(pid).unwrap();
     std::process::exit(if closed { 0 } else { 1 });
 }
 

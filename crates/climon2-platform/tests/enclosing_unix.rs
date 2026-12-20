@@ -98,7 +98,9 @@ impl Pty {
 
     /// The terminal as a session's own, its daemon this test.
     fn named(&self) -> SessionTerminal {
-        let device = process::Terminal::from_path(&self.path).unwrap().device();
+        let device = process::unix::Terminal::from_path(&self.path)
+            .unwrap()
+            .device();
         enclosing::terminal(device).unwrap()
     }
 

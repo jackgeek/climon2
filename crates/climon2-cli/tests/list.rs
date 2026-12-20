@@ -449,7 +449,7 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
         }
     }
     drop(controller);
-    process::wait(pid).unwrap();
+    process::unix::wait(pid).unwrap();
     isolation.assert_clean();
 }
 

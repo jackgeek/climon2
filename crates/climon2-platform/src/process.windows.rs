@@ -29,22 +29,22 @@ const UNIX_EPOCH_INTERVALS: u64 = 116_444_736_000_000_000;
 
 /// Windows has no Linux boot and start-tick identity: creation time alone,
 /// in `daemon_start_time`, identifies a daemon.
-pub fn linux_identity(_pid: u32) -> io::Result<Option<LinuxProcessIdentity>> {
+pub(super) fn linux_identity(_pid: u32) -> io::Result<Option<LinuxProcessIdentity>> {
     Ok(None)
 }
 
-pub fn is_same_daemon(metadata: &SessionMetadata) -> io::Result<bool> {
+pub(super) fn is_same_daemon(metadata: &SessionMetadata) -> io::Result<bool> {
     is_same_process(metadata.daemon_pid, metadata.daemon_start_time)
 }
 
 /// Errors, such as a process the caller may not open, are not evidence of death.
-pub fn is_same_process(pid: u32, expected_start: u64) -> io::Result<bool> {
+pub(super) fn is_same_process(pid: u32, expected_start: u64) -> io::Result<bool> {
     Ok(start_time(pid)? == Some(expected_start))
 }
 
 /// The creation time of the running process `pid`, in microseconds since the
 /// Unix epoch; `None` when no process has that PID or it has exited.
-pub fn start_time(pid: u32) -> io::Result<Option<u64>> {
+pub(super) fn start_time(pid: u32) -> io::Result<Option<u64>> {
     let Some(process) = open(pid)? else {
         return Ok(None);
     };
@@ -106,7 +106,7 @@ fn epoch_micros(time: FILETIME) -> io::Result<u64> {
 /// std's standard output. Not `std::process::exit`, which sets the status
 /// only after unloading the process's libraries: a close event arriving
 /// meanwhile replaces it with `STATUS_CONTROL_C_EXIT`.
-pub fn exit(status: u32) -> ! {
+pub(super) fn exit(status: u32) -> ! {
     // SAFETY: this process's own pseudo-handle.
     unsafe { TerminateProcess(GetCurrentProcess(), status) };
     std::process::exit(status as i32)
@@ -114,21 +114,21 @@ pub fn exit(status: u32) -> ! {
 
 /// The process ran out of sockets (Winsock's `WSAEMFILE`) or of file
 /// handles (`ERROR_TOO_MANY_OPEN_FILES`).
-pub fn out_of_descriptors(error: &io::Error) -> bool {
+pub(super) fn out_of_descriptors(error: &io::Error) -> bool {
     const TOO_MANY_OPEN_FILES: i32 = ERROR_TOO_MANY_OPEN_FILES as i32;
     matches!(error.raw_os_error(), Some(WSAEMFILE | TOO_MANY_OPEN_FILES))
 }
 
 /// The limit the monitor's admission counts descriptors against: Windows
 /// has no per-process soft limit to read, only the handle table's size.
-pub fn descriptor_limit() -> u64 {
+pub(super) fn descriptor_limit() -> u64 {
     HANDLE_LIMIT
 }
 
 /// Ends the process with `code` at once, all 32 bits of it: no exit
 /// handlers, no flushing and no waiting for other threads, so whatever must
 /// be seen is flushed first.
-pub fn exit_immediately(code: i32) -> ! {
+pub(super) fn exit_immediately(code: i32) -> ! {
     // SAFETY: this process's own pseudo-handle; the call does not return.
     unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
     unreachable!("TerminateProcess on this process returned")

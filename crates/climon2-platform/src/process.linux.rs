@@ -1,4 +1,10 @@
+//! How Linux identifies and lists processes: procfs. A process is its boot
+//! ID and its start in clock ticks since boot (#204), which no change to the
+//! system's date moves.
 use super::unix::{ProcessList, pid};
+pub(super) use super::unix::{
+    descriptor_limit, exit, exit_immediately, is_same_process, out_of_descriptors,
+};
 use climon2_core::metadata::{BootId, LinuxProcessIdentity, SessionMetadata};
 use std::{fs, io, num::NonZeroU32};
 
@@ -25,7 +31,7 @@ fn absent_process() -> io::Result<Option<Identity>> {
     Ok(None)
 }
 
-pub fn linux_identity(value: u32) -> io::Result<Option<LinuxProcessIdentity>> {
+pub(super) fn linux_identity(value: u32) -> io::Result<Option<LinuxProcessIdentity>> {
     let Some(info) = identity(value)? else {
         return Ok(None);
     };
@@ -41,13 +47,13 @@ pub fn linux_identity(value: u32) -> io::Result<Option<LinuxProcessIdentity>> {
 /// When the process started, in a unit that tells it apart from a later one
 /// with its PID: ticks since boot, as [`start_time`] moves with the clock.
 /// `None` when it's gone.
-pub fn stable_start(value: u32) -> io::Result<Option<u64>> {
+pub(super) fn stable_start(value: u32) -> io::Result<Option<u64>> {
     Ok(linux_identity(value)?.map(|identity| identity.start_ticks))
 }
 
 /// The device number of the process's controlling terminal; `None` when it
 /// has none or is gone.
-pub fn controlling_device(value: u32) -> io::Result<Option<u32>> {
+pub(super) fn controlling_device(value: u32) -> io::Result<Option<u32>> {
     let terminal = identity(value)?.map(|info| info.terminal);
     Ok(terminal.filter(|device| *device != 0))
 }
@@ -63,7 +69,7 @@ fn parse_boot_id(text: &str) -> io::Result<BootId> {
     text.trim().parse().map_err(io::Error::other)
 }
 
-pub fn is_same_daemon(metadata: &SessionMetadata) -> io::Result<bool> {
+pub(super) fn is_same_daemon(metadata: &SessionMetadata) -> io::Result<bool> {
     let expected = metadata
         .daemon_linux_identity
         .as_ref()
@@ -111,7 +117,7 @@ fn terminal(encoded: u32) -> u32 {
     libc::makedev(major, minor) as u32
 }
 
-pub fn start_time(value: u32) -> io::Result<Option<u64>> {
+pub(super) fn start_time(value: u32) -> io::Result<Option<u64>> {
     let Some(info) = identity(value)? else {
         return Ok(None);
     };
@@ -138,6 +144,9 @@ fn boot_seconds() -> io::Result<u64> {
         .parse()
         .map_err(io::Error::other)
 }
+
+/// Linux has nothing to wait for before a fork.
+pub(super) fn before_fork() {}
 
 /// The processes of `session` on one terminal or in one process group. Procfs has no
 /// such list, so every entry is visited, but only this session's are read: `getsid` skips

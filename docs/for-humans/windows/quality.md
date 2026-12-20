@@ -46,10 +46,9 @@ matter most:
   listener's exclusive port
   ([#547](https://github.com/jackgeek/climon2/issues/547));
   `crates/climon2-platform/src/runtime/windows.rs`,
-  `crates/climon2-platform/src/waiting/windows.rs`,
-  `crates/climon2-platform/src/process/windows.rs` and
+  `crates/climon2-platform/src/waiting/windows.rs` and
   `crates/climon2-platform/src/presentation/windows.rs`, the runtime
-  directory, sockets, waiting, daemon identity and `list`'s presentation
+  directory, sockets, waiting and `list`'s presentation
   ([#316](https://github.com/jackgeek/climon2/issues/316));
   `crates/climon2-platform/src/origin/windows.rs`, which reads the machine's
   `MachineGuid` for the home owner and a session's origin

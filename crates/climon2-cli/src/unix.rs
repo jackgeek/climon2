@@ -1,10 +1,7 @@
 //! The subcommands, each run inside the invocation's climon2 home with its
 //! general log.
 use crate::{Error, Handoff, Work, attach, exec, kill, sibling};
-use climon2_platform::{
-    logging::LogFile,
-    process::{self, Signal},
-};
+use climon2_platform::{logging::LogFile, process::unix as process};
 use std::{
     os::unix::process::CommandExt,
     path::Path,
@@ -58,7 +55,7 @@ pub(crate) fn exec_client(mut client: Command) -> Error {
 
 /// Ends a daemon this CLI started whose session must not outlive it.
 pub(crate) fn stop_daemon(pid: u32) {
-    let _ = process::signal_group(pid, Signal::Terminate);
+    let _ = process::signal_group(pid, process::Signal::Terminate);
     let deadline = Instant::now() + Duration::from_secs(6);
     while deadline.checked_duration_since(Instant::now()).is_some() {
         match process::try_wait(pid) {
@@ -66,6 +63,6 @@ pub(crate) fn stop_daemon(pid: u32) {
             _ => return,
         }
     }
-    let _ = process::signal_group(pid, Signal::Kill);
+    let _ = process::signal_group(pid, process::Signal::Kill);
     let _ = process::wait(pid);
 }

@@ -3,9 +3,9 @@
 //! holds the master, closing it does not hang up the terminal, and the 5 s grace
 //! ends in the fallback kill instead (#248). So this test runs in its own test
 //! binary, where nothing else forks.
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+#![cfg(unix)]
 
-use climon2_platform::process;
+use climon2_platform::process::unix as process;
 use std::{
     fs::File,
     os::{

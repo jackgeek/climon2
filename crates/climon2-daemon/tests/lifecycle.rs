@@ -340,13 +340,13 @@ fn after(bound: Duration) -> Instant {
 /// daemon fails its test rather than hanging it (and with it, every mutation run).
 fn exit_by(pid: u32, deadline: Instant) -> Option<climon2_core::exit::ExitStatus> {
     while Instant::now() < deadline {
-        if let Some(status) = process::try_wait(pid).unwrap() {
+        if let Some(status) = process::unix::try_wait(pid).unwrap() {
             return Some(status);
         }
         thread::sleep(Duration::from_millis(5));
     }
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-    let _ = process::wait(pid);
+    let _ = process::unix::wait(pid);
     None
 }
 
