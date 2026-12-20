@@ -467,7 +467,8 @@ impl RelayHome {
     /// down to it, chooses it, moves to Forget and confirms.
     pub fn forget(&mut self, print: &str) {
         self.press("f");
-        self.wait_for("┌ Forget a hub monitor ");
+        // The box's key line is its last: the box is whole once it shows.
+        self.wait_for("│ ↑/↓ Choose  Enter Forget  Esc Cancel");
         let highlighted = |screen: &str| {
             let lines: Vec<_> = screen.lines().collect();
             lines
@@ -485,7 +486,11 @@ impl RelayHome {
         while !highlighted(&self.screen()) {
             let before = chosen(&self.screen());
             self.press("\x1b[B");
-            if give_up::poll_for(|| (chosen(&self.screen()) != before).then_some(())).is_none() {
+            let moved = give_up::poll_for(|| {
+                let screen = self.screen();
+                (highlighted(&screen) || chosen(&screen) != before).then_some(())
+            });
+            if moved.is_none() {
                 panic!("the highlight never moved:\n{}", self.screen());
             }
         }
