@@ -35,7 +35,7 @@ const REPLACE_POSIX: u32 = 0x1 | 0x2;
 const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
 /// A new private file that [`replace`] can rename on the handle this gives.
-pub(super) use crate::private::native::create_renamable_file as create;
+pub(super) use crate::private::create_renamable_file as create;
 
 /// The key file at `path`, opened as itself, a folder or a reparse point
 /// included, for reading its contents and its descriptor. Every other holder
@@ -69,7 +69,7 @@ pub(super) fn problem(file: &File) -> io::Result<Option<&'static str>> {
     if kind.is_some() {
         return Ok(kind);
     }
-    if !crate::private::native::has_private_descriptor(file)? {
+    if !crate::private::has_private_descriptor(file)? {
         return Ok(Some("not exactly the private owner and DACL"));
     }
     Ok(None)

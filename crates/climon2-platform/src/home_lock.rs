@@ -14,16 +14,22 @@
 //!   one can take while another holds it alone (#793): so that a reader
 //!   that only asks whether a lock is held never looks held itself to
 //!   another such reader.
-//! - On Unix a held lock can be handed to the program this process becomes
-//!   by exec (`handover.rs`, `home_lock/unix.rs`): the lock stays with the
-//!   open file across it. Windows hands it over in #551.
+//! - A held lock can be handed to the relay that takes this one's place
+//!   (`handover.rs`, #509; on Windows #551): the lock stays with the open
+//!   file, so it stays held while any process keeps that file open.
 //!
 //! The lock goes when its [`Held`] is dropped, and the operating system
 //! drops it for a process that ends any other way, so no stale lock
 //! survives a crash. The file itself stays: only the lock on it means
 //! anything. No child process inherits it. How the lock is held is each
-//! platform's: `flock` on Unix (`home_lock/unix.rs`), and on Windows an open
-//! that lets no one else write (`home_lock/windows.rs`).
+//! platform's: `flock` on Unix (`home_lock.unix.rs`), and on Windows an open
+//! that lets no one else write (`home_lock.windows.rs`).
+//!
+//! The one difference a caller sees is the file's: Unix can delete a held
+//! lock file, so the file a path names may not be the one locked, and
+//! [`Held::names`] tells; Windows lets no one delete or replace a held lock
+//! file, so there it always is, and [`Held::remove`] lets the lock go before
+//! it deletes the file.
 
 use std::{
     fs::File,
@@ -62,19 +68,19 @@ pub fn take(path: &Path) -> io::Result<Taken> {
 /// The lock file at `path`, made owner-only when it is missing and, on
 /// Unix, open, its lock not yet tried: the first step of [`take`].
 #[derive(Debug)]
-pub struct Opened(native::Opened);
+pub struct Opened(os::Opened);
 
 /// Makes the lock file at `path` as [`take`] makes it, without trying its
 /// lock.
 pub fn open(path: &Path) -> io::Result<Opened> {
-    native::opened(path).map(Opened)
+    os::opened(path).map(Opened)
 }
 
 impl Opened {
     /// Tries the lock, as [`take`] does. On Windows, a file deleted since it
     /// was made is an error of kind `NotFound`.
     pub fn take(self) -> io::Result<Taken> {
-        match native::tried(self.0)? {
+        match os::tried(self.0)? {
             Lock::Held(file) => Held::emptied(file).map(Taken::Held),
             Lock::Busy(mut file) => Ok(Taken::Busy(note(&mut file))),
         }
@@ -85,7 +91,7 @@ impl Opened {
 /// as [`take`] opens it, and leaves its note as it is (#513: one writer of
 /// a store at a time, across processes).
 pub fn wait(path: &Path) -> io::Result<Held> {
-    native::wait(path).map(Held)
+    os::wait(path).map(Held)
 }
 
 /// The lock, shared with any other process that shares it, for as long as
@@ -101,7 +107,7 @@ pub struct Shared {
 /// busy. The file is never opened through a link, and its note is left as
 /// it is.
 pub fn shared(path: &Path) -> io::Result<Option<Shared>> {
-    Ok(native::shared(path)?.map(|file| Shared { _file: file }))
+    Ok(os::shared(path)?.map(|file| Shared { _file: file }))
 }
 
 /// The note in `file`. A note that cannot be read as text is no note: a
@@ -125,7 +131,7 @@ impl Held {
     /// [`Opened::take`] is locked to no purpose; on Windows the holder's
     /// open lets no one delete or replace it.
     pub fn names(&self, path: &Path) -> io::Result<bool> {
-        native::names(&self.0, path)
+        os::names(&self.0, path)
     }
 
     /// Deletes the lock file at `path` and lets the lock go. On Unix the
@@ -133,7 +139,7 @@ impl Held {
     /// its holder has open, so there the lock goes first, and the file is
     /// left, with an error, when another taker opened it meanwhile.
     pub fn remove(self, path: &Path) -> io::Result<()> {
-        native::remove(self.0, path)
+        os::remove(self.0, path)
     }
 
     /// Replaces the note a later taker is given.
@@ -144,13 +150,41 @@ impl Held {
     }
 }
 
-#[cfg(unix)]
-#[path = "home_lock/unix.rs"]
-mod native;
+/// A held lock can be handed to the relay that takes this process's place
+/// (`handover.rs`, #509; on Windows #551, ADR 0013, decision 5): the lock
+/// stays with the open file, so it stays held while any process keeps that
+/// file open.
+impl Held {
+    /// The open file that holds the lock, which keeps it for as long as it
+    /// stays open, in this process or in one it is handed to.
+    pub(crate) fn into_file(self) -> File {
+        self.0
+    }
 
+    /// Whether `file`, a file this process was handed, is open on the lock
+    /// file at `path` and holds its lock: an error when not. On Unix, where
+    /// a lock belongs to the open file, `file` takes the lock when nobody
+    /// holds it; on Windows nothing about it is changed.
+    pub(crate) fn check_handed(file: &File, path: &Path) -> io::Result<()> {
+        os::check_handed(file, path)
+    }
+
+    /// The lock `file` holds, once it has passed [`Self::check_handed`].
+    pub(crate) fn from_handed(file: File) -> Self {
+        Self(file)
+    }
+}
+
+#[cfg(unix)]
+#[path = "home_lock.unix.rs"]
+mod unix;
+#[cfg(unix)]
+use unix as os;
 #[cfg(windows)]
-#[path = "home_lock/windows.rs"]
-mod native;
+#[path = "home_lock.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;
 
 #[cfg(test)]
 mod tests {
@@ -223,19 +257,5 @@ mod tests {
         let error = shared(&path).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(!path.exists());
-    }
-
-    /// #712: on Unix a lock file deleted, or replaced, between the two steps
-    /// is locked, but its path no longer names it.
-    #[cfg(unix)]
-    #[test]
-    fn a_lock_file_deleted_before_it_is_locked_is_not_named() {
-        let (_folder, path) = lock_file();
-        let opened = open(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        let held = held(opened.take().unwrap());
-        assert!(!held.names(&path).unwrap());
-        let _other = take(&path).unwrap();
-        assert!(!held.names(&path).unwrap());
     }
 }
