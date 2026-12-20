@@ -170,7 +170,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
   platform with the same expectations; `tests/support/key_files.rs` says
   what owner-only is on each (a mode on Unix, the private descriptor on
-  Windows) and makes each kind of damage. `tests/key_storage_windows.rs` adds
+  Windows) and makes each kind of damage. The inline tests of
+  `src/key_storage.unix.rs` hold what only Unix has: the owner check
+  against another user, the single look and the folder flush.
+  `tests/key_storage_windows.rs` adds
   WLNK-01 and WLNK-02, and `tests/cross_account_windows.rs` checks that a
   second account is denied `links/` and every key file in it, and a hub
   monitor's `links/status/` folder, status file and held lock (SEC-07-W).
