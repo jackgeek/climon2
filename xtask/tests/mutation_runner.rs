@@ -10,7 +10,6 @@ use std::{
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    time::Instant,
 };
 
 /// A stand-in for Cargo: journals each call by stage, sleeps `MUTATION_RUNNER_SLEEP_<stage>`
@@ -205,7 +204,6 @@ impl Fixture {
     fn finish(&self, mut command: Command) -> Run {
         let output = self.root().join("output");
         let file = fs::File::create(&output).unwrap();
-        let started = Instant::now();
         let child = command
             .process_group(0)
             .stdout(Stdio::from(file.try_clone().unwrap()))
@@ -217,7 +215,6 @@ impl Fixture {
             output: &output,
         };
         let status = wait_for("the runner's end", || runner.child.try_wait().unwrap());
-        let seconds = started.elapsed().as_secs_f64();
         let calls = fs::read_to_string(self.journal())
             .unwrap_or_default()
             .lines()
@@ -225,7 +222,6 @@ impl Fixture {
             .collect();
         Run {
             status,
-            seconds,
             output: fs::read_to_string(&output).unwrap(),
             calls,
         }
@@ -258,7 +254,6 @@ impl Drop for Runner<'_> {
 
 struct Run {
     status: ExitStatus,
-    seconds: f64,
     output: String,
     calls: Vec<String>,
 }
@@ -280,6 +275,18 @@ fn allow_minutes(timeouts: &Path) {
         serde_json::from_str(&fs::read_to_string(timeouts).unwrap()).unwrap();
     entries.values_mut().for_each(|timeout| *timeout = MINUTES);
     fs::write(timeouts, serde_json::to_string(&entries).unwrap()).unwrap();
+}
+
+/// The timeout, in seconds, at which the runner's report says it cut a stage.
+fn timeout_named(output: &str) -> f64 {
+    let (_, rest) = output
+        .split_once("` outlived its ")
+        .unwrap_or_else(|| panic!("no stage was cut: {output}"));
+    rest.split_once("s stage timeout")
+        .unwrap()
+        .0
+        .parse()
+        .unwrap()
 }
 
 fn process_exists(pid: &str) -> bool {
@@ -641,16 +648,19 @@ fn a_hung_stage_is_killed_with_every_process_it_started_at_its_own_timeout() {
         });
         assert_eq!(run.status.code(), Some(124), "{hung}: {}", run.output);
         assert_eq!(run.stages(), stages, "{hung}");
-        // No upper bound on real time, which a loaded machine stretches: the stage
-        // timeout's report shows the runner cut the hung stage, which would otherwise
-        // sleep far past the test's give-up limit.
-        assert!(
-            run.seconds >= limit,
-            "{hung}: cut early at {}s",
-            run.seconds
-        );
+        // No bound on real time, which a loaded machine stretches: the stage timeout's
+        // report shows the runner cut the hung stage, which would otherwise sleep far past
+        // the test's give-up limit, and at which timeout. A stage with a timeout of its own
+        // is cut at that one; the suite's run at what is left of the suite's.
         let report = format!("Killed this run: `{selection}` outlived its ");
         assert!(run.output.contains(&report), "{hung}: {}", run.output);
+        let cut_at = timeout_named(&run.output);
+        if timed == "suite" {
+            assert!(cut_at <= limit, "{hung}: cut at {cut_at}s: {}", run.output);
+        } else {
+            let own = format!("{report}{limit:.1}s stage timeout");
+            assert!(run.output.contains(&own), "{hung}: {}", run.output);
+        }
         wait_for("the hung stage to be gone", || {
             (!process_exists(&pid)).then_some(())
         });
@@ -817,7 +827,9 @@ fn the_suites_timeout_counts_from_the_start_of_the_run() {
         ]);
     let run = fixture.run(&fixture.workspace(OVERLAY));
     assert_eq!(run.status.code(), Some(124), "{}", run.output);
-    assert!(run.seconds >= 3.0, "cut early at {}s", run.seconds);
+    // Every earlier stage's own timeout is minutes long: one cut at less than the suite's
+    // three seconds was cut by the suite's timeout, counted from the start of the run.
+    assert!(timeout_named(&run.output) <= 3.0, "{}", run.output);
     assert!(!run.stages().contains(&"full"), "{}", run.output);
 }
 

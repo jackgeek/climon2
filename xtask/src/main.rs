@@ -16,6 +16,9 @@ mod dist;
 #[path = "windows_dist.rs"]
 mod dist;
 mod fixtures;
+#[cfg(test)]
+#[path = "../../crates/climon2-test-term/src/give_up.rs"]
+mod give_up;
 #[cfg(unix)]
 mod library;
 mod measure;

@@ -389,12 +389,8 @@ crates/climon2-vt/tests/signals.rs real-time-helper 2
 crates/climon2-vt/tests/support/mod.rs real-time 1
 crates/climon2-vt/tests/support/mod.rs real-time-helper 1
 crates/climon2-vt/tests/viewport.rs real-time-helper 5
-xtask/src/quality.rs real-time 5
-xtask/src/quality.rs real-time-helper 16
 xtask/tests/fixtures/mutation-isolation/cli/tests/binary.rs real-time 1
 xtask/tests/mutation_cleanup.rs real-time 12
 xtask/tests/mutation_cleanup.rs real-time-helper 4
 xtask/tests/mutation_load.rs real-time 1
-xtask/tests/mutation_runner.rs real-time 2
-xtask/tests/mutation_runner.rs real-time-helper 2
 xtask/tests/parallel_tests.rs real-time 3

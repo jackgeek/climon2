@@ -1957,11 +1957,23 @@ mod tests {
 
     #[cfg(unix)]
     fn run_gate(gate: Gate) -> GateRun {
-        use std::{
-            process::Stdio,
-            thread,
-            time::{Duration, Instant},
-        };
+        use std::process::{Child, Stdio};
+        /// The gate fixture's process. Dropped before it has ended, as when the test gives
+        /// up on it, it shows what the gate printed and kills it.
+        struct Running<'a> {
+            child: Child,
+            output: &'a Path,
+        }
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                if let Ok(None) = self.child.try_wait() {
+                    let printed = fs::read_to_string(self.output).unwrap_or_default();
+                    eprintln!("the gate fixture had not ended: {printed}");
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                }
+            }
+        }
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path();
         let source = if gate.scope == "native" {
@@ -2080,7 +2092,7 @@ esac
         let file = fs::File::create(&output).unwrap();
         let mut path = vec![root.join("bin")];
         path.extend(env::split_paths(&env::var_os("PATH").unwrap()));
-        let mut child = Command::new(env::current_exe().unwrap())
+        let child = Command::new(env::current_exe().unwrap())
             .args([
                 "--ignored",
                 "--exact",
@@ -2106,21 +2118,14 @@ esac
             .stderr(Stdio::from(file))
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!(
-                    "gate fixture timed out: {}",
-                    fs::read_to_string(&output).unwrap()
-                );
-            }
-            thread::sleep(Duration::from_millis(20));
+        let mut running = Running {
+            child,
+            output: &output,
         };
+        let status = crate::give_up::wait_for("the gate fixture's end", || {
+            running.child.try_wait().unwrap()
+        });
+        drop(running);
         let lines = |name| {
             fs::read_to_string(root.join(name))
                 .unwrap_or_default()
@@ -2495,11 +2500,9 @@ esac
     #[cfg(unix)]
     #[test]
     fn output_within_kills_and_reaps_a_tool_that_outlives_its_deadline() {
-        let started = Instant::now();
         let error = output_within(Command::new("sleep").arg("600"), Duration::from_secs(1))
             .unwrap_err()
             .to_string();
-        assert!(started.elapsed() < Duration::from_secs(60), "{error}");
         assert!(
             error.ends_with("did not exit within 1s; killed and reaped"),
             "{error}"
