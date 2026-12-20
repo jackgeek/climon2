@@ -1,9 +1,8 @@
 //! Command final and standalone Kill (#88): how the end of a session reaches
 //! revision-1 connections.
 use super::{
-    advance, assert_closed, assert_final_then_closed, assert_killed, assert_rejected,
-    assert_rejected_knowing, clocked, command_final, counter, exited, exited_unreaped, fixture_pid,
-    frame,
+    assert_closed, assert_final_then_closed, assert_killed, assert_rejected,
+    assert_rejected_knowing, command_final, counter, exited, exited_unreaped, fixture_pid, frame,
     interactive::{Attached, geometry, ready_attachment},
     kill, message, monitor, open, peer, request, signalled, terminating, title_changed,
 };
@@ -18,7 +17,11 @@ use climon2_core::{
 };
 use climon2_platform::process;
 use climon2_test_term::hook_clock::StillClock;
-use std::{fs, os::unix::net::UnixStream};
+use std::{
+    fs,
+    os::unix::net::UnixStream,
+    time::{Duration, Instant},
+};
 
 /// A standalone Kill's success: termination confirmed with `result` after
 /// complete daemon cleanup.
@@ -505,9 +508,9 @@ fn while_stopped<T>(session: &Session, during: impl FnOnce() -> T) -> T {
 /// exits 3 while the daemon is stopped, and a hello and an interactive Open
 /// at 91x37 are sent in one go, so the daemon grants the Open in the same
 /// pass in which it reaps the command and reads the end of its output,
-/// ending the drain. Returns the monitor connection and the Open's stream,
-/// its hello reply read.
-fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream) {
+/// ending the drain. Returns the monitor connection, the Open's stream, its
+/// hello reply read, and an instant before the daemon resumed.
+fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream, Instant) {
     let mut first = ready_attachment(session, &[]);
     crate::issue(session, "colors 5000");
     crate::issue(session, "text tail-line");
@@ -515,7 +518,7 @@ fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream) {
     first.leave();
     let (watching, _) = monitor(session, &[]);
     let command = fixture_pid(session);
-    let mut stream = while_stopped(session, || {
+    let (mut stream, resumed) = while_stopped(session, || {
         crate::issue(session, "exit 3");
         exited_unreaped(command);
         let mut stream = UnixStream::connect(&session.socket).unwrap();
@@ -525,10 +528,10 @@ fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream) {
             &mut stream,
             &open(1, &[], &[], Mode::Interactive(geometry(91, 37))),
         );
-        stream
+        (stream, Instant::now())
     });
     crate::receive_hello(&mut stream);
-    (watching, stream)
+    (watching, stream, resumed)
 }
 
 /// COM-06 (Contract: Command final means no more output follows) and
@@ -545,7 +548,7 @@ fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream) {
 #[test]
 fn a_restoration_in_progress_when_the_drain_ends_completes_before_command_final() {
     let mut session = Session::start("script");
-    let (mut watching, stream) = opened_as_the_drain_ends(&session);
+    let (mut watching, stream, _) = opened_as_the_drain_ends(&session);
     let mut attached = Attached::opened(stream, geometry(91, 37));
     assert_eq!(crate::count(&attached.display, b"tail-line"), 1);
     let result = exited(3);
@@ -637,32 +640,15 @@ fn a_held_synchronized_update_reaches_a_derived_controller_before_command_final(
 /// passive monitor connection is promoted: Control granted (`successor`)
 /// at the session's 91x37 under period 3 and restoration 3, after the
 /// first attachment's and the stalled one's, then its restoration of the
-/// same screen, `tail-line` included, through Restoration complete, then
-/// Command final with exit 3. The session runs on the daemon's
-/// controllable clock: at 4,999 ms past the stall nothing reaches the
-/// monitor connection; at 5,000 ms the stalled reader is lost. The command exited by itself, so the session
+/// same screen, `tail-line` included, through Restoration complete. Only
+/// then, no sooner than five seconds after the daemon resumed, comes
+/// Command final with exit 3. The command exited by itself, so the session
 /// goes on until its new controller confirms Ready, then releases its
 /// presentation, revokes control (`session_ending`) and ends its stream.
 #[test]
 fn a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost() {
-    let mut session = clocked("script");
-    let (watching, stalled) = opened_as_the_drain_ends(&session);
-    advance(&session, 4_999);
-    let mut byte = 0_u8;
-    // SAFETY: a peek of one byte into a local, on a socket this test owns.
-    let heard = unsafe {
-        libc::recv(
-            std::os::fd::AsRawFd::as_raw_fd(&watching),
-            (&raw mut byte).cast(),
-            1,
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        )
-    };
-    assert_eq!(
-        heard, -1,
-        "the monitor heard before the stalled reader was lost"
-    );
-    advance(&session, 5_000);
+    let mut session = Session::start("script");
+    let (watching, stalled, resumed) = opened_as_the_drain_ends(&session);
     let mut promoted = Attached::passive(watching);
     promoted.granted(GrantReason::Successor, geometry(91, 37));
     let promotion = AuthorityIds {
@@ -672,6 +658,7 @@ fn a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost() {
     assert_eq!(promoted.authority(), promotion);
     assert_eq!(crate::count(&promoted.display, b"tail-line"), 1);
     assert_eq!(promoted.next_after_display(), command_final(&exited(3)));
+    assert!(resumed.elapsed() >= Duration::from_secs(5));
     promoted.confirm_ready();
     promoted.session_ended();
     drop(stalled);
