@@ -1,4 +1,7 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+//! The `presentation` seam on Unix (#37, #515): the local time follows `TZ`,
+//! and the width is the standard output terminal's, read by a child of this
+//! test binary on a pseudoterminal of the width under test.
+#![cfg(unix)]
 
 #[path = "../../climon2-test-term/src/fixture.rs"]
 mod fixture;

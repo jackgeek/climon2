@@ -25,7 +25,6 @@ windows crates/climon2-platform/src/process/windows.rs
 windows crates/climon2-platform/src/origin/windows.rs
 windows crates/climon2-platform/src/runtime/windows.rs
 windows crates/climon2-platform/src/waiting/windows.rs
-windows crates/climon2-platform/src/presentation/windows.rs
 windows crates/climon2-platform/src/peer/windows.rs
 windows crates/climon2-platform/src/terminal/windows.rs
 windows crates/climon2-platform/src/logging/windows.rs

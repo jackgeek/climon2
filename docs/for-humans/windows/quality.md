@@ -48,7 +48,7 @@ matter most:
   `crates/climon2-platform/src/runtime/windows.rs`,
   `crates/climon2-platform/src/waiting/windows.rs`,
   `crates/climon2-platform/src/process/windows.rs` and
-  `crates/climon2-platform/src/presentation/windows.rs`, the runtime
+  `crates/climon2-platform/src/presentation.windows.rs`, the runtime
   directory, sockets, waiting, daemon identity and `list`'s presentation
   ([#316](https://github.com/jackgeek/climon2/issues/316));
   `crates/climon2-platform/src/origin/windows.rs`, which reads the machine's

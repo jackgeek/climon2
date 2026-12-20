@@ -564,7 +564,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   with the status's low eight bits. `exit_immediately` also ends it with
   `TerminateProcess` and all 32 bits (#327); on Unix it is `_exit`, which
   skips exit handlers.
-- `src/presentation/windows.rs`: `local_datetime` uses the system's offset
+- `src/presentation.windows.rs`: `local_datetime` uses the system's offset
   for the instant, as does `utc_offset`, which the relay's events pane
   stamps its lines by (#515); `columns` is the visible console window's
   width, or 80 when stdout is not a console.
@@ -740,6 +740,22 @@ Inline tests in `src/private.unix.rs` pin `has_private_descriptor`.
 `a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts` and, on
 Unix, `a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`.
 
+The `presentation` seam (#37, #316, #515) says how `list` shows a time
+and how wide its table may be, the offset from UTC the relay's events pane
+stamps its lines by, and, with `forward_delete_needs_fn`, whether Forward
+Delete needs Fn, which the terminal interface names its Delete key by (true
+on macOS only; inline tests of `src/presentation.linux.rs`,
+`src/presentation.macos.rs` and `src/presentation.windows.rs` pin it on
+each). `tests/seam_presentation.rs`, the contract suite every platform runs:
+`output_to_no_terminal_is_80_columns_wide`,
+`a_shown_time_is_the_instant_moved_by_its_offset_from_utc` and
+`an_instant_beyond_the_calendar_has_no_offset_from_utc`.
+`tests/presentation_unix.rs` (Unix only) runs a child of the test binary
+under each `TZ` and on a pseudoterminal of each width:
+`issue37_created_time_uses_the_subprocess_local_timezone`,
+`the_offset_from_utc_is_the_subprocess_local_timezones_at_each_instant` and
+`issue37_table_width_follows_real_stdout_terminal_with_80_fallback`.
+
 `tests/connection.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
 `issue311_only_a_missing_or_refusing_socket_says_nobody_listens`. The unit tests
 in `src/pty.rs` cover `set_nonblocking` and `output_ended` (#311).
@@ -834,8 +850,10 @@ directory instead fails with `WSAENETDOWN`, which proves nothing),
 process DACL, opened without `SeDebugPrivilege`) and
 `the_origin_is_this_machines_machine_guid` (checked against `reg query`).
 `tests/presentation_windows.rs`:
-`a_creation_time_is_shown_in_the_systems_local_time` (checked against .NET)
-and `redirected_output_is_80_columns_wide`.
+`a_creation_time_is_shown_in_the_systems_local_time` (checked against .NET),
+`redirected_output_is_80_columns_wide` and
+`a_table_on_a_console_is_as_wide_as_its_window` (a pseudoconsole of the
+pinned ConPTY, 132 and then 57 columns wide).
 `tests/cross_account_windows.rs`:
 `a_second_account_is_denied_the_runtime_directory_logs_and_metadata` logs
 on as a second, non-administrator account and finds it denied the runtime

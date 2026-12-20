@@ -1,7 +1,7 @@
 //! How `list` shows a time and how wide its table may be, on Windows (#316).
 //! The time is the system's local time for that instant; the width is the
-//! console window's, and redirected output, which has none, gets 80 columns
-//! as on Unix.
+//! console window's, and redirected output has none. Windows keyboards have
+//! a Delete key.
 use climon2_core::Timestamp;
 use std::io;
 use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339, macros};
@@ -12,10 +12,10 @@ use windows_sys::Win32::{
     },
 };
 
-/// The width of output that is not a console.
-const REDIRECTED_COLUMNS: usize = 80;
+/// Windows keyboards send Forward Delete with a Delete key of its own.
+pub(super) const FORWARD_DELETE_NEEDS_FN: bool = false;
 
-pub fn local_datetime(timestamp: &Timestamp) -> io::Result<String> {
+pub(super) fn local_datetime(timestamp: &Timestamp) -> io::Result<String> {
     let created = OffsetDateTime::parse(timestamp.as_str(), &Rfc3339).map_err(io::Error::other)?;
     let offset = UtcOffset::local_offset_at(created).map_err(io::Error::other)?;
     created
@@ -26,10 +26,7 @@ pub fn local_datetime(timestamp: &Timestamp) -> io::Result<String> {
         .map_err(io::Error::other)
 }
 
-/// How many seconds the system's local time is ahead of UTC at `wall`, in
-/// seconds since the Unix epoch; behind is negative. An instant the system
-/// cannot convert is shown in UTC.
-pub fn utc_offset(wall: u64) -> i64 {
+pub(super) fn utc_offset(wall: u64) -> i64 {
     let at = i64::try_from(wall)
         .ok()
         .and_then(|wall| OffsetDateTime::from_unix_timestamp(wall).ok());
@@ -37,13 +34,14 @@ pub fn utc_offset(wall: u64) -> i64 {
         .map_or(0, |offset| i64::from(offset.whole_seconds()))
 }
 
-pub fn columns() -> usize {
+/// The console window's width; none when stdout is not a console.
+pub(super) fn columns() -> Option<usize> {
     let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
     // The standard handle needs no closing, and `info` is writable.
     if unsafe { GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &mut info) } == FALSE {
-        return REDIRECTED_COLUMNS;
+        return None;
     }
-    window_width(&info)
+    Some(window_width(&info))
 }
 
 /// The visible window, not the screen buffer behind it, which can be wider.
@@ -77,5 +75,11 @@ mod tests {
     fn an_instant_the_system_cannot_convert_has_no_offset() {
         assert_eq!(super::utc_offset(u64::MAX), 0);
         assert_eq!(super::utc_offset(i64::MAX as u64), 0);
+    }
+
+    /// The Delete key is named "Del" alone on Windows.
+    #[test]
+    fn forward_delete_needs_no_fn_on_windows() {
+        assert!(!crate::presentation::forward_delete_needs_fn());
     }
 }
