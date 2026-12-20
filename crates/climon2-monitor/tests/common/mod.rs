@@ -26,7 +26,6 @@ use climon2_link::{
 use climon2_monitor::SessionState;
 use climon2_monitor::{Consumer, Inputs, Monitor, System as Clock, Verdict, load, toast::Toast};
 use climon2_platform::{
-    clock,
     key_storage::KeyStore,
     link_socket::{self, LinkListener, LinkStream},
     randomness,
@@ -66,7 +65,7 @@ struct Wire(LinkStream, Arc<Mutex<(u64, u64)>>);
 
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
-        Time::since_start(clock::monotonic())
+        Time::since_start(Duration::ZERO)
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {

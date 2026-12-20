@@ -121,7 +121,7 @@ struct Dialled(LinkStream);
 
 impl climon2_link::Carrier for Dialled {
     fn now(&mut self) -> climon2_link::Time {
-        climon2_link::Time::since_start(climon2_platform::clock::monotonic())
+        climon2_link::Time::since_start(Duration::ZERO)
     }
 
     fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {

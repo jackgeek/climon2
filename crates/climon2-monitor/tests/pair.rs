@@ -46,7 +46,7 @@ struct Wire(LinkStream);
 
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
-        Time::since_start(clock::monotonic())
+        Time::since_start(Duration::ZERO)
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -59,7 +59,7 @@ impl Carrier for Wire {
 }
 
 fn now() -> Time {
-    Time::since_start(clock::monotonic())
+    Time::since_start(Duration::ZERO)
 }
 
 fn key() -> StaticKey {
