@@ -1,8 +1,9 @@
 //! Command final and standalone Kill (#88): how the end of a session reaches
 //! revision-1 connections.
 use super::{
-    assert_closed, assert_final_then_closed, assert_killed, assert_rejected,
-    assert_rejected_knowing, command_final, counter, exited, exited_unreaped, fixture_pid, frame,
+    advance, assert_closed, assert_final_then_closed, assert_killed, assert_rejected,
+    assert_rejected_knowing, clocked, command_final, counter, exited, exited_unreaped, fixture_pid,
+    frame,
     interactive::{Attached, geometry, ready_attachment},
     kill, message, monitor, open, peer, request, signalled, terminating, title_changed,
 };
@@ -16,11 +17,8 @@ use climon2_core::{
     },
 };
 use climon2_platform::process;
-use std::{
-    fs,
-    os::unix::net::UnixStream,
-    time::{Duration, Instant},
-};
+use climon2_test_term::hook_clock::StillClock;
+use std::{fs, os::unix::net::UnixStream};
 
 /// A standalone Kill's success: termination confirmed with `result` after
 /// complete daemon cleanup.
@@ -471,9 +469,7 @@ fn a_kill_during_the_drain_lets_the_commands_last_output_through() {
         crate::issue(&session, "exit 3");
         exited_unreaped(command);
         let mut killing = UnixStream::connect(&session.socket).unwrap();
-        killing
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .unwrap();
+        climon2_test_term::give_up::limit_reads(&killing);
         crate::send_hello(&mut killing);
         request(&mut killing, &kill(1, 1, &[]));
         killing
@@ -489,19 +485,6 @@ fn a_kill_during_the_drain_lets_the_commands_last_output_through() {
     assert_eq!(message(&mut killing), terminated(1, &result));
     assert_closed(&mut killing);
     session.finish();
-}
-
-/// An instant earlier than that of any daemon pass that reads the
-/// command's output from now on. A pass reads with the instant it started,
-/// so a pass already under way could read later output with an earlier
-/// one. The daemon accepts a connection made after the returned instant,
-/// and sends its hello reply no sooner than the end of that pass's output
-/// step, so every pass that reads after the reply arrived started after
-/// the accept.
-fn passes_after(session: &Session) -> Instant {
-    let before = Instant::now();
-    drop(session.connect());
-    before
 }
 
 /// Stops the daemon process, runs `during` and lets it go on.
@@ -522,9 +505,9 @@ fn while_stopped<T>(session: &Session, during: impl FnOnce() -> T) -> T {
 /// exits 3 while the daemon is stopped, and a hello and an interactive Open
 /// at 91x37 are sent in one go, so the daemon grants the Open in the same
 /// pass in which it reaps the command and reads the end of its output,
-/// ending the drain. Returns the monitor connection, the Open's stream, its
-/// hello reply read, and an instant before the daemon resumed.
-fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream, Instant) {
+/// ending the drain. Returns the monitor connection and the Open's stream,
+/// its hello reply read.
+fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream) {
     let mut first = ready_attachment(session, &[]);
     crate::issue(session, "colors 5000");
     crate::issue(session, "text tail-line");
@@ -532,22 +515,20 @@ fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream, Insta
     first.leave();
     let (watching, _) = monitor(session, &[]);
     let command = fixture_pid(session);
-    let (mut stream, resumed) = while_stopped(session, || {
+    let mut stream = while_stopped(session, || {
         crate::issue(session, "exit 3");
         exited_unreaped(command);
         let mut stream = UnixStream::connect(&session.socket).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .unwrap();
+        climon2_test_term::give_up::limit_reads(&stream);
         crate::send_hello(&mut stream);
         request(
             &mut stream,
             &open(1, &[], &[], Mode::Interactive(geometry(91, 37))),
         );
-        (stream, Instant::now())
+        stream
     });
     crate::receive_hello(&mut stream);
-    (watching, stream, resumed)
+    (watching, stream)
 }
 
 /// COM-06 (Contract: Command final means no more output follows) and
@@ -564,7 +545,7 @@ fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream, Insta
 #[test]
 fn a_restoration_in_progress_when_the_drain_ends_completes_before_command_final() {
     let mut session = Session::start("script");
-    let (mut watching, stream, _) = opened_as_the_drain_ends(&session);
+    let (mut watching, stream) = opened_as_the_drain_ends(&session);
     let mut attached = Attached::opened(stream, geometry(91, 37));
     assert_eq!(crate::count(&attached.display, b"tail-line"), 1);
     let result = exited(3);
@@ -585,13 +566,16 @@ fn derived_controller(session: &Session) -> Attached {
     attached
 }
 
-/// The controller's next records are any Display, then Command final with
-/// exit 3 no sooner than the latch's 150 ms after `before`; `held-frame`
-/// was displayed once before it. Then its control ends with the session.
-fn held_frame_then_final(mut attached: Attached, before: Instant) {
+/// The synchronized update the command began on `session`'s timers clock,
+/// standing still at 0, is kept at 0 and at 149 ms; at 150 ms its latch
+/// expires. The controller's next records are then any Display, then
+/// Command final with exit 3; `held-frame` was displayed once before it.
+/// Then its control ends with the session.
+fn held_frame_then_final(session: &Session, clock: &StillClock, mut attached: Attached) {
+    crate::kept_at(session, clock, "synchronized update", 0);
+    crate::kept_at(session, clock, "synchronized update", 149);
+    clock.set(150);
     assert_eq!(attached.next_after_display(), command_final(&exited(3)));
-    let held = before.elapsed();
-    assert!(held >= Duration::from_millis(150), "{held:?}");
     assert_eq!(crate::count(&attached.display, b"held-frame"), 1);
     attached.session_ended();
 }
@@ -603,17 +587,15 @@ fn held_frame_then_final(mut attached: Attached, before: Instant) {
 /// it never ends, prints `held-frame` and exits 3, all from one script
 /// read, so the command's output usually drains well inside the latch. The
 /// [`derived_controller`] receives `held-frame` as Display before its
-/// Command final, no sooner than 150 ms after [`passes_after`]'s instant,
-/// before which the daemon could not have read the update's begin, and
-/// only then its release and Control revoked. The Linux-only test below
-/// ends the drain inside the latch every time.
+/// Command final, only once the daemon's timers clock reaches the latch's
+/// 150 ms, and only then its release and Control revoked. The Linux-only
+/// test below ends the drain inside the latch every time.
 #[test]
 fn a_synchronized_update_open_at_exit_reaches_a_derived_controller_before_command_final() {
-    let mut session = Session::start("script");
+    let (mut session, clock) = crate::timed("script");
     let attached = derived_controller(&session);
-    let before = passes_after(&session);
     crate::issue(&session, "sync\ntext held-frame\nexit 3");
-    held_frame_then_final(attached, before);
+    held_frame_then_final(&session, &clock, attached);
     session.finish();
 }
 
@@ -628,17 +610,16 @@ fn a_synchronized_update_open_at_exit_reaches_a_derived_controller_before_comman
 #[cfg(target_os = "linux")]
 #[test]
 fn a_held_synchronized_update_reaches_a_derived_controller_before_command_final() {
-    let mut session = Session::start("script");
+    let (mut session, clock) = crate::timed("script");
     let attached = derived_controller(&session);
     let command = fixture_pid(&session);
-    let before = passes_after(&session);
     while_stopped(&session, || {
         crate::issue(&session, "sync");
         crate::issue(&session, "text held-frame");
         crate::issue(&session, "exit 3");
         exited_unreaped(command);
     });
-    held_frame_then_final(attached, before);
+    held_frame_then_final(&session, &clock, attached);
     session.finish();
 }
 
@@ -656,15 +637,32 @@ fn a_held_synchronized_update_reaches_a_derived_controller_before_command_final(
 /// passive monitor connection is promoted: Control granted (`successor`)
 /// at the session's 91x37 under period 3 and restoration 3, after the
 /// first attachment's and the stalled one's, then its restoration of the
-/// same screen, `tail-line` included, through Restoration complete. Only
-/// then, no sooner than five seconds after the daemon resumed, comes
-/// Command final with exit 3. The command exited by itself, so the session
+/// same screen, `tail-line` included, through Restoration complete, then
+/// Command final with exit 3. The session runs on the daemon's
+/// controllable clock: at 4,999 ms past the stall nothing reaches the
+/// monitor connection; at 5,000 ms the stalled reader is lost. The command exited by itself, so the session
 /// goes on until its new controller confirms Ready, then releases its
 /// presentation, revokes control (`session_ending`) and ends its stream.
 #[test]
 fn a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost() {
-    let mut session = Session::start("script");
-    let (watching, stalled, resumed) = opened_as_the_drain_ends(&session);
+    let mut session = clocked("script");
+    let (watching, stalled) = opened_as_the_drain_ends(&session);
+    advance(&session, 4_999);
+    let mut byte = 0_u8;
+    // SAFETY: a peek of one byte into a local, on a socket this test owns.
+    let heard = unsafe {
+        libc::recv(
+            std::os::fd::AsRawFd::as_raw_fd(&watching),
+            (&raw mut byte).cast(),
+            1,
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    assert_eq!(
+        heard, -1,
+        "the monitor heard before the stalled reader was lost"
+    );
+    advance(&session, 5_000);
     let mut promoted = Attached::passive(watching);
     promoted.granted(GrantReason::Successor, geometry(91, 37));
     let promotion = AuthorityIds {
@@ -674,7 +672,6 @@ fn a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost() {
     assert_eq!(promoted.authority(), promotion);
     assert_eq!(crate::count(&promoted.display, b"tail-line"), 1);
     assert_eq!(promoted.next_after_display(), command_final(&exited(3)));
-    assert!(resumed.elapsed() >= Duration::from_secs(5));
     promoted.confirm_ready();
     promoted.session_ended();
     drop(stalled);

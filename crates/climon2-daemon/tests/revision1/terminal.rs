@@ -16,13 +16,7 @@ use climon2_core::{
     },
 };
 use climon2_test_term::give_up;
-use std::{
-    fs,
-    io::Write,
-    num::NonZeroU16,
-    os::unix::net::UnixStream,
-    time::{Duration, Instant},
-};
+use std::{fs, io::Write, num::NonZeroU16, os::unix::net::UnixStream};
 
 /// CTL-05 (Contract: input only after the complete restoration is confirmed).
 /// Section 6.2 over revision 1: an attachment to an application waiting in
@@ -343,16 +337,16 @@ fn a_resize_burst_is_one_pty_resize_to_the_last_size() {
 /// restoration. The fixture has already written it, so only the daemon's
 /// read of its terminal is awaited.
 fn restoration_through(session: &Session, clients: &mut Vec<Attached>, marker: &str) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
+    give_up::until(|gave_up| {
         let client = Attached::open(session, geometry(91, 37), &[], geometry(91, 37));
         let restored = client.display.clone();
         clients.push(client);
         if crate::count(&restored, marker.as_bytes()) > 0 {
-            return restored;
+            return Some(restored);
         }
-        assert!(Instant::now() < deadline, "{marker} never restored");
-    }
+        assert!(!gave_up, "{marker} never restored");
+        None
+    })
 }
 
 /// LIM-03 (Contract: retained history).
