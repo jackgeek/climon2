@@ -11,10 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The longest a fixture waits, for its test or for itself: longer than any
-/// test waits on a fixture under load, and short enough that a fixture left by
-/// a killed test ends soon.
-pub const BOUND: Duration = Duration::from_secs(60);
+/// The longest a fixture waits, for its test or for itself: minutes, as
+/// `climon2-test-term`'s give-up limit, so a compile or a fixture that is
+/// merely slow on a loaded machine never reaches it; it only ends one left
+/// hung, such as a fixture whose test was killed.
+pub const BOUND: Duration = Duration::from_secs(300);
 
 /// The pause between two looks at a running command.
 const PAUSE: Duration = Duration::from_millis(10);
