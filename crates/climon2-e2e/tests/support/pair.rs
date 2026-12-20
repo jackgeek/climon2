@@ -4,7 +4,7 @@
 //! the relay. Each home is a [`Package`] of the one installed release.
 
 use super::{Package, TIMEOUT, scripted};
-use climon2_test_term::{Terminal, process_command};
+use climon2_test_term::{Terminal, give_up, process_command};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -14,8 +14,6 @@ use std::{
     net::SocketAddr,
     path::PathBuf,
     process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
 };
 
 const ROWS: u16 = 24;
@@ -436,20 +434,20 @@ impl RelayHome {
     /// half drawn: a link established as the key is pressed opens the box.
     pub fn press_stop(&mut self) {
         self.terminal.send("s").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        while self.terminal.modes().alternate_screen {
-            if self.screen().contains("┌ Stop the relay? ") {
+        let asked = give_up::poll_for(|| {
+            if !self.terminal.modes().alternate_screen {
+                return Some(false);
+            }
+            self.screen().contains("┌ Stop the relay? ").then_some(true)
+        });
+        match asked {
+            Some(true) => {
                 self.terminal.send("\x1b[C").unwrap();
                 self.wait_for("│   Cancel     [ Stop ]");
                 self.terminal.send("\r").unwrap();
-                return;
             }
-            assert!(
-                Instant::now() < deadline,
-                "the relay neither stopped nor asked:\n{}",
-                self.screen()
-            );
-            thread::sleep(Duration::from_millis(10));
+            Some(false) => {}
+            None => panic!("the relay neither stopped nor asked:\n{}", self.screen()),
         }
     }
 
@@ -476,21 +474,28 @@ impl RelayHome {
                 .windows(2)
                 .any(|pair| pair[0].contains("│ > ") && pair[1].contains(print))
         };
-        let deadline = Instant::now() + TIMEOUT;
+        // Each Down is pressed once the box shows where the one before it
+        // moved the highlight, so none is pressed past the hub monitor.
+        let chosen = |screen: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains("│ > "))
+                .map(str::to_owned)
+        };
         while !highlighted(&self.screen()) {
-            assert!(Instant::now() < deadline, "{}", self.screen());
+            let before = chosen(&self.screen());
             self.press("\x1b[B");
-            thread::sleep(Duration::from_millis(300));
+            if give_up::poll_for(|| (chosen(&self.screen()) != before).then_some(())).is_none() {
+                panic!("the highlight never moved:\n{}", self.screen());
+            }
         }
         self.press("\r");
         self.wait_for("│ Are you sure you want to forget ");
         self.press("\x1b[C");
         self.wait_for("│   Cancel     [ Forget ]");
         self.press("\r");
-        let deadline = Instant::now() + TIMEOUT;
-        while self.screen().contains("Are you sure") {
-            assert!(Instant::now() < deadline, "{}", self.screen());
-            thread::sleep(Duration::from_millis(20));
+        if give_up::poll_for(|| (!self.screen().contains("Are you sure")).then_some(())).is_none() {
+            panic!("{}", self.screen());
         }
     }
 
@@ -610,13 +615,9 @@ fn finished(mut command: Command, stdin: &str) -> Output {
         .unwrap()
         .write_all(stdin.as_bytes())
         .unwrap();
-    let deadline = Instant::now() + TIMEOUT * 2;
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            panic!("c2 monitor pair was still running after {:?}", TIMEOUT * 2);
-        }
-        thread::sleep(Duration::from_millis(10));
+    if give_up::poll_for(|| child.try_wait().unwrap()).is_none() {
+        child.kill().unwrap();
+        panic!("c2 monitor pair was still running when its wait was given up");
     }
     child.wait_with_output().unwrap()
 }
@@ -650,15 +651,12 @@ pub fn times(package: &Package, role: &str, text: &str) -> usize {
 
 /// Waits until `package`'s `role` logs say `text` `count` times.
 pub fn says(package: &Package, role: &str, text: &str, count: usize) {
-    let deadline = Instant::now() + TIMEOUT;
-    while times(package, role, text) < count {
-        assert!(
-            Instant::now() < deadline,
+    if give_up::poll_for(|| (times(package, role, text) >= count).then_some(())).is_none() {
+        panic!(
             "{text:?} logged {} times, not {count}:\n{}",
             times(package, role, text),
             logged(package, role)
         );
-        thread::sleep(Duration::from_millis(20));
     }
 }
 

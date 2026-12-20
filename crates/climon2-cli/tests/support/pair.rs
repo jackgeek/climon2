@@ -8,7 +8,9 @@
 //! The Unix suites' harness is `climon2-e2e`'s `support/pair.rs`; the two
 //! share the link peers (`climon2-link-peers`), not this file.
 use super::{Home, Package, TIMEOUT, enter, hub::Hub, wait};
-use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
+use climon2_test_term::{
+    HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh, give_up,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use windows_sys::Win32::System::Console::{
     AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
@@ -276,21 +278,28 @@ impl RelayHome {
                 .windows(2)
                 .any(|pair| pair[0].contains("│ > ") && pair[1].contains(print))
         };
-        let deadline = Instant::now() + TIMEOUT;
+        // Each Down is pressed once the box shows where the one before it
+        // moved the highlight, so none is pressed past the hub monitor.
+        let chosen = |screen: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains("│ > "))
+                .map(str::to_owned)
+        };
         while !highlighted(&self.screen()) {
-            assert!(Instant::now() < deadline, "{}", self.screen());
+            let before = chosen(&self.screen());
             self.press("\x1b[B");
-            thread::sleep(Duration::from_millis(300));
+            if give_up::poll_for(|| (chosen(&self.screen()) != before).then_some(())).is_none() {
+                panic!("the highlight never moved:\n{}", self.screen());
+            }
         }
         self.press("\r");
         self.wait_for("│ Are you sure you want to forget ");
         self.press("\x1b[C");
         self.wait_for("│   Cancel     [ Forget ]");
         self.press("\r");
-        let deadline = Instant::now() + TIMEOUT;
-        while self.screen().contains("Are you sure") {
-            assert!(Instant::now() < deadline, "{}", self.screen());
-            thread::sleep(Duration::from_millis(20));
+        if give_up::poll_for(|| (!self.screen().contains("Are you sure")).then_some(())).is_none() {
+            panic!("{}", self.screen());
         }
     }
 
@@ -311,23 +320,21 @@ impl RelayHome {
     /// does while a hub monitor is linked (RT13).
     pub fn press_stop(&mut self) {
         self.terminal.send("s").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
+        let asked = give_up::poll_for(|| {
             let screen = self.screen();
             if screen.contains("┌ Stop the relay? ") {
+                return Some(true);
+            }
+            screen.contains("OUTER-STATUS=").then_some(false)
+        });
+        match asked {
+            Some(true) => {
                 self.terminal.send("\x1b[C").unwrap();
                 self.wait_for("│   Cancel     [ Stop ]");
                 self.terminal.send("\r").unwrap();
-                return;
             }
-            if screen.contains("OUTER-STATUS=") {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the relay neither stopped nor asked:\n{screen}"
-            );
-            thread::sleep(Duration::from_millis(10));
+            Some(false) => {}
+            None => panic!("the relay neither stopped nor asked:\n{}", self.screen()),
         }
     }
 
@@ -376,11 +383,9 @@ impl RelayHome {
     /// Ends the home's session, once the relay has ended.
     pub fn finish(self) {
         fs::write(work(&self.home).join("finish"), b"").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        while !self.home.sessions().is_empty() {
-            assert!(Instant::now() < deadline, "the relayed session never ended");
-            thread::sleep(Duration::from_millis(100));
-        }
+        give_up::wait_for("the relayed session to end", || {
+            self.home.sessions().is_empty().then_some(())
+        });
     }
 }
 
@@ -549,15 +554,12 @@ pub fn times(home: &Home, role: &str, text: &str) -> usize {
 
 /// Waits until `home`'s `role` logs say `text` `count` times.
 pub fn says(home: &Home, role: &str, text: &str, count: usize) {
-    let deadline = Instant::now() + TIMEOUT;
-    while times(home, role, text) < count {
-        assert!(
-            Instant::now() < deadline,
+    if give_up::poll_for(|| (times(home, role, text) >= count).then_some(())).is_none() {
+        panic!(
             "{text:?} logged {} times, not {count}:\n{}",
             times(home, role, text),
             logged(home, role)
         );
-        thread::sleep(Duration::from_millis(20));
     }
 }
 

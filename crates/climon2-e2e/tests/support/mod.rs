@@ -432,11 +432,9 @@ impl Package {
     }
 
     pub fn assert_clean(&self) {
-        let deadline = Instant::now() + TIMEOUT;
-        while !self.pids().is_empty() {
-            assert!(Instant::now() < deadline, "owned processes survived");
-            thread::sleep(Duration::from_millis(10));
-        }
+        climon2_test_term::give_up::wait_for("every owned process to end", || {
+            self.pids().is_empty().then_some(())
+        });
         self.isolation.assert_clean();
     }
 
