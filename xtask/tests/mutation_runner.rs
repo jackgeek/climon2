@@ -442,7 +442,7 @@ fn where_programs_have_timeouts_a_stage_has_none_and_its_programs_have_twins() {
         let twin: serde_json::Value = serde_json::from_str(twin).unwrap();
         let expected = serde_json::json!({
             "factor": 10.0,
-            "builds": [[workspace.to_str().unwrap(), fixture.root().to_str().unwrap()]],
+            "builds": [[real(&workspace), real(fixture.root())]],
         });
         assert_eq!(twin, expected);
     }
@@ -844,4 +844,10 @@ fn a_failed_stage_build_kills_the_mutant_without_running_tests() {
     let run = fixture.run(&fixture.workspace(OVERLAY));
     assert_eq!(run.status.code(), Some(1), "{}", run.output);
     assert_eq!(run.stages(), ["build-unit"]);
+}
+
+/// A path as the runner sees it: macOS's `/tmp` is a link to `/private/tmp`, and
+/// the runner names folders by their real path.
+fn real(path: &std::path::Path) -> String {
+    fs::canonicalize(path).unwrap().to_str().unwrap().to_owned()
 }
