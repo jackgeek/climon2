@@ -162,6 +162,16 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "seam_home",
         "--test",
+        "seam_enclosing",
+        "--test",
+        "enclosing_windows",
+        "--test",
+        "seam_private",
+        "--test",
+        "seam_owner",
+        "--test",
+        "owner_windows",
+        "--test",
         "seam_clock",
         "--test",
         "seam_randomness",
@@ -3668,19 +3678,11 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "linux"),
             ),
             (
-                "crates/climon2-platform/src/private/windows.rs",
-                cfg!(windows),
-            ),
-            (
                 "crates/climon2-platform/src/key_storage/windows.rs",
                 cfg!(windows),
             ),
             (
                 "crates/climon2-platform/src/link_socket/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/home_lock/windows.rs",
                 cfg!(windows),
             ),
             (

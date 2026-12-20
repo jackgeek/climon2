@@ -103,10 +103,7 @@ fn a_platform_file_affects_only_its_own_systems() {
 #[test]
 fn a_file_still_in_the_registry_is_a_platform_file_of_its_system() {
     assert_affects(&[
-        (
-            "crates/climon2-platform/src/home_lock/windows.rs",
-            "windows",
-        ),
+        ("crates/climon2-platform/src/handover/windows.rs", "windows"),
         ("crates/climon2-platform/src/terminal/macos.rs", "macos"),
         ("crates/climon2-platform/src/process/linux.rs", ""),
         ("crates/climon2-daemon/src/pty/windows.rs", "windows"),
@@ -226,10 +223,7 @@ fn the_own_machines_mutate_only_their_own_platform_files() {
         // A .unix.rs file is mutated by the Linux gate only.
         ("crates/climon2-platform/src/host_name.unix.rs", ""),
         ("crates/climon2-platform/src/host_name.linux.rs", ""),
-        (
-            "crates/climon2-platform/src/home_lock/windows.rs",
-            "windows",
-        ),
+        ("crates/climon2-platform/src/handover/windows.rs", "windows"),
         ("crates/climon2-launcher/src/handoff/windows.rs", "windows"),
         ("crates/climon2-install/src/platform/macos.rs", "macos"),
         ("crates/climon2-platform/src/host_name.rs", ""),

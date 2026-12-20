@@ -1,6 +1,11 @@
 //! #133 / ADR 0014: one climon2 home, one host. The first check claims a home
 //! for its host; every later one passes only on that host. Origins are
-//! injected, so each case runs on every platform.
+//! injected, so each case runs on every platform. What "owner-only" is for
+//! the record on each platform is in `owner_unix.rs` and `owner_windows.rs`.
+
+#[path = "support/key_files.rs"]
+mod key_files;
+
 use climon2_core::{
     metadata::SessionOrigin,
     owner::{OWNER_FILE, Refusal},
@@ -49,15 +54,6 @@ fn issue133_the_first_check_claims_the_home_and_its_host_passes() {
         r#"{"machine_id":"aaaa","pid_namespace":1}"#
     );
     assert_eq!(names(home.path()), [OWNER_FILE]);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(home.path().join(OWNER_FILE))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
-    }
     check_as(home.path(), Ok(here())).unwrap();
     check_as(home.path(), Ok(origin(None, Some(1)))).unwrap();
     assert_eq!(
@@ -183,10 +179,7 @@ fn issue133_a_linked_owner_record_is_refused() {
     let target = elsewhere.path().join("owner");
     fs::write(&target, r#"{"machine_id":"aaaa","pid_namespace":1}"#).unwrap();
     let link = home.path().join(OWNER_FILE);
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&target, &link).unwrap();
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(&target, &link).unwrap();
+    key_files::file_link(&target, &link);
     assert!(matches!(
         check_as(home.path(), Ok(here())),
         Err(Refusal::Unreadable { .. })
@@ -256,10 +249,7 @@ fn issue133_release_removes_the_record_so_the_next_check_claims_afresh() {
     let target = elsewhere.path().join("owner");
     fs::write(&target, r#"{"machine_id":"aaaa","pid_namespace":1}"#).unwrap();
     let link = home.path().join(OWNER_FILE);
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&target, &link).unwrap();
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(&target, &link).unwrap();
+    key_files::file_link(&target, &link);
     assert!(matches!(
         release(home.path()).unwrap(),
         Released::Unreadable(_)

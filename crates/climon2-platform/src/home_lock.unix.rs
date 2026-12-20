@@ -1,7 +1,7 @@
 //! The home lock on Unix: `flock` on an owner-only file, never opened
 //! through a link.
 
-use super::{Held, Lock};
+use super::Lock;
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -78,37 +78,18 @@ fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// A held lock can be handed to the program this process becomes by exec
-/// (`handover.rs`, #509): the lock stays with the open file across it.
-impl Held {
-    /// The open file that holds the lock, which keeps it for as long as it
-    /// stays open, in this process or in the one it becomes by exec.
-    pub(crate) fn into_file(self) -> File {
-        self.0
+/// Whether `file`, a descriptor this process was handed, is open on the
+/// file at `path` and holds its lock; it takes the lock when nobody holds
+/// it. Nothing else about it is changed.
+pub(super) fn check_handed(file: &File, path: &Path) -> io::Result<()> {
+    if !same_file(file, path)? || !locked(file)? {
+        return Err(io::Error::other(format!(
+            "descriptor {} does not hold the lock on {}",
+            file.as_raw_fd(),
+            path.display()
+        )));
     }
-
-    pub(crate) fn descriptor(&self) -> std::os::fd::RawFd {
-        self.0.as_raw_fd()
-    }
-
-    /// Whether `file`, a descriptor this process was handed, is open on the
-    /// file at `path` and holds its lock; it takes the lock when nobody
-    /// holds it. Nothing else about it is changed.
-    pub(crate) fn check_handed(file: &File, path: &Path) -> io::Result<()> {
-        if !same_file(file, path)? || !locked(file)? {
-            return Err(io::Error::other(format!(
-                "descriptor {} does not hold the lock on {}",
-                file.as_raw_fd(),
-                path.display()
-            )));
-        }
-        Ok(())
-    }
-
-    /// The lock `file` holds, once it has passed [`Self::check_handed`].
-    pub(crate) fn from_handed(file: File) -> Self {
-        Self(file)
-    }
+    Ok(())
 }
 
 /// Whether `file` is open on the file at `path`, which is never followed
