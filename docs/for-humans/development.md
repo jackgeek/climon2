@@ -174,6 +174,16 @@ It comes in two levels:
 `cargo xtask mutate`, which the [quality runners](quality-runners.md) run,
 chooses as the ticket gate does, and does not measure load.
 
+**Platform files.** A **platform file** holds code for one kind of operating
+system and is named by its suffix: `.unix.rs`, `.linux.rs`, `.macos.rs` or
+`.windows.rs`. Every mutant of one must be reached by a test. A mutant on a
+line no test reaches, an **uncovered** mutant, fails the gate there as a
+survivor does; in any other file it is skipped. `cargo xtask
+uncovered-platform-mutants` prints the mutants of this system's platform files
+that the `climon2-platform` package's tests alone leave uncovered, and fails on
+none of them. [What a gate mutates](quality-runners.md#what-a-gate-mutates)
+has the details.
+
 **Build check.** Like `cargo xtask test`, the gate's tests first run the
 build test of `climon2-monitor-tui`, the package that builds the monitor
 binary, alone. This proves the plain monitor binary has no test

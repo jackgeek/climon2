@@ -2,6 +2,7 @@ use crate::{
     coverage::Coverage,
     mutation_plan::{ChangedItem, Changes, changed_items},
     mutation_slice::Selection,
+    platform_file,
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -447,6 +448,16 @@ fn scanned_plan(root: &Path, targets: Vec<Target>) -> io::Result<RunPlan> {
 /// for `path` and as many of its site lines as the header counts, so that a path the mutator
 /// names differently cannot pass as a file without sites.
 fn scan_lines(scan: &str, path: &Path) -> io::Result<Vec<usize>> {
+    Ok(scan_sites(scan, path)?
+        .into_iter()
+        .map(|site| site.line)
+        .collect())
+}
+
+/// Each site of `path` in a mutator scan, as `scan_lines` reads them. A site line is
+/// `<mark> <path>:<line> <description>[ uncovered]  [<form>]`, ` uncovered` only in a scan
+/// given coverage.
+fn scan_sites(scan: &str, path: &Path) -> io::Result<Vec<platform_file::Site>> {
     let path = path.display().to_string();
     // The pinned mutator writes "Scan: N mutation sites in <path>" for every file it scans,
     // even for 0 or 1 site (`format_scan` in its `report.py`); the singular is accepted too.
@@ -472,27 +483,41 @@ fn scan_lines(scan: &str, path: &Path) -> io::Result<Vec<usize>> {
         )));
     };
     let prefix = format!(" {scanned}:");
-    let lines = scan
+    let sites = scan
         .lines()
         .filter_map(|line| {
             line.strip_prefix([' ', '*'])
                 .and_then(|line| line.strip_prefix(&prefix))
         })
-        .map(|rest| {
-            rest.split(' ')
-                .next()
-                .unwrap_or_default()
-                .parse()
-                .map_err(|error| io::Error::other(format!("mutator scan: {rest}: {error}")))
-        })
-        .collect::<io::Result<Vec<usize>>>()?;
+        .map(|rest| scan_site(&path, rest))
+        .collect::<io::Result<Vec<_>>>()?;
     match count.parse::<usize>() {
-        Ok(count) if count == lines.len() => Ok(lines),
+        Ok(count) if count == sites.len() => Ok(sites),
         _ => Err(io::Error::other(format!(
             "mutator scan counts {count} mutation sites in {path} but lists {}",
-            lines.len()
+            sites.len()
         ))),
     }
+}
+
+/// One site of `path` from the rest of its scan line, after `<path>:`.
+fn scan_site(path: &str, rest: &str) -> io::Result<platform_file::Site> {
+    let (line, described) = rest.split_once(' ').unwrap_or((rest, ""));
+    let line = line
+        .parse()
+        .map_err(|error| io::Error::other(format!("mutator scan: {rest}: {error}")))?;
+    let described = described
+        .rsplit_once("  [")
+        .map_or(described, |(text, _)| text);
+    let (description, uncovered) = match described.strip_suffix(" uncovered") {
+        Some(description) => (description, true),
+        None => (described, false),
+    };
+    Ok(platform_file::Site {
+        line,
+        text: format!("{path}:{line} {description}"),
+        uncovered,
+    })
 }
 
 /// Whether the mutator's `scanned` path is the gate's relative `path`: the same once both
@@ -1008,7 +1033,14 @@ fn shipped_sources(root: &Path) -> io::Result<Vec<PathBuf>> {
     source_paths(root, &[sources.stdout])
 }
 
+/// The runner whose own source `path` is: a platform file's by its suffix (`.unix.rs` is
+/// Linux's, #1613 point 5), else a file's line in the registry; None for shared source.
+/// During the move a file is a platform file by either (#1616 point 5).
 pub(crate) fn native_source_os(path: &Path) -> Option<&'static str> {
+    platform_file::owner(path).or_else(|| registered_os(path))
+}
+
+fn registered_os(path: &Path) -> Option<&'static str> {
     // The hosted selector reads this same registry before requesting a native runner.
     include_str!("native-sources.txt").lines().find_map(|line| {
         let (os, file) = line
@@ -1064,7 +1096,10 @@ fn verify_native_coverage(root: &Path, report: &Path) -> io::Result<()> {
     {
         let path = Path::new(file);
         let relative = path.strip_prefix(root).unwrap_or(path);
-        if !native_source_is_active(relative) {
+        // macOS compiles `.unix.rs` files that only Linux scores (#1613 point 8).
+        let compiled = platform_file::compiled_on(relative, env::consts::OS)
+            .unwrap_or_else(|| native_source_is_active(relative));
+        if !compiled {
             return Err(io::Error::other(format!(
                 "compiled native source would escape quality gates: {}",
                 relative.display()
@@ -1187,19 +1222,7 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
         sentinel(root)?;
         killed_coverage_probe(root)?;
     }
-    let report = root.join("target/coverage/rust/lcov.info");
-    fs::create_dir_all(report.parent().expect("report directory"))?;
-    if report.try_exists()? {
-        fs::remove_file(&report)?;
-    }
-    let coverage = Coverage::prepare(root, &root.join("target/coverage-build"))?;
-    for selection in SUITE {
-        run(&mut coverage.test(cargo_test(root)?, selection))?;
-    }
-    coverage.report(&report)?;
-    if fs::metadata(&report)?.len() == 0 {
-        return Err(io::Error::other("coverage report is empty"));
-    }
+    let report = coverage_report(root, SUITE)?;
     verify_native_coverage(root, &report)?;
     run(tool(root, "crapper")
         .args(["--use-existing-coverage", "--threshold", CRAP_THRESHOLD])
@@ -1244,7 +1267,130 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
         return Ok(());
     }
     verify_worker_baseline(root, &sources, &workers)?;
-    mutate(root, &workers, run, scope, &stage_timeouts)
+    let uncovered = uncovered_platform_mutants(root, &run, &report)?;
+    for mutant in &uncovered {
+        eprintln!("{mutant}");
+    }
+    let mutated = mutate(root, &workers, run, scope, &stage_timeouts);
+    if !uncovered.is_empty() {
+        eprintln!(
+            "{} mutants of platform files are on lines no test reaches; each must be \
+             reached by the climon2-platform package's tests (#1613 point 10)",
+            uncovered.len()
+        );
+    }
+    mutated?;
+    match uncovered.len() {
+        0 => Ok(()),
+        count => Err(io::Error::other(format!(
+            "{count} uncovered mutants of platform files"
+        ))),
+    }
+}
+
+/// The mutants of the run's platform files on lines the coverage `report` shows no test
+/// reaching, as `UNCOVERED path:line description` (#1613 points 10 to 13). Those of any other
+/// file are skipped as before.
+fn uncovered_platform_mutants(
+    root: &Path,
+    run: &RunPlan,
+    report: &Path,
+) -> io::Result<Vec<String>> {
+    let paths: Vec<&Path> = run
+        .targets
+        .iter()
+        .map(|planned| planned.target.path.as_path())
+        .filter(|path| platform_file::is_platform_file(path))
+        .collect();
+    uncovered_mutants(root, &paths, run.lines.as_ref(), report)
+}
+
+/// The mutants of `paths`, on `lines` when given, on lines the coverage `report` shows no
+/// test reaching, from one mutator scan given that coverage.
+fn uncovered_mutants(
+    root: &Path,
+    paths: &[&Path],
+    lines: Option<&BTreeSet<usize>>,
+    report: &Path,
+) -> io::Result<Vec<String>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let reported = platform_file::reported_files(root, &fs::read_to_string(report)?);
+    let scanned = output(
+        tool(root, "mutator")
+            .args(["--scan", "--use-existing-coverage"])
+            .args(paths),
+    )?;
+    let scan = String::from_utf8_lossy(&scanned.stdout);
+    let mut uncovered = Vec::new();
+    for path in paths {
+        let sites = scan_sites(&scan, path)?;
+        uncovered.extend(platform_file::uncovered(
+            &sites,
+            lines,
+            reported.contains(*path),
+        ));
+    }
+    Ok(uncovered)
+}
+
+/// The coverage report of one instrumented run of `suite`, where the mutator and crapper
+/// read it, in place of any earlier one.
+fn coverage_report(root: &Path, suite: &[&[&str]]) -> io::Result<PathBuf> {
+    let report = root.join("target/coverage/rust/lcov.info");
+    fs::create_dir_all(report.parent().expect("report directory"))?;
+    if report.try_exists()? {
+        fs::remove_file(&report)?;
+    }
+    let coverage = Coverage::prepare(root, &root.join("target/coverage-build"))?;
+    for selection in suite {
+        run(&mut coverage.test(cargo_test(root)?, selection))?;
+    }
+    coverage.report(&report)?;
+    if fs::metadata(&report)?.len() == 0 {
+        return Err(io::Error::other("coverage report is empty"));
+    }
+    Ok(report)
+}
+
+/// The suite that will judge and cover a platform file once its system switches (#1613
+/// points 1 and 15).
+const PLATFORM_SUITE: &[&[&str]] = &[&["-p", "climon2-platform"]];
+
+/// `cargo xtask uncovered-platform-mutants`: prints each mutant of this system's own platform
+/// files, registry-listed ones included, that no test of the `climon2-platform` package alone
+/// reaches (#1613 point 16). A worklist: what it finds fails nothing. Its coverage run
+/// replaces the gate's report.
+pub fn uncovered_platform_worklist(root: &Path) -> io::Result<()> {
+    let files: Vec<PathBuf> = shipped_sources(root)?
+        .into_iter()
+        .filter(|path| worklisted(path, env::consts::OS))
+        .collect();
+    if files.is_empty() {
+        println!("No platform file of this system to list.");
+        return Ok(());
+    }
+    verify_llvm_cov()?;
+    verify_tools(root)?;
+    let report = coverage_report(root, PLATFORM_SUITE)?;
+    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
+    let uncovered = uncovered_mutants(root, &paths, None, &report)?;
+    for mutant in &uncovered {
+        println!("{mutant}");
+    }
+    println!(
+        "{} uncovered mutants in {} platform files under `cargo test -p climon2-platform` alone.",
+        uncovered.len(),
+        files.len()
+    );
+    Ok(())
+}
+
+/// Whether the worklist on `os` lists `path`: a platform file `os` owns, by suffix or
+/// registry, but no launcher or installer file, which keeps its own package's tests.
+fn worklisted(path: &Path, os: &str) -> bool {
+    native_source_os(path) == Some(os) && !crate::mutant_runs::keeps_own_tests(path)
 }
 
 /// Whether the mutator's own run of the unmutated suite, which it makes unloaded before
@@ -1266,6 +1412,19 @@ fn timed<'a>(mutation: &'a mut Command, scope: Scope, stage_timeouts: &Path) -> 
     mutation
 }
 
+/// Tells the mutator `mutation`, whose workers read it, the test runs chosen for the
+/// mutants of each of `paths` that has its own (`crate::mutant_runs`); the others keep the
+/// suite.
+fn chosen_runs<'a, 'p>(
+    mutation: &'a mut Command,
+    paths: impl IntoIterator<Item = &'p Path>,
+) -> &'a mut Command {
+    match crate::mutant_runs::told_here(paths) {
+        Some(runs) => mutation.env("CLIMON2_MUTATION_RUNS", runs),
+        None => mutation.env_remove("CLIMON2_MUTATION_RUNS"),
+    }
+}
+
 /// One mutator run for every target, so the full-workspace baseline runs once.
 /// Its workers apply `stage_timeouts`, measured for at least every target.
 fn mutate(
@@ -1277,6 +1436,11 @@ fn mutate(
 ) -> io::Result<()> {
     clear_mutation_history(root)?;
     let mut mutation = mutation_command(root)?;
+    let paths = run_plan
+        .targets
+        .iter()
+        .map(|planned| planned.target.path.as_path());
+    chosen_runs(&mut mutation, paths);
     suite_environment(timed(&mut mutation, scope, stage_timeouts), workers).args([
         "--use-existing-coverage",
         "--mutate-all",
@@ -1880,6 +2044,9 @@ mod tests {
             "full" => Scope::Full,
             "host" => Scope::Host,
             "native" => Scope::Native,
+            "worklist" => {
+                return uncovered_platform_worklist(Path::new(&root)).unwrap();
+            }
             other => panic!("unknown load-gate scope {other}"),
         };
         check(Path::new(&root), Selection::Changed, scope).unwrap();
@@ -1908,6 +2075,8 @@ mod tests {
         changed: bool,
         /// A three-line shipped source the diff adds, mutated whole beside the changed one.
         added: bool,
+        /// The added source's path, `crates/climon2-core/src/added.rs` unless given.
+        added_path: Option<String>,
         /// The changed source's base text; by default its one function returns another value.
         base: Option<&'static str>,
     }
@@ -1941,11 +2110,23 @@ mod tests {
 
     #[cfg(unix)]
     fn run_gate(gate: Gate) -> GateRun {
-        use std::{
-            process::Stdio,
-            thread,
-            time::{Duration, Instant},
-        };
+        use std::process::{Child, Stdio};
+        /// The gate fixture's process. Dropped before it has ended, as when the test gives
+        /// up on it, it shows what the gate printed and kills it.
+        struct Running<'a> {
+            child: Child,
+            output: &'a Path,
+        }
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                if let Ok(None) = self.child.try_wait() {
+                    let printed = fs::read_to_string(self.output).unwrap_or_default();
+                    eprintln!("the gate fixture had not ended: {printed}");
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                }
+            }
+        }
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path();
         let source = if gate.scope == "native" {
@@ -1956,11 +2137,14 @@ mod tests {
         fs::create_dir_all(root.join(&source).parent().unwrap()).unwrap();
         fs::write(root.join(&source), "pub fn changed() -> u8 { 1 }\n").unwrap();
         let added = if gate.added {
-            let added = "crates/climon2-core/src/added.rs";
-            fs::write(root.join(added), "pub fn added() -> u8 {\n    1\n}\n").unwrap();
+            let added = gate
+                .added_path
+                .unwrap_or_else(|| "crates/climon2-core/src/added.rs".to_owned());
+            fs::create_dir_all(root.join(&added).parent().unwrap()).unwrap();
+            fs::write(root.join(&added), "pub fn added() -> u8 {\n    1\n}\n").unwrap();
             added
         } else {
-            ""
+            String::new()
         };
         fs::write(
             root.join("Cargo.toml"),
@@ -1998,7 +2182,10 @@ case "$2" in
     show-env) echo "LLVM_PROFILE_FILE='$CLIMON2_LOAD_GATE_FIXTURE/target/profile.profraw'" ;;
     report)
         for last do :; done
-        printf 'SF:%s\nDA:1,1\n' "$LOAD_GATE_SOURCE" > "$last"
+        printf 'SF:%s\nDA:1,1\nend_of_record\n' "$LOAD_GATE_SOURCE" > "$last"
+        if [ -n "$LOAD_GATE_ADDED" ]; then
+            printf 'SF:%s\nDA:1,1\nDA:3,0\nend_of_record\n' "$LOAD_GATE_ADDED" >> "$last"
+        fi
         ;;
 esac
 "#,
@@ -2036,7 +2223,13 @@ case "$*" in
                     printf 'scan %s\n' "$path" >> "$events"
                     printf 'Scan: 2 mutation sites in %s\n' "$path"
                     for site in 1 3; do
-                        printf '  %s:%s + -> -  [defn/f]\n' "$path" "$site"
+                        # With coverage, a site on a line the report shows no hit on is uncovered.
+                        mark=
+                        case "$*" in
+                            *--use-existing-coverage*)
+                                grep -q "^DA:$site,[1-9]" target/coverage/rust/lcov.info || mark=' uncovered' ;;
+                        esac
+                        printf '  %s:%s + -> -%s  [defn/f]\n' "$path" "$site" "$mark"
                     done
                     ;;
             esac
@@ -2064,7 +2257,7 @@ esac
         let file = fs::File::create(&output).unwrap();
         let mut path = vec![root.join("bin")];
         path.extend(env::split_paths(&env::var_os("PATH").unwrap()));
-        let mut child = Command::new(env::current_exe().unwrap())
+        let child = Command::new(env::current_exe().unwrap())
             .args([
                 "--ignored",
                 "--exact",
@@ -2074,7 +2267,7 @@ esac
             .env("CLIMON2_LOAD_GATE_FIXTURE", root)
             .env("LOAD_GATE_SCOPE", gate.scope)
             .env("LOAD_GATE_SOURCE", &source)
-            .env("LOAD_GATE_ADDED", added)
+            .env("LOAD_GATE_ADDED", &added)
             .env(
                 "LOAD_GATE_BASE",
                 gate.base.unwrap_or("pub fn changed() -> u8 { 0 }"),
@@ -2090,21 +2283,14 @@ esac
             .stderr(Stdio::from(file))
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!(
-                    "gate fixture timed out: {}",
-                    fs::read_to_string(&output).unwrap()
-                );
-            }
-            thread::sleep(Duration::from_millis(20));
+        let mut running = Running {
+            child,
+            output: &output,
         };
+        let status = crate::give_up::wait_for("the gate fixture's end", || {
+            running.child.try_wait().unwrap()
+        });
+        drop(running);
         let lines = |name| {
             fs::read_to_string(root.join(name))
                 .unwrap_or_default()
@@ -2128,6 +2314,7 @@ esac
             load_fails: false,
             changed: true,
             added: false,
+            added_path: None,
             base: None,
         });
         assert!(run.success, "{}", run.output);
@@ -2178,6 +2365,7 @@ esac
             load_fails: true,
             changed: true,
             added: false,
+            added_path: None,
             base: None,
         });
         assert!(!run.success, "{}", run.output);
@@ -2193,6 +2381,7 @@ esac
             load_fails: true,
             changed: false,
             added: false,
+            added_path: None,
             base: None,
         });
         assert!(!run.success, "{}", run.output);
@@ -2202,6 +2391,7 @@ esac
             load_fails: false,
             changed: false,
             added: false,
+            added_path: None,
             base: None,
         });
         assert!(run.success, "{}", run.output);
@@ -2219,6 +2409,7 @@ esac
                 load_fails: true,
                 changed: true,
                 added: false,
+                added_path: None,
                 base: None,
             });
             assert!(run.success, "{scope}: {}", run.output);
@@ -2240,6 +2431,7 @@ esac
             load_fails: false,
             changed: true,
             added: false,
+            added_path: None,
             base: None,
         });
         assert!(run.success, "{}", run.output);
@@ -2261,6 +2453,7 @@ esac
             load_fails: false,
             changed: true,
             added: false,
+            added_path: None,
             base: None,
         });
         assert!(run.success, "{}", run.output);
@@ -2276,6 +2469,7 @@ esac
             load_fails: false,
             changed: false,
             added: false,
+            added_path: None,
             base: None,
         });
         assert!(run.success, "{}", run.output);
@@ -2295,6 +2489,7 @@ esac
                 scope,
                 changed: true,
                 added: true,
+                added_path: None,
                 ..Gate::default()
             });
             assert!(run.success, "{scope}: {}", run.output);
@@ -2323,6 +2518,79 @@ esac
                 run.output
             );
         }
+    }
+
+    /// #1613 points 10 and 13: a mutant of a platform file on a line no test reaches fails
+    /// the gate, as a survivor does; the same mutant in a neutral file is skipped, as before.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreached_mutant_fails_the_gate_in_a_platform_file_and_not_in_a_neutral_one() {
+        let platform = format!("crates/climon2-platform/src/fixture.{}.rs", env::consts::OS);
+        for (added, fails) in [
+            (platform.clone(), true),
+            ("crates/climon2-core/src/added.rs".to_owned(), false),
+        ] {
+            let run = run_gate(Gate {
+                scope: "ticket",
+                changed: true,
+                added: true,
+                added_path: Some(added.clone()),
+                ..Gate::default()
+            });
+            assert_eq!(!run.success, fails, "{added}: {}", run.output);
+            let named = run.output.contains(&format!("UNCOVERED {added}:3 + -> -"));
+            assert_eq!(named, fails, "{added}: {}", run.output);
+            assert!(
+                !run.output.contains(&format!("{added}:1 ")),
+                "{}",
+                run.output
+            );
+            // The mutation still runs, so its survivors are reported with the uncovered mutants.
+            assert!(
+                run.started("mutation").is_some(),
+                "{added}: {:?}",
+                run.events
+            );
+        }
+    }
+
+    /// #1613 point 16: the worklist names a platform file's unreached mutant, from coverage of
+    /// the climon2-platform package alone, and still exits 0; it lists no neutral file.
+    #[cfg(unix)]
+    #[test]
+    fn the_worklist_lists_an_unreached_platform_mutant_and_succeeds() {
+        let platform = format!("crates/climon2-platform/src/fixture.{}.rs", env::consts::OS);
+        let run = run_gate(Gate {
+            scope: "worklist",
+            added: true,
+            added_path: Some(platform.clone()),
+            ..Gate::default()
+        });
+        assert!(run.success, "{}", run.output);
+        assert!(
+            run.output
+                .contains(&format!("UNCOVERED {platform}:3 + -> -\n")),
+            "{}",
+            run.output
+        );
+        assert!(
+            !run.output.contains("UNCOVERED crates/climon2-core"),
+            "{}",
+            run.output
+        );
+        assert!(
+            run.output
+                .contains("\"-p\" \"climon2-platform\" \"--locked\""),
+            "{}",
+            run.output
+        );
+        assert!(
+            run.output
+                .contains("1 uncovered mutants in 1 platform files"),
+            "{}",
+            run.output
+        );
+        assert_eq!(run.started("mutation"), None, "{:?}", run.events);
     }
 
     /// #449 review: the native gate qualifies a changed native file whose changes select no
@@ -2479,11 +2747,9 @@ esac
     #[cfg(unix)]
     #[test]
     fn output_within_kills_and_reaps_a_tool_that_outlives_its_deadline() {
-        let started = Instant::now();
         let error = output_within(Command::new("sleep").arg("600"), Duration::from_secs(1))
             .unwrap_err()
             .to_string();
-        assert!(started.elapsed() < Duration::from_secs(60), "{error}");
         assert!(
             error.ends_with("did not exit within 1s; killed and reaped"),
             "{error}"
@@ -3030,6 +3296,28 @@ No selected line holds a mutation site; nothing to mutate.
         }
     }
 
+    /// #1623: the mutator's workers are told the runs chosen for the files that have
+    /// them, and nothing, not even an inherited value, where no file has.
+    #[test]
+    fn the_mutator_tells_its_workers_the_runs_chosen_by_file() {
+        let value = |paths: &[&str]| {
+            let mut mutation = Command::new("mutator");
+            chosen_runs(&mut mutation, paths.iter().map(Path::new));
+            let found = mutation
+                .get_envs()
+                .find(|(key, _)| *key == "CLIMON2_MUTATION_RUNS");
+            found.map(|(_, value)| value.map(OsStr::to_owned))
+        };
+        assert_eq!(
+            value(&["crates/climon2-platform/src/host_name.unix.rs"]),
+            Some(Some(
+                r#"{"crates/climon2-platform/src/host_name.unix.rs":[["-p","climon2-platform"]]}"#
+                    .into()
+            ))
+        );
+        assert_eq!(value(&["crates/climon2-cli/src/main.rs"]), Some(None));
+    }
+
     /// Gate speed-up (2026-12-02): the gate's own runs of the suite and its workers' start
     /// several test programs at once; told `0`, they leave the programs to `cargo test`,
     /// one at a time. Linux keeps the numbers measured on its 32-CPU runner; macOS and
@@ -3369,6 +3657,19 @@ No selected line holds a mutation site; nothing to mutate.
                 "crates/climon2-install/src/user_path/windows.rs",
                 cfg!(windows),
             ),
+            // A platform file is a runner's own by its suffix, with no registry line (#1624).
+            (
+                "crates/climon2-platform/src/fixture.linux.rs",
+                cfg!(target_os = "linux"),
+            ),
+            (
+                "crates/climon2-platform/src/fixture.macos.rs",
+                cfg!(target_os = "macos"),
+            ),
+            (
+                "crates/climon2-platform/src/fixture.windows.rs",
+                cfg!(windows),
+            ),
         ];
         for (path, _) in sources {
             fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
@@ -3422,5 +3723,64 @@ No selected line holds a mutation site; nothing to mutate.
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn the_worklist_takes_a_systems_own_platform_files_but_the_launchers_and_installers() {
+        for (path, os, listed) in [
+            ("crates/climon2-platform/src/a.unix.rs", "linux", true),
+            ("crates/climon2-platform/src/a.unix.rs", "macos", false),
+            ("crates/climon2-platform/src/a.macos.rs", "macos", true),
+            ("crates/climon2-platform/src/a.windows.rs", "linux", false),
+            (
+                "crates/climon2-platform/src/process/linux.rs",
+                "linux",
+                true,
+            ),
+            ("crates/climon2-cli/src/windows.rs", "windows", true),
+            (
+                "crates/climon2-install/src/platform/linux.rs",
+                "linux",
+                false,
+            ),
+            (
+                "crates/climon2-launcher/src/handoff/windows.rs",
+                "windows",
+                false,
+            ),
+            ("crates/climon2-platform/src/process.rs", "linux", false),
+        ] {
+            assert_eq!(worklisted(Path::new(path), os), listed, "{path} on {os}");
+        }
+    }
+
+    /// Linux scores and mutates a `.unix.rs` file; macOS compiles it but leaves it to Linux,
+    /// so it may appear in macOS's coverage report (#1613 points 5 and 8).
+    #[test]
+    fn a_unix_file_is_linuxs_own_and_may_be_covered_on_macos() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        run(Command::new("git")
+            .current_dir(root)
+            .args(["init", "--quiet"]))
+        .unwrap();
+        let path = "crates/climon2-platform/src/fixture.unix.rs";
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), "pub fn f() {}\n").unwrap();
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(native_source_os(Path::new(path)), Some("linux"));
+        assert_eq!(
+            shipped_sources(root)
+                .unwrap()
+                .contains(&PathBuf::from(path)),
+            linux
+        );
+        let report = root.join("coverage.info");
+        fs::write(
+            &report,
+            format!("SF:{}\nDA:1,0\n", root.join(path).display()),
+        )
+        .unwrap();
+        assert_eq!(verify_native_coverage(root, &report).is_ok(), cfg!(unix));
     }
 }
