@@ -15,11 +15,7 @@ use climon2_monitor::{
     System as Clock, Verdict, toast::Toast,
 };
 use common::*;
-use std::{
-    cell::Cell,
-    thread,
-    time::{Duration, Instant},
-};
+use std::cell::Cell;
 
 /// A consumer with room for 80 by 24, whose window has focus, that places
 /// every toast and lets none cover the canvas, presenting the selected
@@ -89,14 +85,10 @@ fn until_heard(
     assert!(reached.is_some(), "heard {:?}", served.heard());
 }
 
-/// Rounds for half a second more, so anything the monitor was going to do
-/// by itself has been done.
+/// Runs rounds until everything they caused has been written, heard by
+/// the relay and answered, and taken in ([`quiet`]).
 fn settle(monitor: &mut Monitor, consumer: &Presenting) {
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < deadline {
-        round(monitor, consumer);
-        thread::sleep(Duration::from_millis(20));
-    }
+    quiet(monitor, |monitor| drop(round(monitor, consumer)));
 }
 
 /// The value of the last Set viewing and of the last Focus in `heard`.

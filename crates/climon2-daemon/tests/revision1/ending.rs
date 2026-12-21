@@ -15,18 +15,12 @@ use crate::{ID, Session};
 const GRACE_LAST: u64 = HANGUP_GRACE.as_millis() as u64 - 1;
 use climon2_core::{
     hello::{HelloExtensions, Lifecycle},
-    protocol::{HANGUP_GRACE, read_frame},
+    protocol::{HANGUP_GRACE, PTY_DRAIN_CAP, PTY_DRAIN_IDLE, read_frame},
     wire::{self, CommandResult, Input, Leave, Mode, ServerMessage, StatusState},
 };
 use climon2_platform::process;
 use climon2_test_term::give_up;
-use std::{
-    fs,
-    io::Write,
-    os::unix::net::UnixStream,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, io::Write, os::unix::net::UnixStream};
 
 /// COM-06 (Contract, known-final result) and COM-05 (Contract, Initial metadata
 /// case).
@@ -350,26 +344,61 @@ fn the_session_ends_only_after_its_controller_confirms_ready() {
 /// COM-06 (Contract: Command final follows the command's last output).
 /// #20/#19 over revision 1: once the command's session leader exits 23, the
 /// final drain ends at the end of its output or at its one-second cap,
-/// whether a descendant holding the terminal stays idle or keeps writing.
-/// The leader's last bytes reach the controller before its Command final,
-/// well within the cap's bound, and no member of the command's group
-/// survives the session.
+/// whether a descendant holding the terminal stays idle or keeps writing,
+/// or no descendant holds it any more. The leader's last bytes reach the
+/// controller before its Command final, and no member of the command's
+/// group survives the session. The drain runs on the daemon's timers
+/// clock, standing still at 0 when the leader is reaped: an idle
+/// descendant's drain is kept at 99 ms and ends by 101 ms (its 100 ms of
+/// quiet began at 0 or 1); a writing one's ends at the cap; a released
+/// terminal's output ends with the leader's, with the clock still at 0.
+/// Where the leader's exit takes every handle on its terminal
+/// ([`DESCENDANTS_KEEP_THE_TERMINAL`]), every drain ends that way.
 #[test]
 fn the_final_drain_is_bounded_and_leaves_no_descendants() {
-    for mode in ["drain-idle", "drain-cap"] {
-        let mut session = Session::start(mode);
+    for mode in ["drain-idle", "drain-cap", "drain-released"] {
+        let (mut session, clock) = crate::timed(mode);
         let mut attached = ready_attachment(&session, &[]);
         attached.typed(b"go\n");
-        let started = Instant::now();
+        attached.until_displayed(b"leader-final", 1);
+        if mode != "drain-released" && DESCENDANTS_KEEP_THE_TERMINAL {
+            // Every byte of the leader's was read with the clock at 0, and
+            // the drain began there.
+            crate::kept_at(&session, &clock, "final drain", 0);
+            // A turn at 1 reads the terminal before it checks the drain.
+            crate::kept_at(&session, &clock, "final drain", 1);
+            if mode == "drain-idle" {
+                crate::kept_at(&session, &clock, "final drain", PTY_DRAIN_IDLE_LAST);
+                clock.set(PTY_DRAIN_IDLE_LAST + 2);
+            } else {
+                clock.set(PTY_DRAIN_CAP.as_millis() as u64);
+            }
+        }
         attached.ended(&exited(23));
-        assert!(
-            crate::count(&attached.display, b"leader-final") > 0,
+        assert_eq!(
+            crate::count(&attached.display, b"leader-final"),
+            1,
             "{mode}"
         );
-        assert!(started.elapsed() < Duration::from_millis(2800), "{mode}");
         session.finish();
     }
 }
+
+/// Whether a descendant still holds the command's terminal once the
+/// command, its session leader, exits. Linux hangs up only the foreground
+/// group, so a descendant ignoring SIGHUP keeps writing and the final
+/// drain runs to its idle end or its cap. macOS revokes every handle on a
+/// session leader's controlling terminal when the leader exits (XNU
+/// `proc_exit`: "revoke access to controlling terminal"), so the output
+/// ends with the leader's and the drain with it, before the clock moves.
+const DESCENDANTS_KEEP_THE_TERMINAL: bool = !cfg!(target_os = "macos");
+
+/// How far the daemon's timers clock moves between two looks at the
+/// command session's job groups.
+const JOB_LOOK: u64 = 100;
+
+/// The last millisecond of an idle descendant's drain that began at 0.
+const PTY_DRAIN_IDLE_LAST: u64 = PTY_DRAIN_IDLE.as_millis() as u64 - 1;
 
 /// How a revision-1 controller departs without Leave.
 #[derive(Clone, Copy, Debug)]
@@ -594,17 +623,29 @@ fn a_kill_after_the_command_exited_confirms_its_result() {
 /// #19/#27 over revision 1: on the command's natural exit, the shell's
 /// HUP-ignoring background job, orphaned in the command's terminal session
 /// once the shell (and so the terminal) is gone, is killed once the final
-/// result is sent.
+/// result is sent. The daemon records the job groups while the shell
+/// lives, a look each time its timers clock has moved 100 ms on: the clock
+/// stands still at 0 until the job has started, then moves to 100, and
+/// two whole daemon turns go by before the shell is told to exit.
 #[test]
 fn natural_exit_kills_jobs_left_in_the_command_session() {
-    let mut session = crate::job_control_session();
+    let (mut session, timers) = crate::clocked_job_control_session();
     let mut attached = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
     attached.confirm_ready();
     attached.typed(crate::job("background", "&").as_bytes());
     let background = crate::job_pid(session.directory.path(), "background");
-    // The daemon records job groups every 100 ms while the shell lives; allow several looks.
-    thread::sleep(Duration::from_millis(500));
+    timers.set(JOB_LOOK);
+    // A turn reads the timers clock before the status clock that `advance`
+    // waits on, so the first turn may still have read 0; the second looks
+    // at 100.
+    advance(&session, 1);
+    advance(&session, 2);
     attached.typed(b"exit\n");
+    if DESCENDANTS_KEEP_THE_TERMINAL {
+        // The job still holds the terminal, so the drain ends at its cap.
+        crate::kept_at(&session, &timers, "final drain", JOB_LOOK);
+        timers.set(JOB_LOOK + PTY_DRAIN_CAP.as_millis() as u64);
+    }
     attached.ended(&exited(0));
     session.finish();
     let gone = crate::wait_gone(background);

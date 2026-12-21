@@ -2203,6 +2203,12 @@ pub(crate) mod tests {
     /// room for, and the streams take turns: the one that ran out of room
     /// goes after the others in the next pass. With no room, events wait,
     /// while Stream opened, a control record, still goes.
+    ///
+    /// How many passes the wait for stream 3's Stream opened takes depends
+    /// on its owner thread. A pass with no room moves no turn, so that count
+    /// changes nothing here; and the three passes with room after it each
+    /// need the turn to have moved in the pass before, so a turn moved by a
+    /// pass with no room shows in one of them whatever the count was (#1779).
     #[test]
     fn events_go_as_far_as_the_link_has_room_and_streams_take_turns() {
         const EVENT: usize = 1 + 8 + 16 + 4 + 3;
@@ -2214,10 +2220,9 @@ pub(crate) mod tests {
         link.sent.clear();
         link.room = Some(0);
         the_fake(0x61).deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
-        the_fake(0x62).deliver(vec![display(b"ten"), display(b"won")]);
+        the_fake(0x62).deliver(vec![display(b"ten"), display(b"won"), display(b"too")]);
         for _ in 0..20 {
             streams.serve(&mut link, climon2_platform::clock::epoch());
-            thread::sleep(Duration::from_millis(2));
         }
         assert!(link.sent.is_empty(), "{:?}", link.sent);
         streams.hear(vec![open(3, 0x63)], advertised, &mut link);
@@ -2238,6 +2243,9 @@ pub(crate) mod tests {
         link.room = Some(1);
         streams.serve(&mut link, climon2_platform::clock::epoch());
         assert_eq!(link.on(1), [shown(b"six")], "any room takes one event");
+        assert_eq!(link.on(2), [], "stream 2 used the last room before");
+        streams.serve(&mut link, climon2_platform::clock::epoch());
+        assert_eq!(link.on(2), [shown(b"too")], "stream 2's turn again");
         streams.close();
         link.room = None;
         served(&mut streams, &mut link, |streams, _| streams.idle());

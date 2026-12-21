@@ -67,11 +67,19 @@ fn link(clock: &HookClock, system: Duration) -> Duration {
 /// unit, once for each reading and last unit heard: the step ends a link
 /// that has heard nothing for too long at its reading, so the line shows
 /// that the link's timers were evaluated at that reading and kept the link.
+/// A connection whose link is not established yet is said to be kept, once
+/// for each reading: its deadlines, such as its opening request's, were
+/// evaluated at that reading and had not passed (#1701).
 /// The line names the `monitor` whose Hello the link heard, as the relay's
 /// other records of a link do, so that a scenario with several links tells
 /// one link's line from another's (#834).
 pub(crate) fn link_kept(quiet: Option<Duration>, monitor: Option<&MonitorInstance>) {
-    let Some(line) = hook_clock::link_kept_line(hook_clock::stepped(), quiet) else {
+    let stepped = hook_clock::stepped();
+    let line = match quiet {
+        Some(_) => hook_clock::link_kept_line(stepped, quiet),
+        None => hook_clock::kept_line("connection", stepped),
+    };
+    let Some(line) = line else {
         return;
     };
     let monitor = monitor.map(MonitorInstance::short);
@@ -160,7 +168,8 @@ mod tests {
     }
 
     /// The line a link's thread says of what it kept names the monitor
-    /// whose Hello it heard, and none before one did (#834).
+    /// whose Hello it heard, and none before one did (#834). Before its
+    /// link is established it says the connection was kept (#1701).
     #[test]
     fn a_kept_link_names_its_monitor() {
         let (clock, _folder) = holding("=14999");
@@ -180,6 +189,7 @@ mod tests {
         assert_eq!(
             said,
             [
+                "connection kept at 14999 ms on a clock standing still monitor=\"d7d7d7d7\"",
                 "link kept at 14999 ms, last heard at 14999 ms, on a clock standing still",
                 "link kept at 14999 ms, last heard at 13999 ms, on a clock standing still \
                  monitor=\"d7d7d7d7\"",

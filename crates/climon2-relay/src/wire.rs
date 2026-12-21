@@ -28,7 +28,8 @@ const FINISH: Duration = Duration::from_secs(1);
 /// The clock a relay's link connections run on: this process's, which
 /// stands still in a test build while `hooks::link_time` says so. A unit
 /// test moves it on, to pass a wait the link code makes without waiting it
-/// out, or makes it stand still, so that no slow machine passes one.
+/// out, or makes it stand still, so that no slow machine passes one. It is
+/// also where the relay's loops rest between looks (#1701).
 #[derive(Clone, Default)]
 pub(crate) struct LinkClock {
     /// How far a test moved it on, in milliseconds.
@@ -70,6 +71,19 @@ impl LinkClock {
         let system = *self.still.get().unwrap_or(&system)
             + Duration::from_millis(self.on.load(Ordering::Relaxed));
         Time::since_start(system)
+    }
+
+    /// Now, as a link's streams pace what they send: the system's clock,
+    /// which no test moves.
+    pub(crate) fn instant(&self) -> Instant {
+        Instant::now()
+    }
+
+    /// Rests `period` before a loop looks again at what it waits on: a
+    /// pace, never a deadline. What the loop waits for is read from this
+    /// clock or comes from elsewhere.
+    pub(crate) fn rest(&self, period: Duration) {
+        std::thread::sleep(period);
     }
 
     #[cfg(test)]
@@ -128,9 +142,14 @@ impl Wire {
     /// [`FINISH`], so that a hub monitor still reading gets the relay's
     /// Close; to one that reads nothing, nothing more.
     pub(crate) fn finish(&mut self) {
-        let deadline = Instant::now() + FINISH;
-        let left = || deadline.saturating_duration_since(Instant::now());
-        while !self.unsent.waiting().is_empty() && !left().is_zero() {
+        self.finish_on(clock::monotonic);
+    }
+
+    /// [`Wire::finish`] on the clock `now` reads: it hands the socket what
+    /// waits until nothing does or `now` has moved [`FINISH`] on.
+    fn finish_on(&mut self, mut now: impl FnMut() -> Duration) {
+        let deadline = now() + FINISH;
+        while !self.unsent.waiting().is_empty() && now() < deadline {
             if self.flush().is_err() {
                 return;
             }
@@ -186,6 +205,12 @@ fn arrived(readable: bool) -> io::Result<()> {
     ))
 }
 
+/// How long one wait for bytes lasts when the link code would wait `wait`,
+/// or as long as it likes: a [`TICK`] at most.
+fn ticked(wait: Option<Duration>) -> Duration {
+    wait.map_or(TICK, |wait| wait.min(TICK))
+}
+
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
         self.clock.now()
@@ -199,7 +224,7 @@ impl Carrier for Wire {
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         self.flush()?;
-        let wait = wait.map_or(TICK, |wait| wait.min(TICK));
+        let wait = ticked(wait);
         self.ready(wait)?;
         let received = self.stream.read(buffer, wait)?;
         self.received += received as u64;
@@ -213,8 +238,8 @@ mod tests {
     use climon2_platform::link_socket;
 
     const WAIT: Duration = Duration::from_secs(10);
-    /// A wait no slow machine reaches: only a wire that waits out its
-    /// caller's time takes half of it.
+    /// A wait far longer than a test runs: a wire asked to wait it waits
+    /// a tick at most ([`ticked`]).
     const LONG: Duration = Duration::from_secs(3600);
     /// More than a socket here takes while its peer reads nothing, or
     /// after the peer reads a megabyte. The limit on unsent bytes bounds
@@ -269,17 +294,13 @@ mod tests {
         wire.send(&vec![b'x'; PAST_THE_SOCKET]).unwrap();
         assert!(!clear.load(Ordering::Relaxed), "the socket took it all");
         assert_eq!(wire.sent, 5 + PAST_THE_SOCKET as u64);
-        let started = Instant::now();
         assert!(timed_out(wire.receive(&mut buffer, Some(LONG))));
-        assert!(started.elapsed() < LONG / 2, "{:?}", started.elapsed());
         assert!(!clear.load(Ordering::Relaxed));
         let mut drained = vec![0; 1 << 20];
         let waiting = wire.unsent.waiting().len();
         let mut taken = peer.read(&mut drained, WAIT).unwrap();
         // Two waits of a tick at most, however long its caller would wait.
-        let started = Instant::now();
         assert!(timed_out(wire.receive(&mut buffer, Some(LONG))));
-        assert!(started.elapsed() < LONG / 2, "{:?}", started.elapsed());
         assert!(
             wire.unsent.waiting().len() < waiting,
             "the socket took more"
@@ -287,13 +308,9 @@ mod tests {
         assert!(!clear.load(Ordering::Relaxed), "8 MiB do not go at once");
 
         peer.write_all(b"hi").unwrap();
-        let deadline = Instant::now() + WAIT;
-        let read = loop {
-            if let Ok(read) = wire.receive(&mut buffer, Some(WAIT)) {
-                break read;
-            }
-            assert!(Instant::now() < deadline);
-        };
+        let read = climon2_test_term::give_up::wait_for("the peer's bytes", || {
+            wire.receive(&mut buffer, Some(WAIT)).ok()
+        });
         assert_eq!((read, wire.received), (2, 2));
 
         while !clear.load(Ordering::Relaxed) {
@@ -311,7 +328,6 @@ mod tests {
         let (mut wire, mut peer, clear) = wired();
         filled(&mut wire, &clear);
         let reader = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
             let mut drained = vec![0; 1 << 20];
             peer.read(&mut drained, WAIT).unwrap();
             peer
@@ -321,29 +337,42 @@ mod tests {
         drop(reader.join().unwrap());
     }
 
-    /// A clear wire waits for bytes no longer than its tick.
+    /// One wait for bytes lasts a tick, or less when the link code would
+    /// wait less: never what a caller that waits longer asks.
     #[test]
-    fn a_clear_wire_waits_for_bytes_no_longer_than_its_tick() {
+    fn a_wait_for_bytes_lasts_a_tick_at_most() {
+        let short = Duration::from_millis(1);
+        assert_eq!(ticked(None), TICK);
+        assert_eq!(ticked(Some(LONG)), TICK);
+        assert_eq!(ticked(Some(TICK)), TICK);
+        assert_eq!(ticked(Some(short)), short);
+    }
+
+    /// A clear wire waits for bytes and, with none, says the wait timed
+    /// out, holding nothing.
+    #[test]
+    fn a_clear_wire_times_out_with_no_bytes() {
         let (mut wire, _peer, clear) = wired();
         assert!(clear.load(Ordering::Relaxed), "a new wire holds nothing");
         let mut buffer = [0; 64];
-        let started = Instant::now();
         assert!(timed_out(wire.receive(&mut buffer, None)));
-        let waited = started.elapsed();
-        assert!(waited >= TICK, "{waited:?}");
         assert!(clear.load(Ordering::Relaxed));
     }
 
     /// Once the link is over, a hub monitor that reads nothing is given
-    /// up on after `FINISH`, what waits unsent.
+    /// up on once the clock has moved `FINISH` on, what waits unsent: here
+    /// a clock that each reading moves a tenth of it, read once as the
+    /// finish begins and once before each try until the last.
     #[test]
     fn a_finished_wire_gives_up_on_a_peer_that_reads_nothing() {
         let (mut wire, _peer, clear) = wired();
         wire.send(&vec![b'x'; PAST_THE_SOCKET]).unwrap();
-        let started = Instant::now();
-        wire.finish();
-        let took = started.elapsed();
-        assert!(took >= FINISH, "{took:?}");
+        let mut readings = 0_u32;
+        wire.finish_on(|| {
+            readings += 1;
+            FINISH / 10 * (readings - 1)
+        });
+        assert_eq!(readings, 11, "the begin, nine tries, the give-up");
         assert!(!clear.load(Ordering::Relaxed));
     }
 
@@ -361,7 +390,8 @@ mod tests {
             }
             taken
         });
-        wire.finish();
+        // On a clock that stands still, so no slow reader is given up on.
+        wire.finish_on(|| Duration::ZERO);
         assert!(clear.load(Ordering::Relaxed));
         assert_eq!(reader.join().unwrap(), sent);
     }

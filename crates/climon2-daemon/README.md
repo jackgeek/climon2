@@ -835,8 +835,9 @@ Contract-layer cases of the [acceptance matrix](../../docs/for-humans/behaviour/
 through the real daemon binary and raw-socket revision-1 peers in `tests/revision1/`,
 supplemented by pure decisions in the control state machine and the session
 loop. Each test's doc comment cites its ID and case. A kept session's
-fixture ends itself after two minutes (`DAEMON_FIXTURE_LIFE`), so a test killed
-before it ends its session cannot leave that session running forever.
+fixture, like every fixture, ends itself once give-up code gives up, five
+minutes after it started, so a test killed before it ends its session cannot
+leave that session running forever.
 
 | Scenario | Named test |
 |---|---|
