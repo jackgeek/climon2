@@ -8,7 +8,7 @@
 
 use crate::{
     embedded::{self, Admission, Drained, Embedded, NativeError},
-    polling::{interrupted, invalid},
+    polling::{interrupted, invalid, wait},
 };
 use climon2_core::{
     exit::{CLIMON2_ERROR, ExitStatus},
@@ -393,7 +393,7 @@ impl Attachment {
     /// something or `POLL` pass, then one delivery.
     fn answer(&self, signals: &Signals) -> io::Result<Option<Vec<Event>>> {
         interrupted(signals)?;
-        self.instance.wait(POLL)?;
+        wait(&mut [self.watch()], POLL)?;
         answered(self.receive()?)
     }
 
