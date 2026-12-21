@@ -6727,6 +6727,7 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     });
     let monitor = monitor_process(&package).0;
     let logs = instances(&package, &lost, monitor);
+    let scheduled = retry_delays(&package, &lost);
     terminal.send(WHEEL_UP).unwrap();
     whole_frame_shows(&terminal, "the scrolled history", |screen| {
         let lines: Vec<_> = screen.lines().collect();
@@ -6762,12 +6763,16 @@ fn killed_and_ended_sessions_stay_read_only_and_are_never_retried() {
     kept(&package, &watched("Later"), "finish");
     terminal.send("\x1dg").unwrap();
     shows_row(&mut terminal, "Later");
-    // Retrying would make another library log at least every 100 ms.
-    thread::sleep(Duration::from_secs(1));
-    assert_eq!(instances(&package, &lost, monitor), logs);
-    assert_eq!(instances(&package, &ended, monitor), 1);
+    // Retries of Lost stopped once discovery proved it gone, and Ended was
+    // never retried: the supervisor schedules a retry, and logs it, as it
+    // takes a loss, so once the monitor has exited its log holds every
+    // retry it ever scheduled, and a retry is only ever made once scheduled.
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
+    assert_eq!(retry_delays(&package, &lost), scheduled, "Lost retried");
+    assert!(retry_delays(&package, &ended).is_empty(), "Ended retried");
+    assert_eq!(instances(&package, &lost, monitor), logs);
+    assert_eq!(instances(&package, &ended, monitor), 1);
     // A real listing reclaims the killed daemon's stale metadata.
     package.list();
     finish_sessions(&package, "finish");
@@ -7189,12 +7194,22 @@ fn a_session_whose_generations_are_exhausted_keeps_its_cache_and_stops() {
             && overlaid_by(&lines, &overlay)
     });
     let monitor = monitor_process(&package).0;
-    // A retry would start within 300 ms.
-    thread::sleep(Duration::from_secs(1));
-    assert_eq!(heard(&ear, Heard::Served).len(), 2);
-    assert_eq!(instances(&package, ID, monitor), 2);
+    // Two retries were scheduled: the passive retry, and the one that
+    // found the generations exhausted as it started.
+    let scheduled = retry_delays(&package, ID);
+    assert_eq!(scheduled.len(), 2, "{scheduled:?}");
+    // The supervisor schedules a retry, and logs it, as it takes the loss
+    // it shows: once the monitor has exited, its log holds every retry it
+    // ever scheduled, and a retry is only ever made once scheduled.
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
+    assert_eq!(
+        retry_delays(&package, ID),
+        scheduled,
+        "a retry was scheduled"
+    );
+    assert_eq!(heard(&ear, Heard::Served).len(), 2);
+    assert_eq!(instances(&package, ID, monitor), 2);
     drop(fake);
     package.assert_clean();
 }
@@ -7975,39 +7990,101 @@ fn frames_painted(terminal: &Terminal) -> usize {
 /// one more for a frame already due when counting began, yet keeps being
 /// painted (its later ticks show); the large drawer opens, closes and prefix+x
 /// exits while it ticks.
+///
+/// In a test build the interface's clock stands still from its start
+/// (`CLIMON2_MONITOR_INTERFACE_CLOCK`), and the scenario moves it through
+/// two seconds a tenth at a time, each time waiting for the interface's
+/// word that it took a step at that reading without a frame being due: a
+/// frame comes due at each fifth of a second, and only then. A release
+/// archive has no hook: there the scenario holds only that the drawer
+/// opens, closes and exit responds while the session ticks, and the
+/// real-time cadence belongs to the release-timing suite (#1820).
 #[test]
 fn rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respond() {
     let package = Package::new();
     without_first_run_toast(&package);
     limits_config(&package, json!({"ui": {"fps": 5}}));
     kept(&package, &ticking("Tick"), "finish");
-    let mut terminal = outer(&package, "c2 monitor");
+    let file = package.isolation.home().join("interface-clock");
+    let clock = (!archive()).then(|| StillClock::stopped(file.clone()));
+    let hook = format!("CLIMON2_MONITOR_INTERFACE_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     let top = controlled("Tick", RUNNING);
-    whole_frame_shows(&terminal, "the first ticks", |screen| {
-        screen.lines().next() == Some(top.as_str()) && screen.contains("\ntick ")
-    });
-    let (before, began) = (frames_painted(&terminal), Instant::now());
-    thread::sleep(Duration::from_secs(2));
-    let (after, elapsed) = (frames_painted(&terminal), began.elapsed());
-    let most = (elapsed.as_secs_f64() * 5.0).floor() as usize + 1;
-    assert!(
-        after - before <= most,
-        "{} frames in {elapsed:?}",
-        after - before
-    );
-    assert!(
-        after - before >= 2,
-        "{} frames in {elapsed:?}",
-        after - before
-    );
+    let ticks =
+        |screen: &str| screen.lines().next() == Some(top.as_str()) && screen.contains("\ntick ");
+    // In a test build frames come only as the scenario moves the clock: a
+    // fifth of a second at a time, until the ticks show.
+    let mut from = 0;
+    if let Some(clock) = &clock {
+        give_up::wait_for("the first ticks", || {
+            if ticks(&terminal.screen()) {
+                return Some(());
+            }
+            from += 200;
+            clock.set(from);
+            None
+        });
+    }
+    whole_frame_shows(&terminal, "the first ticks", ticks);
+    if let Some(clock) = &clock {
+        let before = frames_painted(&terminal);
+        for at in (from + 100..=from + 2_000).step_by(100) {
+            clock.set(at);
+            let line = format!("test hook: frame kept at {at} ms on a clock standing still");
+            give_up::wait_for(&line, || {
+                monitor_log(&package).contains(&line).then_some(())
+            });
+        }
+        // The ten frames due at each fifth of a second were painted before
+        // the interface took a later step at that reading; the host reads
+        // them as they come.
+        give_up::wait_for("ten frames", || {
+            (frames_painted(&terminal) - before >= 10).then_some(())
+        });
+        let painted = frames_painted(&terminal) - before;
+        assert!(painted <= 11, "{painted} frames in 2 s");
+        from += 2_000;
+    }
+    // The drawer slides on the interface's clock: in a test build the
+    // scenario moves it on a tenth of a second at a time until the drawer
+    // shows, and again until it has gone.
     terminal.send("\x1dg").unwrap();
+    let row = format!("{RUNNING} Tick");
+    moving(clock.as_ref(), &mut from, &terminal, |screen| {
+        listed_row(screen, &row)
+    });
     shows_row(&mut terminal, &format!("║{RUNNING} Tick"));
     terminal.send(ESCAPE).unwrap();
+    moving(clock.as_ref(), &mut from, &terminal, |screen| {
+        !support::drawer::any(screen)
+    });
     drawer_closed(&terminal);
     terminal.send("\x1dx").unwrap();
     support::assert_released(&package, &mut terminal, 0);
     finish_sessions(&package, "finish");
     package.assert_clean();
+}
+
+/// Moves the interface's `clock`, if there is one, on from `from` a tenth
+/// of a second at a time until `terminal`'s screen holds to `condition`,
+/// as the drawer slides on that clock.
+fn moving(
+    clock: Option<&StillClock>,
+    from: &mut u64,
+    terminal: &Terminal,
+    condition: impl Fn(&str) -> bool,
+) {
+    let Some(clock) = clock else {
+        return;
+    };
+    give_up::wait_for("the drawer to slide", || {
+        if condition(&terminal.screen()) {
+            return Some(());
+        }
+        *from += 100;
+        clock.set(*from);
+        None
+    });
 }
 
 /// Bash that titles its session `title`, keeps what it is typed in
