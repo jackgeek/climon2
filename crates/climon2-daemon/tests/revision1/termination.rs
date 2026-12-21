@@ -488,6 +488,7 @@ fn a_kill_during_the_drain_lets_the_commands_last_output_through() {
 }
 
 /// Stops the daemon process, runs `during` and lets it go on.
+#[cfg(target_os = "linux")]
 fn while_stopped<T>(session: &Session, during: impl FnOnce() -> T) -> T {
     let daemon = i32::try_from(session.pid).unwrap();
     assert_eq!(unsafe { libc::kill(daemon, libc::SIGSTOP) }, 0);
