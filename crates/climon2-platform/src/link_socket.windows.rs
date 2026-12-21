@@ -21,6 +21,12 @@ use windows_sys::Win32::Networking::WinSock::{
 /// own listeners allow.
 const BACKLOG: i32 = 128;
 
+/// Whether Windows Defender Firewall may block a listener on `address`:
+/// loopback is never blocked (ADR 0013, decision 8; WLNK-05).
+pub(super) fn firewall_may_block(address: SocketAddr) -> bool {
+    !address.ip().is_loopback()
+}
+
 /// A listener bound to `address` and listening, holding its port
 /// exclusively.
 pub(super) fn bind(address: SocketAddr) -> io::Result<TcpListener> {
@@ -105,6 +111,17 @@ mod tests {
     use crate::link_socket::LinkListener;
     use std::net::Ipv4Addr;
     use windows_sys::Win32::Networking::WinSock::INVALID_SOCKET;
+
+    /// WLNK-05 (ADR 0013, decision 8): only a listener on an address that
+    /// is not loopback may be blocked by Windows Defender Firewall.
+    #[test]
+    fn wlnk_05_only_a_listener_off_loopback_may_be_blocked() {
+        let at = |ip: std::net::IpAddr| firewall_may_block(SocketAddr::new(ip, 7222));
+        assert!(!at(Ipv4Addr::LOCALHOST.into()));
+        assert!(!at(std::net::Ipv6Addr::LOCALHOST.into()));
+        assert!(at(Ipv4Addr::new(10, 0, 0, 7).into()));
+        assert!(at(Ipv4Addr::UNSPECIFIED.into()));
+    }
 
     fn option(listener: &TcpListener) -> i32 {
         let mut value: i32 = 0;

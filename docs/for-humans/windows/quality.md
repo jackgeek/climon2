@@ -53,8 +53,6 @@ matter most:
   hand-off; `crates/climon2-install/src/windows.rs` and
   `crates/climon2-install/src/user_path/windows.rs`, the installer and its
   user PATH edit ([#329](https://github.com/jackgeek/climon2/issues/329)); and
-  `crates/climon2-relay/src/windows.rs`, the relay's Windows firewall check
-  and its upgrade restart, and
   `crates/climon2-platform/src/handover.windows.rs`, which hands the relay's
   listener and home lock to the relay of the new version and waits for it
   ([#551](https://github.com/jackgeek/climon2/issues/551),

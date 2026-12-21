@@ -4,7 +4,7 @@
 
 use std::{io, net::TcpListener, os::fd::AsRawFd};
 
-pub(super) use super::unix::{bind, limit_unsent, named, watch};
+pub(super) use super::unix::{bind, firewall_may_block, limit_unsent, named, watch};
 
 /// `TCP_NOTSENT_LOWAT` from macOS's `<netinet/tcp.h>`, which the `libc`
 /// crate does not define for Apple targets.
