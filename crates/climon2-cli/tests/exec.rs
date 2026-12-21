@@ -838,6 +838,7 @@ fn zero_initial_terminal_size_falls_back_to_80_by_24() {
     );
     // Spawned outside Terminal, which would otherwise supply SHELL (#170).
     command.env("SHELL", climon2_test_term::harness_shell());
+    climon2_platform::process::unix::before_fork();
     let mut child = pair.slave.spawn_command(command).unwrap();
     drop(pair.slave);
     let mut output = Vec::new();

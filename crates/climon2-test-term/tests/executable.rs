@@ -44,6 +44,7 @@ struct Holder(libc::pid_t);
 
 impl Holder {
     fn fork(writer: i32) -> Self {
+        climon2_platform::process::unix::before_fork();
         match unsafe { libc::fork() } {
             -1 => panic!("fork: {}", std::io::Error::last_os_error()),
             0 => unsafe {

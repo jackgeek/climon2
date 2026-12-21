@@ -70,7 +70,7 @@ mod timing;
 #[path = "support/timing_trees.rs"]
 mod trees;
 
-use sources::repository;
+use sources::{TEST_SUPPORT, repository};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -89,19 +89,6 @@ const HEADER: &str = "\
 #   CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
 # A count never goes up: mend the test. xtask/tests/test_timing.rs has the rules.
 ";
-
-/// The crates that exist only for tests, all of whose `src` is test code:
-/// no shipped crate depends on one outside its own tests. `climon2-measure`
-/// is left out because measuring real time is what it is for, and `xtask`
-/// because it is the build tool; both have their tests checked.
-const TEST_SUPPORT: [&str; 6] = [
-    "climon2-e2e",
-    "climon2-fixtures",
-    "climon2-link-peers",
-    "climon2-second-release",
-    "climon2-test-net",
-    "climon2-test-term",
-];
 
 /// The crates that may depend on a test-support crate outside their tests.
 const TOOLS: [&str; 2] = ["climon2-measure", "xtask"];

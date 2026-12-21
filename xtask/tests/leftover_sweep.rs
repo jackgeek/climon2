@@ -63,6 +63,7 @@ fn fork_forever() {
             unsafe { libc::waitpid(-1, std::ptr::null_mut(), 0) };
             live -= 1;
         }
+        climon2_platform::process::unix::before_fork();
         // SAFETY: the child only waits for signals, async-signal-safe.
         match unsafe { libc::fork() } {
             0 => loop {

@@ -1296,6 +1296,7 @@ fn job_fixture(job: &str) -> ! {
                 Ok(())
             });
         }
+        process::unix::before_fork();
         outsider.spawn().unwrap();
         std::process::exit(0);
     }

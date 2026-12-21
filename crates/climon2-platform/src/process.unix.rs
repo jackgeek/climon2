@@ -422,6 +422,7 @@ mod tests {
                 Ok(())
             });
         }
+        super::before_fork();
         command.spawn().unwrap()
     }
 

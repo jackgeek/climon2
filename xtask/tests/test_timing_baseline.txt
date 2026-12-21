@@ -113,7 +113,6 @@ crates/climon2-fixtures/src/bin/library/script.rs real-time-helper 16
 crates/climon2-fixtures/src/bin/terminal.rs real-time 1
 crates/climon2-fixtures/src/bin/terminal.rs real-time-helper 1
 crates/climon2-install/src/swap.rs shipped-real-clock 2
-crates/climon2-install/tests/lock.rs real-time 1
 crates/climon2-link-peers/src/capture/hub.rs real-time 7
 crates/climon2-link-peers/src/capture/hub.rs real-time-helper 2
 crates/climon2-link-peers/src/hostile.rs real-time 6

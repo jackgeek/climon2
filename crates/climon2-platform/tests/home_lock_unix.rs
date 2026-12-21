@@ -81,6 +81,7 @@ fn a_process_forked_while_a_lock_is_held_holds_it_until_it_execs() {
             Ok(())
         });
     }
+    climon2_platform::process::unix::before_fork();
     let starting = thread::spawn(move || command.status());
     forked.read_exact(&mut [0u8]).unwrap();
 

@@ -307,6 +307,7 @@ dependencies = [
  "climon2-install",
  "climon2-link",
  "climon2-link-peers",
+ "climon2-platform",
  "climon2-second-release",
  "climon2-test-term",
  "libc",
@@ -349,6 +350,7 @@ name = "climon2-install"
 version = "0.1.0-rc.1"
 dependencies = [
  "climon2-core",
+ "climon2-platform",
  "libc",
  "tempfile",
  "windows-sys 0.61.2",
