@@ -1055,21 +1055,39 @@ mod tests {
         open(ConPty::load(folder).unwrap(), 24, 80)?.start(&launch, cwd, &[])
     }
 
-    /// `timeout`, which keeps the default handler, so Ctrl+Break ends it,
-    /// once it has written its countdown: only a leader that has joined its
-    /// console can be attached to and broken. It waits `timeout`'s longest,
-    /// over a day, so it cannot end by itself first (#1760).
+    /// Windows' own `timeout`, which keeps the default handler, so Ctrl+Break
+    /// ends it, once it has written its countdown: only a leader that has
+    /// joined its console can be attached to and broken. It waits `timeout`'s
+    /// longest, over a day, so it cannot end by itself first (#1760). It is
+    /// named by its full path: a `PATH` from Git Bash, as on the own Windows
+    /// runner, finds GNU `timeout` first, which refuses `/t` and ends at once.
+    /// The countdown is known by its number, which no display language
+    /// changes and which starts with 999 for its first quarter hour, however
+    /// late the pseudoconsole first paints it; a wait that gives up shows what
+    /// the leader wrote and whether it ended.
     fn waiting_leader() -> Hosted {
-        let hosted = started(&["timeout", "/t", "99999"], &std::env::temp_dir()).unwrap();
+        let timeout =
+            Path::new(&std::env::var_os("SystemRoot").unwrap()).join(r"System32\timeout.exe");
+        let hosted = started(
+            &[timeout.to_str().unwrap(), "/t", "99999"],
+            &std::env::temp_dir(),
+        )
+        .unwrap();
         let mut shown = Vec::new();
-        give_up::wait_for("the leader's countdown", || {
+        give_up::until(|gave_up| {
             let mut bytes = [0u8; 512];
             while let Ok(read @ 1..) = hosted.read(&mut bytes) {
                 shown.extend_from_slice(&bytes[..read]);
             }
-            String::from_utf8_lossy(&shown)
-                .contains("Waiting")
-                .then_some(())
+            let text = String::from_utf8_lossy(&shown);
+            let counting = text.contains("999").then_some(());
+            assert!(
+                counting.is_some() || !gave_up,
+                "gave up waiting for the leader's countdown; it wrote {text:?} and its \
+                 status is {:?}",
+                hosted.try_wait()
+            );
+            counting
         });
         hosted
     }
