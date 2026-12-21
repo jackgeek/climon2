@@ -97,8 +97,8 @@ crates/climon2-e2e/tests/keys.rs real-time 3
 crates/climon2-e2e/tests/keys.rs real-time-helper 2
 crates/climon2-e2e/tests/loss.rs real-time 5
 crates/climon2-e2e/tests/loss.rs real-time-helper 22
-crates/climon2-e2e/tests/monitor.rs real-time 39
-crates/climon2-e2e/tests/monitor.rs real-time-helper 71
+crates/climon2-e2e/tests/monitor.rs real-time 35
+crates/climon2-e2e/tests/monitor.rs real-time-helper 58
 crates/climon2-e2e/tests/packaged.rs real-time 6
 crates/climon2-e2e/tests/records.rs real-time 1
 crates/climon2-e2e/tests/relay.rs real-time 1

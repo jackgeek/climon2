@@ -88,6 +88,15 @@ pub fn query_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
     std::sync::Arc::new(Moved::new(clock))
 }
 
+/// The clock discovery's cadence runs on in a test build, as the file
+/// `CLIMON2_MONITOR_DISCOVERY_CLOCK` names says, read as [`link_clock`]
+/// reads its file: standing still, the pause after a pass ends only when
+/// the file moves it a second past the reading the pass ended at.
+pub(crate) fn discovery_clock() -> std::sync::Arc<dyn crate::Clock + Send + Sync> {
+    let clock = HookClock::named_by("CLIMON2_MONITOR_DISCOVERY_CLOCK");
+    std::sync::Arc::new(Moved::new(clock))
+}
+
 /// Now on the clock the shutdown deadline runs on in a test build, as the
 /// file `CLIMON2_MONITOR_SHUTDOWN_CLOCK` names says, read as [`link_clock`]
 /// reads its file. The supervisor and the terminal interface's exit screen
@@ -106,6 +115,10 @@ pub(crate) fn shutdown_waits() {
     let still = READ.get().and_then(|(_, still)| still);
     hook_clock::kept("shutdown", still);
 }
+
+/// The longest a wait on a [`Moved`] clock that stands still waits before
+/// it reads the clock again.
+const LOOK: Duration = Duration::from_millis(20);
 
 /// The system's clock, as a hook file says.
 struct Moved {
@@ -144,6 +157,13 @@ impl crate::Clock for Moved {
     /// once for each reading at which its moment had not come.
     fn kept(&self, what: &'static str, now: Instant) {
         hook_clock::kept(what, stood(now));
+    }
+
+    /// A [`LOOK`] while the clock stands still, whatever is left: only the
+    /// file moves it.
+    fn look(&self, left: Duration) -> Duration {
+        let still = self.clock.read(self.made.elapsed()).still;
+        if still.is_some() { LOOK } else { left }
     }
 }
 
@@ -224,6 +244,32 @@ mod tests {
         assert_eq!(later - origin, Duration::from_millis(14_999));
         assert_eq!(stood(later), Some(Duration::from_millis(14_999)));
         assert_eq!(stood(origin), None, "not the reading it last gave");
+    }
+
+    /// A wait on the links' clock looks again when all that is left has
+    /// gone while the clock runs, and after a [`LOOK`] while it stands
+    /// still, so it sees the file move the clock.
+    #[test]
+    fn a_wait_on_a_standstill_looks_again_soon() {
+        let hour = Duration::from_secs(3600);
+        let (clock, file, _folder) = holding("5");
+        assert_eq!(clock.look(hour), hour);
+        std::fs::write(&file, "=0").unwrap();
+        assert_eq!(clock.look(hour), LOOK);
+        assert_eq!(clock.look(Duration::ZERO), LOOK);
+    }
+
+    /// No unit test sets `CLIMON2_MONITOR_DISCOVERY_CLOCK`, so discovery's
+    /// clock is the system's: it runs, and a wait on it waits what is left.
+    #[test]
+    fn without_the_variable_discoverys_clock_is_the_systems() {
+        assert_eq!(std::env::var_os("CLIMON2_MONITOR_DISCOVERY_CLOCK"), None);
+        let clock = discovery_clock();
+        let now = clock.now();
+        assert_eq!(stood(now), None);
+        assert!(clock.now() >= now);
+        let hour = Duration::from_secs(3600);
+        assert_eq!(clock.look(hour), hour);
     }
 
     /// No unit test sets `CLIMON2_MONITOR_SHUTDOWN_CLOCK`, so the shutdown's

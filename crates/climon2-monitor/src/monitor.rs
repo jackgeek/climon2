@@ -67,6 +67,14 @@ pub trait Clock {
     fn kept(&self, what: &'static str, now: Instant) {
         let _ = (what, now);
     }
+
+    /// How long a wait with `left` to go on this clock waits before it
+    /// reads the clock again: all of it on a clock that runs. A test's
+    /// clock that stands still looks sooner, so the wait sees the test move
+    /// it.
+    fn look(&self, left: Duration) -> Duration {
+        left
+    }
 }
 
 /// The system's clocks.
