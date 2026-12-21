@@ -48,7 +48,7 @@ the functions in the same file that name a changed struct, enum, const, static o
 a changed import selects the functions naming it; new files are mutated whole, as are files
 with a changed glob import, item macro, trait signature, associated type or union, or an
 unparsable base. One mutator run takes every file with a selected site, so the
-workspace baseline runs once; its --lines is the union of the lines holding each file's
+workspace baseline runs once; each changed file's --file-lines are the lines holding its own
 selected sites (from mutator --scan).
 check --full is the full gate, run before a feature branch merges to main with
 CLIMON2_MUTATION_BASE=origin/main: 5 load rounds, then mutation of whole files changed
