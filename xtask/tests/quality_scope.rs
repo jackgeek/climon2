@@ -12,6 +12,11 @@
 //! The TUI look feature's branches (`feature/tui-look` and `tui-look/*`,
 //! #1455) are gated as the TUI redo's, except that a manual run on a ticket
 //! branch runs the Linux and the macOS gate (owner decision, 2026-12-18).
+//!
+//! #1733: on any other branch but main, a push gates only while an open pull
+//! request that is not a draft has that branch as its head, and a manual run
+//! can ask to select gates by changed paths, as a push does (owner decision,
+//! 2026-12-20).
 #![cfg(unix)]
 
 use std::{fs, path::Path, process::Command};
@@ -93,7 +98,19 @@ fn repo() -> Repo {
 
 /// The script's `sha` and `gates` outputs with `head` checked out.
 fn scope(repo: &Repo, head: &str, event: &str, branch: &str, before: &str) -> (String, String) {
-    let output = run_scope(repo, head, event, branch, before);
+    scope_with(repo, head, event, branch, before, &[])
+}
+
+/// As `scope`, with the base job's other inputs (`PR`, `CHANGED`) set.
+fn scope_with(
+    repo: &Repo,
+    head: &str,
+    event: &str,
+    branch: &str,
+    before: &str,
+    inputs: &[(&str, &str)],
+) -> (String, String) {
+    let output = run_scope(repo, head, event, branch, before, inputs);
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
         output.status.success(),
@@ -116,6 +133,7 @@ fn run_scope(
     event: &str,
     branch: &str,
     before: &str,
+    inputs: &[(&str, &str)],
 ) -> std::process::Output {
     git(repo.dir.path(), &["checkout", "-q", "--detach", head]);
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/quality-scope.sh");
@@ -125,6 +143,9 @@ fn run_scope(
         .env("EVENT", event)
         .env("REF", format!("refs/heads/{branch}"))
         .env("BEFORE", before)
+        .env_remove("PR")
+        .env_remove("CHANGED")
+        .envs(inputs.iter().copied())
         .output()
         .unwrap()
 }
@@ -326,7 +347,7 @@ fn stale_branches_require_an_explicit_run_with_the_original_merge_base() {
         main = git(dir, &["commit-tree", &tree, "-p", &main, "-m", "advance"]);
         if count >= 100 {
             git(dir, &["update-ref", "refs/remotes/origin/main", &main]);
-            let push = run_scope(&repo, &repo.ticket, "push", "fix/topic", &repo.feature);
+            let push = run_scope(&repo, &repo.ticket, "push", "fix/topic", &repo.feature, &[]);
             assert_eq!(push.status.success(), count == 100);
             if count == 101 {
                 assert!(push.stdout.is_empty());
@@ -338,4 +359,80 @@ fn stale_branches_require_an_explicit_run_with_the_original_merge_base() {
         scope(&repo, &repo.ticket, "workflow_dispatch", "fix/topic", ""),
         outputs(&repo.main, ALL)
     );
+}
+
+#[test]
+fn a_push_gates_only_while_a_pull_request_that_is_not_a_draft_has_the_branch() {
+    let repo = repo();
+    for (pr, gates) in [
+        ("none", ""),
+        ("draft", ""),
+        ("ready", "linux"),
+        // A failed look-up: any doubt runs the gates.
+        ("", "linux"),
+    ] {
+        let outcome = scope_with(
+            &repo,
+            &repo.ticket,
+            "push",
+            "fix/topic",
+            &repo.feature,
+            &[("PR", pr)],
+        );
+        assert_eq!(outcome, outputs(&repo.main, gates), "{pr:?}");
+    }
+    // Main and manual runs never ask.
+    let main = scope_with(
+        &repo,
+        &repo.main,
+        "push",
+        "main",
+        &repo.first,
+        &[("PR", "none")],
+    );
+    assert_eq!(main, outputs(&repo.first, "linux"));
+    let manual = scope_with(
+        &repo,
+        &repo.ticket,
+        "workflow_dispatch",
+        "fix/topic",
+        "",
+        &[("PR", "draft")],
+    );
+    assert_eq!(manual, outputs(&repo.main, ALL));
+}
+
+#[test]
+fn a_manual_run_with_changed_paths_selects_the_gates_a_push_would() {
+    let repo = repo();
+    let dir = repo.dir.path();
+    let outcome = scope_with(
+        &repo,
+        &repo.ticket,
+        "workflow_dispatch",
+        "fix/topic",
+        "",
+        &[("CHANGED", "true")],
+    );
+    assert_eq!(outcome, outputs(&repo.main, "linux"));
+    let native = commit(dir, "crates/climon2-platform/src/pty/windows.rs");
+    let outcome = scope_with(
+        &repo,
+        &native,
+        "workflow_dispatch",
+        "fix/topic",
+        "",
+        &[("CHANGED", "true")],
+    );
+    assert_eq!(outcome, outputs(&repo.main, "linux,windows"));
+    // The features' branches keep their own rules.
+    let outcome = scope_with(
+        &repo,
+        &repo.ticket,
+        "workflow_dispatch",
+        "tui-look/1460-drawers",
+        "",
+        &[("CHANGED", "true")],
+    );
+    assert_eq!(outcome, outputs(&repo.feature, "linux,macos"));
 }
