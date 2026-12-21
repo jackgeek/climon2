@@ -60,7 +60,7 @@ pub(super) fn create_renamable_file(path: &Path) -> io::Result<File> {
 
 /// Whether this user owns `file` and it has no group or other permission.
 pub(super) fn has_private_descriptor(file: &File) -> io::Result<bool> {
-    Ok(is_private(&file.metadata()?, crate::peer::effective_uid()))
+    Ok(is_private(&file.metadata()?, crate::unix::effective_uid()))
 }
 
 /// Whether a file with `metadata` is private to the user `owner`.
@@ -82,7 +82,7 @@ fn check_directory(path: &Path) -> io::Result<()> {
     if !metadata.is_dir() {
         return Err(unsafe_directory(path, "not a real directory"));
     }
-    if metadata.uid() != crate::peer::effective_uid() {
+    if metadata.uid() != crate::unix::effective_uid() {
         return Err(unsafe_directory(path, "wrong owner"));
     }
     if metadata.mode() & 0o077 != 0 {
@@ -130,7 +130,7 @@ mod tests {
         let path = folder.path().join("file");
         let file = crate::private::create_private_file(&path).expect("a private file");
         let metadata = file.metadata().expect("its metadata");
-        let user = crate::peer::effective_uid();
+        let user = crate::unix::effective_uid();
 
         assert!(super::is_private(&metadata, user));
         assert!(!super::is_private(&metadata, user + 1));

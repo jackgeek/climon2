@@ -30,4 +30,7 @@ pub mod randomness;
 pub mod runtime;
 mod syscall;
 pub mod terminal;
+#[cfg(unix)]
+#[path = "lib.unix.rs"]
+mod unix;
 pub mod waiting;
