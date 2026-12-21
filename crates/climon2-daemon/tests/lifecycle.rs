@@ -811,6 +811,11 @@ fn run_unsupervised(
             Ok(())
         });
     }
+    // The hook makes `spawn` fork. On macOS a child forked while another
+    // test's thread is initialising libnotify (as `daemon::spawn` does)
+    // dies in libnotify's fork handler before it execs: no readiness, no
+    // diagnostic. Waiting that out first is what every fork here does.
+    process::unix::before_fork();
     let mut child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -1060,7 +1065,7 @@ fn a_daemon_that_cannot_use_its_starting_annotations_fails_its_startup() {
     for configure in cases {
         let (prepared, readiness, status) = unsupervised("early", configure, false);
         let message = "cannot set the session's name, colour or note";
-        assert_eq!(readiness, failed_readiness(125, message));
+        assert_eq!(readiness, failed_readiness(125, message), "{status:?}");
         assert_eq!(status.code(), Some(125));
         assert_startup_files_removed(&prepared);
     }
