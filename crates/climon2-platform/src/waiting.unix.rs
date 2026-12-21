@@ -131,6 +131,15 @@ mod tests {
         assert_eq!(milliseconds(Duration::MAX), libc::c_int::MAX);
     }
 
+    /// An idle slot names no descriptor, which `poll` skips, so no open
+    /// descriptor (standard output among them) can make it ready.
+    #[test]
+    fn an_idle_slot_names_no_descriptor() {
+        let idle = Watch::idle();
+        assert_eq!(idle.entry.fd, -1);
+        assert_eq!(idle.entry.events, 0);
+    }
+
     /// Each interest asks `poll` for its own events.
     #[test]
     fn each_interest_asks_for_its_events() {
