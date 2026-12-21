@@ -166,7 +166,7 @@ fn automatic_gates_use_the_whole_branch_and_only_request_relevant_machines() {
         ("docs/research/example/results.json", ""),
         ("crates/climon2-cli/tests/exec_windows.rs", "linux"),
         (
-            "crates/climon2-platform/src/pty/windows.rs",
+            "crates/climon2-platform/src/pty.windows.rs",
             "linux,windows",
         ),
         ("docs/research/example/another.js", "linux,windows"),

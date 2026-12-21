@@ -117,7 +117,7 @@ fn checked(path: &str) -> Value {
 
 #[test]
 fn a_native_change_requires_its_archive_and_a_trusted_gate_for_the_same_head() {
-    let mut data = checked("crates/climon2-platform/src/pty/windows.rs");
+    let mut data = checked("crates/climon2-platform/src/pty.windows.rs");
     assert_eq!(publish(data.clone())["state"], "pending");
     let runs = runs_path();
     data[&runs]["workflow_runs"]
@@ -147,7 +147,7 @@ fn a_native_change_requires_its_archive_and_a_trusted_gate_for_the_same_head() {
 fn a_windows_gate_skipped_because_the_linux_gate_did_not_pass_is_never_a_pass() {
     for linux in ["failure", "cancelled"] {
         for run_result in [linux, "success"] {
-            let mut data = checked("crates/climon2-platform/src/pty/windows.rs");
+            let mut data = checked("crates/climon2-platform/src/pty.windows.rs");
             let mut quality = run("quality", 3);
             quality["conclusion"] = json!(run_result);
             data[runs_path()]["workflow_runs"]

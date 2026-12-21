@@ -37,8 +37,9 @@
 //!    (`climon2-daemon/src/status/clock.rs`); the monitor's `System`
 //!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks; the client library's
 //!    `now` and `Moved` (`climon2-client/src/library/clock.rs`); the
-//!    launcher's Windows hand-off's `System` (`handoff/windows.rs`); and
-//!    the platform crate's (`handoff.windows.rs`).
+//!    launcher's Windows hand-off's `System` (`handoff/windows.rs`); the
+//!    platform crate's (`handoff.windows.rs`); and the Windows
+//!    pseudoconsole's `System` (`climon2-platform/src/pty.windows.rs`).
 //!
 //! One file of test code is exempt from rules 1 and 3, by name
 //! ([`timing::HOST_TIMINGS`]): the timing of a real host the harness

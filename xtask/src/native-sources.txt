@@ -8,7 +8,6 @@ windows crates/climon2-cli/src/windows.rs
 windows crates/climon2-platform/src/process/windows.rs
 windows crates/climon2-platform/src/waiting/windows.rs
 windows crates/climon2-platform/src/daemon/windows.rs
-windows crates/climon2-platform/src/pty/windows.rs
 windows crates/climon2-daemon/src/pty/windows.rs
 windows crates/climon2-platform/src/handover/windows.rs
 windows crates/climon2-install/src/windows.rs

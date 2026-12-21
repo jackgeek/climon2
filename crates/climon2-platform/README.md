@@ -496,10 +496,13 @@ link code uses none of them: its callers do, and pass time and randomness in.
   their wait slots and `size()`. A read that fails with `hung_up` reads 0
   bytes, the hang-up.
 - `pty::allocation()` serializes PTY pair allocation per user (Darwin's
-  EREDRIVEOPEN). `pty::set_nonblocking(BorrowedFd)` makes a PTY master
-  nonblocking and keeps its other status flags; `pty::output_ended(&io::Error)`
-  is true for a master read that failed because the command's side is gone
-  (EIO), the end of its output (#311).
+  EREDRIVEOPEN), in `src/pty.unix.rs`: Linux takes the lock too, as tests
+  hold it to keep a daemon from starting its command.
+  `pty::set_nonblocking(BorrowedFd)` makes a PTY master nonblocking and keeps
+  its other status flags. `pty::output_ended(&io::Error)`, declared in the
+  neutral `src/pty.rs`, is true for a read that failed because the command's
+  side is gone (EIO on Unix, a broken pipe on Windows), the end of its output
+  (#311).
 
 ## Waiting for readiness
 
@@ -657,7 +660,7 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   read on a thread of its own until the same deadline.
   `ReadinessWriter::from_inherited` takes the handle value and clears its
   inheritance.
-- `src/pty/windows.rs`: `ConPty::load` loads `conpty.dll` by full path from
+- `src/pty.windows.rs`: `ConPty::load` loads `conpty.dll` by full path from
   a folder, its imports limited to that folder and System32, and refuses a
   folder without `OpenConsole.exe`. `open` creates the session job
   (`BREAKAWAY_OK` and `KILL_ON_JOB_CLOSE`) and the pseudoconsole;
@@ -728,7 +731,12 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   `ERROR_TOO_MANY_OPEN_FILES`).
 
 `tests/pty_windows.rs` proves the PTY seam against the pinned ConPTY that
-`climon2-test-term` fetches and verifies; detached `exec`'s tests in
+`climon2-test-term` fetches and verifies. The unit tests in
+`src/pty.windows.rs` prove, against the same ConPTY, that `Hosted::send_break`
+and `break_console` end a program keeping the default handler while the
+helper survives its own Ctrl+Break, and that a working directory over 260
+characters fails to start (`WIN-11`); and, on a clock they own, that a wait
+for output passes its whole timeout after a hang-up. Detached `exec`'s tests in
 `climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;
@@ -765,7 +773,7 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   `LONE_ESCAPE` is 50 ms: how long the client's bridge holds a lone Escape
   before it passes it on (#328); on Unix it is `None`, and the Escape waits
   for the next byte.
-- `src/pty/windows.rs` (#326): `Hosted::send_break` starts a helper, given
+- `src/pty.windows.rs` (#326): `Hosted::send_break` starts a helper, given
   the leader's PID, detached and unwaited; `break_console` is the helper's
   work: it attaches to the leader's console, ignores Ctrl+Break itself and
   generates it there. On Unix, `Signals::take_break` is always false.
@@ -887,7 +895,10 @@ under each `TZ` and on a pseudoterminal of each width:
 in a child of the test binary with `SIGPIPE`'s default action restored (test
 binaries ignore it). `tests/connection_macos.rs`:
 `issue312_quiet_reports_a_descriptor_that_is_not_a_socket`. The unit tests
-in `src/pty.rs` cover `set_nonblocking` and `output_ended` (#311).
+in `src/pty.unix.rs` cover the allocation lock, `set_nonblocking` and
+`output_ended` (#311). `tests/pty_unix.rs`:
+`concurrent_processes_allocate_ptys_without_kernel_races`, 32 processes that
+open a pair together on the test's go and hold it until all have.
 
 The home suites (#155) run each case in a child of the test binary
 (`tests/support/home_child.rs`), with the environment or path under test.
