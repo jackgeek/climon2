@@ -20,10 +20,7 @@ crates/climon2-platform/src/handover/windows.rs 23
 crates/climon2-platform/src/lib.rs 2
 crates/climon2-platform/src/peer.rs 1
 crates/climon2-platform/src/pty.rs 1
-crates/climon2-platform/src/waiting.rs 21
-crates/climon2-platform/src/waiting/windows.rs 29
 crates/climon2-platform/tests/seam_handover.rs 1
-crates/climon2-platform/tests/waiting.rs 1
 crates/climon2-relay/src/discover.rs 1
 crates/climon2-relay/src/lib.rs 2
 crates/climon2-relay/src/links.rs 2

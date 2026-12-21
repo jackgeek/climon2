@@ -175,7 +175,7 @@ pub(super) fn wait(waker: Option<&Waker>, links: &[&Link], deadline: Option<Inst
     watches.extend(
         links
             .iter()
-            .map(|link| Watch::stream(&link.socket, link.interest())),
+            .map(|link| Watch::new(&link.socket, link.interest())),
     );
     // Rounded up by the wait, so a wait never ends early; no deadline
     // saturates at the longest wait.

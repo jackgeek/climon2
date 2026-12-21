@@ -39,7 +39,8 @@
 //!    `now` and `Moved` (`climon2-client/src/library/clock.rs`); the
 //!    launcher's Windows hand-off's `System` (`handoff/windows.rs`); the
 //!    platform crate's (`handoff.windows.rs`); the Windows pseudoconsole's
-//!    `System` (`climon2-platform/src/pty.windows.rs`); and the relay's
+//!    `System` (`climon2-platform/src/pty.windows.rs`); the Windows wait's
+//!    `System` (`climon2-platform/src/waiting.windows.rs`); and the relay's
 //!    `LinkClock` (`climon2-relay/src/wire.rs`).
 //!
 //! One file of test code is exempt from rules 1 and 3, by name

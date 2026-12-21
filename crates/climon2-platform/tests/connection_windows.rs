@@ -13,7 +13,7 @@ use std::{
     io::{ErrorKind, Read, Write},
     os::windows::io::AsSocket,
     path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const WSAENETDOWN: i32 = 10050;
@@ -54,67 +54,11 @@ fn a_connection_waits_for_real_readiness_until_the_deadline() {
     let (_listener, client, mut peer) = connected(&directory.path().join("daemon.sock"));
     connection::wait(&client, Interest::Write, Duration::from_secs(1)).unwrap();
 
-    let started = Instant::now();
-    let error = connection::wait(&client, Interest::Read, Duration::from_millis(50)).unwrap_err();
+    let error = connection::wait(&client, Interest::Read, Duration::ZERO).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::TimedOut);
-    assert!(started.elapsed() >= Duration::from_millis(50));
 
     peer.write_all(b"x").unwrap();
     connection::wait(&client, Interest::Read, Duration::from_secs(1)).unwrap();
-}
-
-/// As #310 on Unix: one wait reports which sockets are ready, and with
-/// nothing ready it returns once the timeout passes.
-#[test]
-fn one_wait_reports_each_ready_socket_until_the_timeout() {
-    let directory = tempfile::tempdir().unwrap();
-    let (_quiet_listener, quiet, mut quiet_peer) = connected(&directory.path().join("q.sock"));
-    let (_loud_listener, loud, mut loud_peer) = connected(&directory.path().join("l.sock"));
-
-    let started = Instant::now();
-    let mut watches = [Watch::stream(&quiet, Interest::Read)];
-    assert_eq!(
-        waiting::wait(&mut watches, Duration::from_millis(50)).unwrap(),
-        0
-    );
-    assert!(started.elapsed() >= Duration::from_millis(50));
-    assert!(!watches[0].ready());
-
-    loud_peer.write_all(b"x").unwrap();
-    let mut watches = [
-        Watch::stream(&quiet, Interest::Read),
-        Watch::stream(&loud, Interest::Read),
-        Watch::new(quiet.as_socket(), Interest::Write),
-    ];
-    // A wait that ran to its timeout would report none ready.
-    assert_eq!(
-        waiting::wait(&mut watches, Duration::from_secs(300)).unwrap(),
-        2
-    );
-    let ready: Vec<_> = watches.iter().map(Watch::ready).collect();
-    assert_eq!(ready, [false, true, true]);
-    assert!(watches[1].readable());
-    assert!(!watches[2].readable());
-
-    quiet_peer.write_all(b"y").unwrap();
-    let mut watches = [Watch::stream(&quiet, Interest::ReadWrite)];
-    // No deadline to keep: the wait ends only when something is ready.
-    waiting::wait(&mut watches, Duration::MAX).unwrap();
-    assert!(watches[0].readable());
-}
-
-#[test]
-fn a_hung_up_peer_is_ready() {
-    let directory = tempfile::tempdir().unwrap();
-    let (_listener, client, peer) = connected(&directory.path().join("daemon.sock"));
-    drop(peer);
-
-    let mut watches = [Watch::stream(&client, Interest::Read)];
-    assert_eq!(
-        waiting::wait(&mut watches, Duration::from_secs(1)).unwrap(),
-        1
-    );
-    assert!(watches[0].ready());
 }
 
 #[test]
@@ -123,10 +67,7 @@ fn a_listener_is_readable_once_a_connection_is_pending() {
     let path = directory.path().join("daemon.sock");
     let listener = runtime::bind(&path).unwrap();
     let mut watches = [Watch::new(listener.as_socket(), Interest::Read)];
-    assert_eq!(
-        waiting::wait(&mut watches, Duration::from_millis(20)).unwrap(),
-        0
-    );
+    assert_eq!(waiting::wait(&mut watches, Duration::ZERO).unwrap(), 0);
 
     let _client = connection::connect(&path, Duration::from_secs(1)).unwrap();
 

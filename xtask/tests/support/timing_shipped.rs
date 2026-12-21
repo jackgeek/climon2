@@ -11,7 +11,7 @@ use syn::{spanned::Spanned, visit::Visit};
 /// function, or the type whose `impl` blocks wrap the clock. Each is the
 /// real side of a clock a test replaces with one it moves, or the hook
 /// clock a test build moves.
-pub const CLOCKS: [(&str, &str); 18] = [
+pub const CLOCKS: [(&str, &str); 19] = [
     // `climon2_platform::clock::monotonic`, `wall` and `epoch`, the clock
     // seam (ADR 0003) the link code's callers read, and the fixed instant
     // tests count their own clocks from.
@@ -47,6 +47,9 @@ pub const CLOCKS: [(&str, &str); 18] = [
     // The Windows pseudoconsole's `System`, the pause a wait for output
     // passes once nothing reads it, which its unit tests replace (#1658).
     ("crates/climon2-platform/src/pty.windows.rs", "System"),
+    // The Windows wait's `System`, which reads the clock seam and sleeps
+    // a wait with nothing to watch, and which its unit tests replace (#1647).
+    ("crates/climon2-platform/src/waiting.windows.rs", "System"),
     // The relay's `LinkClock`: the time its links run on, which unit tests
     // move or stand still, and where its loops rest between looks (#1701).
     ("crates/climon2-relay/src/wire.rs", "LinkClock"),
