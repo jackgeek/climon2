@@ -61,7 +61,8 @@ matter most:
   and its upgrade restart, and
   `crates/climon2-platform/src/handover/windows.rs`, which hands the relay's
   listener and home lock to the relay of the new version and waits for it
-  ([#551](https://github.com/jackgeek/climon2/issues/551)).
+  ([#551](https://github.com/jackgeek/climon2/issues/551),
+  [#1763](https://github.com/jackgeek/climon2/issues/1763)).
 - **CRAP** is a score combining a function's complexity with how little of it
   tests cover; climon2 requires 5 or less. **Mutation testing** changes the
   code in small ways (each change is a **mutant**) and reruns the tests: a

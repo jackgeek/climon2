@@ -14,8 +14,9 @@ crates/climon2-daemon/src/pty.rs 3
 crates/climon2-daemon/src/session/command.rs 1
 crates/climon2-monitor-tui/src/preferences.rs 5
 crates/climon2-monitor/src/listing/running.rs 3
+crates/climon2-platform/src/handover.handles.windows.rs 1
 crates/climon2-platform/src/handover.rs 9
-crates/climon2-platform/src/handover/windows.rs 29
+crates/climon2-platform/src/handover/windows.rs 23
 crates/climon2-platform/src/lib.rs 2
 crates/climon2-platform/src/peer.rs 1
 crates/climon2-platform/src/pty.rs 1
