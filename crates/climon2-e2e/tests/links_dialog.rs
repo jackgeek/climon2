@@ -15,14 +15,16 @@ use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
     Terminal,
     dialog::{LINKS, boxed},
+    hook_clock::StillClock,
     refusing::Refusing,
 };
 use serde_json::Value;
 use std::fs;
 use support::{
     Package, TIMEOUT, kill_session,
+    library::archive,
     pair::{
-        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_on, framed_monitor_with,
+        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_in, framed_monitor_on,
         host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
         second_host_name,
     },
@@ -68,6 +70,47 @@ fn changed(hub: &Package, index: usize, change: impl FnOnce(&mut Value)) {
     let mut file = links_file(hub, "relays.json").unwrap();
     change(&mut file["relays"][index]);
     fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
+}
+
+/// The hook clocks of a scenario's hub monitor and relay in a test build,
+/// each standing still from before its process starts, so that no wait on
+/// a link's clock runs out however slow the machine is: a refusing relay's
+/// minute, a backoff, or 15 seconds of silence. A relay on a still clock
+/// sends no keepalives, so the two stand still together (#1600). Against a
+/// release archive there are none, and time is real.
+struct StillLinks {
+    hub: Option<StillClock>,
+    relay: Option<StillClock>,
+    _folder: tempfile::TempDir,
+}
+
+impl StillLinks {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let still =
+            |name: &str| (!archive()).then(|| StillClock::stopped(folder.path().join(name)));
+        Self {
+            hub: still("hub-clock"),
+            relay: still("relay-clock"),
+            _folder: folder,
+        }
+    }
+
+    /// What names the hub monitor's links' clock to it.
+    fn monitor(&self) -> Vec<(&str, &str)> {
+        hook("CLIMON2_MONITOR_LINK_CLOCK", self.hub.as_ref())
+    }
+
+    /// What names the relay's clock to it.
+    fn relay(&self) -> Vec<(&str, &str)> {
+        hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref())
+    }
+}
+
+/// The hook variable `name` naming `clock`'s file, if there is a clock.
+fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
+    let file = clock.map(|clock| clock.file().to_str().unwrap());
+    file.map(|file| (name, file)).into_iter().collect()
 }
 
 /// The links dialog's lines on `screen`.
@@ -572,11 +615,14 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
 /// address is edited to one that reaches it, and again when Reconnect is
 /// pressed after it comes back. A starting monitor dials every relay it
 /// was not told to disconnect at once, and a refusing one only once in
-/// the minute after.
+/// the minute after. In a test build the links' clocks stand still
+/// ([`StillLinks`]), so that minute never runs out however long a loaded
+/// machine takes over the scenario (#1746).
 #[test]
 fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let clocks = StillLinks::new();
+    let mut relay = RelayHome::start_with(&clocks.relay());
     let proxy = Proxy::faithful(relay.listen());
     let pin = relay.mint();
     let output = pair_piped(&hub, &proxy.address().to_string(), &format!("{pin}\n"), &[]);
@@ -588,7 +634,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     rename(&hub, &["yak", "held"]);
     let slow = serde_json::json!({"limits": {"retry":
         {"initial_ms": 60000, "cap_ms": 60000, "jitter_percent": 0}}});
-    let mut monitor = framed_monitor_with(&hub, slow);
+    let mut monitor = framed_monitor_in(&hub, slow, &clocks.monitor());
     open(&mut monitor);
     let proxied = proxy.address().to_string();
     row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
