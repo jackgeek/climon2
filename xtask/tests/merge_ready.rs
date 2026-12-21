@@ -104,6 +104,7 @@ fn checked(path: &str) -> Value {
         "Platform-neutral / ubuntu-24.04",
         "Platform-neutral / windows-latest",
         "Windows scope",
+        "Archive scope",
         "Windows dist / windows-2025",
         "Windows test / windows-2025",
         "Windows archive / windows-2025",
@@ -165,6 +166,73 @@ fn a_skipped_windows_gate_is_never_a_pass() {
             assert_eq!(state, "failure", "Linux {linux}, run {run_result}");
         }
     }
+}
+
+const ARCHIVES: [&str; 3] = [
+    "Windows archive / windows-2025",
+    "Final archive / ubuntu-24.04 / bash 5",
+    "Final archive / macos-15 / bash 5",
+];
+
+/// A Checks run whose archive jobs were skipped, with the Archive scope job's
+/// opt-out step ending as `step`, or no such step.
+fn without_archives(step: Option<&str>) -> Value {
+    let mut data = checked("docs/for-humans/guide/commands.md");
+    let jobs = data[jobs_path(2)]["jobs"].as_array_mut().unwrap();
+    for job in jobs.iter_mut() {
+        if ARCHIVES.contains(&job["name"].as_str().unwrap()) {
+            job["conclusion"] = json!("skipped");
+        }
+        if job["name"] == "Archive scope"
+            && let Some(conclusion) = step
+        {
+            job["steps"] = json!([
+                {"name": "Run actions/checkout@v4", "conclusion": "success"},
+                {"name": "Archive scope excludes the archive jobs", "conclusion": conclusion},
+            ]);
+        }
+    }
+    data
+}
+
+/// #1794: the archive jobs run only when a change touches packaging. Their
+/// skip passes only when the Archive scope job said so, never by itself.
+#[test]
+fn skipped_archive_jobs_pass_only_when_the_archive_scope_opted_out() {
+    assert_eq!(
+        publish(without_archives(Some("success")))["state"],
+        "success"
+    );
+    for step in [None, Some("skipped")] {
+        let state = publish(without_archives(step))["state"].clone();
+        assert_eq!(state, "failure", "{step:?}");
+    }
+    // The scope job is required itself: without it nothing opted out.
+    let mut data = without_archives(Some("success"));
+    data[jobs_path(2)]["jobs"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|job| job["name"] != "Archive scope");
+    assert_eq!(publish(data)["state"], "failure");
+}
+
+/// An opt-out names only the archive jobs: the Windows test job is still
+/// required, and an archive job that ran and failed still fails.
+#[test]
+fn an_archive_opt_out_requires_every_other_job() {
+    let mut data = without_archives(Some("success"));
+    data[jobs_path(2)]["jobs"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|job| job["name"] != "Windows test / windows-2025");
+    assert_eq!(publish(data)["state"], "failure");
+    let mut data = checked("docs/for-humans/guide/commands.md");
+    for job in data[jobs_path(2)]["jobs"].as_array_mut().unwrap() {
+        if job["name"] == ARCHIVES[1] {
+            job["conclusion"] = json!("failure");
+        }
+    }
+    assert_eq!(publish(data)["state"], "failure");
 }
 
 #[test]
