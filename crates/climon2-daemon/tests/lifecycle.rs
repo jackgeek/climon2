@@ -150,19 +150,19 @@ impl Session {
             metadata,
             startup_socket,
         } = prepared;
-        let spawning = SystemTime::now();
+        let spawning = give_up::evidence_time();
         let pending = daemon::spawn(command, |command, fd| {
             command_tail(command, fd, &home, mode, missing);
         })
         .unwrap();
         let pid = pending.id();
-        let spawned = SystemTime::now();
+        let spawned = give_up::evidence_time();
         let readiness = pending.wait_ready(&[&metadata, &socket]);
         let wait = ReadinessWait {
             pid,
             spawning,
             spawned,
-            answered: SystemTime::now(),
+            answered: give_up::evidence_time(),
         };
         let pid = if matches!(readiness, Ok(daemon::Readiness::Ready)) {
             pid
@@ -489,20 +489,6 @@ fn receive_hello(stream: &mut impl Read) -> HelloReply {
     HelloReply::from_frame(&read_frame(stream).unwrap()).unwrap()
 }
 
-/// Writes a hello that never finishes and never goes quiet: a 65,536-byte control frame's
-/// prefix and type, then a payload byte every 50 ms until the daemon closes the connection.
-/// The frame lasts most of an hour, so a deadline that restarted on each byte would not
-/// expire before the reader gives up.
-fn trickle(mut stream: UnixStream) -> thread::JoinHandle<()> {
-    thread::spawn(move || {
-        let mut sent = stream.write_all(&[0, 1, 0, 0, 0x01]);
-        while sent.is_ok() {
-            thread::sleep(Duration::from_millis(50));
-            sent = stream.write_all(b" ");
-        }
-    })
-}
-
 /// The release bytes of a 91x37 presentation, then the cursor placed at
 /// `row` and `col`.
 fn release_at(row: u16, col: u16) -> Vec<u8> {
@@ -597,15 +583,15 @@ fn issue133_a_daemon_records_its_origin() {
 }
 
 /// A session started like `c2 exec --detached` would start it. Its fixture
-/// ends itself after two minutes, so a test killed before it ends its session
-/// cannot leave that session running forever.
+/// ends itself once give-up code gives up, as every fixture does, so a test
+/// killed before it ends its session cannot leave that session running
+/// forever.
 fn kept(mode: &str) -> Session {
     Session::configured(mode, |command, _| keep(command))
 }
 
 fn keep(command: &mut Command) {
     *command = replace_option(command, "--lifetime", "kept");
-    command.env("DAEMON_FIXTURE_LIFE", "120");
 }
 
 /// Appends one command for [`follow_script`] and waits for the fixture to
@@ -654,20 +640,25 @@ fn wait_gone(pid: u32) -> bool {
     give_up::poll_for(|| process::start_time(pid).unwrap().is_none().then_some(())).is_some()
 }
 
-fn job_control_session() -> Session {
-    Session::configured("job-control", |command, _| {
-        command
-            .env("BASH_SILENCE_DEPRECATION_WARNING", "1")
-            .env("JOB_FIXTURE", std::env::current_exe().unwrap());
-    })
+/// What the shell of a `job-control` session and its jobs need.
+fn job_control(command: &mut Command) {
+    command
+        .env("BASH_SILENCE_DEPRECATION_WARNING", "1")
+        .env("JOB_FIXTURE", std::env::current_exe().unwrap());
 }
 
-/// [`job_control_session`] on a timers clock that stands still ([`timed`]).
+/// A `job-control` session on a timers clock that stands still ([`timed`]).
 fn timed_job_control_session() -> (Session, StillClock) {
-    timed_with("job-control", |command| {
-        command
-            .env("BASH_SILENCE_DEPRECATION_WARNING", "1")
-            .env("JOB_FIXTURE", std::env::current_exe().unwrap());
+    timed_with("job-control", |command, _| job_control(command))
+}
+
+/// [`timed_job_control_session`] whose status clock stands still too
+/// ([`revision1::stand_status_clock`]): `revision1::advance` then waits
+/// out whole daemon turns at the timers' time the test set.
+fn clocked_job_control_session() -> (Session, StillClock) {
+    timed_with("job-control", |command, home| {
+        job_control(command);
+        revision1::stand_status_clock(command, home);
     })
 }
 
@@ -676,16 +667,16 @@ fn timed_job_control_session() -> (Session, StillClock) {
 /// daemon's timers clock (`CLIMON2_DAEMON_TIMERS_CLOCK`), standing still
 /// from its start; and that clock, which the test moves.
 fn timed(mode: &str) -> (Session, StillClock) {
-    timed_with(mode, |_| {})
+    timed_with(mode, |_, _| {})
 }
 
-fn timed_with(mode: &str, configure: impl FnOnce(&mut Command)) -> (Session, StillClock) {
+fn timed_with(mode: &str, configure: impl FnOnce(&mut Command, &Path)) -> (Session, StillClock) {
     let mut clock = None;
     let session = Session::configured(mode, |command, home| {
         let stopped = StillClock::stopped(home.join("timers"));
         command.env("CLIMON2_DAEMON_TIMERS_CLOCK", stopped.file());
         clock = Some(stopped);
-        configure(command);
+        configure(command, home);
     });
     (session, clock.unwrap())
 }
@@ -1313,8 +1304,7 @@ fn job_fixture(job: &str) -> ! {
     }
     fs::write(format!("job-{job}-pid"), std::process::id().to_string()).unwrap();
     fs::write(format!("job-{job}-ready"), b"").unwrap();
-    thread::sleep(Duration::from_secs(45));
-    std::process::exit(0);
+    lives_on();
 }
 
 static WINCHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1374,7 +1364,10 @@ fn follow_script() -> ! {
     io::stdout().flush().unwrap();
     let mut done = 0;
     loop {
-        let script = fs::read_to_string("script").unwrap_or_default();
+        let script = give_up::wait_for("the test's next script command", || {
+            let script = fs::read_to_string("script").unwrap_or_default();
+            (script.lines().count() > done).then_some(script)
+        });
         let commands: Vec<&str> = script.lines().collect();
         for command in &commands[done..] {
             let words: Vec<&str> = command.split(' ').collect();
@@ -1448,7 +1441,6 @@ fn follow_script() -> ! {
             writeln!(acks, "{command}").unwrap();
         }
         done = commands.len();
-        thread::sleep(Duration::from_millis(2));
     }
 }
 
@@ -1567,12 +1559,9 @@ fn write_pid(name: &str) {
 #[ignore = "owned generic terminal fixture subprocess"]
 fn fixture_child() {
     let mode = std::env::var("DAEMON_FIXTURE_MODE").unwrap();
-    if let Ok(life) = std::env::var("DAEMON_FIXTURE_LIFE") {
-        // The default SIGALRM action ends the fixture after `life` seconds.
-        unsafe {
-            libc::alarm(life.parse().unwrap());
-        }
-    }
+    // A test that dies before it ends its session leaves no fixture running
+    // for ever: each ends itself once give-up code gives up.
+    let _life = give_up::watch(|| std::process::exit(0));
     if let Some(job) = mode.strip_prefix("job-") {
         job_fixture(job);
     }
@@ -1589,8 +1578,7 @@ fn fixture_child() {
                 }
             }
         }
-        thread::sleep(Duration::from_secs(45));
-        std::process::exit(0);
+        lives_on();
     }
     write_pid("fixture-pid");
     let size = terminal_size();
@@ -1623,25 +1611,26 @@ fn fixture_child() {
     if mode == "paste" {
         print!("\x1b[?2004hfixture-ready");
         io::stdout().flush().unwrap();
-        thread::sleep(Duration::from_secs(45));
+        lives_on();
     }
     if mode == "sync" {
-        // A begin every 20 ms for the fixture's 45-second life, and never an end.
-        for frame in 0..2250 {
+        // A begin at give-up code's sampling pace for the fixture's life,
+        // and never an end.
+        let mut frame = 0;
+        give_up::sample_for_ever(|| {
             print!("\x1b[?2026hframe-{frame}\r");
             io::stdout().flush().unwrap();
             if frame == 0 {
                 fs::write("sync-ready", b"").unwrap();
             }
-            thread::sleep(Duration::from_millis(20));
-        }
-        thread::sleep(Duration::from_secs(45));
+            frame += 1;
+        });
     }
     if mode == "partial" {
         print!("\x1b[");
         io::stdout().flush().unwrap();
         fs::write("partial-ready", b"").unwrap();
-        thread::sleep(Duration::from_secs(45));
+        lives_on();
     }
     if mode == "history" {
         let mut out = io::stdout().lock();
@@ -1650,7 +1639,7 @@ fn fixture_child() {
         }
         out.flush().unwrap();
         fs::write("history-ready", b"").unwrap();
-        thread::sleep(Duration::from_secs(45));
+        lives_on();
     }
     if mode == "winch" {
         count_winches(&size);
@@ -1770,7 +1759,15 @@ fn fixture_child() {
         }
         std::process::exit(17);
     }
-    thread::sleep(Duration::from_secs(45));
+    lives_on();
+}
+
+/// Keeps the fixture running until its session ends it, or its life does
+/// ([`fixture_child`]).
+fn lives_on() -> ! {
+    loop {
+        thread::park();
+    }
 }
 
 /// #158: a failed wait's timestamps read as daemon.log's, so the two line up.

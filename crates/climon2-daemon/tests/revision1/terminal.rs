@@ -397,7 +397,7 @@ fn identical_rows_evict_and_cleared_history_has_no_stale_notice() {
 
 /// COM-05 (Contract: a grant is never held by synchronized updates).
 /// Section 6.2 sync latch over revision 1: an application that begins a
-/// synchronized update every 20 ms and never ends one does not hold a
+/// synchronized update every 25 ms and never ends one does not hold a
 /// grant: the interactive Open is granted and its restoration completes
 /// through the latch, so it confirms Ready. Its loss then ends the session.
 #[test]
