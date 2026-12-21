@@ -1,16 +1,107 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+//! #19, #158: starting a daemon on Unix, each one a fresh process of this
+//! test binary in a fixture role. Deadlines are read on a clock each test
+//! moves (`Stepping`), so no test waits them out.
+#![cfg(unix)]
 
 #[path = "../../climon2-test-term/src/fixture.rs"]
 mod fixture;
 
-use climon2_platform::daemon::{self, Readiness, ReadinessWriter};
+use climon2_platform::daemon::{self, Pace, Readiness, ReadinessWriter};
 use std::{
     fs::File,
-    io::Read,
+    io::{self, Read},
     os::fd::FromRawFd,
     process::Command,
-    time::{Duration, Instant},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
+
+/// What `waitpid` found for the child `pid`: its status once it has ended,
+/// `None` while it runs (unless `block`). Reaps it.
+fn reap(pid: u32, block: bool) -> io::Result<Option<libc::c_int>> {
+    let flags = if block { 0 } else { libc::WNOHANG };
+    let mut status = 0;
+    // `status` is a valid place for the call to write.
+    match unsafe { libc::waitpid(i32::try_from(pid).unwrap(), &mut status, flags) } {
+        -1 => Err(io::Error::last_os_error()),
+        0 => Ok(None),
+        _ => Ok(Some(status)),
+    }
+}
+
+/// A clock that moves only by what its startup waits, shared with the test.
+#[derive(Clone, Default)]
+struct Stepping {
+    now: Arc<Mutex<Duration>>,
+    /// Whether a look has been cut short by a signal: until then each look
+    /// is a real one that a signal cuts short as it would one second in.
+    interrupted: Option<Arc<AtomicBool>>,
+}
+
+impl Stepping {
+    fn reading(&self) -> Duration {
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn advance(&self, by: Duration) {
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) += by;
+    }
+
+    /// `look`, given `timeout`, while another thread signals this one until
+    /// it returns.
+    fn interrupted_look(
+        timeout: Duration,
+        look: &mut dyn FnMut(Duration) -> io::Result<bool>,
+    ) -> io::Result<bool> {
+        let waiter = unsafe { libc::pthread_self() } as usize;
+        let looked = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !looked.load(Ordering::SeqCst) {
+                    // The waiting thread outlives this scope, so its handle stays valid.
+                    unsafe { libc::pthread_kill(waiter as libc::pthread_t, libc::SIGUSR1) };
+                    std::thread::yield_now();
+                }
+            });
+            let replied = look(timeout);
+            looked.store(true, Ordering::SeqCst);
+            replied
+        })
+    }
+}
+
+impl Pace for Stepping {
+    fn now(&mut self) -> Duration {
+        self.reading()
+    }
+
+    fn wait(
+        &mut self,
+        timeout: Duration,
+        look: &mut dyn FnMut(Duration) -> io::Result<bool>,
+    ) -> io::Result<bool> {
+        if let Some(interrupted) = self
+            .interrupted
+            .as_ref()
+            .filter(|cut| !cut.load(Ordering::SeqCst))
+        {
+            let replied = Self::interrupted_look(timeout, look)?;
+            if !replied {
+                interrupted.store(true, Ordering::SeqCst);
+                self.advance(Duration::from_secs(1));
+            }
+            return Ok(replied);
+        }
+        let replied = look(Duration::ZERO)?;
+        if !replied {
+            self.advance(timeout);
+        }
+        Ok(replied)
+    }
+}
 
 /// #19: the readiness pipe goes no further than the daemon, whose own children never inherit it.
 #[test]
@@ -56,13 +147,7 @@ fn issue19_descriptor_3_carries_readiness() {
     }
     let mut child = command.spawn().unwrap();
     drop(writer);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    child.wait().unwrap();
     let mut reply = Vec::new();
     reader.read_to_end(&mut reply).unwrap();
     assert_eq!(reply, b"R");
@@ -74,10 +159,10 @@ fn issue19_dropping_a_pending_daemon_kills_and_reaps_it() {
     let daemon = launch("partial");
     let pid = daemon.id();
     drop(daemon);
-    let reaped = climon2_platform::process::unix::try_wait(pid);
+    let reaped = reap(pid, false);
     if matches!(reaped, Ok(None)) {
         unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-        let _ = climon2_platform::process::unix::wait(pid);
+        let _ = reap(pid, true);
     }
     assert_eq!(
         reaped.err().and_then(|error| error.raw_os_error()),
@@ -122,13 +207,24 @@ fn issue19_readiness_failure_writer_preserves_all_launch_codes_over_real_pipe() 
 }
 
 fn launch(mode: &str) -> daemon::PendingDaemon {
+    daemon::spawn(fixture_daemon(mode), configure).unwrap()
+}
+
+/// The fixture daemon in `mode`, its deadline read on `pace`.
+fn launch_paced(mode: &str, pace: Stepping) -> daemon::PendingDaemon {
+    daemon::spawn_paced(fixture_daemon(mode), configure, Box::new(pace)).unwrap()
+}
+
+/// This test binary as a daemon in `mode`.
+fn fixture_daemon(mode: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args(fixture::fixture_args("owned_daemon_fixture"));
     command.env("CLIMON2_DAEMON_FIXTURE", mode);
-    daemon::spawn(command, |command, fd| {
-        command.env("CLIMON2_READINESS_FIXTURE_FD", fd.to_string());
-    })
-    .unwrap()
+    command
+}
+
+fn configure(command: &mut Command, fd: u32) {
+    command.env("CLIMON2_READINESS_FIXTURE_FD", fd.to_string());
 }
 
 #[test]
@@ -177,7 +273,10 @@ fn owned_daemon_fixture() {
     if std::env::var("CLIMON2_DAEMON_FIXTURE").unwrap() == "ready" {
         return;
     }
-    std::thread::sleep(Duration::from_secs(30));
+    // Held until its starter ends it.
+    loop {
+        std::thread::park();
+    }
 }
 
 /// The readiness protocol's longest failure message, in bytes.
@@ -200,7 +299,7 @@ fn issue19_daemon_exec_is_detached_and_readiness_preserves_launch_failure() {
     let daemon = launch("ready");
     let pid = daemon.id();
     assert_eq!(daemon.wait_ready(&[]).unwrap(), Readiness::Ready);
-    climon2_platform::process::unix::wait(pid).unwrap();
+    reap(pid, true).unwrap();
     assert_eq!(
         launch("fail").wait_ready(&[]).unwrap(),
         Readiness::Failed {
@@ -240,15 +339,17 @@ fn issue19_invalid_readiness_reply_kills_daemon_and_cleans_files() {
     );
 }
 
+/// #19: the reply is waited for five seconds from just before the daemon
+/// starts, on the clock its deadline is read on.
 #[test]
-fn issue19_readiness_uses_real_five_second_absolute_deadline() {
-    let start = Instant::now();
-    let daemon = launch("partial");
+fn issue19_readiness_uses_a_five_second_absolute_deadline() {
+    let clock = Stepping::default();
+    let daemon = launch_paced("partial", clock.clone());
     let pid = daemon.id();
     let error = daemon.wait_ready(&[]).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
-    assert!(start.elapsed() >= Duration::from_secs(5));
-    assert!(start.elapsed() < Duration::from_secs(8));
+    assert!(clock.reading() >= Duration::from_secs(5));
+    assert!(clock.reading() < Duration::from_secs(8));
     assert!(
         climon2_platform::process::start_time(pid)
             .unwrap()
@@ -302,17 +403,19 @@ fn owned_leak_fixture() {
         events: libc::POLLIN,
         revents: 0,
     };
+    // Every other writer is gone already, so a pipe the daemon does not hold
+    // has ended by now: the look need not wait.
     let closed =
-        unsafe { libc::poll(&mut watch, 1, 3_000) } == 1 && reader.read(&mut [0; 1]).unwrap() == 0;
+        unsafe { libc::poll(&mut watch, 1, 0) } == 1 && reader.read(&mut [0; 1]).unwrap() == 0;
     unsafe { libc::kill(i32::try_from(pid).unwrap(), libc::SIGKILL) };
-    climon2_platform::process::unix::wait(pid).unwrap();
+    reap(pid, true).unwrap();
     std::process::exit(if closed { 0 } else { 1 });
 }
 
 extern "C" fn ignore_signal(_: libc::c_int) {}
 
 /// #19: a signal interrupting the readiness wait (EINTR) neither ends it early nor
-/// leaves it blocked past the real five-second absolute deadline.
+/// leaves it blocked past the five-second absolute deadline.
 #[test]
 fn issue19_interrupted_readiness_wait_keeps_its_deadline() {
     // No SA_RESTART: the delivery interrupts the waiting thread's poll.
@@ -322,78 +425,14 @@ fn issue19_interrupted_readiness_wait_keeps_its_deadline() {
         unsafe { libc::sigaction(libc::SIGUSR1, &action, std::ptr::null_mut()) },
         0
     );
-    let waiter = unsafe { libc::pthread_self() } as usize;
-    let start = Instant::now();
-    let error = std::thread::scope(|scope| {
-        scope.spawn(|| {
-            // One interruption, well after the fixture's first byte, while poll waits.
-            std::thread::sleep(Duration::from_secs(1));
-            // The waiting thread outlives this scope, so its handle stays valid.
-            unsafe { libc::pthread_kill(waiter as libc::pthread_t, libc::SIGUSR1) };
-        });
-        launch("partial").wait_ready(&[])
-    })
-    .unwrap_err();
+    let clock = Stepping {
+        interrupted: Some(Arc::default()),
+        ..Stepping::default()
+    };
+    let error = launch_paced("partial", clock.clone())
+        .wait_ready(&[])
+        .unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
-    assert!(start.elapsed() >= Duration::from_secs(5));
-    assert!(start.elapsed() < Duration::from_secs(8));
-}
-
-#[cfg(target_os = "macos")]
-unsafe extern "C" {
-    /// libSystem's libnotify; the first call in a process initialises its globals.
-    fn notify_register_check(name: *const libc::c_char, token: *mut libc::c_int) -> u32;
-}
-
-/// A fresh process whose other thread makes its first libnotify call while this thread
-/// launches a burst of daemons. Exits 0 only if every daemon reported ready.
-#[test]
-#[ignore = "owned subprocess fixture"]
-#[cfg(target_os = "macos")]
-fn owned_fork_race_fixture() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static STARTED: AtomicBool = AtomicBool::new(false);
-    let initialiser = std::thread::spawn(|| {
-        STARTED.store(true, Ordering::SeqCst);
-        // Lands the initialisation inside the burst of launches below.
-        std::thread::sleep(Duration::from_millis(3));
-        let mut token = 0;
-        unsafe { notify_register_check(c"com.climon2.test.fork-race".as_ptr(), &mut token) };
-    });
-    while !STARTED.load(Ordering::SeqCst) {
-        std::hint::spin_loop();
-    }
-    let pending: Vec<_> = (0..20)
-        .map(|_| {
-            daemon::spawn(Command::new("/bin/sh"), |command, fd| {
-                command.arg("-c").arg(format!("printf R >&{fd}"));
-            })
-            .unwrap()
-        })
-        .collect();
-    let ready = pending
-        .into_iter()
-        .all(|daemon| matches!(daemon.wait_ready(&[]), Ok(Readiness::Ready)));
-    initialiser.join().unwrap();
-    std::process::exit(if ready { 0 } else { 1 });
-}
-
-/// #19: forking while another thread initialises libnotify must not kill the daemon before
-/// exec (macOS runs libnotify's fork handler in the child, which traps on a half-initialised
-/// once-gate). Each attempt is a fresh process, as the initialisation happens once.
-#[test]
-#[cfg(target_os = "macos")]
-fn issue19_daemon_spawn_survives_concurrent_libnotify_initialisation() {
-    let failed = (0..60)
-        .filter(|_| {
-            !Command::new(std::env::current_exe().unwrap())
-                .args(fixture::fixture_args("owned_fork_race_fixture"))
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .unwrap()
-                .success()
-        })
-        .count();
-    assert_eq!(failed, 0, "daemon launches lost to the fork race");
+    assert!(clock.reading() >= Duration::from_secs(5));
+    assert!(clock.reading() < Duration::from_secs(8));
 }

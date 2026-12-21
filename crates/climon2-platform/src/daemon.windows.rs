@@ -8,18 +8,17 @@
 //! the daemon, whose handle value the daemon is given as an argument.
 //! Breakaway leaves only the innermost job, so a daemon still in a job
 //! afterwards is ended and refused: it would die with its host.
-use super::{Readiness, ReadinessWriter, startup_timeout};
+use super::{Deadline, Readiness};
 use crate::pty::{Attributes, check, command_line, started, wide};
 use std::{
     ffi::OsStr,
     fs::File,
-    io::{self, PipeReader, Read},
+    io::{self, Read},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     path::Path,
     process::Command,
     ptr,
-    sync::mpsc,
-    time::Instant,
+    sync::mpsc::{self, RecvTimeoutError},
 };
 use windows_sys::Win32::{
     Foundation::{FALSE, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, TRUE},
@@ -38,35 +37,34 @@ use windows_sys::Win32::{
 /// The exit status a daemon ended before it was ready gets.
 const ABORTED: u32 = 125;
 
-impl ReadinessWriter {
-    /// # Safety
-    /// `handle` must be the inherited readiness pipe, owned exclusively by
-    /// the caller and not represented by another Rust I/O owner.
-    pub unsafe fn from_inherited(handle: u32) -> io::Result<Self> {
-        let handle = handle as usize as HANDLE;
-        // Nothing the daemon starts inherits the pipe; failing here also
-        // refuses a value that names no open handle. Spelled `0u32`: the
-        // command starts with inheritance off, so leaving the flag set would
-        // be an equivalent mutant.
-        check(unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0u32) })?;
-        // As the caller guarantees.
-        Ok(Self(File::from(unsafe {
-            OwnedHandle::from_raw_handle(handle)
-        })))
-    }
+/// # Safety
+/// `handle` must be the inherited readiness pipe, owned exclusively by the
+/// caller and not represented by another Rust I/O owner.
+pub(super) unsafe fn inherited(handle: u32) -> io::Result<File> {
+    let handle = handle as usize as HANDLE;
+    // Nothing the daemon starts inherits the pipe; failing here also
+    // refuses a value that names no open handle. Spelled `0u32`: the
+    // command starts with inheritance off, so leaving the flag set would
+    // be an equivalent mutant.
+    check(unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0u32) })?;
+    // As the caller guarantees.
+    Ok(File::from(unsafe { OwnedHandle::from_raw_handle(handle) }))
 }
 
 /// Starts `command`'s program with its arguments and exactly the variables
 /// set on it, which callers clear first, as `exec` does. `configure` adds the
 /// readiness handle's argument, never to the eventual command's environment.
-pub fn spawn(
+/// `started` is told just before the daemon is created.
+pub(super) fn spawn(
     mut command: Command,
     configure: impl FnOnce(&mut Command, u32),
+    started: impl FnOnce(&Command),
 ) -> io::Result<PendingDaemon> {
-    let (reader, writer) = readiness_pipe()?;
+    let (reader, writer) = super::pipe()?;
+    let writer = inheritable(writer)?;
     configure(&mut command, writer.as_raw_handle() as usize as u32);
     let in_job = in_job(current())?;
-    let deadline = Instant::now() + startup_timeout(&command);
+    started(&command);
     let created = create(&command, writer.as_raw_handle(), in_job);
     drop(writer);
     let (process, thread, pid) = created.map_err(|error| refused(error, in_job))?;
@@ -74,16 +72,23 @@ pub fn spawn(
         pid,
         process: Some(process),
         reader: Some(reader),
-        deadline,
     };
     daemon.resume(&thread).map(|()| daemon)
 }
 
-/// The readiness pipe, whose write end alone is inheritable.
-fn readiness_pipe() -> io::Result<(PipeReader, OwnedHandle)> {
+/// A pipe; neither end is inheritable.
+pub(super) fn pipe() -> io::Result<(File, File)> {
     let (reader, writer) = io::pipe()?;
-    let writer = OwnedHandle::from(writer);
-    // The write end is open; only the handle list passes it on.
+    Ok((
+        File::from(OwnedHandle::from(reader)),
+        File::from(OwnedHandle::from(writer)),
+    ))
+}
+
+/// The readiness pipe's write end, made inheritable: only the handle list
+/// passes it on.
+fn inheritable(writer: File) -> io::Result<File> {
+    // The write end is open.
     check(unsafe {
         SetHandleInformation(
             writer.as_raw_handle(),
@@ -91,7 +96,7 @@ fn readiness_pipe() -> io::Result<(PipeReader, OwnedHandle)> {
             HANDLE_FLAG_INHERIT,
         )
     })?;
-    Ok((reader, writer))
+    Ok(writer)
 }
 
 fn current() -> RawHandle {
@@ -183,16 +188,15 @@ fn environment(command: &Command) -> Vec<u16> {
     block
 }
 
-pub struct PendingDaemon {
+pub(super) struct PendingDaemon {
     pid: u32,
     /// Present until the daemon is ready or aborted; dropping ends it.
     process: Option<OwnedHandle>,
-    reader: Option<PipeReader>,
-    deadline: Instant,
+    reader: Option<File>,
 }
 
 impl PendingDaemon {
-    pub fn id(&self) -> u32 {
+    pub(super) fn id(&self) -> u32 {
         self.pid
     }
 
@@ -211,40 +215,35 @@ impl PendingDaemon {
         Ok(())
     }
 
-    /// Supply metadata then socket as cleanup paths. Success leaves the
-    /// daemon running; every failure ends it before deleting files.
-    pub fn wait_ready(mut self, cleanup: &[&Path]) -> io::Result<Readiness> {
-        let result = self.readiness();
-        if matches!(result, Ok(Readiness::Ready)) {
-            // A ready daemon runs on: dropping its handle does not end it.
-            self.process.take();
-            return result;
-        }
-        self.abort();
-        for path in cleanup {
-            let _ = std::fs::remove_file(path);
-        }
-        result
-    }
-
     /// The reply, read on a thread of its own, which ends with the pipe
     /// when the daemon is ended at the deadline.
-    fn readiness(&mut self) -> io::Result<Readiness> {
+    pub(super) fn readiness(&mut self, deadline: &mut Deadline<'_>) -> io::Result<Readiness> {
         let mut reader = self.reader.take().expect("an unread readiness pipe");
         let (reply, replied) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = reply.send(super::decode(&mut |bytes| reader.read_exact(bytes)));
         });
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
-        replied.recv_timeout(remaining).unwrap_or_else(|_| {
-            Err(io::Error::new(
+        let mut result = None;
+        deadline.wait(&mut |timeout| match replied.recv_timeout(timeout) {
+            Ok(readiness) => {
+                result = Some(readiness);
+                Ok(true)
+            }
+            Err(RecvTimeoutError::Timeout) => Ok(false),
+            Err(RecvTimeoutError::Disconnected) => Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "daemon readiness timed out",
-            ))
-        })
+            )),
+        })?;
+        result.expect("a reply once the wait ends")
     }
 
-    fn abort(&mut self) {
+    /// A ready daemon runs on: dropping its handle does not end it.
+    pub(super) fn release(&mut self) {
+        self.process.take();
+    }
+
+    pub(super) fn abort(&mut self) {
         if let Some(process) = self.process.take() {
             end(&process);
         }
@@ -263,7 +262,7 @@ fn end(process: &OwnedHandle) {
 
 /// Ends the ready daemon `pid` that this process started, when the session
 /// must not outlive it; a daemon already gone is left alone.
-pub fn stop(pid: u32) {
+pub(super) fn stop(pid: u32) {
     // Opening by PID has no preconditions.
     let process = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, FALSE, pid) };
     if !process.is_null() {

@@ -205,6 +205,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "handover_windows",
         "--test",
         "library_windows",
+        "--test",
+        "daemon_windows",
     ],
     // Builds the daemon binary, which the CLI's exec tests start.
     &["-p", "climon2-daemon", "--test", "windows"],
@@ -3654,10 +3656,6 @@ No selected line holds a mutation site; nothing to mutate.
             ("crates/climon2-cli/src/windows.rs", cfg!(windows)),
             (
                 "crates/climon2-platform/src/waiting/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/daemon/windows.rs",
                 cfg!(windows),
             ),
             ("crates/climon2-daemon/src/pty/windows.rs", cfg!(windows)),

@@ -659,8 +659,8 @@ remain in those crates' READMEs and test doc comments. In particular:
   in platform `tests/private_unix.rs`.
 - Empty readiness pipe and absolute deadlines:
   `issue19_empty_readiness_kills_daemon_and_cleans_metadata_before_socket` and
-  `issue19_readiness_uses_real_five_second_absolute_deadline` in platform
-  `tests/daemon.rs`. There is no public packaged empty-readiness hook.
+  `issue19_readiness_uses_a_five_second_absolute_deadline` in platform
+  `tests/daemon_unix.rs`. There is no public packaged empty-readiness hook.
 - Actual stalled-producer/lossless 8 MiB backpressure:
   `saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes` in
   daemon `tests/revision1/terminal.rs`, and

@@ -41,8 +41,7 @@ matter most:
   `linux.rs` and `macos.rs` files, and twenty-three `windows.rs` files:
   `crates/climon2-platform/src/waiting/windows.rs`, waiting
   ([#316](https://github.com/jackgeek/climon2/issues/316));
-  `crates/climon2-platform/src/daemon/windows.rs`, which starts the session
-  daemon; `crates/climon2-platform/src/pty.windows.rs`, which hosts the
+  `crates/climon2-platform/src/pty.windows.rs`, which hosts the
   session's command in the bundled ConPTY and its session job;
   `crates/climon2-platform/src/peer.windows.rs`, the daemon's
   connections; and

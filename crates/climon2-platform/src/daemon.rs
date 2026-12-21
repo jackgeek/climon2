@@ -1,23 +1,19 @@
 //! Detached daemon startup with a bounded inherited readiness pipe: on Unix
-//! by exec, on Windows by one `CreateProcessW` (#317,
-//! docs/for-humans/windows/lifecycle.md, "Starting the daemon"). The readiness reply is
-//! the same bytes on both.
+//! by exec (`daemon.unix.rs`, with each kernel's way of closing the
+//! starter's descriptors in `daemon.linux.rs` and `daemon.macos.rs`), on
+//! Windows by one `CreateProcessW` (`daemon.windows.rs`; #317,
+//! docs/for-humans/windows/lifecycle.md, "Starting the daemon"). The
+//! readiness reply is the same bytes on both, and so is the deadline it is
+//! waited for: five seconds from just before the daemon is created, on the
+//! system's monotonic clock.
 use climon2_core::protocol::STARTUP_TIMEOUT;
 use std::{
     fs::File,
     io::{self, Write},
+    path::Path,
     process::Command,
     time::Duration,
 };
-
-pub use native::*;
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use unix as native;
-
-#[cfg(windows)]
-#[path = "daemon/windows.rs"]
-mod native;
 
 const MAX_MESSAGE: usize = 4096;
 
@@ -93,13 +89,189 @@ pub enum Readiness {
     Failed { code: u32, message: String },
 }
 
+/// The daemon's end of its readiness pipe.
 pub struct ReadinessWriter(File);
 
 impl ReadinessWriter {
+    /// Adopts the readiness pipe the daemon inherited, whose number its
+    /// starter gave it (the `configure` argument of [`spawn`]). On Unix the
+    /// number is a file descriptor, at least 3, which this marks
+    /// close-on-exec; on Windows it is a handle value, which this makes
+    /// uninheritable. Either way nothing the daemon starts inherits the
+    /// pipe, and a number that names no open descriptor or handle is
+    /// refused.
+    ///
+    /// # Safety
+    /// `number` must name the inherited readiness pipe, owned exclusively by
+    /// the caller and not represented by another Rust I/O owner.
+    pub unsafe fn from_inherited(number: u32) -> io::Result<Self> {
+        // As the caller guarantees.
+        unsafe { os::inherited(number) }.map(Self)
+    }
+
     pub fn send(&mut self, readiness: &Readiness) -> io::Result<()> {
         let bytes = encode(readiness)?;
         self.0.write_all(&bytes)
     }
+}
+
+/// What a startup's deadline is read on and how it waits for the reply:
+/// the system's monotonic clock and a real wait, unless a test gives its
+/// own (`spawn_paced`, with `test-hooks`).
+pub trait Pace: Send {
+    /// The time now. It never goes back.
+    fn now(&mut self) -> Duration;
+
+    /// Waits up to `timeout` for the reply through `look`, which waits that
+    /// long and tells whether the reply came; what `look` tells.
+    fn wait(
+        &mut self,
+        timeout: Duration,
+        look: &mut dyn FnMut(Duration) -> io::Result<bool>,
+    ) -> io::Result<bool>;
+}
+
+/// The pace of every startup outside tests.
+struct Monotonic;
+
+impl Pace for Monotonic {
+    fn now(&mut self) -> Duration {
+        crate::clock::monotonic()
+    }
+
+    fn wait(
+        &mut self,
+        timeout: Duration,
+        look: &mut dyn FnMut(Duration) -> io::Result<bool>,
+    ) -> io::Result<bool> {
+        look(timeout)
+    }
+}
+
+/// When a startup stops waiting for its reply, and its pace.
+struct Deadline<'a> {
+    at: Duration,
+    pace: &'a mut dyn Pace,
+}
+
+impl Deadline<'_> {
+    /// Waits through `look` until it tells that the reply came, or fails as
+    /// timed out. The wait asks for the time left, and the last look is one
+    /// that waits for nothing: a reply already waiting is taken even once
+    /// the deadline has passed, as when spawn itself returned late (#158).
+    /// A look cut short (`look` tells of no reply with time left, as when
+    /// a signal interrupts it) is made again for the time then left.
+    fn wait(&mut self, look: &mut dyn FnMut(Duration) -> io::Result<bool>) -> io::Result<()> {
+        loop {
+            let remaining = self.at.saturating_sub(self.pace.now());
+            if self.pace.wait(remaining, look)? {
+                return Ok(());
+            }
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "daemon readiness timed out",
+                ));
+            }
+        }
+    }
+}
+
+/// Starts the daemon `command` names, detached from this process: in a
+/// session of its own on Unix, outside every job on Windows. It runs with
+/// null standard input and output; its standard error is as `command` sets
+/// it. `configure` is given the number of the readiness pipe's write end
+/// (see [`ReadinessWriter::from_inherited`]) to pass on as an argument,
+/// never in the environment of the command the daemon starts in turn.
+///
+/// On Windows the daemon gets exactly the variables set on `command`, which
+/// callers clear first, and starts in its program's folder. A starter in a
+/// job that refuses to let it leave, or a daemon still in a job once it has
+/// left the innermost one, is an error saying that it "cannot leave the
+/// job", and the daemon is ended before it runs.
+pub fn spawn(
+    command: Command,
+    configure: impl FnOnce(&mut Command, u32),
+) -> io::Result<PendingDaemon> {
+    spawn_on(command, configure, Box::new(Monotonic))
+}
+
+/// Test hook: [`spawn`], with its deadline read on `pace`, which also waits
+/// for the reply.
+#[cfg(feature = "test-hooks")]
+pub fn spawn_paced(
+    command: Command,
+    configure: impl FnOnce(&mut Command, u32),
+    pace: Box<dyn Pace>,
+) -> io::Result<PendingDaemon> {
+    spawn_on(command, configure, pace)
+}
+
+/// The deadline is read just before the daemon is created.
+fn spawn_on(
+    command: Command,
+    configure: impl FnOnce(&mut Command, u32),
+    mut pace: Box<dyn Pace>,
+) -> io::Result<PendingDaemon> {
+    let mut deadline = Duration::ZERO;
+    let daemon = os::spawn(command, configure, |command| {
+        deadline = pace.now() + startup_timeout(command);
+    })?;
+    Ok(PendingDaemon {
+        daemon,
+        deadline,
+        pace,
+    })
+}
+
+/// A daemon started and not yet ready. Dropping it ends the daemon (on
+/// Unix kills and reaps it).
+pub struct PendingDaemon {
+    daemon: os::PendingDaemon,
+    deadline: Duration,
+    pace: Box<dyn Pace>,
+}
+
+impl PendingDaemon {
+    pub fn id(&self) -> u32 {
+        self.daemon.id()
+    }
+
+    /// Supply metadata then socket as cleanup paths. Success leaves the
+    /// daemon running; every failure ends it (on Unix kills and reaps it)
+    /// before deleting the files, in order.
+    pub fn wait_ready(mut self, cleanup: &[&Path]) -> io::Result<Readiness> {
+        let mut deadline = Deadline {
+            at: self.deadline,
+            pace: &mut *self.pace,
+        };
+        let result = self.daemon.readiness(&mut deadline);
+        if matches!(result, Ok(Readiness::Ready)) {
+            self.daemon.release();
+            return result;
+        }
+        self.daemon.abort();
+        for path in cleanup {
+            let _ = std::fs::remove_file(path);
+        }
+        result
+    }
+}
+
+/// Ends the ready daemon `pid` that this process started, when its session
+/// must not outlive it, and waits until it has ended; a daemon already gone
+/// is left alone. On Unix its process group is asked to terminate, given
+/// six seconds, then killed, and the daemon is reaped. On Windows it is
+/// ended at once, and its session job closes with it, which ends the
+/// command.
+pub fn stop(pid: u32) {
+    os::stop(pid);
+}
+
+/// A pipe, reader first, neither of whose ends a program this process
+/// starts inherits.
+pub(crate) fn pipe() -> io::Result<(File, File)> {
+    os::pipe()
 }
 
 fn encode(readiness: &Readiness) -> io::Result<Vec<u8>> {
@@ -164,12 +336,233 @@ fn decode_message(
     Ok(Readiness::Failed { code, message })
 }
 
-#[cfg(all(test, feature = "test-hooks"))]
+#[cfg(target_os = "linux")]
+#[path = "daemon.linux.rs"]
+mod linux;
+#[cfg(unix)]
+#[path = "daemon.unix.rs"]
+mod unix;
+#[cfg(target_os = "linux")]
+use linux as os;
+#[cfg(target_os = "macos")]
+#[path = "daemon.macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as os;
+#[cfg(windows)]
+#[path = "daemon.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    /// A pace whose clock moves only by what it waits: each wait looks once
+    /// without waiting, then, with no reply, has waited all it was asked,
+    /// but for the first `cut_short` waits, which end at once.
+    #[derive(Default)]
+    struct Stepping {
+        now: Duration,
+        asked: Vec<Duration>,
+        cut_short: usize,
+    }
+
+    impl Pace for Stepping {
+        fn now(&mut self) -> Duration {
+            self.now
+        }
+
+        fn wait(
+            &mut self,
+            timeout: Duration,
+            look: &mut dyn FnMut(Duration) -> io::Result<bool>,
+        ) -> io::Result<bool> {
+            self.asked.push(timeout);
+            let replied = look(Duration::ZERO)?;
+            if replied || self.cut_short > 0 {
+                self.cut_short = self.cut_short.saturating_sub(1);
+                return Ok(replied);
+            }
+            self.now += timeout;
+            Ok(false)
+        }
+    }
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// With no reply the wait asks for the time left, then looks once more
+    /// without waiting, and times out at the deadline, not before.
+    #[test]
+    fn with_no_reply_the_wait_ends_at_the_deadline() {
+        let mut pace = Stepping {
+            now: SECOND,
+            ..Stepping::default()
+        };
+        let mut deadline = Deadline {
+            at: SECOND * 6,
+            pace: &mut pace,
+        };
+        let error = deadline.wait(&mut |_| Ok(false)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(error.to_string(), "daemon readiness timed out");
+        assert_eq!(pace.asked, [SECOND * 5, Duration::ZERO]);
+        assert_eq!(pace.now, SECOND * 6);
+    }
+
+    /// #158: a reply already waiting when the deadline has passed is taken.
+    #[test]
+    fn a_reply_waiting_past_the_deadline_is_taken() {
+        let mut pace = Stepping {
+            now: SECOND * 9,
+            ..Stepping::default()
+        };
+        let mut deadline = Deadline {
+            at: SECOND,
+            pace: &mut pace,
+        };
+        deadline.wait(&mut |_| Ok(true)).unwrap();
+        assert_eq!(pace.asked, [Duration::ZERO]);
+    }
+
+    /// A look cut short with time left, as by a signal, is made again for
+    /// the time then left; a failed look ends the wait with its error.
+    #[test]
+    fn a_look_cut_short_is_made_again() {
+        let mut pace = Stepping {
+            cut_short: 2,
+            ..Stepping::default()
+        };
+        let mut deadline = Deadline {
+            at: SECOND * 5,
+            pace: &mut pace,
+        };
+        let mut looks = 0;
+        deadline
+            .wait(&mut |_| {
+                looks += 1;
+                Ok(looks == 3)
+            })
+            .unwrap();
+        assert_eq!(pace.asked, [SECOND * 5; 3]);
+
+        let mut deadline = Deadline {
+            at: SECOND * 5,
+            pace: &mut pace,
+        };
+        let error = deadline
+            .wait(&mut |_| Err(io::Error::other("look failed")))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "look failed");
+    }
+
+    /// Outside tests the deadline is read on the monotonic clock, which has
+    /// run since this process first read it, and a look is asked to wait
+    /// all of the time given.
+    #[test]
+    fn the_usual_pace_is_the_monotonic_clock() {
+        let before = crate::clock::monotonic();
+        let now = Monotonic.now();
+        assert!(now > Duration::ZERO);
+        assert!(now >= before);
+        let mut asked = None;
+        let replied = Monotonic
+            .wait(SECOND * 7, &mut |timeout| {
+                asked = Some(timeout);
+                Ok(true)
+            })
+            .unwrap();
+        assert!(replied);
+        assert_eq!(asked, Some(SECOND * 7));
+        assert!(!Monotonic.wait(SECOND, &mut |_| Ok(false)).unwrap());
+    }
+
+    /// The reply's bytes: one tag, then for a failure its code and length,
+    /// big-endian, and the message.
+    #[test]
+    fn a_reply_is_written_as_the_protocol_says() {
+        assert_eq!(encode(&Readiness::Ready).unwrap(), b"R");
+        let failed = Readiness::Failed {
+            code: 126,
+            message: "no".into(),
+        };
+        assert_eq!(encode(&failed).unwrap(), b"F\0\0\0\x7e\0\0\0\x02no");
+        for code in [124, 128] {
+            let failed = Readiness::Failed {
+                code,
+                message: String::new(),
+            };
+            let error = encode(&failed).unwrap_err();
+            assert_eq!(error.to_string(), "invalid readiness failure code");
+        }
+        let longest = Readiness::Failed {
+            code: 125,
+            message: "x".repeat(MAX_MESSAGE),
+        };
+        assert_eq!(encode(&longest).unwrap().len(), 9 + MAX_MESSAGE);
+        let longer = Readiness::Failed {
+            code: 125,
+            message: "x".repeat(MAX_MESSAGE + 1),
+        };
+        let error = encode(&longer).unwrap_err();
+        assert_eq!(error.to_string(), "readiness failure message too long");
+    }
+
+    /// What `bytes` decode to, read through a reader that fills each buffer
+    /// whole or fails at the end.
+    fn decoded(bytes: &[u8]) -> io::Result<Readiness> {
+        let mut rest = bytes;
+        decode(&mut |buffer| {
+            if buffer.len() > rest.len() {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            let (head, tail) = rest.split_at(buffer.len());
+            buffer.copy_from_slice(head);
+            rest = tail;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_reply_is_read_as_the_protocol_says() {
+        assert_eq!(decoded(b"R").unwrap(), Readiness::Ready);
+        assert_eq!(
+            decoded(b"F\0\0\0\x7f\0\0\0\x02no").unwrap(),
+            Readiness::Failed {
+                code: 127,
+                message: "no".into()
+            }
+        );
+        let longest = [b"F\0\0\0\x7d\0\0\x10\0".as_slice(), &[b'x'; MAX_MESSAGE]].concat();
+        assert_eq!(
+            decoded(&longest).unwrap(),
+            Readiness::Failed {
+                code: 125,
+                message: "x".repeat(MAX_MESSAGE)
+            }
+        );
+        for (bytes, error) in [
+            (b"X".as_slice(), "invalid daemon readiness reply"),
+            (b"F\0\0\0\x80\0\0\0\0", "invalid readiness failure code"),
+            (b"F\0\0\0\x7c\0\0\0\0", "invalid readiness failure code"),
+            (
+                b"F\0\0\0\x7d\0\0\x10\x01",
+                "readiness failure message too long",
+            ),
+            (b"F\0\0\0\x7d\0\0\0\x01\xff", "invalid readiness message"),
+        ] {
+            assert_eq!(decoded(bytes).unwrap_err().to_string(), error, "{bytes:?}");
+        }
+        assert_eq!(
+            decoded(b"F\0\0").unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+    }
+
     /// #1260: a limit of this process gives way to a number in its own
     /// environment alone. Cargo sets both of these for a test.
+    #[cfg(feature = "test-hooks")]
     #[test]
     fn only_a_number_in_the_environment_replaces_a_limit() {
         let limit = Duration::from_secs(10);
@@ -184,6 +577,7 @@ mod tests {
 
     /// #1226: only a number in the daemon's own environment replaces the
     /// five seconds.
+    #[cfg(feature = "test-hooks")]
     #[test]
     fn only_a_number_replaces_the_startup_timeout() {
         let mut command = Command::new("climon2-daemon");
@@ -196,236 +590,5 @@ mod tests {
         assert_eq!(startup_timeout(&command), Duration::from_secs(300));
         command.env_remove(STARTUP_MS);
         assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
-    }
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-mod unix {
-    use super::{Readiness, ReadinessWriter, startup_timeout};
-    use crate::waiting::{self, Interest, Watch};
-    use std::{
-        fs::File,
-        io::{self, Read},
-        os::{
-            fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
-            unix::process::CommandExt,
-        },
-        path::Path,
-        process::{Child, Command, Stdio},
-        time::{Duration, Instant},
-    };
-
-    impl ReadinessWriter {
-        /// # Safety
-        /// `fd` must be the inherited readiness pipe, owned exclusively by the
-        /// caller and not represented by another Rust I/O owner.
-        pub unsafe fn from_inherited(fd: u32) -> io::Result<Self> {
-            let fd = i32::try_from(fd).map_err(io::Error::other)?;
-            if fd < 3 {
-                return Err(io::Error::other("invalid readiness descriptor"));
-            }
-            close_on_exec(fd, true)?;
-            Ok(Self(unsafe { File::from_raw_fd(fd) }))
-        }
-    }
-
-    /// Configure the daemon's readiness-fd argument in `configure`, never the
-    /// eventual PTY command's environment. stderr is preserved for diagnostics.
-    pub fn spawn(
-        mut command: Command,
-        configure: impl FnOnce(&mut Command, u32),
-    ) -> io::Result<PendingDaemon> {
-        let (reader, writer) = pipe()?;
-        let descriptor = writer.as_raw_fd();
-        configure(
-            &mut command,
-            u32::try_from(descriptor).map_err(io::Error::other)?,
-        );
-        command.stdin(Stdio::null()).stdout(Stdio::null());
-        detach_on_exec(&mut command, descriptor);
-        let deadline = Instant::now() + startup_timeout(&command);
-        crate::process::unix::before_fork();
-        let child = command.spawn()?;
-        drop(writer);
-        Ok(PendingDaemon {
-            pid: child.id(),
-            child: Some(child),
-            reader,
-            deadline,
-        })
-    }
-
-    /// Runs in the forked child: a new session, and of every descriptor past
-    /// stdio only the readiness pipe survives exec (#158). Spawn's own error
-    /// pipe is already close-on-exec, so it still reports a failed exec.
-    fn detach_on_exec(command: &mut Command, descriptor: i32) {
-        unsafe {
-            command.pre_exec(move || {
-                crate::syscall::checked(libc::setsid())?;
-                close_all_on_exec();
-                close_on_exec(descriptor, false)
-            });
-        }
-    }
-
-    /// Marks every descriptor past stdio close-on-exec. A descriptor that
-    /// another thread made just as this process forked may not be marked yet:
-    /// macOS has no atomic close-on-exec pipe, and such a descriptor would
-    /// otherwise live as long as the daemon (#158).
-    ///
-    /// Linux std already makes its descriptors close-on-exec atomically, so a
-    /// kernel or sandbox without close_range starts the daemon as before.
-    #[cfg(target_os = "linux")]
-    fn close_all_on_exec() {
-        let flags = libc::CLOSE_RANGE_CLOEXEC as libc::c_int;
-        unsafe { libc::close_range(3, libc::c_uint::MAX, flags) };
-    }
-
-    /// macOS has no close_range, so each descriptor the process could hold is
-    /// marked: getdtablesize is the soft limit, capped by the kernel's
-    /// per-process maximum. One that is not open is skipped.
-    #[cfg(target_os = "macos")]
-    fn close_all_on_exec() {
-        (3..unsafe { libc::getdtablesize() }).for_each(|fd| {
-            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-        });
-    }
-
-    /// Both ends close on exec.
-    pub(crate) fn pipe() -> io::Result<(File, File)> {
-        let (reader, writer) = io::pipe()?;
-        Ok((
-            File::from(OwnedFd::from(reader)),
-            File::from(OwnedFd::from(writer)),
-        ))
-    }
-
-    fn close_on_exec(fd: i32, enabled: bool) -> io::Result<()> {
-        let flags = if enabled { libc::FD_CLOEXEC } else { 0 };
-        crate::syscall::checked(unsafe { libc::fcntl(fd, libc::F_SETFD, flags) }).map(drop)
-    }
-
-    pub struct PendingDaemon {
-        pid: u32,
-        /// Present until the daemon is ready or aborted; dropping kills and reaps it.
-        child: Option<Child>,
-        reader: File,
-        deadline: Instant,
-    }
-
-    impl PendingDaemon {
-        pub fn id(&self) -> u32 {
-            self.pid
-        }
-
-        /// Supply metadata then socket as cleanup paths. Success leaves the
-        /// daemon running; every failure kills/reaps it before deleting files.
-        pub fn wait_ready(mut self, cleanup: &[&Path]) -> io::Result<Readiness> {
-            let result = read_readiness(&mut self.reader, self.deadline);
-            if matches!(result, Ok(Readiness::Ready)) {
-                // A ready daemon runs on: dropping its handle neither kills nor reaps it.
-                self.child.take();
-                return result;
-            }
-            self.abort();
-            for path in cleanup {
-                let _ = std::fs::remove_file(path);
-            }
-            result
-        }
-
-        fn abort(&mut self) {
-            if let Some(mut child) = self.child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-    }
-
-    impl Drop for PendingDaemon {
-        fn drop(&mut self) {
-            self.abort();
-        }
-    }
-
-    fn read_readiness(reader: &mut File, deadline: Instant) -> io::Result<Readiness> {
-        super::decode(&mut |bytes| read_deadline(reader, bytes, deadline))
-    }
-
-    fn read_deadline(reader: &mut File, mut bytes: &mut [u8], deadline: Instant) -> io::Result<()> {
-        while !bytes.is_empty() {
-            readable(reader, deadline)?;
-            let count = read_once(reader, bytes)?;
-            bytes = &mut bytes[count..];
-        }
-        Ok(())
-    }
-
-    /// Reads only once poll has reported the pipe readable, so the read cannot block and
-    /// no signal can interrupt it. EOF before the whole reply is a failure.
-    fn read_once(reader: &mut File, bytes: &mut [u8]) -> io::Result<usize> {
-        match reader.read(bytes)? {
-            0 => Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "daemon readiness pipe closed",
-            )),
-            count => Ok(count),
-        }
-    }
-
-    /// The wait rounds the time left up, so the deadline's last fraction of a
-    /// millisecond is waited, not spun. The last look is one that does not wait: a
-    /// reply already waiting is read even once the deadline has passed, as when
-    /// spawn itself returned late (#158).
-    fn readable(reader: &File, deadline: Instant) -> io::Result<()> {
-        let mut watches = [Watch::new(reader.as_fd(), Interest::Read)];
-        loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if poll_once(&mut watches, remaining)? {
-                return Ok(());
-            }
-            if remaining.is_zero() {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "daemon readiness timed out",
-                ));
-            }
-        }
-    }
-
-    fn poll_once(watches: &mut [Watch<'_>; 1], timeout: Duration) -> io::Result<bool> {
-        match waiting::wait(watches, timeout) {
-            Ok(_) => Ok(watches[0].ready()),
-            Err(error) => crate::syscall::retry_if_interrupted(error).map(|()| false),
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use std::io::Write;
-
-        /// #158: a reply already in the pipe when the deadline has passed is read, not
-        /// timed out: a daemon that answered is not killed for its spawn's slowness.
-        #[test]
-        fn a_reply_waiting_past_the_deadline_is_read() {
-            let (mut reader, mut writer) = pipe().unwrap();
-            writer.write_all(b"R").unwrap();
-            let passed = Instant::now() - Duration::from_secs(1);
-            assert_eq!(
-                read_readiness(&mut reader, passed).unwrap(),
-                Readiness::Ready
-            );
-        }
-
-        /// With nothing to read, a passed deadline is a timeout at once: the
-        /// writer stays open, so a read that waited for it would never end.
-        #[test]
-        fn no_reply_past_the_deadline_times_out_at_once() {
-            let (mut reader, _writer) = pipe().unwrap();
-            let passed = Instant::now() - Duration::from_secs(1);
-            let error = read_readiness(&mut reader, passed).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-        }
     }
 }
