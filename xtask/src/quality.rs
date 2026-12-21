@@ -22,7 +22,7 @@ const CRAPPER: &str = "6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d";
 /// test command's `$NAME` is expanded past cmd.exe, a timed-out command's tree is killed,
 /// worker trees past the 260-character path limit are deleted, and a mutant of a CRLF
 /// source is written byte for byte.
-const MUTATOR: &str = "ba641489cb40a35555a5cb707449b125574eb395";
+const MUTATOR: &str = "dcecab972e101ac31d264053897e26a17acf0bbb";
 /// Each pinned quality tool, the repository it is cloned from, and its revision.
 const TOOLS: [(&str, &str, &str); 2] = [
     (
