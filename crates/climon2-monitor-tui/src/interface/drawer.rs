@@ -22,7 +22,7 @@ impl Interface {
             ][usize::from(stepped == Stepped::Opened)];
             let choice = preferences::Choice::SessionsDrawer(open);
             self.choose(choice);
-            self.device.resessioned();
+            self.device.resessioned(self.clock.now());
             self.resize = true;
         }
         self.reveal();
@@ -160,7 +160,7 @@ impl Interface {
     fn rewidened(&mut self, cells: u16) {
         let choice = preferences::Choice::SmallWidth(cells);
         self.choose(choice);
-        self.device.resessioned();
+        self.device.resessioned(self.clock.now());
         self.resize = true;
     }
 

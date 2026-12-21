@@ -90,6 +90,15 @@ impl Clock for System {
     }
 }
 
+impl System {
+    /// Waits `period` on the system's clock: the pause a consumer takes
+    /// between two rounds when it has nothing else to wait on, such as the
+    /// terminal interface's exit screen once its host has failed.
+    pub fn pause(&self, period: Duration) {
+        std::thread::sleep(period);
+    }
+}
+
 /// What a monitor starts from. Nothing here is read from the process: a
 /// test gives a monitor a home, a loader and a configuration of its own.
 pub struct Inputs {
@@ -886,6 +895,7 @@ fn context(
         links,
         relays,
         clock: Arc::new(System),
+        deadlines: Arc::new(crate::shutdown::now),
     })
 }
 

@@ -433,7 +433,7 @@ impl Drop for Remote {
             !links.is_empty()
         };
         while !left().is_zero() && (watching() || linking()) {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            crate::System.pause(std::time::Duration::from_millis(10));
         }
     }
 }
@@ -692,19 +692,19 @@ mod tests {
         let stuck = thread::spawn(move || {
             let _ = held.recv();
         });
-        let (clock, dropped) = (Still::new(), Arc::new(AtomicBool::new(false)));
-        let (moving, done) = (Arc::clone(&clock), Arc::clone(&dropped));
+        // The clock moves CLOSING on only once the drop has read it for its
+        // deadline and again as it found the link running, so the drop
+        // gives up on CLOSING passing, not on the clock as it stood.
+        let clock = Still::new();
+        let moving = Arc::clone(&clock);
         let mover = thread::spawn(move || {
-            while !done.load(Ordering::Relaxed) {
-                moving.advance(CLOSING);
-                thread::sleep(Duration::from_millis(5));
-            }
+            moving.read_times(2);
+            moving.advance(CLOSING);
         });
         drop(on(
             &clock,
             holding(vec![stuck], Arc::new(AtomicBool::new(false))),
         ));
-        dropped.store(true, Ordering::Relaxed);
         mover.join().unwrap();
         let_go.send(()).unwrap();
 

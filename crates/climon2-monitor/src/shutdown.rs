@@ -16,7 +16,7 @@ pub fn now() -> Instant {
     #[cfg(feature = "test-hooks")]
     return crate::hooks::shutdown_now();
     #[cfg(not(feature = "test-hooks"))]
-    Instant::now()
+    crate::Clock::now(&crate::System)
 }
 
 /// What is wrong with `terminal`'s Leave, if anything. A relay session

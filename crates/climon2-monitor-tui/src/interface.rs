@@ -38,6 +38,9 @@ pub(super) struct Interface {
     /// sent.
     query_clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
     asked: Instant,
+    /// The clock the interface paints, animates and acts by: the
+    /// system's, which a test replaces with one it moves.
+    clock: std::sync::Arc<dyn library::Clock + Send + Sync>,
     /// The error slot's notice last raised as a toast while the drawers
     /// are hidden (CHR-05).
     said: Option<String>,
@@ -195,6 +198,7 @@ impl Interface {
             queries: queries::Queries::default(),
             query_clock,
             asked,
+            clock: std::sync::Arc::new(System),
             said: None,
             watch: links::Watch::default(),
             // Nothing to resize yet. Spelled without a literal, as `true`
@@ -208,7 +212,7 @@ impl Interface {
         screen.items(items);
         screen.slide_time(slide);
         screen.text_fades(fades);
-        screen.arrive(Instant::now());
+        screen.arrive(interface.clock.now());
         interface.started(hints, problem);
         interface.show().map(|()| interface)
     }
@@ -249,7 +253,7 @@ impl Interface {
     /// input, whose resizes alone count; without a working host, one tick.
     fn exiting(&mut self, host: &mut Host, hosting: bool, waiting: usize) -> io::Result<()> {
         if !hosting {
-            thread::sleep(TICK);
+            System.pause(TICK);
             return Ok(());
         }
         self.device.screen.exiting(waiting)?;
@@ -300,7 +304,7 @@ impl Interface {
         self.collected();
         self.link_toasts();
         self.retarget();
-        self.settle(Instant::now());
+        self.settle(self.clock.now());
         self.frame(read)?;
         self.pump(host)
     }
@@ -373,7 +377,7 @@ impl Interface {
 
     /// Asks the library for `action` and delivers what that brought.
     fn ask(&mut self, action: library::Action) {
-        let events = self.monitor.act(action, Instant::now(), &self.device);
+        let events = self.monitor.act(action, self.clock.now(), &self.device);
         self.deliver(events);
     }
 
@@ -427,7 +431,7 @@ impl Interface {
     /// decision on #420, option A). Every frame counts toward the cadence,
     /// so output alone never paints faster than it.
     fn frame(&mut self, read: bool) -> io::Result<()> {
-        if read || self.frames.due(Instant::now()) {
+        if read || self.frames.due(self.clock.now()) {
             return self.show();
         }
         Ok(())
@@ -444,7 +448,7 @@ impl Interface {
     fn show(&mut self) -> io::Result<()> {
         #[cfg(feature = "test-hooks")]
         self.enhanced_faults()?;
-        let now = Instant::now();
+        let now = self.clock.now();
         self.frames.painted(now);
         self.monitor.frame(now, &self.device);
         let titling = self.monitor.titling(now, &self.device);
@@ -505,9 +509,9 @@ impl Interface {
                     label: edited.2.clone(),
                 }),
         };
-        let drawing = Instant::now();
+        let drawing = self.clock.now();
         draw(&mut device.screen, &self.output, &scene, titling)?;
-        let drawn = Instant::now();
+        let drawn = self.clock.now();
         if self.frames.overran(drawing, drawn) {
             self.device.screen.overran(drawn - drawing);
         }
@@ -546,7 +550,7 @@ impl Interface {
         // is taken, so a failed draw loses neither.
         self.redraw()?;
         if let Some(toast) = self.device.screen.written() {
-            let events = self.monitor.titled(toast, Instant::now());
+            let events = self.monitor.titled(toast, self.clock.now());
             self.deliver(events);
             self.hinted();
         }
@@ -684,7 +688,6 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use climon2_monitor::NO_ATTENTION;
-    use std::time::Instant;
 
     /// A terminal interface on an empty home in `directory`, as `c2
     /// monitor` starts it at 60x12, without a host, with animations off so
@@ -761,10 +764,13 @@ mod tests {
         fn drop(&mut self) {
             let monitor = &mut self.0.monitor;
             monitor.shut_down();
-            while monitor.waiting(Instant::now()).is_some() {
-                std::thread::sleep(std::time::Duration::from_millis(10));
+            crate::give_up::wait_for("the monitor's shutdown", || {
+                if monitor.waiting(climon2_monitor::shutdown_now()).is_none() {
+                    return Some(());
+                }
                 monitor.waited();
-            }
+                None
+            });
             let verdict = monitor.left();
             let stopped = verdict == super::Verdict::Clean;
             self.1.kept = !stopped;
@@ -903,6 +909,45 @@ mod tests {
         assert!(newest.contains(NO_ATTENTION), "{newest}");
         drop(stopping);
         assert!(!path.exists(), "{}", path.display());
+    }
+
+    /// The interface's clock in a test: it stands still at what the test
+    /// sets.
+    struct Still(std::sync::Mutex<std::time::Instant>);
+
+    impl climon2_monitor::Clock for Still {
+        fn now(&self) -> std::time::Instant {
+            *self.0.lock().unwrap()
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            std::time::UNIX_EPOCH
+        }
+    }
+
+    /// LIM-06 (Monitor supplement, render cadence; #285): a read paints its
+    /// frame at once, at the interface's clock, though the cadence has not
+    /// made one due; with no read, a frame not yet due is not painted.
+    #[test]
+    fn a_read_paints_at_once_and_otherwise_a_frame_waits_until_due() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let start = climon2_platform::clock::epoch();
+        let clock = std::sync::Arc::new(Still(std::sync::Mutex::new(start)));
+        interface.clock = clock.clone();
+        interface.show().unwrap();
+        // At 30 frames a second, the next is due 33,333,333 ns on.
+        let interval = std::time::Duration::from_nanos(33_333_333);
+        let half = interval / 2;
+        *clock.0.lock().unwrap() = start + half;
+        interface.frame(false).unwrap();
+        assert!(interface.frames.due(start + interval), "nothing painted");
+        interface.frame(true).unwrap();
+        assert!(!interface.frames.due(start + interval), "painted at once");
+        assert!(interface.frames.due(start + half + interval));
     }
 
     /// FOC and CHR-09 (#848, Monitor supplement): the host's focus and

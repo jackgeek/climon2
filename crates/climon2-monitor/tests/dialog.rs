@@ -13,7 +13,7 @@ use climon2_monitor::{
 };
 use climon2_test_net::Refusing;
 use common::*;
-use std::{thread, time::Duration};
+use std::time::Duration;
 
 /// Steps `monitor` until `done` holds of it, at most [`WAIT`], and gives
 /// every event the steps brought.
@@ -63,10 +63,14 @@ fn dlg_01_each_relay_is_listed_with_its_state_release_and_offers() {
     let relay = TestRelay::answering(Streams::PLAY);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, std::slice::from_ref(&stored));
-    let mut monitor = started(&root);
+    // The links' clock stands still on a date of the test's own, so the
+    // day the link is recorded on is known.
+    let linked_at = 20_786 * 86_400 + 3_600;
+    let dated = std::time::UNIX_EPOCH + Duration::from_secs(linked_at);
+    let mut monitor = started_on(&root, CONFIG, std::sync::Arc::new(Manual::dated(dated)));
     let served = relay.serve_release("1.2.3-\u{1b}[31mred", own.public());
 
-    let today = climon2_core::calendar::date(climon2_platform::clock::wall().as_secs());
+    let today = climon2_core::calendar::date(linked_at);
     // The link thread writes the last-linked time before it reports
     // Linked, and the dialog shows the store's value from the watcher's
     // next look after that write (#791), which may come a step later.
@@ -313,10 +317,8 @@ fn a_forgotten_relay_leaves_the_list_the_dialog_and_the_store() {
     let Link::Ended(Ended::Closed(HubClose::Forgotten)) = served.ended() else {
         panic!("the link closes as forgotten");
     };
-    for _ in 0..20 {
-        monitor.step(&Clock, &Fake);
-        thread::sleep(Duration::from_millis(20));
-    }
+    // Whatever the forget caused has been done, and nothing came back.
+    quiet(&mut monitor, |monitor| drop(monitor.step(&Clock, &Fake)));
     assert!(monitor.rows().is_empty() && monitor.relays().is_empty());
     let again = ask(
         &mut monitor,
@@ -595,29 +597,24 @@ fn a_starting_monitor_shows_each_relay_it_dials_as_dialling() {
             .map(|relay| (relay.name, relay.state, relay.down))
             .collect()
     };
-    for _ in 0..20 {
-        monitor.step(&Clock, &Fake);
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert_eq!(
-        states(&monitor),
-        [
-            ("buildbox".to_owned(), "Dialling", None),
-            (
-                "yak".to_owned(),
-                "Disconnected",
-                Some("disconnected; not dialling until you reconnect it".to_owned())
+    let expected = [
+        ("buildbox".to_owned(), "Dialling", None),
+        (
+            "yak".to_owned(),
+            "Disconnected",
+            Some("disconnected; not dialling until you reconnect it".to_owned()),
+        ),
+        (
+            "pi".to_owned(),
+            "Pair again",
+            Some(
+                "the relay no longer remembers this monitor; not dialling until you pair again"
+                    .to_owned(),
             ),
-            (
-                "pi".to_owned(),
-                "Pair again",
-                Some(
-                    "the relay no longer remembers this monitor; not dialling until you pair again"
-                        .to_owned()
-                )
-            ),
-        ]
-    );
+        ),
+    ];
+    until(&mut monitor, |monitor| states(monitor) == expected);
+    assert_eq!(states(&monitor), expected);
     assert_eq!(
         monitor.strip(None).as_deref(),
         Some("○ buildbox  ○ yak  ○ pi")
