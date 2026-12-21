@@ -81,6 +81,8 @@ pub struct HostileRelay {
     finishing: Arc<AtomicBool>,
     heard: Receiver<Heard>,
     served: Option<JoinHandle<()>>,
+    /// The clock its links run on.
+    clock: LinkClock,
 }
 
 impl HostileRelay {
@@ -100,13 +102,14 @@ impl HostileRelay {
         let moving_on = Arc::new(AtomicBool::new(false));
         let finishing = Arc::new(AtomicBool::new(false));
         let (tell, heard) = mpsc::channel();
+        let clock = LinkClock::default();
         let server = Server {
             listener,
             invitations,
             identity,
             private,
             name: name.to_owned(),
-            clock: LinkClock::default(),
+            clock: clock.clone(),
             moving_on: Arc::clone(&moving_on),
             finishing: Arc::clone(&finishing),
             tell,
@@ -119,7 +122,14 @@ impl HostileRelay {
             finishing,
             heard,
             served: Some(served),
+            clock,
         }
+    }
+
+    /// The clock its links run on, which stands still until its test has
+    /// it follow a hook clock's file.
+    pub fn clock(&self) -> &LinkClock {
+        &self.clock
     }
 
     pub fn address(&self) -> SocketAddr {

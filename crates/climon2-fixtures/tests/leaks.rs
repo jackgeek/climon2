@@ -80,13 +80,13 @@ fn leak_check_finds_environment_cleared_processes_in_detached_sessions() {
     let daemon = isolation.home().join("daemon.pid");
     let command_pid = isolation.home().join("command.pid");
     let mut command = isolation.command(bin_path("climon2-fixture"));
-    command.args(["sleep", "100", "detach", "10", "write-pid"]);
+    command.args(["detach", "8", "write-pid"]);
     command.arg(&daemon);
     command.args(["detach", "4", "write-pid"]);
     command.arg(&command_pid);
     command.arg("await-file");
     command.arg(never(&isolation));
-    command.args(["sleep", "300", "exit", "0"]);
+    command.args(["exit", "0"]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
     assert_eq!(terminal.exit_code(), 0);
     drop(terminal);

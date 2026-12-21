@@ -21,9 +21,6 @@ use std::{
     time::Duration,
 };
 
-/// The longest a read of the link waits when the link code names no wait.
-const WAIT: Duration = Duration::from_secs(20);
-
 /// How a stand-in hub monitor's link ended.
 pub type HubLink = Link<HubClose, RelayClose>;
 
@@ -32,9 +29,17 @@ pub type HubLink = Link<HubClose, RelayClose>;
 pub struct Paired {
     own: StaticKey,
     relay: PublicKey,
+    /// The clock its links run on, as its pairing did.
+    clock: LinkClock,
 }
 
 impl Paired {
+    /// The clock its links run on, which stands still until its test has
+    /// it follow a hook clock's file.
+    pub fn clock(&self) -> &LinkClock {
+        &self.clock
+    }
+
     /// The relay's identity, as the pairing learned it.
     pub fn relay(&self) -> PublicKey {
         self.relay
@@ -50,9 +55,10 @@ impl Paired {
         let mut hub = HubEnd::dialling(Revisions::published(), self.own.clone(), self.relay, hello);
         let (orders, ordered) = mpsc::channel();
         let (hears, heard) = mpsc::channel();
+        let clock = self.clock.clone();
         let linked = thread::spawn(move || {
             let stream = TcpStream::connect(address).expect("the relay's address");
-            let mut wire = Socket(stream.into(), LinkClock::default());
+            let mut wire = Socket(stream.into(), clock);
             let between = |hub: &mut HubEnd| Ok(follow(hub, &ordered, &hears));
             let _ = drive(&mut hub, &mut wire, &mut System, between);
             hub.link().clone()
@@ -136,7 +142,7 @@ impl Carrier for Socket {
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         let look = Duration::from_millis(5);
-        let wait = wait.map_or(look, |wait| wait.clamp(Duration::from_millis(1), look));
+        let wait = self.1.look(wait).min(look);
         self.0.read(buffer, wait)
     }
 }
@@ -151,9 +157,13 @@ pub fn pair(address: SocketAddr, pin: &str) -> io::Result<Paired> {
         .ok_or_else(|| io::Error::other("an introduction the link code refuses"))?;
     let pin = Pin::parse(pin).ok_or_else(|| io::Error::other(format!("no PIN: {pin:?}")))?;
     let mut pairing = HubEnd::pair(Revisions::published(), pin, introduction);
-    drive(&mut pairing, &mut dial(address)?, &mut System, |_| {
-        Ok(Next::Wait)
-    })?;
+    let clock = LinkClock::default();
+    drive(
+        &mut pairing,
+        &mut dial(address, &clock)?,
+        &mut System,
+        |_| Ok(Next::Wait),
+    )?;
     let PairingRun::Paired(relay) = pairing.pairing().clone() else {
         return Err(io::Error::other(format!(
             "the stand-in did not pair: {:?}",
@@ -161,7 +171,7 @@ pub fn pair(address: SocketAddr, pin: &str) -> io::Result<Paired> {
         )));
     };
     let relay = PublicKey::from_bytes(*relay.key());
-    Ok(Paired { own, relay })
+    Ok(Paired { own, relay, clock })
 }
 
 /// Dials the relay at `address` it paired with, on loopback, and holds the
@@ -170,7 +180,7 @@ pub fn link(address: SocketAddr, paired: Paired) -> JoinHandle<HubLink> {
     thread::spawn(move || {
         let hello = Hello::new("9.9.9", "laptop", 1 << 20).expect("a valid hello");
         let mut hub = HubEnd::dialling(Revisions::published(), paired.own, paired.relay, hello);
-        if let Ok(mut dialled) = dial(address) {
+        if let Ok(mut dialled) = dial(address, &paired.clock) {
             let _ = drive(&mut hub, &mut dialled, &mut System, |_| Ok(Next::Wait));
         }
         hub.link().clone()
@@ -182,11 +192,11 @@ pub fn link(address: SocketAddr, paired: Paired) -> JoinHandle<HubLink> {
 /// says.
 struct Dialled(LinkStream, LinkClock);
 
-/// A connection to the relay at `address`, on loopback: it connects or is
-/// refused at once.
-fn dial(address: SocketAddr) -> io::Result<Dialled> {
+/// A connection to the relay at `address`, on loopback, on `clock`: it
+/// connects or is refused at once.
+fn dial(address: SocketAddr, clock: &LinkClock) -> io::Result<Dialled> {
     let stream = TcpStream::connect(address)?;
-    Ok(Dialled(stream.into(), LinkClock::default()))
+    Ok(Dialled(stream.into(), clock.clone()))
 }
 
 impl Carrier for Dialled {
@@ -199,8 +209,7 @@ impl Carrier for Dialled {
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-        let wait = wait.unwrap_or(WAIT).max(Duration::from_millis(1));
-        self.0.read(buffer, wait)
+        self.0.read(buffer, self.1.look(wait))
     }
 }
 

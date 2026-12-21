@@ -14,15 +14,14 @@ use std::{
     hash::{BuildHasher, Hasher},
     io,
     net::{SocketAddr, TcpListener, TcpStream},
+    path::{Path, PathBuf},
     sync::{
-        Arc, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
-
-const WAIT: Duration = Duration::from_secs(20);
 
 /// The one thing a stand-in relay gets wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +53,8 @@ pub struct StandInRelay {
     refused: Arc<AtomicUsize>,
     /// How many link connections a serving stand-in has taken.
     dials: Arc<AtomicUsize>,
+    /// The clock its links run on.
+    clock: LinkClock,
 }
 
 impl StandInRelay {
@@ -75,15 +76,18 @@ impl StandInRelay {
             Defect::SharesNoRevision => unshared(),
             _ => Revisions::published(),
         };
-        let served = thread::spawn(move || {
-            serve(
-                &listener,
-                (&invitations, revisions),
-                linking,
-                &clock,
-                &mut randomness,
-            );
-        });
+        let served = {
+            let clock = clock.clone();
+            thread::spawn(move || {
+                serve(
+                    &listener,
+                    (&invitations, revisions),
+                    linking,
+                    &clock,
+                    &mut randomness,
+                );
+            })
+        };
         Self {
             address,
             pin: pin.to_string(),
@@ -93,6 +97,7 @@ impl StandInRelay {
             refusing: Arc::new(AtomicBool::new(false)),
             refused: Arc::new(AtomicUsize::new(0)),
             dials: Arc::new(AtomicUsize::new(0)),
+            clock,
         }
     }
 
@@ -153,6 +158,7 @@ impl StandInRelay {
         let refusing = Arc::new(AtomicBool::new(false));
         let refused = Arc::new(AtomicUsize::new(0));
         let dials = Arc::new(AtomicUsize::new(0));
+        let clock = LinkClock::default();
         let advertiser = Advertiser {
             listener,
             invitations,
@@ -160,7 +166,7 @@ impl StandInRelay {
             script: Box::new(script),
             release: release.to_owned(),
             refusal,
-            clock: LinkClock::default(),
+            clock: clock.clone(),
             finishing: Arc::clone(&finishing),
             refusing: Arc::clone(&refusing),
             refused: Arc::clone(&refused),
@@ -176,6 +182,7 @@ impl StandInRelay {
             refusing,
             refused,
             dials,
+            clock,
         }
     }
 
@@ -204,6 +211,12 @@ impl StandInRelay {
     /// The PIN of its one invitation.
     pub fn pin(&self) -> &str {
         &self.pin
+    }
+
+    /// The clock its links run on, which stands still until its test has
+    /// it follow a hook clock's file.
+    pub fn clock(&self) -> &LinkClock {
+        &self.clock
     }
 
     /// The key it hands over when it pairs.
@@ -363,8 +376,7 @@ impl Carrier for Wire {
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-        let wait = wait.unwrap_or(WAIT).max(Duration::from_millis(1));
-        self.stream.read(buffer, wait)
+        self.stream.read(buffer, self.clock.look(wait))
     }
 }
 
@@ -374,20 +386,72 @@ impl Carrier for Wire {
 /// pairing ended as well as any later one.
 pub const MINTED: Time = Time::since_start(Duration::ZERO);
 
-/// A link peer's link clock (#1796): real time since its first reading,
-/// shared by each connection of one peer. A peer of a hub monitor under
-/// test keeps real time as a real relay does: its keepalives and the
-/// silences it ends a link over are the link code's, in seconds. The link
-/// code reads it through the peer's carrier, and a reading stand-in hub
-/// monitor (`reader`) paces its reads and times its stream on it (#1798).
+/// A link peer's link clock (#1796, #1798): it reads no real time. It
+/// stands still at its start until it follows the file of a test's hook
+/// clock (`climon2_test_term::hook_clock::StillClock`), the file a hub
+/// monitor's `CLIMON2_MONITOR_LINK_CLOCK` or a relay's
+/// `CLIMON2_RELAY_CLOCK` names: from then on it reads what the test set
+/// there, so the test moves the peer and the process it faces together. A
+/// peer on a clock that stands still sends no keepalive and notices no
+/// silence, so the process it faces must stand still too, or move with it.
+/// Every connection of one peer shares it.
 #[derive(Clone, Debug, Default)]
-pub struct LinkClock(Arc<OnceLock<Instant>>);
+pub struct LinkClock(Arc<Mutex<Reading>>);
+
+/// What a [`LinkClock`] reads: the file it follows, if it follows one, and
+/// the time it last read there.
+#[derive(Debug, Default)]
+struct Reading {
+    file: Option<PathBuf>,
+    at: Duration,
+}
+
+/// The longest a peer's wait for bytes lasts before it reads its clock
+/// again, so that a time its test sets is acted on at once.
+const LOOK: Duration = Duration::from_millis(20);
 
 impl LinkClock {
+    /// A clock that follows the hook clock file `file` from the start.
+    pub fn following(file: &Path) -> Self {
+        let clock = Self::default();
+        clock.follow(file);
+        clock
+    }
+
+    /// From now on this clock reads the hook clock file `file`.
+    pub fn follow(&self, file: &Path) {
+        self.0.lock().unwrap().file = Some(file.to_owned());
+    }
+
     /// The time now on this clock.
     pub fn now(&self) -> Time {
-        Time::since_start(self.0.get_or_init(Instant::now).elapsed())
+        Time::since_start(self.running())
     }
+
+    /// How far past its start this clock is now: what its file last said,
+    /// or nothing. A file being replaced, or that says no time, leaves it
+    /// where it was, and it never goes back.
+    pub fn running(&self) -> Duration {
+        let mut reading = self.0.lock().unwrap();
+        let said = reading.file.as_deref().and_then(said);
+        if let Some(said) = said {
+            reading.at = reading.at.max(said);
+        }
+        reading.at
+    }
+
+    /// How long a peer waits for bytes when the link code says `wait`:
+    /// never longer than [`LOOK`], so a time its test sets is seen.
+    pub fn look(&self, wait: Option<Duration>) -> Duration {
+        wait.unwrap_or(LOOK).clamp(Duration::from_millis(1), LOOK)
+    }
+}
+
+/// The time a hook clock file says: `=` and a number of milliseconds.
+fn said(file: &Path) -> Option<Duration> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let millis = text.trim().strip_prefix('=')?.parse().ok()?;
+    Some(Duration::from_millis(millis))
 }
 
 /// Test randomness, seeded from the standard library's per-process random

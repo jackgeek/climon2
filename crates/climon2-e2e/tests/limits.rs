@@ -455,8 +455,8 @@ fn titled_later() -> [Value; 4] {
 
 /// One restoration deadline case: the fake daemon's records after the
 /// beginning, `restoration_total_ms`, what the host drains in turn (each
-/// within the host's 10 s bound) and the tags of every record it drains,
-/// or none for Displays, however many, then the diagnostic.
+/// before the host's give-up code gives up) and the tags of every record
+/// it drains, or none for Displays, however many, then the diagnostic.
 struct Restoration {
     name: &'static str,
     records: Vec<Value>,

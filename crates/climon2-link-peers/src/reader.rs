@@ -12,11 +12,13 @@ use climon2_platform::link_socket::LinkStream;
 use std::{
     io,
     net::{SocketAddr, TcpStream},
+    sync::{Arc, OnceLock},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::stand_in::{LinkClock, Seeded};
+use climon2_test_term::give_up;
 
 /// How the stand-in reads the relay: the stream's first credit, whether it
 /// grants back each Event's length as it reads it, as a hub monitor does,
@@ -49,123 +51,140 @@ pub struct Heard {
 /// Links with the relay at `relay` as the hub monitor whose private key for
 /// this pairing is `own` and which pinned the relay's key `relay_key`,
 /// opens a stream to `session` once it is advertised, takes control, and
-/// reads as `reading` says until the stream ends or is refused, for at most
-/// `wait`. A stand-in that reads at a rate holds its socket's receive
-/// buffer to 64 KiB, as a slow network's would be.
+/// reads as `reading` says until the stream ends or is refused; give-up
+/// code ends a scenario whose stream never ends. A stand-in that reads at
+/// a rate holds its socket's receive buffer to 64 KiB, as a slow network's
+/// would be.
 pub fn read(
     relay: SocketAddr,
     own: [u8; 32],
     relay_key: [u8; 32],
     session: [u8; 16],
     reading: Reading,
-    wait: Duration,
 ) -> Heard {
-    let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
-    let own = StaticKey::from_private(own);
-    let relay_key = PublicKey::from_bytes(relay_key);
-    let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
-    let stream = TcpStream::connect(relay).unwrap();
-    if reading.rate.is_some() {
-        receive_buffer(&stream, 65_536);
-    }
-    let clock = LinkClock::default();
-    let mut advertised = Vec::new();
-    let mut said = Vec::new();
-    let mut opened: Option<Duration> = None;
-    let mut arrived = Vec::new();
-    let between = |end: &mut HubEnd| {
-        let now = clock.now().elapsed();
-        assert!(
-            now < wait,
-            "the stream never ended: {} records, the last {:?}",
-            said.len(),
-            said.last()
-        );
-        let records = end.records();
-        // What the stand-in sends in reply goes out at once.
-        let replied = [Next::Wait, Next::Step][usize::from(!records.is_empty())];
-        for record in records {
-            match record {
-                RelayRecord::Advertisement(Advertisement::Session(listed)) => {
-                    let asked = listed.id == session
-                        && !advertised.iter().any(|seen: &Session| seen.id == session);
-                    advertised.push(listed);
-                    if asked {
-                        let open = OpenStream {
-                            session,
-                            generation: 1,
-                            credit: reading.credit,
-                        };
-                        end.send(&HubRecord {
-                            stream: 1,
-                            record: HubStream::Open(open),
-                        })
-                        .unwrap();
-                    }
-                }
-                RelayRecord::Stream { stream: 1, record } => {
-                    if let RelayStream::Opened(_) = record {
-                        for request in [open_as_monitor(), take_control()] {
+    given_up("the stream's end", move || {
+        let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
+        let own = StaticKey::from_private(own);
+        let relay_key = PublicKey::from_bytes(relay_key);
+        let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
+        let stream = TcpStream::connect(relay).unwrap();
+        if reading.rate.is_some() {
+            receive_buffer(&stream, 65_536);
+        }
+        let pace = Paced::default();
+        let mut advertised = Vec::new();
+        let mut said = Vec::new();
+        let mut opened: Option<Duration> = None;
+        let mut ended = None;
+        let mut arrived = Vec::new();
+        let between = |end: &mut HubEnd| {
+            let now = pace.running();
+            let records = end.records();
+            // What the stand-in sends in reply goes out at once.
+            let replied = [Next::Wait, Next::Step][usize::from(!records.is_empty())];
+            for record in records {
+                match record {
+                    RelayRecord::Advertisement(Advertisement::Session(listed)) => {
+                        let asked = listed.id == session
+                            && !advertised.iter().any(|seen: &Session| seen.id == session);
+                        advertised.push(listed);
+                        if asked {
+                            let open = OpenStream {
+                                session,
+                                generation: 1,
+                                credit: reading.credit,
+                            };
                             end.send(&HubRecord {
                                 stream: 1,
-                                record: request,
+                                record: HubStream::Open(open),
                             })
                             .unwrap();
                         }
-                        opened = Some(now);
                     }
-                    if let (RelayStream::Event(_), true) = (&record, reading.grants) {
-                        // Refused once the stream's end, read in the same
-                        // step, has crossed it.
-                        let length = u32::try_from(record.length()).unwrap();
-                        let _ = end.send(&HubRecord {
-                            stream: 1,
-                            record: HubStream::Credit(length),
-                        });
+                    RelayRecord::Stream { stream: 1, record } => {
+                        if let RelayStream::Opened(_) = record {
+                            for request in [open_as_monitor(), take_control()] {
+                                end.send(&HubRecord {
+                                    stream: 1,
+                                    record: request,
+                                })
+                                .unwrap();
+                            }
+                            opened = Some(now);
+                        }
+                        if let (RelayStream::Event(_), true) = (&record, reading.grants) {
+                            // Refused once the stream's end, read in the same
+                            // step, has crossed it.
+                            let length = u32::try_from(record.length()).unwrap();
+                            let _ = end.send(&HubRecord {
+                                stream: 1,
+                                record: HubStream::Credit(length),
+                            });
+                        }
+                        let over =
+                            matches!(record, RelayStream::Ended(_) | RelayStream::Refused(_));
+                        let since = opened.map_or(Duration::ZERO, |opened| now - opened);
+                        arrived.push((since, record.length()));
+                        said.push(record);
+                        if over {
+                            ended = Some(now);
+                            end.close(HubClose::Disconnected).unwrap();
+                            return Ok(Next::Step);
+                        }
                     }
-                    let over = matches!(record, RelayStream::Ended(_) | RelayStream::Refused(_));
-                    let since = opened.map_or(Duration::ZERO, |opened| now - opened);
-                    arrived.push((since, record.length()));
-                    said.push(record);
-                    if over {
-                        end.close(HubClose::Disconnected).unwrap();
-                        return Ok(Next::Step);
-                    }
+                    _ => {}
                 }
-                _ => {}
             }
+            Ok(replied)
+        };
+        let paced = reading.rate.map(|rate| (pace.clone(), rate));
+        let mut wire = Dialled::new(stream, paced);
+        drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
+        let ended = ended.expect("the stream ended");
+        let after = ended - opened.expect("the stream opened");
+        Heard {
+            advertised,
+            said,
+            after,
+            arrived,
         }
-        Ok(replied)
-    };
-    let mut wire = Dialled::new(stream, &clock, reading.rate);
-    drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
-    let after = clock.now().elapsed() - opened.expect("the stream opened");
-    Heard {
-        advertised,
-        said,
-        after,
-        arrived,
-    }
+    })
+}
+
+/// What `work` gives, on a thread of its own, waited for as give-up code
+/// waits.
+fn given_up<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (gives, given) = std::sync::mpsc::channel();
+    let worker = thread::spawn(move || {
+        let _ = gives.send(work());
+    });
+    give_up::wait_for(what, || {
+        given.try_recv().ok().or_else(|| {
+            worker
+                .is_finished()
+                .then(|| panic!("{what}: the stand-in failed"))
+        })
+    })
 }
 
 /// Links with the relay at `relay` as [`read`] does, and gives every
-/// session it advertises up to Snapshot complete, for at most `wait`; then
-/// closes the link as disconnected.
-pub fn snapshot(
-    relay: SocketAddr,
-    own: [u8; 32],
-    relay_key: [u8; 32],
-    wait: Duration,
-) -> Vec<Session> {
+/// session it advertises up to Snapshot complete; then closes the link as
+/// disconnected. Give-up code ends a scenario that never completes it.
+pub fn snapshot(relay: SocketAddr, own: [u8; 32], relay_key: [u8; 32]) -> Vec<Session> {
+    given_up("Snapshot complete", move || {
+        snapshotting(relay, own, relay_key)
+    })
+}
+
+/// [`snapshot`], on the calling thread.
+fn snapshotting(relay: SocketAddr, own: [u8; 32], relay_key: [u8; 32]) -> Vec<Session> {
     let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
     let own = StaticKey::from_private(own);
     let relay_key = PublicKey::from_bytes(relay_key);
     let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
     let stream = TcpStream::connect(relay).unwrap();
-    let clock = LinkClock::default();
     let mut advertised = Vec::new();
     let between = |end: &mut HubEnd| {
-        assert!(clock.now().elapsed() < wait, "no Snapshot complete");
         for record in end.records() {
             match record {
                 RelayRecord::Advertisement(Advertisement::Session(listed)) => {
@@ -180,7 +199,7 @@ pub fn snapshot(
         }
         Ok(Next::Wait)
     };
-    let mut wire = Dialled::new(stream, &clock, None);
+    let mut wire = Dialled::new(stream, None);
     drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
     advertised
 }
@@ -209,32 +228,34 @@ fn take_control() -> HubStream {
     })
 }
 
-/// The stand-in's connection, reading at most `rate` bytes a second when it
-/// has one, on the stand-in's link clock, read through the link socket as
-/// a hub monitor reads its link.
+/// The stand-in's connection, read through the link socket as a hub
+/// monitor reads its link. Its link runs on a [`LinkClock`], which reads no
+/// real time; given a rate, it reads at most that many bytes a second of
+/// its [`Paced`] clock.
 struct Dialled {
     stream: LinkStream,
     clock: LinkClock,
-    rate: Option<u32>,
+    paced: Option<(Paced, u32)>,
     read: u64,
 }
 
 impl Dialled {
-    fn new(stream: TcpStream, clock: &LinkClock, rate: Option<u32>) -> Self {
+    fn new(stream: TcpStream, paced: Option<(Paced, u32)>) -> Self {
         Self {
             stream: stream.into(),
-            clock: clock.clone(),
-            rate,
+            clock: LinkClock::default(),
+            paced,
             read: 0,
         }
     }
 
     /// How many bytes the rate allows now, at most `most`.
     fn allowed(&self, most: usize) -> usize {
-        let Some(rate) = self.rate else {
+        let Some((pace, rate)) = &self.paced else {
             return most;
         };
-        let since = self.clock.now().elapsed();
+        let rate = *rate;
+        let since = pace.running();
         let earned = (since.as_secs_f64() * f64::from(rate)) as u64;
         usize::try_from(earned.saturating_sub(self.read)).map_or(most, |left| left.min(most))
     }
@@ -250,12 +271,10 @@ impl Carrier for Dialled {
     }
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
-        let wait = wait
-            .unwrap_or(Duration::from_millis(50))
-            .max(Duration::from_millis(1));
+        let wait = self.clock.look(wait);
         let allowed = self.allowed(buffer.len());
         if allowed == 0 {
-            // The rate's pace, in real time as the clock's.
+            // The rate's pace, in real time.
             thread::sleep(wait.min(Duration::from_millis(5)));
             return Err(io::Error::new(io::ErrorKind::TimedOut, "not read yet"));
         }
@@ -266,6 +285,21 @@ impl Carrier for Dialled {
             }
             other => other,
         }
+    }
+}
+
+/// A reading stand-in's pace and its stream's timing: real time since its
+/// first reading. Its link runs on a [`LinkClock`], which reads none, but
+/// the Windows LIM-11 scenarios that read at a rate, and time the relay's
+/// end of a stream, face a relay on real time; they move to the relay's
+/// hook clock with that scenario (#1798, what remains).
+#[derive(Clone, Default)]
+struct Paced(Arc<OnceLock<Instant>>);
+
+impl Paced {
+    /// How long this clock has run.
+    fn running(&self) -> Duration {
+        self.0.get_or_init(Instant::now).elapsed()
     }
 }
 

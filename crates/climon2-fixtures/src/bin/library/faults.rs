@@ -9,7 +9,6 @@ use super::{
 };
 use climon2_core::native;
 use serde_json::{Map, Value, json};
-use std::time::Instant;
 
 /// Creates on `owner`, once more if the first create failed explicitly.
 fn created(setup: &Setup, owner: &Owner) -> (Value, Handles) {
@@ -160,10 +159,9 @@ pub fn workers(setup: &Setup) -> Value {
     let mut report = Map::new();
     report.insert("create".into(), create);
     let ran = owner.start(move || {
-        let started = Instant::now();
         let run = api.run(handles);
         let destroy = api.destroy(handles);
-        json!({ "run": run, "elapsed_ms": started.elapsed().as_millis() as u64, "destroy_after_run": destroy })
+        json!({ "run": run, "destroy_after_run": destroy })
     });
     report.insert(
         "snapshot_running".into(),

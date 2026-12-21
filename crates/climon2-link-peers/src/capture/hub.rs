@@ -27,6 +27,8 @@ pub struct Hub {
     orders: Sender<HubRecord>,
     journal: Arc<Mutex<Vec<Entry>>>,
     linked: JoinHandle<()>,
+    /// The clock its link runs on.
+    clock: LinkClock,
 }
 
 impl Hub {
@@ -52,8 +54,9 @@ impl Hub {
         let (orders, ordered) = mpsc::channel();
         let journal = Arc::new(Mutex::new(Vec::new()));
         let book = Arc::clone(&journal);
+        let linking = clock.clone();
         let linked = thread::spawn(move || {
-            let mut wire = Wire::dial(relay, &clock);
+            let mut wire = Wire::dial(relay, &linking);
             let between = |end: &mut HubEnd| Ok(follow(end, &ordered, &book, session));
             drive(&mut end, &mut wire, &mut randomness, between).unwrap();
         });
@@ -61,7 +64,14 @@ impl Hub {
             orders,
             journal,
             linked,
+            clock,
         }
+    }
+
+    /// The clock its link runs on, which stands still until its capture
+    /// has it follow the relay's hook clock file.
+    pub fn clock(&self) -> &LinkClock {
+        &self.clock
     }
 
     /// Sends `record` to the relay.
