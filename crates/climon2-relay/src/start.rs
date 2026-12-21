@@ -539,14 +539,16 @@ mod tests {
     }
 
     /// #134: the relay uses the folder `runtime.directory` names, so one that
-    /// cannot be made, here because a file stands where its parent would,
-    /// refuses the start, and the home is free again.
+    /// cannot be made, here because its parent does not exist, refuses the
+    /// start, and the home is free again. The folder is under the root of
+    /// the home's file system (`/` or a drive's `C:\`), so it stays within
+    /// the 61 bytes a runtime directory may have wherever the temporary
+    /// folder is.
     #[test]
     fn a_chosen_runtime_directory_that_cannot_be_made_refuses_the_start() {
         let home = home();
-        let file = home.path().join("not-a-folder");
-        fs::write(&file, "").unwrap();
-        let folder = file.join("run");
+        let root = home.path().ancestors().last().unwrap();
+        let folder = root.join("c2-no-such-folder").join("run");
         let folder = folder.display();
         let config = home.path().join("config.toml");
         fs::write(&config, format!("runtime.directory = '{folder}'")).unwrap();
