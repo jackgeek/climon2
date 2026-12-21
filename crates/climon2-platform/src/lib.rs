@@ -1,7 +1,5 @@
 //! Shared platform seams from ADR 0003.
 pub mod clock;
-#[cfg(windows)]
-#[path = "command/windows.rs"]
 pub mod command;
 pub mod connection;
 pub mod daemon;

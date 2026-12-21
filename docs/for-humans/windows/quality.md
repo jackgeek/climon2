@@ -50,9 +50,6 @@ matter most:
   connections; and
   `crates/climon2-daemon/src/pty/windows.rs`, the daemon's side of its
   pseudoconsole ([#317](https://github.com/jackgeek/climon2/issues/317));
-  `crates/climon2-platform/src/command/windows.rs`, which resolves the
-  session's command and builds its command line
-  ([#322](https://github.com/jackgeek/climon2/issues/322));
   `crates/climon2-platform/src/handoff.windows.rs`, the CLI's spawn-and-wait
   hand-off to the client ([#321](https://github.com/jackgeek/climon2/issues/321),
   which also gave `waiting/windows.rs` its waits on events);

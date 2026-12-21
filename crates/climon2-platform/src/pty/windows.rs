@@ -374,7 +374,7 @@ fn create(
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.lpAttributeList = attributes.list();
-    let mut line = launch.line();
+    let mut line = launch.native().line();
     let directory = wide(cwd.as_os_str());
     let mut information = PROCESS_INFORMATION::default();
     // A NUL-terminated application path, a mutable NUL-terminated command
@@ -382,7 +382,7 @@ fn create(
     // extended startup information.
     check(unsafe {
         CreateProcessW(
-            launch.application().as_ptr(),
+            launch.native().application().as_ptr(),
             line.as_mut_ptr(),
             ptr::null(),
             ptr::null(),
