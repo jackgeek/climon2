@@ -6,10 +6,6 @@ use climon2_link_peers::{
     hub::{self, HubLink},
     stand_in::{Defect, StandInRelay},
 };
-use std::time::Duration;
-
-const WAIT: Duration = Duration::from_secs(30);
-
 /// The hub stand-in pairs from the relay stand-in's PIN and learns its
 /// identity; its dial reaches the relay stand-in, whose link is made with
 /// another key, so the handshake fails and the link ends on its own
@@ -17,10 +13,10 @@ const WAIT: Duration = Duration::from_secs(30);
 #[test]
 fn the_hub_stand_in_pairs_with_the_relay_stand_in_and_dials_it() {
     let relay = StandInRelay::start(Defect::LinksWithAnotherKey);
-    let paired = hub::pair(relay.address(), relay.pin(), WAIT).unwrap();
+    let paired = hub::pair(relay.address(), relay.pin()).unwrap();
     assert_eq!(paired.relay(), relay.identity());
 
-    let link: HubLink = hub::link(relay.address(), paired, WAIT).join().unwrap();
+    let link: HubLink = hub::link(relay.address(), paired).join().unwrap();
     assert!(matches!(link, Link::Ended(_)), "{link:?}");
     relay.finish();
 }
@@ -29,7 +25,7 @@ fn the_hub_stand_in_pairs_with_the_relay_stand_in_and_dials_it() {
 #[test]
 fn a_hub_stand_in_refuses_a_malformed_pin() {
     let relay = StandInRelay::start(Defect::Exact);
-    let refused = hub::pair(relay.address(), "not a pin", WAIT);
+    let refused = hub::pair(relay.address(), "not a pin");
     assert!(refused.is_err());
 }
 

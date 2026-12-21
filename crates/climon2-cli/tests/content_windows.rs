@@ -16,13 +16,9 @@ use climon2_link_peers::{
     stand_in::StandInRelay,
 };
 use climon2_test_term::{HostModel, HostSignal, Terminal};
-use std::{
-    sync::{Arc, Mutex},
-    thread,
-    time::Duration,
-};
+use std::sync::{Arc, Mutex};
 use support::{
-    hub::{Hub, escape},
+    hub::{Hub, dialog_shown, escape},
     pair::outside,
 };
 
@@ -134,9 +130,30 @@ impl Shown {
         });
     }
 
-    /// Gives the hub monitor time to act on what it was last sent.
-    fn settle(&self) {
-        thread::sleep(Duration::from_millis(500));
+    /// Waits until the hub monitor has acted on everything it was sent so
+    /// far: it opens its links dialog and closes it again, keys it reads
+    /// after all of that, so whatever it was to write to its terminal for
+    /// what came before is written by the time the dialog has gone.
+    fn settle(&mut self) {
+        self.terminal.send("\x1dl").unwrap();
+        self.dialog(true);
+        escape(&mut self.terminal);
+        self.dialog(false);
+    }
+
+    /// Waits until the links dialog is shown, or has gone.
+    fn dialog(&mut self, shown: bool) {
+        let found = self
+            .terminal
+            .wait_for_screen(|screen| dialog_shown(screen) == shown);
+        if found.is_err() {
+            panic!(
+                "{}: the links dialog never {}:\n{}",
+                self.name,
+                ["went", "opened"][usize::from(shown)],
+                self.terminal.screen()
+            );
+        }
     }
 }
 
@@ -215,13 +232,17 @@ fn wlnk_06_a_recorded_sessions_reports_raise_attention() {
             // the status beside this recording's long label (#855, too
             // narrow); the attention report below is what Needs attention
             // makes the hub monitor send.
-            shown.settle();
-            let signals = shown.terminal.host_signals();
-            let blocked = signals.iter().any(|signal| {
-                matches!(signal, HostSignal::Osc7501(report)
-                    if report.windows(13).any(|window| window == b"state=blocked"))
+            let what = format!("{}: the attention report", shown.name);
+            climon2_test_term::give_up::wait_for(&what, || {
+                let signals = shown.terminal.host_signals();
+                signals
+                    .iter()
+                    .any(|signal| {
+                        matches!(signal, HostSignal::Osc7501(report)
+                            if report.windows(13).any(|window| window == b"state=blocked"))
+                    })
+                    .then_some(())
             });
-            assert!(blocked, "{}: {signals:?}", shown.name);
         });
     });
 }

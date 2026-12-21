@@ -32,11 +32,11 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     ptr,
-    time::{Duration, Instant},
+    time::Duration,
 };
-use support::{Home, Package, TIMEOUT, VERSION, enter, wait};
+use support::{Home, Package, VERSION, enter, wait};
 use windows_sys::Win32::{
-    Foundation::{ERROR_IO_PENDING, GENERIC_READ, INVALID_HANDLE_VALUE},
+    Foundation::{ERROR_IO_PENDING, GENERIC_READ, INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
     Storage::FileSystem::{
         CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
         OPEN_EXISTING,
@@ -153,19 +153,32 @@ fn report_state(home: &Home, name: &str, state: &str) {
 }
 
 /// The codes of the characters `name`'s program has read so far, after the
-/// probes [`keys_flow`] typed.
+/// probes and the mark [`keys_flow`] typed.
 fn got(home: &Home, name: &str) -> String {
     let codes = fs::read_to_string(work(home).join(format!("{name}.got"))).unwrap_or_default();
-    let mut rest = codes.as_str();
-    while let Some(after) = rest.strip_prefix(PROBE_CODE) {
+    let mut rest = probed(&codes);
+    if let Some(after) = rest.strip_prefix(MARK_CODE) {
         rest = after;
     }
     rest.to_owned()
 }
 
+/// `codes` after the probes they start with.
+fn probed(codes: &str) -> &str {
+    let mut rest = codes;
+    while let Some(after) = rest.strip_prefix(PROBE_CODE) {
+        rest = after;
+    }
+    rest
+}
+
 /// What [`keys_flow`] types, and its code as the session program keeps it.
 const PROBE: &str = "~";
 const PROBE_CODE: &str = "126 ";
+/// What [`keys_flow`] types once a probe arrived, and its code: keys arrive
+/// in order, so once it has, every probe typed before it has too.
+const MARK: &str = "`";
+const MARK_CODE: &str = "96 ";
 
 /// Waits until keys typed into the monitor reach `name`'s program, by
 /// typing a probe until it arrives: keys typed while the monitor is still
@@ -181,8 +194,17 @@ fn keys_flow(terminal: &mut Terminal, home: &Home, name: &str) {
         None
     });
     assert!(reached.is_some(), "no key reached {name}\n{}", home.logs());
-    // A probe typed last may still be on its way.
-    std::thread::sleep(Duration::from_millis(500));
+    // A probe typed last may still be on its way: the mark comes after it.
+    terminal.send(MARK).unwrap();
+    let marked = climon2_test_term::give_up::poll_for(|| {
+        let codes = fs::read_to_string(&path).unwrap_or_default();
+        probed(&codes).starts_with(MARK_CODE).then_some(())
+    });
+    assert!(
+        marked.is_some(),
+        "the mark never reached {name}\n{}",
+        home.logs()
+    );
 }
 
 /// Waits until `name`'s program has read exactly `codes` after the probes.
@@ -572,13 +594,11 @@ fn closing_the_console_ends_the_monitor_and_leaves_sessions_running(model: HostM
             .output()
             .unwrap()
     };
-    let deadline = Instant::now() + TIMEOUT;
     let folder = package.version();
     // Windows refuses to delete a running executable.
-    while fs::remove_file(folder.join("climon2-monitor.exe")).is_err() && Instant::now() < deadline
-    {
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    climon2_test_term::give_up::poll_for(|| {
+        fs::remove_file(folder.join("climon2-monitor.exe")).ok()
+    });
     assert!(
         !folder.join("climon2-monitor.exe").exists(),
         "{:?}",
@@ -685,8 +705,10 @@ impl Drop for Oplock {
     /// must end before its buffers go.
     fn drop(&mut self) {
         drop(self.file.take());
-        // SAFETY: the request's event, which its completion sets.
-        unsafe { WaitForSingleObject(self.event.as_raw_handle(), 10_000) };
+        // SAFETY: the request's event, which its completion sets; looked at
+        // without waiting, until it is set.
+        let set = || unsafe { WaitForSingleObject(self.event.as_raw_handle(), 0) } == WAIT_OBJECT_0;
+        climon2_test_term::give_up::poll_for(|| set().then_some(()));
     }
 }
 

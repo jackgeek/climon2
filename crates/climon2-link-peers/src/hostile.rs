@@ -15,7 +15,7 @@
 //! the next plan, would leave the hub monitor dialling a closed port.
 
 use crate::handshake::{self, Transport};
-use crate::stand_in::{Seeded, run};
+use crate::stand_in::{LinkClock, MINTED, Seeded, run};
 use climon2_link::{
     Advertisement, Carrier, Hello, HubRecord, Introduction, Invitation, Invitations, Link, Next,
     PublicKey, Randomness, RelayEnd, RelayRecord, RelayStream, Revisions, StaticKey, Time, drive,
@@ -23,17 +23,16 @@ use climon2_link::{
 use climon2_test_term::give_up;
 use std::{
     io::{self, ErrorKind, Read, Write},
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-const WAIT: Duration = Duration::from_secs(20);
 /// How long one wait for bytes lasts on a held connection, so that the
 /// test's word to move on is noticed.
 const TICK: Duration = Duration::from_millis(10);
@@ -86,14 +85,13 @@ pub struct HostileRelay {
 impl HostileRelay {
     /// Starts a relay that suggests `name`, in pairing and in its Hello.
     pub fn start(name: &str, plans: Vec<Plan>) -> Self {
-        let mut randomness = Seeded::now();
+        let mut randomness = Seeded::fresh();
         let mut private = [0; 32];
         randomness.fill(&mut private);
         let identity = StaticKey::from_private(private);
         let introduction = Introduction::new(*identity.public().as_bytes(), name).unwrap();
         let invitations = Invitations::new(introduction);
-        let started = Instant::now();
-        let pin = invitations.mint(Time::since_start(started.elapsed()), &mut randomness);
+        let pin = invitations.mint(MINTED, &mut randomness);
         climon2_test_term::blanket::pin(&pin.to_string());
         climon2_test_term::blanket::key(&private);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -107,7 +105,7 @@ impl HostileRelay {
             identity,
             private,
             name: name.to_owned(),
-            started,
+            clock: LinkClock::default(),
             moving_on: Arc::clone(&moving_on),
             finishing: Arc::clone(&finishing),
             tell,
@@ -163,7 +161,7 @@ struct Server {
     /// needs.
     private: [u8; 32],
     name: String,
-    started: Instant,
+    clock: LinkClock,
     moving_on: Arc<AtomicBool>,
     finishing: Arc<AtomicBool>,
     tell: Sender<Heard>,
@@ -172,9 +170,8 @@ struct Server {
 impl Server {
     fn serve(&self, plans: Vec<Plan>, randomness: &mut Seeded) {
         let mut pairing = RelayEnd::new(Revisions::published(), self.invitations.clone());
-        run(&mut pairing, &self.listener, self.started, randomness);
-        let now = Time::since_start(self.started.elapsed());
-        let Invitation::Paired(hub) = self.invitations.invitation(now) else {
+        run(&mut pairing, &self.listener, &self.clock, randomness);
+        let Invitation::Paired(hub) = self.invitations.invitation(MINTED) else {
             return;
         };
         let hub = PublicKey::from_bytes(*hub.key());
@@ -274,7 +271,7 @@ impl Server {
         };
         let mut wire = Quick {
             stream,
-            started: self.started,
+            clock: self.clock.clone(),
         };
         let _ = drive(&mut link, &mut wire, randomness, between);
         let played = established || self.moving_on.load(Ordering::Relaxed);
@@ -290,7 +287,11 @@ impl Server {
         units: &[(u32, Vec<u8>)],
         randomness: &mut Seeded,
     ) -> Vec<Vec<u8>> {
-        stream.set_read_timeout(Some(WAIT)).unwrap();
+        // A hub monitor that never answers ends its test as hung.
+        let ending = stream.try_clone().unwrap();
+        let _watch = give_up::watch(move || {
+            let _ = ending.shutdown(Shutdown::Both);
+        });
         let mut request = [0; 26];
         stream.read_exact(&mut request).unwrap();
         stream.write_all(&REPLY).unwrap();
@@ -345,12 +346,12 @@ fn hello_record(release: &str, name: &str, largest: u32) -> Vec<u8> {
 /// heard between them.
 struct Quick {
     stream: TcpStream,
-    started: Instant,
+    clock: LinkClock,
 }
 
 impl Carrier for Quick {
     fn now(&mut self) -> Time {
-        Time::since_start(self.started.elapsed())
+        self.clock.now()
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {

@@ -20,11 +20,8 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT,
     hub::{Hub, escape, hub_size, lists},
     pair::{RELAYED, RelayHome, host_name, logged, outside},
     remote::*,
@@ -144,14 +141,10 @@ fn str_02_a_reconnect_means_new_instances_and_new_streams() {
         );
 
         relay.restart(|| {});
-        let deadline = Instant::now() + TIMEOUT;
-        let logs = loop {
-            let logs = library_logs(&relay, &id);
-            if logs.len() == 2 || Instant::now() > deadline {
-                break logs;
-            }
-            thread::sleep(Duration::from_millis(50));
-        };
+        climon2_test_term::give_up::poll_for(|| {
+            (library_logs(&relay, &id).len() >= 2).then_some(())
+        });
+        let logs = library_logs(&relay, &id);
         assert!(
             matches!(&logs[..], [first, second]
                     if first.ends_with("-1.log") && second.ends_with("-2.log")),
@@ -283,11 +276,19 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         shows(&mut monitor, &hub_size());
         shows(&mut local, VIEWED_ELSEWHERE);
 
+        let ends = || {
+            let log = logged(&relay.home, "relay");
+            let ended = log.matches("relay link ended").count();
+            (ended + log.matches("relay link lost").count(), log)
+        };
+        let (before, _) = ends();
         silent.store(true, Ordering::Relaxed);
         attach.send(TAKE_CONTROL).unwrap();
-        let taken = Instant::now();
         shows(&mut attach, "SIZE 24 80");
-        assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
+        // Taken at once: before the silent link was declared lost, which
+        // the relay logs as the end of its link.
+        let (after, log) = ends();
+        assert_eq!(after, before, "taken only once the link was lost: {log}");
         past_restoration(&relay, &mut attach, "Alpha", "LIVE-attach");
         // From here only the attachment types.
         forget_received(&relay, "Alpha");

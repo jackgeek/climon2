@@ -136,7 +136,7 @@ pub fn read(
         Ok(replied)
     };
     let mut wire = Dialled::new(stream, reading.rate);
-    drive(&mut end, &mut wire, &mut Seeded::now(), between).unwrap();
+    drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
     let after = opened.expect("the stream opened").elapsed();
     Heard {
         advertised,
@@ -179,7 +179,7 @@ pub fn snapshot(
         Ok(Next::Wait)
     };
     let mut wire = Dialled::new(stream, None);
-    drive(&mut end, &mut wire, &mut Seeded::now(), between).unwrap();
+    drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
     advertised
 }
 

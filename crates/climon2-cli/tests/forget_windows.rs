@@ -15,11 +15,11 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::HostModel;
+use climon2_test_term::{HostModel, Terminal};
 use serde_json::Value;
-use std::{thread, time::Duration};
 use support::{
-    hub::{Hub, lists},
+    drawer,
+    hub::{Hub, LINKS, boxed, dialog_shown, escape, lists},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, outside, says, times},
 };
 
@@ -32,8 +32,9 @@ const NOT_PAIRED: &str = "why=\"the relay no longer remembers this monitor\"";
 /// How many lines of the hub monitor's log one dial answered "not paired"
 /// gives: how its link ended, and that the relay is not dialled again.
 const ONE_DIAL: usize = 2;
-/// How long a scenario watches for a dial that must not come.
-const QUIET: Duration = Duration::from_secs(2);
+/// The state the links dialog shows a relay that forgot its hub monitor
+/// in: it is not dialled until paired again.
+const PAIR_AGAIN: Option<&str> = Some("Pair again");
 
 /// A hub, or `None` where `pwsh` is missing locally.
 fn hub() -> Option<Hub> {
@@ -67,6 +68,41 @@ fn hub_monitors(relay: &RelayHome) -> Vec<Value> {
 /// The key fingerprint of `hub`'s key for the one relay it remembers.
 fn hub_fingerprint(hub: &Hub) -> String {
     fingerprint(record(hub)["public_key"].as_str().unwrap())
+}
+
+/// Waits until `monitor`'s links dialog, opened here and closed again,
+/// lists the relay `name` in `state`, or lists no relay `name` when
+/// `state` is `None`: the monitor has read the record that says it is not
+/// to dial that relay, and dials no relay it shows so, or no longer
+/// remembers.
+fn not_dialled(monitor: &mut Terminal, name: &str, state: Option<&str>) {
+    if drawer::any(&monitor.screen()) {
+        escape(monitor);
+        drawer::wait_closed(monitor);
+    }
+    monitor.send("\x1dl").unwrap();
+    // The dialog's name column is 20 cells wide.
+    let named: String = name.chars().take(19).collect();
+    let shown = |screen: &str| {
+        let Some(lines) = boxed(screen, LINKS) else {
+            return false;
+        };
+        let mut rows = lines.iter().filter(|line| line.starts_with(&named));
+        match state {
+            Some(state) => rows.any(|line| line.contains(state)),
+            None => rows.next().is_none(),
+        }
+    };
+    if monitor.wait_for_screen(shown).is_err() {
+        panic!("{name} never shown as {state:?}:\n{}", monitor.screen());
+    }
+    escape(monitor);
+    if monitor
+        .wait_for_screen(|screen| !dialog_shown(screen))
+        .is_err()
+    {
+        panic!("the dialog stayed:\n{}", monitor.screen());
+    }
 }
 
 /// How many links the relay has recorded.
@@ -107,10 +143,10 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
             assert_eq!(kept[field], before[field], "{field}");
         }
         let linked = links(&relay);
-        thread::sleep(QUIET);
+        not_dialled(&mut monitor, "yak", PAIR_AGAIN);
         hub.leave(monitor);
         let mut monitor = hub.monitor(MODEL);
-        thread::sleep(QUIET);
+        not_dialled(&mut monitor, "yak", PAIR_AGAIN);
         assert_eq!(
             times(&hub.home, "monitor", NOT_PAIRED),
             ONE_DIAL,
@@ -156,10 +192,10 @@ fn sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial() {
         relay.forget(&hub_fingerprint(&hub)[..9]);
         assert!(hub_monitors(&relay).is_empty());
         let linked = links(&relay);
-        let monitor = hub.monitor(MODEL);
+        let mut monitor = hub.monitor(MODEL);
         says(&hub.home, "monitor", NOT_PAIRED, ONE_DIAL);
         assert_eq!(record(&hub)["forgotten_by_relay"], true);
-        thread::sleep(QUIET);
+        not_dialled(&mut monitor, &host_name(), PAIR_AGAIN);
         assert_eq!(
             times(&hub.home, "monitor", NOT_PAIRED),
             ONE_DIAL,
@@ -232,14 +268,14 @@ fn sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry() {
         };
         let hub = hub().unwrap();
         pair(&hub, &mut relay);
-        let monitor = hub.monitor(MODEL);
+        let mut monitor = hub.monitor(MODEL);
         relay.wait_for(LINKED);
         relay.restart(|| {
             let forgot = hub.c2(&["monitor", "forget", &relay_print_prefix(&hub)], "");
             assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
         });
         let linked = links(&relay);
-        thread::sleep(QUIET);
+        not_dialled(&mut monitor, &host_name(), None);
         assert_eq!(links(&relay), linked, "a forgotten relay was dialled");
         assert_eq!(hub_monitors(&relay).len(), 1, "a stale entry stays");
         hub.leave(monitor);
@@ -248,8 +284,8 @@ fn sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry() {
         pair(&other, &mut relay);
         let forgot = other.c2(&["monitor", "forget", &host_name()], "");
         assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
-        let monitor = other.monitor(MODEL);
-        thread::sleep(QUIET);
+        let mut monitor = other.monitor(MODEL);
+        not_dialled(&mut monitor, &host_name(), None);
         assert_eq!(links(&relay), linked + 1, "only its pairing's first link");
         assert_eq!(hub_monitors(&relay).len(), 2, "both stale entries stay");
         other.leave(monitor);
@@ -285,9 +321,9 @@ fn sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing() {
 
         relay.forget(&print[..9]);
         let linked = links(&relay);
-        let monitor = thief.monitor(MODEL);
+        let mut monitor = thief.monitor(MODEL);
         says(&thief.home, "monitor", NOT_PAIRED, ONE_DIAL);
-        thread::sleep(QUIET);
+        not_dialled(&mut monitor, &host_name(), PAIR_AGAIN);
         assert_eq!(links(&relay), linked, "the forgotten key linked");
         assert!(hub_monitors(&relay).is_empty());
         thief.leave(monitor);

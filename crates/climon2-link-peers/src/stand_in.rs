@@ -10,14 +10,16 @@ use climon2_link::{
 };
 use climon2_platform::link_socket::LinkStream;
 use std::{
+    collections::hash_map::RandomState,
+    hash::{BuildHasher, Hasher},
     io,
-    net::{SocketAddr, TcpListener},
+    net::{SocketAddr, TcpListener, TcpStream},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -56,12 +58,12 @@ pub struct StandInRelay {
 
 impl StandInRelay {
     pub fn start(defect: Defect) -> Self {
-        let mut randomness = Seeded::now();
+        let mut randomness = Seeded::fresh();
         let identity = key(&mut randomness);
         let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
         let invitations = Invitations::new(introduction);
-        let started = Instant::now();
-        let pin = invitations.mint(Time::since_start(started.elapsed()), &mut randomness);
+        let clock = LinkClock::default();
+        let pin = invitations.mint(MINTED, &mut randomness);
         climon2_test_term::blanket::pin(&pin.to_string());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -78,7 +80,7 @@ impl StandInRelay {
                 &listener,
                 (&invitations, revisions),
                 linking,
-                started,
+                &clock,
                 &mut randomness,
             );
         });
@@ -139,12 +141,11 @@ impl StandInRelay {
         refusal: Option<(usize, RelayClose)>,
         script: impl Fn() -> Script + Send + 'static,
     ) -> Self {
-        let mut randomness = Seeded::now();
+        let mut randomness = Seeded::fresh();
         let identity = key(&mut randomness);
         let introduction = Introduction::new(*identity.public().as_bytes(), "stand-in").unwrap();
         let invitations = Invitations::new(introduction);
-        let started = Instant::now();
-        let pin = invitations.mint(Time::since_start(started.elapsed()), &mut randomness);
+        let pin = invitations.mint(MINTED, &mut randomness);
         climon2_test_term::blanket::pin(&pin.to_string());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -159,7 +160,7 @@ impl StandInRelay {
             script: Box::new(script),
             release: release.to_owned(),
             refusal,
-            started,
+            clock: LinkClock::default(),
             finishing: Arc::clone(&finishing),
             refusing: Arc::clone(&refusing),
             refused: Arc::clone(&refused),
@@ -215,6 +216,10 @@ impl StandInRelay {
     /// its current connection ends.
     pub fn finish(mut self) {
         self.finishing.store(true, Ordering::Relaxed);
+        // An advertising stand-in waiting for a dial takes this one, sees
+        // it is finishing and stops; one that is not, or no longer listens,
+        // never takes it.
+        let _ = TcpStream::connect(self.address);
         self.served.take().unwrap().join().unwrap();
     }
 }
@@ -232,7 +237,7 @@ struct Advertiser {
     /// How many links it takes before it refuses every later one, and
     /// what with, if it refuses any.
     refusal: Option<(usize, RelayClose)>,
-    started: Instant,
+    clock: LinkClock,
     finishing: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
     refused: Arc<AtomicUsize>,
@@ -242,20 +247,20 @@ struct Advertiser {
 impl Advertiser {
     fn serve(&self, randomness: &mut Seeded) {
         let mut pairing = RelayEnd::new(Revisions::published(), self.invitations.clone());
-        run(&mut pairing, &self.listener, self.started, randomness);
-        let now = Time::since_start(self.started.elapsed());
-        let Invitation::Paired(hub) = self.invitations.invitation(now) else {
+        run(&mut pairing, &self.listener, &self.clock, randomness);
+        let Invitation::Paired(hub) = self.invitations.invitation(MINTED) else {
             return;
         };
         let remembered = vec![PublicKey::from_bytes(*hub.key())];
-        self.listener.set_nonblocking(true).unwrap();
         let mut linked = 0;
-        while !self.finishing.load(Ordering::Relaxed) {
-            let Ok((stream, _)) = self.listener.accept() else {
-                thread::sleep(Duration::from_millis(10));
+        loop {
+            let accepted = self.listener.accept();
+            if self.finishing.load(Ordering::Relaxed) {
+                return;
+            }
+            let Ok((stream, _)) = accepted else {
                 continue;
             };
-            stream.set_nonblocking(false).unwrap();
             self.dials.fetch_add(1, Ordering::Relaxed);
             let refusing = self.refusing.load(Ordering::Relaxed);
             let revisions = [Revisions::published(), unshared()][usize::from(refusing)].clone();
@@ -272,7 +277,7 @@ impl Advertiser {
             linked += 1;
             let mut wire = Wire {
                 stream: stream.into(),
-                started: self.started,
+                clock: self.clock.clone(),
             };
             let mut script = (self.script)();
             // A link up when the stand-in starts refusing is dropped; a
@@ -308,29 +313,28 @@ fn serve(
     listener: &TcpListener,
     (invitations, revisions): (&Invitations, Revisions),
     linking: StaticKey,
-    started: Instant,
+    clock: &LinkClock,
     randomness: &mut Seeded,
 ) {
     let mut pairing = RelayEnd::new(revisions, invitations.clone());
-    run(&mut pairing, listener, started, randomness);
-    let Invitation::Paired(hub) = invitations.invitation(Time::since_start(started.elapsed()))
-    else {
+    run(&mut pairing, listener, clock, randomness);
+    let Invitation::Paired(hub) = invitations.invitation(MINTED) else {
         return;
     };
     let hello = Hello::new("0.0.0-stand-in", "stand-in", 1_048_576).unwrap();
     let remembered = vec![PublicKey::from_bytes(*hub.key())];
     let mut link = RelayEnd::new(Revisions::published(), invitations.clone())
         .linking(linking, remembered, hello);
-    run(&mut link, listener, started, randomness);
+    run(&mut link, listener, clock, randomness);
 }
 
-/// Serves one connection `listener` accepts as `end`, on a clock that
-/// started at `started`, until the link code is done with it.
-pub fn run(end: &mut RelayEnd, listener: &TcpListener, started: Instant, randomness: &mut Seeded) {
+/// Serves one connection `listener` accepts as `end`, on `clock`, until the
+/// link code is done with it.
+pub fn run(end: &mut RelayEnd, listener: &TcpListener, clock: &LinkClock, randomness: &mut Seeded) {
     let (stream, _) = listener.accept().unwrap();
     let mut wire = Wire {
         stream: stream.into(),
-        started,
+        clock: clock.clone(),
     };
     drive(end, &mut wire, randomness, |_| Ok(Next::Wait)).unwrap();
 }
@@ -346,12 +350,12 @@ pub(crate) fn key(randomness: &mut Seeded) -> StaticKey {
 /// hub monitor's keepalive is not lost to a reset.
 pub(crate) struct Wire {
     pub(crate) stream: LinkStream,
-    pub(crate) started: Instant,
+    pub(crate) clock: LinkClock,
 }
 
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
-        Time::since_start(self.started.elapsed())
+        self.clock.now()
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -364,18 +368,36 @@ impl Carrier for Wire {
     }
 }
 
-/// Test randomness, seeded from the clock: the SplitMix64 generator, which
-/// is not for secrets.
+/// The moment on a [`LinkClock`] a stand-in mints its invitation at, and
+/// reads its pairing's outcome at: the clock's start. A Live invitation
+/// only expires and a Paired one stays so, so this moment tells how the
+/// pairing ended as well as any later one.
+pub const MINTED: Time = Time::since_start(Duration::ZERO);
+
+/// A link peer's link clock (#1796): real time since its first reading,
+/// shared by each connection of one peer. A peer of a hub monitor under
+/// test keeps real time as a real relay does: its keepalives and the
+/// silences it ends a link over are the link code's, in seconds. Only the
+/// link code reads it, through the peer's carrier; nothing a test waits
+/// for or asserts reads it.
+#[derive(Clone, Debug, Default)]
+pub struct LinkClock(Arc<OnceLock<Instant>>);
+
+impl LinkClock {
+    /// The time now on this clock.
+    pub fn now(&self) -> Time {
+        Time::since_start(self.0.get_or_init(Instant::now).elapsed())
+    }
+}
+
+/// Test randomness, seeded from the standard library's per-process random
+/// keys: the SplitMix64 generator, which is not for secrets.
 pub struct Seeded(u64);
 
 impl Seeded {
-    pub fn now() -> Self {
-        Self(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos() as u64,
-        )
+    /// A generator seeded afresh, unlike any other of the run.
+    pub fn fresh() -> Self {
+        Self(RandomState::new().build_hasher().finish())
     }
 }
 
@@ -411,7 +433,7 @@ mod tests {
         assert_eq!(stream.peek(&mut [0]).unwrap(), 1);
         let mut wire = Wire {
             stream: stream.into(),
-            started: Instant::now(),
+            clock: LinkClock::default(),
         };
         wire.send(b"close").unwrap();
         let closing = thread::spawn(move || drop(wire));
