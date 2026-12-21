@@ -49,7 +49,6 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
 };
 use windows_sys::Win32::System::{
     JobObjects::IsProcessInJob,
@@ -769,8 +768,6 @@ fn attach_arguments(id: &str) -> Vec<OsString> {
 /// `0xC000013A`, `STATUS_CONTROL_C_EXIT`: how each shell ends when its
 /// console closes.
 const CONTROL_C_EXIT: u32 = 0xC000_013A;
-/// Longer than the hang-up grace, with room for a session that ends late.
-const PAST_GRACE: Duration = Duration::from_secs(8);
 
 /// WIN-02 and #323: `c2 kill` hangs a session up, and every client attached
 /// to it exits with the command's status: the shell's status when its
@@ -886,7 +883,8 @@ fn a_detached_session_survives_its_host_closing_and_reattaches() {
     host.close();
     host.wait_exit().unwrap();
     drop(host);
-    std::thread::sleep(PAST_GRACE);
+    // Its daemon holds the explicit detach, which keeps it.
+    home.listed_detached(&package, &id);
     assert!(process::is_same_daemon(&home.session()).unwrap());
 
     let mut again = hosted(&package, &home, &attach_arguments(&id), "42-ok");

@@ -1,7 +1,8 @@
 //! `c2 kill`: the target daemon owns shutdown; this only dispatches and waits.
+use crate::deadlines;
 use crate::{Error, client, list};
 use climon2_core::{SessionId, selector::Selector, startup_envelope::StartupEnvelope};
-use climon2_platform::{clock, daemon, handoff};
+use climon2_platform::{daemon, handoff};
 use std::{
     io,
     process::{Child, Stdio},
@@ -21,14 +22,18 @@ const DEADLINE: Duration = STARTUP.saturating_add(KILL);
 /// events a hand-off waits through, which on Unix are none.
 pub fn run(home: &std::path::Path, selector: &Selector) -> Result<u32, Error> {
     handoff::wait_through_console_events()?;
-    let started = clock::monotonic();
+    let started = deadlines::now();
     let sessions = list::discover_live(home)?;
     let session = client::select(&sessions, selector)?;
     let child = start(home, session)?;
     let limit = daemon::cli_kill(DEADLINE);
     let id = &session.metadata.session_id;
-    let waited = || clock::monotonic().saturating_sub(started);
-    confirm(child, limit, (waited, crate::pace::rest), id)
+    let waited = || deadlines::now().saturating_sub(started);
+    let rest = || {
+        deadlines::kept("kill");
+        crate::pace::rest();
+    };
+    confirm(child, limit, (waited, rest), id)
 }
 
 fn start(home: &std::path::Path, session: &list::LiveSession) -> Result<Child, Error> {

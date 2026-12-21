@@ -173,15 +173,37 @@ impl Home {
     }
 
     fn list(&self, install: &Install) -> String {
+        self.listed(install, &[])
+    }
+
+    /// What `list` with `options` writes.
+    fn listed(&self, install: &Install, options: &[&str]) -> String {
         let output =
             climon2_test_term::process_outside_any_session(&mut Command::new(install.cli()))
                 .arg("list")
+                .args(options)
                 .env("CLIMON2_HOME", self.home())
                 .env("LOCALAPPDATA", self.local())
                 .output()
                 .unwrap();
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Waits until `list --json` shows session `id` terminating: its
+    /// daemon has taken a Kill and waits out the hang-up's grace.
+    fn wait_until_terminating(&self, install: &Install, id: &str) {
+        let lifecycle = || {
+            let listed = self.listed(install, &["--json"]);
+            let sessions: Vec<serde_json::Value> = serde_json::from_str(&listed).unwrap();
+            let session = sessions.iter().find(|session| session["session_id"] == id);
+            session.map(|session| session["state"]["lifecycle"].clone())
+        };
+        explained(
+            "the session terminating",
+            || (lifecycle()? == "terminating").then_some(()),
+            || self.listed(install, &["--json"]),
+        );
     }
 
     fn sessions(&self) -> Vec<SessionMetadata> {
@@ -985,11 +1007,11 @@ fn ctrl_c_during_kill_interrupts_the_client_and_kill_exits_with_its_status() {
     let id = session_id(&home.exec(&install, HELD));
     warm_the_client(&install, &home, &id);
     let mut killing = hosted_cli(&install, &home, &["kill", &id[..8]]);
-    // The client submits the Kill as soon as its library instance exists. A
-    // second later the kill is still waiting out the hang-up's five-second
-    // grace (#450).
+    // The client submits the Kill as soon as its library instance exists,
+    // and the session terminates: the kill then waits out the hang-up's
+    // five-second grace (#450).
     home.wait_for_client_instances(&id, 2);
-    std::thread::sleep(Duration::from_secs(1));
+    home.wait_until_terminating(&install, &id);
     killing.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     assert_eq!(killing.wait_exit().unwrap(), 130, "{}", killing.screen());
     home.wait_until_ended(&install);
@@ -1136,14 +1158,10 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
 
     let mut cancelled = nested_cli(&install, &home, &[]);
     cancelled.wait_for_text(PROMPT).unwrap();
+    // The prompt reads its keys in order, Ctrl+C among them as a key, so
+    // Ctrl+C is answered only once it has read the text before it: had
+    // that started anything, it would show.
     cancelled.type_text("typed, not Enter").unwrap();
-    std::thread::sleep(Duration::from_secs(1));
-    let screen = cancelled.screen();
-    assert!(
-        screen.contains(warning) && screen.contains(PROMPT),
-        "{screen}"
-    );
-    assert!(home.sessions().is_empty());
     cancelled.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     assert_eq!(
         cancelled.wait_exit().unwrap(),
@@ -1151,13 +1169,17 @@ fn a_nested_start_waits_on_screen_for_enter_and_ctrl_c_cancels_it() {
         "{}",
         cancelled.screen()
     );
+    let screen = cancelled.screen();
+    assert!(
+        screen.contains(warning) && screen.contains(PROMPT),
+        "{screen}"
+    );
     assert!(home.sessions().is_empty());
     // Only the general log's folder.
     assert_eq!(session_logs(), 1);
 
     let mut started = nested_cli(&install, &home, &[]);
     started.wait_for_text(PROMPT).unwrap();
-    std::thread::sleep(Duration::from_secs(1));
     assert!(home.sessions().is_empty(), "{}", started.screen());
     started.press(Key::Enter, Modifiers::NONE).unwrap();
     release_the_only_session(&mut started, &home);
