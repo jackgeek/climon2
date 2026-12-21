@@ -895,6 +895,7 @@ fn context(
         links,
         relays,
         clock: Arc::new(System),
+        deadlines: Arc::new(crate::shutdown::now),
     })
 }
 

@@ -73,7 +73,7 @@ impl Monitor {
     pub(super) fn follow_shown(&mut self, now: SystemTime) {
         for (relay, standing) in self.remote.moved() {
             match standing {
-                Standing::Dialling => self.dialling(&relay),
+                Standing::Dialling => self.dialling(&relay, now),
                 Standing::Linked => {}
                 Standing::Down { ending, next } => self.down(relay, ending, next.is_some(), now),
             }
@@ -426,7 +426,7 @@ mod tests {
     fn take(monitor: &mut Monitor, step: Step) {
         match step {
             Step::Down => monitor.down(RELAY, redial::LOST, true, AT),
-            Step::Dialling => monitor.dialling(&RELAY),
+            Step::Dialling => monitor.dialling(&RELAY, AT),
             Step::AwayAndBack => {
                 selects(monitor, 2);
                 selects(monitor, 1);

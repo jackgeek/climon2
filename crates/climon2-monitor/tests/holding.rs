@@ -381,7 +381,12 @@ fn cmd_04_list_gives_the_running_monitors_view_of_each_relay() {
     let relay = TestRelay::answering(Streams::PLAY);
     let (stored, own) = record(&relay, "buildbox");
     remember(&root, &[stored]);
-    let mut monitor = started(&root);
+    // The links' clock stands still on a date of the test's own, so the
+    // time the link is recorded at is known.
+    let linked_at = 20_786 * 86_400 + 3_600;
+    let dated = std::time::UNIX_EPOCH + std::time::Duration::from_secs(linked_at);
+    let clock = std::sync::Arc::new(Manual::dated(dated));
+    let mut monitor = started_on(&root, CONFIG, clock);
     let served = relay.serve_release("9.8.7", own.public());
     served.say(session(1, "vim"));
     until_rows(&mut monitor, &[ROW]);
@@ -412,12 +417,8 @@ fn cmd_04_list_gives_the_running_monitors_view_of_each_relay() {
         (linked.state.as_deref(), linked.why.as_deref()),
         (None, None)
     );
-    let wall = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
     let last = linked.last_linked_at.unwrap();
-    assert!(last.abs_diff(wall) < 60, "{last} against {wall}");
+    assert_eq!(last, linked_at);
     assert_eq!(records(&root)[0].last_linked_at, Some(last));
     assert!(!home.links().join("links-status.json").exists());
 
