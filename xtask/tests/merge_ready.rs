@@ -140,11 +140,11 @@ fn a_native_change_requires_its_archive_and_a_trusted_gate_for_the_same_head() {
     assert_eq!(publish(data)["state"], "failure");
 }
 
-/// #1262: the Windows gate waits for the Linux gate and is skipped when that did
-/// not pass. Neither the run's result nor, should GitHub ever call such a run a
-/// success, the skipped job itself counts as a pass.
+/// A selected Windows gate that was skipped is never a pass, whatever the Linux
+/// gate did and even should GitHub call the run a success. The gates no longer
+/// wait for one another (#1789), but a skipped job is still no proof.
 #[test]
-fn a_windows_gate_skipped_because_the_linux_gate_did_not_pass_is_never_a_pass() {
+fn a_skipped_windows_gate_is_never_a_pass() {
     for linux in ["failure", "cancelled"] {
         for run_result in [linux, "success"] {
             let mut data = checked("crates/climon2-platform/src/pty.windows.rs");
