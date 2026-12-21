@@ -169,6 +169,14 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - uses: ./.github/actions/controlled-bash
+      # A cancelled gate's runner kills only the processes it lists, one at a
+      # time: children a test process forks meanwhile, and daemons that clear
+      # their environment, outlive the job, re-parented to PID 1 (#1748). Every
+      # process running from this workspace's build ends here, and again after
+      # the gate, cancelled or not.
+      - name: End processes earlier gates left
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       # A cancelled or failed gate leaves its mutation workers' copies behind,
       # and with clean: false they would fill the machine's disk.
       - name: Remove leftover mutation workers
@@ -197,6 +205,10 @@ jobs:
           echo "$load"
           echo "- Linux gate on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min. $load" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: End the gate's processes
+        if: always()
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       - name: Clear the gate's test directories
         if: always()
         continue-on-error: true
@@ -253,6 +265,15 @@ jobs:
           for dir in crates/*/; do [ -f "${dir}Cargo.toml" ] || rm -rf "$dir"; done
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
+      # A cancelled gate's runner kills only the processes it lists, one at a
+      # time: children a test process forks meanwhile, and daemons that clear
+      # their environment, outlive the job, re-parented to PID 1 (#1748). Every
+      # process running from this workspace's build ends here, and again after
+      # the gate, cancelled or not.
+      - name: End processes earlier gates left
+        continue-on-error: true
+        run: |
+          "$CLIMON2_QUALITY_PYTHON" tools/test-mutation.py sweep target
       # A cancelled or failed gate leaves its mutation workers' copies behind,
       # and with clean: false they would fill the machine's disk.
       - name: Remove leftover mutation workers
@@ -271,6 +292,11 @@ jobs:
           cargo xtask mutate --native-only || status=$?
           echo "- Windows gate on $(hostname), $(cmd //c ver | tr -d '\r' | grep .): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: End the gate's processes
+        if: always()
+        continue-on-error: true
+        run: |
+          "$CLIMON2_QUALITY_PYTHON" tools/test-mutation.py sweep target
       - name: Clear the gate's test directories
         if: always()
         continue-on-error: true
@@ -312,6 +338,14 @@ jobs:
       - name: Install universal payload targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: ./.github/actions/controlled-bash
+      # A cancelled gate's runner kills only the processes it lists, one at a
+      # time: children a test process forks meanwhile, and daemons that clear
+      # their environment, outlive the job, re-parented to PID 1 (#1748). Every
+      # process running from this workspace's build ends here, and again after
+      # the gate, cancelled or not.
+      - name: End processes earlier gates left
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       # A cancelled or failed gate leaves its mutation workers' copies behind,
       # and with clean: false they would fill the machine's disk.
       - name: Remove leftover mutation workers
@@ -332,6 +366,10 @@ jobs:
           cargo xtask mutate --native-only || status=$?
           echo "- macOS gate on $(hostname), $(sw_vers -productVersion) $(uname -m): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: End the gate's processes
+        if: always()
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       - name: Clear the gate's test directories
         if: always()
         continue-on-error: true
