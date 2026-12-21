@@ -504,6 +504,8 @@ fn background_job(client: &Path) -> Command {
             Ok(())
         });
     }
+    // The hook makes the caller's `spawn` fork (#1802).
+    climon2_platform::process::unix::before_fork();
     command
 }
 

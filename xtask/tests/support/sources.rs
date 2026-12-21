@@ -10,6 +10,19 @@ pub fn repository() -> PathBuf {
     normal(xtask.parent().expect("xtask sits in the repository"))
 }
 
+/// The crates that exist only for tests, all of whose `src` is test code:
+/// no shipped crate depends on one outside its own tests (`test_timing.rs`
+/// checks that). The tools `climon2-measure`, whose job is measuring real
+/// time, and `xtask`, the build tool, are not among them.
+pub const TEST_SUPPORT: [&str; 6] = [
+    "climon2-e2e",
+    "climon2-fixtures",
+    "climon2-link-peers",
+    "climon2-second-release",
+    "climon2-test-net",
+    "climon2-test-term",
+];
+
 /// Whether a `cfg` predicate holds only when `test` does.
 pub fn requires_test(predicate: &syn::Meta) -> bool {
     match predicate {

@@ -90,6 +90,7 @@ pub fn reporting_fixture(mode: &str) -> (Child, File, String, unix::Terminal) {
             Ok(())
         });
     }
+    unix::before_fork();
     let mut child = command.spawn().unwrap();
     drop(forks);
     let mut reader = BufReader::new(child.stdout.take().unwrap());
@@ -134,6 +135,7 @@ pub fn spawn_child(mode: &str, membership: Membership) -> (Child, String) {
             Ok(())
         });
     }
+    unix::before_fork();
     let mut child = command.spawn().unwrap();
     let mut reader = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();

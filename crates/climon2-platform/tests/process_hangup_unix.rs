@@ -30,6 +30,7 @@ fn issue19_closing_real_controlling_pty_delivers_hangup() {
             Ok(())
         });
     }
+    process::before_fork();
     let mut child = command.spawn().unwrap();
     drop(command); // The sleeper holds the only slave, so closing the master leaves no other end.
     let mut session = process::TerminalSession::new(child.id(), terminal).unwrap();

@@ -152,6 +152,7 @@ fn is_inside(terminal: SessionTerminal, input: Stdio, output: Stdio) -> bool {
     }
     let mut child = {
         let _forking = FORKING.lock().unwrap();
+        process::unix::before_fork();
         command.spawn().unwrap()
     };
     // The role's report is a line, which the pipe holds whole.

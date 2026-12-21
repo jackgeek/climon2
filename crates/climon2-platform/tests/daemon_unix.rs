@@ -145,6 +145,7 @@ fn issue19_descriptor_3_carries_readiness() {
             Ok(())
         });
     }
+    climon2_platform::process::unix::before_fork();
     let mut child = command.spawn().unwrap();
     drop(writer);
     child.wait().unwrap();
