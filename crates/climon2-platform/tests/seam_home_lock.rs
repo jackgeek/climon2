@@ -3,6 +3,12 @@
 //! holder lets go. The operating system lets go for a holder that dies.
 //! `support/key_files.rs` says what owner-only means on each platform;
 //! every expectation here is the same on all of them.
+//!
+//! No test here starts a program on Unix (#1727). A process forked while a
+//! lock is held holds it too until it execs (`home_lock_unix.rs` shows it),
+//! so a lock let go here could still be busy for a test that takes it again
+//! while another test is starting a program. A Windows program inherits no
+//! lock: the lock's handle is never inheritable.
 
 #[path = "support/key_files.rs"]
 mod key_files;
@@ -138,4 +144,38 @@ fn a_waiting_taker_never_opens_a_link_or_a_missing_folder() {
     assert_eq!(fs::read(&elsewhere).unwrap(), b"kept");
     let error = home_lock::wait(&folder.path().join("missing/relay.lock")).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
+}
+
+/// #712: taken in two steps, the lock is the one `take` gives: held once,
+/// busy for the next taker, and on the file its path names.
+#[test]
+fn a_lock_opened_then_taken_is_held_on_the_file_its_path_names() {
+    let (_folder, path) = folder();
+    let opened = home_lock::open(&path).unwrap();
+    assert!(path.is_file());
+    let first = held(opened.take());
+    assert!(first.names(&path).unwrap());
+    busy(home_lock::open(&path).unwrap().take());
+    drop(first);
+    held(home_lock::take(&path));
+}
+
+/// #793: a lock is shared by any number at once and only while no one
+/// holds it; while it is shared no one takes it, and its note stays.
+#[test]
+fn a_lock_is_shared_by_many_only_while_no_one_holds_it() {
+    let (_folder, path) = folder();
+    let mut holder = held(home_lock::take(&path));
+    holder.note("pid 7").unwrap();
+    assert!(home_lock::shared(&path).unwrap().is_none());
+    drop(holder);
+    let one = home_lock::shared(&path)
+        .unwrap()
+        .expect("shared once it was let go");
+    let other = home_lock::shared(&path)
+        .unwrap()
+        .expect("shared by two at once");
+    assert_eq!(busy(home_lock::take(&path)), "pid 7");
+    drop((one, other));
+    held(home_lock::take(&path));
 }

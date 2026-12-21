@@ -21,9 +21,11 @@
 //! The lock goes when its [`Held`] is dropped, and the operating system
 //! drops it for a process that ends any other way, so no stale lock
 //! survives a crash. The file itself stays: only the lock on it means
-//! anything. No child process inherits it. How the lock is held is each
-//! platform's: `flock` on Unix (`home_lock.unix.rs`), and on Windows an open
-//! that lets no one else write (`home_lock.windows.rs`).
+//! anything. No child process inherits it: on Unix a process forked while
+//! it is held shares it only until it becomes another program, so a lock
+//! let go just then stays busy until that exec (#1727). How the lock is
+//! held is each platform's: `flock` on Unix (`home_lock.unix.rs`), and on
+//! Windows an open that lets no one else write (`home_lock.windows.rs`).
 //!
 //! The one difference a caller sees is the file's: Unix can delete a held
 //! lock file, so the file a path names may not be the one locked, and
@@ -205,23 +207,6 @@ mod tests {
         held
     }
 
-    /// #712: taken in two steps, the lock is the one `take` gives: held
-    /// once, busy for the next taker, and on the file its path names.
-    #[test]
-    fn a_lock_opened_then_taken_is_held_on_the_file_its_path_names() {
-        let (_folder, path) = lock_file();
-        let opened = open(&path).unwrap();
-        assert!(path.is_file());
-        let held = held(opened.take().unwrap());
-        assert!(held.names(&path).unwrap());
-        assert!(matches!(
-            open(&path).unwrap().take().unwrap(),
-            Taken::Busy(_)
-        ));
-        drop(held);
-        assert!(matches!(take(&path).unwrap(), Taken::Held(_)));
-    }
-
     /// #712: removing a held lock deletes its file and lets the lock go.
     #[test]
     fn a_removed_lock_is_gone_and_free() {
@@ -231,24 +216,10 @@ mod tests {
         held(take(&path).unwrap());
     }
 
-    /// #793: a lock is shared by any number at once and only while no one
-    /// holds it; while it is shared no one takes it, and its note stays.
-    #[test]
-    fn a_lock_is_shared_by_many_only_while_no_one_holds_it() {
-        let (_folder, path) = lock_file();
-        let mut holder = held(take(&path).unwrap());
-        holder.note("pid 7").unwrap();
-        assert!(shared(&path).unwrap().is_none());
-        drop(holder);
-        let one = shared(&path).unwrap().expect("shared once it was let go");
-        let other = shared(&path).unwrap().expect("shared by two at once");
-        let Taken::Busy(note) = take(&path).unwrap() else {
-            panic!("taken while it was shared");
-        };
-        assert_eq!(note, "pid 7");
-        drop((one, other));
-        held(take(&path).unwrap());
-    }
+    // Tests that let a lock go and take it again are in
+    // `tests/seam_home_lock.rs`, a binary that starts no program: a process
+    // another test here forks while a lock is held holds it until it execs
+    // (#1727).
 
     /// #793: a lock file that is not there is not made by a shared try.
     #[test]
