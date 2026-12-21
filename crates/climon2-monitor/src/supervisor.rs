@@ -258,6 +258,11 @@ pub(crate) struct Context {
     /// their descriptors and buffers count against the same limits
     /// (resolution #412, item 2), as many as are remembered now.
     pub(crate) links: crate::remote::Links,
+    /// The clock the supervisor schedules by: admission intervals,
+    /// retry backoffs, slow loads, unanswered starts and congestion. A
+    /// test moves its own, so whether blocked work is reconsidered never
+    /// depends on how fast the machine runs (#1725).
+    pub(crate) clock: Arc<dyn crate::Clock + Send + Sync>,
 }
 
 enum Command {
@@ -808,7 +813,7 @@ impl State {
                         return Some(deadline);
                     }
                 }
-                Err(error) => return (error == TryRecvError::Disconnected).then(Instant::now),
+                Err(error) => return (error == TryRecvError::Disconnected).then(shutdown::now),
             }
         }
     }
@@ -892,7 +897,8 @@ impl State {
     /// learned passively.
     fn unheld(&mut self, id: &SessionAt, kill: Kill) {
         if kill == Kill::Wanted {
-            self.killing.entry(id.clone()).or_insert_with(Instant::now);
+            let now = self.now();
+            self.killing.entry(id.clone()).or_insert(now);
         } else {
             self.unanswered(id, kill);
         }
@@ -1242,7 +1248,7 @@ impl State {
     /// release is loading slowly. A session waiting on its release holds
     /// no start slot.
     fn schedule(&mut self) {
-        let now = Instant::now();
+        let now = self.now();
         self.due();
         self.unanswered_starts(now);
         for version in self.versions() {
@@ -1345,6 +1351,11 @@ impl State {
                 self.queue.put(entry);
             }
         }
+    }
+
+    /// Now, on the clock the supervisor schedules by.
+    fn now(&self) -> Instant {
+        self.context.clock.now()
     }
 
     /// `retry.admission_ms`: the most often anything blocked is
@@ -1495,7 +1506,7 @@ impl State {
         match loaded {
             Ok(library) => {
                 tracing::info!(%version, "client library loaded");
-                self.qualify(&version, library, Instant::now());
+                self.qualify(&version, library, self.now());
             }
             Err(refusal) => self.refuse(version, refusal),
         }
@@ -1567,7 +1578,7 @@ impl State {
                     next: Some(self.context.first.request),
                     stream: Stream::default(),
                     owner,
-                    started: Instant::now(),
+                    started: self.now(),
                     evidence: Evidence::default(),
                 };
                 self.instances.insert(id.clone(), instance);
@@ -1694,7 +1705,7 @@ impl State {
         if self.forgotten.contains(&subject.at()) {
             return;
         }
-        let until = Instant::now() + self.interval();
+        let until = self.now() + self.interval();
         self.queue.push_blocked(subject, Lane::Retry, (why, until));
     }
 
@@ -1709,14 +1720,14 @@ impl State {
         let delay = backoff::delay(self.context.retry, attempt, backoff::random());
         self.attempts.insert(id.clone(), attempt.saturating_add(1));
         tracing::info!(session = %id, delay_ms = delay.as_millis(), "client retry scheduled");
-        self.retrying.insert(id, (Instant::now() + delay, subject));
+        self.retrying.insert(id, (self.now() + delay, subject));
     }
 
     /// Each retry whose backoff has passed starts again: a fresh client
     /// waits for its start, its release loaded again if it was refused
     /// (only a refusal a later load may not repeat is ever retried).
     fn due(&mut self) {
-        let now = Instant::now();
+        let now = self.now();
         let due: Vec<_> = self
             .retrying
             .iter()
@@ -1792,7 +1803,7 @@ impl State {
         let start = self.turn % live.len().max(1);
         live.rotate_left(start);
         self.turn += 1;
-        let now = Instant::now();
+        let now = self.now();
         let round = shutdown::now() + TICK;
         let bound = deadline.map_or(round, |deadline| deadline.min(round));
         for id in live {
@@ -3414,6 +3425,7 @@ mod tests {
             outside: 0,
             relays: Relays::default(),
             links: crate::remote::Links::new(Amount::default()),
+            clock: Arc::new(crate::System),
         }
     }
 
@@ -3440,13 +3452,7 @@ mod tests {
             first,
         );
         context.relays = Relays::new(BTreeMap::from([(relay, Arc::clone(&relayed))]));
-        let shared = Shared {
-            report: mpsc::channel().0,
-            backlog: Arc::default(),
-            reserved: Arc::default(),
-            waits: mpsc::channel().0,
-        };
-        let mut state = super::State::new(context, shared);
+        let mut state = super::State::new(context, unshared());
         let session = crate::subject::tests::session(1, *b"2026-11-27T09:30:00.000Z");
         let subject = Subject::Remote(relay, Box::new(session));
         let id = subject.at();
@@ -3470,6 +3476,17 @@ mod tests {
         assert_eq!(relayed.outgoing(), [close]);
         state.internals();
         assert!(state.retrying.contains_key(&id), "not retried");
+    }
+
+    /// What a supervisor state a test drives itself, on no thread, shares:
+    /// nobody reads it.
+    fn unshared() -> Shared {
+        Shared {
+            report: mpsc::channel().0,
+            backlog: Arc::default(),
+            reserved: Arc::default(),
+            waits: mpsc::channel().0,
+        }
     }
 
     impl Supervisor {
@@ -5954,10 +5971,11 @@ mod tests {
     /// is never loaded, its sessions resource-blocked; one whose
     /// configured reservation fits is loaded, then raised to its qualified
     /// 64 MiB before any create. A raise one byte short leaves its session
-    /// resource-blocked, its library loaded once however often it is
-    /// reconsidered; with the raise admitted, an instance one byte short is
-    /// resource-blocked, and at exactly the raised reservation and one
-    /// instance it starts.
+    /// resource-blocked, its library loaded once; with the raise admitted,
+    /// an instance one byte short is resource-blocked, and at exactly the
+    /// raised reservation and one instance it starts. Reconsidering a
+    /// blocked release is
+    /// [`a_blocked_release_is_reconsidered_when_its_admission_interval_passes`]'s.
     #[test]
     fn a_release_is_raised_to_its_qualified_reservation_before_any_create() {
         let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -5972,7 +5990,7 @@ mod tests {
             move |context: &mut Context| {
                 context.admission.release_bytes = 1 << 20;
                 context.admission.total_bytes = total;
-                context.admission.admission_ms = 1;
+                context.admission.admission_ms = 3_600_000;
             }
         };
         let id = session(41, 1);
@@ -5991,8 +6009,6 @@ mod tests {
         let why = "not enough memory: 67108864 bytes needed, 67108863 bytes available";
         let blocked = ClientEvent::AwaitingResources(why.into());
         assert_eq!(next(unraised), (id.clone(), blocked));
-        // Reconsidered every millisecond meanwhile.
-        thread::sleep(Duration::from_millis(50));
         unraised.stop();
         assert!(unraised.reports.try_iter().next().is_none());
         assert_eq!(loads.load(Ordering::SeqCst), 1);
@@ -6015,6 +6031,122 @@ mod tests {
         assert_eq!(raised.reserved(), RELEASE + INSTANCE);
         raised.stop();
         assert_eq!(loads.load(Ordering::SeqCst), 3);
+    }
+
+    /// LIM-04 and the admission rate limit (#120, #1725): a resource-blocked
+    /// release is reconsidered once `retry.admission_ms` has passed on the
+    /// supervisor's clock, and not a moment before. One whose configured
+    /// reservation and load thread do not fit is never loaded, however often
+    /// it is reconsidered; one loaded whose raise to its qualified
+    /// reservation does not fit is qualified again, its library loaded once.
+    /// The test moves the clock and drives each round itself, so no slow
+    /// machine changes what it reaches.
+    #[test]
+    fn a_blocked_release_is_reconsidered_when_its_admission_interval_passes() {
+        let interval = Duration::from_secs(60);
+        for (total, loaded) in [((3 << 20) - 1, false), (RELEASE - 1, true)] {
+            let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let counted = Arc::clone(&loads);
+            let load: Load = Box::new(move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(FAKE_LIBRARY)
+            });
+            let (mut state, clock, _home) = on_still(load, |admission| {
+                admission.release_bytes = 1 << 20;
+                admission.total_bytes = total;
+            });
+            let subject = metadata(&session(53, 1), "2026-11-16T10:00:00.000Z");
+            let version = subject.version().unwrap().clone();
+            state.command(Command::Start(Box::new(subject)));
+            state.schedule();
+            for (_, load) in std::mem::take(&mut state.loads) {
+                load.join().unwrap();
+            }
+            state.internals();
+            let until = blocked(&state, &version, loaded);
+            clock.advance(interval - Duration::from_millis(1));
+            state.schedule();
+            assert_eq!(
+                blocked(&state, &version, loaded),
+                until,
+                "reconsidered early"
+            );
+            clock.advance(Duration::from_millis(1));
+            state.schedule();
+            let again = blocked(&state, &version, loaded);
+            assert_eq!(again, until + interval, "not reconsidered");
+            assert_eq!(loads.load(Ordering::SeqCst), usize::from(loaded));
+        }
+    }
+
+    /// LIM-04 and the admission rate limit (#120, #1725): a session whose
+    /// instance waits for admission where it would run is resource-blocked
+    /// until one `retry.admission_ms` from then, on the supervisor's clock.
+    #[test]
+    fn a_session_awaiting_admission_waits_one_interval_on_the_supervisor_clock() {
+        let (mut state, clock, _home) = on_still(fake_library(), |_| {});
+        clock.advance(Duration::from_secs(5));
+        let subject = metadata(&session(54, 1), "2026-11-16T10:00:00.000Z");
+        state.await_admission(subject, "short".into());
+        let entry = state.queue.entries().next().expect("a waiting session");
+        let until = crate::Clock::now(&*clock) + Duration::from_secs(60);
+        assert_eq!(entry.blocked, Some(("short".into(), until)));
+    }
+
+    /// A supervisor state a test drives itself, on no thread, scheduling by
+    /// a clock that stands still until the test moves it, with an admission
+    /// interval of a minute, its admission changed by `adjust`; and its
+    /// climon2 home.
+    fn on_still(
+        load: Load,
+        adjust: impl FnOnce(&mut Admission),
+    ) -> (super::State, Arc<Still>, tempfile::TempDir) {
+        let directory = tempfile::tempdir().unwrap();
+        let limits = climon2_core::config::Limits::default().library();
+        let first = Identifiers::default();
+        let lanes = (8, 20_000);
+        let mut context = context(directory.path(), lanes, load, (limits, NEVER), first);
+        context.admission.admission_ms = 60_000;
+        adjust(&mut context.admission);
+        let clock = Still::new();
+        context.clock = clock.clone();
+        (super::State::new(context, unshared()), clock, directory)
+    }
+
+    /// The supervisor's clock in a test: it stands still, at whatever
+    /// moment it was made, until it is moved.
+    struct Still(std::sync::Mutex<Instant>);
+
+    impl Still {
+        fn new() -> Arc<Self> {
+            Arc::new(Self(std::sync::Mutex::new(crate::Clock::now(
+                &crate::System,
+            ))))
+        }
+
+        fn advance(&self, by: Duration) {
+            *self.0.lock().unwrap() += by;
+        }
+    }
+
+    impl crate::Clock for Still {
+        fn now(&self) -> Instant {
+            *self.0.lock().unwrap()
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            std::time::SystemTime::UNIX_EPOCH
+        }
+    }
+
+    /// Until when `version`'s release is resource-blocked, asserting whether
+    /// its library is loaded.
+    fn blocked(state: &super::State, version: &VersionName, loaded: bool) -> Instant {
+        let Some(Release::Blocked { until, library, .. }) = state.releases.get(version) else {
+            panic!("the release is not resource-blocked");
+        };
+        assert_eq!(library.is_some(), loaded);
+        *until
     }
 
     /// Relaxed qualification and LIM-01 (Monitor; #120): a release that
