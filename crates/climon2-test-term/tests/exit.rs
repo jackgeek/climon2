@@ -39,3 +39,12 @@ fn a_child_still_running_when_the_wait_gives_up_is_killed_and_reaped() {
     assert_eq!(looked, None);
     assert!(reaped(pid));
 }
+
+/// A terminal's hosted program is waited for until it exits, and its own code is given.
+#[test]
+fn a_terminal_gives_its_programs_own_exit_code() {
+    let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+    command.args(["-c", "exit 7"]);
+    let mut terminal = climon2_test_term::Terminal::spawn(command, 24, 80).unwrap();
+    assert_eq!(terminal.exit_code(), 7);
+}
