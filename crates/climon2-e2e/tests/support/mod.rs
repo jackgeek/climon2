@@ -51,6 +51,40 @@ use std::{
 #[allow(dead_code)]
 pub const HELD_UNREAD: usize = 1022;
 
+/// A command a test keeps a session running until it kills it: `tail`
+/// following `/dev/null`, which never ends on its own. A `/bin/sleep N`
+/// could end first on a loaded machine, and the test's `c2 kill` then
+/// failed with 125, no live session matching (#1745, #1760). `tail` shows
+/// none of `/dev/null`'s no lines, so `-n` only tells sessions apart in
+/// the drawer: each of [`UNTIMED`] has its own count, three digits long so
+/// that no row of another holds its search (an ordered subsequence).
+#[allow(dead_code)]
+pub struct Untimed {
+    /// The command and its arguments, for `c2 exec`.
+    pub argv: [&'static str; 5],
+    /// The command line the sessions drawer shows.
+    pub command: &'static str,
+    /// Text that finds this command's row alone, typed into the drawer's
+    /// search.
+    pub search: &'static str,
+}
+
+/// An [`Untimed`] that shows `tail` taking the last `$lines` lines.
+macro_rules! untimed {
+    ($lines:literal) => {
+        Untimed {
+            argv: ["/usr/bin/tail", "-n", $lines, "-f", "/dev/null"],
+            command: concat!("/usr/bin/tail -n ", $lines, " -f /dev/null"),
+            search: concat!("-n ", $lines),
+        }
+    };
+}
+
+/// Untimed commands a test can tell apart, for as many sessions as one
+/// test keeps.
+#[allow(dead_code)]
+pub const UNTIMED: [Untimed; 3] = [untimed!("120"), untimed!("121"), untimed!("122")];
+
 /// Fails at once, on every platform, where `bytes` sent to a stopped
 /// reader would not all be held unread on one ([`HELD_UNREAD`]).
 #[allow(dead_code)]

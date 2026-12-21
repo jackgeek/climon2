@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT, kill_session,
+    Package, TIMEOUT, UNTIMED, kill_session,
     library::archive,
     pair::{
         RelayHome, disconnect, framed_monitor, host_name, hub_monitor, hub_monitor_in, kept, leave,
@@ -152,7 +152,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     let hub = Package::new();
     let mut yak = RelayHome::start();
     pair(&hub, &mut yak);
-    let sleeping = kept(&yak.package, &["/bin/sleep", "121"]);
+    let sleeping = kept(&yak.package, &UNTIMED[1].argv);
     let cut = Arc::new(AtomicBool::new(false));
     let held = cutting(advertised(1, "held-cmd"), &cut);
     paired(&hub, &held);
@@ -171,7 +171,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
         &mut monitor,
         &[
             &["yak", RELAYED],
-            &["yak", "/bin/sleep 121"],
+            &["yak", UNTIMED[1].command],
             &["held", "held-cmd"],
             &["newer", "newer-cmd"],
             &["gone", "gone-cmd"],
@@ -180,8 +180,8 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     let marks = "● yak  ● held  ● newer  ● gone";
     explains(
         &mut monitor,
-        "sleep 121",
-        &["yak", "/bin/sleep 121"],
+        UNTIMED[1].search,
+        &["yak", UNTIMED[1].command],
         &[marks],
     );
 
@@ -191,7 +191,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     disconnect(&hub, 3, true);
     let down = [
         &["Link lost", "yak", RELAYED][..],
-        &["Link lost", "yak", "/bin/sleep 121"],
+        &["Link lost", "yak", UNTIMED[1].command],
         &["On hold", "held", "held-cmd"],
         &["Upgrade", "newer", "newer-cmd"],
         &["Disconnected", "gone", "gone-cmd"],
@@ -218,8 +218,8 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
     let on_hold = "○ held: on hold; retrying every minute, next attempt in ";
     let cases: [(&str, &[&str], &[&str]); 4] = [
         (
-            "sleep 121",
-            &["Link lost", "yak", "/bin/sleep 121"],
+            UNTIMED[1].search,
+            &["Link lost", "yak", UNTIMED[1].command],
             &["○ yak: link lost; redialling, next attempt "],
         ),
         (
@@ -258,8 +258,8 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
 
     opened(
         &mut monitor,
-        "sleep 121",
-        &["/bin/sleep 121", "yak: link lost", "Link lost"],
+        UNTIMED[1].search,
+        &[UNTIMED[1].command, "yak: link lost", "Link lost"],
         "Reconnecting...",
     );
     opened(
@@ -327,10 +327,10 @@ fn selects(monitor: &mut Terminal, text: &str) {
 #[test]
 fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "122"]);
+    let local = kept(&hub, &UNTIMED[2].argv);
     let mut monitor = framed_monitor(&hub);
-    lists(&mut monitor, &[&["/bin/sleep 122"]]);
-    selects(&mut monitor, "sleep 122");
+    lists(&mut monitor, &[&[UNTIMED[2].command]]);
+    selects(&mut monitor, UNTIMED[2].search);
     let closed = |screen: &str| !support::drawer::any(screen) && screen.contains("Direct");
     monitor.wait_for_screen(TIMEOUT, closed).unwrap();
     assert!(!monitor.row(1).contains(['●', '○']), "{}", monitor.screen());
@@ -348,7 +348,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 122"],
+            &["local", UNTIMED[2].command],
             &["held", "held-cmd"],
             &["laptop", "laptop-cmd"],
             &["gone", "gone-cmd"],
@@ -357,7 +357,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     monitor.send("\x1b\x1b[I").unwrap();
     let plain = [Color::Default; 4];
     for (text, wanted) in [
-        ("sleep 122", "●○○○ local"),
+        (UNTIMED[2].search, "●○○○ local"),
         ("laptop-cmd", "○○●○ laptop"),
         ("gone-cmd", "○○○● gone"),
         ("held-cmd", "○●○○ held"),
@@ -380,7 +380,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     lists(
         &mut monitor,
         &[
-            &["local", "/bin/sleep 122"],
+            &["local", UNTIMED[2].command],
             &["On hold", "held", "held-cmd"],
             &["laptop", "laptop-cmd"],
             &["Disconnected", "gone", "gone-cmd"],
@@ -389,7 +389,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     monitor.send("\x1b\x1b[I").unwrap();
     selects(&mut monitor, "gone-cmd");
     slotted(&monitor, "○○○● gone", &lost);
-    selects(&mut monitor, "sleep 122");
+    selects(&mut monitor, UNTIMED[2].search);
     let column = slotted(&monitor, "●○○○ local", &lost);
 
     let store = links(&hub).join("relays.json");
