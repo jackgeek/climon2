@@ -3,8 +3,8 @@
 //! climon2 home, joined over loopback TCP, with a real session daemon behind
 //! the relay. Each home is a [`Package`] of the one installed release.
 
-use super::{Package, TIMEOUT, scripted};
-use climon2_test_term::{Terminal, process_command};
+use super::{Package, TIMEOUT, library::archive, scripted};
+use climon2_test_term::{Terminal, hook_clock::StillClock, process_command};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -537,6 +537,49 @@ impl RelayHome {
         self.package.assert_clean();
         self.package
     }
+}
+
+/// The hook clocks of the links between a hub's monitors and their relay,
+/// in a test build: each stands still from before its process starts, so
+/// that no wait on a link's clock runs out however slow the machine is: a
+/// refusing relay's minute, a backoff, or 15 seconds of silence. A relay
+/// on a still clock sends no keepalives, so the two stand still together
+/// (#1600). Against a release archive there are none, and time is real
+/// (#1715, #1746).
+pub struct StillLinks {
+    /// The clock of the hub monitors' links.
+    monitor: Option<StillClock>,
+    /// The relay's clock.
+    relay: Option<StillClock>,
+}
+
+impl StillLinks {
+    /// Both clocks, their files in `hub`'s home.
+    pub fn new(hub: &Package) -> Self {
+        let still =
+            |name: &str| (!archive()).then(|| StillClock::stopped(hub.isolation.home().join(name)));
+        Self {
+            monitor: still("monitor-link-clock"),
+            relay: still("relay-clock"),
+        }
+    }
+
+    /// What names the links' clock to a hub monitor.
+    pub fn monitor(&self) -> Vec<(&str, &str)> {
+        hook("CLIMON2_MONITOR_LINK_CLOCK", self.monitor.as_ref())
+    }
+
+    /// A relay, in a home of its own, whose clock stands still with the
+    /// monitors' (kept by [`RelayHome::start_again`]).
+    pub fn relay(&self) -> RelayHome {
+        RelayHome::start_with(&hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref()))
+    }
+}
+
+/// The hook variable `name` naming `clock`'s file, if there is a clock.
+fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
+    let file = clock.map(|clock| clock.file().to_str().unwrap());
+    file.map(|file| (name, file)).into_iter().collect()
 }
 
 /// The command line process `pid` runs: its program, as it was started,

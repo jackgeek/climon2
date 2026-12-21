@@ -12,7 +12,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Terminal, hook_clock::StillClock};
+use climon2_test_term::Terminal;
 use serde_json::json;
 use std::{
     env, fs,
@@ -24,8 +24,8 @@ use std::{
 use support::{
     Package, TIMEOUT,
     pair::{
-        RelayHome, fingerprint, hub_monitor, hub_monitor_in, hub_monitor_with, leave, links_file,
-        lists, pair,
+        RelayHome, StillLinks, fingerprint, hub_monitor, hub_monitor_in, hub_monitor_with, leave,
+        links_file, lists, pair,
     },
     remote::{T0, enter, finish, logged, shows, watched},
 };
@@ -335,53 +335,6 @@ fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
     let held = |screen: &str| done(screen.lines().next().unwrap_or_default());
     if monitor.wait_for_screen(TIMEOUT, held).is_err() {
         panic!("{what}:\n{}", monitor.screen());
-    }
-}
-
-/// The clocks of the links between a hub's monitors and their relay, in a
-/// test build: each stands still from before its process starts, so no
-/// link lapses however long a loaded machine takes between two steps. The
-/// relay's stands still with the monitors': a monitor on a clock standing
-/// still sends no keepalive, and a relay on real time would lose its link
-/// 15 seconds after it last heard it (#1600). Against a release archive
-/// there are none, and time is real.
-struct StillLinks {
-    /// The file of the monitors' links' clock.
-    monitor: Option<String>,
-    /// The file of the relay's clock.
-    relay: Option<String>,
-}
-
-impl StillLinks {
-    /// Both clocks, their files in `hub`'s home.
-    fn new(hub: &Package) -> Self {
-        let still = |name: &str| {
-            let file = hub.isolation.home().join(name);
-            (!archive()).then(|| {
-                StillClock::stopped(file.clone());
-                file.to_str().unwrap().to_owned()
-            })
-        };
-        Self {
-            monitor: still("monitor-link-clock"),
-            relay: still("relay-clock"),
-        }
-    }
-
-    /// What names the links' clock to a hub monitor.
-    fn monitor(&self) -> Vec<(&str, &str)> {
-        let file = self.monitor.as_deref();
-        file.map(|file| ("CLIMON2_MONITOR_LINK_CLOCK", file))
-            .into_iter()
-            .collect()
-    }
-
-    /// A relay, in a home of its own, whose clock stands still with the
-    /// monitors'.
-    fn relay(&self) -> RelayHome {
-        let file = self.relay.as_deref();
-        let hook = file.map(|file| ("CLIMON2_RELAY_CLOCK", file));
-        RelayHome::start_with(&hook.into_iter().collect::<Vec<_>>())
     }
 }
 

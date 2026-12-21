@@ -15,18 +15,16 @@ use climon2_link::{Advertisement, Session};
 use climon2_test_term::{
     Terminal,
     dialog::{LINKS, boxed},
-    hook_clock::StillClock,
     refusing::Refusing,
 };
 use serde_json::Value;
 use std::fs;
 use support::{
-    Package, TIMEOUT, kill_session,
-    library::archive,
+    Package, TIMEOUT, UNTIMED, kill_session,
     pair::{
-        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_in, framed_monitor_on,
-        host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
-        second_host_name,
+        RelayHome, StillLinks, disconnect, fingerprint, framed_monitor, framed_monitor_in,
+        framed_monitor_on, host_name, kept, leave, links, links_file, lists, pair, pair_piped,
+        rename, second_host_name,
     },
     proxy::Proxy,
     remote::RELAYED,
@@ -41,10 +39,10 @@ const DIALOG_COLS: u16 = 160;
 /// long a loaded machine takes over the test, the session is still live
 /// when the test kills it. A `/bin/sleep 123` here could run out first,
 /// and the kill then exited 125, no live session matching (#1745).
-const LOCAL: &[&str] = &["/usr/bin/tail", "-f", "/dev/null"];
+const LOCAL: &[&str] = &UNTIMED[0].argv;
 
 /// The command the sessions drawer shows for [`LOCAL`].
-const LOCAL_COMMAND: &str = "/usr/bin/tail -f /dev/null";
+const LOCAL_COMMAND: &str = UNTIMED[0].command;
 
 /// The release every packaged program of this build names.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -79,47 +77,6 @@ fn changed(hub: &Package, index: usize, change: impl FnOnce(&mut Value)) {
     let mut file = links_file(hub, "relays.json").unwrap();
     change(&mut file["relays"][index]);
     fs::write(links(hub).join("relays.json"), file.to_string()).unwrap();
-}
-
-/// The hook clocks of a scenario's hub monitor and relay in a test build,
-/// each standing still from before its process starts, so that no wait on
-/// a link's clock runs out however slow the machine is: a refusing relay's
-/// minute, a backoff, or 15 seconds of silence. A relay on a still clock
-/// sends no keepalives, so the two stand still together (#1600). Against a
-/// release archive there are none, and time is real.
-struct StillLinks {
-    hub: Option<StillClock>,
-    relay: Option<StillClock>,
-    _folder: tempfile::TempDir,
-}
-
-impl StillLinks {
-    fn new() -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let still =
-            |name: &str| (!archive()).then(|| StillClock::stopped(folder.path().join(name)));
-        Self {
-            hub: still("hub-clock"),
-            relay: still("relay-clock"),
-            _folder: folder,
-        }
-    }
-
-    /// What names the hub monitor's links' clock to it.
-    fn monitor(&self) -> Vec<(&str, &str)> {
-        hook("CLIMON2_MONITOR_LINK_CLOCK", self.hub.as_ref())
-    }
-
-    /// What names the relay's clock to it.
-    fn relay(&self) -> Vec<(&str, &str)> {
-        hook("CLIMON2_RELAY_CLOCK", self.relay.as_ref())
-    }
-}
-
-/// The hook variable `name` naming `clock`'s file, if there is a clock.
-fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a str)> {
-    let file = clock.map(|clock| clock.file().to_str().unwrap());
-    file.map(|file| (name, file)).into_iter().collect()
 }
 
 /// The links dialog's lines on `screen`.
@@ -630,8 +587,8 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
 #[test]
 fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     let hub = Package::new();
-    let clocks = StillLinks::new();
-    let mut relay = RelayHome::start_with(&clocks.relay());
+    let clocks = StillLinks::new(&hub);
+    let mut relay = clocks.relay();
     let proxy = Proxy::faithful(relay.listen());
     let pin = relay.mint();
     let output = pair_piped(&hub, &proxy.address().to_string(), &format!("{pin}\n"), &[]);
