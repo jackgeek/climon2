@@ -85,6 +85,7 @@ use climon2_platform::{
 };
 use queue::{Condition, Entry, Lane, Queue};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{
@@ -266,6 +267,9 @@ enum Command {
     Retire(Retirement),
     /// Shut down by this deadline.
     Shutdown(Instant),
+    /// Say whether every request an open client accepted has been answered
+    /// ([`Supervisor::answered`]).
+    Answered(Sender<bool>),
 }
 
 /// Why a session's clients come to an end.
@@ -294,6 +298,8 @@ struct Shared {
 /// The running supervisor, as the UI thread holds it.
 pub(crate) struct Supervisor {
     commands: Sender<Command>,
+    /// How many commands the UI thread has given it.
+    given: Cell<u64>,
     pub(crate) reports: Receiver<(SessionAt, ClientEvent)>,
     /// What each client's reports not yet processed hold (#119).
     backlog: Arc<Backlog<SessionAt>>,
@@ -329,6 +335,7 @@ impl Supervisor {
             })?;
         Ok(Self {
             commands,
+            given: Cell::new(0),
             reports,
             backlog,
             reserved,
@@ -358,29 +365,27 @@ impl Supervisor {
 
     /// Asks for a passive client for `subject`'s session.
     pub(crate) fn start_client(&self, subject: Subject) {
-        let _ = self.commands.send(Command::Start(Box::new(subject)));
+        self.give(Command::Start(Box::new(subject)));
     }
 
     /// Submits `request` through `id`'s client, local or remote. Its
     /// answer, or why it could not be submitted, is reported as
     /// [`Presentation::Answered`].
     pub(crate) fn request(&self, id: &SessionAt, request: Request) {
-        let _ = self.commands.send(Command::Request(id.clone(), request));
+        self.give(Command::Request(id.clone(), request));
     }
 
     /// Discovery proved `id`'s daemon gone: nothing retries it any more
     /// (owner decision on #116, 2026-11-16).
     pub(crate) fn forget(&self, id: SessionAt) {
-        let _ = self.commands.send(Command::Retire(Retirement::Gone(id)));
+        self.give(Command::Retire(Retirement::Gone(id)));
     }
 
     /// `id`'s relay was forgotten (story 98): nothing retries it, and its
     /// stream ends now, before any exit asked for next, however slowly
     /// its relay answers or its link closes.
     pub(crate) fn relay_forgotten(&self, id: SessionAt) {
-        let _ = self
-            .commands
-            .send(Command::Retire(Retirement::RelayForgotten(id)));
+        self.give(Command::Retire(Retirement::RelayForgotten(id)));
     }
 
     /// A confirmed Delete of `subject`'s session (#117): `kill` it first
@@ -388,7 +393,7 @@ impl Supervisor {
     /// end; [`ClientEvent::Termination`] a Kill that did not end it.
     pub(crate) fn remove(&self, subject: Subject, kill: bool) {
         let deleted = Retirement::Delete(Box::new(subject), kill);
-        let _ = self.commands.send(Command::Retire(deleted));
+        self.give(Command::Retire(deleted));
     }
 
     /// `id`'s terminal model refused an update (#119): its open client is
@@ -396,7 +401,7 @@ impl Supervisor {
     /// stops itself (owner decision on #119, 2026-11-16).
     pub(crate) fn drop_client(&self, id: SessionAt, why: String) {
         let dropped = Retirement::Dropped(id, why);
-        let _ = self.commands.send(Command::Retire(dropped));
+        self.give(Command::Retire(dropped));
     }
 
     /// Begins the coordinated shutdown (#118), which must end by the
@@ -409,7 +414,7 @@ impl Supervisor {
     /// destroyed, to the fail-stop.
     pub(crate) fn shut_down(&self) -> Instant {
         let deadline = shutdown::now() + self.shutdown;
-        let _ = self.commands.send(Command::Shutdown(deadline));
+        self.give(Command::Shutdown(deadline));
         deadline
     }
 
@@ -417,6 +422,28 @@ impl Supervisor {
     /// since this was last asked.
     pub(crate) fn waiting(&self) -> Option<Vec<SessionAt>> {
         self.waiting.try_iter().last()
+    }
+
+    /// Gives the supervisor thread `command`, counting it.
+    fn give(&self, command: Command) {
+        self.given.set(self.given.get() + 1);
+        let _ = self.commands.send(command);
+    }
+
+    /// How many commands the UI thread has given the supervisor.
+    pub(crate) fn given(&self) -> u64 {
+        self.given.get()
+    }
+
+    /// Whether every request an open client accepted has been answered,
+    /// once the supervisor thread has acted on every command given before
+    /// this: none is still to be written, heard or answered (#1704). Its
+    /// answers may still wait to be reported. Waits for the supervisor
+    /// thread's reply; false once that thread has ended.
+    pub(crate) fn answered(&self) -> bool {
+        let (reply, replied) = mpsc::channel();
+        let _ = self.commands.send(Command::Answered(reply));
+        replied.recv() == Ok(true)
     }
 
     /// What the shutdown proved, once the supervisor thread has finished
@@ -820,8 +847,18 @@ impl State {
             Command::Request(id, request) => self.submit(&id, request),
             Command::Retire(retirement) => self.retire(retirement),
             Command::Shutdown(deadline) => return Some(deadline),
+            Command::Answered(reply) => drop(reply.send(self.answered())),
         }
         None
+    }
+
+    /// Whether no open client has an accepted request awaiting its answer.
+    fn answered(&self) -> bool {
+        let open = |instance: &&Instance| matches!(instance.phase, Phase::Open(_));
+        self.instances
+            .values()
+            .filter(open)
+            .all(|instance| instance.pending.is_empty())
     }
 
     fn retire(&mut self, retirement: Retirement) {
@@ -4538,6 +4575,46 @@ mod tests {
             [(native::KILL, OPEN_ID + 1, Vec::new())],
             "the Kill was pending"
         );
+    }
+
+    /// The tests' barrier (#1704): the supervisor says every request is
+    /// answered only while no open client's request awaits its answer, and
+    /// counts every command the UI gave it; once its thread has ended, it
+    /// never says so.
+    #[test]
+    fn every_request_is_answered_once_none_awaits_its_answer() {
+        let id = session(8, 2);
+        let silent = Script {
+            silent: true,
+            ..Script::default()
+        };
+        let Supervised {
+            mut supervisor,
+            directory: _home,
+            ..
+        } = opened_with(&id, silent);
+        assert!(supervisor.answered(), "nothing was asked");
+        supervisor.request(&id, Asked::Acquire);
+        assert!(!supervisor.answered(), "the Acquire awaits its answer");
+        assert_eq!(supervisor.given(), 2, "the start and the request");
+        supervisor.stop();
+        assert!(!supervisor.answered(), "the thread has ended");
+    }
+
+    /// The tests' barrier (#1704): an answered request awaits nothing.
+    #[test]
+    fn an_answered_request_leaves_every_request_answered() {
+        let id = session(8, 3);
+        let Supervised {
+            mut supervisor,
+            directory: _home,
+            ..
+        } = opened_with(&id, Script::default());
+        supervisor.request(&id, Asked::Acquire);
+        let accepted = presented(Presentation::Answered(Asked::Acquire, Ok(())));
+        assert_eq!(next(&supervisor), (id.clone(), accepted));
+        assert!(supervisor.answered());
+        supervisor.stop();
     }
 
     /// Client supervisor (#108; core-v1 "bounded pending ledger"): the ledger

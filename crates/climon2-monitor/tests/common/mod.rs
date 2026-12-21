@@ -458,6 +458,9 @@ fn answer(
         return false;
     }
     let records = end.records();
+    // Heard before it is answered: a monitor that has its answer finds it
+    // here (#1704).
+    heard.lock().unwrap().extend(records.iter().cloned());
     let mut sent = false;
     for record in &records {
         for answer in answers(streams, record, generations) {
@@ -468,7 +471,6 @@ fn answer(
             sent |= end.send(&answer).is_ok();
         }
     }
-    heard.lock().unwrap().extend(records);
     sent
 }
 
@@ -1073,6 +1075,25 @@ pub fn started_looking(
         toasts: climon2_monitor::toast::Timings::default(),
     })
     .unwrap()
+}
+
+/// Runs `round` on `monitor` until two rounds in a row end with every
+/// request answered and the same count of commands given
+/// ([`Monitor::answered`]): the second gave nothing new and took in every
+/// answer to what came before, so everything the rounds caused has been
+/// written, heard by its relay and answered, and taken in (#1704).
+pub fn quiet(monitor: &mut Monitor, mut round: impl FnMut(&mut Monitor)) {
+    let mut last = None;
+    let reached = give_up::poll_for(|| {
+        round(monitor);
+        let answered = monitor.answered();
+        if answered.is_some() && answered == last {
+            return Some(());
+        }
+        last = answered;
+        None
+    });
+    assert!(reached.is_some(), "a request stayed unanswered");
 }
 
 /// Steps `monitor` until its rows, as `status|machine|label`, are `rows`,

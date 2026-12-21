@@ -15,10 +15,7 @@ use climon2_monitor::{
     Toasting, Verdict,
 };
 use common::*;
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// One round of a consumer: a step, then a painted frame.
 fn round(monitor: &mut Monitor) -> Vec<Event> {
@@ -290,6 +287,48 @@ fn event(served: &Served, data: client::Data) {
     );
 }
 
+/// Whether the selected session shows that its client will never be
+/// started again: rejected for good, so no retry is scheduled.
+fn rejected(monitor: &Monitor) -> bool {
+    let rows = monitor.rows();
+    let session = monitor.session(&rows);
+    session.is_some_and(|session| {
+        matches!(
+            session.canvas,
+            Canvas::NoContent(_, Some(Recovery::Rejected(_)))
+                | Canvas::Retained(_, Some(Recovery::Rejected(_)))
+        )
+    })
+}
+
+/// Where the selected session's view has its cursor.
+fn cursor(monitor: &Monitor) -> Option<climon2_vt::view::Cursor> {
+    let rows = monitor.rows();
+    let session = monitor.session(&rows)?;
+    match session.canvas {
+        Canvas::View(view) => Some(view.cursor()),
+        _ => None,
+    }
+}
+
+/// Has the played client of the controlled session print one more
+/// character, and waits until its cursor moves: a stream's records are
+/// taken in in order, so everything the relay sent on it before has been
+/// taken in too (#1704).
+fn fenced(monitor: &mut Monitor, served: &Served) {
+    let before = cursor(monitor);
+    assert!(before.is_some(), "the session is not shown");
+    let display = client::Display {
+        authority: client::Barrier {
+            period: 1,
+            restoration_id: 1,
+        },
+        bytes: b"!".to_vec(),
+    };
+    event(served, client::Data::Display(display));
+    until(monitor, |monitor| cursor(monitor) != before);
+}
+
 /// STR-05 through the library (A): a remote session's status arrives
 /// through its own stream, as a local client's does, and a notification
 /// is read as a local client's is, changing no row and raising no toast.
@@ -306,7 +345,7 @@ fn str_05_status_arrives_on_the_stream_and_a_reconnect_takes_the_current_one() {
         served,
         ..
     } = playing();
-    until(&mut monitor, running);
+    until(&mut monitor, taking);
     let attention = client::Status {
         state: native::NEEDS_ATTENTION,
         episode_present: 1,
@@ -336,7 +375,7 @@ fn str_05_status_arrives_on_the_stream_and_a_reconnect_takes_the_current_one() {
             body: text(0, ""),
         }),
     );
-    settle(&mut monitor);
+    fenced(&mut monitor, &served);
     assert!(needs(&monitor), "{:?}", monitor.rows());
     let toasted_before = monitor.toasts().shown().map(|toast| toast.label.clone());
 
@@ -377,7 +416,10 @@ fn str_04_a_refused_stream_is_a_failed_start_retried_as_its_cause_says() {
         if retried {
             until(&mut monitor, |_| opened(&served.heard()).len() > 1);
         } else {
-            settle(&mut monitor);
+            // Selecting a row with no client only shows its recovery.
+            let remote = SessionAt::remote(relay.identity.public(), id(1));
+            monitor.act(Action::Choose(Choice::Select(remote)), now(), &Fake);
+            until(&mut monitor, rejected);
             let opened = opened(&served.heard()).len();
             assert_eq!(opened, 1, "{cause:?}");
         }
@@ -661,11 +703,7 @@ fn loss_05_a_dropped_link_keeps_history_read_only_and_replays_nothing() {
     let again = relay.serve(own);
     again.say(session(1, "vim"));
     until(&mut monitor, running);
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline {
-        round(&mut monitor);
-        thread::sleep(Duration::from_millis(20));
-    }
+    settle(&mut monitor);
     for request in requests(&again.heard()) {
         let replayed = match &request.arguments {
             client::Arguments::Input(input) => input.bytes == b"in the gap\r",
@@ -704,14 +742,10 @@ fn redialled(monitor: &Monitor) -> bool {
     })
 }
 
-/// Rounds for a second more, so anything the monitor was going to do by
-/// itself has been done.
+/// Runs rounds until everything they caused has been written, heard by
+/// the relay and answered, and taken in ([`quiet`]).
 fn settle(monitor: &mut Monitor) {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while Instant::now() < deadline {
-        round(monitor);
-        thread::sleep(Duration::from_millis(20));
-    }
+    quiet(monitor, |monitor| drop(round(monitor)));
 }
 
 /// LOSS-06 through the library (L9): when the link drops while the

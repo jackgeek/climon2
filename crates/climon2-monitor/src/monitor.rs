@@ -388,6 +388,19 @@ impl Monitor {
         }
     }
 
+    /// A barrier for tests (#1704): how many commands this monitor has given
+    /// its client supervisor, once every request an open client accepted
+    /// has been answered and every report a step took in has been
+    /// processed; none while any is in flight. Two readings with a round
+    /// between that give the same count mean that round gave nothing new
+    /// and took in every answer to what came before: nothing it caused is
+    /// still to be written, heard or answered. The monitor never reads it
+    /// itself; it waits for the supervisor thread's reply.
+    pub fn answered(&self) -> Option<u64> {
+        let answered = self.work.idle() && self.supervisor.answered();
+        answered.then(|| self.supervisor.given())
+    }
+
     /// Every remembered relay, as the links dialog lists it (#512).
     pub fn relays(&self) -> Vec<RelayView> {
         self.remote.listed()
