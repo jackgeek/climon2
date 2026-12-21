@@ -415,7 +415,7 @@ fn a_manual_run_with_changed_paths_selects_the_gates_a_push_would() {
         &[("CHANGED", "true")],
     );
     assert_eq!(outcome, outputs(&repo.main, "linux"));
-    let native = commit(dir, "crates/climon2-platform/src/pty/windows.rs");
+    let native = commit(dir, "crates/climon2-platform/src/pty.windows.rs");
     let outcome = scope_with(
         &repo,
         &native,
