@@ -39,9 +39,6 @@ matter most:
 - A **registered native file** is a source file listed in xtask's native-source
   registry as belonging to one operating system. Today the registry lists
   `linux.rs` and `macos.rs` files, and twenty-three `windows.rs` files:
-  `crates/climon2-platform/src/link_socket/windows.rs`, the monitor-link
-  listener's exclusive port
-  ([#547](https://github.com/jackgeek/climon2/issues/547));
   `crates/climon2-platform/src/runtime/windows.rs`,
   `crates/climon2-platform/src/waiting/windows.rs`,
   `crates/climon2-platform/src/process/windows.rs` and
@@ -59,11 +56,8 @@ matter most:
   connections and signals; and
   `crates/climon2-daemon/src/pty/windows.rs`, the daemon's side of its
   pseudoconsole ([#317](https://github.com/jackgeek/climon2/issues/317));
-  `crates/climon2-platform/src/library/windows.rs`,
-  `crates/climon2-platform/src/notifier/windows.rs`,
-  `crates/climon2-platform/src/connection.windows.rs` and
-  `crates/climon2-platform/src/native_path/windows.rs`, the client library's
-  loading, notification and waker, sends and native paths
+  `crates/climon2-platform/src/notifier/windows.rs`, the client library's
+  notification and waker
   ([#318](https://github.com/jackgeek/climon2/issues/318));
   `crates/climon2-platform/src/command/windows.rs`, which resolves the
   session's command and builds its command line

@@ -111,11 +111,23 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `LinkStream::read(&mut [u8], deadline)` reads what has arrived, `Ok(0)` at
   the end of the stream; `write_all` sends. Every expired deadline is
   `TimedOut`, and `dial` and `read` refuse a zero deadline as `InvalidInput`.
-  On Windows (`src/link_socket/windows.rs`, ADR 0013) a listener sets
-  `SO_EXCLUSIVEADDRUSE` before it binds and is watched through `WSAPoll`.
+  Every deadline is waited out whole, as a Windows timeout can fire about
+  8 ms early; no read or write blocks with a timeout, as one that times out
+  leaves a Windows socket in no known state. `src/link_socket.rs` holds
+  these rules and the contract. Its own tests drive the countdown of a
+  deadline and the linger of a closed stream on a clock they move; the
+  contract suite checks that no wait gives up sooner than its deadline.
+  On Unix (`src/link_socket.unix.rs`) unsent bytes are limited with
+  `TCP_NOTSENT_LOWAT`, whose number, and how a handed socket is read as
+  listening, are Linux's and macOS's own (`src/link_socket.linux.rs`,
+  `src/link_socket.macos.rs`); `tests/link_socket_unix.rs` bounds what a
+  limited stream takes. On Windows (`src/link_socket.windows.rs`, ADR 0013)
+  a listener sets `SO_EXCLUSIVEADDRUSE` before it binds and is watched
+  through `WSAPoll`, and unsent bytes are not limited.
   `tests/link_socket_windows.rs` checks WLNK-03 on loopback: no other socket
   of the account binds the listener's address, with any option, and a port
-  another socket holds is a start failure. The suite's connect deadline uses
+  another socket holds is a start failure; and that a limited stream's
+  short writes alone keep what it takes short. The suite's connect deadline uses
   a listener that never answers, made each platform's way
   (`tests/support/silent_listener.rs`): a full queue on Unix, conditional
   accept on Windows, where a full queue refuses at once.
@@ -478,15 +490,22 @@ link code uses none of them: its callers do, and pass time and randomness in.
   the library handed out.
 - `native_path::NativePath::new(&Path).native()` is a path as it crosses the
   native interface (`cm1_path`), and `native_path::parse(encoding, bytes)`
-  reads one back: native Unix bytes as `CM1_NATIVE_UNIX`, refusing NUL,
+  reads one back; `encode` and `decode` are the two halves without the
+  encoding. `native_path::ENCODING` is the platform's one encoding: native
+  Unix bytes as `CM1_NATIVE_UNIX` (`src/native_path.unix.rs`), refusing NUL,
   relative paths and `PATH_MAX` bytes or more; on Windows UTF-16LE code units
-  as `CM1_NATIVE_WINDOWS` (`src/native_path/windows.rs`, #318). Each refuses
+  as `CM1_NATIVE_WINDOWS` (`src/native_path.windows.rs`, #318). Each refuses
   the other encoding, and `native_path::RULE` words the refusal.
+  `tests/seam_native_path.rs` is the contract every platform runs;
+  `tests/native_path_unix.rs` and `tests/native_path_windows.rs` state each
+  platform's encoding, rule and limits.
 - `library::Loader::new(ExecutableHome)` loads the client libraries of one
   climon2 executable home. `climon2_core::layout::ExecutableHome` is absolute
   and canonical by construction and owns each library's path,
   `<home>/<version>/<library file>`. `load(&VersionName)` opens that path with
-  `dlopen(RTLD_NOW | RTLD_LOCAL)`, never `current`, another version or a
+  `dlopen(RTLD_NOW | RTLD_LOCAL)` on Linux and macOS (`src/library.unix.rs`;
+  what the two differ in is in `src/library.linux.rs` and
+  `src/library.macos.rs`), never `current`, another version or a
   search path, and never closes a handle, including one it then refuses. The
   first successful load of a version is shared: later loads return the same
   `&'static Library`; two first loads racing on different threads may both
@@ -508,7 +527,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   than the requested file, found through `DYLD_LIBRARY_PATH`, is a
   `SubstitutedImage`, checked before anything else: `dladdr` names the image
   of the bootstrap, and without one the requested file must be among dyld's
-  images. No `climon2_client_get_interface` is a `MissingSymbol`; a refused
+  images. On Linux that cannot happen: an absolute path is never redirected,
+  so the requested file is the one loaded. No `climon2_client_get_interface` is a `MissingSymbol`; a refused
   revision 1 is an `UnsupportedRevision`; a contained bootstrap failure
   (`CM1_INTERNAL_ERROR`) that cleared the output, which the loader sets to a
   value no bootstrap returns, is a recoverable `BootstrapFailure`, and one
@@ -641,7 +661,7 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
 
 For the client library and `c2 kill` (#318; library embedding, "Windows"):
 
-- `src/library/windows.rs`: the loader opens the library with
+- `src/library.windows.rs`: the loader opens the library with
   `LoadLibraryExW` and `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
   LOAD_LIBRARY_SEARCH_SYSTEM32`, never frees it, and refuses it as a
   `SubstitutedImage` when `GetModuleFileNameW` names another file. A failed
@@ -654,7 +674,7 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   output (ADR 0008); the waker is a loopback UDP socket connected to itself,
   the only kind of handle that can wake the instance's `WSAPoll`.
 - `src/connection.windows.rs`: sends with no setup.
-- `src/native_path/windows.rs`: `CM1_NATIVE_WINDOWS` paths, at most 32767
+- `src/native_path.windows.rs`: `CM1_NATIVE_WINDOWS` paths, at most 32767
   code units, with unpaired surrogates kept.
 - `src/process/windows.rs` adds `out_of_descriptors` (`WSAEMFILE` or
   `ERROR_TOO_MANY_OPEN_FILES`).
@@ -664,10 +684,15 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
 `climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;
-`climon2-client`'s `tests/library_windows.rs` proves the loader against the
-built library and altered copies of it. `tests/library_windows.rs` loads the client
-library stand-in, which `climon2_fixtures::stand_in` compiles with MSVC, exact
-or with one defect, through `Loader` (#1627).
+`tests/library_windows.rs` proves the loader against the client library
+stand-in, which `climon2_fixtures::stand_in` compiles with MSVC, exact, with
+one defect, or needing a library of its own (#1627, #1635): the exact path
+and the module that stays loaded, two modules for two files of one name, each
+refusal (a missing library, a missing export, a file that is no x86-64 DLL, a
+missing dependency), no hard-error dialog, and a dependency found only
+beside the library or in System32. `climon2-client`'s
+`tests/library_windows.rs` proves the same against the built library and
+altered copies of it.
 
 For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
 "Hand-offs" and "Client console"):
@@ -937,11 +962,15 @@ writes.
 `issue19_empty_readiness_kills_daemon_and_cleans_metadata_before_socket`,
 `issue19_readiness_uses_real_five_second_absolute_deadline`.
 
-`tests/library.rs` (Fault layer, #84) loads the
+`tests/library_unix.rs` (Fault layer, #84) loads the
 [client library stand-in](../../GLOSSARY.md#testing), compiled by each test
 through `climon2_fixtures::stand_in` into a private executable home, exact or
 with one defect, through `Loader`. Its calls abort, so a test that survives a
-refusal proves nothing called them.
+refusal proves nothing called them. It runs on Linux and macOS: `dlopen` is
+shared Unix code (`src/library.unix.rs`). What one of the two alone decides
+(`src/library.linux.rs`, `src/library.macos.rs`) is in
+`tests/library_linux.rs` and `tests/library_macos.rs`; the three share
+`tests/support/library_home.rs`.
 
 | Scenario | Test |
 |---|---|
@@ -955,7 +984,18 @@ refusal proves nothing called them.
 | LIB-02 malformed description: revision, reserved, each missing requirement (a worker, even one, without a stack), incomplete table | `malformed_description_is_refused_before_any_instance` |
 | LIB-02 requirements present at their limits: each nonzero minimum accepted at 1; no workers need no worker stack | `requirements_are_accepted_at_their_minimums` |
 | LIB-02 missing dependency and incompatible architecture, decided by the loader's own checks; nothing loaded | `library_the_dynamic_loader_cannot_load_is_classified_by_the_loaders_checks` |
-| LIB-01 macOS: a `DYLD_LIBRARY_PATH` decoy without the bootstrap is a substituted image, not a missing symbol | `library_substituted_through_dyld_library_path_is_refused_even_without_a_bootstrap` |
+
+| Scenario, Linux | Test in `tests/library_linux.rs` |
+|---|---|
+| LIB-01 a library of the same name on `LD_LIBRARY_PATH` is never loaded instead: "another file was loaded" cannot happen | `a_library_of_the_same_name_on_a_search_path_is_never_loaded_instead` |
+| LIB-02 incompatible architecture is "not an x86-64 ELF library" | `a_file_without_an_x86_64_elf_header_is_refused_as_no_x86_64_elf_library` |
+
+| Scenario, macOS | Test in `tests/library_macos.rs` |
+|---|---|
+| LIB-01 a `DYLD_LIBRARY_PATH` decoy without the bootstrap is a substituted image, not a missing symbol | `library_substituted_through_dyld_library_path_is_refused_even_without_a_bootstrap` |
+| LIB-01 a `DYLD_LIBRARY_PATH` substitute that has the bootstrap is refused, naming the file loaded; its bootstrap is never called | `library_substituted_through_dyld_library_path_is_refused_naming_the_file_loaded` |
+| LIB-01 without a bootstrap to name the image, the refusal lists every loaded image of the library's file name, the main executable first | `a_substitute_without_a_bootstrap_is_refused_naming_every_loaded_image_of_its_name` |
+| LIB-02 incompatible architecture is "not a Mach-O library with a slice for this process" | `a_file_without_a_slice_for_this_process_is_refused_as_no_mach_o_library_for_it` |
 
 `tests/terminal.rs`: `issue20_real_pty_raw_mode_restores_on_drop_and_panic_without_screen_sequences`,
 `issue20_real_pty_size_and_zero_fallback`,

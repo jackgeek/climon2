@@ -144,6 +144,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "native_path_windows",
         "--test",
+        "seam_native_path",
+        "--test",
         "terminal_windows",
         "--test",
         "handoff_windows",
@@ -3640,23 +3642,11 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "macos"),
             ),
             (
-                "crates/climon2-platform/src/library/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/library/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-platform/src/notifier/linux.rs",
                 cfg!(target_os = "linux"),
             ),
             (
                 "crates/climon2-platform/src/notifier/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
-                "crates/climon2-platform/src/link_socket/macos.rs",
                 cfg!(target_os = "macos"),
             ),
             (
@@ -3670,10 +3660,6 @@ No selected line holds a mutation site; nothing to mutate.
             (
                 "crates/climon2-client/src/library/linux.rs",
                 cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/link_socket/windows.rs",
-                cfg!(windows),
             ),
             (
                 "crates/climon2-launcher/src/handoff/windows.rs",
@@ -3712,15 +3698,7 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             ("crates/climon2-daemon/src/pty/windows.rs", cfg!(windows)),
             (
-                "crates/climon2-platform/src/library/windows.rs",
-                cfg!(windows),
-            ),
-            (
                 "crates/climon2-platform/src/notifier/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/native_path/windows.rs",
                 cfg!(windows),
             ),
             (
