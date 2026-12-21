@@ -4463,8 +4463,9 @@ fn a_full_input_queue_is_shown_and_only_accepted_input_arrives() {
 /// shutdown's clock stands still short of its deadline, and the test moves
 /// the client's clock on a second at a time, as real time would, until the
 /// monitor ends, so only the operation deadline can end the wait. A
-/// release archive has no such clocks: there the deadlines run in real
-/// time, and the exit comes within them and a few seconds' margin.
+/// release archive has no such clocks: there the scenario only waits for
+/// the exit, and its real-time bound belongs to the release-timing suite
+/// (#1820).
 #[test]
 fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
     let package = Package::new();
@@ -4482,7 +4483,6 @@ fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
     record(&mut terminal, "Keys", COLS);
     let monitor = monitor_process(&package).0;
     stop(daemon);
-    let started = Instant::now();
     read_alone(&mut terminal, monitor, b"k\x1dx");
     if hooked.is_some() {
         let mut client = 0;
@@ -4495,9 +4495,8 @@ fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
             None
         });
     } else {
+        // The real-time bound belongs to the release-timing suite (#1820).
         terminal.wait_for_bytes(DONE).unwrap();
-        let took = started.elapsed();
-        assert!(took < Duration::from_secs(17), "{took:?}");
     }
     kill(Pid::from_raw(daemon), Signal::SIGCONT).unwrap();
     // Whether the client sent its Leave before the operation deadline failed
@@ -10321,8 +10320,9 @@ fn shutdown_kept(at: u64) -> String {
 /// destroy is claimed. With test hooks the deadline runs on a clock the
 /// test moves (#1224): exits repeated a millisecond before the deadline are
 /// read while the clock stands still, and it ends a millisecond past the
-/// deadline. A release archive has no such clock:
-/// there the exit is not repeated, and only not giving up early is shown.
+/// deadline. A release archive has no such clock: there the exit is not
+/// repeated, and the scenario only waits for the fail-stop; not giving up
+/// early belongs to the release-timing suite (#1820).
 #[test]
 fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     const HELD: &str = "0d5c0000-0000-4000-8000-0000000000e2";
@@ -10347,14 +10347,12 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     let hook = format!("CLIMON2_MONITOR_SHUTDOWN_CLOCK={}", quote(&file));
     let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     until_served(&ear, 1);
-    let started = Instant::now();
     terminal.send("\x1dx").unwrap();
     if let Some(clock) = clock {
         repeated_to_the_deadline(&package, &mut terminal, &clock);
     } else {
+        // The real-time bound belongs to the release-timing suite (#1820).
         terminal.wait_for_bytes(DONE).unwrap();
-        let took = started.elapsed();
-        assert!(took >= Duration::from_secs(4), "{took:?}");
     }
     assert_diagnosed_after_release(
         &mut terminal,

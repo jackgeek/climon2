@@ -7,6 +7,7 @@ use climon2_core::session::PROMPT;
 use climon2_fixtures::second_release;
 use climon2_test_term::{
     Terminal, bin_path, controlled_bash, copy_executable, daemon_clock, give_up,
+    hook_clock::StillClock,
 };
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
@@ -379,17 +380,43 @@ fn kill(pid: u32) {
 }
 
 fn owned_bash(package: &Package, ignore_hangup: bool) -> Terminal {
+    owned_bash_timed(package, ignore_hangup, None)
+}
+
+/// [`owned_bash`], whose daemon's own deadlines run on `timers`, if given
+/// (`CLIMON2_DAEMON_TIMERS_CLOCK`).
+fn owned_bash_timed(
+    package: &Package,
+    ignore_hangup: bool,
+    timers: Option<&StillClock>,
+) -> Terminal {
     let script = format!(
         "{}printf '%s' \"$$\" > \"$HOME/command.pid\"; printf owned-command-ready; while :; do /bin/sleep 1; done",
         if ignore_hangup { "trap '' HUP; " } else { "" }
     );
-    let mut terminal = launch(
-        package,
-        "/bin/bash",
-        &["--noprofile", "--norc", "-c", &script],
-    );
+    let mut command = unhurried(package, package.command("c2"));
+    if let Some(timers) = timers {
+        command.env("CLIMON2_DAEMON_TIMERS_CLOCK", timers.file());
+    }
+    command.args(["exec", "/bin/bash", "--noprofile", "--norc", "-c", &script]);
+    let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     terminal.wait_for_text("owned-command-ready").unwrap();
     terminal
+}
+
+/// Sets the daemon's timers clock `timers` to `millis` and waits until the
+/// daemon's log says that it checked the deadline of `what` at that
+/// reading and kept it (`hook_clock::kept`).
+fn kept_at(package: &Package, timers: &StillClock, what: &str, millis: u64) {
+    timers.set(millis);
+    let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
+    give_up::wait_for(&line, || {
+        let logged = |path: &std::path::PathBuf| {
+            path.file_name().unwrap() == "daemon.log"
+                && fs::read_to_string(path).unwrap_or_default().contains(&line)
+        };
+        package.logs().iter().any(logged).then_some(())
+    });
 }
 
 /// #19/#21.7/#38: killing the real installed client cannot request session
@@ -400,13 +427,33 @@ fn owned_bash(package: &Package, ignore_hangup: bool) -> Terminal {
 #[test]
 fn killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing() {
     let package = Package::new();
-    let mut terminal = owned_bash(&package, true);
-    let started = std::time::Instant::now();
+    let archive = std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
+    let timers =
+        (!archive).then(|| StillClock::stopped(package.isolation.home().join("timers-clock")));
+    let mut terminal = owned_bash_timed(&package, true, timers.as_ref());
+    let command: i32 = fs::read_to_string(package.isolation.home().join("command.pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
     kill(package.client_pid().try_into().unwrap());
     assert_eq!(terminal.wait_exit().unwrap(), 137);
     drop(terminal);
+    // In a test build the grace runs on the daemon's timers clock, standing
+    // still from its start: a millisecond short of five seconds the command
+    // that ignores hangup still runs, and at five seconds the group is
+    // killed. A release archive has no hook: there the scenario only waits
+    // for the cleanup, and the five seconds' real-time bound belongs to the
+    // release-timing suite (#1820).
+    if let Some(timers) = &timers {
+        kept_at(&package, timers, "hang-up grace", 4_999);
+        let alive = nix::sys::signal::kill(nix::unistd::Pid::from_raw(command), None);
+        assert!(
+            alive.is_ok(),
+            "the command was killed before the grace ended"
+        );
+        timers.set(5_000);
+    }
     package.assert_clean();
-    assert!(started.elapsed() >= std::time::Duration::from_secs(5));
     assert!(package.list().is_empty());
 }
 

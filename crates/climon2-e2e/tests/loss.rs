@@ -15,7 +15,8 @@
 //! real time, so no check of them fails on a slow machine. In a test build both ends' hook clocks stand still from
 //! before each process starts ([`Clocks`]), and those times are checked to
 //! the millisecond on them. A release archive has no hooks: there a loss is
-//! waited for, and holds only that it came no sooner than it may.
+//! only waited for, and its real-time bounds belong to the release-timing
+//! suite (#1820).
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -27,8 +28,6 @@ use serde_json::json;
 use std::{
     fs,
     sync::{Arc, Mutex},
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
     Package,
@@ -53,10 +52,6 @@ const PAST_BACKOFF: u64 = 30_000;
 /// direction of it.
 type Cut = Arc<Mutex<Option<(usize, Option<Direction>)>>>;
 
-/// When a [`Cutting`] proxy last took a chunk to send on, for each
-/// connection and direction.
-type Last = Arc<Mutex<Vec<(usize, Direction, Instant)>>>;
-
 /// How a [`Cutting`] proxy is made.
 type Made = fn(std::net::SocketAddr, Box<support::proxy::Tamper>) -> Proxy;
 
@@ -68,7 +63,6 @@ type Kept = Arc<Mutex<Option<(usize, Direction, Vec<u8>)>>>;
 struct Cutting {
     proxy: Proxy,
     cut: Cut,
-    last: Last,
     kept: Kept,
 }
 
@@ -84,10 +78,9 @@ impl Cutting {
     }
 
     fn made(relay: &RelayHome, proxy: Made) -> Self {
-        let (cut, last, kept) = (Cut::default(), Last::default(), Kept::default());
-        let (cutting, taken, keeping) = (Arc::clone(&cut), Arc::clone(&last), Arc::clone(&kept));
-        // Drops what the test names, keeps back what it names, and notes
-        // when it took each chunk it sends on.
+        let (cut, kept) = (Cut::default(), Kept::default());
+        let (cutting, keeping) = (Arc::clone(&cut), Arc::clone(&kept));
+        // Drops what the test names, and keeps back what it names.
         let tamper = move |chunk: support::proxy::Chunk, bytes: &[u8]| {
             let dropped = match *cutting.lock().unwrap() {
                 Some((connection, None)) => connection == chunk.connection,
@@ -105,16 +98,11 @@ impl Cutting {
                 back.extend_from_slice(bytes);
                 return Vec::new();
             }
-            let way = (chunk.connection, chunk.direction);
-            let mut taken = taken.lock().unwrap();
-            taken.retain(|sent| (sent.0, sent.1) != way);
-            taken.push((way.0, way.1, Instant::now()));
             bytes.to_vec()
         };
         Self {
             proxy: proxy(relay.listen(), Box::new(tamper)),
             cut,
-            last,
             kept,
         }
     }
@@ -136,19 +124,6 @@ impl Cutting {
         let kept = self.kept.lock().unwrap().take();
         let (connection, direction, bytes) = kept.expect("something kept back");
         self.proxy.inject(connection, direction, &bytes);
-    }
-
-    /// The earliest moment an end of `connection` that hears from one of
-    /// `directions` can have heard its last unit: when the proxy last took
-    /// a chunk to send on that way, before it sent it.
-    fn last_heard(&self, connection: usize, directions: &[Direction]) -> Instant {
-        let last = self.last.lock().unwrap();
-        let heard = |direction: &Direction| {
-            let way = (connection, *direction);
-            let taken = last.iter().find(|taken| (taken.0, taken.1) == way);
-            taken.expect("the link carried units both ways").2
-        };
-        directions.iter().map(heard).min().unwrap()
     }
 
     /// From now on drops `direction` of `connection`, or all of it.
@@ -299,20 +274,17 @@ fn shows_at_last(screen: impl Fn() -> String, text: &str) {
 /// 15 seconds after the last unit it heard fails the scenario: 15 seconds
 /// exactly is the bound the spec states. Each wait gives up after minutes.
 ///
-/// A release archive has no hook, so there the loss is waited for in real
-/// time and only a lower bound holds: the loss shows no sooner than 15
-/// seconds after `heard`, the earliest moment the end can have heard its
-/// last unit ([`Cutting::last_heard`]). A slow machine only makes the loss
-/// show later.
+/// A release archive has no hook, so there the scenario only waits, giving
+/// up after minutes, for the loss to show. Its real-time bounds belong to
+/// the release-timing suite (#1820).
 fn notices_silence(
     clock: Option<&StillClock>,
-    heard: impl FnOnce() -> Instant,
     log: impl Fn() -> String,
     screen: impl Fn() -> String,
     loss: &str,
     before: impl FnMut(),
 ) -> u64 {
-    notices_silence_after(0, clock, heard, log, screen, loss, before)
+    notices_silence_after(0, clock, log, screen, loss, before)
 }
 
 /// As [`notices_silence`], with the end's clock standing at `at` at the
@@ -321,7 +293,6 @@ fn notices_silence(
 fn notices_silence_after(
     at: u64,
     clock: Option<&StillClock>,
-    heard: impl FnOnce() -> Instant,
     log: impl Fn() -> String,
     screen: impl Fn() -> String,
     loss: &str,
@@ -329,11 +300,6 @@ fn notices_silence_after(
 ) -> u64 {
     let Some(clock) = clock else {
         shows_at_last(screen, loss);
-        let noticed = heard().elapsed();
-        assert!(
-            noticed >= Duration::from_millis(SILENCE),
-            "after {noticed:?}"
-        );
         return at;
     };
     let mut last = at;
@@ -439,7 +405,6 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     cutting.cut(0, Some(Direction::ToHub));
     let at = notices_silence(
         clocks.hub.as_ref(),
-        || cutting.last_heard(0, &[Direction::ToHub]),
         || logged(&hub, "monitor"),
         || monitor.screen(),
         RECONNECTING,
@@ -459,7 +424,6 @@ fn loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end() {
     cutting.cut(1, Some(Direction::ToRelay));
     notices_silence(
         clocks.relay.as_ref(),
-        || cutting.last_heard(1, &[Direction::ToRelay]),
         || logged(&relay.package, "relay-"),
         || relay.screen(),
         &lost,
@@ -517,7 +481,6 @@ fn loss_01_units_sent_before_the_cut_and_heard_late_move_the_silence_on() {
     let mut kept_back = true;
     let at = notices_silence(
         clocks.relay.as_ref(),
-        || unreachable!("a test build"),
         || logged(&relay.package, "relay-"),
         || relay.screen(),
         &lost,
@@ -648,7 +611,6 @@ fn loss_02_every_ending_leaves_each_session_to_its_succession() {
         clocks.relay.as_ref(),
         // Either end may notice first: once the hub monitor has, it closes
         // the connection, and the relay shows the loss.
-        || cutting.last_heard(0, &[Direction::ToRelay, Direction::ToHub]),
         || logged(&relay.package, "relay-"),
         || relay.screen(),
         &lost,
@@ -883,9 +845,9 @@ fn a_minute(seconds: u64) -> bool {
 /// dialled, so the clock is never moved before it took the refusal.
 /// 60 seconds exactly is the bound the spec states.
 ///
-/// A release archive has no hook, so there the scenario waits only in real
-/// time, within its 15 seconds: after the refusal the monitor does not
-/// redial on the backoff, whose first delays are 1 and 2 seconds.
+/// A release archive has no hook, so there the scenario holds only the
+/// refusal and its strip; that the monitor does not redial on the backoff
+/// is held in real time by the release-timing suite (#1820).
 #[test]
 fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     let hub = Package::new();
@@ -907,20 +869,16 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     attempted(&mut monitor, a_minute);
     assert!(*closed.lock().unwrap(), "the stand-in closed as busy");
     assert_eq!(proxy.accepted().len(), 3);
-    match &clocks.hub {
-        Some(clock) => {
-            for dial in [(4, 60_000), (5, 120_000), (6, 180_000)] {
-                // The monitor took this refusal at the minute and waits
-                // for the next one (#956): the strip can still show the
-                // last refusal's wait, and a clock moved before the
-                // monitor took this one would start its wait from there.
-                redials_at(&hub, &proxy, clock, dial);
-                attempted(&mut monitor, a_minute);
-            }
-        }
-        None => {
-            thread::sleep(Duration::from_secs(4));
-            assert_eq!(proxy.accepted().len(), 3, "no redial on the backoff");
+    // Against a release archive the scenario holds only the refusal; the
+    // minute's real-time bound belongs to the release-timing suite (#1820).
+    if let Some(clock) = &clocks.hub {
+        for dial in [(4, 60_000), (5, 120_000), (6, 180_000)] {
+            // The monitor took this refusal at the minute and waits for the
+            // next one (#956): the strip can still show the last refusal's
+            // wait, and a clock moved before the monitor took this one
+            // would start its wait from there.
+            redials_at(&hub, &proxy, clock, dial);
+            attempted(&mut monitor, a_minute);
         }
     }
 
@@ -958,14 +916,7 @@ fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
     // silent. Against a release archive both run in real time.
     if let Some(clock) = &clocks.hub {
         let log = || logged(&hub, "monitor");
-        let at = notices_silence(
-            Some(clock),
-            || unreachable!("a test build"),
-            log,
-            log,
-            REDIAL_WAITS,
-            || {},
-        );
+        let at = notices_silence(Some(clock), log, log, REDIAL_WAITS, || {});
         redials(Some(clock), &hub, at);
     }
     let superseded = "hub monitor's link superseded by its own new connection";
@@ -1036,7 +987,6 @@ fn gap(
     let at = notices_silence_after(
         at,
         clocks.hub.as_ref(),
-        || cutting.last_heard(connection, &[Direction::ToHub]),
         || logged(hub, "monitor"),
         || monitor.screen(),
         RECONNECTING,
@@ -1049,12 +999,6 @@ fn gap(
     relay.wait_for(&format!(" Linked with {}", host_name()));
     hides(monitor, RECONNECTING);
     at
-}
-
-/// Waits two seconds, so whatever the hub monitor would do by itself
-/// after the reconnect has been done.
-fn settle() {
-    thread::sleep(Duration::from_secs(2));
 }
 
 fn rows() -> [&'static [&'static str]; 3] {
@@ -1099,8 +1043,10 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
             assert!(!controlled(machine, &beta));
         },
     );
+    // The hub monitor takes back at most the one session selected at the
+    // drop, once, as its new client opens (`reacquire.rs`): with Alpha taken
+    // back, nothing else is taken by itself.
     controlled_until(&relay.package, &alpha, true);
-    settle();
     assert!(!controlled(&relay.package, &beta), "Beta was not selected");
     assert!(
         !monitor.screen().contains(PLACEHOLDER),
@@ -1124,8 +1070,10 @@ fn loss_06_only_the_selected_session_nobody_took_is_taken_back() {
         },
     );
     let mut attach = attach.unwrap();
+    // Whether to take control back is settled once, as Alpha's new client
+    // opens, in the step that would start taking it; the placeholder shows
+    // only after a step that took nothing, so nothing is taken by itself.
     shows(&mut monitor, PLACEHOLDER);
-    settle();
     assert!(
         monitor.screen().contains(PLACEHOLDER),
         "{}",
@@ -1179,8 +1127,9 @@ fn loss_06_a_session_not_controlled_at_the_drop_recovers_passively() {
             controlled_until(machine, &alpha, false);
         },
     );
+    // As in the scenario above, the placeholder once the new client is
+    // open says that nothing is taken by itself.
     shows(&mut monitor, PLACEHOLDER);
-    settle();
     assert!(
         monitor.screen().contains(PLACEHOLDER),
         "{}",
