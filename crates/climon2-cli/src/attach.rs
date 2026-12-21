@@ -15,7 +15,7 @@ use std::{io, path::Path, process::Command};
 
 /// Returns only on failure: success hands this process over to the client.
 pub fn run(home: &Path, selector: Selector) -> Result<u32, Error> {
-    Err(crate::native::exec_client(prepare(home, &selector)?))
+    Err(crate::hand_off(prepare(home, &selector)?))
 }
 
 fn prepare(home: &Path, selector: &Selector) -> Result<Command, Error> {

@@ -6,9 +6,6 @@
 # A count never goes up, and a file not named here may have no fault.
 # Delete this file when it is empty.
 # docs/for-humans/architecture/platform-files.md says where the code goes.
-crates/climon2-cli/src/kill.rs 3
-crates/climon2-cli/src/lib.rs 2
-crates/climon2-cli/src/unix.rs 1
 crates/climon2-daemon/src/lib.rs 2
 crates/climon2-daemon/src/pty.rs 3
 crates/climon2-daemon/src/session/command.rs 1

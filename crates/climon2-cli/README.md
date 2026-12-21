@@ -21,15 +21,19 @@ startup preserves 126/127.
 
 On Windows the CLI answers help, version and usage errors (#315) and runs
 `list` (#316), `exec` (#317, #321), `attach` (#321), `kill` (#318, #321) and
-`monitor` (#327) through the same general-log dispatch as Unix. Windows cannot
-replace a process, so where Unix execs the client or the monitor
-(`src/unix.rs`; `src/monitor.rs` is shared and hands off through
-`exec_client`) the Windows CLI starts it and waits, by the launcher's rules,
-through `climon2-platform`'s `handoff` seam: Ctrl+C and Ctrl+Break are the
+`monitor` (#327) through the same general-log dispatch as Unix. The CLI
+keeps no platform file (#1655): every difference between the systems is a
+seam of `climon2-platform`, and `logged_run` in `src/lib.rs` is written once.
+Each hand-off to the client, the monitor or the relay is `handoff::replace`.
+Windows cannot replace a process, so where Unix execs the client or the
+monitor the Windows CLI starts it and waits, by the launcher's rules,
+through that seam: Ctrl+C and Ctrl+Break are the
 client's, a close waits three seconds for the client and then exits 129, and
 the CLI exits with the client's raw status. `kill` keeps the same console
-rules while it waits. Before `exec` touches the home it resolves the command
-as the daemon will (`climon2-platform`'s `command` seam, #322); a `.bat` or
+rules while it waits (`handoff::wait_through_console_events`, which does
+nothing on Unix). Before `exec` touches the home it resolves the command
+as the daemon will (`command::representable`, #322, which every Unix
+command passes); a `.bat` or
 `.cmd` command with an argument `cmd.exe` cannot pass unchanged (CR, LF or
 NUL) is a usage error, 2, and nothing starts. An ordinary `exec` that cannot start its client ends
 the daemon it started (`daemon::stop`), as on Unix, where it signals the daemon's group.

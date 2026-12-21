@@ -4,9 +4,6 @@
 # afresh with
 #   CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
 # A count never goes up: mend the test. xtask/tests/test_timing.rs has the rules.
-crates/climon2-cli/src/exec.rs shipped-real-clock 1
-crates/climon2-cli/src/kill.rs shipped-real-clock 2
-crates/climon2-cli/src/lib.rs shipped-real-clock 1
 crates/climon2-cli/tests/attach_deadline_windows.rs real-time 1
 crates/climon2-cli/tests/attach_deadline_windows.rs real-time-helper 1
 crates/climon2-cli/tests/authority_windows.rs real-time 1

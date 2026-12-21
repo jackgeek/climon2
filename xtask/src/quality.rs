@@ -3716,7 +3716,6 @@ No selected line holds a mutation site; nothing to mutate.
                 "crates/climon2-launcher/src/handoff/windows.rs",
                 cfg!(windows),
             ),
-            ("crates/climon2-cli/src/windows.rs", cfg!(windows)),
             (
                 "crates/climon2-platform/src/waiting/windows.rs",
                 cfg!(windows),
@@ -3806,7 +3805,7 @@ No selected line holds a mutation site; nothing to mutate.
             ("crates/climon2-platform/src/a.unix.rs", "macos", false),
             ("crates/climon2-platform/src/a.macos.rs", "macos", true),
             ("crates/climon2-platform/src/a.windows.rs", "linux", false),
-            ("crates/climon2-cli/src/windows.rs", "windows", true),
+            ("crates/climon2-platform/src/a.windows.rs", "windows", true),
             (
                 "crates/climon2-install/src/platform/linux.rs",
                 "linux",
