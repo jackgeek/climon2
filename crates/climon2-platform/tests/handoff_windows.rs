@@ -4,7 +4,7 @@
 //! off to the same binary as its child; the child plays one role.
 #![cfg(windows)]
 use climon2_platform::handoff;
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, give_up};
 use portable_pty::CommandBuilder;
 use std::{
     env, fs,
@@ -100,9 +100,8 @@ fn ctrl(folder: &Path) -> u32 {
 fn linger(folder: &Path) -> u32 {
     // SAFETY: no arguments.
     unsafe { FreeConsole() };
-    fs::write(folder.join("ready"), std::process::id().to_string()).unwrap();
-    thread::sleep(Duration::from_secs(60));
-    0
+    say_ready(folder, &std::process::id().to_string());
+    until_ended()
 }
 
 unsafe extern "system" fn end_soon(event: u32) -> i32 {
@@ -117,9 +116,22 @@ unsafe extern "system" fn end_soon(event: u32) -> i32 {
 fn brief(folder: &Path) -> u32 {
     // SAFETY: a handler routine that lives as long as the process.
     unsafe { SetConsoleCtrlHandler(Some(end_soon), 1) };
-    fs::write(folder.join("ready"), b"").unwrap();
-    thread::sleep(Duration::from_secs(60));
-    0
+    say_ready(folder, "");
+    until_ended()
+}
+
+/// Runs until something outside ends this process; one that nothing ends
+/// gives up as hung, rather than ending early on a slow machine (#1739).
+fn until_ended() -> u32 {
+    give_up::wait_for("this process to be ended", || None::<u32>)
+}
+
+/// Publishes `text` as `ready` in one step: written whole beside it, then
+/// named, so the test never reads the file before its text is in it (#1739).
+fn say_ready(folder: &Path, text: &str) {
+    let part = folder.join("ready.part");
+    fs::write(&part, text).unwrap();
+    fs::rename(part, folder.join("ready")).unwrap();
 }
 
 /// The waiter, hosted in a pseudoconsole, handing off to a child playing
@@ -149,17 +161,12 @@ impl Drop for Ended {
     }
 }
 
-fn wait_for(path: &Path, terminal: &Terminal) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !path.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "no {}; screen:\n{}",
-            path.display(),
-            terminal.screen()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+/// What the child wrote to `ready` in `folder`, once it has.
+fn ready(folder: &Path) -> String {
+    let path = folder.join("ready");
+    give_up::wait_for(&path.display().to_string(), || {
+        fs::read_to_string(&path).ok()
+    })
 }
 
 #[test]
@@ -194,7 +201,7 @@ fn ctrl_c_and_ctrl_break_reach_the_child_not_the_waiter() {
 #[test]
 fn on_close_the_waiter_exits_with_the_childs_status() {
     let (mut terminal, folder) = hosted("waiter brief");
-    wait_for(&folder.path().join("ready"), &terminal);
+    ready(folder.path());
     terminal.close();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 5);
 }
@@ -202,13 +209,7 @@ fn on_close_the_waiter_exits_with_the_childs_status() {
 #[test]
 fn on_close_the_waiter_gives_up_after_three_seconds() {
     let (mut terminal, folder) = hosted("waiter linger");
-    wait_for(&folder.path().join("ready"), &terminal);
-    let _child = Ended(
-        fs::read_to_string(folder.path().join("ready"))
-            .unwrap()
-            .parse()
-            .unwrap(),
-    );
+    let _child = Ended(ready(folder.path()).parse().unwrap());
     let closed = Instant::now();
     terminal.close();
     assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 129);
