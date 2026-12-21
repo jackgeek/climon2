@@ -143,8 +143,7 @@ crates/climon2-monitor-tui/src/screen/mod.rs real-time 1
 crates/climon2-monitor/src/hooks.rs real-time 8
 crates/climon2-monitor/src/listing.rs shipped-real-clock 1
 crates/climon2-monitor/src/monitor/linking.rs shipped-real-clock 1
-crates/climon2-monitor/src/remote.rs real-time 3
-crates/climon2-monitor/src/remote.rs real-time-helper 3
+crates/climon2-monitor/src/remote.rs real-time 1
 crates/climon2-monitor/src/remote.rs shipped-real-clock 1
 crates/climon2-monitor/src/remote/roster.rs real-time 1
 crates/climon2-monitor/src/shutdown.rs shipped-real-clock 1
