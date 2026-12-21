@@ -272,9 +272,14 @@ fn await_clock(path: &std::path::Path, value: &str, ms: u64) {
     });
 }
 
-/// The command fixture's process ID, which it records as it starts.
+/// The command fixture's process ID, which it records, all at once, as it
+/// starts. Waits, bounded, until it has: the daemon is ready once it
+/// started the command, and the fixture may not have run yet (#1747).
 fn fixture_pid(session: &Session) -> u32 {
-    let pid = fs::read_to_string(session.directory.path().join("fixture-pid")).unwrap();
+    let path = session.directory.path().join("fixture-pid");
+    let pid = give_up::wait_for("the fixture's process ID", || {
+        fs::read_to_string(&path).ok()
+    });
     pid.parse().unwrap()
 }
 

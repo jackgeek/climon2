@@ -27,7 +27,7 @@ crates/climon2-cli/tests/gaps_windows.rs real-time 1
 crates/climon2-cli/tests/gaps_windows.rs real-time-helper 13
 crates/climon2-cli/tests/host_models_windows.rs real-time 4
 crates/climon2-cli/tests/host_models_windows.rs real-time-helper 8
-crates/climon2-cli/tests/hostile_windows.rs real-time-helper 9
+crates/climon2-cli/tests/hostile_windows.rs real-time-helper 5
 crates/climon2-cli/tests/limits_windows.rs real-time 1
 crates/climon2-cli/tests/limits_windows.rs real-time-helper 5
 crates/climon2-cli/tests/list.rs real-time 6
@@ -77,8 +77,6 @@ crates/climon2-daemon/src/session/delivery.rs real-time 1
 crates/climon2-daemon/tests/lifecycle.rs real-time 14
 crates/climon2-daemon/tests/lifecycle.rs real-time-helper 16
 crates/climon2-daemon/tests/revision1/ending.rs real-time 3
-crates/climon2-daemon/tests/revision1/termination.rs real-time 2
-crates/climon2-daemon/tests/revision1/termination.rs real-time-helper 2
 crates/climon2-discovery/src/hello.rs shipped-real-clock 1
 crates/climon2-discovery/src/incremental.rs shipped-real-clock 2
 crates/climon2-discovery/src/outcome.rs shipped-real-clock 1
@@ -125,7 +123,7 @@ crates/climon2-install/src/swap.rs shipped-real-clock 2
 crates/climon2-install/tests/lock.rs real-time 1
 crates/climon2-link-peers/src/capture/hub.rs real-time 7
 crates/climon2-link-peers/src/capture/hub.rs real-time-helper 2
-crates/climon2-link-peers/src/hostile.rs real-time 10
+crates/climon2-link-peers/src/hostile.rs real-time 6
 crates/climon2-link-peers/src/hostile.rs real-time-helper 4
 crates/climon2-link-peers/src/hub.rs real-time 7
 crates/climon2-link-peers/src/hub.rs real-time-helper 2
@@ -189,8 +187,8 @@ crates/climon2-platform/tests/command_windows.rs real-time-helper 2
 crates/climon2-platform/tests/connection.rs real-time 2
 crates/climon2-platform/tests/connection_windows.rs real-time 4
 crates/climon2-platform/tests/daemon.rs real-time 13
-crates/climon2-platform/tests/handoff_windows.rs real-time 6
-crates/climon2-platform/tests/handoff_windows.rs real-time-helper 3
+crates/climon2-platform/tests/handoff_windows.rs real-time 4
+crates/climon2-platform/tests/handoff_windows.rs real-time-helper 1
 crates/climon2-platform/tests/home_lock_windows.rs real-time 2
 crates/climon2-platform/tests/home_lock_windows.rs real-time-helper 2
 crates/climon2-platform/tests/logging.rs real-time 3

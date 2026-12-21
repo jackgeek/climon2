@@ -360,8 +360,10 @@ fn the_shell_subset(shell: Shell) {
 
     // Ctrl+C interrupts a running command and the shell takes input again.
     // `ping` shows `Reply from` (on an English Windows, as CI runs) once it
-    // runs, so Ctrl+C reaches it rather than the shell starting it.
-    support::enter(&mut terminal, "ping -n 600 127.0.0.1");
+    // runs, so Ctrl+C reaches it rather than the shell starting it. `-t`
+    // pings until stopped: a count could run out first on a loaded machine
+    // (#1760).
+    support::enter(&mut terminal, "ping -t 127.0.0.1");
     wait(&mut terminal, &home, "Reply from");
     terminal.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     // Windows PowerShell drops what was typed before its prompt is back.
@@ -494,8 +496,10 @@ fn win_09_ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives()
     terminal
         .wait_for_screen(|screen| !screen.contains("Control-C"))
         .unwrap();
-    support::enter(&mut terminal, "timeout /t 60");
-    wait(&mut terminal, &home, "press a key");
+    // `/t -1` waits for a key with no time limit: a timed wait could end
+    // before Ctrl+Break reaches it on a loaded machine (#1760).
+    support::enter(&mut terminal, "timeout /t -1");
+    wait(&mut terminal, &home, "key to continue");
     terminal.press(Key::Break, Modifiers::CTRL).unwrap();
     support::enter(&mut terminal, "echo BREAK-STATUS=%ERRORLEVEL%");
     wait(&mut terminal, &home, "BREAK-STATUS=-1073741510");

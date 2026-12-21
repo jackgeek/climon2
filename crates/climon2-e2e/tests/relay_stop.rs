@@ -5,13 +5,20 @@
 //! process that ran its exit handlers would wait for that lock for ever.
 //! The relay's wait is passed on its hook clock, so a release archive,
 //! which has no hook, runs none of this.
+//!
+//! The relay's clock and the hub monitor's links' clock stand still from
+//! before either process starts (#1713). On a clock that still ran, the
+//! relay's 30-second wait began with real time, and a loaded machine could
+//! take that long to reach the move that passes it: the relay had given up
+//! and ended before the test looked at it. Both stand still together, so
+//! neither side's link loses the other while it sends no keepalive (#1600).
 #![cfg(target_os = "linux")]
 
 #[allow(dead_code)]
 mod support;
 
 use climon2_fixtures::second_release::VERSION as SECOND;
-use climon2_test_term::give_up::wait_for;
+use climon2_test_term::{give_up::wait_for, hook_clock::StillClock};
 use std::{fs, path::PathBuf};
 use support::{
     Package,
@@ -24,17 +31,25 @@ use support::{
 /// How long a relay waits for its links to end, in milliseconds.
 const LIMIT: u64 = 30_000;
 
+/// Further than any wait of the hub monitor's default backoff, whose cap
+/// is 8 seconds.
+const PAST_BACKOFF: u64 = 30_000;
+
 /// How the command line of every relay the Pair layer starts ends, while it
 /// runs: one that has ended has none.
 const LISTEN: &str = "--listen 127.0.0.1:0";
 
 /// A relay stuck loading the client library of its home's session, for a
-/// hub monitor that is linked, and the clock its waits run on.
+/// hub monitor that is linked, and the clocks their waits run on.
 struct Stuck {
     relay: RelayHome,
     hub: Package,
     monitor: climon2_test_term::Terminal,
-    clock: PathBuf,
+    /// The relay's clock: its links and its long timers, the wait for its
+    /// links among them.
+    clock: StillClock,
+    /// The hub monitor's links' clock, its redial wait among them.
+    hub_clock: StillClock,
     /// The pipe that stands for the library.
     library: PathBuf,
     _folder: tempfile::TempDir,
@@ -43,8 +58,9 @@ struct Stuck {
 impl Stuck {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let clock = folder.path().join("relay-clock");
-        let hook = ("CLIMON2_RELAY_CLOCK", clock.to_str().unwrap());
+        let clock = StillClock::stopped(folder.path().join("relay-clock"));
+        let hub_clock = StillClock::stopped(folder.path().join("hub-clock"));
+        let hook = ("CLIMON2_RELAY_CLOCK", clock.file().to_str().unwrap());
         let mut relay = RelayHome::start_private_with(&[hook]);
         let installed = relay.package.executable_home().join(VERSION);
         let library = installed.join(climon2_core::layout::client_library_name());
@@ -52,7 +68,9 @@ impl Stuck {
         nix::unistd::mkfifo(&library, nix::sys::stat::Mode::S_IRWXU).unwrap();
         let hub = Package::new();
         pair(&hub, &mut relay);
-        let monitor = support::pair::hub_monitor(&hub);
+        let file = hub_clock.file().to_str().unwrap();
+        let hook = ("CLIMON2_MONITOR_LINK_CLOCK", file);
+        let monitor = support::pair::hub_monitor_in(&hub, serde_json::json!({}), &[hook]);
         let pid = relay.pid();
         wait_for("the relay to load the library", || {
             loading(pid).then_some(())
@@ -62,6 +80,7 @@ impl Stuck {
             hub,
             monitor,
             clock,
+            hub_clock,
             library,
             _folder: folder,
         }
@@ -76,7 +95,7 @@ impl Stuck {
             log.contains(&begun).then_some(())
         });
         assert!(loading(self.relay.pid()), "the load goes on");
-        fs::write(&self.clock, LIMIT.to_string()).unwrap();
+        self.clock.set(LIMIT);
         wait_for(what, || done().then_some(()));
     }
 
@@ -135,6 +154,13 @@ fn a_relay_stuck_in_a_library_load_restarts_once_its_wait_is_over() {
         runs(pid, &format!("/{SECOND}/climon2-relay {LISTEN}"))
     });
     forker.stop();
+    // The hub monitor's link ended as the relay restarted, and it dials
+    // again once its backoff is over, on its clock.
+    let waits = "test hook: redial wait kept at 0 ms on a clock standing still";
+    wait_for("the hub monitor to wait to dial again", || {
+        logged(&stuck.hub, "monitor").contains(waits).then_some(())
+    });
+    stuck.hub_clock.set(PAST_BACKOFF);
     stuck.relay.wait_for(" Linked with ");
     stuck.gave_up();
     // The new relay is stuck as the old one was. Its load fails, once its
