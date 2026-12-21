@@ -264,15 +264,15 @@ pub(crate) struct Context {
     /// test moves its own, so whether blocked work is reconsidered never
     /// depends on how fast the machine runs (#1725).
     pub(crate) clock: Arc<dyn crate::Clock + Send + Sync>,
-    /// Now, on the clock the shutdown deadline and each round's bound run
-    /// on: [`shutdown::now`], which a consumer steps its exit by. A test
+    /// The clock the shutdown deadline and each round's bound run on:
+    /// [`shutdown::Shutdown`], which a consumer steps its exit by. A test
     /// gives one it moves, so whether a shutdown waited out its deadline
     /// never depends on how fast the machine runs.
     pub(crate) deadlines: Deadlines,
 }
 
-/// Now, on the clock the shutdown deadline runs on ([`Context::deadlines`]).
-pub(crate) type Deadlines = Arc<dyn Fn() -> Instant + Send + Sync>;
+/// The clock the shutdown deadline runs on ([`Context::deadlines`]).
+pub(crate) type Deadlines = Arc<dyn crate::Clock + Send + Sync>;
 
 enum Command {
     Start(Box<Subject>),
@@ -453,7 +453,7 @@ impl Supervisor {
     /// is joined. Instances unconfirmed by the deadline are left, never
     /// destroyed, to the fail-stop.
     pub(crate) fn shut_down(&self) -> Instant {
-        let deadline = (self.deadlines)() + self.shutdown;
+        let deadline = self.deadlines.now() + self.shutdown;
         self.give(Command::Shutdown(deadline));
         deadline
     }
@@ -1355,6 +1355,7 @@ impl State {
         self.refusals();
         self.kill_only(now);
         self.starts(now);
+        self.admission_kept(now);
         self.slow(now);
         self.conditions();
         let reserved = [
@@ -1428,6 +1429,19 @@ impl State {
         }
     }
 
+    /// Tells the supervisor's clock that an admission interval was looked
+    /// at, at `now`, and kept, if a resource-blocked session still waits
+    /// one out.
+    fn admission_kept(&mut self, now: Instant) {
+        let mut blocked = self
+            .queue
+            .entries()
+            .filter_map(|entry| entry.blocked.as_ref());
+        if blocked.any(|(_, until)| !passed(*until, now)) {
+            self.context.clock.kept("admission interval", now);
+        }
+    }
+
     /// Reserves `entry`'s instance and starts it, or leaves it
     /// resource-blocked until the next admission interval.
     fn admit(&mut self, mut entry: Entry, now: Instant) {
@@ -1458,7 +1472,18 @@ impl State {
 
     /// Now, on the clock the shutdown deadline runs on.
     fn deadline_now(&self) -> Instant {
-        (self.context.deadlines)()
+        self.context.deadlines.now()
+    }
+
+    /// Whether the shutdown's `deadline` has not passed yet: if so, its
+    /// clock hears that it was looked at, at the reading taken, and kept.
+    fn holds(&self, deadline: Instant) -> bool {
+        let now = self.deadline_now();
+        let held = deadline.checked_duration_since(now).is_some();
+        if held {
+            self.context.deadlines.kept("shutdown deadline", now);
+        }
+        held
     }
 
     /// Whether `deadline`, on the shutdown's clock, has not passed yet.
@@ -2274,9 +2299,7 @@ impl State {
     /// be unreleased.
     fn shut_down(mut self, deadline: Instant) -> shutdown::Report {
         self.ask_shutdown();
-        while !(self.instances.is_empty() && self.loads.is_empty()) && self.before(deadline) {
-            #[cfg(feature = "test-hooks")]
-            crate::hooks::shutdown_waits();
+        while !(self.instances.is_empty() && self.loads.is_empty()) && self.holds(deadline) {
             self.internals();
             // Asked before the poll too (#462), so an instance `internals`
             // made live is asked before a poll that may run to the
@@ -3492,7 +3515,7 @@ mod tests {
             (limits, NEVER),
             first,
             |context| {
-                context.deadlines = Arc::new(move || crate::Clock::now(&*still));
+                context.deadlines = still;
             },
         )
     }
@@ -3567,7 +3590,7 @@ mod tests {
             relays: Relays::default(),
             links: crate::remote::Links::new(Amount::default()),
             clock: Arc::new(crate::System),
-            deadlines: Arc::new(shutdown::now),
+            deadlines: Arc::new(shutdown::Shutdown),
         }
     }
 
@@ -4076,7 +4099,7 @@ mod tests {
         let limits = climon2_core::config::Limits::default().library();
         let retry = (limits, NEVER);
         let mut supervised = configured(49, 10_000, fake_library(), retry, first, |context| {
-            context.deadlines = Arc::new(move || ticking.now());
+            context.deadlines = ticking;
         });
         let all: Vec<_> = flooding.iter().chain([&idle]).cloned().collect();
         let let_go = LetGo(all.iter().map(guid).collect());
@@ -6501,11 +6524,17 @@ mod tests {
             let at = std::sync::Mutex::new(climon2_platform::clock::epoch());
             Self { at, step }
         }
+    }
 
+    impl crate::Clock for Ticking {
         fn now(&self) -> Instant {
             let mut at = self.at.lock().unwrap();
             *at += self.step;
             *at
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            std::time::SystemTime::UNIX_EPOCH
         }
     }
 

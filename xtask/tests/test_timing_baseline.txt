@@ -73,11 +73,6 @@ crates/climon2-link-peers/src/reader.rs real-time 12
 crates/climon2-link-peers/src/reader.rs real-time-helper 3
 crates/climon2-link-peers/src/stand_in.rs real-time 2
 crates/climon2-link-peers/tests/peers.rs real-time-helper 1
-crates/climon2-monitor/tests/commands.rs real-time 1
-crates/climon2-monitor/tests/pair.rs real-time 1
-crates/climon2-monitor/tests/redial.rs real-time 5
-crates/climon2-monitor/tests/redial.rs real-time-helper 1
-crates/climon2-monitor/tests/streams.rs real-time 4
 crates/climon2-platform/src/daemon.rs real-time 1
 crates/climon2-platform/src/daemon.rs duration-hook 6
 crates/climon2-platform/src/daemon.unix.rs shipped-real-clock 1

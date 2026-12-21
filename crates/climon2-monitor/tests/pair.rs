@@ -18,7 +18,7 @@ use climon2_monitor::{
     links::{self, Paired, Pin, Refusal, Unnamed, Unpaired},
 };
 use climon2_platform::{
-    clock, host_name,
+    host_name,
     key_storage::KeyStore,
     link_socket::{self, LinkListener, LinkStream},
     randomness,
@@ -190,13 +190,27 @@ fn relays(home: &HomeLayout) -> Vec<pairing::Relay> {
 
 fn pair(home: &HomeLayout, address: &str, pin: &Pin) -> Result<Paired, Unpaired> {
     let greeting = Greeting::starting(LARGEST_RECORD);
-    links::pair(home, address, None, pin.clone(), greeting)
+    links::pair(
+        home,
+        address,
+        None,
+        pin.clone(),
+        greeting,
+        &climon2_monitor::System,
+    )
 }
 
 /// [`pair`], remembering the relay as `name`, as `--name` asks.
 fn pair_named(home: &HomeLayout, address: &str, name: &str, pin: &Pin) -> Result<Paired, Unpaired> {
     let greeting = Greeting::starting(LARGEST_RECORD);
-    links::pair(home, address, Some(name), pin.clone(), greeting)
+    links::pair(
+        home,
+        address,
+        Some(name),
+        pin.clone(),
+        greeting,
+        &climon2_monitor::System,
+    )
 }
 
 /// The name this hub suggests for itself: the host name, cut at a
@@ -228,7 +242,12 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
     let (_directory, home) = home();
     let (mut relay, pin) = invited("buildbox");
     let typed = format!("localhost:{}", relay.address.port());
-    let paired = pair(&home, &typed, &pin).unwrap();
+    // Paired on a clock that reads a day of its own: the record is dated
+    // by it, to the second.
+    let day = Duration::from_secs(1_800_000_000);
+    let dated = common::Manual::dated(std::time::UNIX_EPOCH + day);
+    let greeting = Greeting::starting(LARGEST_RECORD);
+    let paired = links::pair(&home, &typed, None, pin, greeting, &dated).unwrap();
     assert_eq!(
         paired,
         Paired {
@@ -262,8 +281,7 @@ fn a_pairing_links_once_then_records_and_reports_the_relay() {
         "the stored keypair is whole"
     );
     assert!(!record.disconnected);
-    let wall = clock::wall().as_secs();
-    assert!(record.paired_at.abs_diff(wall) < 60, "{}", record.paired_at);
+    assert_eq!(record.paired_at, day.as_secs());
     assert_eq!(record.last_linked_at, Some(record.paired_at));
 }
 
