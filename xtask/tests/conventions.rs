@@ -182,6 +182,10 @@ const FIXTURE_REPLAYS: &[(&str, &str)] = &[
         "#1685: the monitor's give-up code, which its unit tests' waits share",
     ),
     (
+        "crates/climon2-monitor-tui/tests/support/give_up.rs",
+        "#1799: the TUI's give-up code, which its unit tests' waits share",
+    ),
+    (
         "crates/climon2-relay/src/records/tests/content.rs",
         "#518: replays every climon2-link content fixture through the relay's reader",
     ),
