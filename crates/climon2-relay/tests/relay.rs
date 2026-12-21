@@ -283,8 +283,14 @@ fn an_idle_relay_keeps_running_whatever_else_is_typed() {
     let home = Isolation::new();
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
     let address = listening(&mut terminal);
-    terminal.send("x\x03q\r").unwrap();
-    terminal.send("\x1bs").unwrap();
+    // The relay acts on the first key of each read, and takes what follows
+    // an escape in the same read as its sequence: each batch is sent once
+    // the one before was read, so none hides the next (on Windows, once
+    // the pseudoconsole read it alone, as `ESC s`).
+    for keys in ["x\x03q\r", "\x1bs"] {
+        terminal.send(keys).unwrap();
+        terminal.wait_for_unread_input(0).unwrap();
+    }
     // The relay reads its keys in order: once it shows the invitation minted
     // after them, it has acted on every one before.
     mint(&mut terminal, address);
