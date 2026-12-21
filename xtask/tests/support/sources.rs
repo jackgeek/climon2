@@ -55,13 +55,29 @@ pub fn test_only(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
-/// Whether a module file is test code by its path: a `tests.rs`, or a file
-/// in a `tests` folder.
+/// The operating systems a platform file's suffix names (ADR 0003).
+const PLATFORM_SUFFIXES: [&str; 4] = ["linux", "macos", "windows", "unix"];
+
+/// Whether a module file is test code by its path: a `tests.rs`, a
+/// one-platform test file `<source>.<os>.tests.rs` (#1586 point 11), or a
+/// file in a `tests` folder.
 pub fn tests_path(path: &Path) -> bool {
     path.file_stem().is_some_and(|stem| stem == "tests")
+        || platform_tests_path(path)
         || path
             .parent()
             .is_some_and(|parent| parent.components().any(|part| part.as_os_str() == "tests"))
+}
+
+/// Whether `path` names a one-platform test file, `<source>.<os>.tests.rs`.
+pub fn platform_tests_path(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    name.strip_suffix(".tests.rs")
+        .and_then(|stem| stem.rsplit_once('.'))
+        .is_some_and(|(source, os)| !source.is_empty() && PLATFORM_SUFFIXES.contains(&os))
 }
 
 /// The `#[path = "..."]` an item carries, or the first path a

@@ -1128,8 +1128,9 @@ fn is_active_source(root: &Path, path: &Path) -> bool {
 }
 
 /// Whether `path` is a test-only module file under a crate's `src/`: a
-/// `tests.rs`, or any file in a `tests/` folder below `src/`. Each is test
-/// code, as an inline `mod tests` is, which the crapper does not score
+/// `tests.rs`, a one-platform test file `<source>.<os>.tests.rs` (#1586
+/// point 11, #1672), or any file in a `tests/` folder below `src/`. Each is
+/// test code, as an inline `mod tests` is, which the crapper does not score
 /// either (#518).
 fn is_test_module(path: &Path) -> bool {
     let below_src: Vec<_> = path
@@ -1139,8 +1140,17 @@ fn is_test_module(path: &Path) -> bool {
         .skip(1)
         .collect();
     below_src.split_last().is_some_and(|(file, folders)| {
-        *file == "tests.rs" || folders.iter().any(|folder| *folder == "tests")
+        *file == "tests.rs"
+            || is_platform_tests(&file.to_string_lossy())
+            || folders.iter().any(|folder| *folder == "tests")
     })
+}
+
+/// Whether the file `name` is `<source>.<os>.tests.rs`: a platform file's
+/// name with `.tests` before `.rs`.
+fn is_platform_tests(name: &str) -> bool {
+    name.strip_suffix(".tests.rs")
+        .is_some_and(|stem| platform_file::is_platform_file(Path::new(&format!("{stem}.rs"))))
 }
 
 fn verify_native_coverage(root: &Path, report: &Path) -> io::Result<()> {
@@ -3678,6 +3688,21 @@ No selected line holds a mutation site; nothing to mutate.
             ("crates/climon2-monitor/src/contests.rs", true),
             ("crates/climon2-monitor/src/latests/x.rs", true),
             ("crates/climon2-monitor/src/tests_support.rs", true),
+            // A one-platform test file is test code too (#1672), whichever system runs it.
+            (
+                "crates/climon2-monitor/src/listing/running.unix.tests.rs",
+                false,
+            ),
+            (
+                "crates/climon2-monitor/src/listing/running.windows.tests.rs",
+                false,
+            ),
+            (
+                "crates/climon2-monitor-tui/src/preferences.linux.tests.rs",
+                false,
+            ),
+            ("crates/climon2-monitor/src/running.tests.rs", true),
+            ("crates/climon2-monitor/src/latests.rs", true),
         ];
         for (path, _) in sources {
             fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
@@ -3713,7 +3738,7 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "macos"),
             ),
             (
-                "crates/climon2-client/src/library/linux.rs",
+                "crates/climon2-client/src/library.linux.rs",
                 cfg!(target_os = "linux"),
             ),
             (

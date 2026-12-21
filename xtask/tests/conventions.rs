@@ -6,8 +6,8 @@
 mod sources;
 
 use sources::{
-    module_base, module_files, normal, path_attribute, path_attributes, repository, test_only,
-    tests_path,
+    module_base, module_files, normal, path_attribute, path_attributes, platform_tests_path,
+    repository, test_only, tests_path,
 };
 use std::{
     path::{Path, PathBuf},
@@ -172,6 +172,9 @@ fn declared(
 /// named `give_up.rs` read the real clock, so it cannot be written inline.
 /// So does a shared test helper that several crates' tests load by
 /// `#[path]`, since one copy keeps their owner-only checks the same.
+/// Besides these, a test that needs one platform lives in
+/// `<source>.<os>.tests.rs` (#1586 point 11), whose shape the platform
+/// file rules check (`platform_files.rs`).
 const FIXTURE_REPLAYS: &[(&str, &str)] = &[
     (
         "crates/climon2-platform/tests/support/key_files.rs",
@@ -206,10 +209,12 @@ fn unit_tests_are_inline_except_for_fixture_replays() {
     let broken: Vec<&String> = found
         .iter()
         .filter(|module| !allowed.contains(&module.as_str()))
+        .filter(|module| !platform_tests_path(Path::new(module)))
         .collect();
     assert!(
         broken.is_empty(),
-        "unit tests belong in an inline `mod tests {{ ... }}`: {broken:#?}"
+        "unit tests belong in an inline `mod tests {{ ... }}`, or in \
+         `<source>.<os>.tests.rs` when they need one platform: {broken:#?}"
     );
     // An allowance nothing uses any more is taken out.
     for path in allowed {
@@ -223,7 +228,8 @@ fn unit_tests_are_inline_except_for_fixture_replays() {
 /// The `#[cfg(test)]` modules `source` declares that the mutator mutates
 /// as shipped code, by their path in the file. It skips only a module
 /// named `tests` and what is inside one, and a module whose file is in a
-/// `tests` folder, so another test module's helpers
+/// `tests` folder or is a `<source>.<os>.tests.rs`, so another test
+/// module's helpers
 /// have their literals and operators mutated, and those mutants survive
 /// (the second catch-up gate on #488's branch found five so).
 fn misnamed_test_modules(source: &str) -> Vec<String> {
@@ -261,7 +267,8 @@ fn test_modules_are_named_tests_or_inside_one() {
     let repository = repository();
     let mut found = Vec::new();
     for file in crate_sources() {
-        // The mutator skips a file in a `tests` folder, or named tests.rs.
+        // The mutator skips a file in a `tests` folder, named tests.rs, or
+        // named `<source>.<os>.tests.rs`.
         if tests_path(&file) {
             continue;
         }
@@ -292,6 +299,9 @@ fn test_module_name_guard_names_each_module_the_mutator_mutates() {
         }
         #[cfg(all(test, unix))]
         mod replay;
+        #[cfg(all(test, unix))]
+        #[path = "source.unix.tests.rs"]
+        mod unix_tests;
         #[cfg(any(test, feature = "test-hooks"))]
         mod hooks {}
         #[cfg(not(test))]
@@ -359,4 +369,22 @@ fn inline_test_guard_names_each_out_of_line_test_module() {
     );
     let root = out_of_line_tests(Path::new("crates/a/src/lib.rs"), "mod tests;");
     assert_eq!(root, [PathBuf::from("crates/a/src/tests.rs")]);
+}
+
+#[test]
+fn a_one_platform_test_file_is_test_code_by_its_name() {
+    for (path, tests) in [
+        ("crates/a/src/running.unix.tests.rs", true),
+        ("crates/a/src/listing/running.windows.tests.rs", true),
+        ("crates/a/src/preferences.linux.tests.rs", true),
+        ("crates/a/src/pty.macos.tests.rs", true),
+        ("crates/a/src/running.tests.rs", false),
+        ("crates/a/src/running.unix.rs", false),
+        ("crates/a/src/.unix.tests.rs", false),
+        ("crates/a/src/running.solaris.tests.rs", false),
+        ("crates/a/src/running.unix.tests.txt", false),
+    ] {
+        assert_eq!(platform_tests_path(Path::new(path)), tests, "{path}");
+        assert_eq!(tests_path(Path::new(path)), tests, "{path}");
+    }
 }
