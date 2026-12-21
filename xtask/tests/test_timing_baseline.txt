@@ -192,7 +192,6 @@ crates/climon2-platform/tests/notifier_windows.rs real-time 3
 crates/climon2-platform/tests/process.rs real-time 10
 crates/climon2-platform/tests/process.rs real-time-helper 8
 crates/climon2-platform/tests/process_windows.rs real-time 3
-crates/climon2-platform/tests/production_runtime.rs real-time 2
 crates/climon2-platform/tests/pty.rs real-time 3
 crates/climon2-platform/tests/pty.rs real-time-helper 3
 crates/climon2-platform/tests/pty_windows.rs real-time 16

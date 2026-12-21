@@ -9,6 +9,7 @@ mod give_up;
 use climon2_platform::{
     connection,
     notifier::{Notifier, Waker, wait_raised},
+    runtime::SocketStream,
     waiting::{self, Watch},
 };
 use std::{
@@ -125,6 +126,7 @@ fn a_signal_ends_a_wait_on_a_notification_descriptor_as_interrupted() {
 #[test]
 fn issue312_a_send_to_a_closed_peer_fails_with_epipe() {
     let (ours, peer) = UnixStream::pair().unwrap();
+    let ours = SocketStream::from(ours);
     connection::quiet(&ours).unwrap();
     assert_eq!(connection::send(&ours, b"ab").unwrap(), 2);
     drop(peer);

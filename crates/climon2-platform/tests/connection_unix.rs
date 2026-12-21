@@ -2,7 +2,10 @@
 //! for it, and sends that never raise `SIGPIPE`.
 #![cfg(unix)]
 
-use climon2_platform::connection::{self, Interest};
+use climon2_platform::{
+    connection::{self, Interest},
+    runtime::SocketStream,
+};
 use std::{
     io::{ErrorKind, Write},
     os::unix::{
@@ -61,6 +64,7 @@ fn issue312_a_send_to_a_closed_peer_fails_and_raises_no_sigpipe() {
         // SAFETY: setting a signal's action to its default touches no memory.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
         let (ours, peer) = UnixStream::pair().unwrap();
+        let ours = SocketStream::from(ours);
         connection::quiet(&ours).unwrap();
         assert_eq!(connection::send(&ours, b"ab").unwrap(), 2);
         drop(peer);

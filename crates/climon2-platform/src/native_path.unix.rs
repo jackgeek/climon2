@@ -1,13 +1,15 @@
 //! `CM1_NATIVE_UNIX` paths (native revision 1, `cm1_path`): the path's own
 //! bytes, absolute, without NUL and shorter than `PATH_MAX`. Invalid UTF-8
 //! is preserved both ways.
-use crate::runtime::PATH_MAX;
 use climon2_core::native;
 use std::{
     ffi::OsString,
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
 };
+
+/// The longest path, in bytes with its NUL, the system accepts.
+const PATH_MAX: usize = libc::PATH_MAX as usize;
 
 pub(super) const ENCODING: u32 = native::NATIVE_UNIX;
 

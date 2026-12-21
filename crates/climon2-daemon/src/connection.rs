@@ -391,8 +391,14 @@ mod tests {
     /// and length) and its written count, 8 bytes each on 64-bit targets.
     const SLOT: usize = 32;
 
+    /// A connection and the stream at its other end, over a socket bound
+    /// in a directory of the test's own.
     fn connection() -> (Connection, SocketStream) {
-        let (ours, peer) = SocketStream::pair().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("s");
+        let listener = climon2_platform::runtime::bind(&path).unwrap();
+        let peer = SocketStream::connect(&path).unwrap();
+        let (ours, _) = listener.accept().unwrap();
         (Connection::new(ours, Duration::ZERO).unwrap(), peer)
     }
 
