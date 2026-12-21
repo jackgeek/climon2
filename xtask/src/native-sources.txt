@@ -7,4 +7,3 @@ windows crates/climon2-platform/src/waiting/windows.rs
 windows crates/climon2-daemon/src/pty/windows.rs
 windows crates/climon2-install/src/windows.rs
 windows crates/climon2-install/src/user_path/windows.rs
-windows crates/climon2-relay/src/windows.rs

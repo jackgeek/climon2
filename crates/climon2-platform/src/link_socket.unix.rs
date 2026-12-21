@@ -10,6 +10,12 @@ use std::{
     os::fd::{AsFd, AsRawFd},
 };
 
+/// No firewall climon2 knows of blocks a listener on macOS or Linux by
+/// default.
+pub(super) fn firewall_may_block(_address: SocketAddr) -> bool {
+    false
+}
+
 /// A listener bound to `address` and listening.
 pub(super) fn bind(address: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::bind(address)
@@ -47,6 +53,19 @@ pub(super) fn named(socket: &TcpListener) -> String {
 mod tests {
     use super::super::os;
     use super::*;
+
+    /// No firewall climon2 knows of blocks a listener, on any address.
+    #[test]
+    fn no_listener_may_be_blocked() {
+        for address in [
+            "127.0.0.1:7222",
+            "[::1]:7222",
+            "10.0.0.7:7222",
+            "0.0.0.0:7222",
+        ] {
+            assert!(!firewall_may_block(address.parse().unwrap()), "{address}");
+        }
+    }
 
     /// A listener is listening; neither end of a connection it accepted is
     /// (#1076: read on macOS without `SO_ACCEPTCONN`).

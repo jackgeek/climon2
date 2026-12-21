@@ -1,6 +1,8 @@
-//! The relay's run on every platform: its start, its screen and how it
-//! stops. How it restarts for an upgrade is each platform's (`unix.rs`,
-//! `windows.rs`).
+//! The relay's run on every platform: its start, its screen, how it stops
+//! and how it restarts for an upgrade. The restart itself is the hand-over
+//! seam's (`climon2_platform::handover`): on macOS and Linux the new
+//! version's relay replaces this process; on Windows this relay starts it,
+//! waits for it and exits with its status.
 use crate::{
     Error, authority,
     dashboard::{self, Act, Change, Context, Invite, Over},
@@ -16,8 +18,10 @@ use climon2_core::{
     relay::RelayArgs,
 };
 use climon2_link::{PublicKey, Revisions};
-use climon2_platform::{clock, descriptor_limit, home, logging::LogFile};
-use std::{ffi::OsString, io, net::SocketAddr, path::Path};
+use climon2_platform::{
+    clock, descriptor_limit, handover::Handover, home, link_socket, logging::LogFile,
+};
+use std::{ffi::OsString, io, net::SocketAddr, path::Path, process::Command};
 
 /// Runs a relay until it is stopped. Arguments exclude argv[0]: the CLI
 /// passes on what `c2 relay` was given. Returns the exit status of a clean
@@ -90,7 +94,7 @@ fn serve(startup: start::Startup, capped: &dyn Fn() -> bool) -> io::Result<Endin
         desk: Desk::new(serving.links.invitations().clone()),
         links: &serving.links,
         over: Over::Nothing,
-        upgrade: Upgrade::watching(crate::native::watched(serving.executables.as_ref())),
+        upgrade: Upgrade::watching(serving.executables.as_ref()),
         log: Log::new(capped),
     };
     let mut shown = relay.view();
@@ -118,8 +122,49 @@ fn ended(
 ) -> io::Result<Ending> {
     match outcome {
         Outcome::Ended(ending) => Ok(ending),
-        Outcome::Restart(restart) => crate::native::restarted(serving, release, restart),
+        Outcome::Restart(restart) => restarted(serving, release, restart),
     }
+}
+
+/// Restarts the relay into the version `restart` names, in the same
+/// terminal (#509, #551; resolution #194, items 16-19): every link closes as
+/// "restarting for an upgrade" and every client is left, `release` gives
+/// the terminal back to the shell, and the launcher starts the new
+/// version's relay with the same arguments, handed the listener and the
+/// home's lock, in this relay's place ([`Handover::restart`]). A
+/// termination that came meanwhile stops the relay instead, with its
+/// ending. Returns otherwise only when the restart fails; nothing falls
+/// back to this version.
+fn restarted(
+    serving: start::Serving,
+    release: impl FnOnce() -> Option<Ending>,
+    restart: Restart,
+) -> io::Result<Ending> {
+    let Restart { into, launcher } = restart;
+    tracing::info!(%into, "relay restarting for an upgrade");
+    let mut command = Command::new(launcher);
+    command.arg("relay").args(serving.arguments.arguments());
+    let handover = serving
+        .restart()
+        .map(|(listeners, lock)| Handover::new(listeners, lock));
+    if let Some(ending) = release() {
+        tracing::info!(
+            status = ending.status(),
+            "relay stopped during its upgrade restart"
+        );
+        return Ok(ending);
+    }
+    eprintln!("climon2: relay restarting into climon2 {into} for an upgrade");
+    // On macOS and Linux the new relay raises the user's own limit, not
+    // this one's (#1256): the restart puts it back first.
+    let error = match handover {
+        Ok(handover) => handover.restart(command),
+        Err(error) => error,
+    };
+    Err(io::Error::new(
+        error.kind(),
+        format!("cannot restart the relay into climon2 {into}: {error}"),
+    ))
 }
 
 /// What the screen is drawn from, what its keys act on, and what decides
@@ -220,7 +265,7 @@ impl Relay<'_> {
             firewall: self
                 .addresses
                 .iter()
-                .any(|address| crate::native::firewall_may_block(*address)),
+                .any(|address| link_socket::firewall_may_block(*address)),
         }
     }
 
@@ -606,7 +651,7 @@ mod tests {
     #[test]
     fn a_signal_during_a_restart_stops_the_relay_instead() {
         let climon2_home = tempfile::tempdir().unwrap();
-        for signal in crate::native::STOPPING_SIGNALS {
+        for &signal in climon2_platform::terminal::STOPPING_SIGNALS {
             let serving = serving(&climon2_home);
             let address = serving.addresses[0];
             let ending = ended(restart(&climon2_home), serving, || {

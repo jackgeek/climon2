@@ -57,8 +57,6 @@ matter most:
   `crates/climon2-cli/src/windows.rs`, which runs `list`, `exec`, `attach`
   and `kill` and hands `monitor` to the monitor program
   ([#327](https://github.com/jackgeek/climon2/issues/327)); and
-  `crates/climon2-relay/src/windows.rs`, the relay's Windows firewall check
-  and its upgrade restart, and
   `crates/climon2-platform/src/handover.windows.rs`, which hands the relay's
   listener and home lock to the relay of the new version and waits for it
   ([#551](https://github.com/jackgeek/climon2/issues/551),

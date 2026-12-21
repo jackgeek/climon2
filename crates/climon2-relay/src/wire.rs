@@ -38,6 +38,13 @@ pub(crate) struct LinkClock {
     /// Where a test made this process's clock stand still, if it did.
     #[cfg(test)]
     still: Arc<std::sync::OnceLock<Duration>>,
+    /// Where a test put the wall clock, in seconds since the Unix epoch;
+    /// 0 while it has not.
+    #[cfg(test)]
+    put: Arc<std::sync::atomic::AtomicU64>,
+    /// How many times the wall clock was read.
+    #[cfg(test)]
+    walls: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl LinkClock {
@@ -84,6 +91,35 @@ impl LinkClock {
     /// clock or comes from elsewhere.
     pub(crate) fn rest(&self, period: Duration) {
         std::thread::sleep(period);
+    }
+
+    /// Now on the wall clock, in seconds since the Unix epoch, as the relay
+    /// records and shows the moments of its links: this process's, or
+    /// where a unit test put it.
+    pub(crate) fn wall(&self) -> u64 {
+        let wall = clock::wall().as_secs();
+        #[cfg(test)]
+        let wall = {
+            self.walls.fetch_add(1, Ordering::Relaxed);
+            match self.put.load(Ordering::Relaxed) {
+                0 => wall,
+                put => put,
+            }
+        };
+        wall
+    }
+
+    /// Puts the wall clock at `seconds` since the Unix epoch for every
+    /// connection, as far as the links read it, until it is put again.
+    #[cfg(test)]
+    pub(crate) fn put_wall(&self, seconds: u64) {
+        self.put.store(seconds, Ordering::Relaxed);
+    }
+
+    /// How many times the wall clock has been read so far.
+    #[cfg(test)]
+    pub(crate) fn walls(&self) -> u64 {
+        self.walls.load(Ordering::Relaxed)
     }
 
     #[cfg(test)]
