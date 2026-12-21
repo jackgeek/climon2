@@ -1055,9 +1055,23 @@ mod tests {
         open(ConPty::load(folder).unwrap(), 24, 80)?.start(&launch, cwd, &[])
     }
 
-    /// `timeout`, which keeps the default handler, so Ctrl+Break ends it.
+    /// `timeout`, which keeps the default handler, so Ctrl+Break ends it,
+    /// once it has written its countdown: only a leader that has joined its
+    /// console can be attached to and broken. It waits `timeout`'s longest,
+    /// over a day, so it cannot end by itself first (#1760).
     fn waiting_leader() -> Hosted {
-        started(&["timeout", "/t", "60"], &std::env::temp_dir()).unwrap()
+        let hosted = started(&["timeout", "/t", "99999"], &std::env::temp_dir()).unwrap();
+        let mut shown = Vec::new();
+        give_up::wait_for("the leader's countdown", || {
+            let mut bytes = [0u8; 512];
+            while let Ok(read @ 1..) = hosted.read(&mut bytes) {
+                shown.extend_from_slice(&bytes[..read]);
+            }
+            String::from_utf8_lossy(&shown)
+                .contains("Waiting")
+                .then_some(())
+        });
+        hosted
     }
 
     /// The leader's exit status, once it has exited.
