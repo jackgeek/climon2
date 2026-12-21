@@ -221,11 +221,17 @@ fn clocked(mode: &str) -> Session {
 
 fn clocked_with(mode: &str, configure: impl FnOnce(&mut std::process::Command)) -> Session {
     Session::configured(mode, |command, home| {
-        fs::write(home.join("clock"), T0.to_string()).unwrap();
-        command.env("CLIMON2_DAEMON_CLOCK", home.join("clock"));
-        command.env_remove(climon2_test_term::give_up::first_attach().0);
+        stand_status_clock(command, home);
         configure(command);
     })
+}
+
+/// Gives the daemon `command` starts in `home` the controllable clock of
+/// [`clocked`], set to [`T0`].
+pub(super) fn stand_status_clock(command: &mut std::process::Command, home: &std::path::Path) {
+    fs::write(home.join("clock"), T0.to_string()).unwrap();
+    command.env("CLIMON2_DAEMON_CLOCK", home.join("clock"));
+    command.env_remove(climon2_test_term::give_up::first_attach().0);
 }
 
 /// Sets the controllable clock `ms` milliseconds after [`T0`] and waits,
