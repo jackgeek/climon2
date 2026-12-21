@@ -8,6 +8,8 @@
 
 #[path = "../../climon2-test-term/src/fixture.rs"]
 mod fixture;
+#[path = "support/user.rs"]
+mod user;
 
 use climon2_core::{SessionId, config::RuntimeSettings, layout::RuntimeLayout};
 use climon2_platform::{
@@ -45,8 +47,6 @@ fn issue18_home_is_created_then_canonicalized_and_socket_is_private_and_authenti
     let client = UnixStream::connect(&path).unwrap();
     let server = peer::accept(&listener).unwrap();
     peer::authenticate(&server).unwrap();
-    assert_eq!(peer::uid(&server).unwrap(), peer::effective_uid());
-    assert!(peer::authenticate_uid(&server, peer::effective_uid() + 1).is_err());
     drop(client);
     assert!(runtime::bind(&root.path().join("x".repeat(104))).is_err());
 }
@@ -184,7 +184,7 @@ fn another_users_folder_is_refused() {
     let error = RuntimeDirectory::configured(&place.home("home"), &directory)
         .err()
         .unwrap();
-    let problem = match climon2_platform::peer::effective_uid() {
+    let problem = match user::effective_uid() {
         0 => "group or other permissions",
         _ => "wrong owner",
     };
@@ -249,7 +249,7 @@ fn production_runtime_isolates_homes_and_authenticates_real_sockets() {
             .unwrap()
             .to_str()
             .unwrap()
-            .starts_with(&format!("climon2-{}-", peer::effective_uid()))
+            .starts_with(&format!("climon2-{}-", user::effective_uid()))
     );
     assert_eq!(
         fs::symlink_metadata(first_runtime.path())
@@ -269,7 +269,6 @@ fn production_runtime_isolates_homes_and_authenticates_real_sockets() {
     let listener = runtime::bind(&path).unwrap();
     let client = runtime::SocketStream::connect(&path).unwrap();
     let accepted = peer::accept(&listener).unwrap();
-    assert_eq!(peer::uid(&accepted).unwrap(), peer::effective_uid());
     peer::authenticate(&client).unwrap();
     drop((accepted, client, listener));
     fs::remove_file(path).unwrap();

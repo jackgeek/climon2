@@ -5,7 +5,7 @@
 //! holds what every platform promises.
 #![cfg(unix)]
 
-use climon2_platform::{peer, private, runtime};
+use climon2_platform::{private, runtime};
 use std::{
     ffi::CString,
     fs,
@@ -16,6 +16,9 @@ use std::{
     },
     path::Path,
 };
+
+#[path = "support/user.rs"]
+mod user;
 
 fn directory() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -54,7 +57,7 @@ fn issue18_private_directory_refuses_existing_root_owned_directory_without_repai
     let before = fs::symlink_metadata(path).unwrap();
     assert!(before.is_dir());
     assert_eq!(before.uid(), 0);
-    assert_ne!(before.uid(), peer::effective_uid());
+    assert_ne!(before.uid(), user::effective_uid());
 
     let error = private::private_directory(path).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);

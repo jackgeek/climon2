@@ -1,16 +1,13 @@
 linux crates/climon2-platform/src/process/linux.rs
-linux crates/climon2-platform/src/peer/linux.rs
 linux crates/climon2-install/src/platform/linux.rs
 linux crates/climon2-client/src/library/linux.rs
 macos crates/climon2-platform/src/process/macos.rs
-macos crates/climon2-platform/src/peer/macos.rs
 macos crates/climon2-platform/src/terminal/macos.rs
 macos crates/climon2-install/src/platform/macos.rs
 windows crates/climon2-launcher/src/handoff/windows.rs
 windows crates/climon2-cli/src/windows.rs
 windows crates/climon2-platform/src/process/windows.rs
 windows crates/climon2-platform/src/waiting/windows.rs
-windows crates/climon2-platform/src/peer/windows.rs
 windows crates/climon2-platform/src/terminal/windows.rs
 windows crates/climon2-platform/src/daemon/windows.rs
 windows crates/climon2-platform/src/pty/windows.rs
