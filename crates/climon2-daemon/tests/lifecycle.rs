@@ -12,7 +12,7 @@ use std::{
     process::Command,
     sync::mpsc,
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 /// Daemon wire revision 1, the only protocol after hello, through this harness.
@@ -184,9 +184,7 @@ impl Session {
 
     fn connect(&self) -> UnixStream {
         let mut stream = UnixStream::connect(&self.socket).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(8)))
-            .unwrap();
+        give_up::limit_reads(&stream);
         send_hello(&mut stream);
         receive_hello(&mut stream);
         stream
@@ -203,7 +201,7 @@ impl Session {
         let fixture = fs::read_to_string(self.directory.path().join("fixture-pid"))
             .ok()
             .and_then(|pid| pid.parse::<u32>().ok());
-        let status = exit_by(std::mem::take(&mut self.pid), after(FINISH_BOUND));
+        let status = exited(std::mem::take(&mut self.pid));
         assert_eq!(
             status.map(|status| status.code().ok()),
             Some(Some(0)),
@@ -226,14 +224,9 @@ impl Session {
         }
         if let Ok(pid) = fs::read_to_string(self.directory.path().join("descendant-pid")) {
             let pid: u32 = pid.parse().unwrap();
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while process::start_time(pid).unwrap().is_some() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(2));
-            }
-            assert!(
-                process::start_time(pid).unwrap().is_none(),
-                "descendant survived"
-            );
+            let gone =
+                give_up::poll_for(|| process::start_time(pid).unwrap().is_none().then_some(()));
+            assert!(gone.is_some(), "descendant survived");
         }
         assert!(!self.startup_socket.exists());
     }
@@ -245,7 +238,7 @@ impl Drop for Session {
             unsafe {
                 libc::kill(self.pid as i32, libc::SIGTERM);
             }
-            exit_by(self.pid, after(FINISH_BOUND));
+            exited(self.pid);
         }
     }
 }
@@ -329,40 +322,16 @@ fn utc(time: SystemTime) -> String {
     )
 }
 
-/// Generous for every orderly exit, the five-second leave grace included.
-const FINISH_BOUND: Duration = Duration::from_secs(20);
-
-fn after(bound: Duration) -> Instant {
-    Instant::now() + bound
-}
-
-/// Reaps the daemon; one still running at `deadline` is killed and reaped instead, so a wedged
-/// daemon fails its test rather than hanging it (and with it, every mutation run).
-fn exit_by(pid: u32, deadline: Instant) -> Option<climon2_core::exit::ExitStatus> {
-    while Instant::now() < deadline {
-        if let Some(status) = process::try_wait(pid).unwrap() {
-            return Some(status);
-        }
-        thread::sleep(Duration::from_millis(5));
+/// Reaps the daemon; one still running when give-up code gives up is
+/// killed and reaped instead, so a wedged daemon fails its test rather than
+/// hanging it (and with it, every mutation run).
+fn exited(pid: u32) -> Option<climon2_core::exit::ExitStatus> {
+    let status = give_up::poll_for(|| process::try_wait(pid).unwrap());
+    if status.is_none() {
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+        let _ = process::wait(pid);
     }
-    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-    let _ = process::wait(pid);
-    None
-}
-
-/// Whether `file` turns readable before `deadline`.
-fn readable_by(file: &fs::File, deadline: Instant) -> bool {
-    use std::os::fd::AsRawFd;
-    let mut descriptor = [libc::pollfd {
-        fd: file.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    }];
-    let milliseconds = deadline
-        .saturating_duration_since(Instant::now())
-        .as_millis();
-    let milliseconds = i32::try_from(milliseconds).unwrap_or(i32::MAX);
-    unsafe { libc::poll(descriptor.as_mut_ptr(), 1, milliseconds) > 0 }
+    status
 }
 
 struct Prepared {
@@ -559,9 +528,7 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
 /// What the session's hello reply advertises now.
 fn advertised(session: &Session) -> HelloExtensions {
     let mut probe = UnixStream::connect(&session.socket).unwrap();
-    probe
-        .set_read_timeout(Some(Duration::from_secs(8)))
-        .unwrap();
+    give_up::limit_reads(&probe);
     send_hello(&mut probe);
     HelloExtensions::from_body(read_frame(&mut probe).unwrap().body())
 }
@@ -576,20 +543,19 @@ fn advertised_state(session: &Session) -> (Lifecycle, u32, bool) {
 }
 
 fn wait_contents(path: &Path, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
+    give_up::until(|gave_up| {
         let contents = fs::read(path).unwrap_or_default();
         if done(&contents) {
-            return contents;
+            return Some(contents);
         }
         assert!(
-            Instant::now() < deadline,
+            !gave_up,
             "{} stayed {:?}",
             path.display(),
             String::from_utf8_lossy(&contents)
         );
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    })
 }
 
 /// Waits for the `zero-size` fixture, which starts at the 80x24 fallback,
@@ -683,15 +649,9 @@ fn job_pid(home: &Path, job: &str) -> u32 {
         .unwrap()
 }
 
+/// Whether process `pid` is gone, waited for as give-up code waits.
 fn wait_gone(pid: u32) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while process::start_time(pid).unwrap().is_some() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    true
+    give_up::poll_for(|| process::start_time(pid).unwrap().is_none().then_some(())).is_some()
 }
 
 fn job_control_session() -> Session {
@@ -857,10 +817,15 @@ fn run_unsupervised(
         .spawn()
         .unwrap();
     drop(writer);
-    let deadline = after(FINISH_BOUND);
+    // A daemon that never answers or never exits is killed once give-up
+    // code gives up, which ends the read and the wait below.
+    let pid = child.id();
+    let _watch = give_up::watch(move || unsafe {
+        libc::kill(pid as i32, libc::SIGKILL);
+    });
     let mut readiness = Vec::new();
     let mut chunk = [0; 512];
-    while readable_by(&reader, deadline) {
+    loop {
         let count = reader.read(&mut chunk).unwrap();
         readiness.extend_from_slice(&chunk[..count]);
         if readiness == b"R" {
@@ -870,17 +835,7 @@ fn run_unsupervised(
             break;
         }
     }
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("daemon killed at its deadline after readiness {readiness:?}");
-        }
-        thread::sleep(Duration::from_millis(5));
-    };
+    let status = child.wait().unwrap();
     (readiness, status)
 }
 
@@ -1117,17 +1072,17 @@ fn a_daemon_that_cannot_use_its_starting_annotations_fails_its_startup() {
 /// appears, or the daemon ends without it, as the test tells `ended`. The end
 /// is read before each attempt, so a socket bound before it is still found.
 fn bound<T>(ended: &mpsc::Receiver<()>, mut attempt: impl FnMut() -> io::Result<T>) -> T {
-    loop {
+    give_up::wait_for("the daemon's startup socket", || {
         let running = matches!(ended.try_recv(), Err(mpsc::TryRecvError::Empty));
         if let Ok(held) = attempt() {
-            return held;
+            return Some(held);
         }
         assert!(
             running,
             "the daemon ended before its startup socket appeared"
         );
-        thread::sleep(Duration::from_millis(2));
-    }
+        None
+    })
 }
 
 /// #15/#29: the first startup-socket connection decides the launch: a confirmed 126/127 is
@@ -1245,17 +1200,17 @@ fn exec_helper_confirms_launch_failure_codes_and_exits_with_them() {
             .unwrap();
         // The helper connects before it execs. Its end is read before each
         // accept, so a connection it made before ending is still accepted.
-        let mut stream = loop {
+        let mut stream = give_up::wait_for("the helper's connection", || {
             let ended = child.try_wait().unwrap().is_some();
             match listener.accept() {
-                Ok((stream, _)) => break stream,
+                Ok((stream, _)) => Some(stream),
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     assert!(!ended, "helper ended without connecting");
-                    thread::sleep(Duration::from_millis(2));
+                    None
                 }
                 Err(error) => panic!("{error}"),
             }
-        };
+        });
         stream.set_nonblocking(false).unwrap();
         let mut reply = Vec::new();
         stream.read_to_end(&mut reply).unwrap();

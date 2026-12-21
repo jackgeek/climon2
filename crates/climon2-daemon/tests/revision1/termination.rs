@@ -16,6 +16,7 @@ use climon2_core::{
     },
 };
 use climon2_platform::process;
+use climon2_test_term::hook_clock::StillClock;
 use std::{
     fs,
     os::unix::net::UnixStream,
@@ -471,9 +472,7 @@ fn a_kill_during_the_drain_lets_the_commands_last_output_through() {
         crate::issue(&session, "exit 3");
         exited_unreaped(command);
         let mut killing = UnixStream::connect(&session.socket).unwrap();
-        killing
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .unwrap();
+        climon2_test_term::give_up::limit_reads(&killing);
         crate::send_hello(&mut killing);
         request(&mut killing, &kill(1, 1, &[]));
         killing
@@ -489,19 +488,6 @@ fn a_kill_during_the_drain_lets_the_commands_last_output_through() {
     assert_eq!(message(&mut killing), terminated(1, &result));
     assert_closed(&mut killing);
     session.finish();
-}
-
-/// An instant earlier than that of any daemon pass that reads the
-/// command's output from now on. A pass reads with the instant it started,
-/// so a pass already under way could read later output with an earlier
-/// one. The daemon accepts a connection made after the returned instant,
-/// and sends its hello reply no sooner than the end of that pass's output
-/// step, so every pass that reads after the reply arrived started after
-/// the accept.
-fn passes_after(session: &Session) -> Instant {
-    let before = Instant::now();
-    drop(session.connect());
-    before
 }
 
 /// Stops the daemon process, runs `during` and lets it go on.
@@ -536,9 +522,7 @@ fn opened_as_the_drain_ends(session: &Session) -> (UnixStream, UnixStream, Insta
         crate::issue(session, "exit 3");
         exited_unreaped(command);
         let mut stream = UnixStream::connect(&session.socket).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(20)))
-            .unwrap();
+        climon2_test_term::give_up::limit_reads(&stream);
         crate::send_hello(&mut stream);
         request(
             &mut stream,
@@ -585,13 +569,16 @@ fn derived_controller(session: &Session) -> Attached {
     attached
 }
 
-/// The controller's next records are any Display, then Command final with
-/// exit 3 no sooner than the latch's 150 ms after `before`; `held-frame`
-/// was displayed once before it. Then its control ends with the session.
-fn held_frame_then_final(mut attached: Attached, before: Instant) {
+/// The synchronized update the command began on `session`'s timers clock,
+/// standing still at 0, is kept at 0 and at 149 ms; at 150 ms its latch
+/// expires. The controller's next records are then any Display, then
+/// Command final with exit 3; `held-frame` was displayed once before it.
+/// Then its control ends with the session.
+fn held_frame_then_final(session: &Session, clock: &StillClock, mut attached: Attached) {
+    crate::kept_at(session, clock, "synchronized update", 0);
+    crate::kept_at(session, clock, "synchronized update", 149);
+    clock.set(150);
     assert_eq!(attached.next_after_display(), command_final(&exited(3)));
-    let held = before.elapsed();
-    assert!(held >= Duration::from_millis(150), "{held:?}");
     assert_eq!(crate::count(&attached.display, b"held-frame"), 1);
     attached.session_ended();
 }
@@ -603,17 +590,15 @@ fn held_frame_then_final(mut attached: Attached, before: Instant) {
 /// it never ends, prints `held-frame` and exits 3, all from one script
 /// read, so the command's output usually drains well inside the latch. The
 /// [`derived_controller`] receives `held-frame` as Display before its
-/// Command final, no sooner than 150 ms after [`passes_after`]'s instant,
-/// before which the daemon could not have read the update's begin, and
-/// only then its release and Control revoked. The Linux-only test below
-/// ends the drain inside the latch every time.
+/// Command final, only once the daemon's timers clock reaches the latch's
+/// 150 ms, and only then its release and Control revoked. The Linux-only
+/// test below ends the drain inside the latch every time.
 #[test]
 fn a_synchronized_update_open_at_exit_reaches_a_derived_controller_before_command_final() {
-    let mut session = Session::start("script");
+    let (mut session, clock) = crate::timed("script");
     let attached = derived_controller(&session);
-    let before = passes_after(&session);
     crate::issue(&session, "sync\ntext held-frame\nexit 3");
-    held_frame_then_final(attached, before);
+    held_frame_then_final(&session, &clock, attached);
     session.finish();
 }
 
@@ -628,17 +613,16 @@ fn a_synchronized_update_open_at_exit_reaches_a_derived_controller_before_comman
 #[cfg(target_os = "linux")]
 #[test]
 fn a_held_synchronized_update_reaches_a_derived_controller_before_command_final() {
-    let mut session = Session::start("script");
+    let (mut session, clock) = crate::timed("script");
     let attached = derived_controller(&session);
     let command = fixture_pid(&session);
-    let before = passes_after(&session);
     while_stopped(&session, || {
         crate::issue(&session, "sync");
         crate::issue(&session, "text held-frame");
         crate::issue(&session, "exit 3");
         exited_unreaped(command);
     });
-    held_frame_then_final(attached, before);
+    held_frame_then_final(&session, &clock, attached);
     session.finish();
 }
 

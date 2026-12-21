@@ -22,7 +22,6 @@ use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
     thread::{self, JoinHandle},
-    time::Duration,
 };
 
 /// The largest counter value; no counter follows it.
@@ -303,14 +302,16 @@ fn a_monitor_behind_within_its_queue_bound_receives_every_title() {
 
 /// Whether a new connection to `session` is served: its hello is answered
 /// rather than the connection closed unanswered, which may also fail the
-/// hello's write, reset the stream or, on macOS, refuse the read timeout.
+/// hello's write or reset the stream. A daemon that does neither is given
+/// up on as give-up code gives up, which shuts the stream.
 fn served(session: &Session) -> bool {
     let mut stream = UnixStream::connect(&session.socket).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .is_ok()
-        && stream.write_all(&crate::hello_bytes()).is_ok()
-        && matches!(stream.read(&mut [0]), Ok(1))
+    let _watch = stream.try_clone().ok().map(|held| {
+        climon2_test_term::give_up::watch(move || {
+            let _ = held.shutdown(std::net::Shutdown::Both);
+        })
+    });
+    stream.write_all(&crate::hello_bytes()).is_ok() && matches!(stream.read(&mut [0]), Ok(1))
 }
 
 /// LIM-01 (Contract, existing connection and no-progress bounds on
