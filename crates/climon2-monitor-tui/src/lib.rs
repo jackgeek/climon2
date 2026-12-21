@@ -18,6 +18,9 @@ mod delete;
 mod drawer;
 mod failstop;
 mod frames;
+#[cfg(test)]
+#[path = "../tests/support/give_up.rs"]
+mod give_up;
 mod host;
 mod interface;
 mod keys;
@@ -63,7 +66,6 @@ use std::{
     ffi::OsString,
     io, mem,
     path::Path,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -304,9 +306,9 @@ impl Device {
         }
     }
 
-    /// The screen gives the small sessions drawer the columns it takes now.
-    fn resessioned(&mut self) {
-        let now = Instant::now();
+    /// The screen gives the small sessions drawer the columns it takes at
+    /// `now`.
+    fn resessioned(&mut self, now: Instant) {
         self.screen.sessions_at(self.drawer.committed(), now);
     }
 

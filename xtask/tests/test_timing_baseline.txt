@@ -129,14 +129,6 @@ crates/climon2-link-peers/src/stand_in.rs real-time-helper 8
 crates/climon2-link-peers/tests/peers.rs real-time-helper 6
 crates/climon2-link/tests/harness.rs real-time 1
 crates/climon2-measure/src/harness/forward.rs real-time 2
-crates/climon2-monitor-tui/src/frames.rs real-time 2
-crates/climon2-monitor-tui/src/interface.rs real-time 2
-crates/climon2-monitor-tui/src/interface.rs shipped-real-clock 9
-crates/climon2-monitor-tui/src/interface/input.rs shipped-real-clock 1
-crates/climon2-monitor-tui/src/lib.rs shipped-real-clock 1
-crates/climon2-monitor-tui/src/screen/frame.rs real-time 1
-crates/climon2-monitor-tui/src/screen/frame.rs real-time-helper 19
-crates/climon2-monitor-tui/src/screen/mod.rs real-time 1
 crates/climon2-monitor/src/hooks.rs real-time 8
 crates/climon2-monitor/src/listing.rs shipped-real-clock 1
 crates/climon2-monitor/src/monitor/linking.rs shipped-real-clock 1
