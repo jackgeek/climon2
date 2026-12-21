@@ -170,7 +170,6 @@ crates/climon2-platform/src/daemon.rs real-time 2
 crates/climon2-platform/src/daemon.rs duration-hook 6
 crates/climon2-platform/src/daemon.rs shipped-real-clock 2
 crates/climon2-platform/src/daemon/windows.rs shipped-real-clock 2
-crates/climon2-platform/src/handoff/windows.rs shipped-real-clock 1
 crates/climon2-platform/src/home_lock.windows.rs shipped-real-clock 1
 crates/climon2-platform/src/key_storage.retry.rs real-time 2
 crates/climon2-platform/src/key_storage.retry.rs shipped-real-clock 1

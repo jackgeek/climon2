@@ -7,8 +7,6 @@ pub mod connection;
 pub mod daemon;
 pub mod descriptor_limit;
 pub mod enclosing;
-#[cfg(windows)]
-#[path = "handoff/windows.rs"]
 pub mod handoff;
 #[cfg(unix)]
 pub mod handover;

@@ -17,10 +17,9 @@ crates/climon2-monitor/src/listing/running.rs 3
 crates/climon2-platform/src/command/windows.rs 3
 crates/climon2-platform/src/daemon.rs 23
 crates/climon2-platform/src/daemon/windows.rs 28
-crates/climon2-platform/src/handoff/windows.rs 5
 crates/climon2-platform/src/handover.rs 9
 crates/climon2-platform/src/handover/windows.rs 29
-crates/climon2-platform/src/lib.rs 4
+crates/climon2-platform/src/lib.rs 3
 crates/climon2-platform/src/peer.rs 1
 crates/climon2-platform/src/process.rs 35
 crates/climon2-platform/src/process/linux.rs 8
