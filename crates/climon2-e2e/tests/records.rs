@@ -27,7 +27,7 @@ use support::{
         RelayHome, fingerprint, hub_monitor, hub_monitor_in, hub_monitor_with, leave, links_file,
         lists, pair,
     },
-    remote::{enter, finish, logged, shows, watched},
+    remote::{T0, enter, finish, logged, shows, watched},
 };
 
 /// The kept session every relay home starts with.
@@ -518,9 +518,13 @@ fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
 
 /// A kept session on `package`'s machine running `script` in bash,
 /// started in a folder named `WORKDIR-MARK` with `SECRET_ENV` set to
-/// `ENVIRONMENT-MARK`.
+/// `ENVIRONMENT-MARK`. Its daemon reads a turn clock nothing advances
+/// ([`T0`]), as [`kept`](support::remote::kept)'s do, so no real-time
+/// deadline of the daemon runs out on a slow machine. A release archive's
+/// daemon has no clock hook.
 fn marked(package: &Package, script: &str) {
-    let folder = package.isolation.home().join("WORKDIR-MARK");
+    let home = package.isolation.home();
+    let folder = home.join("WORKDIR-MARK");
     fs::create_dir(&folder).unwrap();
     let isolated = package.command("c2");
     let mut command = climon2_test_term::process_command(package.executable_home().join("c2"));
@@ -530,6 +534,11 @@ fn marked(package: &Package, script: &str) {
         .envs(isolated.iter_full_env_as_str())
         .env("SECRET_ENV", "ENVIRONMENT-MARK")
         .current_dir(&folder);
+    if !archive() {
+        let clock = home.join("marked-clock");
+        fs::write(&clock, T0.to_string()).unwrap();
+        command.env("CLIMON2_DAEMON_CLOCK", clock);
+    }
     let output = climon2_test_term::output_within(&mut command, TIMEOUT);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
@@ -542,7 +551,12 @@ fn log_07_no_session_argument_directory_environment_or_content_is_logged() {
     let hub = Package::new();
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
-    let script = "printf '\\033]2;Marked\\007'; echo \"CONTENT-$SECRET_ENV-SHOWN\"; \
+    // The session reports its work (OSC 7501), which has no deadline, so
+    // `enter` finds it Running however long the machine takes to get
+    // there; work inferred from its output would ask for attention 10 s
+    // after the output stops (#1744).
+    let script = "printf '\\033]7501;state=working\\033\\\\'; \
+         printf '\\033]2;Marked\\007'; echo \"CONTENT-$SECRET_ENV-SHOWN\"; \
          : ARGUMENT-MARK; until [ -e \"$HOME/finish\" ]; \
          do sleep 0.1; done";
     marked(&relay.package, script);
