@@ -229,7 +229,5 @@ crates/climon2-relay/tests/records.rs real-time-helper 2
 crates/climon2-relay/tests/relay.rs real-time 7
 crates/climon2-relay/tests/relay.rs real-time-helper 5
 xtask/tests/fixtures/mutation-isolation/cli/tests/binary.rs real-time 1
-xtask/tests/mutation_cleanup.rs real-time 12
-xtask/tests/mutation_cleanup.rs real-time-helper 8
 xtask/tests/mutation_load.rs real-time 1
 xtask/tests/parallel_tests.rs real-time 3

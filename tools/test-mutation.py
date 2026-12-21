@@ -103,6 +103,13 @@ directory, with its descendants. That finds a daemon that left its session, whic
 process group does not, and whose parent has exited (#401). On Linux this process also
 adopts orphans, so descent alone finds them. It reaps them while the tests run, as an
 orphan a test kills stays a zombie until reaped, and a test may wait for it to be gone.
+
+The run's deadline and its stages' timeouts are read on the system's monotonic clock,
+unless `CLIMON2_MUTATION_CLOCK` names a hook clock file, which a test writes as
+`climon2_platform::hook_clock`'s still form: `=` and a number of milliseconds. The clock
+then stands at that time, from 0 until the file first says one, and moves only when the
+test writes another, so a timeout ends a stage only when the test says it has passed
+(#1722).
 """
 
 from collections import defaultdict
@@ -146,6 +153,8 @@ SWEEP_PAUSE = 0.05
 REAP_PAUSE = 0.02
 PR_SET_CHILD_SUBREAPER = 36
 WINDOWS_STILL_ACTIVE = 259
+# The variable that names a test's hook clock file.
+CLOCK = "CLIMON2_MUTATION_CLOCK"
 
 
 class Build(NamedTuple):
@@ -411,16 +420,41 @@ def programs_timed():
     return "CLIMON2_TEST_JOBS" in os.environ and programs is not None and programs.is_file()
 
 
+class HookClock:
+    """The time, in seconds, the hook clock file `path` last said: 0 until it says one. A
+    file that is missing, being replaced or holds no `=` and number keeps the last time."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.seconds = 0.0
+
+    def __call__(self):
+        with suppress(OSError, ValueError):
+            text = self.path.read_text(encoding="utf-8").strip()
+            if text.startswith("="):
+                self.seconds = int(text[1:]) / 1000
+        return self.seconds
+
+
+def timeout_clock():
+    """The clock that times the run's deadline and its stages' timeouts."""
+    path = os.environ.get(CLOCK)
+    return time.monotonic if path is None else HookClock(path)
+
+
+now = timeout_clock()
+
+
 def limit(own, deadline):
     """The sooner of a stage's own timeout and the run's deadline, in seconds from now."""
     limits = [] if own is None else [own]
     if deadline is not None:
-        limits.append(max(0.0, deadline - time.monotonic()))
+        limits.append(max(0.0, deadline - now()))
     return min(limits, default=None)
 
 
 def run():
-    started = time.monotonic()
+    started = now()
     # The rustup proxy pins rustc for nested builds too; tests may substitute Cargo.
     cargo = os.environ.get("CLIMON2_MUTATION_CARGO", "cargo")
     workspace = Path.cwd()
@@ -560,12 +594,12 @@ def wait(process, timeout):
     """`process`'s status, or TIMED_OUT once it outlives `timeout` seconds. Meanwhile
     reaps the orphans this process adopted, so none that dies stays a zombie: a test that
     kills its orphan waits until it is gone."""
-    deadline = None if timeout is None else time.monotonic() + timeout
+    deadline = None if timeout is None else now() + timeout
     while True:
         code = process.poll()
         if code is not None:
             return code
-        if deadline is not None and time.monotonic() >= deadline:
+        if deadline is not None and now() >= deadline:
             return TIMED_OUT
         reap_adopted(process.pid)
         time.sleep(REAP_PAUSE)
