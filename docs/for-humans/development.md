@@ -163,14 +163,18 @@ It comes in two levels:
     judged it, so it is mutated whole. Added, copied and untracked files are
     mutated whole. Test-only code is skipped.
   - One mutation run covers every file with a chosen site, so the whole
-    workspace baseline runs only once. Its `--lines` option applies to every
-    file, so it gets all the lines that hold chosen sites in any file. These are
-    found with the mutator's `--scan`, which runs no tests. A file may then
-    also mutate a site on a line number chosen for another file. That is safe:
-    it only ever mutates more, never less.
+    workspace baseline runs only once. The run gives each changed file its
+    own `--file-lines`: the lines that hold that file's chosen sites, found
+    with the mutator's `--scan`, which runs no tests. A file mutated whole
+    gets none.
+  - The mutator tests several mutants at once, each in its own worker: a
+    copy of the workspace with one file changed. The run's workers share
+    every file's mutants. A worker that finishes one
+    file's mutants starts on the next file's, so no worker waits idle for
+    another file's last mutant.
   - `cargo xtask check --print-mutation-plan` prints this choice and exits:
-    each file, its chosen items, and its mutants, counting those it gains from
-    another file's lines. The gate prints it too, before it mutates.
+    each file, its chosen items, and its mutants. The gate prints it too,
+    before it mutates.
 - The **full gate**, `cargo xtask check --full`, measures load five times and
   mutates whole changed files. Run it once before a feature branch merges into
   `main`, with `CLIMON2_MUTATION_BASE=origin/main`.

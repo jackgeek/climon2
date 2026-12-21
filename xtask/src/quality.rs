@@ -22,7 +22,7 @@ const CRAPPER: &str = "6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d";
 /// test command's `$NAME` is expanded past cmd.exe, a timed-out command's tree is killed,
 /// worker trees past the 260-character path limit are deleted, and a mutant of a CRLF
 /// source is written byte for byte.
-const MUTATOR: &str = "7dc09821d8ab5d077a90fbc4e9ad8c3613a9ea49";
+const MUTATOR: &str = "b2a13539ec6c7d4e33f272474081aa18750110d1";
 /// Each pinned quality tool, the repository it is cloned from, and its revision.
 const TOOLS: [(&str, &str, &str); 2] = [
     (
@@ -391,9 +391,10 @@ fn line_count(root: &Path, path: &Path) -> io::Result<usize> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Planned {
     target: Target,
-    /// Mutants on the target's own selected lines.
-    selected: usize,
-    /// Mutants the run makes in this file: `selected`, and any on a line another file selected.
+    /// The lines holding the target's selected mutation sites, which the run mutates (its
+    /// `--file-lines`), or `None` to mutate the whole file.
+    lines: Option<BTreeSet<usize>>,
+    /// Mutants the run makes in this file.
     mutants: usize,
 }
 
@@ -402,55 +403,43 @@ pub(crate) struct Planned {
 pub(crate) struct RunPlan {
     /// The targets with a selected mutation site.
     targets: Vec<Planned>,
-    /// `--lines`, or `None` when every target is a whole file.
-    lines: Option<BTreeSet<usize>>,
 }
 
-/// `sites` gives the line of each of a file's mutation sites. `--lines` applies to every file
-/// in a run, so it is the union of the lines that hold each target's own selected sites, every
-/// site of a whole file included, and a target of changed items with none is dropped. A
-/// whole file is kept even without one, so that no scan can drop it unseen. A file
-/// therefore also mutates any site on a line number another file selected: a safe superset,
-/// never less, that a mutator taking each file's own lines would remove (#445 follow-up). The
-/// owner keeps it so that the full-workspace baseline still runs once (2026-11-27).
+/// `sites` gives the line of each of a file's mutation sites. A target of changed items is
+/// mutated on the lines that hold its own selected sites, and is dropped without one. A whole
+/// file is kept even without one, so that no scan can drop it unseen. The mutator takes each
+/// file's own lines in one run, so the full-workspace baseline still runs once and no file
+/// mutates a line only another file selected (#445 follow-up; until the mutator took each
+/// file's lines, the run mutated their union in every file).
 fn run_plan(
     targets: Vec<Target>,
     mut sites: impl FnMut(&Target) -> io::Result<Vec<usize>>,
 ) -> io::Result<RunPlan> {
-    let mut union = BTreeSet::new();
-    let mut kept = Vec::new();
+    let mut planned = Vec::new();
     for target in targets {
         let found = sites(&target)?;
-        let own: Vec<usize> = match target.lines() {
-            None => found.clone(),
-            Some(lines) => found
-                .iter()
-                .copied()
-                .filter(|line| lines.contains(line))
-                .collect(),
+        let Some(lines) = target.lines() else {
+            planned.push(Planned {
+                mutants: found.len(),
+                lines: None,
+                target,
+            });
+            continue;
         };
-        if own.is_empty() && target.items.is_some() {
+        let own: Vec<usize> = found
+            .into_iter()
+            .filter(|line| lines.contains(line))
+            .collect();
+        if own.is_empty() {
             continue;
         }
-        union.extend(&own);
-        kept.push((target, found, own.len()));
-    }
-    let lines = kept
-        .iter()
-        .any(|(target, ..)| target.items.is_some())
-        .then_some(union);
-    let targets = kept
-        .into_iter()
-        .map(|(target, found, selected)| Planned {
-            mutants: found
-                .iter()
-                .filter(|line| lines.as_ref().is_none_or(|lines| lines.contains(*line)))
-                .count(),
+        planned.push(Planned {
+            mutants: own.len(),
+            lines: Some(own.into_iter().collect()),
             target,
-            selected,
-        })
-        .collect();
-    Ok(RunPlan { targets, lines })
+        });
+    }
+    Ok(RunPlan { targets: planned })
 }
 
 /// The line of each mutation site in each target's whole file, from one run of the mutator's
@@ -672,21 +661,33 @@ fn verify_checkout(path: &Path, revision: &str) -> io::Result<()> {
         .args(["diff", "--exit-code", "HEAD"]))
 }
 
+/// Checks out `repository` at `revision` in `destination`: a clone where there is none, and
+/// otherwise the revision fetched into the checkout an earlier setup left, which a newer pin
+/// moves on. A checkout with changes of its own is not moved, and fails the check.
+fn pinned_checkout(destination: &Path, repository: &str, revision: &str) -> io::Result<()> {
+    let git = || {
+        let mut command = Command::new("git");
+        command.arg("-C").arg(destination);
+        command
+    };
+    if !destination.try_exists()? {
+        run(Command::new("git")
+            .args(["clone", "--quiet", "--no-checkout", repository])
+            .arg(destination))?;
+    } else if verify_checkout(destination, revision).is_ok() {
+        return Ok(());
+    } else {
+        run(git().args(["fetch", "--quiet", "origin"]))?;
+    }
+    run(git().args(["checkout", "--quiet", "--detach", revision]))?;
+    verify_checkout(destination, revision)
+}
+
 pub fn setup(root: &Path) -> io::Result<()> {
     let tools = tool_root(root);
     fs::create_dir_all(&tools)?;
     for (name, repository, revision) in TOOLS {
-        let destination = tools.join(name);
-        if !destination.try_exists()? {
-            run(Command::new("git")
-                .args(["clone", "--quiet", "--no-checkout", repository])
-                .arg(&destination))?;
-            run(Command::new("git")
-                .arg("-C")
-                .arg(&destination)
-                .args(["checkout", "--quiet", "--detach", revision]))?;
-        }
-        verify_checkout(&destination, revision)?;
+        pinned_checkout(&tools.join(name), repository, revision)?;
     }
     let python = env::var_os("CLIMON2_QUALITY_PYTHON").unwrap_or_else(|| "python3".into());
     run(Command::new(&python).args([
@@ -1193,14 +1194,7 @@ fn plan_text(
             .find(|planned| planned.target.path == target.path);
         let mutants = match planned {
             None => "no mutants".to_owned(),
-            Some(planned) if planned.mutants == planned.selected => {
-                format!("{} mutants", planned.mutants)
-            }
-            Some(planned) => format!(
-                "{} mutants, {} of them on lines another file selected",
-                planned.mutants,
-                planned.mutants - planned.selected
-            ),
+            Some(planned) => format!("{} mutants", planned.mutants),
         };
         let (Some(items), Some(lines)) = (&target.items, target.lines()) else {
             text += &format!("{path}: whole file, {total} lines, {mutants}\n");
@@ -1218,15 +1212,17 @@ fn plan_text(
     }
     let files = run.targets.len();
     let mutants: usize = run.targets.iter().map(|planned| planned.mutants).sum();
-    text += &match &run.lines {
+    let scoped = run.targets.iter().any(|planned| planned.lines.is_some());
+    text += &match () {
         _ if files == 0 => {
             "No selected line holds a mutation site; nothing to mutate.\n".to_owned()
         }
-        None => format!("One mutator run over {files} files, {mutants} mutants, whole files.\n"),
-        Some(lines) => format!(
-            "One mutator run over {files} files, {mutants} mutants, --lines {} \
-             (the union of the lines holding each file's selected mutation sites).\n",
-            joined(lines)
+        _ if !scoped => {
+            format!("One mutator run over {files} files, {mutants} mutants, whole files.\n")
+        }
+        _ => format!(
+            "One mutator run over {files} files, {mutants} mutants, each changed file on the \
+             lines holding its own selected mutation sites.\n"
         ),
     };
     Ok(text)
@@ -1345,40 +1341,39 @@ fn uncovered_platform_mutants(
     run: &RunPlan,
     report: &Path,
 ) -> io::Result<Vec<String>> {
-    let paths: Vec<&Path> = run
+    let files: Vec<_> = run
         .targets
         .iter()
-        .map(|planned| planned.target.path.as_path())
-        .filter(|path| platform_file::is_platform_file(path))
+        .filter(|planned| platform_file::is_platform_file(&planned.target.path))
+        .map(|planned| (planned.target.path.as_path(), planned.lines.as_ref()))
         .collect();
-    uncovered_mutants(root, &paths, run.lines.as_ref(), report)
+    uncovered_mutants(root, &files, report)
 }
 
-/// The mutants of `paths`, on `lines` when given, on lines the coverage `report` shows no
-/// test reaching, from one mutator scan given that coverage.
+/// The mutants of `files`, each on its own lines when given, on lines the coverage `report`
+/// shows no test reaching, from one mutator scan given that coverage.
 fn uncovered_mutants(
     root: &Path,
-    paths: &[&Path],
-    lines: Option<&BTreeSet<usize>>,
+    files: &[(&Path, Option<&BTreeSet<usize>>)],
     report: &Path,
 ) -> io::Result<Vec<String>> {
-    if paths.is_empty() {
+    if files.is_empty() {
         return Ok(Vec::new());
     }
     let reported = platform_file::reported_files(root, &fs::read_to_string(report)?);
     let scanned = output(
         tool(root, "mutator")
             .args(["--scan", "--use-existing-coverage"])
-            .args(paths),
+            .args(files.iter().map(|(path, _)| path)),
     )?;
     let scan = String::from_utf8_lossy(&scanned.stdout);
     let mut uncovered = Vec::new();
-    for path in paths {
+    for &(path, lines) in files {
         let sites = scan_sites(&scan, path)?;
         uncovered.extend(platform_file::uncovered(
             &sites,
             lines,
-            reported.contains(*path),
+            reported.contains(path),
         ));
     }
     Ok(uncovered)
@@ -1423,8 +1418,8 @@ pub fn uncovered_platform_worklist(root: &Path) -> io::Result<()> {
     verify_llvm_cov()?;
     verify_tools(root)?;
     let report = coverage_report(root, PLATFORM_SUITE)?;
-    let paths: Vec<&Path> = files.iter().map(PathBuf::as_path).collect();
-    let uncovered = uncovered_mutants(root, &paths, None, &report)?;
+    let whole: Vec<_> = files.iter().map(|path| (path.as_path(), None)).collect();
+    let uncovered = uncovered_mutants(root, &whole, &report)?;
     for mutant in &uncovered {
         println!("{mutant}");
     }
@@ -1500,8 +1495,12 @@ fn mutate(
         "--max-workers",
         workers,
     ]);
-    if let Some(lines) = &run_plan.lines {
-        mutation.args(["--lines", &joined(lines)]);
+    for planned in &run_plan.targets {
+        if let Some(lines) = &planned.lines {
+            let mut file_lines = planned.target.path.clone().into_os_string();
+            file_lines.push(format!("={}", joined(lines)));
+            mutation.arg("--file-lines").arg(file_lines);
+        }
     }
     run(mutation.args(
         run_plan
@@ -2491,6 +2490,7 @@ esac
         assert_eq!(run.option("load", "--rounds"), "5");
         let mutation = &run.events[run.started("mutation").unwrap()];
         assert!(!mutation.contains("--lines"), "{mutation}");
+        assert!(!mutation.contains("--file-lines"), "{mutation}");
         assert!(
             mutation.ends_with(" crates/climon2-core/src/lib.rs"),
             "{mutation}"
@@ -2516,7 +2516,10 @@ esac
             "{:?}",
             run.events
         );
-        assert_eq!(run.option("mutation", "--lines"), "1");
+        assert_eq!(
+            run.option("mutation", "--file-lines"),
+            "crates/climon2-core/src/lib.rs=1"
+        );
         let run = run_gate(Gate {
             scope: "ticket",
             load_fails: false,
@@ -2530,8 +2533,9 @@ esac
         assert_eq!(run.started("mutation"), None, "{:?}", run.events);
     }
 
-    /// Review 7 and 8: one mutator run (one workspace baseline) takes every target, with the union
-    /// of the lines holding each target's selected sites; the quality tools are verified once.
+    /// Review 7 and 8: one mutator run (one workspace baseline) takes every target, each changed
+    /// file with the lines holding its own selected sites and a new file whole; the quality tools
+    /// are verified once.
     /// #445: `cargo xtask mutate` selects as the ticket gate does, mutates a new file whole,
     /// and prints each file's selection and mutants.
     #[cfg(unix)]
@@ -2554,7 +2558,18 @@ esac
                 .filter(|event| event.starts_with("mutation "))
                 .collect();
             assert_eq!(mutations.len(), 1, "{scope}: {:?}", run.events);
-            assert_eq!(run.option("mutation", "--lines"), "1,3", "{scope}");
+            assert_eq!(
+                run.option("mutation", "--file-lines"),
+                "crates/climon2-core/src/lib.rs=1",
+                "{scope}"
+            );
+            let file_lines = mutations[0].matches("--file-lines").count();
+            assert_eq!(file_lines, 1, "{scope}: {}", mutations[0]);
+            assert!(
+                !mutations[0].contains("--lines"),
+                "{scope}: {}",
+                mutations[0]
+            );
             assert!(
                 mutations[0]
                     .ends_with(" crates/climon2-core/src/added.rs crates/climon2-core/src/lib.rs"),
@@ -2565,7 +2580,7 @@ esac
                 run.output.contains(
                     "crates/climon2-core/src/added.rs: whole file, 3 lines, 2 mutants\n\
                      crates/climon2-core/src/lib.rs: 1 changed items, 1 of 1 lines, \
-                     2 mutants, 1 of them on lines another file selected\n  changed  lines 1\n"
+                     1 mutants\n  changed  lines 1\n"
                 ),
                 "{scope}: {}",
                 run.output
@@ -2680,7 +2695,12 @@ esac
                 ..Gate::default()
             });
             assert!(run.success, "{scope}: {}", run.output);
-            assert_eq!(run.option("mutation", "--lines"), "1", "{scope}");
+            // The native gate's changed file is this system's platform file.
+            let file_lines = run.option("mutation", "--file-lines");
+            assert!(
+                file_lines.starts_with("crates/") && file_lines.ends_with(".rs=1"),
+                "{scope}: {file_lines}"
+            );
         }
     }
 
@@ -2754,9 +2774,10 @@ esac
                 run.events[mutation - 1],
                 format!("mutation-stage-timeouts {file}")
             );
+            // The paths the run mutates, not the `--file-lines` values that name them too.
             let mutated: Vec<_> = run.events[mutation]
                 .split(' ')
-                .skip_while(|word| !word.starts_with("crates/"))
+                .filter(|word| word.starts_with("crates/") && !word.contains('='))
                 .collect();
             assert_eq!(measured[2..], mutated[..], "{:?}", run.events);
         }
@@ -3143,13 +3164,11 @@ esac
         }
     }
 
-    /// Review 7, and #445 owner decision (2026-11-27): the run's lines are the union of the
-    /// lines holding each target's own selected sites, every site of a whole file included; a
-    /// target of changed items without any is dropped, and whole-file-only runs need no
-    /// `--lines`. Each file counts its own selected mutants apart from those on a line only
-    /// another file selected, which the union adds.
+    /// Review 7, and #445: each target of changed items is mutated on the lines holding its
+    /// own selected sites, and is dropped without any; a whole file is mutated whole. One file's
+    /// lines never select another file's sites, so the run passes each file's own lines.
     #[test]
-    fn the_single_run_unions_site_lines_and_counts_each_files_own_mutants() {
+    fn the_single_run_gives_each_file_the_lines_of_its_own_selected_sites() {
         let whole = Target {
             path: "new.rs".into(),
             items: None,
@@ -3172,24 +3191,23 @@ esac
             sites,
         )
         .unwrap();
-        assert_eq!(plan.lines, Some(BTreeSet::from([2, 4, 7, 11])));
         assert_eq!(
             plan.targets,
             vec![
                 Planned {
                     target: scoped("a.rs", 1..=9),
-                    selected: 3,
+                    lines: Some(BTreeSet::from([2, 7])),
                     mutants: 3,
                 },
-                // Line 2 is a's, not b's: the union adds it to b's run.
+                // Line 2 is a's, not b's: b mutates only line 11.
                 Planned {
                     target: scoped("b.rs", 10..=12),
-                    selected: 1,
-                    mutants: 2,
+                    lines: Some(BTreeSet::from([11])),
+                    mutants: 1,
                 },
                 Planned {
                     target: whole.clone(),
-                    selected: 1,
+                    lines: None,
                     mutants: 1,
                 },
             ]
@@ -3200,17 +3218,16 @@ esac
             empty.targets,
             vec![Planned {
                 target: whole.clone(),
-                selected: 0,
+                lines: None,
                 mutants: 0,
             }]
         );
         let plan = run_plan(vec![whole.clone()], |_| Ok(vec![1, 1, 5])).unwrap();
-        assert_eq!(plan.lines, None);
         assert_eq!(
             plan.targets,
             vec![Planned {
                 target: whole,
-                selected: 3,
+                lines: None,
                 mutants: 3,
             }]
         );
@@ -3219,6 +3236,55 @@ esac
                 .unwrap()
                 .targets
                 .is_empty()
+        );
+    }
+
+    /// A pin moved to a newer revision moves a checkout an earlier setup left, as the
+    /// own-hardware runners keep `.metrics/tools` from one run to the next.
+    #[test]
+    fn setup_moves_an_existing_tool_checkout_to_a_new_pin() {
+        let scratch = tempfile::tempdir().unwrap();
+        let upstream = scratch.path().join("upstream");
+        fs::create_dir(&upstream).unwrap();
+        git(&upstream, &["init", "--quiet"]);
+        let commit = |text: &str| {
+            fs::write(upstream.join("tool.txt"), text).unwrap();
+            git(&upstream, &["add", "tool.txt"]);
+            git(
+                &upstream,
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    text,
+                ],
+            );
+            let head = Command::new("git")
+                .current_dir(&upstream)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap();
+            String::from_utf8(head.stdout).unwrap().trim().to_owned()
+        };
+        let old = commit("old");
+        git(&upstream, &["branch", "--quiet", "-M", "main"]);
+        let repository = upstream.to_str().unwrap();
+        let checkout = scratch.path().join("tool");
+        pinned_checkout(&checkout, repository, &old).unwrap();
+        // The new pin is on a branch other than the default, as a tool's pull request is.
+        git(&upstream, &["switch", "--quiet", "-c", "proposed"]);
+        let new = commit("new");
+        git(&upstream, &["switch", "--quiet", "main"]);
+
+        pinned_checkout(&checkout, repository, &new).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(checkout.join("tool.txt")).unwrap(),
+            "new"
         );
     }
 
@@ -3309,7 +3375,7 @@ Scan: 1 mutation sites in ab.rs
     /// Review 9 and #445: the printed plan names whole-file and item targets, their line
     /// counts, each file's mutants, and the run.
     #[test]
-    fn the_plan_lists_each_target_its_mutants_and_the_single_runs_lines() {
+    fn the_plan_lists_each_target_its_mutants_and_the_single_run() {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path();
         fs::write(root.join("new.rs"), "a\nb\nc\n").unwrap();
@@ -3339,33 +3405,31 @@ Scan: 1 mutation sites in ab.rs
             targets: vec![
                 Planned {
                     target: targets[0].clone(),
-                    selected: 2,
+                    lines: None,
                     mutants: 2,
                 },
                 Planned {
                     target: targets[1].clone(),
-                    selected: 2,
-                    mutants: 3,
+                    lines: Some(BTreeSet::from([3, 9])),
+                    mutants: 2,
                 },
             ],
-            lines: Some(BTreeSet::from([1, 3, 9])),
         };
         assert_eq!(
             plan_text(root, Selection::Changed, &targets, &run).unwrap(),
             "\
 new.rs: whole file, 3 lines, 2 mutants
-old.rs: 2 changed items, 4 of 10 lines, 3 mutants, 1 of them on lines another file selected
+old.rs: 2 changed items, 4 of 10 lines, 2 mutants
   W::f  lines 2-3,5
   LIMIT  lines 9
 dry.rs: 1 changed items, 1 of 2 lines, no mutants
   f  lines 2
-One mutator run over 2 files, 5 mutants, --lines 1,3,9 \
-(the union of the lines holding each file's selected mutation sites).
+One mutator run over 2 files, 4 mutants, each changed file on the lines holding its own \
+selected mutation sites.
 "
         );
         let whole = RunPlan {
             targets: run.targets[..1].to_vec(),
-            lines: None,
         };
         assert_eq!(
             plan_text(root, Selection::All, &targets[..1], &whole).unwrap(),
@@ -3374,7 +3438,6 @@ One mutator run over 2 files, 5 mutants, --lines 1,3,9 \
         );
         let nothing = RunPlan {
             targets: Vec::new(),
-            lines: None,
         };
         assert_eq!(
             plan_text(root, Selection::Changed, &targets[2..], &nothing).unwrap(),
