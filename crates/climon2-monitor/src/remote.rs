@@ -611,24 +611,39 @@ mod tests {
         }
     }
 
-    /// The links' clock of a test: it stands still until it is moved.
-    pub(super) struct Still(std::sync::Mutex<Instant>);
+    /// The links' clock of a test: it stands still until it is moved, and
+    /// counts how often it has been read.
+    pub(super) struct Still {
+        /// Where it stands, and how many readings it has given.
+        at: std::sync::Mutex<(Instant, u64)>,
+        read: std::sync::Condvar,
+    }
 
     impl Still {
         pub(super) fn new() -> Arc<Self> {
-            Arc::new(Self(
-                std::sync::Mutex::new(climon2_platform::clock::epoch()),
-            ))
+            Arc::new(Self {
+                at: std::sync::Mutex::new((climon2_platform::clock::epoch(), 0)),
+                read: std::sync::Condvar::new(),
+            })
         }
 
         pub(super) fn advance(&self, by: Duration) {
-            *self.0.lock().unwrap() += by;
+            self.at.lock().unwrap().0 += by;
+        }
+
+        /// Waits until the clock has given `readings` readings in all.
+        fn read_times(&self, readings: u64) {
+            let at = self.at.lock().unwrap();
+            let _read = self.read.wait_while(at, |(_, given)| *given < readings);
         }
     }
 
     impl Clock for Still {
         fn now(&self) -> Instant {
-            *self.0.lock().unwrap()
+            let mut at = self.at.lock().unwrap();
+            at.1 += 1;
+            self.read.notify_all();
+            at.0
         }
 
         fn wall(&self) -> std::time::SystemTime {
@@ -636,17 +651,21 @@ mod tests {
         }
     }
 
-    /// A link thread that closes a moment after it sees `stopping`, and
-    /// whether it has.
-    fn closing(stopping: &Arc<AtomicBool>) -> (thread::JoinHandle<()>, Arc<AtomicBool>) {
+    /// A link thread on `clock`, a fresh one, that closes only once a drop
+    /// has looked at it and waited (#1773), and whether it had been told to
+    /// stop by then. A drop reads the clock once for its deadline, once
+    /// before it first looks at its links, and again only after it found
+    /// one running: the third reading is that evidence. No real time
+    /// passes in it, so a drop that does not wait for it finds it running.
+    fn closing(
+        stopping: &Arc<AtomicBool>,
+        clock: &Arc<Still>,
+    ) -> (thread::JoinHandle<()>, Arc<AtomicBool>) {
         let (seen, closed) = (Arc::clone(stopping), Arc::new(AtomicBool::new(false)));
-        let ended = Arc::clone(&closed);
+        let (ended, looked) = (Arc::clone(&closed), Arc::clone(clock));
         let thread = thread::spawn(move || {
-            while !seen.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(5));
-            }
-            thread::sleep(Duration::from_millis(300));
-            ended.store(true, Ordering::Relaxed);
+            looked.read_times(3);
+            ended.store(seen.load(Ordering::Relaxed), Ordering::Relaxed);
         });
         (thread, closed)
     }
@@ -662,9 +681,9 @@ mod tests {
             remote.clock = Arc::clone(clock) as LinkClock;
             remote
         };
-        let stopping = Arc::new(AtomicBool::new(false));
-        let (link, closed) = closing(&stopping);
-        drop(on(&Still::new(), holding(vec![link], stopping)));
+        let (stopping, clock) = (Arc::new(AtomicBool::new(false)), Still::new());
+        let (link, closed) = closing(&stopping, &clock);
+        drop(on(&clock, holding(vec![link], stopping)));
         assert!(closed.load(Ordering::Relaxed), "a closing link was left");
 
         // A link that never closes is left once CLOSING has passed: it is
@@ -701,17 +720,17 @@ mod tests {
         ));
 
         // #785: a thread told to end for a forget is waited for too.
-        let stopping = Arc::new(AtomicBool::new(false));
-        let (forgotten, closed) = closing(&stopping);
-        let mut remote = on(&Still::new(), holding(Vec::new(), stopping));
+        let (stopping, clock) = (Arc::new(AtomicBool::new(false)), Still::new());
+        let (forgotten, closed) = closing(&stopping, &clock);
+        let mut remote = on(&clock, holding(Vec::new(), stopping));
         remote.closing.push(forgotten);
         drop(remote);
         assert!(closed.load(Ordering::Relaxed), "a forgotten link was left");
 
         // #513: the store's watcher is waited for as a link thread is.
-        let stopping = Arc::new(AtomicBool::new(false));
-        let (watcher, closed) = closing(&stopping);
-        let mut remote = on(&Still::new(), holding(Vec::new(), stopping));
+        let (stopping, clock) = (Arc::new(AtomicBool::new(false)), Still::new());
+        let (watcher, closed) = closing(&stopping, &clock);
+        let mut remote = on(&clock, holding(Vec::new(), stopping));
         remote.watcher = Some(watcher);
         drop(remote);
         assert!(closed.load(Ordering::Relaxed), "a closing watcher was left");
