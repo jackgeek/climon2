@@ -812,12 +812,12 @@ fn busy_session() -> Advertisement {
 /// A link the busy stand-in takes: once established it advertises
 /// [`busy_session`], and it closes as busy once the hub monitor has sent
 /// anything after that, as it does once it lists the session: then the
-/// instant it closed is in `closed`.
-fn closes_busy(closed: &Arc<Mutex<Option<Instant>>>) -> Script {
+/// stand-in sets `closed`.
+fn closes_busy(closed: &Arc<Mutex<bool>>) -> Script {
     let closed = Arc::clone(closed);
     let mut unsaid = Some(busy_session());
     Box::new(move |end: &mut RelayEnd| {
-        let shut = closed.lock().unwrap().is_some();
+        let shut = *closed.lock().unwrap();
         if shut || !matches!(end.link(), Link::Established(_)) {
             return Next::Wait;
         }
@@ -830,7 +830,7 @@ fn closes_busy(closed: &Arc<Mutex<Option<Instant>>>) -> Script {
             return Next::Wait;
         }
         end.close(RelayClose::Busy).unwrap();
-        *closed.lock().unwrap() = Some(Instant::now());
+        *closed.lock().unwrap() = true;
         Next::Step
     })
 }
@@ -889,7 +889,7 @@ fn a_minute(seconds: u64) -> bool {
 #[test]
 fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     let hub = Package::new();
-    let closed = Arc::new(Mutex::new(None));
+    let closed = Arc::new(Mutex::new(false));
     let closing = Arc::clone(&closed);
     let stand_in = StandInRelay::refusing_after(2, RelayClose::Busy, move || closes_busy(&closing));
     let proxy = Proxy::faithful(stand_in.address());
@@ -905,10 +905,7 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     monitor.send("busy-cmd").unwrap();
     lists(&mut monitor, &[&["On hold", "stand-in", "busy-cmd"]]);
     attempted(&mut monitor, a_minute);
-    assert!(
-        closed.lock().unwrap().is_some(),
-        "the stand-in closed as busy"
-    );
+    assert!(*closed.lock().unwrap(), "the stand-in closed as busy");
     assert_eq!(proxy.accepted().len(), 3);
     match &clocks.hub {
         Some(clock) => {

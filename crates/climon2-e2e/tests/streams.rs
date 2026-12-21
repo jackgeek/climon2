@@ -20,11 +20,10 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
     time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT,
+    Package,
     pair::{
         HUB_COLS, HUB_ROWS, RelayHome, hub_monitor, hub_monitor_with, hub_size, leave, lists, pair,
         rename, rows,
@@ -158,14 +157,10 @@ fn str_02_a_reconnect_means_new_instances_and_new_streams() {
     );
 
     relay.restart(|_| {});
-    let deadline = Instant::now() + TIMEOUT;
-    let logs = loop {
+    let logs = climon2_test_term::give_up::until(|gave_up| {
         let logs = library_logs(&relay.package, &id);
-        if logs.len() == 2 || Instant::now() > deadline {
-            break logs;
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
+        (logs.len() == 2 || gave_up).then_some(logs)
+    });
     assert!(
         matches!(&logs[..], [first, second] if first.ends_with("-1.log") && second.ends_with("-2.log")),
         "{logs:?}"

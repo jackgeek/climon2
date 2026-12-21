@@ -11,7 +11,7 @@
 mod support;
 
 use climon2_link::HubStream;
-use climon2_test_term::{Terminal, give_up};
+use climon2_test_term::{Terminal, give_up, hook_clock::StillClock};
 use std::{
     collections::BTreeMap,
     fs,
@@ -21,7 +21,11 @@ use support::{
     Package, UNTIMED,
     hostile::{Answer, Heard, HostileRelay, Plan},
     kill_session,
-    pair::{RelayHome, framed_monitor_with, kept, leave, lists, pair, pair_piped, rename},
+    library::archive,
+    pair::{
+        RelayHome, framed_monitor_in, framed_monitor_with, kept, leave, lists, logged, pair,
+        pair_piped, rename,
+    },
     played::*,
     type_until,
 };
@@ -362,6 +366,11 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
 /// error code, naming that session's Leave as unconfirmed and nothing
 /// else, with no claim of unreleased handles or unjoined threads, for the
 /// monitor holds nothing of the session's (owner decision on #516).
+///
+/// In a test build the shutdown deadline runs on a clock standing still:
+/// a millisecond short of it the monitor still waits, and a millisecond
+/// past it, with the clock moved no further, it gives the stream up. A
+/// release archive has no hook, and there the exit is only waited for.
 #[test]
 fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
     let hub = Package::new();
@@ -379,15 +388,34 @@ fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
         "retry": {"initial_ms": 200},
         "deadlines": {"shutdown_ms": 2000}
     }});
-    let mut monitor = framed_monitor_with(&hub, limits);
+    let file = hub.isolation.home().join("shutdown-clock");
+    let clock = (!archive()).then(|| StillClock::stopped(file.clone()));
+    let hook: Vec<_> = clock
+        .iter()
+        .map(|_| ("CLIMON2_MONITOR_SHUTDOWN_CLOCK", file.to_str().unwrap()))
+        .collect();
+    let mut monitor = framed_monitor_in(&hub, limits, &hook);
     lists(&mut monitor, &[&["Needs attention", "evil", "withheld"]]);
 
     monitor.send("\x1dx").unwrap();
-    let asked = std::time::Instant::now();
+    if let Some(clock) = &clock {
+        // The deadline is set once the exit begins, which the screen shows.
+        monitor
+            .wait_for_text("Exiting: waiting for 1 session")
+            .unwrap();
+        clock.set(1999);
+        let kept = "test hook: shutdown kept at 1999 ms on a clock standing still";
+        give_up::wait_for("the deadline checked before it", || {
+            let shown: String = monitor.screen().lines().collect();
+            assert!(
+                !shown.contains("monitor shutdown unconfirmed"),
+                "the monitor gave up before its deadline: {shown}"
+            );
+            logged(&hub, "monitor").contains(kept).then_some(())
+        });
+        clock.set(2001);
+    }
     assert_eq!(monitor.wait_exit().unwrap(), 125);
-    let took = asked.elapsed();
-    assert!(took >= std::time::Duration::from_secs(2), "{took:?}");
-    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
     let shown: String = monitor.screen().lines().collect();
     let session = "session 0d5c0000-0000-4000-8000-000000000001 on ";
     assert!(

@@ -9,7 +9,7 @@
 mod support;
 
 use std::{net::TcpStream, path::Path};
-use support::{Package, TIMEOUT, assert_released, executable, outer, scripted};
+use support::{Package, assert_released, executable, outer, scripted};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ROWS: u16 = 10;
@@ -49,7 +49,8 @@ fn installed_relay_and_r_run_the_versions_relay() {
             })
             .unwrap();
         let address = support::pair::listen_address(&terminal.row(1));
-        TcpStream::connect_timeout(&address, TIMEOUT).expect("the relay listens");
+        // On loopback a connection is taken or refused at once.
+        TcpStream::connect(address).expect("the relay listens");
         assert_eq!(relays(&package), [installed.to_str().unwrap()], "{command}");
         terminal.send("s").unwrap();
         assert_released(&package, &mut terminal, 0);
