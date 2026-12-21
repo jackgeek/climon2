@@ -25,7 +25,6 @@ use std::{
 };
 
 const RELAY: &str = env!("CARGO_BIN_EXE_climon2-relay");
-const TIMEOUT: Duration = Duration::from_secs(20);
 const ROWS: u16 = 10;
 const COLS: u16 = 60;
 /// The key bar of a relay nobody is linked to.
@@ -286,7 +285,11 @@ fn an_idle_relay_keeps_running_whatever_else_is_typed() {
     let address = listening(&mut terminal);
     terminal.send("x\x03q\r").unwrap();
     terminal.send("\x1bs").unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    // The relay reads its keys in order: once it shows the invitation minted
+    // after them, it has acted on every one before.
+    mint(&mut terminal, address);
+    terminal.send("\x1b").unwrap();
+    hides(&mut terminal, "│ PIN ");
     assert_eq!(listening(&mut terminal), address);
     TcpStream::connect(address).expect("the relay still runs");
     terminal.send("s").unwrap();
@@ -938,9 +941,10 @@ impl climon2_link::Carrier for Dialled {
         std::io::Write::write_all(&mut self.0, bytes)
     }
 
-    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> std::io::Result<usize> {
-        let wait = wait.unwrap_or(TIMEOUT).max(Duration::from_millis(1));
-        self.0.set_read_timeout(Some(wait))?;
+    /// Its clock stands still, so no deadline of the stand-in's comes and a
+    /// wait lasts until bytes arrive; only a hung relay meets the give-up.
+    fn receive(&mut self, buffer: &mut [u8], _: Option<Duration>) -> std::io::Result<usize> {
+        climon2_test_term::give_up::limit_tcp_reads(&self.0);
         std::io::Read::read(&mut self.0, buffer).map_err(|error| match error.kind() {
             std::io::ErrorKind::WouldBlock => std::io::ErrorKind::TimedOut.into(),
             _ => error,

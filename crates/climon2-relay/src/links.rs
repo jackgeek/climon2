@@ -1325,8 +1325,10 @@ mod tests {
             assert_eq!(newly.remove(0).let_go(), left());
         }
 
-        /// A hub monitor's side of a link that sends and reads nothing more.
-        struct Deaf<'a>(&'a mut Wire);
+        /// A hub monitor's side of a link that sends and reads nothing more:
+        /// each wait for bytes moves its wire's clock on a tick, and nothing
+        /// comes.
+        struct Deaf<'a>(&'a mut Wire, &'a LinkClock);
 
         impl Carrier for Deaf<'_> {
             fn now(&mut self) -> Time {
@@ -1338,7 +1340,7 @@ mod tests {
             }
 
             fn receive(&mut self, _: &mut [u8], _: Option<Duration>) -> io::Result<usize> {
-                thread::sleep(TICK);
+                self.1.move_on(TICK);
                 Err(io::ErrorKind::TimedOut.into())
             }
         }
@@ -1363,7 +1365,8 @@ mod tests {
             let hello = Hello::new("9.9.9", "lingerer", LARGEST_RECORD).unwrap();
             let (hello, identity) = (hello.from_monitor(instance(1)), relay.identity.public());
             let mut hub = HubEnd::dialling(Revisions::published(), own.clone(), identity, hello);
-            let mut wire = relay.dial();
+            let hub_clock = LinkClock::default();
+            let mut wire = relay.dial_on(hub_clock.clone());
             let linked = |hub: &mut HubEnd| {
                 Ok([Next::Wait, Next::Stop]
                     [usize::from(matches!(hub.link(), Link::Established(_)))])
@@ -1377,9 +1380,12 @@ mod tests {
                 |shown| matches!(&shown.state, State::Linked(_, all) if all.served.len() == 40),
             );
             hub.close(HubClose::Disconnected).unwrap();
-            drive(&mut hub, &mut Deaf(&mut wire), &mut System, |_| {
-                Ok(Next::Wait)
-            })
+            drive(
+                &mut hub,
+                &mut Deaf(&mut wire, &hub_clock),
+                &mut System,
+                |_| Ok(Next::Wait),
+            )
             .unwrap();
             // Its Close may wait on the wire for a socket that takes no more at
             // once, and nothing else sends it: it goes out now (#802).

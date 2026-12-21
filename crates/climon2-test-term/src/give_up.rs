@@ -75,6 +75,32 @@ pub fn limit_reads(stream: &std::os::unix::net::UnixStream) {
         .expect("limit the stream's reads");
 }
 
+/// [`limit_reads`] for the platform crate's local socket.
+///
+/// # Panics
+///
+/// When the stream takes no limit.
+#[allow(
+    dead_code,
+    reason = "xtask's copies of this file read no local socket; discovery's tests do"
+)]
+pub fn limit_socket_reads(stream: &climon2_platform::runtime::SocketStream) {
+    stream
+        .set_read_timeout(Some(LIMIT))
+        .expect("limit the stream's reads");
+}
+
+/// [`limit_reads`] for a TCP connection.
+///
+/// # Panics
+///
+/// When the stream takes no limit.
+pub fn limit_tcp_reads(stream: &std::net::TcpStream) {
+    stream
+        .set_read_timeout(Some(LIMIT))
+        .expect("limit the stream's reads");
+}
+
 /// The wall clock's time now, for the evidence a failed test leaves beside
 /// a log, such as when a wait began and when it gave up (#158). It is no
 /// timer: nothing a test asserts or waits on may depend on it.
@@ -331,6 +357,29 @@ mod tests {
     fn a_limited_stream_gives_a_read_five_minutes() {
         let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
         limit_reads(&stream);
+        assert_eq!(
+            stream.read_timeout().unwrap(),
+            Some(Duration::from_secs(300))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_limited_local_socket_gives_a_read_five_minutes() {
+        let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let socket = climon2_platform::runtime::SocketStream::from(stream.try_clone().unwrap());
+        limit_socket_reads(&socket);
+        assert_eq!(
+            stream.read_timeout().unwrap(),
+            Some(Duration::from_secs(300))
+        );
+    }
+
+    #[test]
+    fn a_limited_tcp_stream_gives_a_read_five_minutes() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        limit_tcp_reads(&stream);
         assert_eq!(
             stream.read_timeout().unwrap(),
             Some(Duration::from_secs(300))
