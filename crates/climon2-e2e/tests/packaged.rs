@@ -1,5 +1,6 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[allow(dead_code)]
 mod support;
 
 use climon2_core::session::PROMPT;
@@ -10,7 +11,7 @@ use climon2_test_term::{
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use support::{LIBRARY, Package, TIMEOUT, forker::Forker, quote, run_installer, type_until};
+use support::{LIBRARY, Package, forker::Forker, quote, run_installer, type_until};
 
 /// A private package installed while another thread forks ([`Forker`]):
 /// every executable it installed runs as soon as it exists.
@@ -580,14 +581,14 @@ fn installed_session_survives_raw_socket_abuse_and_pending_hello() {
     type_until(&mut terminal, "echo $((40+2))-raw\n", "42-raw");
     let metadata = package.metadata();
     let mut pending = UnixStream::connect(metadata.socket_path.to_string()).unwrap();
-    pending.set_read_timeout(Some(TIMEOUT)).unwrap();
+    give_up::limit_reads(&pending);
     for bytes in [
         vec![0, 0, 0, 0],
         vec![0, 16, 0, 1],
         vec![0, 0, 0, 2, 1, b'!'],
     ] {
         let mut attacker = UnixStream::connect(metadata.socket_path.to_string()).unwrap();
-        attacker.set_read_timeout(Some(TIMEOUT)).unwrap();
+        give_up::limit_reads(&attacker);
         attacker.write_all(&bytes).unwrap();
         let mut response = Vec::new();
         attacker.read_to_end(&mut response).unwrap();

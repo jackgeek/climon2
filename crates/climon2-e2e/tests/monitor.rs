@@ -25,7 +25,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use support::{Package, TIMEOUT, executable, quote, sizes};
+use support::{Package, executable, quote, sizes};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ROWS: u16 = 30;
@@ -1912,13 +1912,13 @@ enum Act {
     Send(u8, Value),
     /// A frame of `code` with this binary body.
     Raw(u8, Vec<u8>),
-    /// Wait until this file exists, for at most [`TIMEOUT`].
+    /// Wait until this file exists, for at most [`support::TIMEOUT`].
     Await(PathBuf),
-    /// Wait until this file exists, for at most five [`TIMEOUT`]s: through a
+    /// Wait until this file exists, for at most five [`support::TIMEOUT`]s: through a
     /// whole scenario.
     Hold(PathBuf),
     /// Answer the client's Leave only once this file exists, for at most
-    /// [`TIMEOUT`]: its cleanup waits meanwhile.
+    /// [`support::TIMEOUT`]: its cleanup waits meanwhile.
     HoldLeave(PathBuf),
     /// Hang up.
     Close,
@@ -1989,7 +1989,7 @@ fn heard(ear: &Ear, heard: Heard) -> Vec<&'static str> {
 /// A fake daemon on its own socket, answering every connection until
 /// dropped; its metadata file goes with it.
 struct FakeDaemon {
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    holding: Holding,
     thread: Option<thread::JoinHandle<()>>,
     socket: PathBuf,
     metadata: PathBuf,
@@ -2022,6 +2022,40 @@ fn fake_metadata_of(
     path
 }
 
+/// What a [`FakeDaemon`]'s threads share to end: whether it is dropped,
+/// and the connections it holds as [`Answer::Held`], which its drop shuts
+/// down so that each holding thread's blocked read ends.
+#[derive(Clone, Default)]
+struct Holding {
+    stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    held: std::sync::Arc<std::sync::Mutex<Vec<std::os::unix::net::UnixStream>>>,
+}
+
+impl Holding {
+    fn stopped(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Keeps a copy of `connection` to shut down on [`Holding::stop`];
+    /// whether the fake is still running, so that the caller holds it.
+    fn hold(&self, connection: &std::os::unix::net::UnixStream) -> bool {
+        let mut held = self.held.lock().unwrap();
+        if let Ok(copy) = connection.try_clone() {
+            held.push(copy);
+        }
+        !self.stopped()
+    }
+
+    /// Marks the fake dropped and shuts down every connection held.
+    fn stop(&self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        for connection in self.held.lock().unwrap().drain(..) {
+            let _ = connection.shutdown(std::net::Shutdown::Both);
+        }
+    }
+}
+
 impl FakeDaemon {
     fn start(
         package: &Package,
@@ -2047,32 +2081,33 @@ impl FakeDaemon {
             .join(format!("{}.sock", &id[id.len() - 4..]));
         let metadata = fake_metadata_of(package, (id, version), created, &socket);
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stopped = stop.clone();
+        let holding = Holding::default();
+        let stopping = holding.clone();
         let ear = ear.clone();
         let mut answer = answer;
+        // The drop wakes the blocked accept with a connection of its own.
         let thread = thread::spawn(move || {
-            while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
-                let Ok((mut connection, _)) = listener.accept() else {
-                    thread::sleep(Duration::from_millis(5));
+            for connection in listener.incoming() {
+                if stopping.stopped() {
+                    return;
+                }
+                let Ok(mut connection) = connection else {
                     continue;
                 };
                 hear(&ear, id, Heard::Connected);
-                connection.set_nonblocking(false).unwrap();
                 let ear = ear.clone();
                 let answer = match answer {
                     Answer::Watched(_) => std::mem::replace(&mut answer, Answer::Silent),
                     _ => answer.clone(),
                 };
-                let stopped = stopped.clone();
+                let holding = stopping.clone();
                 thread::spawn(move || {
-                    answer_once(&mut connection, (id, version), &answer, &ear, &stopped);
+                    answer_once(&mut connection, (id, version), &answer, &ear, &holding);
                 });
             }
         });
         Self {
-            stop,
+            holding,
             thread: Some(thread),
             socket,
             metadata,
@@ -2085,11 +2120,11 @@ fn answer_once(
     (id, version): (&'static str, &'static str),
     answer: &Answer,
     ear: &Ear,
-    stopped: &std::sync::atomic::AtomicBool,
+    holding: &Holding,
 ) {
     use climon2_core::{protocol::read_frame, wire::Family};
     use std::io::Read;
-    let _ = connection.set_read_timeout(Some(TIMEOUT));
+    give_up::limit_reads(connection);
     let _ = read_frame(connection);
     match answer {
         Answer::Serve(acts) => {
@@ -2152,14 +2187,15 @@ fn answer_once(
         }
         Answer::Held(answered) => {
             let _ = hello(connection, (answered, version), [Family::MonitorV1]);
-            let _ = connection.set_read_timeout(Some(Duration::from_millis(20)));
-            while !stopped.load(std::sync::atomic::Ordering::Relaxed) {
+            if !holding.hold(connection) {
+                return;
+            }
+            // Until the peer hangs up or the drop shuts the connection down;
+            // a read that gives up only ends a hung test.
+            loop {
                 match connection.read(&mut [0; 256]) {
-                    Ok(0) => return,
+                    Ok(0) | Err(_) => return,
                     Ok(_) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {}
-                    Err(_) => return,
                 }
             }
         }
@@ -2301,7 +2337,8 @@ const COMMAND_FINAL: u8 = 0x4c;
 
 impl Drop for FakeDaemon {
     fn drop(&mut self) {
-        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.holding.stop();
+        let _ = std::os::unix::net::UnixStream::connect(&self.socket);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -6246,19 +6283,14 @@ fn a_paste_refused_partway_is_truncated_and_its_application_gets_the_end_marker(
     top_row_starts(&terminal, "Cut | Paste truncated");
     kill(Pid::from_raw(daemon), Signal::SIGCONT).unwrap();
     let path = package.isolation.home().join("Cut.got");
-    let deadline = Instant::now() + TIMEOUT;
-    let got = loop {
+    let got = give_up::until(|gave_up| {
         let got = fs::read(&path).unwrap_or_default();
         if got.ends_with(b"\x1b[201~") {
-            break got;
+            return Some(got);
         }
-        assert!(
-            Instant::now() < deadline,
-            "{:?}",
-            got.escape_ascii().to_string()
-        );
-        thread::sleep(Duration::from_millis(20));
-    };
+        assert!(!gave_up, "{:?}", got.escape_ascii().to_string());
+        None
+    });
     let pasted = got
         .strip_prefix(b"k\x1b[200~")
         .and_then(|got| got.strip_suffix(b"\x1b[201~"))
@@ -7172,20 +7204,16 @@ fn a_session_whose_generations_are_exhausted_keeps_its_cache_and_stops() {
 /// tracking (1002), or with `level` 1000 click-only or 1003 any-event
 /// tracking, as the bytes the monitor wrote set it.
 fn host_tracks(terminal: &Terminal, level: u16) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    give_up::until(|gave_up| {
         let modes = terminal.modes();
         let tracking = (modes.mouse, modes.mouse_drag, modes.mouse_motion);
         let expected = (true, level == 1002, level == 1003);
         if tracking == expected {
-            return;
+            return Some(());
         }
-        assert!(
-            Instant::now() < deadline,
-            "host mouse tracking {tracking:?}, not {level}"
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+        assert!(!gave_up, "host mouse tracking {tracking:?}, not {level}");
+        None
+    });
 }
 
 /// INP-05 (Monitor; owner decision on #111): the host mirrors the mouse
@@ -7999,16 +8027,15 @@ fn flooding(title: &str) -> String {
 /// The last tick the [`flooding`] session `title` printed, or is printing.
 fn ticked(package: &Package, title: &str) -> u64 {
     let path = package.isolation.home().join(format!("{title}.tick"));
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    give_up::until(|gave_up| {
         // `echo` truncates the file before writing it.
         let tick = fs::read_to_string(&path).unwrap_or_default();
         if let Ok(tick) = tick.trim().parse() {
-            return tick;
+            return Some(tick);
         }
-        assert!(Instant::now() < deadline, "{title} never ticked");
-        thread::sleep(Duration::from_millis(5));
-    }
+        assert!(!gave_up, "{title} never ticked");
+        None
+    })
 }
 
 /// Waits until the [`flooding`] session `title` has printed tick `tick`.
@@ -8128,14 +8155,10 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
     let stalled = Instant::now();
     terminal.send("typed while stalled").unwrap();
     let got = package.isolation.home().join("Flood.got");
-    let typed = Instant::now() + TIMEOUT;
-    while !fs::read(&got)
-        .unwrap_or_default()
-        .ends_with(b"typed while stalled")
-    {
-        assert!(Instant::now() < typed, "the keys never reached Flood");
-        thread::sleep(Duration::from_millis(10));
-    }
+    give_up::wait_for("the keys to reach Flood", || {
+        let typed = fs::read(&got).unwrap_or_default();
+        typed.ends_with(b"typed while stalled").then_some(())
+    });
     report_state(&package, "Beta", "idle");
     let late = kept(&package, &watched("Late"), "finish");
     let starting = format!("client starting session={late} ");
@@ -8149,13 +8172,16 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
     thread::sleep((2 * deadline).saturating_sub(stalled.elapsed()));
     terminal.send("\x1dx").unwrap();
     let exiting = Instant::now();
-    let left = Instant::now() + TIMEOUT;
-    while ![&flood, &beta, &late].iter().all(|id| {
-        monitor_log(&package).contains(&format!("client shutdown evidence session={id} "))
-    }) {
-        assert!(Instant::now() < left, "{}", monitor_log(&package));
-        thread::sleep(Duration::from_millis(10));
-    }
+    give_up::until(|gave_up| {
+        let log = monitor_log(&package);
+        let evidence =
+            |id: &&String| log.contains(&format!("client shutdown evidence session={id} "));
+        if [&flood, &beta, &late].iter().all(evidence) {
+            return Some(());
+        }
+        assert!(!gave_up, "{log}");
+        None
+    });
     assert!(exiting.elapsed() < shutdown, "{:?}", exiting.elapsed());
     let confirmed = |detached: bool| {
         format!(
