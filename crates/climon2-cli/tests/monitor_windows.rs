@@ -32,7 +32,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     ptr,
-    time::Duration,
 };
 use support::{Home, Package, VERSION, enter, wait};
 use windows_sys::Win32::{
@@ -408,8 +407,8 @@ fn opens_lists_switches_and_types_only_into_the_selected_session_under_vs_code()
 
 /// LIM-06 (Monitor: a host that stops reading; #285), on Windows: the
 /// console's output goes through its writer thread, so a host that reads
-/// nothing for 5 s while the selected session prints 2 KB lines leaves the
-/// monitor waiting on the console's room, not stuck in a write. A console
+/// nothing until the console's output pipe is full, while the selected
+/// session prints 2 KB lines, leaves the monitor waiting on the console's room, not stuck in a write. A console
 /// whose output nobody reads takes no input and starts no thread in any
 /// process attached to it, so keys and new sessions wait for the host
 /// there. Once the host reads again, the session is still controlled, its
@@ -425,7 +424,9 @@ fn a_host_that_stops_reading_recovers_once_it_reads_again(model: HostModel) {
     fs::write(work(&home).join("Flood.flood"), b"").unwrap();
     wait(&mut terminal, &home, "tick 5");
     terminal.stop_reading();
-    std::thread::sleep(Duration::from_secs(5));
+    terminal
+        .wait_for_output_blocked()
+        .unwrap_or_else(|error| panic!("{error}\nLOGS:\n{}", home.logs()));
     terminal.resume_reading();
     // Frames skip ticks, so any tick from 100 on shows the newer output.
     let newer = |screen: &str| {

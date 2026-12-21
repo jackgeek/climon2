@@ -4,21 +4,21 @@
 //! through its tamper before it is sent on, so a test can drop, delay,
 //! reorder, replay, edit or inject bytes; it uses no operating-system
 //! network tooling. It records every connection's bytes in each direction
-//! as it sent them on, and when it accepted each. A holding proxy keeps
+//! as it sent them on, and each connection it accepted. It reads no clock.
+//! A holding proxy keeps
 //! the relay's side of a connection open after the hub monitor closes its
 //! side, as a half-dead path does. A proxy told to refuse closes each new
 //! connection at once and records nothing of it, which keeps a dropped link
 //! down until a test has looked at the gap.
 
 use std::{
-    io::{ErrorKind, Read, Write},
+    io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
 
 /// Which way a chunk is going.
@@ -60,7 +60,7 @@ pub struct Proxy {
     address: SocketAddr,
     carried: Arc<Mutex<Vec<Carried>>>,
     sides: Arc<Mutex<Vec<Sides>>>,
-    accepted: Arc<Mutex<Vec<Instant>>>,
+    accepted: Arc<Mutex<Vec<usize>>>,
     stopping: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
     acceptor: Option<JoinHandle<()>>,
@@ -71,7 +71,7 @@ pub struct Proxy {
 struct Shared {
     relay: SocketAddr,
     carried: Arc<Mutex<Vec<Carried>>>,
-    accepted: Arc<Mutex<Vec<Instant>>>,
+    accepted: Arc<Mutex<Vec<usize>>>,
     tamper: Arc<Mutex<Box<Tamper>>>,
     /// Whether each new connection is closed at once, unrecorded.
     refusing: Arc<AtomicBool>,
@@ -138,7 +138,6 @@ impl Proxy {
         held: Option<Arc<Mutex<Vec<TcpStream>>>>,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let shared = Shared {
             relay,
@@ -172,8 +171,9 @@ impl Proxy {
         self.refusing.store(refusing, Ordering::SeqCst);
     }
 
-    /// When the proxy accepted each connection, in order.
-    pub fn accepted(&self) -> Vec<Instant> {
+    /// The number of each connection the proxy accepted, in order: the
+    /// refused ones are not among them.
+    pub fn accepted(&self) -> Vec<usize> {
         self.accepted.lock().unwrap().clone()
     }
 
@@ -204,7 +204,10 @@ impl Proxy {
 
 impl Drop for Proxy {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Relaxed);
+        self.stopping.store(true, Ordering::SeqCst);
+        // The acceptor, waiting for a dial, takes this one, sees the proxy
+        // stopping and stops.
+        let _ = TcpStream::connect(self.address);
         if let Some(acceptor) = self.acceptor.take() {
             acceptor.join().unwrap();
         }
@@ -212,25 +215,23 @@ impl Drop for Proxy {
 }
 
 fn accept(listener: &TcpListener, shared: &Shared, stopping: &AtomicBool) {
-    while !stopping.load(Ordering::Relaxed) {
+    loop {
         let hub = match listener.accept() {
             Ok((hub, _)) => hub,
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(5));
-                continue;
-            }
             Err(error) => panic!("the proxy cannot accept: {error}"),
         };
+        if stopping.load(Ordering::SeqCst) {
+            return;
+        }
         if shared.refusing.load(Ordering::SeqCst) {
             continue;
         }
-        shared.accepted.lock().unwrap().push(Instant::now());
-        hub.set_nonblocking(false).unwrap();
         let connection = {
             let mut carried = shared.carried.lock().unwrap();
             carried.push(Carried::default());
             carried.len() - 1
         };
+        shared.accepted.lock().unwrap().push(connection);
         let Ok(to_relay) = TcpStream::connect(shared.relay) else {
             continue;
         };

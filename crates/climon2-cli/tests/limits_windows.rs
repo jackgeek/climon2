@@ -15,7 +15,7 @@ use climon2_link_peers::{
 };
 use climon2_test_term::HostModel;
 use serde_json::{Value, json};
-use std::{env, thread, time::Duration};
+use std::{env, time::Duration};
 use support::{
     TIMEOUT,
     hub::{Hub, hub_size, lists, rows},
@@ -442,7 +442,6 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
             panic!("{}", monitor.screen());
         }
         if archive() {
-            thread::sleep(Duration::from_secs(2));
             let screen = relay.screen();
             assert!(!screen.contains("not served"), "{screen}");
         } else {

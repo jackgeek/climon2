@@ -1,6 +1,6 @@
 //! What one probe proves about a session with valid metadata, and the opt-in
 //! cleanup of stale metadata.
-use crate::{StaleMetadata, hello};
+use crate::{Clock, StaleMetadata, System, hello};
 use climon2_core::{
     hello::{HelloExtensions, SessionState},
     layout::HomeLayout,
@@ -8,7 +8,7 @@ use climon2_core::{
     protocol::HELLO_TIMEOUT,
 };
 use climon2_platform::{connection, origin, process, runtime};
-use std::{fs, io, path::Path, time::Instant};
+use std::{fs, io, path::Path};
 
 /// A session whose daemon answered the frozen hello with this session's ID.
 #[derive(Clone, Debug)]
@@ -90,12 +90,13 @@ pub(crate) fn probe_all(
     home: &HomeLayout,
     sessions: Vec<SessionMetadata>,
     stale: StaleMetadata,
+    clock: &dyn Clock,
 ) -> io::Result<Vec<Outcome>> {
     let removal = Removal { stale, home };
     std::thread::scope(|scope| {
         let workers: Vec<_> = sessions
             .into_iter()
-            .map(|metadata| scope.spawn(move || probe(metadata, removal)))
+            .map(|metadata| scope.spawn(move || probe(metadata, removal, clock)))
             .collect();
         workers
             .into_iter()
@@ -114,7 +115,7 @@ pub(crate) fn probe_one(
     metadata: SessionMetadata,
     stale: StaleMetadata,
 ) -> Outcome {
-    probe(metadata, Removal { stale, home })
+    probe(metadata, Removal { stale, home }, &System)
 }
 
 /// Whether a pass removes stale metadata, and the home it removes it from: all that only a
@@ -134,8 +135,12 @@ impl Removal<'_> {
     }
 }
 
-fn probe(metadata: SessionMetadata, removal: Removal) -> Outcome {
-    let deadline = Instant::now() + HELLO_TIMEOUT;
+/// Probes one session under a hello deadline set and checked on `clock`.
+fn probe(metadata: SessionMetadata, removal: Removal, clock: &dyn Clock) -> Outcome {
+    let deadline = hello::Deadline {
+        at: clock.now().saturating_add(HELLO_TIMEOUT),
+        clock,
+    };
     match connection::connect(Path::new(metadata.socket_path.as_str()), HELLO_TIMEOUT) {
         Ok(stream) => answered(hello::hello(stream, deadline, &metadata), metadata),
         Err(error) => connection_failed(metadata, error, removal),
