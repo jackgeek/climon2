@@ -113,7 +113,7 @@ impl Startup {
             restarted: false,
             config,
         };
-        start.claimed(home, crate::native::handed(environment))
+        start.claimed(home, climon2_platform::handover::handed(environment))
     }
 }
 
@@ -682,7 +682,9 @@ mod tests {
     fn handed_over(serving: Serving) -> Vec<(OsString, OsString)> {
         let mut command = std::process::Command::new("/bin/true");
         let (listeners, lock) = serving.restart().unwrap();
-        climon2_platform::handover::Handover::new(listeners, lock).pass(&mut command);
+        climon2_platform::handover::Handover::new(listeners, lock)
+            .pass(&mut command)
+            .unwrap();
         command
             .get_envs()
             .map(|(name, value)| (name.to_owned(), value.unwrap().to_owned()))

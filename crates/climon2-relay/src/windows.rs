@@ -7,11 +7,7 @@
 //! "Hand-offs") and exits with its status.
 use crate::{host::Ending, start, upgrade::Restart};
 use climon2_core::layout::ExecutableHome;
-use climon2_platform::{
-    handover::{self, Handover},
-    home_lock::Held,
-    link_socket::LinkListener,
-};
+use climon2_platform::{handover::Handover, home_lock::Held, link_socket::LinkListener};
 use std::{ffi::OsString, io, net::SocketAddr, path::Path, process::Command};
 
 /// Whether Windows Defender Firewall may block a listener on `address`:
@@ -57,23 +53,13 @@ pub(crate) fn restarted(
     }
     eprintln!("climon2: relay restarting into climon2 {into} for an upgrade");
     let error = match handover {
-        Ok(handover) => handover.replace(command),
+        Ok(handover) => handover.restart(command),
         Err(error) => error,
     };
     Err(io::Error::new(
         error.kind(),
         format!("cannot restart the relay into climon2 {into}: {error}"),
     ))
-}
-
-/// What `environment` hands over from a relay that restarted for an
-/// upgrade, if it was started by one.
-pub(crate) fn handed(environment: &[(OsString, OsString)]) -> Option<&OsString> {
-    let (_, value) = environment
-        .iter()
-        .rev()
-        .find(|(name, _)| name.eq_ignore_ascii_case(handover::VARIABLE))?;
-    Some(value)
 }
 
 /// The listeners and the lock at `lock` that `value` hands over to this
@@ -93,19 +79,10 @@ mod tests {
     use super::*;
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
-    /// REV-08-W (#551): a relay started by one restarting for an upgrade
-    /// finds the hand-over in its environment, whatever the case of its
-    /// name, the last one set winning; any other relay finds none.
+    /// The relay watches the installation it runs from, if it runs from
+    /// one.
     #[test]
-    fn rev_08_w_the_hand_over_is_found_by_its_name_in_any_case() {
-        let pair = |name: &str, value: &str| (OsString::from(name), OsString::from(value));
-        let environment = [
-            pair("PATH", r"C:\Windows"),
-            pair(handover::VARIABLE, "4,8"),
-            pair(&handover::VARIABLE.to_ascii_lowercase(), "12,16"),
-        ];
-        assert_eq!(handed(&environment), Some(&OsString::from("12,16")));
-        assert_eq!(handed(&environment[..1]), None);
+    fn the_installation_watched_is_the_one_it_runs_from() {
         let folder = tempfile::tempdir().unwrap();
         let installed = ExecutableHome::new(&folder.path().canonicalize().unwrap()).unwrap();
         assert!(watched(Some(&installed)).is_some());

@@ -4,13 +4,8 @@
 //! lock.
 use crate::{host::Ending, start, upgrade::Restart};
 use climon2_core::layout::ExecutableHome;
-use climon2_platform::{
-    descriptor_limit,
-    handover::{self, Handover},
-    home_lock::Held,
-    link_socket::LinkListener,
-};
-use std::{ffi::OsString, io, os::unix::process::CommandExt, path::Path, process::Command};
+use climon2_platform::{handover::Handover, home_lock::Held, link_socket::LinkListener};
+use std::{ffi::OsString, io, path::Path, process::Command};
 
 /// No firewall climon2 knows of blocks a listener on macOS or Linux by
 /// default, so the screen warns of none.
@@ -52,36 +47,17 @@ pub(crate) fn restarted(
         );
         return Ok(ending);
     }
-    // The new relay raises the user's own limit, not this one's (#1256).
-    let handed = handover
-        .map(|handover| handover.pass(&mut command))
-        .and_then(|()| descriptor_limit::restore());
     eprintln!("climon2: relay restarting into climon2 {into} for an upgrade");
-    Err(exec(command, handed, &into))
-}
-
-/// The error of a restart into `into` whose hand-over went as `handed`:
-/// its own, or that of running `command` in this process's place.
-fn exec(
-    mut command: Command,
-    handed: io::Result<()>,
-    into: &climon2_core::VersionName,
-) -> io::Error {
-    let error = handed.err().unwrap_or_else(|| command.exec());
-    io::Error::new(
+    // The new relay raises the user's own limit, not this one's (#1256):
+    // the restart puts it back first.
+    let error = match handover {
+        Ok(handover) => handover.restart(command),
+        Err(error) => error,
+    };
+    Err(io::Error::new(
         error.kind(),
         format!("cannot restart the relay into climon2 {into}: {error}"),
-    )
-}
-
-/// What `environment` hands over from a relay that restarted for an
-/// upgrade, if it was started by one.
-pub(crate) fn handed(environment: &[(OsString, OsString)]) -> Option<&OsString> {
-    let (_, value) = environment
-        .iter()
-        .rev()
-        .find(|(name, _)| name == handover::VARIABLE)?;
-    Some(value)
+    ))
 }
 
 /// The listeners and the lock at `lock` that `value` hands over to this

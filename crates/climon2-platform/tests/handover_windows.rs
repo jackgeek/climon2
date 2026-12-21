@@ -5,14 +5,15 @@
 //! old relay holds neither any longer, and it ends with the new one's
 //! status, all 32 bits of it. No handle is ever inheritable, so no other
 //! program started meanwhile gets one. A value that names anything else is
-//! refused and leaves what it named alone.
+//! refused and leaves what it named alone. The variable is found by its
+//! name in any case.
 //!
 //! Each test plays both relays as copies of this test binary, told their
 //! part by [`PART`].
 #![cfg(windows)]
 
 use climon2_platform::{
-    handover::{Handover, VARIABLE},
+    handover::{self, Handover, VARIABLE},
     home_lock::{self, Held, Taken},
     link_socket::{self, LinkListener},
 };
@@ -71,7 +72,7 @@ fn old(name: &str, folder: &Path) {
         .map(|_| link_socket::listen("127.0.0.1:0".parse().unwrap()).unwrap())
         .collect();
     fs::write(folder.join("address"), addresses(&listeners)).unwrap();
-    let error = Handover::new(listeners, lock).replace(copy(name, "new", folder));
+    let error = Handover::new(listeners, lock).restart(copy(name, "new", folder));
     panic!("the hand-over failed: {error}");
 }
 
@@ -292,4 +293,23 @@ fn a_value_that_names_something_else_is_refused_and_leaves_it_open() {
     let address = listener.local_addr().unwrap();
     let _dial = TcpStream::connect(address).unwrap();
     listener.accept().unwrap();
+}
+
+/// REV-08-W (#551): a relay started by one restarting for an upgrade finds
+/// the hand-over in its environment, whatever the case of its name, the
+/// last one set winning; any other relay finds none.
+#[test]
+fn rev_08_w_the_hand_over_is_found_by_its_name_in_any_case() {
+    use std::ffi::OsString;
+    let pair = |name: &str, value: &str| (OsString::from(name), OsString::from(value));
+    let environment = [
+        pair("PATH", r"C:\Windows"),
+        pair(VARIABLE, "4,8"),
+        pair(&VARIABLE.to_ascii_lowercase(), "12,16"),
+    ];
+    assert_eq!(
+        handover::handed(&environment),
+        Some(&OsString::from("12,16"))
+    );
+    assert_eq!(handover::handed(&environment[..1]), None);
 }

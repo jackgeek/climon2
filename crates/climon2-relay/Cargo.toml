@@ -19,6 +19,9 @@ tracing = "0.1.44"
 unicode-width = "0.2.3"
 
 [dev-dependencies]
+# The hand-over's `pass`, so a test takes a restart's hand-over back in its
+# own process.
+climon2-platform = { path = "../climon2-platform", features = ["test-hooks"] }
 # Only to read the content fixtures' events (#518).
 serde_json.workspace = true
 tempfile = "3.27.0"

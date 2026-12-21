@@ -255,27 +255,35 @@ link code uses none of them: its callers do, and pass time and randomness in.
   looking like one. On Unix it is `flock(LOCK_SH)` on a read-only open; on
   Windows an open that reads and lets others read and delete but not
   write, which the holder's writing open bars.
-- `handover::Handover` is a relay's listener and its home's lock on their
-  way to the relay that replaces it for an upgrade (#509).
-  `Handover::pass(&mut Command)` gives both up to the program the command
-  runs and names their descriptors in the command's environment as
-  `CLIMON2_RELAY_HANDOVER` (`<listener>,<lock>`). Only that program gets
-  them (#1742): each closes on exec in this process, and the command opens
-  them across exec as its last step before it becomes the program, so no
-  other program this process starts holds either. `Handover::take(value, lock path)` takes them in
-  the next program once the first is a listening TCP socket and the second
-  holds the lock on that file, and makes both close on exec again; any other
-  value is an error that leaves every descriptor it named open and
-  untouched. The port never closes and the home stays locked throughout.
-  That is Unix; Windows hands the same over without inheritance (#551,
-  #1763). `Handover::pass(&mut Command)` names this process (ID and start
-  time) and its handles in `CLIMON2_RELAY_HANDOVER`
-  (`<pid>:<start>:<listener>,<lock>`) and makes none inheritable;
-  `Handover::replace(Command)` does that, starts the program through a
-  handle list of the standard handles alone, and waits for it.
-  `Handover::take` opens the named process, checks its start time, copies
-  each handle from it, checks each copy as on Unix, and closes the named
-  process's handles. So no process ever inherits the lock or a listener.
+- `handover::Handover` is a relay's listeners and its home's lock on their
+  way to the relay that replaces it for an upgrade (#509). The seam is
+  `src/handover.rs`, which declares every item once, over
+  `handover.unix.rs` and `handover.windows.rs` (with its part
+  `handover.handles.windows.rs`); `handover.value.rs` is the neutral shape
+  of the value both platforms share. `Handover::restart(Command)` gives
+  both up to the program the command runs, names them in its environment
+  as `CLIMON2_RELAY_HANDOVER`, and hands this process's place to it; it
+  returns only the reason the program could not be started.
+  `handover::handed(environment)` finds that value in the new relay's
+  environment, the last one set winning, and `Handover::take(value, lock
+  path)` takes them there once each is a listening TCP socket or holds the
+  lock on that file; any other value is an error that leaves everything it
+  named open and untouched. The port never closes and the home stays
+  locked throughout, and only that program gets them (#1742, #1763).
+  `Handover::pass(&mut Command)`, with the `test-hooks` feature, does
+  `restart`'s first step alone, so a test takes the value back in its own
+  process.
+  On Unix the value is `<listener>,…,<lock>`: each descriptor closes on
+  exec in this process, the command opens them across exec as its last
+  step before it becomes the program, and `restart` then calls
+  `handoff::replace`; a name matches the variable exactly. On Windows the
+  value is `<pid>:<start>:<listener>,…,<lock>` and no handle is ever
+  inheritable: `restart` starts the program through a handle list of the
+  standard handles alone and waits for it, and `take` opens the named
+  process, checks its start time, copies each handle from it, checks each
+  copy as on Unix, and closes the named process's handles; a name matches
+  the variable in any case. Tests: `tests/seam_handover.rs` (the contract),
+  `tests/handover_unix.rs` and `tests/handover_windows.rs`.
 
 ## Processes and startup
 

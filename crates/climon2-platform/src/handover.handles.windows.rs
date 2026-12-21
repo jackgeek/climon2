@@ -1,4 +1,4 @@
-//! The handles of a hand-over (`handover/windows.rs`, #1763): given up by
+//! The handles of a hand-over (`handover.windows.rs`, #1763): given up by
 //! the relay that restarts, as numbers the new relay can name, and taken by
 //! the new relay as copies it makes from that relay itself. No handle is
 //! ever made inheritable, so no program either relay starts gets one.

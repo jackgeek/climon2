@@ -238,7 +238,7 @@ impl LinkListener {
 }
 
 /// A listener can be handed to the relay that takes this one's place
-/// (`handover.rs`, #509; on Windows `handover/windows.rs`, #551): it stays
+/// (`handover.rs`, #509; on Windows `handover.windows.rs`, #551): it stays
 /// bound for as long as any process keeps it open. A handed socket is named
 /// in an error by its descriptor on Unix and by its handle on Windows.
 impl LinkListener {
