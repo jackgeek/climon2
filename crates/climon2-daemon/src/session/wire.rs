@@ -539,9 +539,10 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let Some(_) = self.authorized(id, request.request_id, needs) else {
             return;
         };
-        let sent = (self.pty.send_break())
-            .map(|()| Success::BreakSent {})
-            .map_err(|_| OperationalCode::IoError);
+        let sent = match self.pty.send_break() {
+            Some(Ok(())) => Ok(Success::BreakSent {}),
+            Some(Err(_)) | None => Err(OperationalCode::IoError),
+        };
         self.answer(id, request.request_id, sent);
     }
 

@@ -36,3 +36,6 @@ pub mod runtime;
 mod syscall;
 pub mod terminal;
 pub mod waiting;
+#[cfg(windows)]
+#[path = "lib.windows.rs"]
+mod windows;

@@ -28,13 +28,19 @@
 //! output. The input thread answers its device attributes request first
 //! (#328), because the pseudoconsole takes the first answer it reads as its
 //! host's, and would otherwise take the one meant for the command.
-use crate::command::Launch;
+//!
+//! What the neutral interface adds on Windows, starting the command from the
+//! daemon's plain values and its helpers, is `pty.start.windows.rs`.
+use crate::{
+    command::Launch,
+    windows::{Attributes, check, started, wide},
+};
+use climon2_core::exit::ExitStatus;
 use std::{
     cell::RefCell,
     ffi::OsStr,
     io::{self, PipeReader, PipeWriter, Write},
     os::windows::{
-        ffi::OsStrExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
         process::CommandExt,
     },
@@ -70,12 +76,10 @@ use windows_sys::{
                 LoadLibraryExW,
             },
             Threading::{
-                CREATE_SUSPENDED, CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
-                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
-                InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread,
-                STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-                WaitForSingleObject,
+                CREATE_SUSPENDED, CreateProcessW, DETACHED_PROCESS, EXTENDED_STARTUPINFO_PRESENT,
+                GetExitCodeProcess, INFINITE, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+                TerminateProcess, WaitForSingleObject,
             },
         },
     },
@@ -90,6 +94,12 @@ const QUEUED: usize = 4;
 /// `ConptyCreatePseudoConsole` flags: none, so the pseudoconsole neither
 /// asks for the cursor position nor changes how it measures widths.
 const NO_FLAGS: u32 = 0;
+
+#[path = "pty.start.windows.rs"]
+mod start;
+pub(super) use start::{
+    Allocation, Breaker, CTRL_BREAK, Startup, allocation, break_helper, exec_helper,
+};
 
 /// A read failing because the last process left the pseudoconsole
 /// (`ERROR_BROKEN_PIPE`): the end of the command's output.
@@ -114,7 +124,7 @@ const EXPORTS: [&[u8]; 4] = [
 /// The bundled ConPTY's pseudoconsole calls. The library is loaded once and
 /// never freed.
 #[derive(Clone, Copy)]
-pub struct ConPty {
+pub(super) struct ConPty {
     create: CreateFn,
     resize: ResizeFn,
     release: ReleaseFn,
@@ -126,7 +136,7 @@ impl ConPty {
     /// to that folder and System32. `OpenConsole.exe` must be beside it:
     /// without it `conpty.dll` would fall back silently to the inbox console
     /// host, which ADR 0007 forbids.
-    pub fn load(folder: &Path) -> io::Result<Self> {
+    pub(super) fn load(folder: &Path) -> io::Result<Self> {
         let console = folder.join("OpenConsole.exe");
         if !console.is_file() {
             return Err(io::Error::new(
@@ -178,7 +188,7 @@ fn export(module: RawHandle, name: &[u8]) -> io::Result<Export> {
 }
 
 /// A pseudoconsole and the session job, ready for the command.
-pub struct Opened {
+pub(super) struct Opened {
     console: Console,
     input: PipeWriter,
     output: PipeReader,
@@ -188,7 +198,7 @@ pub struct Opened {
 /// can start its own daemon outside it, and kills whatever is left in it
 /// when its last handle closes; never `SILENT_BREAKAWAY_OK`. Then the
 /// pseudoconsole, `rows` by `cols`.
-pub fn open(conpty: ConPty, rows: u16, cols: u16) -> io::Result<Opened> {
+pub(super) fn open(conpty: ConPty, rows: u16, cols: u16) -> io::Result<Opened> {
     let job = session_job()?;
     let ((console_input, input), (output, console_output)) = pipes()?;
     let mut handle = isize::default();
@@ -249,7 +259,7 @@ impl Opened {
     /// pseudoconsole and in the session job from its first instruction, then
     /// releases the pseudoconsole. `environment` is set in this process's own
     /// environment first, which the command inherits.
-    pub fn start(
+    pub(super) fn start(
         self,
         launch: &Launch,
         cwd: &Path,
@@ -397,20 +407,8 @@ fn create(
     Ok(started(information))
 }
 
-/// The new process's handle, its first thread's and its PID.
-pub(crate) fn started(information: PROCESS_INFORMATION) -> (OwnedHandle, OwnedHandle, u32) {
-    // Both handles are new and owned by nothing else.
-    unsafe {
-        (
-            OwnedHandle::from_raw_handle(information.hProcess),
-            OwnedHandle::from_raw_handle(information.hThread),
-            information.dwProcessId,
-        )
-    }
-}
-
 /// The command running in the pseudoconsole.
-pub struct Hosted {
+pub(super) struct Hosted {
     console: Console,
     leader: OwnedHandle,
     pid: u32,
@@ -442,14 +440,14 @@ impl Hosted {
     }
 
     /// The leader: the process started with the command.
-    pub fn pid(&self) -> u32 {
+    pub(super) fn pid(&self) -> u32 {
         self.pid
     }
 
     /// Queues at most one chunk of `bytes` for the command's input; a full
     /// queue is `WouldBlock`, and input after the pseudoconsole ended is a
     /// broken pipe.
-    pub fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+    pub(super) fn write(&self, bytes: &[u8]) -> io::Result<usize> {
         let count = bytes.len().min(CHUNK);
         match self.input.try_send(bytes[..count].to_vec()) {
             Ok(()) => Ok(count),
@@ -462,16 +460,18 @@ impl Hosted {
 
     /// Output already read from the pseudoconsole; `WouldBlock` when there is
     /// none yet, and a broken pipe (see [`output_ended`]) once it ended.
-    pub fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
+    pub(super) fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
         self.output.read(bytes)
     }
 
-    /// Waits at most `timeout` for output, or its end, without taking it.
-    pub fn wait_readable(&self, timeout: Duration) {
+    /// Waits at most `timeout` for output, or its end, without taking it;
+    /// once nothing reads the output, it passes `timeout` itself.
+    pub(super) fn wait_readable(&self, timeout: Duration) -> bool {
         self.output.wait(timeout);
+        true
     }
 
-    pub fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
+    pub(super) fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
         self.console.resize(rows, cols)
     }
 
@@ -479,7 +479,7 @@ impl Hosted {
     /// leader's PID, to call [`break_console`] with it. The helper starts
     /// detached, so with no console of its own to leave, and is not waited
     /// for.
-    pub fn send_break(&self, helper: &mut Command) -> io::Result<()> {
+    pub(super) fn send_break(&self, helper: &mut Command) -> io::Result<()> {
         helper
             .arg(self.pid.to_string())
             .creation_flags(DETACHED_PROCESS)
@@ -491,19 +491,19 @@ impl Hosted {
     }
 
     /// The leader's exit status, in full, once it has exited.
-    pub fn try_wait(&self) -> io::Result<Option<u32>> {
+    pub(super) fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
         // The handle is open with SYNCHRONIZE; a zero timeout only looks.
         if unsafe { WaitForSingleObject(self.leader.as_raw_handle(), 0u32) } != WAIT_OBJECT_0 {
             return Ok(None);
         }
-        exit_code(&self.leader).map(Some)
+        exit_code(&self.leader).map(|code| Some(ExitStatus::Command(code)))
     }
 
     /// Hang-up's first step: closing the pseudoconsole. Nothing reads its
     /// output after this, so the output thread drops it from now on: a
     /// program that writes as it ends on the close, as vim does, would
     /// otherwise block until the job ends it.
-    pub fn close(&mut self) {
+    pub(super) fn close(&mut self) {
         self.output.discard();
         self.console.close();
     }
@@ -511,16 +511,16 @@ impl Hosted {
     /// Hang-up's last steps, after the grace: ends whatever is left in the
     /// session job with `STATUS_CONTROL_C_EXIT`, then the leader's status as
     /// it stands.
-    pub fn end(&mut self) -> io::Result<u32> {
+    pub(super) fn end_hangup(&mut self) -> io::Result<ExitStatus> {
         self.finish()?;
         // The handle is open with SYNCHRONIZE; the job has ended the leader.
         unsafe { WaitForSingleObject(self.leader.as_raw_handle(), INFINITE) };
-        exit_code(&self.leader)
+        exit_code(&self.leader).map(ExitStatus::Command)
     }
 
     /// After the leader exited: closes the pseudoconsole and ends whatever is
     /// left in the session job.
-    pub fn finish(&mut self) -> io::Result<()> {
+    pub(super) fn finish(&mut self) -> io::Result<()> {
         self.close();
         self.console.terminate()
     }
@@ -529,7 +529,7 @@ impl Hosted {
 /// The helper's work: attaches this process, which has no console, to
 /// `leader`'s, ignores Ctrl+Break itself, and generates it for every process
 /// on that console.
-pub fn break_console(leader: u32) -> io::Result<()> {
+pub(super) fn break_console(leader: u32) -> io::Result<()> {
     // SAFETY (each): plain console calls; the handler lives as long as the
     // process.
     check(unsafe { AttachConsole(leader) })?;
@@ -744,122 +744,6 @@ impl Pending {
     }
 }
 
-/// A process thread attribute list of a fixed number of attributes.
-pub(crate) struct Attributes {
-    buffer: Vec<u64>,
-}
-
-impl Attributes {
-    pub(crate) fn new(count: u32) -> io::Result<Self> {
-        let mut size = usize::default();
-        // Asks for the size only; this call fails by design.
-        unsafe { InitializeProcThreadAttributeList(ptr::null_mut(), count, 0u32, &mut size) };
-        let mut attributes = Self {
-            buffer: vec![u64::default(); size.div_ceil(8)],
-        };
-        // The buffer holds `size` bytes, aligned for the list.
-        check(unsafe {
-            InitializeProcThreadAttributeList(attributes.list(), count, 0u32, &mut size)
-        })?;
-        Ok(attributes)
-    }
-
-    pub(crate) fn list(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
-        self.buffer.as_mut_ptr().cast()
-    }
-
-    /// `value` must point at `size` bytes that outlive every use of the list.
-    pub(crate) fn update(
-        &mut self,
-        attribute: u32,
-        value: *const std::ffi::c_void,
-        size: usize,
-    ) -> io::Result<()> {
-        // As the caller guarantees.
-        check(unsafe {
-            UpdateProcThreadAttribute(
-                self.list(),
-                0u32,
-                attribute as usize,
-                value,
-                size,
-                ptr::null_mut(),
-                ptr::null(),
-            )
-        })
-    }
-}
-
-impl Drop for Attributes {
-    fn drop(&mut self) {
-        // The list was initialized in `new`.
-        unsafe { DeleteProcThreadAttributeList(self.list()) };
-    }
-}
-
-/// The command line for `argv`, NUL-terminated, each argument quoted as the
-/// Microsoft C runtime parses it.
-pub(crate) fn command_line(argv: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Vec<u16> {
-    let mut line = Vec::new();
-    for argument in argv {
-        if !line.is_empty() {
-            line.push(u16::from(b' '));
-        }
-        quote(argument.as_ref(), &mut line);
-    }
-    // The terminating NUL; spelled with its type so it is never mutated.
-    line.push(0u16);
-    line
-}
-
-const QUOTE: u16 = b'"' as u16;
-const BACKSLASH: u16 = b'\\' as u16;
-
-fn quote(argument: &OsStr, line: &mut Vec<u16>) {
-    let units: Vec<u16> = argument.encode_wide().collect();
-    if plain(&units) {
-        line.extend(units);
-        return;
-    }
-    line.push(QUOTE);
-    let mut backslashes = 0;
-    for unit in units {
-        backslashes = escaped(unit, backslashes, line);
-    }
-    line.extend(std::iter::repeat_n(BACKSLASH, 2 * backslashes));
-    line.push(QUOTE);
-}
-
-/// Whether `units` needs no quotes: it is not empty and holds no space, tab,
-/// newline, vertical tab or quote.
-fn plain(units: &[u16]) -> bool {
-    !units.is_empty()
-        && !units
-            .iter()
-            .any(|&unit| matches!(unit, 0x20 | 0x09 | 0x0A | 0x0B | 0x22))
-}
-
-/// Adds `unit` inside quotes after `backslashes` held back; the backslashes
-/// now held back. Backslashes before a quote double, and the quote is escaped.
-fn escaped(unit: u16, backslashes: usize, line: &mut Vec<u16>) -> usize {
-    if unit == BACKSLASH {
-        return backslashes + 1;
-    }
-    let count = if unit == QUOTE {
-        2 * backslashes + 1
-    } else {
-        backslashes
-    };
-    line.extend(std::iter::repeat_n(BACKSLASH, count));
-    line.push(unit);
-    0
-}
-
-/// `text` as a NUL-terminated UTF-16 string.
-pub(crate) fn wide(text: &OsStr) -> Vec<u16> {
-    text.encode_wide().chain(Some(0u16)).collect()
-}
-
 fn size(rows: u16, cols: u16) -> COORD {
     COORD {
         X: cols as i16,
@@ -874,13 +758,6 @@ fn hresult(result: i32) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn check(result: BOOL) -> io::Result<()> {
-    if result == FALSE {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -890,33 +767,6 @@ mod tests {
         Foundation::STILL_ACTIVE,
         System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
     };
-
-    fn line(argv: &[&str]) -> String {
-        let mut line = command_line(argv);
-        assert_eq!(line.pop(), Some(0));
-        String::from_utf16(&line).unwrap()
-    }
-
-    #[test]
-    fn arguments_are_quoted_as_the_c_runtime_parses_them() {
-        assert_eq!(line(&["cmd.exe", "/d"]), "cmd.exe /d");
-        assert_eq!(
-            line(&[r"C:\Program Files\x.exe", ""]),
-            r#""C:\Program Files\x.exe" """#
-        );
-        assert_eq!(line(&["a", r#"say "hi""#]), r#"a "say \"hi\"""#);
-        assert_eq!(
-            line(&["a", "tab\there", "nl\nx", "vt\x0bx"]),
-            "a \"tab\there\" \"nl\nx\" \"vt\x0bx\""
-        );
-        assert_eq!(line(&["a", r#"\"q"#, r#"\\"r"#]), r#"a "\\\"q" "\\\\\"r""#);
-        assert_eq!(
-            line(&["a", r"dir\ x\", r"y z\\"]),
-            r#"a "dir\ x\\" "y z\\\\""#
-        );
-        assert_eq!(line(&[r"plain\path"]), r"plain\path");
-        assert_eq!(line(&[] as &[&str]), "");
-    }
 
     /// Each read through one filter, and what it passed of each.
     fn filtered(reads: &[&[u8]]) -> Vec<Vec<u8>> {
@@ -960,9 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_call_is_the_last_error_and_a_negative_hresult_fails() {
-        assert!(check(1).is_ok());
-        assert!(check(FALSE).is_err());
+    fn a_negative_hresult_fails() {
         assert!(hresult(0).is_ok());
         assert!(hresult(1).is_ok());
         assert_eq!(
@@ -1093,7 +941,7 @@ mod tests {
     }
 
     /// The leader's exit status, once it has exited.
-    fn ended(hosted: &Hosted) -> u32 {
+    fn ended(hosted: &Hosted) -> ExitStatus {
         give_up::wait_for("the leader's end", || hosted.try_wait().unwrap())
     }
 
@@ -1103,7 +951,10 @@ mod tests {
     fn send_break_gives_the_leaders_console_ctrl_break() {
         let hosted = waiting_leader();
         hosted.send_break(&mut helper()).unwrap();
-        assert_eq!(ended(&hosted), STATUS_CONTROL_C_EXIT as u32);
+        assert_eq!(
+            ended(&hosted),
+            ExitStatus::Command(STATUS_CONTROL_C_EXIT as u32)
+        );
     }
 
     /// #326: a helper with no console of its own gives the leader's console
@@ -1120,7 +971,10 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success(), "{status:?}");
-        assert_eq!(ended(&hosted), STATUS_CONTROL_C_EXIT as u32);
+        assert_eq!(
+            ended(&hosted),
+            ExitStatus::Command(STATUS_CONTROL_C_EXIT as u32)
+        );
     }
 
     /// `WIN-11` (#322): `CreateProcessW` refuses a working directory over 260

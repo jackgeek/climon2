@@ -4,22 +4,22 @@
 //! handle reports its full exit status even while a background process keeps
 //! the console; and hang-up closes the pseudoconsole and ends the job.
 #![cfg(windows)]
-use climon2_platform::{
-    command::{self, Launch},
-    pty::{self, ConPty, Hosted},
-};
+use climon2_core::exit::ExitStatus;
+use climon2_platform::pty::{self, Clock, Hosted, Start, Startup};
+use climon2_test_term::give_up;
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{TRUE, WAIT_OBJECT_0},
+    Foundation::{STILL_ACTIVE, TRUE},
     System::{
         Console::SetConsoleCtrlHandler,
-        Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
     },
 };
 
@@ -27,63 +27,62 @@ use windows_sys::Win32::{
 /// Ctrl+C or a close event.
 const CONTROL_C_EXIT: u32 = 0xC000_013A;
 
-fn conpty() -> ConPty {
-    let folder = climon2_test_term::ConPty::pinned().unwrap().folder();
-    ConPty::load(folder).unwrap()
+/// The start waits on no clock on Windows.
+struct Unused;
+
+impl Clock for Unused {
+    fn now(&self) -> Instant {
+        unreachable!("Windows confirms no start")
+    }
+
+    fn look_again(&self, _period: Duration) {
+        unreachable!("Windows confirms no start")
+    }
 }
 
+/// `argv`, resolved as the daemon resolves a session's command, started in
+/// a pseudoconsole of the pinned ConPTY, as the daemon starts it.
 fn start(argv: &[&str]) -> Hosted {
-    start_with(argv, &[])
-}
-
-fn start_with(argv: &[&str], environment: &[(&str, &str)]) -> Hosted {
-    let cwd = std::env::temp_dir();
-    pty::open(conpty(), 24, 80)
-        .unwrap()
-        .start(&launch(argv), &cwd, environment)
-        .unwrap()
-}
-
-/// `argv` resolved as the daemon resolves a session's command.
-fn launch(argv: &[&str]) -> Launch {
+    let folder = climon2_test_term::ConPty::pinned().unwrap().folder();
     let arguments: Vec<OsString> = argv[1..].iter().map(OsString::from).collect();
-    command::launch(OsStr::new(argv[0]), &arguments, &std::env::temp_dir()).unwrap()
+    let cwd = std::env::temp_dir();
+    let start = Start {
+        command: OsStr::new(argv[0]),
+        arguments: &arguments,
+        cwd: &cwd,
+        rows: 24,
+        cols: 80,
+        helper: Command::new(folder.join("climon2-daemon.exe")),
+    };
+    let startup = Startup::bind(Path::new("unused"), "id", climon2_platform::clock::epoch());
+    Hosted::start(start, startup.unwrap(), &Unused).unwrap()
 }
 
-/// Output read until `done` holds for it or five minutes pass; the read that
-/// stopped it is returned too.
+/// Output read until `done` holds for it, or a read fails; the read that
+/// stopped it is returned too. Each look reads all there is.
 fn read_until(hosted: &Hosted, done: impl Fn(&str) -> bool) -> (String, io::Result<usize>) {
-    let deadline = Instant::now() + Duration::from_secs(300);
     let mut text = Vec::new();
-    loop {
-        hosted.wait_readable(Duration::from_millis(50));
-        let mut buffer = [0u8; 7];
-        let read = hosted.read(&mut buffer);
-        if let Ok(count) = read {
-            text.extend_from_slice(&buffer[..count]);
-        }
+    give_up::until(|gave_up| {
+        let read = loop {
+            let mut buffer = [0u8; 4096];
+            match hosted.read(&mut buffer) {
+                Ok(count) => text.extend_from_slice(&buffer[..count]),
+                other => break other,
+            }
+        };
         let shown = String::from_utf8_lossy(&text).into_owned();
         let failed = matches!(&read, Err(error) if error.kind() != io::ErrorKind::WouldBlock);
-        if done(&shown) || failed || Instant::now() > deadline {
-            return (shown, read);
-        }
-    }
+        (done(&shown) || failed || gave_up).then_some((shown, read))
+    })
 }
 
-fn exit_status(hosted: &Hosted) -> Option<u32> {
-    let deadline = Instant::now() + Duration::from_secs(300);
-    while Instant::now() < deadline {
-        if let Some(status) = hosted.try_wait().unwrap() {
-            return Some(status);
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    None
+fn exit_status(hosted: &mut Hosted) -> ExitStatus {
+    give_up::wait_for("the leader's end", || hosted.try_wait().unwrap())
 }
 
 #[test]
 fn output_ends_with_a_broken_pipe_and_the_leader_reports_its_full_status() {
-    let hosted = start(&["cmd", "/d", "/c", "echo hello& exit -1073741510"]);
+    let mut hosted = start(&["cmd", "/d", "/c", "echo hello& exit -1073741510"]);
     assert_ne!(hosted.pid(), 0);
     let (text, end) = read_until(&hosted, |_| false);
     assert!(text.contains("hello"), "{text:?}");
@@ -91,39 +90,45 @@ fn output_ends_with_a_broken_pipe_and_the_leader_reports_its_full_status() {
     assert!(pty::output_ended(&error), "{error:?}");
     // The end repeats, as Unix EIO does.
     assert!(pty::output_ended(&hosted.read(&mut [0u8; 4]).unwrap_err()));
-    assert_eq!(exit_status(&hosted), Some(CONTROL_C_EXIT));
+    assert_eq!(
+        exit_status(&mut hosted),
+        ExitStatus::Command(CONTROL_C_EXIT)
+    );
 }
 
 #[test]
 fn the_leaders_end_is_known_while_a_background_process_keeps_the_console() {
-    let hosted = start(&[
+    let mut hosted = start(&[
         "cmd",
         "/d",
         "/c",
         "start /b ping -n 6 127.0.0.1 >nul & exit 3",
     ]);
-    assert_eq!(exit_status(&hosted), Some(3));
+    assert_eq!(exit_status(&mut hosted), ExitStatus::Command(3));
     // `ping` still holds the console, so the output has not ended.
     let (_, read) = read_until(&hosted, |_| true);
     assert!(!matches!(read, Err(error) if pty::output_ended(&error)));
 }
 
+/// The command inherits this process's environment, the session's, and
+/// the session's terminal is set before it starts.
 #[test]
-fn the_session_variables_are_set_before_the_command_starts() {
-    let hosted = start_with(
-        &[
-            "cmd",
-            "/d",
-            "/c",
-            "echo [%CLIMON2_PTY_TEST_A%][%CLIMON2_PTY_TEST_B%]",
-        ],
-        &[
-            ("CLIMON2_PTY_TEST_A", "first"),
-            ("CLIMON2_PTY_TEST_B", "second"),
-        ],
+fn the_session_terminal_is_set_before_the_command_starts() {
+    let hosted = start(&[
+        "cmd",
+        "/d",
+        "/c",
+        "echo [%PATHEXT%][%CLIMON2_SESSION_TERMINAL%]",
+    ]);
+    let pathext = std::env::var("PATHEXT").unwrap();
+    let (text, _) = read_until(&hosted, |text| text.contains("]["));
+    let terminal = text
+        .split_once(&format!("[{pathext}]["))
+        .map(|(_, rest)| rest);
+    assert!(
+        terminal.is_some_and(|rest| !rest.starts_with(']') && !rest.starts_with('%')),
+        "{text:?}"
     );
-    let (text, _) = read_until(&hosted, |text| text.contains("second]"));
-    assert!(text.contains("[first][second]"), "{text:?}");
 }
 
 #[test]
@@ -135,7 +140,7 @@ fn input_and_a_resize_reach_the_command() {
     let (text, _) = read_until(&hosted, |text| text.contains("100"));
     assert!(text.contains("100"), "{text:?}");
     hosted.write(b"exit 7\r").unwrap();
-    assert_eq!(exit_status(&hosted), Some(7));
+    assert_eq!(exit_status(&mut hosted), ExitStatus::Command(7));
     hosted.finish().unwrap();
 }
 
@@ -145,31 +150,28 @@ fn input_and_a_resize_reach_the_command() {
 fn ctrl_c_interrupts_the_command_though_this_process_ignored_it() {
     // Ignoring Ctrl+C in this process reads nothing.
     assert_ne!(unsafe { SetConsoleCtrlHandler(None, TRUE) }, 0);
-    let hosted = start(&["ping", "-n", "30", "127.0.0.1"]);
+    let mut hosted = start(&["ping", "-n", "30", "127.0.0.1"]);
     let _ = read_until(&hosted, |text| text.contains("127.0.0.1:"));
     hosted.write(&[0x03]).unwrap();
-    assert_eq!(exit_status(&hosted), Some(CONTROL_C_EXIT));
+    assert_eq!(
+        exit_status(&mut hosted),
+        ExitStatus::Command(CONTROL_C_EXIT)
+    );
 }
 
 #[test]
 fn hang_up_closes_the_console_then_ends_the_job_with_the_leaders_status() {
     let mut hosted = start(&["cmd", "/d", "/k"]);
     let _ = read_until(&hosted, |text| text.contains('>'));
-    hosted.close();
+    hosted.hang_up().unwrap();
     // A closed pseudoconsole has nothing to resize, and closing it again
     // does nothing.
     hosted.resize(30, 100).unwrap();
-    hosted.close();
-    assert_eq!(hosted.end().unwrap(), CONTROL_C_EXIT);
-    assert_eq!(hosted.try_wait().unwrap(), Some(CONTROL_C_EXIT));
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let refused = loop {
-        match hosted.write(b"x") {
-            Err(error) => break error,
-            Ok(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            Ok(_) => panic!("input still accepted after hang-up"),
-        }
-    };
+    hosted.hang_up().unwrap();
+    let ended = ExitStatus::Command(CONTROL_C_EXIT);
+    assert_eq!(hosted.end_hangup().unwrap(), ended);
+    assert_eq!(hosted.try_wait().unwrap(), Some(ended));
+    let refused = give_up::wait_for("input refused after hang-up", || hosted.write(b"x").err());
     assert!(pty::output_ended(&refused), "{refused:?}");
 }
 
@@ -209,19 +211,21 @@ fn the_session_job_allows_breakaway_and_kills_what_is_left_on_close() {
     assert_eq!(reported(&text, "BREAKAWAY="), "0", "{text:?}");
     let pid: u32 = reported(&text, "CHILD=").parse().unwrap();
     // Opening by PID has no preconditions; the handle keeps the PID ours.
-    let child = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    let child = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     assert!(!child.is_null());
     let child = unsafe { OwnedHandle::from_raw_handle(child) };
-    // SAFETY-free: the handle is open with SYNCHRONIZE.
-    assert_ne!(
-        unsafe { WaitForSingleObject(child.as_raw_handle(), 0) },
-        WAIT_OBJECT_0
-    );
+    let ended = || {
+        let mut code = 0u32;
+        // The handle is open with PROCESS_QUERY_LIMITED_INFORMATION.
+        assert_ne!(
+            unsafe { GetExitCodeProcess(child.as_raw_handle(), &mut code) },
+            0
+        );
+        code != STILL_ACTIVE as u32
+    };
+    assert!(!ended());
     drop(hosted);
-    assert_eq!(
-        unsafe { WaitForSingleObject(child.as_raw_handle(), 10_000) },
-        WAIT_OBJECT_0
-    );
+    give_up::wait_for("the job to end the child", || ended().then_some(()));
 }
 
 /// Starts a child with `CREATE_BREAKAWAY_FROM_JOB` and prints the error (0 for
@@ -261,35 +265,6 @@ public static class Climon2Breakaway {
 "CHILD=" + [Climon2Breakaway]::Hidden()
 Start-Sleep 120
 "#;
-
-#[test]
-fn the_bundled_conpty_loads_only_beside_open_console() {
-    let pinned = climon2_test_term::ConPty::pinned().unwrap().folder();
-    let folder = tempfile::tempdir().unwrap();
-    fs::copy(pinned.join("conpty.dll"), folder.path().join("conpty.dll")).unwrap();
-    let missing = ConPty::load(folder.path()).err().unwrap();
-    assert_eq!(missing.kind(), io::ErrorKind::NotFound);
-    assert!(missing.to_string().contains("OpenConsole.exe"), "{missing}");
-    let console_only = tempfile::tempdir().unwrap();
-    copy(pinned, console_only.path(), "OpenConsole.exe");
-    assert!(ConPty::load(console_only.path()).is_err());
-}
-
-fn copy(from: &Path, to: &Path, name: &str) {
-    fs::copy(from.join(name), to.join(name)).unwrap();
-}
-
-#[test]
-fn a_command_that_cannot_start_fails_to_start() {
-    let missing = std::env::temp_dir().join("climon2-no-such-directory");
-    let error = pty::open(conpty(), 24, 80)
-        .unwrap()
-        .start(&launch(&["cmd", "/d", "/c", "exit"]), &missing, &[])
-        .err()
-        .unwrap();
-    // ERROR_DIRECTORY
-    assert_eq!(error.raw_os_error(), Some(267));
-}
 
 /// #325, `WIN-08`: the pseudoconsole's own start-up negotiation (the window
 /// position report request, the device attributes request, focus reporting
@@ -333,7 +308,7 @@ $read = 0
 /// as an app such as Microsoft Edit waits for it.
 #[test]
 fn the_answer_to_a_commands_device_attributes_request_reaches_it() {
-    let hosted = start(&[
+    let mut hosted = start(&[
         "powershell",
         "-NoLogo",
         "-NoProfile",
@@ -377,8 +352,7 @@ while ($true) { [Console]::Out.Write('x' * 4096) }
 
 /// After a hang-up closes the console the daemon reads no more output, so
 /// the output thread drops it: a program that writes as it ends on the close
-/// ends with its own status, not the job's at the end of the grace. And the
-/// daemon's wait still waits rather than spin.
+/// ends with its own status, not the job's at the end of the grace.
 #[test]
 fn after_a_hang_up_a_program_writing_on_the_close_ends_with_its_own_status() {
     let mut hosted = start(&[
@@ -390,26 +364,12 @@ fn after_a_hang_up_a_program_writing_on_the_close_ends_with_its_own_status() {
     ]);
     let (text, _) = read_until(&hosted, |text| text.contains("CLOSE-WRITER"));
     assert!(text.contains("CLOSE-WRITER"), "{text:?}");
-    // Unread, the output fills every queue and the program blocks writing.
-    std::thread::sleep(Duration::from_secs(1));
-    hosted.close();
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let status = loop {
-        if let Some(status) = hosted.try_wait().unwrap() {
-            break Some(status);
-        }
-        if Instant::now() > deadline {
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    assert_eq!(status, Some(9));
-    let waited = Instant::now();
-    hosted.wait_readable(Duration::from_millis(300));
-    assert!(
-        waited.elapsed() >= Duration::from_millis(250),
-        "{:?}",
-        waited.elapsed()
-    );
-    assert_eq!(hosted.end().unwrap(), 9);
+    // Unread from here on, the output fills every queue and the program
+    // blocks writing.
+    hosted.hang_up().unwrap();
+    assert_eq!(exit_status(&mut hosted), ExitStatus::Command(9));
+    // The wait then passes its time itself (unit-tested on a clock of its
+    // own: `once_the_output_is_dropped_a_wait_passes_its_whole_timeout`).
+    assert!(hosted.wait_readable(Duration::ZERO));
+    assert_eq!(hosted.end_hangup().unwrap(), ExitStatus::Command(9));
 }

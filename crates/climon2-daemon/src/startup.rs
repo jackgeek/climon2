@@ -20,14 +20,6 @@ impl Failure {
     pub fn own(message: &'static str) -> Self {
         Self { code: 125, message }
     }
-    pub fn launch(code: u32) -> Self {
-        let message = if code == 127 {
-            "command not found"
-        } else {
-            "command cannot be executed"
-        };
-        Self { code, message }
-    }
 }
 
 /// Takes the annotations `exec` hands this daemon (#600) out of its

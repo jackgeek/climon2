@@ -4,7 +4,6 @@ macos crates/climon2-install/src/platform/macos.rs
 windows crates/climon2-launcher/src/handoff/windows.rs
 windows crates/climon2-cli/src/windows.rs
 windows crates/climon2-platform/src/waiting/windows.rs
-windows crates/climon2-daemon/src/pty/windows.rs
 windows crates/climon2-platform/src/handover/windows.rs
 windows crates/climon2-install/src/windows.rs
 windows crates/climon2-install/src/user_path/windows.rs

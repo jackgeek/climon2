@@ -4,7 +4,7 @@
 //! ever made inheritable, so no program either relay starts gets one.
 
 use super::Named;
-use crate::{home_lock::Held, link_socket::LinkListener, pty::check};
+use crate::{home_lock::Held, link_socket::LinkListener, windows::check};
 use std::{
     fs::File,
     io,

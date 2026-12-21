@@ -1,19 +1,38 @@
-//! The Unix terminal pair: the per-user lock around its allocation, and its
-//! master's I/O. The lock exists for Darwin, where concurrent `posix_openpt`
-//! calls can fail, but Linux takes it too: a test holds it to keep a daemon
-//! from starting its command until the test is ready.
+//! The Unix terminal pair and the command on it: the per-user lock around
+//! the pair's allocation, starting the command through the exec helper
+//! (`pty.startup.unix.rs`), reaping it, hanging up its terminal and killing
+//! what is left of its terminal session, job groups included. The lock
+//! exists for Darwin, where concurrent `posix_openpt` calls can fail, but
+//! Linux takes it too: a test holds it to keep a daemon from starting its
+//! command until the test is ready.
+use super::{Clock, Start, StartFailure};
+use crate::{enclosing, process::unix as process};
+use climon2_core::{enclosing::TERMINAL_VARIABLE, exit::ExitStatus};
+use portable_pty::{CommandBuilder, MasterPty, PtyPair, PtySize, SlavePty, native_pty_system};
 use std::{
+    convert::Infallible,
+    ffi::OsString,
     fs::{File, OpenOptions},
-    io,
+    io::{self, Read, Write},
+    marker::PhantomData,
     os::{
         fd::{AsRawFd, BorrowedFd},
         unix::fs::OpenOptionsExt,
     },
     path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
 };
 
+#[path = "pty.startup.unix.rs"]
+mod startup;
+pub(super) use startup::{Startup, exec_helper};
+
+/// Unix terminals have no Ctrl+Break (#326).
+pub(super) const CTRL_BREAK: bool = false;
+
 /// Held only while a PTY pair is being allocated; dropping releases the lock.
-pub struct Allocation(File);
+pub(super) struct Allocation(File);
 
 impl Drop for Allocation {
     fn drop(&mut self) {
@@ -39,7 +58,7 @@ fn lock(file: &File) -> io::Result<()> {
 
 /// Takes this user's PTY allocation lock, waiting while another process
 /// holds it.
-pub fn allocation() -> io::Result<Allocation> {
+pub(super) fn allocation() -> io::Result<Allocation> {
     locked(&lock_path()?)
 }
 
@@ -56,7 +75,7 @@ fn locked(path: &Path) -> io::Result<Allocation> {
 }
 
 /// Makes a PTY master's reads and writes nonblocking, keeping its other status flags.
-pub fn set_nonblocking(master: BorrowedFd<'_>) -> io::Result<()> {
+fn set_nonblocking(master: BorrowedFd<'_>) -> io::Result<()> {
     let fd = master.as_raw_fd();
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
@@ -69,6 +88,267 @@ pub fn set_nonblocking(master: BorrowedFd<'_>) -> io::Result<()> {
 /// gone (EIO): the end of its output.
 pub(super) fn output_ended(error: &io::Error) -> bool {
     error.raw_os_error() == Some(libc::EIO)
+}
+
+/// Windows' Ctrl+Break helper; nothing starts the daemon this way on Unix.
+pub(super) fn break_helper(_arguments: &[OsString]) -> u8 {
+    125
+}
+
+/// Never made: a Unix terminal has no Ctrl+Break.
+pub(super) struct Breaker<'a>(Infallible, PhantomData<&'a ()>);
+
+impl Breaker<'_> {
+    pub(super) fn send(self, _helper: Command) -> io::Result<()> {
+        match self.0 {}
+    }
+}
+
+/// The command on its terminal pair.
+pub(super) struct Hosted {
+    master: Option<Box<dyn MasterPty + Send>>,
+    /// The command's output and input, through an owned duplicate of the master. Not
+    /// portable-pty's writer, whose drop types a newline and end-of-file key.
+    master_io: Option<File>,
+    pid: u32,
+    session: process::TerminalSession,
+    /// The leader's status once it was reaped.
+    ended: Option<ExitStatus>,
+}
+
+impl Hosted {
+    pub(super) fn start(
+        start: Start<'_>,
+        startup: Startup,
+        clock: &impl Clock,
+    ) -> Result<Self, StartFailure> {
+        let (pair, terminal) = open_pair(start.rows, start.cols)?;
+        let pid = start_command(pair.slave.as_ref(), &start, startup.path(), terminal)?;
+        drop(pair.slave);
+        let hosted = Self::from_master(pair.master, pid, terminal)?;
+        startup.confirm(clock).map(|()| hosted)
+    }
+
+    /// Once the command started: a failure from here on kills it again.
+    fn from_master(
+        master: Box<dyn MasterPty + Send>,
+        pid: u32,
+        terminal: process::Terminal,
+    ) -> Result<Self, StartFailure> {
+        let session = process::TerminalSession::new(pid, terminal)
+            .map_err(|_| StartFailure::own("cannot identify command session"))?;
+        let mut hosted = Self {
+            master: Some(master),
+            master_io: None,
+            pid,
+            session,
+            ended: None,
+        };
+        // The master stays open as long as `hosted` holds it, so the borrow is valid.
+        let master = unsafe { BorrowedFd::borrow_raw(hosted.fd()) };
+        hosted.master_io =
+            Some(File::from(master.try_clone_to_owned().map_err(|_| {
+                StartFailure::own("cannot open terminal input")
+            })?));
+        set_nonblocking(master)
+            .map_err(|_| StartFailure::own("cannot configure command terminal"))?;
+        Ok(hosted)
+    }
+
+    pub(super) fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    fn master(&self) -> &dyn MasterPty {
+        self.master.as_ref().expect("live PTY").as_ref()
+    }
+
+    fn fd(&self) -> i32 {
+        self.master().as_raw_fd().expect("PTY master descriptor")
+    }
+
+    pub(super) fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
+        let Some(master) = &self.master else {
+            return Ok(());
+        };
+        master
+            .resize(size(rows, cols))
+            .map_err(|_| io::Error::other("terminal resize failed"))
+    }
+
+    pub(super) fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let Some(master_io) = &mut self.master_io else {
+            return Ok(bytes.len());
+        };
+        master_io.write(bytes)
+    }
+
+    /// Reading through the input duplicate adds no master handle that
+    /// hanging up would have to close.
+    pub(super) fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
+        let mut master_io = self.master_io.as_ref().expect("live PTY");
+        master_io.read(bytes)
+    }
+
+    pub(super) fn wait_readable(&self, timeout: Duration) -> bool {
+        use crate::waiting::{Interest, Watch, wait};
+        if self.master.is_none() {
+            return false;
+        }
+        // The master stays open while `self` holds it, so the borrow is valid.
+        let master = unsafe { BorrowedFd::borrow_raw(self.fd()) };
+        // An interrupted or failed wait only ends this wait early; the next read reports errors.
+        let _ = wait(&mut [Watch::new(master, Interest::Read)], timeout);
+        true
+    }
+
+    pub(super) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        if self.ended.is_none() {
+            self.ended = process::try_wait(self.pid)?;
+        }
+        Ok(self.ended)
+    }
+
+    /// Closes every master handle, the input duplicate first, without writing to it.
+    fn close_master(&mut self) {
+        self.master_io.take();
+        self.master.take();
+    }
+
+    pub(super) fn hang_up(&mut self) -> io::Result<()> {
+        if self.ended.is_none() {
+            self.session.observe()?;
+        }
+        self.close_master();
+        Ok(())
+    }
+
+    pub(super) fn end_hangup(&mut self) -> io::Result<ExitStatus> {
+        if let Some(status) = self.ended {
+            return self.session.kill().map(|()| status);
+        }
+        let status = process::end_hangup(&mut self.session)?;
+        self.ended = Some(status);
+        Ok(status)
+    }
+
+    pub(super) fn finish(&mut self) -> io::Result<()> {
+        self.close_master();
+        self.session.kill()
+    }
+
+    pub(super) fn observe_jobs(&mut self) -> io::Result<()> {
+        self.session.observe()
+    }
+
+    pub(super) fn breaker(&self) -> Option<Breaker<'_>> {
+        None
+    }
+}
+
+impl Drop for Hosted {
+    fn drop(&mut self) {
+        self.close_master();
+        if self.ended.is_none() {
+            let _ = self.session.kill();
+            let _ = process::wait(self.pid);
+        }
+    }
+}
+
+/// The allocation lock is held only while the pair is opened. The slave's device is
+/// captured now, while it exists, to scope every later session kill to this terminal.
+fn open_pair(rows: u16, cols: u16) -> Result<(PtyPair, process::Terminal), StartFailure> {
+    let pair = {
+        let _allocation =
+            allocation().map_err(|_| StartFailure::own("cannot lock terminal allocation"))?;
+        native_pty_system().openpty(size(rows, cols))
+    }
+    .map_err(|_| StartFailure::own("cannot allocate command terminal"))?;
+    let device = slave_terminal(pair.master.as_ref())?;
+    Ok((pair, device))
+}
+
+fn slave_terminal(master: &dyn MasterPty) -> Result<process::Terminal, StartFailure> {
+    let path = master
+        .tty_name()
+        .ok_or_else(|| StartFailure::own("cannot identify command terminal"))?;
+    process::Terminal::from_path(&path)
+        .map_err(|_| StartFailure::own("cannot identify command terminal"))
+}
+
+fn start_command(
+    slave: &dyn SlavePty,
+    start: &Start<'_>,
+    startup_path: &Path,
+    terminal: process::Terminal,
+) -> Result<u32, StartFailure> {
+    let mut command = command_builder(start, startup_path)?;
+    let terminal = enclosing::terminal(terminal.device())
+        .map_err(|_| StartFailure::own("cannot identify command terminal"))?;
+    command.env(TERMINAL_VARIABLE, terminal.to_string());
+    spawn_child(slave, command, start.cwd)
+}
+
+/// The exec helper: the daemon's own executable with its own arguments, then
+/// the startup socket, the shell policy, the working directory, the command
+/// and its arguments. It inherits the daemon's whole environment.
+fn command_builder(start: &Start<'_>, startup_path: &Path) -> Result<CommandBuilder, StartFailure> {
+    let mut command = CommandBuilder::new(start.helper.get_program());
+    command.args(start.helper.get_args());
+    command.args([
+        super::EXEC_HELPER,
+        startup_path
+            .to_str()
+            .ok_or_else(|| StartFailure::own("invalid startup path"))?,
+        shell_policy(),
+    ]);
+    command.arg(start.cwd);
+    command.arg(start.command);
+    command.args(start.arguments);
+    command.cwd(start.cwd);
+    command.env_clear();
+    for (key, value) in std::env::vars_os() {
+        command.env(key, value);
+    }
+    Ok(command)
+}
+
+/// portable-pty always supplies SHELL, so the helper must know whether it was really set.
+fn shell_policy() -> &'static str {
+    if std::env::var_os("SHELL").is_none() {
+        return "unset-shell";
+    }
+    "keep-shell"
+}
+
+fn spawn_child(
+    slave: &dyn SlavePty,
+    command: CommandBuilder,
+    cwd: &Path,
+) -> Result<u32, StartFailure> {
+    process::validate_cwd(cwd).map_err(|_| StartFailure {
+        status: 126,
+        message: "command working directory is not accessible",
+    })?;
+    process::before_fork();
+    let child = slave
+        .spawn_command(command)
+        .map_err(|_| StartFailure::own("cannot start command terminal"))?;
+    let pid = child
+        .process_id()
+        .ok_or_else(|| StartFailure::own("command process identity unavailable"))?;
+    drop(child);
+    Ok(pid)
+}
+
+fn size(rows: u16, cols: u16) -> PtySize {
+    PtySize {
+        rows,
+        cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    }
 }
 
 #[cfg(test)]
@@ -147,5 +427,11 @@ mod tests {
         )));
         assert!(!super::output_ended(&std::io::ErrorKind::WouldBlock.into()));
         assert!(!super::output_ended(&std::io::Error::other("bad")));
+    }
+
+    /// A Unix daemon is never the Ctrl+Break helper.
+    #[test]
+    fn the_break_helper_is_an_invalid_invocation() {
+        assert_eq!(super::break_helper(&["1".into()]), 125);
     }
 }

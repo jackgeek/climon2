@@ -5,9 +5,10 @@
 //! library's batch escaping, and an argument `cmd.exe` cannot represent is
 //! refused.
 #![cfg(windows)]
+use climon2_core::exit::ExitStatus;
 use climon2_platform::{
     command::{self, Refusal},
-    pty::{self, ConPty},
+    pty::{Clock, Hosted, Start, Startup},
 };
 use climon2_test_term::give_up::wait_for;
 use std::{
@@ -15,6 +16,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, Instant},
 };
 
 /// Folders `a`, `b` and `work` in a scratch folder.
@@ -164,21 +166,42 @@ fn round_trip_script(folder: &Path) -> PathBuf {
     script
 }
 
-fn conpty() -> ConPty {
-    ConPty::load(climon2_test_term::ConPty::pinned().unwrap().folder()).unwrap()
+/// The start waits on no clock on Windows.
+struct Unused;
+
+impl Clock for Unused {
+    fn now(&self) -> Instant {
+        unreachable!("Windows confirms no start")
+    }
+
+    fn look_again(&self, _period: Duration) {
+        unreachable!("Windows confirms no start")
+    }
 }
 
-/// Runs `launch` in a pseudoconsole, as the daemon does, until it exits.
-fn run(launch: &command::Launch, cwd: &Path) -> u32 {
-    let hosted = pty::open(conpty(), 24, 80)
-        .unwrap()
-        .start(launch, cwd, &[])
-        .unwrap();
-    wait_for("the script to end", || {
+/// Runs `command` with `arguments` in `cwd` in a pseudoconsole of the pinned
+/// ConPTY, as the daemon does, until it exits.
+fn run(command: &OsStr, arguments: &[OsString], cwd: &Path) -> u32 {
+    let folder = climon2_test_term::ConPty::pinned().unwrap().folder();
+    let start = Start {
+        command,
+        arguments,
+        cwd,
+        rows: 24,
+        cols: 80,
+        helper: Command::new(folder.join("climon2-daemon.exe")),
+    };
+    let startup = Startup::bind(Path::new("unused"), "id", climon2_platform::clock::epoch());
+    let mut hosted = Hosted::start(start, startup.unwrap(), &Unused).unwrap();
+    let status = wait_for("the script to end", || {
         // The pseudoconsole's output must keep flowing for the script to end.
         let _ = hosted.read(&mut [0u8; 4096]);
         hosted.try_wait().unwrap()
-    })
+    });
+    let ExitStatus::Command(code) = status else {
+        panic!("{status:?}")
+    };
+    code
 }
 
 /// The command line the script recorded. `echo` writes in its console's code
@@ -206,8 +229,8 @@ fn a_batch_files_arguments_round_trip_with_the_standard_librarys_escaping() {
     let by_std = recorded_line(&folders);
     fs::remove_file(folders.at(r"work\echoed.json")).unwrap();
 
-    let launch = command::launch(script.as_os_str(), &arguments, &folders.at("a")).unwrap();
-    assert_eq!(run(&launch, &folders.at("a")), 0);
+    assert!(command::launch(script.as_os_str(), &arguments, &folders.at("a")).is_ok());
+    assert_eq!(run(script.as_os_str(), &arguments, &folders.at("a")), 0);
     assert_eq!(recorded_line(&folders), by_std);
     let echoed: Vec<String> =
         serde_json::from_slice(&fs::read(folders.at(r"work\echoed.json")).unwrap()).unwrap();
@@ -225,8 +248,8 @@ fn a_program_is_started_by_its_resolved_path_and_sees_its_first_argument_as_type
         "[Environment]::CommandLine | Set-Content seen.txt",
     ]
     .map(OsString::from);
-    let launch = command::launch(OsStr::new(typed), &arguments, &folders.at("work")).unwrap();
-    assert_eq!(run(&launch, &folders.at("work")), 0);
+    assert!(command::launch(OsStr::new(typed), &arguments, &folders.at("work")).is_ok());
+    assert_eq!(run(OsStr::new(typed), &arguments, &folders.at("work")), 0);
     let seen = fs::read_to_string(folders.at(r"work\seen.txt")).unwrap();
     assert!(
         seen.starts_with("PowerShell -NoLogo -NoProfile -Command \"["),

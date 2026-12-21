@@ -4,17 +4,20 @@ Real session daemon library with a thin executable on macOS, Linux and
 Windows; no client implementation or descriptor passing. The daemon owns the
 VT engine, bounded scrollback, terminal restoration and live presentation.
 
-On Windows (#317) the PTY is `src/pty/windows.rs`, a registered native file
-over `climon2-platform`'s `pty` seam: the command runs in a pseudoconsole of
-the bundled ConPTY, `conpty.dll` loaded from the daemon's own folder beside
-`OpenConsole.exe` (either missing fails startup with 125), inside a session
-job. `TERM`, `COLORTERM`, `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_TERMINAL`
-(`climon2-platform`'s `enclosing::terminal`, #681) are set in the daemon's
-environment first; on Unix the daemon adds only the last, to the command's. The command is resolved through the session's `PATH`
-and `PATHEXT` by `climon2-platform`'s `command` seam (#322): one not found is
-127, as on Unix, and one that cannot start, a refused batch argument or an
-unusable working directory, such as one over 260 characters, is 126; there
-is no exec helper or startup socket. The command's end comes from its leader's handle,
+The daemon's `src/pty.rs` is one neutral file on every platform (#1659): the
+PTY mechanism is `climon2-platform`'s `pty` seam (`pty::Hosted`), and the
+daemon keeps its policy there: the fault hooks, the pacing of job looks, the
+hang-up grace, the command's result as the wire carries it, and how a start
+failure (`pty::StartFailure`, a status and a fixed message) ends the session.
+The command inherits the daemon's environment, the session's that `exec`
+built, and the seam adds only `CLIMON2_SESSION_TERMINAL` (`climon2-platform`'s
+`enclosing::terminal`, #681). On Windows (#317) the command runs in a
+pseudoconsole of the bundled ConPTY, `conpty.dll` loaded from the daemon's
+own folder beside `OpenConsole.exe` (either missing fails startup with 125),
+inside a session job. The command is resolved through the session's `PATH`
+and `PATHEXT` (#322): one not found is 127, as on Unix, and one that cannot
+start, a refused batch argument or an unusable working directory, such as
+one over 260 characters, is 126; there is no exec helper or startup socket. The command's end comes from its leader's handle,
 its status is kept in full and logged as `command exited status=0x...`, and
 `--readiness-fd` is the inherited pipe's handle value. `tests/windows.rs`
 checks the binary's own answers; `climon2-cli`'s `tests/exec_windows.rs`
@@ -87,7 +90,9 @@ The panic hook intentionally omits panic payloads, which may contain secrets.
 ### Exact environment and launch confirmation
 
 portable-pty 0.9.0 unconditionally supplies `SHELL`, even after `env_clear`.
-The daemon spawns its own private `--exec-command` entry point on the PTY,
+The daemon spawns its own private `--exec-command` entry point on the PTY
+(the entry points and their arguments belong to `climon2-platform`'s
+`pty::helper`),
 passing the original OS strings, explicit cwd, and an exact copied environment.
 That entry point removes `SHELL` **only when originally absent** and directly
 execs the command. Empty and non-UTF8 inherited values remain unchanged.

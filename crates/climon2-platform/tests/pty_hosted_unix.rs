@@ -1,0 +1,270 @@
+//! The session's command on a Unix terminal pair (#1659): started through the
+//! exec helper, which is this test binary in the helper's role, as the
+//! daemon runs itself; its output and input, its size, its end, a hang-up
+//! and what a command that cannot start reports. Its own binary, so no other
+//! test forks while a terminal's master is still open in this process.
+#![cfg(unix)]
+
+#[path = "../../climon2-test-term/src/fixture.rs"]
+mod fixture;
+#[allow(dead_code, reason = "only `wait_for` and `until` are used here")]
+#[path = "../../climon2-test-term/src/give_up.rs"]
+mod give_up;
+
+use climon2_core::{
+    enclosing::{SessionTerminal, TERMINAL_VARIABLE},
+    exit::ExitStatus,
+};
+use climon2_platform::{
+    process,
+    pty::{self, Clock, Hosted, Start, StartFailure, Startup},
+};
+use std::{
+    ffi::{OsStr, OsString},
+    io,
+    num::NonZeroU32,
+    path::Path,
+    process::Command,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// The test that is the exec helper's role.
+const HELPER_TEST: &str = "the_exec_helper";
+
+/// The exec helper's role, when the daemon's arguments follow: it connects
+/// to the startup socket and execs the command, or exits with why it could
+/// not. Run as an ordinary test it does nothing.
+#[test]
+fn the_exec_helper() {
+    let arguments: Vec<OsString> = std::env::args_os()
+        .skip_while(|argument| argument != "--exec-command")
+        .collect();
+    if arguments.is_empty() {
+        return;
+    }
+    let status = pty::helper(&arguments).expect("the exec helper's arguments");
+    std::process::exit(i32::from(status));
+}
+
+/// A clock that stands still: the start waits for the helper however long
+/// it takes, and a hung test ends at the harness's limit.
+struct Still;
+
+impl Clock for Still {
+    fn now(&self) -> Instant {
+        climon2_platform::clock::epoch()
+    }
+
+    fn look_again(&self, _period: Duration) {
+        std::thread::yield_now();
+    }
+}
+
+/// `argv` started in `cwd` as the daemon starts its command, on a 24 by 80
+/// terminal. One start at a time: each forks.
+fn started(argv: &[&str], cwd: &Path) -> Result<Hosted, StartFailure> {
+    static STARTS: Mutex<()> = Mutex::new(());
+    let _start = STARTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = tempfile::tempdir().unwrap();
+    let arguments: Vec<OsString> = argv[1..].iter().map(OsString::from).collect();
+    let mut helper = Command::new(std::env::current_exe().unwrap());
+    helper.args(fixture::fixture_args(HELPER_TEST)).arg("--");
+    let start = Start {
+        command: OsStr::new(argv[0]),
+        arguments: &arguments,
+        cwd,
+        rows: 24,
+        cols: 80,
+        helper,
+    };
+    let deadline = Still.now() + Duration::from_secs(1);
+    let startup = Startup::bind(&folder.path().join("s.sock"), "id", deadline)?;
+    Hosted::start(start, startup, &Still)
+}
+
+fn start(argv: &[&str]) -> Hosted {
+    started(argv, Path::new("/")).unwrap()
+}
+
+/// Output read until it holds `wanted`; all of it.
+fn read_until(hosted: &Hosted, wanted: &str) -> String {
+    let mut text = Vec::new();
+    give_up::until(|gave_up| {
+        let mut buffer = [0u8; 4096];
+        while let Ok(count @ 1..) = hosted.read(&mut buffer) {
+            text.extend_from_slice(&buffer[..count]);
+        }
+        let shown = String::from_utf8_lossy(&text).into_owned();
+        assert!(!gave_up, "no {wanted:?} in {shown:?}");
+        shown.contains(wanted).then_some(shown)
+    })
+}
+
+/// The error that ended the output, once it ended.
+fn output_end(hosted: &Hosted) -> io::Error {
+    give_up::wait_for("the end of the output", || {
+        match hosted.read(&mut [0u8; 4096]) {
+            Err(error) if error.kind() != io::ErrorKind::WouldBlock => Some(error),
+            _ => None,
+        }
+    })
+}
+
+fn ended(hosted: &mut Hosted) -> ExitStatus {
+    give_up::wait_for("the command's end", || hosted.try_wait().unwrap())
+}
+
+fn signal(number: u32) -> ExitStatus {
+    ExitStatus::Signal(NonZeroU32::new(number).unwrap())
+}
+
+/// Whether a process with `pid` still runs (or awaits its reaping).
+fn running(pid: u32) -> bool {
+    process::start_time(pid).unwrap().is_some()
+}
+
+#[test]
+fn input_reaches_the_command_and_its_output_ends_with_its_exit() {
+    let mut hosted = start(&[
+        "sh",
+        "-c",
+        "printf 'ready\\n'; read line; echo \"got:$line\"; exit 7",
+    ]);
+    assert!(running(hosted.pid()));
+    read_until(&hosted, "ready");
+    assert_eq!(hosted.write(b"hi\n").unwrap(), 3);
+    read_until(&hosted, "got:hi");
+    assert_eq!(ended(&mut hosted), ExitStatus::Command(7));
+    assert!(pty::output_ended(&output_end(&hosted)));
+    assert_eq!(hosted.try_wait().unwrap(), Some(ExitStatus::Command(7)));
+    assert!(hosted.wait_readable(Duration::ZERO));
+    hosted.finish().unwrap();
+}
+
+#[test]
+fn the_terminal_has_its_size_and_takes_a_resize() {
+    let mut hosted = start(&["sh", "-c", "stty size; read line; stty size"]);
+    read_until(&hosted, "24 80");
+    hosted.resize(30, 100).unwrap();
+    hosted.write(b"\n").unwrap();
+    read_until(&hosted, "30 100");
+    assert_eq!(ended(&mut hosted), ExitStatus::Command(0));
+}
+
+/// The command learns the session's terminal: this process, standing in
+/// for the daemon, and the terminal's device.
+#[test]
+fn the_command_is_given_the_sessions_terminal() {
+    let script = format!("echo \"[${TERMINAL_VARIABLE}]\"");
+    let mut hosted = start(&["sh", "-c", &script]);
+    let text = read_until(&hosted, "]");
+    let (_, rest) = text.split_once('[').unwrap();
+    let (named, _) = rest.split_once(']').unwrap();
+    let terminal: SessionTerminal = named.parse().unwrap();
+    assert_eq!(terminal.daemon_pid, std::process::id());
+    assert_ne!(terminal.device, 0);
+    assert_eq!(ended(&mut hosted), ExitStatus::Command(0));
+}
+
+#[test]
+fn a_missing_command_is_not_found() {
+    let failure = started(&["climon2-no-such-command"], Path::new("/")).err();
+    assert_eq!(
+        failure,
+        Some(StartFailure {
+            status: 127,
+            message: "command not found",
+        })
+    );
+}
+
+#[test]
+fn a_command_that_cannot_be_executed_is_126() {
+    let folder = tempfile::tempdir().unwrap();
+    let failure = started(&[folder.path().to_str().unwrap()], Path::new("/")).err();
+    assert_eq!(
+        failure,
+        Some(StartFailure {
+            status: 126,
+            message: "command cannot be executed",
+        })
+    );
+}
+
+#[test]
+fn an_inaccessible_working_directory_is_126() {
+    let folder = tempfile::tempdir().unwrap();
+    let failure = started(&["true"], &folder.path().join("missing")).err();
+    assert_eq!(
+        failure,
+        Some(StartFailure {
+            status: 126,
+            message: "command working directory is not accessible",
+        })
+    );
+}
+
+#[test]
+fn a_startup_socket_beside_no_folder_fails_the_start() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("missing").join("s.sock");
+    let failure = Startup::bind(&socket, "id", Still.now()).err();
+    assert_eq!(
+        failure,
+        Some(StartFailure {
+            status: 125,
+            message: "cannot bind command startup socket",
+        })
+    );
+}
+
+/// Hanging up closes the terminal: its command gets SIGHUP and ends, and its
+/// status is the one the hang-up's end reports. With no terminal left there
+/// is nothing to wait on or resize, and input is dropped.
+#[test]
+fn a_hang_up_ends_the_command_with_sighup() {
+    let mut hosted = start(&["sh", "-c", "printf 'ready\\n'; exec sleep 600"]);
+    read_until(&hosted, "ready");
+    assert!(hosted.breaker().is_none());
+    hosted.observe_jobs().unwrap();
+    hosted.hang_up().unwrap();
+    assert!(!hosted.wait_readable(Duration::ZERO));
+    hosted.resize(30, 100).unwrap();
+    assert_eq!(hosted.write(b"dropped").unwrap(), 7);
+    assert_eq!(ended(&mut hosted), signal(1));
+    assert_eq!(hosted.end_hangup().unwrap(), signal(1));
+}
+
+/// A command that ignores SIGHUP outlives the hang-up's grace; its end kills
+/// it, and every member of its terminal session, and reaps it.
+#[test]
+fn the_end_of_a_hang_up_kills_what_ignores_it() {
+    let mut hosted = start(&[
+        "sh",
+        "-c",
+        "trap '' HUP; sleep 600 & printf 'ready\\n'; wait",
+    ]);
+    read_until(&hosted, "ready");
+    let pid = hosted.pid();
+    hosted.hang_up().unwrap();
+    assert_eq!(hosted.end_hangup().unwrap(), signal(9));
+    assert!(!running(pid));
+    assert_eq!(hosted.try_wait().unwrap(), Some(signal(9)));
+}
+
+/// A command still running when the terminal is dropped is killed and
+/// reaped with it.
+#[test]
+fn dropping_a_running_command_kills_and_reaps_it() {
+    let hosted = start(&["sh", "-c", "trap '' HUP; printf 'ready\\n'; exec sleep 600"]);
+    read_until(&hosted, "ready");
+    let pid = hosted.pid();
+    drop(hosted);
+    assert!(!running(pid));
+}
+
+#[test]
+fn a_unix_console_has_no_ctrl_break() {
+    const { assert!(!pty::CTRL_BREAK) };
+}
