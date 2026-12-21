@@ -264,9 +264,14 @@ fn read_records(handle: HANDLE, most: usize) -> io::Result<Vec<INPUT_RECORD>> {
 /// say whether the key reached the prompt.
 #[cfg(feature = "test-hooks")]
 pub(in crate::terminal) fn trace(records: &[INPUT_RECORD]) {
-    let Some(path) = std::env::var_os("CLIMON2_PROMPT_TRACE") else {
-        return;
-    };
+    if let Some(path) = std::env::var_os("CLIMON2_PROMPT_TRACE") {
+        append_trace(std::path::Path::new(&path), records);
+    }
+}
+
+/// Appends `records`' lines to the file at `path`, creating it if missing.
+#[cfg(feature = "test-hooks")]
+fn append_trace(path: &std::path::Path, records: &[INPUT_RECORD]) {
     let lines: String = records.iter().map(described).collect();
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -389,6 +394,19 @@ mod tests {
         assert_eq!(described(&focus), "other 16\n");
     }
 
+    #[cfg(feature = "test-hooks")]
+    #[test]
+    fn the_trace_creates_its_file_and_appends_to_it() {
+        let path =
+            std::env::temp_dir().join(format!("climon2-prompt-trace-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        append_trace(&path, &[key(u16::from(b'a'), true, 1)]);
+        append_trace(&path, &[resize()]);
+        let traced = std::fs::read_to_string(&path).expect("the trace");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(traced, "key down=1 unit=0061 vk=00 repeat=1\nsize\n");
+    }
+
     fn resize() -> INPUT_RECORD {
         INPUT_RECORD {
             EventType: WINDOW_BUFFER_SIZE_EVENT as u16,
@@ -444,6 +462,34 @@ mod tests {
     fn a_window_size_record_is_a_resize() {
         assert!(resized(&[key(u16::from(b'a'), true, 1), resize()]));
         assert!(!resized(&[key(u16::from(b'a'), true, 1)]));
+    }
+
+    #[test]
+    fn queued_output_leaves_room_signalled_until_the_queue_is_full() {
+        // No output thread takes chunks, so only `queue` sets the room.
+        let (screen, _chunks) = mpsc::sync_channel(QUEUED);
+        let room = Arc::new(Notifier::new().expect("a notifier"));
+        let mut bridged = Bridged {
+            keys: mpsc::sync_channel(QUEUED).1,
+            unread: Vec::new(),
+            typed: Arc::new(Notifier::new().expect("a notifier")),
+            screen,
+            room,
+            carry: Vec::new(),
+            stop: Arc::new(AtomicBool::new(false)),
+            reader: Some(thread::spawn(|| {})),
+            writer: Some(thread::spawn(|| {})),
+        };
+        let has_room =
+            |bridged: &Bridged| waiting::wait(&mut [bridged.watch_output()], Duration::ZERO);
+        assert_eq!(has_room(&bridged).expect("a wait"), 0);
+        for _ in 0..QUEUED {
+            assert_eq!(bridged.write(b"x").expect("a write"), 1);
+            assert_eq!(has_room(&bridged).expect("a wait"), 1);
+        }
+        let full = bridged.write(b"x").expect_err("a full queue");
+        assert_eq!(full.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(has_room(&bridged).expect("a wait"), 0);
     }
 
     #[test]
