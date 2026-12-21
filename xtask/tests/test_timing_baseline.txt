@@ -70,9 +70,6 @@ crates/climon2-daemon/src/session.rs real-time 2
 crates/climon2-daemon/src/session.rs duration-hook 1
 crates/climon2-daemon/src/session/command.rs real-time 6
 crates/climon2-daemon/src/session/delivery.rs real-time 1
-crates/climon2-daemon/tests/lifecycle.rs real-time 14
-crates/climon2-daemon/tests/lifecycle.rs real-time-helper 16
-crates/climon2-daemon/tests/revision1/ending.rs real-time 3
 crates/climon2-discovery/src/hello.rs shipped-real-clock 1
 crates/climon2-discovery/src/incremental.rs shipped-real-clock 2
 crates/climon2-discovery/src/outcome.rs shipped-real-clock 1
@@ -151,16 +148,11 @@ crates/climon2-monitor/src/supervisor.rs real-time 22
 crates/climon2-monitor/src/supervisor.rs shipped-real-clock 1
 crates/climon2-monitor/tests/commands.rs real-time 1
 crates/climon2-monitor/tests/dialog.rs real-time 3
-crates/climon2-monitor/tests/forget.rs real-time 1
-crates/climon2-monitor/tests/forget.rs real-time-helper 1
 crates/climon2-monitor/tests/holding.rs real-time 1
 crates/climon2-monitor/tests/pair.rs real-time 1
-crates/climon2-monitor/tests/presence.rs real-time 3
-crates/climon2-monitor/tests/presence.rs real-time-helper 5
 crates/climon2-monitor/tests/redial.rs real-time 5
 crates/climon2-monitor/tests/redial.rs real-time-helper 1
-crates/climon2-monitor/tests/streams.rs real-time 10
-crates/climon2-monitor/tests/streams.rs real-time-helper 7
+crates/climon2-monitor/tests/streams.rs real-time 4
 crates/climon2-platform/src/daemon.rs real-time 1
 crates/climon2-platform/src/daemon.rs duration-hook 6
 crates/climon2-platform/src/daemon.unix.rs shipped-real-clock 1
@@ -194,7 +186,6 @@ crates/climon2-platform/tests/support/silent_listener.rs real-time-helper 1
 crates/climon2-platform/tests/waiting.rs real-time 4
 crates/climon2-relay/src/discover.rs real-time 2
 crates/climon2-relay/src/links.rs real-time 7
-crates/climon2-relay/src/streams.rs real-time 1
 crates/climon2-relay/tests/records.rs real-time 2
 crates/climon2-relay/tests/records.rs real-time-helper 2
 crates/climon2-relay/tests/relay.rs real-time 3
