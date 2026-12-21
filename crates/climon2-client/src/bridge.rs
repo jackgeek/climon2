@@ -797,7 +797,7 @@ mod tests {
     use crate::attachment::Ending;
     use climon2_core::keys::{ClientSettings, ControlKey};
     use std::io;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     fn actions(actions: Vec<FilterAction>) -> Vec<String> {
         actions
@@ -877,7 +877,7 @@ mod tests {
     fn a_held_marker_start_is_released_as_keys_and_a_whole_marker_is_not_held() {
         let mut filter = InputFilter::new(ClientSettings::default()).releasing_after(Some(AFTER));
         assert!(filter.feed(b"\x1b[20", true).is_empty());
-        let later = Instant::now() + AFTER;
+        let later = filter.held_since.expect("the marker's start is held") + AFTER;
         assert_eq!(
             actions(filter.release_due(later, false)),
             Vec::<String>::new(),
@@ -889,18 +889,15 @@ mod tests {
         );
         // Inside a paste, a held end marker's start is payload in waiting.
         assert!(filter.feed(b"\x1b[20", true).is_empty());
-        assert!(filter.release_due(Instant::now() + AFTER, true).is_empty());
+        assert!(filter.release_due(later + AFTER, true).is_empty());
     }
 
     #[test]
     fn without_a_delay_a_held_escape_waits_for_the_next_byte() {
         let mut filter = InputFilter::new(ClientSettings::default());
         assert!(filter.feed(b"\x1b", true).is_empty());
-        assert!(
-            filter
-                .release_due(Instant::now() + AFTER * 100, true)
-                .is_empty()
-        );
+        let held = filter.held_since.expect("the Escape is held");
+        assert!(filter.release_due(held + AFTER * 100, true).is_empty());
         assert_eq!(actions(filter.feed(b":", true)), ["input:[27, 58]"]);
     }
 
