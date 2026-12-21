@@ -2243,6 +2243,39 @@ pub(crate) mod tests {
         served(&mut streams, &mut link, |streams, _| streams.idle());
     }
 
+    /// A pass that begins with room and runs out of it hands the first turn
+    /// of the next pass to the stream after the one that used the last of
+    /// the room. Every pass here has room, so no pass without room moves the
+    /// turn, and the time stays fixed.
+    #[test]
+    fn the_stream_after_the_one_that_used_the_last_room_goes_first_next_pass() {
+        const EVENT: usize = 1 + 8 + 16 + 4 + 3;
+        let relay = Relay::new(&["2.4.0"]);
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x65), open(2, 0x66)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 2));
+        link.sent.clear();
+        the_fake(0x65).deliver(vec![display(b"one"), display(b"two"), display(b"six")]);
+        the_fake(0x66).deliver(vec![display(b"ten"), display(b"won")]);
+        let now = climon2_platform::clock::epoch();
+
+        link.room = Some(2 * EVENT);
+        serve(&mut streams, &mut link, now);
+        assert_eq!(link.on(1), [shown(b"one"), shown(b"two")]);
+        assert_eq!(link.on(2), []);
+        serve(&mut streams, &mut link, now);
+        assert_eq!(
+            link.on(2),
+            [shown(b"ten"), shown(b"won")],
+            "stream 2's turn"
+        );
+        assert_eq!(link.on(1), [], "stream 1 used the last room before");
+        streams.close();
+        link.room = None;
+        served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
     /// LIM-11 (L4, LM11): events that wait for room on the link start the
     /// fall-behind clock as events waiting for credit do. Once they have
     /// waited three quarters of `deadlines.delivery_stall_ms`, the stream
