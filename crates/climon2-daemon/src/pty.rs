@@ -66,16 +66,10 @@ impl Pty {
     }
 
     /// Ctrl+Break for the command's console, through the daemon's own
-    /// executable as the helper; `None` where a console has none, as on
-    /// Unix, where hello never offers `break-v1` (#326).
-    pub fn send_break(&self) -> Option<io::Result<()>> {
-        let breaker = self.hosted.breaker()?;
-        let sent = std::env::current_exe()
-            .map(Command::new)
-            .and_then(|helper| breaker.send(helper));
-        Some(
-            sent.inspect_err(|error| tracing::error!(%error, "the Ctrl+Break helper cannot start")),
-        )
+    /// executable as the helper. A console without one, as on Unix, where
+    /// hello never offers `break-v1` (#326), answers that it is unsupported.
+    pub fn send_break(&self) -> io::Result<()> {
+        self.hosted.breaker().map_or_else(no_break, send_break)
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -163,6 +157,23 @@ fn own_executable() -> Result<Command, Failure> {
     std::env::current_exe()
         .map(Command::new)
         .map_err(|_| Failure::own("cannot locate daemon executable"))
+}
+
+/// Ctrl+Break through a console's breaker, with the daemon's own executable
+/// as the helper.
+fn send_break(breaker: pty::Breaker<'_>) -> io::Result<()> {
+    let sent = std::env::current_exe()
+        .map(Command::new)
+        .and_then(|helper| breaker.send(helper));
+    sent.inspect_err(|error| tracing::error!(%error, "the Ctrl+Break helper cannot start"))
+}
+
+/// The answer of a console that has no Ctrl+Break.
+fn no_break() -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the command's console has no Ctrl+Break",
+    ))
 }
 
 /// A start failure ends the session with the platform's status and message.
@@ -266,7 +277,9 @@ impl Paced {
 
 #[cfg(test)]
 mod tests {
-    use super::{CommandResult, ExitStatus, Paced, StartFailure, command_result, failure};
+    use super::{
+        CommandResult, ExitStatus, Paced, StartFailure, command_result, failure, no_break,
+    };
     use climon2_platform::clock::epoch;
     use std::{
         cell::{Cell, RefCell},
@@ -277,6 +290,12 @@ mod tests {
 
     const PERIOD: Duration = Duration::from_millis(100);
     const TICK: Duration = Duration::from_nanos(1);
+
+    #[test]
+    fn a_console_without_ctrl_break_answers_unsupported() {
+        let error = no_break().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    }
 
     /// A clock the test moves, and the times at which the action ran.
     struct Turns {

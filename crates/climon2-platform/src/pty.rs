@@ -234,12 +234,19 @@ impl Breaker<'_> {
 /// either elsewhere is an invalid invocation, 125.
 pub fn helper(arguments: &[OsString]) -> Option<u8> {
     let (name, rest) = arguments.split_first()?;
-    match name.to_str()? {
-        EXEC_HELPER => Some(os::exec_helper(rest)),
-        BREAK_HELPER => Some(os::break_helper(rest)),
-        _ => None,
-    }
+    let (_, run) = HELPERS.iter().find(|(helper, _)| name == helper)?;
+    Some(run(rest))
 }
+
+/// A helper: it runs on the arguments after its name and returns its exit
+/// status.
+type Run = fn(&[OsString]) -> u8;
+
+/// Each helper's argument and the helper it runs.
+const HELPERS: [(&str, Run); 2] = [
+    (EXEC_HELPER, os::exec_helper),
+    (BREAK_HELPER, os::break_helper),
+];
 
 /// The argument that makes the daemon the exec helper.
 const EXEC_HELPER: &str = "--exec-command";

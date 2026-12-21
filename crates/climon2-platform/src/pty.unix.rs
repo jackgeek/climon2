@@ -360,6 +360,19 @@ mod tests {
     };
 
     #[test]
+    fn a_terminal_size_has_no_pixel_size() {
+        assert_eq!(
+            super::size(24, 80),
+            super::PtySize {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            }
+        );
+    }
+
+    #[test]
     fn the_first_allocation_creates_its_lock_file() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("allocation.lock");
