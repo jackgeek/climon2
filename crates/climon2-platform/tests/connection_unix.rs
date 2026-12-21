@@ -45,13 +45,46 @@ fn issue311_only_a_missing_or_refusing_socket_says_nobody_listens() {
     let path = directory.path().join("daemon.sock");
     let missing = connection::connect(&path, Duration::from_millis(100)).unwrap_err();
     assert!(connection::nobody_listening(&missing));
-    drop(UnixListener::bind(&path).unwrap());
+    let bound = bound_without_listening(&path);
     let refused = connection::connect(&path, Duration::from_millis(100)).unwrap_err();
     assert!(connection::nobody_listening(&refused));
+    drop(bound);
     let timed_out = std::io::Error::from(ErrorKind::TimedOut);
     assert!(!connection::nobody_listening(&timed_out));
     let denied = std::io::Error::from_raw_os_error(libc::EACCES);
     assert!(!connection::nobody_listening(&denied));
+}
+
+/// A socket bound at `path` that never listens, so every connection to it is
+/// refused. A listener dropped after binding would not do: on macOS a socket
+/// is not created close-on-exec, so a child that another test of this binary
+/// starts at that moment keeps the listener open and the connection succeeds.
+fn bound_without_listening(path: &std::path::Path) -> std::os::fd::OwnedFd {
+    use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
+    // SAFETY: socket(2) takes no pointers; a negative result is checked below.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
+    // SAFETY: `fd` is a new descriptor that nothing else owns.
+    let socket = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+    // SAFETY: `sockaddr_un` is plain data for which all zeroes is valid.
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    let bytes = path.as_os_str().as_bytes();
+    assert!(bytes.len() < address.sun_path.len(), "socket path too long");
+    for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
+        *slot = *byte as libc::c_char;
+    }
+    let length = std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
+    // SAFETY: `address` is a valid `sockaddr_un` of `length` bytes.
+    let bound = unsafe {
+        libc::bind(
+            fd,
+            std::ptr::addr_of!(address).cast::<libc::sockaddr>(),
+            length,
+        )
+    };
+    assert_eq!(bound, 0, "bind: {}", std::io::Error::last_os_error());
+    socket
 }
 
 /// #312: a send to a closed peer fails with `EPIPE` and raises no `SIGPIPE`.
