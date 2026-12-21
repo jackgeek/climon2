@@ -4177,6 +4177,33 @@ mod tests {
         supervisor.stop();
     }
 
+    /// A round's wait is woken only by a raised descriptor: with no
+    /// instance it never is, and one instance whose descriptor stays raised
+    /// wakes every round.
+    #[test]
+    fn only_a_raised_descriptor_wakes_a_round() {
+        let mut supervised = supervisor(1, 20_000, fake_library());
+        let supervisor = &mut supervised.supervisor;
+        supervisor.rounds_pass(3);
+        assert_eq!(supervisor.woken(), 0, "no instance, nothing to wake it");
+        let flood = session(0x4d, 1);
+        script(
+            &flood,
+            Script {
+                floods_at_once: true,
+                ..Script::default()
+            },
+        );
+        supervisor.start_client(metadata(&flood, "2026-11-13T10:00:00.000Z"));
+        all_opened(supervisor, std::slice::from_ref(&flood));
+        let (from, woken) = (supervisor.rounds(), supervisor.woken());
+        supervisor.rounds_pass(5);
+        let rounds = supervisor.rounds() - from;
+        let woke = supervisor.woken() - woken;
+        assert!(woke + 2 >= rounds, "{woke} of {rounds} rounds woken");
+        supervisor.stop();
+    }
+
     /// #462: an instance with nothing to deliver is drained once a round,
     /// not again and again until the round's bound.
     #[test]
