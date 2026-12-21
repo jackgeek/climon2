@@ -34,7 +34,7 @@ pub fn connect(path: &Path, timeout: Duration) -> io::Result<SocketStream> {
 pub fn wait(stream: &SocketStream, interest: Interest, timeout: Duration) -> io::Result<()> {
     let millis = timeout.as_millis().saturating_add(1);
     let timeout = Duration::from_millis(u64::try_from(millis).unwrap_or(u64::MAX));
-    let mut watches = [Watch::stream(stream, interest)];
+    let mut watches = [Watch::new(stream, interest)];
     poll_outcome(crate::waiting::wait(&mut watches, timeout)?)
 }
 

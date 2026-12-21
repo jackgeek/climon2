@@ -146,6 +146,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "seam_notifier",
         "--test",
+        "seam_waiting",
+        "--test",
         "native_path_windows",
         "--test",
         "seam_native_path",
@@ -3716,10 +3718,6 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-launcher/src/handoff/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/waiting/windows.rs",
                 cfg!(windows),
             ),
             ("crates/climon2-daemon/src/pty/windows.rs", cfg!(windows)),

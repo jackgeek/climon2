@@ -47,6 +47,9 @@ pub const CLOCKS: [(&str, &str); 19] = [
     // The Windows pseudoconsole's `System`, the pause a wait for output
     // passes once nothing reads it, which its unit tests replace (#1658).
     ("crates/climon2-platform/src/pty.windows.rs", "System"),
+    // The Windows wait's `System`, which reads the clock seam and sleeps
+    // a wait with nothing to watch, and which its unit tests replace (#1647).
+    ("crates/climon2-platform/src/waiting.windows.rs", "System"),
     // The relay's `LinkClock`: the time its links run on, which unit tests
     // move or stand still, and where its loops rest between looks (#1701).
     ("crates/climon2-relay/src/wire.rs", "LinkClock"),

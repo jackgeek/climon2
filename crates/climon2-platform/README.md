@@ -551,13 +551,16 @@ link code uses none of them: its callers do, and pass time and randomness in.
 
 - `waiting::wait(&mut [Watch], Duration) -> io::Result<usize>` is the one wait
   every tick loop and deadline uses (#310). It waits until a watched handle is
-  ready or the timeout passes, and returns how many are ready. The timeout is
-  rounded up to whole milliseconds, so a deadline's last fraction is waited
-  rather than spun, and saturates at `i32::MAX` milliseconds. Every failure,
-  EINTR included, is returned; each caller decides whether a signal ends its
-  wait.
-- `Watch::new(BorrowedFd, Interest)` watches one handle for `Read`, `Write` or
-  `ReadWrite`. `Watch::idle()` keeps a slot's place and is never ready. After
+  ready or the timeout passes, and returns how many are ready. On Unix
+  (`src/waiting.unix.rs`, one `poll`) the timeout is rounded up to whole
+  milliseconds, so a deadline's last fraction is waited rather than spun, and
+  saturates at `i32::MAX` milliseconds. Every failure, EINTR included, is
+  returned; each caller decides whether a signal ends its wait.
+- `Watch::new(impl Into<Watched>, Interest)` watches one handle for `Read`,
+  `Write` or `ReadWrite`. `Watched` is neutral: every platform converts a
+  `&SocketStream`, and platform files convert their own handles through `From`
+  (a `BorrowedFd` on Unix; a `BorrowedSocket` or a waitable `BorrowedHandle`
+  on Windows). `Watch::idle()` keeps a slot's place and is never ready. After
   a wait, `ready()` reports anything (what was wanted, a hang-up or an error)
   and `readable()` reports readable data only.
 - `connection::wait` and the daemon readiness pipe wait through it;
@@ -659,13 +662,15 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   missing path and a reparse point tagged `IO_REPARSE_TAG_AF_UNIX` (std
   reports a socket as a regular file), and refuses anything else, links and
   junctions included.
-- `src/waiting/windows.rs`: `Watch` and `wait`. `Watch::new(BorrowedSocket,
-  Interest)` and, on every platform, `Watch::stream(&SocketStream, Interest)`
-  watch sockets with `WSAPoll`; `Watch::event(BorrowedHandle)` watches a
-  manual-reset event with `WaitForMultipleObjects` (#321); one wait watches
-  sockets or events, never both. `Watch::idle()` keeps a slot that is never
-  ready, as on Unix. A Windows wait can return up to a clock tick early with
-  nothing ready, so `wait` waits again until the timeout has passed. One
+- `src/waiting.windows.rs`: `Watch` and `wait`. A socket (a `&SocketStream`
+  or a `BorrowedSocket`) is watched with `WSAPoll`; a waitable
+  `BorrowedHandle`, such as a manual-reset event, with
+  `WaitForMultipleObjects` (#321), ready while signalled whatever the
+  interest; the notifier's event is watched through `Notifier::watch`. One
+  wait watches sockets or handles, never both. `Watch::idle()` keeps a slot
+  that is never ready, as on Unix. A Windows wait can return up to a clock
+  tick early with nothing ready, so `wait` waits again until the timeout has
+  passed, reading the time from a clock its unit tests move. One
   `WaitForMultipleObjects` takes at most 64 events, so a wait on more watches
   the first 64, and any event already signalled, beyond them too, ends it at
   once (#327, the monitor's instances).
@@ -1205,8 +1210,11 @@ adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_b
 `a_hang_up_opening_a_prompt_answers_gone`
 (#139).
 
-`tests/waiting.rs` (#310): `issue310_one_wait_reports_each_ready_handle_until_the_timeout`,
+`tests/seam_waiting.rs` is the waiting contract suite on every platform (#310):
+`issue310_one_wait_reports_each_ready_handle_until_the_timeout`,
 `issue310_a_hung_up_peer_is_ready`, `issue310_idle_slots_wait_out_the_timeout`.
+The Windows wait's own unit tests, inline in `src/waiting.windows.rs`, move a
+clock of their own.
 
 `tests/notifier_unix.rs` (#312): `issue312_a_notifier_is_readable_from_a_raise_until_cleared`,
 `issue312_a_waker_never_blocks`, `issue312_a_send_to_a_closed_peer_fails_with_epipe`,
