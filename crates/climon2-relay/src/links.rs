@@ -589,7 +589,13 @@ fn connection(
             outbox: &mut paced,
             counters: &mut held.counters,
         };
-        let sent = stream_sessions(heard, &mut counted, &mut streams, advertising.as_ref());
+        let sent = stream_sessions(
+            heard,
+            &mut counted,
+            &mut streams,
+            advertising.as_ref(),
+            relay.clock.instant(),
+        );
         running.still(streams.running());
         doing.turn("asking the relay's consent");
         held.sessions(&relay.authority, serving(advertising.as_ref(), &streams));
@@ -613,7 +619,7 @@ fn connection(
     streams.close();
     while !streams.idle() {
         running.still(streams.running());
-        streams.serve(&mut Over, instant());
+        streams.serve(&mut Over, relay.clock.instant());
         relay.clock.rest(TICK);
     }
 }
@@ -730,15 +736,16 @@ impl Outbox for Over {
     }
 }
 
-/// Between two steps of a connection: what the hub monitor sent on session
-/// streams, its `records` and the streams it broke a rule of, is acted on,
-/// against the sessions advertised to it, and each stream is served
-/// through `outbox`. Whether that gave the link something to send.
+/// Between two steps of a connection, at `now`: what the hub monitor sent
+/// on session streams, its `records` and the streams it broke a rule of, is
+/// acted on, against the sessions advertised to it, and each stream is
+/// served through `outbox`. Whether that gave the link something to send.
 fn stream_sessions(
     (records, broken): (Vec<HubRecord>, Vec<u32>),
     outbox: &mut dyn Outbox,
     streams: &mut Streams<'_>,
     advertising: Option<&Advertising>,
+    now: Instant,
 ) -> bool {
     let advertised = |id: &SessionId| {
         let advertising = advertising?;
@@ -746,7 +753,7 @@ fn stream_sessions(
     };
     streams.hear(records, advertised, outbox);
     streams.broken(broken);
-    streams.serve(outbox, instant())
+    streams.serve(outbox, now)
 }
 
 /// What one connection has made known so far: to the store, that its hub
@@ -993,11 +1000,6 @@ fn advertise(
         advertiser: Advertiser::holding(sessions.own.clone(), crate::advertise::most()),
     });
     advertising.tell(end)
-}
-
-/// Now, as the streams pace what they send: the clock seam's reading.
-fn instant() -> Instant {
-    clock::epoch() + clock::monotonic()
 }
 
 /// The time now on the clock the relay's long timers run on (R8, R12):

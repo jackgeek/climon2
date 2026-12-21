@@ -13,7 +13,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The longest one wait for bytes lasts, so that what discovery found and
@@ -71,6 +71,12 @@ impl LinkClock {
         let system = *self.still.get().unwrap_or(&system)
             + Duration::from_millis(self.on.load(Ordering::Relaxed));
         Time::since_start(system)
+    }
+
+    /// Now, as a link's streams pace what they send: the system's clock,
+    /// which no test moves.
+    pub(crate) fn instant(&self) -> Instant {
+        Instant::now()
     }
 
     /// Rests `period` before a loop looks again at what it waits on: a
