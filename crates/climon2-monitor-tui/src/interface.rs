@@ -911,6 +911,45 @@ mod tests {
         assert!(!path.exists(), "{}", path.display());
     }
 
+    /// The interface's clock in a test: it stands still at what the test
+    /// sets.
+    struct Still(std::sync::Mutex<std::time::Instant>);
+
+    impl climon2_monitor::Clock for Still {
+        fn now(&self) -> std::time::Instant {
+            *self.0.lock().unwrap()
+        }
+
+        fn wall(&self) -> std::time::SystemTime {
+            std::time::UNIX_EPOCH
+        }
+    }
+
+    /// LIM-06 (Monitor supplement, render cadence; #285): a read paints its
+    /// frame at once, at the interface's clock, though the cadence has not
+    /// made one due; with no read, a frame not yet due is not painted.
+    #[test]
+    fn a_read_paints_at_once_and_otherwise_a_frame_waits_until_due() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        let start = climon2_platform::clock::epoch();
+        let clock = std::sync::Arc::new(Still(std::sync::Mutex::new(start)));
+        interface.clock = clock.clone();
+        interface.show().unwrap();
+        // At 30 frames a second, the next is due 33,333,333 ns on.
+        let interval = std::time::Duration::from_nanos(33_333_333);
+        let half = interval / 2;
+        *clock.0.lock().unwrap() = start + half;
+        interface.frame(false).unwrap();
+        assert!(interface.frames.due(start + interval), "nothing painted");
+        interface.frame(true).unwrap();
+        assert!(!interface.frames.due(start + interval), "painted at once");
+        assert!(interface.frames.due(start + half + interval));
+    }
+
     /// FOC and CHR-09 (#848, Monitor supplement): the host's focus and
     /// colour reports change the device and go no further; anything else
     /// is given back.
