@@ -31,7 +31,10 @@
 //! start. And the new relay trusts its environment for the value, as it
 //! does for everything else it reads there.
 
-#[path = "../handover.handles.windows.rs"]
+// Beside this file, not above it: a `#[path]` that climbs with `..` puts
+// the unresolved path in the coverage report, where the gates find no test
+// reaching the file.
+#[path = "handles.windows.rs"]
 mod handles;
 
 use crate::{
@@ -182,17 +185,22 @@ fn named(value: &OsStr) -> io::Result<Named> {
 /// two numbers that are not zero, none twice, a comma between each two, the
 /// lock's last.
 fn parsed(value: &OsStr) -> Option<Named> {
-    let mut fields = value.to_str()?.splitn(3, ':');
-    let relay = fields.next()?.parse().ok()?;
-    let started = fields.next()?.parse().ok()?;
+    let [relay, started, handles] = fields(value)?;
     let (listeners, lock) =
-        crate::handover_value::listeners_and_lock(OsStr::new(fields.next()?), handle_number)?;
+        crate::handover_value::listeners_and_lock(OsStr::new(handles), handle_number)?;
     Some(Named {
-        relay,
-        started,
+        relay: relay.parse().ok()?,
+        started: started.parse().ok()?,
         listeners,
         lock,
     })
+}
+
+/// The three fields of `value`, a colon between each two. The last holds
+/// whatever follows the second colon, further colons included.
+fn fields(value: &OsStr) -> Option<[&str; 3]> {
+    let fields: Vec<&str> = value.to_str()?.splitn(3, ':').collect();
+    fields.try_into().ok()
 }
 
 /// A handle's number: not zero.
@@ -362,6 +370,18 @@ mod tests {
         ] {
             assert_eq!(named(refused), None, "{refused:?}");
         }
+    }
+
+    /// A value has three fields; a colon past the second stays in the last,
+    /// where no handle's number has one.
+    #[test]
+    fn a_value_has_three_fields_with_a_colon_between_each_two() {
+        let fields = |text: &'static str| fields(OsStr::new(text));
+        assert_eq!(fields("7:9:4,8"), Some(["7", "9", "4,8"]));
+        assert_eq!(fields("::"), Some(["", "", ""]));
+        assert_eq!(fields("7:9:4,8:1"), Some(["7", "9", "4,8:1"]));
+        assert_eq!(fields("7:9"), None);
+        assert_eq!(fields(""), None);
     }
 
     #[test]

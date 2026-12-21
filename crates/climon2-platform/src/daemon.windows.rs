@@ -18,7 +18,8 @@ use std::{
     path::Path,
     process::Command,
     ptr,
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{FALSE, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, TRUE},
@@ -218,24 +219,8 @@ impl PendingDaemon {
     /// The reply, read on a thread of its own, which ends with the pipe
     /// when the daemon is ended at the deadline.
     pub(super) fn readiness(&mut self, deadline: &mut Deadline<'_>) -> io::Result<Readiness> {
-        let mut reader = self.reader.take().expect("an unread readiness pipe");
-        let (reply, replied) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = reply.send(super::decode(&mut |bytes| reader.read_exact(bytes)));
-        });
-        let mut result = None;
-        deadline.wait(&mut |timeout| match replied.recv_timeout(timeout) {
-            Ok(readiness) => {
-                result = Some(readiness);
-                Ok(true)
-            }
-            Err(RecvTimeoutError::Timeout) => Ok(false),
-            Err(RecvTimeoutError::Disconnected) => Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "daemon readiness timed out",
-            )),
-        })?;
-        result.expect("a reply once the wait ends")
+        let reader = self.reader.take().expect("an unread readiness pipe");
+        read_readiness(reader, deadline)
     }
 
     /// A ready daemon runs on: dropping its handle does not end it.
@@ -247,6 +232,38 @@ impl PendingDaemon {
         if let Some(process) = self.process.take() {
             end(&process);
         }
+    }
+}
+
+/// The reply read from `reader` by `deadline`, on a thread of its own: a
+/// read of a pipe cannot be given a time to stop at. The thread ends when
+/// the reply is read or the pipe's writers are gone.
+fn read_readiness(mut reader: File, deadline: &mut Deadline<'_>) -> io::Result<Readiness> {
+    let (reply, replied) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = reply.send(super::decode(&mut |bytes| reader.read_exact(bytes)));
+    });
+    let mut result = None;
+    deadline.wait(&mut |timeout| {
+        result = looked(&replied, timeout)?;
+        Ok(result.is_some())
+    })?;
+    result.expect("a reply once the wait ends")
+}
+
+/// One look for the reply on `replied`, waiting up to `timeout`: what was
+/// read, or nothing yet. A reader that ended without a reply is a timeout.
+fn looked(
+    replied: &Receiver<io::Result<Readiness>>,
+    timeout: Duration,
+) -> io::Result<Option<io::Result<Readiness>>> {
+    match replied.recv_timeout(timeout) {
+        Ok(readiness) => Ok(Some(readiness)),
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+        Err(RecvTimeoutError::Disconnected) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "daemon readiness timed out",
+        )),
     }
 }
 
@@ -274,5 +291,104 @@ pub(super) fn stop(pid: u32) {
 impl Drop for PendingDaemon {
     fn drop(&mut self) {
         self.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// The longest a test's wait for a reply that is on its way may take
+    /// before the test is given up as hung.
+    const GIVE_UP: Duration = Duration::from_secs(300);
+
+    /// A pace whose clock stands still at `now`, and whose wait is one look
+    /// that waits as long as it is asked.
+    struct Still {
+        now: Duration,
+    }
+
+    impl super::super::Pace for Still {
+        fn now(&mut self) -> Duration {
+            self.now
+        }
+
+        fn wait(
+            &mut self,
+            timeout: Duration,
+            look: &mut dyn FnMut(Duration) -> io::Result<bool>,
+        ) -> io::Result<bool> {
+            look(timeout)
+        }
+    }
+
+    /// The reply read from `reader` by the deadline `at`, the time being
+    /// `now`.
+    fn read_by(reader: File, at: Duration, now: Duration) -> io::Result<Readiness> {
+        let mut pace = Still { now };
+        let mut deadline = Deadline {
+            at,
+            pace: &mut pace,
+        };
+        read_readiness(reader, &mut deadline)
+    }
+
+    /// A reply written to the pipe is read as the daemon sent it, a
+    /// reported failure with its code and message.
+    #[test]
+    fn a_reply_in_the_pipe_is_read() {
+        let (reader, mut writer) = pipe().unwrap();
+        writer.write_all(b"R").unwrap();
+        let read = read_by(reader, GIVE_UP, Duration::ZERO);
+        assert_eq!(read.unwrap(), Readiness::Ready);
+
+        let (reader, mut writer) = pipe().unwrap();
+        writer.write_all(b"F\0\0\0\x7e\0\0\0\x02no").unwrap();
+        let read = read_by(reader, GIVE_UP, Duration::ZERO);
+        let failed = Readiness::Failed {
+            code: 126,
+            message: "no".into(),
+        };
+        assert_eq!(read.unwrap(), failed);
+    }
+
+    /// A reply cut short by its writer's end is the read's failure, not a
+    /// timeout.
+    #[test]
+    fn a_reply_cut_short_is_a_failure() {
+        let (reader, mut writer) = pipe().unwrap();
+        writer.write_all(b"F\0").unwrap();
+        drop(writer);
+        let error = read_by(reader, GIVE_UP, Duration::ZERO).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    /// With nothing to read, a passed deadline is a timeout at once: the
+    /// writer stays open, so a read that waited for it would never end.
+    #[test]
+    fn no_reply_past_the_deadline_times_out_at_once() {
+        let (reader, _writer) = pipe().unwrap();
+        let error = read_by(reader, Duration::ZERO, GIVE_UP).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(error.to_string(), "daemon readiness timed out");
+    }
+
+    /// One look takes a reply that has come, tells of none yet while the
+    /// reader still reads, and times out when the reader ended with none.
+    #[test]
+    fn a_look_takes_a_reply_tells_of_none_yet_or_times_out() {
+        let (reply, replied) = mpsc::channel();
+        assert!(looked(&replied, Duration::ZERO).unwrap().is_none());
+        reply.send(Ok(Readiness::Ready)).unwrap();
+        let taken = looked(&replied, Duration::ZERO).unwrap();
+        assert_eq!(taken.unwrap().unwrap(), Readiness::Ready);
+        reply.send(Err(io::Error::other("unread"))).unwrap();
+        let taken = looked(&replied, Duration::ZERO).unwrap();
+        assert_eq!(taken.unwrap().unwrap_err().to_string(), "unread");
+        drop(reply);
+        let error = looked(&replied, Duration::ZERO).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(error.to_string(), "daemon readiness timed out");
     }
 }

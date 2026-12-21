@@ -42,21 +42,30 @@ pub(super) fn given(listeners: Vec<LinkListener>, lock: Held) -> Vec<usize> {
 /// closed. Any refusal leaves them open and untouched.
 pub(super) fn taken(named: &Named, lock: &Path) -> io::Result<(Vec<TcpListener>, File)> {
     let relay = relay(named)?;
+    let copies = copies(&relay, named, lock)?;
+    named
+        .listeners
+        .iter()
+        .chain([&named.lock])
+        .try_for_each(|handle| closed(&relay, *handle))?;
+    Ok(copies)
+}
+
+/// This process's own copies of what `named` names in `relay`: its
+/// listening sockets and its handle on the lock file at `lock`, each once
+/// it has proved to be what it is named as. `relay`'s own handles stay
+/// open.
+fn copies(relay: &OwnedHandle, named: &Named, lock: &Path) -> io::Result<(Vec<TcpListener>, File)> {
     // A handed socket is checked through Winsock, which nothing in a new
     // process has started yet.
     started_winsock()?;
     let sockets = named
         .listeners
         .iter()
-        .map(|listener| copied(&relay, *listener).and_then(socket))
+        .map(|listener| copied(relay, *listener).and_then(socket))
         .collect::<io::Result<_>>()?;
-    let file = File::from(copied(&relay, named.lock)?);
+    let file = File::from(copied(relay, named.lock)?);
     Held::check_handed(&file, lock)?;
-    named
-        .listeners
-        .iter()
-        .chain([&named.lock])
-        .try_for_each(|handle| closed(&relay, *handle))?;
     Ok((sockets, file))
 }
 
@@ -89,13 +98,15 @@ fn relay(named: &Named) -> io::Result<OwnedHandle> {
 fn copied(relay: &OwnedHandle, handle: usize) -> io::Result<OwnedHandle> {
     let mut copy: HANDLE = ptr::null_mut();
     // `relay` is open for copying handles; the call writes one handle.
+    // The access asked for is spelled `0u32`: a copy with the same access
+    // ignores it, so any other value would be an equivalent mutant.
     check(unsafe {
         DuplicateHandle(
             relay.as_raw_handle(),
             handle as RawHandle,
             GetCurrentProcess(),
             &mut copy,
-            0,
+            0u32,
             FALSE,
             DUPLICATE_SAME_ACCESS,
         )
@@ -106,14 +117,16 @@ fn copied(relay: &OwnedHandle, handle: usize) -> io::Result<OwnedHandle> {
 
 /// Closes `handle`, a handle of `relay`'s, in `relay`.
 fn closed(relay: &OwnedHandle, handle: usize) -> io::Result<()> {
-    // With no target process the call only closes the source handle.
+    // With no target process the call only closes the source handle. The
+    // access asked for is spelled `0u32`: with no copy made it is ignored,
+    // so any other value would be an equivalent mutant.
     check(unsafe {
         DuplicateHandle(
             relay.as_raw_handle(),
             handle as RawHandle,
             ptr::null_mut(),
             ptr::null_mut(),
-            0,
+            0u32,
             FALSE,
             DUPLICATE_CLOSE_SOURCE,
         )
