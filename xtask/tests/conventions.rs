@@ -170,7 +170,13 @@ fn declared(
 /// inline `mod tests` declares it. So does a crate's give-up code, shared
 /// by its unit and integration tests: the timing check lets only a file
 /// named `give_up.rs` read the real clock, so it cannot be written inline.
+/// So does a shared test helper that several crates' tests load by
+/// `#[path]`, since one copy keeps their owner-only checks the same.
 const FIXTURE_REPLAYS: &[(&str, &str)] = &[
+    (
+        "crates/climon2-platform/tests/support/key_files.rs",
+        "#1656: owner-only key files, shared by the relay's unit tests and the platform, monitor and TUI suites",
+    ),
     (
         "crates/climon2-monitor/tests/common/give_up.rs",
         "#1685: the monitor's give-up code, which its unit tests' waits share",
