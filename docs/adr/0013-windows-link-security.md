@@ -134,11 +134,46 @@ below, and the rejected forms are under Considered options.
    and checked as a key file is. Windows closes the handle when the process
    ends, however it ends, so no stale lock survives a crash. Every climon2
    process takes a home lock this same way. No child inherits the lock's
-   handle, with one exception: the relay's upgrade restart hands its lock
-   and its open listening socket to the new version's relay, through a
-   handle list that names only those. The old relay then closes its copies,
-   so the port never closes and no second relay can start in the home during
-   the restart.
+   handle. The relay's upgrade restart hands its lock and its open listening
+   sockets to the new version's relay, so the port never closes and no second
+   relay can start in the home during the restart.
+
+   Amended 2026-12-21
+   ([#1763](https://github.com/jackgeek/climon2/issues/1763)): the hand-over
+   no longer uses inheritance. It first went through a handle list that named
+   only the lock and the sockets. A handle list takes only handles that can
+   be inherited, so for a moment any other program the old relay started
+   with inheritance on would have got them too. Now the old relay names
+   itself, by process ID and start time, and its handles in the new relay's
+   environment. The new relay opens that process, checks its start time,
+   copies each handle from it with `DuplicateHandle`, checks each copy, and
+   closes the old relay's handles with `DUPLICATE_CLOSE_SOURCE`. No handle to
+   the lock or a socket can be inherited in any process, so the promise no
+   longer rests on what else the relay's process starts. The launcher and
+   the CLI between the two relays pass the environment on as they always
+   did, so the launcher contract is unchanged.
+
+   Considered and not chosen:
+
+   - The old relay copying the handles into the launcher it starts. The
+     handles would then be inheritable in the launcher and the CLI, which
+     pass them on, and the launcher would take on a part in the hand-over
+     that an old installed launcher does not have.
+   - `WSADuplicateSocketW` for the sockets. It must be called in the old
+     relay with the new relay's process ID, which the old relay does not
+     know: the launcher and the CLI are in between. `DuplicateHandle` works
+     for a socket that is a kernel handle, as the sockets of Windows' own
+     TCP provider are. Inheritance needed the same, so nothing is lost. A
+     copy that Winsock does not recognise fails the listening-socket check
+     and the hand-over is refused.
+
+   Accepted with it: the old relay must still be running when the new one
+   takes over, or the new relay refuses the hand-over and does not start.
+   The start time is checked so that a reused process ID is never mistaken
+   for the old relay. Opening the old relay needs the access every program
+   of the same user has, and a same-user program is outside what this ADR
+   protects against. The new relay trusts its environment for the names, as
+   it does for everything else it reads there.
 
    Sharing is checked only when a file is opened, so the lock excludes
    processes that open the file after it is taken. A program that opened the

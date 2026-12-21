@@ -223,7 +223,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
   holds the lock on that file, and makes both close on exec again; any other
   value is an error that leaves every descriptor it named open and
   untouched. The port never closes and the home stays locked throughout.
-  Unix only; Windows hands the same two over in #551.
+  That is Unix; Windows hands the same over without inheritance (#551,
+  #1763). `Handover::pass(&mut Command)` names this process (ID and start
+  time) and its handles in `CLIMON2_RELAY_HANDOVER`
+  (`<pid>:<start>:<listener>,<lock>`) and makes none inheritable;
+  `Handover::replace(Command)` does that, starts the program through a
+  handle list of the standard handles alone, and waits for it.
+  `Handover::take` opens the named process, checks its start time, copies
+  each handle from it, checks each copy as on Unix, and closes the named
+  process's handles. So no process ever inherits the lock or a listener.
 
 ## Processes and startup
 

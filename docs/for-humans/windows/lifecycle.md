@@ -222,11 +222,34 @@ The daemon start above is the fourth, and its parent does not wait.
 
 The relay's upgrade restart ([#551](https://github.com/jackgeek/climon2/issues/551);
 [ADR 0013](../../adr/0013-windows-link-security.md), decision 5) hands the new
-relay its open listening socket and its home's lock through a handle list that
-names only those two and the console's standard handles, and names them in
-`CLIMON2_RELAY_HANDOVER`. The old relay closes its own copies, so the port
-never closes and no second `c2 relay` can start in the home, then waits as
-every parent below does, reading no input and drawing nothing. Each upgrade
+relay its open listening sockets and its home's lock, so the port never closes
+and no second `c2 relay` can start in the home. Only the new relay gets them
+([#1763](https://github.com/jackgeek/climon2/issues/1763)). On every platform
+the promise is the same: no other program the old relay starts holds the lock
+or a listener. On Windows no process inherits them at all:
+
+- The old relay names itself (its process ID and start time) and its handles
+  in `CLIMON2_RELAY_HANDOVER`. It starts the launcher through a handle list
+  that names only the console's standard handles. Its handles to the sockets
+  and the lock can never be inherited, so neither the launcher, the CLI, nor
+  any other program it starts gets one.
+- The new relay opens the process the variable names and checks that it
+  started when the variable says. It copies each handle from it, and its
+  copies cannot be inherited either. It checks that each copy is a listening
+  TCP socket, or is open on its home's lock file while the lock is held, and
+  then closes the old relay's handles.
+
+The old relay then holds nothing. It waits as every parent below does, reading
+no input and drawing nothing. The limits:
+
+- The old relay must still be running when the new one takes over. If it has
+  ended, the new relay refuses the hand-over and does not start; nothing falls
+  back.
+- A program running as the same user can open the old relay as the new relay
+  does. Such a program is outside what
+  [ADR 0013](../../adr/0013-windows-link-security.md) protects against.
+
+Each upgrade
 adds one more waiting relay; the owner accepted that chain on 2026-11-28.
 A relay that gave up on a library load or a client before it restarted
 ([operational limits](../behaviour/monitor/operational-limits.md#the-relays-limits),
