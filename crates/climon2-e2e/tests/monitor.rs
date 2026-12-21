@@ -10557,6 +10557,9 @@ fn debug_hook_stalled_discovery_fail_stops_at_the_deadline() {
 /// the climon2 error code once `deadlines.final_host_ms` has passed,
 /// never described as a restored host: the general log says the final host
 /// restoration was unfinished, and nothing claims the monitor stopped.
+/// The allowance runs on the interface's clock, which stands still: a
+/// millisecond short of it the process still runs, and once the clock
+/// reaches it the process ends.
 #[test]
 fn debug_hook_unfinished_host_restoration_fails_after_the_final_host_allowance() {
     if archive() {
@@ -10565,12 +10568,29 @@ fn debug_hook_unfinished_host_restoration_fails_after_the_final_host_allowance()
     let package = Package::new();
     without_first_run_toast(&package);
     limits_config(&package, json!({"deadlines": {"final_host_ms": 300}}));
-    let mut terminal = outer(&package, "CLIMON2_MONITOR_FAULT=release c2 monitor");
+    let file = package.isolation.home().join("interface-clock");
+    let clock = StillClock::stopped(file.clone());
+    let hook = format!("CLIMON2_MONITOR_INTERFACE_CLOCK={}", quote(&file));
+    let mut terminal = outer(
+        &package,
+        &format!("{hook} CLIMON2_MONITOR_FAULT=release c2 monitor"),
+    );
     terminal.wait_for_text(EMPTY).unwrap();
-    let started = Instant::now();
     terminal.send("\x1dx").unwrap();
+    let kept = |at: u64| format!("test hook: final host kept at {at} ms on a clock standing still");
+    give_up::wait_for("the final host phase", || {
+        monitor_log(&package).contains(&kept(0)).then_some(())
+    });
+    clock.set(299);
+    give_up::wait_for("the final host phase at 299 ms", || {
+        monitor_log(&package).contains(&kept(299)).then_some(())
+    });
+    assert!(
+        !contains(&terminal.received(), b"OUTER-DONE="),
+        "ended early"
+    );
+    clock.set(300);
     terminal.wait_for_bytes(b"OUTER-DONE=125").unwrap();
-    assert!(started.elapsed() >= Duration::from_millis(300));
     assert!(terminal.modes().alternate_screen, "never restored");
     let home = package.isolation.home();
     assert_ne!(

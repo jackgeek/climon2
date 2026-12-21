@@ -7,11 +7,15 @@
 //! no client code still running is torn down under it, and nothing claims a
 //! join or detach that did not happen.
 use climon2_core::exit::CLIMON2_ERROR;
+use climon2_monitor::Clock;
 use climon2_platform::process;
 use std::{
     io::{self, Write},
     path::Path,
-    sync::mpsc::{self, RecvTimeoutError, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -25,12 +29,19 @@ pub(crate) struct Watchdog {
 }
 
 impl Watchdog {
-    /// Starts the allowance `within` now. A watchdog that cannot start
-    /// leaves the phase unbounded, which the general log records.
-    pub(crate) fn arm(within: Duration, dispatch: tracing::Dispatch) -> Self {
+    /// Starts the allowance `within` now, on `clock`. A watchdog that
+    /// cannot start leaves the phase unbounded, which the general log
+    /// records.
+    pub(crate) fn arm(
+        within: Duration,
+        clock: Arc<dyn Clock + Send + Sync>,
+        dispatch: tracing::Dispatch,
+    ) -> Self {
         let (disarm, disarmed) = mpsc::channel::<()>();
         let watched = move || {
-            if disarmed.recv_timeout(within) == Err(RecvTimeoutError::Timeout) {
+            let lapsed =
+                tracing::dispatcher::with_default(&dispatch, || lapsed(&*clock, within, &disarmed));
+            if lapsed {
                 tracing::dispatcher::with_default(&dispatch, || {
                     tracing::error!(
                         within_ms = within.as_millis(),
@@ -60,6 +71,24 @@ impl Watchdog {
     }
 }
 
+/// Waits on `clock` until `within` has passed since now, or the watchdog
+/// is disarmed: whether the allowance lapsed. Each look at a clock that
+/// stands still short of it says so in a test build's log.
+fn lapsed(clock: &dyn Clock, within: Duration, disarmed: &Receiver<()>) -> bool {
+    let until = clock.now() + within;
+    loop {
+        let now = clock.now();
+        let left = until.saturating_duration_since(now);
+        if left.is_zero() {
+            return true;
+        }
+        clock.kept("final host", now);
+        if disarmed.recv_timeout(clock.look(left)) != Err(RecvTimeoutError::Timeout) {
+            return false;
+        }
+    }
+}
+
 /// Prints `error` as the thin main would, with the general log `log`, then
 /// ends the whole process with the climon2 error code. The host is already
 /// released.
@@ -75,4 +104,75 @@ pub(crate) fn stop(error: &io::Error, log: &Path) -> ! {
 /// The monitor's own output is flushed and its general log unbuffered.
 fn exit() -> ! {
     process::exit_immediately(CLIMON2_ERROR as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        sync::Mutex,
+        time::{Instant, SystemTime},
+    };
+
+    /// A clock that moves on a tenth of a second at each reading, kept
+    /// with what each look at it kept and how long each wait was.
+    #[derive(Default)]
+    struct Stepping {
+        readings: Mutex<Vec<Instant>>,
+        kept: Mutex<Vec<(&'static str, Instant)>>,
+        looks: Mutex<Vec<Duration>>,
+    }
+
+    impl Clock for Stepping {
+        fn now(&self) -> Instant {
+            let mut readings = self.readings.lock().unwrap();
+            let start = climon2_platform::clock::epoch();
+            let now = start + Duration::from_millis(100) * readings.len() as u32;
+            readings.push(now);
+            now
+        }
+
+        fn wall(&self) -> SystemTime {
+            SystemTime::UNIX_EPOCH
+        }
+
+        fn kept(&self, what: &'static str, now: Instant) {
+            self.kept.lock().unwrap().push((what, now));
+        }
+
+        fn look(&self, left: Duration) -> Duration {
+            self.looks.lock().unwrap().push(left);
+            Duration::ZERO
+        }
+    }
+
+    /// #118: the allowance lapses at the first reading that reaches it,
+    /// on the watchdog's clock: each reading short of it is kept, and each
+    /// wait asks for what is left.
+    #[test]
+    fn the_allowance_lapses_once_the_clock_reaches_it() {
+        let clock = Stepping::default();
+        let (_disarm, disarmed) = mpsc::channel::<()>();
+        assert!(lapsed(&clock, Duration::from_millis(300), &disarmed));
+        let readings = clock.readings.lock().unwrap().clone();
+        assert_eq!(readings.len(), 4, "the start, then 0.1 s to 0.3 s");
+        let kept = clock.kept.lock().unwrap().clone();
+        assert_eq!(
+            kept,
+            [("final host", readings[1]), ("final host", readings[2])]
+        );
+        let millis = |millis| Duration::from_millis(millis);
+        assert_eq!(*clock.looks.lock().unwrap(), [millis(200), millis(100)]);
+    }
+
+    /// A watchdog disarmed, or whose phase dropped it, never lapses.
+    #[test]
+    fn a_disarmed_watchdog_never_lapses() {
+        let clock = Stepping::default();
+        let (disarm, disarmed) = mpsc::channel::<()>();
+        disarm.send(()).unwrap();
+        assert!(!lapsed(&clock, Duration::from_secs(60), &disarmed));
+        drop(disarm);
+        assert!(!lapsed(&clock, Duration::from_secs(60), &disarmed));
+    }
 }

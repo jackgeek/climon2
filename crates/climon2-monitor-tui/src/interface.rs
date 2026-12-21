@@ -664,7 +664,7 @@ fn query_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
 
 /// The clock the interface paints, animates and acts by: the system's, or
 /// in a test build the one a packaged scenario moves on (#1797).
-fn interface_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
+pub(crate) fn interface_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
     #[cfg(feature = "test-hooks")]
     return library::hooks::interface_clock();
     #[cfg(not(feature = "test-hooks"))]
