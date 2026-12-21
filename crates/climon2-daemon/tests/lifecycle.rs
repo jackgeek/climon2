@@ -1570,6 +1570,9 @@ fn fixture_child() {
         unsafe {
             libc::signal(libc::SIGHUP, libc::SIG_IGN);
         }
+        if mode == "holder-released" {
+            release_terminal();
+        }
         fs::write("descendant-ready", b"").unwrap();
         if mode == "holder-cap" {
             loop {
@@ -1695,10 +1698,10 @@ fn fixture_child() {
             .args(FIXTURE_ARGS)
             .env(
                 "DAEMON_FIXTURE_MODE",
-                if mode == "drain-cap" {
-                    "holder-cap"
-                } else {
-                    "holder-idle"
+                match mode.as_str() {
+                    "drain-cap" => "holder-cap",
+                    "drain-released" => "holder-released",
+                    _ => "holder-idle",
                 },
             )
             .spawn()
@@ -1764,6 +1767,14 @@ fn fixture_child() {
 
 /// Keeps the fixture running until its session ends it, or its life does
 /// ([`fixture_child`]).
+/// Closes this process's every handle on the terminal, as macOS's revoke
+/// takes a descendant's when the session leader exits.
+fn release_terminal() {
+    for descriptor in 0..3 {
+        unsafe { libc::close(descriptor) };
+    }
+}
+
 fn lives_on() -> ! {
     loop {
         thread::park();
