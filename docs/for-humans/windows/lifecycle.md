@@ -226,7 +226,11 @@ relay its open listening socket and its home's lock through a handle list that
 names only those two and the console's standard handles, and names them in
 `CLIMON2_RELAY_HANDOVER`. The old relay closes its own copies, so the port
 never closes and no second `c2 relay` can start in the home, then waits as
-every parent below does, reading no input and drawing nothing. Each upgrade
+every parent below does, reading no input and drawing nothing. A handle list
+names only handles that can be inherited, so the two can be inherited in the
+old relay for the moment it takes to start the new one; the relay's own code
+starts no other program, so nothing else gets them
+([#1742](https://github.com/jackgeek/climon2/issues/1742)). Each upgrade
 adds one more waiting relay; the owner accepted that chain on 2026-11-28.
 A relay that gave up on a library load or a client before it restarted
 ([operational limits](../behaviour/monitor/operational-limits.md#the-relays-limits),
