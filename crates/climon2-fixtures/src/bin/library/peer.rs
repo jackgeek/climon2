@@ -45,7 +45,7 @@
 //! `"hold"` (stop answering; keep the connection until the library closes
 //! it).
 
-use super::{abi::hex, probe};
+use super::abi::hex;
 use climon2_core::{
     protocol::{self, HelloRequest},
     wire::{FrameLimit, read_frame},
@@ -61,7 +61,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const DEFAULT_SESSION: &str = "0123456789abcdef0123456789abcdef";
@@ -151,11 +151,7 @@ impl Peer {
 
     /// Waits until the library has sent `count` frames, bounded.
     pub fn await_frames(&self, count: usize) -> bool {
-        let deadline = probe::deadline();
-        while self.frames() < count && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
-        self.frames() >= count
+        climon2_fixtures::poll_for(|| (self.frames() >= count).then_some(())).is_some()
     }
 
     /// Everything the connection carried, once the library closed it,
@@ -173,12 +169,10 @@ impl Peer {
     }
 }
 
-/// A serving thread's report, once it ends within the probe deadline.
+/// A serving thread's report, once it ends, waited for as give-up code
+/// waits.
 fn joined(thread: JoinHandle<Value>) -> Option<Value> {
-    let deadline = probe::deadline();
-    while !thread.is_finished() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(5));
-    }
+    climon2_fixtures::poll_for(|| thread.is_finished().then_some(()));
     thread
         .is_finished()
         .then(|| thread.join().expect("the fake daemon ends"))
@@ -505,18 +499,15 @@ fn from_hex(text: &str) -> Vec<u8> {
 /// ends without one.
 fn accept(listener: &UnixListener, over: &AtomicBool) -> Option<UnixStream> {
     listener.set_nonblocking(true).ok()?;
-    let deadline = probe::deadline();
-    while Instant::now() < deadline && !over.load(Ordering::SeqCst) {
-        if let Ok((stream, _)) = listener.accept() {
-            stream.set_nonblocking(false).ok()?;
-            stream
-                .set_read_timeout(Some(Duration::from_secs(15)))
-                .ok()?;
-            return Some(stream);
+    let stream = climon2_fixtures::poll_for(|| {
+        if over.load(Ordering::SeqCst) {
+            return Some(None);
         }
-        thread::sleep(Duration::from_millis(5));
-    }
-    None
+        listener.accept().ok().map(|(stream, _)| Some(stream))
+    })??;
+    stream.set_nonblocking(false).ok()?;
+    climon2_fixtures::limit_reads(&stream);
+    Some(stream)
 }
 
 /// Answers nothing more and keeps the connection until the library closes
@@ -549,9 +540,5 @@ fn unread(stream: &UnixStream) -> bool {
 
 /// Waits, bounded, for `path` to exist: whether it does.
 fn wait_file(path: &Path) -> bool {
-    let deadline = probe::deadline();
-    while !path.exists() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(5));
-    }
-    path.exists()
+    climon2_fixtures::poll_for(|| path.exists().then_some(())).is_some()
 }

@@ -4,7 +4,7 @@ use std::{
     io::{self, Write},
     process::ExitCode,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 fn main() -> ExitCode {
@@ -37,13 +37,11 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
             let initial = climon2_fixtures::size()?;
             print!("resize-ready");
             io::stdout().flush()?;
-            let deadline = Instant::now() + BOUND;
-            while climon2_fixtures::size()? == initial {
-                if Instant::now() >= deadline {
-                    return Err("resize deadline exceeded".into());
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
+            let resized = climon2_fixtures::poll_for(|| match climon2_fixtures::size() {
+                Ok(size) if size == initial => None,
+                other => Some(other),
+            });
+            resized.ok_or("resize deadline exceeded")??;
             continue;
         }
         if action == "ignore-sighup" {
@@ -138,14 +136,8 @@ fn echo_until(expected: &str) -> io::Result<()> {
 /// Waits until `path` exists, so a test (or a library host) can order this
 /// fixture's next output after something it observed, without a sleep.
 fn await_file(path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let deadline = Instant::now() + BOUND;
-    while !std::path::Path::new(path).exists() {
-        if Instant::now() >= deadline {
-            return Err(format!("{path} never appeared").into());
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    Ok(())
+    let appeared = climon2_fixtures::poll_for(|| std::path::Path::new(path).exists().then_some(()));
+    appeared.ok_or_else(|| format!("{path} never appeared").into())
 }
 
 /// Starts a copy of this fixture running `script` like a daemon would: in its own session,

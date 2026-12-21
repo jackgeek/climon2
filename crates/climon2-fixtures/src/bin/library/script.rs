@@ -62,13 +62,8 @@ use climon2_core::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap,
-    fs,
-    os::unix::net::UnixStream,
-    path::Path,
-    sync::mpsc::Receiver,
-    thread,
-    time::{Duration, Instant},
+    collections::BTreeMap, fs, os::unix::net::UnixStream, path::Path, sync::mpsc::Receiver,
+    time::Instant,
 };
 
 struct Instance {
@@ -421,14 +416,11 @@ fn release(api: Api, instance: &mut Instance) -> Value {
 /// Snapshots until `gauge` reaches `value`, bounded: the last snapshot.
 fn await_snapshot(api: Api, instance: &Instance, step: &Value) -> Value {
     let gauge = step["gauge"].as_str().expect("a gauge");
-    let deadline = probe::deadline();
-    loop {
+    climon2_fixtures::until(|gave_up| {
         let (call, output) = api.snapshot(handles(instance));
-        if output[gauge] == step["value"] || Instant::now() >= deadline {
-            return json!({ "call": call, "output": output });
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
+        (output[gauge] == step["value"] || gave_up)
+            .then(|| json!({ "call": call, "output": output }))
+    })
 }
 
 fn touch(step: &Value) -> Value {
@@ -437,18 +429,11 @@ fn touch(step: &Value) -> Value {
     json!("touched")
 }
 
-/// Whether `path` appeared within 30 s: the test made it once what the
-/// following steps wait for happened outside the host.
+/// Whether `path` appeared before give-up code gave up: the test made it
+/// once what the following steps wait for happened outside the host.
 fn await_file(step: &Value) -> Value {
     let path = Path::new(step["path"].as_str().expect("a path"));
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !path.exists() {
-        if Instant::now() >= deadline {
-            return json!(false);
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    json!(true)
+    json!(climon2_fixtures::poll_for(|| path.exists().then_some(())).is_some())
 }
 
 /// Stops, resumes or kills a process, such as a real session daemon.
@@ -476,14 +461,8 @@ fn clock(step: &Value) -> Value {
     fs::rename(&staged, path).expect("the clock value is published");
     let acknowledged = format!("{path}.ack");
     // A daemon turn under the gate's parallel load can take seconds.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while fs::read_to_string(&acknowledged).unwrap_or_default() != value {
-        if Instant::now() >= deadline {
-            return json!(false);
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    json!(true)
+    let acknowledge = || fs::read_to_string(&acknowledged).unwrap_or_default() == value;
+    json!(climon2_fixtures::poll_for(|| acknowledge().then_some(())).is_some())
 }
 
 fn await_peer(instance: &Instance, step: &Value) -> Value {
@@ -497,9 +476,7 @@ fn hello_state(socket: &Path) -> Value {
     let Ok(mut stream) = UnixStream::connect(socket) else {
         return json!({ "error": "connect" });
     };
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .expect("a read timeout");
+    climon2_fixtures::limit_reads(&stream);
     let hello = HelloRequest {
         protocol: protocol::PROTOCOL_VERSION,
     }

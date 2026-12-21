@@ -69,3 +69,62 @@ pub fn read_until(mut done: impl FnMut(&[u8]) -> io::Result<bool>) -> io::Result
     }
     Ok(input)
 }
+
+/// What `poll` finds, polled until it finds something, or `None` once
+/// [`BOUND`] passed.
+pub fn poll_for<T>(mut poll: impl FnMut() -> Option<T>) -> Option<T> {
+    let started = Instant::now();
+    loop {
+        if let Some(found) = poll() {
+            return Some(found);
+        }
+        if started.elapsed() >= BOUND {
+            return None;
+        }
+        thread::sleep(PAUSE);
+    }
+}
+
+/// What `poll` finds, polled until it finds something; once [`BOUND`]
+/// passed, `poll` is told so on its last call, `gave_up` true, so that it
+/// can answer with what it saw.
+///
+/// # Panics
+///
+/// When `poll` finds nothing even then.
+pub fn until<T>(mut poll: impl FnMut(bool) -> Option<T>) -> T {
+    let started = Instant::now();
+    loop {
+        let gave_up = started.elapsed() >= BOUND;
+        if let Some(found) = poll(gave_up) {
+            return found;
+        }
+        assert!(!gave_up, "nothing found in {BOUND:?}");
+        thread::sleep(PAUSE);
+    }
+}
+
+/// The next message from `from`.
+///
+/// # Panics
+///
+/// When none comes within [`BOUND`], or every sender is gone first,
+/// naming `what` as the message waited for.
+pub fn received<T>(what: &str, from: &std::sync::mpsc::Receiver<T>) -> T {
+    from.recv_timeout(BOUND)
+        .unwrap_or_else(|error| panic!("{what}: {error}"))
+}
+
+/// Gives each read of `stream` the limit [`BOUND`]: a peer that never
+/// answers ends its fixture as hung, and one that is merely slow is waited
+/// for.
+///
+/// # Panics
+///
+/// When the stream takes no limit.
+#[cfg(unix)]
+pub fn limit_reads(stream: &std::os::unix::net::UnixStream) {
+    stream
+        .set_read_timeout(Some(BOUND))
+        .expect("limit the stream's reads");
+}
