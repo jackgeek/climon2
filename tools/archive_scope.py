@@ -6,7 +6,9 @@ test the exact release archive: its layout, the install scripts and the
 end-to-end tests against the shipped programs. A pull request or a push to
 `main` runs them only when it changes **packaging**: anything that builds,
 lays out, checks, installs or tests an archive. A change to the programs'
-own source does not count; the bash 5 and Windows test jobs test that.
+own source does not count; the bash 5 and Windows test jobs test that. A
+change to `Cargo.lock` does (owner decision on #1795): a dependency bump
+changes the shipped programs the archive's end-to-end tests run.
 
 The Archive scope job reads this list. A tag or a release call runs the
 archive jobs whatever it says; the job decides that before asking.
@@ -39,8 +41,10 @@ PACKAGING = (
     "xtask/src/release/",
     "xtask/src/pe.rs",
     "crates/climon2-core/src/layout.rs",
-    # The release profile, the version every package ships under, the toolchain.
+    # The release profile, the version every package ships under, the
+    # dependencies built into the shipped programs, the toolchain.
     "Cargo.toml",
+    "Cargo.lock",
     "rust-toolchain.toml",
     # The end-to-end tests the archive jobs run, and the second release they
     # install beside the archive's.

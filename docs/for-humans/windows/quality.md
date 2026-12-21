@@ -106,7 +106,8 @@ Dist and Neutral run on every pull request and every push to `main`, and
 Test runs as [The switch](#the-switch) says. Archive, and the Linux and macOS
 archive jobs beside it, run only when a change touches packaging: anything
 that builds, lays out, checks, installs or tests a release archive, such as the install scripts, the installer, the
-launcher, the dist code and the end-to-end tests. A tag and a release always
+launcher, the dist code, the end-to-end tests and `Cargo.lock`, whose
+dependencies are built into the shipped programs. A tag and a release always
 run them ([#1794](https://github.com/jackgeek/climon2/issues/1794)).
 `tools/archive_scope.py` lists the packaging paths, and the checks' Archive
 scope job asks it. When the job finds no packaging change, it says so in its

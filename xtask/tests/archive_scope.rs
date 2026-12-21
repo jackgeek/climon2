@@ -76,8 +76,10 @@ fn what_builds_installs_or_tests_an_archive_is_packaging() {
         ("xtask/src/release/unix.rs", true),
         ("xtask/src/pe.rs", true),
         ("crates/climon2-core/src/layout.rs", true),
-        // The release profile, the version every package ships under, the toolchain.
+        // The release profile, the version every package ships under, the
+        // dependencies built into the shipped programs, the toolchain.
         ("Cargo.toml", true),
+        ("Cargo.lock", true),
         ("rust-toolchain.toml", true),
         // The end-to-end tests the archive jobs run, and the second release
         // they install beside it.
@@ -101,7 +103,6 @@ fn product_source_docs_and_other_machinery_are_not() {
         ("crates/climon2-core/src/config.rs", false),
         ("crates/climon2-platform/src/pty.windows.rs", false),
         ("crates/climon2-cli/Cargo.toml", false),
-        ("Cargo.lock", false),
         ("xtask/src/quality.rs", false),
         ("xtask/tests/workflows.rs", false),
         (".github/workflows/quality.yml", false),
