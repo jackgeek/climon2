@@ -69,7 +69,7 @@ pub use test_name::current_test_name;
 #[cfg(windows)]
 pub use windows::{
     App, ConPty, Finished, HostModel, HostSettings, Isolation, JobShape, Key, LocalAppData,
-    Modifiers, Outside, PWSH_PROMPT, SESSION_VARIABLES, SHORT_ROOT, controlled_pwsh, end_process,
-    local_app_data, outside_any_session, process_command, process_outside_any_session, pwsh,
-    relay_outside, rerun_outside, sweep_local_app_data,
+    Modifiers, Outside, PWSH_PROMPT, SESSION_VARIABLES, SHORT_ROOT, WINDOWS_TIMEOUT,
+    controlled_pwsh, end_process, local_app_data, outside_any_session, process_command,
+    process_outside_any_session, pwsh, relay_outside, rerun_outside, sweep_local_app_data,
 };

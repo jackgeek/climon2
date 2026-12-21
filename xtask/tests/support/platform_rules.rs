@@ -27,6 +27,11 @@
 //!   `<piece>_<os>.rs` has one file-level `#![cfg(<condition>)]`, spelled as
 //!   its suffix is in `src`; any other file there holds no condition, and
 //!   no file holds one below file level.
+//! - `climb`: no `#[path]` climbs with `..` to a file under a `src` folder.
+//!   The coverage report names such a file by the unresolved path
+//!   (`src/a/../b.rs`), which the CRAP check and the mutator match to no
+//!   source file, so the gates see it untested (#1803). The file goes beside
+//!   or below the file that includes it.
 
 use proc_macro2::{Spacing, TokenStream, TokenTree};
 use std::{
@@ -86,6 +91,7 @@ pub enum Rule {
     ReExport,
     Exception,
     TestFile,
+    Climb,
 }
 
 impl Rule {
@@ -99,6 +105,7 @@ impl Rule {
             Rule::ReExport => "re-export",
             Rule::Exception => "exception",
             Rule::TestFile => "test-file",
+            Rule::Climb => "climb",
         }
     }
 
@@ -134,6 +141,11 @@ impl Rule {
                 "a test file of climon2-platform for one platform is `tests/<piece>_<os>.rs` \
                  with one file-level `#![cfg(<condition>)]`; a contract suite \
                  `tests/seam_<piece>.rs` has none, and no condition sits below file level"
+            }
+            Rule::Climb => {
+                "a `#[path]` names a file beside or below the file that includes it, never \
+                 with `..`: the coverage report keeps the unresolved path, and the CRAP check \
+                 and the mutator then find no test reaching the file"
             }
         }
     }
@@ -593,6 +605,30 @@ impl<'a> Checker<'a> {
             && is_cfg(cfg, spelling)
     }
 
+    /// A `climb` fault for each of `module`'s `#[path]`s, or `cfg_attr`
+    /// paths, that climbs with
+    /// `..` to a file under a `src` folder, naming where the file goes.
+    fn check_climb(&mut self, module: &ItemMod) {
+        for attribute in &module.attrs {
+            let Some(written) = crate::sources::path_attribute(std::slice::from_ref(attribute))
+            else {
+                continue;
+            };
+            let target = normal(&format!("{}/{written}", folder(self.path)));
+            if written.split(['/', '\\']).any(|part| part == "..")
+                && target.split('/').any(|part| part == "src")
+            {
+                let name = target.rsplit('/').next().unwrap_or(&target);
+                let detail = format!(
+                    "`#[path = \"{written}\"]` climbs with `..`; move `{target}` beside \
+                     its includer, as `{}/{name}`, or below it",
+                    folder(self.path)
+                );
+                self.fault(attribute.span().start().line, Rule::Climb, detail);
+            }
+        }
+    }
+
     fn include_fault(&mut self, line: usize) {
         let detail = "an include out of its decided shape".to_owned();
         self.fault(line, Rule::Include, detail);
@@ -601,6 +637,7 @@ impl<'a> Checker<'a> {
 
 impl<'ast> Visit<'ast> for Checker<'_> {
     fn visit_item_mod(&mut self, module: &'ast ItemMod) {
+        self.check_climb(module);
         if let Kind::Neutral { stem } = &self.kind
             && self.is_include_mod(module)
         {

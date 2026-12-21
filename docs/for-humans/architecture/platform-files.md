@@ -77,6 +77,15 @@ struct wrapping a private platform type. Never write `pub use` from a
 platform module, by glob or by name. The one public platform module is the
 exception module `process::unix`, which only Unix platform files may reach.
 
+A `#[path]` never climbs with `..` to a source file: the file it includes
+sits beside the including file or below it. The coverage report names a file
+reached with `..` by that unresolved path, such as
+`src/handover/../handover.handles.windows.rs`, and the CRAP check and the
+mutator match it to no source file, so the gates see the file as untested.
+Move the file next to its includer instead, as `handover/handles.windows.rs`.
+A test-only module may still borrow a helper from a `tests` folder with `..`,
+since the gates measure only `src`.
+
 ## Where the tests go
 
 - A platform file's unit tests are inline, in `#[cfg(test)] mod tests`.
