@@ -1,7 +1,9 @@
-#![cfg(any(target_os = "macos", target_os = "linux"))]
+#![cfg(unix)]
 
 #[path = "../../climon2-test-term/src/fixture.rs"]
 mod fixture;
+#[path = "../../climon2-test-term/src/give_up.rs"]
+mod give_up;
 
 use climon2_platform::terminal;
 use std::{
@@ -9,7 +11,6 @@ use std::{
     os::fd::{AsRawFd, FromRawFd},
     process::{Child, Command, Stdio},
     sync::Mutex,
-    time::{Duration, Instant},
 };
 
 static RAW_TEST: Mutex<()> = Mutex::new(());
@@ -113,6 +114,20 @@ fn issue20_signals_coalesce_resize_and_report_exit_signal() {
     assert_eq!(signals.termination_signal(), Some(15));
     // Unix terminals have no Ctrl+Break (#326): no signal is one.
     assert!(!signals.take_break());
+}
+
+/// The signals that stop a client are HUP, INT and TERM, and a client's
+/// signals hear each of them as its termination.
+#[test]
+fn a_client_hears_each_stopping_signal_as_its_termination() {
+    // A prompt's signals would hear these signals too.
+    let _lock = RAW_TEST.lock().unwrap();
+    assert_eq!(terminal::STOPPING_SIGNALS, [1, 2, 15]);
+    let signals = terminal::Signals::client().unwrap();
+    for &signal in terminal::STOPPING_SIGNALS {
+        assert_eq!(unsafe { libc::raise(signal as libc::c_int) }, 0);
+        assert_eq!(signals.termination_signal(), Some(signal));
+    }
 }
 
 /// Reads `master` until what it has read ends with `text`.
@@ -269,19 +284,8 @@ fn terminal_fixture(mode: &str) -> Command {
 }
 
 fn wait_fixture(mut child: Child) {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "terminal fixture status: {status}");
-            return;
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("terminal fixture exceeded deadline");
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let status = give_up::wait_for("the terminal fixture to exit", || child.try_wait().unwrap());
+    assert!(status.success(), "terminal fixture status: {status}");
 }
 
 #[test]
@@ -310,6 +314,13 @@ fn owned_terminal_fixture() {
             } else {
                 assert_eq!(result.unwrap_err().to_string(), "c2 exec needs a terminal");
             }
+        }
+        "standard" => {
+            use std::io::Write;
+            // Stdin is a 40 by 100 terminal and stdout another.
+            let size = terminal::size(&terminal::input().unwrap()).unwrap();
+            assert_eq!((size.cols, size.rows), (100, 40));
+            terminal::output().unwrap().write_all(b"OUTPUT").unwrap();
         }
         "last-frame" => {
             use std::io::Write;
@@ -354,6 +365,41 @@ fn issue20_tty_requires_both_stdin_and_stdout_but_not_stderr() {
             .stderr(Stdio::null());
         wait_fixture(command.spawn().unwrap());
     }
+}
+
+/// `input` is stdin's terminal and `output` stdout's, when they are two
+/// terminals.
+#[test]
+fn input_is_stdins_terminal_and_output_stdouts() {
+    use std::io::Read;
+    let (_input_master, input) = pty();
+    let (mut output_master, output) = pty();
+    let size = libc::winsize {
+        ws_row: 40,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    assert_eq!(
+        unsafe { libc::ioctl(input.as_raw_fd(), libc::TIOCSWINSZ, &size) },
+        0
+    );
+    let mut command = terminal_fixture("standard");
+    command
+        .stdin(Stdio::from(input))
+        .stdout(Stdio::from(output))
+        .stderr(Stdio::null());
+    let child = command.spawn().unwrap();
+    drop(command);
+    // The fixture's harness writes its own lines after the output.
+    let mut read = Vec::new();
+    while !read.windows(6).any(|window| window == b"OUTPUT") {
+        let mut chunk = [0u8; 64];
+        let count = output_master.read(&mut chunk).unwrap();
+        assert_ne!(count, 0, "{read:?}");
+        read.extend_from_slice(&chunk[..count]);
+    }
+    wait_fixture(child);
 }
 
 /// #139: a hang-up opening the prompt's terminal, or showing its text on a

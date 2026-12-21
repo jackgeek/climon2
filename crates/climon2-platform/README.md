@@ -441,6 +441,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Drop and a chained panic hook restore termios only. One raw-mode
   owner is permitted in a process. No screen reset sequences are emitted.
 - `Signals::client()` defers HUP/INT/TERM and coalesces WINCH.
+  `terminal::STOPPING_SIGNALS` names the signals a client's
+  `termination_signal()` can report: HUP, INT and TERM on Unix; 1 (close,
+  logoff, shutdown) and 2 (Ctrl+C) on Windows.
 - `terminal::Prompt::new(input, output)` is the terminal while `exec` waits
   for an answer to its nested-start prompt (#139): raw, input typed before it
   discarded (`tcflush(TCIFLUSH)`, `FlushConsoleInputBuffer`), `show` writing
@@ -470,14 +473,17 @@ link code uses none of them: its callers do, and pass time and randomness in.
   which must reread the size and suppress unchanged resizes.
   `Signals::daemon()` ignores HUP/INT/PIPE and defers TERM. Registrations are
   unregistered on drop; no terminal operations run in signal handlers.
-- `Nonblocking::new(input, output)` makes both borrowed terminal handles
-  nonblocking for the client bridge. It saves both flags before changing
-  either, because stdin and stdout may share one open-file description, and
-  restores them on drop through owned duplicates.
+- On Unix, `Bridged` holds a private `Nonblocking` (`src/terminal.unix.rs`)
+  that makes both terminal handles nonblocking. It saves both flags before
+  changing either, because stdin and stdout may share one open-file
+  description, and restores them on drop through owned duplicates. Then the
+  platform lets each go: on macOS one left non-blocking waits for its unread
+  output to drain (`src/terminal.macos.rs`, #1120); Linux keeps that output
+  for its reader, so `src/terminal.linux.rs` waits for nothing.
 - `terminal::hung_up(&io::Error)` is true for a read that failed because the
   terminal was lost (EIO). Callers treat it like end of file.
 - `terminal::Bridged::new(input)` is the terminal a client bridges (#321):
-  stdin and an owned duplicate of stdout under `Nonblocking`, read and written
+  stdin and an owned duplicate of stdout made nonblocking, read and written
   through `Read` and `Write`, with `watch_input()` and `watch_output()` as
   their wait slots and `size()`. A read that fails with `hung_up` reads 0
   bytes, the hang-up.
@@ -682,7 +688,7 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
 - `src/peer.windows.rs`: `accept` and `authenticate` check nothing: Windows
   AF_UNIX has no peer credentials, and the private runtime directory keeps
   other users out.
-- `src/terminal/windows.rs`: a detached daemon's `Signals`, which never
+- `src/terminal.windows.rs`: a detached daemon's `Signals`, which never
   report a termination signal.
 - `src/logging.windows.rs`: `capture_stderr` makes a pipe the standard error
   handle and copies it into the log until dropped.
@@ -725,7 +731,9 @@ altered copies of it.
 For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
 "Hand-offs" and "Client console"):
 
-- `src/terminal/windows.rs`: `require_ttys` needs console handles for stdin
+- `src/terminal.windows.rs`, with its parts `src/terminal.bridge.windows.rs`
+  (`Bridged`, its threads and the decoding of key records) and
+  `src/terminal.prompt.windows.rs` (`Prompt`): `require_ttys` needs console handles for stdin
   and stdout; `input` duplicates the console input; `size` is the console
   window's. `RawModeGuard` clears processed, line and echo input and quick
   edit, sets VT input, window input and the extended flags, adds VT
@@ -762,7 +770,14 @@ test binary in the pinned ConPTY under the harness's Windows Terminal model:
 the modes, code pages and their restoration after a drop and after a panic;
 key-down-only UTF-8 input; resize; whole characters and drained output; the
 console preflight; Ctrl+C, Ctrl+Break and close; and the hand-off's statuses,
-console events and close wait.
+console events and close wait. `tests/terminal_windows.rs` also runs under
+the VS Code model: plain VT keys, resize, and its close reaching a client
+under its shell as a hang-up. Under both models `WIN-04`'s key table reaches
+a raw, bridged console as the bytes xterm sends, and a real Ctrl+C ends a
+program waiting at a prompt with 130 once it called `end_on_interrupt`
+(Ctrl+Break too, under Windows Terminal). A host that stops reading stalls
+only the bridge's output, whose writes are refused, never waited in, and
+everything arrives once it reads again (`LIM-06`).
 
 ## Behavioral evidence
 
@@ -1070,7 +1085,10 @@ shared Unix code (`src/library.unix.rs`). What one of the two alone decides
 | LIB-01 without a bootstrap to name the image, the refusal lists every loaded image of the library's file name, the main executable first | `a_substitute_without_a_bootstrap_is_refused_naming_every_loaded_image_of_its_name` |
 | LIB-02 incompatible architecture is "not a Mach-O library with a slice for this process" | `a_file_without_a_slice_for_this_process_is_refused_as_no_mach_o_library_for_it` |
 
-`tests/terminal.rs`: `issue20_real_pty_raw_mode_restores_on_drop_and_panic_without_screen_sequences`,
+`tests/seam_terminal.rs` holds what every platform's terminal does: a
+failure that is no hang-up is returned by `ask`, a client stops on a hang-up
+and an interrupt, and a screen output writes all it is given.
+`tests/terminal_unix.rs`: `issue20_real_pty_raw_mode_restores_on_drop_and_panic_without_screen_sequences`,
 `issue20_real_pty_size_and_zero_fallback`,
 `issue20_signals_coalesce_resize_and_report_exit_signal`,
 `a_prompt_flushes_type_ahead_reads_bytes_singly_and_ends_on_signals`,

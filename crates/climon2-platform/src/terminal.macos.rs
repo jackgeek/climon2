@@ -1,4 +1,8 @@
 //! What macOS needs before a terminal is let go (#1120).
+pub(super) use super::unix::{
+    Bridged, LONE_ESCAPE, Prompt, RawModeGuard, STOPPING_SIGNALS, ScreenOutput, Signals,
+    end_on_interrupt, hung_up, input, output, require_ttys, size,
+};
 use std::os::fd::{AsRawFd, BorrowedFd};
 
 /// Waits until the terminal has taken everything written to it, when its
