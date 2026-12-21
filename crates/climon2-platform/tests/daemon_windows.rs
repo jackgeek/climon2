@@ -173,13 +173,14 @@ fn from_a_job_that_refuses_breakaway_the_start_is_refused() {
     );
 }
 
-/// `WIN-03`: breakaway leaves only the innermost job, so a daemon still in
-/// the outer one is refused and ended before it runs.
+/// `WIN-03`: breakaway leaves the innermost job and each job around it
+/// that allows breakaway, so a daemon still in an outer job that refuses it
+/// is refused and ended before it runs.
 #[test]
 fn a_daemon_still_in_a_job_after_breakaway_is_refused() {
     let printed = started(
         "ready",
-        &[JobShape::AllowsBreakaway, JobShape::AllowsBreakaway],
+        &[JobShape::RefusesBreakaway, JobShape::AllowsBreakaway],
     );
     assert!(
         printed.contains("spawn: the session daemon cannot leave the job this command runs in\n"),
