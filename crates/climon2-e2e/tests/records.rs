@@ -12,7 +12,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, hook_clock::StillClock};
 use serde_json::json;
 use std::{
     env, fs,
@@ -23,7 +23,10 @@ use std::{
 };
 use support::{
     Package, TIMEOUT,
-    pair::{RelayHome, fingerprint, hub_monitor, hub_monitor_with, leave, links_file, lists, pair},
+    pair::{
+        RelayHome, fingerprint, hub_monitor, hub_monitor_in, hub_monitor_with, leave, links_file,
+        lists, pair,
+    },
     remote::{enter, finish, logged, shows, watched},
 };
 
@@ -335,16 +338,69 @@ fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
     }
 }
 
-/// Starts another monitor of `hub`'s home, and takes control of the session
-/// titled Alpha from it: the monitor, and the 8 digits it logged of its
-/// monitor instance, which `known` gains.
+/// The clocks of the links between a hub's monitors and their relay, in a
+/// test build: each stands still from before its process starts, so no
+/// link lapses however long a loaded machine takes between two steps. The
+/// relay's stands still with the monitors': a monitor on a clock standing
+/// still sends no keepalive, and a relay on real time would lose its link
+/// 15 seconds after it last heard it (#1600). Against a release archive
+/// there are none, and time is real.
+struct StillLinks {
+    /// The file of the monitors' links' clock.
+    monitor: Option<String>,
+    /// The file of the relay's clock.
+    relay: Option<String>,
+}
+
+impl StillLinks {
+    /// Both clocks, their files in `hub`'s home.
+    fn new(hub: &Package) -> Self {
+        let still = |name: &str| {
+            let file = hub.isolation.home().join(name);
+            (!archive()).then(|| {
+                StillClock::stopped(file.clone());
+                file.to_str().unwrap().to_owned()
+            })
+        };
+        Self {
+            monitor: still("monitor-link-clock"),
+            relay: still("relay-clock"),
+        }
+    }
+
+    /// What names the links' clock to a hub monitor.
+    fn monitor(&self) -> Vec<(&str, &str)> {
+        let file = self.monitor.as_deref();
+        file.map(|file| ("CLIMON2_MONITOR_LINK_CLOCK", file))
+            .into_iter()
+            .collect()
+    }
+
+    /// A relay, in a home of its own, whose clock stands still with the
+    /// monitors'.
+    fn relay(&self) -> RelayHome {
+        let file = self.relay.as_deref();
+        let hook = file.map(|file| ("CLIMON2_RELAY_CLOCK", file));
+        RelayHome::start_with(&hook.into_iter().collect::<Vec<_>>())
+    }
+}
+
+/// Starts another monitor of `hub`'s home, its links on `links`' clock, and
+/// takes control of the session titled Alpha from it: the monitor, and the
+/// 8 digits it logged of its monitor instance, which `known` gains.
 ///
 /// A monitor that starts takes control of the first row in its status
 /// order, which is whichever session's status changed last, so it is not
 /// always Alpha. Once that choice has settled, Alpha is selected by its
 /// title, which takes control of it from whichever monitor had it.
-fn started(hub: &Package, known: &mut Vec<String>) -> (Terminal, String) {
-    let mut monitor = hub_monitor(hub);
+///
+/// That choice is the new monitor's to keep only while every link stays
+/// up: after a lost link, a monitor that controlled Alpha takes it back
+/// once its relay finds Alpha with no controller, and the new monitor's
+/// own take can fall between the two (#1312 replaces that test by a
+/// Retake). So no link here runs on real time (#1715).
+fn started(hub: &Package, links: &StillLinks, known: &mut Vec<String>) -> (Terminal, String) {
+    let mut monitor = hub_monitor_in(hub, json!({}), &links.monitor());
     lists(&mut monitor, &[&["Alpha"], &[RELAYED]]);
     top(&mut monitor, "nothing chosen", |top| {
         top.contains("   Controlling")
@@ -372,24 +428,26 @@ fn started(hub: &Package, known: &mut Vec<String>) -> (Terminal, String) {
 /// linked now, its session records, its link ended, with why and how many
 /// are still linked, and its counters. A cut stays one record for the hub
 /// home, followed by one "link ended" for each connection it closed, and
-/// no link was lost, so "relay link lost" is not written.
+/// no link was lost, so "relay link lost" is not written. Every link's
+/// clock stands still, so none is lost on a loaded machine either.
 #[test]
 fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
     pair(&hub, &mut relay);
     let alpha = watched(&relay.package, "Alpha");
     let opened = format!("session stream opened session={alpha}");
     let gained = format!("hub monitor gained control of a session session={alpha}");
     let mut known = Vec::new();
 
-    let (first, a) = started(&hub, &mut known);
+    let (first, a) = started(&hub, &links, &mut known);
     let up = of(&relay.package, "relay", "relay link up", &a, 1);
     assert!(up[0].contains(" monitors=1 "), "{up:?}");
     of(&relay.package, "relay", &opened, &a, 1);
     of(&relay.package, "relay", &gained, &a, 1);
 
-    let (second, b) = started(&hub, &mut known);
+    let (second, b) = started(&hub, &links, &mut known);
     let up = of(&relay.package, "relay", "relay link up", &b, 1);
     assert!(up[0].contains(" monitors=2 "), "{up:?}");
     of(&relay.package, "relay", "· 2 monitors linked\"", &b, 1);
@@ -406,7 +464,7 @@ fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
     of(&relay.package, "relay", "session stream ended", &b, 1);
     of(&relay.package, "relay", "relay link counters", &b, 1);
 
-    let (third, c) = started(&hub, &mut known);
+    let (third, c) = started(&hub, &links, &mut known);
     let up = of(&relay.package, "relay", "relay link up", &c, 1);
     assert!(up[0].contains(" monitors=2 "), "{up:?}");
     relay.wait_for(LINKED);
