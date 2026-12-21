@@ -142,6 +142,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "notifier_windows",
         "--test",
+        "seam_notifier",
+        "--test",
         "native_path_windows",
         "--test",
         "seam_native_path",
@@ -176,9 +178,13 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "seam_logging",
         "--test",
+        "seam_origin",
+        "--test",
         "seam_clock",
         "--test",
         "seam_randomness",
+        "--test",
+        "seam_presentation",
         "--test",
         "link_socket_windows",
         "--test",
@@ -3642,14 +3648,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "macos"),
             ),
             (
-                "crates/climon2-platform/src/notifier/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/notifier/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-install/src/platform/linux.rs",
                 cfg!(target_os = "linux"),
             ),
@@ -3666,10 +3664,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(windows),
             ),
             ("crates/climon2-cli/src/windows.rs", cfg!(windows)),
-            (
-                "crates/climon2-platform/src/presentation/windows.rs",
-                cfg!(windows),
-            ),
             (
                 "crates/climon2-platform/src/waiting/windows.rs",
                 cfg!(windows),
@@ -3697,10 +3691,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(windows),
             ),
             ("crates/climon2-daemon/src/pty/windows.rs", cfg!(windows)),
-            (
-                "crates/climon2-platform/src/notifier/windows.rs",
-                cfg!(windows),
-            ),
             (
                 "crates/climon2-platform/src/handoff/windows.rs",
                 cfg!(windows),

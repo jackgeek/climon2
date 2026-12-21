@@ -253,8 +253,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Missing stable identity makes Linux cleanup fail safely, retaining metadata.
   A kernel boot ID that is not a canonical GUID is an error (#178), as any other
   unreadable identity: a session does not start, and no process counts as gone.
-- `origin::current() -> io::Result<SessionOrigin>`, in its own module with a
-  native file per OS (`src/origin/{linux,macos,windows}.rs`), is where this
+- `origin::current() -> io::Result<SessionOrigin>`, declared once in
+  `src/origin.rs` with a platform file per OS (`src/origin.linux.rs`,
+  `src/origin.macos.rs`, `src/origin.windows.rs`), is where this
   process runs (#133): on Linux the PID namespace as the inode of
   `/proc/self/ns/pid` and the machine ID from `/etc/machine-id`, absent when
   it is not 32 hex digits (`uninitialized`, for one) or when it does not survive a reboot: the last mount holding it
@@ -262,8 +263,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   systemd's transient `/run/machine-id` or a live system's root;
   on macOS the hardware UUID from `gethostuuid`, as 32 lowercase hex digits;
   on Windows `MachineGuid`. It is read once per process; a failed read is not
-  kept. `origin::{Sources, current_at}` (Linux) read the same from injected
-  paths. A daemon records it as `daemon_origin` for diagnostics (ADR 0005).
+  kept. The Linux file's private `Sources` and `current_at` read the same
+  from injected paths, for its unit tests. A daemon records it as `daemon_origin` for diagnostics (ADR 0005).
 - `owner::check(home) -> Result<(), Refusal>` is the home owner check of ADR
   0014, which every command that uses a home and the daemon make first: a
   home without an `owner` record is claimed for this host (an owner-only file
@@ -478,16 +479,17 @@ link code uses none of them: its callers do, and pass time and randomness in.
 
 ## Client libraries
 
-- `notifier::Notifier` is the client library's pollable descriptor, raised and
-  cleared by `raise`, `clear` and `set(bool)`: its notification descriptor
-  (`new`) and each instance's waker (`waker`, never blocking either way).
-  Linux uses one nonblocking `eventfd`, macOS a close-on-exec pipe
-  (`DESCRIPTORS` counts 1 and 2). `descriptor()` is the raw descriptor the C
-  ABI hands out; `as_fd()` is the one a wait watches. Native files
-  `src/notifier/{linux,macos}.rs` (#312). `notifier::Waker` is the waker's
-  type (one more `Notifier` on Unix) and `Waker::watch()` its slot in a wait;
-  `notifier::wait_raised(i32, Duration)` waits on a notification descriptor
-  the library handed out.
+- `notifier::Notifier` is the client library's notification descriptor
+  (`new`), raised and cleared by `set(bool)`, and `notifier::Waker` each
+  instance's waker (`Notifier::waker`), raised and cleared by `raise` and
+  `clear`; neither ever blocks. Both are neutral wrapper structs declared once
+  in `src/notifier.rs`, and `watch()` is each one's slot in a wait. Linux
+  uses one nonblocking, close-on-exec `eventfd` (`notifier.linux.rs`), macOS
+  a nonblocking, close-on-exec pipe (`notifier.macos.rs`); on Unix a waker is
+  one more notifier (`notifier.unix.rs`). `DESCRIPTORS` counts 1 on Linux and
+  2 on macOS. `descriptor()` is the number the C ABI hands out;
+  `notifier::watch_raised(i32)` and `notifier::wait_raised(i32, Duration)`
+  watch and wait on a notification descriptor the library handed out (#312).
 - `native_path::NativePath::new(&Path).native()` is a path as it crosses the
   native interface (`cm1_path`), and `native_path::parse(encoding, bytes)`
   reads one back; `encode` and `decode` are the two halves without the
@@ -581,7 +583,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   `WaitForMultipleObjects` takes at most 64 events, so a wait on more watches
   the first 64, and any event already signalled, beyond them too, ends it at
   once (#327, the monitor's instances).
-- `src/origin/windows.rs`: `origin::current`, the machine's `MachineGuid`
+- `src/origin.windows.rs`: `origin::current`, the machine's `MachineGuid`
   from `HKLM\SOFTWARE\Microsoft\Cryptography` in the 64-bit view (#133),
   which the home owner record holds.
 - `src/process/windows.rs`: `start_time`, `is_same_process` and
@@ -596,7 +598,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   with the status's low eight bits. `exit_immediately` also ends it with
   `TerminateProcess` and all 32 bits (#327); on Unix it is `_exit`, which
   skips exit handlers.
-- `src/presentation/windows.rs`: `local_datetime` uses the system's offset
+- `src/presentation.windows.rs`: `local_datetime` uses the system's offset
   for the instant, as does `utc_offset`, which the relay's events pane
   stamps its lines by (#515); `columns` is the visible console window's
   width, or 80 when stdout is not a console.
@@ -669,7 +671,7 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   `IncompatibleArchitecture` for `ERROR_BAD_EXE_FORMAT` or a PE machine other
   than x86-64, and otherwise a `MissingDependency`; no bootstrap export is a
   `MissingSymbol`.
-- `src/notifier/windows.rs`: the notification descriptor is an unnamed,
+- `src/notifier.windows.rs`: the notification descriptor is an unnamed,
   non-inheritable manual-reset event whose handle travels in the `int32_t`
   output (ADR 0008); the waker is a loopback UDP socket connected to itself,
   the only kind of handle that can wake the instance's `WSAPoll`.
@@ -726,7 +728,7 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   129.
 - `src/daemon/windows.rs` adds `stop`, which ends a ready daemon and, with it,
   its session job.
-- `src/notifier/windows.rs` adds `Notifier::watch` and `watch_raised`, the
+- `src/notifier.windows.rs` gives `Notifier::watch` and `watch_raised` the
   wait slots of a notifier's event and of a notification descriptor.
 
 `tests/terminal_windows.rs` and `tests/handoff_windows.rs` host this crate's
@@ -785,6 +787,22 @@ log's mode, the refusal of links, and
 header fields and
 `a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts`.
 Inline tests in `src/logging.unix.rs` pin what ending a capture reports.
+
+The `presentation` seam (#37, #316, #515) says how `list` shows a time
+and how wide its table may be, the offset from UTC the relay's events pane
+stamps its lines by, and, with `forward_delete_needs_fn`, whether Forward
+Delete needs Fn, which the terminal interface names its Delete key by (true
+on macOS only; inline tests of `src/presentation.linux.rs`,
+`src/presentation.macos.rs` and `src/presentation.windows.rs` pin it on
+each). `tests/seam_presentation.rs`, the contract suite every platform runs:
+`output_to_no_terminal_is_80_columns_wide`,
+`a_shown_time_is_the_instant_moved_by_its_offset_from_utc` and
+`an_instant_beyond_the_calendar_has_no_offset_from_utc`.
+`tests/presentation_unix.rs` (Unix only) runs a child of the test binary
+under each `TZ` and on a pseudoterminal of each width:
+`issue37_created_time_uses_the_subprocess_local_timezone`,
+`the_offset_from_utc_is_the_subprocess_local_timezones_at_each_instant` and
+`issue37_table_width_follows_real_stdout_terminal_with_80_fallback`.
 
 `tests/connection_unix.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
 `issue311_only_a_missing_or_refusing_socket_says_nobody_listens` and
@@ -884,8 +902,10 @@ directory instead fails with `WSAENETDOWN`, which proves nothing),
 process DACL, opened without `SeDebugPrivilege`) and
 `the_origin_is_this_machines_machine_guid` (checked against `reg query`).
 `tests/presentation_windows.rs`:
-`a_creation_time_is_shown_in_the_systems_local_time` (checked against .NET)
-and `redirected_output_is_80_columns_wide`.
+`a_creation_time_is_shown_in_the_systems_local_time` (checked against .NET),
+`redirected_output_is_80_columns_wide` and
+`a_table_on_a_console_is_as_wide_as_its_window` (a pseudoconsole of the
+pinned ConPTY, 132 and then 57 columns wide).
 `tests/cross_account_windows.rs`:
 `a_second_account_is_denied_the_runtime_directory_logs_and_metadata` logs
 on as a second, non-administrator account and finds it denied the runtime
@@ -918,9 +938,13 @@ raising process starts: `issue1256_a_raised_limit_is_put_back_for_the_next_progr
 `issue312_an_immediate_exit_ends_with_its_code_and_flushes_nothing`,
 `linux_origin_is_the_machine_id_and_the_pid_namespace` (Linux) and
 `macos_origin_is_the_hardware_uuid` (macOS, checked against `ioreg`).
-`tests/origin.rs` (Linux, #133):
+The inline tests of `src/origin.linux.rs` (#133):
 `issue133_only_a_stable_machine_id_is_part_of_the_origin`, through injected
-sources.
+sources, and `the_pid_namespace_is_this_processs_own`, against the link
+`/proc/self/ns/pid` names. Those of `src/origin.macos.rs` and
+`src/origin.windows.rs`: `the_origin_is_the_machine_alone`.
+`tests/seam_origin.rs`, the contract suite every platform runs:
+`issue133_this_processs_origin_is_one_place_at_every_read`.
 
 `tests/seam_owner.rs` (the contract suite every platform runs, #133, ADR
 0014), with injected origins:
@@ -1012,8 +1036,13 @@ adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_b
 `tests/waiting.rs` (#310): `issue310_one_wait_reports_each_ready_handle_until_the_timeout`,
 `issue310_a_hung_up_peer_is_ready`, `issue310_idle_slots_wait_out_the_timeout`.
 
-`tests/notifier.rs` (#312): `issue312_a_notifier_is_readable_from_a_raise_until_cleared`,
-`issue312_a_waker_never_blocks`, `issue312_a_send_to_a_closed_peer_fails_with_epipe`.
+`tests/notifier_unix.rs` (#312): `issue312_a_notifier_is_readable_from_a_raise_until_cleared`,
+`issue312_a_waker_never_blocks`, `issue312_a_send_to_a_closed_peer_fails_with_epipe`,
+and that a signal ends a wait on a notification descriptor as `Interrupted`.
+`tests/seam_notifier.rs` is the notifier's contract suite on every platform.
+`tests/notifier_linux.rs` and `tests/notifier_macos.rs` state `DESCRIPTORS`
+and count the close-on-exec, nonblocking descriptors a notifier opens: one
+on Linux, two on macOS.
 
 Tests use isolated private directories. Direct socket fixtures use short `/tmp`
 paths so mutation workers and long checkouts do not exceed the socket limit.

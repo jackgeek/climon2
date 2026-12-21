@@ -40,14 +40,10 @@ matter most:
   registry as belonging to one operating system. Today the registry lists
   `linux.rs` and `macos.rs` files, and twenty-three `windows.rs` files:
   `crates/climon2-platform/src/runtime/windows.rs`,
-  `crates/climon2-platform/src/waiting/windows.rs`,
-  `crates/climon2-platform/src/process/windows.rs` and
-  `crates/climon2-platform/src/presentation/windows.rs`, the runtime
-  directory, sockets, waiting, daemon identity and `list`'s presentation
+  `crates/climon2-platform/src/waiting/windows.rs` and
+  `crates/climon2-platform/src/process/windows.rs`, the runtime
+  directory, sockets, waiting and daemon identity
   ([#316](https://github.com/jackgeek/climon2/issues/316));
-  `crates/climon2-platform/src/origin/windows.rs`, which reads the machine's
-  `MachineGuid` for the home owner and a session's origin
-  ([#133](https://github.com/jackgeek/climon2/issues/133));
   `crates/climon2-platform/src/daemon/windows.rs`, which starts the session
   daemon; `crates/climon2-platform/src/pty/windows.rs`, which hosts the
   session's command in the bundled ConPTY and its session job;
@@ -56,9 +52,6 @@ matter most:
   connections and signals; and
   `crates/climon2-daemon/src/pty/windows.rs`, the daemon's side of its
   pseudoconsole ([#317](https://github.com/jackgeek/climon2/issues/317));
-  `crates/climon2-platform/src/notifier/windows.rs`, the client library's
-  notification and waker
-  ([#318](https://github.com/jackgeek/climon2/issues/318));
   `crates/climon2-platform/src/command/windows.rs`, which resolves the
   session's command and builds its command line
   ([#322](https://github.com/jackgeek/climon2/issues/322));

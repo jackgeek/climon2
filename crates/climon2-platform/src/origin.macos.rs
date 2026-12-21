@@ -14,7 +14,7 @@ unsafe extern "C" {
 
 /// The machine's hardware UUID, the `IOPlatformUUID` that `ioreg` shows, as 32
 /// lowercase hex digits. macOS has no PID namespaces.
-pub fn here() -> io::Result<SessionOrigin> {
+pub(super) fn here() -> io::Result<SessionOrigin> {
     let mut uuid = [0u8; 16];
     // SAFETY: gethostuuid writes exactly 16 bytes and only reads the timeout.
     if unsafe { gethostuuid(uuid.as_mut_ptr(), &HOST_UUID_WAIT) } != 0 {
@@ -28,6 +28,22 @@ pub fn here() -> io::Result<SessionOrigin> {
 }
 
 /// macOS has no PID namespaces.
-pub fn pid_namespace() -> io::Result<Option<u64>> {
+pub(super) fn pid_namespace() -> io::Result<Option<u64>> {
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// macOS has no PID namespaces, read alone or as part of the origin,
+    /// and the origin names the machine. `tests/process.rs` checks the
+    /// machine against `ioreg`.
+    #[test]
+    fn the_origin_is_the_machine_alone() {
+        assert_eq!(pid_namespace().unwrap(), None);
+        let origin = here().unwrap();
+        assert!(origin.machine_id.is_some());
+        assert_eq!(origin.pid_namespace, None);
+    }
 }
