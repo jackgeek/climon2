@@ -4,7 +4,7 @@
 //! ordering, resizes, retention and eviction, synchronized updates and a
 //! saturating command.
 use super::{
-    assert_final_then_closed, encoded, end_by_kill, exited,
+    assert_final_then_closed, encoded, end_by_kill, end_by_kill_at, exited,
     interactive::{Attached, geometry, ready_attachment, rejected},
 };
 use crate::Session;
@@ -422,22 +422,20 @@ fn repeated_sync_begins_do_not_hold_a_grant() {
 /// released once, with its begin once, each of three times.
 #[test]
 fn an_open_synchronized_update_is_not_released_before_its_deadline() {
-    let session = Session::start("retain-10");
+    let (session, clock) = crate::timed("retain-10");
     let mut attached = ready_attachment(&session, &[]);
-    for _ in 0..3 {
+    for opened in [0, 150, 300] {
         let mark = attached.display.len();
         let released = crate::count(&attached.display, b"\x1b[?2026l");
-        let started = Instant::now();
         crate::script(&session, "sync");
+        // The update opens at `opened` and is still held 149 ms later.
+        crate::kept_at(&session, &clock, "synchronized update", opened);
+        crate::kept_at(&session, &clock, "synchronized update", opened + 149);
+        clock.set(opened + 150);
         attached.until_displayed(b"\x1b[?2026l", released + 1);
         assert_eq!(crate::count(&attached.display[mark..], b"\x1b[?2026h"), 1);
-        assert!(
-            started.elapsed() >= Duration::from_millis(150),
-            "synchronized update ended early: {:?}",
-            started.elapsed()
-        );
     }
-    end_by_kill(session);
+    end_by_kill_at(session, &clock, 450);
 }
 
 /// LIM-01 (Contract: one connection's backlog stalls nothing else) and COM-04

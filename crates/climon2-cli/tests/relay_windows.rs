@@ -27,7 +27,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use support::{Home, Package, TIMEOUT, enter, wait};
 use windows_sys::Win32::System::Console::{
@@ -37,8 +37,6 @@ use windows_sys::Win32::System::Console::{
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 12;
 const COLS: u16 = 80;
 /// The key bar of a relay nobody is linked to.
@@ -135,7 +133,7 @@ fn relay(
         shown.set(address(screen).filter(|_| drawn(screen)));
         shown.get().is_some()
     };
-    if let Err(error) = terminal.wait_for_screen(TIMEOUT, whole) {
+    if let Err(error) = terminal.wait_for_screen(whole) {
         panic!("{error}\nLOGS:\n{}", home.logs());
     }
     let address = shown.get().expect("the matched screen showed it");
@@ -182,14 +180,14 @@ fn the_relay_listens_and_stops_from_its_menu(model: HostModel) {
 
 #[test]
 fn the_relay_listens_and_stops_from_its_menu_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         the_relay_listens_and_stops_from_its_menu(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn the_relay_listens_and_stops_from_its_menu_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         the_relay_listens_and_stops_from_its_menu(HostModel::VsCode);
     }
 }
@@ -197,7 +195,7 @@ fn the_relay_listens_and_stops_from_its_menu_under_vs_code() {
 /// Mints an invitation from the relay's pair key and gives its PIN, once
 /// the pair box shows it whole.
 fn mint(terminal: &mut Terminal, home: &Home) -> String {
-    let minted = climon2_test_term::invitation::mint(terminal, TIMEOUT);
+    let minted = climon2_test_term::invitation::mint(terminal);
     minted.unwrap_or_else(|error| panic!("no PIN shown: {error}\n{}", home.logs()))
 }
 
@@ -277,15 +275,14 @@ fn closed_for_stopping(hub: JoinHandle<HubLink>) {
 /// Every log in `home`, once one records the relay's stop with `status`.
 fn stopped_with(home: &Home, status: u32) -> String {
     let wanted = format!("relay stopped status={status} ");
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let logs = home.logs();
         if logs.contains(&wanted) {
-            return logs;
+            return Some(logs);
         }
-        assert!(Instant::now() < deadline, "no {wanted:?} in\n{logs}");
-        thread::sleep(Duration::from_millis(100));
-    }
+        assert!(!gave_up, "no {wanted:?} in\n{logs}");
+        None
+    })
 }
 
 /// RLY-02-W: while a hub monitor is linked, a Ctrl+Break event and a
@@ -321,14 +318,14 @@ fn console_events_stop_the_relay_with_130(model: HostModel) {
 
 #[test]
 fn console_events_stop_the_relay_with_130_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         console_events_stop_the_relay_with_130(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn console_events_stop_the_relay_with_130_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         console_events_stop_the_relay_with_130(HostModel::VsCode);
     }
 }
@@ -359,14 +356,14 @@ fn closing_the_console_stops_the_relay_with_129(model: HostModel) {
 
 #[test]
 fn closing_the_console_stops_the_relay_with_129_under_windows_terminal() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         closing_the_console_stops_the_relay_with_129(HostModel::WindowsTerminal);
     }
 }
 
 #[test]
 fn closing_the_console_stops_the_relay_with_129_under_vs_code() {
-    if !rerun_outside(OUTSIDE) {
+    if !rerun_outside() {
         closing_the_console_stops_the_relay_with_129(HostModel::VsCode);
     }
 }

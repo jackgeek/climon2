@@ -22,13 +22,11 @@
 mod support;
 
 use climon2_test_term::{Terminal, controlled_pwsh, rerun_outside};
-use std::{fs, time::Duration};
-use support::{Home, Package, TIMEOUT, pwsh_arguments, quoted, wait};
+use std::fs;
+use support::{Home, Package, pwsh_arguments, quoted, wait};
 
 climon2_test_term::outside_relay!();
 
-/// How long the whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";
 
@@ -36,14 +34,14 @@ const DETACH: &[u8] = b"\x1dd";
 fn clear(terminal: &mut Terminal) {
     support::enter(terminal, "Clear-Host");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains("42-ok"))
+        .wait_for_screen(|screen| !screen.contains("42-ok"))
         .unwrap();
 }
 
 /// #321, #1588: the Windows smoke test.
 #[test]
 fn pwsh_from_pwsh_detaches_lists_reattaches_restored_and_exits_seven() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -103,7 +101,7 @@ fn pwsh_from_pwsh_detaches_lists_reattaches_restored_and_exits_seven() {
     wait(&mut terminal, &home, "42-ok");
     wait(&mut terminal, &home, "INNER> ");
     support::enter(&mut terminal, "exit 7");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 7);
+    assert_eq!(terminal.wait_exit().unwrap(), 7);
     assert!(
         terminal.screen().contains("OUTER-STATUS=7"),
         "{}",

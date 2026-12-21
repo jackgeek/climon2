@@ -8,11 +8,7 @@ use std::{
     fs,
     panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
-    thread,
-    time::{Duration, Instant},
 };
-
-const DEADLINE: Duration = Duration::from_secs(5);
 
 /// Kills the deliberate leaks even when an assertion fails, so a red run leaves nothing behind.
 struct Leaks(Vec<Pid>);
@@ -26,26 +22,20 @@ impl Drop for Leaks {
 }
 
 fn pid_from(path: &Path) -> Pid {
-    let deadline = Instant::now() + DEADLINE;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         if let Ok(pid) = fs::read_to_string(path) {
-            return Pid::from_raw(pid.parse().unwrap());
+            return Some(Pid::from_raw(pid.parse().unwrap()));
         }
-        assert!(
-            Instant::now() < deadline,
-            "{} never written",
-            path.display()
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
+        assert!(!gave_up, "{} never written", path.display());
+        None
+    })
 }
 
 fn wait_gone(pid: Pid) {
-    let deadline = Instant::now() + DEADLINE;
-    while kill(pid, None) != Err(Errno::ESRCH) {
-        assert!(Instant::now() < deadline, "process {pid} survived");
-        thread::sleep(Duration::from_millis(5));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (kill(pid, None) == Err(Errno::ESRCH)).then_some(())
+    });
+    assert!(reached.is_some(), "process {pid} survived");
 }
 
 fn assert_leak_found_then_clean(isolation: &Isolation, leaks: &Leaks) {
@@ -72,7 +62,7 @@ fn leak_check_finds_an_environment_cleared_orphan_in_the_session() {
     command.arg(bin_path("climon2-fixture"));
     command.arg(&pid_file);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(DEADLINE).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     let leaks = Leaks(vec![pid_from(&pid_file)]);
     assert_leak_found_then_clean(&isolation, &leaks);
@@ -92,7 +82,7 @@ fn leak_check_finds_environment_cleared_processes_in_detached_sessions() {
     command.arg(&command_pid);
     command.args(["sleep", "5000", "sleep", "300", "exit", "0"]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(DEADLINE).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     let daemon = pid_from(&daemon);
     let leaks = Leaks(vec![pid_from(&command_pid)]);
@@ -127,7 +117,7 @@ fn leak_check_finds_a_multiply_detached_process_whose_parents_exited_unsampled()
     command.args(&script);
     command.args(["exit", "0"]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(DEADLINE).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     let parents: Vec<_> = parents.iter().map(|path| pid_from(path)).collect();
     let leaks = Leaks(vec![pid_from(&leak)]);

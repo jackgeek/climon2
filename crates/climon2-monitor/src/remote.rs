@@ -616,7 +616,9 @@ mod tests {
 
     impl Still {
         pub(super) fn new() -> Arc<Self> {
-            Arc::new(Self(std::sync::Mutex::new(Instant::now())))
+            Arc::new(Self(
+                std::sync::Mutex::new(climon2_platform::clock::epoch()),
+            ))
         }
 
         pub(super) fn advance(&self, by: Duration) {

@@ -129,7 +129,7 @@ fn settled(hub: &Hub, listed: &[&[&str]]) -> (Terminal, u32) {
         let top = screen.lines().next().unwrap_or_default();
         top.contains("   Controlling")
     };
-    if monitor.wait_for_screen(TIMEOUT, chosen).is_err() {
+    if monitor.wait_for_screen(chosen).is_err() {
         panic!("nothing chosen:\n{}", monitor.screen());
     }
     (monitor, pid)
@@ -143,7 +143,7 @@ fn controls(relay: &RelayHome, monitor: &mut Terminal, title: &str, live: &str) 
         let top = screen.lines().next().unwrap_or_default();
         names(top, title) && top.contains("   Controlling")
     };
-    if monitor.wait_for_screen(TIMEOUT, controlling).is_err() {
+    if monitor.wait_for_screen(controlling).is_err() {
         panic!("{title} not controlled:\n{}", monitor.screen());
     }
     past_restoration(relay, monitor, title, live);
@@ -172,7 +172,7 @@ fn open_dialog(monitor: &mut Terminal) {
 fn close_dialog(monitor: &mut Terminal) {
     escape(monitor);
     let closed = |screen: &str| !dialog_shown(screen);
-    if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
+    if monitor.wait_for_screen(closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
 }
@@ -196,7 +196,7 @@ fn awaits(monitor: &mut Terminal, count: usize, awaiting: usize) {
             .filter(|row| row.starts_with("Awaiting resources"));
         rows.len() == count && waiting.count() == awaiting
     };
-    if monitor.wait_for_screen(TIMEOUT, settled).is_err() {
+    if monitor.wait_for_screen(settled).is_err() {
         panic!("{}", monitor.screen());
     }
 }
@@ -526,11 +526,10 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
         // The new version's relay holds the home's lock, and each
         // monitor links with it.
         let new = relay.package.folder.join(SECOND);
-        let deadline = Instant::now() + TIMEOUT;
-        while processes::named(&new, "climon2-relay.exe") != [relay.pid()] {
-            assert!(Instant::now() < deadline, "no relay of the new version");
-            thread::sleep(Duration::from_millis(50));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| {
+            (processes::named(&new, "climon2-relay.exe") == [relay.pid()]).then_some(())
+        });
+        assert!(reached.is_some(), "no relay of the new version");
         says(&relay.home, "relay", "relay link up", 5);
         relay.wait_for(LINKED);
         for monitor in [&mut first, &mut second] {
@@ -889,7 +888,7 @@ fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
         left(dial);
         open_dialog(&mut monitor);
         let none = |screen: &str| dialog_shown(screen) && !screen.contains("yak");
-        if monitor.wait_for_screen(TIMEOUT, none).is_err() {
+        if monitor.wait_for_screen(none).is_err() {
             panic!("still listed:\n{}", monitor.screen());
         }
         escape(&mut monitor);

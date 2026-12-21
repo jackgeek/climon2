@@ -8,7 +8,7 @@
 //! terminal behaviour.
 
 use climon2_core::protocol::{HelloRequest, PROTOCOL_VERSION, read_frame};
-use climon2_test_term::{client_library_path, copy_executable};
+use climon2_test_term::{client_library_path, copy_executable, give_up, hook_clock::StillClock};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -211,6 +211,8 @@ impl Pty {
         if let Some(milliseconds) = lone_escape {
             command.env("CLIMON2_CLIENT_LONE_ESCAPE_MS", milliseconds);
         }
+        // The client's clock: the system's until a test stands it still.
+        command.env("CLIMON2_CLIENT_CLOCK", home.join(CLOCK));
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             command.env("LLVM_PROFILE_FILE", profile);
         }
@@ -255,11 +257,9 @@ impl Pty {
     }
 
     fn wait_raw(&self) {
-        let deadline = Instant::now() + BOUND;
-        while self.termios().c_lflag & libc::ICANON != 0 {
-            assert!(Instant::now() < deadline, "client never entered raw mode");
-            thread::sleep(Duration::from_millis(5));
-        }
+        give_up::wait_for("the client to enter raw mode", || {
+            (self.termios().c_lflag & libc::ICANON == 0).then_some(())
+        });
     }
 
     /// Bytes typed that the client has not read.
@@ -285,11 +285,8 @@ impl Pty {
     }
 
     fn wait_unread(&self, count: i32, failure: &str) {
-        let deadline = Instant::now() + BOUND;
-        while self.unread() != count {
-            assert!(Instant::now() < deadline, "{failure}");
-            thread::sleep(Duration::from_millis(2));
-        }
+        let reached = give_up::poll_for(|| (self.unread() == count).then_some(()));
+        assert!(reached.is_some(), "{failure}");
     }
 
     /// Resizes the terminal and tells the client once.
@@ -319,39 +316,37 @@ impl Pty {
 
     /// Everything the client wrote, up to and including `needle`.
     fn read_until(&mut self, needle: &[u8]) -> Vec<u8> {
-        let deadline = Instant::now() + BOUND;
         let mut bytes = Vec::new();
         let mut buffer = [0; 4096];
-        while !bytes.windows(needle.len()).any(|window| window == needle) {
-            assert!(Instant::now() < deadline, "client never wrote {needle:?}");
-            wait_ready(&self.master, libc::POLLIN, 5);
-            if let Ok(count) = self.master.read(&mut buffer) {
+        let master = &self.master;
+        let found = give_up::poll_ready_for(master, libc::POLLIN, || {
+            if bytes.windows(needle.len()).any(|window| window == needle) {
+                return Some(());
+            }
+            if let Ok(count) = (&*master).read(&mut buffer) {
                 bytes.extend_from_slice(&buffer[..count]);
             }
-        }
+            None
+        });
+        assert!(found.is_some(), "client never wrote {needle:?}");
         bytes
     }
 
     fn finish(&mut self, expected: i32) -> (Vec<u8>, String) {
-        let deadline = Instant::now() + BOUND;
         let mut bytes = Vec::new();
         let mut buffer = [0; 4096];
-        let status = loop {
-            while let Ok(count) = self.master.read(&mut buffer) {
+        let (master, child) = (&self.master, &mut self.child);
+        let status = give_up::poll_ready_for(master, libc::POLLIN, || {
+            while let Ok(count) = (&*master).read(&mut buffer) {
                 if count == 0 {
                     break;
                 }
                 bytes.extend_from_slice(&buffer[..count]);
             }
-            if let Some(status) = self.child.try_wait().unwrap() {
-                break status;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "client did not exit; {} output bytes",
-                bytes.len()
-            );
-            wait_ready(&self.master, libc::POLLIN, 5);
+            child.try_wait().unwrap()
+        });
+        let Some(status) = status else {
+            panic!("client did not exit; {} output bytes", bytes.len());
         };
         if status.code() != Some(expected) {
             let mut error = String::new();
@@ -415,19 +410,6 @@ impl Pty {
 const WAS_WRITTEN: i32 = 0x0001_0000;
 #[cfg(target_os = "linux")]
 const WAS_WRITTEN: i32 = 0;
-
-/// Waits until `file` is ready for `events`, or `milliseconds` pass so the caller can
-/// recheck its own exit conditions. A blind sleep would move only the PTY's ~1 KiB queue
-/// per sleep (or notice a connection late), making the test, not the client, the
-/// bottleneck or the clock on slow machines.
-fn wait_ready(file: &impl AsRawFd, events: i16, milliseconds: i32) {
-    let mut descriptor = libc::pollfd {
-        fd: file.as_raw_fd(),
-        events,
-        revents: 0,
-    };
-    unsafe { libc::poll(&mut descriptor, 1, milliseconds) };
-}
 
 fn status_flags(file: &File) -> i32 {
     let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
@@ -620,20 +602,15 @@ impl Peer {
 
     fn accept_checked(listener: &UnixListener, mut child: Option<&mut Child>) -> Self {
         listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + BOUND;
-        loop {
-            match listener.accept() {
-                Ok((stream, _)) => {
-                    stream.set_nonblocking(false).unwrap();
-                    stream.set_read_timeout(Some(BOUND)).unwrap();
-                    return Self { stream };
-                }
+        let accepted =
+            give_up::poll_ready_for(listener, libc::POLLIN, || match listener.accept() {
+                Ok((stream, _)) => Some(stream),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     if let Some(status) = child
                         .as_deref_mut()
                         .and_then(|child| child.try_wait().unwrap())
                     {
-                        let child = child.unwrap();
+                        let child = child.as_deref_mut().unwrap();
                         let mut stderr = String::new();
                         child
                             .stderr
@@ -643,12 +620,14 @@ impl Peer {
                             .unwrap();
                         panic!("client exited before connecting ({status}): {stderr}");
                     }
-                    assert!(Instant::now() < deadline, "client did not connect");
-                    wait_ready(listener, libc::POLLIN, 5);
+                    None
                 }
                 Err(error) => panic!("{error}"),
-            }
-        }
+            });
+        let stream = accepted.expect("client did not connect");
+        stream.set_nonblocking(false).unwrap();
+        give_up::limit_reads(&stream);
+        Self { stream }
     }
 
     fn write(&mut self, bytes: &[u8]) {
@@ -1059,23 +1038,16 @@ fn fill_input_queue(mut master: &File) {
 /// stopped client resumes with those frames on its side.
 #[cfg(target_os = "linux")]
 fn wait_received(stream: &UnixStream) {
-    let deadline = Instant::now() + BOUND;
-    loop {
+    let read = give_up::poll_for(|| {
         let mut unread: libc::c_int = 0;
         // SIOCOUTQ, which Linux defines as TIOCOUTQ: bytes sent and not yet read.
         assert_eq!(
             unsafe { libc::ioctl(stream.as_raw_fd(), libc::TIOCOUTQ, &mut unread) },
             0
         );
-        if unread == 0 {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the library never read its frames"
-        );
-        thread::sleep(Duration::from_millis(2));
-    }
+        (unread == 0).then_some(())
+    });
+    assert!(read.is_some(), "the library never read its frames");
 }
 
 /// macOS reports no unread count for a Unix socket; the frames are read
@@ -1243,6 +1215,7 @@ fn a_paste_spanning_role_changes_is_never_replayed_or_read_as_keys() {
 #[test]
 fn unconfirmed_detach_exits_after_five_seconds_and_restores_terminal() {
     let (home, metadata, listener) = setup();
+    let clock = still_clock(home.path());
     let mut pty = Pty::spawn(home.path(), &metadata, None);
     let mut peer = Peer::accept(&listener);
     peer.attach();
@@ -1252,13 +1225,13 @@ fn unconfirmed_detach_exits_after_five_seconds_and_restores_terminal() {
     pty.master.write_all(b"\x1dd").unwrap();
     let leave = peer.json(0x37);
     assert_eq!(leave, json!({ "request_id": leave["request_id"] }));
-    let started = Instant::now();
     pty.master.write_all(b"kept").unwrap();
-    thread::sleep(Duration::from_millis(300));
+    // Still waiting at the deadline's last millisecond, keys unread.
+    kept_at(home.path(), &clock, "closing", 0);
+    kept_at(home.path(), &clock, "closing", 4_999);
     assert_eq!(pty.unread(), 4, "the client read keys after detaching");
+    clock.set(5_000);
     let (bytes, error) = pty.finish(125);
-    assert!(started.elapsed() >= Duration::from_millis(4900));
-    assert!(started.elapsed() < Duration::from_secs(7));
     assert_eq!(bytes, CONSERVATIVE_RESET);
     assert!(error.contains("detach not confirmed"), "{error}");
 }
@@ -1443,16 +1416,17 @@ fn hello_rejects_mismatched_session_protocol_version_and_unexpected_frames() {
 #[test]
 fn hello_deadline_is_absolute_across_partial_reply() {
     let (home, metadata, listener) = setup();
+    let clock = still_clock(home.path());
     let mut pty = Pty::spawn(home.path(), &metadata, None);
     let mut peer = Peer::accept(&listener);
     read_frame(&mut peer.stream).unwrap();
-    let started = Instant::now();
     peer.write(&[0, 0]);
-    thread::sleep(Duration::from_millis(1100));
+    kept_at(home.path(), &clock, "deadline", 1_100);
     peer.write(&[0, 100, 1, b'{']);
+    // Two seconds from the start, not from the last bytes.
+    kept_at(home.path(), &clock, "deadline", 1_999);
+    clock.set(2_000);
     let (bytes, error) = pty.finish(125);
-    assert!(started.elapsed() >= Duration::from_millis(1900));
-    assert!(started.elapsed() < Duration::from_secs(3));
     assert!(bytes.is_empty());
     assert!(
         error.contains("the session daemon did not answer in time"),
@@ -1502,7 +1476,7 @@ fn fragmented_frames_and_coalesced_resize_preserve_the_stream() {
         .unwrap();
     let error = peer.stream.read(&mut [0]).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
-    peer.stream.set_read_timeout(Some(BOUND)).unwrap();
+    give_up::limit_reads(&peer.stream);
     let output = b"\xff\0\x1b[6nfinal";
     for byte in display_frame(FIRST, output) {
         peer.write(&[byte]);
@@ -1582,7 +1556,7 @@ fn input_consumed_by_another_reader_after_poll_is_not_a_hang_up() {
     peer.begin();
     pty.wait_raw();
     let terminal = fs::read_link(format!("/proc/self/fd/{}", pty.slave.as_raw_fd())).unwrap();
-    let tracer = climon2_test_term::ptrace::Tracer::seize(pty.child.id(), Duration::from_secs(5));
+    let tracer = climon2_test_term::ptrace::Tracer::seize(pty.child.id());
     pty.master.write_all(b"taken").unwrap();
     // Stop at the client's terminal read: read(<terminal>, _, 32768).
     loop {
@@ -1597,12 +1571,13 @@ fn input_consumed_by_another_reader_after_poll_is_not_a_hang_up() {
     // The slave shares the client's non-blocking stdin description.
     let mut taken = Vec::new();
     let mut buffer = [0; 16];
-    while taken.len() < 5 {
-        wait_ready(&pty.slave, libc::POLLIN, 5);
-        if let Ok(count) = pty.slave.read(&mut buffer) {
+    give_up::poll_ready_for(&pty.slave, libc::POLLIN, || {
+        if let Ok(count) = (&pty.slave).read(&mut buffer) {
             taken.extend_from_slice(&buffer[..count]);
         }
-    }
+        (taken.len() >= 5).then_some(())
+    })
+    .expect("the client's keys reached the terminal");
     assert_eq!(taken, b"taken");
     assert_eq!(tracer.finish_syscall(), -i64::from(libc::EAGAIN));
     tracer.detach();
@@ -1682,14 +1657,7 @@ fn terminal_eof_or_eio_is_silent_status_129_and_closes_connection() {
             File::open("/dev/null").unwrap(),
         ));
     });
-    let deadline = Instant::now() + BOUND;
-    let status = loop {
-        if let Some(status) = pty.child.try_wait().unwrap() {
-            break status;
-        }
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(5));
-    };
+    let status = give_up::wait_for("the client to exit", || pty.child.try_wait().unwrap());
     assert_eq!(status.code(), Some(129));
     let mut error = String::new();
     pty.child
@@ -1719,15 +1687,11 @@ fn terminal_eio_is_silent_status_129_and_restores_termios() {
     peer.begin();
     pty.wait_raw();
     pty.master.write_all(b"x").unwrap();
-    let deadline = Instant::now() + BOUND;
-    let status = loop {
+    let status = give_up::poll_for(|| {
         let status = fs::read_to_string(home.path().join("status")).unwrap_or_default();
-        if status.ends_with('\n') {
-            break status;
-        }
-        assert!(Instant::now() < deadline, "client did not exit");
-        thread::sleep(Duration::from_millis(5));
-    };
+        status.ends_with('\n').then_some(status)
+    });
+    let status = status.expect("client did not exit");
     assert_eq!(status, "129\n");
     pty.assert_restored();
     assert_eq!(fs::read_to_string(home.path().join("stderr")).unwrap(), "");
@@ -1895,23 +1859,28 @@ struct Typing {
 
 impl Typing {
     fn start(master: &File) -> Self {
-        let mut writer = master.try_clone().unwrap();
+        let writer = master.try_clone().unwrap();
         let accepted = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
             let (accepted, stop) = (accepted.clone(), stop.clone());
             move || {
-                while !stop.load(Ordering::SeqCst) {
-                    match writer.write(&[b'k'; 4096]) {
-                        Ok(count) => {
-                            accepted.fetch_add(count, Ordering::SeqCst);
+                // Types until told to stop, or until the give-up limit ends a
+                // hung test's typing.
+                give_up::poll_ready_for(&writer, libc::POLLOUT, || {
+                    while !stop.load(Ordering::SeqCst) {
+                        match (&writer).write(&[b'k'; 4096]) {
+                            Ok(count) => {
+                                accepted.fetch_add(count, Ordering::SeqCst);
+                            }
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                return None;
+                            }
+                            Err(error) => panic!("{error}"),
                         }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            wait_ready(&writer, libc::POLLOUT, 5);
-                        }
-                        Err(error) => panic!("{error}"),
                     }
-                }
+                    Some(())
+                });
             }
         });
         Self {
@@ -1964,18 +1933,10 @@ impl Drop for Typing {
 }
 
 /// Waits for the client without ever reading its terminal, so stdout stays blocked.
-fn exit_while_blocked(pty: &mut Pty, bound: Duration) -> (i32, String) {
-    let deadline = Instant::now() + bound;
-    let status = loop {
-        if let Some(status) = pty.child.try_wait().unwrap() {
-            break status;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "client did not exit while blocked"
-        );
-        thread::sleep(Duration::from_millis(5));
-    };
+fn exit_while_blocked(pty: &mut Pty) -> (i32, String) {
+    let status = give_up::wait_for("the client to exit while blocked", || {
+        pty.child.try_wait().unwrap()
+    });
     pty.assert_restored();
     let mut error = String::new();
     pty.child
@@ -2004,10 +1965,12 @@ fn lost_session_while_stdout_is_blocked_ends_within_the_closing_deadline() {
     peer.display(FIRST, b"later");
     peer.final_exit(0);
     thread::sleep(Duration::from_millis(200));
-    let closed = Instant::now();
+    let clock = still_clock(home.path());
     drop(peer);
-    let (code, error) = exit_while_blocked(&mut pty, Duration::from_secs(7));
-    assert!(closed.elapsed() >= Duration::from_millis(4900));
+    kept_at(home.path(), &clock, "closing", 0);
+    kept_at(home.path(), &clock, "closing", 4_999);
+    clock.set(5_000);
+    let (code, error) = exit_while_blocked(&mut pty);
     assert_eq!(code, 125);
     assert!(error.contains("session result not confirmed"), "{error}");
 }
@@ -2025,9 +1988,13 @@ fn pending_detach_while_stdout_is_blocked_ends_within_the_bound() {
     pty.wait_raw();
     peer.display(FIRST, &[b'X'; 60_000]);
     thread::sleep(Duration::from_millis(200));
+    let clock = still_clock(home.path());
     pty.master.write_all(b"\x1dd").unwrap();
     peer.json(0x37);
-    let (code, error) = exit_while_blocked(&mut pty, Duration::from_secs(7));
+    kept_at(home.path(), &clock, "closing", 0);
+    kept_at(home.path(), &clock, "closing", 4_999);
+    clock.set(5_000);
+    let (code, error) = exit_while_blocked(&mut pty);
     assert_eq!(code, 125);
     assert!(error.contains("detach not confirmed"), "{error}");
 }
@@ -2038,12 +2005,14 @@ fn pending_detach_while_stdout_is_blocked_ends_within_the_bound() {
 /// bound.
 #[test]
 fn exit_read_while_stdout_is_blocked_ends_within_the_closing_deadline() {
-    let (_home, mut pty, peer) = observing();
+    let (home, mut pty, peer) = observing();
     fill_output_queue(&pty.slave);
-    let parsed = Instant::now();
+    let clock = still_clock(home.path());
     peer.exit(5);
-    let (code, error) = exit_while_blocked(&mut pty, Duration::from_secs(7));
-    assert!(parsed.elapsed() >= Duration::from_millis(4900));
+    kept_at(home.path(), &clock, "closing", 0);
+    kept_at(home.path(), &clock, "closing", 4_999);
+    clock.set(5_000);
+    let (code, error) = exit_while_blocked(&mut pty);
     assert_eq!(code, 125);
     assert!(error.contains("session result not confirmed"), "{error}");
 }
@@ -2078,14 +2047,13 @@ fn invalid_length_prefix_closes_immediately_without_a_type_byte() {
         peer.begin();
         pty.wait_raw();
         peer.write(&prefix);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while pty.child.try_wait().unwrap().is_none() {
-            assert!(
-                Instant::now() < deadline,
-                "client waited for bytes after invalid prefix"
-            );
-            thread::sleep(Duration::from_millis(5));
-        }
+        climon2_test_term::give_up::until(|gave_up| {
+            if pty.child.try_wait().unwrap().is_some() {
+                return Some(());
+            }
+            assert!(!gave_up, "client waited for bytes after invalid prefix");
+            None
+        });
         let (bytes, error) = pty.finish(125);
         assert!(bytes.is_empty());
         assert!(
@@ -2108,21 +2076,21 @@ fn input_backpressure_is_bounded_and_lossless() {
     peer.attach();
     peer.begin();
     pty.wait_raw();
-    let mut writer = pty.master.try_clone().unwrap();
+    let writer = pty.master.try_clone().unwrap();
     let producer = thread::spawn(move || {
         let payload = vec![0xff; TOTAL];
         let mut position = 0;
-        let deadline = Instant::now() + BOUND;
-        while position != payload.len() {
-            match writer.write(&payload[position..]) {
-                Ok(count) => position += count,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    wait_ready(&writer, libc::POLLOUT, 2)
+        let written = give_up::poll_ready_for(&writer, libc::POLLOUT, || {
+            while position != payload.len() {
+                match (&writer).write(&payload[position..]) {
+                    Ok(count) => position += count,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return None,
+                    Err(error) => panic!("{error}"),
                 }
-                Err(error) => panic!("{error}"),
             }
-            assert!(Instant::now() < deadline);
-        }
+            Some(())
+        });
+        assert!(written.is_some(), "the payload was never all written");
     });
     thread::sleep(Duration::from_millis(200));
     assert!(
@@ -2275,6 +2243,34 @@ fn client_log(home: &Path) -> String {
     let mut logs = client_logs(home);
     assert_eq!(logs.len(), 1, "{logs:?}");
     logs.remove(0).1
+}
+
+/// The file in a test's home that the client's clock reads
+/// (`CLIMON2_CLIENT_CLOCK`).
+const CLOCK: &str = "client-clock";
+
+/// Stands the client's clock still from its next reading: its deadlines
+/// then pass only when the test moves the clock.
+fn still_clock(home: &Path) -> StillClock {
+    StillClock::stopped(home.join(CLOCK))
+}
+
+/// Sets `clock` to `millis` and waits until the client's log says that it
+/// checked a deadline of `what` at that reading and kept it
+/// (`hook_clock::kept`). Waited for at the reading a deadline starts at, it
+/// shows that the deadline started there.
+fn kept_at(home: &Path, clock: &StillClock, what: &str, millis: u64) {
+    clock.set(millis);
+    let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
+    let logs = home.join(format!("logs/{ID}"));
+    // The client's log, or the library's for what its instance waits on.
+    give_up::wait_for(&line, || {
+        let entries = fs::read_dir(&logs).ok()?;
+        entries
+            .filter_map(|entry| fs::read_to_string(entry.ok()?.path()).ok())
+            .any(|log| log.contains(&line))
+            .then_some(())
+    });
 }
 
 /// #25: each client invocation writes its own private log, so a second client on the
@@ -2546,13 +2542,13 @@ fn output_read_ahead_of_a_blocked_terminal_is_bounded() {
         assert_eq!(peer.input(), b"k");
         fill_output_queue(&pty.slave);
         peer.display(FIRST, &vec![b'X'; waiting]);
-        // Timed from before the close, which starts the closing deadline: a
-        // test thread descheduled after the close would shorten the wait.
-        let closed = Instant::now();
+        let clock = still_clock(home.path());
         peer.exit(0);
         if waiting < 65_536 {
-            let (code, error) = exit_while_blocked(&mut pty, Duration::from_secs(7));
-            assert!(closed.elapsed() >= Duration::from_millis(4900));
+            kept_at(home.path(), &clock, "closing", 0);
+            kept_at(home.path(), &clock, "closing", 4_999);
+            clock.set(5_000);
+            let (code, error) = exit_while_blocked(&mut pty);
             assert_eq!(code, 125);
             assert!(error.contains("session result not confirmed"), "{error}");
             continue;
@@ -2619,7 +2615,7 @@ fn ready_waits_until_the_restoration_is_written() {
         std::io::ErrorKind::WouldBlock,
         "Ready came first"
     );
-    peer.stream.set_read_timeout(Some(BOUND)).unwrap();
+    give_up::limit_reads(&peer.stream);
     assert_eq!(
         unsafe { libc::tcflow(pty.slave.as_raw_fd(), libc::TCOON) },
         0
@@ -2649,10 +2645,12 @@ fn a_hang_up_behind_blocked_output_and_held_input_ends_within_the_closing_deadli
     peer.display(FIRST, &vec![b'X'; 4 * 65_536]);
     let typing = Typing::start(&pty.master);
     wait_until_backpressured(&peer.stream, &typing);
-    let closed = Instant::now();
+    let clock = still_clock(home.path());
     drop(peer);
-    let (code, error) = exit_while_blocked(&mut pty, Duration::from_secs(7));
-    assert!(closed.elapsed() >= Duration::from_millis(4900));
+    kept_at(home.path(), &clock, "closing", 0);
+    kept_at(home.path(), &clock, "closing", 4_999);
+    clock.set(5_000);
+    let (code, error) = exit_while_blocked(&mut pty);
     drop(typing);
     assert_eq!(code, 125);
     assert!(error.contains("session result not confirmed"), "{error}");

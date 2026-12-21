@@ -152,7 +152,7 @@ pub(crate) fn serve(
         command: Command::Running,
         initial_deadline: moment.monotonic + initial_timeout(),
         finish_deadline: None,
-        socket_freshness: SocketFreshness::new(&options.socket, Instant::now()),
+        socket_freshness: SocketFreshness::new(&options.socket, crate::timers::now()),
         clock,
         moment,
         status,
@@ -299,7 +299,7 @@ fn end_pty(pty: &mut Pty, result: io::Result<()>) -> io::Result<()> {
 
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn run(&mut self) -> io::Result<()> {
-        while !self.tick(Instant::now())? {
+        while !self.tick(crate::timers::now())? {
             self.pty.wait_readable(tick());
         }
         Ok(())
@@ -471,6 +471,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// A hang-up the daemon cannot confirm keeps only what it already knew.
     fn end_hangup(&mut self, now: Instant) -> io::Result<()> {
         if !self.command.hung_up(now) {
+            if matches!(self.command, Command::HangingUp { .. }) {
+                crate::timers::kept("hang-up grace", now);
+            }
             return Ok(());
         }
         let end = match self.pty.end_hangup() {
@@ -621,6 +624,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     fn end_sync(&mut self, now: Instant) {
         if !self.vt.tick(now) {
+            if self.vt.sync_pending(now) {
+                crate::timers::kept("synchronized update", now);
+            }
             return;
         }
         let Some(id) = self.controller else {
@@ -815,7 +821,11 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         if held {
             return None;
         }
-        self.command.drained(now)
+        let drained = self.command.drained(now);
+        if drained.is_none() && matches!(self.command, Command::Draining { .. }) {
+            crate::timers::kept("final drain", now);
+        }
+        drained
     }
 
     fn awaiting(&self) -> bool {
@@ -979,7 +989,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     /// A command that already exited drains its output first, so a
     /// termination never cuts that output short.
     fn begin_shutdown(&mut self) -> io::Result<()> {
-        let now = Instant::now();
+        let now = crate::timers::now();
         self.observe_command(now)?;
         if self.command.hang_up_when_drained() {
             return Ok(());
@@ -1019,7 +1029,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
 
     fn finish(&mut self) {
         self.finish_deadline
-            .get_or_insert_with(|| flush_deadline(Instant::now()));
+            .get_or_insert_with(|| flush_deadline(crate::timers::now()));
     }
 
     fn admit(&mut self, id: u64) {

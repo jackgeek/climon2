@@ -44,15 +44,12 @@ use std::{
     os::windows::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Output},
-    time::Duration,
 };
-use support::{Home, Package, TIMEOUT, pwsh_arguments, quoted, wait};
+use support::{Home, Package, pwsh_arguments, quoted, wait};
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 /// The escape prefix, Ctrl+], then `d`.
 const DETACH: &[u8] = b"\x1dd";
 /// `0xC000013A`, `STATUS_CONTROL_C_EXIT`: how each shell, and Edit, ends
@@ -178,7 +175,7 @@ fn typed_until_shown(
 /// the ordinary session, whose last client is lost, hangs up and ends.
 #[test]
 fn win_01_closing_the_host_ends_the_client_with_129_and_the_ordinary_session_with_it() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
@@ -191,7 +188,7 @@ fn win_01_closing_the_host_ends_the_client_with_129_and_the_ordinary_session_wit
     let session = one_session(&home);
 
     host.close();
-    assert_eq!(host.wait_exit(TIMEOUT).unwrap(), 129, "{}", host.screen());
+    assert_eq!(host.wait_exit().unwrap(), 129, "{}", host.screen());
     ended(&home, &session);
 }
 
@@ -201,7 +198,7 @@ fn win_01_closing_the_host_ends_the_client_with_129_and_the_ordinary_session_wit
 /// its last client is lost is the daemon's own policy, proved on Linux.
 #[test]
 fn win_01_a_detached_session_survives_its_host_closing_and_reattaches_restored() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let shell = session_shell();
@@ -229,7 +226,7 @@ fn win_01_a_detached_session_survives_its_host_closing_and_reattaches_restored()
     wait(&mut host, &home, "EXEC-STATUS=0");
 
     host.close();
-    host.wait_exit(TIMEOUT).unwrap();
+    host.wait_exit().unwrap();
     drop(host);
     assert!(
         process::is_same_daemon(&session).unwrap(),
@@ -239,7 +236,7 @@ fn win_01_a_detached_session_survives_its_host_closing_and_reattaches_restored()
 
     let mut again = hosted(&package, &home, &attach_arguments(&id), "42-ok");
     support::enter(&mut again, "exit 7");
-    assert_eq!(again.wait_exit(TIMEOUT).unwrap(), 7, "{}", again.screen());
+    assert_eq!(again.wait_exit().unwrap(), 7, "{}", again.screen());
     ended(&home, &session);
 }
 
@@ -369,7 +366,7 @@ fn the_shell_subset(shell: Shell) {
     terminal.press(Key::Char('c'), Modifiers::CTRL).unwrap();
     // Windows PowerShell drops what was typed before its prompt is back.
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .lines()
                 .map(str::trim)
@@ -415,7 +412,7 @@ fn the_shell_subset(shell: Shell) {
 
 #[test]
 fn win_02_windows_powershell_passes_the_shell_subset_as_outer_and_session_shell() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     the_shell_subset(Shell::PowerShell);
@@ -423,7 +420,7 @@ fn win_02_windows_powershell_passes_the_shell_subset_as_outer_and_session_shell(
 
 #[test]
 fn win_02_cmd_passes_the_shell_subset_as_outer_and_session_shell() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     the_shell_subset(Shell::Cmd);
@@ -434,7 +431,7 @@ fn win_02_cmd_passes_the_shell_subset_as_outer_and_session_shell() {
 /// its console closes, through the client, the CLI and the launcher.
 #[test]
 fn win_02_kill_ends_a_pwsh_sessions_client_with_the_shells_close_status() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let Some(pwsh) = controlled_pwsh() else {
@@ -447,7 +444,7 @@ fn win_02_kill_ends_a_pwsh_sessions_client_with_the_shells_close_status() {
     let killed = run(&package, &home, &["kill", &id[..8]]);
     assert_eq!(killed.status.code(), Some(0), "{killed:?}");
     assert_eq!(
-        client.wait_exit(TIMEOUT).unwrap(),
+        client.wait_exit().unwrap(),
         CONTROL_C_EXIT,
         "{}",
         client.screen()
@@ -464,7 +461,7 @@ fn win_02_kill_ends_a_pwsh_sessions_client_with_the_shells_close_status() {
 /// survives.
 #[test]
 fn win_09_ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
@@ -477,7 +474,7 @@ fn win_09_ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives()
     terminal.press(Key::Break, Modifiers::CTRL).unwrap();
     wait(&mut terminal, &home, "Control-Break");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .split("Control-Break")
                 .nth(1)
@@ -495,7 +492,7 @@ fn win_09_ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives()
 
     support::enter(&mut terminal, "cls");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains("Control-C"))
+        .wait_for_screen(|screen| !screen.contains("Control-C"))
         .unwrap();
     support::enter(&mut terminal, "timeout /t 60");
     wait(&mut terminal, &home, "press a key");
@@ -503,12 +500,7 @@ fn win_09_ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives()
     support::enter(&mut terminal, "echo BREAK-STATUS=%ERRORLEVEL%");
     wait(&mut terminal, &home, "BREAK-STATUS=-1073741510");
     support::enter(&mut terminal, "exit 0");
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        0,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 0, "{}", terminal.screen());
 }
 
 /// `WIN-10` (#322): a command's full 32-bit status, including 259, which
@@ -516,7 +508,7 @@ fn win_09_ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives()
 /// through the daemon, the client, the CLI and the launcher.
 #[test]
 fn win_10_full_width_statuses_pass_through_the_client_the_cli_and_the_launcher() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
@@ -526,7 +518,7 @@ fn win_10_full_width_statuses_pass_through_the_client_the_cli_and_the_launcher()
         let arguments = ["exec", "cmd", "/d", "/c", &exit].map(OsStr::new);
         let mut terminal = Terminal::spawn(c2(&package, &home, &arguments), 24, 80).unwrap();
         let ended = terminal
-            .wait_exit(TIMEOUT)
+            .wait_exit()
             .unwrap_or_else(|error| panic!("{error}\nLOGS:\n{}", home.logs()));
         assert_eq!(ended, status, "{status:#x}: {}", terminal.screen());
     }
@@ -563,12 +555,12 @@ impl Driver for App {
             Self::Vim => {
                 terminal.type_text(&format!("Go{ADDED}")).unwrap();
                 terminal
-                    .wait_for_screen(TIMEOUT, |screen| screen.contains("-- INSERT --"))
+                    .wait_for_screen(|screen| screen.contains("-- INSERT --"))
                     .unwrap_or_else(|error| panic!("{error}"));
                 // A lone Escape, which the client passes on once no byte follows.
                 terminal.press(Key::Escape, Modifiers::NONE).unwrap();
                 terminal
-                    .wait_for_screen(TIMEOUT, |screen| !screen.contains("-- INSERT --"))
+                    .wait_for_screen(|screen| !screen.contains("-- INSERT --"))
                     .unwrap_or_else(|error| panic!("{error}"));
             }
             Self::Edit => {
@@ -599,7 +591,7 @@ impl Driver for App {
                         .is_some_and(|row| !row.trim().is_empty())
                 };
                 terminal
-                    .wait_for_screen(TIMEOUT, drawn)
+                    .wait_for_screen(drawn)
                     .unwrap_or_else(|error| panic!("no status bar on row {last}: {error}"));
             }
         }
@@ -699,7 +691,7 @@ fn the_app_in_a_session(app: App) {
     app.save_and_quit(&mut terminal);
     wait(&mut terminal, &home, "before-42");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains(ADDED))
+        .wait_for_screen(|screen| !screen.contains(ADDED))
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(!terminal.modes().alternate_screen, "{}", terminal.screen());
     let saved = fs::read_to_string(&document).unwrap();
@@ -723,7 +715,7 @@ fn the_app_in_a_session(app: App) {
 /// which the client passes on once no byte follows it.
 #[test]
 fn win_12_vim_in_a_session_edits_detaches_reattaches_resizes_and_quits() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     the_app_in_a_session(App::Vim);
@@ -733,7 +725,7 @@ fn win_12_vim_in_a_session_edits_detaches_reattaches_resizes_and_quits() {
 /// attributes request is answered through the session's pseudoconsole.
 #[test]
 fn win_12_edit_in_a_session_edits_detaches_reattaches_resizes_and_quits() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     the_app_in_a_session(App::Edit);
@@ -745,7 +737,7 @@ fn win_12_edit_in_a_session_edits_detaches_reattaches_resizes_and_quits() {
 /// handler, which writes as it ends, and Edit's `0xC000013A`.
 #[test]
 fn win_02_kill_ends_an_apps_attached_client_with_the_apps_close_status() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     for (app, status) in [(App::Vim, 0x1), (App::Edit, CONTROL_C_EXIT)] {
@@ -762,7 +754,7 @@ fn win_02_kill_ends_an_apps_attached_client_with_the_apps_close_status() {
         let killed = run(&package, &home, &["kill", session.session_id.as_str()]);
         assert_eq!(killed.status.code(), Some(0), "{app:?} {killed:?}");
         assert_eq!(
-            terminal.wait_exit(TIMEOUT).unwrap(),
+            terminal.wait_exit().unwrap(),
             status,
             "{app:?}: {}\nLOGS:\n{}",
             terminal.screen(),
@@ -795,7 +787,7 @@ const INPUT_SECRET: &str = "input-secret-not-for-logs-72c";
 /// sweep over everything a real run made is proved only here.
 #[test]
 fn win_13_no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
@@ -844,12 +836,7 @@ fn win_13_no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_priv
         &home,
         &format!("input-received={}", INPUT_SECRET.len()),
     );
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        23,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 23, "{}", terminal.screen());
     drop(terminal);
     no_sessions(&home);
 

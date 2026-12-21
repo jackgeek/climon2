@@ -59,6 +59,14 @@ pub trait Clock {
 
     /// Now, as a date and time.
     fn wall(&self) -> SystemTime;
+
+    /// A wait for `what` was looked at, at `now`, a reading of this clock,
+    /// and its moment had not come. The system's clock lets it pass; a
+    /// test's clock may keep a record, so that the test knows the wait was
+    /// looked at, and kept, at the time it set.
+    fn kept(&self, what: &'static str, now: Instant) {
+        let _ = (what, now);
+    }
 }
 
 /// The system's clocks.
@@ -948,7 +956,7 @@ mod tests {
     fn only_a_disconnected_cache_yields_and_only_the_selected_one_yields_last() {
         let id = SessionAt::local("0d5c0000-0000-4000-8000-000000000001".parse().unwrap());
         let other = SessionAt::local("0d5c0000-0000-4000-8000-000000000002".parse().unwrap());
-        let inspected = Some(Instant::now());
+        let inspected = Some(climon2_platform::clock::epoch());
         let kinds = [
             (Some(Kind::Connected), false),
             (Some(Kind::Unconnected), true),

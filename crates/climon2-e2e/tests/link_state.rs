@@ -24,11 +24,9 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT, kill_session,
+    Package, kill_session,
     library::archive,
     pair::{
         RelayHome, disconnect, framed_monitor, host_name, hub_monitor, hub_monitor_in, kept, leave,
@@ -103,7 +101,7 @@ fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &[&str]) {
     lists(monitor, &[row]);
     let starts = |strip: String| said.iter().any(|said| strip.starts_with(said));
     let explained = |screen: &str| strip(screen).is_some_and(starts);
-    if monitor.wait_for_screen(TIMEOUT, explained).is_err() {
+    if monitor.wait_for_screen(explained).is_err() {
         panic!("{said:?} never in the strip:\n{}", monitor.screen());
     }
     monitor.send("\x7f".repeat(text.chars().count())).unwrap();
@@ -112,11 +110,8 @@ fn explains(monitor: &mut Terminal, text: &str, row: &[&str], said: &[&str]) {
 /// Waits until `relay` has taken a link connection past its first
 /// `dials`.
 fn redialled(relay: &StandInRelay, dials: usize) {
-    let deadline = Instant::now() + TIMEOUT;
-    while relay.dials() <= dials {
-        assert!(Instant::now() < deadline, "never dialled again");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (relay.dials() > dials).then_some(()));
+    assert!(reached.is_some(), "never dialled again");
 }
 
 /// Selects the one row `text` finds from a freshly opened large drawer, and waits until
@@ -125,13 +120,13 @@ fn opened(monitor: &mut Terminal, text: &str, top: &[&str], overlay: &str) {
     monitor.send("\x1dg").unwrap();
     support::drawer::wait_open(monitor);
     monitor.send(text).unwrap();
-    monitor.wait_for_text(text, TIMEOUT).unwrap();
+    monitor.wait_for_text(text).unwrap();
     monitor.send("\r").unwrap();
     let shown = |screen: &str| {
         let first = screen.lines().next().unwrap_or_default();
         top.iter().all(|text| first.contains(text)) && screen.contains(overlay)
     };
-    if monitor.wait_for_screen(TIMEOUT, shown).is_err() {
+    if monitor.wait_for_screen(shown).is_err() {
         panic!("{top:?} and {overlay:?} never shown:\n{}", monitor.screen());
     }
 }
@@ -208,7 +203,7 @@ fn sel_05_to_sel_07_each_down_relay_says_why_in_its_rows_strip_and_chrome() {
         let said = |label: &&str| left.iter().any(|line| line.contains(*label));
         !support::drawer::any(screen) && labels.iter().all(said)
     };
-    if monitor.wait_for_screen(TIMEOUT, small).is_err() {
+    if monitor.wait_for_screen(small).is_err() {
         panic!("the small drawer never said why:\n{}", monitor.screen());
     }
     monitor.send("\x13\x1dg").unwrap();
@@ -332,7 +327,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     lists(&mut monitor, &[&["/bin/sleep 122"]]);
     selects(&mut monitor, "sleep 122");
     let closed = |screen: &str| !support::drawer::any(screen) && screen.contains("Direct");
-    monitor.wait_for_screen(TIMEOUT, closed).unwrap();
+    monitor.wait_for_screen(closed).unwrap();
     assert!(!monitor.row(1).contains(['●', '○']), "{}", monitor.screen());
     leave(monitor);
 
@@ -403,7 +398,7 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
         monitor.mouse(action(MouseButton::Left), 1, column).unwrap();
     }
     let dialog = |screen: &str| boxed(screen, LINKS).is_some();
-    if monitor.wait_for_screen(TIMEOUT, dialog).is_err() {
+    if monitor.wait_for_screen(dialog).is_err() {
         panic!("the click opened no dialog:\n{}", monitor.screen());
     }
 
@@ -492,7 +487,7 @@ fn sel_09_the_sessions_drawer_has_no_link_actions() {
         let links = screen.lines().find(|line| line.contains("Monitor links"));
         links.is_some_and(|line| line.contains("Ctrl+5 then L"))
     };
-    if monitor.wait_for_screen(TIMEOUT, listed).is_err() {
+    if monitor.wait_for_screen(listed).is_err() {
         panic!("{}", monitor.screen());
     }
     monitor.send("\x1b\x1b[I\x1dg").unwrap();
@@ -503,7 +498,7 @@ fn sel_09_the_sessions_drawer_has_no_link_actions() {
     lists(&mut monitor, &[&["yak", RELAYED]]);
     let linked = |screen: &str| strip(screen).as_deref() == Some("● yak");
     assert!(
-        monitor.wait_for_screen(TIMEOUT, linked).is_ok(),
+        monitor.wait_for_screen(linked).is_ok(),
         "{}",
         monitor.screen()
     );

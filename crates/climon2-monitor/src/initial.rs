@@ -202,7 +202,7 @@ mod tests {
     #[test]
     fn collection_waits_for_the_first_pass_and_its_clients_then_takes_the_first_eligible_row() {
         let (mut registry, mut initial) = (Registry::new(None), Initial::new(START));
-        let t0 = Instant::now();
+        let t0 = climon2_platform::clock::epoch();
         let idle = found(&mut registry, &mut initial, 1, t0);
         let attention = found(&mut registry, &mut initial, 2, t0);
         let failed = found(&mut registry, &mut initial, 3, t0);
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn a_resource_blocked_row_is_settled_for_the_startup_wait() {
         let (mut registry, mut initial) = (Registry::new(None), Initial::new(START));
-        let t0 = Instant::now();
+        let t0 = climon2_platform::clock::epoch();
         let idle = found(&mut registry, &mut initial, 1, t0);
         let blocked = found(&mut registry, &mut initial, 2, t0);
         let slow = found(&mut registry, &mut initial, 3, t0);
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn with_nothing_eligible_the_first_row_to_become_eligible_is_taken_once() {
         let (mut registry, mut initial) = (Registry::new(None), Initial::new(START));
-        let t0 = Instant::now();
+        let t0 = climon2_platform::clock::epoch();
         initial.passed();
         assert_eq!(initial.choose(&registry, t0), None);
         assert_eq!(progress(&initial, &registry), None);
@@ -298,7 +298,7 @@ mod tests {
     fn an_explicit_selection_ends_initial_selection() {
         for passed in [false, true] {
             let (mut registry, mut initial) = (Registry::new(None), Initial::new(START));
-            let t0 = Instant::now();
+            let t0 = climon2_platform::clock::epoch();
             let id = found(&mut registry, &mut initial, 1, t0);
             if passed {
                 initial.passed();
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn a_client_past_its_start_deadline_no_longer_holds_collection_and_is_reported_late() {
         let (mut registry, mut initial) = (Registry::new(None), Initial::new(START));
-        let t0 = Instant::now();
+        let t0 = climon2_platform::clock::epoch();
         let ready = found(&mut registry, &mut initial, 1, t0);
         let slow = found(&mut registry, &mut initial, 2, t0 + Duration::from_secs(1));
         reports(&mut registry, &ready, State::Running, 5);

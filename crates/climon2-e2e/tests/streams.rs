@@ -218,11 +218,10 @@ fn str_04_a_library_that_fails_to_load_is_a_failed_start() {
     let mut monitor = hub_monitor(&hub);
     lists(&mut monitor, &[&["Unavailable", "yak", RELAYED]]);
     let cause = "the relay cannot load the session's client library";
-    let deadline = Instant::now() + TIMEOUT;
-    while !logged(&hub, "monitor-").contains(cause) {
-        assert!(Instant::now() < deadline, "{}", logged(&hub, "monitor-"));
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (logged(&hub, "monitor-").contains(cause)).then_some(())
+    });
+    assert!(reached.is_some(), "{}", logged(&hub, "monitor-"));
     let id = relay.session().to_owned();
     assert!(library_logs(&relay.package, &id).is_empty(), "no instance");
 
@@ -308,12 +307,12 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     received_by(&relay.package, "Alpha", b"from the relay's machine");
 
     local.send("\x1dx").unwrap();
-    assert_eq!(local.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(local.wait_exit().unwrap(), 0);
     // Carrying again, the hub monitor's client leaves through its stream.
     silent.store(false, Ordering::Relaxed);
     leave(monitor);
     finish(&relay.package);
-    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(attach.wait_exit().unwrap(), 0);
     drop(proxy);
     relay.stop();
     hub.assert_clean();
@@ -388,7 +387,7 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
             .filter(|row| row.starts_with("Running") || row.starts_with("Idle"));
         rows.len() == 3 && awaiting.count() == 1 && started.count() == 2
     };
-    if monitor.wait_for_screen(TIMEOUT, admitted_two).is_err() {
+    if monitor.wait_for_screen(admitted_two).is_err() {
         panic!("{:?}", rows(&monitor.screen()));
     }
     let short = format!(

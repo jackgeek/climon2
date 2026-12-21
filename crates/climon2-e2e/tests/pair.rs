@@ -14,7 +14,7 @@ use climon2_test_term::give_up;
 use serde_json::Value;
 use std::process::Output;
 use support::{
-    Package, TIMEOUT,
+    Package,
     pair::{RelayHome, fingerprint, host_name, links_file, messages, pair_in_terminal, pair_piped},
     proxy::{Direction, Proxy},
     stand_in::{Defect, StandInRelay},
@@ -79,14 +79,9 @@ fn pair_01_c2_monitor_pair_pairs_and_then_links() {
     let pin = relay.mint();
     let hub = Package::new();
     let mut terminal = pair_in_terminal(&hub, &typed);
-    terminal.wait_for_text("PIN: ", TIMEOUT).unwrap();
+    terminal.wait_for_text("PIN: ").unwrap();
     terminal.send(format!("{pin}\r")).unwrap();
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        0,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 0, "{}", terminal.screen());
     let screen = terminal.screen();
     assert!(
         screen.contains(&format!("PIN: {pin}")),
@@ -246,14 +241,14 @@ fn pair_07_a_hub_monitor_stopped_before_its_first_link_is_kept_by_the_relay() {
     let pin = relay.mint();
     let hub = Package::new();
     let mut terminal = pair_in_terminal(&hub, &proxy.address().to_string());
-    terminal.wait_for_text("PIN: ", TIMEOUT).unwrap();
+    terminal.wait_for_text("PIN: ").unwrap();
     terminal.send(format!("{pin}\r")).unwrap();
     relay.wait_for(&format!(" paired with {} ", host_name()));
     give_up::wait_for("a link dialled", || {
         (proxy.carried().len() >= 2).then_some(())
     });
     terminal.send("\x03").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 130);
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
     let screen = terminal.screen();
     assert!(!screen.contains("paired with"), "{screen}");
     assert!(relays(&hub).is_none_or(|relays| relays["relays"] == Value::Array(Vec::new())));

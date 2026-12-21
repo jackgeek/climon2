@@ -119,7 +119,7 @@ mod tests {
             work.push('b', item);
         }
         work.push('c', 1);
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         assert_eq!(
             turn(&mut work, start, ms),
             [
@@ -149,7 +149,7 @@ mod tests {
     fn a_lone_client_is_bounded_by_the_background_quantum() {
         let ms = Duration::from_millis(1);
         let mut work = Work::new(2 * ms, 3 * ms);
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         for item in 1..=9 {
             work.push('a', item);
         }

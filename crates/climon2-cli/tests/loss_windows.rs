@@ -31,11 +31,10 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     sync::{Arc, Mutex},
-    thread,
     time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT, drawer,
+    drawer,
     hub::{Hub, escape, hub_size, lists, names, strip},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
     remote::*,
@@ -46,9 +45,6 @@ climon2_test_term::outside_relay!();
 const MODEL: HostModel = HostModel::WindowsTerminal;
 const RECONNECTING: &str = "Reconnecting...";
 
-/// How long a wait for a lost link or a redial lasts before it gives up:
-/// minutes, so that it only ends a hung test.
-const GIVE_UP: Duration = Duration::from_secs(180);
 /// The silence threshold of link revision 1.
 const SILENCE: u64 = 15_000;
 /// Further than any wait of the default backoff, whose cap is 8 seconds.
@@ -102,18 +98,15 @@ fn hook<'a>(name: &'a str, clock: Option<&'a StillClock>) -> Vec<(&'a str, &'a s
 
 /// Waits until what `log` gives holds `line`.
 fn logs(log: impl Fn() -> String, line: &str) {
-    let deadline = Instant::now() + GIVE_UP;
-    while !log().contains(line) {
-        assert!(
-            Instant::now() < deadline,
-            "never logged {line:?}. The monitor and the relay under test must have \
+    let reached = climon2_test_term::give_up::poll_for(|| (log().contains(line)).then_some(()));
+    assert!(
+        reached.is_some(),
+        "never logged {line:?}. The monitor and the relay under test must have \
              their test hooks: build them with `cargo test --locked -p \
              climon2-monitor-tui -p climon2-relay --no-run`. `cargo build -p` builds \
              them without hooks.\n{}",
-            support::evidence()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+        support::evidence()
+    );
 }
 
 /// What a test build's log says once a link's thread, with its clock
@@ -135,19 +128,18 @@ fn last_heard(log: &str, at: u64) -> Option<u64> {
 /// Waits, for minutes at most, until `find` finds something, and gives
 /// it; on giving up, shows what `evidence` gives and the logs.
 fn found<T>(find: impl Fn() -> Option<T>, evidence: impl Fn() -> String) -> T {
-    let deadline = Instant::now() + GIVE_UP;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         if let Some(found) = find() {
-            return found;
+            return Some(found);
         }
         assert!(
-            Instant::now() < deadline,
+            !gave_up,
             "never came:\n{}\nLOGS:\n{}",
             evidence(),
             support::evidence()
         );
-        thread::sleep(Duration::from_millis(50));
-    }
+        None
+    })
 }
 
 /// One end notices silence 15 seconds after it last heard a unit, and not
@@ -362,7 +354,7 @@ fn chosen(terminal: &mut Terminal, title: &str) {
         drawer::wait_closed(terminal);
     }
     enter(terminal, title);
-    let settled = terminal.wait_for_screen(TIMEOUT, |screen| {
+    let settled = terminal.wait_for_screen(|screen| {
         let top = screen.lines().next().unwrap_or_default();
         names(top, title) && !open(screen)
     });
@@ -378,23 +370,20 @@ fn chosen(terminal: &mut Terminal, title: &str) {
 
 /// Waits until `terminal` no longer shows `text`.
 fn hides(terminal: &mut Terminal, text: &str) {
-    let gone = terminal.wait_for_screen(TIMEOUT, |screen| !screen.contains(text));
+    let gone = terminal.wait_for_screen(|screen| !screen.contains(text));
     assert!(gone.is_ok(), "{text:?} still shown:\n{}", terminal.screen());
 }
 
 /// Waits, for minutes at most, until the screen `screen` gives shows
 /// `text`.
 fn shows_at_last(screen: impl Fn() -> String, text: &str) {
-    let deadline = Instant::now() + GIVE_UP;
-    while !screen().contains(text) {
-        assert!(
-            Instant::now() < deadline,
-            "{text:?} never shown:\n{}\nLOGS:\n{}",
-            screen(),
-            support::evidence()
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (screen().contains(text)).then_some(()));
+    assert!(
+        reached.is_some(),
+        "{text:?} never shown:\n{}\nLOGS:\n{}",
+        screen(),
+        support::evidence()
+    );
 }
 
 /// LOSS-01 and LOSS-05 at the Pair and Fault layers, with LOSS-09's screen
@@ -625,11 +614,10 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
 
         relay.kill();
         shows(&mut attach, "SIZE 24 80");
-        let deadline = Instant::now() + TIMEOUT;
-        while listed(&relay).contains(&gamma) {
-            assert!(Instant::now() < deadline, "the ordinary session ran on");
-            thread::sleep(Duration::from_millis(50));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| {
+            (!listed(&relay).contains(&gamma)).then_some(())
+        });
+        assert!(reached.is_some(), "the ordinary session ran on");
         let listed = listed(&relay);
         assert!(
             listed.contains(&alpha) && listed.contains(&kept),
@@ -662,11 +650,13 @@ fn loss_07_a_lost_relay_is_redialled_by_the_backoff_until_it_returns() {
         let mut monitor = hub.monitor(MODEL);
         lists(&mut monitor, &[&["yak", RELAYED]]);
         relay.kill();
-        let deadline = Instant::now() + Duration::from_secs(45);
-        while proxy.accepted().len() < 6 {
-            assert!(Instant::now() < deadline, "{:?}", proxy.accepted());
-            thread::sleep(Duration::from_millis(50));
-        }
+        climon2_test_term::give_up::until(|gave_up| {
+            if proxy.accepted().len() >= 6 {
+                return Some(());
+            }
+            assert!(!gave_up, "{:?}", proxy.accepted());
+            None
+        });
         let accepted = proxy.accepted();
         let gaps: Vec<_> = accepted[1..6]
             .windows(2)
@@ -747,7 +737,7 @@ fn next_attempt(screen: &str) -> Option<u64> {
 /// seconds that `wanted` takes.
 fn attempted(monitor: &mut Terminal, wanted: impl Fn(u64) -> bool) {
     let said = |screen: &str| next_attempt(screen).is_some_and(&wanted);
-    if monitor.wait_for_screen(TIMEOUT, said).is_err() {
+    if monitor.wait_for_screen(said).is_err() {
         let screen = monitor.screen();
         panic!("the strip said {:?}:\n{screen}", strip(&screen));
     }
@@ -761,11 +751,9 @@ fn a_minute(seconds: u64) -> bool {
 /// Waits, for minutes at most, until `proxy` has accepted `count`
 /// connections, and gives when it accepted the last of them.
 fn dialled(proxy: &Proxy, count: usize) -> Instant {
-    let deadline = Instant::now() + GIVE_UP;
-    while proxy.accepted().len() < count {
-        assert!(Instant::now() < deadline, "{:?}", proxy.accepted());
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (proxy.accepted().len() >= count).then_some(()));
+    assert!(reached.is_some(), "{:?}", proxy.accepted());
     proxy.accepted()[count - 1]
 }
 
@@ -860,15 +848,10 @@ fn loss_09_a_new_connection_supersedes_a_half_dead_one() {
 
         cutting.cut(0, Some(Direction::ToHub));
         let superseded = "hub monitor's link superseded by its own new connection";
-        let deadline = Instant::now() + TIMEOUT;
-        while !logged(&relay.home, "relay-").contains(superseded) {
-            assert!(
-                Instant::now() < deadline,
-                "{}",
-                logged(&relay.home, "relay-")
-            );
-            thread::sleep(Duration::from_millis(50));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| {
+            (logged(&relay.home, "relay-").contains(superseded)).then_some(())
+        });
+        assert!(reached.is_some(), "{}", logged(&relay.home, "relay-"));
         assert!(!relay.screen().contains("Link lost"), "{}", relay.screen());
 
         hub.leave(monitor);

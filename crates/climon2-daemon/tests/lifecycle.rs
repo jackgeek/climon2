@@ -3,7 +3,7 @@ use climon2_core::{
     protocol::{HelloReply, HelloRequest, read_frame, write_frame},
 };
 use climon2_platform::{daemon, process, runtime::RuntimeDirectory};
-use climon2_test_term::{TempHome, give_up};
+use climon2_test_term::{TempHome, give_up, hook_clock::StillClock};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -545,15 +545,8 @@ fn release_at(row: u16, col: u16) -> Vec<u8> {
 /// Waits for a fixture's marker file. Fixtures write theirs after their own
 /// output, which a loaded host can take well over five seconds to produce.
 fn wait_file(path: &Path) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !path.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "{} never appeared",
-            path.display()
-        );
-        thread::sleep(Duration::from_millis(2));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| path.exists().then_some(()));
+    assert!(reached.is_some(), "{} never appeared", path.display());
 }
 
 fn count(haystack: &[u8], needle: &[u8]) -> usize {
@@ -682,11 +675,8 @@ fn numbered_rows(restored: &[u8]) -> Vec<u32> {
 
 fn job_pid(home: &Path, job: &str) -> u32 {
     let ready = home.join(format!("job-{job}-ready"));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !ready.exists() {
-        assert!(Instant::now() < deadline, "job {job} never started");
-        thread::sleep(Duration::from_millis(5));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| ready.exists().then_some(()));
+    assert!(reached.is_some(), "job {job} never started");
     fs::read_to_string(home.join(format!("job-{job}-pid")))
         .unwrap()
         .parse()
@@ -710,6 +700,52 @@ fn job_control_session() -> Session {
             .env("BASH_SILENCE_DEPRECATION_WARNING", "1")
             .env("JOB_FIXTURE", std::env::current_exe().unwrap());
     })
+}
+
+/// [`job_control_session`] on a timers clock that stands still ([`timed`]).
+fn timed_job_control_session() -> (Session, StillClock) {
+    timed_with("job-control", |command| {
+        command
+            .env("BASH_SILENCE_DEPRECATION_WARNING", "1")
+            .env("JOB_FIXTURE", std::env::current_exe().unwrap());
+    })
+}
+
+/// A session of `mode` whose own deadlines, the hang-up grace, the hello's
+/// two seconds and a synchronized update's latch among them, run on the
+/// daemon's timers clock (`CLIMON2_DAEMON_TIMERS_CLOCK`), standing still
+/// from its start; and that clock, which the test moves.
+fn timed(mode: &str) -> (Session, StillClock) {
+    timed_with(mode, |_| {})
+}
+
+fn timed_with(mode: &str, configure: impl FnOnce(&mut Command)) -> (Session, StillClock) {
+    let mut clock = None;
+    let session = Session::configured(mode, |command, home| {
+        let stopped = StillClock::stopped(home.join("timers"));
+        command.env("CLIMON2_DAEMON_TIMERS_CLOCK", stopped.file());
+        clock = Some(stopped);
+        configure(command);
+    });
+    (session, clock.unwrap())
+}
+
+/// Sets `clock` to `millis` and waits until the daemon's log says that
+/// it checked the deadline of `what` at that reading and kept it
+/// (`hook_clock::kept`).
+fn kept_at(session: &Session, clock: &StillClock, what: &str, millis: u64) {
+    clock.set(millis);
+    let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
+    give_up::wait_for(&line, || daemon_log(session).contains(&line).then_some(()));
+}
+
+/// What `session`'s daemon has logged so far: nothing before it logs.
+fn daemon_log(session: &Session) -> String {
+    let log = session
+        .directory
+        .path()
+        .join(format!("logs/{ID}/daemon.log"));
+    fs::read_to_string(log).unwrap_or_default()
 }
 
 /// A shell line starting the HUP-ignoring `job-{name}` fixture, `&` for the background.
@@ -1525,10 +1561,7 @@ fn close_terminal() -> ! {
         unsafe { libc::close(descriptor) };
     }
     fs::write("terminal-closed", b"").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(45);
-    while !Path::new("finish").exists() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(2));
-    }
+    climon2_test_term::give_up::poll_for(|| Path::new("finish").exists().then_some(()));
     std::process::exit(3);
 }
 
@@ -1721,11 +1754,13 @@ fn fixture_child() {
             )
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !Path::new("descendant-ready").exists() {
-            assert!(Instant::now() < deadline);
-            thread::sleep(Duration::from_millis(2));
-        }
+        climon2_test_term::give_up::until(|gave_up| {
+            if Path::new("descendant-ready").exists() {
+                return Some(());
+            }
+            assert!(!gave_up);
+            None
+        });
         print!("leader-final");
         io::stdout().flush().unwrap();
         std::process::exit(23);

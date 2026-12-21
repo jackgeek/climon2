@@ -113,7 +113,7 @@ impl Pty {
     /// The daemon loop failed, so the command session gets its grace here.
     pub fn abandon(&mut self) {
         let _ = self.hang_up();
-        std::thread::sleep(climon2_core::protocol::HANGUP_GRACE);
+        crate::timers::pause(climon2_core::protocol::HANGUP_GRACE);
         let _ = self.end_hangup();
     }
 

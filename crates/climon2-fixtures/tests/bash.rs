@@ -18,15 +18,15 @@ fn controlled_bash_ignores_startup_files_and_runs_the_fixture() {
     }
 
     let mut terminal = Terminal::spawn(isolation.bash(&profile), 24, 160).unwrap();
-    let second = Duration::from_secs(1);
-    terminal.wait_for_text("CLIMON2-PROMPT> ", second).unwrap();
+    let _second = Duration::from_secs(1);
+    terminal.wait_for_text("CLIMON2-PROMPT> ").unwrap();
     terminal.send(b"echo $((6*7))-ok\n").unwrap();
-    terminal.wait_for_text("42-ok", second).unwrap();
+    terminal.wait_for_text("42-ok").unwrap();
     terminal
         .send(b"climon2-fixture report shell.json exit 7; printf 'status=%s\\n' \"$?\"; exit 0\n")
         .unwrap();
-    terminal.wait_for_text("status=7", second).unwrap();
-    assert_eq!(terminal.wait_exit(second).unwrap(), 0);
+    terminal.wait_for_text("status=7").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     assert!(!terminal.screen().contains("UNCONTROLLED_STARTUP"));
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(isolation.home().join("shell.json")).unwrap()).unwrap();

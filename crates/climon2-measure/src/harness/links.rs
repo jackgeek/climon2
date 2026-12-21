@@ -6,6 +6,7 @@
 
 use super::{PREFIX, PROBE, Probes, host};
 use crate::evaluate::Probe;
+use crate::harness::within::Within;
 use climon2_test_term::{
     Terminal,
     dialog::{LINKS, boxed},
@@ -17,9 +18,9 @@ pub(super) fn dialog(terminal: &mut Terminal, probes: &mut Probes) {
     let start = Instant::now();
     let shown = terminal.send(format!("{PREFIX}l")).is_ok()
         && terminal
-            .wait_for_screen(PROBE, |screen| boxed(screen, LINKS).is_some())
+            .wait_for_screen_within(PROBE, |screen| boxed(screen, LINKS).is_some())
             .is_ok();
     probes.record(Probe::LinksDialog, shown.then(|| start.elapsed()));
     let _ = host::escape(terminal);
-    let _ = terminal.wait_for_screen(PROBE, |screen| boxed(screen, LINKS).is_none());
+    let _ = terminal.wait_for_screen_within(PROBE, |screen| boxed(screen, LINKS).is_none());
 }

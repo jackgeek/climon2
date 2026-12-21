@@ -80,32 +80,24 @@ impl Report {
 
     /// The report, once the program has written it.
     fn read(&self, terminal: &Terminal) -> String {
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
+        climon2_test_term::give_up::until(|gave_up| {
             if let Ok(text) = fs::read_to_string(self.path()) {
-                return text;
+                return Some(text);
             }
-            assert!(
-                Instant::now() < deadline,
-                "no report; screen:\n{}",
-                terminal.screen()
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+            assert!(!gave_up, "no report; screen:\n{}", terminal.screen());
+            None
+        })
     }
 
     /// Whether the program has said it is ready, in a file beside the report.
     fn wait_ready(&self, terminal: &Terminal) {
         let ready = self.path().with_extension("ready");
-        let deadline = Instant::now() + TIMEOUT;
-        while !ready.exists() {
-            assert!(
-                Instant::now() < deadline,
-                "never ready; screen:\n{}",
-                terminal.screen()
-            );
-            thread::sleep(Duration::from_millis(20));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| ready.exists().then_some(()));
+        assert!(
+            reached.is_some(),
+            "never ready; screen:\n{}",
+            terminal.screen()
+        );
     }
 }
 
@@ -302,10 +294,7 @@ fn signals(report: &Path) -> i32 {
     let after_break = signals.termination_signal();
     let again = signals.take_break();
     unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) };
-    let deadline = Instant::now() + TIMEOUT;
-    while signals.termination_signal().is_none() && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
+    climon2_test_term::give_up::poll_for(|| signals.termination_signal().is_some().then_some(()));
     let after_c = signals.termination_signal();
     let c_broke = signals.take_break();
     write_report(
@@ -370,7 +359,7 @@ fn raw_mode_sets_the_agreed_modes_and_utf8_and_restores_them() {
     assert_eq!(during[2..], [65001, 65001], "{text}");
     assert_eq!(second, "Some(\"raw terminal already owned\")");
     assert_eq!(after, before, "{text}");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 #[test]
@@ -381,7 +370,7 @@ fn a_panic_in_raw_mode_restores_the_console() {
         text.split('|').collect::<Vec<_>>().try_into().unwrap();
     assert_eq!(caught, "true");
     assert_eq!(state(after), state(before), "{text}");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// Keys arrive once each, as typed: key-up records and modifier keys type
@@ -403,7 +392,7 @@ fn only_key_down_characters_arrive_as_utf8() {
     expected.extend(b"aB\x03\r");
     expected.extend("é😀.".as_bytes());
     assert_eq!(report.read(&terminal), format!("{expected:?}"));
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 #[test]
@@ -415,7 +404,7 @@ fn a_resize_is_seen_with_the_new_window_size() {
         report.read(&terminal),
         "TerminalSize { cols: 100, rows: 30 }|TerminalSize { cols: 70, rows: 20 }"
     );
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// Output queued before the bridge ends is all written, and a character
@@ -424,7 +413,7 @@ fn a_resize_is_seen_with_the_new_window_size() {
 fn queued_output_is_written_whole_before_the_bridge_ends() {
     let (mut terminal, report) = hosted("output");
     assert_eq!(report.read(&terminal), "written");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     let screen = terminal.screen();
     assert!(screen.contains("line 3999"), "{screen}");
     assert!(screen.contains("END-é!"), "{screen}");
@@ -436,7 +425,7 @@ fn a_terminal_needs_console_input_and_output() {
     // Stdout redirected: no terminal, though stdin is a console; stdin
     // redirected: neither; both consoles: both.
     assert_eq!(report.read(&terminal), "[2, 0, 3]");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 #[test]
@@ -446,7 +435,7 @@ fn ctrl_break_is_a_break_and_ctrl_c_is_an_interrupt() {
         report.read(&terminal),
         "false|true|false|None|Some(2)|false"
     );
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 130);
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
 }
 
 /// The handler keeps the program alive after its console closes until it
@@ -456,7 +445,7 @@ fn a_closed_console_is_a_hang_up_the_program_outlives() {
     let (mut terminal, report) = hosted("close");
     report.wait_ready(&terminal);
     terminal.close();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 129);
+    assert_eq!(terminal.wait_exit().unwrap(), 129);
     assert_eq!(report.read(&terminal), "1");
 }
 
@@ -474,7 +463,7 @@ fn a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_brea
     // The typed records reach the console before the prompt starts.
     thread::sleep(Duration::from_millis(500));
     fs::write(report.path().with_extension("go"), b"").unwrap();
-    terminal.wait_for_text("PROMPT-SHOWN", TIMEOUT).unwrap();
+    terminal.wait_for_text("PROMPT-SHOWN").unwrap();
     terminal.type_text("yz").unwrap();
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
     thread::sleep(Duration::from_millis(500));
@@ -483,7 +472,7 @@ fn a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_brea
         report.read(&terminal),
         "[Key(121), Key(122), Key(13), Ended(3221225786)]|true"
     );
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0xC000_013A);
+    assert_eq!(terminal.wait_exit().unwrap(), 0xC000_013A);
 }
 
 /// Waits for the `.go` file, so keys typed before it wait in the console,

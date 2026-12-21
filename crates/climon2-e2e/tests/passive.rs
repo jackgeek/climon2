@@ -16,7 +16,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use support::{Package, TIMEOUT, library::INSTANCE_DESCRIPTORS, passive::*};
+use support::{Package, library::INSTANCE_DESCRIPTORS, passive::*};
 
 /// A session daemon of the installed release: `c2 exec` of the generic
 /// fixture, which sets the title `first`, prints `TITLE-SET`, waits for
@@ -44,7 +44,7 @@ impl Session {
         command.arg(&end);
         let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
         // The title precedes this text through the daemon's terminal.
-        terminal.wait_for_text("TITLE-SET", TIMEOUT).unwrap();
+        terminal.wait_for_text("TITLE-SET").unwrap();
         let metadata = package.metadata();
         let id = metadata.session_id.to_string();
         Self {
@@ -66,12 +66,9 @@ impl Session {
     fn detached(package: &Package, root: &Path) -> Self {
         let mut session = Self::start(package, root);
         session.terminal.send(b"\x1dd").unwrap();
-        assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(session.terminal.wait_exit().unwrap(), 0);
         let notice = format!("climon2: detached from session {}", session.id);
-        session
-            .terminal
-            .wait_for_bytes(notice.as_bytes(), TIMEOUT)
-            .unwrap();
+        session.terminal.wait_for_bytes(notice.as_bytes()).unwrap();
         session
     }
 
@@ -256,12 +253,9 @@ fn installed_library_registers_passively_while_controlled_elsewhere_and_relays_t
     let report = script(&package, &root, passive_steps(&package, &session, 3));
     let attached = json!({ "lifecycle": "attached", "attachments": 1, "controlled": true });
     assert_passive(&report, 3, &attached);
-    session
-        .terminal
-        .wait_for_text("BURST-DONE", TIMEOUT)
-        .unwrap();
+    session.terminal.wait_for_text("BURST-DONE").unwrap();
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 

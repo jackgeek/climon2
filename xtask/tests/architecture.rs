@@ -151,10 +151,12 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
 
 /// The workspace packages `name`'s tests alone may also depend on: the
 /// terminal interface builds the terminal models its tests show (ADR 0011,
-/// rule 4).
+/// rule 4), and the terminal model's tests count the time they hand it
+/// from the clock seam's fixed instant (#1685).
 fn allowed_dev_dependencies(name: &str) -> &[&str] {
     match name {
         "climon2-monitor-tui" => &["climon2-vt"],
+        "climon2-vt" => &["climon2-platform"],
         _ => &[],
     }
 }

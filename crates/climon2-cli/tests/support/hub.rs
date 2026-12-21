@@ -3,7 +3,7 @@
 //! `c2 m` from `pwsh` in a qualified host. Every wait reads what it needs
 //! from the very screen it matched: a pseudoconsole may repaint between two
 //! reads.
-use super::{Home, Package, TIMEOUT, drawer, enter, wait};
+use super::{Home, Package, drawer, enter, wait};
 #[allow(unused_imports)]
 pub use climon2_test_term::dialog::LINKS;
 use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh};
@@ -13,8 +13,6 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
 };
 
 /// A hub monitor's terminal: wide enough that its status bar shows the
@@ -60,7 +58,7 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 /// in one write as something else, so the two go apart.
 pub fn escape(terminal: &mut Terminal) {
     terminal.send("\x1b").unwrap();
-    thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(std::time::Duration::from_millis(150));
     terminal.send("\x1b[I").unwrap();
 }
 
@@ -141,13 +139,10 @@ impl Hub {
             .unwrap()
             .write_all(stdin.as_bytes())
             .unwrap();
-        let deadline = Instant::now() + TIMEOUT * 2;
-        while child.try_wait().unwrap().is_none() {
-            if Instant::now() >= deadline {
-                child.kill().unwrap();
-                panic!("c2 {args:?} was still running after {:?}", TIMEOUT * 2);
-            }
-            thread::sleep(Duration::from_millis(10));
+        let ended = climon2_test_term::give_up::poll_for(|| child.try_wait().unwrap());
+        if ended.is_none() {
+            child.kill().unwrap();
+            panic!("c2 {args:?} was still running when the test gave up");
         }
         child.wait_with_output().unwrap()
     }
@@ -252,7 +247,7 @@ impl Hub {
         wait(&mut terminal, &self.home, "OUTER> ");
         enter(&mut terminal, "c2 m; \"OUTER-STATUS=$LASTEXITCODE\"");
         // Keys typed before the monitor owns the console would reach the shell.
-        let opened = terminal.wait_for_screen(TIMEOUT, owns_the_console);
+        let opened = terminal.wait_for_screen(owns_the_console);
         if let Err(error) = opened {
             panic!("{error}\nLOGS:\n{}", self.home.logs());
         }
@@ -279,10 +274,7 @@ impl Hub {
     /// Ends every local session program; their daemons end with them.
     pub fn finish(&self) {
         fs::write(work(&self.home).join("finish"), b"").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        while !self.home.sessions().is_empty() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(100));
-        }
+        climon2_test_term::give_up::poll_for(|| self.home.sessions().is_empty().then_some(()));
     }
 }
 
@@ -365,7 +357,7 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
 /// Waits until the large drawer's strip starts with `said`.
 pub fn strip_says(terminal: &mut Terminal, said: &str) {
     let explained = |screen: &str| strip(screen).is_some_and(|strip| strip.starts_with(said));
-    if terminal.wait_for_screen(TIMEOUT, explained).is_err() {
+    if terminal.wait_for_screen(explained).is_err() {
         panic!(
             "{said:?} never in the strip:\n{}\nLOGS:\n{}",
             terminal.screen(),
@@ -376,7 +368,7 @@ pub fn strip_says(terminal: &mut Terminal, said: &str) {
 
 /// Waits until `text` shows.
 pub fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!(
             "{text:?} never shown:\n{}\nLOGS:\n{}",
             terminal.screen(),
@@ -414,7 +406,7 @@ pub fn in_box(terminal: &mut Terminal, title: &str, wanted: &[&str]) -> Vec<Stri
         }
         all
     };
-    if terminal.wait_for_screen(TIMEOUT, found).is_err() {
+    if terminal.wait_for_screen(found).is_err() {
         panic!(
             "{wanted:?} never in {title:?}:\n{}\nLOGS:\n{}",
             terminal.screen(),

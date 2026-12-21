@@ -1,5 +1,6 @@
+use climon2_platform::clock::epoch;
 use climon2_vt::{Fed, Geometry, Presentation, Vt, VtConfig};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn vt() -> Vt {
     Vt::new(
@@ -13,7 +14,7 @@ fn vt() -> Vt {
 }
 
 fn feed(vt: &mut Vt, bytes: &[u8]) -> Fed {
-    vt.feed(bytes, Instant::now())
+    vt.feed(bytes, epoch())
 }
 
 fn live(bytes: &[u8]) -> Vec<u8> {
@@ -137,7 +138,7 @@ fn titles_and_links_after_a_control_are_still_reencoded_or_plain() {
 #[test]
 fn modes_set_after_a_control_are_tracked_by_the_presentation_and_the_latch() {
     let mut vt = vt();
-    let now = Instant::now();
+    let now = epoch();
     let mut presentation = Presentation::new(80, 24);
     let live = vt.feed(b"\x1b\x07[?1049h\x1b\x07[?2026h", now).live;
     vt.commit_live(&mut presentation, &live);
@@ -181,7 +182,7 @@ fn supported_queries_are_answered_by_the_engine_and_stripped() {
 #[test]
 fn a_query_split_across_reads_is_answered_once() {
     let mut vt = vt();
-    let now = Instant::now();
+    let now = epoch();
     let first = vt.feed(b"x\x1b[", now);
     let second = vt.feed(b"6", now);
     let third = vt.feed(b"n", now);
@@ -374,7 +375,7 @@ fn application_title_changes_are_reported_in_order_by_value() {
 #[test]
 fn synchronized_update_latches_from_the_first_begin() {
     let mut vt = vt();
-    let start = Instant::now();
+    let start = epoch();
     let at = |ms| start + Duration::from_millis(ms);
     assert!(!vt.sync_pending(start));
     assert!(!vt.tick(start));
@@ -397,7 +398,7 @@ fn synchronized_update_latches_from_the_first_begin() {
 #[test]
 fn an_expired_update_is_rearmed_by_a_new_begin_before_tick() {
     let mut vt = vt();
-    let start = Instant::now();
+    let start = epoch();
     vt.feed(b"\x1b[?2026h", start);
     vt.feed(b"\x1b[?2026h", start + Duration::from_millis(160));
     assert!(vt.sync_pending(start + Duration::from_millis(309)));

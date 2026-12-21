@@ -325,7 +325,7 @@ pub fn quoted(text: &str) -> String {
 /// end of every log of every home alive on this thread, so a hub
 /// monitor's failed exit shows its relay's side too.
 pub fn wait(terminal: &mut Terminal, home: &Home, text: &str) {
-    if let Err(error) = terminal.wait_for_text(text, TIMEOUT) {
+    if let Err(error) = terminal.wait_for_text(text) {
         panic!(
             "{error}\nLOGS:\n{}\nEVERY HOME:\n{}",
             home.logs(),
@@ -339,7 +339,7 @@ pub fn wait(terminal: &mut Terminal, home: &Home, text: &str) {
 /// read could show a later redraw, half painted on a slow machine (#1170).
 pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
     let found = RefCell::new(None);
-    terminal.wait_for_screen(TIMEOUT, |screen| {
+    terminal.wait_for_screen(|screen| {
         found.replace(find(screen));
         found.borrow().is_some()
     })?;

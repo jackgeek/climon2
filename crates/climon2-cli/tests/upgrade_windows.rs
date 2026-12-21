@@ -15,12 +15,9 @@
 mod support;
 
 use climon2_test_term::{HostModel, HostSettings, JobShape, Options, Terminal};
-use std::{
-    fs, thread,
-    time::{Duration, Instant},
-};
+use std::{fs, thread, time::Duration};
 use support::{
-    TIMEOUT, VERSION,
+    VERSION,
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
     processes,
@@ -43,11 +40,8 @@ fn restarting_line() -> String {
 
 /// Waits until `done` holds, saying `what` if it never does.
 fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (done()).then_some(()));
+    assert!(reached.is_some(), "{what}");
 }
 
 /// A relay of the release under test with the second-release fixture

@@ -61,8 +61,6 @@ use windows_sys::Win32::{
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 /// The hang-up grace the daemon waits in full before it ends the job.
 const GRACE: Duration = Duration::from_secs(5);
 
@@ -216,10 +214,7 @@ fn comparable(path: &str) -> String {
 
 /// Waits until the home lists no session; a failure names every log.
 fn no_sessions(home: &Home) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !home.sessions().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    climon2_test_term::give_up::poll_for(|| home.sessions().is_empty().then_some(()));
     assert!(home.sessions().is_empty(), "{}", home.logs());
 }
 
@@ -245,14 +240,14 @@ fn lists_none(package: &Package, home: &Home) {
 /// leaves no descendant of it running.
 #[test]
 fn a_command_ended_by_terminate_process_reports_1_and_leaves_no_descendant() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
     let (mut terminal, leader, child) = exec_owned(&package, &home);
     end_process(owned_pid(&home, "command.pid"));
     assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
+        terminal.wait_exit().unwrap(),
         1,
         "{}\nLOGS:\n{}",
         terminal.screen(),
@@ -269,7 +264,7 @@ fn a_command_ended_by_terminate_process_reports_1_and_leaves_no_descendant() {
 /// full grace, and ends the child its console's closing did not reach.
 #[test]
 fn a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
@@ -280,12 +275,7 @@ fn a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy() 
     let killed = Instant::now();
     end_process(client);
     // The CLI and the launcher pass the client's status on unchanged.
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        1,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 1, "{}", terminal.screen());
     assert!(leader.ends_within(TIMEOUT), "{}", home.logs());
     assert!(child.ends_within(TIMEOUT), "{}", home.logs());
     assert!(
@@ -303,19 +293,14 @@ fn a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy() 
 /// its child die with the job object; `c2 list` removes the stale session.
 #[test]
 fn a_killed_daemon_is_reported_with_its_logs_its_command_dies_and_list_reclaims_it() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
     let (mut terminal, leader, child) = exec_owned(&package, &home);
     let [session]: [SessionMetadata; 1] = home.sessions().try_into().unwrap();
     end_process(session.daemon_pid);
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        125,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 125, "{}", terminal.screen());
     let screen = terminal.screen().replace('\n', "");
     assert_eq!(screen.matches("climon2: error:").count(), 1, "{screen}");
     assert!(screen.contains("lost connection to session"), "{screen}");
@@ -363,7 +348,7 @@ const INPUT_SECRET: &str = "input-secret-not-for-logs-72c";
 /// (ADR 0003, "Private files and folders").
 #[test]
 fn no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     let (package, home) = (Package::new(), Home::new());
@@ -415,12 +400,7 @@ fn no_secret_reaches_a_log_and_every_file_and_folder_the_run_made_is_private() {
         &home,
         &format!("input-received={}", INPUT_SECRET.len()),
     );
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        23,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 23, "{}", terminal.screen());
     drop(terminal);
     no_sessions(&home);
 

@@ -1,5 +1,5 @@
 use climon2_test_term::{Isolation, Terminal, bin_path};
-use std::{env, fs, time::Duration};
+use std::{env, fs};
 
 /// #33/#38: controlled PTYs preserve the explicit coverage sink for installed binaries.
 #[test]
@@ -13,7 +13,7 @@ fn controlled_terminal_preserves_the_coverage_profile_sink() {
         command.arg(&report);
         command.args(["exit", "0"]);
         let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-        assert_eq!(terminal.wait_exit(Duration::from_secs(3)).unwrap(), 0);
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
         let value: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
         assert_eq!(
             value["env"]["LLVM_PROFILE_FILE"],

@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 use support::{
-    Package, TIMEOUT,
+    Package,
     pair::{leave, pair_piped, rename},
     replay::{self, Replay},
     stand_in::StandInRelay,
@@ -99,7 +99,7 @@ impl Shown {
 
     /// Waits until the screen holds `text` anywhere.
     fn shows(&mut self, text: &str) {
-        if self.terminal.wait_for_text(text, TIMEOUT).is_err() {
+        if self.terminal.wait_for_text(text).is_err() {
             panic!(
                 "{}: {text:?} never shown:\n{}\nthe hub monitor sent:\n{}",
                 self.name,
@@ -123,7 +123,7 @@ impl Shown {
         };
         let found = self
             .terminal
-            .wait_for_screen(TIMEOUT, |screen| screen.lines().nth(row).is_some_and(holds));
+            .wait_for_screen(|screen| screen.lines().nth(row).is_some_and(holds));
         if found.is_err() {
             panic!(
                 "{}: row {row} never held {texts:?}:\n{}\nthe hub monitor sent:\n{}",

@@ -19,7 +19,7 @@
 //! left changes every second, so that wait is short.
 
 use crate::Terminal;
-use std::{cell::RefCell, io, time::Duration};
+use std::{cell::RefCell, io};
 
 /// What a pair box's PIN row, address row and time-left row start with.
 const PIN: &str = "│ PIN ";
@@ -105,13 +105,9 @@ impl Minting {
 
 /// Waits until `find` gives something of `terminal`'s screen, and gives
 /// it: found on the very screen that was read, not on a later one.
-fn found<T>(
-    terminal: &mut Terminal,
-    timeout: Duration,
-    find: impl Fn(&str) -> Option<T>,
-) -> io::Result<T> {
+fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> io::Result<T> {
     let found = RefCell::new(None);
-    terminal.wait_for_screen(timeout, |screen| {
+    terminal.wait_for_screen(|screen| {
         *found.borrow_mut() = find(screen);
         found.borrow().is_some()
     })?;
@@ -119,12 +115,12 @@ fn found<T>(
 }
 
 /// Presses the pair key on the relay in `terminal` and gives the new
-/// invitation's PIN once the screen shows it whole. Each wait fails after
-/// `timeout`.
-pub fn mint(terminal: &mut Terminal, timeout: Duration) -> io::Result<String> {
-    let minting = found(terminal, timeout, Minting::after)?;
+/// invitation's PIN once the screen shows it whole. Each wait gives up only
+/// as give-up code does.
+pub fn mint(terminal: &mut Terminal) -> io::Result<String> {
+    let minting = found(terminal, Minting::after)?;
     terminal.send("p")?;
-    found(terminal, timeout, |screen| minting.pin(screen))
+    found(terminal, |screen| minting.pin(screen))
 }
 
 #[cfg(test)]

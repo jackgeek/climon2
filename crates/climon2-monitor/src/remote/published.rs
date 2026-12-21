@@ -275,7 +275,7 @@ mod tests {
     /// upgrade.
     #[test]
     fn a_down_link_says_how_it_is_dialled_again_and_who_upgrades() {
-        let at = Some(Instant::now());
+        let at = Some(climon2_platform::clock::epoch());
         assert_eq!(retry(Pace::Backoff, at), Retry::Backoff);
         assert_eq!(retry(Pace::Slow, at), Retry::Slow);
         assert_eq!(retry(Pace::Never, at), Retry::Slow, "a mark not stored");

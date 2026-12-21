@@ -208,12 +208,8 @@ fn a_send_carries_bytes_and_one_to_a_closed_peer_fails() {
     peer.read_exact(&mut received).unwrap();
     assert_eq!(&received, b"ab");
     drop(peer);
-    let deadline = Instant::now() + Duration::from_secs(300);
-    while connection::send(&client, b"c").is_ok() {
-        assert!(
-            Instant::now() < deadline,
-            "sends to a closed peer kept succeeding"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        connection::send(&client, b"c").is_err().then_some(())
+    });
+    assert!(reached.is_some(), "sends to a closed peer kept succeeding");
 }
