@@ -37,15 +37,6 @@ pub fn authenticate(stream: &SocketStream) -> io::Result<()> {
     os::authenticate(stream)
 }
 
-/// This process's effective user ID, for the Unix code of `private`,
-/// `key_storage`, `pty` and `runtime`, which read it from here. It is no
-/// part of this seam's interface (#1645): it goes when the last of them
-/// reads the ID in its own platform file.
-#[cfg(unix)]
-pub(crate) fn effective_uid() -> u32 {
-    unix::effective_uid()
-}
-
 #[cfg(target_os = "linux")]
 #[path = "peer.linux.rs"]
 mod linux;

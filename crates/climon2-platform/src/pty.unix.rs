@@ -24,7 +24,7 @@ impl Drop for Allocation {
 }
 
 fn lock_path() -> io::Result<PathBuf> {
-    let directory = PathBuf::from(format!("/tmp/climon2-{}-pty", crate::peer::effective_uid()));
+    let directory = PathBuf::from(format!("/tmp/climon2-{}-pty", crate::unix::effective_uid()));
     crate::private::private_directory(&directory)?;
     Ok(directory.join("allocation.lock"))
 }
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn the_lock_is_in_this_users_private_folder_under_tmp() {
-        let uid = crate::peer::effective_uid();
+        let uid = crate::unix::effective_uid();
         let folder = PathBuf::from(format!("/tmp/climon2-{uid}-pty"));
         assert_eq!(super::lock_path().unwrap(), folder.join("allocation.lock"));
         let mode = std::fs::metadata(&folder).unwrap();

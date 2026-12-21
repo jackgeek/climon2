@@ -40,7 +40,7 @@ pub(super) fn patiently<T>(
 pub(super) fn problem(file: &File) -> io::Result<Option<&'static str>> {
     Ok(mode_problem(
         &file.metadata()?,
-        crate::peer::effective_uid(),
+        crate::unix::effective_uid(),
     ))
 }
 
@@ -112,7 +112,7 @@ mod tests {
         fs::write(&path, b"secret key").expect("a key file");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("owner only");
         let metadata = fs::metadata(&path).expect("its metadata");
-        let me = crate::peer::effective_uid();
+        let me = crate::unix::effective_uid();
 
         assert_eq!(
             super::mode_problem(&metadata, me.wrapping_add(1)),

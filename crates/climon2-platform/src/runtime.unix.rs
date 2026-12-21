@@ -38,7 +38,7 @@ pub(super) fn connect(path: &Path) -> io::Result<Stream> {
 
 /// [`root`] and the effective uid, which names the directory.
 pub(super) fn runtime_root() -> io::Result<(PathBuf, Option<u32>)> {
-    Ok((root(), Some(crate::peer::effective_uid())))
+    Ok((root(), Some(crate::unix::effective_uid())))
 }
 
 /// `/tmp`: short, so every socket path in it fits.

@@ -3,6 +3,7 @@
 //! says who that is, through `super::os::uid`.
 
 use crate::runtime::{SocketListener, SocketStream};
+use crate::unix::effective_uid;
 use std::io;
 
 /// Return only authenticated streams; rejected streams close before hello.
@@ -10,11 +11,6 @@ pub(super) fn accept(listener: &SocketListener) -> io::Result<SocketStream> {
     let (stream, _) = listener.accept()?;
     authenticate(&stream)?;
     Ok(stream)
-}
-
-pub(super) fn effective_uid() -> u32 {
-    // geteuid only reads the process's identity and cannot fail.
-    unsafe { libc::geteuid() }
 }
 
 pub(super) fn authenticate(stream: &SocketStream) -> io::Result<()> {
