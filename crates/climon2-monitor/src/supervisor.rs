@@ -263,10 +263,16 @@ pub(crate) struct Context {
 
 enum Command {
     Start(Box<Subject>),
-    Request(SessionAt, Request),
+    Ask(Asking),
     Retire(Retirement),
     /// Shut down by this deadline.
     Shutdown(Instant),
+}
+
+/// What the UI asks of the open clients.
+enum Asking {
+    /// Submit this through the session's client.
+    Request(SessionAt, Request),
     /// Say whether every request an open client accepted has been answered
     /// ([`Supervisor::answered`]).
     Answered(Sender<bool>),
@@ -372,7 +378,7 @@ impl Supervisor {
     /// answer, or why it could not be submitted, is reported as
     /// [`Presentation::Answered`].
     pub(crate) fn request(&self, id: &SessionAt, request: Request) {
-        self.give(Command::Request(id.clone(), request));
+        self.give(Command::Ask(Asking::Request(id.clone(), request)));
     }
 
     /// Discovery proved `id`'s daemon gone: nothing retries it any more
@@ -442,7 +448,7 @@ impl Supervisor {
     /// thread's reply; false once that thread has ended.
     pub(crate) fn answered(&self) -> bool {
         let (reply, replied) = mpsc::channel();
-        let _ = self.commands.send(Command::Answered(reply));
+        let _ = self.commands.send(Command::Ask(Asking::Answered(reply)));
         replied.recv() == Ok(true)
     }
 
@@ -844,12 +850,19 @@ impl State {
     fn command(&mut self, command: Command) -> Option<Instant> {
         match command {
             Command::Start(subject) => self.wait(*subject),
-            Command::Request(id, request) => self.submit(&id, request),
+            Command::Ask(asking) => self.ask(asking),
             Command::Retire(retirement) => self.retire(retirement),
             Command::Shutdown(deadline) => return Some(deadline),
-            Command::Answered(reply) => drop(reply.send(self.answered())),
         }
         None
+    }
+
+    /// Submits a request, or says whether every one is answered.
+    fn ask(&mut self, asking: Asking) {
+        match asking {
+            Asking::Request(id, request) => self.submit(&id, request),
+            Asking::Answered(reply) => drop(reply.send(self.answered())),
+        }
     }
 
     /// Whether no open client has an accepted request awaiting its answer.
