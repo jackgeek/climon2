@@ -94,7 +94,9 @@ The **Merge readiness** workflow reads GitHub's results whenever **Docs**,
 `main`, never the candidate's code. It needs the document tree check, the
 hosted jobs the changed files and platform switches select, and the
 [selected quality gates](quality-runners.md#what-runs-where). A successful
-workflow with a missing or skipped required job does not pass. A different
+workflow with a missing or skipped required job does not pass. The archive
+jobs and the Windows test jobs may be skipped only when their scope job's log
+says it left them out. A different
 pull request's results cannot stand in for this one's. Code from forks
 needs review and a trusted branch in this repository before it can get
 the private runners' results.

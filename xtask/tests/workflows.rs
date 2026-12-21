@@ -7,6 +7,8 @@
 
 use std::{fs, path::Path};
 
+#[path = "workflows/archives.rs"]
+mod archives;
 #[path = "workflows/gate_order.rs"]
 mod gate_order;
 #[path = "workflows/unix.rs"]
@@ -546,8 +548,7 @@ fn the_windows_archive_job_tests_the_windows_dist_jobs_zip() {
     let archive = job(&check, "windows-archive");
     for line in [
         "    runs-on: windows-2025",
-        "    needs: [windows-scope, windows-dist]",
-        "    if: needs.windows-scope.outputs.test == 'true'",
+        "    needs: [windows-scope, archive-scope, windows-dist]",
         "          name: release-dist-windows-x86_64-msvc",
         "          CLIMON2_E2E_REAL_USER_PATH: \"1\"",
         "          cargo test --locked -p climon2-install --test archive_windows --no-fail-fast",

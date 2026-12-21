@@ -81,7 +81,7 @@ fn each_unix_archive_needs_only_its_own_artifact() {
     ] {
         let dist = job(&check, &format!("{os}-dist"));
         let archive = job(&check, &format!("{os}-archive"));
-        assert!(archive.contains(&format!("    needs: {os}-dist").as_str()));
+        assert!(archive.contains(&format!("    needs: [archive-scope, {os}-dist]").as_str()));
         for lines in [&dist, &archive] {
             assert!(lines.contains(&format!("    runs-on: {runner}").as_str()));
         }
@@ -97,7 +97,6 @@ fn each_unix_archive_needs_only_its_own_artifact() {
         assert!(job(&check, name).contains(&"          name: release-dist-${{ env.PLATFORM }}"));
     }
     assert!(job(&check, "macos-dist").contains(&"    if: needs.platforms.outputs.macos != 'off'"));
-    assert!(job(&check, "macos-archive").contains(&"    if: vars.CLIMON2_MACOS_TESTS == 'on'"));
 }
 
 /// Pull requests run on arm64 only. Release qualification still proves Intel (#1133).

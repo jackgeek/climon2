@@ -83,7 +83,8 @@ permissions:
 # CLIMON2_WINDOWS_TESTS is "off" (docs/for-humans/windows/quality.md). Off, they still run
 # for release tags and for changes that affect Windows, as tools/affected.py
 # decides. The neutral job's Windows leg and the Windows Dist
-# job always run.
+# job always run. The Windows Archive job also needs the Archive scope job,
+# as the Linux and macOS archive jobs do.
 #
 # While Windows support is being built, the Windows Quality job (CRAP and
 # mutation) runs on pull requests and main only when the repository variable
@@ -240,6 +241,38 @@ jobs:
       - name: Windows scope excludes runtime tests
         if: steps.scope.outputs.test == 'false'
         run: echo "No Windows trigger matched while Windows tests are off."
+  # Whether this run's three archive jobs run (#1794): every tag and every
+  # release call (release.yml's verify job passes mutate_all), and otherwise
+  # only a change to packaging, as tools/archive_scope.py decides. With no
+  # base to diff against, they run. The release artifact and Windows dist
+  # jobs run whatever this says.
+  archive-scope:
+    name: Archive scope
+    needs: platforms
+    runs-on: ubuntu-24.04
+    outputs:
+      test: ${{ steps.scope.outputs.test }}
+    env:
+      REF_TYPE: ${{ github.ref_type }}
+      RELEASE: ${{ inputs.mutate_all || false }}
+      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.REF_TYPE != 'tag' && env.RELEASE != 'true'
+        with:
+          fetch-depth: 0
+      - id: scope
+        run: |
+          if [[ "$REF_TYPE" == tag || "$RELEASE" == true ]]; then
+            echo test=true >> "$GITHUB_OUTPUT"
+          else
+            answer=$(python3 tools/archive_scope.py "$BASE")
+            echo "test=${answer#archives=}" >> "$GITHUB_OUTPUT"
+          fi
+      # tools/merge-ready.py accepts skipped archive jobs only after this step.
+      - name: Archive scope excludes the archive jobs
+        if: steps.scope.outputs.test == 'false'
+        run: echo "No packaging path changed, and this is no tag or release."
   # The smoke test runs against the zip the Dist job built, so this job waits
   # for it (docs/for-humans/windows/quality.md, "Pull request jobs").
   windows-test:
@@ -648,8 +681,8 @@ jobs:
   # put it back.
   windows-archive:
     name: Windows archive / windows-2025
-    needs: [windows-scope, windows-dist]
-    if: needs.windows-scope.outputs.test == 'true'
+    needs: [windows-scope, archive-scope, windows-dist]
+    if: needs.archive-scope.outputs.test == 'true' && needs.windows-scope.outputs.test == 'true'
     runs-on: windows-2025
     defaults:
       run:
@@ -685,7 +718,8 @@ jobs:
           cargo test --locked -p climon2-install --test archive_windows --no-fail-fast
   linux-archive:
     name: Final archive / ubuntu-24.04 / bash 5
-    needs: linux-dist
+    needs: [archive-scope, linux-dist]
+    if: needs.archive-scope.outputs.test == 'true'
     runs-on: ubuntu-24.04
     env: *linux-artifact
     steps: &unix-archive
@@ -770,8 +804,8 @@ jobs:
         run: cargo test -p climon2-e2e --locked --no-fail-fast
   macos-archive:
     name: Final archive / macos-15 / bash 5
-    needs: macos-dist
-    if: vars.CLIMON2_MACOS_TESTS == 'on'
+    needs: [archive-scope, macos-dist]
+    if: needs.archive-scope.outputs.test == 'true' && vars.CLIMON2_MACOS_TESTS == 'on'
     runs-on: macos-15
     env: *macos-artifact
     steps: *unix-archive

@@ -113,7 +113,11 @@ not measure load.
 
 Native distribution jobs produce separate artifacts. Archive jobs verify
 checksums, exercise the download script against those exact files, and run
-packaged acceptance including bash smoke, vim and less. The checks workflow
+packaged acceptance including bash smoke, vim and less. The distribution
+jobs run on every pull request and every push to `main`. The archive jobs run
+only when a change touches packaging, as `tools/archive_scope.py` lists it
+(`Cargo.lock` included), and always on a tag or a release
+([#1794](https://github.com/jackgeek/climon2/issues/1794)). The checks workflow
 runs the universal macOS archive on arm64 only; release qualification runs the
 same archive on both architectures. Linux runs its own ELF archive.
 `CLIMON2_E2E_ARCHIVE` selects the exact archive, without binary substitutions:

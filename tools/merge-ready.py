@@ -68,24 +68,39 @@ def changed_paths(api, root, pr, comparison):
     return {item[key] for item in files for key in ("filename", "previous_filename") if key in item}
 
 
+def opted_out(jobs, scope, step):
+    """Whether the scope job ran its opt-out step: a skip alone is no proof."""
+    return any(
+        item["name"] == step and item["conclusion"] == "success"
+        for item in jobs.get(scope, {}).get("steps", [])
+    )
+
+
 def hosted_checks(args, jobs):
     required = [
         "Platforms", "ubuntu-24.04 / bash 5", "Platform-neutral / ubuntu-24.04",
-        "Platform-neutral / windows-latest", "Windows scope", "Windows dist / windows-2025",
+        "Platform-neutral / windows-latest", "Windows scope", "Archive scope",
+        "Windows dist / windows-2025",
         "Release artifact / linux-x86_64-gnu", "Release artifact / macos-universal",
-        "Final archive / ubuntu-24.04 / bash 5",
     ]
+    # Only a change to packaging, a tag or a release runs the archive jobs
+    # (#1794). Accept their skip only from the Archive scope's opt-out.
+    archives = not opted_out(jobs, "Archive scope", "Archive scope excludes the archive jobs")
+    if archives:
+        required.append("Final archive / ubuntu-24.04 / bash 5")
     if args.macos_tests == "on":
-        required.extend(["macos-15 / bash 5", "Final archive / macos-15 / bash 5"])
+        required.append("macos-15 / bash 5")
+        if archives:
+            required.append("Final archive / macos-15 / bash 5")
     # Even with the switch off, xtask can force Windows testing. Accept only
     # an explicit opt-out from the scope job, never a skipped test by itself.
-    scope = jobs.get("Windows scope", {})
-    excluded = args.windows_tests == "off" and any(
-        step["name"] == "Windows scope excludes runtime tests" and step["conclusion"] == "success"
-        for step in scope.get("steps", [])
+    excluded = args.windows_tests == "off" and opted_out(
+        jobs, "Windows scope", "Windows scope excludes runtime tests"
     )
     if not excluded:
-        required.extend(["Windows test / windows-2025", "Windows archive / windows-2025"])
+        required.append("Windows test / windows-2025")
+        if archives:
+            required.append("Windows archive / windows-2025")
         if args.windows_quality == "on":
             required.append("Windows-only CRAP and mutation / windows-2025")
     return required

@@ -99,6 +99,18 @@ number.
 | Archive | Runs the end-to-end tests and an `install.ps1` smoke test on that exact zip, under Windows PowerShell 5.1 and PowerShell 7 |
 | Neutral (existing) | Its Windows leg stays: `climon2-core`'s tests on Windows |
 
+Dist and Neutral run on every pull request and every push to `main`, and
+Test runs as [The switch](#the-switch) says. Archive, and the Linux and macOS
+archive jobs beside it, run only when a change touches packaging: anything
+that builds, lays out, checks, installs or tests a release archive, such as the install scripts, the installer, the
+launcher, the dist code, the end-to-end tests and `Cargo.lock`, whose
+dependencies are built into the shipped programs. A tag and a release always
+run them ([#1794](https://github.com/jackgeek/climon2/issues/1794)).
+`tools/archive_scope.py` lists the packaging paths, and the checks' Archive
+scope job asks it. When the job finds no packaging change, it says so in its
+log and the archive jobs are skipped. With no earlier commit to compare
+against, they run.
+
 A pull request into the monitor links feature branch,
 `feature/monitor-links`, or into one of its `monitor-links/*` ticket branches
 runs Test, Dist, Archive and Neutral's Windows leg only when its head is a
