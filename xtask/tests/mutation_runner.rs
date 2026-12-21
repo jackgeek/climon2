@@ -7,15 +7,20 @@ use give_up::wait_for;
 use std::{
     collections::BTreeMap,
     fs,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
+    io::Write,
+    os::unix::{
+        fs::{OpenOptionsExt, PermissionsExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
 };
 
 /// A stand-in for Cargo: journals each call by stage, sleeps `MUTATION_RUNNER_SLEEP_<stage>`
 /// seconds in a test run (never in a `--no-run` build), fails `MUTATION_RUNNER_FAILURE` (a
-/// stage, or `build-<stage>` for its build) and
-/// hangs `MUTATION_RUNNER_HANG` after recording its process ID. As `parallel-tests.py`
+/// stage, or `build-<stage>` for its build),
+/// hangs `MUTATION_RUNNER_HANG` after recording its process ID and holds `MUTATION_RUNNER_HOLD`
+/// until a line comes through the pipe `MUTATION_RUNNER_RELEASE`. As `parallel-tests.py`
 /// does for real test programs, it notes `MUTATION_RUNNER_PROGRAM_TIMES` where it is asked
 /// for the programs' times, and journals, beside the calls, the program timeouts and the
 /// twins each call was given.
@@ -46,6 +51,9 @@ printf '%s %s\n' "$stage" "${CLIMON2_TEST_UNIT_BUDGET-none}" >> "$MUTATION_RUNNE
 if [ "$stage" = "$MUTATION_RUNNER_HANG" ]; then
     printf '%s' $$ > "$MUTATION_RUNNER_JOURNAL.hung"
     exec sleep 600
+fi
+if [ "$stage" = "$MUTATION_RUNNER_HOLD" ]; then
+    read -r _ < "$MUTATION_RUNNER_RELEASE"
 fi
 eval "seconds=\${MUTATION_RUNNER_SLEEP_$stage:-0}"
 sleep "$seconds"
@@ -200,9 +208,48 @@ impl Fixture {
         (run, timeouts)
     }
 
+    /// Holds the stage `stage` of every run until [`Fixture::run_releasing`] releases it.
+    fn holding(self, stage: &str) -> Self {
+        let release = self.release();
+        let made = Command::new("mkfifo").arg(&release).status().unwrap();
+        assert!(made.success());
+        let release = release.to_str().unwrap().to_owned();
+        self.with("MUTATION_RUNNER_HOLD", stage)
+            .with("MUTATION_RUNNER_RELEASE", &release)
+    }
+
+    /// The pipe through which a held stage is released.
+    fn release(&self) -> PathBuf {
+        self.root().join("release")
+    }
+
+    /// [`Fixture::run`], releasing the held stage once it waits: only after the runner
+    /// has started it and had every chance to end it.
+    fn run_releasing(&self, workspace: &Path) -> Run {
+        let release = self.release();
+        let command = self.command(&[], workspace);
+        self.finish_with(command, || {
+            // Opens only while the held stage waits on the pipe: never before, and never
+            // once the runner has ended it.
+            let waiting = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&release);
+            if let Ok(mut pipe) = waiting {
+                // The stage ended between the open and the write.
+                let _ = pipe.write_all(b"release\n");
+            }
+        })
+    }
+
     /// Runs `command` in a process group of its own, which is killed if the test gives up
     /// on it.
-    fn finish(&self, mut command: Command) -> Run {
+    fn finish(&self, command: Command) -> Run {
+        self.finish_with(command, || {})
+    }
+
+    /// [`Fixture::finish`], calling `meanwhile` each time it looks for the runner's end.
+    fn finish_with(&self, mut command: Command, mut meanwhile: impl FnMut()) -> Run {
         let output = self.root().join("output");
         let file = fs::File::create(&output).unwrap();
         let child = command
@@ -215,7 +262,10 @@ impl Fixture {
             child,
             output: &output,
         };
-        let status = wait_for("the runner's end", || runner.child.try_wait().unwrap());
+        let status = wait_for("the runner's end", || {
+            meanwhile();
+            runner.child.try_wait().unwrap()
+        });
         let calls = fs::read_to_string(self.journal())
             .unwrap_or_default()
             .lines()
@@ -618,6 +668,44 @@ fn the_unmutated_baseline_still_runs_the_full_workspace() {
     assert_eq!(
         run.calls,
         ["full test --workspace --locked --target-dir target/mutation-tests"]
+    );
+}
+
+/// #1750: under the load of a shared machine, the mutator's baseline failed because an
+/// unchanged e2e program outlived its 10 s program timeout, measured unloaded. The
+/// baseline's code is unchanged, so it is slow at worst: where `parallel-tests.py` runs its
+/// programs, no stage timeout, run deadline or program timeout holds it, and only that
+/// script's limit of a hung program ends it. Here the suite's timeout is nothing at all, and the full workspace is held until
+/// the runner has had the chance to end it: the baseline still passes, and its programs
+/// are given no timeouts and no twins. A mutant's run, under the same timeouts, is ended.
+#[test]
+fn the_unmutated_baseline_is_held_to_no_timeout_however_slow() {
+    let fixture = Fixture::new()
+        .with("CLIMON2_TEST_JOBS", "3")
+        .with("CLIMON2_MUTATION_TIMEOUT_FACTOR", "10")
+        .timeouts(&[("--lib", 0.0), ("--test terminal", 0.0), ("suite", 0.0)])
+        .holding("full");
+    let programs = fixture.root().join("stage-timeouts.json.programs");
+    fs::write(&programs, r#"{"example tests/terminal.rs": 0.0}"#).unwrap();
+    let run = fixture.run_releasing(&fixture.workspace("workspace"));
+    assert!(run.status.success(), "{}", run.output);
+    // Its one call: no build of its own first, as a stage held to a timeout has.
+    assert_eq!(run.stages(), ["full"], "{}", run.output);
+    for given in ["limits", "twins"] {
+        let journal = fs::read_to_string(fixture.journal().with_extension(given)).unwrap();
+        assert!(
+            journal.lines().all(|line| line == "none"),
+            "{given}: {journal}"
+        );
+    }
+
+    // Never released, the full workspace ends only at the run's deadline.
+    let run = fixture.run(&fixture.workspace(OVERLAY));
+    assert_eq!(run.status.code(), Some(124), "{}", run.output);
+    assert!(
+        run.output.contains("outlived its 0.0s stage timeout"),
+        "{}",
+        run.output
     );
 }
 

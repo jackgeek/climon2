@@ -7,10 +7,7 @@
 //! the home is touched (#322).
 use crate::{Error, Handoff, Work};
 use climon2_core::cli::CommandArgs;
-use climon2_platform::{
-    command::{self, Refusal},
-    daemon, handoff,
-};
+use climon2_platform::{command, handoff};
 use std::process::Command;
 
 pub(crate) fn logged_run(work: Work, force: bool) -> Result<u32, Error> {
@@ -37,13 +34,13 @@ pub(crate) fn logged_run(work: Work, force: bool) -> Result<u32, Error> {
 /// stops `exec` here. The daemon reports a command it cannot find or start.
 fn representable(command: &CommandArgs) -> Result<(), Error> {
     let cwd = std::env::current_dir().unwrap_or_default();
-    match command::launch(&command.command, &command.args, &cwd) {
-        Err(Refusal::Unrepresentable) => Err(Error::new(
-            2,
-            "cmd.exe cannot pass these arguments to a batch file unchanged",
-        )),
-        _ => Ok(()),
+    if command::representable(&command.command, &command.args, &cwd) {
+        return Ok(());
     }
+    Err(Error::new(
+        2,
+        "cmd.exe cannot pass these arguments to a batch file unchanged",
+    ))
 }
 
 fn run_handoff(handoff: Handoff, force: bool) -> Result<u32, Error> {
@@ -71,9 +68,4 @@ fn kill(home: &std::path::Path, selector: &climon2_core::selector::Selector) -> 
 /// when it cannot.
 pub(crate) fn exec_client(client: Command) -> Error {
     Error::from(handoff::replace(client))
-}
-
-/// Ends a daemon this CLI started whose session must not outlive it.
-pub(crate) fn stop_daemon(pid: u32) {
-    daemon::stop(pid);
 }

@@ -39,43 +39,17 @@ matter most:
 - A **registered native file** is a source file listed in xtask's native-source
   registry as belonging to one operating system. Today the registry lists
   `linux.rs` and `macos.rs` files, and twenty-three `windows.rs` files:
-  `crates/climon2-platform/src/key_storage/windows.rs`, how a monitor-link key
-  file is opened, checked and replaced
-  ([#546](https://github.com/jackgeek/climon2/issues/546));
-  `crates/climon2-platform/src/link_socket/windows.rs`, the monitor-link
-  listener's exclusive port
-  ([#547](https://github.com/jackgeek/climon2/issues/547));
-  `crates/climon2-platform/src/runtime/windows.rs`,
-  `crates/climon2-platform/src/waiting/windows.rs`,
-  `crates/climon2-platform/src/process/windows.rs` and
-  `crates/climon2-platform/src/presentation/windows.rs`, the runtime
-  directory, sockets, waiting, daemon identity and `list`'s presentation
+  `crates/climon2-platform/src/waiting/windows.rs`, waiting
   ([#316](https://github.com/jackgeek/climon2/issues/316));
-  `crates/climon2-platform/src/origin/windows.rs`, which reads the machine's
-  `MachineGuid` for the home owner and a session's origin
-  ([#133](https://github.com/jackgeek/climon2/issues/133));
-  `crates/climon2-platform/src/daemon/windows.rs`, which starts the session
-  daemon; `crates/climon2-platform/src/pty/windows.rs`, which hosts the
+  `crates/climon2-platform/src/pty.windows.rs`, which hosts the
   session's command in the bundled ConPTY and its session job;
-  `crates/climon2-platform/src/peer/windows.rs`,
-  `crates/climon2-platform/src/terminal/windows.rs` and
-  `crates/climon2-platform/src/logging/windows.rs`, the daemon's
-  connections, signals and captured stderr; and
+  `crates/climon2-platform/src/peer.windows.rs`, the daemon's
+  connections; and
   `crates/climon2-daemon/src/pty/windows.rs`, the daemon's side of its
   pseudoconsole ([#317](https://github.com/jackgeek/climon2/issues/317));
-  `crates/climon2-platform/src/library/windows.rs`,
-  `crates/climon2-platform/src/notifier/windows.rs`,
-  `crates/climon2-platform/src/connection/windows.rs` and
-  `crates/climon2-platform/src/native_path/windows.rs`, the client library's
-  loading, notification and waker, sends and native paths
-  ([#318](https://github.com/jackgeek/climon2/issues/318));
-  `crates/climon2-platform/src/command/windows.rs`, which resolves the
-  session's command and builds its command line
-  ([#322](https://github.com/jackgeek/climon2/issues/322));
-  `crates/climon2-platform/src/handoff/windows.rs`, the CLI's spawn-and-wait
+  `crates/climon2-platform/src/handoff.windows.rs`, the CLI's spawn-and-wait
   hand-off to the client ([#321](https://github.com/jackgeek/climon2/issues/321),
-  which also gave `terminal/windows.rs` the client's console and
-  `waiting/windows.rs` its waits on events);
+  which also gave `waiting/windows.rs` its waits on events);
   `crates/climon2-launcher/src/handoff/windows.rs`, the launcher's
   hand-off; `crates/climon2-install/src/windows.rs` and
   `crates/climon2-install/src/user_path/windows.rs`, the installer and its
@@ -87,7 +61,8 @@ matter most:
   and its upgrade restart, and
   `crates/climon2-platform/src/handover/windows.rs`, which hands the relay's
   listener and home lock to the relay of the new version and waits for it
-  ([#551](https://github.com/jackgeek/climon2/issues/551)).
+  ([#551](https://github.com/jackgeek/climon2/issues/551),
+  [#1763](https://github.com/jackgeek/climon2/issues/1763)).
 - **CRAP** is a score combining a function's complexity with how little of it
   tests cover; climon2 requires 5 or less. **Mutation testing** changes the
   code in small ways (each change is a **mutant**) and reruns the tests: a

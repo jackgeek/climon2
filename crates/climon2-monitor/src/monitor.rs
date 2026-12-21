@@ -864,6 +864,7 @@ fn context(
         outside: crate::startup::OUTSIDE.bytes,
         links,
         relays,
+        clock: Arc::new(System),
     })
 }
 

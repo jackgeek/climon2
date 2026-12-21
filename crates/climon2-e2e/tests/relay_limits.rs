@@ -29,7 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 use support::{
-    Package, TIMEOUT, kill_session,
+    Package, TIMEOUT, UNTIMED, kill_session,
     pair::{RelayHome, hub_monitor_with, kept, leave, lists, pair, rename, rows},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
@@ -103,7 +103,7 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     let total = RELEASE + BUFFERS + 2 * CLIENT - 1;
     let config = relay_limits(json!({"memory": {"total_bytes": total}}));
     let mut relay = RelayHome::start_configured(&config);
-    let second = kept(&relay.package, &["/bin/sleep", "120"]);
+    let second = kept(&relay.package, &UNTIMED[0].argv);
     let hub = Package::new();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
@@ -121,8 +121,8 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     let started = support::found(&mut monitor, one_awaits)
         .unwrap_or_else(|_| panic!("{:?}", rows(&monitor.screen())));
     let (ended, gone, waiting) = match started.contains(RELAYED) {
-        true => (relay.session().to_owned(), RELAYED, "/bin/sleep 120"),
-        false => (second.clone(), "/bin/sleep 120", RELAYED),
+        true => (relay.session().to_owned(), RELAYED, UNTIMED[0].command),
+        false => (second.clone(), UNTIMED[0].command, RELAYED),
     };
     kill_session(&relay.package, &ended);
     lists(
@@ -717,7 +717,7 @@ fn lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request() {
 fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
     let mut relay = RelayHome::start_with(&[("CLIMON2_RELAY_SESSIONS_MOST", "8")]);
     let others: Vec<String> = (0..9)
-        .map(|_| kept(&relay.package, &["/bin/sleep", "120"]))
+        .map(|_| kept(&relay.package, &UNTIMED[0].argv))
         .collect();
     let hub = Package::new();
     pair(&hub, &mut relay);
@@ -773,7 +773,7 @@ fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
         "delivery_stall_ms": LATER_MS,
     }}));
     let mut relay = RelayHome::start_configured(&config);
-    let stuck = kept(&relay.package, &["/bin/sleep", "120"]);
+    let stuck = kept(&relay.package, &UNTIMED[0].argv);
     let hub = Package::new();
     pair(&hub, &mut relay);
     rename(&hub, &["yak"]);
@@ -781,7 +781,7 @@ fn loss_03_a_daemon_that_never_accepts_the_leave_is_given_up_on() {
     lists(
         &mut monitor,
         &[
-            &["Idle", "yak", "/bin/sleep 120"],
+            &["Idle", "yak", UNTIMED[0].command],
             &["Idle", "yak", RELAYED],
         ],
     );

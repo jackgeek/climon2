@@ -12,9 +12,9 @@ name: Quality
 # here. They run on push instead, which only people with write access can do, and
 # GitHub shows each result on the pull request whose head is that commit.
 #
-# The Linux and Windows gates share one PC, so a run's Windows gate starts only
-# once its Linux gate has passed, and not at all when that failed (owner
-# decision, 2026-12-17, #1262). The macOS gate waits for neither.
+# Every gate of a run starts at once and passes or fails on its own (owner
+# decision, 2026-12-21, #1789). The Linux and Windows gates share one PC and
+# load it together; a test that fails under that load gets its own ticket.
 #
 # The base job asks tools/quality-scope.sh which gates a run has. A push to one
 # of the monitor links, TUI redo or TUI look feature's branches has none; a
@@ -214,20 +214,16 @@ jobs:
         continue-on-error: true
         run: cargo xtask clear-test-tmp
 
-  # Waits for the Linux gate, which shares its PC (#1262). A Linux gate that
-  # failed or was cancelled leaves this one skipped, which merge readiness never
-  # takes for a pass. `skipped` is a run that has no Linux gate to wait for: the
-  # Linux job's other conditions are this job's too.
+  # Starts with the Linux and macOS gates and waits for neither (#1789).
   windows:
     name: Windows-only CRAP and mutation / own hardware
-    needs: [base, prior, linux]
+    needs: [base, prior]
     if: >-
       !cancelled()
       && needs.base.result == 'success'
       && contains(needs.base.outputs.gates, 'windows')
       && contains(vars.CLIMON2_OWN_RUNNERS, 'windows')
       && needs.prior.outputs.run == ''
-      && (needs.linux.result == 'success' || needs.linux.result == 'skipped')
     runs-on: [self-hosted, Windows, X64, climon2-quality]
     # The longest passing Windows gate took 68 min (2026-11-23) (#401). #1257
     # combines eighteen pull requests, so it has more mutants than any before.

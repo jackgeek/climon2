@@ -1,4 +1,4 @@
-//! Windows waits as its key store does (`key_storage/retry.rs`).
+//! Windows waits as its key store does (`key_storage.retry.rs`).
 
 pub(super) use crate::key_storage::retry::shared as patiently;
 

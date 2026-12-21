@@ -140,13 +140,23 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "command_windows",
         "--test",
+        "seam_command",
+        "--test",
         "notifier_windows",
+        "--test",
+        "seam_notifier",
         "--test",
         "native_path_windows",
         "--test",
+        "seam_native_path",
+        "--test",
         "terminal_windows",
         "--test",
+        "seam_terminal",
+        "--test",
         "handoff_windows",
+        "--test",
+        "seam_handoff",
         "--test",
         "seam_key_storage",
         "--test",
@@ -157,6 +167,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "seam_link_socket",
         "--test",
         "seam_home_lock",
+        "--test",
+        "seam_peer",
         "--test",
         "seam_host_name",
         "--test",
@@ -172,9 +184,19 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "owner_windows",
         "--test",
+        "seam_logging",
+        "--test",
+        "seam_origin",
+        "--test",
+        "seam_runtime",
+        "--test",
         "seam_clock",
         "--test",
+        "seam_process",
+        "--test",
         "seam_randomness",
+        "--test",
+        "seam_presentation",
         "--test",
         "link_socket_windows",
         "--test",
@@ -183,6 +205,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "handover_windows",
         "--test",
         "library_windows",
+        "--test",
+        "daemon_windows",
     ],
     // Builds the daemon binary, which the CLI's exec tests start.
     &["-p", "climon2-daemon", "--test", "windows"],
@@ -2159,7 +2183,7 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let root = scratch.path();
         let source = if gate.scope == "native" {
-            format!("crates/climon2-platform/src/process/{}.rs", env::consts::OS)
+            format!("crates/climon2-platform/src/process.{}.rs", env::consts::OS)
         } else {
             "crates/climon2-core/src/lib.rs".to_owned()
         };
@@ -3614,58 +3638,6 @@ No selected line holds a mutation site; nothing to mutate.
         let sources = [
             ("crates/climon2-platform/src/process.rs", true),
             (
-                "crates/climon2-platform/src/process/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/process/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
-                "crates/climon2-platform/src/peer/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/peer/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
-                "crates/climon2-platform/src/runtime/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/runtime/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
-                "crates/climon2-platform/src/library/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/library/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
-                "crates/climon2-platform/src/notifier/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/notifier/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
-                "crates/climon2-platform/src/connection/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/connection/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
-                "crates/climon2-platform/src/link_socket/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-install/src/platform/linux.rs",
                 cfg!(target_os = "linux"),
             ),
@@ -3678,73 +3650,15 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "linux"),
             ),
             (
-                "crates/climon2-platform/src/key_storage/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/link_socket/windows.rs",
-                cfg!(windows),
-            ),
-            (
                 "crates/climon2-launcher/src/handoff/windows.rs",
                 cfg!(windows),
             ),
             ("crates/climon2-cli/src/windows.rs", cfg!(windows)),
             (
-                "crates/climon2-platform/src/presentation/windows.rs",
-                cfg!(windows),
-            ),
-            (
                 "crates/climon2-platform/src/waiting/windows.rs",
                 cfg!(windows),
             ),
-            (
-                "crates/climon2-platform/src/runtime/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/process/windows.rs",
-                cfg!(windows),
-            ),
-            ("crates/climon2-platform/src/peer/windows.rs", cfg!(windows)),
-            (
-                "crates/climon2-platform/src/terminal/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/logging/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/daemon/windows.rs",
-                cfg!(windows),
-            ),
-            ("crates/climon2-platform/src/pty/windows.rs", cfg!(windows)),
-            (
-                "crates/climon2-platform/src/command/windows.rs",
-                cfg!(windows),
-            ),
             ("crates/climon2-daemon/src/pty/windows.rs", cfg!(windows)),
-            (
-                "crates/climon2-platform/src/library/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/notifier/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/connection/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/native_path/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/handoff/windows.rs",
-                cfg!(windows),
-            ),
             (
                 "crates/climon2-platform/src/handover/windows.rs",
                 cfg!(windows),
@@ -3829,11 +3743,6 @@ No selected line holds a mutation site; nothing to mutate.
             ("crates/climon2-platform/src/a.unix.rs", "macos", false),
             ("crates/climon2-platform/src/a.macos.rs", "macos", true),
             ("crates/climon2-platform/src/a.windows.rs", "linux", false),
-            (
-                "crates/climon2-platform/src/process/linux.rs",
-                "linux",
-                true,
-            ),
             ("crates/climon2-cli/src/windows.rs", "windows", true),
             (
                 "crates/climon2-install/src/platform/linux.rs",

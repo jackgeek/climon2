@@ -1,28 +1,31 @@
 //! #321: the client's console on Windows (docs/for-humans/windows/lifecycle.md,
 //! "Client console"), at the terminal seam. Each test hosts this test binary
-//! as a console program in a pseudoconsole of the pinned ConPTY, under the
-//! harness's Windows Terminal model, and the program plays one role: it uses
-//! the seam as the client does and reports what its console did to a file.
+//! as a console program in a pseudoconsole of the pinned ConPTY, under one of
+//! the harness's host models, Windows Terminal or VS Code, and the program
+//! plays one role: it uses the seam as the client does and reports what its
+//! console did to a file. No test waits on a timer: each waits for an effect
+//! with `give_up::wait_for`.
 #![cfg(windows)]
 use climon2_core::session::Input;
 use climon2_platform::{
     terminal::{self, Bridged, Prompt, RawModeGuard, Signals},
     waiting,
 };
-use climon2_test_term::{Key, Modifiers, Terminal};
+use climon2_test_term::{
+    HostModel, HostSettings, Key, Modifiers, Options, Terminal, give_up::wait_for,
+};
 use portable_pty::CommandBuilder;
 use std::{
     env, fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use windows_sys::Win32::System::Console::{
     CTRL_BREAK_EVENT, CTRL_C_EVENT, GenerateConsoleCtrlEvent, GetConsoleCP, GetConsoleMode,
-    GetConsoleOutputCP, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCP,
-    SetConsoleOutputCP,
+    GetConsoleOutputCP, GetStdHandle, INPUT_RECORD, KEY_EVENT, PeekConsoleInputW, STD_INPUT_HANDLE,
+    STD_OUTPUT_HANDLE, SetConsoleCP, SetConsoleOutputCP,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
@@ -50,7 +53,10 @@ fn climon2_console_role() {
         "tty" => tty(),
         "signals" => signals(&report),
         "close" => close(&report),
+        "shell" => shell(&report),
         "prompt" => prompt(&report),
+        "interrupt" => interrupt(&report),
+        "stall" => stall(&report),
         other => panic!("unknown role {other}"),
     };
     std::process::exit(status);
@@ -59,12 +65,22 @@ fn climon2_console_role() {
 /// This binary hosted in a pseudoconsole of 30 rows and 100 columns,
 /// playing `role`, and the file it reports to.
 fn hosted(role: &str) -> (Terminal, Report) {
+    hosted_by(role, HostModel::WindowsTerminal)
+}
+
+/// [`hosted`], under the host model `model`.
+fn hosted_by(role: &str, model: HostModel) -> (Terminal, Report) {
     let report = Report::new();
     let mut command = CommandBuilder::new(env::current_exe().unwrap());
     command.args(climon2_test_term::fixture_args("climon2_console_role"));
     command.env(ROLE, role);
     command.env(REPORT, report.path());
-    (Terminal::spawn(command, 30, 100).unwrap(), report)
+    let settings = HostSettings {
+        model,
+        ..HostSettings::default()
+    };
+    let terminal = Terminal::spawn_hosted(command, 30, 100, Options::default(), settings);
+    (terminal.unwrap(), report)
 }
 
 struct Report(tempfile::TempDir);
@@ -79,26 +95,33 @@ impl Report {
     }
 
     /// The report, once the program has written it.
-    fn read(&self, terminal: &Terminal) -> String {
-        climon2_test_term::give_up::until(|gave_up| {
-            if let Ok(text) = fs::read_to_string(self.path()) {
-                return Some(text);
-            }
-            assert!(!gave_up, "no report; screen:\n{}", terminal.screen());
-            None
+    fn read(&self, _terminal: &Terminal) -> String {
+        wait_for("the program's report", || {
+            fs::read_to_string(self.path()).ok()
         })
     }
 
     /// Whether the program has said it is ready, in a file beside the report.
-    fn wait_ready(&self, terminal: &Terminal) {
-        let ready = self.path().with_extension("ready");
-        let reached = climon2_test_term::give_up::poll_for(|| ready.exists().then_some(()));
-        assert!(
-            reached.is_some(),
-            "never ready; screen:\n{}",
-            terminal.screen()
-        );
+    fn wait_ready(&self, _terminal: &Terminal) {
+        self.wait_beside("ready");
     }
+
+    /// Waits until a file named `extension` beside the report exists.
+    fn wait_beside(&self, extension: &str) {
+        let marker = self.path().with_extension(extension);
+        wait_for(extension, || marker.exists().then_some(()));
+    }
+
+    /// Makes a file named `extension` beside the report, for the program.
+    fn mark(&self, extension: &str) {
+        fs::write(self.path().with_extension(extension), b"").unwrap();
+    }
+}
+
+/// Waits until the test has made a file named `extension` beside `report`.
+fn wait_beside(report: &Path, extension: &str) {
+    let marker = report.with_extension(extension);
+    wait_for(extension, || marker.exists().then_some(()));
 }
 
 fn write_report(report: &Path, text: &str) {
@@ -171,8 +194,8 @@ fn keys(report: &Path) -> i32 {
     let mut console = Bridged::new(input).unwrap();
     say_ready(report);
     // Input waits in several chunks before the first read, so each must be
-    // signalled.
-    thread::sleep(Duration::from_secs(1));
+    // signalled: nothing is read until the test has typed it all.
+    wait_beside(report, "typed");
     let mut typed = Vec::new();
     while !typed.ends_with(b".") {
         let read = read_ready(&mut console);
@@ -207,9 +230,7 @@ fn resize(report: &Path) -> i32 {
     let console = Bridged::new(input).unwrap();
     assert!(!signals.take_resize());
     say_ready(report);
-    while !signals.take_resize() {
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_for("a resize", || signals.take_resize().then_some(()));
     let resized = console.size().unwrap();
     write_report(report, &format!("{initial:?}|{resized:?}"));
     0
@@ -285,16 +306,11 @@ fn signals(report: &Path) -> i32 {
     let before = signals.take_break();
     // SAFETY: events for every process on this console, which is this one.
     unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) };
-    let deadline = Instant::now() + TIMEOUT;
-    let mut broke = false;
-    while !broke && Instant::now() < deadline {
-        broke = signals.take_break();
-        thread::sleep(Duration::from_millis(10));
-    }
+    let broke = wait_for("Ctrl+Break", || signals.take_break().then_some(true));
     let after_break = signals.termination_signal();
     let again = signals.take_break();
     unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) };
-    climon2_test_term::give_up::poll_for(|| signals.termination_signal().is_some().then_some(()));
+    wait_for("Ctrl+C", || signals.termination_signal());
     let after_c = signals.termination_signal();
     let c_broke = signals.take_break();
     write_report(
@@ -308,13 +324,23 @@ fn signals(report: &Path) -> i32 {
 fn close(report: &Path) -> i32 {
     let signals = Signals::client().unwrap();
     say_ready(report);
-    loop {
-        if let Some(signal) = signals.termination_signal() {
-            write_report(report, &signal.to_string());
-            return 128 + signal as i32;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
+    let signal = wait_for("the console to close", || signals.termination_signal());
+    write_report(report, &signal.to_string());
+    128 + signal as i32
+}
+
+/// The shell a client runs under: starts this binary as the client, in the
+/// `close` role on the same console, and waits for it, as `pwsh` waits for
+/// `c2 exec`. The VS Code model ends the shell itself when it closes, so
+/// only a client under a shell shows what the close does to a client.
+fn shell(report: &Path) -> i32 {
+    let status = Command::new(env::current_exe().unwrap())
+        .args(climon2_test_term::fixture_args("climon2_console_role"))
+        .env(ROLE, "close")
+        .env(REPORT, report)
+        .status()
+        .unwrap();
+    status.code().unwrap()
 }
 
 /// Parses `[a, b, c, d]`.
@@ -378,7 +404,18 @@ fn a_panic_in_raw_mode_restores_the_console() {
 /// pair among them, arrive as UTF-8.
 #[test]
 fn only_key_down_characters_arrive_as_utf8() {
-    let (mut terminal, report) = hosted("keys");
+    only_key_down_characters_arrive_as_utf8_under(HostModel::WindowsTerminal);
+}
+
+/// The same under the VS Code model, which sends every key as plain VT
+/// bytes (#325).
+#[test]
+fn only_key_down_characters_arrive_as_utf8_under_vs_code() {
+    only_key_down_characters_arrive_as_utf8_under(HostModel::VsCode);
+}
+
+fn only_key_down_characters_arrive_as_utf8_under(model: HostModel) {
+    let (mut terminal, report) = hosted_by("keys", model);
     report.wait_ready(&terminal);
     // More records than one read takes.
     let many = "x".repeat(150);
@@ -388,6 +425,7 @@ fn only_key_down_characters_arrive_as_utf8() {
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
     terminal.send("é😀".as_bytes()).unwrap();
     terminal.type_text(".").unwrap();
+    report.mark("typed");
     let mut expected = many.into_bytes();
     expected.extend(b"aB\x03\r");
     expected.extend("é😀.".as_bytes());
@@ -395,9 +433,65 @@ fn only_key_down_characters_arrive_as_utf8() {
     assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
+/// `WIN-04`'s key table, and the bytes xterm sends for each key with the
+/// cursor keys in normal mode.
+const KEY_TABLE: &[(Key, Modifiers, &[u8])] = &[
+    (Key::Up, Modifiers::NONE, b"\x1b[A"),
+    (Key::Down, Modifiers::NONE, b"\x1b[B"),
+    (Key::Right, Modifiers::NONE, b"\x1b[C"),
+    (Key::Left, Modifiers::NONE, b"\x1b[D"),
+    (Key::Home, Modifiers::NONE, b"\x1b[H"),
+    (Key::End, Modifiers::NONE, b"\x1b[F"),
+    (Key::F(1), Modifiers::NONE, b"\x1bOP"),
+    (Key::F(4), Modifiers::NONE, b"\x1bOS"),
+    (Key::F(5), Modifiers::NONE, b"\x1b[15~"),
+    (Key::F(12), Modifiers::NONE, b"\x1b[24~"),
+    (Key::Char('x'), Modifiers::ALT, b"\x1bx"),
+    (Key::Right, Modifiers::CTRL, b"\x1b[1;5C"),
+    (Key::Char('a'), Modifiers::CTRL, b"\x01"),
+    (Key::Char('c'), Modifiers::CTRL, b"\x03"),
+];
+
+/// `WIN-04`: every key of the table, pressed in the model's encoding,
+/// reaches a client's raw, bridged console as the bytes xterm sends for
+/// it, Ctrl+C as `0x03`.
+fn the_key_table_arrives_as_the_expected_bytes(model: HostModel) {
+    let (mut terminal, report) = hosted_by("keys", model);
+    report.wait_ready(&terminal);
+    let mut expected = Vec::new();
+    for &(key, modifiers, bytes) in KEY_TABLE {
+        terminal.press(key, modifiers).unwrap();
+        expected.extend_from_slice(bytes);
+    }
+    terminal.type_text(".").unwrap();
+    expected.push(b'.');
+    report.mark("typed");
+    assert_eq!(report.read(&terminal), format!("{expected:?}"));
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+}
+
+#[test]
+fn the_key_table_arrives_as_the_expected_bytes_under_windows_terminal() {
+    the_key_table_arrives_as_the_expected_bytes(HostModel::WindowsTerminal);
+}
+
+#[test]
+fn the_key_table_arrives_as_the_expected_bytes_under_vs_code() {
+    the_key_table_arrives_as_the_expected_bytes(HostModel::VsCode);
+}
+
 #[test]
 fn a_resize_is_seen_with_the_new_window_size() {
-    let (mut terminal, report) = hosted("resize");
+    a_resize_is_seen_with_the_new_window_size_under(HostModel::WindowsTerminal);
+}
+
+#[test]
+fn a_resize_is_seen_with_the_new_window_size_under_vs_code() {
+    a_resize_is_seen_with_the_new_window_size_under(HostModel::VsCode);
+}
+
+fn a_resize_is_seen_with_the_new_window_size_under(model: HostModel) {
+    let (mut terminal, report) = hosted_by("resize", model);
     report.wait_ready(&terminal);
     terminal.resize(20, 70).unwrap();
     assert_eq!(
@@ -449,6 +543,16 @@ fn a_closed_console_is_a_hang_up_the_program_outlives() {
     assert_eq!(report.read(&terminal), "1");
 }
 
+/// The VS Code model's close, which closes the pseudoconsole and ends the
+/// shell, reaches a client under that shell as a hang-up (#325).
+#[test]
+fn a_closed_vs_code_console_is_a_hang_up_to_a_client_under_its_shell() {
+    let (mut terminal, report) = hosted_by("shell", HostModel::VsCode);
+    report.wait_ready(&terminal);
+    terminal.close();
+    assert_eq!(report.read(&terminal), "1");
+}
+
 /// #139: keys typed before a nested-start prompt are discarded; keys typed
 /// once it shows come one at a time; Ctrl+Break ends its wait with
 /// `STATUS_CONTROL_C_EXIT` instead of ending the program, and dropping it
@@ -458,15 +562,19 @@ fn a_closed_console_is_a_hang_up_the_program_outlives() {
 fn a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_break() {
     let (mut terminal, report) = hosted("prompt");
     report.wait_ready(&terminal);
+    // The program starts its prompt once this Enter waits in its console.
     terminal.type_text("early").unwrap();
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
-    // The typed records reach the console before the prompt starts.
-    thread::sleep(Duration::from_millis(500));
-    fs::write(report.path().with_extension("go"), b"").unwrap();
     terminal.wait_for_text("PROMPT-SHOWN").unwrap();
     terminal.type_text("yz").unwrap();
     terminal.press(Key::Enter, Modifiers::NONE).unwrap();
-    thread::sleep(Duration::from_millis(500));
+    // Ctrl+Break once the prompt has taken every key typed.
+    let taken = report.path().with_extension("taken");
+    wait_for("the prompt to take Enter", || {
+        fs::read_to_string(&taken)
+            .ok()
+            .filter(|inputs| inputs.contains("Key(13)"))
+    });
     terminal.press(Key::Break, Modifiers::CTRL).unwrap();
     assert_eq!(
         report.read(&terminal),
@@ -475,16 +583,14 @@ fn a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_brea
     assert_eq!(terminal.wait_exit().unwrap(), 0xC000_013A);
 }
 
-/// Waits for the `.go` file, so keys typed before it wait in the console,
-/// then takes a prompt's input until its wait ends, and reports it and
-/// whether the console came back as it was.
+/// Waits until an Enter typed before the prompt waits in the console, then
+/// takes a prompt's input until its wait ends, writing what it has taken so
+/// far to the `.taken` file, and reports it and whether the console came
+/// back as it was.
 fn prompt(report: &Path) -> i32 {
     oem_code_pages();
     say_ready(report);
-    let go = report.with_extension("go");
-    while !go.exists() {
-        thread::sleep(Duration::from_millis(10));
-    }
+    wait_for("Enter typed before the prompt", typed_enter);
     let before = console_state();
     let mut prompt = Prompt::new(terminal::input().unwrap(), terminal::output().unwrap()).unwrap();
     prompt.show("PROMPT-SHOWN\r\n").unwrap();
@@ -492,6 +598,7 @@ fn prompt(report: &Path) -> i32 {
     loop {
         let input = prompt.read_input().unwrap();
         inputs.push(input);
+        fs::write(report.with_extension("taken"), format!("{inputs:?}")).unwrap();
         if matches!(input, Input::Ended(_) | Input::Gone) {
             break;
         }
@@ -503,8 +610,121 @@ fn prompt(report: &Path) -> i32 {
     // as it would have before.
     // SAFETY: events for every process on this console, which is this one.
     unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) };
-    thread::sleep(TIMEOUT);
+    wait_for("Ctrl+C to end this program", || None::<()>);
     0
+}
+
+/// Whether a key-down record of Enter waits, unread, in the console's
+/// input.
+fn typed_enter() -> Option<()> {
+    let mut records = vec![INPUT_RECORD::default(); 256];
+    let mut count = 0u32;
+    // SAFETY: the standard input handle; room for 256 records, of which
+    // the call writes `count`.
+    let peeked = unsafe {
+        PeekConsoleInputW(
+            GetStdHandle(STD_INPUT_HANDLE),
+            records.as_mut_ptr(),
+            256,
+            &mut count,
+        )
+    };
+    assert_ne!(peeked, 0, "{}", io::Error::last_os_error());
+    records.truncate(count as usize);
+    records
+        .iter()
+        .any(|record| {
+            // SAFETY: a key record's active member is its key event.
+            u32::from(record.EventType) == KEY_EVENT
+                && unsafe {
+                    record.Event.KeyEvent.bKeyDown != 0
+                        && record.Event.KeyEvent.uChar.UnicodeChar == u16::from(b'\r')
+                }
+        })
+        .then_some(())
+}
+
+/// A prompt as the monitor's PIN prompt waits (#549): from now on an
+/// interrupt ends the program with 130, then it waits for a line typed.
+/// Only the interrupt ends it.
+fn interrupt(report: &Path) -> i32 {
+    terminal::end_on_interrupt(130).unwrap();
+    say_ready(report);
+    let mut line = String::new();
+    let _ = io::stdin().read_line(&mut line);
+    wait_for("the interrupt to end this program", || None::<()>);
+    0
+}
+
+/// A real Ctrl+C, pressed in the host, ends a program waiting at a prompt
+/// with 130 once it has asked for that (#549): the default would be
+/// `0xC000013A`.
+fn ctrl_c_ends_a_waiting_prompt_with_130(model: HostModel) {
+    let (mut terminal, report) = hosted_by("interrupt", model);
+    report.wait_ready(&terminal);
+    terminal.press(Key::Char('c'), Modifiers::CTRL).unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
+}
+
+#[test]
+fn ctrl_c_ends_a_waiting_prompt_with_130_under_windows_terminal() {
+    ctrl_c_ends_a_waiting_prompt_with_130(HostModel::WindowsTerminal);
+}
+
+#[test]
+fn ctrl_c_ends_a_waiting_prompt_with_130_under_vs_code() {
+    ctrl_c_ends_a_waiting_prompt_with_130(HostModel::VsCode);
+}
+
+/// Ctrl+Break ends it with 130 too.
+#[test]
+fn ctrl_break_ends_a_waiting_prompt_with_130() {
+    let (mut terminal, report) = hosted("interrupt");
+    report.wait_ready(&terminal);
+    terminal.press(Key::Break, Modifiers::CTRL).unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
+}
+
+/// Floods the bridged console once its host has stopped reading, until a
+/// write finds no room and is refused rather than waiting; says so in the
+/// `.full` file; then writes an end marker as room comes, once the host
+/// reads again, and ends the bridge.
+fn stall(report: &Path) -> i32 {
+    let input = terminal::input().unwrap();
+    let _raw = RawModeGuard::new(&input).unwrap();
+    let mut console = Bridged::new(input).unwrap();
+    say_ready(report);
+    wait_beside(report, "stopped");
+    let line = format!("{}\r\n", "x".repeat(78));
+    loop {
+        match console.write(line.as_bytes()) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(error) => panic!("{error}"),
+        }
+    }
+    fs::write(report.with_extension("full"), b"").unwrap();
+    write_all(&mut console, b"STALL-END\r\n");
+    drop(console);
+    write_report(report, "done");
+    0
+}
+
+/// `LIM-06` on Windows: a host that stops reading stalls only the bridge's
+/// output, whose writes are refused, never waited in; once the host reads
+/// again, everything queued and written since arrives.
+#[test]
+fn a_host_that_stops_reading_stalls_only_the_bridges_output() {
+    let (mut terminal, report) = hosted("stall");
+    report.wait_ready(&terminal);
+    terminal.stop_reading();
+    report.mark("stopped");
+    report.wait_beside("full");
+    terminal.resume_reading();
+    assert_eq!(report.read(&terminal), "done");
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+    let screen = terminal.screen();
+    assert!(screen.contains("STALL-END"), "{screen}");
 }
 
 /// #139: a hang-up opening the prompt's console (a broken pipe or an

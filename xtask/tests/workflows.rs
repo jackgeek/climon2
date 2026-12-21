@@ -946,23 +946,18 @@ fn gates_skip_only_when_main_found_a_passed_run_of_its_tree() {
     let quality = workflow("quality.yml");
     for name in ["linux", "windows", "macos"] {
         let lines = job(&quality, name);
-        // The Windows gate waits for the Linux gate too (workflows/gate_order.rs).
-        let (needs, ordered) = if name == "windows" {
-            (
-                "    needs: [base, prior, linux]",
-                " && (needs.linux.result == 'success' || needs.linux.result == 'skipped')",
-            )
-        } else {
-            ("    needs: [base, prior]", "")
-        };
-        assert!(lines.contains(&needs), "{name}: {lines:#?}");
+        // Every gate starts at once (#1789): none waits for another.
+        assert!(
+            lines.contains(&"    needs: [base, prior]"),
+            "{name}: {lines:#?}"
+        );
         assert_eq!(
             condition(&lines),
             format!(
                 "!cancelled() && needs.base.result == 'success' \
                  && contains(needs.base.outputs.gates, '{name}') \
                  && contains(vars.CLIMON2_OWN_RUNNERS, '{name}') \
-                 && needs.prior.outputs.run == ''{ordered}"
+                 && needs.prior.outputs.run == ''"
             ),
             "{name}"
         );

@@ -54,7 +54,7 @@ pub(crate) fn restarted(
     }
     // The new relay raises the user's own limit, not this one's (#1256).
     let handed = handover
-        .and_then(|handover| handover.pass(&mut command))
+        .map(|handover| handover.pass(&mut command))
         .and_then(|()| descriptor_limit::restore());
     eprintln!("climon2: relay restarting into climon2 {into} for an upgrade");
     Err(exec(command, handed, &into))

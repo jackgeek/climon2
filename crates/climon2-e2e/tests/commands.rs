@@ -16,6 +16,7 @@ mod support;
 use climon2_test_term::{
     Terminal,
     dialog::{LINKS, boxed},
+    give_up,
 };
 use serde_json::{Value, json};
 use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, path::Path, process::Output};
@@ -597,7 +598,8 @@ fn status_files(hub: &Package) -> Vec<String> {
 /// killed outright gives no row, and its files stay, `list` deleting
 /// nothing. A relay its user disconnects is the store's one row, whatever
 /// runs. A suspended monitor shows `Not responding` once its file is
-/// more than 15 seconds old, and its state again once it runs. With every
+/// more than 15 seconds old, and its state again once it runs: its link
+/// lost, for the relay heard nothing from it for 15 seconds. With every
 /// monitor gone the store's row is left. A `links/links-status.json` and a
 /// `links/monitor.lock` left by an earlier build are ignored.
 #[test]
@@ -737,7 +739,12 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     assert_eq!(marked["why"], "disconnected", "{marked}");
     assert_eq!(marked["monitors"], json!([]), "{marked}");
     silent(&c2(&hub, &["m", "r", &host_name()]));
-    monitors_until(&hub, |monitors| monitors.len() == 1);
+    // The reconnect ends the hour's wait: the patient monitor links.
+    let relinked = monitors_until(&hub, |monitors| monitors.len() == 1 && linked(&monitors[0]));
+    let instance = relinked["monitors"][0]["instance"].as_str().unwrap();
+    // What the relay logs when this monitor's link ends (relay/src/logs.rs).
+    let relay_ended = format!("monitor=\"{}\" why=", &instance[..8]);
+    let relay_before = times(&relay.package, "relay", &relay_ended);
 
     signal(patient_pid, nix::sys::signal::Signal::SIGSTOP);
     let silent = monitors_until(&hub, |monitors| {
@@ -749,9 +756,18 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
         i64::from(patient_pid),
         "{silent}"
     );
+    // The stopped monitor sends nothing, so the relay ends its link once
+    // it has heard nothing for 15 seconds. The monitor is left only once it
+    // shows that link lost, which it says after it has ended the session
+    // streams the link carried: a link whose end it heard only during its
+    // shutdown would leave a session's Leave unconfirmed, and the exit
+    // would fail (#1736).
+    give_up::wait_for("the relay to end the silent link", || {
+        (times(&relay.package, "relay", &relay_ended) > relay_before).then_some(())
+    });
     signal(patient_pid, nix::sys::signal::Signal::SIGCONT);
     monitors_until(&hub, |monitors| {
-        monitors.len() == 1 && monitors[0]["state"] != "Not responding"
+        monitors.len() == 1 && monitors[0]["state"] == "Link lost"
     });
 
     leave(patient);

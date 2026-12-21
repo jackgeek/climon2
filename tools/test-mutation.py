@@ -53,6 +53,15 @@ timing: it writes the suite's timeouts to the file `CLIMON2_MUTATION_STAGE_TIMEO
 names, so the suite is not run once more only to be timed. It times no earlier stage, so
 it serves where the suite is named.
 
+That run, the mutator's baseline, has unchanged code, so a test program that takes longer
+than it did when it was measured is slow, not wrong: the load of a shared machine stretched
+it, and it is its own twin (#1750). So its test programs never get their measured timeouts.
+Where `CLIMON2_TEST_JOBS` has `parallel-tests.py` run them, it is held to none of the
+timeouts below either, whatever the stage timeouts file says: no stage timeout and no
+deadline for the whole run. Only a hung program is ended, at the limit `parallel-tests.py`
+gives a program with no timeout of its own. Without it, nothing else would end a hung run,
+so the stage timeouts still apply.
+
 When `CLIMON2_MUTATION_STAGE_TIMEOUTS` names that file, each stage of a mutant is built
 first and its tests then run under a timeout: an earlier stage's own, and for the run as
 a whole the suite's, so that a mutant's run ends before the mutator's timeout for the
@@ -94,6 +103,13 @@ directory, with its descendants. That finds a daemon that left its session, whic
 process group does not, and whose parent has exited (#401). On Linux this process also
 adopts orphans, so descent alone finds them. It reaps them while the tests run, as an
 orphan a test kills stays a zombie until reaped, and a test may wait for it to be gone.
+
+The run's deadline and its stages' timeouts are read on the system's monotonic clock,
+unless `CLIMON2_MUTATION_CLOCK` names a hook clock file, which a test writes as
+`climon2_platform::hook_clock`'s still form: `=` and a number of milliseconds. The clock
+then stands at that time, from 0 until the file first says one, and moves only when the
+test writes another, so a timeout ends a stage only when the test says it has passed
+(#1722).
 """
 
 from collections import defaultdict
@@ -137,6 +153,8 @@ SWEEP_PAUSE = 0.05
 REAP_PAUSE = 0.02
 PR_SET_CHILD_SUBREAPER = 36
 WINDOWS_STILL_ACTIVE = 259
+# The variable that names a test's hook clock file.
+CLOCK = "CLIMON2_MUTATION_CLOCK"
 
 
 class Build(NamedTuple):
@@ -402,16 +420,41 @@ def programs_timed():
     return "CLIMON2_TEST_JOBS" in os.environ and programs is not None and programs.is_file()
 
 
+class HookClock:
+    """The time, in seconds, the hook clock file `path` last said: 0 until it says one. A
+    file that is missing, being replaced or holds no `=` and number keeps the last time."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.seconds = 0.0
+
+    def __call__(self):
+        with suppress(OSError, ValueError):
+            text = self.path.read_text(encoding="utf-8").strip()
+            if text.startswith("="):
+                self.seconds = int(text[1:]) / 1000
+        return self.seconds
+
+
+def timeout_clock():
+    """The clock that times the run's deadline and its stages' timeouts."""
+    path = os.environ.get(CLOCK)
+    return time.monotonic if path is None else HookClock(path)
+
+
+now = timeout_clock()
+
+
 def limit(own, deadline):
     """The sooner of a stage's own timeout and the run's deadline, in seconds from now."""
     limits = [] if own is None else [own]
     if deadline is not None:
-        limits.append(max(0.0, deadline - time.monotonic()))
+        limits.append(max(0.0, deadline - now()))
     return min(limits, default=None)
 
 
 def run():
-    started = time.monotonic()
+    started = now()
     # The rustup proxy pins rustc for nested builds too; tests may substitute Cargo.
     cargo = os.environ.get("CLIMON2_MUTATION_CARGO", "cargo")
     workspace = Path.cwd()
@@ -419,7 +462,10 @@ def run():
     factor = os.environ.get("CLIMON2_MUTATION_MEASURE")
     if source is None and factor is not None:
         return unmutated(cargo, float(factor))
-    timeouts = stage_timeouts()
+    # The unmutated suite, the mutator's baseline, is slow at worst, never wrong: where
+    # `parallel-tests.py` ends a hung program, nothing else need bound it.
+    baseline = source is None and "CLIMON2_TEST_JOBS" in os.environ
+    timeouts = {} if baseline else stage_timeouts()
     budget = timeouts.get(SUITE)
     deadline = None if budget is None else started + budget
     if programs_timed():
@@ -487,17 +533,18 @@ def contain(command, timeout, build=IN_PLACE):
     """Runs `command` in `build` with its output in a file and a temporary directory of its
     own, and returns its status, or TIMED_OUT once it outlives `timeout` seconds. Either
     way, every process it started is gone before this returns, so none holds the mutator's
-    pipe."""
+    pipe. Its test programs get their measured timeouts only where `build` has an
+    unchanged twin, a mutant's: a program of the unchanged build is its own twin."""
     scratch = short_directory(Path(tempfile.gettempdir()))
     environment = dict(
         os.environ, TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch),
         CLIMON2_TEST_TMP=str(scratch),
     )
     programs = program_timeouts(os.environ.get("CLIMON2_MUTATION_STAGE_TIMEOUTS"))
-    if programs is not None and programs.is_file():
+    if build.unchanged and programs is not None and programs.is_file():
         environment["CLIMON2_TEST_PROGRAM_TIMEOUTS"] = str(programs.resolve())
         factor = os.environ.get("CLIMON2_MUTATION_TIMEOUT_FACTOR")
-        if build.unchanged and factor is not None:
+        if factor is not None:
             twin = {"factor": float(factor), "builds": build.unchanged}
             environment["CLIMON2_TEST_TWIN"] = json.dumps(twin)
     if "CLIMON2_TEST_JOBS" in environment:
@@ -547,12 +594,12 @@ def wait(process, timeout):
     """`process`'s status, or TIMED_OUT once it outlives `timeout` seconds. Meanwhile
     reaps the orphans this process adopted, so none that dies stays a zombie: a test that
     kills its orphan waits until it is gone."""
-    deadline = None if timeout is None else time.monotonic() + timeout
+    deadline = None if timeout is None else now() + timeout
     while True:
         code = process.poll()
         if code is not None:
             return code
-        if deadline is not None and time.monotonic() >= deadline:
+        if deadline is not None and now() >= deadline:
             return TIMED_OUT
         reap_adopted(process.pid)
         time.sleep(REAP_PAUSE)

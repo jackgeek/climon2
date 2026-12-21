@@ -3,7 +3,7 @@
 Shared macOS, Linux and Windows seams (ADR 0003). `home`, `private`,
 `logging`, `runtime`, `connection`, `waiting`, `process` (identity and `exit`),
 `presentation`, `peer`, `daemon`, `pty`, `terminal`, `library`, `notifier`
-and `native_path` build on Windows, and `handoff` and `command` exist only
+`native_path` and `handoff` build on Windows, and `command` exists only
 there (see [Windows](#windows)). Neutral contracts remain in `climon2-core`. No runtime
 dispatch or shell-specific logic.
 
@@ -72,12 +72,32 @@ dispatch or shell-specific logic.
   not a reparse point of any tag and whose owner and DACL read back exactly as
   the private descriptor; otherwise it fails with the "unsafe runtime
   directory" error and changes nothing.
-- `runtime::PATH_MAX` is the longest path the system accepts, in bytes with
-  its NUL.
-- `runtime::bind(&Path)` binds under umask 077. Bind before starting worker
-  threads: umask is process-wide; the lock serializes only this helper's calls.
-- `runtime::{SocketListener,SocketStream}` name the Unix transport types
-  without exposing libc types in callers' signatures.
+- `runtime::bind(&Path)` binds under umask 077 on Linux and macOS and puts
+  the process's umask back. Bind before starting worker threads: umask is
+  process-wide; the lock serializes only this helper's calls.
+- `runtime::{SocketListener, SocketStream}` are neutral wrapper structs
+  (#1585) over each platform's socket: std's `UnixListener` and `UnixStream`
+  on Linux and macOS, `socket2::Socket` on Windows. They offer what std's
+  types do that callers use: `connect`, `accept` (with an opaque
+  `SocketAddress`), `incoming`, `set_nonblocking`, `set_read_timeout`,
+  `shutdown`, and `Read` and `Write` on the stream and on a shared reference
+  to it. The platform files give them `AsFd` and `AsRawFd`
+  (`src/runtime.unix.rs`) or `AsSocket` (`src/runtime.windows.rs`), so
+  only platform files see a descriptor or a socket handle; on Linux and
+  macOS a std `UnixStream` (such as one of `UnixStream::pair`'s) converts
+  `From` it.
+- `runtime::SocketFreshness` keeps a live socket and its directory from
+  looking abandoned to a cleaner of `/tmp`: on Linux
+  (`src/runtime.linux.rs`) a refresh an hour or more after the last sets
+  both timestamps to now; macOS (`src/runtime.macos.rs`) and Windows leave
+  them alone. Its times are any one clock's readings the caller chooses:
+  the daemon passes `Instant`, tests a `Duration` of their own.
+- `runtime::temp_root()` (with `test-hooks`) is where tests put what needs
+  a short path: the test run's own folder `CLIMON2_TEST_TMP` names, else
+  `/tmp`, or on Windows the system's temporary folder. A Linux or macOS test
+  build puts climon2's own runtime directories there too. The neutral
+  `src/runtime.rs` holds the directory choice and the socket-path budget;
+  `src/runtime.unix.rs` the Unix root, bind and stale-socket check.
 - `connection::nobody_listening(&io::Error)` is true when a connect found the
   socket missing (ENOENT) or refusing (ECONNREFUSED), read as std's
   `NotFound` and `ConnectionRefused` kinds; on Windows a missing path and a
@@ -87,13 +107,19 @@ dispatch or shell-specific logic.
   never raises `SIGPIPE` in the client library's embedder: Linux sends with
   `MSG_NOSIGNAL`, and macOS needs `connection::quiet(&SocketStream)` once per
   socket to set `SO_NOSIGPIPE` (a no-op on Linux and Windows, which has no
-  `SIGPIPE`). Native files `src/connection/{linux,macos,windows}.rs` (#312,
+  `SIGPIPE`). Platform files `src/connection.{linux,macos,windows}.rs` (#312,
   #318).
 - `peer::accept(&SocketListener)` returns only authenticated streams.
-  `peer::{uid,authenticate}` support already accepted streams; authentication
-  must happen before hello and callers must drop rejected streams.
-- Linux authenticates with `SO_PEERCRED`; macOS uses `getpeereid`. Both require
-  the effective user's UID.
+  `peer::authenticate` checks a stream already accepted or connected;
+  authentication must happen before hello and callers must drop rejected
+  streams. These two are the seam's whole interface, declared once in
+  `src/peer.rs`.
+- Linux authenticates with `SO_PEERCRED` (`src/peer.linux.rs`); macOS uses
+  `getpeereid` (`src/peer.macos.rs`). Both require the effective user's UID,
+  in shared code (`src/peer.unix.rs`) whose inline tests hold the refusal of
+  any other user. `tests/seam_peer.rs` is the contract suite every platform
+  runs: this user's own connection is accepted and authenticated from either
+  end.
 
 ## Monitor links
 
@@ -111,11 +137,23 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `LinkStream::read(&mut [u8], deadline)` reads what has arrived, `Ok(0)` at
   the end of the stream; `write_all` sends. Every expired deadline is
   `TimedOut`, and `dial` and `read` refuse a zero deadline as `InvalidInput`.
-  On Windows (`src/link_socket/windows.rs`, ADR 0013) a listener sets
-  `SO_EXCLUSIVEADDRUSE` before it binds and is watched through `WSAPoll`.
+  Every deadline is waited out whole, as a Windows timeout can fire about
+  8 ms early; no read or write blocks with a timeout, as one that times out
+  leaves a Windows socket in no known state. `src/link_socket.rs` holds
+  these rules and the contract. Its own tests drive the countdown of a
+  deadline and the linger of a closed stream on a clock they move; the
+  contract suite checks that no wait gives up sooner than its deadline.
+  On Unix (`src/link_socket.unix.rs`) unsent bytes are limited with
+  `TCP_NOTSENT_LOWAT`, whose number, and how a handed socket is read as
+  listening, are Linux's and macOS's own (`src/link_socket.linux.rs`,
+  `src/link_socket.macos.rs`); `tests/link_socket_unix.rs` bounds what a
+  limited stream takes. On Windows (`src/link_socket.windows.rs`, ADR 0013)
+  a listener sets `SO_EXCLUSIVEADDRUSE` before it binds and is watched
+  through `WSAPoll`, and unsent bytes are not limited.
   `tests/link_socket_windows.rs` checks WLNK-03 on loopback: no other socket
   of the account binds the listener's address, with any option, and a port
-  another socket holds is a start failure. The suite's connect deadline uses
+  another socket holds is a start failure; and that a limited stream's
+  short writes alone keep what it takes short. The suite's connect deadline uses
   a listener that never answers, made each platform's way
   (`tests/support/silent_listener.rs`): a full queue on Unix, conditional
   accept on Windows, where a full queue refuses at once.
@@ -133,10 +171,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `io::Error` (#787). A name is one
   plain file name. The rules are shared; each platform's body says how a key
   file is opened, what makes it reachable by others and how it is replaced.
-  On Unix (`src/key_storage/unix.rs`) a key file is opened with
+  On Unix (`src/key_storage.unix.rs`) a key file is opened with
   `O_NOFOLLOW`, must be `0600` and owned by the user, is replaced by `rename`
   and made durable by flushing the folder. On Windows
-  (`src/key_storage/windows.rs`, ADR 0013) it is opened as itself with
+  (`src/key_storage.windows.rs`, ADR 0013) it is opened as itself with
   `FILE_FLAG_OPEN_REPARSE_POINT`, must be a plain file, not a reparse point,
   holding exactly the private descriptor, and is replaced by a
   POSIX-semantics rename (`FileRenameInfoEx`) on the handle that created and
@@ -147,7 +185,7 @@ link code uses none of them: its callers do, and pass time and randomness in.
   the file, and the temporary file is removed. A read a holder refuses is
   retried for the same second, for every caller. A holder's refusal is the
   same three codes for both: 5, 32 and 33.
-  Unix never retries. The retry's rules are in `src/key_storage/retry.rs`,
+  Unix never retries. The retry's rules are in `src/key_storage.retry.rs`,
   apart from the Windows calls, so its tests prove the one-second bound on
   every platform on a clock they move. In a test build on Windows,
   `key_storage::hook` stands a thread's retry clock still, so the tests of a
@@ -170,7 +208,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
   platform with the same expectations; `tests/support/key_files.rs` says
   what owner-only is on each (a mode on Unix, the private descriptor on
-  Windows) and makes each kind of damage. `tests/key_storage_windows.rs` adds
+  Windows) and makes each kind of damage. The inline tests of
+  `src/key_storage.unix.rs` hold what only Unix has: the owner check
+  against another user, the single look and the folder flush.
+  `tests/key_storage_windows.rs` adds
   WLNK-01 and WLNK-02, and `tests/cross_account_windows.rs` checks that a
   second account is denied `links/` and every key file in it, and a hub
   monitor's `links/status/` folder, status file and held lock (SEC-07-W).
@@ -216,17 +257,40 @@ link code uses none of them: its callers do, and pass time and randomness in.
   write, which the holder's writing open bars.
 - `handover::Handover` is a relay's listener and its home's lock on their
   way to the relay that replaces it for an upgrade (#509).
-  `Handover::pass(&mut Command)` gives both up, open across exec, and names
-  their descriptors in the command's environment as `CLIMON2_RELAY_HANDOVER`
-  (`<listener>,<lock>`). `Handover::take(value, lock path)` takes them in
+  `Handover::pass(&mut Command)` gives both up to the program the command
+  runs and names their descriptors in the command's environment as
+  `CLIMON2_RELAY_HANDOVER` (`<listener>,<lock>`). Only that program gets
+  them (#1742): each closes on exec in this process, and the command opens
+  them across exec as its last step before it becomes the program, so no
+  other program this process starts holds either. `Handover::take(value, lock path)` takes them in
   the next program once the first is a listening TCP socket and the second
   holds the lock on that file, and makes both close on exec again; any other
   value is an error that leaves every descriptor it named open and
   untouched. The port never closes and the home stays locked throughout.
-  Unix only; Windows hands the same two over in #551.
+  That is Unix; Windows hands the same over without inheritance (#551,
+  #1763). `Handover::pass(&mut Command)` names this process (ID and start
+  time) and its handles in `CLIMON2_RELAY_HANDOVER`
+  (`<pid>:<start>:<listener>,<lock>`) and makes none inheritable;
+  `Handover::replace(Command)` does that, starts the program through a
+  handle list of the standard handles alone, and waits for it.
+  `Handover::take` opens the named process, checks its start time, copies
+  each handle from it, checks each copy as on Unix, and closes the named
+  process's handles. So no process ever inherits the lock or a listener.
 
 ## Processes and startup
 
+- The `process` seam is `src/process.rs`, which declares every item once,
+  over `process.linux.rs` (procfs), `process.macos.rs` (libproc),
+  `process.unix.rs` (what the two share) and `process.windows.rs`. Its
+  neutral items are `linux_identity`, `is_same_daemon`, `is_same_process`,
+  `start_time`, `descriptor_limit`, `out_of_descriptors`, `exit` and
+  `exit_immediately`. `process::unix` is the one exception module (ADR
+  0003): Unix code with no counterpart on Windows, which only Unix platform
+  files, the test terminal and tests reach. It goes private, bar
+  `before_fork` and `Terminal`, when the session daemon's PTY mechanism and
+  the CLI's `stop_daemon` move into this crate.
+- `process::linux_identity(pid)` is a process's boot ID and start ticks on
+  Linux, and `None` on macOS and Windows, which have no such identity.
 - `process::start_time(pid) -> io::Result<Option<u64>>` uses `proc_pidinfo` on
   macOS and procfs boot time/start ticks on Linux; timestamps are Unix-epoch
   microseconds. Permission/inspection errors are **not** death.
@@ -238,8 +302,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Missing stable identity makes Linux cleanup fail safely, retaining metadata.
   A kernel boot ID that is not a canonical GUID is an error (#178), as any other
   unreadable identity: a session does not start, and no process counts as gone.
-- `origin::current() -> io::Result<SessionOrigin>`, in its own module with a
-  native file per OS (`src/origin/{linux,macos,windows}.rs`), is where this
+- `origin::current() -> io::Result<SessionOrigin>`, declared once in
+  `src/origin.rs` with a platform file per OS (`src/origin.linux.rs`,
+  `src/origin.macos.rs`, `src/origin.windows.rs`), is where this
   process runs (#133): on Linux the PID namespace as the inode of
   `/proc/self/ns/pid` and the machine ID from `/etc/machine-id`, absent when
   it is not 32 hex digits (`uninitialized`, for one) or when it does not survive a reboot: the last mount holding it
@@ -247,8 +312,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   systemd's transient `/run/machine-id` or a live system's root;
   on macOS the hardware UUID from `gethostuuid`, as 32 lowercase hex digits;
   on Windows `MachineGuid`. It is read once per process; a failed read is not
-  kept. `origin::{Sources, current_at}` (Linux) read the same from injected
-  paths. A daemon records it as `daemon_origin` for diagnostics (ADR 0005).
+  kept. The Linux file's private `Sources` and `current_at` read the same
+  from injected paths, for its unit tests. A daemon records it as `daemon_origin` for diagnostics (ADR 0005).
 - `owner::check(home) -> Result<(), Refusal>` is the home owner check of ADR
   0014, which every command that uses a home and the daemon make first: a
   home without an `owner` record is claimed for this host (an owner-only file
@@ -269,10 +334,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
 - `private::open_plain_file` opens a file to read only when it is a plain
   file: never through a symlink (`O_NOFOLLOW`) or reparse point, and not a
   directory or FIFO.
-- `process::{wait,try_wait}` own reaping by PID and return core `ExitStatus`
+- `process::unix::{wait,try_wait}` own reaping by PID and return core `ExitStatus`
   without portable-pty's lossy signal mapping. Do not also wait through
   portable-pty or `std::process::Child`.
-- `process::signal_group(group, Signal)` supports Hangup, Interrupt, Terminate,
+- `process::unix::signal_group(group, Signal)` supports Hangup, Interrupt, Terminate,
   Kill, rejects 0, 1 (launchd) and out-of-range IDs, so `kill(0)`/`kill(-1)`
   are unreachable, and tolerates a nonexistent group. A unit test checks the
   refusal without sending a signal: under a mutant it would reach `kill(-1)`.
@@ -288,9 +353,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Windows, a child of the daemon must be attached to this process's console.
   A check that fails is logged and counts as outside. On Linux, so does a
   process in another PID namespace, which cannot see the daemon.
-- `process::Terminal::from_path(path)` identifies a terminal (a PTY slave) by
+- `process::unix::Terminal::from_path(path)` identifies a terminal (a PTY slave) by
   its character device number; anything else is refused.
-- `process::TerminalSession::new(leader, terminal)` is the session a command
+- `process::unix::TerminalSession::new(leader, terminal)` is the session a command
   leads on its PTY. Candidates for a session kill come **only** from kernel
   lists: `proc_listpids` on macOS, or procfs filtered by terminal and recorded
   job group on Linux; every candidate must also satisfy
@@ -308,19 +373,19 @@ link code uses none of them: its callers do, and pass time and randomness in.
   none remain; it works after the leader was reaped. Processes that started
   their own session (setsid/daemonize) left the terminal and are never
   candidates. Callers reap only their own children.
-- `process::hangup(&mut session, close_master)` observes job groups, closes
+- `process::unix::hangup(&mut session, close_master)` observes job groups, closes
   every PTY-master handle through the caller's closure, waits the real five
   seconds, reaps an exited leader, kills the session, then returns exact status.
-- `process::validate_cwd(&Path)` must run immediately before portable-pty spawn,
+- `process::unix::validate_cwd(&Path)` must run immediately before portable-pty spawn,
   which otherwise silently falls back to HOME. As with ordinary `chdir`, a
   concurrent directory removal can still race validation.
-- `process::before_fork()` must run on the forking thread immediately before
+- `process::unix::before_fork()` must run on the forking thread immediately before
   every fork (pre_exec spawns, portable-pty spawn). macOS runs libnotify's fork
   handler in the child, which traps (SIGILL) or hangs if another thread was
   initialising libnotify at the fork; this call waits that initialisation out.
   Linux needs no libnotify preparation. `daemon::spawn` calls it itself.
-- `process::descriptor_limit() -> u64` is the soft `RLIMIT_NOFILE`, read
-  afresh; one that cannot be read is 0. `process::out_of_descriptors(&io::Error)`
+- `process::descriptor_limit() -> u64` is, on Unix, the soft `RLIMIT_NOFILE`,
+  read afresh; one that cannot be read is 0. `process::out_of_descriptors(&io::Error)`
   is true for EMFILE and ENFILE. `process::exit_immediately(code) -> !` ends
   the process with `_exit`, running no exit handlers and flushing nothing
   (#312).
@@ -336,12 +401,26 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `restore` do nothing (#1256). The shared Unix work is in
   `descriptor_limit.unix.rs`; `descriptor_limit.linux.rs` and
   `descriptor_limit.macos.rs` give it each kernel's bound.
+- `handoff::replace(Command) -> io::Error` hands this process's place to a
+  program, after `descriptor_limit::restore()`. On Unix (`handoff.unix.rs`)
+  the program replaces the process, under the same process ID; on Windows
+  (`handoff.windows.rs`) the process starts it, waits and exits with its
+  status. On success the caller never runs again; it returns only why the
+  limit could not be put back, and then the program was not started, or why
+  the program could not start. `handoff::wait_through_console_events()` does
+  nothing on Unix (see [Windows](#windows)).
 - `daemon::spawn(Command, configure)` calls `configure(&mut Command, fd: u32)`
-  so the caller can append its readiness descriptor argument. It uses exec via
-  `Command::pre_exec(setsid)`, inherited pipe, null stdin/stdout, and the caller's
-  stderr configuration. No PTY-command environment is changed.
-- `PendingDaemon::{id,wait_ready}` exposes the PID and enforces an absolute real
-  five-second deadline. With `test-hooks` only, `CLIMON2_DAEMON_STARTUP_MS`
+  so the caller can append its readiness descriptor argument. On Unix
+  (`daemon.unix.rs`) it uses exec via `Command::pre_exec(setsid)`, inherited
+  pipe, null stdin/stdout, and the caller's stderr configuration, and in the
+  child closes every other descriptor past stdio on exec: `daemon.linux.rs`
+  with one `close_range`, `daemon.macos.rs` one descriptor at a time. No
+  PTY-command environment is changed.
+- `PendingDaemon::{id,wait_ready}` exposes the PID and enforces an absolute
+  five-second deadline, from just before the daemon is created, on the
+  monotonic clock. With `test-hooks` only, `daemon::spawn_paced` reads the
+  deadline on a `daemon::Pace` the test gives, which also does the waiting, so
+  a test of the deadline moves its own clock. With `test-hooks` only, `CLIMON2_DAEMON_STARTUP_MS`
   in the environment the `Command` gives the daemon replaces the five seconds
   (`daemon::STARTUP_MS`, #1226); `daemon::ATTACH_MS` beside it names the session
   daemon's hook for its first client's five seconds (#1247).
@@ -353,9 +432,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
   reaps the daemon, then removes the supplied paths in order. Dropping a pending
   startup also kills/reaps it; callers that want file cleanup must call
   `wait_ready`. Successful startup leaves the daemon running.
-- Daemons exclusively adopt the inherited fd through
-  `unsafe ReadinessWriter::from_inherited(fd)`, which marks it close-on-exec
-  before PTY spawn. `send(&Readiness)` uses a bounded internal binary protocol:
+- `daemon::stop(pid)` ends a ready daemon this process started whose session
+  must not outlive it, and waits until it has ended: on Unix `SIGTERM` to its
+  group, six seconds on the monotonic clock, then `SIGKILL` and a reap; on
+  Windows at once. A daemon already gone is left alone. The CLI calls it when
+  an `exec` cannot start its client.
+- Daemons exclusively adopt the inherited pipe through
+  `unsafe ReadinessWriter::from_inherited(number)`: on Unix the number is a
+  descriptor, at least 3, which it marks close-on-exec before PTY spawn; on
+  Windows a handle value, whose inheritance it clears. `send(&Readiness)` uses a bounded internal binary protocol:
   Ready byte, or Failed byte + big-endian code/UTF-8 length + message (4096-byte
   maximum, codes 125/126/127). Failure messages must contain no command content.
 
@@ -373,7 +458,7 @@ link code uses none of them: its callers do, and pass time and randomness in.
   only once its process has ended; a session's folder only once the session
   has no metadata, every file in it is that old and no process named in one
   still runs. Age alone cannot tell, because a sleeping machine or a quiet
-  process writes nothing (`src/logging/writer.rs`):
+  process writes nothing (`src/logging.writer.rs`):
   - a pid that another process has now, by its start, does not keep a log;
   - a log whose process cannot be looked up, or that cannot be read, is kept;
   - so is one from another PID namespace until the machine restarts;
@@ -381,6 +466,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
     its age.
 
   It never waits, and a failure is only logged.
+- `LogFile::capture_stderr` sends the process's standard error, panic
+  messages included, into the log until the `StderrCapture` it returns is
+  dropped. On every platform standard error becomes the write end of a pipe
+  whose reader thread copies into the log, and dropping the capture puts
+  back the standard error the process had and waits for the thread to copy
+  the rest. On Unix (`src/logging.unix.rs`) descriptor 2 is the pipe, and a
+  failure to end the capture is written to the restored standard error. On
+  Windows (`src/logging.windows.rs`) the standard error handle is the pipe,
+  and such a failure is dropped: the daemon there has no standard handles.
 
 ## Terminal
 
@@ -390,6 +484,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Drop and a chained panic hook restore termios only. One raw-mode
   owner is permitted in a process. No screen reset sequences are emitted.
 - `Signals::client()` defers HUP/INT/TERM and coalesces WINCH.
+  `terminal::STOPPING_SIGNALS` names the signals a client's
+  `termination_signal()` can report: HUP, INT and TERM on Unix; 1 (close,
+  logoff, shutdown) and 2 (Ctrl+C) on Windows.
 - `terminal::Prompt::new(input, output)` is the terminal while `exec` waits
   for an answer to its nested-start prompt (#139): raw, input typed before it
   discarded (`tcflush(TCIFLUSH)`, `FlushConsoleInputBuffer`), `show` writing
@@ -419,22 +516,28 @@ link code uses none of them: its callers do, and pass time and randomness in.
   which must reread the size and suppress unchanged resizes.
   `Signals::daemon()` ignores HUP/INT/PIPE and defers TERM. Registrations are
   unregistered on drop; no terminal operations run in signal handlers.
-- `Nonblocking::new(input, output)` makes both borrowed terminal handles
-  nonblocking for the client bridge. It saves both flags before changing
-  either, because stdin and stdout may share one open-file description, and
-  restores them on drop through owned duplicates.
+- On Unix, `Bridged` holds a private `Nonblocking` (`src/terminal.unix.rs`)
+  that makes both terminal handles nonblocking. It saves both flags before
+  changing either, because stdin and stdout may share one open-file
+  description, and restores them on drop through owned duplicates. Then the
+  platform lets each go: on macOS one left non-blocking waits for its unread
+  output to drain (`src/terminal.macos.rs`, #1120); Linux keeps that output
+  for its reader, so `src/terminal.linux.rs` waits for nothing.
 - `terminal::hung_up(&io::Error)` is true for a read that failed because the
   terminal was lost (EIO). Callers treat it like end of file.
 - `terminal::Bridged::new(input)` is the terminal a client bridges (#321):
-  stdin and an owned duplicate of stdout under `Nonblocking`, read and written
+  stdin and an owned duplicate of stdout made nonblocking, read and written
   through `Read` and `Write`, with `watch_input()` and `watch_output()` as
   their wait slots and `size()`. A read that fails with `hung_up` reads 0
   bytes, the hang-up.
 - `pty::allocation()` serializes PTY pair allocation per user (Darwin's
-  EREDRIVEOPEN). `pty::set_nonblocking(BorrowedFd)` makes a PTY master
-  nonblocking and keeps its other status flags; `pty::output_ended(&io::Error)`
-  is true for a master read that failed because the command's side is gone
-  (EIO), the end of its output (#311).
+  EREDRIVEOPEN), in `src/pty.unix.rs`: Linux takes the lock too, as tests
+  hold it to keep a daemon from starting its command.
+  `pty::set_nonblocking(BorrowedFd)` makes a PTY master nonblocking and keeps
+  its other status flags. `pty::output_ended(&io::Error)`, declared in the
+  neutral `src/pty.rs`, is true for a read that failed because the command's
+  side is gone (EIO on Unix, a broken pipe on Windows), the end of its output
+  (#311).
 
 ## Waiting for readiness
 
@@ -454,27 +557,35 @@ link code uses none of them: its callers do, and pass time and randomness in.
 
 ## Client libraries
 
-- `notifier::Notifier` is the client library's pollable descriptor, raised and
-  cleared by `raise`, `clear` and `set(bool)`: its notification descriptor
-  (`new`) and each instance's waker (`waker`, never blocking either way).
-  Linux uses one nonblocking `eventfd`, macOS a close-on-exec pipe
-  (`DESCRIPTORS` counts 1 and 2). `descriptor()` is the raw descriptor the C
-  ABI hands out; `as_fd()` is the one a wait watches. Native files
-  `src/notifier/{linux,macos}.rs` (#312). `notifier::Waker` is the waker's
-  type (one more `Notifier` on Unix) and `Waker::watch()` its slot in a wait;
-  `notifier::wait_raised(i32, Duration)` waits on a notification descriptor
-  the library handed out.
+- `notifier::Notifier` is the client library's notification descriptor
+  (`new`), raised and cleared by `set(bool)`, and `notifier::Waker` each
+  instance's waker (`Notifier::waker`), raised and cleared by `raise` and
+  `clear`; neither ever blocks. Both are neutral wrapper structs declared once
+  in `src/notifier.rs`, and `watch()` is each one's slot in a wait. Linux
+  uses one nonblocking, close-on-exec `eventfd` (`notifier.linux.rs`), macOS
+  a nonblocking, close-on-exec pipe (`notifier.macos.rs`); on Unix a waker is
+  one more notifier (`notifier.unix.rs`). `DESCRIPTORS` counts 1 on Linux and
+  2 on macOS. `descriptor()` is the number the C ABI hands out;
+  `notifier::watch_raised(i32)` and `notifier::wait_raised(i32, Duration)`
+  watch and wait on a notification descriptor the library handed out (#312).
 - `native_path::NativePath::new(&Path).native()` is a path as it crosses the
   native interface (`cm1_path`), and `native_path::parse(encoding, bytes)`
-  reads one back: native Unix bytes as `CM1_NATIVE_UNIX`, refusing NUL,
+  reads one back; `encode` and `decode` are the two halves without the
+  encoding. `native_path::ENCODING` is the platform's one encoding: native
+  Unix bytes as `CM1_NATIVE_UNIX` (`src/native_path.unix.rs`), refusing NUL,
   relative paths and `PATH_MAX` bytes or more; on Windows UTF-16LE code units
-  as `CM1_NATIVE_WINDOWS` (`src/native_path/windows.rs`, #318). Each refuses
+  as `CM1_NATIVE_WINDOWS` (`src/native_path.windows.rs`, #318). Each refuses
   the other encoding, and `native_path::RULE` words the refusal.
+  `tests/seam_native_path.rs` is the contract every platform runs;
+  `tests/native_path_unix.rs` and `tests/native_path_windows.rs` state each
+  platform's encoding, rule and limits.
 - `library::Loader::new(ExecutableHome)` loads the client libraries of one
   climon2 executable home. `climon2_core::layout::ExecutableHome` is absolute
   and canonical by construction and owns each library's path,
   `<home>/<version>/<library file>`. `load(&VersionName)` opens that path with
-  `dlopen(RTLD_NOW | RTLD_LOCAL)`, never `current`, another version or a
+  `dlopen(RTLD_NOW | RTLD_LOCAL)` on Linux and macOS (`src/library.unix.rs`;
+  what the two differ in is in `src/library.linux.rs` and
+  `src/library.macos.rs`), never `current`, another version or a
   search path, and never closes a handle, including one it then refuses. The
   first successful load of a version is shared: later loads return the same
   `&'static Library`; two first loads racing on different threads may both
@@ -496,7 +607,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   than the requested file, found through `DYLD_LIBRARY_PATH`, is a
   `SubstitutedImage`, checked before anything else: `dladdr` names the image
   of the bootstrap, and without one the requested file must be among dyld's
-  images. No `climon2_client_get_interface` is a `MissingSymbol`; a refused
+  images. On Linux that cannot happen: an absolute path is never redirected,
+  so the requested file is the one loaded. No `climon2_client_get_interface` is a `MissingSymbol`; a refused
   revision 1 is an `UnsupportedRevision`; a contained bootstrap failure
   (`CM1_INTERNAL_ERROR`) that cleared the output, which the loader sets to a
   value no bootstrap returns, is a recoverable `BootstrapFailure`, and one
@@ -525,16 +637,16 @@ link code uses none of them: its callers do, and pass time and randomness in.
 Registered native files give the Windows bodies (#316; ADR 0003, "Windows
 I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness"):
 
-- `src/runtime/windows.rs`: `RuntimeDirectory::prepare` uses
+- `src/runtime.windows.rs`: `RuntimeDirectory::prepare` uses
   `%LOCALAPPDATA%\c2` as its root (created when missing and not checked;
   `LOCALAPPDATA` must be absolute) and names the directory `<hash8>`, with no
   uid. The directory is prepared by `private::private_directory`, so an
   unsafe one fails with the "unsafe runtime directory" error; the socket file
   inherits its one ACE. The socket-path budget is 107 bytes; over it,
   `socket_path` and `bind` fail, and `exec`'s own failure is 125.
-  `SocketStream` is `socket2::Socket`, and `bind` returns a `SocketListener`
-  whose `accept` returns the stream and its address, and whose
-  `set_nonblocking` is std's. `SocketFreshness` does nothing: nothing ages
+  `SocketStream` and `SocketListener` wrap a `socket2::Socket`; `connect`
+  makes an AF_UNIX stream socket and connects it to the path.
+  `SocketFreshness` does nothing: nothing ages
   `%LOCALAPPDATA%`. `validate_stale_socket` accepts a
   missing path and a reparse point tagged `IO_REPARSE_TAG_AF_UNIX` (std
   reports a socket as a regular file), and refuses anything else, links and
@@ -549,10 +661,10 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   `WaitForMultipleObjects` takes at most 64 events, so a wait on more watches
   the first 64, and any event already signalled, beyond them too, ends it at
   once (#327, the monitor's instances).
-- `src/origin/windows.rs`: `origin::current`, the machine's `MachineGuid`
+- `src/origin.windows.rs`: `origin::current`, the machine's `MachineGuid`
   from `HKLM\SOFTWARE\Microsoft\Cryptography` in the 64-bit view (#133),
   which the home owner record holds.
-- `src/process/windows.rs`: `start_time`, `is_same_process` and
+- `src/process.windows.rs`: `start_time`, `is_same_process` and
   `is_same_daemon`. A daemon is its PID plus its `GetProcessTimes` creation
   time in epoch microseconds. Only "no such process"
   (`ERROR_INVALID_PARAMETER`) or a process that has exited while its object
@@ -564,7 +676,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
   with the status's low eight bits. `exit_immediately` also ends it with
   `TerminateProcess` and all 32 bits (#327); on Unix it is `_exit`, which
   skips exit handlers.
-- `src/presentation/windows.rs`: `local_datetime` uses the system's offset
+- `src/presentation.windows.rs`: `local_datetime` uses the system's offset
   for the instant, as does `utc_offset`, which the relay's events pane
   stamps its lines by (#515); `columns` is the visible console window's
   width, or 80 when stdout is not a console.
@@ -572,7 +684,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
 For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecycle.md,
 "Starting the daemon" and "Starting the command"):
 
-- `src/daemon/windows.rs`: `spawn` starts the daemon with one
+- `src/daemon.windows.rs`: `spawn` starts the daemon with one
   `CreateProcessW`: detached, breaking away only when the caller is in a
   job, suspended until `IsProcessInJob` shows it left every job, with null
   standard handles, its own folder as working directory, exactly the
@@ -583,7 +695,7 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   read on a thread of its own until the same deadline.
   `ReadinessWriter::from_inherited` takes the handle value and clears its
   inheritance.
-- `src/pty/windows.rs`: `ConPty::load` loads `conpty.dll` by full path from
+- `src/pty.windows.rs`: `ConPty::load` loads `conpty.dll` by full path from
   a folder, its imports limited to that folder and System32, and refuses a
   folder without `OpenConsole.exe`. `open` creates the session job
   (`BREAKAWAY_OK` and `KILL_ON_JOB_CLOSE`) and the pseudoconsole;
@@ -601,35 +713,41 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   output thread drops what it reads and the output wait only sleeps: nothing
   reads the output during the grace, and a program writing as it ends on the
   close, as vim does, would otherwise block until the job ends it (#328).
-- `src/command/windows.rs` (#322; docs/for-humans/windows/lifecycle.md,
-  "Command resolution and arguments"), a module only Windows has:
-  `search(command, cwd, path, pathext)` finds the file a command names, in
-  each absolute `PATH` folder in order and in each the `PATHEXT` extensions
-  in order (`.COM;.EXE;.BAT;.CMD` when unset or empty), never the current
-  directory or a relative entry; a name with an extension is tried as typed
-  first; a command holding `\`, `/` or `:` is found from `cwd` instead.
-  `launch(command, arguments, cwd)` searches with this process's `PATH` and
-  `PATHEXT` and returns the `Launch` `CreateProcessW` gets: the resolved path
-  as the application and the command as typed, then the arguments, quoted by
-  the C runtime's rules; or, for a `.bat` or `.cmd`, the system folder's
-  `cmd.exe` given `/e:ON /v:OFF /d /c ""<script>" <arguments>"` with Rust std
-  1.96.0's batch escaping. It refuses with `Refusal::NotFound`, or
+- `src/command.rs` (#322; docs/for-humans/windows/lifecycle.md,
+  "Command resolution and arguments") declares the seam on every platform:
+  `launch(command, arguments, cwd)` returns the `Launch` the system's start
+  call is given, or a `Refusal`; `representable(command, arguments, cwd)` is
+  false only for `Refusal::Unrepresentable`, the check `c2 exec` makes before
+  it starts a daemon. `src/command.windows.rs` searches with this process's
+  `PATH` and `PATHEXT`: each absolute `PATH` folder in order and in each the
+  `PATHEXT` extensions in order (`.COM;.EXE;.BAT;.CMD` when unset or empty),
+  never the current directory or a relative entry; a name with an extension
+  is tried as typed first; a command holding `\`, `/` or `:` is found from
+  `cwd` instead. Its `Launch` is the resolved path as the application and the
+  command as typed, then the arguments, quoted by the C runtime's rules; or,
+  for a `.bat` or `.cmd`, the system folder's `cmd.exe` given
+  `/e:ON /v:OFF /d /c ""<script>" <arguments>"` with Rust std 1.96.0's batch
+  escaping. It refuses with `Refusal::NotFound`, or
   `Refusal::Unrepresentable` for a batch argument holding CR, LF or NUL.
-  `tests/command_windows.rs` checks the search order and refusals, and runs a
-  corpus of `cmd.exe`'s special characters through a real `.cmd` in the
-  pinned ConPTY: `cmd.exe` gets the command line std gives it, and the
-  arguments reach the program the script runs unchanged.
-- `src/peer/windows.rs`: `accept` and `authenticate` check nothing: Windows
+  `src/command.unix.rs` resolves nothing, since the exec finds the command,
+  and refuses only a NUL, which no exec can pass. The search's unit tests
+  are inline in `src/command.windows.rs`. `tests/command_windows.rs` checks
+  the refusals and `representable`, and runs a corpus of `cmd.exe`'s special
+  characters through a real `.cmd` in the pinned ConPTY: `cmd.exe` gets the
+  command line std gives it, and the arguments reach the program the script
+  runs unchanged. `tests/command_unix.rs` checks the Unix refusal, and
+  `tests/seam_command.rs` is the contract suite every platform runs.
+- `src/peer.windows.rs`: `accept` and `authenticate` check nothing: Windows
   AF_UNIX has no peer credentials, and the private runtime directory keeps
   other users out.
-- `src/terminal/windows.rs`: a detached daemon's `Signals`, which never
+- `src/terminal.windows.rs`: a detached daemon's `Signals`, which never
   report a termination signal.
-- `src/logging/windows.rs`: `capture_stderr` makes a pipe the standard error
+- `src/logging.windows.rs`: `capture_stderr` makes a pipe the standard error
   handle and copies it into the log until dropped.
 
 For the client library and `c2 kill` (#318; library embedding, "Windows"):
 
-- `src/library/windows.rs`: the loader opens the library with
+- `src/library.windows.rs`: the loader opens the library with
   `LoadLibraryExW` and `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
   LOAD_LIBRARY_SEARCH_SYSTEM32`, never frees it, and refuses it as a
   `SubstitutedImage` when `GetModuleFileNameW` names another file. A failed
@@ -637,30 +755,42 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   `IncompatibleArchitecture` for `ERROR_BAD_EXE_FORMAT` or a PE machine other
   than x86-64, and otherwise a `MissingDependency`; no bootstrap export is a
   `MissingSymbol`.
-- `src/notifier/windows.rs`: the notification descriptor is an unnamed,
+- `src/notifier.windows.rs`: the notification descriptor is an unnamed,
   non-inheritable manual-reset event whose handle travels in the `int32_t`
   output (ADR 0008); the waker is a loopback UDP socket connected to itself,
   the only kind of handle that can wake the instance's `WSAPoll`.
-- `src/connection/windows.rs`: sends with no setup.
-- `src/native_path/windows.rs`: `CM1_NATIVE_WINDOWS` paths, at most 32767
+- `src/connection.windows.rs`: sends with no setup.
+- `src/native_path.windows.rs`: `CM1_NATIVE_WINDOWS` paths, at most 32767
   code units, with unpaired surrogates kept.
-- `src/process/windows.rs` adds `out_of_descriptors` (`WSAEMFILE` or
+- `src/process.windows.rs` adds `out_of_descriptors` (`WSAEMFILE` or
   `ERROR_TOO_MANY_OPEN_FILES`).
 
 `tests/pty_windows.rs` proves the PTY seam against the pinned ConPTY that
-`climon2-test-term` fetches and verifies; detached `exec`'s tests in
+`climon2-test-term` fetches and verifies. The unit tests in
+`src/pty.windows.rs` prove, against the same ConPTY, that `Hosted::send_break`
+and `break_console` end a program keeping the default handler while the
+helper survives its own Ctrl+Break, and that a working directory over 260
+characters fails to start (`WIN-11`); and, on a clock they own, that a wait
+for output passes its whole timeout after a hang-up. Detached `exec`'s tests in
 `climon2-cli` prove the daemon's start. `tests/notifier_windows.rs`,
 `tests/native_path_windows.rs` and the new cases in `tests/connection_windows.rs`
 and `tests/process_windows.rs` prove the client library's seams;
-`climon2-client`'s `tests/library_windows.rs` proves the loader against the
-built library and altered copies of it. `tests/library_windows.rs` loads the client
-library stand-in, which `climon2_fixtures::stand_in` compiles with MSVC, exact
-or with one defect, through `Loader` (#1627).
+`tests/library_windows.rs` proves the loader against the client library
+stand-in, which `climon2_fixtures::stand_in` compiles with MSVC, exact, with
+one defect, or needing a library of its own (#1627, #1635): the exact path
+and the module that stays loaded, two modules for two files of one name, each
+refusal (a missing library, a missing export, a file that is no x86-64 DLL, a
+missing dependency), no hard-error dialog, and a dependency found only
+beside the library or in System32. `climon2-client`'s
+`tests/library_windows.rs` proves the same against the built library and
+altered copies of it.
 
 For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
 "Hand-offs" and "Client console"):
 
-- `src/terminal/windows.rs`: `require_ttys` needs console handles for stdin
+- `src/terminal.windows.rs`, with its parts `src/terminal.bridge.windows.rs`
+  (`Bridged`, its threads and the decoding of key records) and
+  `src/terminal.prompt.windows.rs` (`Prompt`): `require_ttys` needs console handles for stdin
   and stdout; `input` duplicates the console input; `size` is the console
   window's. `RawModeGuard` clears processed, line and echo input and quick
   edit, sets VT input, window input and the extended flags, adds VT
@@ -678,18 +808,16 @@ For interactive `exec` and `attach` (#321; docs/for-humans/windows/lifecycle.md,
   `LONE_ESCAPE` is 50 ms: how long the client's bridge holds a lone Escape
   before it passes it on (#328); on Unix it is `None`, and the Escape waits
   for the next byte.
-- `src/pty/windows.rs` (#326): `Hosted::send_break` starts a helper, given
+- `src/pty.windows.rs` (#326): `Hosted::send_break` starts a helper, given
   the leader's PID, detached and unwaited; `break_console` is the helper's
   work: it attaches to the leader's console, ignores Ctrl+Break itself and
   generates it there. On Unix, `Signals::take_break` is always false.
-- `src/handoff/windows.rs`: `replace` starts a child, waits for it and exits
+- `src/handoff.windows.rs`: `replace` starts a child, waits for it and exits
   with its raw status, as the launcher hands off to the CLI;
   `wait_through_console_events` is its handler routine alone: Ctrl+C and
   Ctrl+Break are the child's, and a close waits three seconds, then exits
-  129.
-- `src/daemon/windows.rs` adds `stop`, which ends a ready daemon and, with it,
-  its session job.
-- `src/notifier/windows.rs` adds `Notifier::watch` and `watch_raised`, the
+  129. The wait passes on a clock its unit tests replace.
+- `src/notifier.windows.rs` gives `Notifier::watch` and `watch_raised` the
   wait slots of a notifier's event and of a notification descriptor.
 
 `tests/terminal_windows.rs` and `tests/handoff_windows.rs` host this crate's
@@ -697,12 +825,41 @@ test binary in the pinned ConPTY under the harness's Windows Terminal model:
 the modes, code pages and their restoration after a drop and after a panic;
 key-down-only UTF-8 input; resize; whole characters and drained output; the
 console preflight; Ctrl+C, Ctrl+Break and close; and the hand-off's statuses,
-console events and close wait.
+console events and close wait. `tests/terminal_windows.rs` also runs under
+the VS Code model: plain VT keys, resize, and its close reaching a client
+under its shell as a hang-up. Under both models `WIN-04`'s key table reaches
+a raw, bridged console as the bytes xterm sends, and a real Ctrl+C ends a
+program waiting at a prompt with 130 once it called `end_on_interrupt`
+(Ctrl+Break too, under Windows Terminal). A host that stops reading stalls
+only the bridge's output, whose writes are refused, never waited in, and
+everything arrives once it reads again (`LIM-06`).
 
 ## Behavioral evidence
 
-`tests/runtime.rs`:
-`issue18_home_is_created_then_canonicalized_and_socket_is_private_and_authenticated`.
+`tests/seam_runtime.rs` is the `runtime` seam's contract suite, which every
+platform runs: a chosen folder of 61 bytes holds a socket that binds
+(`a_chosen_folder_of_61_bytes_holds_a_session_socket_that_binds`); a
+connection carries bytes both ways
+(`a_connected_stream_carries_bytes_both_ways`,
+`incoming_gives_the_next_connection`); a stream shut for writing writes no
+more (`a_stream_shut_for_writing_writes_no_more`); nonblocking reads and
+accepts fail with `WouldBlock`
+(`nonblocking_reads_and_accepts_fail_instead_of_waiting`); and only a socket
+or nothing may be removed as a stale socket
+(`only_a_socket_or_nothing_may_be_removed_as_a_stale_socket`).
+
+`tests/runtime_unix.rs` (Linux and macOS):
+`issue18_home_is_created_then_canonicalized_and_socket_is_private_and_authenticated`,
+`bind_admits_a_103_byte_path_and_refuses_104_bytes`,
+`binding_puts_the_process_umask_back`,
+`a_link_to_a_socket_is_refused_as_a_stale_socket`,
+`production_runtime_isolates_homes_and_authenticates_real_sockets`, and the
+chosen folder's checks (#134), such as
+`a_folder_others_could_use_is_refused_and_never_repaired`.
+`tests/runtime_linux.rs`:
+`live_socket_and_directory_are_refreshed_before_tmp_cleanup`.
+`tests/runtime_macos.rs`:
+`a_refresh_leaves_the_socket_and_its_directory_as_they_were`.
 
 `tests/seam_private.rs` is the `private` seam's contract suite, which every
 platform runs with the same expectations (`tests/support/key_files.rs` says
@@ -733,16 +890,48 @@ and what `open_plain_file` refuses
 `a_fifo_is_refused_as_not_a_plain_file_without_waiting_for_a_writer`).
 Inline tests in `src/private.unix.rs` pin `has_private_descriptor`.
 
-`tests/logging.rs` sets each log's time and the time `prune` is given (#482):
-`general_logs_are_pruned_only_after_exactly_seven_days`,
+The logging suites set each log's time and the time `prune` is given
+(#482), from `tests/support/log_times.rs`. `tests/seam_logging.rs`, the
+contract suite every platform runs, holds the names, headers and links of
+each log, `general_logs_are_pruned_only_after_exactly_seven_days`,
 `a_running_process_keeps_its_logs_however_long_they_are_quiet`,
-`a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one`, on Linux
-`a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts` and, on
-Unix, `a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`.
+`a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one`, and the
+capture of standard error: `daemon_stderr_and_panics_are_captured` and
+`ending_the_capture_restores_stderr_after_copying_into_the_log`, each in a
+child of the test binary. `tests/logging_unix.rs` (Unix only) holds each
+log's mode, the refusal of links, and
+`a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`;
+`tests/logging_linux.rs` (Linux only) the `boot=` and `pid_namespace=`
+header fields and
+`a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts`.
+Inline tests in `src/logging.unix.rs` pin what ending a capture reports.
 
-`tests/connection.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
-`issue311_only_a_missing_or_refusing_socket_says_nobody_listens`. The unit tests
-in `src/pty.rs` cover `set_nonblocking` and `output_ended` (#311).
+The `presentation` seam (#37, #316, #515) says how `list` shows a time
+and how wide its table may be, the offset from UTC the relay's events pane
+stamps its lines by, and, with `forward_delete_needs_fn`, whether Forward
+Delete needs Fn, which the terminal interface names its Delete key by (true
+on macOS only; inline tests of `src/presentation.linux.rs`,
+`src/presentation.macos.rs` and `src/presentation.windows.rs` pin it on
+each). `tests/seam_presentation.rs`, the contract suite every platform runs:
+`output_to_no_terminal_is_80_columns_wide`,
+`a_shown_time_is_the_instant_moved_by_its_offset_from_utc` and
+`an_instant_beyond_the_calendar_has_no_offset_from_utc`.
+`tests/presentation_unix.rs` (Unix only) runs a child of the test binary
+under each `TZ` and on a pseudoterminal of each width:
+`issue37_created_time_uses_the_subprocess_local_timezone`,
+`the_offset_from_utc_is_the_subprocess_local_timezones_at_each_instant` and
+`issue37_table_width_follows_real_stdout_terminal_with_80_fallback`.
+
+`tests/connection_unix.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
+`issue311_only_a_missing_or_refusing_socket_says_nobody_listens` and
+`issue312_a_send_to_a_closed_peer_fails_and_raises_no_sigpipe`, which sends
+in a child of the test binary with `SIGPIPE`'s default action restored (test
+binaries ignore it). `tests/connection_macos.rs`:
+`issue312_quiet_reports_a_descriptor_that_is_not_a_socket`. The unit tests
+in `src/pty.unix.rs` cover the allocation lock, `set_nonblocking` and
+`output_ended` (#311). `tests/pty_unix.rs`:
+`concurrent_processes_allocate_ptys_without_kernel_races`, 32 processes that
+open a pair together on the test's go and hold it until all have.
 
 The home suites (#155) run each case in a child of the test binary
 (`tests/support/home_child.rs`), with the environment or path under test.
@@ -812,8 +1001,9 @@ in a child of the test binary.
 `a_socket_path_over_107_bytes_is_refused_and_fails_with_125`,
 `bind_admits_a_107_byte_path_and_refuses_108_bytes`,
 `a_session_socket_binds_and_connects_in_the_real_runtime_directory`,
-`a_stale_socket_or_a_missing_path_may_be_removed_as_a_socket` and
-`anything_but_a_socket_file_is_refused_as_a_stale_socket`.
+`a_stale_socket_or_a_missing_path_may_be_removed_as_a_socket`,
+`anything_but_a_socket_file_is_refused_as_a_stale_socket` and
+`a_refresh_leaves_the_socket_and_its_directory_as_they_were`.
 `tests/connection_windows.rs`:
 `a_bound_socket_accepts_a_connection_that_carries_bytes_both_ways`,
 `a_connection_waits_for_real_readiness_until_the_deadline`,
@@ -834,8 +1024,10 @@ directory instead fails with `WSAENETDOWN`, which proves nothing),
 process DACL, opened without `SeDebugPrivilege`) and
 `the_origin_is_this_machines_machine_guid` (checked against `reg query`).
 `tests/presentation_windows.rs`:
-`a_creation_time_is_shown_in_the_systems_local_time` (checked against .NET)
-and `redirected_output_is_80_columns_wide`.
+`a_creation_time_is_shown_in_the_systems_local_time` (checked against .NET),
+`redirected_output_is_80_columns_wide` and
+`a_table_on_a_console_is_as_wide_as_its_window` (a pseudoconsole of the
+pinned ConPTY, 132 and then 57 columns wide).
 `tests/cross_account_windows.rs`:
 `a_second_account_is_denied_the_runtime_directory_logs_and_metadata` logs
 on as a second, non-administrator account and finds it denied the runtime
@@ -853,9 +1045,26 @@ raising process starts: `issue1256_a_raised_limit_is_put_back_for_the_next_progr
 `issue1256_the_kernel_bounds_a_raise`, a real raise that stops at
 `kern.maxfilesperproc`.
 
-`tests/process.rs`: `issue26_identity_uses_start_time_and_refuses_zero_or_pid_reuse`,
+`tests/seam_handoff.rs`, on every platform, with a child of the test binary
+handing off: `the_process_ends_with_the_programs_status_and_the_caller_never_runs_again`
+and `a_program_that_cannot_start_is_the_reason_returned_to_a_caller_that_runs_on`.
+`tests/handoff_unix.rs`, with the child started by a shell that sets its
+limits: `the_program_runs_in_the_process_that_handed_off`,
+`issue1256_a_raised_limit_is_put_back_for_the_program` and
+`a_limit_that_cannot_be_put_back_stops_the_hand_off`.
+
+`tests/seam_process.rs`, the contract suite every platform runs:
+`issue26_a_running_process_is_the_same_only_at_its_own_start_time`,
+`issue26_a_daemon_is_the_same_only_with_the_identity_its_record_holds`,
+`issue26_a_process_that_ended_is_no_longer_the_same` (which also holds the
+status `exit` leaves with) and
+`issue312_there_is_a_descriptor_limit_and_another_error_is_not_running_out`.
+
+`tests/process_unix.rs` (Linux and macOS):
+`issue26_identity_uses_start_time_and_refuses_zero_or_pid_reuse`,
 `issue19_waitpid_preserves_exit_and_real_signal_status`,
-`issue19_hangup_escalates_group_after_real_five_seconds`,
+`issue19_hangup_escalates_group_after_real_five_seconds` (the five seconds
+are a lower bound only, which no load can fail),
 `issue19_signal_group_signals_the_group_and_tolerates_a_nonexistent_one`,
 `issue19_kill_session_kills_every_job_but_not_new_sessions`,
 `issue19_kill_session_spares_the_calling_process`,
@@ -864,13 +1073,26 @@ raising process starts: `issue1256_a_raised_limit_is_put_back_for_the_next_progr
 `issue19_terminal_must_be_a_character_device`,
 `issue15_bad_cwd_is_rejected_before_pty_can_fall_back`,
 `issue312_the_descriptor_limit_is_the_soft_limit`,
-`issue312_only_emfile_and_enfile_are_out_of_descriptors`,
-`issue312_an_immediate_exit_ends_with_its_code_and_flushes_nothing`,
-`linux_origin_is_the_machine_id_and_the_pid_namespace` (Linux) and
-`macos_origin_is_the_hardware_uuid` (macOS, checked against `ioreg`).
-`tests/origin.rs` (Linux, #133):
+`issue312_only_emfile_and_enfile_are_out_of_descriptors` and
+`issue312_an_immediate_exit_ends_with_its_code_and_flushes_nothing`.
+Inline in `src/process.unix.rs`, so that macOS runs them too (#681):
+`a_processs_controlling_device_is_that_of_the_terminal_its_session_took` and
+`a_processs_stable_start_holds_while_it_runs_and_is_none_once_it_is_gone`.
+`tests/process_linux.rs`:
+`linux_daemon_identity_does_not_depend_on_the_wall_clock_epoch`,
+`linux_identity_handles_arbitrary_name_bytes_and_uses_epoch_microseconds`,
+`issue645_kill_session_reaches_an_orphaned_job_that_is_not_the_leaders_descendant`
+and `linux_origin_is_the_machine_id_and_the_pid_namespace`.
+`tests/process_macos.rs`: `macos_origin_is_the_hardware_uuid`, checked
+against `ioreg`. The fixture these suites start, and its helpers, are
+`tests/support/owned_process.rs`.
+The inline tests of `src/origin.linux.rs` (#133):
 `issue133_only_a_stable_machine_id_is_part_of_the_origin`, through injected
-sources.
+sources, and `the_pid_namespace_is_this_processs_own`, against the link
+`/proc/self/ns/pid` names. Those of `src/origin.macos.rs` and
+`src/origin.windows.rs`: `the_origin_is_the_machine_alone`.
+`tests/seam_origin.rs`, the contract suite every platform runs:
+`issue133_this_processs_origin_is_one_place_at_every_read`.
 
 `tests/seam_owner.rs` (the contract suite every platform runs, #133, ADR
 0014), with injected origins:
@@ -890,33 +1112,50 @@ sources.
 `issue133_the_first_check_writes_an_owner_only_record`: mode 0600 on Unix,
 the private descriptor on Windows.
 
-`tests/hangup.rs`: `issue19_closing_real_controlling_pty_delivers_hangup`, in
+`tests/process_hangup_unix.rs`:
+`issue19_closing_real_controlling_pty_delivers_hangup`, in
 its own test binary because a child another test forks would inherit the PTY
 master it closes and hold the terminal open past the hang-up's 5 s grace
 (#248).
 
-On Linux x86_64,
+On Linux x86_64, in `tests/process_linux.rs`,
 `procfs_reaping::process_reaped_between_procfs_open_and_read_is_absent` traces
 an owned helper to reap its target between the real procfs open and read.
 It exercises the public identity API without replacing procfs or mocking I/O.
 `issue178_a_kernel_boot_id_that_is_not_a_canonical_guid_is_an_error`, inline in
-`src/process/linux.rs`, gives the parser other boot ID texts, which no kernel
+`src/process.linux.rs`, gives the parser other boot ID texts, which no kernel
 writes.
 
-`tests/daemon.rs`: `issue19_an_inherited_readiness_pipe_closes_on_exec`,
+`tests/daemon_unix.rs`: `issue19_an_inherited_readiness_pipe_closes_on_exec`,
 `issue19_a_readiness_descriptor_that_is_not_open_is_refused`,
 `issue19_descriptor_3_carries_readiness`,
 `issue19_dropping_a_pending_daemon_kills_and_reaps_it`,
 `issue19_the_longest_readiness_failure_message_arrives_whole`,
 `issue19_daemon_exec_is_detached_and_readiness_preserves_launch_failure`,
 `issue19_empty_readiness_kills_daemon_and_cleans_metadata_before_socket`,
-`issue19_readiness_uses_real_five_second_absolute_deadline`.
+`issue19_readiness_uses_a_five_second_absolute_deadline`,
+`issue19_interrupted_readiness_wait_keeps_its_deadline` and
+`issue158_a_daemon_holds_no_leaked_descriptor_of_its_starter`. Each daemon is
+this test binary in a fixture role, reaped through `waitpid`; the deadline
+tests read it on a clock they move. `tests/daemon_macos.rs`:
+`issue19_daemon_spawn_survives_concurrent_libnotify_initialisation`. The
+inline tests of `src/daemon.rs` prove the reply's bytes and the deadline's
+wait; those of `src/daemon.unix.rs` the pipe reads and `stop`'s grace, on a
+clock they move. `tests/daemon_windows.rs` (#317, `WIN-03`) runs a starter,
+this test binary in a fixture role, outside the test's job through the relay,
+in the jobs each test names, and proves start, the reply, `stop` and its
+status, leaving a job that allows breakaway, and the refusal in one that does
+not or in an outer job.
 
-`tests/library.rs` (Fault layer, #84) loads the
+`tests/library_unix.rs` (Fault layer, #84) loads the
 [client library stand-in](../../GLOSSARY.md#testing), compiled by each test
 through `climon2_fixtures::stand_in` into a private executable home, exact or
 with one defect, through `Loader`. Its calls abort, so a test that survives a
-refusal proves nothing called them.
+refusal proves nothing called them. It runs on Linux and macOS: `dlopen` is
+shared Unix code (`src/library.unix.rs`). What one of the two alone decides
+(`src/library.linux.rs`, `src/library.macos.rs`) is in
+`tests/library_linux.rs` and `tests/library_macos.rs`; the three share
+`tests/support/library_home.rs`.
 
 | Scenario | Test |
 |---|---|
@@ -930,9 +1169,23 @@ refusal proves nothing called them.
 | LIB-02 malformed description: revision, reserved, each missing requirement (a worker, even one, without a stack), incomplete table | `malformed_description_is_refused_before_any_instance` |
 | LIB-02 requirements present at their limits: each nonzero minimum accepted at 1; no workers need no worker stack | `requirements_are_accepted_at_their_minimums` |
 | LIB-02 missing dependency and incompatible architecture, decided by the loader's own checks; nothing loaded | `library_the_dynamic_loader_cannot_load_is_classified_by_the_loaders_checks` |
-| LIB-01 macOS: a `DYLD_LIBRARY_PATH` decoy without the bootstrap is a substituted image, not a missing symbol | `library_substituted_through_dyld_library_path_is_refused_even_without_a_bootstrap` |
 
-`tests/terminal.rs`: `issue20_real_pty_raw_mode_restores_on_drop_and_panic_without_screen_sequences`,
+| Scenario, Linux | Test in `tests/library_linux.rs` |
+|---|---|
+| LIB-01 a library of the same name on `LD_LIBRARY_PATH` is never loaded instead: "another file was loaded" cannot happen | `a_library_of_the_same_name_on_a_search_path_is_never_loaded_instead` |
+| LIB-02 incompatible architecture is "not an x86-64 ELF library" | `a_file_without_an_x86_64_elf_header_is_refused_as_no_x86_64_elf_library` |
+
+| Scenario, macOS | Test in `tests/library_macos.rs` |
+|---|---|
+| LIB-01 a `DYLD_LIBRARY_PATH` decoy without the bootstrap is a substituted image, not a missing symbol | `library_substituted_through_dyld_library_path_is_refused_even_without_a_bootstrap` |
+| LIB-01 a `DYLD_LIBRARY_PATH` substitute that has the bootstrap is refused, naming the file loaded; its bootstrap is never called | `library_substituted_through_dyld_library_path_is_refused_naming_the_file_loaded` |
+| LIB-01 without a bootstrap to name the image, the refusal lists every loaded image of the library's file name, the main executable first | `a_substitute_without_a_bootstrap_is_refused_naming_every_loaded_image_of_its_name` |
+| LIB-02 incompatible architecture is "not a Mach-O library with a slice for this process" | `a_file_without_a_slice_for_this_process_is_refused_as_no_mach_o_library_for_it` |
+
+`tests/seam_terminal.rs` holds what every platform's terminal does: a
+failure that is no hang-up is returned by `ask`, a client stops on a hang-up
+and an interrupt, and a screen output writes all it is given.
+`tests/terminal_unix.rs`: `issue20_real_pty_raw_mode_restores_on_drop_and_panic_without_screen_sequences`,
 `issue20_real_pty_size_and_zero_fallback`,
 `issue20_signals_coalesce_resize_and_report_exit_signal`,
 `a_prompt_flushes_type_ahead_reads_bytes_singly_and_ends_on_signals`,
@@ -947,8 +1200,13 @@ adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_b
 `tests/waiting.rs` (#310): `issue310_one_wait_reports_each_ready_handle_until_the_timeout`,
 `issue310_a_hung_up_peer_is_ready`, `issue310_idle_slots_wait_out_the_timeout`.
 
-`tests/notifier.rs` (#312): `issue312_a_notifier_is_readable_from_a_raise_until_cleared`,
-`issue312_a_waker_never_blocks`, `issue312_a_send_to_a_closed_peer_fails_with_epipe`.
+`tests/notifier_unix.rs` (#312): `issue312_a_notifier_is_readable_from_a_raise_until_cleared`,
+`issue312_a_waker_never_blocks`, `issue312_a_send_to_a_closed_peer_fails_with_epipe`,
+and that a signal ends a wait on a notification descriptor as `Interrupted`.
+`tests/seam_notifier.rs` is the notifier's contract suite on every platform.
+`tests/notifier_linux.rs` and `tests/notifier_macos.rs` state `DESCRIPTORS`
+and count the close-on-exec, nonblocking descriptors a notifier opens: one
+on Linux, two on macOS.
 
 Tests use isolated private directories. Direct socket fixtures use short `/tmp`
 paths so mutation workers and long checkouts do not exceed the socket limit.

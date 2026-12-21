@@ -186,6 +186,83 @@ pub fn compile_needing_a_missing_library(
     fs::remove_file(dependency)
 }
 
+/// Compiles the exact stand-in describing `release` to `output` for another
+/// architecture than this process's: on Linux an x86-64 one whose ELF
+/// header then names AArch64, on macOS a thin library of the other Mac
+/// architecture.
+#[cfg(unix)]
+pub fn compile_for_another_architecture(output: &Path, release: &str) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        compile(output, release, &[])?;
+        name_aarch64(output)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let other = if cfg!(target_arch = "aarch64") {
+            "x86_64"
+        } else {
+            "arm64"
+        };
+        compile(output, release, &["-arch", other])
+    }
+}
+
+/// The one function of the library a dependent Windows stand-in needs.
+#[cfg(any(windows, test))]
+const NEEDED: &str = "climon2_stand_in_needed";
+
+/// The source of the library a dependent Windows stand-in needs: it exports
+/// [`NEEDED`] and nothing else.
+#[cfg(any(windows, test))]
+fn needed_source() -> String {
+    format!("__declspec(dllexport) int {NEEDED}(void)\n{{\n    return 0;\n}}\n")
+}
+
+/// What MSVC compiles for the stand-in describing `release` that needs the
+/// library exporting [`NEEDED`]: the exact stand-in, then a pointer to that
+/// function, which the linker can resolve only by importing it. The pointer
+/// is not exported.
+#[cfg(any(windows, test))]
+fn needing_source(release: &str) -> String {
+    let (mut source, _) = msvc_source(release, &[]);
+    source.push_str(&format!(
+        "int {NEEDED}(void);\nint (*const climon2_stand_in_needs)(void) = {NEEDED};\n"
+    ));
+    source
+}
+
+/// Compiles the exact stand-in describing `release` to `output`, needing the
+/// library `<DEPENDENCY>.dll`, which it builds in `scratch` and returns.
+/// Windows loads this stand-in only where it finds that library, so a test
+/// puts the library where a load must, or must not, look for it.
+#[cfg(windows)]
+pub fn compile_needing_a_library(
+    output: &Path,
+    release: &str,
+    scratch: &Path,
+) -> io::Result<PathBuf> {
+    let cl = || {
+        find_msvc_tools::find("x86_64-pc-windows-msvc", "cl.exe")
+            .ok_or_else(|| io::Error::other("MSVC's cl.exe is not installed"))
+    };
+    let dependency = scratch.join(format!("{DEPENDENCY}.dll"));
+    let source = dependency.with_extension("c");
+    fs::write(&source, needed_source())?;
+    run(
+        cl()?.args(msvc_arguments(&dependency, &[], &source)),
+        &dependency.with_extension("log"),
+    )?;
+    let source = output.with_extension("c");
+    fs::write(&source, needing_source(release))?;
+    let import = plain(&dependency.with_extension("lib"));
+    run(
+        cl()?.args(msvc_arguments(output, &[&import], &source)),
+        &output.with_extension("log"),
+    )?;
+    Ok(dependency)
+}
+
 /// Rewrites the ELF header of the library at `path` to name AArch64, so that
 /// it is not a library for an x86-64 process.
 pub fn name_aarch64(path: &Path) -> io::Result<()> {
@@ -217,6 +294,24 @@ mod tests {
              #include \"client-library.c\"\n"
         );
         assert_eq!(passed, ["/Zi"]);
+    }
+
+    /// The library a dependent stand-in needs exports one function, and the
+    /// dependent stand-in is the exact one followed by a pointer to that
+    /// function, which only an import of it resolves.
+    #[test]
+    fn msvc_builds_a_dependent_stand_in_from_a_pointer_to_its_dependencys_export() {
+        assert_eq!(
+            needed_source(),
+            "__declspec(dllexport) int climon2_stand_in_needed(void)\n{\n    return 0;\n}\n"
+        );
+        assert_eq!(
+            needing_source("0.1.0"),
+            "#define RELEASE \"0.1.0\"\n\
+             #include \"client-library.c\"\n\
+             int climon2_stand_in_needed(void);\n\
+             int (*const climon2_stand_in_needs)(void) = climon2_stand_in_needed;\n"
+        );
     }
 
     /// A release text is escaped as a C string literal.

@@ -37,8 +37,10 @@ const DETACH: &[u8] = b"\x1dd";
 const CLOSED: &str = "-1073741510";
 /// A program that runs until interrupted, the same line in both shells. It
 /// shows `Reply from` (on an English Windows, as CI runs) once it is
-/// running, so Ctrl+C reaches it rather than the shell starting it.
-const LONG_RUNNING: &str = "ping -n 600 127.0.0.1";
+/// running, so Ctrl+C reaches it rather than the shell starting it. `-t`
+/// pings until stopped: a count could run out first on a loaded machine
+/// (#1760).
+const LONG_RUNNING: &str = "ping -t 127.0.0.1";
 
 /// A shell of the subset, by its qualified profile
 /// (qualification.md, "Shell profiles").

@@ -20,11 +20,11 @@ use climon2_test_term::{
 use serde_json::Value;
 use std::fs;
 use support::{
-    Package, kill_session,
+    Package, UNTIMED, kill_session,
     pair::{
-        RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_on, framed_monitor_with,
-        host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
-        second_host_name,
+        RelayHome, StillLinks, disconnect, fingerprint, framed_monitor, framed_monitor_in,
+        framed_monitor_on, host_name, kept, leave, links, links_file, lists, pair, pair_piped,
+        rename, second_host_name,
     },
     proxy::Proxy,
     remote::RELAYED,
@@ -34,6 +34,15 @@ use support::{
 /// The host width DLG-01's table layout is written for: the dialog's
 /// columns grow with the host.
 const DIALOG_COLS: u16 = 160;
+
+/// What the hub's local session runs: it has no time limit, so however
+/// long a loaded machine takes over the test, the session is still live
+/// when the test kills it. A `/bin/sleep 123` here could run out first,
+/// and the kill then exited 125, no live session matching (#1745).
+const LOCAL: &[&str] = &UNTIMED[0].argv;
+
+/// The command the sessions drawer shows for [`LOCAL`].
+const LOCAL_COMMAND: &str = UNTIMED[0].command;
 
 /// The release every packaged program of this build names.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");
@@ -161,9 +170,9 @@ fn names(hub: &Package) -> Vec<String> {
 #[test]
 fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let hub = Package::new();
-    let local = kept(&hub, &["/bin/sleep", "123"]);
+    let local = kept(&hub, LOCAL);
     let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
-    lists(&mut monitor, &[&["/bin/sleep 123"]]);
+    lists(&mut monitor, &[&[LOCAL_COMMAND]]);
     let empty = open(&mut monitor);
     assert_eq!(
         empty,
@@ -177,7 +186,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         ]
     );
     close(&mut monitor);
-    lists(&mut monitor, &[&["/bin/sleep 123"]]);
+    lists(&mut monitor, &[&[LOCAL_COMMAND]]);
     monitor.send(format!("{ESCAPE}\x1d?")).unwrap();
     let listed = |screen: &str| {
         let links = screen
@@ -220,7 +229,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     let mut monitor = framed_monitor_on(&hub, DIALOG_COLS);
     lists(
         &mut monitor,
-        &[&["local", "/bin/sleep 123"], &["yak", RELAYED]],
+        &[&["local", LOCAL_COMMAND], &["yak", RELAYED]],
     );
     let today = |screen: &str| {
         dialog(screen).is_some_and(|lines| {
@@ -572,11 +581,14 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
 /// address is edited to one that reaches it, and again when Reconnect is
 /// pressed after it comes back. A starting monitor dials every relay it
 /// was not told to disconnect at once, and a refusing one only once in
-/// the minute after.
+/// the minute after. In a test build the links' clocks stand still
+/// ([`StillLinks`]), so that minute never runs out however long a loaded
+/// machine takes over the scenario (#1746).
 #[test]
 fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let clocks = StillLinks::new(&hub);
+    let mut relay = clocks.relay();
     let proxy = Proxy::faithful(relay.listen());
     let pin = relay.mint();
     let output = pair_piped(&hub, &proxy.address().to_string(), &format!("{pin}\n"), &[]);
@@ -588,7 +600,7 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     rename(&hub, &["yak", "held"]);
     let slow = serde_json::json!({"limits": {"retry":
         {"initial_ms": 60000, "cap_ms": 60000, "jitter_percent": 0}}});
-    let mut monitor = framed_monitor_with(&hub, slow);
+    let mut monitor = framed_monitor_in(&hub, slow, &clocks.monitor());
     open(&mut monitor);
     let proxied = proxy.address().to_string();
     row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);

@@ -9,23 +9,15 @@ is `.github/workflows/quality.yml`.
 
 ## What runs where
 
-Each platform's gate runs on its own machine. The Linux and macOS gates of a
-run start at once. The Windows gate waits for the run's Linux gate, because
-its machine is a VM on the same PC
-([#1262](https://github.com/jackgeek/climon2/issues/1262)):
-
-| The run's Linux gate | The run's Windows gate |
-| --- | --- |
-| Passed | Runs |
-| Failed, timed out or was cancelled | Skipped |
-| Not part of the run | Runs, with nothing to wait for |
-
-So a Windows result comes later than it would alone, and not at all when the
-Linux gate fails (owner decision, 2026-12-17). A skipped Windows gate is never
-taken for a pass: the run it belongs to has failed or was cancelled, and
-[merge readiness](development.md#merge-readiness) needs the Windows job itself
-to have succeeded whenever a change selects it. Rerunning the failed jobs of
-such a run runs the Windows gate too, once the Linux gate passes.
+Each platform's gate runs on its own machine. Every gate of a run starts at
+once and passes or fails on its own (owner decision, 2026-12-21,
+[#1789](https://github.com/jackgeek/climon2/issues/1789)). Until then the
+Windows gate waited for the run's Linux gate and was skipped when that failed
+([#1262](https://github.com/jackgeek/climon2/issues/1262)); a run now takes as
+long as its slowest gate, and a Linux failure no longer hides the Windows
+result. A skipped gate is never taken for a pass:
+[merge readiness](development.md#merge-readiness) needs each gate a change
+selects to have succeeded.
 
 | Machine | Runner labels | Gate | What it qualifies |
 | --- | --- | --- | --- |
@@ -762,10 +754,10 @@ Windows limit was 120 minutes.
 ## Sharing the PC
 
 The Linux gate and the Windows gate run on the same PC, the Windows one
-inside the VM. One run's two gates never overlap, because the
-[Windows gate waits](#what-runs-where). Two different branches' gates still
-can: while one branch's Windows gate runs, the Linux runner is free to take
-the next branch's Linux gate. So the workflow limits their mutation workers,
+inside the VM, and a run's two gates [start at once](#what-runs-where), so
+they load the PC together. A test that fails under that load gets its own
+ticket; the gates are not throttled to avoid it. The workflow sets their
+mutation workers,
 set in `quality.yml`: eight on Linux, eight on Windows. The PC has 32 CPUs and
 the VM has 16 of them, so the Linux gate aims to keep the other 16 busy (owner
 decision, 2026-12-19). Linux had four workers until 2026-12-02, when its
