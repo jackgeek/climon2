@@ -64,7 +64,7 @@ impl Waiting for Real<'_> {
         if hook::rest() {
             return;
         }
-        std::thread::sleep(rest);
+        crate::clock::rest(rest);
     }
 
     fn limit(&self) -> Duration {

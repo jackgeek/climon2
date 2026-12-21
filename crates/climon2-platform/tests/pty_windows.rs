@@ -8,12 +8,13 @@ use climon2_platform::{
     command::{self, Launch},
     pty::{self, ConPty, Hosted},
 };
+use climon2_test_term::give_up;
 use std::{
     ffi::{OsStr, OsString},
     fs, io,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::{TRUE, WAIT_OBJECT_0},
@@ -50,12 +51,11 @@ fn launch(argv: &[&str]) -> Launch {
     command::launch(OsStr::new(argv[0]), &arguments, &std::env::temp_dir()).unwrap()
 }
 
-/// Output read until `done` holds for it or five minutes pass; the read that
-/// stopped it is returned too.
+/// Output read until `done` holds for it or the wait gives up as hung; the
+/// read that stopped it is returned too.
 fn read_until(hosted: &Hosted, done: impl Fn(&str) -> bool) -> (String, io::Result<usize>) {
-    let deadline = Instant::now() + Duration::from_secs(300);
     let mut text = Vec::new();
-    loop {
+    give_up::until(|gave_up| {
         hosted.wait_readable(Duration::from_millis(50));
         let mut buffer = [0u8; 7];
         let read = hosted.read(&mut buffer);
@@ -64,21 +64,14 @@ fn read_until(hosted: &Hosted, done: impl Fn(&str) -> bool) -> (String, io::Resu
         }
         let shown = String::from_utf8_lossy(&text).into_owned();
         let failed = matches!(&read, Err(error) if error.kind() != io::ErrorKind::WouldBlock);
-        if done(&shown) || failed || Instant::now() > deadline {
-            return (shown, read);
-        }
-    }
+        (done(&shown) || failed || gave_up).then_some((shown, read))
+    })
 }
 
+/// The leader's exit status, once it has one; none if the wait gives up as
+/// hung.
 fn exit_status(hosted: &Hosted) -> Option<u32> {
-    let deadline = Instant::now() + Duration::from_secs(300);
-    while Instant::now() < deadline {
-        if let Some(status) = hosted.try_wait().unwrap() {
-            return Some(status);
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    None
+    give_up::poll_for(|| hosted.try_wait().unwrap())
 }
 
 #[test]
@@ -162,14 +155,9 @@ fn hang_up_closes_the_console_then_ends_the_job_with_the_leaders_status() {
     hosted.close();
     assert_eq!(hosted.end().unwrap(), CONTROL_C_EXIT);
     assert_eq!(hosted.try_wait().unwrap(), Some(CONTROL_C_EXIT));
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let refused = loop {
-        match hosted.write(b"x") {
-            Err(error) => break error,
-            Ok(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            Ok(_) => panic!("input still accepted after hang-up"),
-        }
-    };
+    let refused = give_up::wait_for("input to be refused after hang-up", || {
+        hosted.write(b"x").err()
+    });
     assert!(pty::output_ended(&refused), "{refused:?}");
 }
 
@@ -218,10 +206,11 @@ fn the_session_job_allows_breakaway_and_kills_what_is_left_on_close() {
         WAIT_OBJECT_0
     );
     drop(hosted);
-    assert_eq!(
-        unsafe { WaitForSingleObject(child.as_raw_handle(), 10_000) },
-        WAIT_OBJECT_0
-    );
+    give_up::wait_for("the child left in the job to end", || {
+        // A zero timeout only looks.
+        let ended = unsafe { WaitForSingleObject(child.as_raw_handle(), 0) } == WAIT_OBJECT_0;
+        ended.then_some(())
+    });
 }
 
 /// Starts a child with `CREATE_BREAKAWAY_FROM_JOB` and prints the error (0 for
@@ -390,26 +379,13 @@ fn after_a_hang_up_a_program_writing_on_the_close_ends_with_its_own_status() {
     ]);
     let (text, _) = read_until(&hosted, |text| text.contains("CLOSE-WRITER"));
     assert!(text.contains("CLOSE-WRITER"), "{text:?}");
-    // Unread, the output fills every queue and the program blocks writing.
-    std::thread::sleep(Duration::from_secs(1));
+    // Nothing reads from here on, and the program writes without end and
+    // more again on the close, so the output fills every queue and blocks
+    // the program however soon the close comes.
     hosted.close();
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let status = loop {
-        if let Some(status) = hosted.try_wait().unwrap() {
-            break Some(status);
-        }
-        if Instant::now() > deadline {
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    assert_eq!(status, Some(9));
-    let waited = Instant::now();
+    assert_eq!(exit_status(&hosted), Some(9));
+    // That the wait then passes its whole timeout, rather than spin, is
+    // `pty.windows.rs`'s own unit test, on a pause it records.
     hosted.wait_readable(Duration::from_millis(300));
-    assert!(
-        waited.elapsed() >= Duration::from_millis(250),
-        "{:?}",
-        waited.elapsed()
-    );
     assert_eq!(hosted.end().unwrap(), 9);
 }

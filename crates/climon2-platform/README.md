@@ -229,6 +229,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   through the `getrandom` crate, with no fallback.
 - `clock::monotonic()` is the time since the process first asked, for
   deadlines; `clock::wall()` is the time since the Unix epoch, for dates.
+  `clock::rest(period)` is the pause of a loop before it looks again, a pace
+  and never a deadline.
 - `home_lock::take(&Path)` takes a lock one process at a time holds (`flock`),
   creating its owner-only file when missing and never opening it through a
   link. It returns `Taken::Held`, or `Taken::Busy` with the note the holder
@@ -381,9 +383,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   none remain; it works after the leader was reaped. Processes that started
   their own session (setsid/daemonize) left the terminal and are never
   candidates. Callers reap only their own children.
-- `process::unix::hangup(&mut session, close_master)` observes job groups, closes
-  every PTY-master handle through the caller's closure, waits the real five
-  seconds, reaps an exited leader, kills the session, then returns exact status.
+- `process::unix::hangup(&mut session, close_master, grace)` observes job groups,
+  closes every PTY-master handle through the caller's closure, asks `grace` to
+  let the five seconds pass, reaps an exited leader, kills the session, then
+  returns exact status.
 - `process::unix::validate_cwd(&Path)` must run immediately before portable-pty spawn,
   which otherwise silently falls back to HOME. As with ordinary `chdir`, a
   concurrent directory removal can still race validation.

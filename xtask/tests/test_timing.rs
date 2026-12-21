@@ -32,7 +32,7 @@
 //! 5. `shipped-real-clock`: shipped code reads `Instant::now` or
 //!    `SystemTime::now`, or sleeps, only inside its clock wrappers, so that
 //!    a test can move the time it reads. The wrappers ([`timing::CLOCKS`])
-//!    are `climon2_platform::clock::{monotonic, wall}`; the daemon's
+//!    are `climon2_platform::clock::{monotonic, wall, rest}`; the daemon's
 //!    `RealClock`, `daemon_clock` and `HookedClock`
 //!    (`climon2-daemon/src/status/clock.rs`); the monitor's `System`
 //!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks; the client library's
