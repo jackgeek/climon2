@@ -719,6 +719,29 @@ fn loss_04_a_killed_relay_ends_only_the_ordinary_session_it_alone_held() {
     hub.assert_clean();
 }
 
+/// LOSS-07 at the Pair layer, the harness's side (#1821): a hub monitor
+/// may redial a relay started again, and link, before the test first looks
+/// at the relay's screen, so its Listening screen is gone by then. The
+/// relay starting again still holds, and the hub monitor lists its session
+/// again. The pause holds the test until the relay shows the link, as a
+/// loaded machine may.
+#[test]
+fn loss_07_a_relay_redialled_before_the_test_looks_has_started_again() {
+    let (hub, mut relay) = linked(&["yak"]);
+    let mut monitor = hub_monitor(&hub);
+    lists(&mut monitor, &[&["Idle", "yak", RELAYED]]);
+    relay.kill();
+    lists(&mut monitor, &[&["Link lost", "yak", RELAYED]]);
+    relay.start_again_after(|terminal| {
+        terminal.wait_for_text(" Linked with ").unwrap();
+    });
+    lists(&mut monitor, &[&["Idle", "yak", RELAYED]]);
+
+    leave(monitor);
+    relay.stop();
+    hub.assert_clean();
+}
+
 /// Waits, with give-up code, until `proxy` has accepted `count` dials.
 fn dialled(proxy: &Proxy, count: usize) {
     give_up::wait_for(&format!("{count} dials accepted"), || {

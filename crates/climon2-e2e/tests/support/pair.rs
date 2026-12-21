@@ -336,12 +336,15 @@ impl RelayHome {
 
     /// Starts the relay again on the address it listened on, with the
     /// environment it first started with.
-    fn relaunch(&mut self) {
+    fn relaunch(&mut self, pause: impl FnOnce(&mut Terminal)) {
         let listen = self.listen.to_string();
         let args = ["relay", "--listen", &listen];
         let relay = relay_command(&self.package, &args, &self.env);
         self.terminal = Terminal::spawn(relay, ROWS, COLS).unwrap();
-        assert_eq!(listening(&mut self.terminal), self.listen);
+        pause(&mut self.terminal);
+        if let Some(address) = listening_or_linked(&mut self.terminal) {
+            assert_eq!(address, self.listen);
+        }
     }
 
     /// The kept session the home started with.
@@ -355,7 +358,7 @@ impl RelayHome {
     pub fn restart(&mut self, between: impl FnOnce(&Package)) {
         self.quit();
         between(&self.package);
-        self.relaunch();
+        self.relaunch(|_| ());
     }
 
     /// Kills the relay outright, as a crash or a power loss ends it: it
@@ -373,7 +376,15 @@ impl RelayHome {
     /// Starts the relay again on the address it listened on, after it was
     /// killed.
     pub fn start_again(&mut self) {
-        self.relaunch();
+        self.start_again_after(|_| ());
+    }
+
+    /// As [`RelayHome::start_again`], with `pause` run on the new relay's
+    /// terminal before the test first looks at its screen: a test that
+    /// holds it there until a hub monitor has redialled stands for a
+    /// loaded machine that looks late (#1821).
+    pub fn start_again_after(&mut self, pause: impl FnOnce(&mut Terminal)) {
+        self.relaunch(pause);
     }
 
     /// The relay's process, by its ID.
@@ -633,6 +644,32 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
         })
         .unwrap();
     listen_address(&terminal.row(1))
+}
+
+/// Waits until a relay started again shows the address it listens on, and
+/// gives it, or shows a hub monitor linked, and gives none. Its hub
+/// monitors redial it by themselves, and one may link before the test
+/// first looks: the Listening screen is gone by then, and the relay may
+/// even link before it first draws (#1821). A hub monitor reaches only the
+/// address it paired with, the one the relay was started again on, itself
+/// or through a test's proxy to it, so a link shows that the relay listens
+/// there.
+fn listening_or_linked(terminal: &mut Terminal) -> Option<SocketAddr> {
+    let seen = std::cell::RefCell::new(None);
+    terminal
+        .wait_for_screen(|screen| {
+            let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
+            let listening = rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS);
+            let linked = rows
+                .first()
+                .is_some_and(|row| row.starts_with(" Linked with "));
+            if listening {
+                *seen.borrow_mut() = Some(listen_address(rows[1]));
+            }
+            listening || linked
+        })
+        .unwrap();
+    seen.into_inner()
 }
 
 /// The listen address a relay's detail row starts with.
