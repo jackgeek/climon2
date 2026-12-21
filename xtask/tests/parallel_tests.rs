@@ -12,11 +12,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
-    time::{Duration, Instant},
 };
-
-/// Only a hung fixture reaches this: every wait here ends on its event.
-const GIVE_UP: Duration = Duration::from_secs(300);
 
 /// A test that notes its start in `$FIXTURE_NOTES/<name>`, then waits for the file
 /// `$FIXTURE_NOTES/<awaited>` where `FIXTURE_AWAIT_<name>` names one, and fails where
@@ -161,6 +157,20 @@ fn text(output: &Output) -> String {
     )
 }
 
+/// Kills a run's process group, named by its leader's pid, should the test give up
+/// while it runs.
+struct Abandoned<'a>(&'a str);
+
+impl Drop for Abandoned<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = Command::new("kill")
+                .args(["-KILL", "--", &format!("-{}", self.0)])
+                .status();
+        }
+    }
+}
+
 /// Gate speed-up (2026-12-02): the test programs run at once, not one after another. Each
 /// integration test here ends only when the other has started, so one at a time they
 /// would never end. Everything `cargo test` runs still runs, the documentation test
@@ -270,19 +280,11 @@ fn an_abandoning_run_ends_at_the_first_failure_while_other_programs_still_run() 
         .spawn()
         .unwrap();
     let group = child.id().to_string();
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if started.elapsed() > GIVE_UP {
-            Command::new("kill")
-                .args(["-KILL", "--", &format!("-{group}")])
-                .status()
-                .unwrap();
-            panic!("the run waited for the program that hangs");
-        }
-        thread::sleep(Duration::from_millis(10));
+    let status = {
+        let _abandoned = Abandoned(&group);
+        wait_for("the run to end without the program that hangs", || {
+            child.try_wait().unwrap()
+        })
     };
     let hung = fs::read_to_string(workspace.notes().join("second_meet")).unwrap();
     let alive = Command::new("kill")

@@ -68,7 +68,7 @@ impl Pty {
             filter,
             false,
             Descriptions::Shared,
-            None,
+            false,
         )
     }
 
@@ -82,7 +82,7 @@ impl Pty {
             None,
             false,
             Descriptions::SeparateOutput,
-            None,
+            false,
         )
     }
 
@@ -96,7 +96,7 @@ impl Pty {
             None,
             false,
             Descriptions::OneWay,
-            None,
+            false,
         )
     }
 
@@ -105,12 +105,21 @@ impl Pty {
     /// The shell records the client's status and stderr under `home`, then stays alive:
     /// a session leader's exit would revoke the PTY before termios could be checked.
     fn background(home: &Path, metadata: &Path) -> Self {
-        Self::launch(home, metadata, None, None, true, Descriptions::Shared, None)
+        Self::launch(
+            home,
+            metadata,
+            None,
+            None,
+            true,
+            Descriptions::Shared,
+            false,
+        )
     }
 
-    /// Passes a lone Escape on after `milliseconds` with no byte after it, as
-    /// the Windows client does (`CLIMON2_CLIENT_LONE_ESCAPE_MS`, #328).
-    fn releasing_escape(home: &Path, metadata: &Path, milliseconds: &str) -> Self {
+    /// Passes a lone Escape on once no byte follows it for as long as the
+    /// Windows client waits, on the client's clock
+    /// (`CLIMON2_CLIENT_LONE_ESCAPE`, #328).
+    fn releasing_escape(home: &Path, metadata: &Path) -> Self {
         Self::launch(
             home,
             metadata,
@@ -118,7 +127,7 @@ impl Pty {
             None,
             false,
             Descriptions::Shared,
-            Some(milliseconds),
+            true,
         )
     }
 
@@ -129,7 +138,7 @@ impl Pty {
         filter: Option<&str>,
         background: bool,
         descriptions: Descriptions,
-        lone_escape: Option<&str>,
+        lone_escape: bool,
     ) -> Self {
         let mut master = -1;
         let mut slave = -1;
@@ -203,8 +212,8 @@ impl Pty {
         if let Some(filter) = filter {
             command.env("CLIMON2_LOG", filter);
         }
-        if let Some(milliseconds) = lone_escape {
-            command.env("CLIMON2_CLIENT_LONE_ESCAPE_MS", milliseconds);
+        if lone_escape {
+            command.env("CLIMON2_CLIENT_LONE_ESCAPE", "released");
         }
         // The client's clock: the system's until a test stands it still.
         command.env("CLIMON2_CLIENT_CLOCK", home.join(CLOCK));
@@ -2737,12 +2746,15 @@ fn ordinary_attach_reports_viewing_and_acknowledges_once_ready_after_attach_and_
 #[test]
 fn a_lone_escape_goes_on_after_the_release_delay_and_otherwise_waits() {
     let (home, metadata, listener) = setup();
-    let mut pty = Pty::releasing_escape(home.path(), &metadata, "50");
+    let mut pty = Pty::releasing_escape(home.path(), &metadata);
     let mut peer = Peer::accept(&listener);
     peer.attach();
     peer.begin();
     pty.wait_raw();
-    pty.master.write_all(b"\x1b").unwrap();
+    let clock = still_clock(home.path());
+    pty.type_consumed(b"\x1b");
+    // Once the client's clock passes Windows' 50 ms, it goes by itself.
+    clock.set(50);
     assert_eq!(peer.input(), b"\x1b");
     pty.master.write_all(b":").unwrap();
     assert_eq!(peer.input(), b":");

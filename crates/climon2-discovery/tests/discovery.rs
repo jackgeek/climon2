@@ -5,7 +5,7 @@ use climon2_core::{
     hello::{Lifecycle, SessionState},
     layout::HomeLayout,
     metadata::{LinuxProcessIdentity, SessionMetadata},
-    protocol::{HANGUP_GRACE, HELLO_TIMEOUT, HelloRequest, read_frame, write_frame},
+    protocol::{HELLO_TIMEOUT, HelloRequest, read_frame, write_frame},
     wire::{
         self, ControlRecord, Counter, Families, FrameLimit, Geometry, Kill, Leave, Mode, Open,
         Outcome as WireOutcome, Ready, Requested, Response, ServerMessage, Success,
@@ -154,9 +154,7 @@ fn response(stream: &mut UnixStream, request_id: u64) -> Response {
 
 fn hello(socket: &Path) -> UnixStream {
     let mut stream = UnixStream::connect(socket).unwrap();
-    stream
-        .set_read_timeout(Some(HANGUP_GRACE + Duration::from_secs(5)))
-        .unwrap();
+    give_up::limit_reads(&stream);
     let hello = HelloRequest { protocol: 1 }.to_frame().unwrap();
     write_frame(&mut stream, &hello).unwrap();
     read_frame(&mut stream).unwrap();
@@ -685,8 +683,8 @@ fn a_silent_daemon_is_uncertain_after_the_two_second_hello_deadline() {
     let peer = thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         read_frame(&mut socket).unwrap();
-        // Only a probe that keeps its own deadline hangs up before this read gives up.
-        socket.set_read_timeout(Some(HELLO_TIMEOUT * 5)).unwrap();
+        // Only a probe that keeps its own deadline hangs up: a hung one meets the give-up.
+        give_up::limit_socket_reads(&socket);
         socket.read_to_end(&mut Vec::new())
     });
 
@@ -981,7 +979,7 @@ fn silent_peer(metadata: &SessionMetadata, probes: usize) -> thread::JoinHandle<
         for _ in 0..probes {
             let (mut socket, _) = listener.accept().unwrap();
             read_frame(&mut socket).unwrap();
-            socket.set_read_timeout(Some(HELLO_TIMEOUT * 5)).unwrap();
+            give_up::limit_socket_reads(&socket);
             assert_eq!(socket.read_to_end(&mut Vec::new()).unwrap(), 0);
         }
     })

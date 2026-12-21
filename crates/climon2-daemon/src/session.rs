@@ -1190,7 +1190,7 @@ mod tests {
     use super::{finished_at, flush_deadline, holds_exit};
     use crate::control::Control;
     use climon2_core::{lifetime::Lifetime, protocol::TerminalSize};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     /// HDL-01 (pure decision): an ordinary session keeps an
     /// early command exit for its first attachment until its initial attach
@@ -1214,7 +1214,7 @@ mod tests {
 
     #[test]
     fn an_ending_session_finishes_at_its_deadline_or_once_drained() {
-        let now = Instant::now();
+        let now = climon2_platform::clock::epoch();
         let later = now + Duration::from_secs(1);
         assert!(!finished_at(None, now, || true), "not ending");
         assert!(!finished_at(Some(later), now, || false), "draining");
@@ -1227,7 +1227,7 @@ mod tests {
     /// and no longer.
     #[test]
     fn final_flushing_lasts_one_further_second() {
-        let finishing = Instant::now();
+        let finishing = climon2_platform::clock::epoch();
         let deadline = Some(flush_deadline(finishing));
         let almost = finishing + Duration::from_millis(999);
         assert!(!finished_at(deadline, almost, || false), "still flushing");

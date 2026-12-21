@@ -37,7 +37,8 @@
 //!    (`climon2-daemon/src/status/clock.rs`); the monitor's `System`
 //!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks; the client library's
 //!    `now` and `Moved` (`climon2-client/src/library/clock.rs`); the
-//!    launcher's Windows hand-off's `System` (`handoff/windows.rs`); the
+//!    installer's Windows folder swap's `Real` (`climon2-install/src/swap.rs`);
+//!    the launcher's Windows hand-off's `System` (`handoff/windows.rs`); the
 //!    platform crate's (`handoff.windows.rs`); the Windows pseudoconsole's
 //!    `System` (`climon2-platform/src/pty.windows.rs`); the Windows wait's
 //!    `System` (`climon2-platform/src/waiting.windows.rs`); the relay's
