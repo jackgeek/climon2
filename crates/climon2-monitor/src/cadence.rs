@@ -39,6 +39,11 @@ impl<K: Clone + Ord, T> Work<K, T> {
         self.queues.entry(key).or_default().push_back(item);
     }
 
+    /// Whether no work waits.
+    pub(crate) fn idle(&self) -> bool {
+        self.queues.values().all(VecDeque::is_empty)
+    }
+
     /// A UI turn begins at `now`: the client served last finishes its
     /// quantum, so the next client with work goes first.
     pub(crate) fn begin(&mut self, now: Instant) {
@@ -110,6 +115,19 @@ mod tests {
     /// client whose work runs out hands on early. The turn ends at exactly
     /// its 8 ms background quantum, one item short of it still doing work;
     /// the next turn starts with the client after the one served last.
+    /// The tests' barrier (#1704): work is idle only while none waits.
+    #[test]
+    fn work_is_idle_until_pushed_and_again_once_done() {
+        let start = climon2_platform::clock::epoch();
+        let mut work = Work::new(Duration::from_secs(1), Duration::from_secs(1));
+        assert!(work.idle());
+        work.push('a', 1);
+        assert!(!work.idle());
+        work.begin(start);
+        assert_eq!(work.next(start), Some(('a', 1)));
+        assert!(work.idle());
+    }
+
     #[test]
     fn clients_take_fair_turns_within_both_quanta() {
         let ms = Duration::from_millis(1);

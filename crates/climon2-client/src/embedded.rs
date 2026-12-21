@@ -373,7 +373,7 @@ impl Embedded {
 
     /// Waits until the instance has something to drain or `timeout`
     /// passes.
-    pub(crate) fn wait(&self, timeout: Duration) -> io::Result<()> {
+    fn wait(&self, timeout: Duration) -> io::Result<()> {
         // SAFETY: the library keeps the notification descriptor open while
         // the communication handle lives, which is until `finish` takes self.
         crate::polling::uninterrupted(unsafe { notifier::wait_raised(self.notification, timeout) })

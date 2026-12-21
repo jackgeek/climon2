@@ -75,6 +75,17 @@ pub fn limit_reads(stream: &std::os::unix::net::UnixStream) {
         .expect("limit the stream's reads");
 }
 
+/// The wall clock's time now, for the evidence a failed test leaves beside
+/// a log, such as when a wait began and when it gave up (#158). It is no
+/// timer: nothing a test asserts or waits on may depend on it.
+#[allow(
+    dead_code,
+    reason = "xtask's copies of this file leave no evidence; the daemon's tests do"
+)]
+pub fn evidence_time() -> std::time::SystemTime {
+    std::time::SystemTime::now()
+}
+
 /// What `poll` finds, polled until it finds something.
 ///
 /// # Panics

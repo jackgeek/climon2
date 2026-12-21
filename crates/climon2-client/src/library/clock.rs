@@ -7,6 +7,9 @@
 //! every other limit then pass only when the file moves it (#1599). A wait
 //! on a clock that stands still looks at it again every [`LOOK`], so a
 //! test that moves it past a deadline sees that deadline pass (#1608).
+//! While it stands still, a test build's log also says when the bridge's
+//! wait ran its course at a reading with nothing to do (#1703): a client
+//! that waits there is idle, and one that spins never says so.
 
 /// Now, on the system's clock.
 #[cfg(not(feature = "test-hooks"))]
@@ -20,7 +23,7 @@ pub(crate) fn now() -> std::time::Instant {
 pub(crate) fn kept(_what: &'static str, _now: std::time::Instant) {}
 
 #[cfg(feature = "test-hooks")]
-pub(crate) use hooked::{kept, now, waited};
+pub(crate) use hooked::{kept, now, resting, waited};
 
 /// The longest a wait lasts, while the clock stands still, before it looks
 /// at the clock again.
@@ -47,6 +50,8 @@ mod hooked {
         /// The reading the clock last gave this thread, and how far past
         /// its origin it stood then, if it stood still.
         static READ: Cell<Option<(Instant, Option<Duration>)>> = const { Cell::new(None) };
+        /// The still reading this thread last said it rested at.
+        static RESTED: Cell<Option<Duration>> = const { Cell::new(None) };
     }
 
     /// The system's clock, as a hook file says.
@@ -77,6 +82,30 @@ mod hooked {
             now
         }
 
+        /// How far past its origin the clock stands now, if it stands
+        /// still.
+        fn still(&self) -> Option<Duration> {
+            self.now();
+            READ.get().and_then(|(_, still)| still)
+        }
+
+        /// Runs `wait`, of at most `timeout`, and says when it ran its
+        /// course with nothing ready while the clock stood still at one
+        /// reading from before it began to after it ended.
+        fn resting(
+            &self,
+            timeout: Duration,
+            wait: impl FnOnce() -> std::io::Result<usize>,
+        ) -> std::io::Result<usize> {
+            let before = self.still();
+            let waited = wait();
+            let idle = matches!(waited, Ok(0)) && !timeout.is_zero();
+            if idle && before.is_some() && self.still() == before {
+                log(rested_line(before));
+            }
+            waited
+        }
+
         /// How long a wait for something `left` away lasts: all of it on a
         /// clock that ran at its last reading, at most [`LOOK`] on one that
         /// stood still.
@@ -86,6 +115,25 @@ mod hooked {
             } else {
                 left
             }
+        }
+    }
+
+    /// The line that says this thread rested at a reading standing `still`
+    /// past the clock's origin: once for each reading.
+    fn rested_line(still: Option<Duration>) -> Option<String> {
+        let still = still?;
+        let said = RESTED.replace(Some(still));
+        (said != Some(still)).then(|| {
+            format!(
+                "test hook: rested at {} ms on a clock standing still",
+                still.as_millis()
+            )
+        })
+    }
+
+    fn log(line: Option<String>) {
+        if let Some(line) = line {
+            tracing::info!("{line}");
         }
     }
 
@@ -111,6 +159,19 @@ mod hooked {
             .get()
             .and_then(|(read, still)| still.filter(|_| read == now));
         hook_clock::kept(what, still);
+    }
+
+    /// Runs `wait`, a wait of at most `timeout` that gives how many of its
+    /// watches were ready. When it ran its course with nothing ready, while
+    /// the clock stood still at one reading throughout, the log says so,
+    /// once for each reading: "test hook: rested at N ms on a clock
+    /// standing still". A test that sets a reading and sees the line knows
+    /// the client waited idle after it; one that spins never says so.
+    pub(crate) fn resting(
+        timeout: Duration,
+        wait: impl FnOnce() -> std::io::Result<usize>,
+    ) -> std::io::Result<usize> {
+        clock().resting(timeout, wait)
     }
 
     /// How long a wait for something `left` away, as the last [`now`]
@@ -157,6 +218,52 @@ mod hooked {
             assert_eq!(READ.get(), Some((origin, Some(Duration::ZERO))));
             std::fs::write(&file, "=2001").unwrap();
             assert_eq!(clock.now() - origin, Duration::from_millis(2001));
+        }
+
+        /// A wait that ran its course with nothing ready, on a clock that
+        /// stood still at one reading throughout, is a rest; said once for
+        /// each reading.
+        #[test]
+        fn an_idle_wait_on_a_standstill_is_a_rest_said_once_a_reading() {
+            let (clock, file, _folder) = holding("=0");
+            assert_eq!(clock.resting(LOOK, || Ok(0)).unwrap(), 0);
+            assert_eq!(RESTED.get(), Some(Duration::ZERO));
+            assert_eq!(rested_line(Some(Duration::ZERO)), None, "said once");
+            std::fs::write(&file, "=7").unwrap();
+            assert_eq!(
+                rested_line(Some(Duration::from_millis(7))).as_deref(),
+                Some("test hook: rested at 7 ms on a clock standing still")
+            );
+            assert_eq!(rested_line(None), None);
+        }
+
+        /// A wait that found something ready, failed, had no time to run,
+        /// ran on a clock that runs, or saw the clock move is no rest.
+        #[test]
+        fn a_busy_short_running_or_moved_wait_is_no_rest() {
+            let (still, file, _folder) = holding("=0");
+            assert_eq!(still.resting(LOOK, || Ok(1)).unwrap(), 1);
+            assert!(
+                still
+                    .resting(LOOK, || Err(std::io::ErrorKind::Interrupted.into()))
+                    .is_err()
+            );
+            still.resting(Duration::ZERO, || Ok(0)).unwrap();
+            still
+                .resting(LOOK, || {
+                    std::fs::write(&file, "=1").unwrap();
+                    Ok(0)
+                })
+                .unwrap();
+            let (running, _file, _folder) = holding("0");
+            running.resting(LOOK, || Ok(0)).unwrap();
+            assert_eq!(RESTED.get(), None);
+            assert_eq!(
+                resting(LOOK, || Ok(0)).unwrap(),
+                0,
+                "the system's clock runs"
+            );
+            assert_eq!(RESTED.get(), None);
         }
 
         /// A clock not yet read has not stood still: a wait on it lasts as

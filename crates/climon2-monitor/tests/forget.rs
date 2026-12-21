@@ -21,7 +21,6 @@ use common::*;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
     time::Duration,
 };
 
@@ -73,11 +72,11 @@ impl Remembering {
         steps_until(&mut self.monitor, &key, state);
     }
 
-    /// Leaves the monitor and starts another in the same home, a second
-    /// later, as each process's log is named by the second it starts in.
+    /// Leaves the monitor and starts another in the same home. A log named
+    /// by the same second and process as the last one's takes the next
+    /// free number (`LogFile::monitor`), so it may start at once.
     fn restart(&mut self) {
         leave(&mut self.monitor);
-        thread::sleep(Duration::from_millis(1100));
         self.monitor = started_on(&self.root, STEADY, Arc::new(self.clock.clone()));
     }
 

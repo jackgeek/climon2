@@ -1850,11 +1850,11 @@ enum Answer {
     Hello(&'static str),
     /// Read the hello and never answer, until the prober hangs up.
     Silent,
-    /// As [`Answer::Silent`]; while the first connection is still open,
-    /// once this flag is set (by a test that set it after sending a
-    /// request), record [`Heard::Requested`]. Later connections are
-    /// [`Answer::Silent`].
-    Watched(std::sync::Arc<std::sync::atomic::AtomicBool>),
+    /// As [`Answer::Silent`], but the first connection waits at this gate
+    /// (opened by a test after sending a request) and records
+    /// [`Heard::Requested`] if the prober was still waiting for its hello
+    /// when it passed. Later connections are [`Answer::Silent`].
+    Watched(std::sync::Arc<Gate>),
     /// The hello as [`Answer::Hello`] gives it; then hold the connection,
     /// answering nothing, until the peer hangs up or the fake is dropped:
     /// a client's Open never completes while it holds.
@@ -1927,6 +1927,26 @@ enum Act {
     Unanswered,
 }
 
+/// A gate a test opens once, which a fake daemon's thread waits at.
+#[derive(Default)]
+struct Gate {
+    open: std::sync::Mutex<bool>,
+    opened: std::sync::Condvar,
+}
+
+impl Gate {
+    fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+
+    /// Waits until the gate is open.
+    fn pass(&self) {
+        let open = self.open.lock().unwrap();
+        drop(self.opened.wait_while(open, |open| !*open).unwrap());
+    }
+}
+
 /// What a fake daemon heard, in the order its threads recorded it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Heard {
@@ -1949,20 +1969,20 @@ enum Heard {
     Requested,
 }
 
-/// Every fake daemon's record of one test: when, which session, what.
-type Ear = std::sync::Arc<std::sync::Mutex<Vec<(Instant, &'static str, Heard)>>>;
+/// Every fake daemon's record of one test, in order: which session, what.
+type Ear = std::sync::Arc<std::sync::Mutex<Vec<(&'static str, Heard)>>>;
 
 fn hear(ear: &Ear, id: &'static str, heard: Heard) {
-    ear.lock().unwrap().push((Instant::now(), id, heard));
+    ear.lock().unwrap().push((id, heard));
 }
 
-/// What `ear` recorded of kind `heard`, in order.
-fn heard(ear: &Ear, heard: Heard) -> Vec<(Instant, &'static str)> {
+/// Which sessions `ear` recorded a `heard` of, in order.
+fn heard(ear: &Ear, heard: Heard) -> Vec<&'static str> {
     ear.lock()
         .unwrap()
         .iter()
-        .filter(|(_, _, kind)| *kind == heard)
-        .map(|(at, id, _)| (*at, *id))
+        .filter(|(_, kind)| *kind == heard)
+        .map(|(id, _)| *id)
         .collect()
 }
 
@@ -2117,27 +2137,16 @@ fn answer_once(
             let _ = connection.read_to_end(&mut Vec::new());
             hear(ear, id, Heard::Closed);
         }
-        Answer::Watched(sent) => {
-            // A read that times out shows the prober has neither hung up nor
-            // sent more (a probe never does); one that returns shows it has.
-            let _ = connection.set_read_timeout(Some(Duration::from_millis(10)));
-            let open = |mut connection: &std::os::unix::net::UnixStream| {
-                connection.read(&mut [0; 1]).is_err_and(|error| {
-                    matches!(
-                        error.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    )
-                })
-            };
-            while open(connection) {
-                if sent.load(std::sync::atomic::Ordering::SeqCst) {
-                    if open(connection) {
-                        hear(ear, id, Heard::Requested);
-                    }
-                    break;
-                }
+        Answer::Watched(gate) => {
+            gate.pass();
+            // Nothing to read shows the prober has neither hung up nor sent
+            // more (a probe never does): it still waits for its hello.
+            let _ = connection.set_nonblocking(true);
+            let read = connection.read(&mut [0; 1]);
+            if read.is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock) {
+                hear(ear, id, Heard::Requested);
             }
-            let _ = connection.set_read_timeout(Some(TIMEOUT));
+            let _ = connection.set_nonblocking(false);
             let _ = connection.read_to_end(&mut Vec::new());
             hear(ear, id, Heard::Closed);
         }
@@ -2437,7 +2446,7 @@ fn uncertain_discovery_is_explicit_and_never_deletes_metadata_or_clients() {
     );
     assert_eq!(library_logs(&package, stale_id), Vec::<PathBuf>::new());
     fs::rename(&parked, &live.metadata).unwrap();
-    assert_eq!(heard(&ear, Heard::Client), []);
+    assert_eq!(heard(&ear, Heard::Client), [""; 0]);
     for file in [
         &malformed,
         &oversized,
@@ -2509,8 +2518,8 @@ fn clients_start_one_at_a_time_newest_first_with_ascending_id_ties() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|(_, _, heard)| matches!(heard, Heard::Client | Heard::HangingUp))
-        .map(|(_, id, heard)| (*id, *heard))
+        .filter(|(_, heard)| matches!(heard, Heard::Client | Heard::HangingUp))
+        .copied()
         .collect();
     let expected: Vec<_> = order
         .iter()
@@ -2528,21 +2537,31 @@ fn clients_start_one_at_a_time_newest_first_with_ascending_id_ties() {
 /// it, even when the large drawer is opened during a pass. With
 /// `scheduling.probes` at 1, each pass probes three silent daemons one at a
 /// time, each for the frozen two-second hello deadline, so the first pass
-/// lasts about six seconds: the large drawer is requested in it under any load
-/// that lets the test act within that time. That the request came during the
-/// first pass is proven, not assumed: a daemon's first probe, still open
-/// after the request was sent, records it. Each daemon's nth probe belongs to
-/// the nth pass. A pass starts when its first probe connects and ends when
-/// its last probe hangs up; a zero cadence, one measured from the pass's
-/// start, or an overlap would start the next pass at or before that end. The
-/// bound allows half the cadence for observer lag.
+/// lasts about six seconds: the large drawer is requested in it under any
+/// load that lets the test act within that time. That the request came
+/// during the first pass is proven, not assumed: a daemon's first probe,
+/// still waiting for its hello when the test opens the daemons' gate after
+/// sending the request, records it. Each daemon's nth probe belongs to the
+/// nth pass. A pass starts when its first probe connects and ends when its
+/// last probe hangs up; an overlap would start the next pass before that
+/// end.
+///
+/// With test hooks the cadence runs on discovery's clock, standing still
+/// (#1702), so no real time is measured: the first pass starts before the
+/// clock has moved at all. After each pass the monitor logs that its second
+/// had not gone at the reading the pass ended at, and again a millisecond
+/// short of the second, and no pass starts meanwhile, however long that
+/// takes; the next starts once the test moves the clock the whole second.
+/// A zero cadence, or one counted from the pass's start or from the first
+/// pass's end, starts a pass early. A release archive has no such clock:
+/// there the test checks the order of the passes only.
 #[test]
 fn discovery_passes_start_a_second_after_the_previous_one_ends_without_overlap() {
     let package = Package::new();
     without_first_run_toast(&package);
     limits_config(&package, serde_json::json!({"scheduling": {"probes": 1}}));
     let ear = Ear::default();
-    let sent = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gate = std::sync::Arc::new(Gate::default());
     let ids = [
         "0d5c0000-0000-4000-8000-0000000000c1",
         "0d5c0000-0000-4000-8000-0000000000c2",
@@ -2551,55 +2570,105 @@ fn discovery_passes_start_a_second_after_the_previous_one_ends_without_overlap()
     let silent: Vec<_> = ids
         .iter()
         .map(|id| {
-            let answer = Answer::Watched(sent.clone());
+            let answer = Answer::Watched(gate.clone());
             FakeDaemon::start(&package, id, "2026-01-01T00:00:00.000Z", answer, &ear)
         })
         .collect();
-    let started = Instant::now();
-    let mut terminal = outer(&package, "c2 monitor");
-    let connections = |count: usize| {
-        let reached = climon2_test_term::give_up::poll_for(|| {
-            (heard(&ear, Heard::Connected).len() >= count).then_some(())
-        });
-        assert!(reached.is_some(), "{:?}", ear.lock().unwrap());
-    };
+    let file = package.isolation.home().join("discovery-clock");
+    let clock = (!archive()).then(|| StillClock::stopped(file.clone()));
+    let hook = format!("CLIMON2_MONITOR_DISCOVERY_CLOCK={}", quote(&file));
+    let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     // The first pass has started: request the large drawer during it.
-    connections(1);
+    until_connected(&ear, 1);
     terminal.send("\x1dg").unwrap();
-    sent.store(true, std::sync::atomic::Ordering::SeqCst);
+    gate.open();
     shows_row(&mut terminal, "║Unavailable fake");
+    if let Some(clock) = &clock {
+        for pass in 0..2 {
+            held_a_second(&package, &ear, clock, pass, ids.len());
+        }
+    }
     // The third pass has started.
-    connections(2 * ids.len() + 1);
+    until_connected(&ear, 2 * ids.len() + 1);
     terminal.send("\x1dx").unwrap();
     assert_released(&package, &mut terminal, 0);
     drop(silent);
     let ear = ear.lock().unwrap().clone();
-    assert!(ear[0].0 - started < TIMEOUT);
     assert!(
-        ear.iter().any(|(_, _, heard)| *heard == Heard::Requested),
+        ear.iter().any(|(_, heard)| *heard == Heard::Requested),
         "the large drawer was not requested during the first pass: {ear:?}"
     );
-    // When each daemon heard its nth record of a kind, if it did.
+    // Where in the record each daemon's nth record of a kind is, if it is.
     let nth = |kind: Heard, n: usize| {
         ids.map(|id| {
-            ear.iter()
-                .filter(|(_, heard_by, heard)| *heard_by == id && *heard == kind)
-                .map(|(at, _, _)| *at)
-                .nth(n)
+            let of = ear.iter().enumerate();
+            let mut of = of.filter(|(_, heard)| **heard == (id, kind));
+            of.nth(n).map(|(at, _)| at)
         })
     };
     for pass in 0..2 {
-        // Every probe of this pass hung up; the next pass's first connected.
+        // Every probe of this pass hung up before the next pass's first
+        // connected.
         let ended = nth(Heard::Closed, pass).map(|at| at.unwrap_or_else(|| panic!("{ear:?}")));
         let ended = ended.into_iter().max().unwrap();
         let began = nth(Heard::Connected, pass + 1).into_iter().flatten().min();
-        let after = began.and_then(|began| began.checked_duration_since(ended));
         assert!(
-            after.is_some_and(|after| after >= Duration::from_millis(500)),
-            "pass {pass} to the next: {after:?}: {ear:?}"
+            began.is_some_and(|began| began > ended),
+            "pass {pass} to the next: {ended} {began:?}: {ear:?}"
         );
     }
     package.assert_clean();
+}
+
+/// Waits until the fake daemons in `ear` heard `count` connections.
+fn until_connected(ear: &Ear, count: usize) {
+    let reached = give_up::poll_for(|| (heard(ear, Heard::Connected).len() >= count).then_some(()));
+    assert!(reached.is_some(), "{:?}", ear.lock().unwrap());
+}
+
+/// What the monitor logs once it found discovery's second after a pass not
+/// yet gone at a reading `at` milliseconds past the origin of discovery's
+/// clock, standing still.
+fn cadence_kept(at: u64) -> String {
+    format!("test hook: discovery cadence kept at {at} ms on a clock standing still")
+}
+
+/// With discovery's `clock` standing still where the test left it, the
+/// `pass`th pass's second, counting from 0: waits until each of its
+/// `probes` probes hung up and the monitor found the second not gone at the
+/// reading the pass ended at, a second for each earlier pass; moves the
+/// clock a millisecond short of the second and checks that the monitor
+/// looked again and no pass started; then moves it the whole second and
+/// waits until the next pass starts.
+fn held_a_second(package: &Package, ear: &Ear, clock: &StillClock, pass: u64, probes: usize) {
+    let ended = 1000 * pass;
+    let probed = probes * (pass as usize + 1);
+    // Each look finds no pass started beyond this one.
+    let kept = |at| {
+        let connected = heard(ear, Heard::Connected).len();
+        assert!(
+            connected <= probed,
+            "a pass started early: {:?}",
+            ear.lock().unwrap()
+        );
+        monitor_log(package).contains(&cadence_kept(at))
+    };
+    give_up::wait_for("the pass's end and the second's first look", || {
+        (heard(ear, Heard::Closed).len() >= probed && kept(ended)).then_some(())
+    });
+    clock.set(ended + 999);
+    give_up::wait_for("a look a millisecond short", || {
+        kept(ended + 999).then_some(())
+    });
+    let connected = heard(ear, Heard::Connected).len();
+    assert_eq!(
+        connected,
+        probed,
+        "a pass started early: {:?}",
+        ear.lock().unwrap()
+    );
+    clock.set(ended + 1000);
+    until_connected(ear, probed + 1);
 }
 
 /// [`titled_hold`], reporting a root OSC 7501 `clear` after the title: the
@@ -6384,7 +6453,7 @@ const GONE: &str = "Session no longer exists";
 /// turn, as `ear` recorded them.
 fn requests_by_turn(ear: &Ear, id: &str) -> Vec<Vec<u8>> {
     let mut turns: Vec<Vec<u8>> = Vec::new();
-    for (_, heard_by, heard) in ear.lock().unwrap().iter() {
+    for (heard_by, heard) in ear.lock().unwrap().iter() {
         match heard {
             Heard::Served if *heard_by == id => turns.push(Vec::new()),
             Heard::Request(code) if *heard_by == id => turns.last_mut().unwrap().push(*code),
@@ -9063,9 +9132,6 @@ fn idle(title: &str) -> Answer {
 /// Every client the fakes heard Open from, in order.
 fn served(ear: &Ear) -> Vec<&'static str> {
     heard(ear, Heard::Served)
-        .into_iter()
-        .map(|(_, id)| id)
-        .collect()
 }
 
 /// Waits, within a bound, until `ear` has heard `count` Opens.
@@ -9792,7 +9858,7 @@ fn inside_the_delete_dialog_prefix_j_cancels_and_jumps_and_prefix_x_exits() {
 fn times_heard(ear: &Ear, id: &str, what: Heard) -> usize {
     heard(ear, what)
         .into_iter()
-        .filter(|(_, heard_by)| *heard_by == id)
+        .filter(|heard_by| *heard_by == id)
         .count()
 }
 
