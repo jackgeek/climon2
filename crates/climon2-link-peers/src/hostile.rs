@@ -20,9 +20,10 @@ use climon2_link::{
     Advertisement, Carrier, Hello, HubRecord, Introduction, Invitation, Invitations, Link, Next,
     PublicKey, Randomness, RelayEnd, RelayRecord, RelayStream, Revisions, StaticKey, Time, drive,
 };
+use climon2_platform::link_socket::LinkStream;
 use climon2_test_term::give_up;
 use std::{
-    io::{self, ErrorKind, Read, Write},
+    io::{self, Read, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc,
@@ -270,7 +271,7 @@ impl Server {
             Ok([Next::Wait, Next::Step][usize::from(sent)])
         };
         let mut wire = Quick {
-            stream,
+            stream: stream.into(),
             clock: self.clock.clone(),
         };
         let _ = drive(&mut link, &mut wire, randomness, between);
@@ -342,10 +343,11 @@ fn hello_record(release: &str, name: &str, largest: u32) -> Vec<u8> {
     record
 }
 
-/// One TCP connection whose waits are short, so that a word to move on is
-/// heard between them.
+/// One link connection whose waits are short, so that a word to move on is
+/// heard between them, read through the link socket as a relay reads its
+/// link.
 struct Quick {
-    stream: TcpStream,
+    stream: LinkStream,
     clock: LinkClock,
 }
 
@@ -360,13 +362,7 @@ impl Carrier for Quick {
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         let wait = wait.unwrap_or(TICK).clamp(Duration::from_millis(1), TICK);
-        self.stream.set_read_timeout(Some(wait))?;
-        self.stream
-            .read(buffer)
-            .map_err(|error| match error.kind() {
-                ErrorKind::WouldBlock => ErrorKind::TimedOut.into(),
-                _ => error,
-            })
+        self.stream.read(buffer, wait)
     }
 }
 

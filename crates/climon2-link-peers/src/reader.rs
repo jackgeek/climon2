@@ -8,14 +8,15 @@ use climon2_link::{
     Advertisement, Carrier, Hello, HubClose, HubEnd, HubRecord, HubStream, Next, OpenStream,
     PublicKey, RelayRecord, RelayStream, Revisions, Session, StaticKey, Time, client, drive,
 };
+use climon2_platform::link_socket::LinkStream;
 use std::{
-    io::{self, Read, Write},
+    io,
     net::{SocketAddr, TcpStream},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
-use crate::stand_in::Seeded;
+use crate::stand_in::{LinkClock, Seeded};
 
 /// How the stand-in reads the relay: the stream's first credit, whether it
 /// grants back each Event's length as it reads it, as a hub monitor does,
@@ -67,14 +68,15 @@ pub fn read(
     if reading.rate.is_some() {
         receive_buffer(&stream, 65_536);
     }
-    let started = Instant::now();
+    let clock = LinkClock::default();
     let mut advertised = Vec::new();
     let mut said = Vec::new();
-    let mut opened: Option<Instant> = None;
+    let mut opened: Option<Duration> = None;
     let mut arrived = Vec::new();
     let between = |end: &mut HubEnd| {
+        let now = clock.now().elapsed();
         assert!(
-            started.elapsed() < wait,
+            now < wait,
             "the stream never ended: {} records, the last {:?}",
             said.len(),
             said.last()
@@ -110,7 +112,7 @@ pub fn read(
                             })
                             .unwrap();
                         }
-                        opened = Some(Instant::now());
+                        opened = Some(now);
                     }
                     if let (RelayStream::Event(_), true) = (&record, reading.grants) {
                         // Refused once the stream's end, read in the same
@@ -122,7 +124,7 @@ pub fn read(
                         });
                     }
                     let over = matches!(record, RelayStream::Ended(_) | RelayStream::Refused(_));
-                    let since = opened.map_or(Duration::ZERO, |opened| opened.elapsed());
+                    let since = opened.map_or(Duration::ZERO, |opened| now - opened);
                     arrived.push((since, record.length()));
                     said.push(record);
                     if over {
@@ -135,9 +137,9 @@ pub fn read(
         }
         Ok(replied)
     };
-    let mut wire = Dialled::new(stream, reading.rate);
+    let mut wire = Dialled::new(stream, &clock, reading.rate);
     drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
-    let after = opened.expect("the stream opened").elapsed();
+    let after = clock.now().elapsed() - opened.expect("the stream opened");
     Heard {
         advertised,
         said,
@@ -160,10 +162,10 @@ pub fn snapshot(
     let relay_key = PublicKey::from_bytes(relay_key);
     let mut end = HubEnd::dialling(Revisions::published(), own, relay_key, hello);
     let stream = TcpStream::connect(relay).unwrap();
-    let started = Instant::now();
+    let clock = LinkClock::default();
     let mut advertised = Vec::new();
     let between = |end: &mut HubEnd| {
-        assert!(started.elapsed() < wait, "no Snapshot complete");
+        assert!(clock.now().elapsed() < wait, "no Snapshot complete");
         for record in end.records() {
             match record {
                 RelayRecord::Advertisement(Advertisement::Session(listed)) => {
@@ -178,7 +180,7 @@ pub fn snapshot(
         }
         Ok(Next::Wait)
     };
-    let mut wire = Dialled::new(stream, None);
+    let mut wire = Dialled::new(stream, &clock, None);
     drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
     advertised
 }
@@ -208,19 +210,20 @@ fn take_control() -> HubStream {
 }
 
 /// The stand-in's connection, reading at most `rate` bytes a second when it
-/// has one, on a clock that starts with it.
+/// has one, on the stand-in's link clock, read through the link socket as
+/// a hub monitor reads its link.
 struct Dialled {
-    stream: TcpStream,
-    started: Instant,
+    stream: LinkStream,
+    clock: LinkClock,
     rate: Option<u32>,
     read: u64,
 }
 
 impl Dialled {
-    fn new(stream: TcpStream, rate: Option<u32>) -> Self {
+    fn new(stream: TcpStream, clock: &LinkClock, rate: Option<u32>) -> Self {
         Self {
-            stream,
-            started: Instant::now(),
+            stream: stream.into(),
+            clock: clock.clone(),
             rate,
             read: 0,
         }
@@ -231,14 +234,15 @@ impl Dialled {
         let Some(rate) = self.rate else {
             return most;
         };
-        let earned = (self.started.elapsed().as_secs_f64() * f64::from(rate)) as u64;
+        let since = self.clock.now().elapsed();
+        let earned = (since.as_secs_f64() * f64::from(rate)) as u64;
         usize::try_from(earned.saturating_sub(self.read)).map_or(most, |left| left.min(most))
     }
 }
 
 impl Carrier for Dialled {
     fn now(&mut self) -> Time {
-        Time::since_start(self.started.elapsed())
+        self.clock.now()
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -251,19 +255,11 @@ impl Carrier for Dialled {
             .max(Duration::from_millis(1));
         let allowed = self.allowed(buffer.len());
         if allowed == 0 {
+            // The rate's pace, in real time as the clock's.
             thread::sleep(wait.min(Duration::from_millis(5)));
             return Err(io::Error::new(io::ErrorKind::TimedOut, "not read yet"));
         }
-        self.stream.set_read_timeout(Some(wait))?;
-        match self.stream.read(&mut buffer[..allowed]) {
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                Err(io::Error::new(io::ErrorKind::TimedOut, "nothing arrived"))
-            }
+        match self.stream.read(&mut buffer[..allowed], wait) {
             Ok(read) => {
                 self.read += read as u64;
                 Ok(read)

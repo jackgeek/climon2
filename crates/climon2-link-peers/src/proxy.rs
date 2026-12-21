@@ -11,14 +11,14 @@
 //! down until a test has looked at the gap.
 
 use std::{
-    io::{ErrorKind, Read, Write},
+    io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 /// Which way a chunk is going.
@@ -138,7 +138,6 @@ impl Proxy {
         held: Option<Arc<Mutex<Vec<TcpStream>>>>,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let shared = Shared {
             relay,
@@ -202,30 +201,34 @@ impl Proxy {
     }
 }
 
+/// A dropped proxy stops its acceptor: it says so, then dials itself, so
+/// that the acceptor's wait for a connection ends and it reads the word.
 impl Drop for Proxy {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Relaxed);
+        self.stopping.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(self.address);
         if let Some(acceptor) = self.acceptor.take() {
             acceptor.join().unwrap();
         }
     }
 }
 
+/// Carries each connection `listener` accepts, until the proxy is
+/// stopping: it waits for each one, and a dropped proxy's own dial ends
+/// the last wait.
 fn accept(listener: &TcpListener, shared: &Shared, stopping: &AtomicBool) {
-    while !stopping.load(Ordering::Relaxed) {
+    loop {
         let hub = match listener.accept() {
             Ok((hub, _)) => hub,
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                thread::sleep(Duration::from_millis(5));
-                continue;
-            }
             Err(error) => panic!("the proxy cannot accept: {error}"),
         };
+        if stopping.load(Ordering::SeqCst) {
+            return;
+        }
         if shared.refusing.load(Ordering::SeqCst) {
             continue;
         }
         shared.accepted.lock().unwrap().push(Instant::now());
-        hub.set_nonblocking(false).unwrap();
         let connection = {
             let mut carried = shared.carried.lock().unwrap();
             carried.push(Carried::default());

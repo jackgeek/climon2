@@ -14,7 +14,7 @@ use climon2_link::{
 use climon2_platform::link_socket::LinkStream;
 use climon2_test_term::give_up;
 use std::{
-    io::{self, ErrorKind, Read, Write},
+    io,
     net::{SocketAddr, TcpStream},
     sync::mpsc::{self, Receiver, Sender, TryRecvError},
     thread::{self, JoinHandle},
@@ -177,13 +177,16 @@ pub fn link(address: SocketAddr, paired: Paired) -> JoinHandle<HubLink> {
     })
 }
 
-/// One TCP connection on its link clock.
-struct Dialled(TcpStream, LinkClock);
+/// One TCP connection on its link clock, read as a hub monitor reads its
+/// link: through the link socket, which waits as long as the link code
+/// says.
+struct Dialled(LinkStream, LinkClock);
 
 /// A connection to the relay at `address`, on loopback: it connects or is
 /// refused at once.
 fn dial(address: SocketAddr) -> io::Result<Dialled> {
-    Ok(Dialled(TcpStream::connect(address)?, LinkClock::default()))
+    let stream = TcpStream::connect(address)?;
+    Ok(Dialled(stream.into(), LinkClock::default()))
 }
 
 impl Carrier for Dialled {
@@ -197,11 +200,7 @@ impl Carrier for Dialled {
 
     fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         let wait = wait.unwrap_or(WAIT).max(Duration::from_millis(1));
-        self.0.set_read_timeout(Some(wait))?;
-        self.0.read(buffer).map_err(|error| match error.kind() {
-            ErrorKind::WouldBlock => ErrorKind::TimedOut.into(),
-            _ => error,
-        })
+        self.0.read(buffer, wait)
     }
 }
 

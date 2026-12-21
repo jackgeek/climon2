@@ -377,9 +377,9 @@ pub const MINTED: Time = Time::since_start(Duration::ZERO);
 /// A link peer's link clock (#1796): real time since its first reading,
 /// shared by each connection of one peer. A peer of a hub monitor under
 /// test keeps real time as a real relay does: its keepalives and the
-/// silences it ends a link over are the link code's, in seconds. Only the
-/// link code reads it, through the peer's carrier; nothing a test waits
-/// for or asserts reads it.
+/// silences it ends a link over are the link code's, in seconds. The link
+/// code reads it through the peer's carrier, and a reading stand-in hub
+/// monitor (`reader`) paces its reads and times its stream on it (#1798).
 #[derive(Clone, Debug, Default)]
 pub struct LinkClock(Arc<OnceLock<Instant>>);
 

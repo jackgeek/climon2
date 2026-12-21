@@ -139,16 +139,12 @@ pub fn fault(setup: &Setup) -> Value {
     Value::Object(report)
 }
 
-/// Snapshots until `workers` reaches `count`, bounded.
+/// Snapshots until `workers` reaches `count`, bounded: the last snapshot.
 fn snapshot_with_workers(api: Api, handles: Handles, count: u64) -> Value {
-    let deadline = probe::deadline();
-    loop {
+    climon2_fixtures::until(|gave_up| {
         let (call, metrics) = api.snapshot(handles);
-        if metrics["workers"] == count || Instant::now() >= deadline {
-            return json!([call, metrics]);
-        }
-        std::thread::yield_now();
-    }
+        (metrics["workers"] == count || gave_up).then(|| json!([call, metrics]))
+    })
 }
 
 /// `workers`, with `CLIMON2_LIBRARY_FAULT=worker` or `stall-cleanup`: the

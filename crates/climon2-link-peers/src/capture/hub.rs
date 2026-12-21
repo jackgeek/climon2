@@ -10,8 +10,9 @@ use climon2_link::{
     PairingRun, Pin, PublicKey, Randomness, RelayRecord, RelayStream, Revisions, StaticKey, Time,
     drive,
 };
+use climon2_platform::link_socket::LinkStream;
 use std::{
-    io::{self, ErrorKind, Read, Write},
+    io,
     net::{SocketAddr, TcpStream},
     sync::{
         Arc, Mutex,
@@ -149,8 +150,10 @@ fn entries(record: &RelayRecord, session: [u8; 16]) -> Vec<Entry> {
     }
 }
 
+/// One link connection, read through the link socket as a hub monitor
+/// reads its link.
 struct Wire {
-    stream: TcpStream,
+    stream: LinkStream,
     clock: LinkClock,
 }
 
@@ -159,7 +162,7 @@ impl Wire {
     /// is refused at once.
     fn dial(relay: SocketAddr, clock: &LinkClock) -> Self {
         Self {
-            stream: TcpStream::connect(relay).unwrap(),
+            stream: TcpStream::connect(relay).unwrap().into(),
             clock: clock.clone(),
         }
     }
@@ -180,13 +183,7 @@ impl Carrier for Wire {
         let wait = wait
             .map_or(tick, |wait| wait.min(tick))
             .max(Duration::from_millis(1));
-        self.stream.set_read_timeout(Some(wait))?;
-        self.stream
-            .read(buffer)
-            .map_err(|error| match error.kind() {
-                ErrorKind::WouldBlock => ErrorKind::TimedOut.into(),
-                _ => error,
-            })
+        self.stream.read(buffer, wait)
     }
 }
 

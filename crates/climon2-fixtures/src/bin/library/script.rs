@@ -46,8 +46,7 @@
 //!   destroy and join.
 //!
 //! Each step reports its calls, with `elapsed_us` for the calls the contract
-//! keeps bounded and free of daemon I/O; `started_us` has when each step
-//! started.
+//! keeps bounded and free of daemon I/O.
 
 use super::{
     abi::{Api, Drain, Handles},
@@ -62,8 +61,8 @@ use climon2_core::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap, fs, os::unix::net::UnixStream, path::Path, sync::mpsc::Receiver,
-    time::Instant,
+    collections::BTreeMap, fs, ops::ControlFlow, os::unix::net::UnixStream, path::Path,
+    sync::mpsc::Receiver, time::Instant,
 };
 
 struct Instance {
@@ -97,15 +96,7 @@ pub fn script(setup: &Setup) -> Value {
         descriptors: None,
     };
     let steps = setup.input["steps"].as_array().expect("steps");
-    let started = Instant::now();
-    let mut starts = Vec::new();
-    let reports: Vec<Value> = steps
-        .iter()
-        .map(|step| {
-            starts.push(started.elapsed().as_micros() as u64);
-            world.step(step)
-        })
-        .collect();
+    let reports: Vec<Value> = steps.iter().map(|step| world.step(step)).collect();
     let api = setup.api;
     let peers: Map<String, Value> = world
         .instances
@@ -114,7 +105,6 @@ pub fn script(setup: &Setup) -> Value {
         .collect();
     json!({
         "steps": reports,
-        "started_us": starts,
         "peers": peers,
         "timeline": api.timeline.report(),
         "ledger": api.ledger.report(),
@@ -358,11 +348,10 @@ fn drain(api: Api, instance: &mut Instance, step: &Value) -> Value {
     let descriptor = api.notification(handles).1;
     let keep = step["keep"].as_bool().unwrap_or(false);
     let (mut drains, mut records, mut terminal) = (Vec::new(), Vec::new(), false);
-    let deadline = probe::deadline();
-    while !terminal
-        && !met(&step["until"], &drains, &records, terminal)
-        && Instant::now() < deadline
-    {
+    climon2_fixtures::step_until_done(descriptor, || {
+        if terminal || met(&step["until"], &drains, &records, terminal) {
+            return ControlFlow::Break(());
+        }
         let started = Instant::now();
         let (call, drained) = api.drain(handles);
         let elapsed = started.elapsed().as_micros() as u64;
@@ -388,12 +377,11 @@ fn drain(api: Api, instance: &mut Instance, step: &Value) -> Value {
         }
         drains.push(entry);
         if !ok {
-            break;
+            return ControlFlow::Break(());
         }
-        if drained_nothing(&drains) && !met(&step["until"], &drains, &records, terminal) {
-            probe::wait_readable(descriptor, deadline);
-        }
-    }
+        let waits = drained_nothing(&drains) && !met(&step["until"], &drains, &records, terminal);
+        ControlFlow::Continue(waits)
+    });
     json!({ "drains": drains, "records": records, "terminal": terminal })
 }
 
