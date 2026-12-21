@@ -5252,38 +5252,56 @@ mod tests {
     }
 
     /// Owner decision on #116 (2026-11-16): discovery proving a session
-    /// gone drops the retry already scheduled for it.
+    /// gone drops the retry already scheduled for it. The supervisor's
+    /// clock stands still until the test moves it, so the retry cannot
+    /// fall due before `forget`; a second session, failing too, is started
+    /// after `forget` and its retry scheduled, which proves `forget` was
+    /// taken in. Its retry, due at the same moment, starting once the clock
+    /// moves is the round in which the dropped one would have started.
     #[test]
     fn a_scheduled_retry_is_dropped_once_its_session_is_gone() {
-        let id = session(24, 1);
-        let failing = Script {
+        let [id, witness] = [session(24, 1), session(24, 2)];
+        let failing = || Script {
             ends_unopened: Some(b"transport io_error: refused"),
             retry: native::RETRY_PASSIVE,
             ..Script::default()
         };
-        script(&id, failing);
+        script(&id, failing());
+        script(&witness, failing());
         let backoff = Backoff {
             initial_ms: 100,
             cap_ms: 100,
             jitter_percent: 0,
         };
         let limits = climon2_core::config::Limits::default().library();
-        let mut supervised = retrying(1, 20_000, fake_library(), (limits, backoff));
-        supervised
-            .supervisor
-            .start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
+        let clock = Still::new();
+        let still = Arc::clone(&clock);
+        let first = Identifiers::default();
+        let retry = (limits, backoff);
+        let mut supervised = configured(2, 20_000, fake_library(), retry, first, |context| {
+            context.clock = still;
+        });
+        let created = "2026-11-13T10:00:00.000Z";
+        supervised.supervisor.start_client(metadata(&id, created));
         crate::give_up::wait_for("a scheduled retry", || {
             (!scheduled(&supervised.log(), &id).is_empty()).then_some(())
         });
+        supervised.supervisor.forget(id.clone());
+        supervised
+            .supervisor
+            .start_client(metadata(&witness, created));
+        crate::give_up::wait_for("the witness's scheduled retry", || {
+            (!scheduled(&supervised.log(), &witness).is_empty()).then_some(())
+        });
+        clock.advance(Duration::from_millis(backoff.initial_ms.into()));
+        generations_become(&witness, &[1, 2]);
         let supervisor = &mut supervised.supervisor;
-        supervisor.forget(id.clone());
-        // Three times the backoff: a retry still scheduled would start.
-        thread::sleep(Duration::from_millis(300));
         supervisor.stop();
         assert_eq!(generations(&id), [1]);
         let reports: Vec<_> = supervisor
             .reports
             .try_iter()
+            .filter(|(at, _)| *at == id)
             .map(|(_, event)| event)
             .collect();
         assert!(!reports.contains(&ClientEvent::Starting), "{reports:?}");
@@ -5717,7 +5735,10 @@ mod tests {
 
     /// Owner decision on #116 (2026-11-16): once discovery proves a
     /// session gone, nothing retries it, even a client lost after that,
-    /// while another session still starts and opens.
+    /// while another session still starts and opens. The other session is
+    /// started after `forget` and opens before the gone one's client is
+    /// let go, which proves `forget` was taken in before the client is
+    /// lost; the round that hears it lost would also start its retry.
     #[test]
     fn a_session_proven_gone_is_never_retried() {
         let [gone, other] = [session(23, 1), session(23, 2)];
@@ -5740,26 +5761,36 @@ mod tests {
         let id = guid(&gone);
         until(|world| world.seen.contains(&(id, Seen::Created)));
         supervisor.forget(gone.clone());
-        let_go(&gone);
-        until(|world| world.seen.contains(&(id, Seen::OwnerExited)));
         supervisor.start_client(metadata(&other, "2026-11-13T10:00:01.000Z"));
         let opened = ClientEvent::Opened { status: false };
-        let reports = reports_until(supervisor, |reports| {
+        let mut reports = reports_until(supervisor, |reports| {
             reports
                 .get(&other)
                 .is_some_and(|events| events.contains(&opened))
         });
+        let_go(&gone);
+        let retrying = ClientEvent::Recovery(Recovery::Retrying(
+            "the client stopped before it opened".into(),
+        ));
+        while !reports
+            .get(&gone)
+            .is_some_and(|events| events.contains(&retrying))
+        {
+            let (at, event) = next(supervisor);
+            if !matches!(event, ClientEvent::Presentation(_)) {
+                reports.entry(at).or_default().push(event);
+            }
+        }
+        supervisor.stop();
+        let later = supervisor.reports.try_iter();
+        for (at, event) in later.filter(|(_, event)| !matches!(event, ClientEvent::Presentation(_)))
+        {
+            reports.entry(at).or_default().push(event);
+        }
         assert_eq!(
             reports[&gone],
-            [
-                opened.clone(),
-                ClientEvent::Ended,
-                ClientEvent::Recovery(Recovery::Retrying(
-                    "the client stopped before it opened".into()
-                )),
-            ]
+            [opened.clone(), ClientEvent::Ended, retrying]
         );
-        supervisor.stop();
         assert_eq!(generations(&gone), [1]);
     }
 
