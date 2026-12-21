@@ -43,7 +43,7 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
-use support::{Home, Package, TIMEOUT, wait};
+use support::{Home, Package, wait};
 use windows_sys::Win32::{
     Foundation::{INVALID_HANDLE_VALUE, WAIT_OBJECT_0},
     Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
@@ -156,11 +156,15 @@ impl Process {
         Self(unsafe { OwnedHandle::from_raw_handle(raw) })
     }
 
-    /// Whether the process ends within `timeout`.
-    fn ends_within(&self, timeout: Duration) -> bool {
-        let milliseconds = u32::try_from(timeout.as_millis()).unwrap();
+    /// Whether the process has ended, looked at without waiting.
+    fn ended(&self) -> bool {
         // The handle is open with SYNCHRONIZE.
-        unsafe { WaitForSingleObject(self.0.as_raw_handle(), milliseconds) == WAIT_OBJECT_0 }
+        unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) == WAIT_OBJECT_0 }
+    }
+
+    /// Whether the process ends, waited for as give-up code waits.
+    fn ends(&self) -> bool {
+        climon2_test_term::give_up::poll_for(|| self.ended().then_some(())).is_some()
     }
 }
 
@@ -253,8 +257,8 @@ fn a_command_ended_by_terminate_process_reports_1_and_leaves_no_descendant() {
         terminal.screen(),
         home.logs()
     );
-    assert!(leader.ends_within(Duration::ZERO));
-    assert!(child.ends_within(TIMEOUT), "{}", home.logs());
+    assert!(leader.ended());
+    assert!(child.ends(), "{}", home.logs());
     no_sessions(&home);
 }
 
@@ -276,8 +280,8 @@ fn a_client_ended_by_terminate_process_leaves_the_session_to_the_leave_policy() 
     end_process(client);
     // The CLI and the launcher pass the client's status on unchanged.
     assert_eq!(terminal.wait_exit().unwrap(), 1, "{}", terminal.screen());
-    assert!(leader.ends_within(TIMEOUT), "{}", home.logs());
-    assert!(child.ends_within(TIMEOUT), "{}", home.logs());
+    assert!(leader.ends(), "{}", home.logs());
+    assert!(child.ends(), "{}", home.logs());
     assert!(
         killed.elapsed() >= GRACE,
         "the job was ended before the grace: {:?}",
@@ -315,8 +319,8 @@ fn a_killed_daemon_is_reported_with_its_logs_its_command_dies_and_list_reclaims_
         screen.contains(&format!("(logs: {})", logs.display())),
         "{screen}"
     );
-    assert!(leader.ends_within(TIMEOUT), "{}", home.logs());
-    assert!(child.ends_within(TIMEOUT), "{}", home.logs());
+    assert!(leader.ends(), "{}", home.logs());
+    assert!(child.ends(), "{}", home.logs());
 
     assert_eq!(
         home.sessions().len(),

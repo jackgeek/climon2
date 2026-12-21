@@ -26,10 +26,10 @@ use std::{
     net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Command, Output},
-    thread::{self, JoinHandle},
-    time::Duration,
+    sync::atomic::{AtomicBool, Ordering},
+    thread::JoinHandle,
 };
-use support::{Home, Package, TIMEOUT, enter, wait};
+use support::{Home, Package, enter, wait};
 use windows_sys::Win32::System::Console::{
     AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
     SetConsoleCtrlHandler,
@@ -169,11 +169,11 @@ fn the_relay_listens_and_stops_from_its_menu(model: HostModel) {
         "{}",
         terminal.screen()
     );
-    TcpStream::connect_timeout(&address, TIMEOUT).expect("the listener is bound");
+    TcpStream::connect(address).expect("the listener is bound");
     terminal.send("s").unwrap();
     exited(&mut terminal, &home, 0);
     assert!(
-        TcpStream::connect_timeout(&address, TIMEOUT).is_err(),
+        TcpStream::connect(address).is_err(),
         "a stopped relay listens no more"
     );
 }
@@ -204,8 +204,8 @@ fn mint(terminal: &mut Terminal, home: &Home) -> String {
 /// thread gives. Returns once the relay shows the link.
 fn linked(terminal: &mut Terminal, home: &Home, address: SocketAddr) -> JoinHandle<HubLink> {
     let pin = mint(terminal, home);
-    let paired = hub::pair(address, &pin, TIMEOUT).unwrap();
-    let link = hub::link(address, paired, TIMEOUT);
+    let paired = hub::pair(address, &pin).unwrap();
+    let link = hub::link(address, paired);
     wait(terminal, home, " Linked");
     link
 }
@@ -243,13 +243,20 @@ fn climon2_interrupter() {
         SetConsoleCtrlHandler(Some(ignored), 1);
         assert_ne!(GenerateConsoleCtrlEvent(event, 0), 0);
     }
-    // The event reaches this process too, on a thread of its own.
-    thread::sleep(Duration::from_millis(500));
+    // The event reaches this process too, on a thread of its own: it is
+    // sent once that thread has run the handler.
+    climon2_test_term::give_up::wait_for("the console event", || {
+        HEARD.load(Ordering::SeqCst).then_some(())
+    });
 }
 
-/// Handles every console event by ignoring it: the null handler ignores
-/// only Ctrl+C.
+/// Whether [`ignored`] has handled an event in this process.
+static HEARD: AtomicBool = AtomicBool::new(false);
+
+/// Handles every console event by ignoring it, and notes that one came:
+/// the null handler ignores only Ctrl+C.
 unsafe extern "system" fn ignored(_event: u32) -> i32 {
+    HEARD.store(true, Ordering::SeqCst);
     1
 }
 

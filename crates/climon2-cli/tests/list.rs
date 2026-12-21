@@ -364,9 +364,11 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
     let pid = pending.id();
     assert_eq!(pending.wait_ready(&[]).unwrap(), Readiness::Ready);
     let mut controller = runtime::SocketStream::connect(&socket).unwrap();
-    controller
-        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-        .unwrap();
+    // A daemon that never answers is ended, so its test fails as hung.
+    let _hung = give_up::watch(move || {
+        // SAFETY: a plain signal to the daemon this test started.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    });
     let hello = HelloRequest { protocol: 1 }.to_frame().unwrap();
     write_frame(&mut controller, &hello).unwrap();
     read_frame(&mut controller).unwrap();

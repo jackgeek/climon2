@@ -21,7 +21,7 @@ use windows_sys::Win32::{
     Foundation::{ERROR_BROKEN_PIPE, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Console::SetConsoleCtrlHandler,
-        Pipes::CreatePipe,
+        Pipes::{CreatePipe, PeekNamedPipe},
         Threading::{
             CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
             EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, InitializeProcThreadAttributeList,
@@ -83,6 +83,11 @@ pub struct HostSettings {
 struct Console {
     conpty: &'static ConPty,
     handle: isize,
+    /// A copy of the read end of the pseudoconsole's input pipe, through
+    /// which the host sees how much of its input ConPTY has not read yet.
+    /// It goes with the console, so that a write once the console closed
+    /// fails as before.
+    input: OwnedHandle,
 }
 
 impl Drop for Console {
@@ -158,9 +163,14 @@ impl Terminal {
             raw(&console_output),
             settings.model.flags(),
         )?;
-        // The pseudoconsole holds its own copies of its pipe ends.
-        drop((console_input, console_output));
-        let console = Console { conpty, handle };
+        // The pseudoconsole holds its own copies of its pipe ends; the
+        // host keeps the input's read end only to see what is unread.
+        drop(console_output);
+        let console = Console {
+            conpty,
+            handle,
+            input: console_input,
+        };
         let (process, pid) = start(&command, handle, job.as_deref())?;
         conpty.release(handle)?;
         let writer: Writer = Arc::new(Mutex::new(Box::new(File::from(input))));
@@ -254,6 +264,33 @@ impl Terminal {
                 }
             }
         }
+    }
+
+    /// Waits until exactly `count` bytes sent to this terminal are still
+    /// unread by ConPTY, as its input pipe reports: with none, what is sent
+    /// next reaches ConPTY in a read of its own, so a lone Escape sent
+    /// before stays a key. It gives up only as [`crate::give_up`] does.
+    pub fn wait_for_unread_input(&self, count: usize) -> io::Result<()> {
+        let failure = |message: String| {
+            let screen = self.screen.0.lock().expect("screen lock");
+            screen.failure(io::Error::other(message))
+        };
+        let closed = || failure("the pseudoconsole is closed".to_owned());
+        let console = self.console.as_ref().ok_or_else(closed)?;
+        let mut unread_now = 0;
+        let waited = crate::give_up::poll_for(|| match unread(&console.input) {
+            Ok(unread) if unread == count => Some(Ok(())),
+            Ok(unread) => {
+                unread_now = unread;
+                None
+            }
+            Err(error) => Some(Err(error)),
+        });
+        waited.unwrap_or_else(|| {
+            Err(failure(format!(
+                "{unread_now} bytes of input unread, not {count}"
+            )))
+        })
     }
 
     fn poll_exit(&mut self) -> io::Result<()> {
@@ -353,6 +390,27 @@ fn alive(process: &OwnedHandle) -> bool {
         WAIT_TIMEOUT => true,
         WAIT_OBJECT_0 => false,
         _ => false,
+    }
+}
+
+/// How many bytes wait in the pipe whose read end is `read`.
+fn unread(read: &OwnedHandle) -> io::Result<usize> {
+    let mut available = 0;
+    // The handle is the open read end of an anonymous pipe; the call reads
+    // no bytes and writes one u32.
+    let peeked = unsafe {
+        PeekNamedPipe(
+            raw(read),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            &mut available,
+            ptr::null_mut(),
+        )
+    };
+    match peeked {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(available as usize),
     }
 }
 

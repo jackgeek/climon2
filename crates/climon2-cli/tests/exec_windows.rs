@@ -39,10 +39,10 @@ use climon2_test_term::{
 use portable_pty::CommandBuilder;
 use std::{
     fs,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::{Duration, SystemTime},
 };
 use windows_sys::Win32::{
@@ -258,12 +258,27 @@ impl Home {
     /// `c2 kill <selector>`, which starts no daemon, so it runs in the
     /// test's own job.
     fn kill(&self, install: &Install, selector: &str) -> std::process::Output {
-        climon2_test_term::process_outside_any_session(&mut Command::new(install.cli()))
-            .args(["kill", selector])
-            .env("CLIMON2_HOME", self.home())
-            .env("LOCALAPPDATA", self.local())
-            .output()
-            .unwrap()
+        self.kill_started(install, selector).1
+    }
+
+    /// [`Home::kill`], and when Windows created its process.
+    fn kill_started(
+        &self,
+        install: &Install,
+        selector: &str,
+    ) -> (SystemTime, std::process::Output) {
+        let killing =
+            climon2_test_term::process_outside_any_session(&mut Command::new(install.cli()))
+                .args(["kill", selector])
+                .env("CLIMON2_HOME", self.home())
+                .env("LOCALAPPDATA", self.local())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+        let [created, _] = process_times(killing.as_raw_handle());
+        (created, killing.wait_with_output().unwrap())
     }
 
     /// The process whose PID the session's command wrote to `name` in the
@@ -288,11 +303,16 @@ impl Held {
         Self(open(pid, access).expect("open the session's process"))
     }
 
-    /// The exit code, once the process ends within `timeout`.
-    fn exit_code(&self, timeout: Duration) -> Option<u32> {
-        let milliseconds = u32::try_from(timeout.as_millis()).unwrap();
+    /// The exit code, once the process ends, waited for as give-up code
+    /// waits.
+    fn ended_code(&self) -> Option<u32> {
+        give_up::poll_for(|| self.exit_code())
+    }
+
+    /// The exit code, if the process has ended, looked at without waiting.
+    fn exit_code(&self) -> Option<u32> {
         // The handle is open with SYNCHRONIZE.
-        if unsafe { WaitForSingleObject(self.0.as_raw_handle(), milliseconds) } != WAIT_OBJECT_0 {
+        if unsafe { WaitForSingleObject(self.0.as_raw_handle(), 0) } != WAIT_OBJECT_0 {
             return None;
         }
         let mut code = 0;
@@ -304,19 +324,29 @@ impl Held {
         Some(code)
     }
 
-    /// When the process ended; it must have.
+    /// When the process ended, as Windows recorded it; it must have.
     fn exit_time(&self) -> SystemTime {
-        let mut times = [FILETIME::default(); 4];
-        let [creation, exit, kernel, user] = &mut times;
-        // The handle is open with query access; the call writes four FILETIMEs.
-        assert_ne!(
-            unsafe { GetProcessTimes(self.0.as_raw_handle(), creation, exit, kernel, user) },
-            0
-        );
-        // FILETIME counts 100 ns intervals since 1601.
-        let intervals = (u64::from(exit.dwHighDateTime) << 32) | u64::from(exit.dwLowDateTime);
-        SystemTime::UNIX_EPOCH + Duration::from_nanos((intervals - 116_444_736_000_000_000) * 100)
+        process_times(self.0.as_raw_handle())[1]
     }
+}
+
+/// When the process `handle`, open with query access, was created and, if
+/// it has, ended, as Windows records them: no clock of the test's.
+fn process_times(handle: RawHandle) -> [SystemTime; 2] {
+    let mut times = [FILETIME::default(); 4];
+    let [creation, exit, kernel, user] = &mut times;
+    // The handle is open with query access; the call writes four FILETIMEs.
+    assert_ne!(
+        unsafe { GetProcessTimes(handle, creation, exit, kernel, user) },
+        0
+    );
+    // FILETIME counts 100 ns intervals since 1601.
+    let at = |time: &FILETIME| {
+        let intervals = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+        SystemTime::UNIX_EPOCH
+            + Duration::from_nanos(intervals.saturating_sub(116_444_736_000_000_000) * 100)
+    };
+    [at(creation), at(exit)]
 }
 
 impl Drop for Held {
@@ -500,7 +530,7 @@ fn homes_that_choose_one_folder_reach_and_clean_up_only_their_own_sessions() {
     let pid = killed.next().unwrap().daemon_pid;
     let daemon = Held::open(pid);
     end_process(pid);
-    assert!(daemon.exit_code(Duration::from_secs(300)).is_some());
+    assert!(daemon.ended_code().is_some());
     let listed = second.list(&install);
     assert!(listed.contains(&theirs) && !listed.contains(&stale));
     assert!(there(&stale), "another home's stale socket is left alone");
@@ -545,7 +575,7 @@ fn dropping_an_install_ends_every_process_still_running_from_it() {
     let [session] = home.sessions().try_into().unwrap();
     let daemon = Held::open(session.daemon_pid);
     drop(install);
-    assert!(daemon.exit_code(Duration::from_secs(300)).is_some());
+    assert!(daemon.ended_code().is_some());
 }
 
 /// #600: a session starts with the name, colour and note `exec` is given,
@@ -823,8 +853,7 @@ fn kill_hangs_up_waits_the_full_grace_ends_the_job_and_exits_0_once_cleaned_up()
     let child = home.written_process("child");
     let [session] = home.sessions().try_into().unwrap();
 
-    let started = SystemTime::now();
-    let killed = home.kill(&install, &id[..8]);
+    let (started, killed) = home.kill_started(&install, &id[..8]);
 
     assert_eq!(
         killed.status.code(),
@@ -839,7 +868,7 @@ fn kill_hangs_up_waits_the_full_grace_ends_the_job_and_exits_0_once_cleaned_up()
     assert!(home.sessions().is_empty(), "kill confirmed before cleanup");
     assert!(!Path::new(session.socket_path.as_str()).exists());
     // The pseudoconsole's close spares the child; the job's end does not.
-    assert_eq!(child.exit_code(Duration::ZERO), Some(0xC000_013A));
+    assert_eq!(child.exit_code(), Some(0xC000_013A));
     let grace = child.exit_time().duration_since(started).unwrap();
     assert!(
         grace >= Duration::from_secs(5),
@@ -884,7 +913,7 @@ fn the_store_build_of_pwsh_runs_in_the_session_job_and_ends_with_kill() {
     assert!(in_any_job(pid.trim().parse().unwrap()));
     let killed = home.kill(&install, &id[..8]);
     assert_eq!(killed.status.code(), Some(0), "{killed:?}");
-    assert!(leader.exit_code(Duration::ZERO).is_some());
+    assert!(leader.exit_code().is_some());
 }
 
 /// #321: `exec`, `attach` and the session's own client refuse to run without

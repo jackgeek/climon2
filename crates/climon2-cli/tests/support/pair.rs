@@ -19,8 +19,7 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     process::Command,
-    thread,
-    time::Duration,
+    sync::atomic::{AtomicBool, Ordering},
 };
 use windows_sys::Win32::System::Console::{
     AttachConsole, FreeConsole, GenerateConsoleCtrlEvent, SetConsoleCtrlHandler,
@@ -521,13 +520,19 @@ pub fn interrupter() {
         SetConsoleCtrlHandler(Some(ignored), 1);
         assert_ne!(GenerateConsoleCtrlEvent(event, 0), 0);
     }
-    // The event reaches this process too, on a thread of its own.
-    thread::sleep(Duration::from_millis(500));
+    // The event reaches this process too, on a thread of its own, once it
+    // has been sent to every process on the console.
+    let heard = climon2_test_term::give_up::poll_for(|| HEARD.load(Ordering::SeqCst).then_some(()));
+    assert!(heard.is_some(), "the event never came back");
 }
 
-/// Handles every console event by ignoring it: the null handler ignores
-/// only Ctrl+C.
+/// Whether [`ignored`] has handled an event.
+static HEARD: AtomicBool = AtomicBool::new(false);
+
+/// Handles every console event by ignoring it, and notes that it came: the
+/// null handler ignores only Ctrl+C.
 unsafe extern "system" fn ignored(_event: u32) -> i32 {
+    HEARD.store(true, Ordering::SeqCst);
     1
 }
 

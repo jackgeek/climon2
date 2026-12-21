@@ -35,9 +35,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
 };
-use support::{Home, Package, TIMEOUT, enter, pwsh_arguments, quoted, wait};
+use support::{Home, Package, enter, pwsh_arguments, quoted, wait};
 
 climon2_test_term::outside_relay!();
 
@@ -135,11 +134,13 @@ fn exec_reader(terminal: &mut Terminal, home: &Home, pwsh: &Path) -> PathBuf {
 /// Waits until [`READER`] has read exactly `bytes` in all.
 fn read_exactly(home: &Home, out: &Path, bytes: &[u8]) {
     let expected: String = bytes.iter().map(|byte| format!("{byte:02x} ")).collect();
-    let deadline = Instant::now() + TIMEOUT;
     let got = || fs::read_to_string(out).unwrap_or_default();
-    while got() != expected && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // Read more, or other bytes, and it never comes right: stop at once.
+    let settled = climon2_test_term::give_up::poll_for(|| {
+        let read = got();
+        (!expected.starts_with(&read) || read == expected).then_some(())
+    });
+    assert!(settled.is_some(), "\nLOGS:\n{}", home.logs());
     assert_eq!(got(), expected, "\nLOGS:\n{}", home.logs());
 }
 
@@ -164,6 +165,33 @@ fn running(home: &Home, id: &str) -> bool {
     home.sessions().iter().any(|session| {
         session.session_id.as_str() == id && process::is_same_daemon(session).unwrap_or(false)
     })
+}
+
+/// Waits until `c2 list --json` shows the session `id` detached, with no
+/// client: its daemon has taken its client's leaving and applied its leave
+/// policy, which for a kept session leaves it running.
+fn listed_detached(package: &Package, home: &Home, id: &str) {
+    let detached =
+        serde_json::json!({"lifecycle": "detached", "attachments": 0, "controlled": false});
+    let state = || {
+        let output =
+            climon2_test_term::process_outside_any_session(&mut Command::new(package.launcher()))
+                .args(["list", "--json"])
+                .env("CLIMON2_HOME", home.home())
+                .env("LOCALAPPDATA", home.local())
+                .output()
+                .unwrap();
+        assert!(output.status.success(), "{output:?}\n{}", home.logs());
+        let sessions: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+        let listed = sessions.iter().find(|session| session["session_id"] == id);
+        listed.map(|session| session["state"].clone())
+    };
+    // A session that ended is not listed: that is no wait to go on with.
+    let shown = climon2_test_term::give_up::poll_for(|| match state() {
+        Some(state) if state != detached => None,
+        state => Some(state),
+    });
+    assert_eq!(shown, Some(Some(detached)), "{}", home.logs());
 }
 
 /// Waits until the home lists no session.
@@ -415,8 +443,8 @@ fn a_kept_session_outlives_a_closed_vs_code_host_and_reattaches_restored() {
     wait(&mut first, &home, "42-ok");
     first.close();
     drop(first);
-    // Past the time a leave policy that ended it would take.
-    std::thread::sleep(Duration::from_secs(6));
+    // Its daemon has applied the leave policy, which kept it.
+    listed_detached(&package, &home, &id);
     assert!(running(&home, &id), "{}", home.logs());
 
     let mut second = outer(&package, &home, &pwsh, HostModel::VsCode);

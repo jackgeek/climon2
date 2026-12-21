@@ -54,11 +54,12 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 
 /// Presses a bare Escape, which a modal takes once the next byte arrives:
 /// here a focus report, which is never a key. The pseudoconsole parses its
-/// input as it arrives, and reads an Escape with a sequence right behind it
-/// in one write as something else, so the two go apart.
+/// input as it reads it, and reads an Escape with a sequence right behind
+/// it in one read as something else, so the focus report is sent only once
+/// the pseudoconsole has read the Escape alone.
 pub fn escape(terminal: &mut Terminal) {
     terminal.send("\x1b").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    terminal.wait_for_unread_input(0).unwrap();
     terminal.send("\x1b[I").unwrap();
 }
 
