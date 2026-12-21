@@ -19,9 +19,7 @@ use climon2_platform::{
     daemon::{self, Readiness},
     process, runtime,
 };
-use climon2_test_term::{
-    Isolation, TempHome, bin_path, daemon_clock, exit_within, give_up, hello_peer,
-};
+use climon2_test_term::{Isolation, TempHome, bin_path, daemon_clock, exited, give_up, hello_peer};
 use std::{
     fs,
     io::{self, Read},
@@ -290,7 +288,7 @@ fn kill(daemons: [Daemon; 2]) {
         // The daemon is reaped even when it fails the assertion, so `Drop` must not signal or
         // wait for it again.
         let pid = std::mem::take(&mut daemon.pid);
-        assert!(exit_within(pid, EXIT_BOUND).is_some());
+        assert!(exited(pid).is_some());
     }
 }
 
@@ -298,13 +296,10 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         if self.pid != 0 {
             unsafe { libc::kill(self.pid as i32, libc::SIGTERM) };
-            exit_within(self.pid, EXIT_BOUND);
+            exited(self.pid);
         }
     }
 }
-
-/// Generous for any orderly exit under load, a session's five-second hang-up grace included.
-const EXIT_BOUND: Duration = Duration::from_secs(30);
 
 /// DSC-06 Contract case: a session controlled elsewhere and a nested session, each in its
 /// own independently resolved home, are live in that home's pass only, with their hello
@@ -570,7 +565,7 @@ fn every_outcome_is_structured_and_no_pass_prints() {
         .stderr(fs::File::create(&stderr).unwrap())
         .spawn()
         .unwrap();
-    let status = exit_within(child, EXIT_BOUND);
+    let status = exited(child);
     let [stdout, stderr] = [stdout, stderr].map(|path| fs::read_to_string(path).unwrap());
     assert!(
         status.is_some_and(|status| status.success()),

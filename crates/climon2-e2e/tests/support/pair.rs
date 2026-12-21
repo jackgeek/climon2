@@ -3,8 +3,8 @@
 //! climon2 home, joined over loopback TCP, with a real session daemon behind
 //! the relay. Each home is a [`Package`] of the one installed release.
 
-use super::{Package, TIMEOUT, scripted};
-use climon2_test_term::{Terminal, process_command};
+use super::{Package, scripted};
+use climon2_test_term::{Terminal, give_up, process_command};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -14,8 +14,6 @@ use std::{
     net::SocketAddr,
     path::PathBuf,
     process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
 };
 
 const ROWS: u16 = 24;
@@ -160,7 +158,7 @@ fn spawn_hub(
         .check_on_drop(move |output| climon2_test_term::blanket::check_output(&checked, output));
     terminal.send("\x1dg").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| drawn(screen).is_some())
+        .wait_for_screen(|screen| drawn(screen).is_some())
         .unwrap();
     terminal
 }
@@ -220,7 +218,7 @@ pub fn lists(terminal: &mut Terminal, wanted: &[&[&str]]) -> Vec<String> {
 /// where the monitor printed why it failed (#831).
 pub fn leave(mut terminal: Terminal) {
     terminal.send("\x1dx").unwrap();
-    let status = terminal.wait_exit(TIMEOUT).unwrap();
+    let status = terminal.wait_exit().unwrap();
     assert_eq!(status, 0, "{}", terminal.screen());
 }
 
@@ -369,7 +367,7 @@ impl RelayHome {
             nix::sys::signal::Signal::SIGKILL,
         )
         .unwrap();
-        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 137);
+        assert_eq!(self.terminal.wait_exit().unwrap(), 137);
     }
 
     /// Starts the relay again on the address it listened on, after it was
@@ -391,7 +389,7 @@ impl RelayHome {
 
     /// Waits until `done` holds of the relay's whole screen.
     pub fn wait_for_screen(&mut self, done: impl Fn(&str) -> bool) {
-        if self.terminal.wait_for_screen(TIMEOUT, done).is_err() {
+        if self.terminal.wait_for_screen(done).is_err() {
             panic!("the relay's screen is {:?}", self.screen());
         }
     }
@@ -399,7 +397,7 @@ impl RelayHome {
     /// Waits until the relay's terminal closes, and gives its status and
     /// what is left on its screen.
     pub fn exited(&mut self) -> (i32, String) {
-        let status = self.terminal.wait_exit(TIMEOUT).unwrap();
+        let status = self.terminal.wait_exit().unwrap();
         (status, self.terminal.screen())
     }
 
@@ -431,7 +429,7 @@ impl RelayHome {
     /// the listen address as a hint: a new one, as minting again revokes
     /// the PIN shown before.
     pub fn mint(&mut self) -> String {
-        let minted = climon2_test_term::invitation::mint(&mut self.terminal, TIMEOUT);
+        let minted = climon2_test_term::invitation::mint(&mut self.terminal);
         let pin = minted.unwrap_or_else(|error| panic!("no new PIN shown: {error}"));
         self.wait_for(&format!("│ Address {} (a hint)", self.listen));
         climon2_test_term::blanket::pin(&pin);
@@ -442,7 +440,7 @@ impl RelayHome {
     /// monitor is linked (RT13), and waits for it to exit cleanly.
     fn quit(&mut self) {
         self.press_stop();
-        assert_eq!(self.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(self.terminal.wait_exit().unwrap(), 0);
     }
 
     /// Presses the stop key, and confirms the stop if the relay asks,
@@ -452,20 +450,20 @@ impl RelayHome {
     /// half drawn: a link established as the key is pressed opens the box.
     pub fn press_stop(&mut self) {
         self.terminal.send("s").unwrap();
-        let deadline = Instant::now() + TIMEOUT;
-        while self.terminal.modes().alternate_screen {
-            if self.screen().contains("┌ Stop the relay? ") {
+        let asked = give_up::poll_for(|| {
+            if !self.terminal.modes().alternate_screen {
+                return Some(false);
+            }
+            self.screen().contains("┌ Stop the relay? ").then_some(true)
+        });
+        match asked {
+            Some(true) => {
                 self.terminal.send("\x1b[C").unwrap();
                 self.wait_for("│   Cancel     [ Stop ]");
                 self.terminal.send("\r").unwrap();
-                return;
             }
-            assert!(
-                Instant::now() < deadline,
-                "the relay neither stopped nor asked:\n{}",
-                self.screen()
-            );
-            thread::sleep(Duration::from_millis(10));
+            Some(false) => {}
+            None => panic!("the relay neither stopped nor asked:\n{}", self.screen()),
         }
     }
 
@@ -475,7 +473,7 @@ impl RelayHome {
     }
 
     pub fn wait_for(&mut self, text: &str) {
-        if self.terminal.wait_for_text(text, TIMEOUT).is_err() {
+        if self.terminal.wait_for_text(text).is_err() {
             panic!("{text:?} never shown:\n{}", self.terminal.screen());
         }
     }
@@ -485,28 +483,40 @@ impl RelayHome {
     /// down to it, chooses it, moves to Forget and confirms.
     pub fn forget(&mut self, print: &str) {
         self.press("f");
-        self.wait_for("┌ Forget a hub monitor ");
+        // The box's key line is its last: the box is whole once it shows.
+        self.wait_for("│ ↑/↓ Choose  Enter Forget  Esc Cancel");
         let highlighted = |screen: &str| {
             let lines: Vec<_> = screen.lines().collect();
             lines
                 .windows(2)
                 .any(|pair| pair[0].contains("│ > ") && pair[1].contains(print))
         };
-        let deadline = Instant::now() + TIMEOUT;
+        // Each Down is pressed once the box shows where the one before it
+        // moved the highlight, so none is pressed past the hub monitor.
+        let chosen = |screen: &str| {
+            screen
+                .lines()
+                .find(|line| line.contains("│ > "))
+                .map(str::to_owned)
+        };
         while !highlighted(&self.screen()) {
-            assert!(Instant::now() < deadline, "{}", self.screen());
+            let before = chosen(&self.screen());
             self.press("\x1b[B");
-            thread::sleep(Duration::from_millis(300));
+            let moved = give_up::poll_for(|| {
+                let screen = self.screen();
+                (highlighted(&screen) || chosen(&screen) != before).then_some(())
+            });
+            if moved.is_none() {
+                panic!("the highlight never moved:\n{}", self.screen());
+            }
         }
         self.press("\r");
         self.wait_for("│ Are you sure you want to forget ");
         self.press("\x1b[C");
         self.wait_for("│   Cancel     [ Forget ]");
         self.press("\r");
-        let deadline = Instant::now() + TIMEOUT;
-        while self.screen().contains("Are you sure") {
-            assert!(Instant::now() < deadline, "{}", self.screen());
-            thread::sleep(Duration::from_millis(20));
+        if give_up::poll_for(|| (!self.screen().contains("Are you sure")).then_some(())).is_none() {
+            panic!("{}", self.screen());
         }
     }
 
@@ -566,7 +576,7 @@ pub fn runs(pid: i32, end: &str) -> bool {
 /// Waits until a relay shows the address it listens on, and gives it.
 fn listening(terminal: &mut Terminal) -> SocketAddr {
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
             rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
         })
@@ -639,13 +649,9 @@ fn finished(mut command: Command, stdin: &str) -> Output {
         .unwrap()
         .write_all(stdin.as_bytes())
         .unwrap();
-    let deadline = Instant::now() + TIMEOUT * 2;
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            panic!("c2 monitor pair was still running after {:?}", TIMEOUT * 2);
-        }
-        thread::sleep(Duration::from_millis(10));
+    if give_up::poll_for(|| child.try_wait().unwrap()).is_none() {
+        child.kill().unwrap();
+        panic!("c2 monitor pair was still running when its wait was given up");
     }
     child.wait_with_output().unwrap()
 }
@@ -679,15 +685,12 @@ pub fn times(package: &Package, role: &str, text: &str) -> usize {
 
 /// Waits until `package`'s `role` logs say `text` `count` times.
 pub fn says(package: &Package, role: &str, text: &str, count: usize) {
-    let deadline = Instant::now() + TIMEOUT;
-    while times(package, role, text) < count {
-        assert!(
-            Instant::now() < deadline,
+    if give_up::poll_for(|| (times(package, role, text) >= count).then_some(())).is_none() {
+        panic!(
             "{text:?} logged {} times, not {count}:\n{}",
             times(package, role, text),
             logged(package, role)
         );
-        thread::sleep(Duration::from_millis(20));
     }
 }
 

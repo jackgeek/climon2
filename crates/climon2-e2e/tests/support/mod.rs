@@ -40,7 +40,7 @@ use std::{
     process::{Command, Output, Stdio},
     sync::{Arc, Mutex, Once, Weak},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// The most bytes of input a host terminal holds unread on every platform
@@ -102,7 +102,7 @@ pub fn selected(terminal: &Terminal, titles: &[&str]) -> String {
 #[allow(dead_code)]
 pub fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> std::io::Result<T> {
     let found = std::cell::RefCell::new(None);
-    terminal.wait_for_screen(TIMEOUT, |screen| {
+    terminal.wait_for_screen(|screen| {
         found.replace(find(screen));
         found.borrow().is_some()
     })?;
@@ -447,7 +447,7 @@ impl Package {
             quote(&report)
         ));
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
         let sessions: Vec<Value> = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
         if let Some(session) = sessions.first() {
             assert!(
@@ -467,11 +467,9 @@ impl Package {
     }
 
     pub fn assert_clean(&self) {
-        let deadline = Instant::now() + TIMEOUT;
-        while !self.pids().is_empty() {
-            assert!(Instant::now() < deadline, "owned processes survived");
-            thread::sleep(Duration::from_millis(10));
-        }
+        climon2_test_term::give_up::wait_for("every owned process to end", || {
+            self.pids().is_empty().then_some(())
+        });
         self.isolation.assert_clean();
     }
 
@@ -543,10 +541,7 @@ impl Drop for Package {
                 nix::sys::signal::Signal::SIGTERM,
             );
         }
-        let deadline = Instant::now() + Duration::from_secs(6);
-        while !self.pids().is_empty() && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(20));
-        }
+        climon2_test_term::give_up::poll_for(|| self.pids().is_empty().then_some(()));
         for pid in self.pids() {
             let _ = nix::sys::signal::kill(
                 nix::unistd::Pid::from_raw(pid),
@@ -556,7 +551,7 @@ impl Drop for Package {
         let mut command = self.command("c2");
         command.arg("list");
         if let Ok(mut terminal) = Terminal::spawn(command, 30, 120) {
-            let _ = terminal.wait_exit(TIMEOUT);
+            let _ = terminal.wait_exit();
         }
     }
 }
@@ -643,7 +638,7 @@ pub fn others_requests(terminal: &Terminal) -> Vec<String> {
 #[allow(dead_code)]
 pub fn assert_released(package: &Package, terminal: &mut Terminal, status: i32) {
     terminal
-        .wait_for_text(&format!("OUTER-DONE={status}"), TIMEOUT)
+        .wait_for_text(&format!("OUTER-DONE={status}"))
         .unwrap();
     assert_eq!(terminal.modes(), Modes::BASELINE, "{}", terminal.screen());
     let home = package.isolation.home();
@@ -653,10 +648,8 @@ pub fn assert_released(package: &Package, terminal: &mut Terminal, status: i32) 
         "termios restored"
     );
     terminal.send("plain words\n").unwrap();
-    terminal
-        .wait_for_text("TYPED=plain words", TIMEOUT)
-        .unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    terminal.wait_for_text("TYPED=plain words").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// `stty -g` settings without macOS's transient `PENDIN`, which the kernel
@@ -687,7 +680,7 @@ pub fn scripted(package: &Package, launcher: &str, args: &[&str]) -> Output {
 }
 
 /// Like [`scripted`], with stdout going to `stdout`. A CLI still running at
-/// the deadline is killed and reaped, and the test fails.
+/// the give-up is killed and reaped, and the test fails.
 #[allow(dead_code)]
 pub fn scripted_to(package: &Package, launcher: &str, args: &[&str], stdout: Stdio) -> Output {
     scripted_with(package, launcher, args, stdout, &[])
@@ -715,14 +708,10 @@ pub fn scripted_with(
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while cli.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            cli.kill().unwrap();
-            cli.wait().unwrap();
-            panic!("{launcher} {args:?} was still running after {TIMEOUT:?}");
-        }
-        thread::sleep(Duration::from_millis(10));
+    if climon2_test_term::give_up::poll_for(|| cli.try_wait().unwrap()).is_none() {
+        cli.kill().unwrap();
+        cli.wait().unwrap();
+        panic!("{launcher} {args:?} was still running when its wait was given up");
     }
     cli.wait_with_output().unwrap()
 }
@@ -730,15 +719,9 @@ pub fn scripted_with(
 /// The contents of `path` once it exists.
 #[allow(dead_code)]
 pub fn wait_file(path: &Path) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    while !path.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "{} never appeared",
-            path.display()
-        );
-        thread::sleep(Duration::from_millis(10));
-    }
+    climon2_test_term::give_up::wait_for(&format!("{} to appear", path.display()), || {
+        path.exists().then_some(())
+    });
     fs::read_to_string(path).unwrap()
 }
 
@@ -770,18 +753,14 @@ pub fn sized(package: &Package, title: &str, rows: u16, cols: u16) {
 /// answer to typed input proves the client takes input; `command` must be
 /// harmless to repeat, and `output` must differ from its echo.
 pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        terminal.wait_for_input_ready(TIMEOUT).unwrap();
-        terminal.send(command).unwrap();
-        if terminal
-            .wait_for_text(output, Duration::from_secs(1))
-            .is_ok()
-        {
-            return;
+    let what = format!("{output:?} in answer to {command:?}");
+    climon2_test_term::give_up::retrying(&what, |again| {
+        if again {
+            terminal.wait_for_input_ready().unwrap();
+            terminal.send(command).unwrap();
         }
-        assert!(Instant::now() < deadline, "{output:?} never appeared");
-    }
+        terminal.screen().contains(output).then_some(())
+    });
 }
 
 /// Explicit detach: [`DETACH`] sent exactly once, then status 0 and the
@@ -791,19 +770,13 @@ pub fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
 /// ([`type_until`]) or to an acknowledgement file.
 #[allow(dead_code)]
 pub fn detach(terminal: &mut Terminal, id: &str) {
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal.send(DETACH).unwrap();
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        0,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 0, "{}", terminal.screen());
     terminal
         .wait_for_bytes(
             format!("climon2: detached from session {id}; reattach with: c2 attach {id}")
                 .as_bytes(),
-            TIMEOUT,
         )
         .unwrap();
 }

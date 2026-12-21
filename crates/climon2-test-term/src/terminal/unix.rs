@@ -16,7 +16,6 @@ use std::{
     io,
     sync::{Arc, Mutex},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
 
 pub struct Terminal {
@@ -130,34 +129,45 @@ impl Terminal {
         self.pid.as_raw()
     }
 
-    pub fn wait_for_input_ready(&self, timeout: Duration) -> io::Result<()> {
-        let deadline = Instant::now() + timeout;
+    /// Waits until the program on the terminal reads its input raw, as an
+    /// interactive program does once it waits for keys. It gives up only as
+    /// [`crate::give_up`] does, and fails at once at the end of output.
+    pub fn wait_for_input_ready(&self) -> io::Result<()> {
+        crate::give_up::poll_for(|| self.input_ready().transpose())
+            .unwrap_or_else(|| Err(not_ready(&self.screen.0.lock().expect("screen lock"))))
+    }
+
+    /// [`Terminal::wait_for_input_ready`] that fails once `timer` expires,
+    /// for a tool that measures time.
+    pub fn wait_for_input_ready_timed(&self, timer: &mut impl super::Timer) -> io::Result<()> {
         let (screen, changed) = &*self.screen;
-        let mut state = screen.lock().expect("screen lock");
         loop {
-            state.check()?;
-            let fd = self
-                .master
-                .as_raw_fd()
-                .ok_or_else(|| io::Error::other("terminal descriptor unavailable"))?;
-            if terminal_is_raw(fd)? && state.last_output.elapsed() >= Duration::from_millis(50) {
-                return Ok(());
+            if let Some(ready) = self.input_ready()? {
+                return Ok(ready);
             }
-            if Instant::now() >= deadline || state.eof {
-                return Err(state.failure(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "terminal input did not become ready",
-                )));
+            if timer.expired() {
+                return Err(not_ready(&screen.lock().expect("screen lock")));
             }
-            (state, _) = changed
-                .wait_timeout(
-                    state,
-                    deadline
-                        .saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(5)),
-                )
-                .expect("screen wait");
+            drop(timer.pause(changed, screen.lock().expect("screen lock")));
         }
+    }
+
+    /// `Some` once the program reads its input raw; an error once output
+    /// ended without that, or the reader failed.
+    fn input_ready(&self) -> io::Result<Option<()>> {
+        let fd = self
+            .master
+            .as_raw_fd()
+            .ok_or_else(|| io::Error::other("terminal descriptor unavailable"))?;
+        let state = self.screen.0.lock().expect("screen lock");
+        state.check()?;
+        if terminal_is_raw(fd)? {
+            return Ok(Some(()));
+        }
+        if state.eof {
+            return Err(not_ready(&state));
+        }
+        Ok(None)
     }
 
     /// How many bytes sent to this terminal are still unread by the
@@ -168,28 +178,22 @@ impl Terminal {
     }
 
     /// Waits until exactly `count` bytes sent to this terminal are still unread
-    /// by the programs on it, as the terminal device itself reports.
-    pub fn wait_for_unread_input(&self, count: usize, timeout: Duration) -> io::Result<()> {
+    /// by the programs on it, as the terminal device itself reports. It gives
+    /// up only as [`crate::give_up`] does.
+    pub fn wait_for_unread_input(&self, count: usize) -> io::Result<()> {
         let device = self.device()?;
-        let deadline = Instant::now() + timeout;
-        loop {
-            let unread = unread(&device)?;
-            if unread == count {
-                return Ok(());
+        let mut unread_now = 0;
+        let waited = crate::give_up::poll_for(|| match unread(&device) {
+            Ok(unread) if unread == count => Some(Ok(())),
+            Ok(unread) => {
+                unread_now = unread;
+                None
             }
-            if Instant::now() >= deadline {
-                return Err(self
-                    .screen
-                    .0
-                    .lock()
-                    .expect("screen lock")
-                    .failure(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("{unread} bytes of input unread, not {count}"),
-                    )));
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
+            Err(error) => Some(Err(error)),
+        });
+        waited.unwrap_or_else(|| {
+            Err(self.failure(format!("{unread_now} bytes of input unread, not {count}")))
+        })
     }
 
     /// Whether a program's write to this terminal would wait now, its
@@ -214,24 +218,23 @@ impl Terminal {
     /// inside its write holds the terminal's write lock until the host
     /// reads, so this suits programs that write without waiting, as the
     /// monitor does (#285).
-    pub fn wait_for_output_blocked(&self, timeout: Duration) -> io::Result<()> {
+    pub fn wait_for_output_blocked(&self) -> io::Result<()> {
         let device = self.opened(std::fs::OpenOptions::new().write(true))?;
-        let deadline = Instant::now() + timeout;
-        while !full(&device)? {
-            if Instant::now() >= deadline {
-                return Err(self
-                    .screen
-                    .0
-                    .lock()
-                    .expect("screen lock")
-                    .failure(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "the terminal's output never filled",
-                    )));
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
-        Ok(())
+        let waited = crate::give_up::poll_for(|| match full(&device) {
+            Ok(true) => Some(Ok(())),
+            Ok(false) => None,
+            Err(error) => Some(Err(error)),
+        });
+        waited.unwrap_or_else(|| Err(self.failure("the terminal's output never filled".into())))
+    }
+
+    /// A timed-out wait's error, showing the screen.
+    fn failure(&self, what: String) -> io::Error {
+        self.screen
+            .0
+            .lock()
+            .expect("screen lock")
+            .failure(io::Error::new(io::ErrorKind::TimedOut, what))
     }
 
     /// The terminal device the programs read, opened without becoming anyone's
@@ -286,36 +289,63 @@ impl Terminal {
         ready != 0 && (ready < 0 || master.revents & nix::libc::POLLIN != 0)
     }
 
-    pub fn wait_exit(&mut self, timeout: Duration) -> io::Result<i32> {
-        let deadline = Instant::now() + timeout;
+    /// Waits until the program exited and its output ended, giving its
+    /// exit code (128 plus the signal that ended it). It gives up only as
+    /// [`crate::give_up`] does, after minutes.
+    pub fn wait_exit(&mut self) -> io::Result<i32> {
+        crate::give_up::poll_for(|| self.exited().transpose())
+            .unwrap_or_else(|| Err(self.not_exited()))
+    }
+
+    /// [`Terminal::wait_exit`] that fails once `timer` expires, for a tool
+    /// that measures time.
+    pub fn wait_exit_timed(&mut self, timer: &mut impl super::Timer) -> io::Result<i32> {
         loop {
-            self.poll_exit()
-                .map_err(|error| self.screen.0.lock().expect("screen lock").failure(error))?;
-            let (screen, changed) = &*self.screen;
-            let state = screen.lock().expect("screen lock");
-            state.check()?;
-            if self.exit.is_some() && !self.output_pending() {
-                self.slave = None;
-            }
-            if let Some(code) = self.exit.filter(|_| state.eof) {
+            if let Some(code) = self.exited()? {
                 return Ok(code);
             }
-            if Instant::now() >= deadline {
-                return Err(state.failure(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "child did not exit and close its PTY",
-                )));
+            if timer.expired() {
+                return Err(self.not_exited());
             }
-            let _guard = changed
-                .wait_timeout(
-                    state,
-                    deadline
-                        .saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(5)),
-                )
-                .expect("screen wait");
+            let (screen, changed) = &*self.screen;
+            drop(timer.pause(changed, screen.lock().expect("screen lock")));
         }
     }
+
+    /// The program's exit code once it exited and its output ended; the
+    /// terminal's side of the program's terminal is closed once the
+    /// program exited and nothing is left to read, so its output ends.
+    fn exited(&mut self) -> io::Result<Option<i32>> {
+        self.poll_exit()
+            .map_err(|error| self.screen.0.lock().expect("screen lock").failure(error))?;
+        let (screen, _) = &*self.screen;
+        let state = screen.lock().expect("screen lock");
+        state.check()?;
+        if self.exit.is_some() && !self.output_pending() {
+            self.slave = None;
+        }
+        Ok(self.exit.filter(|_| state.eof))
+    }
+
+    /// The error of a wait for an exit that did not come, showing the screen.
+    fn not_exited(&self) -> io::Error {
+        self.screen
+            .0
+            .lock()
+            .expect("screen lock")
+            .failure(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "child did not exit and close its PTY",
+            ))
+    }
+}
+
+/// The error of a wait for raw input that did not come, showing the screen.
+fn not_ready(state: &super::Screen) -> io::Error {
+    state.failure(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "terminal input did not become ready",
+    ))
 }
 
 /// A second terminal that a command opens by path as its input, and that the
@@ -444,16 +474,13 @@ impl Drop for Terminal {
             }
         }
         self.slave = None;
-        if let Some(reader) = self.reader.take() {
-            let deadline = Instant::now() + Duration::from_secs(1);
-            while !reader.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if reader.is_finished() {
-                reader.join().expect("PTY reader panicked");
-            } else {
-                eprintln!("PTY reader did not close after process-group cleanup");
-            }
+        // A reader that already ended is joined, so its panic fails the
+        // test; one still reading ends by itself once the last holder of
+        // the PTY's other side lets it go, which no test waits for.
+        if let Some(reader) = self.reader.take()
+            && reader.is_finished()
+        {
+            reader.join().expect("PTY reader panicked");
         }
     }
 }

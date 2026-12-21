@@ -78,15 +78,13 @@ fn again(hub: &Hub, monitor: Terminal) -> Terminal {
 /// Takes control of the session `monitor` shows, with the take-control
 /// key whenever it shows it is not controlling.
 fn take_control(monitor: &mut Terminal) {
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while !monitor.screen().contains("Controlling") {
-        assert!(std::time::Instant::now() < deadline, "{}", monitor.screen());
-        if monitor.screen().contains("Not controlling") {
+    climon2_test_term::give_up::retrying("control taken", |again| {
+        let screen = monitor.screen();
+        if again && screen.contains("Not controlling") {
             monitor.send("t").unwrap();
         }
-        let controlling = |screen: &str| screen.contains("Controlling");
-        let _ = monitor.wait_for_screen(Duration::from_secs(2), controlling);
-    }
+        screen.contains("Controlling").then_some(())
+    });
 }
 
 /// Waits until the hub monitor's initial selection (#266) has taken
@@ -100,7 +98,7 @@ fn initially_controls_printer(monitor: &mut Terminal) -> bool {
         let named = printer.get() || top.contains(RELAYED);
         named && top.contains("   Controlling")
     };
-    if monitor.wait_for_screen(TIMEOUT, controlled).is_err() {
+    if monitor.wait_for_screen(controlled).is_err() {
         panic!("no initial selection:\n{}", monitor.screen());
     }
     printer.get()
@@ -163,9 +161,9 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
             let top = screen.lines().next().unwrap_or_default();
             top.contains("Printer") && top.contains("ontrolling")
         };
-        monitor.wait_for_screen(TIMEOUT, chosen).unwrap();
+        monitor.wait_for_screen(chosen).unwrap();
         take_control(&mut monitor);
-        monitor.wait_for_text("SECRETCONTENT", TIMEOUT).unwrap();
+        monitor.wait_for_text("SECRETCONTENT").unwrap();
         relay.wait_for(&format!("│◆ {secret} "));
         // A session selected before keeps its control in the background.
         relay.wait_for(if printer_first {

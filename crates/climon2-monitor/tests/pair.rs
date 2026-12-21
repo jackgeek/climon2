@@ -46,7 +46,7 @@ struct Wire(LinkStream);
 
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
-        Time::since_start(clock::monotonic())
+        Time::since_start(Duration::ZERO)
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -59,7 +59,7 @@ impl Carrier for Wire {
 }
 
 fn now() -> Time {
-    Time::since_start(clock::monotonic())
+    Time::since_start(Duration::ZERO)
 }
 
 fn key() -> StaticKey {
@@ -761,10 +761,13 @@ fn forgetting_needs_one_relay_and_a_store_that_can_be_read() {
 fn stepped<T: Send>(monitor: &mut climon2_monitor::Monitor, work: impl FnOnce() -> T + Send) -> T {
     thread::scope(|scope| {
         let working = scope.spawn(work);
-        while !working.is_finished() {
+        common::give_up::wait_for("the work to finish", || {
+            if working.is_finished() {
+                return Some(());
+            }
             monitor.step(&climon2_monitor::System, &common::Fake);
-            thread::sleep(Duration::from_millis(5));
-        }
+            None
+        });
         working.join().unwrap()
     })
 }
@@ -774,30 +777,24 @@ fn stepped_until(
     monitor: &mut climon2_monitor::Monitor,
     done: impl Fn(&climon2_monitor::Monitor) -> bool,
 ) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while !done(monitor) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{:?}",
-            monitor.relays()
-        );
+    let reached = common::give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &common::Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{:?}", monitor.relays());
 }
 
 fn news(monitor: &mut climon2_monitor::Monitor) -> climon2_monitor::LinkNews {
-    let deadline = std::time::Instant::now() + WAIT;
-    loop {
+    common::give_up::wait_for("news of the link action", || {
         let events = monitor.step(&climon2_monitor::System, &common::Fake);
-        for event in events {
-            if let climon2_monitor::Event::Link(news) = event {
-                return news;
-            }
-        }
-        assert!(std::time::Instant::now() < deadline, "no news");
-        thread::sleep(Duration::from_millis(5));
-    }
+        events.into_iter().find_map(|event| match event {
+            climon2_monitor::Event::Link(news) => Some(news),
+            _ => None,
+        })
+    })
 }
 
 /// PAIR-01 and PAIR-09 from the links dialog (#474, items 6, 8 and 9;
@@ -819,7 +816,7 @@ fn pair_09_a_dialog_pairing_takes_the_first_free_suffix_and_lists_the_relay() {
         address: address.clone(),
         pin,
     });
-    monitor.act(asked, std::time::Instant::now(), &common::Fake);
+    monitor.act(asked, common::now(), &common::Fake);
 
     let LinkNews::Paired(paired) = news(&mut monitor) else {
         panic!("the relay pairs");
@@ -874,7 +871,7 @@ fn pair_09_a_dialog_pairing_again_keeps_the_relays_one_entry_and_dials_it() {
     let pin = relay.invitations.mint(now(), &mut System);
     let address = relay.address.to_string();
     let asked = Action::Link(Linking::Pair { address, pin });
-    monitor.act(asked, std::time::Instant::now(), &common::Fake);
+    monitor.act(asked, common::now(), &common::Fake);
     let LinkNews::Paired(paired) = news(&mut monitor) else {
         panic!("the relay pairs again");
     };

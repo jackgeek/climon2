@@ -1,12 +1,7 @@
 //! Stops a test's child process at chosen system calls (Linux ptrace), so a
 //! test can act between two of its system calls deterministically.
 use nix::libc;
-use std::{
-    fs::File,
-    os::unix::fs::FileExt,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{fs::File, os::unix::fs::FileExt, path::PathBuf};
 
 /// A system call the tracee is about to make.
 #[derive(Clone, Copy, Debug)]
@@ -15,18 +10,24 @@ pub struct Syscall {
     pub arguments: [u64; 6],
 }
 
+/// The trace gives up only as [`crate::give_up`] does: a tracee still traced
+/// then is killed, so a tracee that never makes the awaited call fails its
+/// test.
 pub struct Tracer {
     pid: i32,
-    /// Bounds the whole trace: a tracee that never makes the awaited call fails.
-    deadline: Instant,
+    _watch: crate::give_up::Watch,
 }
 
 impl Tracer {
     /// Attaches to a child of the test and stops it wherever it is.
-    pub fn seize(pid: u32, bound: Duration) -> Self {
+    pub fn seize(pid: u32) -> Self {
+        let pid = i32::try_from(pid).unwrap();
         let tracer = Self {
-            pid: i32::try_from(pid).unwrap(),
-            deadline: Instant::now() + bound,
+            pid,
+            // SAFETY: a signal to the tracee, a child of the test.
+            _watch: crate::give_up::watch(move || unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }),
         };
         tracer.request(libc::PTRACE_SEIZE, 0, libc::PTRACE_O_TRACESYSGOOD as usize);
         tracer.request(libc::PTRACE_INTERRUPT, 0, 0);
@@ -109,19 +110,17 @@ impl Tracer {
 
     fn wait(&self) -> i32 {
         loop {
-            assert!(
-                Instant::now() < self.deadline,
-                "tracee never made the traced call"
-            );
             let mut status = 0;
-            let waited =
-                unsafe { libc::waitpid(self.pid, &mut status, libc::__WALL | libc::WNOHANG) };
+            let waited = unsafe { libc::waitpid(self.pid, &mut status, libc::__WALL) };
             if waited == self.pid {
-                assert!(libc::WIFSTOPPED(status), "tracee ended while traced");
+                assert!(
+                    libc::WIFSTOPPED(status),
+                    "tracee ended while traced: it never made the traced call"
+                );
                 return status;
             }
-            assert_eq!(waited, 0, "{}", std::io::Error::last_os_error());
-            std::thread::sleep(Duration::from_millis(1));
+            let error = std::io::Error::last_os_error();
+            assert_eq!(error.kind(), std::io::ErrorKind::Interrupted, "{error}");
         }
     }
 }

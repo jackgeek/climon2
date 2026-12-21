@@ -62,7 +62,7 @@ fn home_03_a_dialog_pairing_states_the_monitors_own_instance() {
     let (mut relay, pin) = invited("buildbox");
     let address = relay.address.to_string();
     let asked = Action::Link(Linking::Pair { address, pin });
-    monitor.act(asked, std::time::Instant::now(), &common::Fake);
+    monitor.act(asked, common::now(), &common::Fake);
     assert!(matches!(news(&mut monitor), LinkNews::Paired(_)));
     let seen = relay.seen();
     let checked = seen.instance.expect("a first link");

@@ -10,6 +10,9 @@ use super::{
     terminating,
 };
 use crate::{ID, Session};
+
+/// The last millisecond of the hang-up grace, on the daemon's timers clock.
+const GRACE_LAST: u64 = HANGUP_GRACE.as_millis() as u64 - 1;
 use climon2_core::{
     hello::{HelloExtensions, Lifecycle},
     protocol::{HANGUP_GRACE, read_frame},
@@ -293,8 +296,7 @@ fn lifecycle(session: &Session) -> Option<Lifecycle> {
 /// monitor connection's Initial metadata reports it. Each monitor that
 /// finds no result yet leaves at once.
 fn result_known(session: &Session, result: &CommandResult) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let mut stream = peer(session);
         request(&mut stream, &open(1, &[], &[], Mode::Monitor));
         assert!(matches!(message(&mut stream), ServerMessage::Response(_)));
@@ -319,14 +321,11 @@ fn result_known(session: &Session, result: &CommandResult) {
         assert_closed(&mut stream);
         if let Some(known) = known {
             assert_eq!(&known, result);
-            return;
+            return Some(());
         }
-        assert!(
-            Instant::now() < deadline,
-            "the command's result stayed unknown"
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
+        assert!(!gave_up, "the command's result stayed unknown");
+        None
+    })
 }
 
 /// COM-06 (Contract) and CTL-05 (Contract: Ready under the current
@@ -448,23 +447,25 @@ fn every_unexpected_departure_hangs_up_then_kills_after_the_real_grace() {
         Departure::Terminated,
         Departure::UnreadInput,
     ] {
-        let mut session = Session::start("ignore-hup");
+        let (mut session, clock) = crate::timed("ignore-hup");
         let attached = ready_attachment(&session, &[]);
         let pid = fixture_pid(&session);
-        let started = Instant::now();
         departure.depart(&session, attached);
         terminating(&session);
+        crate::kept_at(&session, &clock, "hang-up grace", GRACE_LAST);
         assert!(
             process::start_time(pid).unwrap().is_some(),
             "{departure:?}: grace skipped"
         );
-        session.finish();
-        let elapsed = started.elapsed();
-        assert!(elapsed >= HANGUP_GRACE, "{departure:?}: grace skipped");
+        // The command ran and was hung up, and never drained: no final
+        // drain was checked at any reading.
         assert!(
-            elapsed < HANGUP_GRACE + Duration::from_secs(4),
-            "{departure:?}: grace exceeded: {elapsed:?}"
+            !crate::daemon_log(&session).contains("final drain kept"),
+            "{departure:?}: a drain checked with none under way"
         );
+        // The grace ends on its own once the clock reaches it.
+        clock.set(GRACE_LAST + 1);
+        session.finish();
         let log = session
             .directory
             .path()
@@ -507,7 +508,7 @@ fn hanging_up_types_nothing_into_the_command_terminal() {
     let mut attached = ready_attachment(&session, &[]);
     let mut killer = peer(&session);
     // The hang-up scans every process's procfs entry; each call stops here.
-    let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid, Duration::from_secs(60));
+    let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid);
     request(&mut killer, &kill(1, 1, &[]));
     let master = std::path::Path::new("/dev/ptmx");
     let (write, close) = (libc::SYS_write as u64, libc::SYS_close as u64);
@@ -626,7 +627,7 @@ fn natural_exit_kills_jobs_left_in_the_command_session() {
 /// bounds the grace itself.
 #[test]
 fn losing_the_controller_kills_every_job_of_the_command_session_but_not_new_sessions() {
-    let mut session = crate::job_control_session();
+    let (mut session, clock) = crate::timed_job_control_session();
     let mut attached = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
     attached.confirm_ready();
     let script = crate::job("background", "&")
@@ -651,15 +652,15 @@ fn losing_the_controller_kills_every_job_of_the_command_session_but_not_new_sess
         );
     }
     assert_eq!(unsafe { libc::getsid(outsider as i32) }, outsider as i32);
-    let started = Instant::now();
     drop(attached);
     terminating(&session);
+    crate::kept_at(&session, &clock, "hang-up grace", GRACE_LAST);
     assert!(
         process::start_time(foreground).unwrap().is_some(),
         "grace skipped"
     );
+    clock.set(GRACE_LAST + 1);
     session.finish();
-    assert!(started.elapsed() >= HANGUP_GRACE, "grace skipped");
     let survivors = [("foreground", foreground), ("background", background)]
         .into_iter()
         .filter(|(_, pid)| process::start_time(*pid).unwrap().is_some())

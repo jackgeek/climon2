@@ -15,7 +15,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
-    time::Duration,
 };
 
 /// `climon2-cli list`, its climon2 home inside `root` and its runtime root
@@ -206,7 +205,7 @@ fn list_shows_a_live_session_to_the_consoles_width() {
 
     let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
 
-    assert_eq!(terminal.wait_exit(Duration::from_secs(300)).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     daemon.join().unwrap();
     let screen = terminal.screen();
     let row = screen

@@ -23,27 +23,29 @@ use std::{
 /// One round of a consumer: a step, then a painted frame.
 fn round(monitor: &mut Monitor) -> Vec<Event> {
     let mut events = monitor.step(&Clock, &Fake);
-    monitor.frame(Instant::now(), &Fake);
+    monitor.frame(now(), &Fake);
     events.extend(monitor.painted(&Fake));
     events
 }
 
 /// Runs rounds until `done` holds of `monitor`, gathering their events.
 fn until(monitor: &mut Monitor, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
-    let deadline = Instant::now() + GENEROUS;
     let mut events = Vec::new();
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "rows {:?}", monitor.rows());
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         events.extend(round(monitor));
-        thread::sleep(Duration::from_millis(10));
-    }
+        None
+    });
+    assert!(reached.is_some(), "rows {:?}", monitor.rows());
     events
 }
 
 /// Types `bytes` into `monitor`'s selected session.
 fn types(monitor: &mut Monitor, bytes: &[u8]) {
     let typed = Action::Drive(Drive::Input(bytes.to_vec()));
-    monitor.act(typed, Instant::now(), &Fake);
+    monitor.act(typed, now(), &Fake);
 }
 
 /// Whether `monitor` takes input for its selected session: it controls
@@ -203,7 +205,7 @@ fn str_01_a_remote_session_is_listed_acquired_typed_into_and_deleted() {
     assert!(granted > 0, "credit is granted back as events are drained");
 
     let delete = Action::Choose(Choice::Delete(remote.clone()));
-    monitor.act(delete, Instant::now(), &Fake);
+    monitor.act(delete, now(), &Fake);
     let events = until(&mut monitor, |monitor| !monitor.listed(&remote));
     assert!(
         events
@@ -641,9 +643,9 @@ fn loss_05_a_dropped_link_keeps_history_read_only_and_replays_nothing() {
     until(&mut monitor, taking);
     served.drop_link();
     let typed = Action::Drive(Drive::Input(b"in the gap\r".to_vec()));
-    monitor.act(typed, Instant::now(), &Fake);
+    monitor.act(typed, now(), &Fake);
     let delete = Action::Choose(Choice::Delete(remote.clone()));
-    monitor.act(delete, Instant::now(), &Fake);
+    monitor.act(delete, now(), &Fake);
     until(&mut monitor, |monitor| {
         let rows = monitor.rows();
         let shown = monitor.session(&rows);
@@ -825,13 +827,13 @@ fn loss_06_a_selection_change_leaves_recovery_passive() {
         let local = SessionAt::local(id(2));
         let select = |id: &SessionAt| Action::Choose(Choice::Select(id.clone()));
         if !away_and_back {
-            monitor.act(select(&local), Instant::now(), &Fake);
+            monitor.act(select(&local), now(), &Fake);
         }
         served.drop_link();
         until(&mut monitor, |monitor| !running(monitor));
         if away_and_back {
-            monitor.act(select(&local), Instant::now(), &Fake);
-            monitor.act(select(&remote), Instant::now(), &Fake);
+            monitor.act(select(&local), now(), &Fake);
+            monitor.act(select(&remote), now(), &Fake);
         }
         let again = relay.serve(own);
         again.say(session(1, "vim"));

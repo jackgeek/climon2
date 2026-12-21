@@ -18,17 +18,9 @@ use climon2_test_term::{
     dialog::{LINKS, boxed},
 };
 use serde_json::{Value, json};
-use std::{
-    fs,
-    net::TcpListener,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    process::Output,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, path::Path, process::Output};
 use support::{
-    Package, TIMEOUT, kill_session,
+    Package, kill_session,
     pair::{
         RelayHome, framed_monitor, framed_monitor_with, host_name, kept, leave,
         links as links_folder, links_file, lists, pair, pair_piped, piped, says, second_host_name,
@@ -87,15 +79,14 @@ fn listed(hub: &Package) -> Vec<Value> {
 /// Waits until `c2 m l --json` lists the first relay in state `state`, and
 /// gives that relay as listed.
 fn listed_as(hub: &Package, state: Value) -> Value {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let first = listed(hub).remove(0);
         if first["state"] == state {
-            return first;
+            return Some(first);
         }
-        assert!(Instant::now() < deadline, "listed as {first}, not {state}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {first}, not {state}");
+        None
+    })
 }
 
 /// How many links the relay has logged coming up. Its event line
@@ -116,7 +107,7 @@ fn in_box(monitor: &mut Terminal, title: &str, wanted: &[&str]) {
                 .all(|text| lines.iter().any(|line| line.starts_with(text)))
         })
     };
-    if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
+    if monitor.wait_for_screen(holds).is_err() {
         panic!("{wanted:?} never in {title:?}:\n{}", monitor.screen());
     }
 }
@@ -136,7 +127,7 @@ fn closed(monitor: &mut Terminal, title: &str) {
         form => form.trim().to_owned(),
     };
     let gone = |screen: &str| !screen.contains(&top);
-    if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
+    if monitor.wait_for_screen(gone).is_err() {
         panic!("{title:?} stayed:\n{}", monitor.screen());
     }
 }
@@ -182,7 +173,7 @@ fn none_listed(monitor: &mut Terminal) {
 /// Waits until `monitor`'s status strip is `said`.
 fn strip_says(monitor: &mut Terminal, said: &str) {
     let told = |screen: &str| strip(screen).as_deref() == Some(said);
-    if monitor.wait_for_screen(TIMEOUT, told).is_err() {
+    if monitor.wait_for_screen(told).is_err() {
         panic!("the strip: {:?}", strip(&monitor.screen()));
     }
 }
@@ -542,15 +533,14 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
 /// Waits until `c2 m l --json` lists the first relay with running
 /// monitors that satisfy `done`, and gives that relay as listed.
 fn monitors_until(hub: &Package, done: impl Fn(&[Value]) -> bool) -> Value {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let first = listed(hub).remove(0);
         if done(first["monitors"].as_array().unwrap()) {
-            return first;
+            return Some(first);
         }
-        assert!(Instant::now() < deadline, "listed as {first}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {first}");
+        None
+    })
 }
 
 /// The cells of each row of `table`, `c2 m l`'s table, its header first.
@@ -568,17 +558,16 @@ fn cells(table: &str) -> Vec<Vec<String>> {
 /// Waits until `c2 m l` prints a table whose rows, each as its cells,
 /// satisfy `done`, and gives that table.
 fn table_until(hub: &Package, done: impl Fn(&[Vec<String>]) -> bool) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let output = c2(hub, &["m", "l"]);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         let table = String::from_utf8(output.stdout).unwrap();
         if done(&cells(&table)[1..]) {
-            return table;
+            return Some(table);
         }
-        assert!(Instant::now() < deadline, "listed as {table}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {table}");
+        None
+    })
 }
 
 /// Sends `signal` to the process `pid`.
@@ -736,7 +725,7 @@ fn cmd_04_list_gives_a_row_for_each_running_monitor() {
     }
 
     signal(quick_pid, nix::sys::signal::Signal::SIGKILL);
-    quick.wait_exit(TIMEOUT).unwrap();
+    quick.wait_exit().unwrap();
     let kept = status_files(&hub);
     let one = monitors_until(&hub, |monitors| monitors.len() == 1);
     assert_eq!(one["monitors"][0]["pid"], i64::from(patient_pid), "{one}");

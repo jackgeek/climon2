@@ -34,7 +34,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     ptr,
-    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::{HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0},
@@ -75,7 +74,7 @@ const RERUN: &str = "CLIMON2_TEST_OUTSIDE";
 /// as it does under a real host. The test's name comes from its thread
 /// ([`current_test_name`](crate::current_test_name)), so the rerun picks out
 /// this test even in a module (#811).
-pub fn rerun_outside(timeout: Duration) -> bool {
+pub fn rerun_outside() -> bool {
     if std::env::var_os(RERUN).is_some() {
         return false;
     }
@@ -83,7 +82,7 @@ pub fn rerun_outside(timeout: Duration) -> bool {
     let finished = Outside::new(std::env::current_exe().expect("this test binary"))
         .args(crate::fixture_args(&name))
         .env(RERUN, "1")
-        .run(timeout)
+        .run()
         .expect("run the test outside every job");
     println!("{}", finished.stdout);
     eprintln!("{}", finished.stderr);
@@ -166,29 +165,38 @@ impl Outside {
         self
     }
 
-    /// Runs the program to its end through the relay; after `timeout` the
-    /// relay is ended and the run fails.
-    pub fn run(self, timeout: Duration) -> io::Result<Finished> {
+    /// Runs the program to its end through the relay. A run that has not
+    /// ended when give-up code gives up on a whole run
+    /// ([`crate::give_up::poll_for_run`]) is ended, and fails.
+    pub fn run(self) -> io::Result<Finished> {
+        self.run_polled(|poll| crate::give_up::poll_for_run(poll))
+    }
+
+    /// [`Outside::run`], polling for the run's status with `poll_for`,
+    /// which gives `None` once it gives up: for a tool that bounds a run
+    /// in real time.
+    pub fn run_polled(
+        self,
+        poll_for: impl FnOnce(&mut dyn FnMut() -> Option<io::Result<u32>>) -> Option<io::Result<u32>>,
+    ) -> io::Result<Finished> {
         let scratch = tempfile::tempdir()?;
         let request = scratch.path().join("request");
         fs::write(&request, self.encode())?;
         let relay = start_relay(&request)?;
-        let deadline = Instant::now() + timeout;
-        let status = loop {
-            if let Ok(text) = fs::read_to_string(request.with_extension("status")) {
-                break text.trim().parse::<u32>().map_err(io::Error::other)?;
-            }
-            if Instant::now() > deadline {
-                terminate(relay);
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the program outside the test's job did not finish",
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(20));
+        let status_file = request.with_extension("status");
+        let status = poll_for(&mut || {
+            let text = fs::read_to_string(&status_file).ok()?;
+            Some(text.trim().parse::<u32>().map_err(io::Error::other))
+        });
+        let Some(status) = status else {
+            terminate(relay);
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the program outside the test's job did not finish",
+            ));
         };
         Ok(Finished {
-            status,
+            status: status?,
             stdout: fs::read_to_string(request.with_extension("out"))?,
             stderr: fs::read_to_string(request.with_extension("err"))?,
         })

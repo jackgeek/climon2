@@ -297,6 +297,8 @@ pub(crate) fn issued(control: crate::control::Control) -> crate::control::Contro
 }
 
 #[cfg(feature = "test-hooks")]
-fn never_ready() {
-    std::thread::sleep(std::time::Duration::MAX);
+fn never_ready() -> ! {
+    loop {
+        std::thread::park();
+    }
 }

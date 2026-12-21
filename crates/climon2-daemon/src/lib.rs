@@ -13,6 +13,7 @@ mod pty;
 mod session;
 mod startup;
 mod status;
+mod timers;
 mod withheld;
 
 use climon2_platform::{

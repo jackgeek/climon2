@@ -528,6 +528,7 @@ dependencies = [
  "climon2-platform",
  "climon2-relay",
  "climon2-test-net",
+ "libc",
  "nix 0.31.3",
  "portable-pty",
  "serde_json",
@@ -541,6 +542,7 @@ name = "climon2-vt"
 version = "0.1.0-rc.1"
 dependencies = [
  "alacritty_terminal",
+ "climon2-platform",
  "unicode-width",
  "vt100",
 ]

@@ -20,7 +20,7 @@ use climon2_test_term::{
 use serde_json::Value;
 use std::fs;
 use support::{
-    Package, TIMEOUT, kill_session,
+    Package, kill_session,
     pair::{
         RelayHome, disconnect, fingerprint, framed_monitor, framed_monitor_on, framed_monitor_with,
         host_name, kept, leave, links, links_file, lists, pair, pair_piped, rename,
@@ -121,7 +121,7 @@ const ESCAPE: &str = "\x1b\x1b[I";
 fn close(monitor: &mut Terminal) {
     monitor.send(ESCAPE).unwrap();
     let gone = |screen: &str| !screen.contains("╭─ links ");
-    if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
+    if monitor.wait_for_screen(gone).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
 }
@@ -186,7 +186,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         links.is_some_and(|line| line.contains("Ctrl+5 then L"))
     };
     monitor
-        .wait_for_screen(TIMEOUT, listed)
+        .wait_for_screen(listed)
         .unwrap_or_else(|_| panic!("{}", monitor.screen()));
     leave(monitor);
 
@@ -239,7 +239,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
         }
         whole
     };
-    if monitor.wait_for_screen(TIMEOUT, shown).is_err() {
+    if monitor.wait_for_screen(shown).is_err() {
         panic!("{}", monitor.screen());
     }
     let lines = matched.into_inner();
@@ -312,7 +312,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     // LNK-08: the link's loss raises a notice toast naming the relay and
     // the label its rows now show.
     let toasted = |screen: &str| screen.contains("yak: Link lost");
-    if monitor.wait_for_screen(TIMEOUT, toasted).is_err() {
+    if monitor.wait_for_screen(toasted).is_err() {
         panic!("no toast:\n{}", monitor.screen());
     }
     for _ in 0..4 {
@@ -331,7 +331,7 @@ fn dlg_01_the_dialog_lists_every_relay_in_its_state() {
     // closing it goes back to the local session, and it opens over that.
     close(&mut monitor);
     let uncovered = |screen: &str| !support::drawer::any(screen);
-    monitor.wait_for_screen(TIMEOUT, uncovered).unwrap();
+    monitor.wait_for_screen(uncovered).unwrap();
     open(&mut monitor);
     row(
         &mut monitor,
@@ -427,7 +427,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
     );
     monitor.send("\r").unwrap();
     let cancelled = |screen: &str| !screen.contains("┌ Forget the relay ");
-    monitor.wait_for_screen(TIMEOUT, cancelled).unwrap();
+    monitor.wait_for_screen(cancelled).unwrap();
     assert_eq!(names(&hub), ["box", "pi"], "Cancel forgets nothing");
     monitor.send("\x1b[3~").unwrap();
     shows(&mut monitor, " Forget the relay ", &["Forget box?"]);
@@ -438,7 +438,7 @@ fn dlg_02_one_form_edits_a_relay_and_forget_asks_first() {
                 && !lines.iter().any(|line| line.starts_with("box"))
         })
     };
-    if monitor.wait_for_screen(TIMEOUT, forgotten).is_err() {
+    if monitor.wait_for_screen(forgotten).is_err() {
         panic!("{}", monitor.screen());
     }
     assert_eq!(names(&hub), ["pi"]);
@@ -594,11 +594,8 @@ fn loss_08_an_address_edit_and_reconnect_dial_at_once() {
     row(&mut monitor, &["yak", "Linked", RELEASE, &proxied]);
     row(&mut monitor, &["held", "On hold"]);
     // Its pairing's first link, then the starting monitor's dial.
-    let deadline = std::time::Instant::now() + TIMEOUT;
-    while held.dials() < 2 {
-        assert!(std::time::Instant::now() < deadline, "{}", held.dials());
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (held.dials() >= 2).then_some(()));
+    assert!(reached.is_some(), "{}", held.dials());
 
     // The proxy takes no more dials, and the relay's link is lost; the
     // relay comes back where the proxy never reaches.
@@ -707,7 +704,7 @@ fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     let explained = |screen: &str| {
         support::pair::strip(screen).is_some_and(|strip| strip.starts_with("○ slow: disconnected"))
     };
-    if monitor.wait_for_screen(TIMEOUT, explained).is_err() {
+    if monitor.wait_for_screen(explained).is_err() {
         panic!("{}", monitor.screen());
     }
 
@@ -721,7 +718,7 @@ fn a_reconnected_relays_rows_say_dialling_until_the_dial_ends() {
     lists(&mut monitor, &[&["Dialling", "slow", "slow-cmd"]]);
     let dialling =
         |screen: &str| support::pair::strip(screen).as_deref() == Some("○ slow: dialling");
-    if monitor.wait_for_screen(TIMEOUT, dialling).is_err() {
+    if monitor.wait_for_screen(dialling).is_err() {
         panic!("{}", monitor.screen());
     }
     lists(&mut monitor, &[&["Link lost", "slow", "slow-cmd"]]);

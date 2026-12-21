@@ -15,8 +15,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
     ptr,
     sync::{Arc, Mutex},
-    thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    thread::JoinHandle,
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_BROKEN_PIPE, HANDLE, STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT},
@@ -247,7 +246,7 @@ impl Terminal {
             match self.settings.model {
                 HostModel::WindowsTerminal => drop(console),
                 HostModel::VsCode => {
-                    thread::sleep(Duration::from_millis(250));
+                    super::host_timing::vs_code_close_wait();
                     drop(console);
                     // The process handle is open; ending an exited process
                     // fails harmlessly.
@@ -274,43 +273,57 @@ impl Terminal {
     }
 
     /// Waits until the program exited and the pseudoconsole's output ended,
-    /// and returns the program's full 32-bit exit status.
-    pub fn wait_exit(&mut self, timeout: Duration) -> io::Result<u32> {
-        let deadline = Instant::now() + timeout;
+    /// and returns the program's full 32-bit exit status. It gives up only
+    /// as [`crate::give_up`] does, after minutes.
+    pub fn wait_exit(&mut self) -> io::Result<u32> {
+        crate::give_up::poll_for(|| self.exited().transpose())
+            .unwrap_or_else(|| Err(self.not_exited()))
+    }
+
+    /// [`Terminal::wait_exit`] that fails once `timer` expires, for a tool
+    /// that measures time.
+    pub fn wait_exit_timed(&mut self, timer: &mut impl crate::Timer) -> io::Result<u32> {
         loop {
-            self.poll_exit()
-                .map_err(|error| self.screen.0.lock().expect("screen lock").failure(error))?;
-            let (screen, changed) = &*self.screen;
-            let state = screen.lock().expect("screen lock");
-            state.check()?;
-            if let Some(code) = self.exit.filter(|_| state.eof) {
+            if let Some(code) = self.exited()? {
                 return Ok(code);
             }
-            if Instant::now() >= deadline {
-                return Err(state.failure(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "child did not exit and end its pseudoconsole output",
-                )));
+            if timer.expired() {
+                return Err(self.not_exited());
             }
-            let _guard = changed
-                .wait_timeout(
-                    state,
-                    deadline
-                        .saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(5)),
-                )
-                .expect("screen wait");
+            let (screen, changed) = &*self.screen;
+            drop(timer.pause(changed, screen.lock().expect("screen lock")));
         }
+    }
+
+    /// The program's exit status once it exited and the pseudoconsole's
+    /// output ended.
+    fn exited(&mut self) -> io::Result<Option<u32>> {
+        self.poll_exit()
+            .map_err(|error| self.screen.0.lock().expect("screen lock").failure(error))?;
+        let state = self.screen.0.lock().expect("screen lock");
+        state.check()?;
+        Ok(self.exit.filter(|_| state.eof))
+    }
+
+    /// The error of a wait for an exit that did not come, showing the screen.
+    fn not_exited(&self) -> io::Error {
+        self.screen
+            .0
+            .lock()
+            .expect("screen lock")
+            .failure(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "child did not exit and end its pseudoconsole output",
+            ))
     }
 }
 
 impl Drop for Terminal {
     fn drop(&mut self) {
         self.close();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while alive(&self.process) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(5));
-        }
+        // Windows ends a console process that outlives its close event's
+        // handling; one alive when give-up code gives up is ended here.
+        crate::give_up::poll_for(|| (!alive(&self.process)).then_some(()));
         // The process handle is open; ending an exited process fails harmlessly.
         if alive(&self.process) && unsafe { TerminateProcess(raw(&self.process), 1) } == 0 {
             eprintln!(
@@ -319,16 +332,13 @@ impl Drop for Terminal {
                 io::Error::last_os_error()
             );
         }
-        if let Some(reader) = self.reader.take() {
-            let deadline = Instant::now() + Duration::from_secs(1);
-            while !reader.is_finished() && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(5));
-            }
-            if reader.is_finished() {
-                reader.join().expect("pseudoconsole reader panicked");
-            } else {
-                eprintln!("pseudoconsole reader did not end after the console closed");
-            }
+        // A reader that already ended is joined, so its panic fails the
+        // test; one still reading ends by itself once the console's output
+        // closes, which no test waits for.
+        if let Some(reader) = self.reader.take()
+            && reader.is_finished()
+        {
+            reader.join().expect("pseudoconsole reader panicked");
         }
     }
 }

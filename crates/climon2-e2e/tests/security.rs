@@ -93,12 +93,12 @@ fn relay_on(package: &Package, listen: &str) -> (Terminal, SocketAddr) {
 fn stop(mut terminal: Terminal) {
     listening(&terminal);
     terminal.send("s").unwrap();
-    assert_eq!(terminal.wait_exit(support::TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// Waits until `terminal`, a relay's, shows `text`.
 fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, support::TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!("{text:?} never shown:\n{}", terminal.screen());
     }
 }

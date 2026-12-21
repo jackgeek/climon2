@@ -363,7 +363,7 @@ fn a_command_waits_for_the_store_to_be_free() {
     assert!(told.recv_timeout(Duration::from_millis(300)).is_err());
     assert!(!records(&home)[0].disconnected, "nothing changed yet");
     drop(held);
-    told.recv_timeout(Duration::from_secs(10)).unwrap();
+    told.recv().unwrap();
     command.join().unwrap();
     assert!(records(&home)[0].disconnected);
 }

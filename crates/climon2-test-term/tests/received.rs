@@ -3,11 +3,23 @@
 //! measurement harness's probes, #121), and a terminal that keeps only its
 //! configured number of recent bytes.
 
-use climon2_test_term::{Options, Terminal};
+use climon2_test_term::{Options, Terminal, Timer};
 use portable_pty::CommandBuilder;
-use std::time::Duration;
+use std::sync::{Condvar, MutexGuard};
 
-const TIMEOUT: Duration = Duration::from_secs(5);
+/// A timer whose time is up at its first look: the wait checks the bytes
+/// it has once.
+struct Expired;
+
+impl Timer for Expired {
+    fn expired(&mut self) -> bool {
+        true
+    }
+
+    fn pause<'a, T>(&mut self, _: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+        guard
+    }
+}
 
 /// A shell that prints MARK-ONE, then both marks once a line is typed.
 fn printer(options: Options) -> Terminal {
@@ -25,23 +37,17 @@ fn printer(options: Options) -> Terminal {
 #[test]
 fn a_wait_since_a_mark_sees_only_later_bytes() {
     let mut terminal = printer(Options::default());
-    terminal.wait_for_text("MARK-ONE", TIMEOUT).unwrap();
+    terminal.wait_for_text("MARK-ONE").unwrap();
     let mark = terminal.received_total();
     assert!(
         terminal
-            .wait_for_bytes_since(mark, b"MARK-ONE", Duration::from_millis(200))
+            .wait_for_bytes_since_timed(&mut Expired, mark, b"MARK-ONE")
             .is_err()
     );
-    terminal
-        .wait_for_bytes_since(0, b"MARK-ONE", TIMEOUT)
-        .unwrap();
+    terminal.wait_for_bytes_since(0, b"MARK-ONE").unwrap();
     terminal.send("\n").unwrap();
-    terminal
-        .wait_for_bytes_since(mark, b"MARK-ONE", TIMEOUT)
-        .unwrap();
-    terminal
-        .wait_for_bytes_since(mark, b"MARK-TWO", TIMEOUT)
-        .unwrap();
+    terminal.wait_for_bytes_since(mark, b"MARK-ONE").unwrap();
+    terminal.wait_for_bytes_since(mark, b"MARK-TWO").unwrap();
 }
 
 /// A terminal keeps at most `recent` of its latest bytes, however many it
@@ -53,7 +59,7 @@ fn a_terminal_keeps_only_its_recent_bytes() {
         recent: 4,
         ..Options::default()
     });
-    terminal.wait_for_bytes(b"NE\r\n", TIMEOUT).unwrap();
+    terminal.wait_for_bytes(b"NE\r\n").unwrap();
     assert_eq!(terminal.received(), b"NE\r\n");
     assert_eq!(terminal.received_total(), 10);
 }

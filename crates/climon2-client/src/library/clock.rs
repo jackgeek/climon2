@@ -14,8 +14,13 @@ pub(crate) fn now() -> std::time::Instant {
     std::time::Instant::now()
 }
 
+/// A deadline of `what` had not passed at `now`: a test build's log says
+/// so when the clock stands still.
+#[cfg(not(feature = "test-hooks"))]
+pub(crate) fn kept(_what: &'static str, _now: std::time::Instant) {}
+
 #[cfg(feature = "test-hooks")]
-pub(crate) use hooked::{now, waited};
+pub(crate) use hooked::{kept, now, waited};
 
 /// The longest a wait lasts, while the clock stands still, before it looks
 /// at the clock again.
@@ -25,8 +30,9 @@ const LOOK: std::time::Duration = std::time::Duration::from_millis(20);
 #[cfg(feature = "test-hooks")]
 mod hooked {
     use super::LOOK;
-    use climon2_platform::hook_clock::HookClock;
+    use climon2_platform::hook_clock::{self, HookClock};
     use std::{
+        cell::Cell,
         sync::{
             OnceLock,
             atomic::{AtomicBool, Ordering},
@@ -36,6 +42,12 @@ mod hooked {
 
     /// The variable that names the clock's file.
     const VARIABLE: &str = "CLIMON2_CLIENT_CLOCK";
+
+    thread_local! {
+        /// The reading the clock last gave this thread, and how far past
+        /// its origin it stood then, if it stood still.
+        static READ: Cell<Option<(Instant, Option<Duration>)>> = const { Cell::new(None) };
+    }
 
     /// The system's clock, as a hook file says.
     struct Moved {
@@ -60,7 +72,9 @@ mod hooked {
             let reading = self.clock.read(self.made.elapsed());
             self.still.store(reading.still.is_some(), Ordering::Relaxed);
             // A file may name a time no clock reaches.
-            self.made.checked_add(reading.time).unwrap_or(self.made)
+            let now = self.made.checked_add(reading.time).unwrap_or(self.made);
+            READ.set(Some((now, reading.still)));
+            now
         }
 
         /// How long a wait for something `left` away lasts: all of it on a
@@ -86,6 +100,17 @@ mod hooked {
     /// system's.
     pub(crate) fn now() -> Instant {
         clock().now()
+    }
+
+    /// A deadline of `what` had not passed at `now`. When `now` is the
+    /// reading this thread last took and the clock stood still then, the
+    /// log says so, once for each reading (`hook_clock::kept`): a test
+    /// sees the deadline was checked at the time it set, and kept.
+    pub(crate) fn kept(what: &'static str, now: Instant) {
+        let still = READ
+            .get()
+            .and_then(|(read, still)| still.filter(|_| read == now));
+        hook_clock::kept(what, still);
     }
 
     /// How long a wait for something `left` away, as the last [`now`]
@@ -118,6 +143,7 @@ mod hooked {
             assert!(clock.now() >= first);
             let first = now();
             assert!(now() >= first);
+            kept("nothing", first);
         }
 
         /// A clock that stands still reads the same until the file names
@@ -128,6 +154,7 @@ mod hooked {
             let origin = clock.now();
             assert!(origin >= clock.made);
             assert_eq!(clock.now(), origin);
+            assert_eq!(READ.get(), Some((origin, Some(Duration::ZERO))));
             std::fs::write(&file, "=2001").unwrap();
             assert_eq!(clock.now() - origin, Duration::from_millis(2001));
         }

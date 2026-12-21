@@ -20,7 +20,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 use windows_sys::Win32::{
     Foundation::{FILETIME, WAIT_OBJECT_0},
@@ -157,18 +157,13 @@ impl Held {
 
     /// The process `path` names once it is written.
     fn written(path: &Path) -> Self {
-        let deadline = Instant::now() + TIMEOUT;
-        loop {
+        climon2_test_term::give_up::until(|gave_up| {
             if let Ok(pid) = fs::read_to_string(path).unwrap_or_default().trim().parse() {
-                return Self::open(pid);
+                return Some(Self::open(pid));
             }
-            assert!(
-                Instant::now() < deadline,
-                "{} never written",
-                path.display()
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
+            assert!(!gave_up, "{} never written", path.display());
+            None
+        })
     }
 
     fn ended_within(&self, timeout: Duration) -> bool {
@@ -202,7 +197,7 @@ impl Drop for Held {
 
 #[test]
 fn an_ordinary_session_nobody_attaches_to_within_five_seconds_ends() {
-    if rerun_outside(Duration::from_secs(900)) {
+    if rerun_outside() {
         return;
     }
     let install = Install::new();
@@ -218,17 +213,19 @@ fn an_ordinary_session_nobody_attaches_to_within_five_seconds_ends() {
     command.env("CLIMON2_CLI_HOLD", &hold);
     command.cwd(install.work());
     let mut execing = Terminal::spawn(command, 24, 100).unwrap();
-    let deadline = Instant::now() + TIMEOUT;
-    while !hold.with_extension("held").exists() {
+    climon2_test_term::give_up::until(|gave_up| {
+        if hold.with_extension("held").exists() {
+            return Some(());
+        }
         assert!(
-            Instant::now() < deadline,
+            !gave_up,
             "{}
 {}",
             execing.screen(),
             install.logs()
         );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        None
+    });
     let [session] = install.sessions().try_into().unwrap();
     // #133: a real daemon records this machine as where it was created.
     let here = climon2_platform::origin::current().unwrap();
@@ -236,17 +233,16 @@ fn an_ordinary_session_nobody_attaches_to_within_five_seconds_ends() {
     let command = Held::written(&install.work().join("pid"));
 
     assert!(command.ended_within(TIMEOUT), "the command still runs");
-    let deadline = Instant::now() + TIMEOUT;
-    while !install.sessions().is_empty() || process::is_same_daemon(&session).unwrap() {
-        assert!(Instant::now() < deadline, "{}", install.logs());
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (install.sessions().is_empty() && !process::is_same_daemon(&session).unwrap()).then_some(())
+    });
+    assert!(reached.is_some(), "{}", install.logs());
     let started = SystemTime::UNIX_EPOCH + Duration::from_micros(session.daemon_start_time);
     let lived = command.exit_time().duration_since(started).unwrap();
     assert!(lived >= Duration::from_secs(5), "ended after {lived:?}");
 
     fs::write(&hold, b"").unwrap();
-    let status = execing.wait_exit(TIMEOUT).unwrap();
+    let status = execing.wait_exit().unwrap();
     assert_eq!(
         status,
         125,

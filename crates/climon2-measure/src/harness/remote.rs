@@ -11,6 +11,7 @@ use super::{
     host, links, logs, options,
     sampler::{Baseline, Streaks},
 };
+use crate::harness::within::Within;
 use crate::{
     evaluate::Probe,
     relay::{Relayed, Streams, total_bytes},
@@ -191,7 +192,7 @@ fn link(user: &User, hub: &User) -> io::Result<(Terminal, Forwarder)> {
     )?;
     let listen = listening(&mut terminal)?;
     let forwarder = Forwarder::start(listen, LINK_RATE)?;
-    let pin = invitation::mint(&mut terminal, SETUP)?;
+    let pin = invitation::mint(&mut terminal)?;
     let address = forwarder.address().to_string();
     hub.piped(&pairing(&address), &format!("{pin}\n"))?;
     Ok((terminal, forwarder))
@@ -205,7 +206,7 @@ pub(super) fn pairing(address: &str) -> [&str; 5] {
 
 /// Waits until the relay shows the address it listens on, and gives it.
 fn listening(terminal: &mut Terminal) -> io::Result<SocketAddr> {
-    terminal.wait_for_screen(SETUP, |screen| {
+    terminal.wait_for_screen_within(SETUP, |screen| {
         let rows: Vec<_> = screen.lines().map(str::trim_end).collect();
         rows.first() == Some(&" Listening") && rows.last() == Some(&KEYS)
     })?;

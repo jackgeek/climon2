@@ -141,7 +141,7 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
                 .filter(|row| row.starts_with("Running") || row.starts_with("Idle"));
             rows.len() == 3 && awaiting.count() == 1 && started.count() == 2
         };
-        if monitor.wait_for_screen(TIMEOUT, admitted_two).is_err() {
+        if monitor.wait_for_screen(admitted_two).is_err() {
             panic!("{}", monitor.screen());
         }
         let short = format!(
@@ -438,7 +438,7 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
         let mut monitor = hub.monitor(MODEL);
         let listed = [8, 10][usize::from(archive())];
         let served = |screen: &str| rows(screen).is_some_and(|rows| rows.len() == listed);
-        if monitor.wait_for_screen(TIMEOUT, served).is_err() {
+        if monitor.wait_for_screen(served).is_err() {
             panic!("{}", monitor.screen());
         }
         if archive() {

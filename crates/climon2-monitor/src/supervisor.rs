@@ -2530,7 +2530,7 @@ mod tests {
         CHANGED.notify_all();
     }
 
-    /// Waits until `done` holds of the world, at most [`WAIT`].
+    /// Waits until `done` holds of the world.
     fn until(done: impl FnMut(&World) -> bool) {
         assert!(
             waited(done),
@@ -2538,21 +2538,10 @@ mod tests {
         );
     }
 
-    /// Waits until `done` holds of the world, at most [`WAIT`]: whether it
-    /// does.
+    /// Waits until `done` holds of the world: whether it does before the
+    /// give-up limit, which only ends a hung test.
     fn waited(mut done: impl FnMut(&World) -> bool) -> bool {
-        let deadline = Instant::now() + WAIT;
-        let mut world = world();
-        while !done(&world) {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                return false;
-            };
-            world = CHANGED
-                .wait_timeout(world, left)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
-        }
-        true
+        crate::give_up::poll_for(|| done(&world()).then_some(())).is_some()
     }
 
     fn seen(id: &[u8; 16]) -> Vec<Seen> {
@@ -3174,7 +3163,7 @@ mod tests {
                 world.unstalled.insert(late);
             });
             // An owner that exits without running ends the wait too, and it
-            // lasts at most WAIT, so the test fails rather than hangs (a
+            // lasts only until the give-up limit, so the test fails rather than hangs (a
             // panic here would cross the C boundary and abort).
             let exited = (late, Seen::OwnerExited);
             let _ = waited(|world| world.running.contains(&late) || world.seen.contains(&exited));
@@ -3484,17 +3473,10 @@ mod tests {
     }
 
     impl Supervisor {
-        /// Shuts down and waits, at most [`WAIT`], for what that proved.
+        /// Shuts down and waits for what that proved.
         fn stop(&mut self) -> shutdown::Report {
             self.shut_down();
-            let deadline = Instant::now() + WAIT;
-            loop {
-                if let Some(report) = self.report() {
-                    return report;
-                }
-                assert!(Instant::now() < deadline, "the supervisor never finished");
-                thread::sleep(Duration::from_millis(1));
-            }
+            crate::give_up::wait_for("the supervisor to finish", || self.report())
         }
     }
 
@@ -3502,12 +3484,9 @@ mod tests {
         Box::new(|_| Ok(FAKE_LIBRARY))
     }
 
-    /// The next report, waiting at most [`WAIT`].
+    /// The next report, waited for.
     fn next(supervisor: &Supervisor) -> (SessionAt, ClientEvent) {
-        supervisor
-            .reports
-            .recv_timeout(WAIT)
-            .expect("the supervisor reported nothing")
+        crate::give_up::received("the supervisor's next report", &supervisor.reports)
     }
 
     fn unavailable(event: &ClientEvent) -> &str {
@@ -4223,7 +4202,7 @@ mod tests {
             ..
         } = supervisor(1, 200, stalls);
         supervisor.start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
-        started.recv_timeout(WAIT).unwrap();
+        crate::give_up::received("the start", &started);
         let report = supervisor.stop();
         assert!(report.instances.is_empty(), "{report:?}");
         assert_eq!(report.unfinished, ["release 0.1.0 load"]);
@@ -4899,8 +4878,7 @@ mod tests {
     }
 
     /// What `supervisor` reports of each session until `done` holds of all
-    /// of it, waiting at most [`WAIT`] for each report; presentation is
-    /// left out.
+    /// of it; presentation is left out.
     fn reports_until(
         supervisor: &Supervisor,
         mut done: impl FnMut(&BTreeMap<SessionAt, Vec<ClientEvent>>) -> bool,
@@ -5277,11 +5255,9 @@ mod tests {
         supervised
             .supervisor
             .start_client(metadata(&id, "2026-11-13T10:00:00.000Z"));
-        let deadline = Instant::now() + WAIT;
-        while scheduled(&supervised.log(), &id).is_empty() {
-            assert!(Instant::now() < deadline, "no retry was scheduled");
-            thread::sleep(Duration::from_millis(5));
-        }
+        crate::give_up::wait_for("a scheduled retry", || {
+            (!scheduled(&supervised.log(), &id).is_empty()).then_some(())
+        });
         let supervisor = &mut supervised.supervisor;
         supervisor.forget(id.clone());
         // Three times the backoff: a retry still scheduled would start.
@@ -5356,11 +5332,8 @@ mod tests {
 
     /// Waits until `id`'s connection generations are `expected`.
     fn generations_become(id: &SessionAt, expected: &[u64]) {
-        let deadline = Instant::now() + WAIT;
-        while generations(id) != expected {
-            assert!(Instant::now() < deadline, "{:?}", generations(id));
-            thread::sleep(Duration::from_millis(5));
-        }
+        let became = crate::give_up::poll_for(|| (generations(id) == expected).then_some(()));
+        assert!(became.is_some(), "{:?}", generations(id));
     }
 
     /// STR-02 and ADV-04 (#503): asking again for a session's client never
@@ -5390,33 +5363,27 @@ mod tests {
         let created = "2026-11-13T10:00:00.000Z";
         let supervisor = &supervised.supervisor;
         supervisor.start_client(metadata(&failing, created));
-        let deadline = Instant::now() + WAIT;
-        while scheduled(&supervised.log(), &failing).is_empty() {
-            assert!(Instant::now() < deadline, "no retry was scheduled");
-            thread::sleep(Duration::from_millis(5));
-        }
+        crate::give_up::wait_for("a scheduled retry", || {
+            (!scheduled(&supervised.log(), &failing).is_empty()).then_some(())
+        });
         let supervisor = &supervised.supervisor;
         supervisor.forget(failing.clone());
         supervisor.start_client(metadata(&failing, created));
         generations_become(&failing, &[1, 2]);
-        let deadline = Instant::now() + WAIT;
-        while scheduled(&supervised.log(), &failing).len() < 2 {
-            assert!(Instant::now() < deadline, "forgetting was not undone");
-            thread::sleep(Duration::from_millis(5));
-        }
+        crate::give_up::wait_for("forgetting to be undone", || {
+            (scheduled(&supervised.log(), &failing).len() >= 2).then_some(())
+        });
         supervisor.start_client(metadata(&failing, created));
         generations_become(&failing, &[1, 2, 3]);
 
         let supervisor = &supervised.supervisor;
         supervisor.start_client(metadata(&live, created));
         supervisor.start_client(metadata(&live, created));
-        let deadline = Instant::now() + WAIT;
         loop {
             let (id, event) = next(supervisor);
             if id == live && event == (ClientEvent::Opened { status: false }) {
                 break;
             }
-            assert!(Instant::now() < deadline);
         }
         supervisor.start_client(metadata(&live, created));
         thread::sleep(Duration::from_millis(100));
@@ -5920,8 +5887,8 @@ mod tests {
     /// What its release reserves once loaded: 64 MiB.
     const RELEASE: u64 = 64 << 20;
 
-    /// `id`'s reports, in order, until `last` (included), each within
-    /// [`WAIT`]; other sessions' reports go to `others`.
+    /// `id`'s reports, in order, until `last` (included); other sessions'
+    /// reports go to `others`.
     fn reports_of(
         supervisor: &Supervisor,
         id: &SessionAt,
@@ -6678,11 +6645,9 @@ mod tests {
             reports[&held],
             [opened.clone(), ClientEvent::Ended, retrying.clone()]
         );
-        let deadline = Instant::now() + WAIT;
-        while scheduled(&supervised.log(), &scheduled_retry).is_empty() {
-            assert!(Instant::now() < deadline, "no retry was scheduled");
-            thread::sleep(Duration::from_millis(10));
-        }
+        crate::give_up::wait_for("a scheduled retry", || {
+            (!scheduled(&supervised.log(), &scheduled_retry).is_empty()).then_some(())
+        });
         supervisor.remove(metadata(&held, "2026-11-13T10:00:04.000Z"), true);
         supervisor.remove(metadata(&scheduled_retry, "2026-11-13T10:00:05.000Z"), true);
         let_go(&held);

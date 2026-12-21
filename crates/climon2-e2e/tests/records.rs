@@ -14,15 +14,9 @@ mod support;
 
 use climon2_test_term::Terminal;
 use serde_json::json;
-use std::{
-    env, fs,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::Path, thread, time::Duration};
 use support::{
-    Package, TIMEOUT,
+    Package,
     pair::{RelayHome, fingerprint, hub_monitor, hub_monitor_with, leave, links_file, lists, pair},
     remote::{enter, finish, logged, shows, watched},
 };
@@ -40,15 +34,14 @@ fn archive() -> bool {
 /// Waits until `package`'s logs whose names start with `role` say `text`
 /// at least `count` times, and gives them.
 fn says(package: &Package, role: &str, text: &str, count: usize) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let log = logged(package, role);
         if log.matches(text).count() >= count {
-            return log;
+            return Some(log);
         }
-        assert!(Instant::now() < deadline, "{text:?} x{count}:\n{log}");
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "{text:?} x{count}:\n{log}");
+        None
+    })
 }
 
 /// The lines of `log` that say `text`.
@@ -310,27 +303,23 @@ const INSTANCE: &str = "monitor instance monitor=\"";
 /// them.
 fn of(package: &Package, role: &str, text: &str, monitor: &str, count: usize) -> Vec<String> {
     let named = format!("monitor=\"{monitor}\"");
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let log = logged(package, role);
         let said = lines(&log, text).into_iter();
         let about: Vec<_> = said.filter(|line| line.contains(&named)).collect();
         if about.len() >= count {
-            return about.into_iter().map(str::to_owned).collect();
+            return Some(about.into_iter().map(str::to_owned).collect());
         }
-        assert!(
-            Instant::now() < deadline,
-            "{text:?} {named} x{count}:\n{log}"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "{text:?} {named} x{count}:\n{log}");
+        None
+    })
 }
 
 /// Waits until `monitor`'s top row satisfies `done`, saying `what` if it
 /// never does.
 fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
     let held = |screen: &str| done(screen.lines().next().unwrap_or_default());
-    if monitor.wait_for_screen(TIMEOUT, held).is_err() {
+    if monitor.wait_for_screen(held).is_err() {
         panic!("{what}:\n{}", monitor.screen());
     }
 }
@@ -472,7 +461,7 @@ fn marked(package: &Package, script: &str) {
         .envs(isolated.iter_full_env_as_str())
         .env("SECRET_ENV", "ENVIRONMENT-MARK")
         .current_dir(&folder);
-    let output = climon2_test_term::output_within(&mut command, TIMEOUT);
+    let output = climon2_test_term::output(&mut command);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
 

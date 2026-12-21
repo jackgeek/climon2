@@ -17,7 +17,7 @@ use climon2_fixtures::second_release::VERSION as SECOND;
 use climon2_test_term::{Terminal, give_up};
 use std::fs;
 use support::{
-    Package, TIMEOUT,
+    Package,
     forker::Forker,
     library::{VERSION, install_second_release},
     pair::{
@@ -226,7 +226,7 @@ fn loss_02_the_upgrade_restart_leaves_each_session_to_its_succession() {
 
     leave(monitor);
     remote::finish(&relay.package);
-    assert_eq!(attach.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(attach.wait_exit().unwrap(), 0);
     relay.press_stop();
     assert_eq!(relay.exited().0, 0);
     relay.finish();

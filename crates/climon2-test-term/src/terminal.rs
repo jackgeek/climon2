@@ -19,12 +19,23 @@ use alacritty_terminal::{
 use std::{
     io::{self, Read, Write},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, MutexGuard,
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
+
+/// What a timed wait of a [`Terminal`] passes time on. This crate reads no
+/// clock: a tool that measures real time, such as `climon2-measure`, gives
+/// one that reads the real clock, and a test waits with the waits that
+/// take none, which give up only as [`crate::give_up`] does.
+pub trait Timer {
+    /// Whether the wait's time is up.
+    fn expired(&mut self) -> bool;
+    /// Waits on `changed` a moment, or until it is notified, and gives the
+    /// lock back.
+    fn pause<'a, T>(&mut self, changed: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T>;
+}
 
 #[cfg(unix)]
 mod unix;
@@ -191,8 +202,6 @@ pub(crate) struct Screen {
     /// ([`Terminal::stop_reading`]).
     paused: bool,
     error: Option<io::Error>,
-    #[cfg_attr(not(unix), allow(dead_code))]
-    pub(crate) last_output: Instant,
 }
 
 impl Screen {
@@ -352,7 +361,6 @@ pub(crate) fn new_screen(
             eof: false,
             paused: false,
             error: None,
-            last_output: Instant::now(),
         }),
         Condvar::new(),
     ));
@@ -405,7 +413,6 @@ pub(crate) fn spawn_reader(
                     state.signals.push(&buffer[..count]);
                     state.recent.extend_from_slice(&buffer[..count]);
                     state.total += count as u64;
-                    state.last_output = Instant::now();
                     let excess = state.recent.len().saturating_sub(recent);
                     state.recent.drain(..excess);
                     while let Ok(event) = events.try_recv() {
@@ -558,87 +565,149 @@ impl Terminal {
         tail(&state.recent, bytes).to_vec()
     }
 
-    pub fn wait_for_text(&mut self, text: &str, timeout: Duration) -> io::Result<()> {
-        self.wait(timeout, |screen| screen.text().contains(text))
+    /// Waits until `text` shows on the visible screen. Like every wait of a
+    /// terminal without `_timed`, it gives up only as [`give_up`] does,
+    /// after minutes, so a loaded machine never fails it.
+    pub fn wait_for_text(&mut self, text: &str) -> io::Result<()> {
+        self.wait(|screen| screen.text().contains(text))
+    }
+
+    /// [`Terminal::wait_for_text`] that fails once `timer` expires, for a
+    /// tool that measures time; a test calls the other.
+    pub fn wait_for_text_timed(&mut self, timer: &mut impl Timer, text: &str) -> io::Result<()> {
+        self.wait_timed(timer, |screen| screen.text().contains(text))
     }
 
     /// Waits until `condition` holds for the visible screen text and the
     /// cells of row `row`, asked again whenever the screen changes.
     pub fn wait_for_screen_and_row(
         &mut self,
-        timeout: Duration,
         row: usize,
         condition: impl Fn(&str, &[Cell]) -> bool,
     ) -> io::Result<()> {
-        self.wait(timeout, |screen| {
+        self.wait(|screen| condition(&screen.text(), &screen.cells(row as i32)))
+    }
+
+    /// [`Terminal::wait_for_screen_and_row`] that fails once `timer`
+    /// expires, as [`Terminal::wait_for_text_timed`] does.
+    pub fn wait_for_screen_and_row_timed(
+        &mut self,
+        timer: &mut impl Timer,
+        row: usize,
+        condition: impl Fn(&str, &[Cell]) -> bool,
+    ) -> io::Result<()> {
+        self.wait_timed(timer, |screen| {
             condition(&screen.text(), &screen.cells(row as i32))
         })
     }
 
     /// Waits until `condition` holds for the visible screen text.
-    pub fn wait_for_screen(
+    pub fn wait_for_screen(&mut self, condition: impl Fn(&str) -> bool) -> io::Result<()> {
+        self.wait(|screen| condition(&screen.text()))
+    }
+
+    /// [`Terminal::wait_for_screen`] that fails once `timer` expires, as
+    /// [`Terminal::wait_for_text_timed`] does.
+    pub fn wait_for_screen_timed(
         &mut self,
-        timeout: Duration,
+        timer: &mut impl Timer,
         condition: impl Fn(&str) -> bool,
     ) -> io::Result<()> {
-        self.wait(timeout, |screen| condition(&screen.text()))
+        self.wait_timed(timer, |screen| condition(&screen.text()))
     }
 
     /// Waits until `bytes` arrive among those received after the first
     /// `mark` ([`Terminal::received_total`] earlier), searching only those
     /// that are still kept.
-    pub fn wait_for_bytes_since(
-        &self,
-        mark: u64,
-        bytes: &[u8],
-        timeout: Duration,
-    ) -> io::Result<()> {
-        self.wait(timeout, |screen| {
-            let since = usize::try_from(screen.total.saturating_sub(mark)).unwrap_or(usize::MAX);
-            let kept = &screen.recent[screen.recent.len().saturating_sub(since)..];
-            bytes.is_empty() || kept.windows(bytes.len()).any(|window| window == bytes)
-        })
+    pub fn wait_for_bytes_since(&self, mark: u64, bytes: &[u8]) -> io::Result<()> {
+        self.wait(|screen| received_since(screen, mark, bytes))
     }
 
-    pub fn wait_for_bytes(&mut self, bytes: &[u8], timeout: Duration) -> io::Result<()> {
-        self.wait(timeout, |screen| {
-            bytes.is_empty()
-                || screen
-                    .recent
-                    .windows(bytes.len())
-                    .any(|window| window == bytes)
-        })
+    /// [`Terminal::wait_for_bytes_since`] that fails once `timer`
+    /// expires, as [`Terminal::wait_for_text_timed`] does.
+    pub fn wait_for_bytes_since_timed(
+        &self,
+        timer: &mut impl Timer,
+        mark: u64,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        self.wait_timed(timer, |screen| received_since(screen, mark, bytes))
+    }
+
+    pub fn wait_for_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.wait(|screen| received_since(screen, 0, bytes))
+    }
+
+    /// [`Terminal::wait_for_bytes`] that fails once `timer` expires, as
+    /// [`Terminal::wait_for_text_timed`] does.
+    pub fn wait_for_bytes_timed(&mut self, timer: &mut impl Timer, bytes: &[u8]) -> io::Result<()> {
+        self.wait_timed(timer, |screen| received_since(screen, 0, bytes))
     }
 
     /// Waits until `condition` holds for every host signal received so far.
     pub fn wait_for_host_signals(
         &mut self,
-        timeout: Duration,
         condition: impl Fn(&[HostSignal]) -> bool,
     ) -> io::Result<()> {
-        self.wait(timeout, |screen| condition(screen.signals.recorded()))
+        self.wait(|screen| condition(screen.signals.recorded()))
     }
 
-    fn wait(&self, timeout: Duration, condition: impl Fn(&Screen) -> bool) -> io::Result<()> {
-        let deadline = Instant::now() + timeout;
+    /// Asks `condition` of the screen now and again each time the reader
+    /// changes it, so even a screen that lasts a moment is seen; fails at
+    /// once on a reader error or the end of output, and as hung once
+    /// [`give_up`] gives up.
+    fn wait(&self, condition: impl Fn(&Screen) -> bool) -> io::Result<()> {
+        let (screen, changed) = &*self.screen;
+        crate::give_up::notified_for(screen, changed, |state| settled(state, &condition))
+            .unwrap_or_else(|| Err(not_met(&screen.lock().expect("screen lock"))))
+    }
+
+    /// [`Terminal::wait`] that fails once `timer` expires.
+    fn wait_timed(
+        &self,
+        timer: &mut impl Timer,
+        condition: impl Fn(&Screen) -> bool,
+    ) -> io::Result<()> {
         let (screen, changed) = &*self.screen;
         let mut state = screen.lock().expect("screen lock");
         loop {
-            state.check()?;
-            if condition(&state) {
-                return Ok(());
+            if let Some(result) = settled(&state, &condition) {
+                return result;
             }
-            if Instant::now() >= deadline || state.eof {
-                return Err(state.failure(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "terminal expectation not met",
-                )));
+            if timer.expired() {
+                return Err(not_met(&state));
             }
-            (state, _) = changed
-                .wait_timeout(state, deadline.saturating_duration_since(Instant::now()))
-                .expect("screen wait");
+            state = timer.pause(changed, state);
         }
     }
+}
+
+/// Whether `bytes` arrived among those received after the first `mark`,
+/// searching only those still kept; empty `bytes` always did.
+fn received_since(screen: &Screen, mark: u64, bytes: &[u8]) -> bool {
+    let since = usize::try_from(screen.total.saturating_sub(mark)).unwrap_or(usize::MAX);
+    let kept = &screen.recent[screen.recent.len().saturating_sub(since)..];
+    bytes.is_empty() || kept.windows(bytes.len()).any(|window| window == bytes)
+}
+
+/// How a wait on `state` ends now, if it does: met, failed by the reader,
+/// or never to be met once output ended.
+fn settled(state: &Screen, condition: impl Fn(&Screen) -> bool) -> Option<io::Result<()>> {
+    if let Err(error) = state.check() {
+        return Some(Err(error));
+    }
+    if condition(state) {
+        return Some(Ok(()));
+    }
+    state.eof.then(|| Err(not_met(state)))
+}
+
+/// The error of a wait whose condition was not met, showing the screen.
+fn not_met(state: &Screen) -> io::Error {
+    state.failure(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "terminal expectation not met",
+    ))
 }
 
 pub(crate) fn write(writer: &Writer, bytes: &[u8]) -> io::Result<()> {

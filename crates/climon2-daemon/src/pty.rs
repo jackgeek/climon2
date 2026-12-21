@@ -53,7 +53,7 @@ impl Pty {
             master_io: None,
             pid,
             session,
-            job_looks: Paced::new(OBSERVE_JOBS, Instant::now()),
+            job_looks: Paced::new(OBSERVE_JOBS, crate::timers::now()),
             status: None,
         };
         // The master stays open as long as `pty` holds it, so the borrow is valid.
@@ -106,7 +106,7 @@ impl Pty {
     /// Waits at most `timeout` for output (or hangup) without reading it.
     pub fn wait_readable(&self, timeout: std::time::Duration) {
         if self.master.is_none() {
-            std::thread::sleep(timeout);
+            crate::timers::look_again(timeout);
             return;
         }
         // The master stays open while `self` holds it, so the borrow is valid.
@@ -175,7 +175,7 @@ impl Pty {
     /// The daemon loop failed, so the command session gets its grace here.
     pub fn abandon(&mut self) {
         let _ = self.hang_up();
-        std::thread::sleep(climon2_core::protocol::HANGUP_GRACE);
+        crate::timers::pause(climon2_core::protocol::HANGUP_GRACE);
         let _ = self.end_hangup();
     }
 
@@ -188,7 +188,7 @@ impl Pty {
     /// at most every `OBSERVE_JOBS`, as each look lists the terminal's processes.
     pub fn observe_jobs(&mut self) -> io::Result<()> {
         let session = &mut self.session;
-        self.job_looks.run(Instant::now, || session.observe())
+        self.job_looks.run(crate::timers::now, || session.observe())
     }
 }
 
@@ -349,7 +349,7 @@ impl ExecListener {
         let startup = Self {
             listener,
             path,
-            deadline: Instant::now() + command_timeout(),
+            deadline: crate::timers::now() + command_timeout(),
         };
         startup
             .listener
@@ -367,13 +367,13 @@ impl ExecListener {
     }
 
     fn accept(&self) -> Result<runtime::SocketStream, Failure> {
-        while !super::passed(self.deadline, Instant::now()) {
+        while !super::passed(self.deadline, crate::timers::now()) {
             if let Some(stream) = super::unless_would_block(peer::accept(&self.listener))
                 .map_err(|_| Failure::own("command startup connection failed"))?
             {
                 return Ok(stream);
             }
-            std::thread::sleep(Duration::from_millis(2));
+            crate::timers::look_again(Duration::from_millis(2));
         }
         Err(Failure::own("command startup deadline exceeded"))
     }
@@ -437,13 +437,13 @@ fn launch_code(error: &io::Error, cwd: &std::path::Path) -> u8 {
 fn confirm_exec(stream: &mut runtime::SocketStream, deadline: Instant) -> Result<(), Failure> {
     let mut bytes = [u8::default(); 2];
     let mut length = 0;
-    while !super::passed(deadline, Instant::now()) {
+    while !super::passed(deadline, crate::timers::now()) {
         let code = confirmation_read(stream, &mut bytes, &mut length)
             .map_err(|_| Failure::own("command startup confirmation failed"))?;
         if let Some(code) = code {
             return launched(code);
         }
-        std::thread::sleep(Duration::from_millis(2));
+        crate::timers::look_again(Duration::from_millis(2));
     }
     Err(Failure::own("command startup deadline exceeded"))
 }
@@ -485,7 +485,7 @@ fn trickle(bytes: &[u8]) -> &[u8] {
     if !crate::startup::selected_fault("pty-write-partial") {
         return bytes;
     }
-    std::thread::sleep(std::time::Duration::from_millis(5));
+    crate::timers::look_again(std::time::Duration::from_millis(5));
     &bytes[..bytes.len().min(1)]
 }
 

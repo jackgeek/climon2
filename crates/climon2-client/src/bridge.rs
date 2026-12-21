@@ -132,7 +132,7 @@ impl InputFilter {
             }
         }
         let held = self.paste == Paste::Outside && !self.marker.is_empty();
-        self.held_since = held.then(Instant::now);
+        self.held_since = held.then(clock::now);
         actions
     }
 
@@ -680,7 +680,7 @@ impl Bridge {
     fn release_held(&mut self) {
         let actions = self
             .filter
-            .release_due(Instant::now(), self.role.controlling());
+            .release_due(clock::now(), self.role.controlling());
         self.apply(actions);
     }
 
@@ -766,7 +766,12 @@ fn result(ending: Ending, known: Option<u32>) -> io::Result<BridgeExit> {
 /// Time left before `deadline`, on the clock it was set on; zero once it
 /// has passed.
 fn remaining(deadline: Instant) -> Duration {
-    deadline.saturating_duration_since(clock::now())
+    let now = clock::now();
+    let left = deadline.saturating_duration_since(now);
+    if !left.is_zero() {
+        clock::kept("closing", now);
+    }
+    left
 }
 
 /// What one tick's wait reported for terminal input (anything at all, and

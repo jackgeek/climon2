@@ -357,9 +357,6 @@ mod tests {
     use climon2_core::pairing::{PrivateKey, PublicKey as Stored};
     use std::sync::{Mutex, mpsc};
 
-    /// How long a wait for an effect goes on before a test gives up: a
-    /// slow machine never fails one.
-    const GENEROUS: Duration = Duration::from_secs(300);
     /// No jitter, a first delay of 1 second.
     const STEADY: Backoff = Backoff {
         initial_ms: 1000,
@@ -510,10 +507,10 @@ mod tests {
             let (relay, stopping) = (linking.relay, Arc::clone(&linking.stopping));
             let snapshots = Arc::clone(&linking.snapshots);
             let link = thread::spawn(move || linking.hold());
-            dials.recv_timeout(GENEROUS).expect("a dial under way");
+            crate::give_up::received("a dial under way", &dials);
 
             snapshots.publish(vec![record]);
-            let (_, told) = heard.recv_timeout(GENEROUS).expect("the dial was left");
+            let (_, told) = crate::give_up::received("the dial was left", &heard);
             assert_eq!(told, Heard::Reported(relay, Report::NotDialling));
             stopping.store(true, Ordering::Relaxed);
             link.join().unwrap();
@@ -541,17 +538,15 @@ mod tests {
         let link = thread::spawn(move || {
             tracing::dispatcher::with_default(&dispatch, || linking.hold());
         });
-        dials.recv_timeout(GENEROUS).expect("a dial under way");
+        crate::give_up::received("a dial under way", &dials);
 
         snapshots.publish(Vec::new());
-        let deadline = std::time::Instant::now() + GENEROUS;
-        while !log().contains("relay dial abandoned") {
-            assert!(std::time::Instant::now() < deadline, "{}", log());
-            thread::yield_now();
-        }
+        let abandoned =
+            crate::give_up::poll_for(|| log().contains("relay dial abandoned").then_some(()));
+        assert!(abandoned.is_some(), "{}", log());
         assert!(log().contains("why=\"forgotten\""), "{}", log());
         snapshots.publish(vec![dialled]);
-        dials.recv_timeout(GENEROUS).expect("dialled again");
+        crate::give_up::received("dialled again", &dials);
         snapshots.publish(Vec::new());
         ending.store(true, Ordering::Relaxed);
         link.join().unwrap();
@@ -572,10 +567,10 @@ mod tests {
         let stopping = Arc::clone(&linking.stopping);
         let snapshots = Arc::clone(&linking.snapshots);
         let link = thread::spawn(move || linking.hold());
-        dials.recv_timeout(GENEROUS).expect("a dial under way");
+        crate::give_up::received("a dial under way", &dials);
 
         snapshots.publish(vec![paired_with(5)]);
-        dials.recv_timeout(GENEROUS).expect("a dial at once");
+        crate::give_up::received("a dial at once", &dials);
         assert!(heard.try_recv().is_err(), "nothing ended");
 
         stopping.store(true, Ordering::Relaxed);
@@ -605,7 +600,7 @@ mod tests {
         let link = thread::spawn(move || {
             tracing::dispatcher::with_default(&dispatch, || linking.hold());
         });
-        let first = dials.recv_timeout(GENEROUS).expect("a dial under way");
+        let first = crate::give_up::received("a dial under way", &dials);
         assert_eq!(first, "127.0.0.1:9");
 
         let moved = Relay {
@@ -613,7 +608,7 @@ mod tests {
             ..waiting(false, false)
         };
         snapshots.publish(vec![moved]);
-        let second = dials.recv_timeout(GENEROUS).expect("a dial at once");
+        let second = crate::give_up::received("a dial at once", &dials);
         assert_eq!(second, "127.0.0.1:10");
         assert!(log().contains("relay dial abandoned"), "{}", log());
         assert!(log().contains("why=\"address edited\""), "{}", log());

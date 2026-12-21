@@ -16,15 +16,9 @@ mod support;
 
 use climon2_test_term::{HostModel, Terminal};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    net::TcpListener,
-    process::Output,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, net::TcpListener, process::Output};
 use support::{
-    TIMEOUT, drawer,
+    drawer,
     hub::{Hub, LINKS, escape, in_box, lists, strip_says},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, outside, says, times},
     processes,
@@ -84,15 +78,14 @@ fn listed(hub: &Hub) -> Vec<Value> {
 /// Waits until `c2 m l --json` lists the first relay in state `state`, and
 /// gives that relay as listed.
 fn listed_as(hub: &Hub, state: Value) -> Value {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let first = listed(hub).remove(0);
         if first["state"] == state {
-            return first;
+            return Some(first);
         }
-        assert!(Instant::now() < deadline, "listed as {first}, not {state}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {first}, not {state}");
+        None
+    })
 }
 
 /// Opens `monitor`'s links dialog with prefix+l, once its large sessions
@@ -115,7 +108,7 @@ fn closed(monitor: &mut Terminal, title: &str) {
         form => form.trim().to_owned(),
     };
     let gone = |screen: &str| !screen.contains(&top);
-    if monitor.wait_for_screen(TIMEOUT, gone).is_err() {
+    if monitor.wait_for_screen(gone).is_err() {
         panic!("{title:?} stayed:\n{}", monitor.screen());
     }
 }
@@ -493,15 +486,14 @@ fn sto_05_a_form_writes_only_what_changed_and_a_forgotten_relay_is_refused() {
 /// Waits until `c2 m l --json` lists the first relay with running
 /// monitors that satisfy `done`, and gives that relay as listed.
 fn monitors_until(hub: &Hub, done: impl Fn(&[Value]) -> bool) -> Value {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let first = listed(hub).remove(0);
         if done(first["monitors"].as_array().unwrap()) {
-            return first;
+            return Some(first);
         }
-        assert!(Instant::now() < deadline, "listed as {first}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {first}");
+        None
+    })
 }
 
 /// The cells of each row of `table`, `c2 m l`'s table, its header first.
@@ -519,15 +511,14 @@ fn cells(table: &str) -> Vec<Vec<String>> {
 /// Waits until `c2 m l` prints a table whose rows, each as its cells,
 /// satisfy `done`, and gives that table.
 fn table_until(hub: &Hub, done: impl Fn(&[Vec<String>]) -> bool) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let table = hub.ran(&["m", "l"]);
         if done(&cells(&table)[1..]) {
-            return table;
+            return Some(table);
         }
-        assert!(Instant::now() < deadline, "listed as {table}");
-        thread::sleep(Duration::from_millis(50));
-    }
+        assert!(!gave_up, "listed as {table}");
+        None
+    })
 }
 
 /// The names of the files in `links`' status folder, sorted, but for a

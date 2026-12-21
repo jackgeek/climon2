@@ -1,11 +1,13 @@
 use climon2_test_term::{
     AnsiColor, Cell, Color, Cursor, CursorShape, HostSignal, Isolation, Mouse, MouseButton,
-    Rendition, Terminal, Underline, Width, bin_path,
+    Rendition, Terminal, Timer, Underline, Width, bin_path,
 };
-use std::{fs, time::Duration};
+use std::{
+    fs,
+    sync::{Condvar, MutexGuard},
+};
 
 mod support;
-use support::TIMEOUT;
 
 /// A default-coloured cell holding `text`.
 fn cell(text: &str) -> Cell {
@@ -29,7 +31,7 @@ fn generic_terminal_cells_report_rendition_colours_and_character_width() {
          \x1b[0;44m\u{754c}\x1b[0me\u{301}",
     ]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     let expected = [
         Cell {
             foreground: Color::Ansi(AnsiColor::Red),
@@ -119,7 +121,7 @@ fn generic_terminal_cells_name_the_sixteen_ansi_colours() {
     let mut command = isolation.command(bin_path("climon2-fixture"));
     command.args(["print", &output]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     let colours: Vec<Color> = terminal.cells(0)[..16]
         .iter()
         .map(|cell| cell.foreground)
@@ -210,7 +212,7 @@ fn generic_terminal_cursor_reports_position_visibility_shape_and_blink() {
         let mut command = isolation.command(bin_path("climon2-fixture"));
         command.args(["print", output]);
         let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
         assert_eq!(terminal.cursor(), expected, "{output:?}");
     }
     isolation.assert_clean();
@@ -249,7 +251,7 @@ fn generic_terminal_records_program_status_reports_and_bells_in_order() {
     let mut command = isolation.command(bin_path("climon2-fixture"));
     command.args(["print", std::str::from_utf8(&output).unwrap()]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     assert_eq!(
         terminal.host_signals(),
         [
@@ -286,21 +288,19 @@ fn generic_terminal_records_a_report_split_across_reads_once() {
         "\\\x07",
     ]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal
-        .wait_for_bytes(b"\x1b]7501;state=wor", TIMEOUT)
-        .unwrap();
+    terminal.wait_for_bytes(b"\x1b]7501;state=wor").unwrap();
     assert!(terminal.host_signals().is_empty());
     terminal.send("1").unwrap();
     terminal
-        .wait_for_bytes(b"king:app=climon2-monitor\x1b", TIMEOUT)
+        .wait_for_bytes(b"king:app=climon2-monitor\x1b")
         .unwrap();
     assert!(terminal.host_signals().is_empty());
     terminal.send("2").unwrap();
     terminal
-        .wait_for_host_signals(TIMEOUT, |signals| signals.len() == 2)
+        .wait_for_host_signals(|signals| signals.len() == 2)
         .unwrap();
     assert_eq!(terminal.host_signals(), [report(WORKING), HostSignal::Bell]);
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     isolation.assert_clean();
 }
@@ -331,7 +331,7 @@ fn generic_terminal_refuses_input_the_application_has_not_enabled() {
         let mut command = isolation.command(bin_path("climon2-fixture"));
         command.args(["print", &format!("{modes}ready"), "sleep", "60000"]);
         let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-        terminal.wait_for_text("ready", TIMEOUT).unwrap();
+        terminal.wait_for_text("ready").unwrap();
         let refused = inject(&mut terminal).unwrap_err();
         assert_eq!(
             refused.kind(),
@@ -339,7 +339,7 @@ fn generic_terminal_refuses_input_the_application_has_not_enabled() {
             "{modes:?}"
         );
         terminal.send("done\n").unwrap();
-        terminal.wait_for_bytes(b"done\r\n", TIMEOUT).unwrap();
+        terminal.wait_for_bytes(b"done\r\n").unwrap();
         let received = terminal.received();
         assert!(
             received.ends_with(b"readydone\r\n"),
@@ -368,9 +368,9 @@ fn generic_terminal_reports_its_contract_and_exits() {
     command.env("PWD", "literal-not-the-working-directory");
     command.env("SHLVL", "41");
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text("hello-pty", TIMEOUT).unwrap();
-    terminal.wait_for_bytes(b"hello-pty", TIMEOUT).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 7);
+    terminal.wait_for_text("hello-pty").unwrap();
+    terminal.wait_for_bytes(b"hello-pty").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 7);
     let value: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert_eq!(
         value["cwd"],
@@ -402,13 +402,27 @@ fn generic_terminal_observes_resize_and_signal_exit() {
         "TERM",
     ]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text("resize-ready", TIMEOUT).unwrap();
+    terminal.wait_for_text("resize-ready").unwrap();
     terminal.resize(31, 97).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 143);
+    assert_eq!(terminal.wait_exit().unwrap(), 143);
     let value: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert_eq!(value["size"], serde_json::json!([31, 97]));
     drop(terminal);
     isolation.assert_clean();
+}
+
+/// A timer whose time is up at its first look: a timed wait checks once,
+/// then fails.
+struct Expired;
+
+impl Timer for Expired {
+    fn expired(&mut self) -> bool {
+        true
+    }
+
+    fn pause<'a, T>(&mut self, _: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+        guard
+    }
 }
 
 /// #21/#31/#79: writer stays alive, waits are bounded and failure output (the
@@ -427,11 +441,11 @@ fn timed_waits_dump_screen_signals_and_bytes_and_drop_cleans_ignored_sighup() {
         "60000",
     ]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text("still-alive", TIMEOUT).unwrap();
+    terminal.wait_for_text("still-alive").unwrap();
     for result in [
-        terminal.wait_for_text("missing", Duration::from_millis(100)),
-        terminal.wait_for_bytes(b"absent", Duration::from_millis(100)),
-        terminal.wait_exit(Duration::from_millis(100)).map(|_| ()),
+        terminal.wait_for_text_timed(&mut Expired, "missing"),
+        terminal.wait_for_bytes_timed(&mut Expired, b"absent"),
+        terminal.wait_exit_timed(&mut Expired).map(|_| ()),
     ] {
         let error = result.unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);

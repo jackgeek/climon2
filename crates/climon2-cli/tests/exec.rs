@@ -22,12 +22,6 @@ use std::{
     time::Duration,
 };
 
-/// How long a test waits for its terminal before it gives up, as in
-/// `climon2-e2e`'s tests. The limit only ends a hung test: a passing test goes
-/// on as soon as the effect appears, however slow the machine. It is no bound
-/// on the product, and no wait for something not to happen.
-const TIMEOUT: Duration = Duration::from_secs(300);
-
 struct Layout {
     directory: TempHome,
     installation: Arc<Installation>,
@@ -202,10 +196,7 @@ impl Drop for Layout {
         for pid in self.live_pids() {
             unsafe { libc::kill(pid, libc::SIGTERM) };
         }
-        let deadline = std::time::Instant::now() + Duration::from_secs(6);
-        while !self.live_pids().is_empty() && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        climon2_test_term::give_up::poll_for(|| self.live_pids().is_empty().then_some(()));
         for pid in self.live_pids() {
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
@@ -255,7 +246,7 @@ fn invalid_exec_config_is_rejected_before_session_side_effects() {
         command.arg(layout.fixture());
         command.arg("hold");
         let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+        assert_eq!(terminal.wait_exit().unwrap(), 125);
         assert!(
             unwrapped(&terminal.screen()).contains(expected),
             "{config}: {}",
@@ -279,7 +270,7 @@ fn packaged_exec_preserves_final_command_status() {
     command.arg(layout.fixture());
     command.args(["exit", "43"]);
     let mut terminal = Terminal::spawn(command, 31, 97).unwrap();
-    let status = terminal.wait_exit(TIMEOUT).unwrap_or_else(|error| {
+    let status = terminal.wait_exit().unwrap_or_else(|error| {
         let paths = fs::read_dir(layout.home().join("logs"))
             .into_iter()
             .flatten()
@@ -299,11 +290,12 @@ fn packaged_exec_preserves_final_command_status() {
 /// of that, so `command` must be harmless to repeat; once its output appears the client
 /// forwards input, and the input a test needs is then sent once.
 fn type_until(terminal: &mut Terminal, command: &str, output: &str) {
-    give_up::wait_for(&format!("{output:?} in answer to {command:?}"), || {
-        terminal.wait_for_input_ready(TIMEOUT).unwrap();
-        terminal.send(command).unwrap();
-        // How long until the command is typed again, not a limit.
-        terminal.wait_for_text(output, Duration::from_secs(1)).ok()
+    give_up::retrying(&format!("{output:?} in answer to {command:?}"), |again| {
+        if again {
+            terminal.wait_for_input_ready().unwrap();
+            terminal.send(command).unwrap();
+        }
+        terminal.screen().contains(output).then_some(())
     });
 }
 
@@ -342,9 +334,9 @@ fn exec_restores_a_waiting_alternate_screen_without_application_redraw() {
     command.arg(layout.fixture());
     command.arg("tui");
     let mut terminal = Terminal::spawn(command, 31, 97).unwrap();
-    terminal.wait_for_text("RESTORED-DISPLAY", TIMEOUT).unwrap();
-    terminal.wait_for_bytes(b"\x1b[?1049h", TIMEOUT).unwrap();
-    terminal.wait_for_bytes(b"\x1b[?2004h", TIMEOUT).unwrap();
+    terminal.wait_for_text("RESTORED-DISPLAY").unwrap();
+    terminal.wait_for_bytes(b"\x1b[?1049h").unwrap();
+    terminal.wait_for_bytes(b"\x1b[?2004h").unwrap();
     assert!(ready.exists(), "client attached before the TUI drew");
     assert_eq!(
         fs::read_to_string(layout.directory.path().join("draw-count")).unwrap(),
@@ -353,12 +345,12 @@ fn exec_restores_a_waiting_alternate_screen_without_application_redraw() {
 
     type_until(&mut terminal, "probe", "probe");
     terminal.send(b"x").unwrap();
-    terminal.wait_for_bytes(b"INPUT-ACCEPTED", TIMEOUT).unwrap();
+    terminal.wait_for_bytes(b"INPUT-ACCEPTED").unwrap();
     assert_eq!(
         fs::read_to_string(layout.directory.path().join("draw-count")).unwrap(),
         "1"
     );
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 42);
+    assert_eq!(terminal.wait_exit().unwrap(), 42);
     layout.clean();
 }
 
@@ -372,12 +364,12 @@ fn packaged_client_can_detach_and_reattach_to_a_live_session() {
     command.arg(layout.fixture());
     command.arg("hold");
     let mut first = Terminal::spawn(command, 31, 97).unwrap();
-    first.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    first.wait_for_text("FIXTURE_READY").unwrap();
     let metadata = only_metadata(&layout);
 
     type_until(&mut first, "probe-1\n", "probe-1");
     first.send(b"\x1dd").unwrap();
-    let status = first.wait_exit(TIMEOUT).unwrap();
+    let status = first.wait_exit().unwrap();
     assert_eq!(status, 0, "detach failed: {}", first.screen());
 
     let mut command = layout.command();
@@ -389,10 +381,10 @@ fn packaged_client_can_detach_and_reattach_to_a_live_session() {
         ),
     ]);
     let mut second = Terminal::spawn(command, 31, 97).unwrap();
-    second.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    second.wait_for_text("FIXTURE_READY").unwrap();
     type_until(&mut second, "probe-2\n", "probe-2");
     second.send(b"exit\n").unwrap();
-    assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(second.wait_exit().unwrap(), 0);
     layout.clean();
 }
 
@@ -489,7 +481,7 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
     command.args(["report", "", "--looks-like-option", "literal $ ; ' \""]);
     command.arg(&odd);
     let mut terminal = Terminal::spawn(command, 31, 97).unwrap();
-    terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    terminal.wait_for_text("FIXTURE_READY").unwrap();
     let metadata = only_metadata(&layout);
     let expected_args = serde_json::json!([
         "",
@@ -537,7 +529,7 @@ fn packaged_exec_preserves_runtime_argv_cwd_environment_and_initial_size() {
         serde_json::to_value(expected_environment).unwrap()
     );
     fs::write(&release, b"").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     let logs = layout
         .home()
         .join("logs")
@@ -595,12 +587,11 @@ fn nested_warning_uses_exact_ordinal_and_overflow_never_spawns() {
         terminal
             .wait_for_bytes(
                 format!("Starting climon2 session nested for the {ordinal} time").as_bytes(),
-                TIMEOUT,
             )
             .unwrap();
-        terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+        terminal.wait_for_text(PROMPT).unwrap();
         terminal.send("\r").unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
         layout.clean();
     }
     let mut command = layout.command();
@@ -609,10 +600,8 @@ fn nested_warning_uses_exact_ordinal_and_overflow_never_spawns() {
     command.arg(layout.fixture());
     command.arg("hold");
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal
-        .wait_for_text("session depth exceeds u32", TIMEOUT)
-        .unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    terminal.wait_for_text("session depth exceeds u32").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     // #139: before any session log exists, the general log records the
     // overflow, and the error names it.
     let received = String::from_utf8_lossy(&terminal.received()).into_owned();
@@ -660,7 +649,7 @@ fn actual_nested_bash_session_increments_depth_and_sees_the_fixed_terminal_ident
     command.arg(layout.cli());
     command.arg(layout.fixture());
     let mut terminal = Terminal::spawn(command, 31, 120).unwrap();
-    terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    terminal.wait_for_text("FIXTURE_READY").unwrap();
     let report: serde_json::Value =
         serde_json::from_slice(&fs::read(report_path).unwrap()).unwrap();
     assert_eq!(
@@ -675,7 +664,7 @@ fn actual_nested_bash_session_increments_depth_and_sees_the_fixed_terminal_ident
         report["env"][hex(OsStr::new("COLORTERM"))],
         hex(OsStr::new("truecolor"))
     );
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     layout.clean();
 }
 
@@ -701,7 +690,7 @@ fn startup_failure_codes_and_signal_exit_are_preserved() {
         command.arg(program);
         command.args(args);
         let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), expected);
+        assert_eq!(terminal.wait_exit().unwrap(), expected);
         layout.clean();
     }
 }
@@ -715,7 +704,7 @@ fn resizing_outer_terminal_resizes_the_running_command() {
     command.arg(layout.fixture());
     command.arg("hold");
     let mut terminal = Terminal::spawn(command, 31, 97).unwrap();
-    terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    terminal.wait_for_text("FIXTURE_READY").unwrap();
     type_until(&mut terminal, "probe\n", "probe");
     terminal.resize(44, 132).unwrap();
     // A resize reaches the client as a signal, outside the stream of keys,
@@ -723,7 +712,7 @@ fn resizing_outer_terminal_resizes_the_running_command() {
     // Each line asks the command its size again until the resize arrives.
     type_until(&mut terminal, "size\n", "SIZE:132x44");
     terminal.send(b"exit\n").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     layout.clean();
 }
 
@@ -740,16 +729,13 @@ fn missing_client_after_ready_cleans_command_and_names_version_with_logs() {
     command.arg("hold");
     let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
     terminal
-        .wait_for_text(
-            concat!(
-                "needs climon2 ",
-                env!("CARGO_PKG_VERSION"),
-                ", which is not installed"
-            ),
-            TIMEOUT,
-        )
+        .wait_for_text(concat!(
+            "needs climon2 ",
+            env!("CARGO_PKG_VERSION"),
+            ", which is not installed"
+        ))
         .unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     assert!(terminal.screen().contains("(logs: "));
     if let Ok(pid) = fs::read_to_string(pid_path) {
         assert_eq!(unsafe { libc::kill(pid.parse().unwrap(), 0) }, -1);
@@ -776,7 +762,7 @@ fn never_ready_daemon_is_killed_at_its_real_five_second_deadline() {
     command.arg("hold");
     let started = std::time::Instant::now();
     let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     assert!(started.elapsed() >= Duration::from_secs(5));
     assert!(terminal.screen().contains("daemon readiness timed out"));
     assert!(!pid_path.exists());
@@ -798,7 +784,7 @@ fn unexecutable_client_after_ready_cleans_daemon_and_command() {
     command.arg(layout.fixture());
     command.arg("hold");
     let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     if let Ok(pid) = fs::read_to_string(pid_path) {
         assert_eq!(unsafe { libc::kill(pid.parse().unwrap(), 0) }, -1);
     }
@@ -819,7 +805,7 @@ fn cli_symlink_does_not_change_companion_resolution() {
     command.arg(layout.fixture());
     command.args(["exit", "42"]);
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 42);
+    assert_eq!(terminal.wait_exit().unwrap(), 42);
     layout.clean();
 }
 
@@ -885,7 +871,7 @@ fn deleted_working_directory_is_startup_status_126() {
     command.arg(layout.cli());
     command.arg(layout.fixture());
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 126);
+    assert_eq!(terminal.wait_exit().unwrap(), 126);
     layout.clean();
 }
 
@@ -984,7 +970,7 @@ fn log_filter_is_forwarded_to_companions_without_changing_command_environment() 
     command.arg(layout.fixture());
     command.arg("report");
     let mut terminal = Terminal::spawn(command, 31, 120).unwrap();
-    terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    terminal.wait_for_text("FIXTURE_READY").unwrap();
     let pair = format!(
         "\"{}\":\"{}\"",
         hex(OsStr::new("CLIMON2_LOG")),
@@ -994,7 +980,7 @@ fn log_filter_is_forwarded_to_companions_without_changing_command_environment() 
     assert!(report.contains(&pair), "{report}");
     let metadata = only_metadata(&layout);
     fs::write(&release, b"").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     for role in ["cli", "daemon", "client"] {
         let log = role_log(
             &layout
@@ -1037,7 +1023,7 @@ fn held_session(
     command.arg(layout.fixture());
     command.arg(mode);
     let mut terminal = Terminal::spawn(command, 31, 97).unwrap();
-    terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    terminal.wait_for_text("FIXTURE_READY").unwrap();
     (terminal, only_metadata(layout))
 }
 
@@ -1074,7 +1060,7 @@ fn kill_terminates_a_detached_session_silently_after_cleanup() {
     let (mut terminal, metadata) = held_session(&layout, "hold");
     type_until(&mut terminal, "probe\n", "probe");
     terminal.send(b"\x1dd").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 
     let selector = &metadata.session_id.as_str()[..1];
     assert_eq!(
@@ -1096,7 +1082,7 @@ fn kill_while_attached_gives_the_client_the_signal_status() {
         kill_session(&layout, metadata.session_id.as_str()),
         (0, String::new(), String::new())
     );
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 129);
+    assert_eq!(terminal.wait_exit().unwrap(), 129);
     layout.clean();
 }
 
@@ -1108,7 +1094,7 @@ fn attach_overwrites_an_inherited_kill_envelope() {
     let (mut first, metadata) = held_session(&layout, "hold");
     type_until(&mut first, "probe-1\n", "probe-1");
     first.send(b"\x1dd").unwrap();
-    assert_eq!(first.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(first.wait_exit().unwrap(), 0);
 
     let mut command = layout.command();
     command.env(
@@ -1117,10 +1103,10 @@ fn attach_overwrites_an_inherited_kill_envelope() {
     );
     command.args(["attach", metadata.session_id.as_str()]);
     let mut second = Terminal::spawn(command, 31, 97).unwrap();
-    second.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    second.wait_for_text("FIXTURE_READY").unwrap();
     type_until(&mut second, "probe-2\n", "probe-2");
     second.send(b"exit\n").unwrap();
-    assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(second.wait_exit().unwrap(), 0);
     layout.clean();
 }
 
@@ -1282,7 +1268,7 @@ fn a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon() {
     );
     fs::write(&config, "scrollback.max_rows = ").unwrap();
     fs::write(&hold, b"").unwrap();
-    terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    terminal.wait_for_text("FIXTURE_READY").unwrap();
     let metadata = only_metadata(&layout);
     let daemon = Command::new("ps")
         .args(["-o", "args=", "-p"])
@@ -1299,7 +1285,7 @@ fn a_config_edit_before_the_client_starts_changes_neither_client_nor_daemon() {
     );
     type_until(&mut terminal, "probe\n", "probe");
     terminal.send(b"\x02d").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     let selector = metadata.session_id.as_str();
     assert_eq!(
         kill_session(&layout, selector),
@@ -1353,7 +1339,7 @@ fn session_traces(layout: &Layout) -> Vec<String> {
 fn end_hold(terminal: &mut Terminal) {
     type_until(terminal, "probe\n", "probe");
     terminal.send("exit\n").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// #139: a nested ordinary start leaves its warning and prompt on screen and
@@ -1364,17 +1350,17 @@ fn a_nested_start_keeps_its_warning_on_screen_until_enter_and_ctrl_c_cancels_it(
     let layout = Layout::new();
     // Cancelled first: the started session's log outlives it.
     let mut terminal = nested_exec(&layout, &[]);
-    terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     // The prompt reads its keys in order, so Ctrl+C is answered only once it
     // has read the text before it: had that started anything, it would show.
     terminal.send("typed, not Enter\x03").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 130);
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
     assert!(!terminal.screen().contains("FIXTURE_READY"));
     assert_eq!(session_traces(&layout), Vec::<String>::new());
     layout.clean();
 
     let mut terminal = nested_exec(&layout, &[]);
-    terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     terminal.send("typed, not Enter").unwrap();
     give_up::wait_for("the prompt to read what was typed", || {
         (terminal.unread_input().unwrap() == 0).then_some(())
@@ -1385,7 +1371,7 @@ fn a_nested_start_keeps_its_warning_on_screen_until_enter_and_ctrl_c_cancels_it(
     assert!(!screen.contains("FIXTURE_READY"), "{screen}");
     assert_eq!(session_traces(&layout), Vec::<String>::new());
     terminal.send("\r").unwrap();
-    terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    terminal.wait_for_text("FIXTURE_READY").unwrap();
     only_metadata(&layout);
     end_hold(&mut terminal);
     layout.clean();
@@ -1409,7 +1395,7 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
     command.arg(layout.fixture());
     command.arg("report");
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
-    terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     terminal.resize(44, 132).unwrap();
     terminal.send("\r").unwrap();
     let report: serde_json::Value = written(&report, |text| serde_json::from_str(text).ok());
@@ -1418,9 +1404,9 @@ fn a_resize_while_the_prompt_waits_is_the_size_the_session_starts_at() {
         (&132.into(), &44.into())
     );
     fs::write(&release, b"").unwrap();
-    terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+    terminal.wait_for_text("FIXTURE_READY").unwrap();
     fs::write(directory.join("release-report"), b"").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     layout.clean();
 }
 
@@ -1433,7 +1419,7 @@ fn neither_a_top_level_nor_a_deliberate_nested_start_warns_or_waits() {
     let mut started = vec![top];
     for option in ["--nested", "-n"] {
         let mut terminal = nested_exec(&layout, &[option]);
-        terminal.wait_for_text("FIXTURE_READY", TIMEOUT).unwrap();
+        terminal.wait_for_text("FIXTURE_READY").unwrap();
         started.push(terminal);
     }
     for mut terminal in started {
@@ -1466,7 +1452,7 @@ fn a_nested_detached_start_warns_without_waiting_unless_deliberate() {
             ]
             .concat(),
         );
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0, "{options:?}");
+        assert_eq!(terminal.wait_exit().unwrap(), 0, "{options:?}");
         assert_eq!(
             fs::read_to_string(&errors).unwrap(),
             expected,
@@ -1500,10 +1486,10 @@ fn the_nested_prompt_shows_on_the_terminal_when_stderr_is_redirected() {
         r#"exec "$0" exec "$1" hold 2>"$2""#,
         &[errors.as_os_str()],
     );
-    terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     assert!(terminal.screen().contains(NESTED_WARNING));
     terminal.send([0x03]).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 130);
+    assert_eq!(terminal.wait_exit().unwrap(), 130);
     assert_eq!(fs::read_to_string(&errors).unwrap(), "");
     layout.clean();
 }
@@ -1589,11 +1575,11 @@ fn a_signal_while_the_prompt_waits_exits_with_its_status_and_restores_the_termin
             r#"stty -g > before; "$0" exec "$1" hold </dev/tty & echo $! > pid; wait $!; echo "STATUS=$?"; stty -g > after; read line"#,
             &[],
         );
-        terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+        terminal.wait_for_text(PROMPT).unwrap();
         let pid = written(&directory.join("pid"), pid);
         assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
         terminal
-            .wait_for_text(&format!("STATUS={}", 128 + signal), TIMEOUT)
+            .wait_for_text(&format!("STATUS={}", 128 + signal))
             .unwrap();
         assert_eq!(
             settings(&written(&directory.join("after"), line)),
@@ -1602,7 +1588,7 @@ fn a_signal_while_the_prompt_waits_exits_with_its_status_and_restores_the_termin
         );
         assert_eq!(session_traces(&layout), Vec::<String>::new());
         terminal.send("\n").unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
         for file in ["before", "after", "pid"] {
             fs::remove_file(directory.join(file)).unwrap();
         }
@@ -1625,16 +1611,16 @@ fn after_enter_sigterm_and_sighup_end_exec_while_the_session_starts() {
             r#"CLIMON2_CLI_HOLD="$PWD/release" "$0" exec "$1" hold </dev/tty & echo $! > pid; wait $!; echo "STATUS=$?"; read line"#,
             &[],
         );
-        terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+        terminal.wait_for_text(PROMPT).unwrap();
         terminal.send("\r").unwrap();
         wait_until_held(&directory.join("release"));
         let pid = written(&directory.join("pid"), pid);
         assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
         terminal
-            .wait_for_text(&format!("STATUS={}", 128 + signal), TIMEOUT)
+            .wait_for_text(&format!("STATUS={}", 128 + signal))
             .unwrap();
         terminal.send("\n").unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
         for file in ["release.held", "pid"] {
             fs::remove_file(directory.join(file)).unwrap();
         }
@@ -1655,7 +1641,7 @@ fn a_nested_start_from_a_deleted_working_directory_fails_before_the_prompt() {
         r#"mkdir gone && cd gone && rmdir ../gone && exec "$0" exec "$1" hold"#,
         &[],
     );
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 126);
+    assert_eq!(terminal.wait_exit().unwrap(), 126);
     let received = String::from_utf8_lossy(&terminal.received()).into_owned();
     assert!(!received.contains("nested for the"), "{received}");
     assert!(!received.contains(PROMPT), "{received}");

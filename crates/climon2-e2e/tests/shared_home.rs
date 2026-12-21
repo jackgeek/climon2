@@ -125,7 +125,7 @@ fn started(hub: &Package, listed: &[&[&str]], spawn: impl FnOnce() -> Terminal) 
 /// never does.
 fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
     let held = |screen: &str| done(screen.lines().next().unwrap_or_default());
-    if monitor.wait_for_screen(TIMEOUT, held).is_err() {
+    if monitor.wait_for_screen(held).is_err() {
         panic!("{what}:\n{}", monitor.screen());
     }
 }
@@ -189,12 +189,12 @@ fn dialog_says(monitor: &mut Terminal, name: &str, state: &str, offered: &str) {
         };
         screen.contains("╭─ links ") && screen.lines().filter(|line| inside(line)).count() == 2
     };
-    if monitor.wait_for_screen(TIMEOUT, holds).is_err() {
+    if monitor.wait_for_screen(holds).is_err() {
         panic!("{row:?} and {offered:?} never shown:\n{}", monitor.screen());
     }
     monitor.send(ESCAPE).unwrap();
     let closed = |screen: &str| !screen.contains("╭─ links ");
-    if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
+    if monitor.wait_for_screen(closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
 }
@@ -209,7 +209,7 @@ fn awaits(monitor: &mut Terminal, count: usize, awaiting: usize) {
             .filter(|row| row.starts_with("Awaiting resources"));
         rows.len() == count && waiting.count() == awaiting
     };
-    if monitor.wait_for_screen(TIMEOUT, settled).is_err() {
+    if monitor.wait_for_screen(settled).is_err() {
         panic!("{:?}", rows(&monitor.screen()));
     }
 }
@@ -519,11 +519,8 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
     // The relay's process runs the new version's relay, and each monitor
     // links with it.
     let new = format!("/{SECOND}/climon2-relay --listen 127.0.0.1:0");
-    let deadline = Instant::now() + TIMEOUT;
-    while !runs(pid, &new) {
-        assert!(Instant::now() < deadline, "no relay of the new version");
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| runs(pid, &new).then_some(()));
+    assert!(reached.is_some(), "no relay of the new version");
     forker.stop();
     says(&relay.package, "relay", "relay link up", 5);
     relay.wait_for(LINKED);
@@ -632,7 +629,7 @@ fn dialog_day(monitor: &mut Terminal, name: &str) -> String {
         .unwrap_or_else(|_| panic!("{row:?} with a day never shown:\n{}", monitor.screen()));
     monitor.send(ESCAPE).unwrap();
     let closed = |screen: &str| !screen.contains("╭─ links ");
-    if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
+    if monitor.wait_for_screen(closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
     day
@@ -888,7 +885,7 @@ fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
     left(dial);
     monitor.send("\x1b\x1b[I\x1dl").unwrap();
     let none = |screen: &str| screen.contains("╭─ links ") && !screen.contains("yak");
-    if monitor.wait_for_screen(TIMEOUT, none).is_err() {
+    if monitor.wait_for_screen(none).is_err() {
         panic!("still listed:\n{}", monitor.screen());
     }
     monitor.send(ESCAPE).unwrap();

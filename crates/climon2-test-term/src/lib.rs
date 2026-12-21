@@ -46,7 +46,7 @@ mod windows;
 
 pub use cell::{AnsiColor, Cell, Color, Cursor, CursorShape, Rendition, Underline, Width};
 #[cfg(unix)]
-pub use exit::{ChildProcess, exit_within};
+pub use exit::{ChildProcess, exited, exited_polled};
 pub use fixture::fixture_args;
 #[cfg(unix)]
 pub use hello::hello_peer;
@@ -54,7 +54,7 @@ pub use input::{Mouse, MouseButton};
 pub use inside::inside_session;
 #[cfg(unix)]
 pub use isolation::{Isolation, bin_path, client_library_path, copy_executable, process_command};
-pub use output::output_within;
+pub use output::output;
 #[cfg(unix)]
 pub use shell::controlled_bash;
 pub use signals::HostSignal;
@@ -64,7 +64,7 @@ pub use temp_home::{TempHome, runtime_directory, temp_root};
 pub use terminal::InputTerminal;
 #[cfg(unix)]
 pub use terminal::harness_shell;
-pub use terminal::{Modes, Options, Terminal};
+pub use terminal::{Modes, Options, Terminal, Timer};
 pub use test_name::current_test_name;
 #[cfg(windows)]
 pub use windows::{

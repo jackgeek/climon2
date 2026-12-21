@@ -3,8 +3,9 @@
 //! verdict, whatever the machine's load.
 //!
 //! 1. `real-time`: test code neither reads the real clock nor sets a real
-//!    timer, in any position: `Instant::now`, `SystemTime::now`,
-//!    `.elapsed()`, a sleep, a wait with a timeout. A test that needs time
+//!    timer, in any position: `Instant::now`, `SystemTime::now`, the
+//!    clock seam's `clock::monotonic` and `clock::wall`, `.elapsed()`, a
+//!    sleep, a wait with a timeout. A test that needs time
 //!    to pass moves a clock it owns, and one that waits for an effect calls
 //!    give-up code.
 //! 2. Give-up code, a file named `give_up.rs` among test code, is the one
@@ -20,8 +21,9 @@
 //!    body uses real time, itself or through another such call, but
 //!    give-up code. Each call counts where it is made, as a call of
 //!    `wait_contents` does in `crates/climon2-daemon/tests/lifecycle.rs`.
-//!    Calls are matched by name and reach, as `support/timing_helpers.rs`
-//!    says: a method only when called on `self`.
+//!    Calls are resolved by path, `use` and reach, as
+//!    `support/timing_helpers.rs` says: a method when called on `self` or
+//!    on a local or parameter whose type the source names.
 //! 4. `duration-hook`: shipped code reads no environment variable or test
 //!    hook into a period. A function that reads the environment and gives
 //!    a `Duration` is a fault, and so is a string naming a variable
@@ -36,6 +38,11 @@
 //!    (`monitor.rs`) and `Moved` (`hooks.rs`) clocks; the client library's
 //!    `now` and `Moved` (`climon2-client/src/library/clock.rs`); and the
 //!    launcher's Windows hand-off's `System` (`handoff/windows.rs`).
+//!
+//! One file of test code is exempt from rules 1 and 3, by name
+//! ([`timing::HOST_TIMINGS`]): the timing of a real host the harness
+//! models, VS Code's 250 ms wait as it closes a tab. It stands for what the
+//! host does, not a timer of a test.
 //!
 //! Test code is every file under a crate's `tests` folder, every `mod
 //! tests` and `cfg(test)` module of a crate's `src`, and all of the `src`
@@ -66,7 +73,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use timing::{Kind, Rule, Source, Violation, violations};
-use trees::{CLOCKED, HELPED, HOOKED};
+use trees::{CLOCKED, HELPED, HOOKED, RESOLVED};
 
 /// Set to write the baseline from the tree as it stands.
 const REGENERATE: &str = "CLIMON2_TEST_TIMING_BASELINE";
@@ -336,6 +343,10 @@ const REAL_TIME: &str = r#"
         unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
         unsafe { WaitForSingleObject(handle, 10_000) };
         thread::sleep_ms(5);
+        nix::poll::poll(&mut fds, PollTimeout::from(100u16)).unwrap();
+        poll(&mut fds, timeout).unwrap();
+        let since = climon2_platform::clock::monotonic();
+        let dated = clock::wall().as_secs();
     }
     fn allowed(clock: &StillClock, stream: &TcpStream) {
         let limit = Duration::from_secs(5);
@@ -346,8 +357,11 @@ const REAL_TIME: &str = r#"
         unsafe { libc::poll(&mut entry, 1, -1) };
         unsafe { WaitForSingleObject(handle, INFINITE) };
         let found = poll();
+        nix::poll::poll(&mut fds, PollTimeout::ZERO).unwrap();
+        poll(&mut fds, PollTimeout::NONE).unwrap();
         thread::park();
         give_up::wait_for("the prompt", || screen.find("$"));
+        let start = climon2_platform::clock::epoch();
     }
 "#;
 
@@ -355,11 +369,35 @@ const REAL_TIME: &str = r#"
 fn real_time_guard_names_every_use_of_the_real_clock_or_a_real_timer() {
     let lines = [
         3, 4, 5, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 21, 22, 23, 24, 25, 26, 27,
-        28,
+        28, 29, 30, 31, 32,
     ];
     assert_eq!(
         faults("crates/a/tests/timed.rs", REAL_TIME),
         lines.map(|line| format!("{line} real-time"))
+    );
+}
+
+#[test]
+fn a_host_timing_file_may_pause_and_its_callers_use_no_real_time() {
+    let model = "pub(super) fn vs_code_close_wait() { thread::sleep(WAIT); }";
+    let caller = "fn close() { host_timing::vs_code_close_wait(); }";
+    let [file] = timing::HOST_TIMINGS;
+    let tree = [
+        Source {
+            path: file,
+            text: model,
+            kind: Kind::Support,
+        },
+        Source {
+            path: "crates/climon2-test-term/src/windows/host.rs",
+            text: caller,
+            kind: Kind::Support,
+        },
+    ];
+    assert!(violations(&tree).is_empty());
+    assert_eq!(
+        faults("crates/climon2-test-term/src/windows/other.rs", model),
+        ["1 real-time"]
     );
 }
 
@@ -798,13 +836,33 @@ fn real_time_helper_guard_names_each_call_of_a_helper_that_uses_real_time() {
             .map(|line| format!("crates/a/tests/lifecycle.rs:{line}"));
         each.collect()
     };
-    // `harness.ready()`, on line 20, is a method of a value whose type a
-    // source scan cannot see, so it is not matched.
-    let mut expected = at(&[7, 11, 16, 17, 18, 19, 21, 23]);
+    // `harness.ready()`, on line 20, is a method of a value bound to
+    // `Harness::start()`, so it is matched.
+    let mut expected = at(&[7, 11, 16, 17, 18, 19, 20, 21, 23]);
     // Another test binary reaches the shared `support` folder, but neither
     // the other's helpers nor its own `settled`.
     expected.push("crates/a/tests/other.rs:4".to_owned());
     assert_eq!(tree_faults(&HELPED, Rule::RealTimeHelper), expected);
+}
+
+#[test]
+fn real_time_helper_guard_resolves_support_helpers_by_path_and_type() {
+    // `finish` on line 17 is the support folder's, which reads no clock,
+    // not the private one of `climon2-test-term`; `relay` on line 21 is
+    // bound again to a value of unknown type.
+    let lines = [7, 13, 14, 15, 16, 23, 25];
+    let mut expected = lines
+        .map(|line| format!("crates/climon2-e2e/tests/pair.rs:{line}"))
+        .to_vec();
+    // The helpers' own calls of each other.
+    expected.extend(
+        [
+            "crates/climon2-e2e/tests/support/pair.rs:3",
+            "crates/climon2-e2e/tests/support/pair.rs:5",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(tree_faults(&RESOLVED, Rule::RealTimeHelper), expected);
 }
 
 #[test]

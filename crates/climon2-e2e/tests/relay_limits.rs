@@ -725,7 +725,7 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
     let mut monitor = hub_monitor_with(&hub, json!({}));
     let listed = [8, 10][usize::from(support::library::archive())];
     let served = |screen: &str| rows(screen).len() == listed;
-    if monitor.wait_for_screen(TIMEOUT, served).is_err() {
+    if monitor.wait_for_screen(served).is_err() {
         panic!("{} rows", rows(&monitor.screen()).len());
     }
     if support::library::archive() {

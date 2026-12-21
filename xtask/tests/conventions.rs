@@ -164,11 +164,17 @@ fn declared(
 }
 
 /// The out-of-line test module files the inline-test convention allows,
-/// each with why. Only a fixture replay qualifies: a module that replays
+/// each with why. A fixture replay qualifies: a module that replays
 /// fixtures another crate's tests own, loaded by `#[path]`, so it cannot
 /// be written inline, and kept in a `tests/` folder beside the file whose
-/// inline `mod tests` declares it.
+/// inline `mod tests` declares it. So does a crate's give-up code, shared
+/// by its unit and integration tests: the timing check lets only a file
+/// named `give_up.rs` read the real clock, so it cannot be written inline.
 const FIXTURE_REPLAYS: &[(&str, &str)] = &[
+    (
+        "crates/climon2-monitor/tests/common/give_up.rs",
+        "#1685: the monitor's give-up code, which its unit tests' waits share",
+    ),
     (
         "crates/climon2-relay/src/records/tests/content.rs",
         "#518: replays every climon2-link content fixture through the relay's reader",
@@ -210,7 +216,8 @@ fn unit_tests_are_inline_except_for_fixture_replays() {
 
 /// The `#[cfg(test)]` modules `source` declares that the mutator mutates
 /// as shipped code, by their path in the file. It skips only a module
-/// named `tests` and what is inside one, so another test module's helpers
+/// named `tests` and what is inside one, and a module whose file is in a
+/// `tests` folder, so another test module's helpers
 /// have their literals and operators mutated, and those mutants survive
 /// (the second catch-up gate on #488's branch found five so).
 fn misnamed_test_modules(source: &str) -> Vec<String> {
@@ -228,7 +235,9 @@ fn misnamed(items: &[syn::Item], within: &str, found: &mut Vec<String>) {
             continue;
         };
         let name = module.ident.to_string();
-        if name == "tests" {
+        // A module loaded from a `tests` folder is skipped by its file.
+        let loaded = path_attributes(&module.attrs);
+        if name == "tests" || loaded.iter().any(|path| tests_path(Path::new(path))) {
             continue;
         }
         let path = format!("{within}{name}");

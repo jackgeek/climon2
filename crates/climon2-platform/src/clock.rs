@@ -3,6 +3,8 @@
 //!
 //! - [`monotonic`] measures deadlines and intervals.
 //! - [`wall`] dates what is remembered, such as when a pairing was made.
+//! - [`epoch`] is a fixed instant to count from, for code handed an
+//!   `Instant` and for tests that move a clock of their own on from it.
 
 use std::{
     sync::OnceLock,
@@ -13,8 +15,15 @@ use std::{
 /// to the system's date moves it, so differences between two readings are
 /// real elapsed time. Readings from two processes do not compare.
 pub fn monotonic() -> Duration {
+    epoch().elapsed()
+}
+
+/// The instant this process first asked the clock. It never changes, so a
+/// test that adds durations to it reads the same times however slowly the
+/// machine runs.
+pub fn epoch() -> Instant {
     static FIRST_ASKED: OnceLock<Instant> = OnceLock::new();
-    FIRST_ASKED.get_or_init(Instant::now).elapsed()
+    *FIRST_ASKED.get_or_init(Instant::now)
 }
 
 /// The system's date, as the time since the Unix epoch. It moves when the

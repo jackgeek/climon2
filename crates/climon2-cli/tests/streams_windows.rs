@@ -133,11 +133,10 @@ fn str_02_a_reconnect_means_new_instances_and_new_streams() {
         assert!(library_logs(&relay, &id).is_empty(), "no stream yet");
         let mut monitor = hub.monitor(MODEL);
         lists(&mut monitor, &[&["yak", RELAYED]]);
-        let deadline = Instant::now() + TIMEOUT;
-        while library_logs(&relay, &id).is_empty() {
-            assert!(Instant::now() < deadline, "no instance");
-            thread::sleep(Duration::from_millis(50));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| {
+            (!library_logs(&relay, &id).is_empty()).then_some(())
+        });
+        assert!(reached.is_some(), "no instance");
         let logs = library_logs(&relay, &id);
         assert!(
             matches!(&logs[..], [one] if one.ends_with("-1.log")),
@@ -207,15 +206,10 @@ fn str_04_a_library_that_fails_to_load_is_a_failed_start() {
         // With no stream the row has no title, so it shows the command.
         lists(&mut monitor, &[&["Unavailable", "yak", "pwsh.exe"]]);
         let cause = "the relay cannot load the session's client library";
-        let deadline = Instant::now() + TIMEOUT;
-        while !logged(&hub.home, "monitor-").contains(cause) {
-            assert!(
-                Instant::now() < deadline,
-                "{}",
-                logged(&hub.home, "monitor-")
-            );
-            thread::sleep(Duration::from_millis(50));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| {
+            (logged(&hub.home, "monitor-").contains(cause)).then_some(())
+        });
+        assert!(reached.is_some(), "{}", logged(&hub.home, "monitor-"));
         let id = relay.session().to_owned();
         assert!(library_logs(&relay, &id).is_empty(), "no instance");
 
@@ -362,22 +356,20 @@ fn stored(text: &str) -> String {
 
 /// Waits until the host has been asked for exactly `expected` stores.
 fn stores_are(terminal: &Terminal, expected: &[String]) {
-    let deadline = Instant::now() + TIMEOUT;
-    while stores(terminal) != expected {
-        assert!(
-            Instant::now() < deadline,
-            "stores {:?}, not {expected:?}",
-            stores(terminal).iter().map(String::len).collect::<Vec<_>>()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reached =
+        climon2_test_term::give_up::poll_for(|| (stores(terminal) == expected).then_some(()));
+    assert!(
+        reached.is_some(),
+        "stores {:?}, not {expected:?}",
+        stores(terminal).iter().map(String::len).collect::<Vec<_>>()
+    );
 }
 
 /// Waits until a toast saying `text` is gone from the screen.
 fn gone(terminal: &mut Terminal, text: &str) {
     let hidden = |screen: &str| !screen.contains(text);
     terminal
-        .wait_for_screen(TIMEOUT, hidden)
+        .wait_for_screen(hidden)
         .unwrap_or_else(|_| panic!("{text:?} stayed:\n{}", terminal.screen()));
 }
 
@@ -450,11 +442,8 @@ fn str_07_a_copy_made_during_a_link_gap_is_announced_when_the_link_returns() {
         shows(&mut monitor, "Link lost");
         print(&relay, "Alpha", &osc52(b"During"));
         let pending = relay.work().join("Alpha.copy");
-        let deadline = Instant::now() + TIMEOUT;
-        while pending.exists() {
-            assert!(Instant::now() < deadline, "the session never printed");
-            thread::sleep(Duration::from_millis(20));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| (!pending.exists()).then_some(()));
+        assert!(reached.is_some(), "the session never printed");
         relay.start_again();
         monitor.send("\x1dg").unwrap();
         lists(

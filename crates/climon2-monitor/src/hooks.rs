@@ -139,6 +139,12 @@ impl crate::Clock for Moved {
     fn wall(&self) -> std::time::SystemTime {
         std::time::SystemTime::now()
     }
+
+    /// On a clock that stands still the log says that the wait was kept,
+    /// once for each reading at which its moment had not come.
+    fn kept(&self, what: &'static str, now: Instant) {
+        hook_clock::kept(what, stood(now));
+    }
 }
 
 /// How far past its origin the links' clock stood when it gave this thread
@@ -162,15 +168,6 @@ pub(crate) fn stepped(now: Instant) {
 /// that the link's timers were evaluated at that reading and kept the link.
 pub(crate) fn link_kept(quiet: Option<Duration>) {
     hook_clock::link_kept(hook_clock::stepped(), quiet);
-}
-
-/// This thread compared `now`, a reading of the links' clock, with the
-/// moment to dial a relay again, which was `due` or not. On a clock that
-/// stands still the log says that the wait was kept, once for each reading
-/// at which the moment had not come.
-pub(crate) fn redial_evaluated(now: Instant, due: bool) {
-    let waits = stood(now).filter(|_| !due);
-    hook_clock::kept("redial wait", waits);
 }
 
 #[cfg(test)]
@@ -250,7 +247,7 @@ mod tests {
     }
 
     /// A step at a reading that stands still, which leaves its link
-    /// established, and a redial not yet due at one, are each said once;
+    /// established, and a wait kept at one, are each said once;
     /// at a reading the clock did not give, nothing is.
     #[test]
     fn what_a_standstill_kept_is_said_once() {
@@ -265,13 +262,12 @@ mod tests {
         link_kept(quiet);
         let again = hook_clock::link_kept_line(hook_clock::stepped(), quiet);
         assert_eq!(again, None, "said by link_kept");
-        redial_evaluated(now, true);
-        redial_evaluated(now + Duration::from_millis(1), false);
+        clock.kept("redial wait", now + Duration::from_millis(1));
         let unsaid = hook_clock::kept_line("redial wait", stood(now));
-        assert!(unsaid.is_some(), "a redial that is due waits for nothing");
+        assert!(unsaid.is_some(), "a reading the clock did not give");
         assert!(hook_clock::kept_line("probe", stood(now)).is_some());
-        redial_evaluated(now, false);
+        clock.kept("redial wait", now);
         let again = hook_clock::kept_line("redial wait", stood(now));
-        assert_eq!(again, None, "said by redial_evaluated");
+        assert_eq!(again, None, "said by kept");
     }
 }
