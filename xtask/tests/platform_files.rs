@@ -553,6 +553,56 @@ fn a_platform_test_file_is_named_for_its_one_file_level_condition() {
 }
 
 #[test]
+fn a_path_that_climbs_to_a_source_file_is_a_fault() {
+    let folder = "crates/climon2-platform/src";
+    let windows = format!("{folder}/handover/windows.rs");
+    let climbs = "#[path = \"../handover.handles.windows.rs\"]\nmod handles;\n";
+    let files = [
+        (windows.clone(), climbs.to_owned()),
+        (
+            format!("{folder}/handover.handles.windows.rs"),
+            String::new(),
+        ),
+    ];
+    assert!(found_owned(&files).contains(&format!("{windows}:1 climb")));
+    let sources = [Source {
+        path: &windows,
+        text: climbs,
+    }];
+    let said = faults(&sources)
+        .iter()
+        .find(|fault| fault.rule == rules::Rule::Climb)
+        .expect("a climb fault")
+        .to_string();
+    assert!(
+        said.contains(&format!(
+            "as `{folder}/handover/handover.handles.windows.rs`"
+        )),
+        "{said}"
+    );
+    let conditional = "#[cfg_attr(test, path = \"../../other/src/x.rs\")]\nmod x;\n";
+    let found = found(&[(NEUTRAL, conditional)]);
+    assert!(found.contains(&format!("{NEUTRAL}:1 climb")), "{found:?}");
+}
+
+#[test]
+fn a_path_beside_below_or_out_of_source_is_no_climb() {
+    let neutral = "crates/climon2-monitor/src/lib.rs";
+    for text in [
+        "#[path = \"handover/handles.windows.rs\"]\nmod handles;\n",
+        "#[path = \"./beside.rs\"]\nmod beside;\n",
+        "#[cfg(test)]\n#[path = \"../tests/common/give_up.rs\"]\nmod give_up;\n",
+        "mod tests {\n    #[path = \"../../climon2-link/tests/content/mod.rs\"]\n    mod content;\n}\n",
+    ] {
+        let found = found(&[(neutral, text)]);
+        assert!(
+            !found.iter().any(|fault| fault.ends_with(" climb")),
+            "{text}: {found:?}"
+        );
+    }
+}
+
+#[test]
 fn every_fault_says_where_its_code_goes() {
     let text = "#[cfg(unix)]\nfn a() { libc::getpid(); std::os::unix::process::parent_id(); }\n";
     let sources = [Source {

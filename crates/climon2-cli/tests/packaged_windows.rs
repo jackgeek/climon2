@@ -967,7 +967,10 @@ fn ctrl_break_reaches_the_program_in_the_session_and_the_shell_survives() {
     // `timeout`'s longest wait, over a day: a short one could end before
     // Ctrl+Break reaches it on a loaded machine (#1760). Under `/t -1`, the
     // wait with no limit, it was still waiting after Ctrl+Break.
-    enter(&mut terminal, "timeout /t 99999");
+    enter(
+        &mut terminal,
+        &format!("{} /t 99999", climon2_test_term::WINDOWS_TIMEOUT),
+    );
     wait(&mut terminal, &home, "press a key");
     terminal.press(Key::Break, Modifiers::CTRL).unwrap();
     // The prompt is back once Ctrl+Break has ended it: a key typed sooner
