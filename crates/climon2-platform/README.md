@@ -87,7 +87,7 @@ dispatch or shell-specific logic.
   never raises `SIGPIPE` in the client library's embedder: Linux sends with
   `MSG_NOSIGNAL`, and macOS needs `connection::quiet(&SocketStream)` once per
   socket to set `SO_NOSIGPIPE` (a no-op on Linux and Windows, which has no
-  `SIGPIPE`). Native files `src/connection/{linux,macos,windows}.rs` (#312,
+  `SIGPIPE`). Platform files `src/connection.{linux,macos,windows}.rs` (#312,
   #318).
 - `peer::accept(&SocketListener)` returns only authenticated streams.
   `peer::{uid,authenticate}` support already accepted streams; authentication
@@ -133,10 +133,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `io::Error` (#787). A name is one
   plain file name. The rules are shared; each platform's body says how a key
   file is opened, what makes it reachable by others and how it is replaced.
-  On Unix (`src/key_storage/unix.rs`) a key file is opened with
+  On Unix (`src/key_storage.unix.rs`) a key file is opened with
   `O_NOFOLLOW`, must be `0600` and owned by the user, is replaced by `rename`
   and made durable by flushing the folder. On Windows
-  (`src/key_storage/windows.rs`, ADR 0013) it is opened as itself with
+  (`src/key_storage.windows.rs`, ADR 0013) it is opened as itself with
   `FILE_FLAG_OPEN_REPARSE_POINT`, must be a plain file, not a reparse point,
   holding exactly the private descriptor, and is replaced by a
   POSIX-semantics rename (`FileRenameInfoEx`) on the handle that created and
@@ -147,7 +147,7 @@ link code uses none of them: its callers do, and pass time and randomness in.
   the file, and the temporary file is removed. A read a holder refuses is
   retried for the same second, for every caller. A holder's refusal is the
   same three codes for both: 5, 32 and 33.
-  Unix never retries. The retry's rules are in `src/key_storage/retry.rs`,
+  Unix never retries. The retry's rules are in `src/key_storage.retry.rs`,
   apart from the Windows calls, so its tests prove the one-second bound on
   every platform on a clock they move. In a test build on Windows,
   `key_storage::hook` stands a thread's retry clock still, so the tests of a
@@ -170,7 +170,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   `tests/seam_key_storage.rs` and `tests/pairing_store.rs` run on every
   platform with the same expectations; `tests/support/key_files.rs` says
   what owner-only is on each (a mode on Unix, the private descriptor on
-  Windows) and makes each kind of damage. `tests/key_storage_windows.rs` adds
+  Windows) and makes each kind of damage. The inline tests of
+  `src/key_storage.unix.rs` hold what only Unix has: the owner check
+  against another user, the single look and the folder flush.
+  `tests/key_storage_windows.rs` adds
   WLNK-01 and WLNK-02, and `tests/cross_account_windows.rs` checks that a
   second account is denied `links/` and every key file in it, and a hub
   monitor's `links/status/` folder, status file and held lock (SEC-07-W).
@@ -373,7 +376,7 @@ link code uses none of them: its callers do, and pass time and randomness in.
   only once its process has ended; a session's folder only once the session
   has no metadata, every file in it is that old and no process named in one
   still runs. Age alone cannot tell, because a sleeping machine or a quiet
-  process writes nothing (`src/logging/writer.rs`):
+  process writes nothing (`src/logging.writer.rs`):
   - a pid that another process has now, by its start, does not keep a log;
   - a log whose process cannot be looked up, or that cannot be read, is kept;
   - so is one from another PID namespace until the machine restarts;
@@ -381,6 +384,15 @@ link code uses none of them: its callers do, and pass time and randomness in.
     its age.
 
   It never waits, and a failure is only logged.
+- `LogFile::capture_stderr` sends the process's standard error, panic
+  messages included, into the log until the `StderrCapture` it returns is
+  dropped. On every platform standard error becomes the write end of a pipe
+  whose reader thread copies into the log, and dropping the capture puts
+  back the standard error the process had and waits for the thread to copy
+  the rest. On Unix (`src/logging.unix.rs`) descriptor 2 is the pipe, and a
+  failure to end the capture is written to the restored standard error. On
+  Windows (`src/logging.windows.rs`) the standard error handle is the pipe,
+  and such a failure is dropped: the daemon there has no standard handles.
 
 ## Terminal
 
@@ -624,7 +636,7 @@ For the session daemon and detached `exec` (#317; docs/for-humans/windows/lifecy
   other users out.
 - `src/terminal/windows.rs`: a detached daemon's `Signals`, which never
   report a termination signal.
-- `src/logging/windows.rs`: `capture_stderr` makes a pipe the standard error
+- `src/logging.windows.rs`: `capture_stderr` makes a pipe the standard error
   handle and copies it into the log until dropped.
 
 For the client library and `c2 kill` (#318; library embedding, "Windows"):
@@ -641,7 +653,7 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
   non-inheritable manual-reset event whose handle travels in the `int32_t`
   output (ADR 0008); the waker is a loopback UDP socket connected to itself,
   the only kind of handle that can wake the instance's `WSAPoll`.
-- `src/connection/windows.rs`: sends with no setup.
+- `src/connection.windows.rs`: sends with no setup.
 - `src/native_path/windows.rs`: `CM1_NATIVE_WINDOWS` paths, at most 32767
   code units, with unpaired surrogates kept.
 - `src/process/windows.rs` adds `out_of_descriptors` (`WSAEMFILE` or
@@ -733,15 +745,28 @@ and what `open_plain_file` refuses
 `a_fifo_is_refused_as_not_a_plain_file_without_waiting_for_a_writer`).
 Inline tests in `src/private.unix.rs` pin `has_private_descriptor`.
 
-`tests/logging.rs` sets each log's time and the time `prune` is given (#482):
-`general_logs_are_pruned_only_after_exactly_seven_days`,
+The logging suites set each log's time and the time `prune` is given
+(#482), from `tests/support/log_times.rs`. `tests/seam_logging.rs`, the
+contract suite every platform runs, holds the names, headers and links of
+each log, `general_logs_are_pruned_only_after_exactly_seven_days`,
 `a_running_process_keeps_its_logs_however_long_they_are_quiet`,
-`a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one`, on Linux
-`a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts` and, on
-Unix, `a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`.
+`a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one`, and the
+capture of standard error: `daemon_stderr_and_panics_are_captured` and
+`ending_the_capture_restores_stderr_after_copying_into_the_log`, each in a
+child of the test binary. `tests/logging_unix.rs` (Unix only) holds each
+log's mode, the refusal of links, and
+`a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends`;
+`tests/logging_linux.rs` (Linux only) the `boot=` and `pid_namespace=`
+header fields and
+`a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts`.
+Inline tests in `src/logging.unix.rs` pin what ending a capture reports.
 
-`tests/connection.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
-`issue311_only_a_missing_or_refusing_socket_says_nobody_listens`. The unit tests
+`tests/connection_unix.rs`: `issue19_socket_connection_waits_for_real_readiness_until_the_deadline`,
+`issue311_only_a_missing_or_refusing_socket_says_nobody_listens` and
+`issue312_a_send_to_a_closed_peer_fails_and_raises_no_sigpipe`, which sends
+in a child of the test binary with `SIGPIPE`'s default action restored (test
+binaries ignore it). `tests/connection_macos.rs`:
+`issue312_quiet_reports_a_descriptor_that_is_not_a_socket`. The unit tests
 in `src/pty.rs` cover `set_nonblocking` and `output_ended` (#311).
 
 The home suites (#155) run each case in a child of the test binary

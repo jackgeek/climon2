@@ -69,7 +69,39 @@ pub(super) fn sync_folder(directory: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use super::Unsound;
+    use std::{fs, io, os::unix::fs::PermissionsExt, path::Path};
+
+    /// The contract's Unix half of the retry: a look that fails is not
+    /// tried again, whatever its error, even one a Windows holder gives.
+    #[test]
+    fn a_look_that_fails_is_made_once() {
+        let mut looks = 0;
+        let outcome: Result<(), _> = super::patiently(Path::new("relay-identity.json"), || {
+            looks += 1;
+            Err(Unsound::Unreadable(io::Error::from_raw_os_error(
+                libc::EACCES,
+            )))
+        });
+
+        let Err(Unsound::Unreadable(error)) = outcome else {
+            panic!("the look's own failure stands");
+        };
+        assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+        assert_eq!(looks, 1);
+    }
+
+    /// The folder is what is flushed: one that cannot be opened fails the
+    /// flush with the open's own error, and a real one is flushed.
+    #[test]
+    fn the_folder_itself_is_flushed() {
+        let folder = tempfile::tempdir().expect("a folder");
+
+        super::sync_folder(folder.path()).expect("a real folder is flushed");
+
+        let missing = super::sync_folder(&folder.path().join("gone")).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+    }
 
     /// No test can make a file another user owns without root, so the owner
     /// check is pinned here against a user other than this one.

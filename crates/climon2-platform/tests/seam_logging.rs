@@ -1,74 +1,25 @@
+//! #25, #74, #482: logs on every platform: their names, headers and
+//! links, that none is reopened, their pruning by age and by whether their
+//! process still runs, and the capture of the daemon's standard error.
+//! That each log and log folder is private is in `logging_unix.rs` for Unix
+//! and in `private_windows.rs` for Windows; the header fields Linux alone
+//! writes are in `logging_linux.rs`.
+
 #[path = "../../climon2-test-term/src/fixture.rs"]
 mod fixture;
+#[path = "support/log_times.rs"]
+mod log_times;
 
-use climon2_core::SessionId;
-use climon2_platform::logging::{
-    LogFile, Role, client_log_name, library_log, library_log_name, prune, timestamp,
+use climon2_platform::{
+    logging::{LogFile, Role, client_log_name, library_log, library_log_name, prune, timestamp},
+    process,
 };
+use log_times::{SEVEN_DAYS, ended, id, quiet, rewritten, tick, written};
 use std::{
     fs,
     io::Write,
-    path::Path,
     time::{Duration, SystemTime},
 };
-
-/// On Unix the path's permission bits are `mode`. Windows has no mode
-/// bits: its owner-only descriptors are checked by `private_windows.rs`.
-fn assert_mode(path: &Path, mode: u32) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            fs::metadata(path).unwrap().permissions().mode() & 0o777,
-            mode
-        );
-    }
-    #[cfg(windows)]
-    let _ = (path, mode);
-}
-
-/// The system clock's smallest step: Windows counts in 100 ns ticks, so a
-/// nanosecond added to a time there is lost.
-#[cfg(unix)]
-const TICK: Duration = Duration::from_nanos(1);
-#[cfg(windows)]
-const TICK: Duration = Duration::from_nanos(100);
-
-/// When the logs of a retention test were last written.
-fn written() -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_232_245)
-}
-
-const SEVEN_DAYS: Duration = Duration::from_secs(604_800);
-
-/// The log at `path` was last written at [`written`].
-fn quiet(path: &Path) {
-    filetime::set_file_mtime(path, filetime::FileTime::from_system_time(written())).unwrap();
-}
-
-/// The log at `path`, last written at [`written`] by a process whose header
-/// said `to` where this process's says `field`.
-fn rewritten(path: &Path, field: &str, to: impl FnOnce(&str) -> String) {
-    let text = fs::read_to_string(path).unwrap();
-    let start = text.find(&format!(" {field}=")).expect(field) + 1;
-    let length = text[start..].find([' ', '\n']).unwrap();
-    let (_, value) = text[start..start + length].split_once('=').unwrap();
-    let text = [&text[..start], &*to(value), &text[start + length..]].concat();
-    fs::write(path, text).unwrap();
-    quiet(path);
-}
-
-/// The log at `path`, last written at [`written`] by a process that has
-/// ended, whose pid this process has now: one that started a moment before.
-fn ended(path: &Path) {
-    rewritten(path, "started", |started| {
-        format!("started={}", started.parse::<u64>().unwrap() - 1)
-    });
-}
-
-fn id() -> SessionId {
-    "12345678-1234-4234-8234-123456789abc".parse().unwrap()
-}
 
 /// #25: separate private role files, headers and links survive process handoff.
 #[test]
@@ -84,7 +35,6 @@ fn diagnostic_roles_have_private_files_and_required_headers() {
         assert!(text.contains(&format!("pid={}", std::process::id())));
         assert!(text.contains(concat!("version=", env!("CARGO_PKG_VERSION"))));
         assert!(text.contains(id().as_str()));
-        assert_mode(log.path(), 0o600);
     }
     let names = [&cli, &daemon, &client].map(|log| log.path().file_name().unwrap().to_owned());
     assert_eq!(names[..2], ["cli.log", "daemon.log"]);
@@ -154,13 +104,15 @@ fn general_logs_are_named_and_headed_by_their_roles() {
             )),
             "{header}"
         );
-        // #482: which process that pid was. Only Linux has the last two.
+        // #482: which process that pid was. The last two are named where
+        // the system tells processes apart by boot and PID namespace, as
+        // the process seam's Linux identity does: on Linux alone
+        // (`logging_linux.rs`).
         assert!(header.contains(" started="), "{header}");
-        for linux in [" boot=", " pid_namespace="] {
-            let named = header.contains(linux);
-            assert_eq!(named, cfg!(target_os = "linux"), "{header}");
+        let linux = process::linux_identity(pid).unwrap().is_some();
+        for linux_only in [" boot=", " pid_namespace="] {
+            assert_eq!(header.contains(linux_only), linux, "{header}");
         }
-        assert_mode(log.path(), 0o600);
     }
 }
 
@@ -205,12 +157,11 @@ fn library_log_name_is_the_utc_second_and_pid() {
 #[test]
 fn each_monitor_library_instance_logs_apart_by_its_generation() {
     let home = tempfile::tempdir().unwrap();
-    let before = SystemTime::now();
+    let before = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
     let [first, second] =
         [1, 2].map(|generation| library_log(home.path(), &id(), generation).unwrap());
     let directory = home.path().join("logs").join(id().as_str());
     assert_eq!(first.parent(), Some(directory.as_path()));
-    assert_mode(&directory, 0o700);
     let names =
         [&first, &second].map(|path| path.file_name().unwrap().to_str().unwrap().to_owned());
     for (name, generation) in names.iter().zip([1, 2]) {
@@ -232,7 +183,7 @@ fn each_monitor_library_instance_logs_apart_by_its_generation() {
 #[test]
 fn pruning_retains_live_recent_and_unknown_artifacts() {
     let home = tempfile::tempdir().unwrap();
-    let now = written() + SEVEN_DAYS + TICK;
+    let now = written() + SEVEN_DAYS + tick();
     let old = LogFile::session(home.path(), &id(), Role::Cli, None, None).unwrap();
     let general = LogFile::general(home.path()).unwrap();
     ended(old.path());
@@ -251,7 +202,7 @@ fn pruning_retains_live_recent_and_unknown_artifacts() {
     fs::remove_file(metadata).unwrap();
     let recent = LogFile::session(home.path(), &id(), Role::Client, None, None).unwrap();
     ended(recent.path());
-    let later = filetime::FileTime::from_system_time(written() + TICK);
+    let later = filetime::FileTime::from_system_time(written() + tick());
     filetime::set_file_mtime(recent.path(), later).unwrap();
     prune(home.path(), now);
     assert!(
@@ -280,7 +231,7 @@ fn general_logs_are_pruned_only_after_exactly_seven_days() {
     for log in &logs {
         assert!(log.path().exists(), "{:?} pruned at the limit", log.path());
     }
-    prune(home.path(), written() + SEVEN_DAYS + TICK);
+    prune(home.path(), written() + SEVEN_DAYS + tick());
     for log in &logs {
         assert!(!log.path().exists(), "{:?} kept past the limit", log.path());
     }
@@ -321,103 +272,9 @@ fn a_log_is_kept_for_its_pid_alone_and_pruned_by_age_without_one() {
     rewritten(unstarted.path(), "started", |_| String::new());
     fs::write(unnamed.path(), "client instance created\n").unwrap();
     quiet(unnamed.path());
-    prune(home.path(), written() + SEVEN_DAYS + TICK);
+    prune(home.path(), written() + SEVEN_DAYS + tick());
     assert!(unstarted.path().exists());
     assert!(!unnamed.path().exists());
-}
-
-/// #482: a pid says nothing about a process of another PID namespace, so
-/// its log is kept until the machine has restarted since, which ended it.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_log_from_another_pid_namespace_is_kept_until_the_machine_restarts() {
-    let home = tempfile::tempdir().unwrap();
-    let [elsewhere, restarted] = [(); 2].map(|()| LogFile::general(home.path()).unwrap());
-    for log in [&elsewhere, &restarted] {
-        ended(log.path());
-        rewritten(log.path(), "pid_namespace", |_| "pid_namespace=1".into());
-    }
-    let boot = "boot=00000000-0000-4000-8000-000000000001";
-    rewritten(restarted.path(), "boot", |_| boot.into());
-    prune(home.path(), written() + SEVEN_DAYS + TICK);
-    assert!(elsewhere.path().exists());
-    assert!(!restarted.path().exists());
-}
-
-/// #482: the logs a process wrote before it became another program by exec,
-/// as the CLI becomes the monitor and a relay its upgrade, are kept until
-/// that process ends. Unix only: Windows has no exec.
-#[cfg(unix)]
-#[test]
-fn a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends() {
-    use std::{
-        io::{BufRead, BufReader},
-        os::unix::process::CommandExt,
-        process::{Command, Stdio},
-    };
-    const CHILD: &str = "CLIMON2_LOG_EXEC_CHILD";
-    if let Some(home) = std::env::var_os(CHILD) {
-        LogFile::general(Path::new(&home)).unwrap();
-        let error = Command::new("/bin/sh")
-            .args(["-c", "echo became; read -r line"])
-            .exec();
-        panic!("{error}");
-    }
-    let home = tempfile::tempdir().unwrap();
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(fixture::fixture_args(
-            "a_process_keeps_the_logs_it_wrote_before_exec_until_it_ends",
-        ))
-        .env(CHILD, home.path())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let became = BufReader::new(child.stdout.take().unwrap())
-        .lines()
-        .any(|line| line.unwrap().ends_with("became"));
-    assert!(became, "the child never became another program");
-    let general = home.path().join("logs/general");
-    let log = fs::read_dir(general).unwrap().next().unwrap().unwrap();
-    quiet(&log.path());
-    let now = written() + SEVEN_DAYS + TICK;
-    prune(home.path(), now);
-    let kept = log.path().exists();
-    // Its input ends, so it does.
-    drop(child.stdin.take());
-    child.wait().unwrap();
-    assert!(kept, "a running process lost the log it wrote before exec");
-    prune(home.path(), now);
-    assert!(!log.path().exists(), "an ended process kept its log");
-}
-
-/// #25/#26: invalid metadata entries still protect their logs from pruning.
-/// Unix only: a symlink needs a privilege on Windows.
-#[cfg(unix)]
-#[test]
-fn dangling_metadata_entry_is_not_absence_of_metadata() {
-    let home = tempfile::tempdir().unwrap();
-    let log = LogFile::session(home.path(), &id(), Role::Cli, None, None).unwrap();
-    filetime::set_file_mtime(log.path(), filetime::FileTime::from_unix_time(1, 0)).unwrap();
-    fs::create_dir(home.path().join("sessions")).unwrap();
-    let metadata = home.path().join("sessions").join(format!("{}.pty", id()));
-    std::os::unix::fs::symlink(home.path().join("missing-metadata"), metadata).unwrap();
-    prune(home.path(), SystemTime::now());
-    assert!(log.path().exists());
-}
-
-/// #25: symlinks must not redirect log writes or pruning outside climon2 home.
-/// Unix only: a symlink needs a privilege on Windows.
-#[cfg(unix)]
-#[test]
-fn logging_refuses_symlinked_directories_and_files() {
-    use std::os::unix::fs::symlink;
-    let home = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
-    symlink(outside.path(), home.path().join("logs")).unwrap();
-    assert!(LogFile::general(home.path()).is_err());
-    prune(home.path(), SystemTime::now());
-    assert!(outside.path().read_dir().unwrap().next().is_none());
 }
 
 /// #25: daemon stderr (including panic diagnostics) shares the capped role log.
@@ -459,4 +316,42 @@ fn daemon_stderr_and_panics_are_captured() {
     assert!(text.contains("daemon stderr diagnostic"));
     assert!(text.contains("controlled daemon panic"));
     assert!(!String::from_utf8_lossy(&output.stderr).contains("controlled daemon panic"));
+}
+
+/// #25: ending the capture gives the process back the standard error it
+/// had, and what was written while it lasted is in the log, copied before
+/// the capture's end returns. Nothing is reported about the end itself.
+#[test]
+fn ending_the_capture_restores_stderr_after_copying_into_the_log() {
+    const CHILD: &str = "CLIMON2_LOG_RESTORE_CHILD";
+    if let Some(home) = std::env::var_os(CHILD) {
+        let home = std::path::Path::new(&home);
+        let log = LogFile::session(home, &id(), Role::Daemon, None, None).unwrap();
+        let capture = log.capture_stderr().unwrap();
+        eprintln!("written while captured");
+        drop(capture);
+        eprintln!("written after the capture");
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(fixture::fixture_args(
+            "ending_the_capture_restores_stderr_after_copying_into_the_log",
+        ))
+        .env(CHILD, home.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let log = home
+        .path()
+        .join("logs")
+        .join(id().as_str())
+        .join("daemon.log");
+    let text = fs::read_to_string(log).unwrap();
+    assert!(text.contains("written while captured"), "{text}");
+    assert!(!text.contains("written after the capture"), "{text}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("written after the capture"), "{stderr}");
+    assert!(!stderr.contains("written while captured"), "{stderr}");
+    assert!(!stderr.contains("climon2: error"), "{stderr}");
 }

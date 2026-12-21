@@ -285,7 +285,7 @@ below, and the rejected forms are under Considered options.
   non-administrator account is denied every one (SEC-07's Windows form).
 - The retry's one-second bound, for a read and for a replace, is proven on
   every platform on a clock the tests move
-  (`crates/climon2-platform/src/key_storage/retry.rs`): a read refused for
+  (`crates/climon2-platform/src/key_storage.retry.rs`): a read refused for
   less than a second succeeds, and one refused for longer fails with its
   own error.
 - After every Relay and Pair scenario on Windows, the blanket permission

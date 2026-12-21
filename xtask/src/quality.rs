@@ -172,6 +172,8 @@ pub(crate) const WINDOWS_SUITE: &[&[&str]] = &[
         "--test",
         "owner_windows",
         "--test",
+        "seam_logging",
+        "--test",
         "seam_clock",
         "--test",
         "seam_randomness",
@@ -3654,14 +3656,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(target_os = "macos"),
             ),
             (
-                "crates/climon2-platform/src/connection/linux.rs",
-                cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/connection/macos.rs",
-                cfg!(target_os = "macos"),
-            ),
-            (
                 "crates/climon2-platform/src/link_socket/macos.rs",
                 cfg!(target_os = "macos"),
             ),
@@ -3676,10 +3670,6 @@ No selected line holds a mutation site; nothing to mutate.
             (
                 "crates/climon2-client/src/library/linux.rs",
                 cfg!(target_os = "linux"),
-            ),
-            (
-                "crates/climon2-platform/src/key_storage/windows.rs",
-                cfg!(windows),
             ),
             (
                 "crates/climon2-platform/src/link_socket/windows.rs",
@@ -3712,10 +3702,6 @@ No selected line holds a mutation site; nothing to mutate.
                 cfg!(windows),
             ),
             (
-                "crates/climon2-platform/src/logging/windows.rs",
-                cfg!(windows),
-            ),
-            (
                 "crates/climon2-platform/src/daemon/windows.rs",
                 cfg!(windows),
             ),
@@ -3731,10 +3717,6 @@ No selected line holds a mutation site; nothing to mutate.
             ),
             (
                 "crates/climon2-platform/src/notifier/windows.rs",
-                cfg!(windows),
-            ),
-            (
-                "crates/climon2-platform/src/connection/windows.rs",
                 cfg!(windows),
             ),
             (
