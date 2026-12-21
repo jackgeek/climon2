@@ -8,7 +8,9 @@
 
 #[cfg(unix)]
 use climon2_test_term::InputTerminal;
-use climon2_test_term::{Isolation, Modes, Terminal, give_up, process_command};
+use climon2_test_term::{
+    Isolation, Modes, Terminal, give_up, hook_clock::StillClock, process_command,
+};
 #[cfg(unix)]
 use nix::{
     sys::signal::{Signal, kill},
@@ -857,11 +859,27 @@ fn lim_08_invalid_relay_limits_are_a_start_failure() {
     }
 }
 
-/// Whether the relay closed `stream` within `wait`, sending nothing.
-fn closed_within(stream: &mut TcpStream, wait: Duration) -> bool {
+/// Whether the relay closed `stream`, sending nothing, once it closed it:
+/// the read waits as give-up code does.
+fn closed(stream: &TcpStream) -> bool {
     use std::io::Read;
-    stream.set_read_timeout(Some(wait)).unwrap();
-    matches!(stream.read(&mut [0; 1]), Ok(0))
+    let mut reading = stream.try_clone().unwrap();
+    let (read, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = read.send(matches!(reading.read(&mut [0; 1]), Ok(0)));
+    });
+    give_up::received(
+        &format!("the relay to close {}", stream.local_addr().unwrap()),
+        &got,
+    )
+}
+
+/// Whether `stream` is open with nothing to read, as it stands now.
+fn open(stream: &TcpStream) -> bool {
+    stream.set_nonblocking(true).unwrap();
+    let peeked = stream.peek(&mut [0; 1]);
+    stream.set_nonblocking(false).unwrap();
+    peeked.is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
 }
 
 /// SEC-05 at the Relay layer (T5, LM8): the packaged relay holds eight
@@ -869,40 +887,41 @@ fn closed_within(stream: &mut TcpStream, wait: Duration) -> bool {
 /// with nothing sent. A held connection that never sends its opening
 /// request is closed at the request's 10-second deadline, with nothing
 /// sent, and then a new connection is held again. The relay keeps running
-/// throughout.
+/// throughout. Its clock stands still (#1701): no connection is closed for
+/// its deadline until the test moves the clock past it.
 #[test]
 fn sec_05_the_relay_holds_eight_unauthenticated_connections_and_no_more() {
     let home = Isolation::new();
-    let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
+    let clock = StillClock::stopped(home.home().join("relay-clock"));
+    let mut relay = home.command(RELAY);
+    relay.args(["--listen", "127.0.0.1:0"]);
+    relay.env("CLIMON2_RELAY_CLOCK", clock.file());
+    let mut terminal = home.terminal(relay, ROWS, COLS);
     let address = listening(&mut terminal);
     let dial = || TcpStream::connect(address).unwrap();
-    let mut held: Vec<_> = (0..8).map(|_| dial()).collect();
-    std::thread::sleep(Duration::from_millis(300));
-    let opened = std::time::Instant::now();
-    let mut ninth = dial();
-    assert!(
-        closed_within(&mut ninth, Duration::from_secs(2)),
-        "the ninth was held"
-    );
-    assert!(opened.elapsed() < Duration::from_secs(2));
-    for stream in &mut held {
-        assert!(
-            !closed_within(stream, Duration::from_millis(20)),
-            "one of eight closed"
-        );
+    // Accepted in the order they were dialled: the ninth comes after the
+    // eight, and no clock has closed one of them.
+    let held: Vec<_> = (0..8).map(|_| dial()).collect();
+    let ninth = dial();
+    assert!(closed(&ninth), "the ninth was held");
+    for stream in &held {
+        assert!(open(stream), "one of eight closed");
     }
-    for stream in &mut held {
-        assert!(
-            closed_within(stream, Duration::from_secs(12)),
-            "held past 10 s"
-        );
+    // The request's deadline is 10 seconds after each connection's first
+    // step: on time at 10000 ms, late just after. Each of the eight has
+    // taken its first step, at 0 ms, once the log says it kept it there.
+    let kept = "test hook: connection kept at 0 ms on a clock standing still";
+    give_up::wait_for("each of the eight to be kept at 0 ms", || {
+        let log = fs::read_to_string(relay_log(&home)).ok()?;
+        (log.matches(kept).count() == 8).then_some(())
+    });
+    clock.set(10_001);
+    for stream in &held {
+        assert!(closed(stream), "held past 10 s");
     }
-    let mut next = dial();
-    assert!(
-        !closed_within(&mut next, Duration::from_millis(300)),
-        "the next was refused"
-    );
-    drop(next);
+    // Each closed only once its place was free: a stand-in hub monitor
+    // dialling now is answered, as a refused connection never is.
+    dial_incompatible(address, climon2_link::Purpose::Link);
     terminal.send("s").unwrap();
     assert_stopped(&mut terminal, 0);
 }

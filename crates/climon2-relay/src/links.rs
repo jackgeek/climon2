@@ -295,6 +295,10 @@ pub(crate) struct Links {
     /// authentication.
     #[cfg(test)]
     unauthenticated: Arc<Mutex<Unauthenticated>>,
+    /// The places the tests read of connections that have not
+    /// authenticated.
+    #[cfg(test)]
+    door: Door,
 }
 
 /// The listeners, and the connections whose threads had not ended when
@@ -321,6 +325,7 @@ impl Links {
         let authority = Consent(Arc::new(Mutex::new(Authority::starting(remembered.held()))));
         let unauthenticated = Arc::new(Mutex::new(Unauthenticated::new(moved())));
         let clock = LinkClock::default();
+        let door = Door::default();
         let limit = stop::limit(&embedding.limits);
         let relay = Arc::new(Relay {
             identity,
@@ -332,7 +337,7 @@ impl Links {
             sessions,
             embedding,
             unauthenticated: Arc::clone(&unauthenticated),
-            door: Door::default(),
+            door: door.clone(),
             clock: clock.clone(),
         });
         let stopping = Arc::new(AtomicBool::new(false));
@@ -352,6 +357,8 @@ impl Links {
             clock,
             #[cfg(test)]
             unauthenticated,
+            #[cfg(test)]
+            door,
         }
     }
 
@@ -495,7 +502,7 @@ fn accepted(accepted: io::Result<LinkStream>, relay: &Arc<Relay>) -> Option<Conn
         Err(error) => {
             if let Some(rest) = rest(&error) {
                 tracing::warn!(%error, "relay cannot accept a connection");
-                thread::sleep(rest);
+                relay.clock.rest(rest);
             }
             None
         }
@@ -606,8 +613,8 @@ fn connection(
     streams.close();
     while !streams.idle() {
         running.still(streams.running());
-        streams.serve(&mut Over, Instant::now());
-        thread::sleep(TICK);
+        streams.serve(&mut Over, instant());
+        relay.clock.rest(TICK);
     }
 }
 
@@ -739,7 +746,7 @@ fn stream_sessions(
     };
     streams.hear(records, advertised, outbox);
     streams.broken(broken);
-    streams.serve(outbox, Instant::now())
+    streams.serve(outbox, instant())
 }
 
 /// What one connection has made known so far: to the store, that its hub
@@ -986,6 +993,11 @@ fn advertise(
         advertiser: Advertiser::holding(sessions.own.clone(), crate::advertise::most()),
     });
     advertising.tell(end)
+}
+
+/// Now, as the streams pace what they send: the clock seam's reading.
+fn instant() -> Instant {
+    clock::epoch() + clock::monotonic()
 }
 
 /// The time now on the clock the relay's long timers run on (R8, R12):
@@ -2431,45 +2443,63 @@ mod tests {
         assert_eq!(session(&advertised[3]), id(3).bytes());
     }
 
-    /// Whether the relay closed `stream` within `wait`, sending nothing.
-    fn closed_within(stream: &mut std::net::TcpStream, wait: Duration) -> bool {
+    /// Whether the relay closed `stream`, sending nothing, once it closed
+    /// it: the read waits as give-up code does.
+    fn shut(stream: &std::net::TcpStream) -> bool {
         use std::io::Read;
-        stream.set_read_timeout(Some(wait)).unwrap();
-        matches!(stream.read(&mut [0; 1]), Ok(0))
+        let mut reading = stream.try_clone().unwrap();
+        let (read, got) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = read.send(matches!(reading.read(&mut [0; 1]), Ok(0)));
+        });
+        climon2_test_term::give_up::received("the relay to close a connection", &got)
+    }
+
+    /// Whether `stream` is open with nothing to read, as it stands now.
+    fn open(stream: &std::net::TcpStream) -> bool {
+        stream.set_nonblocking(true).unwrap();
+        let peeked = stream.peek(&mut [0; 1]);
+        stream.set_nonblocking(false).unwrap();
+        peeked.is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock)
+    }
+
+    impl Running {
+        /// Once `taken` places of connections that have not authenticated
+        /// are taken.
+        fn places_taken(&self, taken: usize) {
+            let what = format!("{taken} unauthenticated places to be taken");
+            wait_for(&what, || (self.links.door.taken() == taken).then_some(()));
+        }
     }
 
     /// SEC-05 (T5, LM8): while a hub monitor is linked, eight connections
     /// that have not authenticated are held, a ninth is closed at once
     /// with nothing sent, and the established link is never cut; once one
-    /// of the eight goes, a new connection is held again.
+    /// of the eight goes, a new connection is held again. The clock stands
+    /// still, so no connection's deadline passes (#1701).
     #[test]
     fn sec_05_a_ninth_unauthenticated_connection_is_closed_at_once() {
         let relay = running();
+        relay.links.clock.stand_still();
         let (own, _) = relay.pair(relay.mint(), "laptop");
         let dial = || std::net::TcpStream::connect(relay.address).unwrap();
         let mut flooded = false;
         let link = relay.link_until(own, "laptop", || {
             if !std::mem::replace(&mut flooded, true) {
                 let mut held: Vec<_> = (0..8).map(|_| dial()).collect();
-                thread::sleep(Duration::from_millis(200));
-                let mut ninth = dial();
-                assert!(
-                    closed_within(&mut ninth, Duration::from_secs(2)),
-                    "ninth held"
-                );
+                relay.places_taken(8);
+                let ninth = dial();
+                assert!(shut(&ninth), "ninth held");
                 // LOG-04 (R8): the refusal at the cap is counted.
                 assert_eq!(relay.unauthenticated(1), 1, "the ninth is counted");
-                for stream in &mut held {
-                    let held_open = !closed_within(stream, Duration::from_millis(20));
-                    assert!(held_open, "one of the eight was closed");
+                for stream in &held {
+                    assert!(open(stream), "one of the eight was closed");
                 }
                 held.pop();
-                thread::sleep(Duration::from_millis(200));
-                let mut next = dial();
-                assert!(
-                    !closed_within(&mut next, Duration::from_millis(300)),
-                    "next refused"
-                );
+                relay.places_taken(7);
+                let next = dial();
+                relay.places_taken(8);
+                assert!(open(&next), "next refused");
             }
             true
         });
@@ -2484,6 +2514,7 @@ mod tests {
     #[test]
     fn a_hub_monitor_that_reads_nothing_never_stops_the_relays_timers() {
         let relay = running();
+        relay.links.clock.stand_still();
         let (own, _) = relay.pair(relay.mint(), "laptop");
         let hello = Hello::new("9.9.9", "laptop", LARGEST_RECORD).unwrap();
         let identity = relay.identity.public();
@@ -2494,7 +2525,6 @@ mod tests {
             Ok([Next::Wait, Next::Stop][usize::from(matches!(hub.link(), Link::Established(_)))])
         };
         drive(&mut hub, &mut wire, &mut System, linked).unwrap();
-        let silent = std::time::Instant::now();
         wait_for("the link's discovery to start", || {
             (relay.fed.started() != before).then_some(())
         });
@@ -2504,12 +2534,9 @@ mod tests {
         }
         relay.fed.feed(Heard::Passed { complete: false });
         let lost = || matches!(relay.links.shown().state, crate::authority::State::Lost(_));
-        // Not before the 15 seconds: so far only real time has passed.
-        assert!(
-            !lost() || silent.elapsed() >= Duration::from_secs(14),
-            "{:?}",
-            silent.elapsed()
-        );
+        // Not before the 15 seconds: the clock has stood still since the
+        // relay began.
+        assert!(!lost(), "lost on a clock that stands still");
         relay.links.clock.move_on(Duration::from_secs(15));
         wait_for("the relay to hear the silence", || lost().then_some(()));
         drop(wire);
@@ -2647,9 +2674,11 @@ mod tests {
 
     /// LOG-04 (R8): a connection that proves nothing is counted as
     /// unauthenticated; a pairing and a remembered hub monitor's link, or
-    /// its refusal, are not.
+    /// its refusal, are not. A link is counted, if at all, as its
+    /// connection leaves its counters, so the test waits for those.
     #[test]
     fn log_04_connections_that_fail_before_authentication_are_counted() {
+        crate::tests::everywhere();
         let relay = running();
         let (own, _) = relay.pair(relay.mint(), "laptop");
         let link = relay.link(key(), "stranger");
@@ -2657,12 +2686,15 @@ mod tests {
         assert_eq!(relay.unauthenticated(1), 1, "an unknown key");
         drop(relay.dial());
         assert_eq!(relay.unauthenticated(2), 2, "a bare connection");
-        let holding = relay.hold(own.clone(), "laptop");
+        let holding = relay.hold(own.clone(), "counted-log-04");
         assert!(holding.linked());
         assert_eq!(relay.link(key(), "busy"), closed(RelayClose::NotPaired));
         assert_eq!(relay.unauthenticated(3), 3);
         holding.let_go();
-        thread::sleep(Duration::from_millis(200));
+        let counters = "relay link counters hub=\"counted-log-04\"";
+        wait_for("the link's counters", || {
+            crate::tests::everywhere().contains(counters).then_some(())
+        });
         assert_eq!(
             relay.unauthenticated(3),
             3,
@@ -3017,7 +3049,7 @@ mod tests {
         let (own, _) = relay.pair(relay.mint(), "laptop");
         let (opened, stream_opened) = mpsc::channel();
         let hub = held_open(&relay, own, 0x23, opened, relay.dial());
-        stream_opened.recv_timeout(WAIT).unwrap();
+        climon2_test_term::give_up::received("the stream to open", &stream_opened);
         let fake = crate::streams::tests::the_fake(0x23);
         assert!(!fake.calls().contains(&"destroy".to_owned()));
 
@@ -3046,6 +3078,7 @@ mod tests {
     #[test]
     fn a_restart_ends_a_connection_with_no_link() {
         let relay = running();
+        relay.links.clock.stand_still();
         let pin = relay.mint();
         let introduction = Introduction::new([9; 32], "laptop").unwrap();
         let mut hub = HubEnd::pair(Revisions::published(), pin, introduction);
@@ -3057,10 +3090,21 @@ mod tests {
         assert_ne!(arrived(&mut wire, &mut buffer).unwrap(), 0, "accepted");
 
         let authority = Arc::clone(&relay.links.authority.0);
-        let restarting = std::time::Instant::now();
+        // The clock stands still, so the pairing run's 30-second deadline
+        // never passes: the restart ends it. Should the restart wait for
+        // that deadline instead, give-up code moves the clock past it, and
+        // the test fails.
+        let gave_up = Arc::new(AtomicBool::new(false));
+        let _watch = climon2_test_term::give_up::watch({
+            let (clock, gave_up) = (relay.links.clock.clone(), Arc::clone(&gave_up));
+            move || {
+                gave_up.store(true, Ordering::Relaxed);
+                clock.move_on(Duration::from_secs(3_600));
+            }
+        });
         drop(relay.links.restart().unwrap());
         assert!(
-            restarting.elapsed() < Duration::from_secs(10),
+            !gave_up.load(Ordering::Relaxed),
             "the pairing run ended at once, not at its 30-second deadline"
         );
         // The connection's thread waits a moment for this end, which reads
