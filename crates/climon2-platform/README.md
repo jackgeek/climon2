@@ -268,6 +268,18 @@ link code uses none of them: its callers do, and pass time and randomness in.
 
 ## Processes and startup
 
+- The `process` seam is `src/process.rs`, which declares every item once,
+  over `process.linux.rs` (procfs), `process.macos.rs` (libproc),
+  `process.unix.rs` (what the two share) and `process.windows.rs`. Its
+  neutral items are `linux_identity`, `is_same_daemon`, `is_same_process`,
+  `start_time`, `descriptor_limit`, `out_of_descriptors`, `exit` and
+  `exit_immediately`. `process::unix` is the one exception module (ADR
+  0003): Unix code with no counterpart on Windows, which only Unix platform
+  files, the test terminal and tests reach. It goes private, bar
+  `before_fork` and `Terminal`, when the session daemon's PTY mechanism and
+  the CLI's `stop_daemon` move into this crate.
+- `process::linux_identity(pid)` is a process's boot ID and start ticks on
+  Linux, and `None` on macOS and Windows, which have no such identity.
 - `process::start_time(pid) -> io::Result<Option<u64>>` uses `proc_pidinfo` on
   macOS and procfs boot time/start ticks on Linux; timestamps are Unix-epoch
   microseconds. Permission/inspection errors are **not** death.
@@ -311,10 +323,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
 - `private::open_plain_file` opens a file to read only when it is a plain
   file: never through a symlink (`O_NOFOLLOW`) or reparse point, and not a
   directory or FIFO.
-- `process::{wait,try_wait}` own reaping by PID and return core `ExitStatus`
+- `process::unix::{wait,try_wait}` own reaping by PID and return core `ExitStatus`
   without portable-pty's lossy signal mapping. Do not also wait through
   portable-pty or `std::process::Child`.
-- `process::signal_group(group, Signal)` supports Hangup, Interrupt, Terminate,
+- `process::unix::signal_group(group, Signal)` supports Hangup, Interrupt, Terminate,
   Kill, rejects 0, 1 (launchd) and out-of-range IDs, so `kill(0)`/`kill(-1)`
   are unreachable, and tolerates a nonexistent group. A unit test checks the
   refusal without sending a signal: under a mutant it would reach `kill(-1)`.
@@ -330,9 +342,9 @@ link code uses none of them: its callers do, and pass time and randomness in.
   Windows, a child of the daemon must be attached to this process's console.
   A check that fails is logged and counts as outside. On Linux, so does a
   process in another PID namespace, which cannot see the daemon.
-- `process::Terminal::from_path(path)` identifies a terminal (a PTY slave) by
+- `process::unix::Terminal::from_path(path)` identifies a terminal (a PTY slave) by
   its character device number; anything else is refused.
-- `process::TerminalSession::new(leader, terminal)` is the session a command
+- `process::unix::TerminalSession::new(leader, terminal)` is the session a command
   leads on its PTY. Candidates for a session kill come **only** from kernel
   lists: `proc_listpids` on macOS, or procfs filtered by terminal and recorded
   job group on Linux; every candidate must also satisfy
@@ -350,19 +362,19 @@ link code uses none of them: its callers do, and pass time and randomness in.
   none remain; it works after the leader was reaped. Processes that started
   their own session (setsid/daemonize) left the terminal and are never
   candidates. Callers reap only their own children.
-- `process::hangup(&mut session, close_master)` observes job groups, closes
+- `process::unix::hangup(&mut session, close_master)` observes job groups, closes
   every PTY-master handle through the caller's closure, waits the real five
   seconds, reaps an exited leader, kills the session, then returns exact status.
-- `process::validate_cwd(&Path)` must run immediately before portable-pty spawn,
+- `process::unix::validate_cwd(&Path)` must run immediately before portable-pty spawn,
   which otherwise silently falls back to HOME. As with ordinary `chdir`, a
   concurrent directory removal can still race validation.
-- `process::before_fork()` must run on the forking thread immediately before
+- `process::unix::before_fork()` must run on the forking thread immediately before
   every fork (pre_exec spawns, portable-pty spawn). macOS runs libnotify's fork
   handler in the child, which traps (SIGILL) or hangs if another thread was
   initialising libnotify at the fork; this call waits that initialisation out.
   Linux needs no libnotify preparation. `daemon::spawn` calls it itself.
-- `process::descriptor_limit() -> u64` is the soft `RLIMIT_NOFILE`, read
-  afresh; one that cannot be read is 0. `process::out_of_descriptors(&io::Error)`
+- `process::descriptor_limit() -> u64` is, on Unix, the soft `RLIMIT_NOFILE`,
+  read afresh; one that cannot be read is 0. `process::out_of_descriptors(&io::Error)`
   is true for EMFILE and ENFILE. `process::exit_immediately(code) -> !` ends
   the process with `_exit`, running no exit handlers and flushing nothing
   (#312).
@@ -629,7 +641,7 @@ I/O and transport"; docs/for-humans/windows/lifecycle.md, "Identity and liveness
 - `src/origin.windows.rs`: `origin::current`, the machine's `MachineGuid`
   from `HKLM\SOFTWARE\Microsoft\Cryptography` in the 64-bit view (#133),
   which the home owner record holds.
-- `src/process/windows.rs`: `start_time`, `is_same_process` and
+- `src/process.windows.rs`: `start_time`, `is_same_process` and
   `is_same_daemon`. A daemon is its PID plus its `GetProcessTimes` creation
   time in epoch microseconds. Only "no such process"
   (`ERROR_INVALID_PARAMETER`) or a process that has exited while its object
@@ -727,7 +739,7 @@ For the client library and `c2 kill` (#318; library embedding, "Windows"):
 - `src/connection.windows.rs`: sends with no setup.
 - `src/native_path.windows.rs`: `CM1_NATIVE_WINDOWS` paths, at most 32767
   code units, with unpaired surrogates kept.
-- `src/process/windows.rs` adds `out_of_descriptors` (`WSAEMFILE` or
+- `src/process.windows.rs` adds `out_of_descriptors` (`WSAEMFILE` or
   `ERROR_TOO_MANY_OPEN_FILES`).
 
 `tests/pty_windows.rs` proves the PTY seam against the pinned ConPTY that
@@ -1020,9 +1032,18 @@ limits: `the_program_runs_in_the_process_that_handed_off`,
 `issue1256_a_raised_limit_is_put_back_for_the_program` and
 `a_limit_that_cannot_be_put_back_stops_the_hand_off`.
 
-`tests/process.rs`: `issue26_identity_uses_start_time_and_refuses_zero_or_pid_reuse`,
+`tests/seam_process.rs`, the contract suite every platform runs:
+`issue26_a_running_process_is_the_same_only_at_its_own_start_time`,
+`issue26_a_daemon_is_the_same_only_with_the_identity_its_record_holds`,
+`issue26_a_process_that_ended_is_no_longer_the_same` (which also holds the
+status `exit` leaves with) and
+`issue312_there_is_a_descriptor_limit_and_another_error_is_not_running_out`.
+
+`tests/process_unix.rs` (Linux and macOS):
+`issue26_identity_uses_start_time_and_refuses_zero_or_pid_reuse`,
 `issue19_waitpid_preserves_exit_and_real_signal_status`,
-`issue19_hangup_escalates_group_after_real_five_seconds`,
+`issue19_hangup_escalates_group_after_real_five_seconds` (the five seconds
+are a lower bound only, which no load can fail),
 `issue19_signal_group_signals_the_group_and_tolerates_a_nonexistent_one`,
 `issue19_kill_session_kills_every_job_but_not_new_sessions`,
 `issue19_kill_session_spares_the_calling_process`,
@@ -1031,10 +1052,19 @@ limits: `the_program_runs_in_the_process_that_handed_off`,
 `issue19_terminal_must_be_a_character_device`,
 `issue15_bad_cwd_is_rejected_before_pty_can_fall_back`,
 `issue312_the_descriptor_limit_is_the_soft_limit`,
-`issue312_only_emfile_and_enfile_are_out_of_descriptors`,
-`issue312_an_immediate_exit_ends_with_its_code_and_flushes_nothing`,
-`linux_origin_is_the_machine_id_and_the_pid_namespace` (Linux) and
-`macos_origin_is_the_hardware_uuid` (macOS, checked against `ioreg`).
+`issue312_only_emfile_and_enfile_are_out_of_descriptors` and
+`issue312_an_immediate_exit_ends_with_its_code_and_flushes_nothing`.
+Inline in `src/process.unix.rs`, so that macOS runs them too (#681):
+`a_processs_controlling_device_is_that_of_the_terminal_its_session_took` and
+`a_processs_stable_start_holds_while_it_runs_and_is_none_once_it_is_gone`.
+`tests/process_linux.rs`:
+`linux_daemon_identity_does_not_depend_on_the_wall_clock_epoch`,
+`linux_identity_handles_arbitrary_name_bytes_and_uses_epoch_microseconds`,
+`issue645_kill_session_reaches_an_orphaned_job_that_is_not_the_leaders_descendant`
+and `linux_origin_is_the_machine_id_and_the_pid_namespace`.
+`tests/process_macos.rs`: `macos_origin_is_the_hardware_uuid`, checked
+against `ioreg`. The fixture these suites start, and its helpers, are
+`tests/support/owned_process.rs`.
 The inline tests of `src/origin.linux.rs` (#133):
 `issue133_only_a_stable_machine_id_is_part_of_the_origin`, through injected
 sources, and `the_pid_namespace_is_this_processs_own`, against the link
@@ -1061,17 +1091,18 @@ sources, and `the_pid_namespace_is_this_processs_own`, against the link
 `issue133_the_first_check_writes_an_owner_only_record`: mode 0600 on Unix,
 the private descriptor on Windows.
 
-`tests/hangup.rs`: `issue19_closing_real_controlling_pty_delivers_hangup`, in
+`tests/process_hangup_unix.rs`:
+`issue19_closing_real_controlling_pty_delivers_hangup`, in
 its own test binary because a child another test forks would inherit the PTY
 master it closes and hold the terminal open past the hang-up's 5 s grace
 (#248).
 
-On Linux x86_64,
+On Linux x86_64, in `tests/process_linux.rs`,
 `procfs_reaping::process_reaped_between_procfs_open_and_read_is_absent` traces
 an owned helper to reap its target between the real procfs open and read.
 It exercises the public identity API without replacing procfs or mocking I/O.
 `issue178_a_kernel_boot_id_that_is_not_a_canonical_guid_is_an_error`, inline in
-`src/process/linux.rs`, gives the parser other boot ID texts, which no kernel
+`src/process.linux.rs`, gives the parser other boot ID texts, which no kernel
 writes.
 
 `tests/daemon.rs`: `issue19_an_inherited_readiness_pipe_closes_on_exec`,

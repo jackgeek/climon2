@@ -326,10 +326,10 @@ fn utc(time: SystemTime) -> String {
 /// killed and reaped instead, so a wedged daemon fails its test rather than
 /// hanging it (and with it, every mutation run).
 fn exited(pid: u32) -> Option<climon2_core::exit::ExitStatus> {
-    let status = give_up::poll_for(|| process::try_wait(pid).unwrap());
+    let status = give_up::poll_for(|| process::unix::try_wait(pid).unwrap());
     if status.is_none() {
         unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-        let _ = process::wait(pid);
+        let _ = process::unix::wait(pid);
     }
     status
 }

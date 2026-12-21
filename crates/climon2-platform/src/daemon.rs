@@ -244,7 +244,7 @@ mod unix {
         command.stdin(Stdio::null()).stdout(Stdio::null());
         detach_on_exec(&mut command, descriptor);
         let deadline = Instant::now() + startup_timeout(&command);
-        crate::process::before_fork();
+        crate::process::unix::before_fork();
         let child = command.spawn()?;
         drop(writer);
         Ok(PendingDaemon {

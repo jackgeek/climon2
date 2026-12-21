@@ -173,7 +173,7 @@ crates/climon2-platform/src/daemon/windows.rs shipped-real-clock 2
 crates/climon2-platform/src/home_lock.windows.rs shipped-real-clock 1
 crates/climon2-platform/src/key_storage.retry.rs real-time 2
 crates/climon2-platform/src/key_storage.retry.rs shipped-real-clock 1
-crates/climon2-platform/src/process.rs shipped-real-clock 2
+crates/climon2-platform/src/process.unix.rs shipped-real-clock 2
 crates/climon2-platform/src/terminal.windows.rs shipped-real-clock 1
 crates/climon2-platform/src/waiting/windows.rs real-time 18
 crates/climon2-platform/src/waiting/windows.rs shipped-real-clock 3
@@ -185,8 +185,9 @@ crates/climon2-platform/tests/handoff_windows.rs real-time-helper 1
 crates/climon2-platform/tests/home_lock_windows.rs real-time 2
 crates/climon2-platform/tests/home_lock_windows.rs real-time-helper 2
 crates/climon2-platform/tests/notifier_windows.rs real-time 3
-crates/climon2-platform/tests/process.rs real-time 10
-crates/climon2-platform/tests/process.rs real-time-helper 8
+crates/climon2-platform/tests/process_linux.rs real-time 1
+crates/climon2-platform/tests/process_linux.rs real-time-helper 2
+crates/climon2-platform/tests/process_unix.rs real-time 2
 crates/climon2-platform/tests/process_windows.rs real-time 3
 crates/climon2-platform/tests/pty_windows.rs real-time 16
 crates/climon2-platform/tests/pty_windows.rs real-time-helper 16
