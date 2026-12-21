@@ -236,8 +236,8 @@ mod tests {
             "{error}"
         );
         let relay = relay(&this_process(0)).unwrap();
-        // Handles are multiples of four: none has this number.
-        assert!(copied(&relay, 3).is_err());
+        // A process holds at most 2^24 handles: none has this number.
+        assert!(copied(&relay, 0x7FFF_FFFC).is_err());
     }
 
     /// A value whose start time is not its process's names no running
