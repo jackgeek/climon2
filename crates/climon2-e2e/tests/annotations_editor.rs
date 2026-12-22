@@ -225,6 +225,9 @@ fn ann_01_each_field_is_saved_and_shown() {
         got(&package, "editee").is_empty(),
         "nothing typed reached the session"
     );
+    // The session samples its size, so each one is waited for before the
+    // next change could hide it.
+    sized(&package, "editee", ROWS - 5, COLS - 4);
     let mut other = monitor(&package, ROWS);
     started(&other, "api • editee");
     shows(&other, "the green frame", |_| {
@@ -234,17 +237,19 @@ fn ann_01_each_field_is_saved_and_shown() {
     shows(&other, "the note stored", |screen| {
         editing(screen, "api • editee") && noted(screen, 0, "first") && noted(screen, 1, "second")
     });
+    // The second monitor took control of the session as it started, so its
+    // editor resizes the session too.
+    sized(&package, "editee", ROWS - 5 - 6, COLS - 4);
     other.send(ESCAPE).unwrap();
     shows(&other, "the second editor closed", |screen| {
         labelled(screen, "api • editee")
     });
-    // The second monitor does not control the session, so its editor never
-    // resized it: only the first's opening and closing did.
-    let size = |rows: u16| format!("{rows} {}", COLS - 4);
     sized(&package, "editee", ROWS - 5, COLS - 4);
+    let rows = [6, 0, 6, 0].map(|editor| format!("{} {}", ROWS - 5 - editor, COLS - 4));
     assert_eq!(
         sizes(&package, "editee")[before..],
-        [size(ROWS - 5 - 6), size(ROWS - 5)]
+        rows,
+        "once as each editor opens and once as it closes"
     );
     exited(other);
     exited(terminal);
