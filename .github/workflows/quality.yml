@@ -202,8 +202,8 @@ jobs:
       # the gate and summarized in its log and summary, so the next step in its
       # load is chosen from data (#1563). So is how the mutation workers spent
       # their time, whether the gate passes or fails (#1878). Each worker copies
-      # the warm build for every file it mutates, so its size, and that of the
-      # test folders left in it, is logged first.
+      # the warm build for every file it mutates, so its size is logged first, and
+      # that of the test folders left in it, which copies took before #1886.
       - name: Qualify changed host source
         env:
           CLIMON2_MUTATION_TIMINGS: ${{ runner.temp }}/mutation-timings.tsv

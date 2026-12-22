@@ -130,8 +130,8 @@ fn a_run_is_summarized_as_kills_each_workers_time_and_the_slowest_stages() {
     assert!(!text.contains("WARNING"), "{text}");
 }
 
-/// A worker whose copy of the warm build fails runs no test, and the mutator still counts
-/// its mutant as killed, so the summary counts it apart.
+/// A worker whose copy of the warm build fails runs no test, so the summary counts its
+/// mutant apart from the kills.
 #[test]
 fn a_mutant_whose_copy_failed_is_no_kill() {
     let text = [

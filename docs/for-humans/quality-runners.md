@@ -1171,7 +1171,8 @@ the unchanged code reached it, so a kill there would prove nothing about the
 tests. So the gate stays at 8 workers.
 
 At 16 workers, 27 of the 491 mutants were also reported killed with no build
-or test noted for them, so not all of those 28 minutes was spent testing.
+or test noted for them (see [What counts as a kill](#what-counts-as-a-kill)),
+so not all of those 28 minutes was spent testing.
 
 ### Where a gate's time goes
 
@@ -1195,14 +1196,36 @@ The noted times are kept with the run, in the artifact
 in `target/mutation-tests`. When it moves to another file, the mutator deletes
 the worker's folder, that copy included, and the worker copies the build
 again. In the runs by hand, changing files took 4% of the workers' time at 8
-workers and 39% at 16. The build also holds folders that killed tests left in
-`target/mutation-tests/tmp`. The gate keeps `target` from one run to the next
-and nothing removes them, so every copy may grow with each gate. The step logs
-the size of both folders before it starts. Whether this is what slowed the
-80-minute gate is not yet known.
+workers and 39% at 16. In those runs, and in the 80-minute gate, a copy also
+took the folders that killed tests had left in `target/mutation-tests/tmp`,
+which nothing removes. Copies now leave `tmp` out
+([#1886](https://github.com/jackgeek/climon2/issues/1886)). The step logs the
+size of the build and of its `tmp` before it starts. Whether this is what
+slowed the 80-minute gate is not known.
 
-**A failed copy.** If a copy fails, the mutant's run ends with no test run,
-and the mutator counts that as a kill. The summary warns of each one.
+### What counts as a kill
+
+The mutator counts a mutant as killed whenever its test command fails, even if
+no test ran. In the run by hand at 16 workers, 27 of the 491 mutants were
+reported killed that way. The likely cause was the copy of the build: tests
+running in the gate's own build make and remove folders in its `tmp`, and `cp`
+fails when a file vanishes while it copies.
+
+So on every platform the gate now asks for proof of each kill. Each mutant's
+run writes a file in `target/mutation-record` that says how it ended, and
+`cargo xtask` compares those files with the mutator's results. A kill needs a
+build or test of that mutant that failed, or a test still running at the
+mutator's time limit. If anything else ended a run, such as a failed copy, the
+gate fails and gives the reason:
+
+```text
+1 mutation runs failed outside a build or test of the mutant, so the mutator's results are no proof and are left out:
+  crates/climon2-relay/src/wire.rs:43: subprocess.CalledProcessError: Command '['cp', ...]' returned non-zero exit status 1.
+12 later mutants were not run
+```
+
+The mutants after the first such failure are not run. The mutator's results
+are not shown, and its saved ones are deleted, so no later run reuses them.
 
 ## The Mac's test threads
 

@@ -17,7 +17,7 @@ lines of a `worker-N` with a mutated source count as a worker's. A copy with the
 - the mutants killed in each 5 minutes from the first stage's start. A mutant that the
   mutator's own timeout ended has no failed stage, so it is not counted.
 - the mutants whose copy of the warm build failed, if any. Their runs end there, with no
-  test run, and the mutator counts them as killed; this does not.
+  test run, and no kill is counted for them; the gate fails.
 - what the workers' time went on, all together and each: building, testing and copying
   the warm build; changing files, which is the time with no stage noted between two
   mutants of different files, when the mutator deletes the worker's folder, build
@@ -157,7 +157,7 @@ def copies(stages):
     if failed:
         yield (
             f"WARNING: {failed} copies failed. Each ended a mutant's run with no test run,"
-            " which the mutator counts as a kill."
+            " which fails the gate."
         )
 
 

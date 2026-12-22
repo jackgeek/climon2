@@ -643,24 +643,187 @@ fn each_stage_notes_its_build_and_tests_in_the_timings_file() {
     assert!(noted.iter().all(|fields| fields[4].parse::<f64>().is_ok()));
 }
 
-/// A copy of the warm build that fails ends the run before any stage, which the mutator
-/// counts as a kill, so the timings file notes its status (#1878).
+impl Fixture {
+    /// Runs a mutant whose second line differs from the original's, and returns the run and
+    /// the lines it recorded for the gate.
+    fn recorded(self) -> (Run, Vec<String>) {
+        self.recorded_keeping(|| {})
+    }
+
+    /// [`Fixture::recorded`], calling `look` before the fixture's folder goes.
+    fn recorded_keeping(self, look: impl FnOnce()) -> (Run, Vec<String>) {
+        let record = self.root().join("record");
+        fs::create_dir_all(&record).unwrap();
+        let fixture = self.with("CLIMON2_MUTATION_RECORD", record.to_str().unwrap());
+        fixture.add_crate(fixture.root(), "example");
+        let workspace = fixture.workspace(OVERLAY);
+        let source = "crates/example/src/lib.rs";
+        fs::write(fixture.root().join(source), "one\ntwo\n").unwrap();
+        fs::write(workspace.join(source), "one\nmutant\n").unwrap();
+        let run = fixture.finish(fixture.command(&[], &workspace));
+        let files: Vec<_> = fs::read_dir(&record)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "run"))
+            .collect();
+        assert_eq!(files.len(), 1, "{}", run.output);
+        let lines = fs::read_to_string(&files[0]).unwrap();
+        assert!(record.join("failed").exists() || !lines.contains("\nfailed "));
+        look();
+        (run, lines.lines().map(str::to_owned).collect())
+    }
+
+    /// Puts a program in the place of `cp`: `link`, a program there is.
+    fn with_cp(self, link: &Path) -> Self {
+        let tools = self.root().join("tools");
+        fs::create_dir(&tools).unwrap();
+        std::os::unix::fs::symlink(link, tools.join("cp")).unwrap();
+        let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+        self.with("PATH", &path)
+    }
+}
+
+/// #1886: the mutator takes any failure of the runner as a kill, so each mutant's run
+/// records how it ended, and only a stage's build or tests can kill it.
+#[test]
+fn a_mutants_run_records_the_stage_that_killed_it_or_that_none_did() {
+    let timed = [("--lib", MINUTES), ("--test terminal", MINUTES)];
+    for (failure, end) in [
+        ("none", "passed"),
+        ("build-unit", "killed build --lib exit 1"),
+        ("integration", "killed test --test terminal exit 1"),
+    ] {
+        let fixture = Fixture::new()
+            .with("MUTATION_RUNNER_FAILURE", failure)
+            .timeouts(&timed);
+        let (run, lines) = fixture.recorded();
+        assert_eq!(run.status.success(), failure == "none", "{}", run.output);
+        assert_eq!(lines[0], "crates/example/src/lib.rs:2");
+        assert_eq!(lines.last().unwrap(), end, "{lines:?}");
+    }
+}
+
+/// #1886: a failure before, between or in a stage that is no failed build or test is
+/// recorded with its reason, never as a kill.
+#[test]
+fn a_run_that_fails_outside_its_stages_records_the_reason() {
+    // Before the stages: the copy of the warm build.
+    let (run, lines) = Fixture::new().with_cp(false_program()).recorded();
+    assert!(!run.status.success(), "{}", run.output);
+    assert!(run.stages().is_empty(), "{}", run.output);
+    let end = lines.last().unwrap();
+    assert!(end.starts_with("failed ") && end.contains("'cp'"), "{end}");
+    // Between them: a stage's result cannot be noted.
+    let (run, lines) = Fixture::new()
+        .with("CLIMON2_MUTATION_TIMINGS", "/no/such/folder/timings")
+        .with("MUTATION_RUNNER_FAILURE", "unit")
+        .timeouts(&[("--lib", MINUTES)])
+        .recorded();
+    assert!(!run.status.success(), "{}", run.output);
+    let end = lines.last().unwrap();
+    assert!(end.starts_with("failed FileNotFoundError"), "{end}");
+    // In one: its Cargo cannot start.
+    let (run, lines) = Fixture::new()
+        .with("CLIMON2_MUTATION_CARGO", "/no/such/cargo")
+        .recorded();
+    assert!(!run.status.success(), "{}", run.output);
+    let end = lines.last().unwrap();
+    assert!(
+        end.starts_with("failed FileNotFoundError") && end.contains("/no/such/cargo"),
+        "{end}"
+    );
+}
+
+/// #1886: once a run has failed outside its stages the gate has failed, so later ones end
+/// at once, and record that they ran nothing.
+#[test]
+fn a_run_after_a_failed_one_runs_nothing() {
+    let fixture = Fixture::new();
+    fs::create_dir(fixture.root().join("record")).unwrap();
+    fs::write(fixture.root().join("record/failed"), "").unwrap();
+    let (run, lines) = fixture.recorded();
+    assert!(!run.status.success(), "{}", run.output);
+    assert!(run.stages().is_empty(), "{}", run.output);
+    assert!(lines.last().unwrap().starts_with("skipped "), "{lines:?}");
+}
+
+/// A stand-in for `cp` that has every file of the warm build's `tmp` vanish, and another
+/// appear, while the real one copies. The real one's report of each copy fills a pipe that
+/// is read only once they are gone, so a copy that takes `tmp` has read its names by then
+/// and always finds files missing, however fast or slow the machine.
+const VANISHING: &str = r#"#!/usr/bin/env python3
+import os, shutil, subprocess, sys
+from pathlib import Path
+
+here = str(Path(sys.argv[0]).parent)
+path = [folder for folder in os.environ["PATH"].split(":") if folder != here]
+real = shutil.which("cp", path=":".join(path))
+copy = subprocess.Popen([real, "-v", *sys.argv[1:]], stdout=subprocess.PIPE)
+copy.stdout.read(1)
+scratch = Path(os.environ["VANISHING"])
+for file in list(scratch.iterdir()):
+    file.unlink()
+(scratch / "appeared").write_text("new")
+copy.stdout.read()
+sys.exit(copy.wait())
+"#;
+
+/// #1886: the twins of other mutants' test programs make and remove folders in the warm
+/// build's `tmp` while a worker copies it. `cp` fails on a file that vanishes under it, so
+/// the copy leaves `tmp` out; a worker's own is there, and empty.
+#[test]
+fn files_that_come_and_go_in_the_warm_builds_tmp_do_not_reach_the_copy() {
+    let fixture = Fixture::new();
+    let scratch = fixture.root().join("target/mutation-tests/tmp");
+    fs::create_dir(&scratch).unwrap();
+    for number in 0..400 {
+        // Long names, so that the report of them is more than a pipe holds.
+        fs::write(scratch.join(format!("{number:0200}")), "x").unwrap();
+    }
+    let stand_in = fixture.root().join("vanishing");
+    let staged = fixture.root().join("vanishing.staged");
+    fs::write(&staged, VANISHING).unwrap();
+    // As the stand-in Cargo, never opened for writing here (ETXTBSY).
+    let copied = Command::new("cp")
+        .args([&staged, &stand_in])
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
+    let root = fixture.root().to_owned();
+    let fixture = fixture
+        .with("VANISHING", scratch.to_str().unwrap())
+        .with_cp(&stand_in);
+    let (run, lines) = fixture.recorded_keeping(|| {
+        let copy = root.join(OVERLAY).join("target/mutation-tests");
+        assert_eq!(
+            fs::read_to_string(copy.join("cache-proof")).unwrap(),
+            "unchanged baseline"
+        );
+        assert_eq!(fs::read_dir(copy.join("tmp")).unwrap().count(), 0);
+        // They did come and go while the copy ran.
+        assert_eq!(fs::read_dir(&scratch).unwrap().count(), 1);
+    });
+    assert!(run.status.success(), "{}", run.output);
+    assert_eq!(lines.last().unwrap(), "passed");
+}
+
+/// A program that does nothing but fail.
+fn false_program() -> &'static Path {
+    ["/bin/false", "/usr/bin/false"]
+        .into_iter()
+        .map(Path::new)
+        .find(|path| path.exists())
+        .unwrap()
+}
+
+/// A copy of the warm build that fails ends the run before any stage, so the timings file
+/// notes its status (#1878).
 #[test]
 fn a_failed_copy_of_the_warm_build_is_noted_and_runs_no_stage() {
-    let fixture = Fixture::new();
-    let tools = fixture.root().join("tools");
-    fs::create_dir(&tools).unwrap();
-    // A program that only fails, in the place of `cp`.
-    let fails = ["/bin/false", "/usr/bin/false"]
-        .into_iter()
-        .find(|path| Path::new(path).exists())
-        .unwrap();
-    std::os::unix::fs::symlink(fails, tools.join("cp")).unwrap();
-    let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+    let fixture = Fixture::new().with_cp(false_program());
     let timings = fixture.root().join("timings.tsv");
-    let fixture = fixture
-        .with("PATH", &path)
-        .with("CLIMON2_MUTATION_TIMINGS", timings.to_str().unwrap());
+    let fixture = fixture.with("CLIMON2_MUTATION_TIMINGS", timings.to_str().unwrap());
     let run = fixture.finish(fixture.command(&[], &fixture.workspace(OVERLAY)));
     assert!(!run.status.success(), "{}", run.output);
     assert!(run.stages().is_empty(), "{}", run.output);
