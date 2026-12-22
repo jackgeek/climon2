@@ -212,6 +212,12 @@ impl Visitor {
         Self { address }
     }
 
+    /// The listener it visits.
+    #[must_use]
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
     /// Sends `request` on a connection of its own and returns the checked
     /// answer.
     ///
@@ -278,6 +284,37 @@ pub fn fault(method: &str, answer: &web::Answer) -> Option<String> {
         content_fault(method, answer),
     ];
     checks.into_iter().flatten().next()
+}
+
+/// The headers of the upgrade itself, which the answer that opens the
+/// socket carries and no other answer does.
+const UPGRADE: [&str; 3] = ["Upgrade", "Connection", "Sec-WebSocket-Accept"];
+
+/// The first thing wrong with `answer`, the 101 that opens the socket:
+/// none when it carries every fixed header but `Connection: close`, the
+/// permissions policy, the three headers of the upgrade, and nothing
+/// else. It has no body, so it states no content.
+#[must_use]
+pub fn upgrade_fault(answer: &web::Answer) -> Option<String> {
+    let fixed = FIXED.iter().filter(|(name, _)| *name != "Connection");
+    let fixed: Vec<_> = fixed.collect();
+    let wrong = fixed.iter().find_map(|(name, value)| {
+        let got = answer.header(name);
+        (got != Some(*value))
+            .then(|| format!("{name} is {got:?}, and must be there once as {value:?}"))
+    });
+    let policy = answer.header("Permissions-Policy").map_or_else(
+        || Some("no one Permissions-Policy".to_owned()),
+        permissions_fault,
+    );
+    let other = answer.headers.iter().find_map(|(name, _)| {
+        let listed = fixed.iter().any(|(fixed, _)| fixed == name)
+            || UPGRADE.contains(&name.as_str())
+            || name == "Permissions-Policy";
+        (!listed).then(|| format!("it carries {name}, which a 101 does not"))
+    });
+    let body = (!answer.body.is_empty()).then(|| "it has a body".to_owned());
+    [wrong, policy, other, body].into_iter().flatten().next()
 }
 
 fn status_fault(answer: &web::Answer) -> Option<String> {

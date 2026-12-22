@@ -27,15 +27,19 @@
 //!    version learns that it is out of date.
 //!
 //! A `POST` that passed all of these is answered once its body has
-//! arrived ([`crate::posts`]). The socket and the passkey requests are on
-//! the list and are not built yet: one that passes every check gets the
-//! 404 until its ticket builds it
-//! ([#1333](https://github.com/jackgeek/climon2/issues/1333),
-//! [#1362](https://github.com/jackgeek/climon2/issues/1362)).
+//! arrived ([`crate::site`]). A request for the socket that passed the
+//! first four must be a WebSocket upgrade, or it gets the 400. An upgrade
+//! is always accepted: a page of another build learns that it is out of
+//! date from the socket's close code, which a page can read, where it
+//! could not read a status ([`crate::visitors`]). The passkey requests
+//! are on the list and are not built yet: one that passes every check
+//! gets the 404 until its ticket builds it
+//! ([#1362](https://github.com/jackgeek/climon2/issues/1362)).
 mod host;
 use crate::{
     answers::{self, Answer, Refusal},
     page::{Accepts, File},
+    socket,
 };
 use host::{Host, forwarded_hosts};
 
@@ -74,6 +78,19 @@ pub(crate) struct Posting {
     pub(crate) length: usize,
 }
 
+/// A request for the socket that passed every check: a WebSocket upgrade
+/// from the web monitor's own page.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Opening {
+    /// The address the request came to, as the browser names it: what a
+    /// browser that signs in on this socket must have been paired at.
+    pub(crate) address: String,
+    /// The `Sec-WebSocket-Accept` that answers the request.
+    pub(crate) accept: String,
+    /// Whether the page that asks states this web monitor's build.
+    pub(crate) current: bool,
+}
+
 /// What a request whose first line and headers are whole comes to.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Asked {
@@ -81,11 +98,15 @@ pub(crate) enum Asked {
     Answer(Answer),
     /// A `POST` that waits for its body.
     Post(Posting),
+    /// The socket, which opens once the upgrade is answered.
+    Socket(Opening),
 }
 
 /// A request whose first line and headers are whole.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Request<'a> {
+    /// The minor version of HTTP/1 it speaks.
+    pub(crate) minor: u8,
     pub(crate) method: &'a str,
     /// The request's target as it was sent.
     pub(crate) target: &'a str,
@@ -105,6 +126,7 @@ pub(crate) fn asked(
         Ok(Served::File(file)) => file.answer(request.accepts(), whole),
         Ok(Served::Redirect) => answers::redirect(port, whole),
         Ok(Served::Post(posting)) => return Asked::Post(posting),
+        Ok(Served::Socket(opening)) => return Asked::Socket(opening),
         Err(refusal) => refusal.answer(whole),
     })
 }
@@ -117,6 +139,8 @@ enum Served {
     Redirect,
     /// What its body asks for.
     Post(Posting),
+    /// The socket.
+    Socket(Opening),
 }
 
 /// An entry of the closed list.
@@ -202,9 +226,9 @@ impl<'a> Request<'a> {
         match route {
             Route::File(file) => Ok(Served::File(file)),
             Route::Post(Some(post)) => self.posting(post, host, length, build),
-            // The socket and the passkey requests: on the list and not
-            // built yet.
-            _ => Err(&Refusal::PATH),
+            Route::Socket => self.opening(host, build),
+            // The passkey requests: on the list and not built yet.
+            Route::Post(None) => Err(&Refusal::PATH),
         }
     }
 
@@ -229,15 +253,36 @@ impl<'a> Request<'a> {
         length: usize,
         build: &str,
     ) -> Result<Served, &'static Refusal> {
-        let stated = self.target.split_once('?').map(|(_, query)| query);
-        let own = stated.and_then(|query| query.strip_prefix("build=")) == Some(build);
-        if !own {
+        if !self.states(build) {
             return Err(&Refusal::BUILD);
         }
         Ok(Served::Post(Posting {
             post,
             address: format!("http://{}", host.named),
             length,
+        }))
+    }
+
+    /// Whether the request's query is `build=` and `build`, and nothing
+    /// else.
+    fn states(&self, build: &str) -> bool {
+        let stated = self.target.split_once('?').map(|(_, query)| query);
+        stated.and_then(|query| query.strip_prefix("build=")) == Some(build)
+    }
+
+    /// The socket that a request to `host` opens, when it is a WebSocket
+    /// upgrade: it has each of the headers of one exactly once, and
+    /// `tungstenite` accepts them.
+    fn opening(&self, host: Host<'_>, build: &str) -> Result<Served, &'static Refusal> {
+        let mut values = [&b""[..]; 4];
+        for (value, name) in values.iter_mut().zip(socket::UPGRADE_HEADERS) {
+            *value = self.one(name).ok_or(&Refusal::OBJECT)?;
+        }
+        let accept = socket::accept(self.minor, values).ok_or(&Refusal::OBJECT)?;
+        Ok(Served::Socket(Opening {
+            address: format!("http://{}", host.named),
+            accept,
+            current: self.states(build),
         }))
     }
 

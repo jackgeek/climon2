@@ -108,6 +108,25 @@ pub(crate) fn object(json: &'static str) -> Answer {
     }
 }
 
+/// The answer that makes a connection the socket: the upgrade a browser
+/// asked for, with `accept` proving that this web monitor read its
+/// request. It has no body, so it states no content type, and the
+/// connection stays open. The fixed headers follow, as on every answer.
+pub(crate) fn switching(accept: &str) -> Answer {
+    let mut head = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+         Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n"
+    );
+    for (name, value) in &FIXED {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    Answer {
+        head: head.into_bytes(),
+        body: b"",
+    }
+}
+
 /// One of the fixed refusals (web view protocol, HTTP paths, Refusals).
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Refusal {
@@ -150,7 +169,9 @@ impl Refusal {
         status: "409 Conflict",
         line: "This page is from another version of climon2. Reload it.\n",
     };
-    /// The body is not the object that its path expects.
+    /// The request is not what its path expects: a `POST` whose body is
+    /// not the object, or a request for the socket that is no WebSocket
+    /// upgrade.
     pub(crate) const OBJECT: Self = Self {
         status: "400 Bad Request",
         line: "Bad request\n",
@@ -219,6 +240,31 @@ pub(crate) mod tests {
         ]
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .to_vec()
+    }
+
+    /// The answer that opens the socket is the 101 with the three headers
+    /// of the upgrade, then every fixed header but `Connection: close`:
+    /// the connection stays. It has no body and states no content.
+    #[test]
+    fn the_upgrade_is_answered_with_the_101_and_the_fixed_headers() {
+        let accept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+        let (status, headers, body) = parts(&switching(accept));
+        assert_eq!(status, "HTTP/1.1 101 Switching Protocols");
+        let mut expected: Vec<(String, String)> = [
+            ("Upgrade", "websocket"),
+            ("Connection", "Upgrade"),
+            ("Sec-WebSocket-Accept", accept),
+        ]
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .to_vec();
+        let mut fixed = fixed();
+        assert_eq!(
+            fixed.pop(),
+            Some(("Connection".to_owned(), "close".to_owned()))
+        );
+        expected.extend(fixed);
+        assert_eq!(headers, expected);
+        assert_eq!(body, b"");
     }
 
     /// The headers of a refusal whose line is `length` bytes, with `own`

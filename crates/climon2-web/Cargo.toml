@@ -24,8 +24,9 @@ climon2-platform = { path = "../climon2-platform" }
 base64 = "0.22.1"
 # Reads a request's first line and headers (ADR 0024).
 httparse = "1.10"
-# Checks that a browser's public key is a point of the curve P-256, with
-# exactly the features ADR 0024 records.
+# Checks that a browser's public key is a point of the curve P-256, and the
+# signature a browser signs in with, with exactly the features ADR 0024
+# records.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "getrandom"] }
 # SHA-256: the check number and the browser ID (ADR 0024), at the version
 # the link code pins.
@@ -35,6 +36,9 @@ sha2 = { version = "=0.11.3", default-features = false }
 serde_json.workspace = true
 # Writes the records of the web monitor's log.
 tracing = "0.1.44"
+# WebSocket after the upgrade: the frames of the socket a browser signs in
+# on, with exactly the feature ADR 0024 records.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 # The build script checks the pinned Bun's SHA-256 before it runs it
 # (ADR 0021). Build dependencies are held to ADR 0024's list too.

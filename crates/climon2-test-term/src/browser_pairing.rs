@@ -86,6 +86,24 @@ impl Browser {
         &self.build
     }
 
+    /// `localhost` at the web monitor's port, as the browser names it.
+    #[must_use]
+    pub fn local(&self) -> &str {
+        &self.local
+    }
+
+    /// The listener of the web monitor it is at.
+    #[must_use]
+    pub fn address(&self) -> SocketAddr {
+        self.visitor.address()
+    }
+
+    /// Its key, the private half included: it never leaves a real
+    /// browser, and here it signs the stand-in's answers.
+    pub(crate) fn signing_key(&self) -> &SigningKey {
+        &self.key
+    }
+
     /// Its public key: the 65 bytes of the uncompressed point.
     #[must_use]
     pub fn public_key(&self) -> Vec<u8> {

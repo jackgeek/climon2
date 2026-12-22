@@ -4,8 +4,10 @@
 [#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far
 ([#1332](https://github.com/jackgeek/climon2/issues/1332)): pairing with a
 code that `c2 web pair` starts at `localhost`, up to `paired`, with the check
-number and the browser ID. Signing in and everything about passkeys are not
-implemented.**
+number and the browser ID. With
+[#1333](https://github.com/jackgeek/climon2/issues/1333): signing in on the
+socket, with [challenge](challenge.md) and [sign_in](sign-in-message.md).
+Nothing about passkeys is implemented.**
 How a browser proves its credential on every connection, and the two ways it
 gets one. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
@@ -40,7 +42,12 @@ made for one address or one connection is therefore worth nothing at another.
 The page sends `sign_in` with `key` and `signature`. The web monitor closes
 with code 4003, "not paired", when it does not know the key, the pairing was
 made at another address, or the signature does not check. It does not say
-which.
+which: the close is the same for each, and for a first message that is no
+`sign_in` at all.
+
+The connection has 10 seconds to sign in, from the moment the web monitor
+accepted it. A connection that has not signed in by then is ended without a
+close code.
 
 A signature proves that the browser holds the key. It does not prove to the
 browser that it reached the web monitor.

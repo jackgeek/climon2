@@ -3,11 +3,14 @@
 //! what is derived from them. The web monitor never holds anything else of
 //! a browser's credential.
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier as _};
 use sha2::{Digest as _, Sha256};
 use std::fmt;
 
 /// The bytes of a public key.
 const BYTES: usize = 65;
+/// The bytes of a signature: `r`, then `s`.
+pub(crate) const SIGNATURE_BYTES: usize = 64;
 /// The first byte of an uncompressed point.
 const UNCOMPRESSED: u8 = 4;
 
@@ -24,6 +27,16 @@ impl PublicKey {
         let bytes = <[u8; BYTES]>::try_from(bytes).ok()?;
         let point = bytes[0] == UNCOMPRESSED && p256::PublicKey::from_sec1_bytes(&bytes).is_ok();
         point.then_some(Self(bytes))
+    }
+
+    /// A key that stands in where none could be read, so that the same
+    /// work is done for an answer with no key as for one with a key: the
+    /// curve's base point. Whoever is judged with it is refused.
+    pub(crate) fn nobody() -> Self {
+        let point = p256::AffinePoint::GENERATOR;
+        let key = VerifyingKey::from_affine(point).expect("the base point is a key");
+        let bytes = key.to_sec1_point(false);
+        Self(bytes.as_bytes().try_into().expect("an uncompressed point"))
     }
 
     /// The key as base64url text, which [`Self::read`] reads back.
@@ -47,6 +60,21 @@ impl PublicKey {
         let hash = self.hash("climon2 web check number");
         let first = <[u8; 8]>::try_from(&hash[..8]).expect("8 bytes of 32");
         CheckNumber((u64::from_be_bytes(first) % 1_000_000) as u32)
+    }
+
+    /// The key's 65 bytes.
+    pub(crate) fn bytes(&self) -> &[u8; BYTES] {
+        &self.0
+    }
+
+    /// Whether `signature`, 64 bytes of `r` then `s`, is this key's ECDSA
+    /// signature over SHA-256 of `message`. A signature whose `r` or `s`
+    /// is no number of the curve is nobody's. All of it is `p256`'s work
+    /// (ADR 0024): nothing here reads a signature.
+    pub(crate) fn signed(&self, message: &[u8], signature: &[u8; SIGNATURE_BYTES]) -> bool {
+        let key = VerifyingKey::from_sec1_bytes(&self.0).expect("a point, checked when read");
+        let signature = Signature::from_slice(signature);
+        signature.is_ok_and(|signature| key.verify(message, &signature).is_ok())
     }
 
     /// The browser ID: the first 8 hexadecimal digits of a hash of the
@@ -178,6 +206,62 @@ pub(crate) mod tests {
             format!("{:?}", key(BASE_POINT)),
             format!("PublicKey({ID_OF_BASE})")
         );
+    }
+
+    /// The public key of RFC 6979's worked example for P-256 (appendix
+    /// A.2.5).
+    pub(crate) const RFC_6979: &str = "04\
+        60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6\
+        7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299";
+    /// Its signature with SHA-256 over the message `sample`: `r`, then `s`.
+    pub(crate) const RFC_6979_SAMPLE: &str = "\
+        efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716\
+        f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8";
+    /// Its signature with SHA-256 over the message `test`.
+    const RFC_6979_TEST: &str = "\
+        f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d38367\
+        019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083";
+    /// The number of points of the curve: no `r` or `s` reaches it.
+    const ORDER: &str = "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551";
+
+    pub(crate) fn signature(hex: &str) -> [u8; SIGNATURE_BYTES] {
+        bytes(hex).try_into().expect("64 bytes")
+    }
+
+    /// A published known answer: the two signatures of RFC 6979's worked
+    /// example check under its key, each over its own message alone. The
+    /// `s` of the first is in the upper half of its range, as a browser's
+    /// may be.
+    #[test]
+    fn a_published_signature_checks_under_its_key_and_message_alone() {
+        let key = key(RFC_6979);
+        let (sample, test) = (signature(RFC_6979_SAMPLE), signature(RFC_6979_TEST));
+        assert!(key.signed(b"sample", &sample));
+        assert!(key.signed(b"test", &test));
+        assert!(!key.signed(b"test", &sample), "another message");
+        assert!(!key.signed(b"sample", &test));
+        assert!(!key.signed(b"sample ", &sample));
+        assert!(!super::tests::key(BASE_POINT).signed(b"sample", &sample));
+        assert_eq!(key.bytes().to_vec(), bytes(RFC_6979));
+    }
+
+    /// A signature with any bit changed checks nothing, and neither does
+    /// one whose `r` or `s` is zero or reaches the curve's order.
+    #[test]
+    fn a_damaged_signature_checks_nothing() {
+        let key = key(RFC_6979);
+        let good = signature(RFC_6979_SAMPLE);
+        for bit in (0..SIGNATURE_BYTES * 8).step_by(37) {
+            let mut damaged = good;
+            damaged[bit / 8] ^= 1 << (bit % 8);
+            assert!(!key.signed(b"sample", &damaged), "bit {bit}");
+        }
+        let (r, s) = (&RFC_6979_SAMPLE[..64], &RFC_6979_SAMPLE[64..]);
+        let zero = "0".repeat(64);
+        for (r, s) in [(zero.as_str(), s), (r, &zero), (ORDER, s), (r, ORDER)] {
+            let unreal = signature(&format!("{r}{s}"));
+            assert!(!key.signed(b"sample", &unreal), "{r} {s}");
+        }
     }
 
     pub(crate) const CHECK_OF_BASE: &str = "249807";

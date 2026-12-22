@@ -10,9 +10,12 @@ redirect from the two numeric addresses; the refusals 431, 421, 404, 403 and
 413; and the headers that every answer carries. With
 [#1332](https://github.com/jackgeek/climon2/issues/1332):
 [`POST /pair`](post-pair.md) and [`POST /pair/status`](post-pair-status.md),
-and the refusals 409 and 400 on those two. A request for `/socket` or for a
-passkey path that passes the checks of its address, origin and body gets the
-404 until that path is built. Only `localhost` is served: listed public addresses come
+and the refusals 409 and 400 on those two. With
+[#1333](https://github.com/jackgeek/climon2/issues/1333): `GET /socket`, the
+upgrade to a WebSocket, and the 10 seconds a connection has to
+[sign in](sign-in.md) on it. A request for a passkey path that passes the
+checks of its address, origin and body gets the 404 until that path is
+built. Only `localhost` is served: listed public addresses come
 with [#1351](https://github.com/jackgeek/climon2/issues/1351). Nothing more
 of this page is implemented.**
 Every HTTP request a [web monitor](../../../../GLOSSARY.md#web-monitor)
@@ -63,7 +66,7 @@ repeats nothing from the request.
 | 403 | `Origin` is missing or does not match `Host`, on `/socket` or a `POST`. |
 | 413 | A `POST` body is larger than 16 KiB, or any other request has a body. |
 | 409 | The query is not exactly `build=` and this web monitor's build, on a `POST`. On `/socket` this is close code 4000 instead. |
-| 400 | A `POST` body is not the object its path expects. |
+| 400 | A `POST` body is not the object its path expects, or a request for `/socket` is not a WebSocket upgrade. |
 
 The web monitor compares what a request sent byte for byte. It folds no name
 to one case, and decodes, shortens or completes nothing.
@@ -110,6 +113,23 @@ each once:
 Each answer also states an exact `Content-Type`, its `Content-Length` and a
 `Cache-Control`, which is `no-store` for every refusal and for the redirect.
 The web monitor answers one request on a connection and then ends its side.
+The one exception is the upgrade on `/socket`.
+
+## The upgrade
+
+A request for `/socket` that passes the checks above is a WebSocket upgrade
+when it is a `GET` of HTTP/1.1 with exactly one each of `Upgrade: websocket`,
+`Connection: Upgrade`, `Sec-WebSocket-Version: 13` and a `Sec-WebSocket-Key`.
+Anything else gets the 400.
+
+The answer is `101 Switching Protocols` with `Upgrade`, `Connection` and
+`Sec-WebSocket-Accept`, and the headers every answer carries except
+`Connection: close`. The web monitor agrees to no subprotocol and no
+extension. A message on the socket is 65,536 bytes at most.
+
+The build in the query is checked after the upgrade and not before it,
+because a page cannot read an HTTP status. A page of another build gets the
+101 and then close code 4000, with nothing sent between.
 
 No answer carries a header that lets another site read it (no
 `Access-Control-` header), a `Server` header, `Strict-Transport-Security`, a

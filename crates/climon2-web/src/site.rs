@@ -1,5 +1,8 @@
 //! What a web monitor's visitors and commands act on: the pairing under
-//! way and the file of paired browsers. A pairing request arrives here as
+//! way and the file of paired browsers. A browser that answers its
+//! challenge is judged against that file as it is at that moment
+//! ([`crate::signin`]), so a pairing is good from the moment it is saved,
+//! across a restart, and until the file no longer holds it. A pairing request arrives here as
 //! the body of a `POST` that passed every check ([`crate::request`]), and
 //! a command as a message of the command socket ([`crate::control`]).
 //!
@@ -9,14 +12,16 @@
 //! its path expects gets the 400.
 use crate::{
     answers::{self, Answer, Refusal},
-    browsers,
+    browsers::{self, Paired},
     clock::Now,
     code::Code,
     json,
     key::PublicKey,
     pairing::{Browser, Entry, Event, Pairing, Starter, Status},
     request::{Post, Posting},
+    signin::{Challenge, NONCE_BYTES},
     supplied::Supplied,
+    visitors::Desk,
 };
 use serde_json::Value;
 use std::{
@@ -73,7 +78,40 @@ fn said(status: Status) -> &'static str {
     }
 }
 
+/// A site at one turn of the loop: what the visitors of that turn are
+/// attended with.
+pub(crate) struct Attending<'a> {
+    site: &'a mut Site,
+    now: Now,
+}
+
+impl Desk for Attending<'_> {
+    fn post(&mut self, posting: &Posting, body: &[u8]) -> Answer {
+        self.site.post(posting, body, self.now)
+    }
+
+    /// The challenge's nonce is 32 bytes of the web monitor's randomness,
+    /// new each time.
+    fn challenge(&mut self, address: &str) -> io::Result<Challenge> {
+        let mut nonce = [0; NONCE_BYTES];
+        (self.site.random)(&mut nonce)?;
+        Ok(Challenge::new(nonce, address))
+    }
+
+    /// Judged against the file of paired browsers as it is now. While the
+    /// file cannot be read, nobody is signed in.
+    fn admits(&mut self, challenge: &Challenge, answer: &str) -> Option<Paired> {
+        let paired = browsers::read(&self.site.folder).unwrap_or_default();
+        challenge.admits(answer, &paired)
+    }
+}
+
 impl Site {
+    /// The site at `now`, for the visitors of one turn.
+    pub(crate) fn at(&mut self, now: Now) -> Attending<'_> {
+        Attending { site: self, now }
+    }
+
     /// The site of the web monitor whose files are in the `web` folder
     /// `folder` and that listens on `port`, drawing codes from `random`.
     pub(crate) fn new(folder: &Path, port: u16, random: Random) -> Self {
@@ -478,6 +516,100 @@ pub(crate) mod tests {
             fs::read_to_string(folder.path().join("browsers.json")).unwrap(),
             "damaged"
         );
+    }
+
+    /// Random bytes that count up from 1 with each draw.
+    fn counted(bytes: &mut [u8]) -> io::Result<()> {
+        static DRAWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+        let drawn = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        bytes.fill(drawn);
+        Ok(())
+    }
+
+    fn dry(_: &mut [u8]) -> io::Result<()> {
+        Err(io::Error::other("no randomness"))
+    }
+
+    /// A challenge is for the address its connection came to, and its
+    /// nonce is 32 bytes drawn for it alone. Without randomness there is
+    /// no challenge.
+    #[test]
+    fn each_challenge_draws_its_own_32_bytes() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = Site::new(folder.path(), 7280, counted);
+        let mut desk = site.at(AT);
+        let first = desk.challenge(HERE).unwrap();
+        let second = desk.challenge(HERE).unwrap();
+        assert_ne!(first.message(), second.message());
+        let nonce = |challenge: &Challenge| {
+            let message: serde_json::Value = serde_json::from_str(&challenge.message()).unwrap();
+            let nonce = message["nonce"].as_str().unwrap().to_owned();
+            assert_eq!(nonce.len(), 43, "32 bytes in base64url");
+            assert_eq!(nonce.chars().collect::<std::collections::BTreeSet<_>>().len(), 2);
+            nonce
+        };
+        assert_ne!(nonce(&first), nonce(&second));
+        assert_eq!(format!("{first:?}"), format!("{:?}", Challenge::new([9; 32], HERE)));
+        let mut site = Site::new(folder.path(), 7280, dry);
+        assert!(site.at(AT).challenge(HERE).is_err());
+    }
+
+    /// An answer is judged against the file of paired browsers as it is
+    /// at that moment: a browser signs in once it is in the file, a site
+    /// that was made anew reads the same file, and a browser that is no
+    /// longer in it signs in no more. A file that cannot be read as the
+    /// list signs nobody in, and is left as it is.
+    #[test]
+    fn an_answer_is_judged_against_the_file_as_it_is_now() {
+        use crate::signin::tests::{NONCE, answer, paired_at};
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        let challenge = Challenge::new(NONCE, HERE);
+        let good = answer(&NONCE, HERE);
+        assert_eq!(site.at(AT).admits(&challenge, &good), None);
+
+        let paired = paired_at(HERE, "Phone");
+        browsers::add(folder.path(), &paired.browser, AT.wall).unwrap();
+        let admitted = site.at(AT).admits(&challenge, &good);
+        assert_eq!(admitted.map(|paired| paired.browser), Some(paired.browser.clone()));
+        // Another site over the same folder: a web monitor that started
+        // again.
+        let mut again = Site::new(folder.path(), 7280, zeros);
+        assert!(again.at(AT).admits(&challenge, &good).is_some());
+        assert_eq!(again.at(AT).admits(&challenge, &answer(&[8; 32], HERE)), None);
+
+        let file = folder.path().join("browsers.json");
+        fs::write(&file, "damaged").unwrap();
+        assert_eq!(site.at(AT).admits(&challenge, &good), None);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "damaged");
+        fs::remove_file(&file).unwrap();
+        assert_eq!(site.at(AT).admits(&challenge, &good), None);
+    }
+
+    /// A pairing request that comes through the desk of a turn is
+    /// answered as at that turn's time.
+    #[test]
+    fn the_desk_of_a_turn_answers_a_pairing_request_at_its_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut site = site(&folder);
+        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        let body = serde_json::json!({
+            "code": "22222222", "key": key_text(BASE_POINT), "name": "Phone",
+        })
+        .to_string();
+        let posting = Posting {
+            post: Post::Pair,
+            address: HERE.to_owned(),
+            length: body.len(),
+        };
+        let late = Now {
+            monotonic: AT.monotonic + CODE_LASTS,
+            ..AT
+        };
+        let (_, _, refused) = parts(&site.at(late).post(&posting, body.as_bytes()));
+        assert_eq!(refused, b"{\"result\":\"refused\"}");
+        let (_, _, waiting) = parts(&site.at(AT).post(&posting, body.as_bytes()));
+        assert_eq!(waiting, b"{\"result\":\"waiting\",\"started_by\":null}");
     }
 
     /// Cancelling ends the pairing of the place that cancels, and no

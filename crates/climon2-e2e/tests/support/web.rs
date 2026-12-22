@@ -2,8 +2,8 @@
 //! started by `c2 web` in a package's test home, with real programs and no
 //! browser. The harness itself is `climon2_test_term::web`; this adds the
 //! package: every start here goes through the installed launcher.
-use super::Package;
-use climon2_test_term::web::WebMonitor;
+use super::{Package, found};
+use climon2_test_term::{Terminal, browser_pairing::Browser, web::WebMonitor};
 use portable_pty::CommandBuilder;
 use std::{fs, process::Output};
 
@@ -53,4 +53,59 @@ pub fn refusal(refused: &Output) -> String {
     assert_eq!(refused.status.code(), Some(125), "{refused:?}");
     assert!(refused.stdout.is_empty(), "{refused:?}");
     String::from_utf8(refused.stderr.clone()).expect("UTF-8 on stderr")
+}
+
+/// The characters a pairing code is made of.
+const ALPHABET: &str = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+/// `c2 <args>` in a terminal of the package's home.
+///
+/// # Panics
+///
+/// When the terminal cannot be made.
+pub fn terminal(package: &Package, args: &[&str]) -> Terminal {
+    Terminal::spawn(c2(package, args), 30, 120).expect("a terminal")
+}
+
+/// The pairing code `c2 web pair` shows, as it shows it: two groups of
+/// four.
+///
+/// # Panics
+///
+/// When the command shows no code, or one that is not shaped so.
+pub fn shown_code(terminal: &mut Terminal) -> String {
+    let code = found(terminal, |screen| {
+        let (_, rest) = screen.split_once("Pairing code: ")?;
+        let waiting = screen.contains("Waiting for the browser...");
+        waiting.then(|| rest.lines().next().unwrap_or_default().trim().to_owned())
+    });
+    let code = code.expect("the command shows a code");
+    let groups: Vec<&str> = code.split(' ').collect();
+    assert_eq!(groups.len(), 2, "{code:?}");
+    for group in groups {
+        assert_eq!(group.len(), 4, "{code:?}");
+        assert!(group.chars().all(|one| ALPHABET.contains(one)), "{code:?}");
+    }
+    code
+}
+
+/// A browser stand-in with a new key that `c2 web pair` paired with `web`
+/// under `name`, at `localhost` on the web monitor's port: the code is
+/// entered, and the terminal's user chooses Approve and presses Enter.
+///
+/// # Panics
+///
+/// When the pairing does not go as WSIGN-04 has it.
+pub fn pair(package: &Package, web: &WebMonitor, name: &str) -> Browser {
+    let browser = Browser::open(web.addresses()[0]);
+    let mut command = terminal(package, &["web", "pair"]);
+    let code = shown_code(&mut command);
+    assert_eq!(browser.enter(&code, name)["result"], "waiting");
+    command.wait_for_text("[> Cancel <]").expect("the dialog");
+    command.send("\t\r").expect("approve");
+    let paired = format!("Paired \"{name}\" (browser ID {}).", browser.browser_id());
+    command.wait_for_text(&paired).expect("paired");
+    assert_eq!(command.wait_exit().expect("the command ends"), 0);
+    assert_eq!(browser.status(), "paired");
+    browser
 }

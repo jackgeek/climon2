@@ -33,11 +33,14 @@ mod run;
 mod running;
 mod serve;
 mod settings;
+mod signin;
 mod site;
+mod socket;
 mod start;
 mod state;
 mod supplied;
 mod terminal;
+mod views;
 mod visitors;
 
 /// What owner-only means on each platform, as the platform's key storage

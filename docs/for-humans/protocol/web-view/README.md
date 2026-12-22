@@ -6,7 +6,11 @@ requests that load the page and pair a browser, and the messages on the one
 [WebSocket](../TERMS.md#websocket) each web view keeps.
 
 **Status: agreed in
-[#1143](https://github.com/jackgeek/climon2/issues/1143), not implemented.**
+[#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far:
+the HTTP paths and pairing with a code, as their own pages say, and the
+socket up to a browser that has signed in
+([#1333](https://github.com/jackgeek/climon2/issues/1333)). Nothing after
+`sign_in` is implemented.**
 This page names every message, field and close code. A page for each message
 is written with the code that sends it. The behaviour behind the messages is
 decided on the tickets of
@@ -43,6 +47,8 @@ Use the [overview](../README.md), the
 | [sign-in.md](sign-in.md) | How a browser signs in, pairs with a code and pairs with a passkey: the exact bytes signed and derived. |
 | [post-pair.md](post-pair.md) | `POST /pair`: a new browser enters a pairing code. |
 | [post-pair-status.md](post-pair-status.md) | `POST /pair/status`: that browser asks what became of its pairing. |
+| [challenge.md](challenge.md) | `challenge`: the web monitor asks a browser to prove its key. |
+| [sign-in-message.md](sign-in-message.md) | `sign_in`: the browser's answer, and the one refusal. |
 
 ## Lifecycle
 
@@ -144,7 +150,7 @@ own, many to a message.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `challenge` | `nonce` | Ask the browser to prove its credential. See [sign-in](sign-in.md). |
+| [`challenge`](challenge.md) | `nonce` | Ask the browser to prove its credential. See [sign-in](sign-in.md). |
 | `ping` | | Sent every 5 seconds. The web view answers `pong`. |
 | `pong` | | Answers the web view's own `ping`. |
 
@@ -207,7 +213,7 @@ Reports have no answer.
 
 | Type | Fields | Purpose |
 |---|---|---|
-| `sign_in` | `key`, `signature` | Answers `challenge`. See [sign-in](sign-in.md). |
+| [`sign_in`](sign-in-message.md) | `key`, `signature` | Answers `challenge`. See [sign-in](sign-in.md). |
 | `hello` | `opened`, `session`, `notification`, `report` | Start. See [Hello](#hello). |
 | `pong` | | Answers `ping`. |
 | `ping` | | Asks whether a connection that reads as open still works. |

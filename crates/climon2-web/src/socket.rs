@@ -1,0 +1,393 @@
+//! The WebSocket a web view keeps (web view protocol, Framing). Whether a
+//! request is an upgrade, and every frame after it, is `tungstenite`'s
+//! work (ADR 0024): nothing here reads a header's grammar or a frame.
+//!
+//! A socket never waits: it reads what has arrived and writes what the
+//! browser takes, and keeps the rest for the next turn. No message in
+//! either direction is larger than [`MESSAGE_MOST`] bytes; a larger one
+//! ends the connection. The WebSocket's own compression is never agreed.
+use std::{io, net::TcpStream};
+use tungstenite::{
+    Error, Message,
+    handshake::server::create_response,
+    http::{Request, Version},
+    protocol::{CloseFrame, Role, WebSocketConfig, WebSocketContext, frame::coding::CloseCode},
+};
+
+/// The most bytes of one message (resolution #1143, item 4).
+pub(crate) const MESSAGE_MOST: usize = 65_536;
+
+/// The bytes read from a browser at once. One message and this much more
+/// are the most kept for a browser that does not take what is written to
+/// it.
+const BUFFER_BYTES: usize = 4096;
+
+/// The headers that make a request a WebSocket upgrade. A request has
+/// each exactly once.
+pub(crate) const UPGRADE_HEADERS: [&str; 4] = [
+    "Connection",
+    "Upgrade",
+    "Sec-WebSocket-Version",
+    "Sec-WebSocket-Key",
+];
+
+/// Close codes of the web view protocol.
+pub(crate) mod close {
+    /// The page is of another build: it reloads itself.
+    pub(crate) const RELOAD: u16 = 4000;
+    /// The browser is not paired, or did not prove that it is.
+    pub(crate) const NOT_PAIRED: u16 = 4003;
+}
+
+/// The `Sec-WebSocket-Accept` that answers a `GET` of HTTP/1.`minor` whose
+/// [`UPGRADE_HEADERS`] have the values `values`, in that order. None when
+/// it is no WebSocket upgrade.
+pub(crate) fn accept(minor: u8, values: [&[u8]; 4]) -> Option<String> {
+    let version = if minor == 0 {
+        Version::HTTP_10
+    } else {
+        Version::HTTP_11
+    };
+    let mut request = Request::builder().method("GET").version(version);
+    for (name, value) in UPGRADE_HEADERS.into_iter().zip(values) {
+        request = request.header(name, value);
+    }
+    let response = create_response(&request.body(()).ok()?).ok()?;
+    let accept = response.headers().get("Sec-WebSocket-Accept")?;
+    Some(accept.to_str().ok()?.to_owned())
+}
+
+/// What one read of a socket came to.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Heard {
+    /// A message. A binary one is heard as no text at all.
+    Said(String),
+    /// A frame that is no message: there may be more to read at once.
+    Quiet,
+    /// Nothing more for now.
+    Nothing,
+    /// The connection is over: the browser closed it or left, it failed,
+    /// or what it sent is no WebSocket.
+    Over,
+}
+
+/// One WebSocket, after its upgrade was answered.
+pub(crate) struct Socket {
+    context: WebSocketContext,
+    /// Whether something waits to be written that the browser has not
+    /// taken yet.
+    unsent: bool,
+}
+
+/// A socket holds nothing that is worth showing.
+impl std::fmt::Debug for Socket {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "Socket(unsent: {})", self.unsent)
+    }
+}
+
+impl Socket {
+    /// The socket of a connection whose upgrade was answered, when
+    /// `early` came from the browser after its request.
+    pub(crate) fn after(early: Vec<u8>) -> Self {
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MESSAGE_MOST))
+            .max_frame_size(Some(MESSAGE_MOST))
+            .read_buffer_size(BUFFER_BYTES)
+            // Each message is written as soon as the browser takes it.
+            .write_buffer_size(0)
+            .max_write_buffer_size(MESSAGE_MOST + BUFFER_BYTES);
+        let context = WebSocketContext::from_partially_read(early, Role::Server, Some(config));
+        Self {
+            context,
+            unsent: false,
+        }
+    }
+
+    /// Whether something waits to be written.
+    pub(crate) fn unsent(&self) -> bool {
+        self.unsent
+    }
+
+    /// What a write came to: false when the connection is over. A write
+    /// that the browser does not take yet is kept.
+    fn wrote(&mut self, written: Result<(), Error>) -> bool {
+        match written {
+            Ok(()) => self.unsent = false,
+            Err(Error::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => {
+                self.unsent = true;
+            }
+            Err(_) => return false,
+        }
+        true
+    }
+
+    /// Writes what waits to be written, as far as the browser takes it.
+    /// False when the connection is over.
+    pub(crate) fn flush(&mut self, mut stream: &TcpStream) -> bool {
+        let flushed = self.context.flush(&mut stream);
+        self.wrote(flushed)
+    }
+
+    /// Sends the text message `text`. False when the connection is over.
+    pub(crate) fn say(&mut self, mut stream: &TcpStream, text: String) -> bool {
+        let written = self.context.write(&mut stream, Message::text(text));
+        self.wrote(written) && self.flush(stream)
+    }
+
+    /// Closes the socket with `code` and no reason text. False when the
+    /// connection is over before the close could be written.
+    pub(crate) fn close(&mut self, mut stream: &TcpStream, code: u16) -> bool {
+        let frame = CloseFrame {
+            code: CloseCode::from(code),
+            reason: "".into(),
+        };
+        let closed = self.context.close(&mut stream, Some(frame));
+        self.wrote(closed)
+    }
+
+    /// Reads once, without waiting.
+    pub(crate) fn hear(&mut self, mut stream: &TcpStream) -> Heard {
+        match self.context.read(&mut stream) {
+            Ok(Message::Text(text)) => Heard::Said(text.as_str().to_owned()),
+            Ok(Message::Binary(_)) => Heard::Said(String::new()),
+            Ok(Message::Ping(_) | Message::Pong(_) | Message::Frame(_)) => Heard::Quiet,
+            Err(Error::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => Heard::Nothing,
+            Ok(Message::Close(_)) | Err(_) => Heard::Over,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use climon2_test_term::give_up;
+    use socket2::SockRef;
+    use std::{
+        io::{Read, Write},
+        mem,
+        net::TcpListener,
+    };
+    use tungstenite::WebSocket;
+
+    /// The key of RFC 6455's own example of an upgrade, and what the RFC
+    /// says answers it.
+    pub(crate) const KEY: &str = "dGhlIHNhbXBsZSBub25jZQ==";
+    pub(crate) const ACCEPT: &str = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=";
+
+    /// The upgrade request of the page at `host` that states `build`.
+    pub(crate) fn upgrade(host: &str, build: &str) -> String {
+        format!(
+            "GET /socket?build={build} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\
+             Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {KEY}\r\n\
+             Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+    }
+
+    /// A browser's end of a connection and the web monitor's, which never
+    /// waits. Both have small buffers, so that a test can fill them.
+    pub(crate) fn connected() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        give_up::limit_tcp_reads(&browser);
+        SockRef::from(&browser)
+            .set_recv_buffer_size(BUFFER_BYTES)
+            .unwrap();
+        let (monitor, _) = listener.accept().unwrap();
+        SockRef::from(&monitor)
+            .set_send_buffer_size(BUFFER_BYTES)
+            .unwrap();
+        monitor.set_nonblocking(true).unwrap();
+        (browser, monitor)
+    }
+
+    /// The browser's side of the socket on `stream`, as `tungstenite`
+    /// speaks it.
+    pub(crate) fn browser(stream: TcpStream) -> WebSocket<TcpStream> {
+        WebSocket::from_raw_socket(stream, Role::Client, None)
+    }
+
+    /// Something to write frames into.
+    struct Written(Vec<u8>);
+
+    impl Read for Written {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+    }
+
+    impl Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The bytes of `messages` as a browser frames them.
+    pub(crate) fn framed(messages: Vec<Message>) -> Vec<u8> {
+        let mut browser = WebSocket::from_raw_socket(Written(Vec::new()), Role::Client, None);
+        for message in messages {
+            browser.send(message).unwrap();
+        }
+        mem::take(&mut browser.get_mut().0)
+    }
+    /// What the web monitor's side hears once something has arrived.
+    pub(crate) fn heard(socket: &mut Socket, stream: &TcpStream) -> Heard {
+        give_up::wait_for("something to hear", || {
+            Some(socket.hear(stream)).filter(|heard| *heard != Heard::Nothing)
+        })
+    }
+
+    /// Everything the web monitor's side wrote until it ended its side or
+    /// the connection, as bytes.
+    pub(crate) fn rest(mut browser: &TcpStream) -> Vec<u8> {
+        let mut rest = Vec::new();
+        match browser.read_to_end(&mut rest) {
+            Err(error) if error.kind() != io::ErrorKind::ConnectionReset => panic!("{error}"),
+            _ => rest,
+        }
+    }
+
+    /// The frame that closes a socket with `code` and no reason, as a
+    /// server writes it (RFC 6455, section 5.5.1).
+    pub(crate) fn closing(code: u16) -> Vec<u8> {
+        let code = code.to_be_bytes();
+        vec![0x88, 2, code[0], code[1]]
+    }
+
+    fn values(key: &str) -> [&[u8]; 4] {
+        [b"Upgrade", b"websocket", b"13", key.as_bytes()]
+    }
+
+    /// The answer to an upgrade is the one RFC 6455 works out for its
+    /// example key, and what is no upgrade has none.
+    #[test]
+    fn an_upgrade_is_answered_as_the_rfc_works_it_out() {
+        assert_eq!(accept(1, values(KEY)).as_deref(), Some(ACCEPT));
+        assert_eq!(accept(0, values(KEY)), None, "HTTP/1.0");
+        assert_eq!(accept(1, values("c2hvcnQ=")), None, "a short key");
+        assert_eq!(accept(1, values("line\nbreak")), None, "no header value");
+        let mut other = values(KEY);
+        other[1] = b"h2c";
+        assert_eq!(accept(1, other), None);
+        assert_eq!(
+            UPGRADE_HEADERS,
+            ["Connection", "Upgrade", "Sec-WebSocket-Version", "Sec-WebSocket-Key"]
+        );
+    }
+
+    /// A text message is heard as its text, a binary one as no text, and
+    /// a ping as nothing to act on, which is answered when the socket is
+    /// next written. What came with the upgrade request is heard first.
+    #[test]
+    fn messages_are_heard_in_the_order_they_were_sent() {
+        let (stream, monitor) = connected();
+        let early = framed(vec![Message::text("early")]);
+        let mut socket = Socket::after(early);
+        assert_eq!(format!("{socket:?}"), "Socket(unsent: false)");
+        let mut browser = browser(stream);
+        browser.send(Message::text("{\"type\":\"sign_in\"}")).unwrap();
+        browser.send(Message::binary(vec![1, 2, 3])).unwrap();
+        browser.send(Message::Ping(vec![7].into())).unwrap();
+        browser.send(Message::Pong(vec![8].into())).unwrap();
+        browser.send(Message::text("")).unwrap();
+        let said = |text: &str| Heard::Said(text.to_owned());
+        assert_eq!(socket.hear(&monitor), said("early"));
+        assert_eq!(heard(&mut socket, &monitor), said("{\"type\":\"sign_in\"}"));
+        assert_eq!(heard(&mut socket, &monitor), said(""));
+        assert_eq!(heard(&mut socket, &monitor), Heard::Quiet);
+        assert_eq!(heard(&mut socket, &monitor), Heard::Quiet);
+        assert_eq!(heard(&mut socket, &monitor), said(""));
+        assert_eq!(socket.hear(&monitor), Heard::Nothing);
+        assert!(socket.flush(&monitor));
+        assert_eq!(browser.read().unwrap(), Message::Pong(vec![7].into()));
+    }
+
+    /// What the web monitor says arrives as one text message, and its
+    /// close as the code alone, with no reason text.
+    #[test]
+    fn what_is_said_arrives_and_a_close_carries_its_code_alone() {
+        let (stream, monitor) = connected();
+        let mut socket = Socket::after(Vec::new());
+        assert!(socket.say(&monitor, "{\"type\":\"challenge\"}".to_owned()));
+        assert!(!socket.unsent());
+        assert!(socket.close(&monitor, close::NOT_PAIRED));
+        assert!(!socket.unsent());
+        monitor.shutdown(std::net::Shutdown::Write).unwrap();
+        let text = b"{\"type\":\"challenge\"}";
+        let expected = [&[0x81, text.len() as u8][..], text, &closing(4003)].concat();
+        assert_eq!(rest(&stream), expected);
+        assert_eq!((close::RELOAD, close::NOT_PAIRED), (4000, 4003));
+    }
+
+    /// A message of 65,536 bytes is heard, and one byte more ends the
+    /// connection, as does what is no frame of a browser's and a browser
+    /// that closes its socket or leaves.
+    #[test]
+    fn a_message_over_65_536_bytes_ends_the_connection() {
+        let most = "a".repeat(MESSAGE_MOST);
+        let cases: [(Vec<u8>, bool); 5] = [
+            (framed(vec![Message::text(most.clone())]), true),
+            (framed(vec![Message::text(format!("{most}a"))]), false),
+            // A frame without the mask every browser's frame has.
+            (vec![0x81, 2, b'h', b'i'], false),
+            (framed(vec![Message::Close(None)]), false),
+            (Vec::new(), false),
+        ];
+        for (sent, whole) in cases {
+            let (mut stream, monitor) = connected();
+            let mut socket = Socket::after(Vec::new());
+            // The browser sends everything and leaves. A web monitor that
+            // stops reading takes no more, which fails the write.
+            let sending = std::thread::spawn(move || {
+                let _ = stream.write_all(&sent);
+            });
+            let heard = heard(&mut socket, &monitor);
+            assert_eq!(heard == Heard::Said(most.clone()), whole);
+            assert_eq!(heard == Heard::Over, !whole);
+            drop(monitor);
+            sending.join().unwrap();
+        }
+    }
+
+    /// What a browser does not take is kept and written when it takes
+    /// more, in order. A socket whose browser is gone is over.
+    #[test]
+    fn what_a_browser_does_not_take_yet_is_kept() {
+        let (stream, monitor) = connected();
+        let mut socket = Socket::after(Vec::new());
+        let large = "a".repeat(MESSAGE_MOST);
+        assert!(socket.say(&monitor, large.clone()));
+        assert!(socket.unsent(), "the buffers hold less than the message");
+        assert!(socket.close(&monitor, close::NOT_PAIRED));
+        assert!(socket.unsent());
+        let reading = std::thread::spawn(move || {
+            let mut browser = browser(stream);
+            let message = browser.read().unwrap();
+            let closed = browser.read().unwrap();
+            (message, closed)
+        });
+        give_up::wait_for("all of it to be written", || {
+            assert!(socket.flush(&monitor));
+            (!socket.unsent()).then_some(())
+        });
+        let (message, closed) = reading.join().unwrap();
+        assert_eq!(message, Message::text(large));
+        let Message::Close(Some(frame)) = closed else {
+            panic!("{closed:?}");
+        };
+        assert_eq!((u16::from(frame.code), frame.reason.as_str()), (4003, ""));
+
+        let (stream, monitor) = connected();
+        let mut socket = Socket::after(Vec::new());
+        drop(stream);
+        give_up::wait_for("the write to fail", || {
+            (!socket.say(&monitor, "a".repeat(MESSAGE_MOST))).then_some(())
+        });
+        assert!(!socket.close(&monitor, close::RELOAD) || !socket.flush(&monitor));
+    }
+}

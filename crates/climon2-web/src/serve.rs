@@ -8,6 +8,7 @@ use crate::{
     page,
     records::Records,
     site::Site,
+    views::Views,
     visitors::{MOST, Visitors},
 };
 use climon2_platform::{
@@ -40,6 +41,8 @@ struct Hall<'a> {
     listeners: &'a [TcpListener],
     control: &'a mut Control,
     visitors: Visitors,
+    /// The connections that signed in.
+    views: Views,
     site: Site,
 }
 
@@ -51,6 +54,7 @@ impl<'a> Hall<'a> {
             listeners: doors.listeners,
             control: doors.control,
             visitors: Visitors::of(port),
+            views: Views::default(),
             site: Site::new(doors.folder, port, randomness::fill),
         })
     }
@@ -93,21 +97,26 @@ fn port(listeners: &[TcpListener]) -> io::Result<u16> {
 }
 
 /// One turn, at `now`: waits a tick for a new connection, a visitor's
-/// bytes or a command's, then does what is due at `now`, attends to the
-/// visitors and the commands that sent some and admits the new
-/// connections. What happened to a pairing meanwhile is recorded and told
-/// to the command that started it.
+/// bytes, a web view's or a command's, then does what is due at `now`,
+/// attends to the visitors, the web views and the commands that sent some
+/// and admits the new connections. A visitor whose time to sign in is up
+/// at `now` is closed before anything it sent is read. What happened to a
+/// pairing meanwhile is recorded and told to the command that started it.
 fn turn(hall: &mut Hall<'_>, now: Now, records: &mut Records) -> io::Result<()> {
     let ready = ready(hall)?;
     let (accepting, calling) = ready.split_at(hall.listeners.len());
-    let (visiting, commanding) = calling.split_at(hall.visitors.len());
+    let (visiting, calling) = calling.split_at(hall.visitors.len());
+    let (viewing, commanding) = calling.split_at(hall.views.len());
     let site = &mut hall.site;
     site.turn(now);
-    hall.visitors
-        .attend(visiting, &mut |posting, body| site.post(posting, body, now));
+    hall.views.attend(viewing);
+    let signed = hall
+        .visitors
+        .attend(visiting, now.monotonic, &mut site.at(now));
+    hall.views.admit(signed);
     let listening = hall.listeners.iter().zip(accepting);
     for (listener, _) in listening.filter(|(_, ready)| **ready) {
-        admit(|| waiting_on(listener), &mut hall.visitors);
+        admit(|| waiting_on(listener), now, &mut hall.visitors);
     }
     for event in hall.control.turn(commanding, site, page::BUILD, now) {
         records.pairing(now, &event);
@@ -115,14 +124,15 @@ fn turn(hall: &mut Hall<'_>, now: Now, records: &mut Records) -> io::Result<()> 
     Ok(())
 }
 
-/// Whether each listener, then each visitor, then each command has
-/// something to act on, after waiting a tick for any. A wait that a signal
+/// Whether each listener, then each visitor, then each web view, then
+/// each command has something to act on, after waiting a tick for any. A wait that a signal
 /// interrupted finds nothing, and the caller checks for a stop before it
 /// waits again.
 fn ready(hall: &Hall<'_>) -> io::Result<Vec<bool>> {
     let listening = hall.listeners.iter();
     let listening = listening.map(|listener| Watch::new(listener, Interest::Read));
-    let calling = hall.visitors.watches().chain(hall.control.watches());
+    let calling = hall.visitors.watches().chain(hall.views.watches());
+    let calling = calling.chain(hall.control.watches());
     let mut watches: Vec<_> = listening.chain(calling).collect();
     // An interrupted wait leaves every watch as it was made: not ready.
     if let Err(error) = waiting::wait(&mut watches, TICK)
@@ -137,12 +147,12 @@ fn ready(hall: &Hall<'_>) -> io::Result<Vec<bool>> {
 /// as many in a turn as are held at once, so connections that keep coming
 /// cannot keep the web monitor from its visitors or from its stop. The
 /// next turn admits the rest.
-fn admit(mut waiting: impl FnMut() -> Option<TcpStream>, visitors: &mut Visitors) {
+fn admit(mut waiting: impl FnMut() -> Option<TcpStream>, now: Now, visitors: &mut Visitors) {
     for _ in 0..MOST {
         let Some(stream) = waiting() else {
             return;
         };
-        visitors.admit(stream);
+        visitors.admit(stream, now.monotonic);
     }
 }
 
@@ -554,7 +564,7 @@ pub(crate) mod tests {
         };
         let (_clients, mut waiting): (Vec<_>, Vec<_>) = (0..70).map(|_| connected()).unzip();
         let mut visitors = Visitors::of(7280);
-        admit(|| waiting.pop(), &mut visitors);
+        admit(|| waiting.pop(), START, &mut visitors);
         assert_eq!((waiting.len(), visitors.len()), (6, 64));
         let mut asked = 0;
         admit(
@@ -562,6 +572,7 @@ pub(crate) mod tests {
                 asked += 1;
                 None
             },
+            START,
             &mut visitors,
         );
         assert_eq!((asked, visitors.len()), (1, 64));
