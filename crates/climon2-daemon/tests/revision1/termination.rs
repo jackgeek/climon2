@@ -735,25 +735,89 @@ fn a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost() {
     session.finish();
 }
 
+/// A session whose command ignores SIGHUP and whose daemon holds its ticks
+/// from its start (`CLIMON2_DAEMON_TICK_HOLD`), on a timers clock standing
+/// still ([`crate::timed_with`]): a held tick lasts a real hour on the
+/// terminal's wait, but no deadline passes in real time (#1811).
+fn holding_ticks() -> (Session, StillClock) {
+    crate::timed_with("ignore-hup", |command, home| {
+        fs::write(home.join("tick-hold"), b"").unwrap();
+        command.env("CLIMON2_DAEMON_TICK_HOLD", home.join("tick-hold"));
+    })
+}
+
+/// Once SIGTERM was sent to the daemon of [`holding_ticks`], the session
+/// ends at its hang-up grace and not before it: it is still there, its
+/// command hung up, one millisecond short of the grace, and gone, its
+/// command killed and everything cleaned up, once the grace has passed.
+///
+/// The signal alone is not sure to start the turn that sees it: one that
+/// comes after a turn looked for it and before the turn's wait begins
+/// interrupts nothing, and the held wait then lasts until the command's
+/// output or end (#1872). So the command prints from after the signal until
+/// the hang-up, and that output starts a turn whichever moment the signal
+/// came at.
+fn ends_at_its_grace(mut session: Session, timers: &StillClock) {
+    fs::write(session.directory.path().join("output-asked"), b"").unwrap();
+    terminating(&session);
+    let grace = u64::try_from(HANGUP_GRACE.as_millis()).unwrap();
+    timers.set(grace - 1);
+    let kept = format!(
+        "test hook: hang-up grace kept at {} ms on a clock standing still",
+        grace - 1
+    );
+    give_up::wait_for(&kept, || {
+        // Fails at once when the daemon has already ended.
+        terminating(&session);
+        crate::daemon_log(&session).contains(&kept).then_some(())
+    });
+    timers.set(grace);
+    session.finish();
+}
+
 /// #1837: a daemon whose ticks the `CLIMON2_DAEMON_TICK_HOLD` hook holds
 /// from its start still ends at its hang-up grace after SIGTERM. The hold
 /// lasts only while the terminal is open: once the hang-up closed it, no
 /// output can end a wait, so the loop turns at its usual pace and reaches
-/// its grace. The daemon's timers clock stands still from its start
-/// ([`crate::timed_with`]): a held tick lasts a real hour on the terminal's
-/// wait, but no deadline passes in real time, so the grace cannot end
-/// before the termination is seen committed (#1811). Once it is, with the
-/// command still running, the test moves the clock a whole grace on, and
-/// the daemon ends: the command, which ignores SIGHUP, killed and the
-/// session cleaned up.
+/// its grace.
 #[test]
 fn sigterm_ends_a_daemon_holding_its_ticks_at_its_grace() {
-    let (mut session, _timers) = crate::timed_with("ignore-hup", |command, home| {
-        fs::write(home.join("tick-hold"), b"").unwrap();
-        command.env("CLIMON2_DAEMON_TICK_HOLD", home.join("tick-hold"));
-    });
+    let (session, timers) = holding_ticks();
     fixture_pid(&session);
     assert_eq!(unsafe { libc::kill(session.pid as i32, libc::SIGTERM) }, 0);
-    session.pass_grace();
-    session.finish();
+    ends_at_its_grace(session, &timers);
+}
+
+/// #1872: the same when SIGTERM comes at the one moment it interrupts no
+/// wait, after a turn looked for it and before the turn's wait begins. A
+/// SIGINT, which the daemon ignores, ends its held wait and so starts a
+/// turn; ptrace stops the daemon as it has looked at the tick hold, the
+/// last thing before the next wait, and SIGTERM comes there.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn sigterm_just_before_a_held_wait_ends_the_daemon_at_its_grace() {
+    let (session, timers) = holding_ticks();
+    // To the session loop's thread: a plain kill gives a signal to another
+    // thread while this one is stopped.
+    let signal = |signal: libc::c_int| {
+        let loops = session.pid as libc::pid_t;
+        let sent = unsafe { libc::syscall(libc::SYS_tgkill, loops, loops, signal) };
+        assert_eq!(sent, 0);
+    };
+    let hold = session.directory.path().join("tick-hold");
+    let hold = std::os::unix::ffi::OsStrExt::as_bytes(hold.as_os_str());
+    let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid);
+    signal(libc::SIGINT);
+    loop {
+        let call = tracer.next_entry();
+        if call.number == libc::SYS_statx as u64
+            && tracer.memory(call.arguments[1], hold.len() as u64) == hold
+        {
+            break;
+        }
+    }
+    tracer.finish_syscall();
+    signal(libc::SIGTERM);
+    tracer.detach();
+    ends_at_its_grace(session, &timers);
 }
