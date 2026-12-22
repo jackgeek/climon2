@@ -299,7 +299,11 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
 
 ## Tests
 
-- Unit tests sit beside the code. They bind only ports the system picks,
+- The page's logic, every script in `page/src` that `page/drawing.txt` does
+  not list, is held to the quality gate by unit tests in `page/tests`
+  ([development](../../docs/for-humans/development.md#the-quality-gate)). There
+  is none yet: `main.ts` only draws.
+- Rust unit tests sit beside the code. They bind only ports the system picks,
   through the same loopback seam.
 - `tests/web.rs` runs the executable in a test home: its arguments, its
   exit statuses and what it prints.

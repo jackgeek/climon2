@@ -19,6 +19,7 @@ fails on platform code anywhere else and names where it should go.
 cargo test --workspace --locked
 cargo xtask page-tests
 cargo xtask setup-quality
+cargo xtask page-gate
 cargo xtask check
 cargo xtask check --print-mutation-plan
 cargo xtask check --full
@@ -137,7 +138,7 @@ To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`
 - `web` is the test's web monitor, and `web.address` the page's address.
 - `clocks` holds the page's clock and the web monitor's. Both stand still
   from the start, and `clocks.advance` moves them together. A page test uses
-  no other time.
+  no other time, and [the quality gate](#the-quality-gate) checks that.
 - A test runs in Chromium. With `@all` in its title it runs in all three
   browsers: use it for a scenario of the layer `Page, all`.
 
@@ -332,6 +333,50 @@ It comes in two levels:
 `--mutate-all` mutates every shipped file whole, at either level.
 `cargo xtask mutate`, which the [quality runners](quality-runners.md) run,
 chooses as the ticket gate does, and does not measure load.
+
+**The web monitor's page.** The page's logic is TypeScript, and the gate holds
+it to the same two rules. It also holds the page's tests to no real time. The Linux gate does so first, in `cargo xtask check`
+and in `cargo xtask mutate`. To run this part alone, which takes seconds:
+
+```sh
+cargo xtask setup-quality   # once
+cargo xtask page-gate
+```
+
+- **What is logic:** every TypeScript file under `crates/climon2-web/page/src`,
+  except the drawing files listed in `crates/climon2-web/page/drawing.txt`. A
+  drawing file only puts things on the screen and decides nothing. The gate
+  neither scores nor mutates it. A name on the list that matches no file
+  fails the gate.
+- **Unit tests:** `crates/climon2-web/page/tests/*.test.ts`, which import
+  `test` and `expect` from `bun:test`. The
+  [pinned Bun](#bun-for-the-web-monitors-page) runs them with coverage. They
+  have no browser. A test of a timer moves Bun's fake timers.
+- **CRAP:** the score of a function counts the lines the tests ran. A
+  one-line arrow function that is never called counts as covered, because its
+  line ran. Its mutants still survive.
+- **Mutation:** StrykerJS changes all the logic, not only what your change
+  touches, and runs the unit tests for each mutant. No comment can exempt a
+  mutant: one that StrykerJS is told to ignore fails the gate.
+- **No real time in tests:** ESLint, which checks source code against rules,
+  reads the unit tests and the [page tests](#page-tests). It fails on a sleep,
+  a read of the real clock, a limit that a test chooses, and a page test
+  whose `test` is not the harness's. Code that a page test runs in the page is
+  free to use the page's stopped clock. Only `playwright.config.ts` sets
+  limits, each at least 60 seconds and written as a number. The rules are in
+  `tools/page-gate/eslint.config.js`, and no comment turns one off. For Rust
+  tests, `cargo test -p xtask --test test_timing` does the same.
+- **The gate proves itself** at every run. On a small page in
+  `xtask/tests/fixtures/page-gate` it must refuse an uncovered function and a
+  survivor, and accept both once their files are listed as drawing code. In
+  the tests of `xtask/tests/fixtures/page-timing`, it must find the faults that
+  the comments name, each at its line, and no other.
+
+The gate works on a copy of the page in `target/page-gate`. The first run
+downloads StrykerJS and ESLint there from `registry.npmjs.org`, at the versions
+and hashes in `tools/page-gate/bun.lock`. To upgrade one, edit `package.json` in
+`tools/page-gate`, run the pinned Bun's `install` there and commit the new
+lockfile.
 
 **Platform files.** A **platform file** holds code for one kind of operating
 system and is named by its suffix: `.unix.rs`, `.linux.rs`, `.macos.rs` or
