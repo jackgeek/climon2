@@ -28,7 +28,6 @@ mod covering;
 mod editing;
 mod fade;
 mod frame;
-mod growing;
 mod history;
 mod layout;
 mod slide;
@@ -43,11 +42,8 @@ use slide::shifted;
 pub(crate) use status::Spot;
 use status::Status;
 use top::*;
-pub(crate) use top::{error, labelled, named};
+pub(crate) use top::{error, named};
 
-/// The status drawer's height, which the annotations editor still grows
-/// from with chrome on: a top border, one inside row and a bottom border.
-const DRAWER_ROWS: u16 = 3;
 /// The band's height, and the status bar's (chrome.md, "The band").
 const BAND_ROWS: u16 = 1;
 /// The session frame and its padding, on each side of the session
@@ -269,6 +265,9 @@ pub(crate) struct Screen {
     drawer_slide: slide::Extent,
     /// How long a drawer takes to slide: none with animations off.
     slide_time: std::time::Duration,
+    /// What the open annotations editor shows, which decides the rows it
+    /// takes from the session (#1493).
+    editing: Option<crate::annotations::Shown>,
     /// Where the last frame drew the annotations editor, while it is open.
     edited: Option<crate::annotations::Layout>,
     /// How long the drawer's text takes to fade out and in between small
@@ -276,8 +275,6 @@ pub(crate) struct Screen {
     text_fades: (std::time::Duration, std::time::Duration),
     /// The sessions drawer's changes to and from large (#911).
     covering: covering::Covering,
-    /// The annotations editor's opening and closing slides (#911).
-    growing: growing::Growing,
     /// A frame took longer than the frame interval during a fade: fades are
     /// skipped until every change is over (#911).
     overran: bool,
@@ -331,10 +328,10 @@ impl Screen {
             status_slide: slide::Extent::rest(u16::default()),
             drawer_slide: slide::Extent::rest(u16::default()),
             slide_time: std::time::Duration::ZERO,
+            editing: None,
             edited: None,
             text_fades: (std::time::Duration::ZERO, std::time::Duration::ZERO),
             covering: covering::Covering::default(),
-            growing: growing::Growing::default(),
             // No change can be under way yet.
             overran: bool::default(),
         };
@@ -418,7 +415,6 @@ impl Screen {
         self.size = size;
         self.retarget(None);
         self.covering.rest();
-        self.growing.rest();
         self.repaint();
     }
 

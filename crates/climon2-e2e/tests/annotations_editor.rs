@@ -1,7 +1,7 @@
 //! The annotations editor (#861;
 //! docs/for-humans/behaviour/monitor/annotations.md) through the packaged
-//! product, against real daemons: prefix+r, prefix+c and prefix+n open the
-//! status drawer grown downward on their field; a colour is saved the moment
+//! product, against real daemons: prefix+r, prefix+c and prefix+n open it
+//! under the session, which it resizes (#1493), on their field; a colour is saved the moment
 //! it is chosen (#1203), and the name and note when the focus leaves them
 //! and when the editor closes, and another monitor sees it at once; a change
 //! from another monitor to the focused name or note keeps the draft and says
@@ -92,17 +92,37 @@ fn row(screen: &str, row: usize) -> &str {
     screen.lines().nth(row).unwrap_or_default()
 }
 
-/// Whether the label is `label`: the band's, or while the editor is open
-/// with chrome on the title ` annotations: <label> ` of the status drawer
-/// it grows from (until #1493 moves it under the session).
+/// Whether the band's label is `label`.
 fn labelled(screen: &str, label: &str) -> bool {
-    if label.starts_with("annotations: ") {
-        return screen.starts_with(&format!("╭─ {label} "));
-    }
     let band = screen.lines().next().unwrap_or_default();
     // After the open sessions drawer's heading, ` c2 … ⌕ ≪ `, if any.
     let header = band.split_once('≪').map_or(band, |(_, header)| header);
     header.trim_start().starts_with(&format!("{label} "))
+}
+
+/// Row `row` of the open editor on `screen`, from 0, its heading; empty
+/// while it is closed.
+fn edited(screen: &str, row: usize) -> &str {
+    let mut rows = screen.lines();
+    rows.position(|line| line.starts_with("  Annotations  "))
+        .and_then(|top| screen.lines().nth(top + row))
+        .unwrap_or_default()
+}
+
+/// Whether the editor is open with `label` in its heading.
+fn editing(screen: &str, label: &str) -> bool {
+    edited(screen, 0).trim_end() == format!("  Annotations  {label}")
+}
+
+/// Whether the name field holds `name`.
+fn named(screen: &str, name: &str) -> bool {
+    edited(screen, 2).starts_with(&format!("  [ {name:<20} ]  ["))
+}
+
+/// Whether row `row` of the note field, from 0, holds `text`.
+fn noted(screen: &str, row: usize, text: &str) -> bool {
+    let shown = edited(screen, 2 + row).chars().skip(28);
+    shown.collect::<String>().trim_end() == format!("[ {text:<87} ]")
 }
 
 /// Waits for a monitor showing `title`, selected.
@@ -139,15 +159,16 @@ fn finished(package: &Package) {
     package.assert_clean();
 }
 
-/// ANN-01, ANN-02, ANN-03, ANN-04 and ANN-05 (Monitor, #861): prefix+r
-/// opens the status drawer grown downward, titled ` annotations: <label> `
-/// with the status row still at the top and no palette hint, the session
-/// covered and never resized and nothing typed reaching it; the name typed
-/// and Tab save only the name, which the label then shows as
-/// `name • title`; moving right in the picker saves the colour, which the
-/// border then takes, and Enter moves to the note; a note typed over two lines is saved by
-/// Escape, which closes the editor and brings the hint back. A second
-/// monitor started afterwards shows them all, as stored by the daemon.
+/// ANN-01, ANN-02, ANN-03, ANN-04 and ANN-05 (Monitor, #861, #1493):
+/// prefix+r opens the editor under the session's frame, the band keeping
+/// its label and hiding its palette hint, and nothing typed reaches the
+/// session, which is resized once as it opens and once as it closes; the
+/// name typed and Tab save only the name, which the band and the heading
+/// then show as `name • title`; moving right in the picker saves the
+/// colour, which the frame then takes, and Enter moves to the note; a note
+/// typed over two lines is saved by Escape, which closes the editor and
+/// brings the hint back. A second monitor started afterwards shows them
+/// all, as stored by the daemon.
 #[test]
 fn ann_01_each_field_is_saved_and_shown() {
     let package = Package::new();
@@ -164,34 +185,35 @@ fn ann_01_each_field_is_saved_and_shown() {
     let before = sizes(&package, "editee").len();
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "the editor on the name", |screen| {
-        labelled(screen, "annotations: editee")
+        editing(screen, "editee")
+            && labelled(screen, "editee")
             && !row(screen, 0).contains("Commands")
-            && row(screen, 1).contains("Running")
-            && row(screen, 2).starts_with("│ Name")
-            && row(screen, 3).starts_with("│ Colour [∅]")
-            && row(screen, 3).contains("none")
-            && row(screen, 4).starts_with("│            ▌  ▌  ▌  ▌  ▌  ▌  ▌  ▌ ")
-            && row(screen, 5).starts_with("│ ───")
+            && row(screen, 23).starts_with("▀▀▀▀")
+            && row(screen, 24).starts_with("  Annotations")
+            && edited(screen, 1).starts_with("  Name                      Note")
+            && named(screen, "")
+            && chosen(screen, "none")
+            && edited(screen, 4).starts_with("  [∅]█ █ █ █ █ █ █ █        [ ")
+            && edited(screen, 5).starts_with("     █ █ █ █ █ █ █ █        [ ")
     });
+    sized(&package, "editee", ROWS - 5 - 6, COLS - 4);
     terminal.send("api").unwrap();
-    shows(&terminal, "the name typed", |screen| {
-        row(screen, 2).starts_with("│ Name   api")
-    });
+    shows(&terminal, "the name typed", |screen| named(screen, "api"));
     terminal.send("\t").unwrap();
     shows(&terminal, "the name saved", |screen| {
-        labelled(screen, "annotations: api • editee")
+        editing(screen, "api • editee")
     });
     terminal.send("\x1b[C\x1b[C\x1b[D\x1b[C\x1b[C").unwrap();
     shows(&terminal, "green chosen", |screen| {
-        row(screen, 3).contains("[▌]") && row(screen, 3).contains("green")
+        edited(screen, 4).contains("[█]") && chosen(screen, "green")
     });
-    shows(&terminal, "the border in the green saved", |_| {
+    shows(&terminal, "the frame in the green saved", |_| {
         terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Green)
     });
     terminal.send("\r").unwrap();
     terminal.send("first\rsecond").unwrap();
     shows(&terminal, "two note lines", |screen| {
-        row(screen, 6).starts_with("│ first") && row(screen, 7).starts_with("│ second")
+        noted(screen, 0, "first") && noted(screen, 1, "second")
     });
     terminal.send(ESCAPE).unwrap();
     shows(&terminal, "the editor closed", |screen| {
@@ -205,22 +227,25 @@ fn ann_01_each_field_is_saved_and_shown() {
     );
     let mut other = monitor(&package, ROWS);
     started(&other, "api • editee");
-    shows(&other, "the green border", |_| {
+    shows(&other, "the green frame", |_| {
         other.cells(1)[0].foreground == Color::Ansi(AnsiColor::Green)
     });
     other.send("\x1dn").unwrap();
     shows(&other, "the note stored", |screen| {
-        labelled(screen, "annotations: api • editee")
-            && row(screen, 6).starts_with("│ first")
-            && row(screen, 7).starts_with("│ second")
+        editing(screen, "api • editee") && noted(screen, 0, "first") && noted(screen, 1, "second")
     });
     other.send(ESCAPE).unwrap();
     shows(&other, "the second editor closed", |screen| {
         labelled(screen, "api • editee")
     });
-    // Long after the editor opened and closed, the session has had time
-    // to record any resize: there was none.
-    assert_eq!(sizes(&package, "editee").len(), before, "never resized");
+    // The second monitor does not control the session, so its editor never
+    // resized it: only the first's opening and closing did.
+    let size = |rows: u16| format!("{rows} {}", COLS - 4);
+    sized(&package, "editee", ROWS - 5, COLS - 4);
+    assert_eq!(
+        sizes(&package, "editee")[before..],
+        [size(ROWS - 5 - 6), size(ROWS - 5)]
+    );
     exited(other);
     exited(terminal);
     finished(&package);
@@ -240,13 +265,11 @@ fn annotations_given_to_exec_are_listed_and_shown() {
     assert_eq!(annotations, ["api", "green", "Ask Sam."]);
     let mut terminal = monitor(&package, ROWS);
     started(&terminal, "api • started");
-    shows(&terminal, "the green border", |_| {
+    shows(&terminal, "the green frame", |_| {
         terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Green)
     });
     terminal.send("\x1dn").unwrap();
-    shows(&terminal, "the note", |screen| {
-        row(screen, 6).starts_with("│ Ask Sam.")
-    });
+    shows(&terminal, "the note", |screen| noted(screen, 0, "Ask Sam."));
     terminal.send(ESCAPE).unwrap();
     shows(&terminal, "the editor closed", |screen| {
         labelled(screen, "api • started")
@@ -339,9 +362,8 @@ fn chr_10_a_black_session_is_named_in_bright_black() {
 
 /// Whether the picker in `screen` names its choice `colour`.
 fn chosen(screen: &str, colour: &str) -> bool {
-    row(screen, 3)
-        .trim_end_matches(['│', ' '])
-        .ends_with(&format!(" {colour}"))
+    let caption: String = edited(screen, 3).chars().take(26).collect();
+    caption == format!("  Colour{colour:>18}")
 }
 
 /// ANN-03 and ANN-07 (Monitor, #1203, #1210): with the picker focused on two
@@ -362,7 +384,7 @@ fn ann_03_each_colour_chosen_is_saved_at_once() {
     for terminal in [&mut first, &mut second] {
         terminal.send("\x1dc").unwrap();
         shows(terminal, "the picker on none", |screen| {
-            labelled(screen, "annotations: painted") && chosen(screen, "none")
+            editing(screen, "painted") && chosen(screen, "none")
         });
     }
     let both = |first: &Terminal, second: &Terminal, colour: &str| {
@@ -385,13 +407,13 @@ fn ann_03_each_colour_chosen_is_saved_at_once() {
         first.send(key).unwrap();
         both(&first, &second, colour);
     }
-    // Cyan is the eighth swatch, 3 cells each, its colour a cell in, and
-    // bright cyan is under it.
-    click(&mut first, 4, 2 + 7 + 7 * 3 + 1);
+    // Cyan is the eighth swatch, 2 cells apart from a cell in, and bright
+    // cyan is under it, on the host's last row.
+    click(&mut first, 29, 2 + 1 + 7 * 2);
     both(&first, &second, "bright cyan");
-    click(&mut first, 3, 2 + 7 + 7 * 3 + 1);
+    click(&mut first, 28, 2 + 1 + 7 * 2);
     both(&first, &second, "cyan");
-    shows(&first, "the border in the cyan saved", |_| {
+    shows(&first, "the frame in the cyan saved", |_| {
         first.cells(1)[0].foreground == Color::Ansi(AnsiColor::Cyan)
     });
     first.send("\x12").unwrap();
@@ -403,7 +425,7 @@ fn ann_03_each_colour_chosen_is_saved_at_once() {
     second.send(ESCAPE).unwrap();
     shows(&second, "closed", |screen| labelled(screen, "painted"));
     for terminal in [&first, &second] {
-        shows(terminal, "the border still red", |_| {
+        shows(terminal, "the frame still red", |_| {
             terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Red)
         });
     }
@@ -427,25 +449,20 @@ fn ann_07_a_change_elsewhere_keeps_the_draft() {
     started(&second, "shared");
     first.send("\x1dr").unwrap();
     first.send("mine").unwrap();
-    shows(&first, "the draft", |screen| {
-        row(screen, 2).starts_with("│ Name   mine")
-    });
+    shows(&first, "the draft", |screen| named(screen, "mine"));
     second.send("\x1dr").unwrap();
     second.send(format!("theirs{ESCAPE}")).unwrap();
     shows(&second, "renamed", |screen| {
         labelled(screen, "theirs • shared")
     });
     shows(&first, "the conflict", |screen| {
-        row(screen, 2).starts_with("│ Name   mine") && screen.contains("Changed on another monitor")
+        named(screen, "mine") && screen.contains("Changed on another monitor")
     });
     second.send(format!("\x1dc\x1b[C\x1b[C{ESCAPE}")).unwrap();
-    shows(&first, "red in place", |screen| {
-        row(screen, 3).contains("red")
-    });
+    shows(&first, "red in place", |screen| chosen(screen, "red"));
     first.send("\x12").unwrap();
     shows(&first, "the new name restored", |screen| {
-        row(screen, 2).starts_with("│ Name   theirs")
-            && !screen.contains("Changed on another monitor")
+        named(screen, "theirs") && !screen.contains("Changed on another monitor")
     });
     first.send(ESCAPE).unwrap();
     shows(&first, "closed", |screen| {
@@ -489,7 +506,7 @@ fn ann_09_a_host_too_small_closes_the_editor() {
     });
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "the editor below the bar", |screen| {
-        row(screen, 1).starts_with(" Name")
+        row(screen, 1).starts_with("  Name   [ ")
     });
     terminal.send("kept").unwrap();
     shows(&terminal, "the draft", |screen| {
@@ -504,9 +521,9 @@ fn ann_09_a_host_too_small_closes_the_editor() {
 }
 
 /// ANN-01, ANN-03, ANN-04 and ANN-08 (Monitor, #861): a click on the
-/// status drawer's label opens the editor on the name; a click on the
+/// band's label opens the editor on the name; a click on the
 /// note saves the name typed and focuses the note; a click on the picker's
-/// red swatch focuses the picker and saves red, which the border then
+/// red swatch focuses the picker and saves red, which the frame then
 /// takes; a click outside the editor does nothing; prefix+x with the note
 /// unsaved saves it first, as a second monitor then shows.
 #[test]
@@ -518,35 +535,33 @@ fn ann_04_clicks_focus_and_choose_and_exit_saves_first() {
     started(&terminal, "clicked");
     click(&mut terminal, 0, 4);
     shows(&terminal, "the editor on the name", |screen| {
-        labelled(screen, "annotations: clicked") && row(screen, 2).starts_with("│ Name")
+        editing(screen, "clicked") && named(screen, "")
     });
     terminal.send("web").unwrap();
-    click(&mut terminal, 7, 10);
+    click(&mut terminal, 27, 40);
     shows(&terminal, "the name saved", |screen| {
-        labelled(screen, "annotations: web • clicked")
+        editing(screen, "web • clicked")
     });
-    // The picker's swatches start 7 cells into the fields, 3 cells each,
-    // the colour a cell in: red is the third.
-    click(&mut terminal, 3, 2 + 7 + 2 * 3 + 1);
-    shows(&terminal, "red chosen", |screen| {
-        row(screen, 3).contains("red")
-    });
-    shows(&terminal, "the border in the red saved", |_| {
+    // The picker's swatches are 2 cells apart from a cell in: red is the
+    // third.
+    click(&mut terminal, 28, 2 + 1 + 2 * 2);
+    shows(&terminal, "red chosen", |screen| chosen(screen, "red"));
+    shows(&terminal, "the frame in the red saved", |_| {
         terminal.cells(1)[0].foreground == Color::Ansi(AnsiColor::Red)
     });
-    click(&mut terminal, 20, 10);
+    click(&mut terminal, 10, 10);
     terminal.send("\rnoted\x1dx").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);
     let mut other = monitor(&package, ROWS);
     started(&other, "web • clicked");
-    shows(&other, "the red border", |_| {
+    shows(&other, "the red frame", |_| {
         (other.cells(1)[0].foreground == Color::Ansi(AnsiColor::Red))
             .then_some(())
             .is_some()
     });
     other.send("\x1dn").unwrap();
     shows(&other, "the note saved on exit", |screen| {
-        row(screen, 6).starts_with("│ noted")
+        noted(screen, 0, "noted")
     });
     other.send(ESCAPE).unwrap();
     shows(&other, "the second editor closed", |screen| {
@@ -578,7 +593,7 @@ fn ann_08_an_ended_session_is_read_only() {
     });
     terminal.send("\x1dr").unwrap();
     shows(&terminal, "read-only", |screen| {
-        labelled(screen, "annotations: ended") && screen.contains("The session has ended")
+        editing(screen, "ended") && screen.contains("The session has ended")
     });
     terminal.send("typed").unwrap();
     terminal.send(ESCAPE).unwrap();
@@ -589,15 +604,82 @@ fn ann_08_an_ended_session_is_read_only() {
     package.assert_clean();
 }
 
-/// CHR-12 (Monitor, #911): with a one-second slide, on a host that answers
-/// the colour queries, prefix+r slides the editor down over the session
-/// and the name typed while it slides goes to its name field; Escape,
-/// pressed while it may still slide, saves the name and slides the editor
-/// back up. The session is never resized and gets none of the keys. The
-/// frames in between, and the covered cells' fade, are proven by the
-/// monitor's pure tests.
+/// ANN-02 and CHR-04 (Monitor, #1493): beside the small sessions drawer the
+/// editor starts at its edge, and the drawer still runs to the bottom of
+/// the host. A key past the name's limit shows its message on a row of its
+/// own, which takes a row more from the session, and the next key gives it
+/// back. A long note wraps in the note's four rows, which never grow, and
+/// scrolls to the cursor. "Hide all drawers" does nothing while the editor
+/// is open. Closing gives the session its rows back.
 #[test]
-fn chr_12_the_editor_slides_over_the_session_and_keys_act_on_its_end_state() {
+fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
+    let package = Package::new();
+    configure(&package);
+    session(&package, "beside");
+    let mut terminal = monitor(&package, ROWS);
+    started(&terminal, "beside");
+    terminal.send("\x13\x1b\x1b[I").unwrap();
+    // The drawer takes 20% of 120 cells, 24.
+    let cols = COLS - 24 - 4;
+    sized(&package, "beside", ROWS - 5, cols);
+    let before = sizes(&package, "beside").len();
+    terminal.send("\x1dr").unwrap();
+    let beside = |screen: &str, row: usize| -> String {
+        let line = screen.lines().nth(row).unwrap_or_default();
+        line.chars().skip(24).collect()
+    };
+    let opens = |top: usize| {
+        move |screen: &str| {
+            beside(screen, top - 1).starts_with("▀▀▀▀")
+                && beside(screen, top).starts_with("  Annotations  beside")
+                && beside(screen, top + 2).starts_with("  [ ")
+        }
+    };
+    shows(&terminal, "the editor beside the drawer", opens(24));
+    sized(&package, "beside", ROWS - 5 - 6, cols);
+    terminal.send("n".repeat(65)).unwrap();
+    shows(&terminal, "the message on its own row", |screen| {
+        opens(23)(screen) && beside(screen, 29).starts_with("  Names are at most 64 characters")
+    });
+    sized(&package, "beside", ROWS - 5 - 7, cols);
+    terminal.send("\x7f").unwrap();
+    shows(&terminal, "the message gone", |screen| {
+        opens(24)(screen) && !screen.contains("Names are at most")
+    });
+    sized(&package, "beside", ROWS - 5 - 6, cols);
+    // Prefix+h, then on to the note: the drawers stay.
+    terminal.send("\x1dh\t\r").unwrap();
+    let words: Vec<String> = (10..80).map(|word| format!("word{word}")).collect();
+    terminal.send(words.join(" ")).unwrap();
+    shows(&terminal, "the end of the note", |screen| {
+        opens(24)(screen)
+            && !screen.contains("word10 ")
+            && beside(screen, 29).contains("word79 ")
+            && !screen.lines().next().unwrap_or_default().trim().is_empty()
+    });
+    terminal.send("\x1b[5~\x1b[5~").unwrap();
+    shows(&terminal, "the start of the note", |screen| {
+        beside(screen, 26).contains("[ word10 word11 ") && !screen.contains("word79")
+    });
+    terminal.send(ESCAPE).unwrap();
+    shows(&terminal, "the editor closed", |screen| {
+        !screen.contains("Annotations")
+    });
+    sized(&package, "beside", ROWS - 5, cols);
+    let rows = [6, 7, 6, 0].map(|editor| format!("{} {cols}", ROWS - 5 - editor));
+    assert_eq!(sizes(&package, "beside")[before..], rows, "once a change");
+    assert!(got(&package, "beside").is_empty(), "nothing reached it");
+    exited(terminal);
+    finished(&package);
+}
+
+/// CHR-12 (Monitor, #911, #1493): with a one-second slide, on a host that
+/// answers the colour queries, prefix+r opens the editor with no slide of
+/// its own and the name typed after it goes to its name field; Escape saves
+/// the name and closes it. The session is resized once for each, and gets
+/// none of the keys.
+#[test]
+fn chr_12_the_editor_opens_and_closes_without_a_slide() {
     let package = Package::new();
     configure(&package);
     let path = package.isolation.climon2_home().join("config.toml");
@@ -620,13 +702,15 @@ fn chr_12_the_editor_slides_over_the_session_and_keys_act_on_its_end_state() {
     let before = sizes(&package, "editee").len();
     terminal.send("\x1drapi").unwrap();
     shows(&terminal, "the editor open on the name typed", |screen| {
-        labelled(screen, "annotations: editee") && row(screen, 2).starts_with("│ Name   api")
+        editing(screen, "editee") && named(screen, "api")
     });
+    sized(&package, "editee", ROWS - 5 - 6, COLS - 4);
     terminal.send(ESCAPE).unwrap();
     shows(&terminal, "the editor closed", |screen| {
         labelled(screen, "api • editee") && !screen.contains("Colour")
     });
-    assert_eq!(sizes(&package, "editee").len(), before, "never resized");
+    sized(&package, "editee", ROWS - 5, COLS - 4);
+    assert_eq!(sizes(&package, "editee").len(), before + 2, "once a change");
     assert!(got(&package, "editee").is_empty(), "nothing reached it");
     exited(terminal);
     finished(&package);

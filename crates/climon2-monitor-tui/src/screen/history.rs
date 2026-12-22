@@ -70,8 +70,8 @@ impl Screen {
     /// the drawer `left` columns as they slide: two cells into the session
     /// frame's top edge, clear of its last two, or, where no edge shows,
     /// the top row of the history's area `below`.
-    pub(super) fn tab_area(&self, (rows, left): (u16, u16), below: Rect, edge: bool) -> Rect {
-        match rows.checked_sub(FRAME).filter(|_| edge && self.framed()) {
+    pub(super) fn tab_area(&self, (rows, left): (u16, u16), below: Rect) -> Rect {
+        match rows.checked_sub(FRAME).filter(|_| self.framed()) {
             Some(y) => Rect {
                 x: left + FRAME,
                 y,
@@ -224,25 +224,23 @@ mod tests {
     /// CHR-01, CHR-03 and CHR-07 (pure supplement; chrome.md, "Read-only
     /// history"): the tab sits two cells into the session frame's top
     /// edge, right of the drawer, as it slides; with no edge on the host
-    /// (slid out, chrome off, under 8 rows, or the annotations editor in
-    /// its place) it takes the history's top row at the left.
+    /// (slid out, chrome off or under 8 rows) it takes the history's top row at the left.
     #[test]
     fn chr_01_the_tab_sits_in_the_frames_top_edge_or_on_the_historys_top_row() {
         let below = Rect::new(12, 3, 40, 6);
-        let area = |(cols, rows), on, slid, edge| {
+        let area = |(cols, rows), on, slid| {
             let mut screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
             screen.chrome(Chrome { on, hidden: false });
-            screen.tab_area(slid, below, edge)
+            screen.tab_area(slid, below)
         };
         let host = (60, 12);
         let top = Rect { height: 1, ..below };
-        assert_eq!(area(host, true, (3, 0), true), Rect::new(2, 1, 56, 1));
-        assert_eq!(area(host, true, (3, 10), true), Rect::new(12, 1, 46, 1));
-        assert_eq!(area(host, true, (2, 0), true), Rect::new(2, 0, 56, 1));
-        assert_eq!(area(host, true, (1, 0), true), top);
-        assert_eq!(area(host, true, (3, 0), false), top);
-        assert_eq!(area(host, false, (3, 0), true), top);
-        assert_eq!(area((60, 7), true, (3, 0), true), top);
-        assert_eq!(area((13, 12), true, (3, 10), true).width, 0);
+        assert_eq!(area(host, true, (3, 0)), Rect::new(2, 1, 56, 1));
+        assert_eq!(area(host, true, (3, 10)), Rect::new(12, 1, 46, 1));
+        assert_eq!(area(host, true, (2, 0)), Rect::new(2, 0, 56, 1));
+        assert_eq!(area(host, true, (1, 0)), top);
+        assert_eq!(area(host, false, (3, 0)), top);
+        assert_eq!(area((60, 7), true, (3, 0)), top);
+        assert_eq!(area((13, 12), true, (3, 10)).width, 0);
     }
 }

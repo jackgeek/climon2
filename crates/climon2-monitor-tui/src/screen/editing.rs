@@ -1,8 +1,8 @@
-//! The annotations editor on the screen (#861): where it goes for the
-//! host's size and chrome, what the status drawer or bar shows while it is
-//! open, and where a click on it lands. Pure.
+//! The annotations editor on the screen (#861, #1493): what of it the
+//! screen makes room for under the session, and where a click on it lands.
+//! Pure.
 use super::*;
-use crate::annotations::{self, Editor, Layout, Part};
+use crate::annotations::{self, Editor, Layout, Part, Shown};
 use climon2_monitor::annotations::Annotations;
 
 /// The open annotations editor, as one frame shows it.
@@ -10,24 +10,36 @@ pub(crate) struct Editing<'a> {
     pub(crate) editor: &'a Editor,
     /// The edited session's stored annotations.
     pub(crate) values: &'a Annotations,
-    /// The message line's text, if any.
+    /// The message row's text, if any.
     pub(crate) message: Option<&'a str>,
-    /// The edited session's label, with any machine.
+    /// The edited session's label.
     pub(crate) label: String,
 }
 
 impl Screen {
-    /// Where the open editor's rows go now: nowhere while the host is too
-    /// small to show anything.
-    pub(super) fn editor_layout(&self, editing: &Editing<'_>, tint: bool) -> Option<Layout> {
-        self.desire()?;
-        let shown = (
-            editing.message.is_some(),
-            editing.editor.note_lines(editing.values),
-            editing.editor.focus(),
-        );
+    /// The next frames make room for what the open editor shows, `shown`,
+    /// none while it is closed; says whether that changed the session's
+    /// size. A canvas held for the old size is dropped, as for a drawer.
+    pub(crate) fn edits(&mut self, shown: Option<Shown>, now: Instant) -> bool {
+        let before = self.desire();
+        self.editing = shown;
+        self.retarget(Some(now));
+        let resized = self.desire() != before;
+        self.coherent = self.coherent.take().filter(|_| !resized);
+        resized
+    }
+
+    /// Where the open editor goes: nowhere while it is closed or the host
+    /// is too small to show anything.
+    pub(super) fn editor_layout(&self) -> Option<Layout> {
+        let shown = self.editing.filter(|_| self.fits())?;
         let size = (self.size.cols, self.size.rows);
-        Some(Layout::new(size, self.chrome.on, tint, shown))
+        Some(Layout::new(size, self.left(), self.framed(), shown))
+    }
+
+    /// The rows the open editor takes from the session, any edge included.
+    pub(super) fn editor_rows(&self) -> u16 {
+        self.editor_layout().map_or(0, |layout| layout.area.height)
     }
 
     /// The field, and for the picker the swatch, that the last frame drew
@@ -42,161 +54,224 @@ impl Screen {
         self.size.rows
     }
 
-    /// Draws the editor over what is drawn, open or sliding (#911), keeping
-    /// toasts clear of its focused field; returns its cursor once it is at
-    /// rest. The session's cells in `session` fade as it slides over them.
-    pub(super) fn editor(
-        &mut self,
-        scene: &Scene<'_>,
-        layout: Option<Layout>,
-        (session, buffer): (Rect, &mut Buffer),
-    ) -> Option<HostCursor> {
-        self.edited = layout;
-        let open = scene.editing.as_ref().zip(layout);
-        let drawn = open.map(|(editing, layout)| self.drawn_editor(scene, editing, layout));
-        let (drawn, cursor) = drawn.unzip();
-        self.grown(scene, drawn, (session, buffer));
-        cursor.flatten().filter(|_| !self.growing.changing())
-    }
-
-    /// The open editor drawn whole on its own rows, whether inside the
-    /// status drawer's border, and its cursor.
-    fn drawn_editor(
-        &mut self,
-        scene: &Scene<'_>,
-        editing: &Editing<'_>,
-        layout: Layout,
-    ) -> ((Buffer, bool), Option<HostCursor>) {
-        let editor = editing.editor;
-        let border = editing
-            .values
-            .color
-            .map_or(BRIGHT_BLACK, annotations::draw_colour);
+    /// Draws the open editor in its rows, keeping toasts clear of its
+    /// focused field; returns its cursor.
+    pub(super) fn editor(&mut self, scene: &Scene<'_>, buffer: &mut Buffer) -> Option<HostCursor> {
+        self.edited = self.editor_layout().filter(|_| scene.editing.is_some());
+        let (editing, layout) = scene.editing.as_ref().zip(self.edited)?;
+        self.clear.extend(layout.field(editing.editor.focus()));
         let look = annotations::Look {
             values: editing.values,
+            label: &editing.label,
             message: editing.message,
             theme: scene.theme,
-            tint: scene.tint,
-            border,
+            tint: self.editor_tint(scene.tint),
         };
-        self.clear.extend(layout.focused(editor.focus()));
-        let mut drawn = Buffer::empty(Rect::new(0, 0, self.size.cols, layout.rows));
-        let cursor = editor.render(&look, &layout, &mut drawn);
-        ((drawn, layout.bordered), cursor)
+        editing.editor.render(&look, &layout, buffer)
     }
 
-    /// What the status drawer shows while the editor is open: no palette
-    /// hint, and with chrome on its title ` annotations: <label> ` in the
-    /// edited session's colour.
-    pub(super) fn edited_status<'a>(
-        &self,
-        editing: &Editing<'_>,
-        status: Status<'a>,
-    ) -> Status<'a> {
-        let status = Status {
-            hint: None,
-            ..status
-        };
-        if self.form().0 != Top::Band {
-            return status;
-        }
-        Status {
-            label: format!("annotations: {}", editing.label),
-            colour: editing.values.color.map(annotations::draw_colour),
-            ..status
+    /// The tint the editor sits on: the drawers' `tint`, but none under the
+    /// session frame, which already sets it apart.
+    fn editor_tint(&self, tint: Option<Color>) -> Option<Color> {
+        tint.filter(|_| !self.framed())
+    }
+}
+
+#[cfg(test)]
+impl Editing<'_> {
+    /// What the interface tells the screen of it, with no tint.
+    pub(super) fn shown(&self) -> Shown {
+        Shown {
+            message: self.message.is_some(),
+            focus: self.editor.focus(),
+            tint: false,
         }
     }
 }
 
-/// Bright black, palette index 8, for lines.
-const BRIGHT_BLACK: Color = Color::DarkGray;
-
 #[cfg(test)]
 mod tests {
     use super::super::{
-        frame::tests::{framed_in, instant},
+        frame::tests::{framed_in, instant, text},
         tests::{id, keymap, model},
     };
     use super::*;
-    use crate::{annotations::Press, drawer::SessionsDrawer, theme::Colours};
+    use crate::{drawer::SessionsDrawer, theme::Colours};
     use climon2_core::{config::tui::Width, protocol::TerminalSize};
     use climon2_monitor::annotations::Color as Colour;
+    use std::time::Duration;
 
-    /// `editor` at rest on a session with `values`, on an 80x12 host with
-    /// chrome on.
-    fn at_rest(editor: &Editor, values: &Annotations) -> Frame {
-        let mut screen = Screen::new(TerminalSize { cols: 80, rows: 12 }, &keymap("t"), true);
-        screen.chrome(Chrome {
-            on: true,
-            hidden: false,
-        });
-        let editing = Editing {
-            editor,
-            values,
-            message: None,
-            label: "Paint".to_owned(),
-        };
-        let session = model(80, 9, b"");
-        let drawer = SessionsDrawer::new(false, Width::Cells(12));
-        let parts = (&session, &drawer, &[][..]);
-        let colours = Colours::new(None);
-        framed_in(&mut screen, parts, instant(), (&colours, Some(editing)))
+    const ON: Chrome = Chrome {
+        on: true,
+        hidden: false,
+    };
+
+    /// A host `cols` by `rows` with chrome `on`, its slides taking time and
+    /// a small sessions drawer of `left` columns open.
+    fn host((cols, rows): (u16, u16), on: bool, left: u16) -> (Screen, SessionsDrawer) {
+        let mut screen = Screen::new(TerminalSize { cols, rows }, &keymap("t"), true);
+        let drawer = SessionsDrawer::new(left > 0, Width::Cells(left.max(8)));
+        screen.chrome(Chrome { on, hidden: false });
+        screen.sessions(drawer.committed());
+        screen.slide_time(Duration::from_millis(150));
+        (screen, drawer)
     }
 
-    /// ANN-03 (pure supplement, #1203): the editor's border is in the
-    /// colour stored, top and side, while the picker's mark is already on
-    /// the colour just chosen.
+    /// The frame of `screen` with the editor open on `values`, or closed,
+    /// and `message` showing.
+    fn frame(
+        (screen, drawer): &mut (Screen, SessionsDrawer),
+        editing: Option<(&Editor, &Annotations)>,
+        message: Option<&str>,
+    ) -> Frame {
+        let session = model(80, 40, &b"x\r\n".repeat(60));
+        let editing = editing.map(|(editor, values)| Editing {
+            editor,
+            values,
+            message,
+            label: "Paint".to_owned(),
+        });
+        let parts = (&session, &*drawer, &[][..]);
+        framed_in(screen, parts, instant(), (&Colours::new(None), editing))
+    }
+
+    fn shown(message: bool, tint: bool) -> Option<Shown> {
+        Some(Shown {
+            message,
+            focus: Part::Name,
+            tint,
+        })
+    }
+
+    /// The session's rows, and whether the session frame shows round them.
+    fn session(screen: &Screen) -> (u16, bool) {
+        (screen.desire().unwrap().rows, screen.top() == Top::Band)
+    }
+
+    /// ANN-01 and CHR-12 (pure supplement, #1493): opening the editor takes
+    /// its rows from the session at once, with no slide, its message a
+    /// row more, and closing gives them back; each is one change of the
+    /// session's size, and saying the same again none.
     #[test]
-    fn ann_03_the_border_shows_the_colour_stored_and_never_previews() {
-        let values = Annotations {
-            color: Some(Colour::Red),
-            ..Annotations::default()
-        };
-        let mut editor = Editor::open(id(), Part::Colour, &values);
-        editor.key(Press::Right, &values, true);
-        let frame = at_rest(&editor, &values);
-        let cell = |x, y| (frame.buffer[(x, y)].symbol(), frame.buffer[(x, y)].fg);
-        assert_eq!(cell(0, 0), ("╭", Color::Red));
-        assert_eq!(cell(0, 3), ("│", Color::Red));
-        let picker: String = (0..80).map(|x| cell(x, 3).0).collect();
-        assert!(picker.trim_end_matches(['│', ' ']).ends_with(" green"));
+    fn ann_01_the_editor_resizes_the_session_once_a_change() {
+        let (mut screen, _) = host((80, 30), true, 0);
+        let mut edits = |shown| (screen.edits(shown, instant()), session(&screen).0);
+        assert_eq!(edits(None), (false, 25));
+        assert_eq!(edits(shown(false, false)), (true, 19));
+        assert_eq!(edits(shown(false, false)), (false, 19));
+        assert_eq!(edits(shown(true, false)), (true, 18));
+        assert_eq!(edits(shown(false, false)), (true, 19));
+        assert_eq!(edits(None), (true, 25));
+        assert!(!screen.settle(instant() + Duration::from_secs(1)));
+    }
+
+    /// ANN-02 (pure supplement, #1493): the session keeps a row wherever
+    /// the fields leave one. The session frame shows above the editor only
+    /// while it leaves the session a row, from 10 rows, or 11 with a
+    /// message; the session, with none to show in, keeps a size of one.
+    #[test]
+    fn ann_02_the_session_frame_gives_way_to_the_editor() {
+        for (rows, message, left) in [
+            (16, false, (5, true)),
+            (16, true, (4, true)),
+            (11, true, (1, true)),
+            (10, true, (4, false)),
+            (10, false, (1, true)),
+            (9, false, (4, false)),
+            (6, false, (1, false)),
+            (5, true, (1, false)),
+        ] {
+            let (mut screen, _) = host((80, rows), true, 0);
+            screen.edits(shown(message, true), instant());
+            assert_eq!(session(&screen), left, "{rows} rows, message {message}");
+        }
+        let (mut screen, _) = host((80, 7), false, 0);
+        screen.edits(shown(false, false), instant());
+        assert_eq!(session(&screen), (1, false), "the edge has a row");
+        let blue = Some(Color::Blue);
+        assert_eq!(screen.editor_tint(blue), blue);
+        assert_eq!(host((80, 16), true, 0).0.editor_tint(blue), None);
+        screen.resize(TerminalSize { cols: 80, rows: 3 });
+        assert_eq!((screen.desire(), screen.editor_rows()), (None, 0));
+    }
+
+    /// ANN-02 and CHR-01 (pure supplement, #1493): the editor sits under
+    /// the session frame's bottom edge and beside the small drawer, which
+    /// still runs to the bottom of the host. The band keeps its label and
+    /// hides its hint, and the session's area is what the frame encloses.
+    #[test]
+    fn ann_02_the_editor_sits_under_the_frame_beside_the_drawer() {
+        let values = Annotations::default();
+        let editor = Editor::open(id(), Part::Name, &values);
+        let mut host = host((100, 20), true, 12);
+        let hinted = |frame: &Frame| text(&frame.buffer, 0).contains("Commands");
+        assert!(hinted(&frame(&mut host, None, None)));
+        let open = frame(&mut host, Some((&editor, &values)), Some("Why"));
+        let beside = |y| text(&open.buffer, y).chars().skip(12).collect::<String>();
+        assert!(!hinted(&open));
+        assert!(text(&open.buffer, 0).contains("Paint"));
+        assert_eq!(beside(12), "▀".repeat(88));
+        assert!(beside(11).starts_with("█    "), "{}", beside(11));
+        assert!(beside(10).starts_with("█ x  "), "{}", beside(10));
+        assert!(beside(13).starts_with("  Annotations  Paint  "));
+        assert!(beside(19).starts_with("  Why  "));
+        assert_eq!(host.0.session_area(), Rect::new(14, 3, 84, 8));
+        assert_eq!(open.cursor.map(|at| (at.column, at.row)), Some((16, 15)));
+        assert_eq!(host.0.on_status((12, 12)), Some(None), "the frame");
+        assert_eq!(host.0.on_status((12, 13)), None, "the editor");
+        let name = host.0.on_editor((14, 15));
+        assert_eq!(name, Some((Part::Name, None)));
+        assert!(host.0.clear.contains(&Rect::new(14, 15, 24, 1)));
+        frame(&mut host, None, None);
+        assert_eq!(host.0.on_editor((14, 15)), None);
+        // The canvas last painted is kept for a session holding its frame
+        // back, but not at another size.
+        host.0.edits(None, instant());
+        assert!(host.0.coherent.is_some());
+        host.0.edits(shown(false, false), instant());
+        assert!(host.0.coherent.is_none());
+    }
+
+    /// ANN-02 (pure supplement, #1493): with chrome off the editor is under
+    /// the session, whose rows below its area are never seen, as they are
+    /// while the session has yet to take its new size.
+    #[test]
+    fn ann_02_with_chrome_off_the_editor_is_under_the_session() {
+        let values = Annotations::default();
+        let editor = Editor::open(id(), Part::Name, &values);
+        let mut host = host((80, 20), false, 0);
+        let open = frame(&mut host, Some((&editor, &values)), None);
+        assert!(text(&open.buffer, 12).starts_with("x "));
+        assert_eq!(text(&open.buffer, 13), "─".repeat(80));
+        assert!(text(&open.buffer, 14).starts_with("  Annotations  Paint"));
+        assert!(!text(&open.buffer, 19).contains('x'));
     }
 
     /// ANN-02 and CHR-10 (pure supplement, #1210): on a black session the
-    /// editor's title, its label included, is bright black, to be read, in a
-    /// black border all the way round.
+    /// editor's heading names it in bright black, to be read.
     #[test]
-    fn chr_10_a_black_sessions_editor_has_a_readable_title_in_a_black_border() {
+    fn chr_10_a_black_sessions_heading_is_readable() {
         let values = Annotations {
             color: Some(Colour::Black),
             ..Annotations::default()
         };
         let editor = Editor::open(id(), Part::Name, &values);
-        let frame = at_rest(&editor, &values);
-        let cell = |x, y| (frame.buffer[(x, y)].symbol(), frame.buffer[(x, y)].fg);
-        let top: String = (0..80).map(|x| cell(x, 0).0).collect();
-        assert!(top.starts_with("╭─ annotations: Paint ─"), "{top}");
-        for x in (3..14).chain(16..21) {
-            assert_eq!(cell(x, 0).1, Color::DarkGray, "the title at {x}");
-        }
-        for (x, y, symbol) in [
-            (0, 0, "╭"),
-            (40, 0, "─"),
-            (0, 3, "│"),
-            (79, 3, "│"),
-            (0, 7, "╰"),
-        ] {
-            assert_eq!(cell(x, y), (symbol, Color::Black), "{x}, {y}");
-        }
+        let open = frame(&mut host((80, 20), true, 0), Some((&editor, &values)), None);
+        assert_eq!(open.buffer[(15, 14)].symbol(), "P");
+        assert_eq!(open.buffer[(15, 14)].fg, Color::DarkGray);
     }
 
-    /// ANN-04 (pure supplement): at rest the host's cursor is in the name
-    /// being edited.
+    /// CHR-04 (pure supplement, #1493): the editor opened as the hidden
+    /// drawers come back leaves the band its slide, and takes its rows at
+    /// once.
     #[test]
-    fn ann_04_the_cursor_is_in_the_focused_name() {
-        let values = Annotations::default();
-        let editor = Editor::open(id(), Part::Name, &values);
-        let cursor = at_rest(&editor, &values).cursor.unwrap();
-        assert_eq!((cursor.column, cursor.row), (2 + 7, 2));
+    fn chr_04_opening_the_editor_leaves_the_bands_slide() {
+        let (mut screen, _) = host((80, 30), true, 0);
+        screen.chrome(Chrome { hidden: true, ..ON });
+        screen.chrome_at(ON, instant());
+        assert!(screen.edits(shown(false, false), instant()));
+        assert_eq!(session(&screen).0, 24, "the band has yet to stop");
+        assert!(screen.settle(instant() + Duration::from_millis(150)));
+        assert_eq!(session(&screen).0, 19);
     }
 }

@@ -8,7 +8,7 @@ impl Screen {
     /// The host columns the small sessions drawer takes from the session:
     /// none while it or every drawer is hidden.
     pub(crate) fn left(&self) -> u16 {
-        let width = self.sessions.filter(|_| self.top() != Top::Hidden);
+        let width = self.sessions.filter(|_| !self.chrome.hidden);
         width.map_or(0, |width| crate::drawer::clamped(width, self.size.cols))
     }
 
@@ -45,8 +45,8 @@ impl Screen {
     }
 
     /// The session's area: the overlay less the small sessions drawer's
-    /// columns, and less the session frame and its padding while they
-    /// show.
+    /// columns and the annotations editor's rows, and less the session
+    /// frame and its padding while they show.
     pub(crate) fn session_area(&self) -> Rect {
         let overlay = self.overlay();
         let left = self.left().min(overlay.width);
@@ -54,6 +54,7 @@ impl Screen {
             Rect {
                 x: left,
                 width: overlay.width - left,
+                height: overlay.height.saturating_sub(self.editor_rows()),
                 ..overlay
             },
             self.inset(),
@@ -75,9 +76,13 @@ impl Screen {
 
     /// Whether chrome draws the band with the session frame, rather than
     /// the status bar, when the band shows: chrome on, on a host of at
-    /// least 8 rows.
+    /// least 8 rows that leaves the session one above any annotations
+    /// editor.
     pub(super) fn framed(&self) -> bool {
-        self.chrome.on && self.size.rows >= FRAME_HOST_ROWS
+        let TerminalSize { cols, rows } = self.size;
+        let beside = cols.saturating_sub(self.left());
+        let editor = self.editing.map_or(0, |shown| shown.rows((beside, rows)));
+        self.chrome.on && rows >= FRAME_HOST_ROWS && rows > BAND_ROWS + 2 * FRAME + editor
     }
 
     /// The band's rows: none while every drawer is hidden.
@@ -112,26 +117,32 @@ impl Screen {
             left,
             band,
             cols.saturating_sub(left),
-            rows.saturating_sub(band),
+            rows.saturating_sub(band + self.editor_rows()),
         );
         let chrome = framed.contains(at) && !self.session_area().contains(at);
         chrome.then_some(None)
     }
 
     /// The application area a selected controller should have: the host
-    /// less the small sessions drawer's columns, the band's row and, while
-    /// it shows, the session frame and its padding, or none when the host
-    /// is too small to show a session. While a drawer slides in, the
-    /// session keeps the room it had until it stops (#860): the frame
-    /// comes and goes with the band.
+    /// less the small sessions drawer's columns, the band's row, the
+    /// annotations editor's rows and, while it shows, the session frame and
+    /// its padding, or none when the host is too small to show a session.
+    /// It has a row even where the editor leaves none to show it in. While a
+    /// drawer slides in, the session keeps the room it had until it stops
+    /// (#860): the frame comes and goes with the band.
     pub(crate) fn desire(&self) -> Option<TerminalSize> {
         let TerminalSize { cols, rows } = self.size;
         let top = self.status_slide.sized();
         let frame = FRAME * u16::from(top > BAND_ROWS);
-        (cols >= MIN_HOST_COLS && rows >= MIN_HOST_ROWS).then(|| TerminalSize {
+        self.fits().then(|| TerminalSize {
             cols: cols.saturating_sub(self.drawer_slide.sized() + 2 * frame),
-            rows: rows.saturating_sub(top + frame),
+            rows: rows.saturating_sub(top + frame + self.editor_rows()).max(1),
         })
+    }
+
+    /// Whether the host is large enough to show a session.
+    pub(super) fn fits(&self) -> bool {
+        self.size.cols >= MIN_HOST_COLS && self.size.rows >= MIN_HOST_ROWS
     }
 
     /// Where overlays are drawn: every row below the band and any session

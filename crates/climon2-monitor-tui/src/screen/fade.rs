@@ -1,7 +1,6 @@
 //! Fades (#911; docs/tui/drawers.md, "Animation"): when a change of a
-//! covering drawer or of the annotations editor shows its old text fading,
-//! its edge moving and its new text fading in, and how far each covered
-//! cell has faded. Pure: every moment is an [`Instant`] the caller passes.
+//! covering drawer shows its old text fading, its edge moving and its new
+//! text fading in, and how far each covered cell has faded. Pure: every moment is an [`Instant`] the caller passes.
 //!
 //! A drawer that covers the session never resizes it, so unlike a slide
 //! ([`super::slide::Extent`]) a change here only says what to draw.
@@ -18,8 +17,7 @@ pub(crate) struct Times {
 }
 
 impl Times {
-    /// Only the edge moving: a drawer that appears or leaves, or the
-    /// editor growing or shrinking back.
+    /// Only the edge moving: a drawer that appears or leaves.
     pub(super) fn slide(self) -> Self {
         Self {
             out: Duration::ZERO,
@@ -120,26 +118,18 @@ pub(super) fn reached(edge: u16, base: u16, at: u16) -> f64 {
     (travelled / distance).min(1.0)
 }
 
-/// The axis an edge moves along.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Axis {
-    Columns,
-    Rows,
-}
-
-/// Fades the cells of `region` that an edge at `edge`, moving along `axis`
+/// Fades the cells of `region` that an edge at column `edge`, moving
 /// from `base`, has yet to cover, each as far as [`reached`] says.
 pub(super) fn ahead(
     buffer: &mut Buffer,
     region: Rect,
-    (axis, edge, base): (Axis, u16, u16),
+    (edge, base): (u16, u16),
     colours: &crate::theme::Colours,
 ) {
     let region = region.intersection(buffer.area);
     for y in region.top()..region.bottom() {
         for x in region.left()..region.right() {
-            let along = [x, y][usize::from(axis == Axis::Rows)];
-            colours.fade(&mut buffer[(x, y)], reached(edge, base, along));
+            colours.fade(&mut buffer[(x, y)], reached(edge, base, x));
         }
     }
 }

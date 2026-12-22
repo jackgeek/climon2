@@ -269,9 +269,11 @@ impl Interface {
     /// read's keys and pastes are submitted: the restoration a resize
     /// brings would refuse keys sent after it (#929). Every command that
     /// changes the session's area sets [`Interface::resize`] instead of
-    /// resizing at once.
+    /// resizing at once, and the annotations editor is placed as the read
+    /// left it.
     fn read_resized(&mut self) {
-        if mem::take(&mut self.resize) {
+        let placed = self.placed();
+        if mem::take(&mut self.resize) || placed {
             self.ask(library::Action::Drive(Drive::Resize));
         }
     }

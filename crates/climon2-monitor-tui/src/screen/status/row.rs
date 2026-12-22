@@ -182,48 +182,33 @@ mod tests {
     use super::*;
 
     /// CHR-02 and CHR-13 (pure supplement; chrome.md, "Too narrow"): too
-    /// narrow a border loses the hint first, then cuts the label from its
-    /// end with `…`; too narrow an inside row loses its items from the end,
-    /// the error taking only what is left, and the first alone is cut.
+    /// narrow a row loses its items from the end, the error taking only
+    /// what is left, and the first alone is cut.
     #[test]
-    fn too_narrow_a_drawer_drops_the_hint_then_cuts_the_label() {
+    fn too_narrow_a_row_drops_its_last_items_then_cuts_the_first() {
         let status = Status {
-            error: Some("connection refused"),
+            label: "vim".to_owned(),
+            error: Some("refused"),
             links: links(),
+            hint: None,
             ..running()
         };
-        let top = |width| drawer(&status, width).remove(0);
-        assert_eq!(top(46), "╭─ api • vim notes.txt ─── Ctrl+P: Commands ─╮");
-        assert_eq!(top(45), "╭─ api • vim notes.txt ─────────────────────╮");
-        assert_eq!(top(25), "╭─ api • vim notes.txt ─╮");
-        assert_eq!(top(24), "╭─ api • vim notes.t… ─╮");
-        assert_eq!(top(9), "╭─ ap… ─╮");
-        let inside = |width| drawer(&status, width).remove(1);
-        assert_eq!(
-            inside(81),
-            "│  Running             Controlling       Direct     connection refused   ○● yak │"
-        );
-        assert_eq!(
-            inside(60),
-            "│  Running             Controlling       Direct     ○● yak │"
-        );
-        assert_eq!(
-            inside(56),
-            "│  Running             Controlling       Direct     ○● │"
-        );
-        assert_eq!(
-            inside(55),
-            "│  Running             Controlling       Direct     c │"
-        );
-        assert_eq!(
-            inside(51),
-            "│  Running             Controlling       Direct   │"
-        );
-        assert_eq!(
-            inside(50),
-            "│  Running             Controlling               │"
-        );
-        assert_eq!(inside(15), "│  Running    │");
+        for (width, shown) in [
+            (
+                72,
+                "vim    Running             Controlling       Direct     refused   ○● yak",
+            ),
+            (
+                62,
+                "vim    Running             Controlling       Direct     ○● yak",
+            ),
+            (53, "vim    Running             Controlling       Direct"),
+            (52, "vim    Running             Controlling"),
+            (10, "vim"),
+            (2, "v…"),
+        ] {
+            assert_eq!(bar(&status, width).trim_end(), shown, "{width}");
+        }
     }
 
     /// #658: a status label wider than the slot's 18 cells, a Windows
@@ -309,22 +294,5 @@ mod tests {
             ),
             "     "
         );
-    }
-
-    /// CHR-15 (pure supplement): the top border loses its items from the
-    /// end of the list first, the hint keeping its place on the right.
-    #[test]
-    fn too_narrow_a_set_border_drops_the_items_listed_last() {
-        let items = [
-            entry(StatusItemKind::PaletteHint, None),
-            entry(StatusItemKind::Label, None),
-        ];
-        let status = Status {
-            label: "vim".to_owned(),
-            items: Some(&items),
-            ..running()
-        };
-        assert_eq!(drawer(&status, 30)[0], "╭─ vim ─── Ctrl+P: Commands ─╮");
-        assert_eq!(drawer(&status, 29)[0], "╭──────── Ctrl+P: Commands ─╮");
     }
 }

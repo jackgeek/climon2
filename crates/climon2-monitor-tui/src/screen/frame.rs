@@ -19,17 +19,12 @@ impl Screen {
         let mut underlines = Underlines::new();
         let below = self.overlay();
         let slid = self.slid(scene.now);
-        let session = self.canvas_area(slid);
         let cursor = self.upper(scene, (&mut buffer, &mut underlines), slid);
-        let tinted = scene.tint.is_some();
-        let edited =
-            (scene.editing.as_ref()).and_then(|editing| self.editor_layout(editing, tinted));
         // The drawer's rule runs beside the frame's top edge, as it slides.
         let band = slid.0.saturating_sub(FRAME * u16::from(self.framed()));
-        let below_editor = band.max(self.grow(scene.now, edited.as_ref()));
-        let search = self.sessions_drawer(scene, &mut buffer, (below_editor, slid.1));
+        let search = self.sessions_drawer(scene, &mut buffer, (band, slid.1));
         self.clear = Vec::new();
-        let editing = self.editor(scene, edited, (session, &mut buffer));
+        let editing = self.editor(scene, &mut buffer);
         let theme = scene.theme;
         let mut clear = std::mem::take(&mut self.clear);
         if let Some(asking) = &scene.asking {
@@ -52,7 +47,7 @@ impl Screen {
         self.clear = clear;
         self.toasted = self.toast(scene, &mut buffer);
         let modes = self.followed(scene);
-        self.overran &= self.covering.changing() || self.growing.changing();
+        self.overran &= self.covering.changing();
         Frame {
             buffer,
             cursor: shown_cursor(
@@ -97,10 +92,11 @@ impl Screen {
             }
         };
         if self.top() == Top::Band {
-            band::below(buffer, slid, line);
+            let bottom = self.size.rows - self.editor_rows();
+            band::below(buffer, slid, bottom, line);
         }
         let tab = scene.session.as_ref().and_then(history::tab);
-        let area = self.tab_area(slid, below, scene.editing.is_none());
+        let area = self.tab_area(slid, below);
         history::draw(tab, buffer, area, (line, scene.flash));
         let shows = |cursor: &HostCursor| below.contains((cursor.column, cursor.row).into());
         cursor.filter(shows)
@@ -110,9 +106,7 @@ impl Screen {
     /// status bar or, while the drawers are hidden, nothing, as chrome and
     /// the host's size decide, its bottom `slid` rows on the host's top
     /// rows as it slides (#860); where it drew the parts a click acts on
-    /// is kept for the clicks. While the annotations editor is open with
-    /// chrome on, it grows from the status drawer instead, until #1493
-    /// moves it under the session.
+    /// is kept for the clicks.
     fn status(
         &self,
         scene: &Scene<'_>,
@@ -124,21 +118,16 @@ impl Screen {
         let rows = BAND_ROWS + FRAME * u16::from(framed);
         let area = Rect::new(0, 0, self.size.cols, rows);
         let mut drawn = Buffer::empty(area);
-        let spots = if framed && scene.editing.is_some() {
-            status.drawer(&mut drawn, area, scene.theme)
-        } else {
-            let form = band::Form {
-                framed,
-                theme: scene.theme,
-                tint: scene.tint,
-            };
-            let row = Rect { height: 1, ..area };
-            let spots = band::band(status, &mut drawn, (row, left), form);
-            if framed {
-                band::top(&mut drawn, left, band::line(status, scene.theme));
-            }
-            spots
+        let form = band::Form {
+            framed,
+            theme: scene.theme,
+            tint: scene.tint,
         };
+        let row = Rect { height: 1, ..area };
+        let spots = band::band(status, &mut drawn, (row, left), form);
+        if framed {
+            band::top(&mut drawn, left, band::line(status, scene.theme));
+        }
         let shown = shown.min(rows);
         let shows = Rect {
             y: rows - shown,
@@ -154,13 +143,12 @@ impl Screen {
     /// What the band or bar shows of `scene` (chrome.md, "In each monitor
     /// state"): with a session selected, its label, its status, control
     /// and error; otherwise
-    /// that none is selected. The key mode, the links and the hint always.
+    /// that none is selected. The key mode and the links always, and the
+    /// hint unless the annotations editor is open.
     fn shown<'a>(&'a self, scene: &'a Scene<'a>) -> Status<'a> {
         let status = self.selected_status(scene);
-        match &scene.editing {
-            Some(editing) => self.edited_status(editing, status),
-            None => status,
-        }
+        let hint = status.hint.filter(|_| scene.editing.is_none());
+        Status { hint, ..status }
     }
 
     /// What the band shows of the selected session, its label
@@ -733,6 +721,7 @@ pub(super) mod tests {
         (colours, editing): (&crate::theme::Colours, Option<Editing<'_>>),
         toasts: &Toasts,
     ) -> Frame {
+        screen.edits(editing.as_ref().map(Editing::shown), now);
         let prefix = ControlKey::from_byte(0x1d).unwrap();
         let home = tempfile::tempdir().unwrap();
         let layout = climon2_core::layout::HomeLayout::at(home.path()).unwrap();

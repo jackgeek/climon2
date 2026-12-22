@@ -32,12 +32,6 @@ pub(super) fn mode_name(mode: KeyMode) -> &'static str {
     }
 }
 
-/// The label the status drawer shows: a remote session's starts with its
-/// `machine` and `: ` (chrome.md, "The top border").
-pub(crate) fn labelled(machine: Option<&str>, label: &str) -> String {
-    machine.map_or_else(|| label.to_owned(), |machine| format!("{machine}: {label}"))
-}
-
 /// A session's label with its name (#861; chrome.md, "The top border"):
 /// `name • title`, or the title alone for an unnamed session.
 pub(crate) fn named(
@@ -154,17 +148,6 @@ mod tests {
             shown(Control::Ended.label(), Canvas::View(model.view())),
             READ_ONLY
         );
-    }
-
-    /// CHR-01 and LNK-09 (pure supplement): a remote session's label starts
-    /// with its machine; a local one's has none.
-    #[test]
-    fn a_remote_sessions_label_starts_with_its_machine() {
-        assert_eq!(
-            labelled(Some("laptop"), "web • npm run dev"),
-            "laptop: web • npm run dev"
-        );
-        assert_eq!(labelled(None, "vim"), "vim");
     }
 
     /// The owner's decision of 2026-11-16 on #266 (pure supplement): while

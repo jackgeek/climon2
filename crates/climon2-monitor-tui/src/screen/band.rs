@@ -93,16 +93,16 @@ pub(super) fn top(buffer: &mut Buffer, left: u16, line: Style) {
 }
 
 /// The session frame's sides from host row `top` down, its padding inside
-/// them cleared, and its bottom edge on the last row, from column `left`
-/// to the right edge, in `line`: drawn over whatever the canvas painted
-/// there.
-pub(super) fn below(buffer: &mut Buffer, (top, left): (u16, u16), line: Style) {
+/// them cleared, and its bottom edge on the row before `end`, from column
+/// `left` to the right edge, in `line`: drawn over whatever the canvas
+/// painted there.
+pub(super) fn below(buffer: &mut Buffer, (top, left): (u16, u16), end: u16, line: Style) {
     let area = buffer.area;
-    if area.width.saturating_sub(left) < 2 * FRAME || top >= area.bottom() {
+    if area.width.saturating_sub(left) < 2 * FRAME || top >= end {
         return;
     }
     let (first, last) = (left, area.right() - 1);
-    let bottom = area.bottom() - 1;
+    let bottom = end - 1;
     for y in top..bottom {
         sides(buffer, (first, last), y, line);
     }
@@ -267,7 +267,7 @@ mod tests {
             buffer.set_string(0, y, "x".repeat(10), Style::new().fg(Color::Red));
         }
         top(&mut buffer, 3, line);
-        below(&mut buffer, (3, 3), line);
+        below(&mut buffer, (3, 3), 7, line);
         let rows: Vec<String> = (1..7).map(|y| row(&buffer, y)).collect();
         assert_eq!(
             rows,
@@ -285,8 +285,8 @@ mod tests {
         }
         assert_eq!(buffer[(4, 3)].fg, Color::Reset, "the padding");
         let mut narrow = Buffer::empty(Rect::new(0, 0, 6, 4));
-        below(&mut narrow, (2, 3), line);
-        below(&mut narrow, (4, 0), line);
+        below(&mut narrow, (2, 3), 4, line);
+        below(&mut narrow, (4, 0), 4, line);
         top(&mut narrow, 6, line);
         assert_eq!(narrow, Buffer::empty(Rect::new(0, 0, 6, 4)));
     }
@@ -312,12 +312,21 @@ mod tests {
         top(&mut two, 3, line);
         assert_eq!([row(&two, 1), row(&two, 2)], ["xxx▄▄", "xxx██"]);
         let mut four = filled(6, 4);
-        below(&mut four, (1, 2), line);
+        below(&mut four, (1, 2), 4, line);
         let rows: Vec<String> = (1..4).map(|y| row(&four, y)).collect();
         assert_eq!(rows, ["xx█  █", "xx█  █", "xx▀▀▀▀"]);
         let mut short = filled(6, 3);
-        below(&mut short, (1, 0), line);
+        below(&mut short, (1, 0), 3, line);
         assert_eq!([row(&short, 1), row(&short, 2)], ["█    █", "▀▀▀▀▀▀"]);
+        // Above the annotations editor's rows, which it leaves alone.
+        let mut above = filled(6, 5);
+        below(&mut above, (1, 0), 3, line);
+        let rows: Vec<String> = (1..5).map(|y| row(&above, y)).collect();
+        assert_eq!(rows, ["█    █", "▀▀▀▀▀▀", "xxxxxx", "xxxxxx"]);
+        let untouched = filled(6, 5);
+        let mut none = untouched.clone();
+        below(&mut none, (3, 0), 3, line);
+        assert_eq!(none, untouched);
     }
 
     /// CHR-01, CHR-03, CHR-06, LNK-09 and TRM-03 (pure supplement;

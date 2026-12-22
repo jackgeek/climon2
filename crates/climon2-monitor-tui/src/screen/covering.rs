@@ -12,7 +12,7 @@
 //! state, so a frame compares the drawer with the last one it drew. Each
 //! frame keeps the drawer as it drew it whole, which a change away from it
 //! draws as the old drawer.
-use super::fade::{self, Axis, Phase, Timeline, Times};
+use super::fade::{self, Phase, Timeline, Times};
 use super::*;
 use crate::drawer::{Place, SessionsDrawer};
 
@@ -274,7 +274,7 @@ impl Screen {
         if drawing.fading {
             let rows = self.size.rows.saturating_sub(drawing.top);
             let ahead = Rect::new(edge, drawing.top, full.saturating_sub(edge), rows);
-            fade::ahead(buffer, ahead, (Axis::Columns, edge, base), drawing.colours);
+            fade::ahead(buffer, ahead, (edge, base), drawing.colours);
         }
         if slides {
             self.sliding_large(drawing, (place, edge), buffer);
@@ -628,7 +628,7 @@ mod tests {
     }
 
     /// CHR-12 (pure supplement, #911): a host resize ends a change at
-    /// once, as it ends every slide, and so does the editor's.
+    /// once, as it ends every slide.
     #[test]
     fn a_host_resize_ends_a_change_at_once() {
         let start = instant();
@@ -641,7 +641,6 @@ mod tests {
         let resized = shot(&mut screen, &drawer, (start, 75), &colours);
         assert_eq!(resized.edge(), Some(39));
         assert_eq!(resized.fg((50, 3)), Color::Reset);
-        assert!(!screen.growing.changing());
     }
 
     /// CHR-12 and #860's Measure case (pure supplement, #911): once a frame

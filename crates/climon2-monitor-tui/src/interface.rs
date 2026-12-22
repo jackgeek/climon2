@@ -402,12 +402,19 @@ impl Interface {
         self.context = context;
     }
 
-    /// A drawer that stopped sliding by `now` resizes the session, once,
-    /// to the room it leaves (#860).
+    /// A drawer that stopped sliding by `now`, or the annotations editor
+    /// opening, closing or showing or clearing its message, resizes the
+    /// session, once, to the room it leaves (#860, #1493).
     fn settle(&mut self, now: Instant) {
-        if self.device.screen.settle(now) {
+        if self.settled(now) {
             self.ask(library::Action::Drive(Drive::Resize));
         }
+    }
+
+    /// Whether what settles by `now` changes the session's size.
+    fn settled(&mut self, now: Instant) -> bool {
+        let stopped = self.device.screen.settle(now);
+        self.placed() || stopped
     }
 
     fn context(&self) -> InputContext {
@@ -420,8 +427,9 @@ impl Interface {
             Event::End(ending) => Ok(Some(ending)),
             Event::Resize(size) => {
                 self.device.screen.resize(size);
-                self.ask(library::Action::Drive(Drive::Resize));
                 self.shrunk();
+                self.placed();
+                self.ask(library::Action::Drive(Drive::Resize));
                 self.show().map(|()| None)
             }
             Event::Input(bytes) => self.input(bytes),

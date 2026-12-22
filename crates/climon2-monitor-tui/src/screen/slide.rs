@@ -166,7 +166,7 @@ impl super::Screen {
     /// is over (#911). The monitor's log says so once per change, for
     /// #860's Measure case (#946).
     pub(crate) fn overran(&mut self, took: Duration) {
-        let changing = self.covering.changing() || self.growing.changing();
+        let changing = self.covering.changing();
         if changing && !self.overran {
             let took_ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
             tracing::info!(
@@ -225,17 +225,6 @@ impl super::Screen {
         self.drawer_slide.settle(now) | status
     }
 
-    /// The form the annotations editor grows from, and its rows: the
-    /// status drawer with chrome on and room for the frame, otherwise the
-    /// bar.
-    pub(super) fn form(&self) -> (super::Top, u16) {
-        if self.framed() {
-            (super::Top::Band, super::DRAWER_ROWS)
-        } else {
-            (super::Top::Bar, super::BAND_ROWS)
-        }
-    }
-
     /// The area round the session as the drawers show, `slid`: right of
     /// the small sessions drawer's shown columns and below the band's and
     /// any frame top's shown rows.
@@ -246,10 +235,12 @@ impl super::Screen {
     }
 
     /// Where the session's canvas is drawn as the drawers show, `slid`:
-    /// [`Screen::slid_area`] less the session frame and its padding while
-    /// they show.
+    /// [`Screen::slid_area`] less the annotations editor's rows, and the
+    /// session frame and its padding while they show.
     pub(super) fn canvas_area(&self, slid: (u16, u16)) -> Rect {
-        super::inset(self.slid_area(slid), self.inset())
+        let mut area = self.slid_area(slid);
+        area.height = area.height.saturating_sub(self.editor_rows());
+        super::inset(area, self.inset())
     }
 
     /// Where the small sessions drawer is drawn whole, below `top`: at its
