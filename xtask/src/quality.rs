@@ -653,13 +653,15 @@ pub(crate) const PLATFORM_SUITE: &[&[&str]] = &[
     &["-p", "climon2-platform"],
 ];
 
-/// The suite the gate runs, as `cargo test` argument lists: the whole workspace on Linux,
-/// and on macOS and Windows what their Platform jobs run.
-pub(crate) const SUITE: &[&[&str]] = if cfg!(any(windows, target_os = "macos")) {
-    PLATFORM_SUITE
-} else {
-    &[&["--workspace"]]
-};
+/// The suite the gate of the system `os` runs, as `cargo test` argument lists: the whole
+/// workspace on Linux, and on macOS and Windows what their Platform jobs run.
+pub(crate) fn suite(os: &str) -> &'static [&'static [&'static str]] {
+    if os == "linux" {
+        &[&["--workspace"]]
+    } else {
+        PLATFORM_SUITE
+    }
+}
 
 /// How many test programs run at once: `given`, the variable's value, or else `usual`.
 /// None, for `cargo test`'s one at a time, where that is `0`.
@@ -716,19 +718,20 @@ fn cargo_test_at_once(root: &Path, jobs: Option<OsString>) -> io::Result<Command
     Ok(command)
 }
 
-/// Names the suite to the quality scripts when it is only part of the workspace; without
-/// it they test the whole workspace. It also applies the worker job limit, and says how
-/// many test programs a worker runs at once.
-fn suite_environment<'a>(command: &'a mut Command, workers: &str) -> &'a mut Command {
+/// Names the suite of `os` to the quality scripts when it is only part of the workspace;
+/// without it they test the whole workspace. It also applies the worker job limit, and
+/// says how many test programs a worker runs at once.
+fn suite_environment<'a>(command: &'a mut Command, os: &str, workers: &str) -> &'a mut Command {
     let jobs = test_jobs(
         env::var_os(WORKER_TEST_JOBS_VARIABLE),
         usual_here(workers).1.to_string(),
     );
     worker_test_jobs(command, jobs);
-    if SUITE != [["--workspace"]] {
+    let suite = suite(os);
+    if suite != [["--workspace"]] {
         command.env(
             "CLIMON2_MUTATION_SUITE",
-            serde_json::to_string(SUITE).expect("the suite serializes"),
+            serde_json::to_string(suite).expect("the suite serializes"),
         );
     }
     worker_limits(command, env::var_os(WORKER_JOBS_VARIABLE))
@@ -1135,7 +1138,14 @@ fn gates_on(os: &str, scope: Scope) -> io::Result<()> {
 }
 
 pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> {
-    gates_on(env::consts::OS, scope)?;
+    check_as(env::consts::OS, root, selection, scope)
+}
+
+/// [`check`] as the system `os` runs it: `os` decides which scopes it gates, its suite and
+/// how it measures. The sources it reads and their coverage stay those of this system, whose
+/// compiler builds them. The gate's tests give `os`, to check each system's gate anywhere.
+fn check_as(os: &str, root: &Path, selection: Selection, scope: Scope) -> io::Result<()> {
+    gates_on(os, scope)?;
     let sources = shipped_sources(root)?;
     let scored: Vec<_> = scope
         .select(sources.clone())
@@ -1149,24 +1159,25 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
     }
     verify_llvm_cov()?;
     verify_tools(root)?;
-    if scope == Scope::Native && cfg!(windows) {
+    if scope == Scope::Native && os == "windows" {
         // The Windows tooling has no history behind it (docs/for-humans/windows/quality.md): prove
         // mutants really run and killed processes keep coverage before trusting either.
         sentinel(root)?;
         killed_coverage_probe(root)?;
     }
-    let report = coverage_report(root, SUITE)?;
+    let report = coverage_report(root, suite(os))?;
     verify_native_coverage(root, &report)?;
     run(tool(root, "crapper")
         .args(["--use-existing-coverage", "--threshold", CRAP_THRESHOLD])
         .args(&scored))?;
     let workers = scope.workers()?;
     let stage_timeouts = root.join(STAGE_TIMEOUTS);
-    if !baseline_measures(scope) {
+    if !baseline_measures(os, scope) {
         // Unloaded and warm: before the load rounds that rehearse them and any mutation worker.
         let paths: Vec<_> = targets.iter().map(|target| &target.path).collect();
         run(suite_environment(
             own_targets(&mut python_script(root, "test-mutation.py")),
+            os,
             &workers,
         )
         .arg(MUTATION_TIMEOUT_FACTOR)
@@ -1177,6 +1188,7 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
         // Its suites run as the workers do, in their environment.
         run(suite_environment(
             own_targets(&mut python_script(root, "check-mutation-load.py")),
+            os,
             &workers,
         )
         .args([
@@ -1199,12 +1211,12 @@ pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> 
     if run.targets.is_empty() {
         return Ok(());
     }
-    verify_worker_baseline(root, &sources, &workers)?;
+    verify_worker_baseline(root, os, &sources, &workers)?;
     let uncovered = uncovered_platform_mutants(root, &run, &report)?;
     for mutant in &uncovered {
         eprintln!("{mutant}");
     }
-    let mutated = mutate(root, &workers, run, scope, &stage_timeouts);
+    let mutated = mutate(root, os, &workers, run, scope, &stage_timeouts);
     if !uncovered.is_empty() {
         eprintln!(
             "{} mutants of platform files are on lines no test reaches; each must be \
@@ -1330,19 +1342,24 @@ fn worklisted(path: &Path, os: &str) -> bool {
 /// suite once more only to time it. It does where the suite is named, which leaves no
 /// earlier stage to time, and no load round rehearses the timeouts before the mutator
 /// starts.
-fn baseline_measures(scope: Scope) -> bool {
-    SUITE != [["--workspace"]] && scope.load_rounds().is_none()
+fn baseline_measures(os: &str, scope: Scope) -> bool {
+    suite(os) != [["--workspace"]] && scope.load_rounds().is_none()
 }
 
 /// Names the stage timeouts file to the mutator `mutation`, whose workers apply it, and
 /// has its own run of the suite write that file where no earlier run did. The workers are
 /// told the timeout factor too: a test program that outlives its timeout is held to that
 /// factor times its twin's run in the unchanged build, under the same load (#1568).
-fn timed<'a>(mutation: &'a mut Command, scope: Scope, stage_timeouts: &Path) -> &'a mut Command {
+fn timed<'a>(
+    mutation: &'a mut Command,
+    os: &str,
+    scope: Scope,
+    stage_timeouts: &Path,
+) -> &'a mut Command {
     mutation
         .env("CLIMON2_MUTATION_STAGE_TIMEOUTS", stage_timeouts)
         .env("CLIMON2_MUTATION_TIMEOUT_FACTOR", MUTATION_TIMEOUT_FACTOR);
-    if baseline_measures(scope) {
+    if baseline_measures(os, scope) {
         mutation.env("CLIMON2_MUTATION_MEASURE", MUTATION_TIMEOUT_FACTOR);
     }
     mutation
@@ -1365,6 +1382,7 @@ fn chosen_runs<'a, 'p>(
 /// Its workers apply `stage_timeouts`, measured for at least every target.
 fn mutate(
     root: &Path,
+    os: &str,
     workers: &str,
     run_plan: RunPlan,
     scope: Scope,
@@ -1377,7 +1395,7 @@ fn mutate(
         .iter()
         .map(|planned| planned.target.path.as_path());
     chosen_runs(&mut mutation, paths);
-    suite_environment(timed(&mut mutation, scope, stage_timeouts), workers).args([
+    suite_environment(timed(&mut mutation, os, scope, stage_timeouts), os, workers).args([
         "--use-existing-coverage",
         "--mutate-all",
         "--max-workers",
@@ -1426,9 +1444,15 @@ fn python_script(root: &Path, script: &str) -> Command {
     command
 }
 
-fn verify_worker_baseline(root: &Path, sources: &[PathBuf], workers: &str) -> io::Result<()> {
+fn verify_worker_baseline(
+    root: &Path,
+    os: &str,
+    sources: &[PathBuf],
+    workers: &str,
+) -> io::Result<()> {
     run(suite_environment(
         own_targets(&mut python_script(root, "check-mutation-workspace.py")),
+        os,
         workers,
     )
     .args(sources))
@@ -1959,11 +1983,9 @@ mod tests {
                 &["-p", "climon2-platform"],
             ]
         );
-        if cfg!(any(windows, target_os = "macos")) {
-            assert_eq!(SUITE, PLATFORM_SUITE);
-        } else {
-            assert_eq!(SUITE, [&["--workspace"][..]]);
-        }
+        assert_eq!(suite("macos"), PLATFORM_SUITE);
+        assert_eq!(suite("windows"), PLATFORM_SUITE);
+        assert_eq!(suite("linux"), [&["--workspace"][..]]);
     }
 
     /// Each run of the macOS and Windows suite comes after the builds its tests need: the
@@ -2052,7 +2074,8 @@ mod tests {
             }
             other => panic!("unknown load-gate scope {other}"),
         };
-        check(Path::new(&root), Selection::Changed, scope).unwrap();
+        let os = env::var("LOAD_GATE_OS").unwrap();
+        check_as(&os, Path::new(&root), Selection::Changed, scope).unwrap();
     }
 
     /// Only an external `cp` ever opens the script for writing. A write
@@ -2111,8 +2134,15 @@ mod tests {
         }
     }
 
+    /// The gate as Linux runs it, the one system that gates every scope, wherever the
+    /// test itself runs.
     #[cfg(unix)]
     fn run_gate(gate: Gate) -> GateRun {
+        run_gate_as("linux", gate)
+    }
+
+    #[cfg(unix)]
+    fn run_gate_as(os: &str, gate: Gate) -> GateRun {
         use std::process::{Child, Stdio};
         /// The gate fixture's process. Dropped before it has ended, as when the test gives
         /// up on it, it shows what the gate printed and kills it.
@@ -2268,6 +2298,7 @@ esac
                 "--nocapture",
             ])
             .env("CLIMON2_LOAD_GATE_FIXTURE", root)
+            .env("LOAD_GATE_OS", os)
             .env("LOAD_GATE_SCOPE", gate.scope)
             .env("LOAD_GATE_SOURCE", &source)
             .env("LOAD_GATE_ADDED", &added)
@@ -2610,6 +2641,39 @@ esac
             run.output
         );
         assert_eq!(run.started("mutation"), None, "{:?}", run.events);
+    }
+
+    /// #1662, #1866: macOS's gate refuses shared source before it starts any tool, and gates
+    /// its own platform files with its Platform job's packages, whose timeouts the mutator's
+    /// own run measures.
+    #[cfg(unix)]
+    #[test]
+    fn the_macos_gate_refuses_shared_source_and_runs_its_platform_suite() {
+        let gate = |scope| Gate {
+            scope,
+            changed: true,
+            ..Gate::default()
+        };
+        for scope in ["ticket", "full", "host"] {
+            let run = run_gate_as("macos", gate(scope));
+            assert!(!run.success, "{scope}: {}", run.output);
+            assert!(
+                run.output.contains("macos gates only its own platform"),
+                "{scope}: {}",
+                run.output
+            );
+            assert!(run.events.is_empty(), "{scope}: {:?}", run.events);
+        }
+        let run = run_gate_as("macos", gate("native"));
+        assert!(run.success, "{}", run.output);
+        for package in ["climon2-launcher", "climon2-install", "climon2-platform"] {
+            let tests = format!("\"-p\" \"{package}\" \"--locked\"");
+            assert!(run.output.contains(&tests), "{package}: {}", run.output);
+        }
+        let whole_workspace = "\"--workspace\" \"--locked\"";
+        assert!(!run.output.contains(whole_workspace), "{}", run.output);
+        assert_eq!(run.started("stages"), None, "{:?}", run.events);
+        assert!(run.started("mutation").is_some(), "{:?}", run.events);
     }
 
     /// #449 review: the native gate qualifies a changed native file whose changes select no
@@ -3405,16 +3469,21 @@ No selected line holds a mutation site; nothing to mutate.
     }
 
     /// Gate speed-up (2026-12-02): the mutator runs the unmutated suite itself, unloaded,
-    /// before its workers start. Where the suite is named, which is on Windows, and no load
-    /// round needs the stage timeouts first, that run is told to write them, and the gate
-    /// makes no run of the suite only to time it.
+    /// before its workers start. Where the suite is named, which is on macOS and Windows,
+    /// and no load round needs the stage timeouts first, that run is told to write them,
+    /// and the gate makes no run of the suite only to time it.
     #[test]
     fn the_mutators_own_run_measures_a_named_suite_no_load_round_rehearses() {
-        for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {
-            let measures = cfg!(windows) && matches!(scope, Scope::Host | Scope::Native);
-            assert_eq!(baseline_measures(scope), measures, "{scope:?}");
+        let systems = ["linux", "macos", "windows"];
+        let scopes = [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native];
+        for (os, scope) in systems
+            .iter()
+            .flat_map(|os| scopes.map(|scope| (*os, scope)))
+        {
+            let measures = os != "linux" && matches!(scope, Scope::Host | Scope::Native);
+            assert_eq!(baseline_measures(os, scope), measures, "{os} {scope:?}");
             let mut mutation = Command::new("mutator");
-            timed(&mut mutation, scope, Path::new("timeouts.json"));
+            timed(&mut mutation, os, scope, Path::new("timeouts.json"));
             let set = |name: &str| {
                 let found = mutation.get_envs().find(|(key, _)| *key == name);
                 found.and_then(|(_, value)| value.map(OsStr::to_owned))
@@ -3422,17 +3491,17 @@ No selected line holds a mutation site; nothing to mutate.
             assert_eq!(
                 set("CLIMON2_MUTATION_STAGE_TIMEOUTS"),
                 Some("timeouts.json".into()),
-                "{scope:?}"
+                "{os} {scope:?}"
             );
             assert_eq!(
                 set("CLIMON2_MUTATION_TIMEOUT_FACTOR"),
                 Some(MUTATION_TIMEOUT_FACTOR.into()),
-                "{scope:?}"
+                "{os} {scope:?}"
             );
             assert_eq!(
                 set("CLIMON2_MUTATION_MEASURE"),
                 measures.then(|| MUTATION_TIMEOUT_FACTOR.into()),
-                "{scope:?}"
+                "{os} {scope:?}"
             );
         }
     }
