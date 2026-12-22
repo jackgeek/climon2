@@ -46,9 +46,26 @@ workspace tests, `dist` or `install`:
 ## What CI runs
 
 On Linux, CI runs the full runtime tests, real-terminal tests and tests of the
-packaged build. It runs them on macOS arm64 (`macos-15`) too, but only while
-the repository variable `CLIMON2_MACOS_TESTS` is `on`. Otherwise macOS only
-builds its release archive. No pull request job runs on Intel macOS; only
+packaged build.
+
+On macOS arm64 (`macos-15`), a pull request runs only what tests macOS's own
+code:
+
+| Job | What it runs | When |
+|---|---|---|
+| Release artifact | builds the macOS archive and checks the published native header against it | always |
+| Smoke | the [smoke test](../../GLOSSARY.md), `climon2-e2e/tests/smoke_macos.rs`, against that archive | always |
+| Platform | the `climon2-platform` package's tests, and the launcher's and the installer's | when the change affects macOS |
+| Scenarios | the platform scenarios, `climon2-e2e/tests/scenarios_macos.rs`, against that archive | when the change affects macOS |
+
+A **platform scenario** is a whole-product scenario only one operating system
+has; macOS has one, Apple's vim and `less` in a session. `tools/affected.py`
+decides when a change affects macOS ([Quality runners](quality-runners.md)).
+A push to `main`, a tag and a release also run the full test suite on macOS,
+and the end-to-end tests against its final archive, so a difference that
+shows only on macOS is found on `main`.
+
+No pull request job runs on Intel macOS; only
 [release qualification](distribution.md#release-qualification) and the
 Measure workflow do. Windows builds its own zip and runs the Windows tests
 selected by [Windows CI](windows/quality.md). Each platform tests the
@@ -127,6 +144,20 @@ of 5 or less on every shipped function (using coverage), and mutation testing
 with no survivors. It runs the tests in its coverage build, and once more in a
 build without coverage before it mutates. `cargo xtask test` runs them alone,
 without coverage.
+
+On macOS both commands are smaller, and match what CI runs there:
+
+- `cargo xtask test` runs the same source checks, then the Platform job's
+  tests, the native layout test, and the smoke test and platform scenarios.
+  These run against the archive `CLIMON2_E2E_ARCHIVE` names, or else against
+  the workspace's own build. `cargo xtask test --workspace` runs the whole
+  workspace's tests instead, on any system.
+- `cargo xtask check` runs the source checks and the native-only gate
+  (`cargo xtask mutate --native-only`), with or without `--full`. It scores and
+  mutates only macOS's own files, `.macos.rs` files and the installer's
+  listed macOS file. Their coverage, and the tests that judge each mutant,
+  come from the `climon2-platform` package's tests alone, or for the
+  installer's file from its own package's tests and the smoke test.
 
 Test code is not shipped, so neither score applies to it: an inline
 `mod tests`, a crate's `tests/` folder, and a test-only module file under its
@@ -308,10 +339,10 @@ see it pass. CI does not repeat it.
 
 A `v<workspace version>` tag runs:
 
-1. full macOS-only mutation, and the native runtime and archive checks (on
-   macOS only while `CLIMON2_MACOS_TESTS` is on);
+1. full macOS-only mutation, and every macOS check, the full test suite and
+   the final archive's end-to-end tests among them;
 2. [release qualification](distribution.md#release-qualification)
-   of the exact archives on all four platforms, whatever that variable says.
+   of the exact archives on all four platforms.
 
 The same final macOS archive must pass on both architectures. The Linux
 archive must pass on Ubuntu 24.04, under bash 5, with vim and less. The

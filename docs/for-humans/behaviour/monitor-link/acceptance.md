@@ -33,8 +33,10 @@ handshake, framing and relayed records over a plain byte stream. It lives in
 its own crate, `climon2-link`.
 
 Pair is the only end-to-end layer. No scenario needs a second machine or a
-second operating system. Relay and Pair scenarios run on x86-64 GNU/Linux and
-both macOS architectures, as the monitor's scenarios do.
+second operating system. Relay and Pair scenarios are neutral and run as the
+monitor's scenarios do: on x86-64 GNU/Linux for a pull request, and on macOS
+too for a push to `main` and in release qualification on both macOS
+architectures. None runs on macOS for a pull request.
 [What Windows runs](#what-windows-runs) covers Windows.
 
 Two test tools stand for every attacker in the threat model. Both belong to
@@ -482,7 +484,7 @@ relay, so the test decides when its Close comes, and the test marks the
 record as the monitor answered "not paired" does. The linked monitor keeps
 its link, shows `Pair again` and logs one warning; when the stand-in closes
 the link as "not paired" it ends and the monitor dials no more. Like the
-other Fault rows it runs on Linux and macOS.
+other Fault rows it runs where the Relay and Pair scenarios run.
 
 STO-05 and HOME-09 say each monitor follows a change within one second.
 Each monitor's watcher reads the store again every quarter of a second on a

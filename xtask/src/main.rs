@@ -37,7 +37,7 @@ mod test_tmp;
 use mutation_slice::{Selection, Slice};
 
 const HELP: &str = "\
-Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|uncovered-platform-mutants|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
+Usage: cargo xtask <check [--full] [--mutate-all] [--print-mutation-plan]|test [--workspace]|dist|install [--dir <directory>]|fixtures-check|setup-quality|mutation-probe|uncovered-platform-mutants|tooling-probe|release-check|clear-test-tmp|mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]|measure --archive <archive> --out <directory> [<flag>...]|qualify run ...|qualify verdict ...|qualify candidate ...>
 
 check runs test's checks, append-only fixtures, tooling proofs, coverage, crapper, mutation-load
 measurement and mutation. It runs the workspace tests in its coverage run and again, built
@@ -50,12 +50,17 @@ with a changed glob import, item macro, trait signature, associated type or unio
 unparsable base. One mutator run takes every file with a selected site, so the
 workspace baseline runs once; each changed file's --file-lines are the lines holding its own
 selected sites (from mutator --scan).
+On macOS check is the source checks and the native-only gate (mutate --native-only), and
+nothing more, with or without --full.
 check --full is the full gate, run before a feature branch merges to main with
 CLIMON2_MUTATION_BASE=origin/main: 5 load rounds, then mutation of whole files changed
 since that merge base.
 --mutate-all mutates every shipped file; --print-mutation-plan prints the selection and exits.
 test runs ShellCheck, then fmt, clippy and workspace tests, including packaged acceptance and
-the platform_files test of where platform code lives.
+the platform_files test of where platform code lives. On macOS it runs, after the same checks,
+what CI runs there: the climon2-platform package, the launcher's and the installer's tests, the
+native layout test, and the smoke test and platform scenarios (on CLIMON2_E2E_ARCHIVE where set).
+test --workspace runs the whole workspace's tests on every system, as main's full macOS run does.
 Before the workspace tests it checks that xtask's tests compile in a build of xtask alone, and
 runs the monitor terminal interface's build test alone, against its plain binary.
 setup-quality installs the pinned Python quality tools and cargo-llvm-cov.
@@ -117,8 +122,8 @@ fn main() -> ExitCode {
     };
     let result = if let Some(result) = unix_command(&args) {
         result
-    } else if args == ["test"] {
-        test()
+    } else if let Some(workspace) = test_options(&args) {
+        test(workspace)
     } else if args == ["dist"] {
         dist::run(workspace_root())
     } else if args == ["install"] {
@@ -174,6 +179,15 @@ fn unix_command(args: &[OsString]) -> Option<io::Result<()>> {
 #[cfg(not(unix))]
 fn unix_command(_: &[OsString]) -> Option<io::Result<()>> {
     None
+}
+
+/// `test [--workspace]`: whether the whole workspace's tests run on every system.
+fn test_options(args: &[OsString]) -> Option<bool> {
+    match args {
+        [command] if command == "test" => Some(false),
+        [command, flag] if command == "test" && flag == "--workspace" => Some(true),
+        _ => None,
+    }
 }
 
 /// `mutate [--native-only] [--mutate-all|--mutate-slice <k>]`, in that order.
@@ -244,8 +258,12 @@ impl CheckOptions {
         }
     }
 
-    fn scope(&self) -> quality::Scope {
-        if self.full {
+    /// The gate's scope on the system `os`: on macOS always the native-only gate over its
+    /// own platform files (#1612 point 19, #1662), whatever `--full` says.
+    fn scope(&self, os: &str) -> quality::Scope {
+        if os == "macos" {
+            quality::Scope::Native
+        } else if self.full {
             quality::Scope::Full
         } else {
             quality::Scope::Ticket
@@ -255,8 +273,14 @@ impl CheckOptions {
 
 #[cfg(unix)]
 fn check(options: CheckOptions) -> io::Result<()> {
+    let scope = options.scope(env::consts::OS);
     if options.print {
-        return quality::plan(workspace_root(), options.selection(), options.scope());
+        return quality::plan(workspace_root(), options.selection(), scope);
+    }
+    if scope == quality::Scope::Native {
+        // macOS: the source checks and the native-only gate, no more (#1612 point 19).
+        source_checks()?;
+        return quality::check(workspace_root(), options.selection(), scope);
     }
     fixtures::check(workspace_root())?;
     // No workspace tests here: the gate's coverage run is `cargo test --workspace
@@ -265,7 +289,7 @@ fn check(options: CheckOptions) -> io::Result<()> {
     source_checks()?;
     quality::probe(workspace_root())?;
     quality::tooling_probe(workspace_root())?;
-    quality::check(workspace_root(), options.selection(), options.scope())
+    quality::check(workspace_root(), options.selection(), scope)
 }
 
 /// The Cargo steps of `cargo xtask test` before its workspace tests, which the gate
@@ -301,9 +325,66 @@ const SOURCE_STEPS: [&[&str]; 4] = [
 /// test program even after one fails, so one run reports every failure (#1103).
 const WORKSPACE_TESTS: &[&str] = &["test", "--workspace", "--locked", "--no-fail-fast"];
 
-fn test() -> io::Result<()> {
+/// `cargo xtask test`'s runs of tests on macOS (#1612 point 18, #1662): what the checks
+/// run there for a change that affects macOS, in the Release artifact, Platform, Smoke and
+/// Scenarios jobs. Here the end-to-end tests run on the workspace's own build, unless
+/// `CLIMON2_E2E_ARCHIVE` names an archive, so that build comes before them.
+const MACOS_TESTS: &[&[&str]] = &[
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-platform",
+        "-p",
+        "climon2-launcher",
+        "-p",
+        "climon2-install",
+        "--no-fail-fast",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-core",
+        "--test",
+        "native_layout",
+        "--no-fail-fast",
+    ],
+    &["test", "--workspace", "--locked", "--no-run"],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-e2e",
+        "--test",
+        "smoke_macos",
+        "--no-fail-fast",
+    ],
+    &[
+        "test",
+        "--locked",
+        "-p",
+        "climon2-e2e",
+        "--test",
+        "scenarios_macos",
+        "--no-fail-fast",
+    ],
+];
+
+/// The test runs of `cargo xtask test` on the system `os`, or of `cargo xtask test
+/// --workspace` where `workspace`: the whole workspace, except on macOS without the flag.
+fn test_runs(os: &str, workspace: bool) -> &'static [&'static [&'static str]] {
+    const WHOLE: &[&[&str]] = &[WORKSPACE_TESTS];
+    if os == "macos" && !workspace {
+        MACOS_TESTS
+    } else {
+        WHOLE
+    }
+}
+
+fn test(workspace: bool) -> io::Result<()> {
     source_checks()?;
-    cargo_steps(&[WORKSPACE_TESTS])
+    cargo_steps(test_runs(env::consts::OS, workspace))
 }
 
 /// What `cargo xtask test` checks before its workspace tests: ShellCheck,
@@ -397,14 +478,166 @@ mod tests {
         let whole_workspace = |step: &[&str]| step[0] == "test" && step.contains(&"--workspace");
         assert!(!SOURCE_STEPS.iter().any(|step| whole_workspace(step)));
         assert!(whole_workspace(WORKSPACE_TESTS));
-        let mut covered = vec!["test"];
-        covered.extend(quality::SUITE.iter().flat_map(|selection| selection.iter()));
-        covered.extend(["--locked", "--no-fail-fast"]);
-        assert_eq!(WORKSPACE_TESTS, covered);
+        if cfg!(target_os = "linux") {
+            let mut covered = vec!["test"];
+            covered.extend(quality::SUITE.iter().flat_map(|selection| selection.iter()));
+            covered.extend(["--locked", "--no-fail-fast"]);
+            assert_eq!(WORKSPACE_TESTS, covered);
+        }
+    }
+
+    /// The packages `cargo test` arguments name with `-p`.
+    fn packages<'a>(arguments: &[&'a str]) -> Vec<&'a str> {
+        let mut named: Vec<_> = arguments
+            .windows(2)
+            .filter(|pair| pair[0] == "-p")
+            .map(|pair| pair[1])
+            .collect();
+        named.sort_unstable();
+        named
+    }
+
+    /// #1613 points 1 and 4: on macOS the gate covers and judges with what the Platform
+    /// job runs, each package on its own, and nothing else.
+    #[test]
+    fn the_macos_gate_runs_what_the_platform_job_runs() {
+        let gate: Vec<_> = quality::MACOS_SUITE
+            .iter()
+            .flat_map(|selection| packages(selection))
+            .collect();
+        let mut gate = gate;
+        gate.sort_unstable();
+        assert_eq!(gate, packages(MACOS_TESTS[0]));
+        assert!(
+            quality::MACOS_SUITE
+                .iter()
+                .all(|selection| packages(selection).len() == 1)
+        );
+    }
+
+    #[test]
+    fn test_takes_only_the_workspace_flag() {
+        let parse =
+            |args: &[&str]| test_options(&args.iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(parse(&["test"]), Some(false));
+        assert_eq!(parse(&["test", "--workspace"]), Some(true));
+        for args in [
+            &["test", "--full"][..],
+            &["test", "--workspace", "--workspace"],
+            &["check", "--workspace"],
+            &["--workspace", "test"],
+        ] {
+            assert_eq!(parse(args), None, "{args:?}");
+        }
+    }
+
+    /// #1612 point 18, #1662: `cargo xtask test` on a Mac runs what CI runs there; with
+    /// `--workspace`, and everywhere else, it runs the whole workspace's tests.
+    #[test]
+    fn test_runs_the_whole_workspace_except_on_macos_without_the_flag() {
+        for (os, workspace) in [
+            ("linux", false),
+            ("linux", true),
+            ("macos", true),
+            ("windows", false),
+        ] {
+            assert_eq!(test_runs(os, workspace), [WORKSPACE_TESTS], "{os}");
+        }
+        assert_eq!(test_runs("macos", false), MACOS_TESTS);
+        // The end-to-end tests come after the workspace build they install from.
+        let build = MACOS_TESTS
+            .iter()
+            .position(|run| run.contains(&"--no-run"))
+            .unwrap();
+        let first_e2e = MACOS_TESTS
+            .iter()
+            .position(|run| run.contains(&"climon2-e2e"))
+            .unwrap();
+        assert!(build < first_e2e);
+    }
+
+    /// The command line of each macOS test step in check.yml: the jobs that run on
+    /// macOS for a pull request, with the step's `$TESTS` taken from its job.
+    fn ci_macos_tests() -> Vec<String> {
+        let check = std::fs::read_to_string(workspace_root().join(".github/workflows/check.yml"))
+            .unwrap()
+            .replace("\r\n", "\n");
+        let mut found = Vec::new();
+        for name in [
+            "linux-dist",
+            "macos-platform",
+            "macos-smoke",
+            "macos-scenarios",
+        ] {
+            let body = check
+                .split(&format!("\n  {name}:\n"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("no job {name}"));
+            let lines: Vec<_> = body
+                .lines()
+                .take_while(|line| line.is_empty() || line.starts_with("    "))
+                .collect();
+            let tests = lines
+                .iter()
+                .find_map(|line| line.trim().strip_prefix("TESTS: "))
+                .unwrap_or_default();
+            let commands = if name == "macos-scenarios" {
+                // Its steps are the smoke job's, by anchor: its own command is the
+                // smoke job's with its own `$TESTS`.
+                vec!["cargo test --locked -p climon2-e2e --test \"$TESTS\" --no-fail-fast"]
+            } else {
+                lines
+                    .iter()
+                    .filter_map(|line| line.trim().strip_prefix("run: "))
+                    .filter(|command| command.starts_with("cargo test"))
+                    .filter(|command| {
+                        // In the shared Unix steps only the macOS ones.
+                        name != "linux-dist" || command.contains("native_layout")
+                    })
+                    .collect()
+            };
+            found.extend(
+                commands
+                    .into_iter()
+                    .map(|command| command.replace("\"$TESTS\"", tests)),
+            );
+        }
+        found
+    }
+
+    #[test]
+    fn test_on_macos_runs_what_ci_runs_there() {
+        let mut ci = ci_macos_tests();
+        let mut here: Vec<_> = MACOS_TESTS
+            .iter()
+            .map(|run| format!("cargo {}", run.join(" ")))
+            .collect();
+        ci.sort();
+        // CI's build before each archive test is the one build here.
+        ci.dedup();
+        here.sort();
+        assert_eq!(ci, here);
     }
 
     fn parse(args: &[&str]) -> Option<CheckOptions> {
         CheckOptions::parse(&args.iter().map(OsString::from).collect::<Vec<_>>())
+    }
+
+    /// #1612 point 19: on macOS `check` is the native-only gate, whatever its flags.
+    #[test]
+    fn check_on_macos_is_the_native_only_gate() {
+        for args in [&["check"][..], &["check", "--full"]] {
+            let options = parse(args).unwrap();
+            assert_eq!(options.scope("macos"), quality::Scope::Native, "{args:?}");
+        }
+        assert_eq!(
+            parse(&["check"]).unwrap().scope("linux"),
+            quality::Scope::Ticket
+        );
+        assert_eq!(
+            parse(&["check", "--full"]).unwrap().scope("linux"),
+            quality::Scope::Full
+        );
     }
 
     #[test]

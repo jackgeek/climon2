@@ -122,8 +122,8 @@ Every Windows job runs on the pull request that merges the feature branch into
 
 ### The switch
 
-A repository variable, `CLIMON2_WINDOWS_TESTS`, works like
-`CLIMON2_MACOS_TESTS`. It defaults to on. When it is off:
+A repository variable, `CLIMON2_WINDOWS_TESTS`, switches the Windows tests.
+It defaults to on. When it is off:
 
 - Test, Quality and Archive are skipped. Dist still builds the zip, and
   Neutral still proves shared source compiles and `climon2-core` passes on

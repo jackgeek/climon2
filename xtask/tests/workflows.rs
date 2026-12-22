@@ -11,6 +11,8 @@ use std::{fs, path::Path};
 mod archives;
 #[path = "workflows/gate_order.rs"]
 mod gate_order;
+#[path = "workflows/macos.rs"]
+mod macos;
 #[path = "workflows/unix.rs"]
 mod unix;
 
@@ -253,10 +255,19 @@ fn the_platforms_job_asks_the_platforms_script() {
         condition(&job(&check, "quality"))
             .starts_with("needs.platforms.outputs.macos != 'off' && "),
     );
-    let linux = "'[\"ubuntu-24.04\"]'";
-    for (name, key, platform, only) in [
-        ("macos", "runner", "macos", linux),
-        ("neutral", "os", "windows", linux),
+    // The test job's macOS leg runs only in the `full` tier (#1662); the
+    // neutral job's Windows leg skips when Windows is `off`.
+    for (name, key, start) in [
+        (
+            "macos",
+            "runner",
+            "fromJSON(needs.platforms.outputs.macos == 'full' && '[\"macos-15\", \"ubuntu-24.04\"]' || ",
+        ),
+        (
+            "neutral",
+            "os",
+            "fromJSON(needs.platforms.outputs.windows == 'off' && '[\"ubuntu-24.04\"]' || ",
+        ),
     ] {
         let lines = job(&check, name);
         let at = lines
@@ -264,12 +275,7 @@ fn the_platforms_job_asks_the_platforms_script() {
             .position(|line| line.trim_start().starts_with(&format!("{key}:")))
             .unwrap_or_else(|| panic!("{name} has no {key}"));
         let matrix = lines[at..at + 2].join(" ");
-        assert!(
-            matrix.contains(&format!(
-                "fromJSON(needs.platforms.outputs.{platform} == 'off' && {only} || "
-            )),
-            "{name}: {matrix}"
-        );
+        assert!(matrix.contains(start), "{name}: {matrix}");
         assert!(
             lines
                 .iter()
@@ -467,8 +473,9 @@ fn the_windows_test_job_runs_the_link_code() {
 }
 
 /// #1630: the Windows Test job runs the whole `climon2-platform` package,
-/// with no list of test files, as Linux and macOS do (`cargo xtask test`
-/// tests the workspace), so no platform test file is left out on Windows.
+/// with no list of test files, as Linux (`cargo xtask test` tests the
+/// workspace) and macOS's Platform job (#1662) do, so no platform test file
+/// is left out.
 #[test]
 fn the_windows_test_job_runs_the_whole_platform_package() {
     let check = workflow("check.yml");
@@ -482,9 +489,10 @@ fn the_windows_test_job_runs_the_whole_platform_package() {
         platform,
         ["run: cargo test --locked -p climon2-platform --no-fail-fast"]
     );
-    let macos = job(&check, "macos");
+    let macos = job(&check, "macos-platform");
     assert!(
-        macos.iter().any(|line| line.trim() == "cargo xtask test"),
+        macos.iter().any(|line| line.trim()
+            == "run: cargo test --locked -p climon2-platform -p climon2-launcher -p climon2-install --no-fail-fast"),
         "{macos:#?}"
     );
 }

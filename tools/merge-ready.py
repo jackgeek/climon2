@@ -6,6 +6,7 @@ import json
 import re
 import sys
 
+from affected import affected
 from ci_github import ApiError, fixture_api, gh_api
 from quality_paths import gates_for, needs_checks, required_gates
 
@@ -76,22 +77,28 @@ def opted_out(jobs, scope, step):
     )
 
 
-def hosted_checks(args, jobs):
+# macOS's jobs that run on every pull request, and those that run when its change
+# affects macOS (#1612 points 6 and 9, #1662).
+MACOS_ALWAYS = ["Release artifact / macos-universal", "Smoke / macos-15"]
+MACOS_AFFECTED = ["Platform / macos-15", "Scenarios / macos-15"]
+
+
+def hosted_checks(args, jobs, paths):
     required = [
         "Platforms", "ubuntu-24.04 / bash 5", "Platform-neutral / ubuntu-24.04",
         "Platform-neutral / windows-latest", "Windows scope", "Archive scope",
         "Windows dist / windows-2025",
-        "Release artifact / linux-x86_64-gnu", "Release artifact / macos-universal",
+        "Release artifact / linux-x86_64-gnu", *MACOS_ALWAYS,
     ]
+    # The same rule the Platforms job asks (tools/affected.py), here over the
+    # pull request's changed paths.
+    if "macos" in affected(paths):
+        required.extend(MACOS_AFFECTED)
     # Only a change to packaging, a tag or a release runs the archive jobs
     # (#1794). Accept their skip only from the Archive scope's opt-out.
     archives = not opted_out(jobs, "Archive scope", "Archive scope excludes the archive jobs")
     if archives:
         required.append("Final archive / ubuntu-24.04 / bash 5")
-    if args.macos_tests == "on":
-        required.append("macos-15 / bash 5")
-        if archives:
-            required.append("Final archive / macos-15 / bash 5")
     # Even with the switch off, xtask can force Windows testing. Accept only
     # an explicit opt-out from the scope job, never a skipped test by itself.
     excluded = args.windows_tests == "off" and opted_out(
@@ -136,7 +143,7 @@ def verdict(api, args, pr):
         url = f"{root}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
         jobs = {job["name"]: job for job in api("GET", url)["jobs"]}
         if workflow == "check":
-            names = hosted_checks(args, jobs)
+            names = hosted_checks(args, jobs, paths)
         for name in names:
             job = jobs.get(name)
             if not job or job["status"] != "completed" or job["conclusion"] != "success":
@@ -258,7 +265,6 @@ def main():
     publisher = commands.choices["publish"]
     publisher.add_argument("--run-id", type=int, required=True)
     publisher.add_argument("--own-runners", default="")
-    publisher.add_argument("--macos-tests", default="")
     publisher.add_argument("--windows-tests", default="")
     publisher.add_argument("--windows-quality", default="")
     activation = commands.choices["activate"]

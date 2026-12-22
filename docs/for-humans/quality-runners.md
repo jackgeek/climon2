@@ -66,10 +66,11 @@ branch it compares the whole branch with its last common commit with
   list alone needs no native runner.
 
 `tools/affected.py` holds this rule. It also holds the rule for when a
-change **affects** macOS or Windows, which decides the hosted Windows jobs
-below and in [Windows quality](windows/quality.md#the-switch). Both rules are
-written there once. The selector, `merge-ready` and the hosted jobs read
-them from there.
+change **affects** macOS or Windows, which decides the hosted macOS jobs (see
+[Which macOS jobs a run has](#which-macos-jobs-a-run-has)) and the hosted
+Windows jobs below and in [Windows quality](windows/quality.md#the-switch).
+Both rules are written there once. The selector, `merge-ready` and the hosted
+jobs read them from there.
 
 If the merge base is more than 100 first-parent commits behind `main`, an
 automatic branch gate stops before reserving hardware. Update the branch
@@ -155,10 +156,13 @@ file ([#1623](https://github.com/jackgeek/climon2/issues/1623)):
 - A mutant of a launcher or installer file listed in
   `xtask/src/native-sources.txt`, on macOS or Windows, runs that package's own
   tests and that system's [smoke test](../../GLOSSARY.md). This starts at each
-  system's switch, when its smoke test exists. Until then the file keeps the
-  suite.
-- A mutant of any other file runs the suite, as before: the whole workspace on
-  Linux and macOS, and the runs listed as `WINDOWS_SUITE` on Windows.
+  system's switch, when its smoke test exists: macOS has switched, and Windows
+  keeps the suite until it does. On macOS the smoke test installs the
+  workspace's own test build, so the mutant builds the whole workspace first.
+- A mutant of any other file runs the suite: the whole workspace on Linux; on
+  macOS the `climon2-platform` package's tests and the launcher's and the
+  installer's, as its Platform job runs them; and the runs listed as
+  `WINDOWS_SUITE` on Windows.
 
 While platform code moves into platform files, a file still listed in
 `xtask/src/native-sources.txt` without a suffix keeps the suite. The gate
@@ -184,9 +188,17 @@ system call, is rewritten or given a way to be tested. In any other file,
 neutral, launcher or installer, an uncovered mutant is skipped as before. The
 [rolling full mutation pass](#the-rolling-full-mutation-pass) lists them all.
 
+**Coverage on each system.** Linux measures coverage over the whole
+workspace. macOS, since its switch, measures it over its suite alone: the
+`climon2-platform` package's tests cover its platform files, and the
+installer's own tests cover the installer's file. The smoke test and the
+platform scenarios count for no coverage. Windows still measures it over
+`WINDOWS_SUITE` until its switch.
+
 **The worklist.** `cargo xtask uncovered-platform-mutants` measures coverage
-of `cargo test -p climon2-platform` alone, the suite each system will use
-after its switch. It then prints every mutant of this system's own platform
+of `cargo test -p climon2-platform` alone, the suite each system uses after
+its switch. On macOS, which has switched, the gate itself now fails on what it
+lists. It then prints every mutant of this system's own platform
 files, registry-listed ones included, that no test of that package reaches.
 The launcher's and the installer's files are left out, because they keep
 their own package's tests. The command fails on nothing it finds; it is a
@@ -202,6 +214,30 @@ was chosen in another file. That only ever tries more mutants, never fewer,
 and the plan shows how many each file gains this way. A new file adds all its
 lines to the list, so it can gain the most. Until the mutator takes a list per
 file, the owner keeps this (2026-11-27).
+
+## Which macOS jobs a run has
+
+The hosted checks (`check.yml`) test macOS in four jobs, and on `main` in
+full. Which of them a run has is its **tier**. From `smoke` to `full`, each
+tier runs the jobs of the tier above it in this table and more:
+
+| Tier | Runs | Which runs get it |
+| --- | --- | --- |
+| `smoke` | Release artifact (the archive, and the published native header checked against it), and Smoke (the [smoke test](../../GLOSSARY.md) against that archive) | A pull request whose change does not affect macOS |
+| `platform` | Also Platform (lint and tests of the `climon2-platform` package, the launcher and the installer) and Scenarios (macOS's platform scenarios, Apple's vim and `less` in a session, against that archive) | A pull request whose change affects macOS, as `tools/affected.py` decides |
+| `full` | Also the full test suite on macOS, and the end-to-end tests against the final macOS archive when packaging changed | A push to `main`, a tag and a release |
+| `off` | Nothing on macOS | A pull request into the monitor links or the TUI redo feature's branches |
+
+`tools/check-platforms.sh` names the tier, and every macOS job asks for it.
+`merge-ready` requires Release artifact and Smoke of every pull request into
+`main`, and Platform and Scenarios of one whose change affects macOS.
+
+The full run on `main` keeps the standing guard the pull requests lost: a
+difference in shared code that shows only on macOS fails on `main` within
+the hour, and its failure gets a ticket of its own (owner decision on
+[#1662](https://github.com/jackgeek/climon2/issues/1662), 2026-12-21). The
+repository variable `CLIMON2_MACOS_TESTS`, which once turned the macOS tests
+on and off, is retired.
 
 ## The monitor links feature's branches
 
@@ -317,8 +353,8 @@ check before the feature merges into `main`.
 
 In `.github/workflows/check.yml`, a pull request whose base is
 `feature/tui-look` or a `tui-look/*` branch runs no Windows job, whatever it
-changes, Windows-only code included. Its macOS jobs follow the repository
-variable, as on any other pull request. Every platform runs on the pull
+changes, Windows-only code included. Its macOS jobs are any pull request's
+([Which macOS jobs a run has](#which-macos-jobs-a-run-has)). Every platform runs on the pull
 request that merges `feature/tui-look` into `main`. The scripts
 `tools/quality-scope.sh` and `tools/check-platforms.sh` hold these rules.
 

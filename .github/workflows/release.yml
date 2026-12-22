@@ -53,9 +53,8 @@ jobs:
           fi
   # Release qualification (#122) between build and publish: the complete
   # acceptance matrix on the exact candidate archives, natively on x86-64
-  # GNU/Linux and both macOS architectures, and on Windows below. It always runs the macOS jobs,
-  # whatever CLIMON2_MACOS_TESTS says (owner decision on #122); pull requests
-  # never qualify. Each job records every case's evidence, failures
+  # GNU/Linux and both macOS architectures, and on Windows below. It always
+  # runs the macOS jobs (owner decision on #122); pull requests never qualify. Each job records every case's evidence, failures
   # included, and uploads it.
   qualify:
     name: Qualify / ${{ matrix.runner }}

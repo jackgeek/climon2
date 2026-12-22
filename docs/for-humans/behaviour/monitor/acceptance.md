@@ -111,7 +111,14 @@ The frames in between, their timings and skipped frames are proven by the
 monitor's pure tests with an injected clock, as a supplement. The packaged
 monitor has no test clock, so no Monitor-layer test waits for a frame.
 
-Focused deterministic and packaged-monitor scenarios run for relevant changes.
+Focused deterministic and packaged-monitor scenarios run for relevant changes,
+on x86-64 GNU/Linux. Every scenario in this matrix is neutral: no climon2
+source decides its outcome differently on macOS, so its Linux run proves it,
+and a pull request runs none of them on macOS. macOS runs its smoke test and
+its one **platform scenario**, a whole-product scenario only macOS has:
+Apple's vim and `less` in a session (`climon2-e2e/tests/scenarios_macos.rs`).
+A push to `main` still runs every scenario on macOS
+([What CI runs](../../development.md#what-ci-runs)).
 Before release, require the complete supported-architecture conformance matrix,
 native-fault evidence and operational measurements for the exact candidate
 artifacts. Dedicated heavy jobs are allowed; an older build or informal demo

@@ -78,6 +78,7 @@ TESTS = {
     "macos": (
         "crates/climon2-e2e/tests/smoke_macos.rs",
         "crates/climon2-e2e/tests/scenarios_macos.rs",
+        "crates/climon2-e2e/tests/support/",
     ),
     "windows": (
         "crates/climon2-cli/tests/smoke_windows.rs",

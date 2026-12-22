@@ -792,10 +792,22 @@ fn test_command(python: &Path) -> io::Result<String> {
     Ok(format!(r#""{python}" tools/test-mutation.py"#))
 }
 
-/// The suite the gate runs, as `cargo test` argument lists: the whole workspace, except on
-/// Windows.
+/// The suite the gate runs on macOS since its switch (#1662, #1613 points 1, 4 and 15):
+/// what the Platform job runs there. The `climon2-platform` package's tests alone cover
+/// and judge its platform files; the installer's and the launcher's own tests cover theirs.
+/// The installer first, as on Windows: it takes seconds.
+pub(crate) const MACOS_SUITE: &[&[&str]] = &[
+    &["-p", "climon2-install"],
+    &["-p", "climon2-launcher"],
+    &["-p", "climon2-platform"],
+];
+
+/// The suite the gate runs, as `cargo test` argument lists: the whole workspace on Linux,
+/// and on macOS and Windows their own suites.
 pub(crate) const SUITE: &[&[&str]] = if cfg!(windows) {
     WINDOWS_SUITE
+} else if cfg!(target_os = "macos") {
+    MACOS_SUITE
 } else {
     &[&["--workspace"]]
 };
@@ -1261,7 +1273,20 @@ pub fn plan(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the system `os` runs the gate of `scope`: macOS gates only its own platform files
+/// since its switch (#1662). Its suite is what its Platform job runs, which cannot judge
+/// shared source.
+fn gates_on(os: &str, scope: Scope) -> io::Result<()> {
+    if os == "macos" && scope != Scope::Native {
+        return Err(io::Error::other(
+            "macOS gates only its own platform files: run `cargo xtask mutate --native-only`",
+        ));
+    }
+    Ok(())
+}
+
 pub fn check(root: &Path, selection: Selection, scope: Scope) -> io::Result<()> {
+    gates_on(env::consts::OS, scope)?;
     let sources = shipped_sources(root)?;
     let scored: Vec<_> = scope
         .select(sources.clone())
@@ -2057,6 +2082,32 @@ fn verify_observation(text: &str) -> io::Result<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1662: macOS runs only the native-only gate; every other system runs any.
+    #[test]
+    fn macos_gates_only_its_own_platform_files() {
+        for scope in [Scope::Ticket, Scope::Full, Scope::Host, Scope::Native] {
+            assert!(gates_on("linux", scope).is_ok(), "{scope:?}");
+            assert!(gates_on("windows", scope).is_ok(), "{scope:?}");
+            assert_eq!(gates_on("macos", scope).is_ok(), scope == Scope::Native);
+        }
+    }
+
+    /// #1613 points 1, 4 and 15: macOS's gate suite is its Platform job's packages.
+    #[test]
+    fn the_macos_suite_is_the_platform_package_the_launcher_and_the_installer() {
+        assert_eq!(
+            MACOS_SUITE,
+            [
+                &["-p", "climon2-install"][..],
+                &["-p", "climon2-launcher"],
+                &["-p", "climon2-platform"],
+            ]
+        );
+        if cfg!(target_os = "macos") {
+            assert_eq!(SUITE, MACOS_SUITE);
+        }
+    }
 
     /// The mutator's site log and summary for the sentinel, as it prints them.
     fn sentinel_log(checked: &str, unchecked: &str) -> String {

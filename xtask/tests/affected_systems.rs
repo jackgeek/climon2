@@ -153,6 +153,7 @@ fn a_systems_smoke_test_scenarios_and_their_support_affect_that_system() {
         ("crates/climon2-test-term/tests/windows_host.rs", "windows"),
         ("crates/climon2-e2e/tests/smoke_macos.rs", "macos"),
         ("crates/climon2-e2e/tests/scenarios_macos.rs", "macos"),
+        ("crates/climon2-e2e/tests/support/mod.rs", "macos"),
         // Until the switch, the Windows test job still runs the CLI's
         // Windows suites, and the relay and link peers they drive.
         ("crates/climon2-cli/tests/pair_windows.rs", "windows"),

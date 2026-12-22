@@ -71,18 +71,23 @@ alternatively select the checksum line for the downloaded archive.
 ## Release gates
 
 The checks workflow runs full runtime/terminal tests and strict formatting,
-Clippy and ShellCheck on native Linux x86_64, and on macOS arm64 while the
-repository variable `CLIMON2_MACOS_TESTS` is `on`; otherwise macOS only builds
-its release archive. The checks workflow runs nothing on macOS x86_64
-([#1133](https://github.com/jackgeek/climon2/issues/1133)). The macOS quality and archive jobs
-below need that variable too.
+Clippy and ShellCheck on native Linux x86_64. On macOS arm64 a pull request
+builds the release archive and runs the smoke test against it, and, when its
+change affects macOS, the `climon2-platform` package's tests, the launcher's
+and the installer's, and macOS's one **platform scenario**, a whole-product
+scenario only macOS has: Apple's vim and `less` in a session, against the
+archive (`climon2-e2e/tests/scenarios_macos.rs`). A push to `main`, a tag and
+a release run the full tests and the final archive's end-to-end tests on
+macOS too ([Quality runners](quality-runners.md#which-macos-jobs-a-run-has)).
+The checks workflow runs nothing on macOS x86_64
+([#1133](https://github.com/jackgeek/climon2/issues/1133)).
 Shared and Linux-specific coverage-backed CRAP and mutation, including
 instrumentation/worker-isolation proofs, run on the dedicated Linux development
-host. CI does not repeat them. macOS arm64 CI runs
-`cargo xtask mutate --native-only`, scoring only registered macOS-exclusive
-source and mutating changed functions in that set. Shared-only changes skip this
-quality run. The native-only run still collects real workspace coverage and
-requires the unchanged full-workspace worker baseline before mutation.
+host. CI does not repeat them. At release, macOS arm64 CI runs
+`cargo xtask mutate --native-only --mutate-all`, scoring and mutating only
+macOS's own files: the `.macos.rs` files and the installer's macOS file. Its
+coverage and its unchanged worker baseline come from macOS's suite alone, the
+`climon2-platform` package's tests and the launcher's and the installer's.
 Both scopes keep CRAP <= 5 and zero surviving mutants.
 Windows retains its platform-neutral contract job.
 
@@ -135,9 +140,8 @@ permits the first-platform-release exception.
 Before tagging, the maintainer must run `cargo xtask check --full --mutate-all` locally
 for the exact release commit. CI cannot certify that local result. Tagged
 releases require all macOS-exclusive source to pass CRAP and mutation in CI,
-plus every native runtime and archive job; on macOS these run only while
-`CLIMON2_MACOS_TESTS` is on, and only on arm64, so release qualification below
-is what always covers both macOS architectures.
+plus every native runtime and archive job; on macOS these run only on arm64,
+so release qualification below is what covers both macOS architectures.
 
 ### Release qualification
 
@@ -145,8 +149,7 @@ Between building and publishing, the Release workflow qualifies the exact
 candidate archives against the [acceptance matrix](behaviour/monitor/acceptance.md)
 ([#122](https://github.com/jackgeek/climon2/issues/122)). Its `qualify` jobs
 run natively on `ubuntu-24.04` (x86-64 GNU/Linux), `macos-15` (arm64) and
-`macos-15-intel` (x86_64), always, whatever `CLIMON2_MACOS_TESTS` says (owner
-decision on #122), and on `windows-2025` for `windows-x86_64`, the fourth
+`macos-15-intel` (x86_64), always (owner decision on #122), and on `windows-2025` for `windows-x86_64`, the fourth
 platform ([#330](https://github.com/jackgeek/climon2/issues/330); see
 [Windows quality and CI qualification](windows/quality.md#release)); pull
 requests never qualify. Each job runs
