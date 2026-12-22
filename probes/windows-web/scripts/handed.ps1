@@ -12,6 +12,8 @@
 #          an old web monitor waits for the new one;
 #   ended  the same, and it has ended;
 #   keeps  its handles were left open, as when closing them fails.
+# Last, the second account asks for the listeners of a web monitor of the
+# first, which runs once elevated and once with a filtered token.
 param([int]$Port = 47700, [string[]]$States = @('waits', 'ended', 'keeps'))
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib.ps1')
@@ -79,6 +81,20 @@ try {
       }
     }
     $old, $new | Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+  foreach ($token in 'elevated', 'filtered') {
+    $p = $Port + $n; $n++
+    $tag = "old:$token-asked-by-other"
+    $a = @('--out', $out, 'bind-pair', '--port', $p, '--excl', '--hold', '30000', '--tag', $tag)
+    if ($token -eq 'elevated') { Start-Process -FilePath $ProbeExe -WindowStyle Hidden -ArgumentList $a }
+    else { & runas.exe /trustlevel:0x20000 ("`"$ProbeExe`" " + (($a | % { "`"$_`"" }) -join ' ')) }
+    $pair = Wait-Record 'bind-pair' $tag
+    if (-not $pair -or -not $pair.started) { Add-Content $out ('{"probe":"script-error","note":"the old pair never started","token":"' + $token + '"}'); continue }
+    Start-AsProbeAccount $work $cred @('take-pair', '--from', $pair.pid, '--handles', ($pair.handles -join ','), '--hold', '3000', '--tag', "new:other-account/old=$token")
+    Start-Sleep -Seconds 3
+    Add-OtherLines $work $out "other-account/old=$token"
+    Dial $p "H/other-account-asked/old=$token"
+    Get-Process probe -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   }
 }
 finally {
