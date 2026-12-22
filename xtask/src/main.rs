@@ -20,6 +20,7 @@ mod fixtures;
 #[path = "../../crates/climon2-test-term/src/give_up.rs"]
 mod give_up;
 mod help;
+mod kept_builds;
 #[cfg(unix)]
 mod library;
 mod measure;

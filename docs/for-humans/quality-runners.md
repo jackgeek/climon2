@@ -1196,12 +1196,49 @@ The noted times are kept with the run, in the artifact
 in `target/mutation-tests`. When it moves to another file, the mutator deletes
 the worker's folder, that copy included, and the worker copies the build
 again. In the runs by hand, changing files took 4% of the workers' time at 8
-workers and 39% at 16. In those runs, and in the 80-minute gate, a copy also
-took the folders that killed tests had left in `target/mutation-tests/tmp`,
-which nothing removes. Copies now leave `tmp` out
-([#1886](https://github.com/jackgeek/climon2/issues/1886)). The step logs the
-size of the build and of its `tmp` before it starts. Whether this is what
-slowed the 80-minute gate is not known.
+workers and 39% at 16. A copy leaves out the build's `tmp`, where tests make
+their folders ([#1886](https://github.com/jackgeek/climon2/issues/1886)).
+
+**Why that gate was slow.** The gate keeps `target` from one run to the next,
+and nothing removed old builds from it. The first gate with this summary, on
+2026-12-22, found 126 GiB in `target/mutation-tests`, where a fresh build has
+5. Each worker's copy took 92 seconds. The run by hand had a fresh build, and
+its copies with their clean-up took about 2 seconds. It made about 211 for 491
+mutants. At 92 seconds each, that adds 40 minutes for each of 8 workers to the
+35 the run needed: 75 of the 80 minutes. So the size of the build accounts for
+the gap.
+
+### The builds a gate keeps
+
+Before a gate builds anything, it removes each build it keeps that has passed
+a limit of about twice a fresh one (`xtask/src/kept_builds.rs`), and then
+builds it afresh:
+
+| Folder in `target` | What it holds | Limit |
+| --- | --- | --- |
+| `mutation-tests` | The build the workers copy | 10 GiB |
+| `coverage-build` | The build for the coverage run | 60 GiB on Linux, 30 GiB elsewhere |
+| `quality-run` | `cargo xtask` itself | 5 GiB |
+| `mutation-kept/<worker>/t` | Each Windows worker's own build | 5 GiB each |
+
+It also removes the `tmp` folder that tests left in each of them, and
+`mutation-load`, which only a killed load measurement leaves behind. The log
+has a line for each:
+
+```text
+Kept builds: removed target/mutation-tests: it held more than 10.0 GiB, so this gate builds it afresh.
+Kept builds: kept target/coverage-build: 27.6 GiB, at most 60.0 GiB.
+```
+
+On the PC, building `mutation-tests` from nothing took 51 seconds, and
+`coverage-build` 75 seconds. A limit was chosen over a fresh build every time
+because most gates are small and gain nothing from one. Removing only what the
+last build did not use would save less than that minute, now and then, and
+would depend on how Cargo lays out its folders.
+
+A build that can't be removed stays whole, and the log warns of it. On Windows
+that is always so for `quality-run`, because the gate runs from it: once the
+log says it is over its limit, delete it by hand while no gate runs.
 
 ### What counts as a kill
 

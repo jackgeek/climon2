@@ -1,5 +1,6 @@
 use crate::{
     coverage::Coverage,
+    kept_builds,
     mutation_plan::{ChangedItem, Changes, changed_items},
     mutation_record,
     mutation_slice::Selection,
@@ -1160,6 +1161,10 @@ fn check_as(os: &str, root: &Path, selection: Selection, scope: Scope) -> io::Re
     }
     verify_llvm_cov()?;
     verify_tools(root)?;
+    let running = env::current_exe().ok();
+    for line in kept_builds::trim(root, os, running.as_deref()) {
+        eprintln!("Kept builds: {line}.");
+    }
     if scope == Scope::Native && os == "windows" {
         // The Windows tooling has no history behind it (docs/for-humans/windows/quality.md): prove
         // mutants really run and killed processes keep coverage before trusting either.
@@ -2316,6 +2321,9 @@ case "$*" in
 esac
 "#,
         );
+        // What tests left in the warm build, which a gate removes before it builds.
+        fs::create_dir_all(root.join("target/mutation-tests/tmp")).unwrap();
+        fs::write(root.join("target/mutation-tests/tmp/left"), "").unwrap();
         // An earlier run's outcomes, which the mutator would carry forward into this one.
         fs::create_dir_all(root.join(".metrics/mutate")).unwrap();
         fs::write(root.join(".metrics/mutate/history.edn"), "{}\n").unwrap();
@@ -2496,6 +2504,28 @@ esac
                 "{scope}: {:?}",
                 run.events
             );
+        }
+    }
+
+    /// #1878: a gate says what it removed from the builds it keeps, before it builds.
+    #[cfg(unix)]
+    #[test]
+    fn a_gate_trims_the_builds_it_keeps_before_it_builds() {
+        for (os, scope) in [("linux", "host"), ("macos", "native")] {
+            let run = run_gate_as(
+                os,
+                Gate {
+                    scope,
+                    changed: true,
+                    ..Gate::default()
+                },
+            );
+            assert!(run.success, "{os}: {}", run.output);
+            let said = "Kept builds: removed target/mutation-tests/tmp: tests left it.";
+            let trimmed = run.output.find(said);
+            let coverage = run.output.find("CARGO_LLVM_COV_BUILD_DIR");
+            assert!(trimmed.is_some(), "{os}: {}", run.output);
+            assert!(trimmed < coverage, "{os}: {}", run.output);
         }
     }
 

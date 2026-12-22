@@ -63,6 +63,8 @@ fn a_run_is_summarized_as_kills_each_workers_time_and_the_slowest_stages() {
         // The gate's check, the mutator's baseline and an xtask test's own runner are no
         // worker's stages, but the check's copy was made with nothing else running.
         line(0, "climon2", "-", "warm build", "copy", "4.0 0"),
+        // One of the gate's own tests, copying its fixture's build.
+        line(0, "workspace", "-", "warm build", "copy", "0.0 0"),
         line(0, "climon2", "-", "--workspace", "test", "100.0 0"),
         line(60, "worker-0", "a.rs", "warm build", "copy", "60.0 0"),
         line(120, "worker-0", "a.rs", "--lib", "build", "60.0 0"),

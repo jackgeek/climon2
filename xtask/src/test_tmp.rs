@@ -96,7 +96,7 @@ fn made_in(parent: &Path, inherited: Option<OsString>) -> io::Result<RunDirector
 /// Removes `path` and all in it. A test may leave a folder it made read-only,
 /// which would refuse its entries' removal, so each folder is made writable
 /// first.
-fn remove(path: &Path) -> io::Result<()> {
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
