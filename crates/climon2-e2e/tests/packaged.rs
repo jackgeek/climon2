@@ -499,6 +499,18 @@ fn killed_installed_daemon_reports_logs_and_list_reclaims_stale_session() {
     package.assert_clean();
 }
 
+/// Waits until a log of `package`'s says that a CLI's wait for its daemon
+/// to be ready was kept at `at` milliseconds of its startup clock.
+fn startup_kept(package: &Package, at: u64) {
+    let line = format!("test hook: daemon startup kept at {at} ms on a clock standing still");
+    give_up::wait_for(&line, || {
+        let said = |path: &std::path::PathBuf| {
+            fs::read_to_string(path).unwrap_or_default().contains(&line)
+        };
+        package.logs().iter().any(said).then_some(())
+    });
+}
+
 /// #19/#21.7/#25/#38: only hook-enabled debug siblings inject named pre-command
 /// panic and never-ready startup faults. Both cross the actual launcher/CLI
 /// readiness boundary, preserve production deadlines, report logs and clean up.
@@ -515,16 +527,28 @@ fn debug_hook_startup_panic_and_never_ready_report_and_clean_up() {
         command.args(["exec", "climon2-fixture", "report"]);
         command.arg(&report);
         command.env("CLIMON2_DAEMON_FAULT", fault);
+        let startup = package.isolation.home().join("startup-clock");
+        let clock = (fault == "never-ready").then(|| StillClock::stopped(startup.clone()));
         if fault == "never-ready" {
-            // The product's own five seconds, which other tests lengthen.
+            // The product's own five seconds, which other tests lengthen, on
+            // a clock that stands still until the scenario moves it.
             command.env_remove(give_up::daemon_startup().0);
+            command.env("CLIMON2_DAEMON_STARTUP_CLOCK", &startup);
         }
-        let started = std::time::Instant::now();
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
-        assert_eq!(terminal.wait_exit().unwrap(), 125);
-        if fault == "never-ready" {
-            assert!(started.elapsed() >= std::time::Duration::from_secs(5));
+        if let Some(clock) = &clock {
+            // A millisecond short of the five seconds the CLI still waits
+            // for the daemon to be ready; at the five seconds it gives up.
+            startup_kept(&package, 0);
+            clock.set(4_999);
+            startup_kept(&package, 4_999);
+            assert!(
+                !terminal.screen().contains("climon2: error:"),
+                "gave up early"
+            );
+            clock.set(5_000);
         }
+        assert_eq!(terminal.wait_exit().unwrap(), 125);
         assert_eq!(terminal.screen().matches("climon2: error:").count(), 1);
         assert!(terminal.screen().contains("(logs: "));
         drop(terminal);
