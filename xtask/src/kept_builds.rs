@@ -77,7 +77,7 @@ fn trim_to(
     let mut workers: Vec<_> = fs::read_dir(target.join("mutation-kept"))
         .into_iter()
         .flatten()
-        .filter_map(|entry| Some(entry.ok()?.file_name().into_string().ok()?))
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .collect();
     workers.sort();
     builds.extend(
