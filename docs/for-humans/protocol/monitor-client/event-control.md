@@ -15,7 +15,9 @@ The [client](../../../../GLOSSARY.md#sessions) reports daemon
 `CM1_GRANTED` / `data.granted` has [period](../../../../GLOSSARY.md#attachment-and-control)/
 [restoration ID](../../../../GLOSSARY.md#protocol-and-plugin-concepts), effective
 [geometry](../TERMS.md#geometry) and
-reason attach/take-control/hand-back/successor. `CM1_REVOKED` / `data.revoked`
+reason attach/take-control/hand-back/successor, or retake-control
+(`CM1_RETAKE_CONTROL`) for the instance's own granted
+[Retake](request-retake.md) under `yield-v1`. `CM1_REVOKED` / `data.revoked`
 has period/restoration and takeover/session-ending reason. All IDs are nonzero;
 record [generation](../TERMS.md#connection-generation) scopes them. See [header](client-v1.h),
 [values](README.md#shared-values) and [mapping](README.md#events-and-ordering).
@@ -46,6 +48,8 @@ background hand-back uses canonical effective geometry and may apply/Ready
 without paint. Revocation invalidates readiness/viewing/incomplete restoration;
 membership remains, no live mirroring or connected revoked-cache inspection.
 Old authority is invalid regardless of when the old reader receives revocation.
+A [Yield](request-yield.md)'s success ends the held period in the same way,
+with no `CM1_REVOKED`.
 
 Required events cannot be lost/coalesced; same-library delivery release owns
 buffers. See [ownership/order](README.md#function-calls-and-ownership),

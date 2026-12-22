@@ -4,8 +4,7 @@
 //! credit back, and whether it stops reading once the stream has opened,
 //! until the test releases it (#514, #550). It is built from the link
 //! code's own hub end, so it is honest but for how it reads. Its link runs
-//! on a [`LinkClock`], which reads no real time: one that follows the
-//! relay's `CLIMON2_RELAY_CLOCK` file moves with the relay's.
+//! on its relay's clock ([`LinkClock::of_relay`]).
 use climon2_link::{
     Advertisement, Carrier, Hello, HubClose, HubEnd, HubRecord, HubStream, Next, OpenStream,
     PublicKey, RelayRecord, RelayStream, Revisions, Session, StaticKey, Time, client, drive,
@@ -167,14 +166,18 @@ fn given_up<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'st
 /// Links with the relay at `relay` as [`read`] does, and gives every
 /// session it advertises up to Snapshot complete; then closes the link as
 /// disconnected. Give-up code ends a scenario that never completes it.
-pub fn snapshot(relay: SocketAddr, own: [u8; 32], relay_key: [u8; 32]) -> Vec<Session> {
+pub fn snapshot(relay: SocketAddr, keys: ([u8; 32], [u8; 32]), clock: LinkClock) -> Vec<Session> {
     given_up("Snapshot complete", move || {
-        snapshotting(relay, own, relay_key)
+        snapshotting(relay, keys, clock)
     })
 }
 
 /// [`snapshot`], on the calling thread.
-fn snapshotting(relay: SocketAddr, own: [u8; 32], relay_key: [u8; 32]) -> Vec<Session> {
+fn snapshotting(
+    relay: SocketAddr,
+    (own, relay_key): ([u8; 32], [u8; 32]),
+    clock: LinkClock,
+) -> Vec<Session> {
     let hello = Hello::new("9.9.9", "stand-in", 1_048_576).unwrap();
     let own = StaticKey::from_private(own);
     let relay_key = PublicKey::from_bytes(relay_key);
@@ -196,7 +199,7 @@ fn snapshotting(relay: SocketAddr, own: [u8; 32], relay_key: [u8; 32]) -> Vec<Se
         }
         Ok(Next::Wait)
     };
-    let mut wire = Dialled::new(stream, LinkClock::default(), None);
+    let mut wire = Dialled::new(stream, clock, None);
     drive(&mut end, &mut wire, &mut Seeded::fresh(), between).unwrap();
     advertised
 }
@@ -226,8 +229,7 @@ fn take_control() -> HubStream {
 }
 
 /// The stand-in's connection, read through the link socket as a hub
-/// monitor reads its link. Its link runs on a [`LinkClock`], which reads no
-/// real time. While it is held, it reads nothing: from when the stream
+/// monitor reads its link. While it is held, it reads nothing: from when the stream
 /// opened until its release says so.
 struct Dialled<'a> {
     stream: LinkStream,

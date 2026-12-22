@@ -29,7 +29,7 @@ fn macos_installs_the_pinned_shellcheck_and_checks_its_hash() {
             assert!(
                 lines[..step]
                     .iter()
-                    .any(|line| line.contains("apt-get install -y clang libclang-dev shellcheck"))
+                    .any(|line| line.contains("tools/apt-install.sh clang libclang-dev shellcheck"))
                     == (*name != "quality"),
                 "{file} {name}: Linux keeps apt"
             );

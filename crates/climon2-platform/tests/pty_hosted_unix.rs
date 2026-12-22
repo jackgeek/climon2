@@ -24,7 +24,7 @@ use std::{
     io,
     num::NonZeroU32,
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -275,6 +275,56 @@ fn dropping_a_running_command_kills_and_reaps_it() {
     let pid = hosted.pid();
     drop(hosted);
     assert!(!running(pid));
+}
+
+/// Sets this process's soft descriptor limit; the one it replaced.
+fn limit_descriptors(soft: libc::rlim_t) -> libc::rlim_t {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes only `limit`.
+    let read = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) };
+    assert_eq!(read, 0, "{}", io::Error::last_os_error());
+    let replaced = std::mem::replace(&mut limit.rlim_cur, soft);
+    // SAFETY: setrlimit only reads `limit`.
+    let set = unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
+    assert_eq!(set, 0, "{}", io::Error::last_os_error());
+    replaced
+}
+
+/// Drops a running command that ignores SIGHUP while this process may open
+/// no descriptor, then says whether the command is still a child to reap.
+#[test]
+#[ignore = "owned subprocess fixture"]
+fn dropping_fixture() {
+    let hosted = start(&["sh", "-c", "trap '' HUP; printf 'ready\\n'; exec sleep 600"]);
+    read_until(&hosted, "ready");
+    let pid = hosted.pid();
+    let replaced = limit_descriptors(0);
+    drop(hosted);
+    limit_descriptors(replaced);
+    let reaped = process::unix::try_wait(pid).map_err(|error| error.raw_os_error());
+    println!("\nreaped {}", reaped == Err(Some(libc::ECHILD)));
+}
+
+/// #1881: with no descriptor left, Linux cannot list the session's processes
+/// to kill them. The drop still kills and reaps the command, where it used
+/// to wait for ever for one that ignores SIGHUP. In a process of its own, as
+/// the limit is the whole process's.
+#[test]
+fn issue1881_a_drop_that_cannot_list_the_session_still_kills_and_reaps_the_command() {
+    let mut fixture = Command::new(std::env::current_exe().unwrap())
+        .args(fixture::fixture_args("dropping_fixture"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ended = give_up::poll_for(|| fixture.try_wait().unwrap());
+    let _ = fixture.kill();
+    let output = fixture.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(ended.is_some(), "the drop never ended: {text}");
+    assert!(text.contains("\nreaped true\n"), "{text}");
 }
 
 #[test]

@@ -17,6 +17,7 @@ mod support;
 use climon2_link_peers::{
     Ended, Link, RelayClose,
     hub::{self, HubLink},
+    stand_in::{LinkClock, archive},
 };
 use climon2_test_term::{
     HostModel, HostSettings, JobShape, Options, Terminal, controlled_pwsh, rerun_outside,
@@ -29,7 +30,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     thread::JoinHandle,
 };
-use support::{Home, Package, enter, relay_note, wait};
+use support::{Home, Package, enter, relay_note, still::StillLinks, wait};
 use windows_sys::Win32::System::Console::{
     AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
     SetConsoleCtrlHandler,
@@ -112,7 +113,21 @@ fn relay(
     model: HostModel,
     command: &str,
 ) -> (Terminal, SocketAddr) {
-    let shell = home.pwsh(package, pwsh, "OUTER");
+    relay_with(package, home, pwsh, (model, command), &[])
+}
+
+/// [`relay`], with `env` set for the relay, such as a test hook it reads.
+fn relay_with(
+    package: &Package,
+    home: &Home,
+    pwsh: &Path,
+    (model, command): (HostModel, &str),
+    env: &[(String, String)],
+) -> (Terminal, SocketAddr) {
+    let mut shell = home.pwsh(package, pwsh, "OUTER");
+    for (name, value) in env {
+        shell.env(name, value);
+    }
     let mut terminal =
         Terminal::spawn_hosted(shell, ROWS, COLS, Options::default(), hosted(model)).unwrap();
     wait(&mut terminal, home, "OUTER> ");
@@ -201,13 +216,26 @@ fn mint(terminal: &mut Terminal, home: &Home) -> String {
 
 /// A stand-in hub monitor pairs with the relay at `address`, then links
 /// and stays linked on a thread of its own until the link ends, which the
-/// thread gives. Returns once the relay shows the link.
-fn linked(terminal: &mut Terminal, home: &Home, address: SocketAddr) -> JoinHandle<HubLink> {
+/// thread gives. Its clock is that of the relay, started with `env`
+/// ([`LinkClock::of_relay`]). Returns once the relay shows the link.
+fn linked(
+    terminal: &mut Terminal,
+    home: &Home,
+    address: SocketAddr,
+    env: &[(String, String)],
+) -> JoinHandle<HubLink> {
     let pin = mint(terminal, home);
-    let paired = hub::pair(address, &pin).unwrap();
+    let paired = hub::pair(address, &pin, LinkClock::of_relay(env)).unwrap();
     let link = hub::link(address, paired);
     wait(terminal, home, " Linked");
     link
+}
+
+/// What names a relay its clock, which stands still in a test build, as the
+/// stand-in's does ([`StillLinks`]).
+fn owned(hook: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = |&(name, value): &(&str, &str)| (name.to_owned(), value.to_owned());
+    hook.iter().map(owned).collect()
 }
 
 /// Set in the copy of this test binary that sends the console of the
@@ -292,15 +320,12 @@ fn console_events_stop_the_relay_with_130(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
+    let still = StillLinks::new(archive());
+    let env = owned(&still.relay_hook());
     for event in [CTRL_BREAK_EVENT, CTRL_C_EVENT] {
-        let (mut terminal, address) = relay(
-            &package,
-            &home,
-            &pwsh,
-            model,
-            "c2 relay --listen 127.0.0.1:0",
-        );
-        let hub = linked(&mut terminal, &home, address);
+        let asked = (model, "c2 relay --listen 127.0.0.1:0");
+        let (mut terminal, address) = relay_with(&package, &home, &pwsh, asked, &env);
+        let hub = linked(&mut terminal, &home, address, &env);
         interrupt(&home, event);
         closed_for_stopping(hub);
         let log = stopped_with(&home, 130);
@@ -336,14 +361,11 @@ fn closing_the_console_stops_the_relay_with_129(model: HostModel) {
     let Some((package, home, pwsh)) = setup() else {
         return;
     };
-    let (mut terminal, address) = relay(
-        &package,
-        &home,
-        &pwsh,
-        model,
-        "c2 relay --listen 127.0.0.1:0",
-    );
-    let hub = linked(&mut terminal, &home, address);
+    let still = StillLinks::new(archive());
+    let env = owned(&still.relay_hook());
+    let asked = (model, "c2 relay --listen 127.0.0.1:0");
+    let (mut terminal, address) = relay_with(&package, &home, &pwsh, asked, &env);
+    let hub = linked(&mut terminal, &home, address, &env);
     terminal.close();
     closed_for_stopping(hub);
     let log = stopped_with(&home, 129);

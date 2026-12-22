@@ -12,7 +12,6 @@ mod support;
 use climon2_link_peers::{
     EndReason, RelayStream, Session,
     reader::{self, Reading, STARVING},
-    stand_in::LinkClock,
 };
 use climon2_test_term::{HostModel, give_up, hook_clock::StillClock, release_timing};
 use serde_json::{Value, json};
@@ -21,6 +20,7 @@ use support::{
     hub::{Hub, hub_size, lists, rows},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
     remote::*,
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -109,14 +109,14 @@ const LINK: u64 = 16_384 + MIB;
 #[test]
 fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
     outside(|| {
-        let Some(mut relay) = RelayHome::start(MODEL) else {
+        let still = StillLinks::new(archive());
+        let Some(mut relay) = still.relay(MODEL) else {
             return;
         };
         watched(&relay, "Alpha");
         watched(&relay, "Beta");
         let reading = paired(&mut relay, json!({}));
-        let (own, relay_key) = keys(&reading);
-        let advertised = reader::snapshot(relay.listen(), own, relay_key);
+        let advertised = reader::snapshot(relay.listen(), keys(&reading), relay.link_clock());
         assert_eq!(advertised.len(), 3);
         let listed: u64 = advertised.iter().map(listing).sum();
         let memory = json!({
@@ -132,7 +132,7 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
             "retry": {"admission_ms": 100},
         });
         let hub = paired(&mut relay, json!({"limits": limits}));
-        let mut monitor = hub.monitor(MODEL);
+        let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         let admitted_two = |screen: &str| {
             let rows = rows(screen).unwrap_or_default();
             let awaiting = rows.iter().filter(|row| row.contains("Awaiting resources"));
@@ -302,15 +302,6 @@ fn still_relay(folder: &std::path::Path) -> Option<(RelayHome, Option<StillClock
     Some((relay, Some(clock)))
 }
 
-/// The stand-in's link clock: one that follows the relay's still `clock`,
-/// so that the two move together and neither finds the link silent; on an
-/// archive, one that stands still.
-fn stand_in_clock(clock: Option<&StillClock>) -> LinkClock {
-    clock.map_or_else(LinkClock::default, |clock| {
-        LinkClock::following(clock.file())
-    })
-}
-
 /// The readings, past the relay clock's origin, the relay last said it
 /// kept the stream of `flood` at and that its events have waited since,
 /// in its `log`.
@@ -376,7 +367,7 @@ fn stand_in(
         logs.map(|log| std::fs::read_to_string(log.unwrap().path()).unwrap_or_default())
             .any(|log| log.contains(&fell))
     };
-    let reading = (reading, stand_in_clock(clock));
+    let reading = (reading, relay.link_clock());
     std::thread::scope(|scope| {
         if let Some(clock) = clock {
             scope.spawn(|| falls_behind(relay, clock, flood));
@@ -541,12 +532,12 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
 #[test]
 fn adv_02_each_advertised_session_carries_what_it_ran_and_nothing_private() {
     outside(|| {
-        let Some(mut relay) = RelayHome::start(MODEL) else {
+        let still = StillLinks::new(archive());
+        let Some(mut relay) = still.relay(MODEL) else {
             return;
         };
         let hub = paired(&mut relay, json!({}));
-        let (own, relay_key) = keys(&hub);
-        let advertised = reader::snapshot(relay.listen(), own, relay_key);
+        let advertised = reader::snapshot(relay.listen(), keys(&hub), relay.link_clock());
         let [session] = &advertised[..] else {
             panic!("{} sessions", advertised.len());
         };

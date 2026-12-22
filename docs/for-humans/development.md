@@ -208,6 +208,34 @@ times in seconds the spec promises, against the release archive. A release
 archive has no test hooks, so these are the only checks that read the real
 clock. They run only while no gate loads the machine.
 
+### Dependencies and code scanning
+
+Two more workflows check for security problems. Both run on GitHub's own
+runners and need no account or secret.
+
+- **Dependencies** runs [cargo-deny](https://embarkstudios.github.io/cargo-deny/)
+  on the workspace's third-party crates, with the rules in `deny.toml`. It
+  fails on any crate named in a [RustSec](https://rustsec.org/) advisory, the
+  Rust community's list of vulnerable, unmaintained or unsound crates. It
+  also fails on a yanked version, a licence `deny.toml` does not allow, or a
+  crate from somewhere other than crates.io. A pull request runs it only
+  when it changes a `Cargo.toml`, `Cargo.lock` or `deny.toml`. `main` is also
+  checked every day, because a new advisory can name a crate already in
+  `Cargo.lock`. To run it locally, install cargo-deny with
+  `cargo install --locked cargo-deny` and run `cargo deny check`. An advisory
+  that does not apply goes in `deny.toml`'s `ignore` list, with the reason.
+- **CodeQL** runs GitHub's code scanning on the Rust crates, the Python
+  scripts and the workflow files, on `main` and once a week. It scans Rust
+  on Linux, Windows and macOS, because each scan reads only the code its
+  own platform compiles. Its findings appear in the repository's
+  **Security** tab, under **Code scanning**. It does not run on pull
+  requests.
+
+GitHub's Dependabot alerts are turned on in the repository's settings. They
+also show in the **Security** tab when an advisory names a crate in
+`Cargo.lock` or an action a workflow uses. Dependabot then opens a pull
+request that upgrades it.
+
 ## Merge readiness
 
 For a pull request into `main`, look for the commit status
@@ -218,9 +246,10 @@ request gets no checks and no quality gates until it is marked ready
 ([Quality runners](quality-runners.md#what-runs-where)).
 
 The **Merge readiness** workflow reads GitHub's results whenever **Docs**,
-**Checks** or **Quality** finishes. It runs only the reporting code from
-`main`, never the candidate's code. It needs the document tree check, the
-hosted jobs the changed files select, and the
+**Checks**, **Dependencies** or **Quality** finishes. It runs only the
+reporting code from `main`, never the candidate's code. It needs the document
+tree check, the hosted jobs the changed files select,
+the dependency check when the pull request changes what it reads, and the
 [selected quality gates](quality-runners.md#what-runs-where). A successful
 workflow with a missing or skipped required job does not pass. The archive
 jobs may be skipped only when their scope job's log says it left them out. A different
