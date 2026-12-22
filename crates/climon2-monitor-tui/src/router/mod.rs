@@ -256,6 +256,11 @@ impl Router {
         self.pending &= !capturing;
     }
 
+    /// Whether the prefix was pressed and the next key is awaited (KEY-15).
+    pub(crate) fn waiting(&self) -> bool {
+        self.pending
+    }
+
     /// A target change (spec #73, "Target changes"): a pending prefix is
     /// discarded.
     pub(crate) fn retarget(&mut self) {
@@ -638,9 +643,14 @@ mod tests {
     #[test]
     fn a_lone_prefix_waits_indefinitely() {
         let mut router = router("Ctrl+]");
+        assert!(!router.waiting());
         assert_eq!(router.read(b"\x1d"), []);
         assert_eq!(router.release(), None);
+        assert!(router.waiting(), "KEY-15's cue");
         assert_eq!(router.read(b"x"), [EXIT]);
+        assert!(!router.waiting());
+        router.read(b"\x1d\x1d");
+        assert!(!router.waiting(), "a doubled prefix");
     }
 
     /// INP-02 and COM-04 (pure input-router supplement): a lone Escape that
@@ -718,6 +728,7 @@ mod tests {
         let mut router = router("Ctrl+]");
         assert_eq!(router.read(b"\x1d"), []);
         router.retarget();
+        assert!(!router.waiting());
         assert_eq!(router.read(b"x"), typed(b"x"));
         assert_eq!(router.read(b"\x1d"), []);
         assert_eq!(router.read(b"x"), [EXIT]);

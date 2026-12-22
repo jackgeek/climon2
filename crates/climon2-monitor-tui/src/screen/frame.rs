@@ -158,6 +158,7 @@ impl Screen {
         let status = Status {
             label: NO_SELECTION.to_owned(),
             mode: mode_name(scene.mode),
+            waiting: scene.waiting,
             links: status::LinksSlot::new(
                 scene.relays,
                 scene.session.as_ref().map(|session| session.id),
@@ -627,6 +628,7 @@ pub(super) mod tests {
             }),
             theme: Theme::new(None),
             mode: KeyMode::Direct,
+            waiting: false,
             store_notice: false,
             tint: None,
             editing: None,
@@ -757,6 +759,7 @@ pub(super) mod tests {
             session: Some(session),
             theme: Theme::new(None),
             mode: KeyMode::Direct,
+            waiting: false,
             store_notice: false,
             tint: None,
             editing,

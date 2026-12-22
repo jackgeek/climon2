@@ -179,6 +179,9 @@ pub(crate) struct Scene<'a> {
     pub(crate) theme: Theme,
     /// The key mode, which the status drawer shows (#851).
     pub(crate) mode: KeyMode,
+    /// Whether the prefix was pressed and the next key is awaited, which
+    /// the key mode's slot says (KEY-15).
+    pub(crate) waiting: bool,
     /// Whether the store notice holds, which the links slot says.
     pub(crate) store_notice: bool,
     /// The drawers' background with chrome off, if it can be made.

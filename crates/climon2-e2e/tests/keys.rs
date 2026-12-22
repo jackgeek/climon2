@@ -339,3 +339,97 @@ fn key_08_a_rebinding_survives_a_restart() {
     assert_eq!(terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
+
+/// Waits until the host's top row holds `cue` in bold, and no other
+/// `prefix…`.
+fn cued(terminal: &Terminal, cue: &str) {
+    climon2_test_term::give_up::wait_for(&format!("the cue {cue:?}"), || {
+        let cells = terminal.cells(0);
+        let bold = cells.iter().filter(|cell| cell.rendition.bold);
+        let bold: String = bold.map(|cell| cell.text.as_str()).collect();
+        let row = terminal.row(0);
+        (bold == cue && row.matches("prefix…").count() == 1).then_some(())
+    });
+}
+
+/// Waits until the host's top row says `mode` in its slot and no cue.
+fn uncued(terminal: &Terminal, mode: &str) {
+    climon2_test_term::give_up::wait_for(&format!("{mode} with no cue"), || {
+        let row = terminal.row(0);
+        (row.contains(&format!("   {mode}  ")) && !row.contains("prefix…")).then_some(())
+    });
+}
+
+/// KEY-15 and CHR-02 (Monitor, #1482): with chrome on and off, in both key
+/// modes, the key mode's slot says `Direct · prefix…` or `Prefixed ·
+/// prefix…` in bold from the prefix's press until a command's key runs it,
+/// an unbound key goes to the session with the prefix, or the prefix again
+/// sends one; on a narrow host the header drops its other items and the
+/// cue is `prefix…`, beside the label; and with every drawer hidden
+/// nothing says it.
+#[test]
+fn key_15_the_band_says_the_prefix_waits_for_its_key() {
+    let package = Package::new();
+    configure(&package);
+    recording(&package);
+    let preferences = package
+        .isolation
+        .climon2_home()
+        .join("monitor-preferences.toml");
+    let mut got = Vec::new();
+    for chrome in [true, false] {
+        let set = format!("version = 1\nfirst_run_hint_shown = true\nchrome = {chrome}\n");
+        fs::write(&preferences, set).unwrap();
+        let mut command = package.command("c2");
+        command.arg("monitor");
+        let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
+        waits_for(&mut terminal, "Controlling");
+        for (mode, key) in [("Direct", "2"), ("Prefixed", "1")] {
+            uncued(&terminal, mode);
+            let cue = format!("{mode} · prefix…");
+            for (next, sent) in [("f", &b"\x1df"[..]), ("\x1d", b"\x1d")] {
+                terminal.send("\x1d").unwrap();
+                cued(&terminal, &cue);
+                terminal.send(next).unwrap();
+                uncued(&terminal, mode);
+                got.extend_from_slice(sent);
+                received(&package, &got);
+            }
+            terminal.send("\x1d").unwrap();
+            cued(&terminal, &cue);
+            terminal.send(key).unwrap();
+        }
+        uncued(&terminal, "Direct");
+
+        // A session being resized takes no input, so from here the prefix's
+        // key is a command that changes nothing.
+        terminal.resize(ROWS, 24).unwrap();
+        climon2_test_term::give_up::wait_for("the narrow header", || {
+            (terminal.row(0).trim() == "Alpha").then_some(())
+        });
+        terminal.send("\x1d").unwrap();
+        cued(&terminal, "prefix…");
+        assert_eq!(terminal.row(0).trim(), "Alpha   prefix…");
+        terminal.send("1").unwrap();
+        climon2_test_term::give_up::wait_for("the cue gone", || {
+            (terminal.row(0).trim() == "Alpha").then_some(())
+        });
+
+        terminal.send("\x1dh").unwrap();
+        climon2_test_term::give_up::wait_for("no band", || {
+            (!terminal.row(0).contains("Alpha")).then_some(())
+        });
+        let before = terminal.received_total();
+        terminal.send("\x1d").unwrap();
+        terminal.send("1").unwrap();
+        terminal.send("\x1dh").unwrap();
+        waits_for(&mut terminal, "Alpha");
+        let painted = usize::try_from(terminal.received_total() - before).unwrap();
+        let painted = terminal.received_tail(painted);
+        let painted = String::from_utf8_lossy(&painted).into_owned();
+        assert!(!painted.contains("prefix"), "{painted:?}");
+        terminal.send("\x1dx").unwrap();
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
+    }
+    finished(&package);
+}
