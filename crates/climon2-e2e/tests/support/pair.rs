@@ -4,6 +4,7 @@
 //! the relay. Each home is a [`Package`] of the one installed release.
 
 use super::{Package, library::archive, scripted};
+use climon2_link_peers::stand_in::LinkClock;
 use climon2_test_term::{Terminal, give_up, hook_clock::StillClock, process_command};
 use portable_pty::CommandBuilder;
 use serde_json::Value;
@@ -351,6 +352,13 @@ impl RelayHome {
         if let Some(address) = listening_or_linked(&mut self.terminal) {
             assert_eq!(address, self.listen);
         }
+    }
+
+    /// The clock of a stand-in hub monitor that links with this relay: the
+    /// relay's own ([`LinkClock::of_relay`]), so the relay runs on one that
+    /// stands still.
+    pub fn link_clock(&self) -> LinkClock {
+        LinkClock::of_relay(&self.env)
     }
 
     /// The kept session the home started with.

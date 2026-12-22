@@ -13,6 +13,7 @@ use climon2_link::{
     OpenStream, PublicKey, Randomness, RelayRecord, RelayStream, Revisions, StaticKey, Time,
     client, drive,
 };
+use climon2_link_peers::stand_in::LinkClock;
 use climon2_test_term::{give_up, hook_clock::StillClock, release_timing};
 use nix::{
     sys::signal::{Signal, kill},
@@ -138,16 +139,17 @@ fn lim_09_a_full_relay_is_awaited_and_admits_once_it_has_room() {
     hub.assert_clean();
 }
 
-/// A hub monitor stand-in's byte stream: one loopback connection, on a
-/// clock that stands still. No deadline of the stand-in's link comes, and
-/// the relay's links stand still too ([`still_relay`]): neither end ever
-/// finds the link silent, so a wait for bytes lasts until bytes arrive, and
-/// only a hung relay meets the give-up.
+/// A hub monitor stand-in's byte stream: one loopback connection, on the
+/// relay's clock. In a test build that stands still ([`still_relay`]):
+/// neither end ever finds the link silent, so a wait for bytes lasts until
+/// bytes arrive, and only a hung relay meets the give-up. Against a release
+/// archive both keep real time, and the stand-in sends its keepalives.
 /// While it is held, the stand-in reads nothing: from when the stream
 /// opened until `released` says so. While `woken` says so, it stops
 /// waiting for bytes, so that it acts on what changed outside the link.
 struct Dialled<'a> {
     stream: TcpStream,
+    clock: LinkClock,
     opened: &'a Cell<bool>,
     released: Option<Box<dyn FnMut() -> bool + 'a>>,
     woken: Option<Box<dyn FnMut() -> bool + 'a>>,
@@ -155,13 +157,13 @@ struct Dialled<'a> {
 
 impl<'a> Dialled<'a> {
     fn new(
-        stream: TcpStream,
+        (stream, clock): (TcpStream, LinkClock),
         opened: &'a Cell<bool>,
         released: Option<Box<dyn FnMut() -> bool + 'a>>,
     ) -> Self {
-        give_up::limit_tcp_reads(&stream);
         Self {
             stream,
+            clock,
             opened,
             released,
             woken: None,
@@ -189,19 +191,18 @@ impl<'a> Dialled<'a> {
     }
 
     /// Whether bytes wait to be read, or the stream has closed, before
-    /// `woken` says to stop waiting; true at once without `woken`.
-    fn readable(&mut self) -> bool {
-        let Some(woken) = &mut self.woken else {
-            return true;
-        };
-        let stream = &self.stream;
+    /// `wait` has passed on the clock or `woken` says to stop waiting.
+    fn readable(&mut self, wait: Option<Duration>) -> bool {
+        let (stream, clock, woken) = (&self.stream, &self.clock, &mut self.woken);
+        let due = wait.map(|wait| clock.running() + wait);
         let readable = give_up::poll_ready_for(stream, libc::POLLIN, || {
             if arrived(stream) {
                 return Some(true);
             }
-            woken().then_some(false)
+            let passed = due.is_some_and(|due| clock.running() >= due);
+            (passed || woken.as_mut().is_some_and(|woken| woken())).then_some(false)
         });
-        readable.expect("bytes or a change outside the link")
+        readable.expect("gave up on the relay: no bytes, deadline or change outside the link")
     }
 }
 
@@ -215,25 +216,19 @@ fn arrived(stream: &TcpStream) -> bool {
 
 impl Carrier for Dialled<'_> {
     fn now(&mut self) -> Time {
-        Time::since_start(Duration::ZERO)
+        self.clock.now()
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.stream.write_all(bytes)
     }
 
-    fn receive(&mut self, buffer: &mut [u8], _wait: Option<Duration>) -> io::Result<usize> {
+    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> io::Result<usize> {
         self.hold();
-        if !self.readable() {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "woken"));
+        if !self.readable(wait) {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "nothing arrived"));
         }
-        let read = self.stream.read(buffer);
-        if let Err(error) = &read {
-            let kind = error.kind();
-            let hung = matches!(kind, io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut);
-            assert!(!hung, "gave up on the relay: {error}");
-        }
-        read
+        self.stream.read(buffer)
     }
 }
 
@@ -513,7 +508,7 @@ fn heard(hub: &Package, relay: &RelayHome, flood: &str, reading: Reading) -> Vec
     let released = reading
         .stalls
         .then(|| Box::new(released) as Box<dyn FnMut() -> bool + '_>);
-    let mut wire = Dialled::new(stream, &opened, released);
+    let mut wire = Dialled::new((stream, relay.link_clock()), &opened, released);
     drive(&mut end, &mut wire, &mut Seeded(1), between).unwrap();
     assert!(opened.get(), "the stream never opened");
     assert!(asked, "the stream was asked for");
@@ -650,16 +645,21 @@ struct Typist {
 }
 
 impl Typist {
-    /// Drives `end` over `stream` until `count` requests are answered:
+    /// Drives `end` over `link`, a stream and its clock, until `count` requests are answered:
     /// the answers.
-    fn run(mut self, mut end: HubEnd, stream: TcpStream, count: usize) -> Vec<(u64, u32)> {
+    fn run(
+        mut self,
+        mut end: HubEnd,
+        link: (TcpStream, LinkClock),
+        count: usize,
+    ) -> Vec<(u64, u32)> {
         let opened = Cell::new(false);
         let asked = Cell::new(false);
         // Once the stream has no credit, the relay sends nothing more, and
         // on still clocks no keepalive comes: the stand-in stops waiting
         // for bytes as soon as the flood has ended, to ask.
         let flooded = self.flooded.clone();
-        let wire = Dialled::new(stream, &opened, None);
+        let wire = Dialled::new(link, &opened, None);
         let mut wire = wire.woken_by(|| !asked.get() && flooded.exists());
         let between = |end: &mut HubEnd| {
             let records = end.records();
@@ -797,8 +797,11 @@ fn lim_02_a_relayed_flood_never_makes_the_relay_refuse_a_request() {
         answers: Vec::new(),
     };
     let end = dialling(&hub);
-    let stream = TcpStream::connect(relay.listen()).unwrap();
-    let playing = thread::spawn(move || typist.run(end, stream, 19));
+    let link = (
+        TcpStream::connect(relay.listen()).unwrap(),
+        relay.link_clock(),
+    );
+    let playing = thread::spawn(move || typist.run(end, link, 19));
     give_up::wait_for("every request's answer", || {
         playing.is_finished().then_some(())
     });

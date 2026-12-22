@@ -125,7 +125,9 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   origin, which is what it read when the relay first found that form, and
   moves only when the file names another number, so `=0` written before
   the relay starts stops the clock from its first reading. A plain number
-  never moves a connection's link. On a clock that stands still the log
+  never moves a connection's link. `CLIMON2_RELAY_LONG_CLOCK` names the
+  minute and the day a file of their own, so that a day passes under links
+  that stand still (#1883). On a clock that stands still the log
   says `test hook: link kept at N ms, last heard at H ms`, once for each
   reading and H, after a link's step at that reading left the link
   established, H being when the link last heard a unit (#807), and
