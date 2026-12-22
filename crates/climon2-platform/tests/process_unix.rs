@@ -11,11 +11,7 @@ mod owned_process;
 use climon2_platform::process::{self, unix};
 use owned_process::{fixture, gone, reported, reporting_fixture};
 use std::os::unix::process::ExitStatusExt;
-use std::{
-    io::Write,
-    process::Command,
-    time::{Duration, Instant},
-};
+use std::{io::Write, process::Command, time::Duration};
 
 /// The fixture of this suite.
 #[test]
@@ -54,16 +50,17 @@ fn issue19_waitpid_refuses_non_child_instead_of_fabricating_exit_status() {
     assert_eq!(error.raw_os_error(), Some(libc::ECHILD));
 }
 
+/// A group that ignores the hang-up is killed once the grace has passed:
+/// the hang-up asks for five seconds, which the test lets pass at once.
 #[test]
-fn issue19_hangup_escalates_group_after_real_five_seconds() {
+fn issue19_hangup_escalates_group_after_five_seconds() {
     let (mut child, master, _, terminal) = reporting_fixture("ignore");
-    let started = Instant::now();
     let mut session = unix::TerminalSession::new(child.id(), terminal).unwrap();
-    let status = unix::hangup(&mut session, || drop(master)).unwrap();
+    let mut asked = Vec::new();
+    let status = unix::hangup(&mut session, || drop(master), |grace| asked.push(grace)).unwrap();
     let _ = child.wait();
     assert_eq!(status.code().unwrap(), 137);
-    // A lower bound, which no load on the machine can fail.
-    assert!(started.elapsed() >= Duration::from_secs(5));
+    assert_eq!(asked, [Duration::from_secs(5)]);
 }
 
 /// #19: `signal_group` signals the whole group, tolerates a nonexistent one and refuses

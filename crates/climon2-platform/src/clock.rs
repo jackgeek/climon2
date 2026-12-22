@@ -5,6 +5,9 @@
 //! - [`wall`] dates what is remembered, such as when a pairing was made.
 //! - [`epoch`] is a fixed instant to count from, for code handed an
 //!   `Instant` and for tests that move a clock of their own on from it.
+//! - [`rest`] is the pace of a loop that looks again at what it waits on:
+//!   never a deadline, which reads [`monotonic`], so no test waits on a
+//!   rest's length.
 
 use std::{
     sync::OnceLock,
@@ -24,6 +27,12 @@ pub fn monotonic() -> Duration {
 pub fn epoch() -> Instant {
     static FIRST_ASKED: OnceLock<Instant> = OnceLock::new();
     *FIRST_ASKED.get_or_init(Instant::now)
+}
+
+/// Rests the calling thread for `period` before a loop looks again at what
+/// it waits on.
+pub fn rest(period: Duration) {
+    std::thread::sleep(period);
 }
 
 /// The system's date, as the time since the Unix epoch. It moves when the

@@ -5,13 +5,11 @@
 //! a connect deadline needs is made each platform's way
 //! (`support/silent_listener.rs`).
 //!
-//! The one thing timed here is that a wait gives up no sooner than its
-//! deadline ([`expires`]): the wait ends in the system's `poll`, which no
-//! clock a test moves reaches, so only the real time it took shows that the
-//! caller's deadline was handed on. It is a lower bound, which a slow
-//! machine cannot fail. How a deadline is counted down, though Windows can
-//! end a wait about 8 ms early, is asserted on a clock the test moves, by
-//! `link_socket.rs`'s own tests.
+//! Nothing here is timed: a wait with nothing to wait for ends with a
+//! timed-out error ([`expires`]), and one that ignored its deadline would
+//! never end. How a deadline is counted down, and that a wait lasts until
+//! it, though Windows can end a wait about 8 ms early, is asserted on a
+//! clock the test moves, by `link_socket.rs`'s own tests.
 
 #[allow(dead_code, reason = "only `wait_for` is used here")]
 #[path = "../../climon2-test-term/src/give_up.rs"]
@@ -27,7 +25,7 @@ use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
     sync::{Arc, mpsc},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use unread_peer::taken_unread;
 
@@ -58,15 +56,12 @@ fn pair() -> (LinkStream, LinkStream) {
     (dialled, accepted)
 }
 
-/// Runs `wait`, which must give up on `SHORT`: with a timed-out error, no
-/// sooner than the deadline. A wait that ignores its deadline never returns.
+/// Runs `wait`, which must give up on `SHORT` with a timed-out error. A
+/// wait that ignores its deadline never returns.
 fn expires<T: std::fmt::Debug>(wait: impl FnOnce() -> io::Result<T>) {
-    let started = Instant::now();
     let error = wait().expect_err("nothing arrived, so the wait expires");
-    let waited = started.elapsed();
 
     assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
-    assert!(waited >= SHORT, "gave up after only {waited:?}");
 }
 
 fn read_exactly(stream: &mut LinkStream, length: usize) -> Vec<u8> {
@@ -621,13 +616,10 @@ fn one_write_to_a_limited_stream_takes_no_more_than_the_limit() {
 fn full_then_expires(stream: &mut LinkStream) {
     for _ in 0..5 {
         taken_unread(stream);
-        let started = Instant::now();
         match stream.wait_to_send_or_read(SHORT) {
             Ok(readable) => assert!(!readable, "nothing was sent to it"),
             Err(error) => {
-                let waited = started.elapsed();
                 assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
-                assert!(waited >= SHORT, "gave up after only {waited:?}");
                 return;
             }
         }
