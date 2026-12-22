@@ -158,7 +158,7 @@ fn poller(descriptor: i32, race: Arc<Race>) -> thread::JoinHandle<bool> {
     thread::Builder::new()
         .name("poller".into())
         .spawn(move || {
-            probe::until(|| {
+            climon2_fixtures::spin_until(|| {
                 let readable = probe::readable(descriptor);
                 if !readable {
                     race.quiet_polls.fetch_add(1, Ordering::SeqCst);
@@ -241,7 +241,7 @@ pub fn race(setup: &Setup) -> Value {
     let race = Arc::new(Race::default());
     let racing = racer(api, handles, Arc::clone(&race));
     let polling = poller(descriptor, Arc::clone(&race));
-    let live = probe::until(|| {
+    let live = climon2_fixtures::spin_until(|| {
         race.rounds[0].load(Ordering::SeqCst) > 0 && race.quiet_polls.load(Ordering::SeqCst) > 0
     });
     race.phase.store(ENDING, Ordering::SeqCst);
@@ -251,7 +251,7 @@ pub fn race(setup: &Setup) -> Value {
         json!(polling.join().expect("the poller ends")),
     );
     race.phase.store(ENDED, Ordering::SeqCst);
-    let ended = probe::until(|| race.rounds[ENDED].load(Ordering::SeqCst) > 0);
+    let ended = climon2_fixtures::spin_until(|| race.rounds[ENDED].load(Ordering::SeqCst) > 0);
     race.phase.store(STOPPED, Ordering::SeqCst);
     report.insert("scheduled".into(), json!({ "live": live, "ended": ended }));
     report.insert(

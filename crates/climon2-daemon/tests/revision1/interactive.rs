@@ -240,12 +240,17 @@ impl Attached {
     }
 
     /// Reads Display until the bytes received hold `needle` `times` times.
+    /// Each Display is searched only where a new `needle` can be, so
+    /// megabytes of output cost no more than one pass over them.
     pub(super) fn until_displayed(&mut self, needle: &[u8], times: usize) {
-        while crate::count(&self.display, needle) < times {
+        let mut seen = crate::count(&self.display, needle);
+        while seen < times {
+            let from = self.display.len().saturating_sub(needle.len() - 1);
             match message(&mut self.stream) {
                 ServerMessage::Display(display) => self.displayed(display),
                 other => panic!("expected Display holding {needle:?}, got {other:?}"),
             }
+            seen += crate::count(&self.display[from..], needle);
         }
     }
 
@@ -759,6 +764,7 @@ fn malformed_binary_input_is_connection_fatal() {
         authority.restoration_id.get(),
     );
     let body = [repeated, b"never\n".to_vec()].concat();
+    session.stand_timers();
     attached.stream.write_all(&raw_frame(0x31, &body)).unwrap();
     match attached.next_after_display() {
         ServerMessage::FatalError(wire::FatalError(error)) => {
@@ -767,6 +773,7 @@ fn malformed_binary_input_is_connection_fatal() {
         other => panic!("expected Fatal error invalid_request_id, got {other:?}"),
     }
     assert_closed(&mut attached.stream);
+    session.pass_grace();
     session.finish();
     assert_eq!(
         fs::read_to_string(session.directory.path().join("lines")).unwrap(),
@@ -1218,6 +1225,7 @@ fn committed_termination_rejects_new_interactive_work_and_leave_still_works() {
         "{:?}",
         String::from_utf8_lossy(&controller.display[mark..])
     );
+    session.pass_grace();
     assert_killed(&mut killer, &signalled(9));
     session.finish();
 }
@@ -1231,9 +1239,11 @@ fn committed_termination_rejects_new_interactive_work_and_leave_still_works() {
 /// Ready sent before its Restoration complete is `not_ready` and changes
 /// nothing, so Input stays `not_ready`, while Resize is already accepted.
 /// Once the restoration is complete, Ready succeeds and Input is admitted.
+/// The daemon's clock stands still, so a reader the test is slow to drain
+/// is never lost for taking no output for five seconds (#1575).
 #[test]
 fn ready_needs_the_complete_current_restoration() {
-    let mut session = Session::start("script");
+    let mut session = super::clocked("script");
     let mut first = ready_attachment(&session, &[]);
     crate::issue(&session, "colors 4000");
     crate::issue(&session, "text colors-done");

@@ -4,15 +4,13 @@
 //! off to the same binary as its child; the child plays one role.
 #![cfg(windows)]
 use climon2_platform::handoff;
-use climon2_test_term::Terminal;
+use climon2_test_term::{Terminal, give_up};
 use portable_pty::CommandBuilder;
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU32, Ordering},
-    thread,
-    time::{Duration, Instant},
 };
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Console::{
@@ -21,7 +19,6 @@ use windows_sys::Win32::System::Console::{
 };
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 
-const TIMEOUT: Duration = Duration::from_secs(300);
 const ROLE: &str = "CLIMON2_HANDOFF_ROLE";
 const FOLDER: &str = "CLIMON2_HANDOFF_FOLDER";
 
@@ -49,12 +46,7 @@ fn climon2_handoff_role() {
 fn role(role: &str, folder: &Path) -> Command {
     let mut command = Command::new(env::current_exe().unwrap());
     command
-        .args([
-            "--exact",
-            "climon2_handoff_role",
-            "--nocapture",
-            "--test-threads=1",
-        ])
+        .args(climon2_test_term::fixture_args("climon2_handoff_role"))
         .env(ROLE, role)
         .env(FOLDER, folder);
     command
@@ -81,10 +73,10 @@ unsafe extern "system" fn count(event: u32) -> i32 {
     1
 }
 
-/// Raises Ctrl+C and Ctrl+Break on its console, then outlives the waiter's
-/// three-second close wait, so a waiter that took either for a close would
-/// exit 129 first, and one that did not handle them would end at once.
-/// Exits 42 when both reached it.
+/// Raises Ctrl+C and Ctrl+Break on its console, and exits 42 once both
+/// reached it: a waiter that did not handle them would end at once, with
+/// the console's status. That the waiter waits out neither, as it would a
+/// close, is `handoff.windows.rs`'s own unit test, on a clock it moves.
 fn ctrl(folder: &Path) -> u32 {
     let both = (1 << CTRL_C_EVENT) | (1 << CTRL_BREAK_EVENT);
     // SAFETY: a handler routine that lives as long as the process, and
@@ -94,10 +86,12 @@ fn ctrl(folder: &Path) -> u32 {
         GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
         GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0);
     }
-    thread::sleep(Duration::from_millis(3500));
-    let seen = SEEN.load(Ordering::SeqCst);
+    let seen = give_up::wait_for("Ctrl+C and Ctrl+Break", || {
+        let seen = SEEN.load(Ordering::SeqCst);
+        (seen == both).then_some(seen)
+    });
     fs::write(folder.join("seen"), seen.to_string()).unwrap();
-    if seen == both { 42 } else { 43 }
+    42
 }
 
 /// Leaves its console, so no console event reaches it, and runs until it is
@@ -105,26 +99,42 @@ fn ctrl(folder: &Path) -> u32 {
 fn linger(folder: &Path) -> u32 {
     // SAFETY: no arguments.
     unsafe { FreeConsole() };
-    fs::write(folder.join("ready"), std::process::id().to_string()).unwrap();
-    thread::sleep(Duration::from_secs(60));
-    0
+    say_ready(folder, &std::process::id().to_string());
+    until_ended()
 }
 
 unsafe extern "system" fn end_soon(event: u32) -> i32 {
     if event == CTRL_CLOSE_EVENT {
-        thread::sleep(Duration::from_millis(500));
+        let go = PathBuf::from(env::var_os(FOLDER).expect("a folder")).join("go");
+        give_up::wait_for("the test to let the child end", || {
+            go.exists().then_some(())
+        });
         std::process::exit(5);
     }
     1
 }
 
-/// Ends with status 5 half a second after its console closes.
+/// Ends with status 5 once its console has closed and the test, which
+/// closed it, says `go`: the waiter is still waiting for it then.
 fn brief(folder: &Path) -> u32 {
     // SAFETY: a handler routine that lives as long as the process.
     unsafe { SetConsoleCtrlHandler(Some(end_soon), 1) };
-    fs::write(folder.join("ready"), b"").unwrap();
-    thread::sleep(Duration::from_secs(60));
-    0
+    say_ready(folder, "");
+    until_ended()
+}
+
+/// Runs until something outside ends this process; one that nothing ends
+/// gives up as hung, rather than ending early on a slow machine (#1739).
+fn until_ended() -> u32 {
+    give_up::wait_for("this process to be ended", || None::<u32>)
+}
+
+/// Publishes `text` as `ready` in one step: written whole beside it, then
+/// named, so the test never reads the file before its text is in it (#1739).
+fn say_ready(folder: &Path, text: &str) {
+    let part = folder.join("ready.part");
+    fs::write(&part, text).unwrap();
+    fs::rename(part, folder.join("ready")).unwrap();
 }
 
 /// The waiter, hosted in a pseudoconsole, handing off to a child playing
@@ -132,12 +142,7 @@ fn brief(folder: &Path) -> u32 {
 fn hosted(waiter_role: &str) -> (Terminal, tempfile::TempDir) {
     let folder = tempfile::tempdir().unwrap();
     let mut command = CommandBuilder::new(env::current_exe().unwrap());
-    command.args([
-        "--exact",
-        "climon2_handoff_role",
-        "--nocapture",
-        "--test-threads=1",
-    ]);
+    command.args(climon2_test_term::fixture_args("climon2_handoff_role"));
     command.env(ROLE, waiter_role);
     command.env(FOLDER, folder.path());
     (Terminal::spawn(command, 24, 80).unwrap(), folder)
@@ -159,31 +164,26 @@ impl Drop for Ended {
     }
 }
 
-fn wait_for(path: &Path, terminal: &Terminal) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !path.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "no {}; screen:\n{}",
-            path.display(),
-            terminal.screen()
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+/// What the child wrote to `ready` in `folder`, once it has.
+fn ready(folder: &Path) -> String {
+    let path = folder.join("ready");
+    give_up::wait_for(&path.display().to_string(), || {
+        fs::read_to_string(&path).ok()
+    })
 }
 
 #[test]
 fn the_waiter_exits_with_the_childs_full_status() {
     for status in [7u32, 259, 0xC000_013A, u32::MAX] {
         let (mut terminal, _folder) = hosted(&format!("waiter status {status}"));
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), status);
+        assert_eq!(terminal.wait_exit().unwrap(), status);
     }
 }
 
 #[test]
 fn a_child_that_cannot_start_is_the_reason_returned() {
     let (mut terminal, folder) = hosted("missing");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     assert_eq!(
         fs::read_to_string(folder.path().join("error")).unwrap(),
         "NotFound"
@@ -193,7 +193,7 @@ fn a_child_that_cannot_start_is_the_reason_returned() {
 #[test]
 fn ctrl_c_and_ctrl_break_reach_the_child_not_the_waiter() {
     let (mut terminal, folder) = hosted("waiter ctrl");
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 42);
+    assert_eq!(terminal.wait_exit().unwrap(), 42);
     assert_eq!(
         fs::read_to_string(folder.path().join("seen")).unwrap(),
         "3",
@@ -204,24 +204,18 @@ fn ctrl_c_and_ctrl_break_reach_the_child_not_the_waiter() {
 #[test]
 fn on_close_the_waiter_exits_with_the_childs_status() {
     let (mut terminal, folder) = hosted("waiter brief");
-    wait_for(&folder.path().join("ready"), &terminal);
+    ready(folder.path());
     terminal.close();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 5);
+    fs::write(folder.path().join("go"), "").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 5);
 }
 
+/// The three seconds it waits first are `handoff.windows.rs`'s own unit
+/// test, on a clock it moves.
 #[test]
 fn on_close_the_waiter_gives_up_after_three_seconds() {
     let (mut terminal, folder) = hosted("waiter linger");
-    wait_for(&folder.path().join("ready"), &terminal);
-    let _child = Ended(
-        fs::read_to_string(folder.path().join("ready"))
-            .unwrap()
-            .parse()
-            .unwrap(),
-    );
-    let closed = Instant::now();
+    let _child = Ended(ready(folder.path()).parse().unwrap());
     terminal.close();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 129);
-    let waited = closed.elapsed();
-    assert!(waited >= Duration::from_secs(3), "{waited:?}");
+    assert_eq!(terminal.wait_exit().unwrap(), 129);
 }

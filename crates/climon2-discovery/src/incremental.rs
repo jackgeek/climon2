@@ -4,7 +4,8 @@
 //! listing, reading and probing one bounded batch at a time, so it never holds
 //! more than one batch of entries. It never deletes metadata.
 use crate::{
-    InvalidMetadata, MetadataLimits, Outcome, StaleMetadata, metadata, newest_first, outcome,
+    Clock, InvalidMetadata, MetadataLimits, Outcome, StaleMetadata, System, metadata, newest_first,
+    outcome,
 };
 use climon2_core::{layout::HomeLayout, metadata::SessionMetadata};
 use std::{
@@ -17,7 +18,7 @@ use std::{
         Mutex, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// The bounds of every pass a caller runs.
@@ -74,17 +75,25 @@ impl Continuation {
     /// One pass, giving `report` each batch once it is probed. The pass
     /// reaches names after its start, then wraps to those up to its start, so
     /// entries added behind its position wait for the next pass.
-    pub fn pass(
+    pub fn pass(&mut self, home: &HomeLayout, scan: &Scan, report: impl FnMut(Batch)) -> Progress {
+        self.pass_on(home, scan, &System, report)
+    }
+
+    /// [`Continuation::pass`], with the pass deadline and every hello
+    /// deadline set and checked on `clock`.
+    pub fn pass_on(
         &mut self,
         home: &HomeLayout,
         scan: &Scan,
+        clock: &dyn Clock,
         mut report: impl FnMut(Batch),
     ) -> Progress {
         let walk = Walk {
             home,
             sessions: home.sessions(),
             scan,
-            deadline: Instant::now() + scan.pass_time,
+            clock,
+            deadline: clock.now().saturating_add(scan.pass_time),
             progressed: AtomicBool::new(false),
         };
         let start = self.after.take();
@@ -132,8 +141,10 @@ struct Walk<'a> {
     home: &'a HomeLayout,
     sessions: std::path::PathBuf,
     scan: &'a Scan,
+    /// The clock the pass and its probes read their deadlines on.
+    clock: &'a dyn Clock,
     /// The pass deadline, from the pass's start.
-    deadline: Instant,
+    deadline: Duration,
     /// Whether this pass has reached an entry or started a probe: until it
     /// has, the deadline stops nothing, so every pass makes progress.
     progressed: AtomicBool,
@@ -179,11 +190,7 @@ impl Walk<'_> {
     /// instant the deadline is reached exactly cannot be told apart from
     /// either side of it, so only a deadline that has passed stops it.
     fn late(&self) -> bool {
-        self.progressed.load(Ordering::Relaxed)
-            && self
-                .deadline
-                .checked_duration_since(Instant::now())
-                .is_none()
+        self.progressed.load(Ordering::Relaxed) && self.clock.now() > self.deadline
     }
 
     /// The first `batch_records` metadata names in `range`, ascending, kept in
@@ -269,8 +276,12 @@ impl Walk<'_> {
                             return;
                         };
                         self.progressed.store(true, Ordering::Relaxed);
-                        let found =
-                            outcome::probe_one(self.home, metadata.clone(), StaleMetadata::Retain);
+                        let found = outcome::probe_one(
+                            self.home,
+                            metadata.clone(),
+                            StaleMetadata::Retain,
+                            self.clock,
+                        );
                         *slots[index].lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
                     }
                 });

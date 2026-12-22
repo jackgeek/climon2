@@ -21,7 +21,7 @@ use std::{
     process::Output,
 };
 use support::{
-    Package, TIMEOUT, assert_released, detach, kill_session, outer,
+    Package, assert_released, detach, kill_session, outer,
     pair::{RelayHome, hub_monitor, leave, lists, pair, rename},
     remote, scripted, type_until,
 };
@@ -263,7 +263,7 @@ fn installed_monitor_shows_a_session_in_the_folder() {
     let session = started(&package, "SHOWN");
     let bash = Path::new("/bin/bash");
     let mut monitor = outer(&package, bash, "c2 monitor", 30, 120);
-    monitor.wait_for_text("SHOWN-READY", TIMEOUT).unwrap();
+    monitor.wait_for_text("SHOWN-READY").unwrap();
     assert!(!runtime_directory(&package.isolation.climon2_home()).exists());
     monitor.send(b"\x1dx").unwrap();
     assert_released(&package, &mut monitor, 0);

@@ -1,6 +1,10 @@
 //! #17/#18/#28 and ADRs 0001/0002: pure native-path install/home contracts.
 use climon2_core::layout::*;
-use std::{ffi::OsStr, path::Path};
+use std::{
+    env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX},
+    ffi::OsStr,
+    path::Path,
+};
 
 #[test]
 fn issue17_home_defaults_only_when_unset_and_never_accepts_empty_or_relative() {
@@ -176,13 +180,7 @@ fn issue316_runtime_directory_without_a_uid_is_the_home_hash_alone() {
 #[test]
 fn issue84_executable_home_is_absolute_and_names_each_versions_client_library() {
     let root = std::env::current_dir().unwrap().join("install");
-    let library = if cfg!(target_os = "macos") {
-        "libclimon2_client.dylib"
-    } else if cfg!(windows) {
-        "climon2_client.dll"
-    } else {
-        "libclimon2_client.so"
-    };
+    let library = format!("{DLL_PREFIX}climon2_client{DLL_SUFFIX}");
     let home = ExecutableHome::new(&root).unwrap();
     assert_eq!(home.path(), root);
     let version = "1.2.3".parse().unwrap();
@@ -206,7 +204,7 @@ fn issue509_an_executable_home_names_its_launcher_and_current() {
     let root = std::env::current_dir().unwrap().join("install");
     let home = ExecutableHome::new(&root).unwrap();
     assert_eq!(home.current(), root.join("current"));
-    let launcher = if cfg!(windows) { "c2.exe" } else { "c2" };
+    let launcher = format!("c2{EXE_SUFFIX}");
     assert_eq!(home.launcher(), root.join(launcher));
 }
 

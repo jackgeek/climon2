@@ -20,11 +20,9 @@ use std::{
     fs,
     panic::{self, AssertUnwindSafe},
     path::Path,
-    time::Duration,
-    time::Instant,
 };
 use support::{
-    TIMEOUT, enter,
+    enter,
     hub::{Hub, escape, lists},
     pair::{RELAYED, RelayHome, host_name, outside},
     remote::{kill_session, shows},
@@ -101,14 +99,12 @@ fn paired(hub: &Hub, relay: &mut RelayHome, evil: &HostileRelay) {
 /// controls, until the session writes it back; nothing a hostile relay
 /// restored is shown.
 fn types(monitor: &mut Terminal, mark: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        monitor.send(format!("{mark}\r")).unwrap();
-        if monitor.wait_for_text(mark, Duration::from_secs(1)).is_ok() {
-            break;
+    climon2_test_term::give_up::retrying(&format!("{mark:?} written back"), |again| {
+        if again {
+            monitor.send(format!("{mark}\r")).unwrap();
         }
-        assert!(Instant::now() < deadline, "{mark:?} never written back");
-    }
+        monitor.screen().contains(mark).then_some(())
+    });
     let screen = monitor.screen();
     assert!(!screen.contains("HIJACKED-CONTENT"), "{screen}");
 }
@@ -284,7 +280,7 @@ fn an_unexpected_host_request_fails_naming_its_sender() {
             "[Console]::Write(\"$([char]27)[6n\" + 'FORCED-' + 'SENDER')",
         );
         let written = |screen: &str| screen.contains("FORCED-SENDER");
-        if terminal.wait_for_screen(TIMEOUT, written).is_err() {
+        if terminal.wait_for_screen(written).is_err() {
             panic!("{}", terminal.screen());
         }
 

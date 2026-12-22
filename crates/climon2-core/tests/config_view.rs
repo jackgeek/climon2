@@ -24,6 +24,7 @@ fn request(shown: Shown, path: Option<&str>) -> Request<'_> {
         shown,
         form: Form::Text,
         held: hold,
+        folder: "/home/you/.c2-run",
     }
 }
 

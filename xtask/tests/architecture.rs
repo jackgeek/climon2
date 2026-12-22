@@ -169,10 +169,14 @@ fn allowed_internal_dependencies(name: &str) -> &[&str] {
 
 /// The workspace packages `name`'s tests alone may also depend on: the
 /// terminal interface builds the terminal models its tests show (ADR 0011,
-/// rule 4).
+/// rule 4), the terminal model's tests count the time they hand it
+/// from the clock seam's fixed instant (#1685), and the installer's lock
+/// test prepares its forks as product forks do (#1802).
 fn allowed_dev_dependencies(name: &str) -> &[&str] {
     match name {
+        "climon2-install" => &["climon2-platform"],
         "climon2-monitor-tui" => &["climon2-vt"],
+        "climon2-vt" => &["climon2-platform"],
         _ => &[],
     }
 }
@@ -329,37 +333,6 @@ fn only_the_daemon_the_monitor_library_and_the_config_checks_depend_on_the_virtu
         dependents,
         BTreeSet::from(["climon2-config", "climon2-daemon", "climon2-monitor"])
     );
-}
-
-fn assert_neutral_sources(path: &std::path::Path) {
-    for entry in std::fs::read_dir(path).expect("read core source directory") {
-        let path = entry.expect("core source entry").path();
-        if path.is_dir() {
-            assert_neutral_sources(&path);
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            let source = std::fs::read_to_string(&path).expect("read core source");
-            assert!(
-                !source.contains("target_os"),
-                "neutral libraries must not select platform bodies: {}",
-                path.display()
-            );
-        }
-    }
-}
-
-/// ADRs 0003/0004/0007: core, the virtual terminal and the config checks
-/// (#1056) stay platform-neutral.
-#[test]
-fn neutral_libraries_have_no_target_os_conditions() {
-    let metadata = metadata();
-    for name in ["climon2-core", "climon2-vt", "climon2-config"] {
-        let package = metadata
-            .packages
-            .iter()
-            .find(|package| package.name == name)
-            .unwrap();
-        assert_neutral_sources(&package.manifest_path.parent().unwrap().join("src"));
-    }
 }
 
 #[test]

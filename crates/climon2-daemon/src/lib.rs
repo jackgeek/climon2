@@ -5,14 +5,12 @@ mod args;
 mod clipboard;
 mod connection;
 pub mod control;
-#[cfg(unix)]
-mod pty;
-#[cfg(windows)]
-#[path = "pty/windows.rs"]
+mod limits;
 mod pty;
 mod session;
 mod startup;
 mod status;
+mod timers;
 mod withheld;
 
 use climon2_platform::{
@@ -25,10 +23,9 @@ pub use withheld::withhold;
 /// Run the private daemon invocation documented in this crate's README.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> u8 {
     let arguments: Vec<_> = arguments.into_iter().collect();
-    match arguments.split_first() {
-        Some((helper, rest)) if helper == "--exec-command" => pty::exec_command(rest),
-        Some((helper, rest)) if helper == "--break-console" => pty::break_command(rest),
-        _ => run_session(arguments),
+    match climon2_platform::pty::helper(&arguments) {
+        Some(status) => status,
+        None => run_session(arguments),
     }
 }
 
@@ -125,8 +122,9 @@ fn start(
     let signals = climon2_platform::terminal::Signals::daemon()
         .map_err(|_| startup::Failure::own("cannot register daemon signals"))?;
     let mut pty = pty::Pty::spawn(options, exec_listener)?;
+    let opening = session::Opening::now();
     announce(options, readiness, &mut resources, &pty)?;
-    serve(options, &mut resources, &mut pty, &signals)
+    serve(options, &mut resources, &mut pty, &signals, opening)
 }
 
 fn announce(
@@ -147,9 +145,10 @@ fn serve(
     resources: &mut startup::Resources,
     pty: &mut pty::Pty,
     signals: &climon2_platform::terminal::Signals,
+    opening: session::Opening,
 ) -> Result<(), startup::Failure> {
     let listener = resources.take_listener();
-    session::serve(options, &listener, pty, signals, || {
+    session::serve(options, &listener, pty, signals, opening, || {
         resources
             .cleanup()
             .map_err(|_| io_error("cannot remove session files"))

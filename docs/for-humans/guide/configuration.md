@@ -511,8 +511,8 @@ made in. Leave it out and climon2 makes a folder for each climon2 home:
 `%LOCALAPPDATA%\c2\<hash>` on Windows, where the hash stands for the home's
 path.
 
-- **The path** must be absolute, without `..`, and at most 61 bytes long (65
-  on Windows), so that a socket's name still fits after it. climon2 expands
+- **The path** must be absolute, without `..`, and at most 61 bytes long on
+  every platform, so that a socket's name still fits after it. climon2 expands
   neither `~` nor variables in the file.
 - **Let climon2 make the folder.** When it is missing, climon2 creates it so
   that only you have access; the folder above it must exist. A folder that is

@@ -30,7 +30,6 @@ use std::{
     },
     path::{Path, PathBuf},
     ptr,
-    time::Duration,
 };
 use support::{
     Home,
@@ -482,9 +481,11 @@ fn sec_07_w_a_second_account_opens_nothing_of_either_home() {
         }
 
         let mut stranger = TcpStream::connect(relay.listen()).unwrap();
-        stranger
-            .set_read_timeout(Some(Duration::from_secs(15)))
-            .unwrap();
+        // A relay that never closes the connection ends the test as hung.
+        let ending = stranger.try_clone().unwrap();
+        let _watch = climon2_test_term::give_up::watch(move || {
+            let _ = ending.shutdown(std::net::Shutdown::Both);
+        });
         stranger
             .write_all(b"not an opening request at all")
             .unwrap();

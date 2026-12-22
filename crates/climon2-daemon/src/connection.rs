@@ -101,7 +101,7 @@ impl Connection {
         Ok(Self {
             stream,
             protocol: Protocol::AwaitingHello,
-            accepted: Instant::now(),
+            accepted: crate::timers::now(),
             incoming: Vec::new(),
             outgoing: VecDeque::new(),
             queued_bytes: Default::default(),
@@ -248,8 +248,15 @@ impl Connection {
     }
 
     fn hello_overdue(&self) -> bool {
-        self.protocol == Protocol::AwaitingHello
-            && hello_time_remaining(self.accepted.elapsed()).is_none()
+        if self.protocol != Protocol::AwaitingHello {
+            return false;
+        }
+        let now = crate::timers::now();
+        let overdue = hello_time_remaining(now.saturating_duration_since(self.accepted)).is_none();
+        if !overdue {
+            crate::timers::kept("hello", now);
+        }
+        overdue
     }
 
     fn read_message(&mut self) -> Result<Option<Option<Received>>, Failure> {
@@ -384,8 +391,14 @@ mod tests {
     /// and length) and its written count, 8 bytes each on 64-bit targets.
     const SLOT: usize = 32;
 
+    /// A connection and the stream at its other end, over a socket bound
+    /// in a directory of the test's own.
     fn connection() -> (Connection, SocketStream) {
-        let (ours, peer) = SocketStream::pair().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("s");
+        let listener = climon2_platform::runtime::bind(&path).unwrap();
+        let peer = SocketStream::connect(&path).unwrap();
+        let (ours, _) = listener.accept().unwrap();
         (Connection::new(ours, Duration::ZERO).unwrap(), peer)
     }
 

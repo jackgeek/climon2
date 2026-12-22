@@ -11,12 +11,9 @@ use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    DETACH, Package, TIMEOUT, assert_released, detach, kill_session, outer, quote, type_until,
-    wait_file,
+    DETACH, Package, assert_released, detach, kill_session, outer, quote, type_until, wait_file,
 };
 
 const TAKE_CONTROL: &[u8] = b"t";
@@ -62,20 +59,20 @@ fn exec_bash(package: &Package, bash: &Path) -> Terminal {
 }
 
 fn prompt(terminal: &mut Terminal) {
-    terminal.wait_for_text("INNER> ", TIMEOUT).unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_text("INNER> ").unwrap();
+    terminal.wait_for_input_ready().unwrap();
 }
 
 /// Waits for `marker`, then for a prompt printed after it.
 fn prompt_after(terminal: &mut Terminal, marker: &str) {
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .rsplit_once(marker)
                 .is_some_and(|(_, after)| after.contains("INNER> "))
         })
         .unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
 }
 
 /// Proves the client of `terminal`, just attached or just granted control, is
@@ -112,9 +109,7 @@ done &
 /// after its restoration. `label` must be new to the session.
 fn acknowledge(terminal: &mut Terminal, base: &Path, label: &str) {
     fs::write(format!("{}.ack-{label}", base.display()), "").unwrap();
-    terminal
-        .wait_for_text(&format!("ACK-{label}"), TIMEOUT)
-        .unwrap();
+    terminal.wait_for_text(&format!("ACK-{label}")).unwrap();
 }
 
 /// Runs a foreground command that never reads the terminal, so a kill ends the
@@ -124,7 +119,7 @@ fn hold_without_reading(terminal: &mut Terminal) {
     terminal
         .send("printf 'HOLD%s\\n' ING; sleep 1000\n")
         .unwrap();
-    terminal.wait_for_text("HOLDING", TIMEOUT).unwrap();
+    terminal.wait_for_text("HOLDING").unwrap();
 }
 
 /// An outer controlled bash that fills its host with sentinels, then becomes
@@ -143,20 +138,19 @@ fn session_id(package: &Package) -> String {
 }
 
 fn wait_contents(path: &Path, done: impl Fn(&[u8]) -> bool) -> Vec<u8> {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let contents = fs::read(path).unwrap_or_default();
         if done(&contents) {
-            return contents;
+            return Some(contents);
         }
         assert!(
-            Instant::now() < deadline,
+            !gave_up,
             "{} stayed {:?}",
             path.display(),
             String::from_utf8_lossy(&contents)
         );
-        thread::sleep(Duration::from_millis(10));
-    }
+        None
+    })
 }
 
 /// Native scrollback then the visible screen, one trimmed line per row.
@@ -217,6 +211,22 @@ fn configure(package: &Package, config: &str) {
     fs::write(package.isolation.climon2_home().join("config.toml"), config).unwrap();
 }
 
+/// Waits until the daemon has answered every terminal query vim sent before
+/// it drew the file and when the terminal's first answers reached it (#1609).
+///
+/// Vim asks `CSI > c` before drawing; on the answer it asks more (`CSI ? 12
+/// $ p` among them), with nothing to show. On exit, with requests still
+/// unanswered, vim waits a moment and discards its unread input. An answer
+/// the daemon writes after that is read by the shell as typed text, so
+/// `exit` runs as `12;2$yexit` and the session never ends. Typed
+/// `:echo`, vim's answer comes after those queries in its output, and the
+/// daemon writes its replies to them before it passes that answer on: once
+/// it shows, every such reply is ahead of `:q!` in vim's input.
+fn vim_answered(terminal: &mut Terminal) {
+    terminal.send(":echo 'VIM-' . 'ANSWERED'\r").unwrap();
+    terminal.wait_for_text("VIM-ANSWERED").unwrap();
+}
+
 #[test]
 fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
     let Some(bash) = controlled_bash() else {
@@ -228,8 +238,8 @@ fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
     let mut command = package.bash(&bash);
     command.env("PS1", "OUTER> ");
     let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
-    terminal.wait_for_text("OUTER> ", TIMEOUT).unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_text("OUTER> ").unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal
         .send(format!(
             "printf 'OUTER-HISTORY\\n'; PS1='INNER> ' c2 exec {} --noprofile --norc -i; printf 'OUTER-%s\\n' RETURN\n",
@@ -237,7 +247,7 @@ fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
         ))
         .unwrap();
     // The nested client drops keys typed before it confirms its restoration.
-    terminal.wait_for_text("INNER> ", TIMEOUT).unwrap();
+    terminal.wait_for_text("INNER> ").unwrap();
     type_until(
         &mut terminal,
         "printf 'SESSION-%s\\n' HISTORY\n",
@@ -250,24 +260,23 @@ fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
             quote(&path)
         ))
         .unwrap();
-    terminal
-        .wait_for_text("vim-cursor-regression", TIMEOUT)
-        .unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_text("vim-cursor-regression").unwrap();
+    terminal.wait_for_input_ready().unwrap();
+    vim_answered(&mut terminal);
     terminal.send(":q!\r").unwrap();
     prompt(&mut terminal);
     terminal.send("exit\n").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .rsplit_once("OUTER-RETURN")
                 .is_some_and(|(_, after)| after.contains("OUTER> "))
         })
         .unwrap();
-    terminal.wait_for_text("OUTER> ", TIMEOUT).unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_text("OUTER> ").unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal.send("echo OUTER-INPUT\n").unwrap();
-    terminal.wait_for_text("OUTER-INPUT", TIMEOUT).unwrap();
+    terminal.wait_for_text("OUTER-INPUT").unwrap();
     let screen = terminal.screen();
     let history = screen
         .lines()
@@ -282,7 +291,7 @@ fn installed_session_after_vim_keeps_outer_shell_input_below_restored_output() {
         "outer input overwrote restored output:\n{screen}"
     );
     terminal.send("exit\n").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -303,12 +312,12 @@ fn installed_session_detaches_and_reattaches_on_an_occupied_host() {
     first
         .send("for i in $(seq 1 60); do echo history-$i; done\n")
         .unwrap();
-    first.wait_for_text("history-60", TIMEOUT).unwrap();
+    first.wait_for_text("history-60").unwrap();
     first
         .send("until [ -e ~/go ]; do sleep 0.05; done; echo detached-output; : > ~/done\n")
         .unwrap();
     // Detaching discards input not yet written to the PTY; wait for the echo.
-    first.wait_for_text(": > ~/done", TIMEOUT).unwrap();
+    first.wait_for_text(": > ~/done").unwrap();
     let id = session_id(&package);
     detach(&mut first, &id);
     drop(first);
@@ -322,7 +331,7 @@ fn installed_session_detaches_and_reattaches_on_an_occupied_host() {
     );
 
     let mut second = occupied(&package, &bash, &format!("attach {}", &id[..8]));
-    second.wait_for_text("detached-output", TIMEOUT).unwrap();
+    second.wait_for_text("detached-output").unwrap();
     prompt(&mut second);
     assert_eq!(numbered(&second, "history-"), (1..=60).collect::<Vec<_>>());
     let history = second.history();
@@ -337,16 +346,16 @@ fn installed_session_detaches_and_reattaches_on_an_occupied_host() {
     );
     prove_readiness(&mut second, "second");
     second.send("echo typed-$((2+3))\n").unwrap();
-    second.wait_for_text("typed-5", TIMEOUT).unwrap();
+    second.wait_for_text("typed-5").unwrap();
     detach(&mut second, &id);
     drop(second);
 
     let mut third = climon2(&package, &["attach", &id], ROWS, COLS);
-    third.wait_for_text("typed-5", TIMEOUT).unwrap();
+    third.wait_for_text("typed-5").unwrap();
     prompt(&mut third);
     prove_readiness(&mut third, "third");
     third.send("exit 7\n").unwrap();
-    assert_eq!(third.wait_exit(TIMEOUT).unwrap(), 7);
+    assert_eq!(third.wait_exit().unwrap(), 7);
     drop(third);
     assert_client_logs(&package, &id, 3);
     assert!(package.list().is_empty());
@@ -373,29 +382,29 @@ fn installed_alternate_screen_is_reattached_and_quitting_shows_normal_content() 
     first
         .send("for i in $(seq 1 50); do echo hist-$i; done; echo NORMAL-$((1+1))\n")
         .unwrap();
-    first.wait_for_text("NORMAL-2", TIMEOUT).unwrap();
+    first.wait_for_text("NORMAL-2").unwrap();
     first.send(format!("{}\n", quote(&tui))).unwrap();
-    first.wait_for_text("ALT-DISPLAY", TIMEOUT).unwrap();
+    first.wait_for_text("ALT-DISPLAY").unwrap();
     let id = session_id(&package);
     detach(&mut first, &id);
     drop(first);
 
     let mut second = climon2(&package, &["attach", &id], ROWS, COLS);
-    second.wait_for_text("ALT-DISPLAY", TIMEOUT).unwrap();
-    second.wait_for_input_ready(TIMEOUT).unwrap();
+    second.wait_for_text("ALT-DISPLAY").unwrap();
+    second.wait_for_input_ready().unwrap();
     assert!(second.modes().alternate_screen);
     assert!(!second.screen().contains("NORMAL-2"));
     // Quitting only ends the application: an acknowledgement file, not a key.
     // Caused after the restored ALT-DISPLAY, what follows is live output, so it
     // also shows the client is past its restoration before `exit 4` is typed.
     fs::write(package.isolation.home().join("quit"), "").unwrap();
-    second.wait_for_text("after-alt", TIMEOUT).unwrap();
+    second.wait_for_text("after-alt").unwrap();
     prompt(&mut second);
     assert!(!second.modes().alternate_screen);
     assert!(second.screen().contains("NORMAL-2"), "{}", second.screen());
     assert_eq!(numbered(&second, "hist-"), (1..=50).collect::<Vec<_>>());
     second.send("exit 4\n").unwrap();
-    assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 4);
+    assert_eq!(second.wait_exit().unwrap(), 4);
     drop(second);
     package.assert_clean();
 }
@@ -414,33 +423,33 @@ fn installed_clients_share_a_session_with_exactly_one_controller() {
     let id = session_id(&package);
     let mut b = climon2(&package, &["attach", &id], 40, 100);
     prompt(&mut b);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
-    a.wait_for_text("Press T to take control", TIMEOUT).unwrap();
+    a.wait_for_text(PLACEHOLDER).unwrap();
+    a.wait_for_text("Press T to take control").unwrap();
     prove_readiness(&mut b, "b");
     b.send("stty size\n").unwrap();
-    b.wait_for_text("40 100", TIMEOUT).unwrap();
+    b.wait_for_text("40 100").unwrap();
 
     a.send(TAKE_CONTROL).unwrap();
-    b.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
-    a.wait_for_text("40 100", TIMEOUT).unwrap();
+    b.wait_for_text(PLACEHOLDER).unwrap();
+    a.wait_for_text("40 100").unwrap();
     prove_readiness(&mut a, "a");
     b.send("echo B-STALE\n").unwrap();
     a.send("stty size; echo A-$((6*7))\n").unwrap();
-    a.wait_for_text("A-42", TIMEOUT).unwrap();
+    a.wait_for_text("A-42").unwrap();
     assert!(a.screen().contains("30 160"), "{}", a.screen());
     assert!(!a.screen().contains("B-STALE"), "{}", a.screen());
 
     detach(&mut b, &id);
     drop(b);
     a.send("echo A-CONTINUES-$((1+1))\n").unwrap();
-    a.wait_for_text("A-CONTINUES-2", TIMEOUT).unwrap();
+    a.wait_for_text("A-CONTINUES-2").unwrap();
     let mut c = climon2(&package, &["attach", &id], ROWS, COLS);
     prompt(&mut c);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(PLACEHOLDER).unwrap();
     prove_readiness(&mut c, "c");
     c.send("exit 5\n").unwrap();
-    assert_eq!(c.wait_exit(TIMEOUT).unwrap(), 5);
-    assert_eq!(a.wait_exit(TIMEOUT).unwrap(), 5);
+    assert_eq!(c.wait_exit().unwrap(), 5);
+    assert_eq!(a.wait_exit().unwrap(), 5);
     drop((a, c));
     assert_client_logs(&package, &id, 3);
     package.assert_clean();
@@ -462,7 +471,7 @@ fn installed_kill_ends_detached_and_attached_sessions() {
     detach(&mut first, &id);
     drop(first);
     let mut kill = climon2(&package, &["kill", &id], ROWS, COLS);
-    assert_eq!(kill.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(kill.wait_exit().unwrap(), 0);
     assert_eq!(kill.screen().trim(), "", "kill is silent");
     drop(kill);
     assert!(package.list().is_empty());
@@ -475,7 +484,7 @@ fn installed_kill_ends_detached_and_attached_sessions() {
         (["attach", "---"], 2),
     ] {
         let mut refused = climon2(&package, &args, ROWS, COLS);
-        assert_eq!(refused.wait_exit(TIMEOUT).unwrap(), status, "{args:?}");
+        assert_eq!(refused.wait_exit().unwrap(), status, "{args:?}");
         assert!(refused.screen().contains("climon2:"), "{args:?}");
     }
 
@@ -491,10 +500,10 @@ fn installed_kill_ends_detached_and_attached_sessions() {
     prove_readiness(&mut c, "c");
     hold_without_reading(&mut c);
     let mut kill = climon2(&package, &["kill", &id[..8]], ROWS, COLS);
-    assert_eq!(kill.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(kill.wait_exit().unwrap(), 0);
     assert_eq!(kill.screen().trim(), "", "kill is silent");
-    assert_eq!(c.wait_exit(TIMEOUT).unwrap(), 129);
-    assert_eq!(a.wait_exit(TIMEOUT).unwrap(), 129);
+    assert_eq!(c.wait_exit().unwrap(), 129);
+    assert_eq!(a.wait_exit().unwrap(), 129);
     drop((a, c, kill));
     assert_client_logs(&package, &id, 4);
     assert!(package.list().is_empty());
@@ -514,7 +523,7 @@ fn installed_self_attach_is_refused_without_disturbing_the_session() {
     terminal
         .send("c2 attach \"$CLIMON2_SESSION_ID\"; echo SELF-STATUS=$?\n")
         .unwrap();
-    terminal.wait_for_text("SELF-STATUS=125", TIMEOUT).unwrap();
+    terminal.wait_for_text("SELF-STATUS=125").unwrap();
     assert!(terminal.screen().contains("climon2: error:"));
     prompt(&mut terminal);
     assert_eq!(
@@ -522,9 +531,9 @@ fn installed_self_attach_is_refused_without_disturbing_the_session() {
         json!({"lifecycle": "attached", "attachments": 1, "controlled": true})
     );
     terminal.send("echo still-$((1+1))\n").unwrap();
-    terminal.wait_for_text("still-2", TIMEOUT).unwrap();
+    terminal.wait_for_text("still-2").unwrap();
     terminal.send("exit 0\n").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     package.assert_clean();
 }
@@ -542,9 +551,9 @@ fn installed_invalid_config_is_refused_before_a_session_exists() {
     command.arg(&bash);
     command.args(["-c", "echo SHOULD-NOT-RUN"]);
     let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     terminal
-        .wait_for_text("take_control_key may not be Ctrl+[", TIMEOUT)
+        .wait_for_text("take_control_key may not be Ctrl+[")
         .unwrap();
     assert!(!terminal.screen().contains("SHOULD-NOT-RUN"));
     drop(terminal);
@@ -574,34 +583,34 @@ fn installed_config_rebinds_the_client_keys() {
     let id = session_id(&package);
     let mut b = climon2(&package, &["attach", &id], ROWS, COLS);
     prompt(&mut b);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(PLACEHOLDER).unwrap();
     prove_readiness(&mut b, "b");
     a.send(TAKE_CONTROL).unwrap();
     b.send("echo B-CONTROLS-$((1+1))\n").unwrap();
-    b.wait_for_text("B-CONTROLS-2", TIMEOUT).unwrap();
+    b.wait_for_text("B-CONTROLS-2").unwrap();
     assert!(
         a.screen().contains("Press Ctrl+G to take control"),
         "{}",
         a.screen()
     );
     assert!(a.screen().contains(PLACEHOLDER));
-    b.wait_for_input_ready(TIMEOUT).unwrap();
+    b.wait_for_input_ready().unwrap();
     b.send(DETACH).unwrap();
     b.send("\x15echo LITERAL-$((2+2))\n").unwrap();
-    b.wait_for_text("LITERAL-4", TIMEOUT).unwrap();
-    b.wait_for_input_ready(TIMEOUT).unwrap();
+    b.wait_for_text("LITERAL-4").unwrap();
+    b.wait_for_input_ready().unwrap();
     b.send("\x01d").unwrap();
-    assert_eq!(b.wait_exit(TIMEOUT).unwrap(), 0);
-    b.wait_for_bytes(format!("detached from session {id}").as_bytes(), TIMEOUT)
+    assert_eq!(b.wait_exit().unwrap(), 0);
+    b.wait_for_bytes(format!("detached from session {id}").as_bytes())
         .unwrap();
     drop(b);
     // b's departure handed control back to a, which restores again.
     prove_readiness(&mut a, "a");
     a.send("\x01d").unwrap();
-    assert_eq!(a.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(a.wait_exit().unwrap(), 0);
     drop(a);
     let mut kill = climon2(&package, &["kill", &id], ROWS, COLS);
-    assert_eq!(kill.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(kill.wait_exit().unwrap(), 0);
     drop(kill);
     package.assert_clean();
 }
@@ -612,13 +621,13 @@ fn retention_session(package: &Package, bash: &Path) -> Terminal {
     first
         .send("clear; for i in $(seq 1 40); do echo row-$i; done\n")
         .unwrap();
-    first.wait_for_text("row-40", TIMEOUT).unwrap();
+    first.wait_for_text("row-40").unwrap();
     prompt(&mut first);
     let id = session_id(package);
     detach(&mut first, &id);
     drop(first);
     let mut second = climon2(package, &["attach", &id], ROWS, COLS);
-    second.wait_for_text("row-40", TIMEOUT).unwrap();
+    second.wait_for_text("row-40").unwrap();
     prompt(&mut second);
     second
 }
@@ -648,7 +657,7 @@ fn installed_scrollback_max_rows_bounds_restored_history() {
     assert_eq!(all[notice + 1], format!("row-{}", first_shown - 5));
     prove_readiness(&mut small, "second");
     small.send("exit 0\n").unwrap();
-    assert_eq!(small.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(small.wait_exit().unwrap(), 0);
     drop(small);
 
     configure(
@@ -660,7 +669,7 @@ fn installed_scrollback_max_rows_bounds_restored_history() {
     assert!(!lines(&none).iter().any(|line| line == NOTICE));
     prove_readiness(&mut none, "second");
     none.send("exit 0\n").unwrap();
-    assert_eq!(none.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(none.wait_exit().unwrap(), 0);
     drop(none);
     package.assert_clean();
 }
@@ -710,7 +719,7 @@ fn installed_session_answers_queries_without_the_host() {
 
     let detached = home.join("detached");
     first.send("~/query.sh ~/detached DETACHED-DONE\n").unwrap();
-    first.wait_for_text("DETACHED-DONE", TIMEOUT).unwrap();
+    first.wait_for_text("DETACHED-DONE").unwrap();
     detach(&mut first, &id);
     let first_requests = first.host_requests();
     drop(first);
@@ -734,14 +743,14 @@ fn installed_session_answers_queries_without_the_host() {
     second
         .send("stty raw -echo; printf KEY-READY; IFS= read -rd R key; stty sane; printf '\\nKEY=%q\\n' \"$key\"\n")
         .unwrap();
-    second.wait_for_text("KEY-READY", TIMEOUT).unwrap();
-    second.wait_for_input_ready(TIMEOUT).unwrap();
+    second.wait_for_text("KEY-READY").unwrap();
+    second.wait_for_input_ready().unwrap();
     second.send("\x1b[3;5R").unwrap();
     prompt_after(&mut second, "KEY=$'\\E[3;5'");
     assert_eq!(first_requests, Vec::<String>::new());
     assert_eq!(second.host_requests(), Vec::<String>::new());
     second.send("exit 0\n").unwrap();
-    assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(second.wait_exit().unwrap(), 0);
     drop(second);
     package.assert_clean();
 }
@@ -786,7 +795,7 @@ fn installed_titles_are_encoded_and_links_are_plain_text() {
     assert!(!contains(&second.received(), b"\x1b]8;"));
     prove_readiness(&mut second, "second");
     second.send("exit 0\n").unwrap();
-    assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(second.wait_exit().unwrap(), 0);
     drop(second);
 
     let mut third = exec_bash(&package, &bash);
@@ -799,7 +808,7 @@ fn installed_titles_are_encoded_and_links_are_plain_text() {
     assert_eq!(fourth.title().as_deref(), Some(default.as_str()));
     prove_readiness(&mut fourth, "fourth");
     fourth.send("exit 0\n").unwrap();
-    assert_eq!(fourth.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(fourth.wait_exit().unwrap(), 0);
     drop(fourth);
     package.assert_clean();
 }
@@ -827,7 +836,7 @@ fn installed_detached_session_absorbs_a_large_write() {
             "echo WRITTEN-$((2*4)); : > ~/done\n"
         ))
         .unwrap();
-    first.wait_for_text(": > ~/done", TIMEOUT).unwrap();
+    first.wait_for_text(": > ~/done").unwrap();
     let id = session_id(&package);
     detach(&mut first, &id);
     drop(first);
@@ -841,7 +850,7 @@ fn installed_detached_session_absorbs_a_large_write() {
     second.send("echo LIVE-$((5*5))\n").unwrap();
     prompt_after(&mut second, "LIVE-25");
     second.send("exit 0\n").unwrap();
-    assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(second.wait_exit().unwrap(), 0);
     drop(second);
     package.assert_clean();
 }
@@ -871,8 +880,8 @@ fn installed_client_releases_the_host_on_every_ending() {
     let tui = script(&package, &bash, "tui.sh", &[ACKNOWLEDGER, TUI].concat());
     let exec = |base: &Path| format!("c2 exec {} {}", quote(&tui), quote(base));
     let ready = |terminal: &mut Terminal| {
-        terminal.wait_for_text("TUI-READY", TIMEOUT).unwrap();
-        terminal.wait_for_input_ready(TIMEOUT).unwrap();
+        terminal.wait_for_text("TUI-READY").unwrap();
+        terminal.wait_for_input_ready().unwrap();
         assert!(terminal.modes().alternate_screen && terminal.modes().mouse);
     };
 
@@ -907,13 +916,13 @@ fn installed_client_releases_the_host_on_every_ending() {
     let id = session_id(&package);
     let mut controller = climon2(&package, &["attach", &id], ROWS, COLS);
     ready(&mut controller);
-    observer.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    observer.wait_for_text(PLACEHOLDER).unwrap();
     observer.send(DETACH).unwrap();
     assert_released(&package, &mut observer, 0);
     drop(observer);
     acknowledge(&mut controller, &base, "controller");
     controller.send("q").unwrap();
-    assert_eq!(controller.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(controller.wait_exit().unwrap(), 0);
     assert_eq!(controller.modes(), Modes::BASELINE);
     drop(controller);
     package.assert_clean();
@@ -945,25 +954,23 @@ fn recorder(package: &Package, bash: &Path, name: &str) -> (Terminal, PathBuf) {
         ROWS,
         COLS,
     );
-    terminal.wait_for_text("REC-READY", TIMEOUT).unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_text("REC-READY").unwrap();
+    terminal.wait_for_input_ready().unwrap();
     (terminal, path)
 }
 
 fn attach_recorder(package: &Package, id: &str) -> Terminal {
     let mut terminal = climon2(package, &["attach", id], ROWS, COLS);
-    terminal.wait_for_text("REC-READY", TIMEOUT).unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_text("REC-READY").unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal
 }
 
 fn wait_controlling(terminal: &mut Terminal) {
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
-            screen.contains("REC-READY") && !screen.contains(PLACEHOLDER)
-        })
+        .wait_for_screen(|screen| screen.contains("REC-READY") && !screen.contains(PLACEHOLDER))
         .unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_input_ready().unwrap();
 }
 
 fn is_client(pid: i32) -> bool {
@@ -998,7 +1005,7 @@ fn installed_interrupted_paste_is_closed_once_without_stale_payload() {
     a.send(PASTE_START).unwrap();
     wait_contents(&rec, |bytes| bytes.ends_with(b"first"));
     let mut b = attach_recorder(&package, &id);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(PLACEHOLDER).unwrap();
     a.send(format!("{PASTE_REST}A-STALE")).unwrap();
     acknowledge(&mut b, &rec, "b");
     b.send("B-AFTER").unwrap();
@@ -1013,8 +1020,8 @@ fn installed_interrupted_paste_is_closed_once_without_stale_payload() {
     );
     assert!(a.screen().contains(PLACEHOLDER));
     kill_session(&package, &id);
-    assert_eq!(a.wait_exit(TIMEOUT).unwrap(), 129);
-    assert_eq!(b.wait_exit(TIMEOUT).unwrap(), 129);
+    assert_eq!(a.wait_exit().unwrap(), 129);
+    assert_eq!(b.wait_exit().unwrap(), 129);
     drop((a, b));
 
     let (mut b, rec) = recorder(&package, &bash, "loss");
@@ -1037,7 +1044,7 @@ fn installed_interrupted_paste_is_closed_once_without_stale_payload() {
         closed("B-AFTER")
     );
     kill_session(&package, &id);
-    assert_eq!(b.wait_exit(TIMEOUT).unwrap(), 129);
+    assert_eq!(b.wait_exit().unwrap(), 129);
     drop((a, b));
 
     let (mut a, rec) = recorder(&package, &bash, "readiness");
@@ -1046,7 +1053,7 @@ fn installed_interrupted_paste_is_closed_once_without_stale_payload() {
     a.send(PASTE_START).unwrap();
     wait_contents(&rec, |bytes| bytes.ends_with(b"first"));
     let mut b = attach_recorder(&package, &id);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(PLACEHOLDER).unwrap();
     acknowledge(&mut b, &rec, "b");
     detach(&mut b, &id);
     drop(b);
@@ -1060,7 +1067,7 @@ fn installed_interrupted_paste_is_closed_once_without_stale_payload() {
     );
     assert_eq!(package.list()[0]["state"]["attachments"], 1);
     kill_session(&package, &id);
-    assert_eq!(a.wait_exit(TIMEOUT).unwrap(), 129);
+    assert_eq!(a.wait_exit().unwrap(), 129);
     drop(a);
     package.assert_clean();
 }
@@ -1092,7 +1099,7 @@ fn installed_large_restoration_is_complete_and_ordered() {
              for i in $(seq 1 {LIVE}); do echo live-$i; done; echo LIVE-$((2+2))\n"
         ))
         .unwrap();
-    first.wait_for_text("42-producer-ready", TIMEOUT).unwrap();
+    first.wait_for_text("42-producer-ready").unwrap();
     let id = session_id(&package);
     detach(&mut first, &id);
     drop(first);
@@ -1107,10 +1114,10 @@ fn installed_large_restoration_is_complete_and_ordered() {
     command.args(["attach", &id]);
     let mut second = Terminal::spawn_with(command, ROWS, COLS, options).unwrap();
     // The first restored rows: nearly all of the restoration is still to come.
-    second.wait_for_text("€", TIMEOUT).unwrap();
+    second.wait_for_text("€").unwrap();
     fs::write(package.isolation.home().join("live"), "").unwrap();
-    second.wait_for_text("\nLIVE-4", TIMEOUT).unwrap();
-    second.wait_for_input_ready(TIMEOUT).unwrap();
+    second.wait_for_text("\nLIVE-4").unwrap();
+    second.wait_for_input_ready().unwrap();
 
     let received = second.received_total();
     assert!(received > 16 * 1024 * 1024 + LIVE_BYTES, "{received}");
@@ -1132,7 +1139,7 @@ fn installed_large_restoration_is_complete_and_ordered() {
     assert_eq!(numbered(&second, "live-"), (1..=LIVE).collect::<Vec<_>>());
     prove_readiness(&mut second, "second");
     second.send("exit 0\n").unwrap();
-    assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(second.wait_exit().unwrap(), 0);
     drop(second);
     package.assert_clean();
 }
@@ -1141,7 +1148,7 @@ fn installed_large_restoration_is_complete_and_ordered() {
 /// The test creates it only once `terminal` shows `WAITING`, so everything the
 /// script draws next reaches the client as live output, after its restoration.
 fn release_waiting(package: &Package, terminal: &mut Terminal) {
-    terminal.wait_for_text("WAITING", TIMEOUT).unwrap();
+    terminal.wait_for_text("WAITING").unwrap();
     fs::write(package.isolation.home().join("go"), "").unwrap();
 }
 
@@ -1161,7 +1168,7 @@ fn installed_wide_host_presents_the_session_rectangle() {
     );
     let mut terminal = climon2(&package, &["exec", wide.to_str().unwrap()], 24, 501);
     release_waiting(&package, &mut terminal);
-    terminal.wait_for_text("WIDE-DONE", TIMEOUT).unwrap();
+    terminal.wait_for_text("WIDE-DONE").unwrap();
     let first = terminal.row(0);
     assert_eq!(first.chars().filter(|&c| c == 'a').count(), 500);
     assert_eq!(
@@ -1173,7 +1180,7 @@ fn installed_wide_host_presents_the_session_rectangle() {
     let fifth: Vec<char> = terminal.row(4).chars().collect();
     assert_eq!((fifth[499], fifth[500]), ('X', ' '));
     terminal.send("q").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     package.assert_clean();
 }
@@ -1195,9 +1202,9 @@ fn installed_tall_host_scrolls_the_session_rectangle() {
     );
     let mut terminal = climon2(&package, &["exec", tall.to_str().unwrap()], 201, 80);
     release_waiting(&package, &mut terminal);
-    terminal.wait_for_text("NEXT-TEXT", TIMEOUT).unwrap();
+    terminal.wait_for_text("NEXT-TEXT").unwrap();
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains("TOP-ROW"))
+        .wait_for_screen(|screen| !screen.contains("TOP-ROW"))
         .unwrap();
     assert_eq!(terminal.row(198).trim_end(), "BOTTOM");
     // Raw mode: LF moves down without a carriage return.
@@ -1209,7 +1216,7 @@ fn installed_tall_host_scrolls_the_session_rectangle() {
         terminal.history()
     );
     terminal.send("q").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     package.assert_clean();
 }
@@ -1240,12 +1247,12 @@ fn ordinary_attach_sends_no_host_query_on_a_kitty_or_a_legacy_host() {
     let id = session_id(&package);
     let mut b = climon2(&package, &["attach", &id], ROWS, COLS);
     prompt(&mut b);
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(PLACEHOLDER).unwrap();
     a.send(TAKE_CONTROL).unwrap();
-    b.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    b.wait_for_text(PLACEHOLDER).unwrap();
     prove_readiness(&mut a, "a");
     b.send(TAKE_CONTROL).unwrap();
-    a.wait_for_text(PLACEHOLDER, TIMEOUT).unwrap();
+    a.wait_for_text(PLACEHOLDER).unwrap();
     prove_readiness(&mut b, "b");
     for (name, terminal) in [("kitty", &a), ("legacy", &b)] {
         assert_eq!(terminal.host_requests(), Vec::<String>::new(), "{name}");
@@ -1263,8 +1270,8 @@ fn ordinary_attach_sends_no_host_query_on_a_kitty_or_a_legacy_host() {
         }
     }
     b.send("exit 0\n").unwrap();
-    assert_eq!(b.wait_exit(TIMEOUT).unwrap(), 0);
-    assert_eq!(a.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(b.wait_exit().unwrap(), 0);
+    assert_eq!(a.wait_exit().unwrap(), 0);
     drop((a, b));
     package.assert_clean();
 }

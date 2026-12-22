@@ -29,12 +29,6 @@ mod keys;
 mod links;
 mod logs;
 mod moments;
-#[cfg(unix)]
-#[path = "unix.rs"]
-mod native;
-#[cfg(windows)]
-#[path = "windows.rs"]
-mod native;
 mod panes;
 mod records;
 mod remembered;
@@ -53,6 +47,12 @@ mod wire;
 pub use climon2_core::failure::Failure as Error;
 pub use run::run;
 pub use stop::leave;
+
+/// What owner-only means on each platform, as the platform's key storage
+/// suites check it (#789).
+#[cfg(test)]
+#[path = "../../climon2-platform/tests/support/key_files.rs"]
+mod key_files;
 
 /// What a piece of the relay writes to its log, for its tests (#515): the
 /// records a closure makes on this thread, at every level, as the relay's

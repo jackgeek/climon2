@@ -12,7 +12,11 @@ within the mutator's timeout. Any stage that fails or outlives its timeout here 
 have hidden a surviving mutant.
 
 Each test program also runs under its own timeout, where `test-mutation.py` measured
-them (the file named as STAGE_TIMEOUTS with `.programs` added), as in a worker.
+them (the file named as STAGE_TIMEOUTS with `.programs` added), as in a worker. There, as
+in a worker, the stages have no timeouts of their own, and a program that outlives its
+timeout is held to the factor times its twin's run: the same program from the warm build,
+run then under the same load (#1568). A twin that fails is an unchanged test failing under
+load, and fails its suite. Each round names the programs it held.
 
 The timeout of a whole run is the suite's among STAGE_TIMEOUTS: the factor times the
 unloaded run of the suite that `test-mutation.py` timed, in the warm build, just before
@@ -49,6 +53,10 @@ FAILURES = re.compile(r"^failures:\n((?:    .+\n)+)", re.MULTILINE)
 FAILED_TARGET = re.compile(r"error: test failed, to rerun pass `(.+)`$", re.MULTILINE)
 # With one test thread, libtest never says this.
 SLOW_TEST = re.compile(r"\btest (.+) has been running for over 60 seconds$", re.MULTILINE)
+# What `parallel-tests.py` says of a program held past its timeout for its twin's run.
+TWIN_RAN = r"^`([^`]+)` outlived its .+, so its unmutated twin ran under the same load: it "
+HELD = re.compile(TWIN_RAN, re.MULTILINE)
+TWIN_FAILED = re.compile(TWIN_RAN + "failed", re.MULTILINE)
 PROGRAM_ENDED = re.compile(rf"^test result: |{FAILED_TARGET.pattern}", re.MULTILINE)
 COPY = ["-cRp"] if sys.platform == "darwin" else ["-a", "--reflink=auto"]
 
@@ -96,13 +104,16 @@ class Suite:
     """One worker's rehearsal of a mutant's run: its stages in order, each in a session of
     its own, logged to one file."""
 
-    def __init__(self, root, cargo, environment, target, log, stages, timeout):
+    def __init__(self, root, cargo, environment, target, log, stages, timeout, twins=None):
         self.command = [
             *test_runner(cargo), "--workspace", "--locked", "--no-fail-fast",
             "--target-dir", str(target),
         ]
         self.root = root
         self.environment = environment
+        if twins is not None:
+            twin = {"factor": twins[1], "builds": [[str(target), str(twins[0])]]}
+            self.environment = {**environment, "CLIMON2_TEST_TWIN": json.dumps(twin)}
         self.log = log
         self.stages = iter(stages)
         self.started = time.monotonic()
@@ -166,10 +177,12 @@ class Suite:
         self.output.close()
 
 
-def run_suites(root, cargo, environment, suites, stages, timeout=None):
+def run_suites(root, cargo, environment, suites, stages, timeout=None, twins=None):
     """Runs `(target, log)` suites at once. Each runs `stages`, `(arguments, stage timeout)`
     pairs with None for no stage timeout, in order, stopping at the first that fails or
-    outlives its stage timeout or the suite's `timeout` seconds.
+    outlives its stage timeout or the suite's `timeout` seconds. With `twins`, the warm
+    build and the timeout factor, a program that outlives its own timeout is held to its
+    twin's run there, as in a worker.
 
     Returns the logs of failed suites, and for those killed at a timeout, which one.
     Suites still running when the measurement is interrupted are killed too.
@@ -177,7 +190,7 @@ def run_suites(root, cargo, environment, suites, stages, timeout=None):
     started = []
     try:
         for target, log in suites:
-            suite = Suite(root, cargo, environment, target, log, stages, timeout)
+            suite = Suite(root, cargo, environment, target, log, stages, timeout, twins)
             started.append(suite)
             suite.advance()
         running = list(started)
@@ -187,7 +200,10 @@ def run_suites(root, cargo, environment, suites, stages, timeout=None):
     finally:
         for suite in started:
             suite.close()
-    failed = [suite.log for suite in started if suite.failed()]
+    failed = [
+        suite.log for suite in started
+        if suite.failed() or TWIN_FAILED.search(suite.log.read_text(errors="replace"))
+    ]
     killed = {suite.log: suite.killed for suite in started if suite.killed}
     return failed, killed
 
@@ -244,6 +260,18 @@ def report_failures(failed, killed):
     print("Failed suite logs:", file=sys.stderr)
     for log in failed:
         print(f"  {log}", file=sys.stderr)
+
+
+def report_held(logs):
+    """Names each program held past its own timeout for its twin's run, with the number of
+    suites that held it: the load came that close to killing a mutant."""
+    held = Counter(
+        name for log in logs for name in set(HELD.findall(log.read_text(errors="replace")))
+    )
+    if held:
+        print("Programs held past their timeouts for their twins (suites):", file=sys.stderr)
+        for name, suites in sorted(held.items()):
+            print(f"  {suites:>3}  {name}", file=sys.stderr)
 
 
 def remove(path):
@@ -305,8 +333,22 @@ def measure(
             "unloaded run of the suite.",
             file=sys.stderr,
         )
+    twins = None
+    if {"CLIMON2_TEST_JOBS", "CLIMON2_TEST_PROGRAM_TIMEOUTS"} <= environment.keys():
+        # As in a worker: the programs' timeouts, held to their twins' runs in the warm
+        # build, bound each stage, which then has no timeout of its own.
+        stages = [(arguments, None) for arguments, _ in stages]
+        twins = (warm, timeout_factor)
+        print(
+            "Each test program has its own timeout, held to its twin's run in the warm "
+            "build; the stages have none.",
+            file=sys.stderr,
+        )
     for arguments, stage_timeout in stages:
-        print(f"Stage `{' '.join(arguments)}` timeout: {stage_timeout:.1f}s.", file=sys.stderr)
+        if stage_timeout is not None:
+            print(
+                f"Stage `{' '.join(arguments)}` timeout: {stage_timeout:.1f}s.", file=sys.stderr,
+            )
     try:
         scratch.mkdir()
         builds = [scratch / f"worker-{worker}" for worker in range(1, workers + 1)]
@@ -316,7 +358,7 @@ def measure(
             started = time.monotonic()
             suites = [(build, logs / f"r{round_number}-{build.name}.log") for build in builds]
             failed, killed = run_suites(
-                root, cargo, environment, suites, stages + [([], None)], timeout,
+                root, cargo, environment, suites, stages + [([], None)], timeout, twins,
             )
             print(
                 f"Mutation load round {round_number}/{rounds}: "
@@ -324,6 +366,7 @@ def measure(
                 f"in {time.monotonic() - started:.1f}s",
                 file=sys.stderr,
             )
+            report_held([log for _, log in suites])
             if failed:
                 report_failures(failed, killed)
                 return 1

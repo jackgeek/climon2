@@ -268,6 +268,31 @@ fn named(request: &client::Request) -> String {
 
 /// CTL-05 and LIM-02 (#1266): a Ready that finds the operations full waits
 /// for an answer, and goes again once one frees room.
+/// The tests' barrier (#1704): while the relay holds a request's answer,
+/// however many rounds run, the monitor never says every request is
+/// answered; once the relay answers it, two rounds agree that nothing is in
+/// flight.
+#[test]
+fn the_barrier_waits_for_each_answer_the_relay_holds() {
+    let mut held = Held::new();
+    let (focus, viewing) = held.ready();
+    held.accept(&focus);
+    for _ in 0..3 {
+        held.lap();
+        assert_eq!(held.monitor.answered(), None, "Viewing 1 is held");
+    }
+    held.accept(&viewing);
+    let clock = held.clock.clone();
+    let consumer = &held.consumer;
+    quiet(&mut held.monitor, |monitor| {
+        monitor.step(&clock, consumer);
+        monitor.frame(clock.now(), consumer);
+        monitor.painted(consumer);
+    });
+    assert!(held.monitor.answered().is_some());
+    held.leave();
+}
+
 #[test]
 fn a_refused_ready_goes_again_once_an_answer_frees_room() {
     let mut held = Held::new();

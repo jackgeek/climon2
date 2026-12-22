@@ -2,28 +2,25 @@
 //! exits, the final drain, unexpected departures and the hang-up grace,
 //! Kill in its harder cases, PTY write failure and job-control cleanup.
 use super::{
-    advance, assert_closed, assert_final_then_closed, assert_killed, clocked, clocked_with,
-    command_final, committed_kill, counter, exited, exited_unreaped, fixture_pid, hold,
+    advance, assert_closed, assert_final_then_closed, assert_killed, clocked, command_final,
+    committed_kill, counter, exited, exited_unreaped, fixture_pid, hold,
     interactive::{Attached, geometry, ready_attachment},
     kill, message, monitor, open, peer, raw_frame, release_at, request, signalled, status,
     status::Watcher,
     terminating,
 };
 use crate::{ID, Session};
+
+/// The last millisecond of the hang-up grace, on the daemon's timers clock.
+const GRACE_LAST: u64 = HANGUP_GRACE.as_millis() as u64 - 1;
 use climon2_core::{
     hello::{HelloExtensions, Lifecycle},
-    protocol::{HANGUP_GRACE, read_frame},
+    protocol::{HANGUP_GRACE, PTY_DRAIN_CAP, PTY_DRAIN_IDLE, read_frame},
     wire::{self, CommandResult, Input, Leave, Mode, ServerMessage, StatusState},
 };
 use climon2_platform::process;
-use climon2_test_term::give_up;
-use std::{
-    fs,
-    io::Write,
-    os::unix::net::UnixStream,
-    thread,
-    time::{Duration, Instant},
-};
+use climon2_test_term::{give_up, hook_clock::StillClock};
+use std::{fs, io::Write, os::unix::net::UnixStream};
 
 /// COM-06 (Contract, known-final result) and COM-05 (Contract, Initial metadata
 /// case).
@@ -97,6 +94,7 @@ fn a_kill_during_the_hold_publishes_the_held_result_to_every_monitor_once() {
         (Lifecycle::Starting, 0, false)
     );
     let mut killer = committed_kill(&session);
+    session.pass_grace();
     assert_killed(&mut killer, &exited(43));
     assert_eq!(message(&mut later), command_final(&exited(43)));
     assert_closed(&mut later);
@@ -136,24 +134,39 @@ fn an_unattached_session_ends_after_the_initial_deadline() {
     session.finish();
 }
 
-/// #1247: the test hook that lengthens the initial attach window replaces its
-/// five seconds and nothing else: the session is still `starting` when they
-/// have passed, and ends when the hook's time has.
+/// #1247: a session daemon named a clock for its wait for a first client
+/// (`CLIMON2_DAEMON_ATTACH_CLOCK`) waits on that clock alone: its own clock
+/// moving a minute on leaves it `starting`. On that clock, standing still,
+/// the wait is the product's five seconds: 1 ms short of them the daemon has
+/// checked them and the session is still `starting`, and at them it ends.
 #[test]
-fn the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline() {
-    let mut session = clocked_with("exit", |command| {
-        command.env(give_up::first_attach().0, "60000");
+fn the_wait_for_a_first_client_runs_on_the_clock_named_for_it() {
+    let mut attach = None;
+    let mut session = crate::Session::configured("exit", |command, home| {
+        super::stand_status_clock(command, home);
+        let stopped = StillClock::stopped(home.join("attach-clock"));
+        command.env(climon2_platform::daemon::ATTACH_CLOCK, stopped.file());
+        attach = Some(stopped);
     });
-    // At 0 first: the window opens at the daemon's first turn, which can come
-    // after it reports ready.
-    for ms in [0, 5_000, 59_999] {
+    let attach = attach.unwrap();
+    for ms in [0, 60_000] {
         advance(&session, ms);
         assert_eq!(
             crate::advertised_state(&session),
             (Lifecycle::Starting, 0, false)
         );
     }
-    advance(&session, 60_000);
+    // Every reading is 0 until the clock is moved: once the wait has been
+    // kept there, it began at 0.
+    crate::kept_at(&session, &attach, "first attach", 0);
+    crate::kept_at(&session, &attach, "first attach", 4_999);
+    assert_eq!(
+        crate::advertised_state(&session),
+        (Lifecycle::Starting, 0, false)
+    );
+    session.stand_timers();
+    attach.set(5_000);
+    session.pass_grace();
     session.finish();
 }
 
@@ -230,8 +243,9 @@ fn sigterm_ends_at_once_a_session_whose_exit_the_daemon_had_not_seen() {
 /// #1253: SIGTERM takes nothing from an attached client. It comes after the
 /// command's exit and before the daemon read the command's last output. The
 /// client has not confirmed Ready: it still receives that output, once, then
-/// the Command final. The session goes on, attached, until its Ready, and
-/// only then ends, with no hang-up. Linux only: Linux keeps a closed
+/// the Command final. The session goes on, attached, until its Ready, here
+/// to just before the restoration deadline on the daemon's clock, and only
+/// then ends, with no hang-up. Linux only: Linux keeps a closed
 /// terminal's unread output readable, while the macOS kernel discards it
 /// when the command's last close of its terminal finds no reader within
 /// 0.6 s, so on macOS no output is left to read after the exit of a command
@@ -248,7 +262,7 @@ fn sigterm_after_the_exit_leaves_an_attached_client_the_last_output() {
     release_at(&session, 1);
     assert_eq!(attached.next_after_display(), command_final(&exited(43)));
     assert_eq!(crate::count(&attached.display, b"early-final"), 1);
-    advance(&session, 60_000);
+    advance(&session, 29_999);
     assert_eq!(
         crate::advertised_state(&session),
         (Lifecycle::Attached, 1, true)
@@ -292,8 +306,7 @@ fn lifecycle(session: &Session) -> Option<Lifecycle> {
 /// monitor connection's Initial metadata reports it. Each monitor that
 /// finds no result yet leaves at once.
 fn result_known(session: &Session, result: &CommandResult) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let mut stream = peer(session);
         request(&mut stream, &open(1, &[], &[], Mode::Monitor));
         assert!(matches!(message(&mut stream), ServerMessage::Response(_)));
@@ -318,14 +331,11 @@ fn result_known(session: &Session, result: &CommandResult) {
         assert_closed(&mut stream);
         if let Some(known) = known {
             assert_eq!(&known, result);
-            return;
+            return Some(());
         }
-        assert!(
-            Instant::now() < deadline,
-            "the command's result stayed unknown"
-        );
-        thread::sleep(Duration::from_millis(5));
-    }
+        assert!(!gave_up, "the command's result stayed unknown");
+        None
+    })
 }
 
 /// COM-06 (Contract) and CTL-05 (Contract: Ready under the current
@@ -350,26 +360,61 @@ fn the_session_ends_only_after_its_controller_confirms_ready() {
 /// COM-06 (Contract: Command final follows the command's last output).
 /// #20/#19 over revision 1: once the command's session leader exits 23, the
 /// final drain ends at the end of its output or at its one-second cap,
-/// whether a descendant holding the terminal stays idle or keeps writing.
-/// The leader's last bytes reach the controller before its Command final,
-/// well within the cap's bound, and no member of the command's group
-/// survives the session.
+/// whether a descendant holding the terminal stays idle or keeps writing,
+/// or no descendant holds it any more. The leader's last bytes reach the
+/// controller before its Command final, and no member of the command's
+/// group survives the session. The drain runs on the daemon's timers
+/// clock, standing still at 0 when the leader is reaped: an idle
+/// descendant's drain is kept at 99 ms and ends by 101 ms (its 100 ms of
+/// quiet began at 0 or 1); a writing one's ends at the cap; a released
+/// terminal's output ends with the leader's, with the clock still at 0.
+/// Where the leader's exit takes every handle on its terminal
+/// ([`DESCENDANTS_KEEP_THE_TERMINAL`]), every drain ends that way.
 #[test]
 fn the_final_drain_is_bounded_and_leaves_no_descendants() {
-    for mode in ["drain-idle", "drain-cap"] {
-        let mut session = Session::start(mode);
+    for mode in ["drain-idle", "drain-cap", "drain-released"] {
+        let (mut session, clock) = crate::timed(mode);
         let mut attached = ready_attachment(&session, &[]);
         attached.typed(b"go\n");
-        let started = Instant::now();
+        attached.until_displayed(b"leader-final", 1);
+        if mode != "drain-released" && DESCENDANTS_KEEP_THE_TERMINAL {
+            // Every byte of the leader's was read with the clock at 0, and
+            // the drain began there.
+            crate::kept_at(&session, &clock, "final drain", 0);
+            // A turn at 1 reads the terminal before it checks the drain.
+            crate::kept_at(&session, &clock, "final drain", 1);
+            if mode == "drain-idle" {
+                crate::kept_at(&session, &clock, "final drain", PTY_DRAIN_IDLE_LAST);
+                clock.set(PTY_DRAIN_IDLE_LAST + 2);
+            } else {
+                clock.set(PTY_DRAIN_CAP.as_millis() as u64);
+            }
+        }
         attached.ended(&exited(23));
-        assert!(
-            crate::count(&attached.display, b"leader-final") > 0,
+        assert_eq!(
+            crate::count(&attached.display, b"leader-final"),
+            1,
             "{mode}"
         );
-        assert!(started.elapsed() < Duration::from_millis(2800), "{mode}");
         session.finish();
     }
 }
+
+/// Whether a descendant still holds the command's terminal once the
+/// command, its session leader, exits. Linux hangs up only the foreground
+/// group, so a descendant ignoring SIGHUP keeps writing and the final
+/// drain runs to its idle end or its cap. macOS revokes every handle on a
+/// session leader's controlling terminal when the leader exits (XNU
+/// `proc_exit`: "revoke access to controlling terminal"), so the output
+/// ends with the leader's and the drain with it, before the clock moves.
+const DESCENDANTS_KEEP_THE_TERMINAL: bool = !cfg!(target_os = "macos");
+
+/// How far the daemon's timers clock moves between two looks at the
+/// command session's job groups.
+const JOB_LOOK: u64 = 100;
+
+/// The last millisecond of an idle descendant's drain that began at 0.
+const PTY_DRAIN_IDLE_LAST: u64 = PTY_DRAIN_IDLE.as_millis() as u64 - 1;
 
 /// How a revision-1 controller departs without Leave.
 #[derive(Clone, Copy, Debug)]
@@ -447,23 +492,25 @@ fn every_unexpected_departure_hangs_up_then_kills_after_the_real_grace() {
         Departure::Terminated,
         Departure::UnreadInput,
     ] {
-        let mut session = Session::start("ignore-hup");
+        let (mut session, clock) = crate::timed("ignore-hup");
         let attached = ready_attachment(&session, &[]);
         let pid = fixture_pid(&session);
-        let started = Instant::now();
         departure.depart(&session, attached);
         terminating(&session);
+        crate::kept_at(&session, &clock, "hang-up grace", GRACE_LAST);
         assert!(
             process::start_time(pid).unwrap().is_some(),
             "{departure:?}: grace skipped"
         );
-        session.finish();
-        let elapsed = started.elapsed();
-        assert!(elapsed >= HANGUP_GRACE, "{departure:?}: grace skipped");
+        // The command ran and was hung up, and never drained: no final
+        // drain was checked at any reading.
         assert!(
-            elapsed < HANGUP_GRACE + Duration::from_secs(4),
-            "{departure:?}: grace exceeded: {elapsed:?}"
+            !crate::daemon_log(&session).contains("final drain kept"),
+            "{departure:?}: a drain checked with none under way"
         );
+        // The grace ends on its own once the clock reaches it.
+        clock.set(GRACE_LAST + 1);
+        session.finish();
         let log = session
             .directory
             .path()
@@ -504,9 +551,10 @@ fn an_unfinished_token_still_restores_and_a_kill_confirms_the_result() {
 fn hanging_up_types_nothing_into_the_command_terminal() {
     let mut session = Session::start("ignore-hup");
     let mut attached = ready_attachment(&session, &[]);
+    session.stand_timers();
     let mut killer = peer(&session);
     // The hang-up scans every process's procfs entry; each call stops here.
-    let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid, Duration::from_secs(60));
+    let tracer = climon2_test_term::ptrace::Tracer::seize(session.pid);
     request(&mut killer, &kill(1, 1, &[]));
     let master = std::path::Path::new("/dev/ptmx");
     let (write, close) = (libc::SYS_write as u64, libc::SYS_close as u64);
@@ -532,6 +580,7 @@ fn hanging_up_types_nothing_into_the_command_terminal() {
         typed.is_empty(),
         "hang-up typed {typed:?} into the terminal"
     );
+    session.pass_grace();
     attached.ended(&signalled(9));
     assert_killed(&mut killer, &signalled(9));
     session.finish();
@@ -548,6 +597,7 @@ fn a_kill_with_an_open_application_paste_still_terminates() {
     let mut attached = ready_attachment(&session, &[]);
     attached.typed(b"\x1b[200~abc");
     let mut killer = committed_kill(&session);
+    super::pass_grace_after_sighup(&session);
     assert_killed(&mut killer, &signalled(1));
     attached.ended(&signalled(1));
     session.finish();
@@ -565,7 +615,9 @@ fn a_pty_write_failure_releases_then_ends_control_with_the_session() {
         command.env("CLIMON2_DAEMON_FAULT", "pty-write");
     });
     let mut attached = ready_attachment(&session, &[]);
+    session.stand_timers();
     attached.typed(b"go\n");
+    super::pass_grace_after_sighup(&session);
     assert_eq!(attached.next_after_display(), command_final(&signalled(1)));
     let mark = attached.display.len();
     attached.session_ended();
@@ -582,8 +634,10 @@ fn a_pty_write_failure_releases_then_ends_control_with_the_session() {
 fn a_kill_after_the_command_exited_confirms_its_result() {
     let mut session = Session::start("early");
     result_known(&session, &exited(43));
+    session.stand_timers();
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
+    session.pass_grace();
     assert_killed(&mut killer, &exited(43));
     session.finish();
 }
@@ -592,17 +646,29 @@ fn a_kill_after_the_command_exited_confirms_its_result() {
 /// #19/#27 over revision 1: on the command's natural exit, the shell's
 /// HUP-ignoring background job, orphaned in the command's terminal session
 /// once the shell (and so the terminal) is gone, is killed once the final
-/// result is sent.
+/// result is sent. The daemon records the job groups while the shell
+/// lives, a look each time its timers clock has moved 100 ms on: the clock
+/// stands still at 0 until the job has started, then moves to 100, and
+/// two whole daemon turns go by before the shell is told to exit.
 #[test]
 fn natural_exit_kills_jobs_left_in_the_command_session() {
-    let mut session = crate::job_control_session();
+    let (mut session, timers) = crate::clocked_job_control_session();
     let mut attached = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
     attached.confirm_ready();
     attached.typed(crate::job("background", "&").as_bytes());
     let background = crate::job_pid(session.directory.path(), "background");
-    // The daemon records job groups every 100 ms while the shell lives; allow several looks.
-    thread::sleep(Duration::from_millis(500));
+    timers.set(JOB_LOOK);
+    // A turn reads the timers clock before the status clock that `advance`
+    // waits on, so the first turn may still have read 0; the second looks
+    // at 100.
+    advance(&session, 1);
+    advance(&session, 2);
     attached.typed(b"exit\n");
+    if DESCENDANTS_KEEP_THE_TERMINAL {
+        // The job still holds the terminal, so the drain ends at its cap.
+        crate::kept_at(&session, &timers, "final drain", JOB_LOOK);
+        timers.set(JOB_LOOK + PTY_DRAIN_CAP.as_millis() as u64);
+    }
     attached.ended(&exited(0));
     session.finish();
     let gone = crate::wait_gone(background);
@@ -625,7 +691,7 @@ fn natural_exit_kills_jobs_left_in_the_command_session() {
 /// bounds the grace itself.
 #[test]
 fn losing_the_controller_kills_every_job_of_the_command_session_but_not_new_sessions() {
-    let mut session = crate::job_control_session();
+    let (mut session, clock) = crate::timed_job_control_session();
     let mut attached = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
     attached.confirm_ready();
     let script = crate::job("background", "&")
@@ -650,15 +716,15 @@ fn losing_the_controller_kills_every_job_of_the_command_session_but_not_new_sess
         );
     }
     assert_eq!(unsafe { libc::getsid(outsider as i32) }, outsider as i32);
-    let started = Instant::now();
     drop(attached);
     terminating(&session);
+    crate::kept_at(&session, &clock, "hang-up grace", GRACE_LAST);
     assert!(
         process::start_time(foreground).unwrap().is_some(),
         "grace skipped"
     );
+    clock.set(GRACE_LAST + 1);
     session.finish();
-    assert!(started.elapsed() >= HANGUP_GRACE, "grace skipped");
     let survivors = [("foreground", foreground), ("background", background)]
         .into_iter()
         .filter(|(_, pid)| process::start_time(*pid).unwrap().is_some())
