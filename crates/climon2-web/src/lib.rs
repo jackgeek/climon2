@@ -14,12 +14,24 @@
 
 mod clock;
 mod listen;
+mod log;
 mod page;
+mod records;
 mod run;
 mod running;
 mod serve;
+mod settings;
 mod start;
 mod state;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the first text of a browser comes with pairing (#1300)"
+    )
+)]
+mod supplied;
+mod terminal;
 mod visitors;
 
 /// What owner-only means on each platform, as the platform's key storage

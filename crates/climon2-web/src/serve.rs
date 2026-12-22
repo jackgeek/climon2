@@ -2,8 +2,8 @@
 //! attends to its visitors until it is told to stop. Nothing in it waits
 //! on one connection, so no visitor holds up another or the stop.
 use crate::{
-    clock::{Clock, Now},
-    running::StillRunning,
+    clock::Clock,
+    records::Records,
     visitors::{MOST, Visitors},
 };
 use climon2_platform::waiting::{self, Interest, Watch};
@@ -17,23 +17,21 @@ use std::{
 /// is checked again.
 const TICK: Duration = Duration::from_millis(20);
 
-/// Serves on `listeners`, from the start at `started` on `clock`, until
-/// `stopped` names the signal that stops the web monitor, and returns that
-/// signal. Each turn reads the clock once, at its start, and records what
-/// is due then.
+/// Serves on `listeners` until `stopped` names the signal that stops the
+/// web monitor, and returns that signal. Each turn reads `clock` once, at
+/// its start, and `records` records what is due then.
 pub(crate) fn until_stopped(
     listeners: &[TcpListener],
     clock: &mut dyn Clock,
-    started: Now,
+    records: &mut Records,
     mut stopped: impl FnMut() -> Option<u32>,
 ) -> io::Result<u32> {
     let mut visitors = Visitors::default();
-    let mut running = StillRunning::since(started.monotonic);
     loop {
         if let Some(signal) = stopped() {
             return Ok(signal);
         }
-        running.record(clock.now().monotonic);
+        records.turn(clock.now());
         turn(listeners, &mut visitors)?;
         clock.turn_ended()?;
     }
@@ -90,7 +88,11 @@ fn waiting_on(listener: &TcpListener) -> Option<TcpStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::visitors::{HEAD_MOST, REFUSAL};
+    use crate::{
+        clock::Now,
+        records::tests::unread,
+        visitors::{HEAD_MOST, REFUSAL},
+    };
     use climon2_platform::loopback::Loopback;
     use climon2_test_term::give_up;
     use std::{
@@ -111,9 +113,12 @@ mod tests {
         let stop = AtomicU32::new(0);
         thread::scope(|scope| {
             let serving = scope.spawn(|| {
-                until_stopped(&[listener], &mut Turns::default(), START, || {
-                    Some(stop.load(Ordering::SeqCst)).filter(|signal| *signal != 0)
-                })
+                until_stopped(
+                    &[listener],
+                    &mut Turns::default(),
+                    &mut unread(START),
+                    || Some(stop.load(Ordering::SeqCst)).filter(|signal| *signal != 0),
+                )
             });
             let visited = visit(address);
             stop.store(15, Ordering::SeqCst);
@@ -387,7 +392,7 @@ mod tests {
     fn a_stop_is_checked_first() {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let mut clock = Turns::default();
-        let stopped = until_stopped(&[listener], &mut clock, START, || Some(2));
+        let stopped = until_stopped(&[listener], &mut clock, &mut unread(START), || Some(2));
         assert_eq!(stopped.unwrap(), 2);
         assert_eq!((clock.read, clock.ended), (0, 0));
     }
@@ -399,7 +404,7 @@ mod tests {
         let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
         let mut clock = Turns::default();
         let checks = std::cell::Cell::new(0);
-        let stopped = until_stopped(&[listener], &mut clock, START, || {
+        let stopped = until_stopped(&[listener], &mut clock, &mut unread(START), || {
             checks.set(checks.get() + 1);
             (checks.get() > 3).then_some(15)
         });
@@ -411,7 +416,7 @@ mod tests {
             failing: true,
             ..Turns::default()
         };
-        let failed = until_stopped(&[listener], &mut failing, START, || None);
+        let failed = until_stopped(&[listener], &mut failing, &mut unread(START), || None);
         assert_eq!(failed.unwrap_err().to_string(), "turn not ended");
         assert_eq!((failing.read, failing.ended), (1, 1));
     }

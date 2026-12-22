@@ -284,13 +284,23 @@ impl WebMonitor {
         }
     }
 
-    /// What the log of its run holds so far: the one log under the `web`
-    /// role that its process opened in the home's `logs/general` folder.
+    /// What the log of its run holds so far.
     ///
     /// # Panics
     ///
-    /// When there is not exactly one such log, or it cannot be read.
+    /// As [`Self::log_file`] does, and when the log cannot be read.
     pub fn log(&self) -> String {
+        let log = self.log_file();
+        fs::read_to_string(&log).unwrap_or_else(|error| panic!("read {}: {error}", log.display()))
+    }
+
+    /// The log of its run: the one log under the `web` role that its process
+    /// opened in the home's `logs/general` folder.
+    ///
+    /// # Panics
+    ///
+    /// When there is not exactly one such log.
+    pub fn log_file(&self) -> PathBuf {
         let folder = self.home.join("logs").join("general");
         let ending = format!("-{}.log", self.pid());
         let logs: Vec<PathBuf> = fs::read_dir(&folder)
@@ -304,7 +314,7 @@ impl WebMonitor {
         let [log] = logs.as_slice() else {
             panic!("not one web log of process {}: {logs:?}", self.pid());
         };
-        fs::read_to_string(log).unwrap_or_else(|error| panic!("read {}: {error}", log.display()))
+        log.clone()
     }
 
     /// Sends it `signal`.
@@ -385,6 +395,39 @@ impl WebClock {
         acknowledged.push(".ack");
         fs::read_to_string(acknowledged).ok()
     }
+}
+
+/// What a web monitor printed: each line without its local date and time,
+/// which every line starts with, as `2026-12-22 14:03:05 `.
+///
+/// # Panics
+///
+/// When a line does not start with a date and time.
+pub fn lines(printed: &[u8]) -> Vec<String> {
+    let text = String::from_utf8(printed.to_vec()).expect("UTF-8 on stdout");
+    let undated = |line: &str| {
+        let (stamp, rest) = line.split_at_checked(20).unwrap_or((line, ""));
+        let shape: String = stamp
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '0' } else { c })
+            .collect();
+        assert_eq!(shape, "0000-00-00 00:00:00 ", "{text}");
+        rest.to_owned()
+    };
+    text.lines().map(undated).collect()
+}
+
+/// The line a web monitor on `port` prints once it listens, without its
+/// date and time (see [`lines`]).
+pub fn start_line(port: u16) -> String {
+    let addresses: Vec<_> = loopback_addresses(port)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    format!(
+        "c2 web: listening on {}. Press Ctrl+C to stop.",
+        addresses.join(" and ")
+    )
 }
 
 /// Every TCP address the process `pid` listens on, as the operating system

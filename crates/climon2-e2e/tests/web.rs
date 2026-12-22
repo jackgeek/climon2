@@ -2,9 +2,9 @@
 //! test home, at the Web layer: real programs, no browser. The scenarios
 //! are rows of the web monitor acceptance documents
 //! (`docs/for-humans/behaviour/web-monitor/`): WREQ-01, WLIFE-01,
-//! WCMD-08 for `c2 web`, and the "still running" record of WLOG-01. Every expectation is written here from those rows
-//! and the specification's settings table, never taken from the code under
-//! test.
+//! WCMD-08 for `c2 web`, the "still running" record of WLOG-01, and
+//! WLOG-06. Every expectation is written here from those rows and the
+//! specification's settings table, never taken from the code under test.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 #[allow(dead_code)]
@@ -190,15 +190,8 @@ fn c2_web_keeps_owner_only_files_and_stops_on_ctrl_c() {
     let stopped = web.stop(Signal::SIGINT);
     assert_eq!(stopped.status.code(), Some(130));
     assert_eq!(
-        String::from_utf8(stopped.stdout).unwrap(),
-        format!(
-            "c2 web: listening on {}. Press Ctrl+C to stop.\n",
-            web::loopback_addresses(port)
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(" and ")
-        )
+        web::lines(&stopped.stdout),
+        [web::start_line(port), "c2 web: stopped: Ctrl+C".to_owned()]
     );
     assert_eq!(String::from_utf8(stopped.stderr).unwrap(), "");
     assert!(!folder.join("state.json").exists());
@@ -536,5 +529,99 @@ fn wlog_01_a_still_running_record_comes_at_24_hours_and_not_before() {
         assert!(record.ends_with(" hours=24"), "{record}");
     }
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
+    package.isolation.assert_clean();
+}
+
+/// Moves the web monitor's clock on by three days, a "still running" record
+/// at a time, and has a request answered after each. A release archive has
+/// no clock hook, so no `clock` to move: only the requests are made.
+fn serves_on(web: &mut WebMonitor, clock: Option<&WebClock>) {
+    for day in 1..=3 {
+        if let Some(clock) = clock {
+            web.move_clock(clock, day * DAY);
+        }
+        assert_refused(web.addresses()[0], GET);
+    }
+}
+
+/// The one line about the log among what a stopped web monitor printed: it
+/// printed its start line, that line and its stop line, and nothing else
+/// about the log, on stderr either.
+fn told_of_the_log(stopped: &std::process::Output, port: u16) -> String {
+    assert_eq!(stopped.status.code(), Some(143), "{stopped:?}");
+    let lines = web::lines(&stopped.stdout);
+    let [start, told, stop] = lines.as_slice() else {
+        panic!("not three lines: {lines:?}");
+    };
+    assert_eq!(start, &web::start_line(port));
+    assert_eq!(stop, "c2 web: stopped: a termination signal");
+    let stderr = String::from_utf8_lossy(&stopped.stderr);
+    assert!(!stderr.contains("event"), "{stderr}");
+    told.clone()
+}
+
+/// WLOG-06 (D13): a log that is full, and whose file is then taken away,
+/// is told of once on the terminal, and the web monitor keeps serving. The
+/// start record holds the settings, so a list of push hosts longer than the
+/// log's 8 MiB fills it.
+#[test]
+fn wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving() {
+    let package = Package::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("web-clock"));
+    let mut command = c2(&package, &["web"]);
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let label = "a".repeat(60);
+    let hosts: Vec<String> = (0..34_000)
+        .map(|n| format!("\"h{n:05}.{label}.{label}.{label}.{label}\""))
+        .collect();
+    let rest = format!(
+        "web.notifications.extra_push_hosts = [{}]",
+        hosts.join(", ")
+    );
+    let mut web =
+        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, &rest))
+            .unwrap_or_else(|refused| panic!("c2 web did not start: {:?}", refused.status));
+    assert_refused(web.addresses()[0], GET);
+    let (port, file) = (web.port(), web.log_file());
+    let log = fs::read_to_string(&file).unwrap();
+    assert_eq!(log.len(), 8 * 1024 * 1024);
+    assert!(log.ends_with("\nlog limit reached\n"));
+    fs::remove_dir_all(file.parent().unwrap()).unwrap();
+    serves_on(&mut web, (!archive()).then_some(&clock));
+    assert_eq!(
+        told_of_the_log(&web.stop(Signal::SIGTERM), port),
+        "c2 web: the log is full, and nothing more is written to it. The web monitor keeps \
+         serving."
+    );
+    package.isolation.assert_clean();
+}
+
+/// WLOG-06 (D13): a log whose file can no longer be written is told of once
+/// on the terminal, however many records are lost, and the web monitor keeps
+/// serving. The operating system lets the process write no file past its
+/// first 512 bytes, which the log's first line and the state file fit in.
+#[test]
+fn wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving() {
+    let package = Package::new();
+    let folder = tempfile::tempdir().unwrap();
+    let clock = WebClock::stopped(folder.path().join("web-clock"));
+    let mut command = package.command("/bin/sh");
+    command.args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" web"]);
+    command.arg(package.executable_home().join("c2"));
+    command.env("CLIMON2_WEB_CLOCK", clock.file());
+    let mut web =
+        WebMonitor::start_on_free_port(&package.isolation, &command, |port| config(port, ""))
+            .unwrap_or_else(|refused| panic!("c2 web did not start: {refused:?}"));
+    serves_on(&mut web, (!archive()).then_some(&clock));
+    let (port, log) = (web.port(), web.log());
+    assert!(log.contains(" role=web "), "{log}");
+    assert_eq!(still_running(&log), Vec::<&str>::new(), "{log}");
+    let told = told_of_the_log(&web.stop(Signal::SIGTERM), port);
+    assert!(
+        told.starts_with("c2 web: the log cannot be written (")
+            && told.ends_with("), so records may be missing. The web monitor keeps serving."),
+        "{told}"
+    );
     package.isolation.assert_clean();
 }

@@ -1,17 +1,19 @@
-//! The web monitor's run: its start, its one line on the terminal and how
-//! it stops.
-use crate::{Error, clock, serve, start};
+//! The web monitor's run: its log, its start and how it stops.
+use crate::{
+    Error, clock,
+    log::{self, Log},
+    records::Records,
+    serve, start,
+    terminal::Lines,
+};
 use climon2_core::{cli::Usage, web::WebArgs};
 use climon2_platform::{
     home,
-    logging::LogFile,
     loopback::{self, Loopback},
+    presentation,
     terminal::Signals,
 };
-use std::{
-    ffi::OsString,
-    io::{self, Write},
-};
+use std::{ffi::OsString, io, path::Path};
 
 /// Runs a web monitor in the foreground until it is stopped. Arguments
 /// exclude argv[0]: the CLI passes on what `c2 web` was given. Returns the
@@ -23,7 +25,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> 
     available(loopback::served())?;
     WebArgs::parse(arguments).map_err(|_| Usage::wrong("web"))?;
     let home = home::canonical()?;
-    Ok(logged(&home, || web(&home))?)
+    Ok(logged(&home, |log| web(&home, log))?)
 }
 
 /// Refuses, with the climon2 error code, on a system where climon2 does not
@@ -39,37 +41,35 @@ fn available(served: bool) -> Result<(), Error> {
     ))
 }
 
-/// Runs `work` with the web monitor's log, one for each run, as the
-/// subscriber of every thread, with the `CLIMON2_LOG` filter. A log that
-/// cannot be opened leaves the web monitor serving without one.
-fn logged(home: &std::path::Path, work: impl FnOnce() -> io::Result<u32>) -> io::Result<u32> {
+/// Runs `work` with the log of this run as the subscriber of every thread,
+/// with the `CLIMON2_LOG` filter.
+fn logged(home: &Path, work: impl FnOnce(Log) -> io::Result<u32>) -> io::Result<u32> {
     let filter = std::env::var("CLIMON2_LOG").ok();
-    let log = LogFile::web(home).and_then(|log| log.dispatch(filter.as_deref()));
-    let Ok(dispatch) = log else {
-        return work();
-    };
+    let (dispatch, log) = log::open(home, filter.as_deref());
     // One web monitor runs in a process, so nothing else has set it.
     let _ = tracing::dispatcher::set_global_default(dispatch.clone());
-    tracing::dispatcher::with_default(&dispatch, work)
+    tracing::dispatcher::with_default(&dispatch, || work(log))
 }
 
 /// Starts, says so, and serves until a signal stops it. The signals are
 /// caught before anything is written to the home, so a web monitor that is
 /// stopped at any moment after that removes its state file.
-fn web(home: &std::path::Path) -> io::Result<u32> {
+fn web(home: &Path, log: Log) -> io::Result<u32> {
     let signals = Signals::client()?;
     let mut clock = clock::web_clock();
     let started = clock.now();
-    let serving = start::start(
-        home,
-        &|family: Loopback, port| family.listen(port),
-        started.wall,
-    )?;
-    // A terminal that is gone does not stop the web monitor.
-    let _ = writeln!(io::stdout(), "{}", serving.announcement()?);
-    let signal = serve::until_stopped(serving.listeners(), clock.as_mut(), started, || {
-        signals.termination_signal()
-    })?;
+    let terminal = Lines::new(Box::new(io::stdout()), presentation::utc_offset);
+    let mut records = Records::since(started, log, terminal);
+    let listen = |family: Loopback, port| family.listen(port);
+    let signal = start::start(home, &listen, started.wall)
+        .and_then(|serving| {
+            records.started(started, &serving)?;
+            serve::until_stopped(serving.listeners(), clock.as_mut(), &mut records, || {
+                signals.termination_signal()
+            })
+        })
+        .inspect_err(|error| tracing::error!(%error, "web monitor failed"))?;
+    records.stopped(clock.now(), signal);
     Ok(128 + signal)
 }
 

@@ -22,6 +22,8 @@ use std::{io, net::TcpListener, path::Path, time::Duration};
 pub(crate) struct Serving {
     /// Bound once, for the web monitor's whole life.
     listeners: Vec<TcpListener>,
+    /// The one configuration snapshot.
+    config: WebConfig,
     _state: StateFile,
     /// One web monitor per climon2 home.
     _lock: Held,
@@ -32,12 +34,13 @@ impl Serving {
         &self.listeners
     }
 
-    /// The line the web monitor prints once it listens.
-    pub(crate) fn announcement(&self) -> io::Result<String> {
-        let listed = listen::listed(&self.listeners)?;
-        Ok(format!(
-            "c2 web: listening on {listed}. Press Ctrl+C to stop."
-        ))
+    /// The addresses listened on, as text.
+    pub(crate) fn listening(&self) -> io::Result<String> {
+        listen::listed(&self.listeners)
+    }
+
+    pub(crate) fn config(&self) -> &WebConfig {
+        &self.config
     }
 }
 
@@ -45,25 +48,31 @@ impl Serving {
 /// wall-clock time `now`, binding its listeners with `bind`.
 pub(crate) fn start(home: &Path, bind: Bind<'_>, now: Duration) -> io::Result<Serving> {
     let home = HomeLayout::at(home).map_err(io::Error::other)?;
-    let port = configuration(&home)?.web().port;
+    let config = configuration(&home)?;
     let running = Running {
         pid: std::process::id(),
-        port,
+        port: config.web().port,
         since: now.as_secs(),
     };
-    Serving::begin(&home.web(), &running, bind)
+    Serving::begin(&home.web(), config, &running, bind)
 }
 
 impl Serving {
     /// Takes what a web monitor holds while it runs, in the home's `web`
     /// folder `folder`: the lock, then the listeners, then the state file.
-    fn begin(folder: &Path, running: &Running, bind: Bind<'_>) -> io::Result<Self> {
+    fn begin(
+        folder: &Path,
+        config: WebConfig,
+        running: &Running,
+        bind: Bind<'_>,
+    ) -> io::Result<Self> {
         private::private_directory(folder)?;
         let lock = lock(folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
         let state = StateFile::write(folder, running)?;
         Ok(Self {
             listeners,
+            config,
             _state: state,
             _lock: lock,
         })
@@ -159,9 +168,10 @@ mod tests {
         start(home.path(), &any_port, NOW).expect("the home is free again");
     }
 
-    /// The start line names each address listened on.
+    /// What it listens on names each address, and the configuration it
+    /// started with is kept.
     #[test]
-    fn the_start_line_names_each_address() {
+    fn a_start_keeps_its_addresses_and_its_configuration() {
         let home = home();
         let serving = start(home.path(), &any_port, NOW).unwrap();
         let addresses: Vec<_> = serving
@@ -169,13 +179,8 @@ mod tests {
             .iter()
             .map(|listener| listener.local_addr().unwrap().to_string())
             .collect();
-        assert_eq!(
-            serving.announcement().unwrap(),
-            format!(
-                "c2 web: listening on {}. Press Ctrl+C to stop.",
-                addresses.join(" and ")
-            )
-        );
+        assert_eq!(serving.listening().unwrap(), addresses.join(" and "));
+        assert_eq!(serving.config().web().port, 7280);
     }
 
     /// C17: the port is the one `web.port` sets.

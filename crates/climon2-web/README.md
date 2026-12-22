@@ -9,8 +9,8 @@ runs in the foreground, with or without a terminal, until a signal stops it.
 
 So far it starts, listens and stops
 ([#1325](https://github.com/jackgeek/climon2/issues/1325)), keeps a log
-with one kind of record
-([#1327](https://github.com/jackgeek/climon2/issues/1327)), and serves the
+of its start, its stop and each day it runs
+([#1326](https://github.com/jackgeek/climon2/issues/1326)), and serves the
 files of its page, which are compiled into it
 ([#1329](https://github.com/jackgeek/climon2/issues/1329)). The page shows an
 empty terminal. Every other request gets one fixed refusal. The request
@@ -41,7 +41,8 @@ A start checks these in order, and the first that fails ends it:
    removes it. A web monitor that is killed leaves it behind, so only the
    held lock says that one runs.
 
-It then prints one line that names each address, and serves on one thread.
+It then records the start, prints one line that names each address
+([Records](#records)), and serves on one thread.
 Nothing in the loop waits on one connection. A connection is read only when
 it has bytes; once its request's first line and headers are whole
 (`httparse`), it gets a file of [the page](#the-page) or the fixed
@@ -58,14 +59,45 @@ connection keeps the web monitor from the others or from its stop.
 Each turn of the loop reads the clock once, at its start
 (`src/clock.rs`), and does what is due at that time. So far that is the
 "still running" record: one at the normal level for every 24 hours the web
-monitor runs, naming the hours (`src/running.rs`). The records go to one
-log for each run, under the `web` role, in the climon2 home's
-`logs/general` folder, as the relay's go under `relay`. A log that cannot
-be opened leaves the web monitor serving without one.
+monitor runs, naming the hours (`src/running.rs`).
 
 Ctrl+C, a termination signal or a hang-up stops it with 128 plus the
 signal's number: 130, 143 or 129. Any other failure is the climon2 error
 code, 125, with one line on stderr.
+
+## Records
+
+Every record of the log and every line on the terminal comes from one place,
+`src/records.rs`. A later ticket adds its own there.
+
+**The log** (`src/log.rs`) is one file for each run, under the `web` role, in
+the climon2 home's `logs/general` folder, as the relay's go under `relay`. It
+has the 8 MiB cap, the owner-only permission, the seven days and the UTC
+times of every climon2 log. So far it holds, at the normal level:
+
+| Record | Fields |
+|---|---|
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most` and `request_head_bytes_most` |
+| `web monitor still running` | `hours` |
+| `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
+
+`settings` is one JSON object with the effective value of each setting that
+the config registry hands to the web monitor, by its full path
+(`src/settings.rs`). A new setting joins it by being handed over. It says
+only whether `runtime.directory` is set, because its value is a path of the
+user's. A start or a run that fails leaves an error record,
+`web monitor failed`, instead of a stop record.
+
+**The terminal** (`src/terminal.rs`) gets plain lines, each with the date and
+time in local time: that it listens, and that it stopped and why. When the log
+is full, cannot be written or could not be opened, one more line says so,
+once for each run, and the web monitor keeps serving.
+
+**Text that a browser supplied** goes through `src/supplied.rs` before it
+reaches a record or a line. Control characters are removed, and it is cut to
+64 bytes. It is shown in quotes, and a character that would not be seen is
+written as an escape. Nothing uses it yet: the first such text comes with
+pairing.
 
 ## The page
 
@@ -199,8 +231,8 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
 - The scenarios of the
   [acceptance documents](../../docs/for-humans/behaviour/web-monitor/README.md)
   run it through `c2 web` in a package: `crates/climon2-e2e/tests/web.rs`
-  (WREQ-01, WLIFE-01, WCMD-08 for `c2 web`, and the "still running" record
-  of WLOG-01) and `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
+  (WREQ-01, WLIFE-01, WCMD-08 for `c2 web`, the "still running" record of
+  WLOG-01, and WLOG-06) and `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
   the notification worker's script, which does not exist yet, and the Web
   part of WREQ-18).
 
@@ -247,3 +279,4 @@ scenario say `supplement` there instead of a layer.
 | WLIFE-01 Web: a second web monitor in a home, on the same port or another, fails with the climon2 error code naming the first's process and port, and changes nothing; two homes do not affect each other | `wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first` (`climon2-e2e/tests/web.rs`) |
 | WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
+| WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |
