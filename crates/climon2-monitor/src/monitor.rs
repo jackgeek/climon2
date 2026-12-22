@@ -196,6 +196,7 @@ const HANDOVER: Duration = Duration::from_millis(200);
 
 mod annotating;
 mod attending;
+mod choosing;
 mod commands;
 mod copying;
 mod heard;
@@ -607,77 +608,6 @@ impl Monitor {
         }
     }
 
-    /// Enter acts on the row's condition when pressed (spec #73, "Enter"):
-    /// a connected row not known to be final is selected and acquired; a
-    /// Starting or Unavailable row with no connected client, and a
-    /// disconnected or final row, are selected without acquiring, read-only
-    /// (#116). This monitor's own session has no row (owner decision on
-    /// #110).
-    /// Enter on a connected row also dismisses a toast covering it and
-    /// acknowledges its attention once viewed (#114).
-    fn enter(&mut self, id: SessionAt, now: Instant, consumer: &dyn Consumer) {
-        match self.registry.kind(&id) {
-            Some(Kind::Connected) => {
-                self.dismiss_toast(&id, now, consumer);
-                self.choose(id.clone());
-                self.acquire(&id, consumer);
-                self.defer_acknowledgement();
-            }
-            Some(Kind::Unconnected | Kind::Retained) => self.choose(id),
-            None => {}
-        }
-    }
-
-    /// Selects `id`, which its consumer hears. A session selected before
-    /// keeps any control in the background, and nothing is selected
-    /// automatically any more.
-    fn choose(&mut self, id: SessionAt) {
-        self.events.push(Event::Selected);
-        self.initial.selected();
-        self.select(Some(id));
-    }
-
-    /// Makes `id` the selection: a change of it means no session is taken
-    /// back by itself after a reconnect (#505).
-    fn select(&mut self, id: Option<SessionAt>) {
-        if self.selected != id {
-            self.reacquire.moved();
-        }
-        self.selected = id;
-    }
-
-    /// Initial selection (spec #73): once collection has ended, the first
-    /// eligible row is selected and acquired, at most once and never over
-    /// an existing selection. Any open modal stays open over it.
-    fn initialise(&mut self, now: Instant, consumer: &dyn Consumer) {
-        if let Some(id) = self.initial.choose(&self.registry, now) {
-            self.selected = Some(id.clone());
-            self.acquire(&id, consumer);
-        }
-    }
-
-    /// Takes control of `id` explicitly, then keeps the selected
-    /// controller's size.
-    fn acquire(&mut self, id: &SessionAt, consumer: &dyn Consumer) {
-        let request = self.terminal(id).acquire();
-        self.request(id, Some(request));
-        self.resize(consumer);
-    }
-
-    /// Taking control acquires the selected session while it shows the
-    /// non-controller placeholder; the monitor never takes control back by
-    /// itself.
-    fn take_control(&mut self, consumer: &dyn Consumer) {
-        let revoked = self.selected.clone().filter(|id| {
-            self.registry
-                .kind(id)
-                .is_some_and(|kind| placeholder(kind, self.control(id)))
-        });
-        if let Some(id) = revoked {
-            self.acquire(&id, consumer);
-        }
-    }
-
     /// The control the monitor holds over `id`.
     fn control(&self, id: &SessionAt) -> Control {
         control(self.terminals.get(id))
@@ -687,14 +617,23 @@ impl Monitor {
     /// submitting the Ready that follows an applied restoration, then
     /// keeps the selected controller's size. An update the terminal's model
     /// refused drops the session's client, to be retried passively, while
-    /// its last safe content stays read-only (#119).
+    /// its last safe content stays read-only (#119). A session that is not
+    /// shown is yielded at once if the report made its client an
+    /// attachment, as a promotion does, and that yield gives nothing to
+    /// retake (ADR 0019).
     fn present(&mut self, id: &SessionAt, presentation: Presentation, consumer: &dyn Consumer) {
+        if let Presentation::Answered(Request::Yield, Err(declined)) = &presentation {
+            tracing::warn!(session = %id.id, why = %declined.why, waits = declined.full, "yield not accepted");
+        }
         let terminal = terminal(&mut self.terminals, self.model, id);
         let ready = terminal.present(&mut self.parser, presentation);
         if let Some(why) = terminal.take_rejection() {
             self.supervisor.drop_client(id.clone(), why);
         }
         self.request(id, ready);
+        if self.selected.as_ref() != Some(id) {
+            self.leave(id, false);
+        }
         self.resize(consumer);
     }
 

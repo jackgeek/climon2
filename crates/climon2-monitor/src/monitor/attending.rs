@@ -98,9 +98,9 @@ impl Monitor {
         };
         self.notice.clear();
         self.dismiss_toast(&id, now, consumer);
-        self.choose(id.clone());
+        let returning = self.choose(id.clone());
         if self.control(&id) == Control::NotControlling {
-            self.acquire(&id, consumer);
+            self.take(&id, returning, consumer);
         }
         self.resize(consumer);
         self.terminal(&id).return_live();

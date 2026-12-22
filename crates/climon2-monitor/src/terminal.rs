@@ -13,8 +13,10 @@ use climon2_vt::{Geometry, Limits, Model, Parser, Rejected, view::View};
 
 mod acquiring;
 mod report;
+mod yielding;
 use acquiring::Acquiring;
 use report::Report;
+use yielding::{Return, Yielding};
 
 /// Why the daemon revoked this monitor's control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,6 +51,9 @@ pub(crate) enum Presentation {
     /// The client opened with `status-v1` selected: viewing and
     /// acknowledgement can be reported (#114).
     Viewable,
+    /// The client opened with `yield-v1` selected: a session no longer
+    /// shown is yielded (ADR 0019).
+    Yielding,
     /// The client's connection ended.
     Ended,
 }
@@ -221,6 +226,9 @@ pub(crate) struct Terminal {
     /// Another client took the control this monitor last held on this
     /// connection: it was revoked, and not granted again since (#400).
     taken: bool,
+    /// What the monitor remembers of the session once it stops showing it
+    /// (ADR 0019).
+    yielding: Yielding,
 }
 
 impl Terminal {
@@ -243,6 +251,7 @@ impl Terminal {
             rejection: None,
             dropped: false,
             taken: false,
+            yielding: Yielding::default(),
         }
     }
 
@@ -251,6 +260,42 @@ impl Terminal {
         self.acquiring = Acquiring::Awaited;
         self.error = None;
         Request::Acquire
+    }
+
+    /// The session is shown again (ADR 0019): the request that brings its
+    /// control back, awaited as an Acquire is. A session the monitor
+    /// yielded is retaken by the period it held, which the session daemon
+    /// declines if anyone controlled it since; one it has nothing to retake
+    /// of asks for nothing, and stays uncontrolled until its user takes
+    /// control. One it never yielded is acquired.
+    pub(crate) fn back(&mut self) -> Option<Request> {
+        match self.yielding.back() {
+            Return::Fresh => Some(self.acquire()),
+            Return::Period(period) => {
+                self.acquire();
+                Some(Request::Retake(period))
+            }
+            Return::Nothing => None,
+        }
+    }
+
+    /// The session is not shown (ADR 0019): the Yield its connection owes,
+    /// once, while it selected `yield-v1` and is an attachment. Control
+    /// held is over from this moment, before the Yield is answered, since
+    /// no revocation follows a Yield: nothing more is asked under it and
+    /// no view of it is kept. It is retaken later only if it was held
+    /// while the session was `shown` until now.
+    pub(crate) fn leave(&mut self, shown: bool) -> Option<Request> {
+        let period = self.held.map(|held| held.authority.period);
+        let over = self.finished.is_some();
+        self.yielding.leave(shown, period, over).then(|| {
+            self.held = None;
+            self.acquiring = Acquiring::No;
+            if let Some(model) = self.model.as_mut() {
+                model.discard();
+            }
+            Request::Yield
+        })
     }
 
     /// Applies one report, feeding Display through the monitor's one shared
@@ -275,6 +320,7 @@ impl Terminal {
         match presentation {
             Presentation::Focusable => self.focusable = true,
             Presentation::Viewable => self.viewable = true,
+            Presentation::Yielding => self.yielding.offered(),
             other => self.control_changed(other),
         }
     }
@@ -289,7 +335,12 @@ impl Terminal {
         }
     }
 
+    /// A grant is held, unless a Yield not yet answered ends it
+    /// ([`Yielding::granted`]).
     fn granted(&mut self, authority: Authority, effective: Geometry) {
+        if !self.yielding.granted() {
+            return;
+        }
         self.taken = false;
         self.held = Some(Held {
             authority,
@@ -366,6 +417,9 @@ impl Terminal {
     /// Ready that waited, once any answer but a want of room frees some.
     fn answered(&mut self, request: Request, answer: Result<(), Declined>) -> Option<Request> {
         self.full = answer.as_ref().is_err_and(|declined| declined.full);
+        if request == Request::Yield {
+            self.yielding.answered(answer.as_ref().err());
+        }
         let current = self.current(&request);
         self.settled(&request);
         match answer {
@@ -375,12 +429,15 @@ impl Terminal {
             }
             Err(_) => self.unsent(&request),
         }
-        self.ready_again()
+        self.again()
     }
 
-    /// The Ready that waited for room, once there may be some, for the
-    /// restoration still applied.
-    fn ready_again(&mut self) -> Option<Request> {
+    /// The Yield that waited for room, once there may be some, otherwise
+    /// the Ready that did, for the restoration still applied.
+    fn again(&mut self) -> Option<Request> {
+        if self.yielding.again(!self.full) {
+            return Some(Request::Yield);
+        }
         let open = !self.full && self.finished.is_none();
         let held = self.held.as_mut().filter(|_| open)?;
         let waited = held.readied(Readiness::Waiting, Readiness::Submitted);
@@ -391,7 +448,7 @@ impl Terminal {
     /// Set viewing lets the next of its kind go.
     fn settled(&mut self, request: &Request) {
         match request {
-            Request::Acquire => self.acquiring = Acquiring::No,
+            Request::Acquire | Request::Retake(_) => self.acquiring = Acquiring::No,
             Request::Focus(..) => self.focused.unanswered = false,
             Request::Viewing(..) => self.viewed.unanswered = false,
             _ => {}
@@ -482,6 +539,9 @@ impl Terminal {
             self.taken = *presentation == Presentation::Revoked(Revocation::Takeover);
             self.focusable &= open;
             self.viewable &= open;
+            if !open {
+                self.yielding.ended();
+            }
             self.error = self.error.take().filter(|_| open);
             self.dropped &= open;
             // An ended client's answers never come.

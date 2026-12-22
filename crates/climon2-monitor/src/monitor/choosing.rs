@@ -1,0 +1,378 @@
+//! What choosing a session does to control (spec #73, "Enter"; ADR 0019):
+//! the session chosen is selected and taken, and the one selected before is
+//! no longer shown, so it is yielded.
+use super::*;
+use crate::machine::Machine;
+
+impl Monitor {
+    /// Enter acts on the row's condition when pressed (spec #73, "Enter"):
+    /// a connected row not known to be final is selected and taken
+    /// ([`Monitor::take`]): acquired, or retaken if this monitor yielded
+    /// it (ADR 0019); a
+    /// Starting or Unavailable row with no connected client, and a
+    /// disconnected or final row, are selected without acquiring, read-only
+    /// (#116). This monitor's own session has no row (owner decision on
+    /// #110).
+    /// Enter on a connected row also dismisses a toast covering it and
+    /// acknowledges its attention once viewed (#114).
+    pub(super) fn enter(&mut self, id: SessionAt, now: Instant, consumer: &dyn Consumer) {
+        match self.registry.kind(&id) {
+            Some(Kind::Connected) => {
+                self.dismiss_toast(&id, now, consumer);
+                let returning = self.choose(id.clone());
+                self.take(&id, returning, consumer);
+                self.defer_acknowledgement();
+            }
+            Some(Kind::Unconnected | Kind::Retained) => {
+                self.choose(id);
+            }
+            None => {}
+        }
+    }
+
+    /// Selects `id`, which its consumer hears: whether that changed the
+    /// selection, so that `id` is shown again and not chosen where it
+    /// already shows. A session selected before is yielded
+    /// ([`Monitor::select`]), and nothing is selected automatically any
+    /// more.
+    pub(super) fn choose(&mut self, id: SessionAt) -> bool {
+        self.events.push(Event::Selected);
+        self.initial.selected();
+        let returning = self.selected.as_ref() != Some(&id);
+        self.select(Some(id));
+        returning
+    }
+
+    /// Makes `id` the selection: a change of it means no session is taken
+    /// back by itself after a reconnect (#505), and the session selected
+    /// before is no longer shown, so it is yielded (ADR 0019).
+    pub(super) fn select(&mut self, id: Option<SessionAt>) {
+        if self.selected != id {
+            self.reacquire.moved();
+            if let Some(left) = self.selected.take() {
+                self.leave(&left, true);
+            }
+        }
+        self.selected = id;
+    }
+
+    /// `id` is not shown (ADR 0019): its client yields it, if it owes a
+    /// Yield ([`Terminal::leave`]). Control held while it was `shown`
+    /// until now is retaken when it is shown again. A remote session is
+    /// never yielded, whatever its relay says its client selected: the
+    /// monitor link carries no Yield until #1312.
+    pub(super) fn leave(&mut self, id: &SessionAt, shown: bool) {
+        let terminal = self.terminals.get_mut(id);
+        let local = terminal.filter(|_| id.machine == Machine::Local);
+        let owed = local.and_then(|terminal| terminal.leave(shown));
+        self.request(id, owed);
+    }
+
+    /// Initial selection (spec #73): once collection has ended, the first
+    /// eligible row is selected and acquired, at most once and never over
+    /// an existing selection. Any open modal stays open over it.
+    pub(super) fn initialise(&mut self, now: Instant, consumer: &dyn Consumer) {
+        if let Some(id) = self.initial.choose(&self.registry, now) {
+            self.selected = Some(id.clone());
+            self.acquire(&id, consumer);
+        }
+    }
+
+    /// Takes control of `id` explicitly, then keeps the selected
+    /// controller's size.
+    pub(super) fn acquire(&mut self, id: &SessionAt, consumer: &dyn Consumer) {
+        self.take(id, false, consumer);
+    }
+
+    /// Asks for control of `id`, then keeps the selected controller's
+    /// size. Chosen where it already shows, it is taken explicitly. When
+    /// the choice is `returning` to it from another session, it is taken
+    /// as [`Terminal::back`] says: a session this monitor yielded is
+    /// retaken only if nobody controlled it since, and otherwise shows the
+    /// placeholder (ADR 0019).
+    pub(super) fn take(&mut self, id: &SessionAt, returning: bool, consumer: &dyn Consumer) {
+        let terminal = self.terminal(id);
+        let request = if returning {
+            terminal.back()
+        } else {
+            Some(terminal.acquire())
+        };
+        self.request(id, request);
+        self.resize(consumer);
+    }
+
+    /// Taking control acquires the selected session while it shows the
+    /// non-controller placeholder; the monitor never takes control back by
+    /// itself.
+    pub(super) fn take_control(&mut self, consumer: &dyn Consumer) {
+        let revoked = self.selected.clone().filter(|id| {
+            self.registry
+                .kind(id)
+                .is_some_and(|kind| placeholder(kind, self.control(id)))
+        });
+        if let Some(id) = revoked {
+            self.acquire(&id, consumer);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The monitor hears only what a test tells it, in the order the test
+    //! tells it: its sessions have no client, so the supervisor reports
+    //! each request back unsent, and a test reads what was asked.
+    use super::*;
+    use crate::{Presence, toast::Toast};
+    use climon2_core::{layout::ExecutableHome, protocol::TerminalSize};
+    use climon2_embed::load;
+
+    const AT: SystemTime = SystemTime::UNIX_EPOCH;
+    const RELAY: PublicKey = PublicKey::from_bytes([1; 32]);
+
+    /// A consumer with room for 80 by 24 that views the selected session.
+    struct Viewing;
+
+    impl Consumer for Viewing {
+        fn presence(&self) -> Presence {
+            Presence::Viewed
+        }
+
+        fn highlighted(&self, _: &[View]) -> Option<Option<SessionAt>> {
+            None
+        }
+
+        fn focused(&self) -> bool {
+            true
+        }
+
+        fn size(&self) -> Option<TerminalSize> {
+            None
+        }
+
+        fn fits(&self, _: &Toast) -> bool {
+            true
+        }
+
+        fn obscures(&self, _: &Toast, _: Option<(u16, u16)>) -> bool {
+            false
+        }
+    }
+
+    fn id(last: u8) -> SessionId {
+        format!("0d5c0000-0000-4000-8000-0000000000{last:02x}")
+            .parse()
+            .unwrap()
+    }
+
+    fn local(last: u8) -> SessionAt {
+        SessionAt::local(id(last))
+    }
+
+    /// A monitor that is never stepped, in a home of its own.
+    fn monitor() -> (tempfile::TempDir, Monitor) {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let executables = home.join("executables");
+        std::fs::create_dir_all(&executables).unwrap();
+        let monitor = Monitor::start(Inputs {
+            home: HomeLayout::at(&home).unwrap(),
+            load: load::loader(ExecutableHome::new(&executables).unwrap()),
+            config: MonitorConfig::parse(b"").unwrap(),
+            own: None,
+            filter: "off".to_owned(),
+            dispatch: tracing::Dispatch::none(),
+            link_clock: Arc::new(System),
+            look_clock: Arc::new(System),
+            schedule_clock: Arc::new(System),
+            shutdown_clock: Arc::new(crate::Shutdown),
+            toasts: Timings::default(),
+        })
+        .unwrap();
+        (directory, monitor)
+    }
+
+    fn says(monitor: &mut Monitor, at: &SessionAt, presentation: Presentation) {
+        let event = ClientEvent::Presentation(presentation);
+        monitor.report(at, event, AT, &Viewing);
+    }
+
+    /// `at`'s client opens with `yield-v1` selected: its row is connected.
+    fn opens(monitor: &mut Monitor, at: &SessionAt) {
+        says(monitor, at, Presentation::Yielding);
+        monitor.report(at, ClientEvent::Opened { status: false }, AT, &Viewing);
+    }
+
+    /// A local session is discovered and its client opens.
+    fn discovered(monitor: &mut Monitor, last: u8) -> SessionAt {
+        let metadata = serde_json::from_value(serde_json::json!({
+            "format_version": 1, "session_id": id(last).as_str(), "socket_path": "/tmp/s",
+            "daemon_pid": 1, "daemon_start_time": 0, "command": "fake", "args": [],
+            "cwd": "/", "depth": 1, "created_at": "2026-11-27T09:30:00.000Z",
+            "climon2_version": "0.1.0"
+        }))
+        .unwrap();
+        monitor
+            .registry
+            .discovered(metadata, registry::Found::Live, AT);
+        opens(monitor, &local(last));
+        local(last)
+    }
+
+    /// The session daemon grants `at` control in `period`.
+    fn granted(monitor: &mut Monitor, at: &SessionAt, period: u64) {
+        let authority = Authority {
+            generation: 1,
+            period,
+            restoration: 1,
+        };
+        let geometry = climon2_vt::Geometry::for_host(80, 24).unwrap();
+        says(monitor, at, Presentation::Granted(authority, geometry));
+    }
+
+    /// Enter on `at`'s row.
+    fn enters(monitor: &mut Monitor, at: &SessionAt) {
+        monitor.act(
+            Action::Choose(Choice::Select(at.clone())),
+            Instant::now(),
+            &Viewing,
+        );
+    }
+
+    /// The requests the monitor asked of each session's client since the
+    /// last call, in order: every command it gave has been acted on once
+    /// the supervisor answers.
+    fn asked(monitor: &mut Monitor) -> Vec<(SessionAt, Request)> {
+        let _ = monitor.supervisor.answered();
+        let mut asked = Vec::new();
+        while let Ok((at, event)) = monitor.supervisor.reports.try_recv() {
+            if let ClientEvent::Presentation(Presentation::Answered(request, Err(_))) = event {
+                asked.push((at, request));
+            }
+        }
+        asked
+    }
+
+    /// CTL-02 (Contract): choosing another session yields the one shown
+    /// until then, and choosing it again retakes it by the period it was
+    /// held in, once. A session never yielded is acquired, and so is one
+    /// chosen where it already shows.
+    #[test]
+    fn ctl_02_switching_away_yields_and_switching_back_retakes_by_period() {
+        let (_home, mut monitor) = monitor();
+        let (alpha, beta) = (discovered(&mut monitor, 1), discovered(&mut monitor, 2));
+        enters(&mut monitor, &alpha);
+        assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Acquire)]);
+        granted(&mut monitor, &alpha, 4);
+        assert_eq!(asked(&mut monitor), [], "a shown session is not yielded");
+        assert_eq!(monitor.control(&alpha), Control::Restoring);
+
+        enters(&mut monitor, &beta);
+        assert_eq!(
+            asked(&mut monitor),
+            [
+                (alpha.clone(), Request::Yield),
+                (beta.clone(), Request::Acquire)
+            ]
+        );
+        assert_eq!(monitor.control(&alpha), Control::NotControlling);
+        granted(&mut monitor, &beta, 9);
+        enters(&mut monitor, &beta);
+        assert_eq!(
+            asked(&mut monitor),
+            [(beta.clone(), Request::Acquire)],
+            "chosen where it shows"
+        );
+
+        enters(&mut monitor, &alpha);
+        assert_eq!(
+            asked(&mut monitor),
+            [
+                (beta.clone(), Request::Yield),
+                (alpha.clone(), Request::Retake(4))
+            ]
+        );
+        assert_eq!(monitor.control(&alpha), Control::Acquiring);
+        enters(&mut monitor, &beta);
+        enters(&mut monitor, &alpha);
+        assert_eq!(
+            asked(&mut monitor),
+            [(beta.clone(), Request::Retake(9))],
+            "Alpha's Retake is still awaited, and its period is retaken once"
+        );
+        assert_eq!(monitor.control(&alpha), Control::Acquiring);
+    }
+
+    /// CTL-04 (Contract): control granted for a session that is not shown
+    /// is yielded at once. Choosing that session later asks for nothing:
+    /// it shows the placeholder until the take-control key acquires it.
+    #[test]
+    fn ctl_04_a_promotion_for_a_session_not_shown_is_yielded_at_once() {
+        let (_home, mut monitor) = monitor();
+        let (alpha, beta) = (discovered(&mut monitor, 1), discovered(&mut monitor, 2));
+        enters(&mut monitor, &alpha);
+        granted(&mut monitor, &alpha, 4);
+        asked(&mut monitor);
+        granted(&mut monitor, &beta, 7);
+        assert_eq!(asked(&mut monitor), [(beta.clone(), Request::Yield)]);
+        assert_eq!(monitor.control(&beta), Control::NotControlling);
+        assert_eq!(monitor.control(&alpha), Control::Restoring);
+
+        enters(&mut monitor, &beta);
+        assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Yield)]);
+        assert_eq!(monitor.control(&beta), Control::NotControlling);
+        monitor.act(Action::Drive(Drive::TakeControl), Instant::now(), &Viewing);
+        assert_eq!(asked(&mut monitor), [(beta.clone(), Request::Acquire)]);
+        assert_eq!(monitor.control(&beta), Control::Acquiring);
+    }
+
+    /// A selection that falls away yields the session it leaves, and the
+    /// monitor then shows none.
+    #[test]
+    fn a_selection_that_falls_away_yields_the_session_it_leaves() {
+        let (_home, mut monitor) = monitor();
+        let alpha = discovered(&mut monitor, 1);
+        enters(&mut monitor, &alpha);
+        granted(&mut monitor, &alpha, 4);
+        asked(&mut monitor);
+        monitor.select(None);
+        assert_eq!(asked(&mut monitor), [(alpha.clone(), Request::Yield)]);
+        assert_eq!(monitor.selected(), None);
+        monitor.select(None);
+        assert_eq!(asked(&mut monitor), []);
+    }
+
+    /// Remote sessions stay as they are until the monitor link carries
+    /// Yield (#1312): one is never yielded, whatever its relay says its
+    /// client selected, and keeps its control in the background.
+    #[test]
+    fn a_remote_session_is_never_yielded() {
+        let (_home, mut monitor) = monitor();
+        let remote = SessionAt::remote(RELAY, id(1));
+        let session = climon2_link::Session {
+            id: id(1).bytes(),
+            encoding: 1,
+            command: b"vim".to_vec(),
+            arguments: Vec::new(),
+            working_directory: b"/home/sam".to_vec(),
+            depth: 1,
+            created_at: *b"2026-11-27T09:30:00.000Z",
+            release: "2.4.0".to_owned(),
+        };
+        monitor.heard(
+            Heard::Advertised(RELAY, Advertisement::Session(session)),
+            AT,
+        );
+        opens(&mut monitor, &remote);
+        let beta = discovered(&mut monitor, 2);
+        enters(&mut monitor, &remote);
+        granted(&mut monitor, &remote, 4);
+        asked(&mut monitor);
+        enters(&mut monitor, &beta);
+        assert_eq!(asked(&mut monitor), [(beta.clone(), Request::Acquire)]);
+        assert_eq!(monitor.control(&remote), Control::Restoring);
+        granted(&mut monitor, &remote, 5);
+        assert_eq!(asked(&mut monitor), []);
+        enters(&mut monitor, &remote);
+        assert_eq!(asked(&mut monitor), [(remote, Request::Acquire)]);
+    }
+}
