@@ -13,7 +13,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{AnsiColor, Color, Mouse, MouseButton, Terminal, give_up};
+use climon2_test_term::{AnsiColor, Color, Mouse, MouseButton, Terminal, give_up, look};
 use std::{fs, process::Stdio};
 use support::{Package, scripted_to, sized, sizes};
 
@@ -94,10 +94,7 @@ fn row(screen: &str, row: usize) -> &str {
 
 /// Whether the band's label is `label`.
 fn labelled(screen: &str, label: &str) -> bool {
-    let band = screen.lines().next().unwrap_or_default();
-    // After the open sessions drawer's heading, ` c2 … ⌕ ≪ `, if any.
-    let header = band.split_once('≪').map_or(band, |(_, header)| header);
-    header.trim_start().starts_with(&format!("{label} "))
+    look::header(screen).starts_with(&format!("{label} "))
 }
 
 /// Row `row` of the open editor on `screen`, from 0, its heading; empty

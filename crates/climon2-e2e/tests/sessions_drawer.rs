@@ -11,7 +11,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Mouse, MouseButton, Options, Terminal, give_up};
+use climon2_test_term::{Mouse, MouseButton, Options, Terminal, give_up, look};
 use nix::{
     sys::signal::{Signal, kill},
     unistd::Pid,
@@ -124,23 +124,12 @@ fn shows(terminal: &Terminal, what: &str, shown: impl Fn(&str) -> bool) -> Strin
 /// Whether the drawer shows: its heading on the band, and its rule under
 /// it beside the session frame's top edge.
 fn drawer(screen: &str) -> bool {
-    let mut rows = screen.lines();
-    let heading = rows.next().is_some_and(|row| row.starts_with(" c2 "));
-    let rule = rows.next().is_some_and(|row| {
-        let small = usize::from(SMALL);
-        row.chars().take(small).all(|cell| cell == '─') && row.chars().nth(small) == Some('▄')
-    });
-    heading && rule
+    look::small_drawer(screen) == Some(SMALL.into())
 }
 
 /// Whether the band's label, after any drawer's heading, is `title`.
 fn labelled(screen: &str, title: &str) -> bool {
-    let band = screen.lines().next().unwrap_or_default();
-    let heading = ["c2", "⌕", "≪"];
-    let mut words = band
-        .split_whitespace()
-        .skip_while(|word| heading.contains(word));
-    words.next() == Some(title)
+    look::header(screen).split_whitespace().next() == Some(title)
 }
 
 fn preferences(package: &Package) -> String {
