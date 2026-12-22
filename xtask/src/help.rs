@@ -103,6 +103,26 @@ process keeps its coverage.",
                 ],
             },
             Command {
+                name: "page-gate",
+                forms: &[(
+                    "page-gate",
+                    "The gate of the page's logic, and of its tests' use of time",
+                )],
+                details: &[
+                    "\
+page-gate is the part of check and mutate that covers the web monitor's page: the TypeScript
+under crates/climon2-web/page/src, but the drawing files that page/drawing.txt lists. It runs
+the page's unit tests with coverage and fails on a CRAP score above the limit or a mutant
+that survives. It mutates all the logic each time, on every runner that gates shared source.",
+                    "\
+Before that, ESLint reads the page's unit tests and the page tests, and fails on a real clock
+or timer in one.",
+                    "\
+Each part first proves, on a fixture, that it refuses what it should. The command needs
+setup-quality, and the network the first time, for StrykerJS and ESLint.",
+                ],
+            },
+            Command {
                 name: "test",
                 forms: &[(
                     "test [--workspace]",

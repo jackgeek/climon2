@@ -26,6 +26,7 @@ mod measure;
 mod mutant_runs;
 mod mutation_plan;
 mod mutation_slice;
+mod page_gate;
 #[cfg(unix)]
 mod page_tests;
 // Only the Windows dist reads PE files; the reader's tests run everywhere.
@@ -77,6 +78,8 @@ fn main() -> ExitCode {
         qualify::run(workspace_root(), &args[1..])
     } else if args == ["uncovered-platform-mutants"] {
         quality::uncovered_platform_worklist(workspace_root())
+    } else if args == ["page-gate"] {
+        quality::check_page(workspace_root(), quality::Scope::Ticket)
     } else if args == ["fixtures-check"] {
         fixtures::check(workspace_root())
     } else if let Some((selection, scope)) = mutate_options(&args) {

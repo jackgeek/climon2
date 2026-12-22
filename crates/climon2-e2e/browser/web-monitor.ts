@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:f
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { waitFor } from "./give-up";
+import { expect } from "@playwright/test";
 
 /**
  * How often a start is tried again when another program took the port
@@ -17,6 +17,23 @@ const TRIES = 10;
 
 /** The status `c2 web` ends with on SIGTERM. */
 const TERMINATED = 143;
+
+/** How long to pause after each poll, in ms; the last goes on repeating. */
+const PAUSES = [10, 20, 50, 100];
+
+/**
+ * Polls `find` until it gives something, and returns that. The configuration's
+ * limit ends a wait that hangs.
+ */
+async function waitFor<T>(what: string, find: () => Promise<T | undefined>): Promise<T> {
+  let found: T | undefined;
+  const look = async () => {
+    found = await find();
+    return found !== undefined;
+  };
+  await expect.poll(look, { message: `waiting for ${what}`, intervals: PAUSES }).toBe(true);
+  return found as T;
+}
 
 function named(variable: string): string {
   const value = process.env[variable];

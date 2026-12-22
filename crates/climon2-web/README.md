@@ -326,7 +326,10 @@ Two builds of the same sources give the same files, byte for byte.
 - `c2 web pair` sends an approval only for a press of its Approve button:
   a click that goes down and comes up on the button, or Enter with the
   button chosen. Cancel is chosen at the start. What was typed or clicked
-  before the buttons were drawn is dropped. The buttons stay where they
+  before the buttons were drawn is dropped. Pasted text chooses and
+  presses nothing, where the terminal marks a paste (bracketed paste): its
+  characters go into the name. A terminal that does not mark a paste
+  gives it as keys. The buttons stay where they
   are whatever the browser called itself, and the terminal reports clicks
   only while they are on screen.
 - The command gives the terminal back as it was when it ends, a signal and
@@ -397,7 +400,11 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
 
 ## Tests
 
-- Unit tests sit beside the code. They bind only ports the system picks,
+- The page's logic, every script in `page/src` that `page/drawing.txt` does
+  not list, is held to the quality gate by unit tests in `page/tests`
+  ([development](../../docs/for-humans/development.md#the-quality-gate)). There
+  is none yet: `main.ts` only draws.
+- Rust unit tests sit beside the code. They bind only ports the system picks,
   through the same loopback seam.
 - `tests/web.rs` runs the executable in a test home: its arguments, its
   exit statuses and what it prints.
@@ -485,6 +492,9 @@ scenario say `supplement` there instead of a layer.
 | WREQ-03 Web: on the socket and each `POST`, only an `Origin` that matches `Host` passes, and every other case is 403; a forwarded host header refuses a request and never admits one. A pairing request that passes and states no build of this web monitor gets the 409; the socket and the passkey requests are not built yet, so one that passes gets the 404 | `wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-08 Web, for the paths that exist so far: the page's files answer `GET` and `HEAD`; every other path and method, a cross-origin preflight request included, gets the one fixed 404 | `wreq_08_only_the_closed_list_answers_and_everything_else_gets_the_one_404` (`climon2-e2e/tests/web_requests.rs`) |
 | WREQ-09 Web, except the notification worker's answer, which does not exist yet: every answer of WREQ-02, 03 and 08, errors and redirects included, carries the exact policy and every fixed header with an exact content type, and none that must never be sent | `wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_sent` (`climon2-e2e/tests/web_requests.rs`) |
+| WREQ-15 Web, except the notification worker's script, which does not exist yet: the document and the manifest are never stored, every other file is kept for a year under a name that holds the hash of its content, and each text file comes plain or as a compressed copy that decodes to it, as the request accepts. A build compiles in the copies it made: `climon2-web`'s supplement | `wreq_15_the_document_and_the_manifest_are_never_stored_and_named_files_are_kept_a_year`, `wreq_15_each_file_comes_plain_or_as_a_compressed_copy_that_decodes_to_it` (`climon2-e2e/tests/web_page.rs`); supplement: `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
+| WREQ-18 Contract: two builds of the same files give the same build identifier and the same bytes, and a changed file gives another; only xterm.js 6.0.0 and its fit addon are bundled beside climon2's own code, with their licences in the notices; the source map is built and is not among the served files; the running executable answers with the files of a fresh build | `wreq_18_the_same_files_give_the_same_build_and_a_changed_file_gives_another`, `wreq_18_only_xterm_js_and_its_fit_addon_are_in_the_bundle`, `wreq_18_the_source_map_is_built_and_not_served`, `wreq_18_the_notices_hold_the_licences_of_what_the_page_includes`, `wreq_18_the_program_answers_with_the_page_that_was_built` (`climon2-web/tests/page.rs`) |
+| WREQ-18 Web: no source map is served and no file names one; the page is inside the packaged executable, and page files put on disk where a program might look change no answer | `wreq_18_no_source_map_is_served_and_no_file_names_one`, `wreq_18_the_page_is_inside_the_executable_and_no_file_on_disk_changes_it` (`climon2-e2e/tests/web_page.rs`) |
 | WLIM-05 Web: request headers of exactly 32 KiB are accepted and one byte over is refused; a pairing body of 16 KiB is read whole and one byte over is refused for its size; a body where none is allowed is refused; thousands of page loads in a row are each answered | `wlim_05_exactly_the_cap_is_accepted_one_over_is_refused_and_none_for_arriving_too_often` (`climon2-e2e/tests/web_requests.rs`) |
 | WSIGN-04 Web, for a pairing that `c2 web pair` starts: the code is 8 characters of the alphabet and is accepted with a space, with a hyphen, in lower case and pasted; both sides show the same six-digit check number, each by its own reckoning, and the command shows the address the new browser used; only the approval admits, under the name the user chose; the pairing is in an owner-only file that holds the public key only; the browser ID is the one the stand-in works out from its key | `wsign_04_a_browser_is_paired_once_the_command_approves_it` (`climon2-e2e/tests/web_pairing.rs`) |
 | WSIGN-04 Web, what admits nobody: another code, Enter with Cancel chosen as it is at the start, keys typed before the buttons were drawn, and a command that ended | `wsign_04_a_browser_that_is_not_approved_is_not_paired` (`climon2-e2e/tests/web_pairing.rs`) |

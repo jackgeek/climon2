@@ -1,0 +1,6 @@
+{"certificate_accepted":true,"error":null,"pid":9404,"probe":"roots","status":404,"t_ms":1797967762287.387,"url":"https://fcm.googleapis.com/","user":"runneradmin"}
+{"certificate_accepted":true,"error":null,"pid":9404,"probe":"roots","status":406,"t_ms":1797967762343.7827,"url":"https://updates.push.services.mozilla.com/","user":"runneradmin"}
+{"certificate_accepted":true,"error":null,"pid":9404,"probe":"roots","status":405,"t_ms":1797967762481.8892,"url":"https://web.push.apple.com/","user":"runneradmin"}
+{"certificate_accepted":true,"error":null,"pid":9404,"probe":"roots","status":404,"t_ms":1797967762933.141,"url":"https://wns2-par02p.notify.windows.com/","user":"runneradmin"}
+{"certificate_accepted":false,"error":"io: invalid peer certificate: UnknownIssuer","pid":9404,"probe":"roots","status":null,"t_ms":1797967763128.0322,"url":"https://self-signed.badssl.com/","user":"runneradmin"}
+{"modules":["advapi32.dll","apphelp.dll","bcryptprimitives.dll","dnsapi.dll","fwpuclnt.dll","iphlpapi.dll","kernel32.dll","kernelbase.dll","msvcrt.dll","mswsock.dll","nsi.dll","ntdll.dll","probe.exe","rasadhlp.dll","rpcrt4.dll","sechost.dll","sspicli.dll","ucrtbase.dll","ws2_32.dll"],"pid":9404,"probe":"roots-modules","t_ms":1797967763128.7883,"user":"runneradmin"}

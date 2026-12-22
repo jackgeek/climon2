@@ -559,7 +559,9 @@ Paired "Safari, iPhone" (browser ID 5f2c91ab).
    `>` and `<` show the chosen button, and at the start that is **Cancel**,
    so Enter alone pairs nobody. Cancel, Escape and Ctrl+C all end the
    pairing with nobody paired. Nothing you typed or clicked before the
-   buttons appeared counts.
+   buttons appeared counts. Pasted text never presses a button: its
+   characters go into the name, and nothing else in it counts. This
+   holds in a terminal that marks pasted text, as current terminals do.
 4. **The name.** The browser is paired under the name it gave itself,
    unless you change it first: Backspace removes a character and typing
    adds one. The name can be changed later.

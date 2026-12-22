@@ -4,7 +4,8 @@
 //! dialog is open.
 //!
 //! While the dialog is open the terminal is raw, shows its other screen,
-//! wraps no line and, where both buttons are shown whole, reports clicks.
+//! wraps no line, marks pasted text and, where both buttons are shown
+//! whole, reports clicks.
 //! All of that is undone when the dialog closes and when the command
 //! ends, however it ends: by a step of the dialogue, by a failure, by a
 //! signal, which is only recorded and then ends the command in order, or
@@ -31,11 +32,13 @@ use std::{
 const TICK: Duration = Duration::from_millis(20);
 const READ_BYTES: usize = 4096;
 
-/// The terminal's other screen, with no line wrapped: every line of the
-/// dialog stays on its own row.
-const OPEN: &str = "\u{1b}[?1049h\u{1b}[?7l";
-/// The screen and the wrapping the terminal had before.
-const CLOSE: &str = "\u{1b}[?7h\u{1b}[?1049l";
+/// The terminal's other screen, with no line wrapped, so that every line
+/// of the dialog stays on its own row, and with pasted text marked, so
+/// that none of it is taken for a key.
+const OPEN: &str = "\u{1b}[?1049h\u{1b}[?7l\u{1b}[?2004h";
+/// Pastes unmarked again, and the wrapping and the screen the terminal
+/// had before.
+const CLOSE: &str = "\u{1b}[?2004l\u{1b}[?7h\u{1b}[?1049l";
 /// Reports of the mouse's buttons, with their place in decimal.
 const MOUSE_ON: &str = "\u{1b}[?1000h\u{1b}[?1006h";
 const MOUSE_OFF: &str = "\u{1b}[?1006l\u{1b}[?1000l";

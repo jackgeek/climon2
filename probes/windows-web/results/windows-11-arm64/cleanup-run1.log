@@ -1,0 +1,5 @@
+cleanup (identity): c2probe removed=True; C:\c2webprobe removed=True
+cleanup (handed): c2probe removed=True; C:\c2webprobe removed=True
+cleanup (exclusive): c2probe removed=True; C:\c2webprobe removed=True
+cleanup (firewall): removed 2 rules: climon2-web [Block] C:\c2webfw\versions\control-wildcard\climon2-web.exe; climon2-web [Block] C:\c2webfw\versions\control-wildcard\climon2-web.exe; rules left=0
+cleanup (firewall): c2probe removed=True; C:\c2webfw removed=True

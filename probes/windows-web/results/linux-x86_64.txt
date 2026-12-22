@@ -1,9 +1,7 @@
-probes/windows-web on Linux, 2026-12-19. NOTHING IN THIS FOLDER WAS MEASURED ON WINDOWS.
+probes/windows-web on Linux, 2026-12-19. Nothing in this file was measured on Windows.
 
-No step of this probe has run on Windows yet: the session that wrote it ran on
-Linux and could not reach a Windows machine. docs/agents/windows-web-probes-handoff.md
-says how to run it on the Windows 11 VM, and docs/research/windows-web-probes.md
-says what each step is expected to show and what is already measured.
+The Windows results are in the folders windows-11-arm64 and windows-server-2025,
+from 2026-12-22. docs/research/windows-web-probes.md says what each shows.
 
 This file holds what could be shown without Windows.
 
@@ -42,7 +40,7 @@ Machine: Arch Linux, x86_64, kernel 7.2.15-1-omarchy. rustc 1.96.0 (ac68faa20 20
    So the decoder used on the screenshots reads a code only with dark modules
    dark: the crate's own drawing reads as drawn on a light console only, the
    swapped one on a dark console only, and the two that set their own colours
-   on both. What a real Windows console draws is for the VM.
+   on both. What a real Windows console draws is in the Windows folders.
 
 5. `bind-pair`, `bind` and `connect` run on Linux and report as designed.
    Their Linux results say nothing about Windows and are not kept.

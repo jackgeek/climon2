@@ -35,7 +35,8 @@ The `ended` message of [pair](pair.md): `paired` with the new browser ID, or
 - A command sends it only when its user has compared the check number and
   chosen to approve. `c2 web pair` shows an Approve and a Cancel button
   with Cancel chosen, sends `approve` only when Approve is pressed, and
-  takes nothing typed or clicked before the buttons were drawn.
+  takes nothing typed or clicked before the buttons were drawn, and no
+  pasted text as a press.
 - `approve` more than five minutes after `check` finds no pairing: the web
   monitor has sent `ended` with `unanswered` and ended the connection.
 
