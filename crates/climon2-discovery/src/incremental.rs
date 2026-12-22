@@ -7,6 +7,7 @@ use crate::{
     InvalidMetadata, MetadataLimits, Outcome, StaleMetadata, metadata, newest_first, outcome,
 };
 use climon2_core::{layout::HomeLayout, metadata::SessionMetadata};
+use climon2_platform::clock::monotonic;
 use std::{
     collections::BinaryHeap,
     ffi::{OsStr, OsString},
@@ -17,7 +18,7 @@ use std::{
         Mutex, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// The bounds of every pass a caller runs.
@@ -84,7 +85,7 @@ impl Continuation {
             home,
             sessions: home.sessions(),
             scan,
-            deadline: Instant::now() + scan.pass_time,
+            deadline: monotonic().saturating_add(scan.pass_time),
             progressed: AtomicBool::new(false),
         };
         let start = self.after.take();
@@ -133,7 +134,7 @@ struct Walk<'a> {
     sessions: std::path::PathBuf,
     scan: &'a Scan,
     /// The pass deadline, from the pass's start.
-    deadline: Instant,
+    deadline: Duration,
     /// Whether this pass has reached an entry or started a probe: until it
     /// has, the deadline stops nothing, so every pass makes progress.
     progressed: AtomicBool,
@@ -179,11 +180,7 @@ impl Walk<'_> {
     /// instant the deadline is reached exactly cannot be told apart from
     /// either side of it, so only a deadline that has passed stops it.
     fn late(&self) -> bool {
-        self.progressed.load(Ordering::Relaxed)
-            && self
-                .deadline
-                .checked_duration_since(Instant::now())
-                .is_none()
+        self.progressed.load(Ordering::Relaxed) && monotonic() > self.deadline
     }
 
     /// The first `batch_records` metadata names in `range`, ascending, kept in

@@ -3,6 +3,7 @@
 mod attach;
 mod client;
 mod config;
+mod deadlines;
 mod exec;
 mod kill;
 pub mod list;

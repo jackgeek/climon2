@@ -291,7 +291,7 @@ impl Startup<'_> {
         if self.force {
             launch.arg("--home-owner").arg("forced");
         }
-        daemon::spawn(launch, |launch, fd| {
+        crate::deadlines::spawn(launch, |launch, fd| {
             launch
                 .arg("--readiness-fd")
                 .arg(fd.to_string())

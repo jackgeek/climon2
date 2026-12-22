@@ -15,7 +15,7 @@ mod support;
 
 use climon2_test_term::{HostModel, Terminal};
 use serde_json::json;
-use std::{env, fs, thread, time::Duration};
+use std::{env, fs};
 use support::{
     Home,
     hub::{Hub, escape, lists, names},
@@ -225,11 +225,9 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
         // The redials go on 200 to 400 ms apart, but Windows takes about
         // two seconds to give up on a refused loopback connection: three
         // have failed, the INFO one and two at DEBUG in a test build,
-        // which logs each. An archive logs the first only, so it waits
-        // as long as three take.
-        if archive() {
-            thread::sleep(Duration::from_secs(8));
-        } else {
+        // which logs each. An archive logs the first only, so there the
+        // scenario holds only what it logged (#1820).
+        if !archive() {
             says(&hub.home, "monitor", "relay dial failed", 3);
         }
         relay.start_again();
