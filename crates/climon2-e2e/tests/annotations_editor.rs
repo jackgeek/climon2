@@ -628,31 +628,34 @@ fn ann_02_the_editor_resizes_the_session_and_its_note_scrolls() {
         let line = screen.lines().nth(row).unwrap_or_default();
         line.chars().skip(24).collect()
     };
-    let opens = |top: usize| {
-        move |screen: &str| {
-            beside(screen, top - 1).starts_with("▀▀▀▀")
-                && beside(screen, top).starts_with("  Annotations  beside")
-                && beside(screen, top + 2).starts_with("  [ ")
-        }
+    let opens = |screen: &str, top: usize, label: &str| {
+        beside(screen, top - 1).starts_with("▀▀▀▀")
+            && beside(screen, top).trim_end() == format!("  Annotations  {label}")
+            && beside(screen, top + 2).starts_with("  [ ")
     };
-    shows(&terminal, "the editor beside the drawer", opens(24));
+    shows(&terminal, "the editor beside the drawer", |screen| {
+        opens(screen, 24, "beside")
+    });
     sized(&package, "beside", ROWS - 5 - 6, cols);
     terminal.send("n".repeat(65)).unwrap();
     shows(&terminal, "the message on its own row", |screen| {
-        opens(23)(screen) && beside(screen, 29).starts_with("  Names are at most 64 characters")
+        opens(screen, 23, "beside")
+            && beside(screen, 29).starts_with("  Names are at most 64 characters")
     });
     sized(&package, "beside", ROWS - 5 - 7, cols);
     terminal.send("\x7f").unwrap();
     shows(&terminal, "the message gone", |screen| {
-        opens(24)(screen) && !screen.contains("Names are at most")
+        opens(screen, 24, "beside") && !screen.contains("Names are at most")
     });
     sized(&package, "beside", ROWS - 5 - 6, cols);
-    // Prefix+h, then on to the note: the drawers stay.
+    // Prefix+h, then on to the note: the drawers stay. Leaving the name
+    // saves it, so the heading ends up naming the session by it.
     terminal.send("\x1dh\t\r").unwrap();
     let words: Vec<String> = (10..80).map(|word| format!("word{word}")).collect();
     terminal.send(words.join(" ")).unwrap();
+    let saved = format!("{} • beside", "n".repeat(63));
     shows(&terminal, "the end of the note", |screen| {
-        opens(24)(screen)
+        opens(screen, 24, &saved)
             && !screen.contains("word10 ")
             && beside(screen, 29).contains("word79 ")
             && !screen.lines().next().unwrap_or_default().trim().is_empty()

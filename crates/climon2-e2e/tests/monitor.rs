@@ -8310,8 +8310,9 @@ fn inp_06_a_dropped_key_flashes_the_reason_on_screen_for_one_beat() {
     let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     let mut from = 0;
     let live = controlled("Alpha", RUNNING);
+    // Controlling at its new size: a key typed sooner can be lost (#1919).
     moving(Some(&clock), &mut from, &terminal, |screen| {
-        screen.lines().next() == Some(live.as_str()) && screen.contains("RAW")
+        screen.lines().next() == Some(live.as_str()) && screen.contains("SIZE 29 120")
     });
     terminal.send("\x1dv").unwrap();
     received_by(&package, "Alpha", b"\x1dv");

@@ -30,13 +30,17 @@ fn configure(package: &Package) {
     fs::write(home.join("config.toml"), config).unwrap();
 }
 
-/// A kept session titled `Alpha`, held at Running, its terminal raw and
-/// silent, that appends every byte it receives to `$HOME/got` until
+/// A kept session titled `Alpha`, held at Running, its terminal raw, that
+/// shows `RAW` and its terminal's rows and columns, again each time they
+/// change, and appends every byte it receives to `$HOME/got` until
 /// `$HOME/finish` exists.
 fn recording(package: &Package) {
     let script = "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;Alpha\\007'; \
-         stty raw -echo; cat </dev/tty >\"$HOME/got\" & printf RAW; \
-         until [ -e \"$HOME/finish\" ]; do sleep 0.05; done; kill $!";
+         stty raw -echo; cat </dev/tty >\"$HOME/got\" & p=; \
+         until [ -e \"$HOME/finish\" ]; do \
+         s=$(stty size </dev/tty); if [ \"$s\" != \"$p\" ]; then \
+         printf '\\033[H\\033[2JRAW %s' \"$s\"; p=$s; fi; \
+         sleep 0.05; done; kill $!";
     let args = ["exec", "--detached", "/bin/bash", "-c", script];
     let output = scripted_to(package, "c2", &args, Stdio::piped());
     assert_eq!(output.status.code(), Some(0), "{output:?}");
@@ -68,15 +72,34 @@ fn monitor(package: &Package, mode: &str, hint: &str) -> Terminal {
     terminal
 }
 
-/// Waits until the top row shows Alpha controlled in `mode` with `hint`.
+/// Waits until the top row shows Alpha controlled in `mode` with `hint`,
+/// and Alpha shows its size under it, as [`resized`] says.
 fn top_row(terminal: &mut Terminal, mode: &str, hint: &str) {
     let fields = ["Running", "Controlling", mode];
     let expected = support::status_bar(usize::from(COLS), "Alpha", fields, None, Some(hint));
+    let size = shown_size(ROWS - 1, COLS);
     terminal
         .wait_for_screen(|screen| {
-            screen.lines().next() == Some(expected.as_str()) && screen.contains("RAW")
+            screen.lines().next() == Some(expected.as_str()) && screen.contains(&size)
         })
         .unwrap_or_else(|_| panic!("never showed {expected:?}:\n{}", terminal.screen()));
+}
+
+/// What Alpha shows once its terminal is `rows` by `cols`.
+fn shown_size(rows: u16, cols: u16) -> String {
+    format!("RAW {rows} {cols} ")
+}
+
+/// Waits until Alpha shows that its terminal is `rows` by `cols`. The host
+/// shows that only as part of the restoration the resize brought, or after
+/// it, so that restoration can no longer have a waiting prefix forgotten
+/// (#1919). A key typed for the session also needs `Controlling` in the top
+/// row after it, which says that the restoration takes input.
+fn resized(terminal: &Terminal, rows: u16, cols: u16) {
+    let size = shown_size(rows, cols);
+    climon2_test_term::give_up::wait_for(&format!("{size:?}"), || {
+        terminal.screen().contains(&size).then_some(())
+    });
 }
 
 /// Waits until the open session list shows Alpha, then closes it.
@@ -360,12 +383,14 @@ fn key_15_the_band_says_the_prefix_waits_for_its_key() {
         .climon2_home()
         .join("monitor-preferences.toml");
     let mut got = Vec::new();
-    for chrome in [true, false] {
+    // The rows and columns the band and frame, or the status bar, take.
+    for (chrome, (over, beside)) in [(true, (5, 4)), (false, (1, 0))] {
         let set = format!("version = 1\nfirst_run_hint_shown = true\nchrome = {chrome}\n");
         fs::write(&preferences, set).unwrap();
         let mut command = package.command("c2");
         command.arg("monitor");
         let mut terminal = Terminal::spawn(command, ROWS, COLS).unwrap();
+        resized(&terminal, ROWS - over, COLS - beside);
         waits_for(&mut terminal, "Controlling");
         for (mode, key) in [("Direct", "2"), ("Prefixed", "1")] {
             uncued(&terminal, mode);
@@ -390,6 +415,7 @@ fn key_15_the_band_says_the_prefix_waits_for_its_key() {
         climon2_test_term::give_up::wait_for("the narrow header", || {
             (terminal.row(0).trim() == "Alpha").then_some(())
         });
+        resized(&terminal, ROWS - over, 24 - beside);
         terminal.send("\x1d").unwrap();
         cued(&terminal, "prefix…");
         assert_eq!(terminal.row(0).trim(), "Alpha   prefix…");
@@ -402,6 +428,7 @@ fn key_15_the_band_says_the_prefix_waits_for_its_key() {
         climon2_test_term::give_up::wait_for("no band", || {
             (!terminal.row(0).contains("Alpha")).then_some(())
         });
+        resized(&terminal, ROWS, 24);
         let before = terminal.received_total();
         terminal.send("\x1d").unwrap();
         terminal.send("1").unwrap();

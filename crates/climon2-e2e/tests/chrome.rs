@@ -385,8 +385,10 @@ fn chr_06_a_click_on_the_band_or_frame_never_reaches_the_session() {
     configure(&package, "");
     session(&package, true);
     let mut terminal = monitor(&package, ROWS);
-    rows_are(&terminal, &band());
+    // Mouse reports are lost until the restoration a resize brings takes
+    // input: the band says Controlling again once it does.
     sized(&package, &terminal, (FRAMED_ROWS, FRAMED_COLS));
+    rows_are(&terminal, &band());
     let got = package.isolation.home().join("got");
     let left = MouseButton::Left;
     let last = usize::from(ROWS) - 1;
