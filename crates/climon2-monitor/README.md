@@ -986,8 +986,8 @@ rows alone. A line takes its text's bytes and the `Line` itself, and
 `limit` bounds their sum (`Snapshot::bytes`): a screen over it alone is
 refused (`Refused::TooLarge`), as a web view's `show` is. While a consumer
 holds a snapshot, its bytes count in `memory.total_bytes` beside the
-models, the parser, unapplied reports and admitted reservations, so the
-pressure policy counts them too; one over what is left of the total is
+models, the parser, unapplied reports, admitted reservations and the room
+for one pulled copy, so the pressure policy counts them too; one over what is left of the total is
 refused whole (`Refused::NoRoom`), never cut to fit. `snapshot.rs` is
 pure; `monitor/snapshotting.rs` finds the view and the room. How many a
 consumer takes at once is the consumer's to bound.

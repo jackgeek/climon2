@@ -149,19 +149,20 @@ fn a_shown_or_retained_session_is_snapshot_as_its_canvas_paints_it() {
 /// and its largest record) and one stream (its queues and one frame) with
 /// `queues.event_bytes` of 16 MiB, and the listing of one session of a
 /// 1,000-byte command, as `adv_06` in `tests/streams.rs` counts them: with
-/// exactly this total the session runs, and the model it is shown in
-/// takes the rest.
+/// exactly this total the session runs.
 const PARSER: u64 = 2_097_152;
 const LINK: u64 = 16_384 + 1_048_576;
 const STREAM: u64 = 262_144 + 16_777_216 + 1_048_576;
 const LISTING: u64 = 1 + 16 + 4 + (4 + 1000) + 4 + (4 + 9) + 4 + 24 + (4 + 5);
 
-/// The refusal with no room: once the shown session's model has taken the
-/// last of `memory.total_bytes`, a snapshot is refused, though its limit
-/// would hold it.
-#[test]
-fn a_snapshot_is_refused_when_the_memory_total_has_no_room() {
-    let total = PARSER + LINK + STREAM + LISTING;
+/// The room `memory.total_bytes` always keeps for one pulled copy, at the
+/// default `payload.clipboard_kib` (#1273).
+const COPY: u64 = 2_449_416;
+
+/// [`Playing`], its one session shown, with a memory total of `spare` bytes
+/// over what admission needs to run it.
+fn shown_with(spare: u64) -> Playing {
+    let total = PARSER + LINK + STREAM + LISTING + spare;
     let config = format!(
         "[monitor.limits]
 queues.event_bytes = 16_777_216
@@ -178,10 +179,40 @@ history_bytes_per_session = 16_777_216
     playing.until("the session shown", |canvas| {
         matches!(canvas, Canvas::View(_))
     });
+    playing
+}
+
+/// The refusal with no room: with nothing over what admission needs, the
+/// shown session's model and the copy's room take `memory.total_bytes`
+/// whole, and a snapshot is refused, though its limit would hold it.
+#[test]
+fn a_snapshot_is_refused_when_the_memory_total_has_no_room() {
+    let mut playing = shown_with(0);
     let remote = playing.remote.clone();
     assert_eq!(
         taken(&playing.monitor, &remote, SCREEN),
         Err(Refused::NoRoom)
     );
+    assert_eq!(playing.leave(), Verdict::Clean);
+}
+
+/// The snapshots a consumer holds count in `memory.total_bytes` beside the
+/// session's model: they are taken until the room left is less than one
+/// more, before they alone fill it, and dropping one makes room for one.
+#[test]
+fn held_snapshots_take_the_room_left_until_they_are_dropped() {
+    const SPARE: usize = 1 << 20;
+    let mut playing = shown_with(COPY + SPARE as u64);
+    let (monitor, remote) = (&playing.monitor, &playing.remote);
+    let take = || monitor.snapshot(remote, SCREEN);
+    let mut held: Vec<_> = (0..=SPARE / SCREEN).map_while(|_| take().ok()).collect();
+    assert!(!held.is_empty());
+    assert!((held.len() + 1) * SCREEN < SPARE, "{}", held.len());
+    assert_eq!(take().map(drop), Err(Refused::NoRoom));
+    held.pop();
+    held.push(take().unwrap());
+    assert_eq!(take().map(drop), Err(Refused::NoRoom));
+    drop(held);
+    assert!(take().is_ok());
     assert_eq!(playing.leave(), Verdict::Clean);
 }
