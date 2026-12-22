@@ -19,12 +19,16 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Output,
+    sync::atomic::{AtomicUsize, Ordering},
 };
 use support::{
     Package, assert_released, detach, kill_session, outer,
     pair::{RelayHome, hub_monitor, leave, lists, pair, rename},
     remote, scripted, type_until,
 };
+
+/// How many times [`attach`] was called.
+static ATTACHES: AtomicUsize = AtomicUsize::new(0);
 
 /// A folder whose path is short enough for a socket's, to choose one in.
 fn place() -> tempfile::TempDir {
@@ -90,12 +94,22 @@ fn ids<const N: usize>(sessions: [&SessionMetadata; N]) -> BTreeSet<String> {
 }
 
 /// Attaches to the session named `name`, has it answer and detaches.
+///
+/// Each call types a word no other call typed. The answer to an earlier
+/// attach's word is on the screen this client restores, which it shows while
+/// it still discards keys: taken for this one's answer, it let the detach be
+/// typed too early and lost (#1875).
 fn attach(package: &Package, session: &SessionMetadata, name: &str) {
     let id = session.session_id.as_str();
     let mut command = package.command("c2");
     command.args(["attach", id]);
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-    type_until(&mut terminal, "hello\n", &format!("{name}-hello"));
+    let word = format!("hello-{}", ATTACHES.fetch_add(1, Ordering::Relaxed));
+    type_until(
+        &mut terminal,
+        &format!("{word}\n"),
+        &format!("{name}-{word}"),
+    );
     detach(&mut terminal, id);
 }
 
