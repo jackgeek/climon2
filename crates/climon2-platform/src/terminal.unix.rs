@@ -173,12 +173,16 @@ impl Signals {
     fn register_wakes(&mut self, wakes: &[i32]) -> io::Result<()> {
         let (read, write) = UnixStream::pair()?;
         read.set_nonblocking(true)?;
-        for &signal in wakes {
-            let write = write.try_clone()?;
-            self.registrations
-                .push(signal_hook::low_level::pipe::register(signal, write)?);
-        }
         self.wakes = Some(read);
+        wakes
+            .iter()
+            .try_for_each(|&signal| self.register_wake(signal, &write))
+    }
+
+    fn register_wake(&mut self, signal: i32, write: &UnixStream) -> io::Result<()> {
+        let write = write.try_clone()?;
+        self.registrations
+            .push(signal_hook::low_level::pipe::register(signal, write)?);
         Ok(())
     }
 
