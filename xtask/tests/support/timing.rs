@@ -480,6 +480,10 @@ impl<'ast> Visit<'ast> for RealTime<'_> {
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        if crate::os_clock::subject(self.file, &item.sig.ident.to_string()) {
+            // Its subject is the system's clock: its real time is no fault.
+            return;
+        }
         self.function(&item.sig, |walker| syn::visit::visit_item_fn(walker, item));
     }
 

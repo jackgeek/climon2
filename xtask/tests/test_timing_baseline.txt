@@ -19,16 +19,7 @@ crates/climon2-fixtures/src/bin/library/peer.rs real-time-helper 8
 crates/climon2-fixtures/src/bin/library/script.rs real-time-helper 3
 crates/climon2-link-peers/src/reader.rs real-time 3
 crates/climon2-link-peers/src/reader.rs real-time-helper 1
-crates/climon2-platform/src/daemon.rs real-time 1
 crates/climon2-platform/src/daemon.rs duration-hook 6
-crates/climon2-platform/src/key_storage.retry.rs real-time 2
-crates/climon2-platform/tests/process_linux.rs real-time 1
-crates/climon2-platform/tests/process_linux.rs real-time-helper 2
-crates/climon2-platform/tests/process_windows.rs real-time 2
-crates/climon2-platform/tests/seam_clock.rs real-time 14
-crates/climon2-platform/tests/seam_link_socket.rs real-time-helper 1
-crates/climon2-platform/tests/support/silent_listener.rs real-time 1
-crates/climon2-platform/tests/support/silent_listener.rs real-time-helper 1
 crates/climon2-relay/tests/records.rs real-time 1
 crates/climon2-relay/tests/records.rs real-time-helper 2
 crates/climon2-relay/tests/relay.rs real-time 1
