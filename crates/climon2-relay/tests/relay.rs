@@ -49,7 +49,12 @@ fn start_sized(home: &Isolation, args: &[&str], rows: u16, cols: u16) -> Termina
 /// Presses the pair key and gives the new invitation's PIN, once the pair
 /// box shows it whole, with the listen address as a hint.
 fn mint(terminal: &mut Terminal, address: SocketAddr) -> String {
-    let pin = climon2_test_term::invitation::mint(terminal).unwrap();
+    mint_after(terminal, address, "")
+}
+
+/// [`mint`], with `typed` sent before the pair key in the same write.
+fn mint_after(terminal: &mut Terminal, address: SocketAddr, typed: &str) -> String {
+    let pin = climon2_test_term::invitation::mint_after(terminal, typed).unwrap();
     let hint = format!("│ Address {address} (a hint)");
     terminal.wait_for_text(&hint).unwrap();
     climon2_test_term::blanket::pin(&pin);
@@ -283,17 +288,11 @@ fn an_idle_relay_keeps_running_whatever_else_is_typed() {
     let home = Isolation::new();
     let mut terminal = start(&home, &["--listen", "127.0.0.1:0"]);
     let address = listening(&mut terminal);
-    // The relay acts on the first key of each read, and takes what follows
-    // an escape in the same read as its sequence: each batch is sent once
-    // the one before was read, so none hides the next (on Windows, once
-    // the pseudoconsole read it alone, as `ESC s`).
-    for keys in ["x\x03q\r", "\x1bs"] {
-        terminal.send(keys).unwrap();
-        terminal.wait_for_unread_input(0).unwrap();
-    }
-    // The relay reads its keys in order: once it shows the invitation minted
-    // after them, it has acted on every one before.
-    mint(&mut terminal, address);
+    // The ignored keys and the pair key go in one write, so the relay may
+    // read them all at once: an escape ends with its sequence, and every
+    // key after it acts (#1825). Once it shows the invitation the pair key
+    // minted, it has acted on every key before it.
+    mint_after(&mut terminal, address, "x\x03q\r\x1bs");
     terminal.send("\x1b").unwrap();
     hides(&mut terminal, "│ PIN ");
     assert_eq!(listening(&mut terminal), address);
