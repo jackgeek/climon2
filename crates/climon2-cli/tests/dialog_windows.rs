@@ -11,12 +11,16 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
+use climon2_link_peers::{
+    Advertisement, Session,
+    stand_in::{StandInRelay, archive},
+};
 use climon2_test_term::{HostModel, Terminal, shown};
 use support::{
     drawer,
     hub::{Hub, LINKS, escape, in_box},
-    pair::{RelayHome, fingerprint, host_name, links_file, outside},
+    pair::{fingerprint, host_name, links_file, outside},
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -114,12 +118,13 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         let taken = StandInRelay::advertising(vec![advertised(1, "taken-cmd")]);
         hub.pair(&taken.address().to_string(), taken.pin());
         hub.ran(&["monitor", "edit", "stand-in", "--name", &host]);
-        let mut relay = RelayHome::start(MODEL).unwrap();
+        let still = StillLinks::new(archive());
+        let mut relay = still.relay(MODEL).unwrap();
         let address = relay.listen().to_string();
         // Held to the end: a port let go can become a parallel test's (#1178).
         let nothing = climon2_test_term::refusing::Refusing::bind();
         let unreachable = nothing.address().to_string();
-        let mut monitor = hub.framed(MODEL);
+        let mut monitor = hub.framed_with(MODEL, &still.monitor());
         open(&mut monitor);
         let failures = [
             (
