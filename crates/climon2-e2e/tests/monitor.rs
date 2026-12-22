@@ -3151,12 +3151,14 @@ const NARROW: (u16, u16) = (9, 40);
 /// without splitting a character (owner decision on #112). Tab and
 /// Shift+Tab change nothing; Down, PageDown, PageUp and Up move the
 /// highlight a row or a page, never wrapping, scrolling to keep it in view.
-/// The wheel scrolls the list a row a notch, as far as it goes, without
-/// moving the highlight; clicks on the heading, the search line or the
+/// Each wheel notch over the drawer, its search line included, moves the
+/// highlight a row, never wrapping or switching, and scrolls only to keep
+/// it in view (#1488); clicks on the heading, the search line or the
 /// rule under it, or with the right button, do nothing. A left click on a
 /// row selects and acquires it, closing the drawer; reopened, it highlights
-/// that row. Resized to 200x60, the open drawer lists every row whole, and
-/// a click outside it closes it, switching nothing.
+/// that row. Resized to 200x60, the open drawer lists every row whole, the
+/// wheel outside it does nothing (#1488), and a click there closes it,
+/// switching nothing.
 #[test]
 fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
     let package = Package::new();
@@ -3201,12 +3203,20 @@ fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
         terminal.send(keys).unwrap();
         window(&terminal, first, highlighted);
     }
-    for _ in 0..4 {
-        terminal.mouse(Mouse::WheelDown, 4, 5).unwrap();
+    let turns = [
+        (Mouse::WheelDown, 4, 5, 1, FIRST + 4),
+        (Mouse::WheelUp, 4, 1, 1, FIRST + 3),
+        (Mouse::WheelUp, 2, 5, 0, FIRST),
+        (Mouse::WheelDown, 4, 9, 3, FIRST + 4),
+        (Mouse::WheelUp, 4, 9, 0, FIRST),
+    ];
+    for (notch, row, notches, first, highlighted) in turns {
+        for _ in 0..notches {
+            terminal.mouse(notch, row, 5).unwrap();
+        }
+        window(&terminal, first, &[highlighted]);
     }
-    window(&terminal, 3, &[]);
-    terminal.mouse(Mouse::WheelUp, 4, 5).unwrap();
-    window(&terminal, 2, &[]);
+    listed_as(&package, "]2;S8", &controlled_here);
     for (row, column) in [(1, 5), (2, 5), (3, 5)] {
         click(&mut terminal, row, column);
     }
@@ -3232,6 +3242,10 @@ fn drw_04_navigation_clicks_and_the_wheel_on_narrow_and_large_hosts() {
     whole.push((RUNNING, &full_wide));
     whole.push((RUNNING, long));
     drawer_shows(&terminal, ("", None), &whole, &[FIRST + 1]);
+    // Only the second notch, over the drawer, moves the highlight.
+    terminal.mouse(Mouse::WheelDown, 30, 10).unwrap();
+    terminal.mouse(Mouse::WheelDown, 30, 100).unwrap();
+    drawer_shows(&terminal, ("", None), &whole, &[FIRST + 2]);
     click(&mut terminal, 30, 10);
     drawer_closed(&terminal);
     listed_as(&package, "]2;S6", &controlled_here);

@@ -21,27 +21,26 @@ impl Interface {
     }
 
     /// Input no application takes goes to the command palette while it is
-    /// open, over whatever else is; otherwise to what lies under it. A
-    /// click on the backdrop is Escape to the topmost dialog, or nothing
-    /// to a form, and nothing beneath gets it (chrome.md, "Closing with a
-    /// click"): the rest of the click's gesture is the monitor's too.
+    /// open, over whatever else is; otherwise to what lies under it.
     fn modal_input(&mut self, input: &Routed) -> Option<Ending> {
-        if !self.on_backdrop(input) {
-            return self.topmost_input(input);
+        match input {
+            Routed::Mouse(mouse) if self.device.screen.on_backdrop(mouse.host_cell()) => {
+                self.backdrop_input(*mouse)
+            }
+            _ => self.topmost_input(input),
         }
-        if self.device.dismissible() {
+    }
+
+    /// A mouse report on the backdrop, which nothing beneath gets: a click
+    /// is Escape to the topmost dialog, or nothing to a form (chrome.md,
+    /// "Closing with a click"), and the wheel and any other report do
+    /// nothing.
+    fn backdrop_input(&mut self, mouse: Mouse) -> Option<Ending> {
+        let click = mouse.gesture() == mouse::Gesture::Click;
+        if click && self.device.dismissible() {
             return self.topmost_input(&Routed::Key(router::Key::Escape));
         }
         None
-    }
-
-    /// Whether `input` is a click outside the topmost dialog.
-    fn on_backdrop(&self, input: &Routed) -> bool {
-        let Routed::Mouse(mouse) = input else {
-            return false;
-        };
-        let click = mouse.gesture() == mouse::Gesture::Click;
-        click && self.device.screen.on_backdrop(mouse.host_cell())
     }
 
     fn topmost_input(&mut self, input: &Routed) -> Option<Ending> {
@@ -327,6 +326,47 @@ mod tests {
             assert_eq!(modal(interface), Some(Modal::LinksDialog), "alone");
             click(interface, BACKDROP);
             assert_eq!(modal(interface), None);
+        });
+    }
+
+    /// INP-05, KEY-07 and KEY-08 (Monitor supplement, #1488): a wheel notch
+    /// over the dialog moves its highlight and leaves it open; one on the
+    /// backdrop moves nothing. Enter and Delete tell what is highlighted.
+    #[test]
+    fn inp_05_the_wheel_moves_a_dialogs_highlight_but_not_from_the_backdrop() {
+        use climon2_monitor::command::Modal;
+        const OVER: (u16, u16) = (30, 6);
+        const BACKDROP: (u16, u16) = (1, 6);
+        on_a_host(|interface| {
+            let down = |interface: &mut super::Interface, (column, row): (u16, u16)| {
+                shown(interface);
+                let notch = format!("\x1b[<65;{column};{row}M");
+                assert_eq!(interface.input(notch.as_bytes()).unwrap(), None);
+            };
+            let mode =
+                |interface: &super::Interface| interface.device.preferences.choices().key_mode;
+            let first = mode(interface);
+            interface.input(b"\x10keys mode").unwrap();
+            down(interface, BACKDROP);
+            interface.input(b"\r").unwrap();
+            assert_eq!(mode(interface), first, "Direct keys mode");
+            interface.input(b"\x10keys mode").unwrap();
+            down(interface, OVER);
+            let open = interface.device.context().modal;
+            assert_eq!(open, Some(Modal::Palette), "nothing ran");
+            interface.input(b"\r").unwrap();
+            assert_ne!(mode(interface), first, "Prefixed keys mode");
+
+            interface.input(b"\x1d?").unwrap();
+            down(interface, BACKDROP);
+            down(interface, OVER);
+            down(interface, OVER);
+            interface.input(b"\x1b[3~").unwrap();
+            let keys = |id: &str| {
+                let command = Command::by_id(id).unwrap();
+                interface.device.bindings.keymap().keys(command).len()
+            };
+            assert_eq!([keys("mode.direct"), keys("mode.prefixed")], [1, 0]);
         });
     }
 

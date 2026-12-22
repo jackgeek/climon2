@@ -15,17 +15,8 @@ impl SessionsDrawer {
         if mouse.gesture() == Gesture::Click {
             return self.click(mouse, rows, place);
         }
-        self.wheeled(mouse.gesture(), rows, place)
-    }
-
-    /// A wheel notch scrolls the list a row; any other gesture does
-    /// nothing.
-    fn wheeled(&mut self, gesture: Gesture, rows: &[View], place: Place) -> Asked {
-        match gesture {
-            Gesture::WheelUp => self.scroll(rows, place, -1),
-            Gesture::WheelDown => self.scroll(rows, place, 1),
-            _ => Asked::Nothing,
-        }
+        let notch = mouse.notch();
+        notch.map_or(Asked::Nothing, |by| self.scroll(rows, place, by))
     }
 
     /// A report within a drag of the border: the drawer follows the mouse,

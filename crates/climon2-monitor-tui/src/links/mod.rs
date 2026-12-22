@@ -158,7 +158,7 @@ impl LinksDialog {
     /// form takes it, or the table. Returns what to ask the monitor for.
     pub(crate) fn input(&mut self, input: &Routed, relays: &[RelayView]) -> Option<Linking> {
         if let Routed::Mouse(mouse) = input {
-            self.click(*mouse, relays);
+            self.mouse(*mouse, relays);
             return None;
         }
         let press = press(input)?;

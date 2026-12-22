@@ -5,8 +5,8 @@
 //! Down, PageUp and PageDown move the highlight among them without
 //! wrapping; Enter switches to the highlighted row and Escape closes;
 //! Delete asks for the Delete confirmation. A click on a row switches to
-//! it, a click elsewhere does nothing, and the wheel scrolls the list.
-//! Pure.
+//! it, a click elsewhere does nothing, and a wheel notch moves the
+//! highlight a row. Pure.
 use super::Place;
 use crate::{
     mouse::{Gesture, Mouse},

@@ -7,7 +7,7 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::{Terminal, dialog::palette as open_palette};
+use climon2_test_term::{Mouse, Terminal, dialog::palette as open_palette};
 use std::{fs, process::Stdio};
 use support::{Package, scripted_to};
 
@@ -344,6 +344,95 @@ fn key_08_a_rebinding_survives_a_restart() {
     terminal.send("\x0f").unwrap();
     assert_eq!(terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
+}
+
+/// Waits until the palette's highlight, reversed, is on the entry at
+/// `index` alone.
+fn palette_highlights(terminal: &Terminal, index: usize) {
+    climon2_test_term::give_up::wait_for(&format!("entry {index} highlighted"), || {
+        let entries = open_palette(&terminal.screen())?.entries;
+        let reversed = |row: usize| {
+            terminal
+                .cells(row)
+                .iter()
+                .any(|cell| cell.rendition.inverse)
+        };
+        let lit: Vec<_> = (0..entries.len())
+            .filter(|at| reversed(entries[*at].0))
+            .collect();
+        (lit == [index]).then_some(())
+    });
+}
+
+/// KEY-07 and KEY-08 (Monitor, #1488): each wheel notch over the palette
+/// moves its highlight one entry, stopping at the ends and running nothing,
+/// until Enter runs the highlighted one; over the key bindings screen it
+/// moves the highlight one command. Outside either, while a key is being
+/// captured and over the Reset all confirmation it does nothing.
+#[test]
+fn key_07_the_wheel_moves_the_highlight_and_never_acts() {
+    const OUTSIDE: (usize, usize) = (25, 1);
+    const OVER: (usize, usize) = (14, 60);
+    let package = Package::new();
+    configure(&package);
+    recording(&package);
+    let mut terminal = monitor(&package, "Direct", "Ctrl+P: Commands");
+    let turn = |terminal: &mut Terminal, notch: Mouse, (row, column): (usize, usize)| {
+        terminal.mouse(notch, row, column).unwrap();
+    };
+    terminal.send("\x10keys mode").unwrap();
+    let direct = entry("Direct keys mode", "Ctrl+5 then 1");
+    let prefixed = entry("Prefixed keys mode", "Ctrl+5 then 2");
+    palette_shows(&mut terminal, "keys mode", &[&direct, &prefixed]);
+    let first = open_palette(&terminal.screen()).unwrap().entries[0].0;
+    turn(&mut terminal, Mouse::WheelDown, (first, 60));
+    palette_highlights(&terminal, 1);
+    turn(&mut terminal, Mouse::WheelDown, (first, 60));
+    turn(&mut terminal, Mouse::WheelUp, OUTSIDE);
+    // Enter runs the second entry: the end did not wrap, and the notch
+    // outside moved nothing.
+    terminal.send("\r").unwrap();
+    palette_closed(&mut terminal);
+    top_row(&mut terminal, "Prefixed", "Ctrl+5 then P: Commands");
+
+    // The first command is the palette, the second Direct keys mode.
+    terminal.send("\x1d?").unwrap();
+    waits_for(&mut terminal, "Legacy keys  Prefix Ctrl+5");
+    turn(&mut terminal, Mouse::WheelDown, OUTSIDE);
+    turn(&mut terminal, Mouse::WheelUp, OVER);
+    turn(&mut terminal, Mouse::WheelDown, OVER);
+    let capturing = "Press a key for Direct keys mode; Escape cancels";
+    let captures = |terminal: &mut Terminal| {
+        terminal.send("\r").unwrap();
+        waits_for(terminal, capturing);
+    };
+    let cancelled = |terminal: &mut Terminal, prompt: &str| {
+        terminal.send("\x1b\x1b[I").unwrap();
+        terminal
+            .wait_for_screen(|screen| !screen.contains(prompt))
+            .unwrap_or_else(|_| panic!("still {prompt:?}:\n{}", terminal.screen()));
+    };
+    captures(&mut terminal);
+    turn(&mut terminal, Mouse::WheelDown, OVER);
+    cancelled(&mut terminal, capturing);
+    captures(&mut terminal);
+    cancelled(&mut terminal, capturing);
+    terminal.send("R").unwrap();
+    let asks = "Reset every command's keys to their defaults?";
+    waits_for(&mut terminal, asks);
+    turn(&mut terminal, Mouse::WheelDown, OVER);
+    cancelled(&mut terminal, asks);
+    captures(&mut terminal);
+    cancelled(&mut terminal, capturing);
+    terminal.send("\x1b\x1b[I").unwrap();
+    terminal
+        .wait_for_screen(|screen| !screen.contains(" key bindings "))
+        .unwrap();
+    terminal.send("\x1dx").unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+    drop(terminal);
+    received(&package, b"");
+    finished(&package);
 }
 
 /// Waits until the host's top row holds `cue` in bold, and no other
