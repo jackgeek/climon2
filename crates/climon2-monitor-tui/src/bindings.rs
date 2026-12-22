@@ -161,9 +161,12 @@ impl KeyBindings {
         if let Routed::Mouse(mouse) = input {
             return self.mouse(*mouse);
         }
-        let Some((key, named)) = named(input) else {
-            return false;
-        };
+        named(input).is_some_and(|(key, named)| self.pressed(key, named))
+    }
+
+    /// A key for the list, the capture or the confirmation, whichever is
+    /// open. Returns whether the keys changed.
+    fn pressed(&mut self, key: &HostKey, named: Option<Key>) -> bool {
         let message = self.message.take();
         match std::mem::replace(&mut self.state, State::Browsing) {
             State::Browsing => self.browse(key, message),
