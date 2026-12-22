@@ -2,8 +2,10 @@
 # Which of check.yml's macOS and Windows jobs one run has
 # (docs/for-humans/quality-runners.md, "Which macOS and Windows jobs a run
 # has", "Feature branches", "The monitor links feature's branches", "The TUI
-# redo feature's branches" and "The TUI look feature's branches"). Prints
-# `macos=` and `windows=` lines for $GITHUB_OUTPUT.
+# redo feature's branches" and "The TUI look feature's branches"), and which
+# hosted machine each attempt of its macOS jobs asks for ("When GitHub has no
+# macOS runner"). Prints `macos=`, `windows=` and `macos_runners=` lines for
+# $GITHUB_OUTPUT.
 #
 # Each system gets one of four tiers, each running the jobs of the tiers
 # below it too (#1662, #1663; owner decision on #1662 and #1663, 2026-12-21):
@@ -25,6 +27,8 @@
 #   BASE_REF  a pull request's base branch (github.base_ref), or empty
 #   HEAD_REF  a pull request's head branch (github.head_ref), or empty
 #   BASE      a pull request's base commit (github.event.pull_request.base.sha)
+#   REF       the run's ref (github.ref)
+#   RELEASE   `true` for a release's call (inputs.mutate_all)
 set -euo pipefail
 
 # What tools/affected.py answers for a pull request's change.
@@ -70,5 +74,23 @@ fi
 if [[ "$EVENT" == pull_request && "$BASE_REF" == tui-look/* ]]; then
   windows=off
 fi
+# The machine each attempt of this run's macOS jobs asks for (#1914): a JSON
+# list a job indexes by github.run_attempt, whose entry 0 no attempt has. A
+# job cannot change machine while it waits, and GitHub ends one that got no
+# runner; rerunning the failed jobs starts the next attempt, which asks for
+# the next machine: macos-15, then macos-26, both Apple silicon, and round
+# again. Only a pull request and a push to main move on. A tag, a release and
+# anything else get no list, and a job with no entry asks for macos-15, so a
+# release is always built and tested on the machine its users' archive names.
+runners=
+if [[ "${RELEASE:-}" != true \
+  && ("$EVENT" == pull_request || ("$EVENT" == push && "${REF:-}" == refs/heads/main)) ]]; then
+  order=(macos-15 macos-26)
+  # GitHub allows 50 reruns of a run, so 51 attempts.
+  for ((attempt = 1; attempt <= 51; attempt++)); do
+    runners+=",\"${order[(attempt - 1) % 2]}\""
+  done
+fi
 echo "macos=$macos"
 echo "windows=$windows"
+echo "macos_runners=[null$runners]"
