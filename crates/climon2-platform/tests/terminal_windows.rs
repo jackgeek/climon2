@@ -55,6 +55,7 @@ fn climon2_console_role() {
         "close" => close(&report),
         "shell" => shell(&report),
         "prompt" => prompt(&report),
+        "answer" => answer(&report),
         "interrupt" => interrupt(&report),
         "stall" => stall(&report),
         other => panic!("unknown role {other}"),
@@ -611,6 +612,32 @@ fn prompt(report: &Path) -> i32 {
     // SAFETY: events for every process on this console, which is this one.
     unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) };
     wait_for("Ctrl+C to end this program", || None::<()>);
+    0
+}
+
+/// #139: a prompt's answer is what is typed once it shows: keys other than
+/// Enter or Ctrl+C are ignored, Enter starts the session, and the console's
+/// modes and code pages are back as they were once it is answered.
+#[test]
+fn a_prompt_answers_start_on_enter_and_restores_the_console() {
+    let (mut terminal, report) = hosted("answer");
+    terminal.wait_for_text("ANSWER-SHOWN").unwrap();
+    terminal.type_text("x").unwrap();
+    terminal.press(Key::Enter, Modifiers::NONE).unwrap();
+    assert_eq!(report.read(&terminal), "Start|true");
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+}
+
+/// Shows a prompt and takes its answer, then reports the answer and whether
+/// the console came back as it was.
+fn answer(report: &Path) -> i32 {
+    oem_code_pages();
+    let before = console_state();
+    let mut prompt = Prompt::new(terminal::input().unwrap(), terminal::output().unwrap()).unwrap();
+    prompt.show("ANSWER-SHOWN\r\n").unwrap();
+    let answer = prompt.answer().unwrap();
+    let after = console_state();
+    write_report(report, &format!("{answer:?}|{}", before == after));
     0
 }
 

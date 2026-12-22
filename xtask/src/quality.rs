@@ -642,11 +642,14 @@ fn test_command(python: &Path) -> io::Result<String> {
 /// The suite the gate runs on macOS and Windows since their switches (#1662, #1663, #1613
 /// points 1, 4 and 15): what each one's Platform job runs. The `climon2-platform`
 /// package's tests alone cover and judge its platform files; the installer's and the
-/// launcher's own tests cover theirs. The installer first: it takes seconds, so a mutant
-/// of the installer dies before the long runs.
+/// launcher's own tests cover theirs. Each run comes after the builds its tests need
+/// ([`crate::mutant_runs::needed_builds`]): the launcher first, as the installer's Unix
+/// tests install the `c2` its run builds. A mutant's own package's runs still come first
+/// in its build (`tools/test-mutation.py`), so a mutant of the installer dies before the
+/// long runs.
 pub(crate) const PLATFORM_SUITE: &[&[&str]] = &[
-    &["-p", "climon2-install"],
     &["-p", "climon2-launcher"],
+    &["-p", "climon2-install"],
     &["-p", "climon2-platform"],
 ];
 
@@ -1951,8 +1954,8 @@ mod tests {
         assert_eq!(
             PLATFORM_SUITE,
             [
-                &["-p", "climon2-install"][..],
-                &["-p", "climon2-launcher"],
+                &["-p", "climon2-launcher"][..],
+                &["-p", "climon2-install"],
                 &["-p", "climon2-platform"],
             ]
         );
@@ -1961,6 +1964,35 @@ mod tests {
         } else {
             assert_eq!(SUITE, [&["--workspace"][..]]);
         }
+    }
+
+    /// Each run of the macOS and Windows suite comes after the builds its tests need: the
+    /// coverage run and the mutator's baseline run the suite in its order, and a run of
+    /// the installer before the launcher's build fails its test of the installed `c2`.
+    #[test]
+    fn each_platform_suite_run_comes_after_the_builds_its_tests_need() {
+        let named = |selection: &[&str]| -> Vec<String> {
+            selection
+                .windows(2)
+                .filter(|pair| pair[0] == "-p")
+                .map(|pair| pair[1].to_owned())
+                .collect()
+        };
+        let mut built: Vec<String> = Vec::new();
+        for selection in PLATFORM_SUITE {
+            for package in named(selection) {
+                for need in crate::mutant_runs::needed_builds(&package) {
+                    for needed in named(need) {
+                        assert!(
+                            built.contains(&needed),
+                            "{package}'s tests need {needed} built before them"
+                        );
+                    }
+                }
+            }
+            built.extend(named(selection));
+        }
+        assert!(!crate::mutant_runs::needed_builds("climon2-install").is_empty());
     }
 
     /// The mutator's site log and summary for the sentinel, as it prints them.

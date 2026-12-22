@@ -55,11 +55,25 @@ fn runs(path: &Path, os: &str, switched: &[&str]) -> Option<Vec<Vec<String>>> {
     match judge(path, os) {
         Judge::Platform => Some(owned(&[&["-p", "climon2-platform"]])),
         Judge::OwnAndSmoke(package) if switched.contains(&os) => {
-            let mut runs = owned(&[&["-p", package]]);
+            let mut runs = owned(needed_builds(package));
+            runs.extend(owned(&[&["-p", package]]));
             runs.extend(smoke_runs(os));
             Some(runs)
         }
         _ => None,
+    }
+}
+
+/// The test builds that a run of `package`'s tests alone needs first, as `cargo test`
+/// argument lists. The installer's Unix tests install the launcher's own `c2` from the
+/// same build (`sibling_payload_runs_real_installed_launcher_with_literal_arguments` in
+/// `crates/climon2-install/tests/install.rs`), and a run of the installer alone does not
+/// build it. Every run of the gate's suite comes after these builds, and a launcher or
+/// installer mutant's own runs make them first.
+pub(crate) fn needed_builds(package: &str) -> &'static [&'static [&'static str]] {
+    match package {
+        "climon2-install" => &[&["-p", "climon2-launcher", "--no-run"]],
+        _ => &[],
     }
 }
 
@@ -228,11 +242,40 @@ mod tests {
         assert_eq!(
             chosen(installer, "macos", &["macos"]),
             owned(&[
+                &["-p", "climon2-launcher", "--no-run"],
                 &["-p", "climon2-install"],
                 &["--workspace", "--no-run"],
                 &["-p", "climon2-e2e", "--test", "smoke_macos"],
             ])
         );
+    }
+
+    /// The installer's Unix tests install the launcher's own `c2` from the same build, so
+    /// an installer mutant's runs build the launcher before its own tests, on each system
+    /// that has switched; the launcher's tests need no other package's build.
+    #[test]
+    fn an_installer_mutant_builds_the_launcher_before_its_own_tests() {
+        assert_eq!(
+            needed_builds("climon2-install"),
+            [&["-p", "climon2-launcher", "--no-run"][..]]
+        );
+        assert!(needed_builds("climon2-launcher").is_empty());
+        assert!(needed_builds("climon2-platform").is_empty());
+        for (os, path) in [
+            ("macos", "crates/climon2-install/src/platform/macos.rs"),
+            ("windows", "crates/climon2-install/src/windows.rs"),
+        ] {
+            let runs = chosen(path, os, SWITCHED).unwrap();
+            let own = runs
+                .iter()
+                .position(|run| run == &["-p", "climon2-install"])
+                .unwrap();
+            assert_eq!(
+                runs[..own],
+                owned(needed_builds("climon2-install")).unwrap(),
+                "{path} on {os}"
+            );
+        }
     }
 
     /// #1662, #1663: macOS and Windows have switched, so on each system's list its
