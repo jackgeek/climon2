@@ -17,6 +17,7 @@ fails on platform code anywhere else and names where it should go.
 
 ```sh
 cargo test --workspace --locked
+cargo xtask page-tests
 cargo xtask setup-quality
 cargo xtask check
 cargo xtask check --print-mutation-plan
@@ -95,10 +96,60 @@ is ignored by Git and by the build. To change Bun itself, update every line of `
 release's signed `SHASUMS256.txt`. Either change is reviewed as a change to
 code that the page trusts.
 
+## Page tests
+
+The **page tests** show the web monitor's page in real browsers. They are the
+Page layer of the
+[web monitor's acceptance criteria](behaviour/web-monitor/acceptance.md#evidence-policy).
+[Playwright](https://playwright.dev/), a test runner that drives browsers,
+starts each browser with no window, and each test starts its own `c2 web`.
+
+```sh
+cargo xtask page-tests
+cargo xtask page-tests --project chromium
+cargo xtask page-tests -g "timer of the page"
+```
+
+Arguments go to `playwright test`: `--project` chooses `chromium`, `firefox`
+or `webkit`, and `-g` the tests whose title matches. The command needs x86-64
+GNU/Linux, `curl`, `unzip`, and a `tar` that reads `.tar.xz`. It does this:
+
+1. The first time, it downloads Node, Playwright and Playwright's builds of
+   the three browsers, about 400 MB, into `target/page-tools`. It checks each
+   archive against the SHA-256 hash in `pins/page-tests.txt`, and unpacks
+   none that differs. Nothing goes to your home folder or your system, and no
+   other command needs these tools. A changed pin file fetches them all
+   again and removes the old ones.
+2. It builds the workspace's programs with their test hooks, and installs
+   them into a temporary folder under `target`.
+3. It runs the tests in `crates/climon2-e2e/browser/tests`. A failed test's
+   `trace.zip`, a recording of what the browser did, goes to
+   `target/page-tests/browser`. Open it at
+   [trace.playwright.dev](https://trace.playwright.dev), which reads the file
+   in your browser and uploads nothing.
+
+WebKit needs system libraries that your machine may lack, and Playwright then
+names them. The step `Install Linux packages` in
+`.github/workflows/check.yml` lists their Ubuntu packages.
+
+To write a page test, import `test` from `crates/climon2-e2e/browser/harness.ts`:
+
+- `web` is the test's web monitor, and `web.address` the page's address.
+- `clocks` holds the page's clock and the web monitor's. Both stand still
+  from the start, and `clocks.advance` moves them together. A page test uses
+  no other time.
+- A test runs in Chromium. With `@all` in its title it runs in all three
+  browsers: use it for a scenario of the layer `Page, all`.
+
+To upgrade, replace the addresses and hashes in `pins/page-tests.txt`. The
+browsers' build numbers are those that the new Playwright's `browsers.json`
+names.
+
 ## What CI runs
 
-On Linux, CI runs the full runtime tests, real-terminal tests and tests of the
-packaged build.
+On Linux, CI runs the full runtime tests, real-terminal tests, tests of the
+packaged build, and the [page tests](#page-tests). The page tests run in the
+job that has just built the programs, and on no other system.
 
 On macOS arm64 (`macos-15`) and on Windows (`windows-2025`), a pull request
 runs only what tests that system's own code:

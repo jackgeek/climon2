@@ -57,6 +57,7 @@ Page tests are written in TypeScript and run on Node, at a pinned version.
 Everything else is Rust. Nothing needs Node to build or run climon2. The page
 itself is built by Bun
 ([ADR 0021](../../../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
+[Page tests](../../development.md#page-tests) says how to run them.
 Page tests start the packaged programs through their public commands, and use
 the same stand-ins as the Web layer.
 
@@ -307,12 +308,6 @@ Each of these must be built before the scenarios that need it can run:
 
 - the four stand-ins, and a way for the packaged web monitor to trust the
   transport and push service stand-ins in test builds only;
-- the web monitor's clock hook, and a way to move it together with the page's
-  clock;
-- the Playwright harness, with Node, Playwright and its browsers pinned as the
-  repository's other tools are, and a runner where WebKit starts. On the
-  owner's Arch Linux machine it did not start, for want of two system
-  libraries;
 - the file of key and search cases generated from the monitor library;
 - a comparison of drawn cells in a browser with expected ones;
 - coverage, CRAP scores and mutation for TypeScript in the quality gate;
