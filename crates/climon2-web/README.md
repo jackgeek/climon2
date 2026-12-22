@@ -326,7 +326,10 @@ Two builds of the same sources give the same files, byte for byte.
 - `c2 web pair` sends an approval only for a press of its Approve button:
   a click that goes down and comes up on the button, or Enter with the
   button chosen. Cancel is chosen at the start. What was typed or clicked
-  before the buttons were drawn is dropped. The buttons stay where they
+  before the buttons were drawn is dropped. Pasted text chooses and
+  presses nothing, where the terminal marks a paste (bracketed paste): its
+  characters go into the name. A terminal that does not mark a paste
+  gives it as keys. The buttons stay where they
   are whatever the browser called itself, and the terminal reports clicks
   only while they are on screen.
 - The command gives the terminal back as it was when it ends, a signal and

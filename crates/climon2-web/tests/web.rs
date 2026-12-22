@@ -180,7 +180,7 @@ fn assert_given_back(terminal: &Terminal) {
     let modes = terminal.modes();
     assert!(!modes.alternate_screen, "{modes:?}");
     assert!(!modes.mouse && !modes.sgr_mouse, "{modes:?}");
-    assert!(modes.autowrap, "{modes:?}");
+    assert!(modes.autowrap && !modes.bracketed_paste, "{modes:?}");
     let screen = terminal.screen();
     assert!(screen.contains("Pairing code: "), "{screen}");
     assert!(!screen.contains("[> "), "{screen}");
@@ -225,6 +225,15 @@ fn pair_in_a_terminal_pairs_the_browser_whose_approve_button_is_clicked() {
         modes.alternate_screen && modes.sgr_mouse && modes.mouse,
         "{modes:?}"
     );
+    assert!(modes.bracketed_paste, "{modes:?}");
+    // Pasted text presses nothing: a Tab and a line end in it neither
+    // choose Approve nor press it. Its characters go into the name.
+    terminal.paste("\t\r!\t\n").unwrap();
+    terminal.wait_for_text("  Name: \"Phone!\"").unwrap();
+    assert!(terminal.row(10).contains("[> Cancel <]"));
+    assert_eq!(browser.status(), "waiting");
+    terminal.send([0x7f]).unwrap();
+    terminal.wait_for_text("  Name: \"Phone\"").unwrap();
     assert!(
         !modes.autowrap && !modes.mouse_drag && !modes.mouse_motion,
         "{modes:?}"

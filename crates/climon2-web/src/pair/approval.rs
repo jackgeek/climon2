@@ -9,6 +9,9 @@
 //!   nobody.
 //! - Only two things approve: Enter with Approve chosen, and a click that
 //!   is both pressed and let go on Approve.
+//! - Pasted text never chooses or presses a button: the terminal is asked
+//!   to mark a paste, and between the marks only characters count, which
+//!   go into the name.
 //! - Typing changes the name and never presses a button. Escape and
 //!   Ctrl+C cancel, and so does input that cannot be read as a key.
 //! - The buttons are always in the same place, whatever a browser called
@@ -42,6 +45,9 @@ pub(crate) enum Key {
     Pressed(u16, u16),
     /// It came up there.
     Released(u16, u16),
+    /// The terminal's mark before pasted text, and the one after it.
+    PasteBegins,
+    PasteEnds,
     /// Anything else: it does nothing.
     Other,
 }
@@ -126,10 +132,45 @@ fn control(sequence: &[u8]) -> (Key, &[u8]) {
     let key = match (parameters.strip_prefix(b"<"), sequence[last]) {
         (Some(report), b'M') => mouse(report, Key::Pressed),
         (Some(report), b'm') => mouse(report, Key::Released),
+        (None, b'~') => paste_mark(parameters),
         (None, letter) if parameters.is_empty() => arrow(letter),
         _ => Key::Other,
     };
     (key, rest)
+}
+
+/// The key of a sequence that ends in `~` with `parameters`: one of the
+/// two marks around pasted text, or no key here.
+fn paste_mark(parameters: &[u8]) -> Key {
+    match parameters {
+        b"200" => Key::PasteBegins,
+        b"201" => Key::PasteEnds,
+        _ => Key::Other,
+    }
+}
+
+/// The most bytes of an escape sequence that has not ended and is kept
+/// for the next read.
+const HELD_MOST: usize = 16;
+
+/// Where the escape sequence begins that ends `bytes` unfinished: a lone
+/// escape, or one with parameters and no last byte yet. The length of
+/// `bytes` when they end with none, or with one too long to be a key.
+fn unfinished(bytes: &[u8]) -> usize {
+    let whole = bytes.len();
+    let Some(escape) = bytes.iter().rposition(|byte| *byte == ESCAPE) else {
+        return whole;
+    };
+    let ended = match &bytes[escape + 1..] {
+        [] => false,
+        [b'[', sequence @ ..] => sequence.iter().any(|byte| (0x40..=0x7e).contains(byte)),
+        _ => true,
+    };
+    if ended || whole - escape > HELD_MOST {
+        whole
+    } else {
+        escape
+    }
 }
 
 /// The key of a mouse report with the parameters `report`: the left
@@ -261,6 +302,11 @@ pub(crate) struct Approval {
     chosen: Button,
     /// The button the mouse went down on and has not come up from.
     pressed: Option<Button>,
+    /// Whether what comes now is pasted text.
+    pasting: bool,
+    /// The start of an escape sequence that a read ended in the middle
+    /// of.
+    held: Vec<u8>,
 }
 
 impl Approval {
@@ -274,6 +320,8 @@ impl Approval {
             suggested,
             chosen: Button::Cancel,
             pressed: None,
+            pasting: false,
+            held: Vec::new(),
         }
     }
 
@@ -308,8 +356,49 @@ impl Approval {
         }
     }
 
-    /// Takes `key` in a terminal of `size`, and gives what it decided, if
-    /// anything.
+    /// Takes `bytes`, what one read of the terminal gave, in a terminal
+    /// of `size`, and gives the first thing they decided, if anything. An
+    /// escape sequence that the read ended in the middle of waits for the
+    /// next read. An escape alone at the end is the Escape key, except in
+    /// pasted text, where it may begin the mark that ends the paste.
+    pub(crate) fn take(&mut self, bytes: &[u8], size: Size) -> Option<Verdict> {
+        let mut all = std::mem::take(&mut self.held);
+        all.extend_from_slice(bytes);
+        let cut = unfinished(&all);
+        let (whole, tail) = all.split_at(cut);
+        let decided = self.all(whole, size);
+        if decided.is_some() {
+            return decided;
+        }
+        if tail.len() > 1 || self.pasting {
+            self.held = tail.to_vec();
+            return None;
+        }
+        self.all(tail, size)
+    }
+
+    /// Takes every key of `bytes` up to the first that decides.
+    fn all(&mut self, bytes: &[u8], size: Size) -> Option<Verdict> {
+        let mut keys = keys(bytes).into_iter();
+        keys.find_map(|key| self.heard(key, size))
+    }
+
+    /// Takes `key`, typed or pasted. Of pasted text only the characters
+    /// count, and they go into the name: nothing pasted chooses a button,
+    /// presses one or cancels.
+    fn heard(&mut self, key: Key, size: Size) -> Option<Verdict> {
+        if key == Key::PasteBegins || key == Key::PasteEnds {
+            self.pasting = key == Key::PasteBegins;
+        } else if !self.pasting {
+            return self.key(key, size);
+        } else if let Key::Typed(character) = key {
+            self.typed(character);
+        }
+        None
+    }
+
+    /// Takes `key`, which was typed or clicked, in a terminal of `size`,
+    /// and gives what it decided, if anything.
     pub(crate) fn key(&mut self, key: Key, size: Size) -> Option<Verdict> {
         match key {
             Key::Enter => Some(self.press(self.chosen)),
@@ -453,9 +542,71 @@ pub(crate) mod tests {
 
     /// Takes every key of `bytes`, and gives the first verdict.
     fn after(approval: &mut Approval, bytes: &[u8]) -> Option<Verdict> {
-        keys(bytes)
-            .into_iter()
-            .find_map(|key| approval.key(key, WIDE))
+        approval.take(bytes, WIDE)
+    }
+
+    /// Pasted text never chooses or presses a button and never cancels:
+    /// between the terminal's two marks only characters count, and they
+    /// go into the name. The marks are known however the reads cut them.
+    #[test]
+    fn pasted_text_presses_nothing_and_goes_into_the_name() {
+        let pasted = "\u{1b}[200~ two\t\r\n\u{1b}\u{3}\u{1b}[D\u{1b}[<0;5;11M\u{1b}[<0;5;11m\u{7f}\u{1b}[201~";
+        let mut dialog = approval("Safari");
+        assert_eq!(after(&mut dialog, pasted.as_bytes()), None);
+        assert_eq!((dialog.chosen, dialog.pressed), (Button::Cancel, None));
+        assert_eq!(dialog.name, "Safari two");
+        // After the paste the keys count again.
+        assert_eq!(after(&mut dialog, b"\r"), Some(Verdict::Cancel));
+        assert_eq!(after(&mut dialog, b"\t\r"), approve("Safari two"));
+
+        // Cut anywhere after the first byte, the paste is the same paste.
+        // An escape alone before any paste is the Escape key, which only
+        // cancels.
+        let first = after(&mut approval("Safari"), &pasted.as_bytes()[..1]);
+        assert_eq!(first, Some(Verdict::Cancel));
+        for cut in 2..pasted.len() {
+            let mut dialog = approval("Safari");
+            let (first, second) = pasted.as_bytes().split_at(cut);
+            assert_eq!(after(&mut dialog, first), None, "cut at {cut}");
+            assert_eq!(after(&mut dialog, second), None, "cut at {cut}");
+            assert!(!dialog.pasting, "cut at {cut}");
+            assert_eq!(dialog.chosen, Button::Cancel, "cut at {cut}");
+            assert_eq!(dialog.name, "Safari two", "cut at {cut}");
+        }
+        // A paste that has not ended yet has pressed nothing either, and
+        // a second mark that begins one changes nothing.
+        let mut dialog = approval("Safari");
+        assert_eq!(after(&mut dialog, b"\x1b[200~\x1b[200~\t\r"), None);
+        assert_eq!(after(&mut dialog, b"\t\r\x1b"), None);
+        assert_eq!(after(&mut dialog, b"\x1b[201~\r"), Some(Verdict::Cancel));
+    }
+
+    /// A key whose bytes two reads share is that key, and an escape that
+    /// ends a read alone is the Escape key. What is too long to be a key
+    /// is not waited for.
+    #[test]
+    fn a_key_that_two_reads_share_is_that_key() {
+        let mut dialog = approval("Safari");
+        assert_eq!(after(&mut dialog, b"\x1b["), None);
+        assert_eq!(after(&mut dialog, b"D"), None);
+        assert_eq!(dialog.chosen, Button::Approve);
+        assert_eq!(after(&mut dialog, b"\x1b[<0;20;1"), None);
+        assert_eq!(after(&mut dialog, b"1M\x1b[<0;20;11"), None);
+        assert_eq!(after(&mut dialog, b"m"), Some(Verdict::Cancel));
+        assert_eq!(
+            after(&mut approval("Safari"), b"\t\x1b"),
+            Some(Verdict::Cancel)
+        );
+        assert_eq!(unfinished(b"ab"), 2);
+        assert_eq!(unfinished(b"ab\x1b"), 2);
+        assert_eq!(unfinished(b"\x1b[Dab\x1b[20"), 5);
+        assert_eq!(unfinished(b"\x1b[D"), 3);
+        assert_eq!(unfinished(b"\x1bx"), 2);
+        assert_eq!(unfinished(b"a\x1b[;;;;;;;;;;;;;;"), 1, "16 bytes are kept");
+        assert_eq!(unfinished(b"a\x1b[;;;;;;;;;;;;;;;"), 18, "17 are not");
+        let mut dialog = approval("Safari");
+        assert_eq!(after(&mut dialog, b"\x1b[;;;;;;;;;;;;;;;"), None);
+        assert!(dialog.held.is_empty());
     }
 
     /// The dialog shows the address, the check number, the name and the
@@ -741,6 +892,10 @@ pub(crate) mod tests {
             [Other, Other, Other, Other]
         );
         assert_eq!(keys(b"\x1b[1;5C\x1b[3~a"), [Other, Other, Typed('a')]);
+        assert_eq!(
+            keys(b"\x1b[200~\x1b[201~\x1b[20~\x1b[2000~"),
+            [Key::PasteBegins, Key::PasteEnds, Other, Other]
+        );
         assert_eq!(keys(b"\x1b[<0;5"), [Other], "a sequence cut short");
         assert_eq!(keys(b"\x1b["), [Other]);
         assert_eq!(keys(b"\x00\x01\x1f"), [Other, Other, Other]);

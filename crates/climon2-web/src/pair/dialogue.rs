@@ -3,7 +3,7 @@
 //! connection ([`super::converse`]).
 use super::{
     Input,
-    approval::{self, Approval, Frame, Size, Verdict},
+    approval::{Approval, Frame, Size, Verdict},
 };
 use crate::{json, supplied::Supplied};
 use serde_json::{Value, json};
@@ -190,8 +190,7 @@ impl Dialogue {
         let Stage::Deciding(approval) = &mut self.stage else {
             return Vec::new();
         };
-        let mut keys = approval::keys(bytes).into_iter();
-        match keys.find_map(|key| approval.key(key, size)) {
+        match approval.take(bytes, size) {
             Some(verdict) => self.decided(verdict),
             None => self.drawn(size),
         }
