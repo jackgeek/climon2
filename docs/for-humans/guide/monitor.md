@@ -303,8 +303,16 @@ set how much memory, time and work the monitor may use.
 The escape prefix then `x` exits. Ctrl+C is just a key, not a way out.
 SIGINT, SIGTERM and SIGHUP also exit cleanly. On the way out, the monitor
 leaves every session it was controlling running, cleans up, and puts your
-terminal back as it was, as [detaching](commands.md#sessions) does. It never
-changes your terminal's title.
+terminal back as it was, as [detaching](commands.md#sessions) does.
+
+## Your terminal's title
+
+While the monitor runs, your terminal's title is `🔗 climon2`, followed by the
+number of sessions that need attention when there are any: `🔗 climon2 (2)`.
+A session's own title never goes there. When the monitor exits, your
+terminal's earlier title comes back. A terminal that cannot save its title
+keeps `🔗 climon2` until something else changes it. There is no setting for
+this.
 
 | Status | Meaning |
 | --- | --- |

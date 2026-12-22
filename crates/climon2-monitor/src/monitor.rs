@@ -143,6 +143,10 @@ pub enum Event {
     /// The host is to hear whether any connected session needs attention:
     /// the initial state, then each change.
     Attention(bool),
+    /// How many connected sessions, local and remote, need attention: the
+    /// initial count, then each change. It is more than none exactly while
+    /// [`Event::Attention`] says so (#1504).
+    AttentionCount(usize),
     /// The shown toast rings its one bell.
     Bell,
     /// An action selected a session: a consumer closes what it had open
@@ -522,7 +526,8 @@ impl Monitor {
     /// views its session, a deferred acknowledgement is submitted once its
     /// target is viewed, after that viewing was submitted (Set viewing is
     /// coalesced, so it can lag the frame: owner decision on #114), and the
-    /// host hears whether any connected session needs attention.
+    /// host hears whether any connected session needs attention, and how
+    /// many do.
     pub fn painted(&mut self, consumer: &dyn Consumer) -> Vec<Event> {
         self.reacknowledge();
         let viewed = self.viewed(consumer).cloned();
@@ -534,10 +539,8 @@ impl Monitor {
         let reported = viewed.and_then(|id| self.terminals.get(&id));
         let viewing = reported.is_some_and(Terminal::viewing_reported);
         self.acknowledge(viewing, consumer);
-        let pending = self.registry.attention().is_some();
-        if let Some(pending) = self.host_report.report(pending) {
-            self.events.push(Event::Attention(pending));
-        }
+        let needing = self.registry.needing_attention();
+        self.events.extend(self.host_report.report(needing));
         self.events()
     }
 

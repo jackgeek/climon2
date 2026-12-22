@@ -553,7 +553,14 @@ fn attention_toasts_ring_the_bell_tell_the_host_and_prefix_j_jumps(model: HostMo
         .unwrap();
     exit_monitor(&mut terminal, &home);
     let mut signals = terminal.host_signals();
-    signals.retain(|signal| *signal != HostSignal::Bell);
+    // The monitor's own titles, and its push and pop, may reach the host
+    // through the console (#1504); no other title does.
+    let own = |bytes: &[u8]| bytes.starts_with("\x1b]2;\u{1f517} climon2".as_bytes());
+    signals.retain(|signal| match signal {
+        HostSignal::Bell | HostSignal::TitlePush(_) | HostSignal::TitlePop(_) => false,
+        HostSignal::Title(bytes) => !own(bytes),
+        HostSignal::Osc7501(_) => true,
+    });
     assert_eq!(signals.last(), Some(&HostSignal::Osc7501(CLEAR.to_vec())));
     let reports = [WORKING, BLOCKED, CLEAR].map(|report| HostSignal::Osc7501(report.to_vec()));
     assert!(

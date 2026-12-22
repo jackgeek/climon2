@@ -36,6 +36,7 @@ mod queries;
 mod router;
 mod screen;
 mod theme;
+mod title;
 mod toast;
 
 use bindings::KeyBindings;
@@ -176,7 +177,7 @@ fn monitor(started: Started) -> io::Result<u32> {
 /// answers to its own queries, and releases the host before any diagnostic, all within `deadlines.final_host_ms` of the
 /// shutdown's end (#118). A monitor that started told the host its
 /// attention state, so the host hears the root clear once released (#114),
-/// even after a failure.
+/// even after a failure, and every host gets its title back (#1504).
 fn owned(started: Started) -> io::Result<u32> {
     let lanes = started.startup.config.settings().limits.lanes();
     let final_host = Duration::from_millis(lanes.final_host_ms.into());
@@ -197,19 +198,22 @@ fn owned(started: Started) -> io::Result<u32> {
     let clock = interface::interface_clock();
     let watchdog = failstop::Watchdog::arm(final_host, clock, dispatch);
     let released = host.release(output);
-    let cleared = cleared(reported);
+    let cleared = host::write_host(&farewell(reported));
     let status = served.and_then(|ending| released.and(cleared).map(|()| ending.status()));
     let status = judged(status, verdict, &log);
     watchdog.disarm();
     status
 }
 
-/// The root clear, once the host heard an attention report.
-fn cleared(reported: bool) -> io::Result<()> {
-    if reported {
-        return host::write_host(attention::CLEAR);
-    }
-    Ok(())
+/// What the released host hears last: once it heard an attention report,
+/// the root clear and the title without a count, which a host without a
+/// title stack keeps; then its own title back.
+fn farewell(reported: bool) -> Vec<u8> {
+    let own = match reported {
+        true => [attention::CLEAR, &title::set(0)].concat(),
+        false => Vec::new(),
+    };
+    [&own, title::POP].concat()
 }
 
 /// The exit a shutdown's `verdict` leaves: an unconfirmed departure fails
@@ -366,6 +370,7 @@ impl Device {
                 self.drawer.dismissed(&id, &before, &after);
             }
             library::Event::Attention(_)
+            | library::Event::AttentionCount(_)
             | library::Event::Bell
             | library::Event::Clipboard(_)
             | library::Event::Annotations(..) => {}
@@ -465,7 +470,7 @@ const _: fn(&library::Action) = |action| match action {
 
 #[cfg(test)]
 mod tests {
-    use super::also;
+    use super::{also, farewell};
 
     /// EXT-03 (pure supplement, #118): a shutdown's failure is said after
     /// any earlier failure, such as a render failure, in one diagnostic.
@@ -477,5 +482,17 @@ mod tests {
             "injected draw failure; monitor shutdown unconfirmed: x"
         );
         assert_eq!(also(Ok(0), "why").to_string(), "why");
+    }
+
+    /// NOT-04 (pure supplement, #1504): the released host hears the root
+    /// clear, then the title without a count, then its own title back; one
+    /// that heard no report only gets its title back.
+    #[test]
+    fn not_04_the_released_host_hears_the_clear_and_gets_its_title_back() {
+        assert_eq!(
+            farewell(true),
+            b"\x1b]7501;state=clear\x1b\\\x1b]2;\xf0\x9f\x94\x97 climon2\x07\x1b[23;0t"
+        );
+        assert_eq!(farewell(false), b"\x1b[23;0t");
     }
 }

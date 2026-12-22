@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use crate::queries::{self, Asked, Attributes};
+use crate::{
+    queries::{self, Asked, Attributes},
+    title,
+};
 
 /// The monitor's own alternate screen, saving the shell's cursor, then
 /// bracketed paste, SGR mouse reporting of buttons and drags, and focus
@@ -76,13 +79,15 @@ pub(crate) struct Host {
 
 impl Host {
     /// Signals are caught before raw mode, and raw mode precedes any mode
-    /// change. The monitor's own `queries` go in the write that enters the
-    /// alternate screen (#854).
+    /// change. The host's title is saved first (#1504), and the monitor's
+    /// own `queries` go in the write that enters the alternate screen
+    /// (#854).
     pub(crate) fn enter(queries: &[u8]) -> io::Result<(Self, TerminalSize)> {
         let input = terminal::input()?;
         let size = terminal::size(&input)?;
         let mut host = Self::owning(input, size)?;
-        let mut output = Output::queued(ENTER);
+        let mut output = Output::queued(title::PUSH);
+        output.queue(ENTER);
         output.queue(queries);
         host.finish(&mut output)?;
         host.asked = Asked::now(queries::clock());
@@ -159,7 +164,8 @@ impl Host {
 
     /// Finishes what `output` holds, then returns the host to the
     /// documented normal-shell baseline, then restores termios once the
-    /// bytes are out; the caller sends the root clear after it (#114). The
+    /// bytes are out; the caller sends the root clear and restores the
+    /// title after it (#114, #1504). The
     /// baseline resets margins and origin mode, which home the cursor, so
     /// it is applied on the monitor's alternate screen and leaving that
     /// screen restores the shell's cursor.
@@ -343,8 +349,8 @@ fn later(error: &io::Error) -> bool {
     )
 }
 
-/// Only the root clear, once the host is released, is written to stdout
-/// directly: nothing else writes to it.
+/// Only the root clear and the title's restoration, once the host is
+/// released, are written to stdout directly: nothing else writes to it.
 pub(crate) fn write_host(bytes: &[u8]) -> io::Result<()> {
     let mut output = io::stdout().lock();
     output.write_all(bytes)?;

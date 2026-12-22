@@ -1,6 +1,9 @@
 //! The monitor's root OSC 7501 reports to its host
 //! (docs/for-humans/protocol/monitor-host): how the terminal interface
-//! delivers the monitor library's host attention event.
+//! delivers the monitor library's host attention events.
+use climon2_monitor::Event;
+
+use crate::title;
 
 /// Pending attention, monitoring without it, and the root clear on orderly
 /// exit.
@@ -14,9 +17,29 @@ pub(crate) fn report(pending: bool) -> &'static [u8] {
     [WORKING, BLOCKED][usize::from(pending)]
 }
 
+/// What the host is told of `event`: whether attention is pending, or the
+/// title that counts it (#1504). Any other event tells it nothing here.
+pub(crate) fn told(event: &Event) -> Option<Vec<u8>> {
+    match *event {
+        Event::Attention(pending) => Some(report(pending).to_vec()),
+        Event::AttentionCount(count) => Some(title::set(count)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NOT-04 (pure supplement, #1504): the host is told of pending
+    /// attention by its report and of the count by its title, and of no
+    /// other event.
+    #[test]
+    fn not_04_the_host_is_told_of_attention_and_its_count_alone() {
+        assert_eq!(told(&Event::Attention(true)), Some(BLOCKED.to_vec()));
+        assert_eq!(told(&Event::AttentionCount(2)), Some(title::set(2)));
+        assert_eq!(told(&Event::Bell), None);
+    }
 
     /// NOT-04 (pure supplement): the host hears each attention state with
     /// the exact bytes.

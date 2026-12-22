@@ -776,7 +776,7 @@ truncating overflowing label text statically, ending with `…` at a
 [display-cell](../protocol/TERMS.md#display-cell)-safe width (nothing
 marquees); status/control/error remain stationary. Full details
 stay in the selector. A session's title never reaches the host's title: the
-redesigned interface sets the host's title only to the monitor's own
+monitor sets the host's title only to its own
 attention count, as [chrome](monitor/chrome.md#the-hosts-title) describes.
 
 Users do not set terminal titles through climon2. A user-assigned

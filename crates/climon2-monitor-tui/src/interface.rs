@@ -342,7 +342,7 @@ impl Interface {
     }
 
     /// Delivers the library's `events` to the host and to what the
-    /// interface shows: attention reports and the bell go to the host, a
+    /// interface shows: attention reports, the title and the bell go to the host, a
     /// selection closes every modal over it, and a removed row moves the
     /// sessions drawer's highlight.
     fn deliver(&mut self, events: Vec<library::Event>) {
@@ -353,8 +353,10 @@ impl Interface {
     }
 
     fn delivered(&mut self, event: library::Event) {
+        if let Some(report) = attention::told(&event) {
+            return self.output.queue(&report);
+        }
         match event {
-            library::Event::Attention(pending) => self.output.queue(attention::report(pending)),
             library::Event::Bell => self.ring(),
             library::Event::Clipboard(text) => self.copied(&text),
             event => self.shown_event(event),

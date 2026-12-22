@@ -222,15 +222,17 @@ the session's daemon
 [#1273](https://github.com/jackgeek/climon2/issues/1273)), never asking the
 host anything.
 
+The monitor sets the host's title with its own OSC 2 sequence
+([#1504](https://github.com/jackgeek/climon2/issues/1504)),
+`🔗 climon2 (n)` while n sessions need attention and `🔗 climon2` while none
+do. The title is separate from the OSC 7501 reports: neither replaces the
+other, and a host may show both, either or neither. It saves the host's title
+on the [title stack](TERMS.md#title-stack) at start and restores it at orderly
+exit, next to the root `clear`. A session's own title never reaches the host.
+
 Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455), not yet
 implemented:
 
-- The monitor sets the host's title with its own OSC 2 sequence,
-  `🔗 climon2 (n)` while n sessions need attention and `🔗 climon2` while none
-  do. The title is separate from the OSC 7501 reports: neither replaces the
-  other, and a host may show both, either or neither. It saves the host's
-  title on the [title stack](TERMS.md#title-stack) at start and restores it at orderly exit, next to
-  the root `clear`. A session's own title never reaches the host.
 - A [text selection](../../../GLOSSARY.md#restoration-and-presentation) the
   user copies with a right-click or Copy selection is also written as one
   OSC 52 write, capped at 64 KiB.
@@ -242,7 +244,7 @@ implemented:
 | Root `clear` | Orderly exit cleanup; attempted before a fail-stop | [Clear report](monitor-host/report-clear.md). |
 | Bell | Each toast's full title is first written, if configured on | [Bell](monitor-host/bell.md). |
 | Clipboard write | The copy command, once the session's whole copy has arrived; planned, a copied text selection | [Clipboard write](monitor-host/clipboard-write.md). |
-| Title | Planned: pushed at start, set once the terminal is set up and when the count changes, popped at orderly exit | [Title](monitor-host/title.md). |
+| Title | Pushed at start, set once the terminal is set up and when the count changes, popped at orderly exit | [Title](monitor-host/title.md). |
 
 Upstream framing/field/record limits and unknown-key behavior apply.
 These fixed reports fit the existing supported states; no new negotiation,
@@ -424,9 +426,7 @@ The permanent top row uses title/fallback as a label only; overflowing label
 text is truncated statically, ending with `…` at a
 [display-cell](TERMS.md#display-cell)-safe width, and nothing marquees;
 status/control/error stay stationary and full details remain in the selector. No session title ever changes the host's title: the monitor's
-[own title](monitor-host/title.md), agreed in
-[#1455](https://github.com/jackgeek/climon2/issues/1455), is fixed text with
-a count.
+[own title](monitor-host/title.md) is fixed text with a count.
 
 Plugin implementation, configuration, and interface examples are deferred;
 the earlier title-plugin release requirement is superseded. Older daemons

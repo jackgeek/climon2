@@ -531,9 +531,10 @@ in the browser and in the keyboard's settings.
 ## What a monitor writes to its host's title and clipboard
 
 Decided on
-[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455),
-not yet built. A monitor's [host](../../GLOSSARY.md#sessions) is the terminal
-it runs in. The monitor writes the host's window title and, at the user's
+[Give the TUI the web view's look](https://github.com/jackgeek/climon2/issues/1455).
+The title is built ([#1504](https://github.com/jackgeek/climon2/issues/1504));
+the text selection's copy is not yet. A monitor's
+[host](../../GLOSSARY.md#sessions) is the terminal it runs in. The monitor writes the host's window title and, at the user's
 request, the host's clipboard. The web view follows the same rules for its
 page's title and the browser's clipboard.
 
@@ -544,7 +545,8 @@ page's title and the browser's clipboard.
   rename the user's window or put text there. What a session can change is
   only the count, by needing attention.
 - The monitor saves the host's title when it starts and restores it at an
-  orderly exit. It never asks the host for its title.
+  orderly exit. It never asks the host for its title. A host that keeps no
+  saved titles shows `🔗 climon2` after exit, and a crash restores nothing.
 - The monitor writes the host's clipboard for a
   [text selection](../../GLOSSARY.md#restoration-and-presentation) only when
   the user asks: a right-click on the text selection, or the Copy selection

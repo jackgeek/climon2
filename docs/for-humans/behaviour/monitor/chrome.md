@@ -538,6 +538,7 @@ appear as usual.
 
 ## The host's title
 
+**Implemented** ([#1504](https://github.com/jackgeek/climon2/issues/1504)).
 The monitor sets the host's window title to `🔗 climon2 (n)` while n sessions
 need attention, and to `🔗 climon2` while none do. n counts
 [host attention](../../../../GLOSSARY.md#status-and-attention) as the

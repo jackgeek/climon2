@@ -414,11 +414,10 @@ it ends with `…` at the available width, and truncation respects
 Status/control/error information stays stationary.
 Full details remain accessible in the selector. Session titles are inert labels,
 not host-title updates: no session's own title ever reaches the host's
-title. **Agreed in [#1455](https://github.com/jackgeek/climon2/issues/1455),
-not implemented:** the monitor sets the host's title to its own fixed text,
+title. The monitor sets the host's title to its own fixed text,
 `🔗 climon2 (n)` or `🔗 climon2`, saving the host's title at start and
 restoring it at orderly exit, as the [title page](monitor-host/title.md)
-says. Until then it never changes the host title.
+says ([#1504](https://github.com/jackgeek/climon2/issues/1504)).
 
 Support the qualified cursor's position, visibility, shape, and blink. Hide it
 when the live cursor is outside the scrolled viewport, covered, or unavailable;

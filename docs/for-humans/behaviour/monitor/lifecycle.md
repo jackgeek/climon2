@@ -323,14 +323,13 @@ Prefix+x and catchable SIGINT/SIGTERM/SIGHUP enter one shutdown path:
    thread. Never successfully destroy an instance with outstanding deliveries.
 5. Restore the host terminal and emit the specified root attention `clear` before
    final shell diagnostics. Restoration failure must be reported, not described
-   as success. Agreed in #1455, not implemented: next to that `clear`, write
+   as success. Next to that `clear`, write
    `🔗 climon2` and pop the host's title from the title stack (see the host's
    title below).
 
-**The host's title** (agreed in #1455, not implemented). At start, once the
-host terminal is set up, the monitor pushes the host's title on the title
-stack, then writes [its own title](chrome.md#the-hosts-title). At orderly
-exit it writes `🔗 climon2` without a count, then pops the title stack, next
+**The host's title** (#1504). While it sets up the host terminal, the monitor
+pushes the host's title on the title stack; once that is done, it writes
+[its own title](chrome.md#the-hosts-title). At orderly exit it writes `🔗 climon2` without a count, then pops the title stack, next
 to the root attention `clear`, so the host's title comes back. A host without
 a title stack keeps `🔗 climon2` after exit.
 
@@ -448,8 +447,8 @@ manual screenshots or assertions about this documentation:
 - Disconnected read-only cache with exact reconnecting/error overlay, cache loss,
   recovery to non-controller take control screen and prohibited connected
   revoked history.
-- Terminal modes/termios and root attention clear on orderly exit (with #1455,
-  the title stack's push at start and pop at exit); broken output,
+- Terminal modes/termios and root attention clear on orderly exit, with
+  the title stack's push at start and pop at exit; broken output,
   shared failure, signals and repeated shutdown with truthful exit outcomes.
 - Identity-safe default-Cancel Delete, completion racing with confirmation,
   duplicate suppression, kill rejection/indeterminate outcome, cleanup before

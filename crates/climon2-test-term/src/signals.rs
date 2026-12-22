@@ -85,6 +85,20 @@ impl Signals {
     pub(crate) fn recorded(&self) -> &[HostSignal] {
         &self.recorded
     }
+
+    /// The text of the last OSC 2 title, whatever the title stack did since.
+    pub(crate) fn last_title(&self) -> Option<String> {
+        self.recorded.iter().rev().find_map(|signal| match signal {
+            HostSignal::Title(bytes) => {
+                let text = bytes.strip_prefix(b"\x1b]2;")?;
+                let text = text
+                    .strip_suffix(b"\x07")
+                    .or_else(|| text.strip_suffix(b"\x1b\\"))?;
+                Some(String::from_utf8_lossy(text).into_owned())
+            }
+            _ => None,
+        })
+    }
 }
 
 /// What the parser did with one run.
