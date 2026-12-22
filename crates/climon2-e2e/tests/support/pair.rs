@@ -586,6 +586,11 @@ pub struct StillLinks {
 /// cap is 8 seconds.
 const PAST_BACKOFF: u64 = 30_000;
 
+/// Further on the links' clock than the first delay of a backoff that
+/// starts at 1 second or less, with its jitter of up to 20 percent, and
+/// short of the 15 seconds of silence that lose a link.
+const PAST_FIRST_DELAY: u64 = 5_000;
+
 impl StillLinks {
     /// Both clocks, their files in `hub`'s home.
     pub fn new(hub: &Package) -> Self {
@@ -621,6 +626,26 @@ impl StillLinks {
         self.monitor_at.set(at);
         let line = format!("test hook: record wait kept at {at} ms on a clock standing still");
         says(hub, "monitor", &line, 1);
+    }
+
+    /// Lets a hub monitor of `hub` dial again a relay whose link it lost
+    /// on a backoff that starts at 1 second or less. In a test build the
+    /// backoff waits on the monitors' links' clock, so once the log shows
+    /// the wait at the clock's reading (moved sooner, the wait would start
+    /// from the new one), the clock moves past its first delay but stays
+    /// short of the 15 seconds of silence after which the monitor drops
+    /// its other links. A release archive has no hook, and its backoff runs
+    /// out in real time.
+    pub fn redial(&self, hub: &Package) {
+        let Some(clock) = &self.monitor else {
+            return;
+        };
+        let at = self.monitor_at.get();
+        let line = format!("test hook: redial wait kept at {at} ms on a clock standing still");
+        says(hub, "monitor", &line, 1);
+        let at = at + PAST_FIRST_DELAY;
+        clock.set(at);
+        self.monitor_at.set(at);
     }
 
     /// What names the links' clock to a hub monitor: nothing against a

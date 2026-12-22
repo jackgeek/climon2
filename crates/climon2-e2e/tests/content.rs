@@ -18,7 +18,7 @@ use std::{
 };
 use support::{
     Package,
-    pair::{leave, pair_piped, rename},
+    pair::{StillLinks, leave, pair_piped, rename},
     replay::{self, Replay},
     stand_in::StandInRelay,
 };
@@ -68,13 +68,20 @@ fn replay_of(fixture: &Fixture) -> Replay {
 }
 
 /// The packaged hub monitor in a terminal of its own, without its key
-/// introduction or key hints, showing the one session it controls.
+/// introduction or key hints, showing the one session it controls. The
+/// stand-in's link clock stands still in a test build, so it sends no
+/// keepalive: the monitor's links stand still too, or once 15 seconds have
+/// passed on it, as they do on a loaded machine, it finds the stand-in's
+/// link silent and drops it.
 fn watching(hub: &Package) -> Terminal {
     let home = hub.isolation.climon2_home();
     fs::write(home.join("monitor-preferences.toml"), SUPPRESSED).unwrap();
     fs::write(home.join("config.toml"), "tui.show_key_hints = false\n").unwrap();
     let mut command = hub.command("c2");
     command.arg("monitor");
+    for (name, file) in StillLinks::new(hub).monitor() {
+        command.env(name, file);
+    }
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
     terminal.check_on_drop(move |output| climon2_test_term::blanket::check_output(&home, output));
     terminal
