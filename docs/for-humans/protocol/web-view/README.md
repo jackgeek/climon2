@@ -41,6 +41,8 @@ Use the [overview](../README.md), the
 |---|---|
 | [http.md](http.md) | Every HTTP path, what answers without a credential, and the refusals. |
 | [sign-in.md](sign-in.md) | How a browser signs in, pairs with a code and pairs with a passkey: the exact bytes signed and derived. |
+| [post-pair.md](post-pair.md) | `POST /pair`: a new browser enters a pairing code. |
+| [post-pair-status.md](post-pair-status.md) | `POST /pair/status`: that browser asks what became of its pairing. |
 
 ## Lifecycle
 

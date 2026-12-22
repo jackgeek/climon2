@@ -1,7 +1,11 @@
 # Signing in and pairing
 
 **Status: agreed in
-[#1143](https://github.com/jackgeek/climon2/issues/1143), not implemented.**
+[#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far
+([#1332](https://github.com/jackgeek/climon2/issues/1332)): pairing with a
+code that `c2 web pair` starts at `localhost`, up to `paired`, with the check
+number and the browser ID. Signing in and everything about passkeys are not
+implemented.**
 How a browser proves its credential on every connection, and the two ways it
 gets one. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
@@ -49,8 +53,8 @@ and hyphens are ignored. It is started by `pairing_start` in a paired web view
 or by `c2 web pair`. A QR code holds `<address>/#pair=<code>`, and the page
 removes the code from the address bar at once.
 
-1. The new browser makes its key and sends `POST /pair` with `code`, `key` and
-   `name`, a suggestion such as `Safari, iPhone`.
+1. The new browser makes its key and sends [`POST /pair`](post-pair.md) with
+   `code`, `key` and `name`, a suggestion such as `Safari, iPhone`.
 2. The answer is `{"result":"waiting","started_by":…}`, with the name of the
    paired browser that started the pairing, or null for the serving machine.
    Any failure is `{"result":"refused"}`: a wrong, used or expired code, or
@@ -58,8 +62,8 @@ removes the code from the address bar at once.
 3. Both sides show the [check number](../../../../GLOSSARY.md#web-monitor).
    The place that started the pairing also shows the address the new browser
    used.
-4. The new browser sends `POST /pair/status` with `key` every 2 seconds. The
-   answer is `waiting`, `paired` or `ended`.
+4. The new browser sends [`POST /pair/status`](post-pair-status.md) with
+   `key` every 2 seconds. The answer is `waiting`, `paired` or `ended`.
 5. On `paired` it opens the socket and signs in.
 
 Sending `POST /pair` again with the same code and key while it waits gives the
@@ -80,6 +84,19 @@ Comparing it shows that the browser being approved is the one in front of the
 user, provided that browser is showing climon2's own page. The
 [threat model](../../threat-model.md#how-a-browser-is-paired) states this
 limit and what the user should do.
+
+### The browser ID
+
+```text
+SHA-256("climon2 web browser ID" 00 ‖ public key)
+```
+
+The first 4 bytes, written as eight hexadecimal digits in lower case, such as
+`5f2c91ab`. It is the
+[browser ID](../../../../GLOSSARY.md#web-monitor) of the paired browser that
+holds the key, and anyone who has the public key can work it out. It names a
+browser in lists and records. It is not a secret and proves nothing: two keys
+can share one, and a browser is recognised by its whole key only.
 
 ## Adding a passkey
 

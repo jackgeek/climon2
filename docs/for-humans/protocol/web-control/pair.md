@@ -1,0 +1,95 @@
+# pair
+
+Starts a pairing for `c2 web pair`, and tells the command what becomes of
+it. See the [shared rules](README.md), the
+[glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
+What the new browser sends meanwhile is in
+[web-view](../web-view/README.md).
+
+**Status: implemented for `localhost`
+([#1332](https://github.com/jackgeek/climon2/issues/1332)).
+[Public addresses](../../../../GLOSSARY.md#web-monitor), `link` and the
+result `full` are agreed and not implemented.**
+
+## The command sends
+
+Allowed once, after [hello](hello.md), when the builds are the same.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `pair` |
+| `address` | text | The address the pairing is for: `http://localhost:<port>`, with the web monitor's own port. |
+
+An `address` the web monitor is not served at closes the connection, and
+nothing is started.
+
+## The web monitor answers
+
+Three messages, in this order. The second and third come when their event
+happens, which may be minutes later or never.
+
+### code
+
+Sent at once.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `code` |
+| `code` | text | The [pairing code](../../../../GLOSSARY.md#web-monitor): 8 characters, without the space it is shown with. |
+| `expires_ms` | number | How long the code is good for, in milliseconds from now: 120000. |
+| `link` | text or null | The text of a QR code. Null at `localhost`, which has none. |
+
+### check
+
+Sent when a browser has entered the code. The pairing now waits for
+[approve](approve.md) or [cancel](cancel.md), and no longer expires.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `check` |
+| `check_number` | text | The [check number](../../../../GLOSSARY.md#web-monitor) of the browser's key: six digits, without the space it is shown with. |
+| `suggested_name` | text | The name the browser gave itself, without control characters and at most 64 [bytes](../TERMS.md#byte). `Browser` when it gave none. |
+| `address` | text | The address the browser's request came to. |
+
+`suggested_name` and `address` come from the browser. The web monitor cleans
+them, and a command should still show them as data, never as part of its own
+text.
+
+### ended
+
+Sent once, when the pairing is over. The web monitor then ends the
+connection.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `type` | text | `ended` |
+| `result` | text | See below. |
+| `browser` | text | The new [browser ID](../../../../GLOSSARY.md#web-monitor). Present only with `paired`. |
+
+| `result` | Meaning |
+|---|---|
+| `paired` | The browser was approved and saved. It can sign in from now on. |
+| `expired` | Nobody entered the code within its two minutes. |
+| `cancelled` | The command sent `cancel`. |
+| `replaced` | A newer pairing was started. Only one code is outstanding at a time. |
+| `wrong_codes` | Five wrong codes were entered. |
+| `failed` | The browser was approved and could not be saved, so it was not paired. The web monitor's log says why. |
+
+## Rules
+
+- A browser is paired only by `approve`. Entering the code admits nobody.
+- A connection that closes before `ended` cancels its pairing, so a command
+  that ends leaves no code behind.
+- The code is in this message and on the user's terminal, and nowhere else:
+  the web monitor writes it to no file and no log.
+
+## Example
+
+```text
+-> {"type":"pair","address":"http://localhost:7280"}
+<- {"type":"code","code":"7KQ2MZ4T","expires_ms":120000,"link":null}
+<- {"type":"check","check_number":"041977","suggested_name":"Safari, iPhone",
+    "address":"http://localhost:7280"}
+-> {"type":"approve","name":"My phone"}
+<- {"type":"ended","result":"paired","browser":"5f2c91ab"}
+```
