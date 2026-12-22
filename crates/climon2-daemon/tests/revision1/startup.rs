@@ -324,6 +324,11 @@ fn runtime_argv_cwd_and_inherited_environment_are_exact_not_display_metadata() {
         );
         expected.insert(b"SECRET_ENVIRONMENT".to_vec(), b"private-\xfe".to_vec());
         expected.insert(b"CLIMON2_LOG".to_vec(), b"trace".to_vec());
+        // Every session's daemon has a timers clock the test may move.
+        expected.insert(
+            crate::TIMERS_CLOCK.as_bytes().to_vec(),
+            home.join(crate::TIMERS).as_os_str().as_bytes().to_vec(),
+        );
         for (name, limit) in climon2_test_term::give_up::session_limits() {
             expected.insert(name.into(), limit.into());
         }

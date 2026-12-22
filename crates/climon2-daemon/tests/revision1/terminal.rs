@@ -4,7 +4,7 @@
 //! ordering, resizes, retention and eviction, synchronized updates and a
 //! saturating command.
 use super::{
-    assert_final_then_closed, encoded, end_by_kill, end_by_kill_at, exited,
+    assert_final_then_closed, encoded, end_by_kill, exited,
     interactive::{Attached, geometry, ready_attachment, rejected},
 };
 use crate::Session;
@@ -407,6 +407,7 @@ fn repeated_sync_begins_do_not_hold_a_grant() {
     let mut attached = Attached::open(&session, geometry(91, 37), &[], geometry(91, 37));
     attached.confirm_ready();
     drop(attached);
+    session.pass_grace();
     session.finish();
 }
 
@@ -429,7 +430,7 @@ fn an_open_synchronized_update_is_not_released_before_its_deadline() {
         attached.until_displayed(b"\x1b[?2026l", released + 1);
         assert_eq!(crate::count(&attached.display[mark..], b"\x1b[?2026h"), 1);
     }
-    end_by_kill_at(session, &clock, 450);
+    end_by_kill(session);
 }
 
 /// LIM-01 (Contract: one connection's backlog stalls nothing else) and COM-04

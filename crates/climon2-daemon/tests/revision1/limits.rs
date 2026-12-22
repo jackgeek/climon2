@@ -3,8 +3,7 @@
 //! connections, its frame and text bounds, and the control period,
 //! restoration ID and request ID at the end of their range.
 use super::{
-    advance, assert_closed, assert_fatal, assert_rejected, clocked, counter, end_by_kill,
-    end_by_kill_at, frame,
+    advance, assert_closed, assert_fatal, assert_rejected, clocked, counter, end_by_kill, frame,
     interactive::{Attached, detached, geometry, ready_attachment, rejected},
     leave, limit, message, monitor, open,
     passive::end_script,
@@ -19,7 +18,6 @@ use climon2_core::{
         WireError,
     },
 };
-use climon2_test_term::hook_clock::StillClock;
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
@@ -32,10 +30,9 @@ pub(super) const LAST: u64 = u64::MAX;
 
 /// A `lines` session whose last issued control period and restoration ID
 /// are `period` and `restoration`, through the `CLIMON2_DAEMON_ISSUED`
-/// test hook, with its timers clock standing still at 0, so that its end
-/// moves the clock past the hang-up grace ([`end_by_kill_at`]).
-pub(super) fn issued(period: u64, restoration: u64) -> (Session, StillClock) {
-    crate::timed_with("lines", |command, _| issue(command, period, restoration))
+/// test hook.
+pub(super) fn issued(period: u64, restoration: u64) -> Session {
+    Session::configured("lines", |command, _| issue(command, period, restoration))
 }
 
 fn issue(command: &mut Command, period: u64, restoration: u64) {
@@ -79,7 +76,7 @@ fn acquire_rejected(attached: &mut Attached, code: &str) {
 /// identifier wraps or is reused.
 #[test]
 fn the_last_control_period_is_issued_then_new_control_is_refused_without_effects() {
-    let (session, clock) = issued(LAST - 2, LAST - 2);
+    let session = issued(LAST - 2, LAST - 2);
     let mut first = ready_attachment(&session, &[]);
     assert_eq!(first.authority(), ids(LAST - 1, LAST - 1));
     let mut watching = Attached::registered(&session);
@@ -119,7 +116,7 @@ fn the_last_control_period_is_issued_then_new_control_is_refused_without_effects
     };
     assert_eq!(watching.response(), Outcome::Ok(left));
     watching.closed();
-    end_by_kill_at(session, &clock, 0);
+    end_by_kill(session);
 }
 
 /// LIM-05 (Contract and Fault, through the `CLIMON2_DAEMON_ISSUED` test
@@ -128,12 +125,13 @@ fn the_last_control_period_is_issued_then_new_control_is_refused_without_effects
 /// restoration; the next such Resize is refused with `resource_limit`
 /// without effects, so the session keeps its size. A grant needs a new
 /// restoration ID as well as a new period, so an interactive Open is
-/// refused too, though periods remain. The fixture is held until the test
-/// lets it check that it started at 91x37, as a loaded host may start it
-/// that late, so the first Resize must follow that check (#1842).
+/// refused too, though periods remain. The fixture is held until the
+/// session lets it check that it started at 91x37, as a loaded host may
+/// start it that late: the session is ready only after that check, so the
+/// first Resize follows it (#1842, #1844).
 #[test]
 fn the_last_restoration_id_is_issued_then_a_resize_needing_another_is_refused() {
-    let (session, clock) = crate::timed_with("lines", |command, _| {
+    let session = Session::configured("lines", |command, _| {
         issue(command, 5, LAST - 2);
         command.env(crate::HELD, "1");
     });
@@ -141,7 +139,6 @@ fn the_last_restoration_id_is_issued_then_a_resize_needing_another_is_refused() 
     watching.acquire(geometry(91, 37));
     assert_eq!(watching.authority(), ids(6, LAST - 1));
     watching.confirm_ready();
-    session.size_checked();
     let accepted = Outcome::Ok(Success::ResizeAccepted {});
     assert_eq!(watching.resize(100, 30), accepted);
     watching.regeometried(geometry(100, 30));
@@ -153,7 +150,7 @@ fn the_last_restoration_id_is_issued_then_a_resize_needing_another_is_refused() 
     crate::wait_line(&session, "unchanged 100x30");
     open_rejected(&session, "resource_limit");
     watching.leave();
-    end_by_kill_at(session, &clock, 0);
+    end_by_kill(session);
 }
 
 /// LIM-05 (Contract, request correlation): a request may carry the last
@@ -163,7 +160,7 @@ fn the_last_restoration_id_is_issued_then_a_resize_needing_another_is_refused() 
 /// is not a counter, and is `invalid_request_id` too.
 #[test]
 fn the_last_request_id_is_served_and_no_request_follows_it() {
-    let (session, clock) = crate::timed("lines");
+    let session = Session::start("lines");
     let mut stream = peer(&session);
     request(&mut stream, &open(LAST, &[], &[], Mode::Monitor));
     match message(&mut stream) {
@@ -191,7 +188,7 @@ fn the_last_request_id_is_served_and_no_request_follows_it() {
     assert_fatal(&mut stream, "invalid_request_id");
     let (mut stream, _) = monitor(&session, &[]);
     leave(&mut stream, 2);
-    end_by_kill_at(session, &clock, 0);
+    end_by_kill(session);
 }
 
 /// The title `long-titles` sets for `number`: `t-<number>-` padded with `x`

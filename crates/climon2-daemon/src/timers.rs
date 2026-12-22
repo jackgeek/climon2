@@ -1,11 +1,12 @@
 //! The clock the daemon's own deadlines run on: the hang-up grace, the
-//! final flush, the command's start-up and the loop's pauses. It is the
+//! final flush and the loop's pauses. It is the
 //! system's, or in a test build the hook clock that the file
 //! `CLIMON2_DAEMON_TIMERS_CLOCK` names says (`climon2_platform::hook_clock`,
 //! ADR 0004). A test that stands it still with `=0` holds every one of
 //! these deadlines until it moves the file past it, so it checks the
 //! product's own five-second grace without waiting five seconds. The status
-//! detector's clock is another one (`status::clock`).
+//! detector's clock is another one (`status::clock`), and so are those of
+//! the command's start-up and the wait for a first client (`limits`).
 use std::time::{Duration, Instant};
 
 /// Now, on the system's clock.

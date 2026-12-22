@@ -18,17 +18,13 @@ mod terminal;
 mod termination;
 mod yielding;
 
-use super::Session;
-use climon2_core::{
-    hello::Lifecycle,
-    protocol::HANGUP_GRACE,
-    wire::{
-        self, Available, Cleanup, CommandFinal, CommandResult, ControlRecord, Counter, Families,
-        FatalError, Frame, FrameLimit, Kill, Leave, Mode, Open, Outcome, Requested, Response,
-        ServerMessage, Status, StatusChanged, StatusState, Success, Utc,
-    },
+use super::{Session, terminating};
+use climon2_core::wire::{
+    self, Available, Cleanup, CommandFinal, CommandResult, ControlRecord, Counter, Families,
+    FatalError, Frame, FrameLimit, Kill, Leave, Mode, Open, Outcome, Requested, Response,
+    ServerMessage, Status, StatusChanged, StatusState, Success, Utc,
 };
-use climon2_test_term::{give_up, hook_clock::StillClock};
+use climon2_test_term::give_up;
 use std::{
     fs,
     io::{Read, Write},
@@ -212,9 +208,10 @@ fn clock_file(session: &Session) -> std::path::PathBuf {
 /// Starts a session whose status detector reads the `test-hooks`
 /// controllable clock, set to [`T0`]. Time stands still until the test
 /// [`advance`]s it, so no sample is taken and no deadline passes unless a
-/// test says so. The initial attach window reads it too, and is the
-/// product's five seconds here, not the longer one other sessions get;
-/// every other daemon deadline stays real.
+/// test says so. The initial attach window reads it too, with no clock of
+/// its own named, and is the product's five seconds here, not the standing
+/// wait other sessions get; the start-up's clock stands still, and every
+/// other daemon deadline stays real.
 fn clocked(mode: &str) -> Session {
     clocked_with(mode, |_| {})
 }
@@ -287,6 +284,14 @@ fn fixture_pid(session: &Session) -> u32 {
         fs::read_to_string(&path).ok()
     });
     pid.parse().unwrap()
+}
+
+/// Once the hang-up's SIGHUP ended the session's command, passes the
+/// hang-up grace ([`Session::pass_grace`]): the command's result is the
+/// signal's, never the SIGKILL that ends the grace.
+fn pass_grace_after_sighup(session: &Session) {
+    exited_unreaped(fixture_pid(session));
+    session.pass_grace();
 }
 
 /// Waits until the command `pid` exited while its parent, the daemon, has
@@ -393,27 +398,13 @@ fn assert_killed(killer: &mut UnixStream, result: &CommandResult) {
 
 /// Ends `session` with a standalone Kill, confirmed once the daemon cleaned
 /// up. The result is not checked: a command reading its terminal may end
-/// by the hang-up's SIGHUP or by its own handling of the failed read.
-fn end_by_kill(session: Session) {
-    end_by_kill_then(session, |_| {});
-}
-
-/// [`end_by_kill`] of a [`crate::timed`] session whose timers clock stands
-/// at `at`: once the termination commits, the clock moves past the
-/// hang-up grace.
-fn end_by_kill_at(session: Session, clock: &StillClock, at: u64) {
-    let grace = u64::try_from(HANGUP_GRACE.as_millis()).unwrap();
-    end_by_kill_then(session, |session| {
-        terminating(session);
-        clock.set(at + grace);
-    });
-}
-
-/// [`end_by_kill`], doing `sent` once the Kill is sent.
-fn end_by_kill_then(mut session: Session, sent: impl FnOnce(&Session)) {
+/// by the hang-up's SIGHUP or by its own handling of the failed read. Once
+/// the termination commits, the hang-up grace passes on the session's
+/// timers clock ([`Session::pass_grace`]), running or standing still.
+fn end_by_kill(mut session: Session) {
     let mut killer = peer(&session);
     request(&mut killer, &kill(1, 1, &[]));
-    sent(&session);
+    session.pass_grace();
     match message(&mut killer) {
         ServerMessage::Response(Response {
             request_id,
@@ -427,11 +418,4 @@ fn end_by_kill_then(mut session: Session, sent: impl FnOnce(&Session)) {
     }
     assert_closed(&mut killer);
     session.finish();
-}
-
-/// Waits until the hello `state` reports the session terminating.
-fn terminating(session: &Session) {
-    give_up::wait_for("termination to commit", || {
-        (crate::advertised_state(session).0 == Lifecycle::Terminating).then_some(())
-    });
 }

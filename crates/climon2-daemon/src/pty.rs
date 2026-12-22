@@ -12,7 +12,7 @@ use climon2_core::{
     protocol::TerminalSize,
     wire::{CommandResult, Family},
 };
-use climon2_platform::pty::{self, Hosted, Start, StartFailure};
+use climon2_platform::pty::{self, Clock as _, Hosted, Start, StartFailure};
 use std::{
     io,
     process::Command,
@@ -48,7 +48,7 @@ impl Pty {
             cols: options.size.cols,
             helper: own_executable()?,
         };
-        let hosted = Hosted::start(start, startup.0, &Timers).map_err(failure)?;
+        let hosted = Hosted::start(start, startup.0, &crate::limits::Startup).map_err(failure)?;
         tracing::debug!(command_pid = hosted.pid(), "command terminal created");
         Ok(Self {
             hosted,
@@ -199,43 +199,17 @@ fn command_result(status: ExitStatus) -> io::Result<CommandResult> {
     }
 }
 
-/// [`COMMAND_TIMEOUT`], or the time the test hook that replaces the launcher's
-/// five seconds gives (`climon2_platform::daemon::STARTUP_MS`).
-fn command_timeout() -> Duration {
-    #[cfg(feature = "test-hooks")]
-    {
-        use climon2_platform::daemon::{STARTUP_MS, hooked_timeout};
-        if let Some(timeout) = hooked_timeout(std::env::var_os(STARTUP_MS).as_deref()) {
-            return timeout;
-        }
-    }
-    COMMAND_TIMEOUT
-}
-
 /// What the command's start waits on, made before the daemon's diagnostics
-/// are captured: the command must have started within [`command_timeout`]
-/// of it.
+/// are captured: the command must have started within [`COMMAND_TIMEOUT`]
+/// of it, on the start-up's clock (`limits::Startup`).
 pub(crate) struct ExecListener(pty::Startup);
 
 impl ExecListener {
     pub fn bind(options: &Options) -> Result<Self, Failure> {
-        let deadline = crate::timers::now() + command_timeout();
+        let deadline = crate::limits::Startup.now() + COMMAND_TIMEOUT;
         pty::Startup::bind(&options.socket, options.id.as_str(), deadline)
             .map(Self)
             .map_err(failure)
-    }
-}
-
-/// The daemon's clock, which a test build may move.
-struct Timers;
-
-impl pty::Clock for Timers {
-    fn now(&self) -> Instant {
-        crate::timers::now()
-    }
-
-    fn look_again(&self, period: Duration) {
-        crate::timers::look_again(period);
     }
 }
 

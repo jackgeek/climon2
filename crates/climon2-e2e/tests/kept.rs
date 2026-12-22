@@ -289,12 +289,12 @@ fn installed_detached_exec_that_cannot_print_the_guid_leaves_the_session_running
 /// a client deliberately detaches, staying `detached` each time; then CLI kill
 /// ends it. The daemon answers the first listing only once serving, so that
 /// window, had the session one, would close within five seconds of it: the
-/// session's environment holds the product's window, which other tests
-/// lengthen (`give_up::first_attach`).
+/// session's environment holds the product's window on the system's clock,
+/// where other tests stand it still (`give_up::first_attach`).
 #[test]
 fn installed_kept_session_survives_zero_clients_a_killed_client_and_a_detach() {
     let package = Package::new();
-    // No number, so the hook leaves the five seconds as they are.
+    // No file, so the hook clock is the system's: the five seconds are real.
     let five_seconds = (give_up::first_attach().0, Path::new(""));
     let output = scripted_with(
         &package,

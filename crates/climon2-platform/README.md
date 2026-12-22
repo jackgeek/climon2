@@ -431,13 +431,13 @@ link code uses none of them: its callers do, and pass time and randomness in.
   five-second deadline, from just before the daemon is created, on the
   monotonic clock. With `test-hooks` only, `daemon::spawn_paced` reads the
   deadline on a `daemon::Pace` the test gives, which also does the waiting, so
-  a test of the deadline moves its own clock. With `test-hooks` only, `CLIMON2_DAEMON_STARTUP_MS`
-  in the environment the `Command` gives the daemon replaces the five seconds
-  (`daemon::STARTUP_MS`, #1226); `daemon::ATTACH_MS` beside it names the session
-  daemon's hook for its first client's five seconds (#1247).
-  `daemon::{cli_kill,client_kill}` give the limits of `c2 kill` and of its
-  client back unchanged; with `test-hooks` only, `CLIMON2_CLI_KILL_MS` and
-  `CLIMON2_CLIENT_KILL_MS` in the process's environment replace them (#1260).
+  a test of the deadline moves its own clock. With `test-hooks` only,
+  `daemon::spawn` reads the five seconds on the hook clock that
+  `CLIMON2_DAEMON_STARTUP_CLOCK`, in the environment the `Command` gives the
+  daemon, names (`daemon::STARTUP_CLOCK`, `daemon.hook.rs`, #1226), the clock
+  the daemon's own start-up runs on too; `daemon::ATTACH_CLOCK` beside it
+  names the session daemon's clock for its first client's five seconds
+  (#1247).
   `wait_ready(&[metadata, socket])` returns
   `Readiness::{Ready,Failed { code, message }}`; failure/EOF/timeout kills and
   reaps the daemon, then removes the supplied paths in order. Dropping a pending

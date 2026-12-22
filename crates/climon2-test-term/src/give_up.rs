@@ -20,46 +20,69 @@ const RUN_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// The pause between two polls.
 const PAUSE: Duration = Duration::from_millis(10);
 
-/// The variable, and its value, that give a session daemon the same limit to
-/// become ready, in place of the product's five seconds: one that a loaded
-/// machine starts late is no failure of a test about something else (#1226).
-/// It goes in the environment of `c2 exec`, which passes it on, or in that of
-/// a daemon the test starts itself. A release archive has no such hook, and a
-/// test of the five seconds themselves removes the variable.
+/// The variable, and its value, that stand still the clock a session
+/// daemon's start-up runs on: its starter's wait for it to become ready and
+/// its own wait for its command to start, five seconds and four in the
+/// product. One that a loaded machine starts late is no failure of a test
+/// about something else (#1226). It goes in the environment of `c2 exec`,
+/// which passes it on, or in that of a daemon the test starts itself. A
+/// release archive has no such hook, and a test of the limits themselves
+/// moves a clock of its own.
 pub fn daemon_startup() -> (&'static str, String) {
-    given(climon2_platform::daemon::STARTUP_MS)
+    standing(climon2_platform::daemon::STARTUP_CLOCK)
 }
 
 /// [`daemon_startup`] for the next limit a slow machine meets: how long a
 /// session waits for its first client, five seconds in the product (#1247).
-/// A session whose daemon has a clock the test moves needs it not: there the
-/// five seconds pass only when the test says so.
+/// A session whose daemon's own clock the test moves needs it not: without
+/// this variable the wait runs on that clock, and the five seconds pass
+/// only when the test says so.
 pub fn first_attach() -> (&'static str, String) {
-    given(climon2_platform::daemon::ATTACH_MS)
+    standing(climon2_platform::daemon::ATTACH_CLOCK)
 }
 
-/// [`daemon_startup`] for `c2 kill` (#1260): how long the CLI waits for its
-/// client, start-up included, thirty seconds in the product. It goes in the
-/// environment of `c2 kill`.
-pub fn cli_kill() -> (&'static str, String) {
-    given(climon2_platform::daemon::CLI_KILL_MS)
-}
-
-/// [`cli_kill`] for how long the client then waits for the Kill's answer,
-/// ten seconds in the product.
-pub fn client_kill() -> (&'static str, String) {
-    given(climon2_platform::daemon::CLIENT_KILL_MS)
+/// [`daemon_startup`] for the CLI's own deadlines (#1260): a new daemon's
+/// readiness and how long `c2 kill` waits for its client, thirty seconds in
+/// the product. The client `c2 kill` starts runs on the same clock, so its
+/// ten seconds for the Kill's answer stand still too.
+pub fn cli_deadlines() -> (&'static str, String) {
+    standing("CLIMON2_CLI_CLOCK")
 }
 
 /// Every limit that a slow machine can run into as a session starts or
 /// `c2 kill` ends it, for the environment of each command a test runs.
-pub fn session_limits() -> [(&'static str, String); 4] {
-    [daemon_startup(), first_attach(), cli_kill(), client_kill()]
+pub fn session_limits() -> [(&'static str, String); 3] {
+    [daemon_startup(), first_attach(), cli_deadlines()]
 }
 
-/// `variable` with [`LIMIT`], in the milliseconds it takes.
-fn given(variable: &'static str) -> (&'static str, String) {
-    (variable, LIMIT.as_millis().to_string())
+/// `variable`, naming [`standing_file`].
+fn standing(variable: &'static str) -> (&'static str, String) {
+    let file = standing_file()
+        .to_str()
+        .expect("a temporary folder in UTF-8");
+    (variable, file.to_owned())
+}
+
+/// The name of the hook clock file that [`standing_file`] writes.
+const STANDING: &str = "climon2-standing-clock";
+
+/// A hook clock file that stands still from its first reading and that no
+/// test moves (`climon2_platform::hook_clock`), in the system's temporary
+/// folder. The first test process to need it writes it, whole, so no
+/// reading finds it half written; the others find it there.
+fn standing_file() -> &'static std::path::Path {
+    static FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    FILE.get_or_init(|| {
+        let folder = std::env::temp_dir();
+        let file = folder.join(STANDING);
+        if std::fs::read_to_string(&file).is_ok_and(|text| text == "=0") {
+            return file;
+        }
+        let written = folder.join(format!("{STANDING}.{}", std::process::id()));
+        std::fs::write(&written, "=0").expect("write the standing clock");
+        std::fs::rename(&written, &file).expect("place the standing clock");
+        file
+    })
 }
 
 /// Gives each read of `stream` the same limit: a peer that never answers
@@ -341,15 +364,19 @@ mod tests {
         assert_eq!((found, polls.get()), ("found", 3));
     }
 
+    /// Each limit of a session runs on a clock that stands still: one file
+    /// in the temporary folder that says so.
     #[test]
-    fn each_limit_of_a_session_is_five_minutes() {
+    fn each_limit_of_a_session_stands_still() {
+        let file = std::env::temp_dir().join(STANDING);
+        let file = file.to_str().unwrap().to_owned();
         let expected = [
-            ("CLIMON2_DAEMON_STARTUP_MS", "300000".to_owned()),
-            ("CLIMON2_DAEMON_ATTACH_MS", "300000".to_owned()),
-            ("CLIMON2_CLI_KILL_MS", "300000".to_owned()),
-            ("CLIMON2_CLIENT_KILL_MS", "300000".to_owned()),
+            ("CLIMON2_DAEMON_STARTUP_CLOCK", file.clone()),
+            ("CLIMON2_DAEMON_ATTACH_CLOCK", file.clone()),
+            ("CLIMON2_CLI_CLOCK", file.clone()),
         ];
         assert_eq!(session_limits(), expected);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "=0");
     }
 
     #[cfg(unix)]

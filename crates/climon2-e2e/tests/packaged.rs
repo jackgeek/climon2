@@ -534,10 +534,9 @@ fn debug_hook_startup_panic_and_never_ready_report_and_clean_up() {
         let startup = package.isolation.home().join("startup-clock");
         let clock = (fault == "never-ready").then(|| StillClock::stopped(startup.clone()));
         if fault == "never-ready" {
-            // The product's own five seconds, which other tests lengthen, on
-            // a clock that stands still until the scenario moves it.
-            command.env_remove(give_up::daemon_startup().0);
-            // The CLI keeps its readiness deadline on its own clock (#1796).
+            // The product's own five seconds, on a clock that stands still until
+            // the scenario moves it: the CLI keeps its readiness deadline on its
+            // own clock (#1796).
             command.env("CLIMON2_CLI_CLOCK", &startup);
         }
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();

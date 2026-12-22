@@ -17,71 +17,25 @@ use std::{
 
 const MAX_MESSAGE: usize = 4096;
 
-/// Test hook: a variable in a starting daemon's environment that gives the
-/// milliseconds it has to become ready, in place of [`STARTUP_TIMEOUT`], and
-/// that it gives its command to start, so that a slow machine cannot fail a
-/// test of something else (#1226).
+/// Test hook: a variable in a starting daemon's environment that names the
+/// file of the hook clock its start-up limits run on (`hook_clock`): the
+/// starter's wait for readiness ([`spawn`]) and the daemon's wait for its
+/// command to start. A test stands it still so that a slow machine cannot
+/// fail a test of something else (#1226), and moves it to see a limit pass.
 #[cfg(feature = "test-hooks")]
-pub const STARTUP_MS: &str = "CLIMON2_DAEMON_STARTUP_MS";
+pub const STARTUP_CLOCK: &str = "CLIMON2_DAEMON_STARTUP_CLOCK";
 
-/// Test hook: a variable in a session daemon's environment that gives the
-/// milliseconds a session waits for its first client, in place of the
-/// daemon's five seconds (#1247). Apart from [`STARTUP_MS`], so that a test
-/// of one limit keeps the other long.
+/// Test hook: a variable in a session daemon's environment that names the
+/// file of the hook clock its wait for a first client runs on, five seconds
+/// (#1247); without it, the wait runs on the session's own clock. Apart
+/// from [`STARTUP_CLOCK`], so that a test of one limit keeps the other
+/// standing still.
 #[cfg(feature = "test-hooks")]
-pub const ATTACH_MS: &str = "CLIMON2_DAEMON_ATTACH_MS";
+pub const ATTACH_CLOCK: &str = "CLIMON2_DAEMON_ATTACH_CLOCK";
 
-/// Test hook: a variable in the environment of `c2 kill` that gives the
-/// milliseconds it waits for its client, in place of the CLI's thirty
-/// seconds (#1260).
 #[cfg(feature = "test-hooks")]
-pub const CLI_KILL_MS: &str = "CLIMON2_CLI_KILL_MS";
-
-/// Test hook: a variable in the environment of `c2 kill` that gives the
-/// milliseconds its client waits for the Kill's answer, in place of the
-/// client's ten seconds (#1260). Apart from [`CLI_KILL_MS`], so that a test
-/// of one limit keeps the other long.
-#[cfg(feature = "test-hooks")]
-pub const CLIENT_KILL_MS: &str = "CLIMON2_CLIENT_KILL_MS";
-
-/// How long the daemon `_command` starts has to become ready.
-fn startup_timeout(_command: &Command) -> Duration {
-    #[cfg(feature = "test-hooks")]
-    if let Some((_, value)) = _command.get_envs().find(|(name, _)| *name == STARTUP_MS) {
-        return hooked_timeout(value).unwrap_or(STARTUP_TIMEOUT);
-    }
-    STARTUP_TIMEOUT
-}
-
-/// The time that `value`, what a variable such as [`STARTUP_MS`] holds,
-/// gives when it is a number.
-#[cfg(feature = "test-hooks")]
-pub fn hooked_timeout(value: Option<&std::ffi::OsStr>) -> Option<Duration> {
-    let milliseconds = value?.to_str()?.parse().ok()?;
-    Some(Duration::from_millis(milliseconds))
-}
-
-/// How long `c2 kill` waits for its client: `limit`, unless a test hook
-/// replaces it (`CLI_KILL_MS`).
-pub fn cli_kill(limit: Duration) -> Duration {
-    #[cfg(feature = "test-hooks")]
-    let limit = hooked_limit(CLI_KILL_MS, limit);
-    limit
-}
-
-/// How long the client of `c2 kill` waits for the Kill's answer: `limit`,
-/// unless a test hook replaces it (`CLIENT_KILL_MS`).
-pub fn client_kill(limit: Duration) -> Duration {
-    #[cfg(feature = "test-hooks")]
-    let limit = hooked_limit(CLIENT_KILL_MS, limit);
-    limit
-}
-
-/// The time `variable` gives in this process's environment, or `limit`.
-#[cfg(feature = "test-hooks")]
-fn hooked_limit(variable: &str, limit: Duration) -> Duration {
-    hooked_timeout(std::env::var_os(variable).as_deref()).unwrap_or(limit)
-}
+#[path = "daemon.hook.rs"]
+mod hook;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Readiness {
@@ -193,56 +147,19 @@ pub fn spawn(
     command: Command,
     configure: impl FnOnce(&mut Command, u32),
 ) -> io::Result<PendingDaemon> {
-    spawn_on(command, configure, pace())
+    let pace = startup_pace(&command);
+    spawn_on(command, configure, pace)
 }
 
-/// The pace of a startup: the system's, or in a test build the hook clock
-/// the file [`STARTUP_CLOCK`] names says, so that a packaged scenario holds
-/// the five seconds on a clock it moves (#1797).
-fn pace() -> Box<dyn Pace> {
+/// The pace of the startup of the daemon `_command` names: the system's
+/// monotonic clock, or in a test build the hook clock its environment's
+/// [`STARTUP_CLOCK`] names.
+fn startup_pace(_command: &Command) -> Box<dyn Pace> {
     #[cfg(feature = "test-hooks")]
-    if let Some(file) = std::env::var_os(STARTUP_CLOCK) {
-        let clock = crate::hook_clock::HookClock::of(Some(file.into()));
-        return Box::new(Hooked(clock));
+    if let Some(pace) = hook::pace(_command) {
+        return pace;
     }
     Box::new(Monotonic)
-}
-
-/// Test hook: a variable in the starter's environment that names the hook
-/// clock file its startups' deadlines are read on
-/// (`climon2_platform::hook_clock`).
-#[cfg(feature = "test-hooks")]
-pub const STARTUP_CLOCK: &str = "CLIMON2_DAEMON_STARTUP_CLOCK";
-
-/// A startup's pace on a hook clock: a wait on one that stands still
-/// looks again after [`LOOK`], and says in the log that the deadline kept
-/// the startup waiting at that reading.
-#[cfg(feature = "test-hooks")]
-struct Hooked(crate::hook_clock::HookClock);
-
-/// How long a wait on a [`Hooked`] clock that stands still waits before it
-/// reads the clock again.
-#[cfg(feature = "test-hooks")]
-const LOOK: Duration = Duration::from_millis(20);
-
-#[cfg(feature = "test-hooks")]
-impl Pace for Hooked {
-    fn now(&mut self) -> Duration {
-        self.0.read(crate::clock::monotonic()).time
-    }
-
-    fn wait(
-        &mut self,
-        timeout: Duration,
-        look: &mut dyn FnMut(Duration) -> io::Result<bool>,
-    ) -> io::Result<bool> {
-        let still = self.0.read(crate::clock::monotonic()).still;
-        if still.is_none() || timeout.is_zero() {
-            return look(timeout);
-        }
-        crate::hook_clock::kept("daemon startup", still);
-        look(timeout.min(LOOK))
-    }
 }
 
 /// Test hook: [`spawn`], with its deadline read on `pace`, which also waits
@@ -263,8 +180,8 @@ fn spawn_on(
     mut pace: Box<dyn Pace>,
 ) -> io::Result<PendingDaemon> {
     let mut deadline = Duration::ZERO;
-    let daemon = os::spawn(command, configure, |command| {
-        deadline = pace.now() + startup_timeout(command);
+    let daemon = os::spawn(command, configure, |_| {
+        deadline = pace.now() + STARTUP_TIMEOUT;
     })?;
     Ok(PendingDaemon {
         daemon,
@@ -607,69 +524,5 @@ mod tests {
             decoded(b"F\0\0").unwrap_err().kind(),
             io::ErrorKind::UnexpectedEof
         );
-    }
-
-    /// #1260: a limit of this process gives way to a number in its own
-    /// environment alone. Cargo sets both of these for a test.
-    #[cfg(feature = "test-hooks")]
-    #[test]
-    fn only_a_number_in_the_environment_replaces_a_limit() {
-        let limit = Duration::from_secs(10);
-        let major: u64 = env!("CARGO_PKG_VERSION_MAJOR").parse().unwrap();
-        assert_eq!(
-            hooked_limit("CARGO_PKG_VERSION_MAJOR", limit),
-            Duration::from_millis(major)
-        );
-        assert_eq!(hooked_limit("CARGO_PKG_NAME", limit), limit);
-        assert_eq!(hooked_limit("CLIMON2_NO_SUCH_VARIABLE", limit), limit);
-    }
-
-    /// #1797: a startup's pace on a hook clock that stands still reads
-    /// where it stands, and each wait looks again soon, but a last look,
-    /// which waits for nothing, waits for nothing; on one that runs, a wait
-    /// waits all it is given.
-    #[cfg(feature = "test-hooks")]
-    #[test]
-    fn a_hooked_pace_reads_its_clock_and_looks_again_soon_while_it_stands_still() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = folder.path().join("clock");
-        std::fs::write(&file, "=4999").unwrap();
-        let mut pace = Hooked(crate::hook_clock::HookClock::of(Some(file.clone())));
-        let first = pace.now();
-        assert_eq!(pace.now(), first, "it stands still");
-        let mut asked = Vec::new();
-        let mut look = |timeout| {
-            asked.push(timeout);
-            Ok(false)
-        };
-        assert!(!pace.wait(Duration::from_secs(5), &mut look).unwrap());
-        assert!(!pace.wait(Duration::from_millis(7), &mut look).unwrap());
-        assert!(!pace.wait(Duration::ZERO, &mut look).unwrap());
-        std::fs::write(&file, "=5000").unwrap();
-        assert_eq!(pace.now(), first + Duration::from_millis(1));
-        let mut running = Hooked(crate::hook_clock::HookClock::of(None));
-        assert!(!running.wait(Duration::from_secs(5), &mut look).unwrap());
-        let millis = Duration::from_millis;
-        assert_eq!(
-            asked,
-            [LOOK, millis(7), Duration::ZERO, Duration::from_secs(5)]
-        );
-    }
-
-    /// #1226: only a number in the daemon's own environment replaces the
-    /// five seconds.
-    #[cfg(feature = "test-hooks")]
-    #[test]
-    fn only_a_number_replaces_the_startup_timeout() {
-        let mut command = Command::new("climon2-daemon");
-        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
-        command.env("ANOTHER", "1");
-        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
-        command.env(STARTUP_MS, "soon");
-        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
-        command.env(STARTUP_MS, "300000");
-        assert_eq!(startup_timeout(&command), Duration::from_secs(300));
-        command.env_remove(STARTUP_MS);
-        assert_eq!(startup_timeout(&command), STARTUP_TIMEOUT);
     }
 }

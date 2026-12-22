@@ -80,6 +80,8 @@ struct Session {
     socket: PathBuf,
     metadata: PathBuf,
     startup_socket: PathBuf,
+    /// The file the daemon's timers clock reads ([`Prepared::new`]).
+    timers: PathBuf,
     pid: u32,
 }
 
@@ -87,10 +89,28 @@ impl Session {
     /// Lets a held fixture check its size, then waits until the fixture has
     /// checked that it started at the session's 91x37. Its start is not
     /// bounded: a client that changes the terminal's size before this fails
-    /// that check, and the fixture exits 101.
+    /// that check, and the fixture exits 101. So [`Self::configured`] waits
+    /// for this before it returns any session whose fixture checks its size
+    /// (#1844), and no test can change that size first.
     fn size_checked(&self) {
         fs::write(self.directory.path().join("size-check"), b"").unwrap();
         wait_file(&self.directory.path().join("size-checked"));
+    }
+
+    /// Once the session's termination commits, which hangs up a running
+    /// command, moves the daemon's timers clock a whole hang-up grace on,
+    /// standing still ([`timed`]) or running ([`Prepared::new`]): the
+    /// hang-up then ends at once, the product's five seconds passed on that
+    /// clock and not in real time (#1844).
+    fn pass_grace(&self) {
+        terminating(self);
+        let grace = u64::try_from(climon2_core::protocol::HANGUP_GRACE.as_millis()).unwrap();
+        let held = fs::read_to_string(&self.timers).unwrap();
+        let (still, millis) = held.split_at(usize::from(held.starts_with('=')));
+        let millis: u64 = millis.parse().unwrap();
+        let staged = self.timers.with_extension("new");
+        fs::write(&staged, format!("{still}{}", millis + grace)).unwrap();
+        fs::rename(&staged, &self.timers).unwrap();
     }
 
     fn start(mode: &str) -> Self {
@@ -112,6 +132,9 @@ impl Session {
             assert_startup_command_gone(home);
         }
         assert_eq!(readiness.unwrap(), daemon::Readiness::Ready);
+        if checks_size(mode) {
+            session.size_checked();
+        }
         if mode == "ignore-hup" {
             // The command must ignore SIGHUP before any test ends the session,
             // or the hang-up ends it rather than the SIGKILL the test expects
@@ -152,6 +175,7 @@ impl Session {
             metadata,
             startup_socket,
         } = prepared;
+        let timers = home.join(TIMERS);
         let spawning = give_up::evidence_time();
         let pending = daemon::spawn(command, |command, fd| {
             command_tail(command, fd, &home, mode, missing);
@@ -177,6 +201,7 @@ impl Session {
                 socket,
                 metadata,
                 startup_socket,
+                timers,
                 pid,
             },
             readiness,
@@ -193,9 +218,11 @@ impl Session {
     }
 
     /// Ends a session whose command still runs by SIGTERM, for a test that
-    /// attaches nothing, then as [`Self::finish`].
+    /// attaches nothing, then as [`Self::finish`]: once the termination
+    /// commits, the hang-up grace passes on the timers clock.
     fn terminate(&mut self) {
         assert_eq!(unsafe { libc::kill(self.pid as i32, libc::SIGTERM) }, 0);
+        self.pass_grace();
         self.finish();
     }
 
@@ -410,6 +437,10 @@ impl Prepared {
         command.env("DAEMON_FIXTURE_MODE", mode).env_remove("SHELL");
         command.env("DAEMON_REPORT", home.join("report"));
         command.envs(give_up::session_limits());
+        // A running timers clock, as the system's until a test moves it
+        // ([`Session::pass_grace`]); [`timed`] stands it still instead.
+        fs::write(home.join(TIMERS), "0").unwrap();
+        command.env(TIMERS_CLOCK, home.join(TIMERS));
         configure(&mut command, &home);
         (
             Self {
@@ -422,6 +453,32 @@ impl Prepared {
             command,
         )
     }
+}
+
+/// The daemon's timers clock's hook variable (`climon2_daemon::timers`).
+const TIMERS_CLOCK: &str = "CLIMON2_DAEMON_TIMERS_CLOCK";
+/// The file in a session's home that variable names.
+const TIMERS: &str = "timers";
+
+/// Whether the command of a session of `mode` is [`fixture_child`] checking
+/// that it started at 91x37: every mode [`command_tail`] runs it for but
+/// `zero-size`.
+fn checks_size(mode: &str) -> bool {
+    ![
+        "zero-size",
+        "cannot-run",
+        "silent",
+        "job-control",
+        "literal",
+    ]
+    .contains(&mode)
+}
+
+/// Waits until the hello `state` reports the session terminating.
+fn terminating(session: &Session) {
+    give_up::wait_for("termination to commit", || {
+        (advertised_state(session).0 == Lifecycle::Terminating).then_some(())
+    });
 }
 
 /// The documented notification assembly limits, unless the test gave its
@@ -675,8 +732,8 @@ fn timed(mode: &str) -> (Session, StillClock) {
 fn timed_with(mode: &str, configure: impl FnOnce(&mut Command, &Path)) -> (Session, StillClock) {
     let mut clock = None;
     let session = Session::configured(mode, |command, home| {
-        let stopped = StillClock::stopped(home.join("timers"));
-        command.env("CLIMON2_DAEMON_TIMERS_CLOCK", stopped.file());
+        let stopped = StillClock::stopped(home.join(TIMERS));
+        command.env(TIMERS_CLOCK, stopped.file());
         clock = Some(stopped);
         configure(command, home);
     });
@@ -687,9 +744,18 @@ fn timed_with(mode: &str, configure: impl FnOnce(&mut Command, &Path)) -> (Sessi
 /// it checked the deadline of `what` at that reading and kept it
 /// (`hook_clock::kept`).
 fn kept_at(session: &Session, clock: &StillClock, what: &str, millis: u64) {
+    kept_in(session.directory.path(), clock, what, millis);
+}
+
+/// [`kept_at`] for the daemon whose home is `home`.
+fn kept_in(home: &Path, clock: &StillClock, what: &str, millis: u64) {
     clock.set(millis);
     let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
-    give_up::wait_for(&line, || daemon_log(session).contains(&line).then_some(()));
+    let log = home.join(format!("logs/{ID}/daemon.log"));
+    give_up::wait_for(&line, || {
+        let logged = fs::read_to_string(&log).unwrap_or_default();
+        logged.contains(&line).then_some(())
+    });
 }
 
 /// What `session`'s daemon has logged so far: nothing before it logs.
@@ -1121,18 +1187,24 @@ fn startup_confirmation_decides_the_reported_launch_failure() {
 /// #15/#29: the startup deadline bounds a launch that never confirms, whether nothing
 /// connects (the helper finds no socket) or the first connection stays silent. Behind a
 /// silent connection the helper still starts the command, which ignores SIGHUP and never
-/// reads: only the failed daemon's kill ends it.
+/// reads: only the failed daemon's kill ends it. The deadline is the product's four
+/// seconds on the daemon's start-up clock, which stands still: 1 ms short of them the
+/// daemon has checked it and still waits, and at them the launch fails.
 #[test]
 fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
     for silent in [false, true] {
         // Holding the allocation lock keeps the daemon from spawning its helper until the
         // socket is gone, or this silent connection is first in its backlog.
         let allocation = climon2_platform::pty::allocation().unwrap();
-        // The daemon's own deadline, which other tests lengthen.
-        let unhooked = |command: &mut Command, _: &Path| {
-            command.env_remove(give_up::daemon_startup().0);
+        let mut clock = None;
+        let stopped = |command: &mut Command, home: &Path| {
+            let stopped = StillClock::stopped(home.join("startup-clock"));
+            command.env(daemon::STARTUP_CLOCK, stopped.file());
+            clock = Some(stopped);
         };
-        let (prepared, mut command) = Prepared::new("ignore-hup", unhooked, false);
+        let (prepared, mut command) = Prepared::new("ignore-hup", stopped, false);
+        let clock = clock.unwrap();
+        let home = prepared.home.clone();
         let startup_socket = prepared.startup_socket.clone();
         let (finished, until_finished) = mpsc::channel::<()>();
         let interloper = thread::spawn(move || {
@@ -1144,6 +1216,11 @@ fn an_unconfirmed_launch_fails_at_the_startup_deadline() {
                 }
             });
             drop(allocation);
+            // Every reading is 0 until the clock is moved: once the deadline has been
+            // kept there, it was set at 0.
+            kept_in(&home, &clock, "command start-up", 0);
+            kept_in(&home, &clock, "command start-up", 3_999);
+            clock.set(4_000);
             // Until the daemon has ended, or the test has failed.
             let _ = until_finished.recv();
             drop(held);
@@ -1241,23 +1318,36 @@ fn unsupervised_controlled_panic_ends_the_daemon_without_readiness() {
 /// #25/#19: faults are named, hook-only, bounded by the production readiness deadline.
 /// A never-ready daemon ends when the launcher's own readiness deadline passes,
 /// as its timed-out wait shows; a panic ends it before that, as a closed pipe.
-/// The deadline's real five seconds are the CLI's to prove (#19).
+/// The never-ready daemon's starter reads its five seconds on the start-up clock,
+/// standing still, which the test moves to them once the daemon has started
+/// logging: after the starter set its deadline. That they are exact, 1 ms short
+/// and at them, is proven on the same pace in `climon2-platform`'s
+/// `daemon.hook.rs`, and the CLI's own five seconds in its `exec` tests (#19).
 #[cfg(feature = "test-hooks")]
 #[test]
 fn controlled_panic_is_captured_and_never_ready_ends_at_the_readiness_deadline() {
     for fault in ["panic", "never-ready"] {
+        let mut mover = None;
         let (session, readiness) = Session::attempt(
             "exit",
-            |command, _| {
+            |command, home| {
                 command.env("CLIMON2_DAEMON_FAULT", fault);
                 if fault == "never-ready" {
-                    // The product's own deadline, which other tests lengthen.
-                    command.env_remove(give_up::daemon_startup().0);
+                    let clock = StillClock::stopped(home.join("startup-clock"));
+                    command.env(daemon::STARTUP_CLOCK, clock.file());
+                    let log = home.join(format!("logs/{ID}/daemon.log"));
+                    mover = Some(thread::spawn(move || {
+                        give_up::wait_for("the daemon's log", || log.exists().then_some(()));
+                        clock.set(5_000);
+                    }));
                 }
             },
             false,
             false,
         );
+        if let Some(mover) = mover {
+            mover.join().unwrap();
+        }
         let timed_out = readiness.unwrap_err().kind() == io::ErrorKind::TimedOut;
         assert_eq!(timed_out, fault == "never-ready", "{fault}");
         if fault == "panic" {
@@ -1310,8 +1400,9 @@ fn job_fixture(job: &str) -> ! {
     lives_on();
 }
 
-/// A fixture with this variable checks its size only once the test lets it
-/// ([`Session::size_checked`]), as late as a loaded host may start it (#1842).
+/// A fixture with this variable checks its size only once its session lets
+/// it ([`Session::size_checked`]), as late as a loaded host may start it
+/// (#1842): a test that resized before the session's own wait would hang.
 const HELD: &str = "DAEMON_FIXTURE_HELD";
 
 static WINCHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

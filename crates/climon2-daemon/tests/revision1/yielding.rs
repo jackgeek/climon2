@@ -322,6 +322,7 @@ fn committed_termination_refuses_a_yield_and_a_retake() {
     rejected(retakes(&mut passive, 1), "session_terminating");
     rejected(yields(&mut passive), "session_terminating");
     let killed = signalled(9);
+    session.pass_grace();
     shown.ended(&killed);
     assert_eq!(passive.next_after_display(), super::command_final(&killed));
     passive.closed();
@@ -336,7 +337,7 @@ fn committed_termination_refuses_a_yield_and_a_retake() {
 /// earlier period is declined as ever. No identifier wraps or is reused.
 #[test]
 fn a_retake_is_refused_once_the_last_control_period_is_issued() {
-    let (session, clock) = issued(LAST - 1, LAST - 1);
+    let session = issued(LAST - 1, LAST - 1);
     let mut shown = yielding(&session);
     shown.acquire(geometry(91, 37));
     assert_eq!(shown.authority(), ids(LAST, LAST));
@@ -350,7 +351,7 @@ fn a_retake_is_refused_once_the_last_control_period_is_issued() {
     );
     shown.send(|request_id| Acquire { request_id }.to_frame());
     rejected(shown.response(), "resource_limit");
-    super::end_by_kill_at(session, &clock, 0);
+    super::end_by_kill(session);
 }
 
 /// COM-01 (Contract, `yield-v1` selection): the hello advertises
