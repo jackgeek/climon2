@@ -75,17 +75,25 @@ fn configured(package: &Package, tui: Value) {
 /// exists, and otherwise waits for `$HOME/finish`, however long that
 /// takes; returns its session ID.
 fn kept(package: &Package, name: &str, before: &str, then: &str) -> String {
+    kept_with(package, name, (before, then), &[])
+}
+
+/// Like [`kept`], started with `options` of `c2 exec`.
+fn kept_with(
+    package: &Package,
+    name: &str,
+    (before, then): (&str, &str),
+    options: &[&str],
+) -> String {
     let script = format!(
         "printf '\\033]2;{name}\\007'; {before}\n\
          until [ -e \"$HOME/{name}.1\" ] || [ -e \"$HOME/finish\" ]; \
          do sleep 0.05; done; {then}\n\
          until [ -e \"$HOME/finish\" ]; do sleep 0.05; done"
     );
-    let output = support::scripted(
-        package,
-        "c2",
-        &["exec", "--detached", "/bin/bash", "-c", &script],
-    );
+    let command = ["--detached", "/bin/bash", "-c", &script];
+    let args = [&["exec"], options, &command].concat();
+    let output = support::scripted(package, "c2", &args);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
@@ -301,6 +309,71 @@ fn sta_09_each_label_is_drawn_in_its_states_colour_and_style() {
         asked(terminal).is_some()
     });
     terminal.send(ESCAPE).unwrap();
+    leave(&package, &mut terminal);
+}
+
+/// STA-09 (Monitor; the small drawer, #1476): each row's label, at the right
+/// of its first line, has its state's colour and style in its own cells and
+/// a cell of padding each side, and only there: `Needs attention` alone is
+/// solid, whatever colour its session has, and a setting changes one.
+#[test]
+fn sta_09_the_small_drawer_draws_only_each_label_in_its_states_style() {
+    const COLUMNS: usize = 40;
+    let package = Package::new();
+    let blue = json!({"color": "blue", "bold": true});
+    configured(&package, json!({"theme": {"status": {"succeeded": blue}}}));
+    let home = package.isolation.climon2_home();
+    fs::write(
+        home.join("monitor-preferences.toml"),
+        "version = 1\nfirst_run_hint_shown = true\nchrome = false\n\
+         sessions_drawer = \"small\"\nsmall_width = 40\n",
+    )
+    .unwrap();
+    let states = |state: &str| format!("printf '\\033]7501;state={state}\\033\\\\'");
+    kept(&package, "alive", &states("working"), ":");
+    let mut terminal = monitor(&package, "");
+    selected(&terminal, &["alive"]);
+    let magenta = ["--name", "asks", "--color", "magenta"];
+    kept_with(&package, "titled", (&states("blocked"), ":"), &magenta);
+    kept(&package, "done", ":", "exit 0");
+    kept(&package, "failed", ":", "exit 2");
+    let lost = kept(&package, "lost", ":", ":");
+    let small =
+        |terminal: &Terminal| climon2_test_term::look::small_rows(&terminal.screen(), COLUMNS);
+    until(&terminal, "every row", |terminal| {
+        small(terminal).len() == 5
+    });
+    step(&package, "done");
+    step(&package, "failed");
+    lose(&package, &lost);
+    let wanted = [
+        ("asks", "Needs attention"),
+        ("done", "Succeeded"),
+        ("failed", "Failed (exit 2)"),
+        ("lost", "Disconnected"),
+    ];
+    until(&terminal, "each label in its style", |terminal| {
+        let rows = small(terminal);
+        let ok = |row: &climon2_test_term::look::SmallRow| {
+            let known = wanted.iter().find(|(label, _)| *label == row.label);
+            let shown =
+                known.map_or_else(|| live(&row.status), |(_, status)| row.status == *status);
+            // The drawer's edge, a blank cell and the padding follow it, and
+            // the selected row's frame moves it in by one cell more.
+            let end = COLUMNS - 3 - usize::from(row.selected);
+            let start = end - row.status.chars().count();
+            let style = match row.status.as_str() {
+                "Succeeded" => (Color::Ansi(AnsiColor::Blue), true, false),
+                status => drawn(status),
+            };
+            let solid = terminal.cells(row.at)[..start - 1]
+                .iter()
+                .any(|cell| cell.rendition.inverse);
+            shown && !solid && labelled(terminal, (row.at, start), &row.status, (style, true))
+        };
+        rows.len() == 5 && rows.iter().all(ok)
+    });
+    assert!(nothing_dim(&terminal), "{}", terminal.screen());
     leave(&package, &mut terminal);
 }
 

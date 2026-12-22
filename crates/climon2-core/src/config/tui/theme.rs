@@ -262,7 +262,7 @@ styles!(
     /// selected session, titles and separators.
     DrawerStyles {
         highlight: Style::inverted(Color::Default),
-        selected: Style { bold: true, ..Style::plain(MAGENTA) },
+        selected: Style { bold: true, ..Style::plain(BRIGHT_BLACK) },
         title: Style { bold: true, ..Style::plain(Color::Default) },
         separator: Style::plain(BRIGHT_BLACK),
     }

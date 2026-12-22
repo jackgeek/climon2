@@ -379,8 +379,8 @@ Linux and macOS print; Windows prints one of its own.
 [tui.theme.drawer]
 # How the highlighted row of a drawer is drawn.
 # highlight = { color = "default", inverted = true }
-# How the selected session is drawn in the sessions drawer.
-# selected = { color = "magenta", bold = true }
+# The selected session: the frame's colour without a session colour, and the title's style.
+# selected = { color = "bright-black", bold = true }
 # How a drawer's titles are drawn.
 # title = { color = "default", bold = true }
 # How a drawer's separators are drawn.

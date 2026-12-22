@@ -1,9 +1,13 @@
 //! How the small sessions drawer is drawn (sessions-drawer.md, "What a row
-//! shows"): each row a status line, its title and a separator; the
-//! highlighted row reversed but for its status label; a `▌` marking the
-//! selected session; a rule along its top, and the tint or an edge where
-//! no session frame sets it apart. Pure.
-use super::{Edge, Place, SessionsDrawer, lines};
+//! shows"): each row its name and status, a blank line, and its title and
+//! machine, then a rule; the highlighted row reversed but for its status
+//! label; the selected row framed in half blocks like a tab; a rule along
+//! the top, and the tint or an edge where no session frame sets the drawer
+//! apart. Where each row goes is [`super::rows`]'s. Pure.
+use super::{
+    Edge, Place, SessionsDrawer,
+    rows::{Slot, ends},
+};
 use crate::{
     dialog,
     paint::HostCursor,
@@ -20,10 +24,8 @@ use unicode_width::UnicodeWidthStr;
 
 /// Bright black, palette index 8 (SGR 90).
 const BRIGHT_BLACK: Color = Color::DarkGray;
-/// The selected session's marker.
-const MARKER: &str = "▌";
-/// The marker's colour while sessions have no colour of their own.
-const MARKER_COLOUR: Color = Color::Magenta;
+/// The least cells a row's machine is cut to before its title is cut too.
+const LEAST_MACHINE: usize = 4;
 
 /// What the drawer draws with: the rows, the theme, the chrome-off tint
 /// and the selected session.
@@ -44,6 +46,12 @@ impl Look<'_> {
         let selected = self.selected?;
         let row = self.rows.iter().find(|row| row.id == *selected)?;
         row.annotations.color.map(crate::annotations::draw_colour)
+    }
+
+    /// The line of the selected session's marks: its colour, or that of
+    /// `tui.theme.drawer.selected` without one.
+    pub(super) fn frame(&self) -> Style {
+        self.theme.frame(self.colour())
     }
 
     /// How the large drawer is drawn as a dialog, `lined` or not.
@@ -83,60 +91,103 @@ impl SessionsDrawer {
         }
         Clear.render(area, buffer);
         frame(look, place, buffer);
-        let list = place.list();
         let first = self.first(look.rows, place);
-        let mut y = list.y;
-        for row in look.rows.iter().skip(first) {
-            if y >= list.bottom() {
-                break;
-            }
-            let lines = Rect {
-                y,
-                height: lines(row).min(list.bottom() - y),
-                ..list
-            };
-            self.row(look, row, lines, buffer);
-            y += lines.height;
+        for (row, slot) in look.rows.iter().skip(first).zip(place.slots()) {
+            self.row(look, row, slot, buffer);
         }
     }
 
-    /// One row in `lines`: status, any name in the session's colour, title
-    /// and separator, reversed while highlighted but for the status label,
-    /// marked while selected.
-    fn row(&self, look: &Look<'_>, row: &View, lines: Rect, buffer: &mut Buffer) {
-        let highlighted = self.highlight.as_ref() == Some(&row.id);
-        let selected = look.selected == Some(&row.id);
-        if highlighted {
-            buffer.set_style(lines, Style::new().reversed());
+    /// One row in `slot`: its first line, a blank line, its third line and
+    /// its rule. The highlight reverses its lines inside the margins, but
+    /// for the status label; the selected row is framed like a tab, over
+    /// the rules above and below it.
+    fn row(&self, look: &Look<'_>, row: &View, slot: Slot, buffer: &mut Buffer) {
+        if self.highlight.as_ref() == Some(&row.id) {
+            buffer.set_style(slot.inside(), Style::new().reversed());
         }
-        let text = Rect {
-            x: lines.x + 1,
-            width: lines.width.saturating_sub(1),
-            height: 1,
-            ..lines
-        };
-        status(look.theme, row, text, buffer);
-        let title =
-            Style::new().add_modifier([Modifier::empty(), Modifier::BOLD][usize::from(selected)]);
-        let cells = usize::from(text.width);
-        let name = row.annotations.name.as_ref().map(|name| {
-            let style = coloured(look.theme, &row.annotations);
-            (truncate(name.as_str(), cells).into_owned(), style)
-        });
-        let separator = look.theme.separator();
-        let below = [
-            name,
-            Some((truncate(&row.label, cells).into_owned(), title)),
-            Some(("─".repeat(cells), separator)),
-        ];
-        let rows = (text.y + 1..lines.bottom()).zip(below.into_iter().flatten());
-        for (y, (shown, style)) in rows {
-            buffer.set_stringn(text.x, y, shown, cells, style);
+        let selected = look.selected == Some(&row.id);
+        if let Some(line) = slot.text(0, selected) {
+            first(look.theme, row, line, buffer);
+        }
+        if let Some(line) = slot.text(2, selected) {
+            third(look.theme, row, (line, selected), buffer);
+        }
+        if let Some(rule) = slot.rule() {
+            ruled(look.theme, rule, buffer);
         }
         if selected {
-            marker(look, lines, buffer);
+            tab(look.frame(), slot, buffer);
         }
     }
+}
+
+/// A row's first line: its name bold in the session's colour, or an unnamed
+/// session's title bold, and its status label at the right, which takes its
+/// state's style alone. The label is cut only where it does not fit alone.
+fn first(theme: Theme, row: &View, line: Rect, buffer: &mut Buffer) {
+    let status = truncate(&row.status, usize::from(line.width).saturating_sub(2));
+    let label = theme::padded(&status);
+    let (left, right) = ends(line, label.width());
+    let name = row.annotations.name.as_ref();
+    let shown = name.map_or(row.label.as_str(), |name| name.as_str());
+    let style = name.map_or(Style::new(), |_| coloured(theme, &row.annotations));
+    put(buffer, left, shown, style.add_modifier(Modifier::BOLD));
+    put(buffer, right, &label, Style::new());
+    theme::restyle(buffer, right, theme.status(row.state));
+}
+
+/// A row's third line: a named session's title at the left, in the style of
+/// `tui.theme.drawer.selected` while `selected`, and a remote session's
+/// machine at the right in bright black. The machine is cut first, to no
+/// less than [`LEAST_MACHINE`] cells, then the title.
+fn third(theme: Theme, row: &View, (line, selected): (Rect, bool), buffer: &mut Buffer) {
+    let named = row.annotations.name.is_some();
+    let title = ["", row.label.as_str()][usize::from(named)];
+    let machine = row.machine.as_deref().filter(|name| *name != LOCAL);
+    let machine = machine.unwrap_or_default();
+    let room = usize::from(line.width).saturating_sub(title.width() + usize::from(named));
+    let machine = truncate(machine, room.max(LEAST_MACHINE));
+    let (left, right) = ends(line, machine.width());
+    let style = [Style::new(), theme.selected_title()][usize::from(selected)];
+    put(buffer, left, title, style);
+    let style = Style::new().fg(theme.colour(BRIGHT_BLACK));
+    put(buffer, right, &machine, style);
+}
+
+/// `text` on the one-row `area`, cut with `…` where it does not fit.
+fn put(buffer: &mut Buffer, area: Rect, text: &str, style: Style) {
+    let cells = usize::from(area.width);
+    if cells > 0 {
+        buffer.set_stringn(area.x, area.y, truncate(text, cells), cells, style);
+    }
+}
+
+/// The selected row's frame round `slot`, in `line`: `▄` over the rule above
+/// it, `▀` over its own, `█` at each side, and `▶ ◀` just inside on its
+/// middle line. Beside the session frame it joins that like a tab.
+fn tab(line: Style, slot: Slot, buffer: &mut Buffer) {
+    let Rect { x, y, width, .. } = slot.lines;
+    let across = usize::from(width);
+    let last = slot.lines.right() - 1;
+    buffer.set_stringn(x, y - 1, "▄".repeat(across), across, line);
+    for side in slot.lines.rows() {
+        buffer.set_string(x, side.y, "█", line);
+        buffer.set_string(last, side.y, "█", line);
+    }
+    if let Some(middle) = slot.text(1, false).filter(|middle| middle.width > 1) {
+        buffer.set_string(middle.x, middle.y, "▶", line);
+        buffer.set_string(middle.right() - 1, middle.y, "◀", line);
+    }
+    if let Some(rule) = slot.rule() {
+        buffer.set_stringn(x, rule.y, "▀".repeat(across), across, line);
+    }
+}
+
+/// A `─` rule across the one-row `area`, `drawer.separator`.
+fn ruled(theme: Theme, area: Rect, buffer: &mut Buffer) {
+    let width = usize::from(area.width);
+    let rule = "─".repeat(width);
+    buffer.set_stringn(area.x, area.y, rule, width, theme.separator());
 }
 
 /// The style of a session's name: text in its colour, or the default
@@ -147,45 +198,6 @@ pub(super) fn coloured(
 ) -> Style {
     let colour = annotations.color.map(crate::annotations::draw_colour);
     colour.map_or(Style::new(), |colour| theme.text(colour))
-}
-
-/// The selected session's `▌` on each of its lines, in the drawer's first
-/// inner column, never reversed: in the session's colour, magenta without
-/// one (#861).
-pub(super) fn marker(look: &Look<'_>, lines: Rect, buffer: &mut Buffer) {
-    let colour = look.colour().unwrap_or(MARKER_COLOUR);
-    let style = Style::new().fg(look.theme.colour(colour));
-    for y in lines.y..lines.bottom() {
-        let column = Rect::new(lines.x, y, 1, 1);
-        theme::restyle(buffer, column, style);
-        buffer.set_string(lines.x, y, MARKER, style);
-    }
-}
-
-/// The status line in `area`: the label on the left in its state's style
-/// alone, padded one space each side, and for a remote session its machine
-/// on the right with one space after it, at least one space between. The
-/// machine is cut first, then the label, each with `…`.
-fn status(theme: Theme, row: &View, area: Rect, buffer: &mut Buffer) {
-    let style = theme.status(row.state);
-    let cells = usize::from(area.width);
-    let label = row.status.width() + 2;
-    let machine = row
-        .machine
-        .as_deref()
-        .filter(|machine| *machine != LOCAL)
-        .map(|machine| (machine, cells.saturating_sub(label + 2)))
-        .filter(|(_, room)| *room != 0);
-    if let Some((machine, room)) = machine {
-        let shown = truncate(machine, room);
-        let x = area.right() - 1 - shown.width() as u16;
-        buffer.set_stringn(x, area.y, shown, room, Style::new());
-    }
-    let text = truncate(&row.status, cells.saturating_sub(2));
-    let padded = theme::padded(&text);
-    let width = padded.width().min(cells) as u16;
-    buffer.set_stringn(area.x, area.y, padded, cells, Style::new());
-    theme::restyle(buffer, Rect { width, ..area }, style);
 }
 
 /// The drawer's frame alone in `place`, with nothing in it: the drawer
@@ -211,9 +223,7 @@ pub(super) fn frame(look: &Look<'_>, place: Place, buffer: &mut Buffer) {
             if !framed {
                 set_apart(look, area, line, buffer);
             }
-            let width = usize::from(area.width);
-            let rule = look.theme.separator();
-            buffer.set_stringn(area.x, area.y, "─".repeat(width), width, rule);
+            ruled(look.theme, Rect { height: 1, ..area }, buffer);
         }
     }
 }

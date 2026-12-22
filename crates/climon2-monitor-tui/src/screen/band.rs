@@ -135,10 +135,10 @@ fn blank(buffer: &mut Buffer, area: Rect) {
     }
 }
 
-/// The session frame's line: the selected session's colour, bright black
-/// without one (chrome.md, "The session frame").
+/// The session frame's line: the selected session's colour, or that of
+/// `tui.theme.drawer.selected` without one (chrome.md, "The session frame").
 pub(super) fn line(status: &Status<'_>, theme: Theme) -> Style {
-    Style::new().fg(theme.colour(status.colour.unwrap_or(Color::DarkGray)))
+    theme.frame(status.colour)
 }
 
 #[cfg(test)]

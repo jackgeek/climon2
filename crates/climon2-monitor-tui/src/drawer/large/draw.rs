@@ -10,7 +10,7 @@
 //! Pure.
 use super::{Large, Parts};
 use crate::{
-    drawer::{Edge, Look, Place, coloured, frame, marker},
+    drawer::{Edge, Look, Place, coloured, frame},
     paint::HostCursor,
     screen, theme,
 };
@@ -164,6 +164,14 @@ impl Large {
             style: 0,
         })
     }
+}
+
+/// The selected session's `▌` in the drawer's first inner column, never
+/// reversed, in the line of its frame.
+fn marker(look: &Look<'_>, line: Rect, buffer: &mut Buffer) {
+    let style = look.frame();
+    theme::restyle(buffer, Rect { width: 1, ..line }, style);
+    buffer.set_string(line.x, line.y, "▌", style);
 }
 
 /// The rule under the search, joined to the dialog's line while it has one

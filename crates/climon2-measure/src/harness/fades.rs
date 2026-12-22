@@ -229,11 +229,17 @@ mod tests {
         assert_eq!(hosts, [(30, true), (120, true), (30, false)]);
     }
 
+    /// The band over the small drawer `width` wide, and the row under it.
+    fn small(width: usize) -> String {
+        let (gap, rule) = (width - 7, "─".repeat(width));
+        format!(" c2{:gap$}⌕ ≪  s001\n{rule}▄▄▄▄\n", "")
+    }
+
     /// The large drawer is the end of `/`; the small drawer at rest with
     /// no large one, the end of Escape.
     #[test]
     fn each_change_ends_where_its_key_heads() {
-        let sessions = format!(" c2     ⌕ ≪  s001\n{}▄▄▄▄\n", "─".repeat(23));
+        let sessions = small(23);
         assert!(ended(Toward::Small(23), &sessions));
         assert!(!ended(Toward::Small(30), &sessions));
         assert!(!ended(Toward::Large, &sessions));
@@ -246,9 +252,8 @@ mod tests {
     #[test]
     fn the_small_drawer_rests_at_its_default_width() {
         assert_eq!(resting(500), 100);
-        let at = |width| format!(" c2     ⌕ ≪  s001\n{}▄▄▄▄\n", "─".repeat(width));
-        assert!(ended(Toward::Small(resting(500)), &at(100)));
-        assert!(!ended(Toward::Small(resting(500)), &at(22)), "sliding");
+        assert!(ended(Toward::Small(resting(500)), &small(100)));
+        assert!(!ended(Toward::Small(resting(500)), &small(22)), "sliding");
     }
 
     /// Only a direct colour is a fade: the default, ANSI and palette

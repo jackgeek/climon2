@@ -34,6 +34,9 @@ pub(crate) struct Settings {
     /// can be drawn.
     direct: bool,
     status: StatusStyles,
+    /// `drawer.selected`: the frame of a session without a colour, and the
+    /// selected row's title.
+    selected: Styled,
 }
 
 impl Settings {
@@ -46,6 +49,7 @@ impl Settings {
             colour: no_color.is_none_or(OsStr::is_empty),
             direct: false,
             status: StatusStyles::default(),
+            selected: TuiSettings::default().theme.drawer.styles.selected,
         }
     }
 
@@ -60,6 +64,7 @@ impl Settings {
             colour: tui.color.colours(no_color),
             direct: direct(colorterm),
             status: tui.theme.status,
+            selected: tui.theme.drawer.styles.selected,
         }
     }
 }
@@ -81,6 +86,10 @@ pub(crate) struct Theme {
     muted: bool,
     /// Each state's label style as drawn, in the order of their IDs.
     labels: [Style; 20],
+    /// The line of a session without a colour, and the selected row's title
+    /// (`drawer.selected`).
+    line: Color,
+    title: Style,
 }
 
 impl Theme {
@@ -100,12 +109,19 @@ impl Theme {
             colour: settings.colour,
             muted: palette.bright_black_unreadable(),
             labels: [Style::new(); 20],
+            line: Color::Reset,
+            title: Style::new(),
         };
+        theme.line = theme.colour(converted(settings.selected.color));
         // A fill needs colour and a host that takes 24-bit colour.
         let fills = Some(palette).filter(|_| settings.colour && settings.direct);
         let set = ordered(settings.status);
         let defaults = ordered(StatusStyles::default());
         theme.labels = std::array::from_fn(|at| theme.drawn((set[at], defaults[at]), fills));
+        theme.title = Style {
+            fg: None,
+            ..theme.drawn((settings.selected, settings.selected), fills)
+        };
         theme
     }
 
@@ -159,6 +175,19 @@ impl Theme {
     /// gives them.
     pub(crate) fn status(self, state: SessionState) -> Style {
         self.labels[state as usize]
+    }
+
+    /// The line of the session frame and of the selected row's: the
+    /// session's `colour`, or that of `drawer.selected` without one. Black
+    /// stays black, as no text is drawn in it.
+    pub(crate) fn frame(self, colour: Option<Color>) -> Style {
+        Style::new().fg(colour.map_or(self.line, |colour| self.colour(colour)))
+    }
+
+    /// The selected row's title: `drawer.selected` but for its colour, which
+    /// is the frame's alone.
+    pub(crate) fn selected_title(self) -> Style {
+        self.title
     }
 
     /// A separator line, `drawer.separator`: bright black, or the default

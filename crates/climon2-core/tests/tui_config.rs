@@ -168,7 +168,7 @@ fn set02_every_default_is_the_documented_one() {
         ],
         [
             style(Color::Default, false, true, false),
-            style(magenta, true, false, false),
+            style(grey, true, false, false),
             style(Color::Default, true, false, false),
             plain(grey),
         ]

@@ -485,9 +485,12 @@ mod tests {
         SessionsDrawer::new(open, Width::Cells(12)).with_large(Width::Cells(40), 64)
     }
 
-    /// One session titled `a`, shown in the drawer.
+    /// One session named `web` and titled `a`, shown in the drawer: its
+    /// title is on host row 4 of the small one.
     fn rows() -> Vec<View> {
-        crate::drawer::tests::letters(1)
+        let mut rows = crate::drawer::tests::letters(1);
+        rows[0].annotations.name = climon2_monitor::annotations::Name::new("web".to_owned());
+        rows
     }
 
     /// What a frame at `at` ms after `start` shows: the session's columns,
@@ -549,13 +552,13 @@ mod tests {
         let (mut screen, mut drawer) = (screen(), drawer(true));
         screen.sessions(drawer.committed());
         let rest = shot(&mut screen, &drawer, (start, 0), &colours);
-        assert_eq!((rest.cols, rest.fg((1, 3))), (44, Color::Reset));
-        assert_eq!(rest.row(3).chars().nth(1), Some('a'));
+        assert_eq!((rest.cols, rest.fg((1, 4))), (44, Color::Reset));
+        assert_eq!(rest.row(4).chars().nth(1), Some('a'));
         drawer.enlarge(&rows(), None);
         shot(&mut screen, &drawer, (start, 0), &colours);
         let out = shot(&mut screen, &drawer, (start, 50), &colours);
-        assert_eq!(out.row(3).chars().nth(1), Some('a'));
-        assert_eq!(out.fg((1, 3)), Color::Rgb(100, 100, 100));
+        assert_eq!(out.row(4).chars().nth(1), Some('a'));
+        assert_eq!(out.fg((1, 4)), Color::Rgb(100, 100, 100));
         assert_eq!(out.edge(), Some(11));
         let moving = shot(&mut screen, &drawer, (start, 100 + 50), &colours);
         assert_eq!(moving.edge(), Some(23), "{}", moving.row(3));
@@ -572,7 +575,7 @@ mod tests {
             assert_eq!((frame.cols, frame.resized), (44, false));
         }
         let faded_in = |shot: &Shot| {
-            let row = |y| (0..40).map(move |x| (x, y));
+            let row = |y| (12..40).map(move |x| (x, y));
             (4..9)
                 .flat_map(row)
                 .find(|cell| shot.frame.buffer[*cell].symbol() == "a")
@@ -580,7 +583,7 @@ mod tests {
         let a = faded_in(&done).expect("the large drawer lists `a`");
         assert_eq!(done.fg(a), Color::Reset);
         // The small drawer shows beside the large one, its text back too.
-        let small = |shot: &Shot| (shot.row(3).chars().nth(1), shot.fg((1, 3)));
+        let small = |shot: &Shot| (shot.row(4).chars().nth(1), shot.fg((1, 4)));
         assert_eq!(small(&done), (Some('a'), Color::Reset));
         let half = Color::Rgb(100, 100, 100);
         assert_eq!(small(&fading_in), (Some('a'), half));
@@ -612,7 +615,7 @@ mod tests {
         assert!(inside(&moving, 6).contains('a'), "{}", moving.row(4));
         let done = shot(&mut screen, &drawer, (start, 150), &colours);
         assert_eq!(done.edge(), Some(11));
-        assert_eq!(done.row(3).chars().nth(1), Some('a'));
+        assert_eq!(done.row(4).chars().nth(1), Some('a'));
         assert!(
             [&moving, &done]
                 .iter()
@@ -709,8 +712,8 @@ mod tests {
         drawer.close_large();
         let back = shot(&mut screen, &drawer, (start, 150), &colours);
         assert_eq!(back.edge(), Some(11));
-        assert_eq!(back.row(3).chars().nth(1), Some('a'));
-        assert_eq!(back.fg((1, 3)), Color::Reset);
+        assert_eq!(back.row(4).chars().nth(1), Some('a'));
+        assert_eq!(back.fg((1, 4)), Color::Reset);
     }
 
     /// CHR-12 (pure supplement, #911): a host resize ends a change at

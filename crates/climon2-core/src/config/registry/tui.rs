@@ -313,9 +313,9 @@ pub(super) const THEME: [Setting; 35] = [
     ),
     style(
         "tui.theme.drawer.selected",
-        "magenta",
+        "bright-black",
         BOLD,
-        "How the selected session is drawn in the sessions drawer.",
+        "The selected session: the frame's colour without a session colour, and the title's style.",
     ),
     style(
         "tui.theme.drawer.title",

@@ -34,15 +34,57 @@ pub fn names(screen: &str, label: &str) -> bool {
     labelled(header) || remote
 }
 
-/// How many columns the small sessions drawer shows with chrome on: its
-/// rule under the band's ` c2` heading, up to the session frame's `▄`.
+/// How many columns the small sessions drawer shows with chrome on: the
+/// band's heading, ` c2 … ⌕ ≪ `, over the rule under it, or over the top of
+/// the selected row's frame, up to the session frame's `▄`. None for a
+/// drawer too narrow for the heading's marks.
 pub fn small_drawer(screen: &str) -> Option<usize> {
     let mut rows = screen.lines();
-    rows.next().filter(|band| band.starts_with(" c2"))?;
-    let below = rows.next()?;
-    let frame = below.trim_start_matches('─');
-    let columns = below.chars().count() - frame.chars().count();
-    (columns > 0 && frame.starts_with('▄')).then_some(columns)
+    let band = rows.next().filter(|band| band.starts_with(" c2"))?;
+    let (heading, _) = band.split_once("⌕ ≪")?;
+    let columns = heading.chars().count() + "⌕ ≪ ".chars().count();
+    let below: Vec<char> = rows.next()?.chars().collect();
+    let over = below.get(..columns)?;
+    let line = over[0];
+    let edge = ['─', '▄'].contains(&line) && over.iter().all(|cell| *cell == line);
+    (edge && below.get(columns) == Some(&'▄')).then_some(columns)
+}
+
+/// A row of the small sessions drawer, as [`small_rows`] reads it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SmallRow {
+    /// Whether it is the selected session's, framed in half blocks.
+    pub selected: bool,
+    /// The first line's text: a session's name, or its title if unnamed.
+    pub label: String,
+    /// The status at the right of the first line.
+    pub status: String,
+    /// The third line: a named session's title and a remote one's machine.
+    pub third: String,
+    /// The host row of its first line.
+    pub at: usize,
+}
+
+/// The rows the small sessions drawer shows whole in the first `columns`
+/// host columns, from under its top rule on the second host row, with
+/// chrome on or off.
+pub fn small_rows(screen: &str, columns: usize) -> Vec<SmallRow> {
+    let left = |line: &str| -> String { line.chars().take(columns).collect() };
+    let lines: Vec<String> = screen.lines().skip(2).map(left).collect();
+    let slots = lines.chunks(4).enumerate();
+    let read = slots.map_while(|(slot, lines)| {
+        let text = |line: usize| Some(lines.get(line)?.trim_matches(['│', '█', ' ']).to_owned());
+        let first = text(0)?;
+        let (label, status) = first.rsplit_once("  ")?;
+        Some(SmallRow {
+            selected: lines[0].starts_with('█'),
+            label: label.trim_end().to_owned(),
+            status: status.to_owned(),
+            third: text(2)?,
+            at: 2 + 4 * slot,
+        })
+    });
+    read.collect()
 }
 
 /// Whether a toast has begun to show: its border is drawn clockwise from
@@ -92,12 +134,52 @@ mod tests {
     fn the_small_drawer_is_as_wide_as_its_rule() {
         let shown = " c2     ⌕ ≪  api\n────────────▄▄▄▄\n";
         assert_eq!(small_drawer(shown), Some(12));
-        assert_eq!(small_drawer(" c2\n─▄▄▄\n"), Some(1), "just begun");
+        let selected = " c2     ⌕ ≪  api\n▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\n█ api  Running  █\n";
+        assert_eq!(small_drawer(selected), Some(12), "its first row selected");
+        assert_eq!(small_drawer(" c2\n───▄▄▄\n"), None, "no marks");
+        let covered = " c2     ⌕ ≪  api\n──╭─────╮───▄▄▄▄\n";
+        assert_eq!(small_drawer(covered), None);
+        assert_eq!(small_drawer(" c2     ⌕ ≪ api\n────────────top\n"), None);
+        assert_eq!(small_drawer(" c2     ⌕ ≪ api\n            ▄▄▄\n"), None);
+        assert_eq!(small_drawer(" c2     ⌕ ≪ api\n────\n"), None);
         assert_eq!(small_drawer(" api    Running\n▄▄▄▄\n"), None);
         assert_eq!(small_drawer(" c2 notes    Running\n▄▄▄▄\n"), None);
         assert_eq!(small_drawer("x\n────▄▄\n"), None, "no heading");
         assert_eq!(small_drawer(" c2 ⌕ ≪ api\n────top\n"), None, "chrome off");
         assert_eq!(small_drawer(" c2"), None);
+    }
+
+    /// A small row is its label, status and third line, without the selected
+    /// row's frame or the drawer's edge; what is cut off, blank or beside
+    /// the drawer is no row.
+    #[test]
+    fn a_small_row_is_read_without_its_frame() {
+        let screen = " c2          ⌕ ≪  api\n\
+                      ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄─\n\
+                      █ api   Link lost  █│ $\n\
+                      █▶                ◀█│\n\
+                      █ vim a      yak   █│\n\
+                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀│\n \
+                      make b  Running    │ $  ls\n\
+                      \u{20}                   │\n\
+                      \u{20}                   │\n\
+                      ────────────────────│\n \
+                      web     Idle\n";
+        let row = |selected, [label, status, third]: [&str; 3], at| SmallRow {
+            selected,
+            label: label.to_owned(),
+            status: status.to_owned(),
+            third: third.to_owned(),
+            at,
+        };
+        assert_eq!(
+            small_rows(screen, 21),
+            [
+                row(true, ["api", "Link lost", "vim a      yak"], 2),
+                row(false, ["make b", "Running", ""], 6),
+            ]
+        );
+        assert_eq!(small_rows(" c2\n───\n   \n   \n   \n", 3), []);
     }
 
     /// A toast has begun with its first corner, before it says anything;
