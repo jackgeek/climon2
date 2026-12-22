@@ -50,6 +50,14 @@
 //! models, VS Code's 250 ms wait as it closes a tab. It stands for what the
 //! host does, not a timer of a test.
 //!
+//! The functions of test code whose subject is the operating system's
+//! own clock are exempt from rules 1 and 3 as well, each by name and with
+//! its reason ([`os_clock::OS_CLOCK_SUBJECTS`]): the clock seam's contract
+//! suite, and the tests that hold a process's start time or a retry's
+//! clock against the system's. No clock a test moves can stand in for the
+//! one they check. A call of such a function from any other is still a
+//! fault.
+//!
 //! The release-timing suite is outside the rules, by name
 //! ([`RELEASE_TIMING`]): `cargo xtask release-timing` holds the real-time
 //! bounds that only a release archive can show, for a release archive has
@@ -76,6 +84,8 @@
 //! CLIMON2_TEST_TIMING_BASELINE=write cargo test -p xtask --test test_timing
 //! ```
 
+#[path = "support/timing_os_clock.rs"]
+mod os_clock;
 #[path = "support/sources.rs"]
 mod sources;
 #[path = "support/timing.rs"]
@@ -447,6 +457,82 @@ fn a_host_timing_file_may_pause_and_its_callers_use_no_real_time() {
         faults("crates/climon2-test-term/src/windows/other.rs", model),
         ["1 real-time"]
     );
+}
+
+/// A function whose subject is the system's clock may read it, and so may
+/// the helpers it calls; the rest of its file, and a function of the same
+/// name in any other file, keep the rules, and so does a call of it.
+#[test]
+fn a_function_whose_subject_is_the_system_clock_may_read_it_by_name() {
+    let text = "
+        fn boot_clock_since_epoch() { unsafe { libc::clock_gettime(BOOT, &mut now) }; }
+        fn linux_identity_handles_arbitrary_name_bytes_and_uses_epoch_microseconds() {
+            let before = boot_clock_since_epoch();
+            thread::sleep(PAUSE);
+        }
+        fn other() { boot_clock_since_epoch(); }
+    ";
+    let listed = "crates/climon2-platform/tests/process_linux.rs";
+    assert!(os_clock::subject(listed, "boot_clock_since_epoch"));
+    assert_eq!(faults(listed, text), ["7 real-time-helper"]);
+    assert_eq!(
+        faults("crates/climon2-platform/tests/process_unix.rs", text),
+        [
+            "2 real-time",
+            "4 real-time-helper",
+            "5 real-time",
+            "7 real-time-helper"
+        ]
+    );
+}
+
+/// The lines of each function named `name` in `text`, at any depth.
+fn function_lines(text: &str, name: &str) -> Vec<std::ops::RangeInclusive<usize>> {
+    use syn::{spanned::Spanned, visit::Visit};
+    struct Found<'a>(&'a str, Vec<std::ops::RangeInclusive<usize>>);
+    impl<'ast> Visit<'ast> for Found<'_> {
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            if item.sig.ident == self.0 {
+                let span = item.span();
+                self.1.push(span.start().line..=span.end().line);
+            }
+            syn::visit::visit_item_fn(self, item);
+        }
+    }
+    let mut found = Found(name, Vec::new());
+    found.visit_file(&syn::parse_file(text).expect("Rust"));
+    found.1
+}
+
+/// Each function on the list of the system clock's subjects has its
+/// reason, is listed once, and still reads real time: under any other
+/// name its file has a fault inside it.
+#[test]
+fn each_subject_of_the_system_clock_is_listed_once_with_its_reason() {
+    let listed = &os_clock::OS_CLOCK_SUBJECTS;
+    for (at, entry) in listed.iter().enumerate() {
+        let named = format!("{} {}", entry.file, entry.function);
+        assert!(entry.reason.split_whitespace().count() >= 8, "{named}");
+        let again = listed[at + 1..]
+            .iter()
+            .any(|other| (other.file, other.function) == (entry.file, entry.function));
+        assert!(!again, "{named} is listed twice");
+        let text = std::fs::read_to_string(repository().join(entry.file)).expect("{named}");
+        let functions = function_lines(&text, entry.function);
+        assert!(!functions.is_empty(), "{named}: no such function");
+        let unlisted = entry.file.replace(".rs", ".unlisted.rs");
+        let timed: Vec<usize> = faults(&unlisted, &text)
+            .iter()
+            .filter_map(|fault| {
+                let (line, rule) = fault.split_once(' ')?;
+                rule.starts_with("real-time").then(|| line.parse().ok())?
+            })
+            .collect();
+        for lines in functions {
+            let reads = timed.iter().any(|line| lines.contains(line));
+            assert!(reads, "{named} reads no real time: take it off the list");
+        }
+    }
 }
 
 #[test]
