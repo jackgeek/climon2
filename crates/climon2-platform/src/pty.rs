@@ -223,7 +223,11 @@ impl Breaker<'_> {
     /// helper that gives the leader's console Ctrl+Break; it is not waited
     /// for.
     pub fn send(self, helper: Command) -> io::Result<()> {
-        self.0.send(helper)
+        // Named by pattern, not by number: on Unix no `Breaker` is ever
+        // made, so a numbered field would be a mutation site no test can
+        // reach (#1613 point 10).
+        let Self(breaker) = self;
+        breaker.send(helper)
     }
 }
 
