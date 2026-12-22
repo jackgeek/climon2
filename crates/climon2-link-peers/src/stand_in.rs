@@ -432,6 +432,9 @@ impl Default for LinkClock {
     }
 }
 
+/// The hook variable that names a test build's relay its clock's file.
+const RELAY_CLOCK: &str = "CLIMON2_RELAY_CLOCK";
+
 /// The longest a peer's wait for bytes lasts before it reads its clock
 /// again, so that a time its test sets is acted on at once.
 const LOOK: Duration = Duration::from_millis(20);
@@ -450,6 +453,29 @@ impl LinkClock {
             ..Reading::default()
         };
         Self(Arc::new(Mutex::new(reading)))
+    }
+
+    /// The clock of a stand-in hub monitor that faces a packaged relay
+    /// started with `env`: it follows the still clock the relay reads, and
+    /// against a release archive, whose relay reads none, it keeps real
+    /// time as the relay does. Every stand-in hub monitor takes its clock
+    /// from its relay so, and none pairs a still clock with a relay on real
+    /// time, which would lose the link after 15 s without a keepalive
+    /// (#1883).
+    ///
+    /// # Panics
+    ///
+    /// In a test build, when `env` names the relay no clock: start it on
+    /// one that stands still.
+    pub fn of_relay(env: &[(String, String)]) -> Self {
+        if archive() {
+            return Self::real();
+        }
+        let named = env.iter().find(|(name, _)| name == RELAY_CLOCK);
+        let (_, file) = named.unwrap_or_else(|| {
+            panic!("a stand-in hub monitor's relay runs on real time: start it with {RELAY_CLOCK}")
+        });
+        Self::following(Path::new(file))
     }
 
     /// A clock that follows the hook clock file `file` from the start.
@@ -525,10 +551,26 @@ impl Randomness for Seeded {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_test_term::hook_clock::StillClock;
     use std::{
         io::{Read, Write},
         net::TcpStream,
     };
+
+    /// #1883: a stand-in hub monitor's clock moves with its relay's, and a
+    /// relay that reads no still clock is refused.
+    #[test]
+    fn a_hub_stand_in_reads_its_relays_clock_and_refuses_a_relay_on_real_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let relay = StillClock::stopped(folder.path().join("relay-clock"));
+        let named = |name: &str| (name.to_owned(), relay.file().to_str().unwrap().to_owned());
+        let clock = LinkClock::of_relay(&[named("OTHER"), named(RELAY_CLOCK)]);
+        assert_eq!(clock.running(), Duration::ZERO);
+        relay.set(15_000);
+        assert_eq!(clock.running(), Duration::from_secs(15));
+        let refused = std::panic::catch_unwind(|| LinkClock::of_relay(&[named("OTHER")]));
+        assert!(refused.is_err());
+    }
 
     /// A stand-in that closes while bytes wait unread, as a keepalive that
     /// crosses its Close does, ends the connection instead of resetting it:

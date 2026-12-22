@@ -130,6 +130,8 @@ shutdown/handle release, notification and measurements are indexed in
 | [Break](request-break.md) | Caller -> client -> daemon | Optional core Ctrl+Break for the command's console, Windows only. |
 | [Set annotations](request-set-annotations.md) | Monitor -> client -> daemon | Optional core change of a session's name, colour or note from any connection. |
 | [Pull clipboard](request-pull-clipboard.md) | Monitor -> client -> daemon | Optional core request for the clipboard copy the daemon holds, from any connection (#476 amendment, ADR 0023). |
+| [Yield](request-yield.md) | Monitor -> client -> daemon | Optional core request that gives up a session the monitor stops showing and keeps a passive connection (ADR 0019). |
+| [Retake](request-retake.md) | Monitor -> client -> daemon | Optional core request for control the monitor yielded, granted only if nobody controlled the session since (ADR 0019). |
 | [Detach](request-detach.md) | Monitor -> client | Request deliberate detach. |
 | [Kill](request-kill.md) | Monitor -> client | Confirm command termination and daemon cleanup through a standalone role. |
 | [Extension request](request-extension.md) | Either endpoint, through client | Request negotiated plugin work regardless of control. |
@@ -153,7 +155,7 @@ shutdown/handle release, notification and measurements are indexed in
 |---|---|
 | [client-v1.h](client-v1.h) | The C header: authoritative declarations, numeric tags and field order. |
 | [examples.c](examples.c) | C examples of each call; they compile but do not link to a shipped library. |
-| [layout.c](layout.c) | Compile-time checks of the header's struct layouts, and that the `annotations-v1` and `clipboard-v1` additions fit without changing them. |
+| [layout.c](layout.c) | Compile-time checks of the header's struct layouts, and that the `annotations-v1`, `clipboard-v1` and `yield-v1` additions fit without changing them. |
 | [check.py](check.py) | CI check that the header and examples compile and every page is indexed here. |
 
 ## Representation and compatibility
@@ -200,14 +202,18 @@ prevent private dependency cross-binding.
 Published revision-1 layouts and semantics are frozen. Incompatible changes,
 including added operation/event variants, require a new revision. New releases
 may continue supporting 1. Capability selection changes available optional
-behavior, not struct layouts. Two amendments added variants behind a new
+behavior, not struct layouts. Three amendments added variants behind a new
 optional family, so a caller that never asks for the family never meets
 them: `CM1_BREAK` under `break-v1`
-([#326](https://github.com/jackgeek/climon2/issues/326)), and
+([#326](https://github.com/jackgeek/climon2/issues/326)),
 `CM1_CLIPBOARD`, `CM1_PULL_CLIPBOARD` and `CM1_CLIPBOARD_RESULT` under
 `clipboard-v1` ([#476](https://github.com/jackgeek/climon2/issues/476),
-[#1273](https://github.com/jackgeek/climon2/issues/1273)). Neither changes
-a layout another family uses; the record union and the result union keep
+[#1273](https://github.com/jackgeek/climon2/issues/1273)), and
+`CM1_YIELD`, `CM1_RETAKE`, their results `CM1_YIELDED`, `CM1_RETAKEN` and
+`CM1_RETAKE_DECLINED`, and the grant reason `CM1_RETAKE_CONTROL` under
+`yield-v1` ([ADR 0019](../../../adr/0019-control-follows-showing.md),
+[#1309](https://github.com/jackgeek/climon2/issues/1309)). None changes
+a layout another family uses; the request, record and result unions keep
 their sizes. `cm1_clipboard` itself was rewritten before any release
 delivered it
 ([ADR 0023](../../../adr/0023-clipboard-copy-is-held-by-the-session-daemon-and-pulled.md)). Unknown core tags, invalid active fields and
@@ -220,8 +226,9 @@ There is no generic extension tag or unknown-field skipping.
 nevertheless added within revision 1, and the `annotations-v1`
 declarations ([#850](https://github.com/jackgeek/climon2/issues/850)) and
 the `clipboard-v1` pull
-([#1273](https://github.com/jackgeek/climon2/issues/1273)) follow
-it: each takes the next unused tag of its list and adds
+([#1273](https://github.com/jackgeek/climon2/issues/1273)) and the
+`yield-v1` requests ([#1309](https://github.com/jackgeek/climon2/issues/1309))
+follow it: each takes the next unused tag of its list and adds
 only a union member that fits within the union's existing size, so no
 published struct grows, moves or changes meaning. Each is gated by a
 capability the library's description lists, so a library without it never
@@ -466,7 +473,7 @@ Core capability support is `daemon-wire-v1`; monitor Open additionally requires
 The library intersects its support with daemon advertisements; unsupported
 required support rejects before effects, unknown optional support is not selected.
 After Open, acquisition/optional operations check the selected support, never
-release versions. Lack of title/status/progress/focus/break/annotations is explicit and does not
+release versions. Lack of title/status/progress/focus/break/annotations/yield is explicit and does not
 fabricate supported empty/clear values.
 
 | Native tag / args | Exact fields and allowed state | Wire / success result |
@@ -483,6 +490,8 @@ fabricate supported empty/clear values.
 | `CM1_FOCUS` / `flag` | Current ready authority plus desired 0/1 state, selected focus or valid retained-controller focus-out; selected `focus-v1`. Never user Input or acknowledgement. | [Focus `0x39`](../daemon-client/request-focus.md); `CM1_FOCUS_RESULT` / `flag` changed/value and accepted_bytes 0 or 3. |
 | `CM1_BREAK` / `authority` | Current ready authority; selected `break-v1`, which only Windows session daemons advertise. Never user Input. | [Break `0x3a`](../daemon-client/request-break.md); `CM1_BREAK_SENT`, no active result member. |
 | `CM1_SET_ANNOTATIONS` / `set_annotations` | Field mask plus colour, name and note; selected `annotations-v1`. Any opened role, controlling or not; no authority. #607 amendment. | [Set annotations `0x3b`](../daemon-client/request-set-annotations.md); `CM1_ANNOTATIONS_RESULT` / `changed`. |
+| `CM1_YIELD` / `generation` | Current opened generation; selected `yield-v1`. Controller, attachment that does not control, or passive (a no-op). ADR 0019. | [Yield `0x3c`](../daemon-client/request-yield.md); `CM1_YIELDED` / `changed`, 1 when the connection was an attachment. A controller's release Display precedes it, and it ends the held period with no revocation. |
+| `CM1_RETAKE` / `retake` | Current opened generation and the nonzero period last held; selected `yield-v1`. ADR 0019. | [Retake `0x3d`](../daemon-client/request-retake.md); granted: Control granted `CM1_RETAKE_CONTROL` and Restoration begin first, then `CM1_RETAKEN` / `authority` changed plus period/restoration. Declined: `CM1_RETAKE_DECLINED`, no active result member, no effect. |
 | `CM1_PULL_CLIPBOARD` / no arguments | Selected `clipboard-v1`. Any opened role, controlling or not; no authority. One pull at a time for each instance. #476 amendment, ADR 0023. | [Pull clipboard `0x3e`](../daemon-client/request-pull-clipboard.md); `CM1_CLIPBOARD_RESULT` / `copy` with whether a copy is held, its number and its size. Its bytes follow as `CM1_CLIPBOARD` records. |
 
 Shutdown's internal Leave has no public request ID and is recorded separately
@@ -681,8 +690,9 @@ this section.
   ([#95](https://github.com/jackgeek/climon2/issues/95)), `notification-v1`,
   `progress-v1` ([#98](https://github.com/jackgeek/climon2/issues/98)),
   `focus-v1`, `break-v1` ([#326](https://github.com/jackgeek/climon2/issues/326)),
-  `clipboard-v1` ([#476](https://github.com/jackgeek/climon2/issues/476)) and
-  `annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850)):
+  `clipboard-v1` ([#476](https://github.com/jackgeek/climon2/issues/476)),
+  `annotations-v1` ([#850](https://github.com/jackgeek/climon2/issues/850))
+  and `yield-v1` ([#1309](https://github.com/jackgeek/climon2/issues/1309)):
   every revision-1 family. `clipboard-v1` is requested whatever the limits:
   no record carries a whole copy
   ([#1273](https://github.com/jackgeek/climon2/issues/1273)).
@@ -692,7 +702,7 @@ this section.
   rule (on Unix, `PATH_MAX` bytes or more; on Windows, more than 32767 code
   units or an odd byte length), and a `filter` the current logger's grammar does not accept, with
   `CM1_INVALID_ARGUMENT` (`invalid_argument`).
-- **Admission.** `submit` checks the tag (`CM1_OPEN` to `CM1_PULL_CLIPBOARD`), reserved
+- **Admission.** `submit` checks the tag (`CM1_OPEN` to `CM1_RETAKE`), reserved
   zero and a nonzero ID before the operation's arguments. A token list is null
   and zero or a pointer and a positive count; tokens are nonempty UTF-8, each
   named once across both lists. A request's footprint, `sizeof(cm1_request)`
@@ -837,6 +847,17 @@ this section.
   Initial metadata or without the family selected, one the shared codec
   refuses, and one that breaks that order fail the connection with
   transport `invalid_record`.
+- **Yield and Retake** ([ADR 0019](../../../adr/0019-control-follows-showing.md),
+  [#1309](https://github.com/jackgeek/climon2/issues/1309)). Each names the
+  current opened generation, and Retake a nonzero period. Each waits, like
+  other commands, for the Initial metadata; without `yield-v1` selected it
+  is `unsupported_capability`, rejected without being sent. A Yield's
+  success must carry `CM1_YIELDED`, and it ends the authority the role held
+  and any restoration under way, with no revocation: a later Display of
+  that authority fails the connection with transport `invalid_record`. A
+  Retake's success must carry `CM1_RETAKEN` or `CM1_RETAKE_DECLINED`; a
+  grant for it is delivered with reason `CM1_RETAKE_CONTROL`. Any other
+  result fails the connection with transport `invalid_record`.
 - **Presentation.** Control granted, revoked, Restoration begin and
   complete, Display and Geometry follow the Initial metadata and name the
   authority the role holds: a grant only when none is held; a revocation,

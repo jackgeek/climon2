@@ -55,19 +55,25 @@ while (-not (Test-Path "$Dir\finish")) { Start-Sleep -Milliseconds 100 }
 "#;
 
 /// Presses a bare Escape, which a modal takes once the next byte arrives:
-/// here a focus report, which is never a key. The Escape goes as a
-/// win32-input-mode key record under every host model, VS Code's too: a
-/// raw Escape byte with a sequence right behind it in one read is
-/// something else to the pseudoconsole, but a record never
-/// is, so the focus report, and another Escape after it, can follow at
-/// once. No scenario here tests how a host sends Escape. Nothing waits for
-/// the pseudoconsole to read the Escape: a host that asks its input pipe
-/// how much is unread waits as long as the pseudoconsole's own read of
-/// that pipe does, which with nothing more sent is forever.
+/// here a focus report, which is never a key. ConPTY drops a raw Escape
+/// byte when a focus report is right behind it in one read (#1853), so the
+/// Escape goes as a sequence of its own, as each real host sends it to the
+/// monitor: Windows Terminal as win32-input-mode key records, and VS Code
+/// as the kitty keyboard protocol's `CSI 27 u`, once the monitor has turned
+/// that on. Until then, or if the host's answer came after the monitor's
+/// 1 second wait for it, VS Code's goes as key records too, so a slow
+/// machine loses none. Nothing waits for the pseudoconsole to read the
+/// Escape: a host that asks its input pipe how much is unread waits as long
+/// as the pseudoconsole's own read of that pipe does, which with nothing
+/// more sent is forever.
 pub fn escape(terminal: &mut Terminal) {
-    terminal
-        .press_as_record(Key::Escape, Modifiers::NONE)
-        .unwrap();
+    if terminal.disambiguates_escape() {
+        terminal.press(Key::Escape, Modifiers::NONE).unwrap();
+    } else {
+        terminal
+            .press_as_record(Key::Escape, Modifiers::NONE)
+            .unwrap();
+    }
     terminal.send("\x1b[I").unwrap();
 }
 

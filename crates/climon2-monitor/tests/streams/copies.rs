@@ -18,11 +18,11 @@ const FETCHING: &str = "Fetching the copy…";
 /// links run on. The clock stands still until a test moves it, so no
 /// toast, notice or redial waits for, or ends with, time that really
 /// passed.
-struct Stepped {
+pub(super) struct Stepped {
     /// The monitor's home, which must outlive it.
     _directory: tempfile::TempDir,
     root: std::path::PathBuf,
-    monitor: Monitor,
+    pub(super) monitor: Monitor,
     clock: Manual,
     relay: TestRelay,
     /// The monitor's key for the relay.
@@ -52,7 +52,7 @@ fn stepped(config: &str, filter: &str) -> (Stepped, Served) {
 }
 
 /// [`stepped`], configured as the suite's monitors are.
-fn playing_stepped() -> (Stepped, Served) {
+pub(super) fn playing_stepped() -> (Stepped, Served) {
     stepped(CONFIG, "info")
 }
 
@@ -63,7 +63,7 @@ impl Stepped {
     }
 
     /// One round of a consumer: a step, then a painted frame.
-    fn round(&mut self) -> Vec<Event> {
+    pub(super) fn round(&mut self) -> Vec<Event> {
         let mut events = self.monitor.step(&self.clock, &Fake);
         self.monitor.frame(self.now(), &Fake);
         events.extend(self.monitor.painted(&Fake));
@@ -72,7 +72,7 @@ impl Stepped {
 
     /// Runs rounds until `done` holds of the monitor, gathering their
     /// events.
-    fn until(&mut self, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
+    pub(super) fn until(&mut self, done: impl Fn(&Monitor) -> bool) -> Vec<Event> {
         let mut events = Vec::new();
         wait_for("the monitor's state", || {
             events.extend(self.round());
@@ -141,7 +141,7 @@ impl Stepped {
     /// far, gathering their events. A link keeps its records in order, so
     /// once the title sent here shows, everything sent before it was
     /// heard.
-    fn heard_all(&mut self, served: &Served, title: &str) -> Vec<Event> {
+    pub(super) fn heard_all(&mut self, served: &Served, title: &str) -> Vec<Event> {
         let state = native::VALUE;
         let value = title.as_bytes().to_vec();
         event(served, client::Data::Title(client::Title { state, value }));
@@ -165,7 +165,7 @@ impl Stepped {
     }
 
     /// Shuts the monitor down and gives its verdict.
-    fn leave(&mut self) -> Verdict {
+    pub(super) fn leave(&mut self) -> Verdict {
         leave(&mut self.monitor)
     }
 }

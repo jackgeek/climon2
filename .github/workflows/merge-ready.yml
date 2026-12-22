@@ -4,7 +4,7 @@ name: Merge readiness
 # the exact PR head instead. Only the trusted script on main gets write access.
 on:
   workflow_run:
-    workflows: [Checks, Docs, Quality]
+    workflows: [Checks, Dependencies, Docs, Quality]
     types: [requested, in_progress, completed]
 
 permissions:

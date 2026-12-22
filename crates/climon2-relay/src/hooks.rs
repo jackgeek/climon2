@@ -13,6 +13,10 @@
 //! wait, on a clock no slow machine moves. Without the variable, or before the file says either,
 //! nothing is moved.
 //!
+//! `CLIMON2_RELAY_LONG_CLOCK` names the long timers a file of their own, in
+//! the same forms, so that a scenario passes a day under links that stand
+//! still (#1883). Without it they read the relay's.
+//!
 //! `CLIMON2_RELAY_WALL`, a number of seconds since the Unix epoch, puts the
 //! relay's wall clock there and keeps it there: what the relay shows,
 //! remembers and logs is dated then, so that a scenario knows the date and
@@ -25,6 +29,15 @@ use std::{cell::Cell, sync::OnceLock, time::Duration};
 fn clock() -> &'static HookClock {
     static CLOCK: OnceLock<HookClock> = OnceLock::new();
     CLOCK.get_or_init(|| HookClock::named_by("CLIMON2_RELAY_CLOCK"))
+}
+
+/// The hook clock of the relay's long timers: their own, if one is named,
+/// and otherwise the relay's.
+fn long_clock() -> &'static HookClock {
+    const OWN: &str = "CLIMON2_RELAY_LONG_CLOCK";
+    static CLOCK: OnceLock<HookClock> = OnceLock::new();
+    let own = || CLOCK.get_or_init(|| HookClock::named_by(OWN));
+    std::env::var_os(OWN).map_or_else(clock, |_| own())
 }
 
 /// The relay's wall clock while this process's reads `system`: where
@@ -54,7 +67,7 @@ thread_local! {
 /// The time the relay's long timers run on while this process's clock
 /// reads `system`.
 pub(crate) fn long_time(system: Duration) -> Duration {
-    long(clock(), system)
+    long(long_clock(), system)
 }
 
 fn long(clock: &HookClock, system: Duration) -> Duration {

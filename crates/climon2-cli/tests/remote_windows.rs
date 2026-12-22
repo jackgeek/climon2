@@ -10,13 +10,17 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
+use climon2_link_peers::{
+    Advertisement, Session,
+    stand_in::{StandInRelay, archive},
+};
 use climon2_test_term::HostModel;
 use support::{
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, outside},
     processes,
     remote::kill_session,
+    still::StillLinks,
 };
 
 climon2_test_term::outside_relay!();
@@ -201,7 +205,8 @@ fn adv_05_one_session_id_locally_and_on_two_relays_is_three_rows() {
             hub.pair(&stand_in.address().to_string(), stand_in.pin());
             hub.ran(&["monitor", "edit", "stand-in", "--name", name]);
         }
-        let mut monitor = hub.monitor(MODEL);
+        let still = StillLinks::new(archive());
+        let mut monitor = hub.monitor_with(MODEL, &still.monitor());
         lists(
             &mut monitor,
             &[

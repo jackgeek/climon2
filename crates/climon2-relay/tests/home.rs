@@ -15,7 +15,7 @@ use climon2_link::{
     PublicKey, RelayClose, Revisions, StaticKey,
 };
 use climon2_platform::link_socket::{self, LinkStream};
-use climon2_test_term::{Isolation, Terminal, give_up};
+use climon2_test_term::{Isolation, Terminal, give_up, hook_clock::StillClock};
 use std::{
     fs,
     io::{Read, Write},
@@ -41,13 +41,20 @@ const KEYS: &str = " p Pair  f Forget  s Stop";
 /// How a stand-in hub monitor's link ended.
 type HubLink = Link<HubClose, RelayClose>;
 
-/// The relay in a terminal of 30 rows by 200, in `home`'s climon2 home. A
-/// test build's relay moves its long timers on by what the file
-/// `relay-clock` in `home` holds, once a test writes it.
+/// The file in a test's home that moves its relay's long timers on by the
+/// milliseconds it holds, once the test writes it.
+const LONG_CLOCK: &str = "relay-long-clock";
+
+/// The relay in a terminal of 30 rows by 200, in `home`'s climon2 home. Its
+/// links' clock stands still, as the stand-ins' does ([`Dialled`]): on real
+/// time it would lose a stand-in, which sends no keepalive, after 15 s
+/// (#1883). Its long timers read [`LONG_CLOCK`].
 fn start(home: &Isolation) -> Terminal {
     let mut relay = home.command(RELAY);
     relay.args(["--listen", "127.0.0.1:0"]);
-    relay.env("CLIMON2_RELAY_CLOCK", home.home().join("relay-clock"));
+    let still = StillClock::stopped(home.home().join("relay-clock"));
+    relay.env("CLIMON2_RELAY_CLOCK", still.file());
+    relay.env("CLIMON2_RELAY_LONG_CLOCK", home.home().join(LONG_CLOCK));
     home.terminal(relay, 30, 200)
 }
 
@@ -108,7 +115,7 @@ fn mint(terminal: &mut Terminal) -> String {
     pin
 }
 
-/// One link connection on a clock that starts with it, as a stand-in hub
+/// One link connection on a clock that stands still, as a stand-in hub
 /// monitor drives the link code over it. It waits for bytes no longer
 /// than [`LOOK`], so its test's word is heard soon.
 ///
@@ -896,7 +903,7 @@ fn home_11_the_relays_log_tells_its_linked_monitors_apart() {
         "{refused:#?}"
     );
 
-    fs::write(home.home().join("relay-clock"), "86400000").unwrap();
+    fs::write(home.home().join(LONG_CLOCK), "86400000").unwrap();
     let daily = says(&home, "relay still running", 1);
     let counted = " links=\"linked to laptop, 8 monitors\" ";
     assert!(daily[0].contains(counted), "{daily:#?}");

@@ -27,15 +27,16 @@ pub struct Hub {
     orders: Sender<HubRecord>,
     journal: Arc<Mutex<Vec<Entry>>>,
     linked: JoinHandle<()>,
-    /// The clock its link runs on.
-    clock: LinkClock,
 }
 
 impl Hub {
     /// Pairs with the relay at `relay` with `pin`, then links and records
-    /// what concerns the session `session`.
+    /// what concerns the session `session`. A capture's relay is given no
+    /// clock to read, so it keeps real time, and so does the hub: a capture
+    /// longer than 15 s would lose its link on a clock that stood still
+    /// (#1883).
     pub fn link(relay: SocketAddr, pin: &str, session: [u8; 16]) -> Self {
-        let clock = LinkClock::default();
+        let clock = LinkClock::real();
         let mut randomness = Seeded(0x518);
         let mut private = [0; 32];
         randomness.fill(&mut private);
@@ -54,9 +55,8 @@ impl Hub {
         let (orders, ordered) = mpsc::channel();
         let journal = Arc::new(Mutex::new(Vec::new()));
         let book = Arc::clone(&journal);
-        let linking = clock.clone();
         let linked = thread::spawn(move || {
-            let mut wire = Wire::dial(relay, &linking);
+            let mut wire = Wire::dial(relay, &clock);
             let between = |end: &mut HubEnd| Ok(follow(end, &ordered, &book, session));
             drive(&mut end, &mut wire, &mut randomness, between).unwrap();
         });
@@ -64,14 +64,7 @@ impl Hub {
             orders,
             journal,
             linked,
-            clock,
         }
-    }
-
-    /// The clock its link runs on, which stands still until its capture
-    /// has it follow the relay's hook clock file.
-    pub fn clock(&self) -> &LinkClock {
-        &self.clock
     }
 
     /// Sends `record` to the relay.

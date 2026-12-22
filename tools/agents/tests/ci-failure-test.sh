@@ -87,6 +87,34 @@ check "capacity notice on a job that never ran: infra" "$(grep -q '^infra: macos
 check "capacity notice on a job that never ran: would rerun" "$(grep -q 'would run: gh run rerun 1 --failed' <<< "$out"; echo $?)" "no rerun"
 rm -rf "$d"
 
+# A package mirror too slow for its step's time limit is infra, and is rerun (#1865).
+d=$(setup)
+echo 1 > "$d/fix/failed-steps-11"
+printf '%s\n' "The action 'Install Linux packages' has timed out after 5 minutes." > "$d/fix/notes-11"
+echo "##[error]The action 'Install Linux packages' has timed out after 5 minutes." > "$d/fix/log-11"
+run_script "$d"
+check "package step at its time limit: exits 2" $(( code != 2 )) "exit $code"
+check "package step at its time limit: would rerun" "$(grep -q 'would run: gh run rerun 1 --failed' <<< "$out"; echo $?)" "no rerun"
+rm -rf "$d"
+
+# So is a mirror that did not answer apt within its own timeouts.
+d=$(setup)
+echo 1 > "$d/fix/failed-steps-11"
+echo 'Process completed with exit code 100.' > "$d/fix/notes-11"
+echo 'E: Failed to fetch http://azure.archive.ubuntu.com/ubuntu/pool/main/v/vim/vim.deb  Could not connect to azure.archive.ubuntu.com:80 (10.0.0.1), connection timed out' > "$d/fix/log-11"
+run_script "$d"
+check "a mirror that did not answer: exits 2" $(( code != 2 )) "exit $code"
+rm -rf "$d"
+
+# Any other step at its time limit is a real failure.
+d=$(setup)
+echo 1 > "$d/fix/failed-steps-11"
+printf '%s\n' "The action 'Run the tests' has timed out after 5 minutes." > "$d/fix/notes-11"
+echo "##[error]The action 'Run the tests' has timed out after 5 minutes." > "$d/fix/log-11"
+run_script "$d"
+check "another step at its time limit: exits 1" $(( code != 1 )) "exit $code"
+rm -rf "$d"
+
 # An allowlisted main PR still needs the publisher's answer on the current pair.
 d=$(setup)
 head=1111111111111111111111111111111111111111
