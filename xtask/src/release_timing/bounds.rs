@@ -244,7 +244,20 @@ const FORGOTTEN_UNREACHABLE: Scenario = e2e(
     "sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry",
 );
 
-pub(crate) const BOUNDS: [Bound; 28] = [
+/// LIM-11's stream without credit (`climon2-e2e/tests/relay_limits.rs`).
+const STARVED: Scenario = e2e(
+    "relay_limits",
+    "lim_11_a_stream_without_credit_is_left_and_its_session_runs_on",
+);
+
+/// LIM-11's stream without credit on Windows
+/// (`climon2-cli/tests/limits_windows.rs`).
+const STARVED_WINDOWS: Scenario = windows(
+    "limits_windows",
+    "lim_11_a_stream_without_credit_is_left_and_its_session_runs_on",
+);
+
+pub(crate) const BOUNDS: [Bound; 30] = [
     // Was `took >= 2 s` and `took < 5 s` in hostile.rs, from the exit key
     // to the monitor's exit (#1815 moved the test build's to the shutdown
     // hook clock).
@@ -481,6 +494,30 @@ pub(crate) const BOUNDS: [Bound; 28] = [
         at_least: secs(5),
         under: None,
     },
+    // Was `asked.elapsed() >= 1.5 s` in relay_limits.rs, from the
+    // stand-in's ask to open the stream to its Stream ended (#1797 moved
+    // the test build's to the relay's still clock).
+    Bound {
+        said: "LIM-11: with a 2 s delivery stall deadline, a stream without credit falls \
+               behind no sooner than 1.5 s after it was asked for",
+        scenario: STARVED,
+        from: At::first("lim-11 asked"),
+        to: At::first("lim-11 ended"),
+        at_least: millis(1500),
+        under: None,
+    },
+    // Was `heard.after >= 1.5 s` in limits_windows.rs, from the stream's
+    // Opened to its Stream ended as the reader timed them (#1797 moved the
+    // test build's to the relay's still clock).
+    Bound {
+        said: "LIM-11 (Windows): with a 2 s delivery stall deadline, a stream without \
+               credit falls behind no sooner than 1.5 s after it opened",
+        scenario: STARVED_WINDOWS,
+        from: At::first("lim-11 opened"),
+        to: At::first("lim-11 ended"),
+        at_least: millis(1500),
+        under: None,
+    },
     // Was `taken.elapsed() < 10 s` in streams.rs (#1835 dropped it).
     Bound {
         said: "STR-06: with the link silent, a local client takes a remote session back in \
@@ -498,7 +535,7 @@ pub(crate) const BOUNDS: [Bound; 28] = [
 
 /// Waits in real time a test once slept through, to hold that something
 /// did not happen meanwhile.
-pub(crate) const HOLDS: [Hold; 16] = [
+pub(crate) const HOLDS: [Hold; 17] = [
     // Was `thread::sleep(8 s)` in records_windows.rs, before the relay
     // starts again: three refused dials take that long on Windows (#1826
     // dropped it).
@@ -520,6 +557,18 @@ pub(crate) const HOLDS: [Hold; 16] = [
         since: None,
         time: Duration::from_secs(2),
     },
+    // Was `thread::sleep(2 s)` in relay_limits.rs, before the relay's
+    // screen is read (#1797 dropped it).
+    hold(
+        "ADV-06: an archive's relay says nothing of sessions not served 2 s after the hub \
+         monitor lists them all",
+        e2e(
+            "relay_limits",
+            "adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so",
+        ),
+        "adv-06 all listed",
+        Duration::from_secs(2),
+    ),
     // Was `thread::sleep(4 s)` then `accepted == 3` in loss.rs (#1835).
     hold(
         "LOSS-07: a relay that refused as busy is not redialled on the backoff within 4 s",

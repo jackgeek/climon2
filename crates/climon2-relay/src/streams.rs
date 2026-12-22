@@ -156,6 +156,10 @@ struct Stream {
     /// The first 8 digits of the monitor instance whose stream it is, as
     /// each of its records in the log names it (spec #705, G2).
     monitor: String,
+    /// The readings a test build last said it kept the stream at, and
+    /// that its wait began at (`hooks::stream_kept`).
+    #[cfg(feature = "test-hooks")]
+    said: Option<[u128; 2]>,
 }
 
 impl<'a> Streams<'a> {
@@ -317,6 +321,8 @@ impl<'a> Streams<'a> {
             terminal: None,
             stopped: None,
             controls: false,
+            #[cfg(feature = "test-hooks")]
+            said: None,
         })
     }
 
@@ -611,15 +617,33 @@ impl Stream {
     /// Leaves a stream whose events have waited, for credit or room, for
     /// `behind` by `now`: its client is shut down, which attempts a deliberate
     /// Leave, and the stream ends as fallen behind, its session running.
+    /// A stream it keeps is logged as kept in a test build
+    /// (`hooks::stream_kept`).
     fn fall_behind(&mut self, stream: u32, now: Instant, behind: Duration) {
         let waited = self
             .starved
             .map(|since| now.saturating_duration_since(since));
-        if self.reason.is_none() && waited.is_some_and(|waited| waited >= behind) {
+        if self.reason.is_some() {
+            return;
+        }
+        if waited.is_some_and(|waited| waited >= behind) {
             let monitor = &self.monitor;
             tracing::warn!(session = %self.id, monitor, stream, "session stream fell behind");
             self.reason = Some(EndReason::FellBehind);
             self.shut_down();
+            return;
+        }
+        #[cfg(feature = "test-hooks")]
+        self.kept(stream, waited);
+    }
+
+    /// Logs that the stream, its events having `waited`, was kept at the
+    /// reading of a clock standing still its link last stepped at.
+    #[cfg(feature = "test-hooks")]
+    fn kept(&mut self, stream: u32, waited: Option<Duration>) {
+        if let Some(line) = crate::hooks::stream_kept(&mut self.said, waited) {
+            let monitor = &self.monitor;
+            tracing::info!(session = %self.id, monitor, stream, "{line}");
         }
     }
 
@@ -2282,6 +2306,69 @@ pub(crate) mod tests {
         streams.close();
         link.room = None;
         served(&mut streams, &mut link, |streams, _| streams.idle());
+    }
+
+    /// LIM-11 in a test build: a stream whose events wait is logged as kept
+    /// at each reading of a clock standing still its link stepped at, with
+    /// the reading its wait began at, once for each, until it falls behind;
+    /// then it is logged as fallen behind, and as kept no more.
+    #[test]
+    fn lim_11_a_waiting_stream_is_logged_as_kept_until_it_falls_behind() {
+        use climon2_platform::hook_clock::step;
+        let mut relay = Relay::new(&["2.4.0"]);
+        relay.embedding.limits.delivery_stall_ms = 4000;
+        let mut streams = Streams::new(&relay.embedding, 0);
+        let mut link = Link::default();
+        streams.hear(vec![open(1, 0x65)], advertised, &mut link);
+        served(&mut streams, &mut link, |_, link| has(link, 1));
+        link.room = Some(0);
+        let busy = the_fake(0x65);
+        busy.deliver(vec![display(b"one")]);
+        let start = climon2_platform::clock::epoch();
+        let at = |millis| start + Duration::from_millis(millis);
+        let log = crate::tests::logged(|| {
+            step(Some(Duration::ZERO));
+            served_at(&mut streams, &mut link, start, |_, _| {
+                busy.state().queue.is_empty()
+            });
+            streams.serve(&mut link, start);
+            step(Some(Duration::from_millis(2999)));
+            streams.serve(&mut link, at(2999));
+            step(Some(Duration::from_millis(3000)));
+            streams.serve(&mut link, at(3000));
+            streams.serve(&mut link, at(3001));
+        });
+        step(None);
+        let said: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.split_once("session stream "))
+            .map(|(_, said)| said)
+            .collect();
+        let named = format!(" session={} monitor=", crate::advertise::tests::id(0x65));
+        for line in &said {
+            assert!(
+                line.contains(&named) && line.ends_with(" stream=1"),
+                "{log}"
+            );
+        }
+        let said: Vec<_> = said
+            .iter()
+            .filter_map(|line| line.split(&named).next())
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "kept at 0 ms, waiting since 0 ms, on a clock standing still",
+                "kept at 2999 ms, waiting since 0 ms, on a clock standing still",
+                "fell behind",
+            ],
+            "{log}"
+        );
+        streams.close();
+        link.room = None;
+        served_at(&mut streams, &mut link, at(4000), |streams, _| {
+            streams.idle()
+        });
     }
 
     /// LIM-11 (L4, LM11): events that wait for room on the link start the

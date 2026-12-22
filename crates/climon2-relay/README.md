@@ -131,7 +131,11 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   established, H being when the link last heard a unit (#807), and
   `test hook: long timers kept at N ms` once the relay has looked at the
   minute and the day at that reading and written what was due. The file's forms
-  are `climon2-platform`'s `hook_clock.rs`.
+  are `climon2-platform`'s `hook_clock.rs`. In a test build
+  `CLIMON2_RELAY_WALL`, a number of seconds since the Unix epoch, puts the
+  relay's wall clock there for good: the event lines, the log's UTC times
+  and the remembered hub monitors' days all read it, so a test knows the
+  date and time of day it will see.
 - **Boxes.** Pair, forget and stop open as boxes over the upper panes
   (`dashboard.rs` decides what each key does, `boxes.rs` draws them). The
   pair box shows the PIN, the listen address as a hint, the time and

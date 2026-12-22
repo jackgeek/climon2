@@ -12,8 +12,8 @@ use climon2_core::{
     },
 };
 use climon2_discovery::{
-    Batch, Cleanup, Continuation, Incomplete, InvalidReason, MetadataLimits, Options, Outcome,
-    Pass, Progress, Scan, StaleMetadata, Uncertainty, discover,
+    Batch, Cleanup, Clock, Continuation, Incomplete, InvalidReason, MetadataLimits, Options,
+    Outcome, Pass, Progress, Scan, StaleMetadata, System, Uncertainty, discover, discover_on,
 };
 use climon2_platform::{
     daemon::{self, Readiness},
@@ -30,8 +30,9 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Command,
+    sync::Mutex,
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const RETAIN: Options = Options {
@@ -688,14 +689,17 @@ fn a_silent_daemon_is_uncertain_after_the_two_second_hello_deadline() {
         socket.read_to_end(&mut Vec::new())
     });
 
-    let started = Instant::now();
-    let pass = discover(&home, REMOVE).unwrap();
-    let elapsed = started.elapsed();
+    let clock = Stepped::default();
+    let pass = thread::scope(|scope| {
+        let prober = scope.spawn(|| discover_on(&home, REMOVE, &clock).unwrap());
+        clock.probe_ends(&prober, Duration::ZERO);
+        prober.join().unwrap()
+    });
     let [Outcome::Uncertain(_, Uncertainty::Unanswered(error))] = pass.sessions.as_slice() else {
         panic!("{pass:?}");
     };
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    assert!(elapsed >= HELLO_TIMEOUT, "{elapsed:?}");
+    clock.kept_only_before(HELLO_TIMEOUT);
     assert_eq!(peer.join().unwrap().unwrap(), 0);
     assert!(file.exists());
     fs::remove_file(silent.socket_path.as_str()).unwrap();
@@ -824,7 +828,17 @@ fn batches(
     home: &HomeLayout,
     scan: &Scan,
 ) -> (Vec<Vec<String>>, Progress) {
-    batches_changing(continuation, home, scan, |_| {})
+    batches_changing(continuation, home, scan, &System, |_| {})
+}
+
+/// As [`batches`], every deadline on `clock`.
+fn batches_on(
+    continuation: &mut Continuation,
+    home: &HomeLayout,
+    scan: &Scan,
+    clock: &dyn Clock,
+) -> (Vec<Vec<String>>, Progress) {
+    batches_changing(continuation, home, scan, clock, |_| {})
 }
 
 /// As [`batches`], calling `change` with each batch's index once it has been reported.
@@ -832,10 +846,11 @@ fn batches_changing(
     continuation: &mut Continuation,
     home: &HomeLayout,
     scan: &Scan,
+    clock: &dyn Clock,
     mut change: impl FnMut(usize),
 ) -> (Vec<Vec<String>>, Progress) {
     let mut seen = Vec::new();
-    let progress = continuation.pass(home, scan, |batch: Batch| {
+    let progress = continuation.pass_on(home, scan, clock, |batch: Batch| {
         assert!(batch.invalid.is_empty(), "{batch:?}");
         seen.push(
             ids(&batch.sessions)
@@ -846,6 +861,58 @@ fn batches_changing(
         change(seen.len() - 1);
     });
     (seen, progress)
+}
+
+/// A clock the test moves, which a pass and its probes read their deadlines on: it notes
+/// each reading at which a probe found its hello deadline not yet passed.
+#[derive(Default)]
+struct Stepped {
+    now: Mutex<Duration>,
+    kept: Mutex<Vec<Duration>>,
+}
+
+impl Clock for Stepped {
+    fn now(&self) -> Duration {
+        *self.now.lock().unwrap()
+    }
+
+    fn kept(&self, now: Duration) {
+        self.kept.lock().unwrap().push(now);
+    }
+
+    /// A probe reads the clock again soon, so it sees each move.
+    fn look(&self, left: Duration) -> Duration {
+        left.min(Duration::from_millis(10))
+    }
+}
+
+impl Stepped {
+    /// Shows that a probe begun at `begun` ends at its hello deadline and not before, and
+    /// with it `work` or the wait that held `work`: once a probe has found its deadline not
+    /// passed at `begun`, the clock is put a millisecond short of the deadline, where a probe
+    /// finds it not passed and `work` goes on, then at it.
+    fn probe_ends<T>(&self, work: &thread::ScopedJoinHandle<'_, T>, begun: Duration) {
+        self.reach(begun);
+        let deadline = begun + HELLO_TIMEOUT;
+        self.reach(deadline - Duration::from_millis(1));
+        assert!(!work.is_finished(), "ended before {deadline:?}");
+        *self.now.lock().unwrap() = deadline;
+    }
+
+    /// Sets the clock to `at`, and waits until a probe has found its deadline not passed at
+    /// that reading.
+    fn reach(&self, at: Duration) {
+        *self.now.lock().unwrap() = at;
+        give_up::wait_for(&format!("a hello deadline kept at {at:?}"), || {
+            self.kept.lock().unwrap().contains(&at).then_some(())
+        });
+    }
+
+    /// No probe found its deadline not passed at `deadline` or later.
+    fn kept_only_before(&self, deadline: Duration) {
+        let kept = self.kept.lock().unwrap();
+        assert!(kept.iter().all(|kept| *kept < deadline), "{kept:?}");
+    }
 }
 
 fn ids_of(suffixes: &[u8]) -> Vec<String> {
@@ -954,7 +1021,7 @@ fn a_pass_continues_through_directory_changes_and_the_next_pass_reaches_what_it_
         batch_records: records(1),
         ..BROAD
     };
-    let (seen, progress) = batches_changing(&mut continuation, &home, &scan, |index| {
+    let (seen, progress) = batches_changing(&mut continuation, &home, &scan, &System, |index| {
         if index == 0 {
             save(&home, &record(&home, 0x90, CREATED));
             save(&home, &record(&home, 0x96, CREATED));
@@ -1002,10 +1069,15 @@ fn a_pass_deadline_reports_incomplete_progress_and_the_next_pass_continues_after
         pass_time: Duration::from_millis(100),
         ..BROAD
     };
+    let clock = Stepped::default();
     let mut first = Vec::new();
-    let started = Instant::now();
-    let progress = continuation.pass(&home, &hurried, |batch| first.push(batch));
-    assert!(started.elapsed() >= HELLO_TIMEOUT);
+    let progress = thread::scope(|scope| {
+        let pass = scope
+            .spawn(|| continuation.pass_on(&home, &hurried, &clock, |batch| first.push(batch)));
+        clock.probe_ends(&pass, Duration::ZERO);
+        pass.join().unwrap()
+    });
+    clock.kept_only_before(HELLO_TIMEOUT);
     assert!(
         matches!(progress, Progress::Incomplete(Incomplete::Deadline)),
         "{progress:?}"
@@ -1020,7 +1092,11 @@ fn a_pass_deadline_reports_incomplete_progress_and_the_next_pass_continues_after
     assert_eq!(found, &silent);
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
 
-    let (seen, progress) = batches(&mut continuation, &home, &BROAD);
+    let (seen, progress) = thread::scope(|scope| {
+        let pass = scope.spawn(|| batches_on(&mut continuation, &home, &BROAD, &clock));
+        clock.probe_ends(&pass, HELLO_TIMEOUT);
+        pass.join().unwrap()
+    });
     assert!(matches!(progress, Progress::Complete), "{progress:?}");
     assert_eq!(seen, [ids_of(&[0xa2, 0xa3]), ids_of(&[0xa1])]);
     peer.join().unwrap();
@@ -1029,7 +1105,8 @@ fn a_pass_deadline_reports_incomplete_progress_and_the_next_pass_continues_after
 }
 
 /// DSC-04 Contract case (bounded probes): with one probe at a time, two silent daemons are
-/// probed one after the other, so the pass lasts at least two hello deadlines.
+/// probed one after the other: the second begins once the first's deadline has passed, and
+/// the pass ends at the second's, two hello deadlines from its start.
 #[test]
 fn probes_are_bounded_by_the_scans_concurrency() {
     let (_directory, home) = home();
@@ -1042,9 +1119,16 @@ fn probes_are_bounded_by_the_scans_concurrency() {
         probes: records(1),
         ..BROAD
     };
-    let started = Instant::now();
-    let (seen, progress) = batches(&mut Continuation::default(), &home, &scan);
-    assert!(started.elapsed() >= HELLO_TIMEOUT * 2);
+    let clock = Stepped::default();
+    let (seen, progress) = thread::scope(|scope| {
+        let pass = scope.spawn(|| batches_on(&mut Continuation::default(), &home, &scan, &clock));
+        clock.probe_ends(&pass, Duration::ZERO);
+        // Only a probe begun once the first had ended finds its deadline not passed at the
+        // first's.
+        clock.probe_ends(&pass, HELLO_TIMEOUT);
+        pass.join().unwrap()
+    });
+    clock.kept_only_before(HELLO_TIMEOUT * 2);
     assert!(matches!(progress, Progress::Complete), "{progress:?}");
     assert_eq!(seen, [ids_of(&[0xb1, 0xb2])]);
     for peer in peers {

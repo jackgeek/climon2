@@ -25,6 +25,16 @@ const WRITE_WAIT: Duration = Duration::from_millis(1);
 /// is over.
 const FINISH: Duration = Duration::from_secs(1);
 
+/// Now on the relay's wall clock, since the Unix epoch: this process's, or
+/// in a test build where `hooks::wall` puts it. It dates what the relay
+/// shows, remembers and logs.
+pub(crate) fn wall() -> Duration {
+    let system = clock::wall();
+    #[cfg(feature = "test-hooks")]
+    let system = crate::hooks::wall(system);
+    system
+}
+
 /// The clock a relay's link connections run on: this process's, which
 /// stands still in a test build while `hooks::link_time` says so. A unit
 /// test moves it on, to pass a wait the link code makes without waiting it
@@ -80,10 +90,12 @@ impl LinkClock {
         Time::since_start(system)
     }
 
-    /// Now, as a link's streams pace what they send: the system's clock,
-    /// which no test moves.
+    /// Now, as a link's streams time how long their events wait for credit
+    /// or room: the links' clock, as an instant, so that a test build's
+    /// streams stand still with their links and a packaged scenario moves
+    /// them past `deadlines.delivery_stall_ms` to the millisecond.
     pub(crate) fn instant(&self) -> Instant {
-        Instant::now()
+        clock::epoch() + self.now().elapsed()
     }
 
     /// Rests `period` before a loop looks again at what it waits on: a
@@ -97,7 +109,7 @@ impl LinkClock {
     /// records and shows the moments of its links: this process's, or
     /// where a unit test put it.
     pub(crate) fn wall(&self) -> u64 {
-        let wall = clock::wall().as_secs();
+        let wall = wall().as_secs();
         #[cfg(test)]
         let wall = {
             self.walls.fetch_add(1, Ordering::Relaxed);
@@ -284,6 +296,19 @@ mod tests {
     /// `net.inet.tcp.autorcvbufmax` (4 MiB by default), and once took all
     /// of a 1 MiB send at once (#1091, #1124).
     const PAST_THE_SOCKET: usize = 8 << 20;
+
+    /// The streams' instant is the links' clock: standing still with it,
+    /// and moved on by exactly what moves it, from where it stands past
+    /// this process's first reading.
+    #[test]
+    fn the_streams_instant_is_the_links_clock() {
+        let clock = LinkClock::default();
+        clock.stand_still();
+        let stood = clock.instant();
+        assert_eq!(clock.instant(), stood);
+        clock.move_on(Duration::from_millis(1499));
+        assert_eq!(clock.instant() - stood, Duration::from_millis(1499));
+    }
 
     /// A wire over one end of a loopback connection whose socket keeps
     /// 16 KiB unsent, and the other end, which reads only when told.

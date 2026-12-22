@@ -225,10 +225,28 @@ pub(crate) fn link_kept(quiet: Option<Duration>) {
     hook_clock::link_kept(hook_clock::stepped(), quiet);
 }
 
+/// Whether to take control of the session `id` back was settled, `taken`
+/// or not, as its new client opened: the log says so, so that a packaged
+/// scenario knows the monitor takes nothing more of it by itself until
+/// another client of it opens (#1797).
+pub(crate) fn take_back(id: &climon2_core::SessionId, taken: bool) {
+    tracing::info!(session = %id, taken, "test hook: take-back settled");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Clock;
+
+    /// A settled take-back is logged with its session and whether it took.
+    #[test]
+    fn a_settled_take_back_is_logged() {
+        let id: climon2_core::SessionId = "0d5c0000-0000-4000-8000-000000000001".parse().unwrap();
+        let log = crate::tests::logged(|| take_back(&id, true));
+        let line = "test hook: take-back settled session=0d5c0000-0000-4000-8000-000000000001 \
+                    taken=true";
+        assert!(log.contains(line), "{log}");
+    }
 
     /// The system's clock of a test: it stands still until the test moves
     /// it.

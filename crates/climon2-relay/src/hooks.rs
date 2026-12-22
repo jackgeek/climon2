@@ -5,12 +5,18 @@
 //! (`climon2_platform::hook_clock`). A number moves the relay's long timers
 //! on by that many milliseconds (#515), so that a packaged scenario can
 //! wait out a minute or a day (monitor-link acceptance, Durations); each
-//! connection's link keeps the system's clock. `=` and a number makes the
-//! long timers and every connection's link stand still that many
-//! milliseconds past what the clock read when it first found that form, so
-//! that a scenario can hold the silence threshold on a clock no slow
-//! machine moves. Without the variable, or before the file says either,
+//! connection's link, and its session streams' waits for credit or room,
+//! keep the system's clock. `=` and a number makes the long timers and
+//! every connection's link and streams stand still that many milliseconds
+//! past what the clock read when it first found that form, so that a
+//! scenario can hold the silence threshold, or a stream's fall-behind
+//! wait, on a clock no slow machine moves. Without the variable, or before the file says either,
 //! nothing is moved.
+//!
+//! `CLIMON2_RELAY_WALL`, a number of seconds since the Unix epoch, puts the
+//! relay's wall clock there and keeps it there: what the relay shows,
+//! remembers and logs is dated then, so that a scenario knows the date and
+//! time of day it will see, whenever it runs.
 use climon2_link::MonitorInstance;
 use climon2_platform::hook_clock::{self, HookClock};
 use std::{cell::Cell, sync::OnceLock, time::Duration};
@@ -19,6 +25,24 @@ use std::{cell::Cell, sync::OnceLock, time::Duration};
 fn clock() -> &'static HookClock {
     static CLOCK: OnceLock<HookClock> = OnceLock::new();
     CLOCK.get_or_init(|| HookClock::named_by("CLIMON2_RELAY_CLOCK"))
+}
+
+/// The relay's wall clock while this process's reads `system`: where
+/// `CLIMON2_RELAY_WALL` puts it, if it does.
+pub(crate) fn wall(system: Duration) -> Duration {
+    put_wall().map_or(system, Duration::from_secs)
+}
+
+/// The second since the Unix epoch `CLIMON2_RELAY_WALL` puts the relay's
+/// wall clock at, if it does: a moment, not a period.
+fn put_wall() -> Option<u64> {
+    static PUT: OnceLock<Option<u64>> = OnceLock::new();
+    *PUT.get_or_init(|| seconds(std::env::var("CLIMON2_RELAY_WALL").ok().as_deref()))
+}
+
+/// The number of seconds `text` holds, if it holds one.
+fn seconds(text: Option<&str>) -> Option<u64> {
+    text?.parse().ok()
 }
 
 thread_local! {
@@ -86,11 +110,65 @@ pub(crate) fn link_kept(quiet: Option<Duration>, monitor: Option<&MonitorInstanc
     tracing::info!(monitor, "{line}");
 }
 
+/// The line a link's thread says of a stream whose events have `waited`
+/// for credit or room and that the step it served them at kept: when it
+/// stepped at a reading of a clock standing still, the line says that
+/// reading and the one the wait began at, past the clock's origin, so that
+/// a packaged scenario moves the clock to the millisecond before the
+/// stream falls behind and then to it. It is said once for each pair of
+/// readings, as `last` remembers, and not for a clock that runs or a
+/// stream whose events wait for nothing.
+pub(crate) fn stream_kept(
+    last: &mut Option<[u128; 2]>,
+    waited: Option<Duration>,
+) -> Option<String> {
+    let still = hook_clock::stepped()?;
+    let since = still.saturating_sub(waited?);
+    let said = [still.as_millis(), since.as_millis()];
+    if last.replace(said) == Some(said) {
+        return None;
+    }
+    let [at, since] = said;
+    Some(format!(
+        "test hook: session stream kept at {at} ms, waiting since {since} ms, \
+         on a clock standing still"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
+
+    /// A stream kept at a reading of a clock standing still is said once
+    /// for each reading and start of its wait; nothing is said of a stream
+    /// that waits for nothing or of a clock that runs.
+    #[test]
+    fn a_kept_stream_is_said_once_for_each_reading_and_start_of_its_wait() {
+        let (clock, _folder) = holding("=1499");
+        let mut last = None;
+        link(&clock, SECOND);
+        let waited = Some(Duration::from_millis(1499));
+        let line = "test hook: session stream kept at 1499 ms, waiting since 0 ms, \
+                    on a clock standing still";
+        assert_eq!(stream_kept(&mut last, waited).as_deref(), Some(line));
+        assert_eq!(stream_kept(&mut last, waited), None, "said already");
+        assert_eq!(stream_kept(&mut last, None), None);
+        let later = "test hook: session stream kept at 1499 ms, waiting since 1000 ms, \
+                     on a clock standing still";
+        let waited = Some(Duration::from_millis(499));
+        assert_eq!(stream_kept(&mut last, waited).as_deref(), Some(later));
+        let too_long = Some(SECOND * 2);
+        let from_origin = "test hook: session stream kept at 1499 ms, waiting since 0 ms, \
+                           on a clock standing still";
+        assert_eq!(
+            stream_kept(&mut last, too_long).as_deref(),
+            Some(from_origin)
+        );
+        hook_clock::step(None);
+        assert_eq!(stream_kept(&mut None, waited), None, "a clock that runs");
+    }
 
     /// A clock whose file holds `text`, and the file's folder.
     fn holding(text: &str) -> (HookClock, tempfile::TempDir) {
@@ -105,9 +183,19 @@ mod tests {
     #[test]
     fn without_the_variable_nothing_is_moved() {
         assert_eq!(std::env::var_os("CLIMON2_RELAY_CLOCK"), None);
+        assert_eq!(std::env::var_os("CLIMON2_RELAY_WALL"), None);
+        assert_eq!(wall(SECOND * 3), SECOND * 3);
         assert_eq!(long_time(SECOND * 3), SECOND * 3);
         assert_eq!(link_time(SECOND * 3), SECOND * 3);
         assert_eq!(hook_clock::stepped(), None);
+    }
+
+    /// `CLIMON2_RELAY_WALL` holds a number of seconds, or puts nothing.
+    #[test]
+    fn the_wall_is_put_at_a_number_of_seconds() {
+        assert_eq!(seconds(Some("1795860000")), Some(1_795_860_000));
+        assert_eq!(seconds(Some("noon")), None);
+        assert_eq!(seconds(None), None);
     }
 
     /// A number moves the long timers on and leaves each link the system's
