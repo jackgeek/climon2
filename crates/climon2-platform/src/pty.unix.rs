@@ -84,6 +84,15 @@ fn set_nonblocking(master: BorrowedFd<'_>) -> io::Result<()> {
     Ok(())
 }
 
+/// The command's output and input: a duplicate of `master`, both nonblocking.
+fn terminal_io(master: BorrowedFd<'_>) -> Result<File, StartFailure> {
+    let duplicate = master
+        .try_clone_to_owned()
+        .map_err(|_| StartFailure::own("cannot open terminal input"))?;
+    set_nonblocking(master).map_err(|_| StartFailure::own("cannot configure command terminal"))?;
+    Ok(File::from(duplicate))
+}
+
 /// A master read failing because the command's side of the terminal is
 /// gone (EIO): the end of its output.
 pub(super) fn output_ended(error: &io::Error) -> bool {
@@ -132,14 +141,17 @@ impl Hosted {
         startup.confirm(clock).map(|()| hosted)
     }
 
-    /// Once the command started: a failure from here on kills it again.
+    /// Once the command started: a failure from here on drops `hosted`, which
+    /// kills and reaps it. So everything that can fail for a running command
+    /// comes after `hosted` holds it, the first look at its session included
+    /// (#1881).
     fn from_master(
         master: Box<dyn MasterPty + Send>,
         pid: u32,
         terminal: process::Terminal,
     ) -> Result<Self, StartFailure> {
-        let session = process::TerminalSession::new(pid, terminal)
-            .map_err(|_| StartFailure::own("cannot identify command session"))?;
+        let unidentified = |_| StartFailure::own("cannot identify command session");
+        let session = process::TerminalSession::unobserved(pid, terminal).map_err(unidentified)?;
         let mut hosted = Self {
             master: Some(master),
             master_io: None,
@@ -147,14 +159,10 @@ impl Hosted {
             session,
             ended: None,
         };
+        hosted.session.observe().map_err(unidentified)?;
         // The master stays open as long as `hosted` holds it, so the borrow is valid.
         let master = unsafe { BorrowedFd::borrow_raw(hosted.fd()) };
-        hosted.master_io =
-            Some(File::from(master.try_clone_to_owned().map_err(|_| {
-                StartFailure::own("cannot open terminal input")
-            })?));
-        set_nonblocking(master)
-            .map_err(|_| StartFailure::own("cannot configure command terminal"))?;
+        hosted.master_io = Some(terminal_io(master)?);
         Ok(hosted)
     }
 
@@ -253,8 +261,7 @@ impl Drop for Hosted {
     fn drop(&mut self) {
         self.close_master();
         if self.ended.is_none() {
-            let _ = self.session.kill();
-            let _ = process::wait(self.pid);
+            self.session.end();
         }
     }
 }
@@ -358,9 +365,66 @@ fn size(rows: u16, cols: u16) -> PtySize {
 mod tests {
     use std::{
         fs::File,
+        io::Read as _,
         os::fd::{AsFd, AsRawFd},
         path::PathBuf,
+        process::Command,
     };
+
+    /// Hosts a running command that ignores SIGHUP while this process may
+    /// open no descriptor, so that the host fails, then says how it failed
+    /// and whether the command is still a child to reap.
+    #[test]
+    #[ignore = "owned subprocess fixture"]
+    fn hosting_fixture() {
+        let (pair, terminal) = super::open_pair(24, 80).unwrap();
+        let mut command = super::CommandBuilder::new("sh");
+        command.args(["-c", "trap '' HUP; echo ready; exec sleep 600"]);
+        super::process::before_fork();
+        let child = pair.slave.spawn_command(command).unwrap();
+        let pid = child.process_id().unwrap();
+        let mut output = pair.master.try_clone_reader().unwrap();
+        output.read_exact(&mut [0; "ready".len()]).unwrap();
+        drop(output);
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit writes only `limit`, which setrlimit only reads.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) },
+            0
+        );
+        let exhausted = libc::rlimit {
+            rlim_cur: 0,
+            ..limit
+        };
+        assert_eq!(
+            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &exhausted) },
+            0
+        );
+        let failure = super::Hosted::from_master(pair.master, pid, terminal).err();
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) }, 0);
+        let reaped = super::process::try_wait(pid).map_err(|error| error.raw_os_error());
+        println!("\n{failure:?} {reaped:?}");
+        assert!(failure.is_some());
+        assert_eq!(reaped, Err(Some(libc::ECHILD)));
+    }
+
+    /// #1881: a start that fails once the command's process is there, here
+    /// for want of a descriptor, kills and reaps that process. In a process
+    /// of its own, as the limit is the whole process's.
+    #[test]
+    fn issue1881_a_start_that_fails_late_kills_and_reaps_the_command() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "pty::unix::tests::hosting_fixture"])
+            .args(["--ignored", "--nocapture", "--test-threads=1"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        let errors = String::from_utf8_lossy(&output.stderr);
+        assert!(text.contains("1 passed"), "{text}{errors}");
+    }
 
     #[test]
     fn a_terminal_size_has_no_pixel_size() {
