@@ -129,22 +129,31 @@ fn control(sequence: &[u8]) -> (Key, &[u8]) {
         return (Key::Other, &[]);
     };
     let (parameters, rest) = (&sequence[..last], &sequence[last + 1..]);
-    let key = match (parameters.strip_prefix(b"<"), sequence[last]) {
-        (Some(report), b'M') => mouse(report, Key::Pressed),
-        (Some(report), b'm') => mouse(report, Key::Released),
-        (None, b'~') => paste_mark(parameters),
-        (None, letter) if parameters.is_empty() => arrow(letter),
-        _ => Key::Other,
+    let key = match parameters.strip_prefix(b"<") {
+        Some(report) => clicked(report, sequence[last]),
+        None => plain(parameters, sequence[last]),
     };
     (key, rest)
 }
 
-/// The key of a sequence that ends in `~` with `parameters`: one of the
-/// two marks around pasted text, or no key here.
-fn paste_mark(parameters: &[u8]) -> Key {
-    match parameters {
-        b"200" => Key::PasteBegins,
-        b"201" => Key::PasteEnds,
+/// The key of a mouse report with the parameters `report` and the last
+/// byte `letter`: the button went down or came up.
+fn clicked(report: &[u8], letter: u8) -> Key {
+    match letter {
+        b'M' => mouse(report, Key::Pressed),
+        b'm' => mouse(report, Key::Released),
+        _ => Key::Other,
+    }
+}
+
+/// The key of a sequence that is no mouse report, with `parameters` and
+/// the last byte `letter`: one of the two marks around pasted text, a
+/// cursor key, which has no parameters, or no key here.
+fn plain(parameters: &[u8], letter: u8) -> Key {
+    match (parameters, letter) {
+        (b"200", b'~') => Key::PasteBegins,
+        (b"201", b'~') => Key::PasteEnds,
+        (b"", letter) => arrow(letter),
         _ => Key::Other,
     }
 }
@@ -161,15 +170,20 @@ fn unfinished(bytes: &[u8]) -> usize {
     let Some(escape) = bytes.iter().rposition(|byte| *byte == ESCAPE) else {
         return whole;
     };
-    let ended = match &bytes[escape + 1..] {
-        [] => false,
-        [b'[', sequence @ ..] => sequence.iter().any(|byte| (0x40..=0x7e).contains(byte)),
-        _ => true,
-    };
-    if ended || whole - escape > HELD_MOST {
+    if ended(&bytes[escape + 1..]) || whole - escape > HELD_MOST {
         whole
     } else {
         escape
+    }
+}
+
+/// Whether the escape sequence that `after` follows an escape to make has
+/// its last byte.
+fn ended(after: &[u8]) -> bool {
+    match after {
+        [] => false,
+        [b'[', sequence @ ..] => sequence.iter().any(|byte| (0x40..=0x7e).contains(byte)),
+        _ => true,
     }
 }
 
@@ -238,7 +252,8 @@ impl Button {
 
     /// The first and the last column of the button, counted from 1.
     fn columns(self) -> (u16, u16) {
-        let width = |button: Self| button.drawn(false).len() as u16;
+        // A button is its label between two marks of three columns each.
+        let width = |button: Self| button.label().len() as u16 + 6;
         let first = match self {
             Self::Approve => INDENT + 1,
             Self::Cancel => INDENT + 1 + width(Self::Approve) + GAP,
