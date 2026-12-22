@@ -27,6 +27,7 @@ impl Monitor {
             self.report(&id, event, now, consumer);
             self.supervisor.processed(&id, bytes);
         }
+        self.copy_ended(clock.now());
         self.initialise(clock.now(), consumer);
     }
 
@@ -72,7 +73,7 @@ impl Monitor {
     pub(super) fn follow_shown(&mut self, now: SystemTime) {
         for (relay, standing) in self.remote.moved() {
             match standing {
-                Standing::Dialling => self.dialling(&relay),
+                Standing::Dialling => self.dialling(&relay, now),
                 Standing::Linked => {}
                 Standing::Down { ending, next } => self.down(relay, ending, next.is_some(), now),
             }
@@ -158,6 +159,7 @@ impl Monitor {
         match event {
             ClientEvent::Presentation(presentation) => {
                 self.saved(id, &presentation);
+                self.pulled(id, &presentation);
                 self.present(id, presentation, consumer);
             }
             ClientEvent::Removed => self.dismiss(id),
@@ -203,9 +205,20 @@ impl Monitor {
         if let Some(news) = self.registry.client(id, event, now) {
             self.announce(id, news, viewed);
         }
-        if opened && self.reacquire.opened(id) {
+        if opened && self.taken_back(id) {
             self.acquire(id, consumer);
         }
+    }
+
+    /// `id`'s new client is open: whether to take control of it back now,
+    /// settled once (#505). A test build logs what was settled
+    /// (`hooks::take_back`), so that a packaged scenario knows the monitor
+    /// will take nothing more by itself.
+    fn taken_back(&mut self, id: &SessionAt) -> bool {
+        let taken = self.reacquire.opened(id);
+        #[cfg(feature = "test-hooks")]
+        crate::hooks::take_back(&id.id, taken);
+        taken
     }
 
     /// Whether `event` opened `id`'s client: a new connection selects
@@ -214,6 +227,7 @@ impl Monitor {
         let opened = matches!(event, ClientEvent::Opened { .. });
         if opened {
             self.annotated(id, Annotating::Selected(false));
+            self.clipboard.opened(id);
         }
         opened
     }
@@ -226,6 +240,7 @@ impl Monitor {
         let held = matches!(self.control(id), Control::Restoring | Control::Controlling);
         if matches!(event, ClientEvent::Ended) {
             self.reacquire.lost(id, selected, held);
+            self.clipboard.lost(id);
             for saved in self.annotations.lost(id) {
                 self.events.push(Event::Annotations(id.clone(), saved));
             }
@@ -348,6 +363,8 @@ mod tests {
             dispatch: tracing::Dispatch::none(),
             link_clock: Arc::new(System),
             look_clock: Arc::new(System),
+            schedule_clock: Arc::new(System),
+            shutdown_clock: Arc::new(crate::Shutdown),
             toasts: Timings::default(),
         })
         .unwrap()
@@ -422,7 +439,7 @@ mod tests {
     fn take(monitor: &mut Monitor, step: Step) {
         match step {
             Step::Down => monitor.down(RELAY, redial::LOST, true, AT),
-            Step::Dialling => monitor.dialling(&RELAY),
+            Step::Dialling => monitor.dialling(&RELAY, AT),
             Step::AwayAndBack => {
                 selects(monitor, 2);
                 selects(monitor, 1);

@@ -27,7 +27,7 @@ The workspace has one package per shipped binary. The CLI, daemon and client nev
 
 | Package | Kind | May depend on |
 |---|---|---|
-| `climon2-launcher` (bin `c2`, the only command name since #303) | shipped | nothing, not even workspace crates (ADR 0002); contains seam 1 |
+| `climon2-launcher` (bin `c2`, the only command name since #303) | shipped | nothing, not even workspace crates (ADR 0002); contains the launcher's hand-off (ADR 0003) |
 | `climon2-core` | shipped lib | crates.io only |
 | `climon2-platform` | shipped lib | `core` |
 | `climon2-cli` (bin `climon2-cli`) | shipped lib + thin main | `core`, `platform`, `discovery`, `config`; never the monitor library or its interface |
@@ -35,7 +35,7 @@ The workspace has one package per shipped binary. The CLI, daemon and client nev
 | `climon2-discovery` | shipped lib | `core`, `platform`; one discovery pass over a climon2 home, for the CLI and the monitor |
 | `climon2-daemon` (bin `climon2-daemon`) | shipped lib + thin main | `core`, `platform`, `vt` |
 | `climon2-client` (bin `climon2-client`, cdylib `libclimon2_client.dylib` or `.so`) | shipped lib + thin main + cdylib | `core`, `platform` |
-| `climon2-install` (bin `climon2-install`, shipped as `install`) | shipped lib + thin main | `core`; contains seam 8 |
+| `climon2-install` (bin `climon2-install`, shipped as `install`) | shipped lib + thin main | `core`; contains the installer's default directory and same-version clobber (ADR 0003) |
 | `climon2-embed` | shipped lib | `core`, `platform`. Client embedding (ADR 0011, #489): running one client library instance for one session; no third-party crate but `tracing` |
 | `climon2-monitor` | shipped lib | `core`, `config`, `platform`, `vt`, `discovery`, `embed`, `link`. The monitor library (ADR 0011), which holds the hub monitor's side of monitor links (#501): no binary, and no terminal, HTTP or WebSocket crate. It never links the client or daemon packages: client libraries are reached by path at runtime |
 | `climon2-monitor-tui` (bin `climon2-monitor`) | shipped lib + thin main | `core`, `platform`, `monitor`; `vt` in its tests only. The monitor's terminal interface. Ratatui is a dependency of this package and of `climon2-relay` only (ADR 0011) |

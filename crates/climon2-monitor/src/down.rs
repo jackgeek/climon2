@@ -260,7 +260,7 @@ mod tests {
     /// while refused, which machine to upgrade, or not dialling.
     #[test]
     fn sel_06_the_strip_says_why_a_relay_is_down_and_what_happens_next() {
-        let now = Instant::now();
+        let now = climon2_platform::clock::epoch();
         let at = |wait: Duration| Some(now + wait);
         let millisecond = Duration::from_millis(1);
         let cases = [

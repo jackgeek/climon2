@@ -6,7 +6,7 @@
 //! remembered relay, asking nothing and printing nothing.
 use climon2_core::exit::CLIMON2_ERROR;
 use climon2_monitor::{
-    Error, Greeting, Paired, Startup,
+    Error, Greeting, Paired, Startup, System,
     links::{self, Pin},
 };
 use std::io::{self, BufRead, IsTerminal, Write};
@@ -26,7 +26,7 @@ pub(crate) fn run(address: &str, name: Option<&str>) -> Result<u32, Error> {
     let largest_record = startup.config.settings().limits.library().wire_frame_bytes;
     let greeting = Greeting::starting(largest_record);
     let paired = logged(&startup, || {
-        links::pair(&startup.home, address, name, pin, greeting)
+        links::pair(&startup.home, address, name, pin, greeting, &System)
     })?
     .map_err(|unpaired| Error::new(CLIMON2_ERROR, unpaired))?;
     println!("{}", reported(&paired, name.is_some()));

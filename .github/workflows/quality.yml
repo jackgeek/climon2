@@ -12,14 +12,20 @@ name: Quality
 # here. They run on push instead, which only people with write access can do, and
 # GitHub shows each result on the pull request whose head is that commit.
 #
-# The Linux and Windows gates share one PC, so a run's Windows gate starts only
-# once its Linux gate has passed, and not at all when that failed (owner
-# decision, 2026-12-17, #1262). The macOS gate waits for neither.
+# Every gate of a run starts at once and passes or fails on its own (owner
+# decision, 2026-12-21, #1789). The Linux and Windows gates share one PC and
+# load it together; a test that fails under that load gets its own ticket.
 #
 # The base job asks tools/quality-scope.sh which gates a run has. A push to one
 # of the monitor links, TUI redo or TUI look feature's branches has none; a
 # manual run there gates a stack of ticket branches from its top (#488, #845,
 # #1455).
+#
+# Hold by default (#1733): a push to any other branch but main has gates only
+# while an open pull request that is not a draft has that branch as its head.
+# A draft costs nothing until it is marked ready; then the merge loop
+# (tools/agents/merge-loop.sh) runs this workflow by hand with changed_paths,
+# which selects the gates a push would.
 #
 # A job runs only while its platform is listed in the repository variable
 # CLIMON2_OWN_RUNNERS (for example "linux,windows,macos"), so a push never waits
@@ -38,11 +44,19 @@ on:
   push:
     branches: ["**"]
   workflow_dispatch:
+    inputs:
+      changed_paths:
+        description: Select gates by the branch's changed paths, as a push does
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
-# A newer push to the same branch supersedes its in-progress gates.
+# A newer push to the same branch supersedes its in-progress gates. Each gate
+# job also has a concurrency group of its own machine's, which only queues:
+# Release timing (release-timing.yml) shares them, so that its real-time
+# bounds never run while a gate loads the machine (#1820).
 concurrency:
   group: quality-${{ github.ref }}
   cancel-in-progress: true
@@ -54,6 +68,9 @@ jobs:
   base:
     name: Select the gates and the changed-source mutation base
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       sha: ${{ steps.base.outputs.sha }}
       gates: ${{ steps.base.outputs.gates }}
@@ -61,6 +78,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Whether an open pull request that is not a draft has this branch as its
+      # head (#1733). A failed look-up leaves the output empty, which runs the
+      # gates.
+      - id: pr
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          state=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+            -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" \
+            --jq 'if length == 0 then "none" elif any(.[]; .draft | not) then "ready" else "draft" end')
+          echo "pr=$state" >> "$GITHUB_OUTPUT"
       # Which gates this run has and the commit they mutate against. A push to
       # one of the monitor links feature's branches has none (#488).
       - id: base
@@ -68,6 +99,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
+          PR: ${{ steps.pr.outputs.pr }}
+          CHANGED: ${{ inputs.changed_paths }}
         run: bash tools/quality-scope.sh >> "$GITHUB_OUTPUT"
 
   # Only a push to main looks, and only a run on another branch whose head had
@@ -105,6 +138,12 @@ jobs:
       && contains(vars.CLIMON2_OWN_RUNNERS, 'linux')
       && needs.prior.outputs.run == ''
     runs-on: [self-hosted, Linux, X64, climon2-quality]
+    # The release-timing job that must not run while this gate loads its
+    # machine shares this group (release-timing.yml). It queues and never
+    # cancels.
+    concurrency:
+      group: own-hardware-linux-gate
+      queue: max
     # A hung gate holds the only Linux runner, so every other push waits on it
     # (#401). The longest passing Linux gate took 171 min (287 mutants,
     # 2026-11-24); the others took 4-109 min. #1257, with 893 mutants, had not
@@ -113,10 +152,11 @@ jobs:
     timeout-minutes: 720
     env:
       CLIMON2_MUTATION_BASE: ${{ needs.base.outputs.sha }}
-      # Two workers, which share 24 test programs at once: 12 each, and so 12 in
-      # the gate's unloaded runs of the suite too (owner decision, 2026-12-02,
-      # docs/for-humans/quality-runners.md, "Test programs at once").
-      CLIMON2_MUTATION_WORKERS: "2"
+      # Eight workers, each running 8 test programs at once (xtask's Linux
+      # default), towards keeping 16 of the PC's 32 CPUs busy; the Windows VM
+      # has the rest (owner decision, 2026-12-19, #1563;
+      # docs/for-humans/quality-runners.md, "Raising the Linux gate's load").
+      CLIMON2_MUTATION_WORKERS: "8"
       # Each worker's Cargo gets 4 build jobs and 4 test threads.
       CLIMON2_MUTATION_WORKER_JOBS: "4"
       # The rest of the gate, such as its own baseline, gets 4 build jobs and 4
@@ -138,6 +178,14 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - uses: ./.github/actions/controlled-bash
+      # A cancelled gate's runner kills only the processes it lists, one at a
+      # time: children a test process forks meanwhile, and daemons that clear
+      # their environment, outlive the job, re-parented to PID 1 (#1748). Every
+      # process running from this workspace's build ends here, and again after
+      # the gate, cancelled or not.
+      - name: End processes earlier gates left
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       # A cancelled or failed gate leaves its mutation workers' copies behind,
       # and with clean: false they would fill the machine's disk.
       - name: Remove leftover mutation workers
@@ -150,33 +198,48 @@ jobs:
         run: cargo xtask clear-test-tmp
       - name: Set up pinned quality tools
         run: cargo xtask setup-quality
+      # The machine's load, CPU busy share and memory in use are sampled through
+      # the gate and summarized in its log and summary, so the next step in its
+      # load is chosen from data (#1563).
       - name: Qualify changed host source
         run: |
+          rm -f "$RUNNER_TEMP/machine-load"
+          python3 tools/machine-load.py sample "$RUNNER_TEMP/machine-load" &
+          sampler=$!
           started=$SECONDS
           status=0
           cargo xtask mutate || status=$?
-          echo "- Linux gate on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
+          kill "$sampler"
+          load=$(python3 tools/machine-load.py summary "$RUNNER_TEMP/machine-load")
+          echo "$load"
+          echo "- Linux gate on $(hostname): exit $status after $(( (SECONDS - started + 59) / 60 )) min. $load" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: End the gate's processes
+        if: always()
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       - name: Clear the gate's test directories
         if: always()
         continue-on-error: true
         run: cargo xtask clear-test-tmp
 
-  # Waits for the Linux gate, which shares its PC (#1262). A Linux gate that
-  # failed or was cancelled leaves this one skipped, which merge readiness never
-  # takes for a pass. `skipped` is a run that has no Linux gate to wait for: the
-  # Linux job's other conditions are this job's too.
+  # Starts with the Linux and macOS gates and waits for neither (#1789).
   windows:
     name: Windows-only CRAP and mutation / own hardware
-    needs: [base, prior, linux]
+    needs: [base, prior]
     if: >-
       !cancelled()
       && needs.base.result == 'success'
       && contains(needs.base.outputs.gates, 'windows')
       && contains(vars.CLIMON2_OWN_RUNNERS, 'windows')
       && needs.prior.outputs.run == ''
-      && (needs.linux.result == 'success' || needs.linux.result == 'skipped')
     runs-on: [self-hosted, Windows, X64, climon2-quality]
+    # The release-timing job that must not run while this gate loads its
+    # machine shares this group (release-timing.yml). It queues and never
+    # cancels.
+    concurrency:
+      group: own-hardware-windows-gate
+      queue: max
     # The longest passing Windows gate took 68 min (2026-11-23) (#401). #1257
     # combines eighteen pull requests, so it has more mutants than any before.
     timeout-minutes: 240
@@ -213,6 +276,15 @@ jobs:
           for dir in crates/*/; do [ -f "${dir}Cargo.toml" ] || rm -rf "$dir"; done
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
+      # A cancelled gate's runner kills only the processes it lists, one at a
+      # time: children a test process forks meanwhile, and daemons that clear
+      # their environment, outlive the job, re-parented to PID 1 (#1748). Every
+      # process running from this workspace's build ends here, and again after
+      # the gate, cancelled or not.
+      - name: End processes earlier gates left
+        continue-on-error: true
+        run: |
+          "$CLIMON2_QUALITY_PYTHON" tools/test-mutation.py sweep target
       # A cancelled or failed gate leaves its mutation workers' copies behind,
       # and with clean: false they would fill the machine's disk.
       - name: Remove leftover mutation workers
@@ -231,6 +303,11 @@ jobs:
           cargo xtask mutate --native-only || status=$?
           echo "- Windows gate on $(hostname), $(cmd //c ver | tr -d '\r' | grep .): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: End the gate's processes
+        if: always()
+        continue-on-error: true
+        run: |
+          "$CLIMON2_QUALITY_PYTHON" tools/test-mutation.py sweep target
       - name: Clear the gate's test directories
         if: always()
         continue-on-error: true
@@ -246,6 +323,12 @@ jobs:
       && contains(vars.CLIMON2_OWN_RUNNERS, 'macos')
       && needs.prior.outputs.run == ''
     runs-on: [self-hosted, macOS, X64, climon2-quality]
+    # The release-timing job that must not run while this gate loads its
+    # machine shares this group (release-timing.yml). It queues and never
+    # cancels.
+    concurrency:
+      group: own-hardware-macos-gate
+      queue: max
     # No macOS gate has run here yet; as Windows, which also qualifies only
     # native source (#401).
     timeout-minutes: 120
@@ -272,6 +355,14 @@ jobs:
       - name: Install universal payload targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: ./.github/actions/controlled-bash
+      # A cancelled gate's runner kills only the processes it lists, one at a
+      # time: children a test process forks meanwhile, and daemons that clear
+      # their environment, outlive the job, re-parented to PID 1 (#1748). Every
+      # process running from this workspace's build ends here, and again after
+      # the gate, cancelled or not.
+      - name: End processes earlier gates left
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       # A cancelled or failed gate leaves its mutation workers' copies behind,
       # and with clean: false they would fill the machine's disk.
       - name: Remove leftover mutation workers
@@ -292,6 +383,10 @@ jobs:
           cargo xtask mutate --native-only || status=$?
           echo "- macOS gate on $(hostname), $(sw_vers -productVersion) $(uname -m): exit $status after $(( (SECONDS - started + 59) / 60 )) min" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
+      - name: End the gate's processes
+        if: always()
+        continue-on-error: true
+        run: python3 tools/test-mutation.py sweep target
       - name: Clear the gate's test directories
         if: always()
         continue-on-error: true

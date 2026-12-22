@@ -1,5 +1,16 @@
 use alacritty_terminal::vte::{Params, Parser, Perform};
-use climon2_vt::token::{CLIPBOARD_BODY, Kind, MAX_BODY, Token, Tokenizer};
+use climon2_vt::token::{Kind, MAX_BODY, Token, Tokenizer, clipboard_body};
+
+/// The largest copy the clipboard tests' tokenizer holds whole, and the
+/// longest OSC 52 body that carries one: its 87,384 base64 characters with
+/// the usual body's room for `52;` and the selection.
+const COPY: usize = 65_536;
+const CLIPBOARD_BODY: usize = MAX_BODY + 87_384;
+
+/// The session daemon's tokenizer, holding a copy of up to [`COPY`] bytes.
+fn held() -> Tokenizer {
+    Tokenizer::clipboard(COPY)
+}
 
 fn tokens(reads: &[&[u8]]) -> Vec<(Kind, Vec<u8>)> {
     tokens_of(Tokenizer::new(), reads)
@@ -448,14 +459,46 @@ fn the_daemon_tokenizer_holds_a_clipboard_write_up_to_its_own_bound() {
     let (first, rest) = kept.split_at(3_000);
     let (middle, last) = rest.split_at(60_000);
     assert_eq!(
-        tokens_of(Tokenizer::clipboard(), &[first, middle, last]),
+        tokens_of(held(), &[first, middle, last]),
         [(Kind::Osc, kept.clone())]
     );
     let other = oversized(b"\x1b]7501;", MAX_BODY - 4, b"\x07");
     assert_eq!(
-        tokens_of(Tokenizer::clipboard(), &[&other, b"a"]),
+        tokens_of(held(), &[&other, b"a"]),
         [token(Kind::Oversized, b""), text(b"a")]
     );
+}
+
+/// ADR 0023 (the session's limit is given when it starts): the bound is the
+/// base64 of the largest copy the tokenizer is made for, four characters for
+/// every three bytes or part of three, beside the usual body. A write at the
+/// bound is held whole and one group past it is an overflow, at the smallest
+/// limit and at one of 1,048,576 bytes.
+#[test]
+fn the_clipboard_bound_follows_the_largest_copy_the_tokenizer_is_made_for() {
+    assert_eq!(clipboard_body(COPY), CLIPBOARD_BODY);
+    for (copy, characters) in [
+        (1, 4),
+        (2, 4),
+        (3, 4),
+        (4, 8),
+        (1024, 1368),
+        (1_048_576, 1_398_104),
+    ] {
+        assert_eq!(clipboard_body(copy), MAX_BODY + characters, "{copy}");
+        let kept = clipboard(b"\x1b]52;c;", b'A', MAX_BODY + characters - 5, b"");
+        assert_eq!(
+            tokens_of(Tokenizer::clipboard(copy), &[&kept]),
+            [(Kind::Osc, kept.clone())],
+            "{copy}"
+        );
+        let past = clipboard(b"\x1b]52;c;", b'A', MAX_BODY + characters - 4, b"AAA");
+        assert_eq!(
+            tokens_of(Tokenizer::clipboard(copy), &[&past]),
+            [token(Kind::ClipboardOverflow, b"c")],
+            "{copy}"
+        );
+    }
 }
 
 /// #476 (owner decision, 2026-11-29: a write too long to hold is checked as
@@ -466,7 +509,7 @@ fn the_daemon_tokenizer_holds_a_clipboard_write_up_to_its_own_bound() {
 /// ordinary oversized token, dropped silently.
 #[test]
 fn a_write_past_the_bound_is_an_overflow_only_when_its_data_is_base64() {
-    let overflow = |write: &[u8]| tokens_of(Tokenizer::clipboard(), &[write, b"a"]);
+    let overflow = |write: &[u8]| tokens_of(held(), &[write, b"a"]);
     // At least one byte past the bound, with 3 base64 characters past the
     // last whole group, so each tail decides validity on its own.
     let characters = (CLIPBOARD_BODY - 5) / 4 * 4 + 3;
@@ -523,14 +566,14 @@ fn a_cancelled_or_interrupted_overflow_still_ends_as_one() {
     cancelled.pop();
     cancelled.push(0x18);
     assert_eq!(
-        tokens_of(Tokenizer::clipboard(), &[&cancelled]),
+        tokens_of(held(), &[&cancelled]),
         [token(Kind::ClipboardOverflow, b""), text(b"\x18")]
     );
     let mut interrupted = clipboard(b"\x1b]52;c;", b'A', groups, b"");
     interrupted.pop();
     interrupted.extend_from_slice(b"\x1b7");
     assert_eq!(
-        tokens_of(Tokenizer::clipboard(), &[&interrupted]),
+        tokens_of(held(), &[&interrupted]),
         [
             token(Kind::ClipboardOverflow, b"c"),
             token(Kind::Escape, b"\x1b7")

@@ -9,17 +9,13 @@ mod common;
 use climon2_link::{PublicKey, RelayClose};
 use climon2_monitor::{Action, Change, LinkState, Linking, Monitor};
 use common::*;
-use std::{
-    sync::Arc,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 /// No jitter, a first delay of 1 second and a cap of 8.
 const STEADY: &str =
     "monitor.limits.retry = { initial_ms = 1000, cap_ms = 8000, jitter_percent = 0 }";
-/// How long a test waits to be sure no dial comes.
-const QUIET: Duration = Duration::from_millis(300);
+/// The wait a relay's link keeps until it is to be dialled again.
+const REDIAL: &str = "redial wait";
 const SECOND: Duration = Duration::from_secs(1);
 const MILLISECOND: Duration = Duration::from_millis(1);
 
@@ -65,17 +61,15 @@ impl Dialling {
 
     /// Steps the monitor until its link to the relay is `state`.
     fn until(&mut self, state: LinkState) {
-        let deadline = Instant::now() + WAIT;
         let key = self.key();
-        while self.monitor.link_state(&key) != Some(state) {
-            assert!(
-                Instant::now() < deadline,
-                "{:?}",
-                self.monitor.link_state(&key)
-            );
+        let reached = give_up::poll_for(|| {
+            if self.monitor.link_state(&key) == Some(state) {
+                return Some(());
+            }
             self.monitor.step(&climon2_monitor::System, &Fake);
-            thread::sleep(Duration::from_millis(5));
-        }
+            None
+        });
+        assert!(reached.is_some(), "{:?}", self.monitor.link_state(&key));
     }
 
     /// Steps the monitor until the relay is to be dialled again `wait`
@@ -90,9 +84,10 @@ impl Dialling {
     fn dialled_after(&mut self, wait: Duration) {
         self.redials_in(wait, "link lost");
         self.clock.advance(wait - MILLISECOND);
-        assert!(!self.relay.dialled_within(QUIET), "no dial before {wait:?}");
+        self.clock.waits(REDIAL);
+        assert!(!self.relay.dialled_yet(), "no dial before {wait:?}");
         self.clock.advance(MILLISECOND);
-        assert!(self.relay.dialled_within(WAIT), "a dial at {wait:?}");
+        self.relay.dialled();
     }
 
     /// Renames the relay `name` from the monitor's links dialog, and
@@ -104,13 +99,15 @@ impl Dialling {
             address: None,
         };
         let rename = Action::Link(Linking::Relay(self.key(), rename));
-        self.monitor.act(rename, Instant::now(), &Fake);
-        let deadline = Instant::now() + WAIT;
-        while self.monitor.relays()[0].name != name {
-            assert!(Instant::now() < deadline, "never renamed {name}");
+        self.monitor.act(rename, now(), &Fake);
+        let reached = give_up::poll_for(|| {
+            if self.monitor.relays()[0].name == name {
+                return Some(());
+            }
             self.monitor.step(&climon2_monitor::System, &Fake);
-            thread::sleep(Duration::from_millis(5));
-        }
+            None
+        });
+        assert!(reached.is_some(), "never renamed {name}");
     }
 
     fn leave(mut self) {
@@ -194,7 +191,8 @@ fn loss_07_a_refusing_relay_is_redialled_every_60_seconds() {
     dialling.relay.incompatible(own);
     dialling.redials_in(60 * SECOND, "incompatible");
     dialling.clock.advance(60 * SECOND - MILLISECOND);
-    assert!(!dialling.relay.dialled_within(QUIET), "not before 60 s");
+    dialling.clock.waits(REDIAL);
+    assert!(!dialling.relay.dialled_yet(), "not before 60 s");
     dialling.clock.advance(MILLISECOND);
 
     for (reason, why) in [
@@ -231,7 +229,7 @@ fn loss_07_after_forgotten_or_disconnected_nothing_is_dialled() {
         "the relay no longer remembers this monitor",
     ));
     forgotten.clock.advance(3600 * SECOND);
-    assert!(!forgotten.relay.dialled_within(QUIET));
+    assert!(!forgotten.relay.dialled_yet());
     forgotten.leave();
 
     let mut disconnected = Dialling::new(STEADY);
@@ -248,7 +246,7 @@ fn loss_07_after_forgotten_or_disconnected_nothing_is_dialled() {
     // moves only once that look has the relay disconnected.
     disconnected.until(LinkState::Over("disconnected"));
     disconnected.clock.advance(3600 * SECOND);
-    assert!(!disconnected.relay.dialled_within(Duration::from_secs(1)));
+    assert!(!disconnected.relay.dialled_yet());
     disconnected.leave();
 }
 
@@ -265,19 +263,15 @@ fn loss_08_reconnect_and_an_address_edit_dial_at_once() {
     dialling.relay.refuse(own, RelayClose::Busy);
     dialling.redials_in(60 * SECOND, "busy");
     let reconnect = Action::Link(Linking::Relay(key, Change::Reconnect));
-    dialling
-        .monitor
-        .act(reconnect.clone(), Instant::now(), &Fake);
+    dialling.monitor.act(reconnect.clone(), now(), &Fake);
     let served = dialling.relay.serve(own);
     dialling.until(LinkState::Linked);
-    dialling.monitor.act(reconnect, Instant::now(), &Fake);
+    dialling.monitor.act(reconnect, now(), &Fake);
     dialling.renamed("yak");
     served.drop_link();
     dialling.redials_in(SECOND, "link lost");
-    assert!(
-        !dialling.relay.dialled_within(QUIET),
-        "a Reconnect while linked"
-    );
+    dialling.clock.waits(REDIAL);
+    assert!(!dialling.relay.dialled_yet(), "a Reconnect while linked");
 
     let moved = dialling.relay.moved();
     dialling.stored.address = moved.address.to_string();
@@ -308,18 +302,20 @@ fn loss_08_a_starting_monitor_dials_every_relay_at_once() {
         why: "on hold",
         next,
     };
-    let deadline = Instant::now() + WAIT;
     let states = |monitor: &Monitor| {
         [
             monitor.link_state(&refusing.identity.public()),
             monitor.link_state(&linking.identity.public()),
         ]
     };
-    while states(&monitor) != [Some(refused), Some(LinkState::Linked)] {
-        assert!(Instant::now() < deadline, "{:?}", states(&monitor));
+    let reached = give_up::poll_for(|| {
+        if states(&monitor) == [Some(refused), Some(LinkState::Linked)] {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{:?}", states(&monitor));
     drop(served);
     leave(&mut monitor);
 }
@@ -335,11 +331,13 @@ fn loss_08_a_pending_redial_keeps_the_wait_it_had_left() {
     served.drop_link();
     dialling.redials_in(SECOND, "link lost");
     dialling.clock.advance(SECOND / 2);
-    assert!(!dialling.relay.dialled_within(Duration::from_secs(2)));
+    dialling.clock.waits(REDIAL);
+    assert!(!dialling.relay.dialled_yet());
     dialling.clock.advance(SECOND / 2 - MILLISECOND);
-    assert!(!dialling.relay.dialled_within(QUIET));
+    dialling.clock.waits(REDIAL);
+    assert!(!dialling.relay.dialled_yet());
     dialling.clock.advance(MILLISECOND);
-    assert!(dialling.relay.dialled_within(WAIT));
+    dialling.relay.dialled();
     dialling.leave();
 }
 
@@ -373,18 +371,47 @@ impl Unanswering {
             (fd, u16::from_be(address.sin_port))
         };
         let address = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        // Each connect while the accept queue has room completes, and is
+        // queued once the listener has taken its last step; once the queue
+        // holds more than the listener's backlog, a SYN is dropped.
         let mut queued = Vec::new();
-        while let Ok(stream) =
-            std::net::TcpStream::connect_timeout(&address, Duration::from_millis(300))
+        while let (length, backlog) = queue(fd)
+            && length <= backlog
         {
-            queued.push(stream);
-            assert!(queued.len() < 16, "the queue never filled");
+            queued.push(std::net::TcpStream::connect(address).unwrap());
+            let connections = queued.len();
+            give_up::wait_for("a connection queued", || {
+                (queue(fd).0 as usize >= connections).then_some(())
+            });
+            assert!(connections < 16, "the queue never filled");
         }
         Self {
             fd,
             address,
             _queued: queued,
         }
+    }
+}
+
+/// How many connections the listening socket `fd` has queued, and its
+/// backlog, as Linux's `TCP_INFO` tells them for a listener.
+#[cfg(target_os = "linux")]
+fn queue(fd: i32) -> (u32, u32) {
+    // SAFETY: a zeroed `tcp_info` of the length given, filled in by the
+    // kernel for a socket this test owns.
+    unsafe {
+        let mut info: libc::tcp_info = std::mem::zeroed();
+        let mut length = std::mem::size_of::<libc::tcp_info>() as libc::socklen_t;
+        let pointer = (&raw mut info).cast::<libc::c_void>();
+        let got = libc::getsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            libc::TCP_INFO,
+            pointer,
+            &raw mut length,
+        );
+        assert_eq!(got, 0);
+        (info.tcpi_unacked, info.tcpi_sacked)
     }
 }
 
@@ -397,7 +424,9 @@ impl Drop for Unanswering {
 }
 
 /// LOSS-07 (K9): a dial whose TCP connect has not completed in 10 seconds
-/// is a failed dial, after which the backoff's first delay is waited.
+/// is a failed dial, after which the backoff's first delay is waited. The
+/// 10 seconds pass on the links' clock, which the test moves: the dial is
+/// still under way a millisecond short of them, and given up at them.
 #[cfg(target_os = "linux")]
 #[test]
 fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
@@ -410,20 +439,23 @@ fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
     let clock = Manual::new();
     let mut monitor = started_on(&root, STEADY, Arc::new(clock.clone()));
     let key = relay.identity.public();
-    let started = Instant::now();
-    let next = climon2_monitor::Clock::now(&clock) + SECOND;
+    clock.waits("connect wait");
+    clock.advance(Duration::from_millis(9_999));
+    clock.waits("connect wait");
+    monitor.step(&climon2_monitor::System, &Fake);
+    assert_eq!(monitor.link_state(&key), Some(LinkState::Dialling));
+    clock.advance(Duration::from_millis(1));
     let failed = LinkState::Redialling {
         why: "link lost",
-        next,
+        next: climon2_monitor::Clock::now(&clock) + SECOND,
     };
-    while monitor.link_state(&key) != Some(failed) {
-        assert_eq!(monitor.link_state(&key), Some(LinkState::Dialling));
-        assert!(started.elapsed() < Duration::from_secs(13), "never gave up");
-        monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(20));
-    }
-    let waited = started.elapsed();
-    assert!(waited >= Duration::from_millis(9_900), "{waited:?}");
+    until_link_state(&mut monitor, &key, failed);
+    // The links' clock gave it up, not the system's connect timeout.
+    let logged = monitor_log(&root);
+    assert!(
+        logged.contains("error=\"not connected within 10 seconds\""),
+        "{logged}"
+    );
     leave(&mut monitor);
 }
 
@@ -532,11 +564,8 @@ fn log_06_the_first_failed_dial_after_the_start_is_info() {
         let line = format!(" {level} climon2_monitor::remote::hold: relay dial failed");
         monitor_log(&root).matches(&line).count()
     };
-    let deadline = Instant::now() + WAIT;
-    while failed("INFO") == 0 {
-        assert!(Instant::now() < deadline, "{}", monitor_log(&root));
-        thread::sleep(Duration::from_millis(10));
-    }
+    let reached = give_up::poll_for(|| (failed("INFO") != 0).then_some(()));
+    assert!(reached.is_some(), "{}", monitor_log(&root));
     // The line is logged before the redial's time is taken from the
     // clock: the clock moves only once the monitor has that time (#815).
     let key = relay.identity.public();
@@ -544,16 +573,17 @@ fn log_06_the_first_failed_dial_after_the_start_is_info() {
         why: "link lost",
         next: climon2_monitor::Clock::now(&clock) + SECOND,
     };
-    while monitor.link_state(&key) != Some(redial) {
-        assert!(Instant::now() < deadline, "{:?}", monitor.link_state(&key));
+    let reached = give_up::poll_for(|| {
+        if monitor.link_state(&key) == Some(redial) {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{:?}", monitor.link_state(&key));
     clock.advance(SECOND);
-    while failed("DEBUG") == 0 {
-        assert!(Instant::now() < deadline, "{}", monitor_log(&root));
-        thread::sleep(Duration::from_millis(10));
-    }
+    let reached = give_up::poll_for(|| (failed("DEBUG") != 0).then_some(()));
+    assert!(reached.is_some(), "{}", monitor_log(&root));
     assert_eq!(failed("INFO"), 1, "{}", monitor_log(&root));
     // Each system words a refused connection its own way.
     let refused = if cfg!(unix) {

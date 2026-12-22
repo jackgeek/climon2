@@ -351,6 +351,8 @@ impl Arena {
                     clipboard: native::Clipboard {
                         kind: number(&value["kind"]),
                         reserved: 0,
+                        number: number(&value["number"]),
+                        size: number(&value["size"]),
                         bytes: self.hex(&value["bytes"]),
                     },
                 }
@@ -404,6 +406,14 @@ impl Arena {
             }
             native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT => native::ResponseResult {
                 changed: number(&value["changed"]),
+            },
+            native::CLIPBOARD_RESULT => native::ResponseResult {
+                copy: native::CopyResult {
+                    held: number(&value["held"]),
+                    reserved: [0; 7],
+                    number: number(&value["number"]),
+                    size: number(&value["size"]),
+                },
             },
             native::LEFT => native::ResponseResult {
                 attachment_detached: number(&value["attachment_detached"]),

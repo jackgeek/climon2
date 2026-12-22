@@ -15,8 +15,8 @@
 //! What the bytes mean is the caller's: contents this seam accepts can
 //! still be malformed for their reader. The rules are here; how a file is
 //! opened without following a link, what makes it reachable by others, and
-//! how it is replaced are each platform's (`key_storage/unix.rs`,
-//! `key_storage/windows.rs`).
+//! how it is replaced are each platform's (`key_storage.unix.rs`,
+//! `key_storage.windows.rs`).
 
 use crate::private::private_directory;
 use climon2_core::pairing::Unreadable;
@@ -58,6 +58,12 @@ impl KeyStore {
     ///
     /// A process killed mid-write leaves its temporary file behind: it is
     /// owner-only, named `.<name>.<random>.tmp`, and never read.
+    ///
+    /// On Windows a replace that a holder of the file refuses is tried
+    /// again for up to a second first, as a read is; then it fails, naming
+    /// the key file, and the temporary file is removed. On Unix nothing
+    /// holds a file against a rename, so it is tried once. Unix makes the
+    /// rename durable by flushing the folder; Windows cannot flush a folder.
     pub fn store(&self, name: &str, contents: &[u8]) -> io::Result<()> {
         let path = self.path(name)?;
         refuse_empty(&path, contents)?;
@@ -76,10 +82,12 @@ impl KeyStore {
     ///   failed. The operating system's error is kept.
     ///
     /// On Windows a read that a holder of the file refuses is tried again
-    /// for up to a second first (ADR 0013, decision 3).
+    /// for up to a second first (ADR 0013, decision 3): access denied, a
+    /// sharing violation or a lock violation. On Unix nothing holds a file
+    /// against a reader, so it is looked at once.
     pub fn load(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let path = self.path(name)?;
-        native::patiently(&path, || look(&path)).map_err(|unsound| unsound.error(&path))
+        os::patiently(&path, || look(&path)).map_err(|unsound| unsound.error(&path))
     }
 
     /// Where the key file `name` lives. A name is one plain file name: no
@@ -107,13 +115,13 @@ impl KeyStore {
     /// durable with the folder where the platform can.
     fn publish(&self, temporary: &Path, path: &Path, contents: &[u8]) -> io::Result<()> {
         let published = write_new(temporary, contents)
-            .and_then(|file| native::replace(file, temporary, path))
+            .and_then(|file| os::replace(file, temporary, path))
             .map_err(|error| not_replaced(path, &error));
         if published.is_err() {
             let _ = fs::remove_file(temporary);
         }
         published?;
-        native::sync_folder(&self.directory)
+        os::sync_folder(&self.directory)
     }
 }
 
@@ -152,7 +160,7 @@ impl Unsound {
 /// One look at the key file at `path`: its whole contents, or `None` when
 /// nothing is there.
 fn look(path: &Path) -> Result<Option<Vec<u8>>, Unsound> {
-    match native::open(path) {
+    match os::open(path) {
         Ok(file) => read_sound(file).map(Some),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(unopened(path, error)),
@@ -162,14 +170,14 @@ fn look(path: &Path) -> Result<Option<Vec<u8>>, Unsound> {
 /// Why the key file at `path` did not open: damage when the platform sees
 /// that what is there is no key file, and otherwise the open's own `error`.
 fn unopened(path: &Path, error: io::Error) -> Unsound {
-    native::never_opens(path).map_or(Unsound::Unreadable(error), Unsound::Damaged)
+    os::never_opens(path).map_or(Unsound::Unreadable(error), Unsound::Damaged)
 }
 
 /// The whole contents of an opened key file, or what makes them
 /// untrustworthy: the platform's kind, owner and access problems first,
 /// then an empty file. A check or a read that fails makes it unreadable.
 fn read_sound(mut file: File) -> Result<Vec<u8>, Unsound> {
-    if let Some(problem) = native::problem(&file).map_err(Unsound::Unreadable)? {
+    if let Some(problem) = os::problem(&file).map_err(Unsound::Unreadable)? {
         return Err(Unsound::Damaged(problem));
     }
     let mut contents = Vec::new();
@@ -196,7 +204,7 @@ impl climon2_core::pairing::KeyFiles for KeyStore {
 /// Writes `contents` to a new owner-only file and flushes them to disk,
 /// handing the still-open file on to the replace.
 fn write_new(path: &Path, contents: &[u8]) -> io::Result<File> {
-    let mut file = native::create(path)?;
+    let mut file = os::create(path)?;
     file.write_all(contents)?;
     file.sync_all()?;
     Ok(file)
@@ -211,17 +219,25 @@ fn not_replaced(path: &Path, error: &io::Error) -> io::Error {
 }
 
 #[cfg(feature = "test-hooks")]
-#[path = "key_storage/hook.rs"]
+#[path = "key_storage.hook.rs"]
 pub mod hook;
 
-#[cfg(any(windows, test))]
-#[path = "key_storage/retry.rs"]
+// Neutral, so every platform builds, tests and mutates its rules. Only
+// Windows calls it: `key_storage.windows.rs` and `patience.windows.rs`.
+#[allow(
+    dead_code,
+    reason = "Only key_storage.windows.rs and patience.windows.rs call the retry."
+)]
+#[path = "key_storage.retry.rs"]
 pub(crate) mod retry;
 
 #[cfg(unix)]
-#[path = "key_storage/unix.rs"]
-mod native;
-
+#[path = "key_storage.unix.rs"]
+mod unix;
+#[cfg(unix)]
+use unix as os;
 #[cfg(windows)]
-#[path = "key_storage/windows.rs"]
-mod native;
+#[path = "key_storage.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;

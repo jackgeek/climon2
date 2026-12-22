@@ -331,6 +331,33 @@ fn exec_passes_on_the_daemon_notification_assembly_limits() {
     }
 }
 
+/// ADR 0023 (exec-provided clipboard limit): exec reads the largest copy
+/// the new session's daemon holds from `monitor.limits.payload.clipboard_kib`,
+/// 1,024 units of 1,024 bytes when absent, as the monitor does, and refuses
+/// the file when it is out of range or past what a total it sets holds.
+#[test]
+fn exec_passes_on_the_largest_clipboard_copy() {
+    assert_eq!(
+        exec("").unwrap().clipboard,
+        ClipboardLimit::new(1024).unwrap()
+    );
+    for kib in [1, 2048, 65_536] {
+        let text = format!("monitor.limits.payload.clipboard_kib = {kib}");
+        let limit = ClipboardLimit::new(kib).unwrap();
+        assert_eq!(exec(&text).unwrap().clipboard, limit);
+        let monitor = MonitorConfig::parse(text.as_bytes()).unwrap();
+        assert_eq!(monitor.settings().limits.clipboard(), limit);
+    }
+    for text in [
+        "monitor.limits.payload.clipboard_kib = 0",
+        "monitor.limits.payload.clipboard_kib = 65537",
+        "monitor.limits.payload.clipboard_kib = \"1024\"",
+        "[monitor.limits]\npayload.clipboard_kib = 65536\nmemory.total_bytes = 100000000",
+    ] {
+        invalid(exec(text));
+    }
+}
+
 /// #476 (owner decision, 2026-11-30: pass-through is removed):
 /// `client.clipboard` is no longer a setting. Like any field climon2 does
 /// not know, every value it once took or refused is ignored wherever the
@@ -356,7 +383,7 @@ fn client_clipboard_is_no_longer_read() {
             "{value}"
         );
         assert!(
-            !monitor(&text).unwrap().to_string().contains("clipboard"),
+            !monitor(&text).unwrap().to_string().contains("clipboard ="),
             "{value}"
         );
     }

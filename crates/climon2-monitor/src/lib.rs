@@ -73,11 +73,18 @@ pub use registry::{LOCAL, News, Offer, Recovery, View, truncate};
 pub use relays::{Offers, Paired, RelayView};
 pub use remote::LinkState;
 pub use session::{Canvas, GONE, Placeholder, Session, diagnostic};
-pub use shutdown::{Verdict, now as shutdown_now};
+pub use shutdown::{Shutdown, Verdict, now as shutdown_now};
 pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
 pub use state::SessionState;
 pub use terminal::{Authority, Control};
+
+/// The integration tests' give-up code, for the unit tests' waits: the one
+/// place they touch real time (`xtask/tests/test_timing.rs`).
+#[cfg(test)]
+#[path = "../tests/common/give_up.rs"]
+#[allow(dead_code)]
+mod give_up;
 
 /// What a piece of the monitor writes to its log, for its tests (#515): the
 /// records a closure makes on this thread, at every level, as the monitor's

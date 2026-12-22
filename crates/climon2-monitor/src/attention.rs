@@ -5,7 +5,10 @@
 //! says so for a while.
 use crate::machine::SessionAt;
 use crate::terminal::{Authority, Control};
-use std::time::{Duration, Instant};
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 
 /// What prefix+j says when no session qualifies.
 pub const NO_ATTENTION: &str = "No sessions need attention";
@@ -33,7 +36,7 @@ impl HostReport {
 /// Prefix+c's confirmation shows the same way, with its own text (#476).
 #[derive(Default)]
 pub(crate) struct Notice {
-    since: Option<(Instant, &'static str)>,
+    since: Option<(Instant, Cow<'static, str>)>,
 }
 
 impl Notice {
@@ -43,8 +46,8 @@ impl Notice {
     }
 
     /// `text` shows afresh from `now`, in place of any notice showing.
-    pub(crate) fn say(&mut self, now: Instant, text: &'static str) {
-        self.since = Some((now, text));
+    pub(crate) fn say(&mut self, now: Instant, text: impl Into<Cow<'static, str>>) {
+        self.since = Some((now, text.into()));
     }
 
     /// Prefix+j found a session: no notice.
@@ -53,10 +56,11 @@ impl Notice {
     }
 
     /// The notice's text at `now`, while it shows.
-    pub(crate) fn text(&self, now: Instant) -> Option<&'static str> {
+    pub(crate) fn text(&self, now: Instant) -> Option<&str> {
         self.since
+            .as_ref()
             .filter(|(since, _)| now.saturating_duration_since(*since) < NOTICE_FOR)
-            .map(|(_, text)| text)
+            .map(|(_, text)| &**text)
     }
 }
 
@@ -191,7 +195,7 @@ mod tests {
     /// one that finds a session clears it.
     #[test]
     fn the_notice_shows_for_three_seconds() {
-        let start = Instant::now();
+        let start = climon2_platform::clock::epoch();
         let mut notice = Notice::default();
         assert_eq!(notice.text(start), None);
         notice.show(start);

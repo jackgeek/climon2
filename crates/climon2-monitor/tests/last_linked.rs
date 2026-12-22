@@ -14,8 +14,7 @@ use common::*;
 use std::{
     path::Path,
     sync::Arc,
-    thread,
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Duration, UNIX_EPOCH},
 };
 
 /// No jitter, a first delay of 1 second.
@@ -32,12 +31,14 @@ fn kept(root: &Path) -> Relay {
 
 /// Steps `monitor` until `done`.
 fn until(monitor: &mut Monitor, mut done: impl FnMut(&Monitor) -> bool) {
-    let deadline = Instant::now() + WAIT;
-    while !done(monitor) {
-        assert!(Instant::now() < deadline, "{:?}", monitor.relays());
+    let reached = give_up::poll_for(|| {
+        if done(monitor) {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{:?}", monitor.relays());
 }
 
 /// Steps `monitor` until its link to `relay` waits to redial, then moves

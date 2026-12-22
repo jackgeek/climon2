@@ -13,7 +13,7 @@ mod support;
 
 use serde_json::{Value, json};
 use support::{
-    Package, TIMEOUT,
+    Package,
     control::*,
     library::{CHARGE, archive},
     passive::*,
@@ -253,7 +253,7 @@ fn installed_library_relays_notifications_and_progress_to_every_role() {
         );
     }
     assert_all_released(&report["ledger"]);
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 

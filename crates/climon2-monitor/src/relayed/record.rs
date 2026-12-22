@@ -199,6 +199,8 @@ const DATA: [DataBuilder; 16] = [
         let clipboard = native::Clipboard {
             kind: copy.kind,
             reserved: 0,
+            number: copy.number,
+            size: copy.size,
             bytes: counted(&copy.bytes),
         };
         Some((native::CLIPBOARD, native::RecordData { clipboard }))
@@ -508,7 +510,13 @@ mod tests {
                 native::DIAGNOSTIC => error(data.diagnostic),
                 native::CLIPBOARD => {
                     let copy = data.clipboard;
-                    format!("{}/{}/{}", copy.kind, copy.reserved, bytes(copy.bytes))
+                    let named = format!("{}/{}", copy.number, copy.size);
+                    format!(
+                        "{}/{} {named} {}",
+                        copy.kind,
+                        copy.reserved,
+                        bytes(copy.bytes)
+                    )
                 }
                 native::ANNOTATIONS => {
                     let annotations = data.annotations;
@@ -563,6 +571,13 @@ mod tests {
                     )
                 }
                 native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT => result.changed.to_string(),
+                native::CLIPBOARD_RESULT => {
+                    let copy = result.copy;
+                    format!(
+                        "{}/{:?}/{}/{}",
+                        copy.held, copy.reserved, copy.number, copy.size
+                    )
+                }
                 native::LEFT => result.attachment_detached.to_string(),
                 native::TERMINATION => {
                     let termination = result.termination;
@@ -772,16 +787,29 @@ mod tests {
             (
                 Data::Clipboard(Clipboard {
                     kind: native::COPIED,
-                    bytes: b"copied".to_vec(),
+                    number: 7,
+                    size: 300,
+                    bytes: Vec::new(),
                 }),
-                "15 gen 41 res 0: 1/0/copied",
+                "15 gen 41 res 0: 1/0 7/300 ",
             ),
             (
                 Data::Clipboard(Clipboard {
                     kind: native::COPY_TOO_LARGE,
+                    number: 0,
+                    size: 1_048_576,
                     bytes: Vec::new(),
                 }),
-                "15 gen 41 res 0: 2/0/",
+                "15 gen 41 res 0: 2/0 0/1048576 ",
+            ),
+            (
+                Data::Clipboard(Clipboard {
+                    kind: native::COPY_CHUNK,
+                    number: 0,
+                    size: 0,
+                    bytes: b"copied".to_vec(),
+                }),
+                "15 gen 41 res 0: 3/0 0/0 copied",
             ),
             (
                 Data::Annotations(Annotations {

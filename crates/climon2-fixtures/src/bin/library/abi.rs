@@ -265,6 +265,15 @@ fn response(response: &native::Response) -> Value {
                 "restoration_id": authority.restoration_id,
             })
         }
+        native::CLIPBOARD_RESULT => {
+            let copy = unsafe { response.result.copy };
+            json!({
+                "held": copy.held,
+                "reserved": copy.reserved,
+                "number": copy.number,
+                "size": copy.size,
+            })
+        }
         native::ACKNOWLEDGEMENT | native::ANNOTATIONS_RESULT => {
             json!({ "changed": unsafe { response.result.changed } })
         }
@@ -465,6 +474,8 @@ pub fn record(record: &Record) -> Value {
             value["clipboard"] = json!({
                 "kind": clipboard.kind,
                 "reserved": clipboard.reserved,
+                "number": clipboard.number,
+                "size": clipboard.size,
                 "bytes": binary(clipboard.bytes),
             });
         }

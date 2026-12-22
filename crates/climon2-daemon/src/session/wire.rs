@@ -4,6 +4,10 @@
 //! their core metadata: the title, the effective status, notifications and
 //! progress.
 mod annotations;
+mod clipboard;
+mod yielding;
+
+pub(super) use clipboard::Copies;
 
 use super::{Session, delivery::Delivery};
 use crate::{
@@ -18,11 +22,11 @@ use climon2_core::{
     protocol::TerminalSize,
     wire::{
         Acknowledge, ActualGeometry, Advertisement, AuthorityIds, AuthorityResult, Available,
-        Break, Cleanup, Clipboard, CommandFinal, CommandResult, ControlGranted, ControlRecord,
-        ControlRevoked, Counter, Display, Error, Failure, Families, Family, Focus, FocusBytes,
-        Frame, FrameLimits, Geometry, GrantReason, Guid, InitialMetadata, Input, Kill, KnownResult,
-        Mode, Notification, Open, OperationalCode, Outcome, PartialCleanup, PartialTermination,
-        Progress, ProgressChanged, Ready, Rejection, Request, Resize, Response, RestorationBegin,
+        Break, Cleanup, CommandFinal, CommandResult, ControlGranted, ControlRecord, ControlRevoked,
+        Counter, Display, Error, Failure, Families, Family, Focus, FocusBytes, Frame, FrameLimits,
+        Geometry, GrantReason, Guid, InitialMetadata, Input, Kill, KnownResult, Mode, Notification,
+        Open, OperationalCode, Outcome, PartialCleanup, PartialTermination, Progress,
+        ProgressChanged, Ready, Rejection, Request, Resize, Response, RestorationBegin,
         RestorationComplete, RevocationReason, SetViewing, Status, StatusChanged, Success,
         TitleChanged,
     },
@@ -60,6 +64,7 @@ pub(super) fn advertisement() -> Advertisement {
         Family::FocusV1,
         Family::ClipboardV1,
         Family::AnnotationsV1,
+        Family::YieldV1,
     ]
     .into_iter()
     .chain(crate::pty::BREAK);
@@ -75,6 +80,8 @@ pub(super) struct Opened {
     /// Whether the command's result was already final when it opened: its
     /// Initial metadata carries the result, and no Command final reached it.
     opened_after_final: bool,
+    /// Its pull of the session's clipboard copy, while one is in flight.
+    pull: Option<clipboard::Pull>,
 }
 
 enum Role {
@@ -147,6 +154,14 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             Request::Open(open) => self.open(id, open),
             Request::Leave(leave) => self.leave(id, leave.request_id),
             Request::Acquire(acquire) => self.acquire(id, acquire.request_id),
+            other => self.yielding_request(id, other),
+        }
+    }
+
+    fn yielding_request(&mut self, id: u64, request: Request) -> io::Result<()> {
+        match request {
+            Request::Yield(request) => self.wire_yield(id, request.request_id),
+            Request::Retake(request) => self.wire_retake(id, request),
             other => self.control_request(id, other),
         }
     }
@@ -186,6 +201,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn annotations_request(&mut self, id: u64, request: Request) {
         match request {
             Request::SetAnnotations(request) => self.set_annotations(id, &request),
+            Request::PullClipboard(pull) => self.pull_clipboard(id, pull.request_id),
             Request::Open(_)
             | Request::Leave(_)
             | Request::Acquire(_)
@@ -196,7 +212,9 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             | Request::Focus(_)
             | Request::Break(_)
             | Request::SetViewing(_)
-            | Request::Acknowledge(_) => unreachable!("dispatched earlier in the chain"),
+            | Request::Acknowledge(_)
+            | Request::Yield(_)
+            | Request::Retake(_) => unreachable!("dispatched earlier in the chain"),
         }
     }
 
@@ -214,8 +232,8 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let capabilities = &open.capabilities;
         let selected = select(
             open.revision,
-            capabilities.required(),
-            capabilities.optional(),
+            (capabilities.required(), capabilities.optional()),
+            open.mode == Mode::Monitor,
         );
         match (selected, open.mode) {
             (Ok(selected), Mode::Monitor) => {
@@ -280,6 +298,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             selected,
             role,
             opened_after_final: self.command_result.is_some(),
+            pull: None,
         }
     }
 
@@ -339,6 +358,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let metadata = initial_metadata(title, status, progress, self.command_result.clone());
         self.send_wire(id, &metadata.to_frame());
         self.initial_annotations(id);
+        self.initial_copy(id);
     }
 
     /// Leave removes the role in one step and reports whether an attachment
@@ -631,19 +651,6 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         self.broadcast(Family::NotificationV1, &notification.to_frame());
     }
 
-    /// A clipboard write reaches every connection that selected
-    /// `clipboard-v1`, in order and whatever the control state (#476). Its
-    /// log line names only its size, never its bytes.
-    pub(super) fn report_clipboard(&mut self, clipboard: Clipboard) {
-        match &clipboard {
-            Clipboard::Copy(copied) => {
-                tracing::debug!(bytes = copied.bytes().len(), "copy offered")
-            }
-            Clipboard::TooLarge => tracing::debug!("copy too large to offer"),
-        }
-        self.broadcast(Family::ClipboardV1, &clipboard.to_frame());
-    }
-
     /// Changed progress reaches every connection that selected
     /// `progress-v1`, in order and whatever the control state.
     pub(super) fn report_progress(&mut self, progress: Progress) {
@@ -808,7 +815,8 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             return Ok(());
         }
         let none = Families::default();
-        if let Err(error) = select(kill.revision, &kill.required_capabilities, &none) {
+        let requested = (&kill.required_capabilities, &none);
+        if let Err(error) = select(kill.revision, requested, false) {
             self.reject_role(id, kill.request_id, error);
             return Ok(());
         }
@@ -1057,11 +1065,12 @@ fn counter(value: u64) -> Counter {
 
 /// The families a first role request selects: every required family, which
 /// this daemon must support, and the supported optional ones. Unknown or
-/// unsupported optional families are not selected.
+/// unsupported optional families are not selected. `monitor` when the
+/// request is a monitor-mode Open.
 fn select(
     revision: u32,
-    required: &Families,
-    optional: &Families,
+    (required, optional): (&Families, &Families),
+    monitor: bool,
 ) -> Result<BTreeSet<Family>, Error> {
     if revision != 1 {
         return Err(error(
@@ -1080,18 +1089,22 @@ fn select(
         .iter()
         .filter_map(|token| supported(token));
     let selected = required.iter().copied().chain(optional).collect();
-    dependencies(&required, selected)
+    dependencies(&required, selected, monitor)
 }
 
-/// `notification-v1` needs `status-v1`: without it, an optional
-/// `notification-v1` is not selected, and a required one rejects the
-/// request.
+/// `notification-v1` needs `status-v1`, and `yield-v1` needs monitor mode
+/// (ADR 0019): without what it needs, an optional family is not selected,
+/// and a required one rejects the request.
 fn dependencies(
     required: &[Family],
     mut selected: BTreeSet<Family>,
+    monitor: bool,
 ) -> Result<BTreeSet<Family>, Error> {
     if !selected.contains(&Family::StatusV1) {
         selected.remove(&Family::NotificationV1);
+    }
+    if !monitor {
+        selected.remove(&Family::YieldV1);
     }
     let satisfied = required.iter().all(|family| selected.contains(family));
     satisfied

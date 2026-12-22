@@ -8,7 +8,7 @@ use climon2_platform::presentation;
 use std::{io, io::Write, path::Path};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-pub use climon2_discovery::LiveSession;
+pub use climon2_discovery::{Clock, LiveSession};
 
 /// Never reads the configuration and never needs a version's client.
 pub fn run(home: &Path, as_json: bool) -> io::Result<()> {
@@ -50,7 +50,12 @@ fn json_entry(session: &LiveSession) -> io::Result<serde_json::Value> {
 }
 
 pub fn discover(home: &Path) -> io::Result<Vec<SessionMetadata>> {
-    discover_live(home).map(|sessions| {
+    discover_on(home, &climon2_discovery::System)
+}
+
+/// [`discover`], with every hello deadline set and checked on `clock`.
+pub fn discover_on(home: &Path, clock: &dyn Clock) -> io::Result<Vec<SessionMetadata>> {
+    discover_live_on(home, clock).map(|sessions| {
         sessions
             .into_iter()
             .map(|session| session.metadata)
@@ -67,8 +72,13 @@ const DISCOVERY: Options = Options {
 
 /// Diagnostics are logged here, on the caller's thread, so its subscriber records them.
 pub fn discover_live(home: &Path) -> io::Result<Vec<LiveSession>> {
+    discover_live_on(home, &climon2_discovery::System)
+}
+
+/// [`discover_live`] on `clock`.
+fn discover_live_on(home: &Path, clock: &dyn Clock) -> io::Result<Vec<LiveSession>> {
     let layout = HomeLayout::at(home).map_err(io::Error::other)?;
-    let pass = climon2_discovery::discover(&layout, DISCOVERY)?;
+    let pass = climon2_discovery::discover_on(&layout, DISCOVERY, clock)?;
     for _ in &pass.invalid {
         tracing::warn!("invalid session metadata");
     }

@@ -12,8 +12,31 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
+
+/// The time the forwarder paces the relay's bytes on, and where it rests
+/// while its bucket is empty.
+pub trait Clock: Clone + Send + 'static {
+    /// The time now, counted from any fixed moment.
+    fn now(&self) -> Duration;
+    /// Lets `period` pass.
+    fn rest(&self, period: Duration);
+}
+
+/// The process's clock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct System;
+
+impl Clock for System {
+    fn now(&self) -> Duration {
+        climon2_platform::clock::monotonic()
+    }
+
+    fn rest(&self, period: Duration) {
+        thread::sleep(period);
+    }
+}
 
 /// A token bucket: `rate` bytes a second, holding at most a tenth of a
 /// second's worth, so a link that was idle sends no burst.
@@ -60,22 +83,18 @@ impl Forwarder {
     /// Forwards each connection to `relay`, carrying the relay's bytes at
     /// `rate` bytes a second.
     pub fn start(relay: SocketAddr, rate: u32) -> io::Result<Self> {
+        Self::start_on(relay, rate, System)
+    }
+
+    /// [`Forwarder::start`], pacing on `clock`.
+    pub fn start_on(relay: SocketAddr, rate: u32, clock: impl Clock) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let carried = Arc::new(AtomicU64::new(0));
         let (stopping, counted) = (stop.clone(), carried.clone());
-        let accepting = thread::spawn(move || {
-            for hub in listener.incoming() {
-                if stopping.load(Ordering::Relaxed) {
-                    return;
-                }
-                if let Ok(hub) = hub {
-                    let counted = counted.clone();
-                    thread::spawn(move || carry(hub, relay, rate, &counted));
-                }
-            }
-        });
+        let accepting =
+            thread::spawn(move || accept(&listener, relay, (rate, clock), &stopping, &counted));
         Ok(Self {
             address,
             stop,
@@ -106,13 +125,38 @@ impl Drop for Forwarder {
     }
 }
 
+/// Joins each hub monitor that dials `listener` to `relay`, the relay's
+/// bytes going at `pace`'s rate on its clock, until `stopping` is set.
+fn accept(
+    listener: &TcpListener,
+    relay: SocketAddr,
+    (rate, clock): (u32, impl Clock),
+    stopping: &AtomicBool,
+    counted: &Arc<AtomicU64>,
+) {
+    for hub in listener.incoming() {
+        if stopping.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Ok(hub) = hub {
+            let (counted, clock) = (counted.clone(), clock.clone());
+            thread::spawn(move || carry(hub, relay, (rate, &clock), &counted));
+        }
+    }
+}
+
 /// One hub monitor connection, joined to a new one to `relay`, until
-/// either end closes.
-fn carry(hub: TcpStream, relay: SocketAddr, rate: u32, carried: &AtomicU64) -> io::Result<()> {
+/// either end closes; the relay's bytes go at `pace`'s rate on its clock.
+fn carry(
+    hub: TcpStream,
+    relay: SocketAddr,
+    pace: (u32, &impl Clock),
+    carried: &AtomicU64,
+) -> io::Result<()> {
     let relay = TcpStream::connect(relay)?;
     let (hub_in, relay_out) = (hub.try_clone()?, relay.try_clone()?);
     let upstream = thread::spawn(move || copy(hub_in, relay_out));
-    let _ = paced(&relay, &hub, rate, carried);
+    let _ = paced(&relay, &hub, pace, carried);
     let _ = hub.shutdown(Shutdown::Both);
     let _ = relay.shutdown(Shutdown::Both);
     let _ = upstream.join();
@@ -126,22 +170,19 @@ fn copy(mut from: TcpStream, mut to: TcpStream) -> io::Result<u64> {
     copied
 }
 
-/// Copies `from` to `to` at `rate` bytes a second until `from` ends.
+/// Copies `from` to `to` at `rate` bytes a second on `clock` until `from`
+/// ends.
 fn paced(
     mut from: &TcpStream,
     mut to: &TcpStream,
-    rate: u32,
+    (rate, clock): (u32, &impl Clock),
     carried: &AtomicU64,
 ) -> io::Result<()> {
-    let start = Instant::now();
+    let start = clock.now();
     let mut pace = Pace::new(rate);
-    let mut buffer = [0; 16_384];
+    let mut buffer = [u8::default(); 16_384];
     loop {
-        let allowed = pace.take(start.elapsed(), buffer.len() as u64) as usize;
-        if allowed == 0 {
-            thread::sleep(Duration::from_millis(5));
-            continue;
-        }
+        let allowed = allowance(&mut pace, (clock, start), buffer.len());
         let read = from.read(&mut buffer[..allowed])?;
         if read == 0 {
             return Ok(());
@@ -150,6 +191,19 @@ fn paced(
         to.write_all(&buffer[..read])?;
         // What was allowed but not read goes back.
         pace.tokens += (allowed - read) as u64;
+    }
+}
+
+/// How many of `wanted` bytes `pace` lets go, resting on `clock` until it
+/// lets some go; `start` is when the pace began on that clock.
+fn allowance(pace: &mut Pace, (clock, start): (&impl Clock, Duration), wanted: usize) -> usize {
+    loop {
+        let elapsed = clock.now().saturating_sub(start);
+        let allowed = pace.take(elapsed, wanted as u64) as usize;
+        if allowed > 0 {
+            return allowed;
+        }
+        clock.rest(Duration::from_millis(5));
     }
 }
 
@@ -182,25 +236,52 @@ mod tests {
         );
     }
 
+    /// A clock that moves only as far as the forwarder rests on it.
+    #[derive(Clone, Default)]
+    struct Rested(Arc<AtomicU64>);
+
+    impl Clock for Rested {
+        fn now(&self) -> Duration {
+            Duration::from_micros(self.0.load(Ordering::SeqCst))
+        }
+
+        fn rest(&self, period: Duration) {
+            let micros = u64::try_from(period.as_micros()).unwrap();
+            self.0.fetch_add(micros, Ordering::SeqCst);
+        }
+    }
+
+    /// An empty bucket rests on the clock, a pause at a time, until it lets
+    /// at least one byte go, and lets go as soon as it can.
+    #[test]
+    fn an_empty_bucket_rests_until_it_lets_a_byte_go() {
+        let clock = Rested::default();
+        let mut pace = Pace::new(200);
+        assert_eq!(allowance(&mut pace, (&clock, Duration::ZERO), 100), 1);
+        assert_eq!(clock.now(), Duration::from_millis(5));
+    }
+
     /// The forwarder joins each connection to the relay's address: the hub
     /// monitor's bytes arrive whole, and the relay's come back, paced.
     #[test]
     fn the_forwarder_carries_both_ways_and_paces_the_relays_bytes() {
         let relay = TcpListener::bind("127.0.0.1:0").unwrap();
-        let forwarder = Forwarder::start(relay.local_addr().unwrap(), 20_000).unwrap();
+        let clock = Rested::default();
+        let address = relay.local_addr().unwrap();
+        let forwarder = Forwarder::start_on(address, 20_000, clock.clone()).unwrap();
         let mut hub = TcpStream::connect(forwarder.address()).unwrap();
         let (mut accepted, _) = relay.accept().unwrap();
         hub.write_all(b"hello").unwrap();
         let mut said = [0; 5];
         accepted.read_exact(&mut said).unwrap();
         assert_eq!(&said, b"hello");
-        let started = Instant::now();
+        let started = clock.now();
         accepted.write_all(&[7; 6_000]).unwrap();
         let mut heard = vec![0; 6_000];
         hub.read_exact(&mut heard).unwrap();
         assert!(heard.iter().all(|&byte| byte == 7));
         assert_eq!(forwarder.carried(), 6_000, "only the relay's bytes count");
-        let took = started.elapsed();
+        let took = clock.now() - started;
         assert!(took >= Duration::from_millis(150), "{took:?}");
         drop(accepted);
         assert_eq!(

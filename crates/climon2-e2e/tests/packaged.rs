@@ -1,73 +1,27 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+#[allow(dead_code)]
 mod support;
 
 use climon2_core::session::PROMPT;
 use climon2_fixtures::second_release;
 use climon2_test_term::{
     Terminal, bin_path, controlled_bash, copy_executable, daemon_clock, give_up,
+    hook_clock::StillClock,
 };
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use support::{LIBRARY, Package, TIMEOUT, quote, type_until};
+use support::{LIBRARY, Package, forker::Forker, quote, run_installer, type_until};
 
-/// Linux refuses to execute a file any process holds open for writing
-/// (ETXTBSY), and a child forked by another test thread holds every
-/// descriptor it inherited until it execs. A private package is installed
-/// while another thread forks children that hold what they inherited for a
-/// second before they exit: every executable it installed runs as soon as
-/// it exists.
-///
-/// The forker keeps at most `LIVE` children, reaping the oldest before it
-/// forks another, and stops at `TIMEOUT`. Unbounded, it forked tens of
-/// thousands of children a second and reaped none until the end. An archive
-/// installation runs `tar` and the installer through pipes those children
-/// inherit, so each step waits a second for them to exit, and the process
-/// table filled before the installation finished.
+/// A private package installed while another thread forks ([`Forker`]):
+/// every executable it installed runs as soon as it exists.
 #[test]
 fn a_fork_during_a_private_installation_leaves_its_executables_runnable() {
-    use std::collections::VecDeque;
     use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-    use std::{
-        thread,
-        time::{Duration, Instant},
-    };
-    const LIVE: usize = 1000;
-    let installing = Arc::new(AtomicBool::new(true));
-    let forker = {
-        let installing = Arc::clone(&installing);
-        thread::spawn(move || {
-            let deadline = Instant::now() + TIMEOUT;
-            let mut children = VecDeque::new();
-            while installing.load(Ordering::SeqCst) && Instant::now() < deadline {
-                if children.len() == LIVE {
-                    let oldest = children.pop_front().unwrap();
-                    nix::sys::wait::waitpid(oldest, None).unwrap();
-                }
-                // The child only sleeps and exits, both async-signal-safe,
-                // holding every descriptor it inherited meanwhile, as a
-                // child does until it execs.
-                match unsafe { nix::unistd::fork() }.unwrap() {
-                    nix::unistd::ForkResult::Child => {
-                        std::thread::sleep(Duration::from_secs(1));
-                        unsafe { nix::libc::_exit(0) }
-                    }
-                    nix::unistd::ForkResult::Parent { child } => children.push_back(child),
-                }
-            }
-            children
-        })
-    };
-    // The forker is forking before the installation begins.
-    thread::sleep(Duration::from_millis(20));
+    let forker = Forker::start();
     let package = Package::private();
-    installing.store(false, Ordering::SeqCst);
     let home = package.executable_home();
     let version = fs::read_to_string(home.join("current")).unwrap();
     let executables: Vec<_> = [home.join("c2")]
@@ -95,9 +49,7 @@ fn a_fork_during_a_private_installation_leaves_its_executables_runnable() {
         run.kill().unwrap();
         run.wait().unwrap();
     }
-    for child in forker.join().unwrap() {
-        nix::sys::wait::waitpid(child, None).unwrap();
-    }
+    drop(forker);
 }
 
 /// #21.6/#38: real installer → PATH launcher → CLI → daemon → client, from
@@ -112,22 +64,22 @@ fn installer_built_bash_smoke_lists_one_session_and_preserves_exit_seven() {
     let mut command = unhurried(&package, package.bash(&bash));
     command.env("PS1", "OUTER> ");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-    terminal.wait_for_text("OUTER> ", TIMEOUT).unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_text("OUTER> ").unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal
         .send(format!(
             "PS1='INNER> ' c2 exec {} --noprofile --norc -i; status=$?; printf '\\nOUTER-STATUS=%s\\n' \"$status\"; exit \"$status\"\n",
             quote(&bash)
         ))
         .unwrap();
-    terminal.wait_for_text("INNER> ", TIMEOUT).unwrap();
+    terminal.wait_for_text("INNER> ").unwrap();
     type_until(&mut terminal, "echo $((6*7))-ok\n", "42-ok");
     let sessions = package.list();
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0]["depth"], 1);
     terminal.send("exit 7\n").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 7);
-    terminal.wait_for_text("OUTER-STATUS=7", TIMEOUT).unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 7);
+    terminal.wait_for_text("OUTER-STATUS=7").unwrap();
     drop(terminal);
     assert!(package.list().is_empty());
     package.assert_clean();
@@ -161,8 +113,8 @@ fn launch_bash(package: &Package, bash: &Path) -> Terminal {
     command.args(["--noprofile", "--norc", "-i"]);
     command.env("PS1", "PACKAGED> ");
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-    terminal.wait_for_text("PACKAGED> ", TIMEOUT).unwrap();
-    terminal.wait_for_input_ready(TIMEOUT).unwrap();
+    terminal.wait_for_text("PACKAGED> ").unwrap();
+    terminal.wait_for_input_ready().unwrap();
     terminal
 }
 
@@ -199,7 +151,7 @@ fn installed_generic_fixture_preserves_runtime_contract_and_log_privacy() {
     configure(&mut direct);
     direct.args(["report", before.to_str().unwrap(), "exit", "0"]);
     let mut direct = Terminal::spawn(direct, 30, 120).unwrap();
-    assert_eq!(direct.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(direct.wait_exit().unwrap(), 0);
     drop(direct);
 
     let args = [
@@ -232,18 +184,13 @@ fn installed_generic_fixture_preserves_runtime_contract_and_log_privacy() {
     command.args(["exec", "climon2-fixture"]);
     command.args(args);
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-    terminal.wait_for_text("fixture-ready", TIMEOUT).unwrap();
+    terminal.wait_for_text("fixture-ready").unwrap();
     type_until(&mut terminal, "probe", "input-ready");
     terminal.send("input-secret-not-for-logs-72c\r").unwrap();
-    terminal.wait_for_text("input-received", TIMEOUT).unwrap();
-    terminal.wait_for_text("resize-ready", TIMEOUT).unwrap();
+    terminal.wait_for_text("input-received").unwrap();
+    terminal.wait_for_text("resize-ready").unwrap();
     terminal.resize(43, 137).unwrap();
-    assert_eq!(
-        terminal.wait_exit(TIMEOUT).unwrap(),
-        23,
-        "{}",
-        terminal.screen()
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 23, "{}", terminal.screen());
     drop(terminal);
     let actual = report(&initial);
     assert_eq!(actual["argv"], json!(args));
@@ -304,7 +251,7 @@ fn installed_nested_bash_sessions_are_both_listed_and_route_exit_status() {
     command.args(["--noprofile", "--norc", "-i"]);
     command.env("PS1", "ENCLOSING> ");
     let mut terminal = Terminal::spawn(command, 30, 160).unwrap();
-    terminal.wait_for_text("ENCLOSING> ", TIMEOUT).unwrap();
+    terminal.wait_for_text("ENCLOSING> ").unwrap();
     type_until(&mut terminal, "echo enclosing-$((1+1))\n", "enclosing-2");
     terminal
         .send(format!(
@@ -313,7 +260,7 @@ fn installed_nested_bash_sessions_are_both_listed_and_route_exit_status() {
         ))
         .unwrap();
     // #139: the nested start waits, with its warning on screen, for Enter.
-    terminal.wait_for_text(PROMPT, TIMEOUT).unwrap();
+    terminal.wait_for_text(PROMPT).unwrap();
     assert!(
         terminal
             .screen()
@@ -338,10 +285,10 @@ fn installed_nested_bash_sessions_are_both_listed_and_route_exit_status() {
     depths.sort_by_key(|depth| depth.as_u64().unwrap());
     assert_eq!(depths, [json!(1), json!(2)]);
     terminal.send("exit 7\n").unwrap();
-    terminal.wait_for_text("NESTED-STATUS=7", TIMEOUT).unwrap();
+    terminal.wait_for_text("NESTED-STATUS=7").unwrap();
     assert_eq!(package.list().len(), 1);
     terminal.send("exit 9\n").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 9);
+    assert_eq!(terminal.wait_exit().unwrap(), 9);
     drop(terminal);
     assert!(package.list().is_empty());
     package.assert_clean();
@@ -355,19 +302,17 @@ fn installed_tui_roundtrips_queries_mouse_paste_and_resize_without_reset() {
     let package = Package::new();
     let path = package.isolation.home().join("tui.json");
     let mut terminal = launch(&package, "climon2-tui-fixture", &[path.to_str().unwrap()]);
-    terminal.wait_for_bytes(b"\x1b[?1049h", TIMEOUT).unwrap();
-    terminal.wait_for_text("cursor-ok", TIMEOUT).unwrap();
+    terminal.wait_for_bytes(b"\x1b[?1049h").unwrap();
+    terminal.wait_for_text("cursor-ok").unwrap();
     // The first mouse report is the one recorded, so it is harmless to repeat.
     type_until(&mut terminal, "\x1b[<0;7;9M", "mouse-ok");
     terminal.send("\x1b[200~paste-exact\x1b[201~").unwrap();
-    terminal
-        .wait_for_text("mouse-ok paste-ok", TIMEOUT)
-        .unwrap();
+    terminal.wait_for_text("mouse-ok paste-ok").unwrap();
     terminal.resize(41, 132).unwrap();
     terminal.send("r").unwrap();
-    terminal.wait_for_text("size=41x132", TIMEOUT).unwrap();
+    terminal.wait_for_text("size=41x132").unwrap();
     terminal.send([4]).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     assert!(terminal.screen().contains("tui-done"));
     drop(terminal);
     let actual = report(&path);
@@ -390,10 +335,10 @@ fn installed_real_vim_edits_and_saves() {
         "/usr/bin/vim",
         &["-Nu", "NONE", "-i", "NONE", "-n", path.to_str().unwrap()],
     );
-    terminal.wait_for_text("vim-original", TIMEOUT).unwrap();
+    terminal.wait_for_text("vim-original").unwrap();
     type_until(&mut terminal, ":echo 'probe-'.(6*7)\r", "probe-42");
     terminal.send("Govim-through-session\x1b:wq\r").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     assert_eq!(
         fs::read_to_string(path).unwrap(),
@@ -414,14 +359,14 @@ fn installed_real_less_navigates_and_resizes() {
     )
     .unwrap();
     let mut terminal = launch(&package, "/usr/bin/less", &["-R", path.to_str().unwrap()]);
-    terminal.wait_for_text("less-top", TIMEOUT).unwrap();
+    terminal.wait_for_text("less-top").unwrap();
     // `=` shows the file's position until the next key, which less then obeys.
     type_until(&mut terminal, "=", "(press RETURN)");
     terminal.resize(38, 132).unwrap();
     terminal.send("G").unwrap();
-    terminal.wait_for_text("less-bottom", TIMEOUT).unwrap();
+    terminal.wait_for_text("less-bottom").unwrap();
     terminal.send("q").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     package.assert_clean();
 }
@@ -435,19 +380,43 @@ fn kill(pid: u32) {
 }
 
 fn owned_bash(package: &Package, ignore_hangup: bool) -> Terminal {
+    owned_bash_timed(package, ignore_hangup, None)
+}
+
+/// [`owned_bash`], whose daemon's own deadlines run on `timers`, if given
+/// (`CLIMON2_DAEMON_TIMERS_CLOCK`).
+fn owned_bash_timed(
+    package: &Package,
+    ignore_hangup: bool,
+    timers: Option<&StillClock>,
+) -> Terminal {
     let script = format!(
         "{}printf '%s' \"$$\" > \"$HOME/command.pid\"; printf owned-command-ready; while :; do /bin/sleep 1; done",
         if ignore_hangup { "trap '' HUP; " } else { "" }
     );
-    let mut terminal = launch(
-        package,
-        "/bin/bash",
-        &["--noprofile", "--norc", "-c", &script],
-    );
+    let mut command = unhurried(package, package.command("c2"));
+    if let Some(timers) = timers {
+        command.env("CLIMON2_DAEMON_TIMERS_CLOCK", timers.file());
+    }
+    command.args(["exec", "/bin/bash", "--noprofile", "--norc", "-c", &script]);
+    let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
+    terminal.wait_for_text("owned-command-ready").unwrap();
     terminal
-        .wait_for_text("owned-command-ready", TIMEOUT)
-        .unwrap();
-    terminal
+}
+
+/// Sets the daemon's timers clock `timers` to `millis` and waits until the
+/// daemon's log says that it checked the deadline of `what` at that
+/// reading and kept it (`hook_clock::kept`).
+fn kept_at(package: &Package, timers: &StillClock, what: &str, millis: u64) {
+    timers.set(millis);
+    let line = format!("test hook: {what} kept at {millis} ms on a clock standing still");
+    give_up::wait_for(&line, || {
+        let logged = |path: &std::path::PathBuf| {
+            path.file_name().unwrap() == "daemon.log"
+                && fs::read_to_string(path).unwrap_or_default().contains(&line)
+        };
+        package.logs().iter().any(logged).then_some(())
+    });
 }
 
 /// #19/#21.7/#38: killing the real installed client cannot request session
@@ -458,13 +427,37 @@ fn owned_bash(package: &Package, ignore_hangup: bool) -> Terminal {
 #[test]
 fn killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing() {
     let package = Package::new();
-    let mut terminal = owned_bash(&package, true);
-    let started = std::time::Instant::now();
+    let archive = std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
+    let timers =
+        (!archive).then(|| StillClock::stopped(package.isolation.home().join("timers-clock")));
+    let mut terminal = owned_bash_timed(&package, true, timers.as_ref());
+    // The release-timing suite holds the cleanup to at least the five
+    // seconds' grace between these marks (#1820).
+    climon2_test_term::release_timing::mark("packaged client to be killed");
+    let command: i32 = fs::read_to_string(package.isolation.home().join("command.pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
     kill(package.client_pid().try_into().unwrap());
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 137);
+    assert_eq!(terminal.wait_exit().unwrap(), 137);
     drop(terminal);
+    // In a test build the grace runs on the daemon's timers clock, standing
+    // still from its start: a millisecond short of five seconds the command
+    // that ignores hangup still runs, and at five seconds the group is
+    // killed. A release archive has no hook: there the scenario only waits
+    // for the cleanup, and the five seconds' real-time bound belongs to the
+    // release-timing suite (#1820).
+    if let Some(timers) = &timers {
+        kept_at(&package, timers, "hang-up grace", 4_999);
+        let alive = nix::sys::signal::kill(nix::unistd::Pid::from_raw(command), None);
+        assert!(
+            alive.is_ok(),
+            "the command was killed before the grace ended"
+        );
+        timers.set(5_000);
+    }
     package.assert_clean();
-    assert!(started.elapsed() >= std::time::Duration::from_secs(5));
+    climon2_test_term::release_timing::mark("packaged cleaned up");
     assert!(package.list().is_empty());
 }
 
@@ -476,7 +469,7 @@ fn killed_installed_command_returns_137_and_cleans_descendants() {
     let mut terminal = owned_bash(&package, false);
     let pid = fs::read_to_string(package.isolation.home().join("command.pid")).unwrap();
     kill(pid.parse().unwrap());
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 137);
+    assert_eq!(terminal.wait_exit().unwrap(), 137);
     drop(terminal);
     package.assert_clean();
     assert!(package.list().is_empty());
@@ -491,7 +484,7 @@ fn killed_installed_daemon_reports_logs_and_list_reclaims_stale_session() {
     let mut terminal = owned_bash(&package, false);
     let metadata = package.metadata();
     kill(metadata.daemon_pid);
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     let screen = terminal.screen();
     assert_eq!(screen.matches("climon2: error:").count(), 1);
     assert!(screen.contains("lost connection to session"));
@@ -503,11 +496,23 @@ fn killed_installed_daemon_reports_logs_and_list_reclaims_stale_session() {
         .join("logs")
         .join(metadata.session_id.to_string());
     terminal
-        .wait_for_bytes(format!("(logs: {})", logs.display()).as_bytes(), TIMEOUT)
+        .wait_for_bytes(format!("(logs: {})", logs.display()).as_bytes())
         .unwrap();
     drop(terminal);
     assert!(package.list().is_empty());
     package.assert_clean();
+}
+
+/// Waits until a log of `package`'s says that a CLI's wait for its daemon
+/// to be ready was kept at `at` milliseconds of its startup clock.
+fn startup_kept(package: &Package, at: u64) {
+    let line = format!("test hook: daemon readiness kept at {at} ms on a clock standing still");
+    give_up::wait_for(&line, || {
+        let said = |path: &std::path::PathBuf| {
+            fs::read_to_string(path).unwrap_or_default().contains(&line)
+        };
+        package.logs().iter().any(said).then_some(())
+    });
 }
 
 /// #19/#21.7/#25/#38: only hook-enabled debug siblings inject named pre-command
@@ -526,16 +531,28 @@ fn debug_hook_startup_panic_and_never_ready_report_and_clean_up() {
         command.args(["exec", "climon2-fixture", "report"]);
         command.arg(&report);
         command.env("CLIMON2_DAEMON_FAULT", fault);
+        let startup = package.isolation.home().join("startup-clock");
+        let clock = (fault == "never-ready").then(|| StillClock::stopped(startup.clone()));
         if fault == "never-ready" {
-            // The product's own five seconds, which other tests lengthen.
-            command.env_remove(give_up::daemon_startup().0);
+            // The product's own five seconds, on a clock that stands still until
+            // the scenario moves it: the CLI keeps its readiness deadline on its
+            // own clock (#1796).
+            command.env("CLIMON2_CLI_CLOCK", &startup);
         }
-        let started = std::time::Instant::now();
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
-        if fault == "never-ready" {
-            assert!(started.elapsed() >= std::time::Duration::from_secs(5));
+        if let Some(clock) = &clock {
+            // A millisecond short of the five seconds the CLI still waits
+            // for the daemon to be ready; at the five seconds it gives up.
+            startup_kept(&package, 0);
+            clock.set(4_999);
+            startup_kept(&package, 4_999);
+            assert!(
+                !terminal.screen().contains("climon2: error:"),
+                "gave up early"
+            );
+            clock.set(5_000);
         }
+        assert_eq!(terminal.wait_exit().unwrap(), 125);
         assert_eq!(terminal.screen().matches("climon2: error:").count(), 1);
         assert!(terminal.screen().contains("(logs: "));
         drop(terminal);
@@ -562,11 +579,11 @@ fn installed_log_headers_links_and_filters_survive_exec_handoffs() {
         command.args(["exec", "climon2-fixture", "await-resize", "exit", "0"]);
         command.env("CLIMON2_LOG", filter);
         let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-        terminal.wait_for_text("resize-ready", TIMEOUT).unwrap();
+        terminal.wait_for_text("resize-ready").unwrap();
         let client_pid = package.client_pid();
         let metadata = package.metadata();
         terminal.resize(31, 121).unwrap();
-        assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+        assert_eq!(terminal.wait_exit().unwrap(), 0);
         drop(terminal);
         let directory = package
             .isolation
@@ -639,27 +656,27 @@ fn installed_session_survives_raw_socket_abuse_and_pending_hello() {
     type_until(&mut terminal, "echo $((40+2))-raw\n", "42-raw");
     let metadata = package.metadata();
     let mut pending = UnixStream::connect(metadata.socket_path.to_string()).unwrap();
-    pending.set_read_timeout(Some(TIMEOUT)).unwrap();
+    give_up::limit_reads(&pending);
     for bytes in [
         vec![0, 0, 0, 0],
         vec![0, 16, 0, 1],
         vec![0, 0, 0, 2, 1, b'!'],
     ] {
         let mut attacker = UnixStream::connect(metadata.socket_path.to_string()).unwrap();
-        attacker.set_read_timeout(Some(TIMEOUT)).unwrap();
+        give_up::limit_reads(&attacker);
         attacker.write_all(&bytes).unwrap();
         let mut response = Vec::new();
         attacker.read_to_end(&mut response).unwrap();
     }
     assert_eq!(package.list().len(), 1);
     terminal.send("echo $((6*9))-still-live\n").unwrap();
-    terminal.wait_for_text("54-still-live", TIMEOUT).unwrap();
+    terminal.wait_for_text("54-still-live").unwrap();
     let mut response = Vec::new();
     pending.read_to_end(&mut response).unwrap();
     assert_eq!(response, b"", "the pending peer was answered");
     drop(pending);
     terminal.send("exit 0\n").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     drop(terminal);
     package.assert_clean();
 }
@@ -715,11 +732,11 @@ fn actual_previous_release_remains_live_across_current_archive_install() {
         2
     );
     previous.send("exit 7\n").unwrap();
-    assert_eq!(previous.wait_exit(TIMEOUT).unwrap(), 7);
+    assert_eq!(previous.wait_exit().unwrap(), 7);
     drop(previous);
     assert_eq!(package.list().len(), 1);
     current.send("exit 9\n").unwrap();
-    assert_eq!(current.wait_exit(TIMEOUT).unwrap(), 9);
+    assert_eq!(current.wait_exit().unwrap(), 9);
     drop(current);
     assert!(package.list().is_empty());
     package.assert_clean();
@@ -744,7 +761,7 @@ fn missing_installed_client_after_ready_is_diagnostic_and_cleans_command() {
         "/bin/bash",
         &["--noprofile", "--norc", "-c", script],
     );
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     // Logged right after the daemon reports readiness, before it handles the CLI's SIGTERM.
     // A marker written by the command proves nothing: Ready follows its exec, not its script.
     let daemon_log = package
@@ -760,9 +777,9 @@ fn missing_installed_client_after_ready_is_diagnostic_and_cleans_command() {
     let screen = terminal.screen();
     assert_eq!(screen.matches("climon2: error:").count(), 1);
     terminal
-        .wait_for_bytes(env!("CARGO_PKG_VERSION").as_bytes(), TIMEOUT)
+        .wait_for_bytes(env!("CARGO_PKG_VERSION").as_bytes())
         .unwrap();
-    terminal.wait_for_bytes(b"(logs: ", TIMEOUT).unwrap();
+    terminal.wait_for_bytes(b"(logs: ").unwrap();
     drop(terminal);
     fs::rename(saved, client).unwrap();
     package.assert_clean();
@@ -830,20 +847,23 @@ fn debug_hook_mid_install_crash_recovers_without_stranding_live_client() {
             .exists()
     );
     terminal.send("echo $((7*8))-after-recovery\n").unwrap();
-    terminal
-        .wait_for_text("56-after-recovery", TIMEOUT)
-        .unwrap();
+    terminal.wait_for_text("56-after-recovery").unwrap();
     terminal.send("exit 7\n").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 7);
+    assert_eq!(terminal.wait_exit().unwrap(), 7);
     drop(terminal);
     assert!(package.list().is_empty());
     package.assert_clean();
 }
 
+/// Makes `path` an executable `script`. The script is written where nothing
+/// runs it, and [`copy_executable`] copies it to `path`, so this process never
+/// holds `path` open for writing.
 fn executable_script(path: &Path, script: &str) {
     use std::os::unix::fs::PermissionsExt;
-    fs::write(path, script).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    let source = tempfile::NamedTempFile::new().unwrap();
+    fs::write(source.path(), script).unwrap();
+    fs::set_permissions(source.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    copy_executable(source.path(), path);
 }
 
 fn frozen_client_fixture(package: &Package, real: &Path, version: &str) -> String {
@@ -869,6 +889,9 @@ fn controlled_versions_route_their_own_frozen_client_across_current_handoff() {
         return;
     };
     let package = Package::private();
+    // Every executable this test makes, and the installation, runs even
+    // while another test thread forks (#1580).
+    let mut forker = Forker::start();
     let old_version = env!("CARGO_PKG_VERSION");
     let old_folder = package.executable_home().join(old_version);
     // The real clients attach through their own version folder's library
@@ -903,7 +926,7 @@ fn controlled_versions_route_their_own_frozen_client_across_current_handoff() {
         command.env("CLIMON2_LOG", "warn");
         command.env("PS1", "PACKAGED> ");
         let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-        terminal.wait_for_text("PACKAGED> ", TIMEOUT).unwrap();
+        terminal.wait_for_text("PACKAGED> ").unwrap();
         type_until(
             &mut terminal,
             "echo $((6*7))-version-ready\n",
@@ -957,10 +980,15 @@ fn controlled_versions_route_their_own_frozen_client_across_current_handoff() {
         &fixture_folder.join("climon2-client"),
         &frozen_client_fixture(&package, &real_fixture, fixture_version),
     );
-    let payload = climon2_install::Payload::from_directory(&payload_root, fixture_version).unwrap();
-    climon2_install::install(&payload, &package.executable_home()).unwrap();
+    // That release's own installer, a process of its own, installs it.
+    copy_executable(
+        &bin_path(second_release::INSTALLER),
+        &payload_root.join("install"),
+    );
+    run_installer(&payload_root, &package.executable_home());
     assert_eq!(package.list()[0]["session_id"], old_id);
     let mut new = start();
+    forker.stop();
     let sessions = package.list();
     assert_eq!(sessions.len(), 2);
     assert!(
@@ -987,11 +1015,11 @@ fn controlled_versions_route_their_own_frozen_client_across_current_handoff() {
     .unwrap();
     assert_eq!(routed.climon2_version.to_string(), fixture_version);
     old.send("exit 7\n").unwrap();
-    assert_eq!(old.wait_exit(TIMEOUT).unwrap(), 7);
+    assert_eq!(old.wait_exit().unwrap(), 7);
     drop(old);
     assert_eq!(package.list().len(), 1);
     new.send("exit 9\n").unwrap();
-    assert_eq!(new.wait_exit(TIMEOUT).unwrap(), 9);
+    assert_eq!(new.wait_exit().unwrap(), 9);
     drop(new);
     assert!(package.list().is_empty());
     package.assert_clean();
@@ -1010,16 +1038,38 @@ fn debug_hook_client_panic_after_exec_logs_and_uses_daemon_leave_policy() {
     command.args(["exec", "climon2-fixture", "await-resize", "exit", "0"]);
     command.env("CLIMON2_CLIENT_FAULT", "panic");
     let mut terminal = Terminal::spawn(command, 30, 240).unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 125);
+    assert_eq!(terminal.wait_exit().unwrap(), 125);
     assert_eq!(terminal.screen().matches("climon2: error:").count(), 1);
-    terminal
-        .wait_for_bytes(b"client panicked", TIMEOUT)
-        .unwrap();
-    terminal.wait_for_bytes(b"(logs: ", TIMEOUT).unwrap();
+    terminal.wait_for_bytes(b"client panicked").unwrap();
+    terminal.wait_for_bytes(b"(logs: ").unwrap();
     drop(terminal);
     package.assert_clean();
     assert!(package.logs().iter().any(|path| {
         let name = path.file_name().unwrap().to_str().unwrap();
         name.starts_with("client-") && fs::read_to_string(path).unwrap().contains("client panic")
     }));
+}
+
+/// #1556: a scenario on a program built without its test hooks waits out
+/// [`TIMEOUT`] for a fault or a hook clock that never acts, so a workspace
+/// installation names every such program at once. The workspace's own
+/// holds none, a release archive's holds only plain ones, and a version
+/// folder with one plain program names that one.
+#[test]
+fn an_installation_names_its_programs_built_without_test_hooks() {
+    let package = Package::new();
+    let installed = package.executable_home().join(env!("CARGO_PKG_VERSION"));
+    let plain = support::unhooked(&installed);
+    let archive = std::env::var_os("CLIMON2_E2E_ARCHIVE").is_some();
+    let files = climon2_install::version_files();
+    assert_eq!(plain.len(), [0, files.len()][usize::from(archive)]);
+    let folder = package.isolation.home().join("version");
+    fs::create_dir(&folder).unwrap();
+    for name in &files {
+        let marker =
+            [&b"CLIMON2_TEST_HOOKS_ENABLED"[..], b""][usize::from(name == "climon2-monitor")];
+        fs::write(folder.join(name), [b"program ", marker].concat()).unwrap();
+    }
+    assert_eq!(support::unhooked(&folder), [folder.join("climon2-monitor")]);
+    package.assert_clean();
 }

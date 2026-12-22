@@ -4,37 +4,38 @@
 //! it receives, with the client interface event each Event carries.
 
 use super::event;
-use crate::content::Entry;
+use crate::{content::Entry, stand_in::LinkClock};
 use climon2_link::{
     Advertisement, Carrier, Hello, HubClose, HubEnd, HubRecord, Introduction, Link, Next,
     PairingRun, Pin, PublicKey, Randomness, RelayRecord, RelayStream, Revisions, StaticKey, Time,
     drive,
 };
+use climon2_platform::link_socket::LinkStream;
 use std::{
-    io::{self, ErrorKind, Read, Write},
+    io,
     net::{SocketAddr, TcpStream},
     sync::{
         Arc, Mutex,
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
-
-pub const WAIT: Duration = Duration::from_secs(20);
 
 /// A linked capture hub.
 pub struct Hub {
     orders: Sender<HubRecord>,
     journal: Arc<Mutex<Vec<Entry>>>,
     linked: JoinHandle<()>,
+    /// The clock its link runs on.
+    clock: LinkClock,
 }
 
 impl Hub {
     /// Pairs with the relay at `relay` with `pin`, then links and records
     /// what concerns the session `session`.
     pub fn link(relay: SocketAddr, pin: &str, session: [u8; 16]) -> Self {
-        let started = Instant::now();
+        let clock = LinkClock::default();
         let mut randomness = Seeded(0x518);
         let mut private = [0; 32];
         randomness.fill(&mut private);
@@ -42,7 +43,7 @@ impl Hub {
         let introduction = Introduction::new(*own.public().as_bytes(), "capture").unwrap();
         let pin = Pin::parse(pin).expect("the relay's PIN");
         let mut pairing = HubEnd::pair(Revisions::published(), pin, introduction);
-        let mut wire = Wire::dial(relay, started);
+        let mut wire = Wire::dial(relay, &clock);
         drive(&mut pairing, &mut wire, &mut randomness, |_| Ok(Next::Wait)).unwrap();
         let PairingRun::Paired(paired) = pairing.pairing() else {
             panic!("pairing failed: {:?}", pairing.pairing());
@@ -53,8 +54,9 @@ impl Hub {
         let (orders, ordered) = mpsc::channel();
         let journal = Arc::new(Mutex::new(Vec::new()));
         let book = Arc::clone(&journal);
+        let linking = clock.clone();
         let linked = thread::spawn(move || {
-            let mut wire = Wire::dial(relay, started);
+            let mut wire = Wire::dial(relay, &linking);
             let between = |end: &mut HubEnd| Ok(follow(end, &ordered, &book, session));
             drive(&mut end, &mut wire, &mut randomness, between).unwrap();
         });
@@ -62,7 +64,14 @@ impl Hub {
             orders,
             journal,
             linked,
+            clock,
         }
+    }
+
+    /// The clock its link runs on, which stands still until its capture
+    /// has it follow the relay's hook clock file.
+    pub fn clock(&self) -> &LinkClock {
+        &self.clock
     }
 
     /// Sends `record` to the relay.
@@ -72,19 +81,18 @@ impl Hub {
 
     /// Waits until the journal satisfies `done`.
     pub fn until(&self, what: &str, done: impl Fn(&[Entry]) -> bool) {
-        let deadline = Instant::now() + WAIT;
-        loop {
+        climon2_test_term::give_up::until(|gave_up| {
             if done(&self.journal.lock().unwrap()) {
-                return;
+                return Some(());
             }
-            if Instant::now() >= deadline {
+            if gave_up {
                 let journal = crate::content::write(&[], &self.journal.lock().unwrap());
                 let path = std::env::temp_dir().join("capture_content-failed.txt");
                 std::fs::write(&path, journal).unwrap();
                 panic!("no {what}; what the hub saw is in {}", path.display());
             }
-            thread::sleep(Duration::from_millis(10));
-        }
+            None
+        });
     }
 
     /// What it has written down so far.
@@ -152,23 +160,27 @@ fn entries(record: &RelayRecord, session: [u8; 16]) -> Vec<Entry> {
     }
 }
 
+/// One link connection, read through the link socket as a hub monitor
+/// reads its link.
 struct Wire {
-    stream: TcpStream,
-    started: Instant,
+    stream: LinkStream,
+    clock: LinkClock,
 }
 
 impl Wire {
-    fn dial(relay: SocketAddr, started: Instant) -> Self {
+    /// A connection to the relay at `relay`, on loopback: it connects or
+    /// is refused at once.
+    fn dial(relay: SocketAddr, clock: &LinkClock) -> Self {
         Self {
-            stream: TcpStream::connect_timeout(&relay, WAIT).unwrap(),
-            started,
+            stream: TcpStream::connect(relay).unwrap().into(),
+            clock: clock.clone(),
         }
     }
 }
 
 impl Carrier for Wire {
     fn now(&mut self) -> Time {
-        Time::since_start(self.started.elapsed())
+        self.clock.now()
     }
 
     fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -181,13 +193,7 @@ impl Carrier for Wire {
         let wait = wait
             .map_or(tick, |wait| wait.min(tick))
             .max(Duration::from_millis(1));
-        self.stream.set_read_timeout(Some(wait))?;
-        self.stream
-            .read(buffer)
-            .map_err(|error| match error.kind() {
-                ErrorKind::WouldBlock => ErrorKind::TimedOut.into(),
-                _ => error,
-            })
+        self.stream.read(buffer, wait)
     }
 }
 

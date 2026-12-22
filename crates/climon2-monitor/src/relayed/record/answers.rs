@@ -8,7 +8,7 @@ use std::ptr;
 type AnswerBuilder = fn(&Answer, &[Bytes]) -> Option<(u32, native::ResponseResult)>;
 
 /// How each answer becomes the result its tag selects.
-const ANSWERS: [AnswerBuilder; 14] = [
+const ANSWERS: [AnswerBuilder; 15] = [
     |answer, _| matches!(answer, Answer::None).then(|| (native::RESULT_NONE, zero())),
     |answer, selected| {
         let Answer::Opened(opened) = answer else {
@@ -104,6 +104,18 @@ const ANSWERS: [AnswerBuilder; 14] = [
         let result = native::ResponseResult { changed };
         Some((native::ANNOTATIONS_RESULT, result))
     },
+    |answer, _| {
+        let Answer::Clipboard(named) = answer else {
+            return None;
+        };
+        let copy = native::CopyResult {
+            held: named.held,
+            reserved: [0; 7],
+            number: named.number,
+            size: named.size,
+        };
+        Some((native::CLIPBOARD_RESULT, native::ResponseResult { copy }))
+    },
 ];
 
 /// The result tag that selects `answer`, and the result member it
@@ -148,7 +160,8 @@ mod tests {
     use super::super::tests::{described, link_command, link_error};
     use super::*;
     use climon2_link::client::{
-        AuthorityResult, Data, FlagResult, Opened, OptionalCommand, Response, Termination,
+        AuthorityResult, CopyResult, Data, FlagResult, Opened, OptionalCommand, Response,
+        Termination,
     };
 
     /// A Response keeps its request ID, outcome and error, and each answer
@@ -219,6 +232,14 @@ mod tests {
             ),
             (Answer::BreakSent, "12 2/0/timeout/no answer []"),
             (Answer::Annotations(1), "13 2/0/timeout/no answer [1]"),
+            (
+                Answer::Clipboard(CopyResult {
+                    held: 1,
+                    number: 4,
+                    size: 9,
+                }),
+                "14 2/0/timeout/no answer [1/[0, 0, 0, 0, 0, 0, 0]/4/9]",
+            ),
         ];
         for (answer, expected) in cases {
             let data = Data::Response(Response {

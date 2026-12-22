@@ -11,18 +11,15 @@ use climon2_link::{
     Hello, HubClose, HubEnd, Introduction, Link, Next, PairingRun, Pin, PublicKey, Revisions,
     StaticKey,
 };
-use climon2_test_term::{Isolation, Terminal, hook_clock::StillClock};
+use climon2_test_term::{Isolation, Terminal, give_up, hook_clock::StillClock};
 use std::{
     fs,
     net::{SocketAddr, TcpStream},
     path::PathBuf,
-    thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 const RELAY: &str = env!("CARGO_BIN_EXE_climon2-relay");
-/// Only ends a hung test: no test fails for being slow.
-const TIMEOUT: Duration = Duration::from_secs(300);
 /// The key bar of a relay nobody is linked to.
 const KEYS: &str = " p Pair  f Forget  s Stop";
 
@@ -60,7 +57,7 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
         shown.set(shown_address(screen));
         shown.get().is_some()
     };
-    if terminal.wait_for_screen(TIMEOUT, drawn).is_err() {
+    if terminal.wait_for_screen(drawn).is_err() {
         panic!("no whole listening screen:\n{}", terminal.screen());
     }
     shown.get().expect("the matched screen showed it")
@@ -68,7 +65,7 @@ fn listening(terminal: &mut Terminal) -> SocketAddr {
 
 /// Waits until the screen shows `text`, or fails with the screen.
 fn shows(terminal: &mut Terminal, text: &str) {
-    if terminal.wait_for_text(text, TIMEOUT).is_err() {
+    if terminal.wait_for_text(text).is_err() {
         panic!("{text:?} never shown:\n{}", terminal.screen());
     }
 }
@@ -78,7 +75,7 @@ fn shows(terminal: &mut Terminal, text: &str) {
 #[cfg_attr(not(unix), allow(dead_code))]
 fn hides(terminal: &mut Terminal, text: &str) {
     if terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains(text))
+        .wait_for_screen(|screen| !screen.contains(text))
         .is_err()
     {
         panic!("{text:?} still shown:\n{}", terminal.screen());
@@ -87,7 +84,7 @@ fn hides(terminal: &mut Terminal, text: &str) {
 
 /// Presses the pair key and gives the PIN once the box shows it whole.
 fn mint(terminal: &mut Terminal) -> String {
-    let pin = climon2_test_term::invitation::mint(terminal, TIMEOUT).unwrap();
+    let pin = climon2_test_term::invitation::mint(terminal).unwrap();
     climon2_test_term::blanket::pin(&pin);
     pin
 }
@@ -95,7 +92,7 @@ fn mint(terminal: &mut Terminal) -> String {
 /// Stops the relay from its menu and waits for it to exit cleanly.
 fn stop(terminal: &mut Terminal) {
     terminal.send("s").unwrap();
-    assert_eq!(terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
 }
 
 /// Every general log the relay's runs left in `home`, oldest first.
@@ -124,15 +121,11 @@ fn logged(home: &Isolation) -> String {
 /// Waits until the relay's logs in `home` hold `text` at least `count`
 /// times, and gives them.
 fn until_logged(home: &Isolation, text: &str, count: usize) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    let log = give_up::poll_for(|| {
         let log = logged(home);
-        if log.matches(text).count() >= count {
-            return log;
-        }
-        assert!(Instant::now() < deadline, "{text:?} x{count}:\n{log}");
-        thread::sleep(Duration::from_millis(20));
-    }
+        (log.matches(text).count() >= count).then_some(log)
+    });
+    log.unwrap_or_else(|| panic!("{text:?} x{count}:\n{}", logged(home)))
 }
 
 /// The lines inside the events pane on `screen`.
@@ -176,7 +169,7 @@ fn until_events(terminal: &mut Terminal, count: usize) -> Vec<String> {
         }
         whole
     };
-    if terminal.wait_for_screen(TIMEOUT, held).is_err() {
+    if terminal.wait_for_screen(held).is_err() {
         panic!("not {count} events: {:#?}", events(&terminal.screen()));
     }
     matched.into_inner()
@@ -198,36 +191,11 @@ fn mint_and_cancel(terminal: &mut Terminal, cancels: usize) {
     }
 }
 
+/// Where LOG-02 puts the relay's wall clock: 2026-11-28 at 10:00 UTC, 16:00 in the
+/// relay's zone.
 // Only LOG-02, which is Unix-only, uses it.
 #[cfg_attr(not(unix), allow(dead_code))]
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-}
-
-/// How far ahead of UTC a time zone is whose midnight is at least six hours
-/// after `wall`, in seconds, and that zone as `TZ` spells it: POSIX counts
-/// its offset west of UTC. It is never UTC itself.
-// Only LOG-02, which is Unix-only, uses it.
-#[cfg_attr(not(unix), allow(dead_code))]
-fn far_from_midnight(wall: u64) -> (i64, &'static str) {
-    const SIX_HOURS: i64 = 6 * 3600;
-    if wall % 86_400 < 12 * 3600 {
-        (SIX_HOURS, "LOG-06")
-    } else {
-        (-SIX_HOURS, "LOG+06")
-    }
-}
-
-/// The time of day `seconds` after the Unix epoch, as `HH:MM:SS`.
-// Only LOG-02, which is Unix-only, uses it.
-#[cfg_attr(not(unix), allow(dead_code))]
-fn time_of_day(seconds: u64) -> String {
-    let day = seconds % 86_400;
-    format!("{:02}:{:02}:{:02}", day / 3600, day / 60 % 60, day % 60)
-}
+const WALL: &str = "1795860000";
 
 /// LOG-02 (R4-5): every events-pane line is also an INFO record. The pane
 /// stamps each line of today with the relay machine's local time alone; it
@@ -235,15 +203,16 @@ fn time_of_day(seconds: u64) -> String {
 /// UTC. The relay's zone is given through the POSIX `TZ` variable, which
 /// Windows ignores; the stamping itself is shared code. Its unit tests
 /// prove the date a line shows once its day has passed, where the time is a
-/// parameter: no midnight comes here, however slow the machine is (#1240).
+/// parameter. The relay's wall clock stands at [`WALL`], six hours ahead of
+/// UTC in its zone, so every line and record has one known time and no
+/// midnight comes here, however slow the machine is (#1240).
 #[cfg(unix)]
 #[test]
 fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
     let home = Isolation::new();
-    let before = now();
-    let (ahead, zone) = far_from_midnight(before);
+    let zone = [("TZ", "LOG-06"), ("CLIMON2_RELAY_WALL", WALL)];
     // Tall enough for the events pane, the lower half, to show 237 lines.
-    let mut terminal = start(&home, 480, &[("TZ", zone)]);
+    let mut terminal = start(&home, 480, &zone);
     let address = listening(&mut terminal);
     // The oldest line is unlike the rest, so that it can be seen to go.
     let pin = mint(&mut terminal);
@@ -254,35 +223,28 @@ fn log_02_the_events_pane_keeps_200_local_lines_and_the_log_stays_utc() {
         let shown = events(screen);
         shown.len() == 200 && shown[0].contains(" paired with oldest ")
     };
-    if terminal.wait_for_screen(TIMEOUT, full).is_err() {
+    if terminal.wait_for_screen(full).is_err() {
         panic!("not 200 events: {:#?}", events(&terminal.screen()));
     }
     mint_and_cancel(&mut terminal, 1);
     let shown = until_events(&mut terminal, 200);
     let log = until_logged(&home, "event=\"invitation cancelled\"", 200);
-    let after = now();
 
-    let local = |wall: u64| time_of_day(wall.checked_add_signed(ahead).unwrap());
-    let today = local(before)..=local(after);
     for line in &shown {
-        let (time, event) = line.split_at(8);
-        assert_eq!(event, " invitation cancelled", "only the time: {line}");
-        assert!(today.contains(&time.to_owned()), "{line}: {today:?}");
+        assert_eq!(line, "16:00:00 invitation cancelled", "only the local time");
     }
     let records: Vec<_> = log.lines().filter(|line| line.contains("event=")).collect();
     assert_eq!(records.len(), 201, "{log}");
     // The log's time is UTC whatever the zone.
-    let date = climon2_core::calendar::date;
-    let utc = |wall: u64| format!("{}T{}", date(wall), time_of_day(wall));
-    let written = utc(before)..=utc(after);
     for record in records {
-        assert!(record.contains(" INFO "), "{record}");
-        assert!(written.contains(&record[..19].to_owned()), "{record}");
-        assert!(record[19..30].contains('Z'), "{record}");
+        assert!(
+            record.starts_with("2026-11-28T10:00:00Z  INFO "),
+            "{record}"
+        );
     }
 
     stop(&mut terminal);
-    let mut terminal = start(&home, 40, &[("TZ", zone)]);
+    let mut terminal = start(&home, 40, &zone);
     listening(&mut terminal);
     assert_eq!(events(&terminal.screen()), Vec::<String>::new());
     stop(&mut terminal);
@@ -318,10 +280,10 @@ fn log_04_unauthenticated_connections_are_counted_not_recorded() {
     let summed = "relay connections failed before authentication connections=";
     // The first failure is summed up at once; the 19 after it wait for the
     // minute, which starts with that summary.
-    drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+    drop(TcpStream::connect(address).unwrap());
     until_logged(&home, summed, 1);
     for _ in 1..20 {
-        drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+        drop(TcpStream::connect(address).unwrap());
     }
     let log = until_logged(&home, failed, 20);
     let individual: Vec<_> = log.lines().filter(|line| line.contains(failed)).collect();
@@ -374,7 +336,7 @@ fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
         assert!(started.contains(&field), "{field}: {started}");
     }
     assert!(started.contains(" INFO "), "{started}");
-    drop(TcpStream::connect_timeout(&address, TIMEOUT).unwrap());
+    drop(TcpStream::connect(address).unwrap());
     until_logged(
         &home,
         "connections failed before authentication connections=1",
@@ -410,20 +372,21 @@ fn log_05_the_start_the_daily_record_and_the_stop_are_logged() {
 
 /// One TCP connection on a clock that starts with it, as a stand-in hub
 /// monitor drives the link code over it.
-struct Dialled(TcpStream, Instant);
+struct Dialled(TcpStream);
 
 impl climon2_link::Carrier for Dialled {
     fn now(&mut self) -> climon2_link::Time {
-        climon2_link::Time::since_start(self.1.elapsed())
+        climon2_link::Time::since_start(Duration::ZERO)
     }
 
     fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         std::io::Write::write_all(&mut self.0, bytes)
     }
 
-    fn receive(&mut self, buffer: &mut [u8], wait: Option<Duration>) -> std::io::Result<usize> {
-        let wait = wait.unwrap_or(TIMEOUT).max(Duration::from_millis(1));
-        self.0.set_read_timeout(Some(wait))?;
+    /// Its clock stands still, so no deadline of the stand-in's comes and a
+    /// wait lasts until bytes arrive; only a hung relay meets the give-up.
+    fn receive(&mut self, buffer: &mut [u8], _: Option<Duration>) -> std::io::Result<usize> {
+        climon2_test_term::give_up::limit_tcp_reads(&self.0);
         std::io::Read::read(&mut self.0, buffer).map_err(|error| match error.kind() {
             std::io::ErrorKind::WouldBlock => std::io::ErrorKind::TimedOut.into(),
             _ => error,
@@ -441,10 +404,7 @@ impl climon2_link::Randomness for System {
 }
 
 fn dial(address: SocketAddr) -> Dialled {
-    Dialled(
-        TcpStream::connect_timeout(&address, TIMEOUT).unwrap(),
-        Instant::now(),
-    )
+    Dialled(TcpStream::connect(address).unwrap())
 }
 
 /// A stand-in hub monitor with the key `own`, suggesting `name`, pairs

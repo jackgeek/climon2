@@ -10,10 +10,10 @@
 use crate::wire::{self, SECOND, StandIn, hex, hub_end, hub_key, relay_end, relay_key, step};
 use climon2_link::client::{
     AnnotationText, Annotations, Answer, Arguments, Authority, AuthorityResult, AvailableProgress,
-    AvailableStatus, Barrier, Clipboard, CommandResult, Data, Display, Error, Event, Final, Flag,
-    FlagResult, Geometry, GeometryChange, Granted, Input, Metadata, Notification, Open, Opened,
-    OptionalCommand, OptionalText, Progress, Request, Resize, Restoration, Revoked, SetAnnotations,
-    Status, Termination, Title,
+    AvailableStatus, Barrier, Clipboard, CommandResult, CopyResult, Data, Display, Error, Event,
+    Final, Flag, FlagResult, Geometry, GeometryChange, Granted, Input, Metadata, Notification,
+    Open, Opened, OptionalCommand, OptionalText, Progress, Request, Resize, Restoration, Revoked,
+    SetAnnotations, Status, Termination, Title,
 };
 use climon2_link::{
     Advertisement, HubEnd, HubRecord, HubStream, Input as Step, Link, OpenStream, RelayEnd,
@@ -322,6 +322,11 @@ pub fn requests() -> Vec<(Request, Vec<u8>)> {
                  00 00 00 02 ff 0a"
             ),
         ),
+        (
+            // Pull clipboard has no arguments (ADR 0023).
+            request(Arguments::PullClipboard),
+            format!("4d {REQUEST_ID}"),
+        ),
     ]
     .into_iter()
     .map(|(request, bytes)| (request, hex(&bytes)))
@@ -465,6 +470,28 @@ pub fn responses() -> Vec<(Event, Vec<u8>)> {
         ),
         (Answer::BreakSent, format!("00 00 00 0c {NO_ERROR}")),
         (Answer::Annotations(1), format!("00 00 00 0d {NO_ERROR} 01")),
+        (
+            Answer::Clipboard(CopyResult {
+                held: 1,
+                number: 3,
+                size: 5,
+            }),
+            format!(
+                "00 00 00 0e {NO_ERROR} 01 00 00 00 00 00 00 00 03
+                 00 00 00 00 00 00 00 05"
+            ),
+        ),
+        (
+            Answer::Clipboard(CopyResult {
+                held: 0,
+                number: 0,
+                size: 0,
+            }),
+            format!(
+                "00 00 00 0e {NO_ERROR} 00 00 00 00 00 00 00 00 00
+                 00 00 00 00 00 00 00 00"
+            ),
+        ),
     ]
     .into_iter()
     .map(|(answer, rest)| (response(answer), hex(&format!("{RESPONSE} {rest}"))))
@@ -636,18 +663,44 @@ pub fn events() -> Vec<(Event, Vec<u8>)> {
             format!("8e {GENERATION} {ERROR}"),
         ),
         (
+            // The notice of the session's third copy, five bytes long: a
+            // notice carries no bytes (ADR 0023).
             event(Data::Clipboard(Clipboard {
                 kind: 1,
-                bytes: b"hi".to_vec(),
-            })),
-            format!("8f {GENERATION} 00 00 00 01 00 00 00 02 68 69"),
-        ),
-        (
-            event(Data::Clipboard(Clipboard {
-                kind: 2,
+                number: 3,
+                size: 5,
                 bytes: Vec::new(),
             })),
-            format!("8f {GENERATION} 00 00 00 02 00 00 00 00"),
+            format!(
+                "8f {GENERATION} 00 00 00 01 00 00 00 00 00 00 00 03
+                 00 00 00 00 00 00 00 05 00 00 00 00"
+            ),
+        ),
+        (
+            // A write too large for a session whose limit is 1,048,576.
+            event(Data::Clipboard(Clipboard {
+                kind: 2,
+                number: 0,
+                size: 1_048_576,
+                bytes: Vec::new(),
+            })),
+            format!(
+                "8f {GENERATION} 00 00 00 02 00 00 00 00 00 00 00 00
+                 00 00 00 00 00 10 00 00 00 00 00 00"
+            ),
+        ),
+        (
+            // Bytes of a pulled copy, which need not be UTF-8.
+            event(Data::Clipboard(Clipboard {
+                kind: 3,
+                number: 0,
+                size: 0,
+                bytes: vec![b'h', 0xff],
+            })),
+            format!(
+                "8f {GENERATION} 00 00 00 03 00 00 00 00 00 00 00 00
+                 00 00 00 00 00 00 00 00 00 00 00 02 68 ff"
+            ),
         ),
         (
             event(Data::Annotations(Annotations {
