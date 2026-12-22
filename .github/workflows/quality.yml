@@ -201,15 +201,14 @@ jobs:
       # The machine's load, CPU busy share and memory in use are sampled through
       # the gate and summarized in its log and summary, so the next step in its
       # load is chosen from data (#1563). So is how the mutation workers spent
-      # their time, whether the gate passes or fails (#1878). Each worker copies
-      # the warm build for every file it mutates, so its size is logged first, and
-      # that of the test folders left in it, which copies took before #1886.
+      # their time, whether the gate passes or fails (#1878). The gate itself logs
+      # which of its kept builds it removed for their size
+      # (xtask/src/kept_builds.rs).
       - name: Qualify changed host source
         env:
           CLIMON2_MUTATION_TIMINGS: ${{ runner.temp }}/mutation-timings.tsv
         run: |
           rm -f "$RUNNER_TEMP/machine-load" "$CLIMON2_MUTATION_TIMINGS"
-          du -sh target/mutation-tests target/mutation-tests/tmp || true
           python3 tools/machine-load.py sample "$RUNNER_TEMP/machine-load" &
           sampler=$!
           started=$SECONDS
