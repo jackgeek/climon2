@@ -880,7 +880,18 @@ pub fn remembered(home: &Path) -> Vec<(String, String, [u8; 32])> {
 /// Shuts `monitor` down, a round at a time, and gives its verdict: the
 /// relays' links close once its supervisor has reported.
 pub fn leave(monitor: &mut Monitor) -> Verdict {
+    leave_on(monitor, &climon2_monitor::Shutdown)
+}
+
+/// [`leave`], the shutdown's deadline on `clock`, the clock `monitor` was
+/// given for it.
+pub fn leave_on(monitor: &mut Monitor, clock: &dyn climon2_monitor::Clock) -> Verdict {
     monitor.shut_down();
+    left_on(monitor, clock)
+}
+
+/// The rest of [`leave_on`] once `monitor` has begun its shutdown.
+pub fn left_on(monitor: &mut Monitor, clock: &dyn climon2_monitor::Clock) -> Verdict {
     // Each round after the first is waited, as a terminal consumer waits
     // its tick, on the clock the shutdown's deadline runs on.
     let mut rounds = 0;
@@ -889,7 +900,7 @@ pub fn leave(monitor: &mut Monitor) -> Verdict {
             monitor.waited();
         }
         rounds += 1;
-        let waiting = monitor.waiting(climon2_monitor::shutdown_now());
+        let waiting = monitor.waiting(clock.now());
         waiting.is_none().then_some(())
     });
     monitor.left()
@@ -1057,7 +1068,32 @@ pub fn started_looking(
     ),
     filter: &str,
 ) -> Monitor {
-    let (clock, looks) = clocks;
+    let (link, look) = clocks;
+    let system = || -> SharedClock { Arc::new(Clock) };
+    let clocks = Clocks {
+        link,
+        look,
+        schedule: system(),
+        shutdown: Arc::new(climon2_monitor::Shutdown),
+    };
+    started_clocked(root, config, clocks, filter)
+}
+
+/// A clock a monitor and its test share.
+pub type SharedClock = Arc<dyn climon2_monitor::Clock + Send + Sync>;
+
+/// The clocks a monitor runs on: its links', its looks at the store, its
+/// client supervisor's scheduling and its shutdown deadline's.
+pub struct Clocks {
+    pub link: SharedClock,
+    pub look: SharedClock,
+    pub schedule: SharedClock,
+    pub shutdown: SharedClock,
+}
+
+/// A monitor in `root`, configured with `config`, running on `clocks` and
+/// logging what `filter` lets through.
+pub fn started_clocked(root: &Path, config: &str, clocks: Clocks, filter: &str) -> Monitor {
     let home = HomeLayout::at(root).unwrap();
     let executables = root.join("executables");
     fs::create_dir_all(&executables).unwrap();
@@ -1070,8 +1106,10 @@ pub fn started_looking(
         own: None,
         filter: filter.to_owned(),
         dispatch: log.dispatch(Some(filter)).unwrap(),
-        link_clock: clock,
-        look_clock: looks,
+        link_clock: clocks.link,
+        look_clock: clocks.look,
+        schedule_clock: clocks.schedule,
+        shutdown_clock: clocks.shutdown,
         toasts: climon2_monitor::toast::Timings::default(),
     })
     .unwrap()

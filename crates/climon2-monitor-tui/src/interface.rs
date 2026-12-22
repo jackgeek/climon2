@@ -177,6 +177,8 @@ impl Interface {
             dispatch,
             link_clock: link_clock(),
             look_clock: std::sync::Arc::new(System),
+            schedule_clock: std::sync::Arc::new(System),
+            shutdown_clock: std::sync::Arc::new(library::Shutdown),
             toasts: timings,
         })?;
         let mut interface = Self {
