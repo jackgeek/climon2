@@ -214,39 +214,60 @@ impl Pairing {
     /// fifth cancels the pairing.
     pub(crate) fn enter(&mut self, typed: &str, browser: Browser, now: Duration) -> Entry {
         self.turn(now);
-        match &mut self.stage {
-            Stage::Idle => Entry::Refused,
-            Stage::Check {
-                code,
-                browser: waiting,
-                ..
-            } => {
-                if code.is(typed) && waiting.key == browser.key {
-                    Entry::Waiting
-                } else {
-                    Entry::Refused
-                }
-            }
-            Stage::Code { starter, code, .. } if code.is(typed) => {
-                let (starter, code) = (*starter, *code);
-                self.stage = Stage::Check {
-                    starter,
-                    code,
-                    browser: browser.clone(),
-                };
-                self.happened(starter, Happened::Entered(browser));
-                Entry::Waiting
-            }
-            Stage::Code { starter, wrong, .. } => {
-                *wrong += 1;
-                let (starter, cancelled) = (*starter, *wrong >= WRONG_MOST);
-                self.happened(starter, Happened::WrongCode(browser.address));
-                if cancelled {
-                    self.end(Ending::Unpaired(Why::WrongCodes));
-                }
-                Entry::Refused
-            }
+        if self.waits_with(typed, &browser.key) {
+            return Entry::Waiting;
         }
+        let Some((starter, code)) = self.outstanding() else {
+            return Entry::Refused;
+        };
+        if code.is(typed) {
+            self.entered(starter, code, browser)
+        } else {
+            self.wrong(starter, browser.address)
+        }
+    }
+
+    /// Whether the browser with `key` waits for approval, having entered
+    /// the code that `typed` is.
+    fn waits_with(&self, typed: &str, key: &PublicKey) -> bool {
+        let entered = |code: &Code, waiting: &Browser| code.is(typed) && waiting.key == *key;
+        matches!(&self.stage, Stage::Check { code, browser, .. } if entered(code, browser))
+    }
+
+    /// The code that is outstanding, and who started its pairing.
+    fn outstanding(&self) -> Option<(Starter, Code)> {
+        match &self.stage {
+            Stage::Code { starter, code, .. } => Some((*starter, *code)),
+            _ => None,
+        }
+    }
+
+    /// `browser` entered the outstanding `code`: it waits for approval
+    /// from now on, and the code is spent.
+    fn entered(&mut self, starter: Starter, code: Code, browser: Browser) -> Entry {
+        self.stage = Stage::Check {
+            starter,
+            code,
+            browser: browser.clone(),
+        };
+        self.happened(starter, Happened::Entered(browser));
+        Entry::Waiting
+    }
+
+    /// A wrong code came to `address`. The fifth cancels the pairing.
+    fn wrong(&mut self, starter: Starter, address: String) -> Entry {
+        self.happened(starter, Happened::WrongCode(address));
+        let spent = match &mut self.stage {
+            Stage::Code { wrong, .. } => {
+                *wrong += 1;
+                *wrong >= WRONG_MOST
+            }
+            _ => false,
+        };
+        if spent {
+            self.end(Ending::Unpaired(Why::WrongCodes));
+        }
+        Entry::Refused
     }
 
     /// What the browser with `key` is told of its pairing: that it waits

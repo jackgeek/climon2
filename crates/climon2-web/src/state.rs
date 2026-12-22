@@ -3,6 +3,7 @@
 //! lock, which a second start names it by, and its state file, which the
 //! `c2 web` commands read to find it. Both are private to climon2: no other
 //! program should read them, and their form may change with any version.
+use crate::json;
 use climon2_platform::private;
 use serde_json::{Value, json};
 use std::{
@@ -82,9 +83,11 @@ pub(crate) fn found(folder: &Path) -> io::Result<Option<Found>> {
 /// What the state file's `text` names.
 fn read(text: &str) -> Option<Found> {
     let state: Value = serde_json::from_str(text).ok()?;
-    let port = u16::try_from(state.get("port")?.as_u64()?).ok()?;
-    let socket = PathBuf::from(state.get("socket")?.as_str()?);
-    (port != 0 && socket.is_absolute()).then_some(Found { port, socket })
+    let port = json::number(&state, "port").and_then(|port| u16::try_from(port).ok());
+    let port = port.filter(|port| *port != 0)?;
+    let [socket] = json::texts(&state, ["socket"])?;
+    let socket = PathBuf::from(socket);
+    socket.is_absolute().then_some(Found { port, socket })
 }
 
 /// The refusal of a second start; `holder` is the running web monitor's
@@ -125,7 +128,7 @@ impl Drop for StateFile {
 }
 
 /// A removal that found nothing to remove is done all the same.
-fn cleared(removed: io::Result<()>) -> io::Result<()> {
+pub(crate) fn cleared(removed: io::Result<()>) -> io::Result<()> {
     match removed {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),

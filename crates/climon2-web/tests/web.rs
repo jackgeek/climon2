@@ -6,7 +6,8 @@
 #![cfg(unix)]
 
 use climon2_test_term::{
-    Isolation,
+    Isolation, Terminal,
+    browser_pairing::Browser,
     web::{self, Answer, WebClock, WebMonitor},
 };
 use nix::sys::signal::Signal;
@@ -141,6 +142,40 @@ fn pair_needs_a_running_web_monitor_and_a_terminal() {
     assert!(state.socket.exists(), "{state:?}");
     web.stop(Signal::SIGTERM);
     assert!(!state.socket.exists(), "the command socket is left behind");
+}
+
+/// In a terminal, `pair` shows the code, then the check number of the
+/// browser that entered it, which is the one the browser stand-in works out
+/// for itself, and pairs that browser once the user has said yes: status 0
+/// and its browser ID.
+#[test]
+fn pair_in_a_terminal_pairs_the_browser_the_user_approves() {
+    let home = Isolation::new();
+    let web = started(&home);
+    let mut command = home.command(WEB);
+    command.arg("pair");
+    let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
+    terminal
+        .wait_for_text("Waiting for the browser...")
+        .unwrap();
+    let screen = terminal.screen();
+    let (_, code) = screen.split_once("Pairing code: ").expect("a code");
+    let code = code.lines().next().unwrap().trim().to_owned();
+    let browser = Browser::open(web.addresses()[0]);
+    assert_eq!(browser.enter(&code, "Phone")["result"], "waiting");
+    let number = browser.check_number();
+    let shown = format!("Check number:    {} {}", &number[..3], &number[3..]);
+    terminal.wait_for_text(&shown).unwrap();
+    terminal.wait_for_text("or Enter for \"Phone\": ").unwrap();
+    terminal.send("\r").unwrap();
+    terminal.wait_for_text("anything else cancels: ").unwrap();
+    assert_eq!(browser.status(), "waiting");
+    terminal.send("yes\r").unwrap();
+    let paired = format!("Paired \"Phone\" (browser ID {}).", browser.browser_id());
+    terminal.wait_for_text(&paired).unwrap();
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
+    assert_eq!(browser.status(), "paired");
+    web.stop(Signal::SIGTERM);
 }
 
 /// A start that is refused fails with the climon2 error code and one line

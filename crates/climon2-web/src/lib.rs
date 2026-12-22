@@ -20,6 +20,7 @@ mod browsers;
 mod clock;
 mod code;
 mod control;
+mod json;
 mod key;
 mod listen;
 mod log;

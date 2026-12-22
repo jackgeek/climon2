@@ -25,10 +25,15 @@ use std::{ffi::OsString, io, path::Path};
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> Result<u32, Error> {
     available(loopback::served())?;
     let arguments = WebArgs::parse(arguments).map_err(|_| Usage::wrong("web"))?;
-    let home = home::canonical()?;
+    carry_out(arguments, &home::canonical()?)
+}
+
+/// Does what `arguments` ask for in the canonical climon2 home `home`:
+/// runs the web monitor, or a verb for the one that runs.
+fn carry_out(arguments: WebArgs, home: &Path) -> Result<u32, Error> {
     match arguments {
-        WebArgs::Run => Ok(logged(&home, |log| web(&home, log))?),
-        WebArgs::Pair => pair::pair(&home),
+        WebArgs::Run => Ok(logged(home, |log| web(home, log))?),
+        WebArgs::Pair => pair::pair(home),
     }
 }
 

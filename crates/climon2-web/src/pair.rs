@@ -12,7 +12,7 @@
 //!   no code is left behind.
 //! - Text that came from a browser is cleaned again before it is shown,
 //!   and shown in quotes.
-use crate::{Error, page, state, supplied::Supplied};
+use crate::{Error, json, page, state, supplied::Supplied};
 use climon2_core::{exit, layout::HomeLayout};
 use climon2_platform::{connection, peer, runtime::SocketStream, terminal};
 use serde_json::{Value, json};
@@ -46,15 +46,26 @@ fn failure(message: impl std::fmt::Display) -> Error {
 pub(crate) fn pair(home: &Path) -> Result<u32, Error> {
     let home = HomeLayout::at(home).map_err(failure)?;
     let (stream, port) = connected(&home.web())?;
-    needs_terminal(io::stdin().is_terminal() && io::stdout().is_terminal())?;
-    // Ctrl+C ends the command with 130, and its connection with it.
-    terminal::end_on_interrupt(exit::INTERRUPTED)?;
+    at_a_terminal()?;
+    talk(stream, format!("http://localhost:{port}"))
+}
+
+/// Checks that the command has a terminal, and has Ctrl+C end it with
+/// 130, and its connection with it.
+fn at_a_terminal() -> Result<(), Error> {
+    needs_terminal(io::stdin().is_terminal(), io::stdout().is_terminal())?;
+    Ok(terminal::end_on_interrupt(exit::INTERRUPTED)?)
+}
+
+/// Carries the dialogue for a pairing at `address` over `stream`, between
+/// the web monitor and the terminal's user.
+fn talk(stream: SocketStream, address: String) -> Result<u32, Error> {
     let (sender, inputs) = mpsc::channel();
     let stream = Arc::new(stream);
     let (reading, from_web) = (Heard(Arc::clone(&stream)), sender.clone());
     thread::spawn(move || told(BufReader::new(reading), &from_web));
     thread::spawn(move || typed(io::stdin().lock(), &sender));
-    let dialogue = Dialogue::at(format!("http://localhost:{port}"), page::BUILD);
+    let dialogue = Dialogue::at(address, page::BUILD);
     converse(dialogue, inputs, &mut io::stdout(), &mut &*stream)
 }
 
@@ -73,25 +84,31 @@ impl Read for Heard {
 /// file, no socket and nobody listening all mean that none runs.
 fn connected(folder: &Path) -> Result<(SocketStream, u16), Error> {
     let found = state::found(folder)?.ok_or_else(|| failure(NO_WEB_MONITOR))?;
-    let stream = SocketStream::connect(&found.socket).map_err(|error| {
-        if connection::nobody_listening(&error) {
-            failure(NO_WEB_MONITOR)
-        } else {
-            failure(format!("cannot reach the web monitor: {error}"))
-        }
-    })?;
-    peer::authenticate(&stream).map_err(|error| {
-        failure(format!(
-            "the web monitor's socket is not this user's: {error}"
-        ))
-    })?;
+    let stream = SocketStream::connect(&found.socket).map_err(|error| unreached(&error))?;
+    peer::authenticate(&stream).map_err(|error| foreign(&error))?;
     Ok((stream, found.port))
 }
 
-/// Refuses to go on without a terminal to show the code on and to read
-/// the approval from.
-fn needs_terminal(terminal: bool) -> Result<(), Error> {
-    if terminal {
+/// Why the socket that the state file names could not be connected to.
+fn unreached(error: &io::Error) -> Error {
+    if connection::nobody_listening(error) {
+        failure(NO_WEB_MONITOR)
+    } else {
+        failure(format!("cannot reach the web monitor: {error}"))
+    }
+}
+
+/// The refusal of a socket whose other end is not this user's process.
+fn foreign(error: &io::Error) -> Error {
+    failure(format!(
+        "the web monitor's socket is not this user's: {error}"
+    ))
+}
+
+/// Refuses to go on without a terminal, both to show the code on and to
+/// read the approval from.
+fn needs_terminal(input: bool, output: bool) -> Result<(), Error> {
+    if input && output {
         Ok(())
     } else {
         Err(failure(NO_TERMINAL))
@@ -129,16 +146,12 @@ fn told(mut web: impl BufRead, inputs: &Sender<Input>) {
     }
 }
 
-/// Sends each line that `terminal` holds, then that it ended.
-fn typed(mut terminal: impl BufRead, inputs: &Sender<Input>) {
-    loop {
-        let mut line = String::new();
-        let input = match terminal.read_line(&mut line) {
-            Ok(read) if read > 0 => Input::Typed(line.trim_end_matches(['\r', '\n']).to_owned()),
-            _ => Input::Left,
-        };
-        let left = input == Input::Left;
-        if inputs.send(input).is_err() || left {
+/// Sends each line that `terminal` holds, without its line end, then that
+/// it ended.
+fn typed(terminal: impl BufRead, inputs: &Sender<Input>) {
+    let lines = terminal.lines().map_while(Result::ok).map(Input::Typed);
+    for input in lines.chain([Input::Left]) {
+        if inputs.send(input).is_err() {
             return;
         }
     }
@@ -168,17 +181,31 @@ fn converse(
     let mut steps = vec![dialogue.open()];
     loop {
         for step in steps {
-            match step {
-                Step::Say(text) => {
-                    terminal.write_all(text.as_bytes())?;
-                    terminal.flush()?;
-                }
-                Step::Send(message) => web.write_all(format!("{message}\n").as_bytes())?,
-                Step::End(ended) => return ended.map(|()| 0).map_err(failure),
+            if let Some(ended) = taken(step, terminal, web)? {
+                return ended.map(|()| 0).map_err(failure);
             }
         }
         // Being lost ends every dialogue, so this loop ends.
         steps = dialogue.take(inputs.next().unwrap_or(Input::Lost));
+    }
+}
+
+/// Takes one `step`: shows it, sends it, or gives how the command ends.
+fn taken(
+    step: Step,
+    terminal: &mut impl Write,
+    web: &mut impl Write,
+) -> io::Result<Option<Result<(), String>>> {
+    match step {
+        Step::Say(text) => {
+            let shown = terminal.write_all(text.as_bytes());
+            shown.and_then(|()| terminal.flush()).map(|()| None)
+        }
+        Step::Send(message) => {
+            let sent = web.write_all(format!("{message}\n").as_bytes());
+            sent.map(|()| None)
+        }
+        Step::End(ended) => Ok(Some(ended)),
     }
 }
 
@@ -251,14 +278,19 @@ impl Dialogue {
     /// What a message of the web monitor leads to. None when it is not
     /// one that is in order.
     fn told(&mut self, message: &Value) -> Option<Vec<Step>> {
-        match (&self.stage, text(message, "type")?) {
+        match (&self.stage, text(message, "type").unwrap_or_default()) {
             (Stage::Opening, "hello") => self.greeted(message),
             (Stage::Starting, "code") => self.coded(message),
             (Stage::Waiting, "check") => self.checked(message),
-            (Stage::Opening, _) => None,
-            (_, "ended") => self.ended(message),
-            _ => None,
+            (_, kind) => self.over(kind, message),
         }
+    }
+
+    /// What any other message leads to: once the opening is done, `ended`
+    /// ends the pairing as it says. Nothing else is in order.
+    fn over(&mut self, kind: &str, message: &Value) -> Option<Vec<Step>> {
+        let ended = kind == "ended" && self.stage != Stage::Opening;
+        ended.then(|| self.ended(message)).flatten()
     }
 
     /// The web monitor answered the opening. One of another build is not
@@ -294,9 +326,10 @@ impl Dialogue {
     /// A browser entered the code: its check number and the address it
     /// used are shown, and the user is asked for its name.
     fn checked(&mut self, message: &Value) -> Option<Vec<Step>> {
-        let number = grouped(text(message, "check_number")?, 6, char::is_ascii_digit)?;
-        let address = Supplied::new(text(message, "address")?);
-        let suggested = Supplied::name(text(message, "suggested_name")?)?;
+        let members = ["check_number", "address", "suggested_name"];
+        let [number, address, suggested] = json::texts(message, members)?;
+        let number = grouped(number, 6, char::is_ascii_digit)?;
+        let (address, suggested) = (Supplied::new(address), Supplied::name(suggested)?);
         let asked = format!(
             "\nA browser entered the code.\n  Address it used: {address}\n  \
              Check number:    {number}\n\n\
@@ -369,20 +402,31 @@ fn ended(reason: &str) -> Vec<Step> {
     ]
 }
 
+/// Why a pairing paired nobody, for each result that says so.
+const UNPAIRED: [(&str, &str); 5] = [
+    ("expired", "the pairing code expired; no browser was paired"),
+    (
+        "cancelled",
+        "the pairing was cancelled; no browser was paired",
+    ),
+    (
+        "replaced",
+        "a newer pairing took this one's place; no browser was paired",
+    ),
+    (
+        "wrong_codes",
+        "five wrong codes were entered, so the pairing was cancelled; no browser was paired",
+    ),
+    (
+        "failed",
+        "the browser could not be saved, so it was not paired; the web monitor's log says why",
+    ),
+];
+
 /// Why a pairing that ended as `result` paired nobody.
 fn unpaired(result: &str) -> &'static str {
-    match result {
-        "expired" => "the pairing code expired; no browser was paired",
-        "cancelled" => "the pairing was cancelled; no browser was paired",
-        "replaced" => "a newer pairing took this one's place; no browser was paired",
-        "wrong_codes" => {
-            "five wrong codes were entered, so the pairing was cancelled; no browser was paired"
-        }
-        "failed" => {
-            "the browser could not be saved, so it was not paired; the web monitor's log says why"
-        }
-        _ => "the pairing ended; no browser was paired",
-    }
+    let known = UNPAIRED.iter().find(|(word, _)| *word == result);
+    known.map_or("the pairing ended; no browser was paired", |(_, why)| why)
 }
 
 #[cfg(test)]
@@ -942,8 +986,14 @@ mod tests {
             (125, "the state file is damaged".to_owned())
         );
 
-        assert!(needs_terminal(true).is_ok());
-        let error = needs_terminal(false).unwrap_err();
+        assert!(needs_terminal(true, true).is_ok());
+        for (input, output) in [(false, true), (true, false)] {
+            assert!(needs_terminal(input, output).is_err(), "{input} {output}");
+        }
+        let foreign = foreign(&io::Error::other("another user"));
+        let reason = "the web monitor's socket is not this user's: another user";
+        assert_eq!((foreign.code, foreign.to_string().as_str()), (125, reason));
+        let error = needs_terminal(false, false).unwrap_err();
         let reason =
             "c2 web pair needs a terminal: it shows a pairing code, and a check number to compare";
         assert_eq!((error.code, error.to_string()), (125, reason.to_owned()));

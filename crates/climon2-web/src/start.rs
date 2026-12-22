@@ -106,8 +106,7 @@ impl Serving {
         running: &Running,
         bind: Bind<'_>,
     ) -> io::Result<Self> {
-        private::private_directory(folder)?;
-        let lock = lock(folder, running)?;
+        let lock = locked(folder, running)?;
         let listeners = listen::loopback(running.port, bind)?;
         let control = Control::listen(Path::new(&running.socket))?;
         let state = StateFile::write(folder, running)?;
@@ -130,6 +129,13 @@ fn configuration(home: &HomeLayout) -> io::Result<WebConfig> {
         .and_then(|source| source.web())
         .and_then(|config| config.admitted(climon2_config::admissible))
         .map_err(io::Error::other)
+}
+
+/// The home's web monitor lock, in its `web` folder `folder`, which is made
+/// owner-only when it is missing and refused when it is not.
+fn locked(folder: &Path, running: &Running) -> io::Result<Held> {
+    private::private_directory(folder)?;
+    lock(folder, running)
 }
 
 /// The home's web monitor lock, in its owner-only `web` folder `folder`,

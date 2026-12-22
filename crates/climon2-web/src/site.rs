@@ -12,6 +12,7 @@ use crate::{
     browsers,
     clock::Now,
     code::Code,
+    json,
     key::PublicKey,
     pairing::{Browser, Entry, Event, Pairing, Starter, Status},
     request::{Post, Posting},
@@ -57,12 +58,16 @@ pub(crate) struct Site {
 /// exactly the members `names` and each is text. None for anything else.
 fn members<const N: usize>(body: &[u8], names: [&str; N]) -> Option<[String; N]> {
     let value: Value = serde_json::from_slice(body).ok()?;
-    let object = value.as_object().filter(|object| object.len() == N)?;
-    let texts: Option<Vec<String>> = names
-        .iter()
-        .map(|name| object.get(*name)?.as_str().map(str::to_owned))
-        .collect();
-    texts?.try_into().ok()
+    Some(json::exactly(&value, names)?.map(str::to_owned))
+}
+
+/// The answer that tells a browser its pairing's `status`.
+fn said(status: Status) -> &'static str {
+    match status {
+        Status::Waiting => WAITING,
+        Status::Paired => PAIRED,
+        Status::Ended => ENDED,
+    }
 }
 
 impl Site {
@@ -111,11 +116,8 @@ impl Site {
     /// the body is not the object with `key`, a public key.
     fn status(&self, body: &[u8]) -> Option<&'static str> {
         let [key] = members(body, ["key"])?;
-        Some(match self.pairing.status(&PublicKey::read(&key)?) {
-            Status::Waiting => WAITING,
-            Status::Paired => PAIRED,
-            Status::Ended => ENDED,
-        })
+        let key = PublicKey::read(&key)?;
+        Some(said(self.pairing.status(&key)))
     }
 
     /// `starter` starts a pairing for `address` at `now`. Gives the code

@@ -45,9 +45,9 @@ enum Head {
     /// The answer to the request: its head is whole, or is already more
     /// than this web monitor reads.
     Complete(Answer),
-    /// A pairing request whose head is whole, and where its body begins
-    /// in the bytes read.
-    Post(Posting, usize),
+    /// A pairing request whose head is whole, and what came of its body
+    /// with the head.
+    Post(Posting, Vec<u8>),
     /// More bytes are needed to tell.
     Partial,
     /// Not an HTTP request: it gets no answer.
@@ -69,10 +69,7 @@ fn head(bytes: &[u8], port: u16) -> Head {
                 target: parsed.path.unwrap_or(""),
                 headers: parsed.headers,
             };
-            match request::asked(&request, port, page::FILES, page::BUILD) {
-                Asked::Answer(answer) => Head::Complete(answer),
-                Asked::Post(posting) => Head::Post(posting, length),
-            }
+            asked(&request, &bytes[length..], port)
         }
         Ok(httparse::Status::Partial) if bytes.len() < HEAD_MOST => Head::Partial,
         Ok(_) | Err(httparse::Error::TooManyHeaders) => Head::Complete(too_large(bytes)),
@@ -88,7 +85,7 @@ fn too_large(bytes: &[u8]) -> Answer {
 
 /// What one read of a visitor's connection came to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Step {
+pub(crate) enum Step {
     /// There may be more to read at once.
     More,
     /// Nothing more to read for now: the connection stays.
@@ -174,22 +171,29 @@ impl Visitor {
         match &mut self.stage {
             Stage::Asking(asked) => {
                 asked.extend_from_slice(bytes);
-                match head(asked, port) {
-                    Head::Complete(answer) => self.answer(answer),
-                    Head::Post(posting, begins) => {
-                        let body = asked.split_off(begins);
-                        self.stage = Stage::Posting(posting, body);
-                        self.posted(posts);
-                    }
-                    Head::Partial => {}
-                    Head::Malformed => return Step::Over,
-                }
+                let head = head(asked, port);
+                return self.headed(head, posts);
             }
             Stage::Posting(_, body) => {
                 body.extend_from_slice(bytes);
                 self.posted(posts);
             }
-            Stage::Answering(_) | Stage::Answered => {}
+            // What it sends once it is answered is discarded.
+            _ => {}
+        }
+        Step::More
+    }
+
+    /// Acts on what the bytes read so far are of the request's `head`.
+    fn headed(&mut self, head: Head, posts: Posts<'_>) -> Step {
+        match head {
+            Head::Complete(answer) => self.answer(answer),
+            Head::Post(posting, body) => {
+                self.stage = Stage::Posting(posting, body);
+                self.posted(posts);
+            }
+            Head::Partial => {}
+            Head::Malformed => return Step::Over,
         }
         Step::More
     }
@@ -272,17 +276,26 @@ impl Visitor {
 /// exactly the bytes it declared.
 pub(crate) type Posts<'a> = &'a mut dyn FnMut(&Posting, &[u8]) -> Answer;
 
+/// What the whole head `request` is, with `body`, the bytes that came after
+/// it so far.
+fn asked(request: &Request<'_>, body: &[u8], port: u16) -> Head {
+    match request::asked(request, port, page::FILES, page::BUILD) {
+        Asked::Answer(answer) => Head::Complete(answer),
+        Asked::Post(posting) => Head::Post(posting, body.to_vec()),
+    }
+}
+
 /// One visitor's turn: takes a `step` at a time until one is not
 /// [`Step::More`], and [`TURN_READS`] of them at most. What is left after
 /// that waits for the next turn. False when the connection is over.
-fn turn(mut step: impl FnMut() -> Step) -> bool {
+pub(crate) fn turn(mut step: impl FnMut() -> Step) -> bool {
     let mut steps = (0..TURN_READS).map(|_| step());
     steps.find(|step| *step != Step::More) != Some(Step::Over)
 }
 
 /// What a read or a write that failed with `error` came to: a wait only
 /// when the connection takes or gives nothing more for now.
-fn failed(error: &io::Error) -> Step {
+pub(crate) fn failed(error: &io::Error) -> Step {
     if error.kind() == io::ErrorKind::WouldBlock {
         Step::Wait
     } else {
@@ -414,7 +427,7 @@ mod tests {
     }
 
     /// The head of a pairing request that passed every check names the
-    /// request and where its body begins, whatever follows the head.
+    /// request and holds what followed the head, which begins its body.
     #[test]
     fn a_pairing_requests_head_says_where_its_body_begins() {
         let request = pairing(9);
@@ -425,7 +438,7 @@ mod tests {
         };
         for body in ["", "{\"a\":1}", "{\"a\":12}", "{\"a\":12} and more"] {
             let whole = format!("{request}{body}");
-            let expected = Head::Post(posting.clone(), request.len());
+            let expected = Head::Post(posting.clone(), body.as_bytes().to_vec());
             assert_eq!(head(whole.as_bytes()), expected, "{body}");
         }
     }

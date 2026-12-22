@@ -70,11 +70,17 @@ pub(crate) fn until_stopped(
         if let Some(signal) = stopped() {
             return Ok(signal);
         }
-        let now = clock.now();
-        records.turn(now);
-        turn(&mut hall, now, records)?;
-        clock.turn_ended()?;
+        timed(&mut hall, clock, records)?;
     }
+}
+
+/// One turn at the time `clock` reads at its start, which is told when the
+/// turn has ended.
+fn timed(hall: &mut Hall<'_>, clock: &mut dyn Clock, records: &mut Records) -> io::Result<()> {
+    let now = clock.now();
+    records.turn(now);
+    turn(hall, now, records)?;
+    clock.turn_ended()
 }
 
 /// The web monitor's own port: the one its listeners are bound to, which

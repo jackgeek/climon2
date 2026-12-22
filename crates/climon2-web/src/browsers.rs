@@ -9,7 +9,7 @@
 //! as empty and never repaired, so a damaged file can lose nobody's
 //! pairing and admit nobody. It is opened only when it is a plain file,
 //! never through a link, and replaced whole under a new name.
-use crate::{key::PublicKey, pairing::Browser, supplied::Supplied};
+use crate::{json, key::PublicKey, pairing::Browser, state, supplied::Supplied};
 use climon2_platform::private;
 use serde_json::{Value, json};
 use std::{
@@ -48,13 +48,13 @@ impl Paired {
     }
 
     fn read(entry: &Value) -> Option<Self> {
-        let text = |field: &str| entry.get(field)?.as_str();
+        let [key, name, address] = json::texts(entry, ["key", "name", "address"])?;
         let browser = Browser {
-            key: PublicKey::read(text("key")?)?,
-            name: Supplied::name(text("name")?)?,
-            address: text("address")?.to_owned(),
+            key: PublicKey::read(key)?,
+            name: Supplied::name(name)?,
+            address: address.to_owned(),
         };
-        let paired = entry.get("paired")?.as_u64()?;
+        let paired = json::number(entry, "paired")?;
         Some(Self { browser, paired })
     }
 }
@@ -68,11 +68,10 @@ fn damaged() -> io::Error {
 /// The browsers that the file's `text` holds.
 fn parsed(text: &str) -> Option<Vec<Paired>> {
     let file: Value = serde_json::from_str(text).ok()?;
-    if file.get("version")?.as_u64()? != VERSION {
-        return None;
-    }
+    let known = json::number(&file, "version") == Some(VERSION);
     let entries = file.get("browsers")?.as_array()?;
-    entries.iter().map(Paired::read).collect()
+    let browsers: Option<Vec<_>> = entries.iter().map(Paired::read).collect();
+    browsers.filter(|_| known)
 }
 
 /// Every paired browser of the `web` folder `folder`, in the order they
@@ -110,14 +109,17 @@ pub(crate) fn add(folder: &Path, browser: &Browser, now: Duration) -> io::Result
         paired: now.as_secs(),
     });
     let fresh = folder.join(FRESH);
-    match fs::remove_file(&fresh) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let mut file = private::create_private_file(&fresh)?;
-    file.write_all(text(&browsers).as_bytes())?;
-    file.sync_all()?;
+    write(&fresh, &text(&browsers))?;
     fs::rename(&fresh, folder.join(FILE))
+}
+
+/// Writes `text` to a new owner-only file at `fresh`, in place of any that
+/// an interrupted write left, and has the system store it.
+fn write(fresh: &Path, text: &str) -> io::Result<()> {
+    state::cleared(fs::remove_file(fresh))?;
+    let mut file = private::create_private_file(fresh)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
 }
 
 #[cfg(test)]

@@ -239,11 +239,24 @@ impl<'a> Request<'a> {
         }
         let route = self.route(files).ok_or(&Refusal::PATH)?;
         let length = self.admitted(route, host)?;
+        self.served(route, host, length, build)
+    }
+
+    /// What a request for `route` that passed the checks of its origin and
+    /// its body is answered with.
+    fn served(
+        &self,
+        route: Route,
+        host: Host<'_>,
+        length: usize,
+        build: &str,
+    ) -> Result<Served, &'static Refusal> {
         match route {
             Route::File(file) => Ok(Served::File(file)),
-            // On the list and not built yet.
-            Route::Socket | Route::Post(None) => Err(&Refusal::PATH),
             Route::Post(Some(post)) => self.posting(post, host, length, build),
+            // The socket and the passkey requests: on the list and not
+            // built yet.
+            _ => Err(&Refusal::PATH),
         }
     }
 

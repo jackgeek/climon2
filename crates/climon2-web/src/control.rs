@@ -16,8 +16,11 @@
 //! bytes, and written only as fast as it takes them.
 use crate::{
     clock::Now,
+    json,
     pairing::{Ending, Event, Happened, Starter},
     site::Site,
+    state,
+    visitors::{self, Step},
 };
 use climon2_platform::{
     peer,
@@ -68,23 +71,12 @@ struct Connection {
     unsent: Vec<u8>,
 }
 
-/// The members of the message `line` holds: an object with a `type` that
-/// is text. None for anything else.
-fn message(line: &[u8]) -> Option<serde_json::Map<String, Value>> {
-    match serde_json::from_slice(line).ok()? {
-        Value::Object(members) if members.get("type")?.is_string() => Some(members),
-        _ => None,
-    }
-}
-
-/// The text of the one member `name` that `members` has besides `type`,
-/// or `Some("")` for `name` empty when it has none besides `type`.
-fn only<'a>(members: &'a serde_json::Map<String, Value>, name: &str) -> Option<&'a str> {
-    if name.is_empty() {
-        return (members.len() == 1).then_some("");
-    }
-    let text = members.get(name)?.as_str()?;
-    (members.len() == 2).then_some(text)
+/// The message `line` holds: its `type` and the whole object. None for
+/// anything but an object whose `type` is text.
+fn message(line: &[u8]) -> Option<(String, Value)> {
+    let message: Value = serde_json::from_slice(line).ok()?;
+    let [kind] = json::texts(&message, ["type"])?;
+    Some((kind.to_owned(), message))
 }
 
 impl Connection {
@@ -98,25 +90,29 @@ impl Connection {
     /// Takes the message `line` holds, at `now`. False when it is not a
     /// message that is in order: the connection is closed then.
     fn take(&mut self, line: &[u8], site: &mut Site, build: &str, now: Now) -> bool {
-        let Some(members) = message(line) else {
-            return false;
-        };
-        let kind = members["type"].as_str().unwrap_or_default();
-        match (self.stage, kind) {
-            (Stage::Opening, "hello") => self.hello(&members, build),
-            (Stage::Open, "pair") => self.pair(&members, site, now),
-            (Stage::Pairing, "approve") => {
-                only(&members, "name").is_some_and(|name| site.approve(self.starter, name, now))
-            }
-            (Stage::Pairing, "cancel") => only(&members, "").is_some() && site.cancel(self.starter),
+        let taken = message(line).map(|(kind, message)| match (self.stage, kind.as_str()) {
+            (Stage::Opening, "hello") => self.hello(&message, build),
+            (Stage::Open, "pair") => self.pair(&message, site, now),
+            (Stage::Pairing, kind) => self.decide(kind, &message, site, now),
+            _ => false,
+        });
+        taken.unwrap_or(false)
+    }
+
+    /// `approve` or `cancel`, for the pairing under way.
+    fn decide(&mut self, kind: &str, message: &Value, site: &mut Site, now: Now) -> bool {
+        match kind {
+            "approve" => json::exactly(message, ["type", "name"])
+                .is_some_and(|[_, name]| site.approve(self.starter, name, now)),
+            "cancel" => json::exactly(message, ["type"]).is_some() && site.cancel(self.starter),
             _ => false,
         }
     }
 
     /// The opening: the command states its build, and is told this web
     /// monitor's build and version.
-    fn hello(&mut self, members: &serde_json::Map<String, Value>, build: &str) -> bool {
-        let Some(theirs) = only(members, "build") else {
+    fn hello(&mut self, message: &Value, build: &str) -> bool {
+        let Some([_, theirs]) = json::exactly(message, ["type", "build"]) else {
             return false;
         };
         self.stage = if theirs == build {
@@ -134,14 +130,9 @@ impl Connection {
 
     /// `pair`: starts a pairing for the address named and answers with
     /// its code.
-    fn pair(
-        &mut self,
-        members: &serde_json::Map<String, Value>,
-        site: &mut Site,
-        now: Now,
-    ) -> bool {
-        let started =
-            only(members, "address").map(|address| site.start(self.starter, address, now));
+    fn pair(&mut self, message: &Value, site: &mut Site, now: Now) -> bool {
+        let address = json::exactly(message, ["type", "address"]).map(|[_, address]| address);
+        let started = address.map(|address| site.start(self.starter, address, now));
         let Some(Ok(Some((code, lasts)))) = started else {
             return false;
         };
@@ -173,26 +164,34 @@ impl Connection {
         }
     }
 
-    /// Reads what the command sent, without waiting, and takes each whole
-    /// message. False when the connection is over: it left, it failed, or
-    /// it sent what is not in order.
+    /// Reads what the command sent, without waiting and for no more than
+    /// a turn's worth, and takes each whole message. False when the
+    /// connection is over: it left, it failed, or it sent what is not in
+    /// order.
     fn hear(&mut self, site: &mut Site, build: &str, now: Now) -> bool {
         let mut buffer = [0; READ_BYTES];
-        loop {
-            match self.stream.read(&mut buffer) {
-                Ok(0) => return false,
-                Ok(read) => self.read.extend_from_slice(&buffer[..read]),
-                Err(error) => return error.kind() == io::ErrorKind::WouldBlock,
+        visitors::turn(|| match self.stream.read(&mut buffer) {
+            Ok(0) => Step::Over,
+            Ok(read) => self.heard(&buffer[..read], site, build, now),
+            Err(error) => visitors::failed(&error),
+        })
+    }
+
+    /// Takes each whole message of what was read before and `bytes`, which
+    /// came now. The connection is over when one is not in order or is
+    /// longer than a message may be.
+    fn heard(&mut self, bytes: &[u8], site: &mut Site, build: &str, now: Now) -> Step {
+        self.read.extend_from_slice(bytes);
+        while let Some(end) = self.read.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.read.drain(..=end).collect();
+            if line.len() > LINE_MOST || !self.take(&line[..end], site, build, now) {
+                return Step::Over;
             }
-            while let Some(end) = self.read.iter().position(|byte| *byte == b'\n') {
-                let line: Vec<u8> = self.read.drain(..=end).collect();
-                if line.len() > LINE_MOST || !self.take(&line[..end], site, build, now) {
-                    return false;
-                }
-            }
-            if self.read.len() >= LINE_MOST {
-                return false;
-            }
+        }
+        if self.read.len() < LINE_MOST {
+            Step::More
+        } else {
+            Step::Over
         }
     }
 
@@ -200,21 +199,26 @@ impl Connection {
     /// waiting. A command that is done has its connection ended once all
     /// is written. False when the connection is over.
     fn send(&mut self) -> bool {
-        while !self.unsent.is_empty() {
-            match self.stream.write(&self.unsent) {
-                Ok(0) => return false,
-                Ok(written) => {
-                    self.unsent.drain(..written);
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return true,
-                Err(_) => return false,
-            }
-        }
-        if self.stage == Stage::Done {
+        let open = visitors::turn(|| self.write());
+        let done = self.unsent.is_empty() && self.stage == Stage::Done;
+        if done {
             let _ = self.stream.shutdown(Shutdown::Both);
-            return false;
         }
-        true
+        open && !done
+    }
+
+    /// Writes once, without waiting, when something is unsent.
+    fn write(&mut self) -> Step {
+        if self.unsent.is_empty() {
+            return Step::Wait;
+        }
+        match self.stream.write(&self.unsent) {
+            Ok(written) => {
+                self.unsent.drain(..written);
+                Step::More
+            }
+            Err(error) => visitors::failed(&error),
+        }
     }
 
     fn interest(&self) -> Interest {
@@ -258,10 +262,7 @@ impl Control {
     /// web monitor lock, so no running web monitor owns that socket.
     pub(crate) fn listen(path: &Path) -> io::Result<Self> {
         runtime::validate_stale_socket(path)?;
-        match fs::remove_file(path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
+        state::cleared(fs::remove_file(path))?;
         let listener = runtime::bind(path)?;
         listener.set_nonblocking(true)?;
         Ok(Self {
@@ -299,13 +300,15 @@ impl Control {
     /// at most [`MOST`] in a turn. One whose peer is not this user is
     /// closed before a byte of it is read.
     fn admit(&mut self) {
-        for _ in 0..MOST {
-            match peer::accept(&self.listener) {
-                Ok(stream) => self.admitted(stream),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return,
-                // A connection that failed the check, or left already.
-                Err(_) => {}
-            }
+        let waiting = |accepted: &io::Result<SocketStream>| !matches!(accepted, Err(error) if error.kind() == io::ErrorKind::WouldBlock);
+        let accepted: Vec<_> = (0..MOST)
+            .map(|_| peer::accept(&self.listener))
+            .take_while(waiting)
+            .collect();
+        // A connection that failed the check is closed already, and left
+        // out here.
+        for stream in accepted.into_iter().flatten() {
+            self.admitted(stream);
         }
     }
 
@@ -831,6 +834,20 @@ mod tests {
         assert_eq!(desk.control.watches().count(), 1);
         desk.control.turn(&[true], site, BUILD, now);
         assert_eq!(interest(&desk.control), Interest::Read);
+    }
+
+    /// A connection that cannot be written to is over, and its pairing is
+    /// cancelled with it.
+    #[test]
+    fn a_connection_that_cannot_be_written_to_is_over() {
+        let mut desk = desk();
+        let command = desk.sent(&[HELLO, PAIR]);
+        drop(command);
+        desk.control.connections[0].unsent.push(b'\n');
+        desk.control.send(&mut desk.site);
+        assert_eq!(desk.control.len(), 0);
+        let cancelled = Happened::Ended(Ending::Unpaired(Why::Cancelled));
+        assert_eq!(desk.site.events().last().unwrap().happened, cancelled);
     }
 
     /// The socket is removed when the web monitor ends, and what is no
