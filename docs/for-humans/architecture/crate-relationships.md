@@ -126,9 +126,9 @@ the page's two packages, xterm.js and its fit addon, at the versions and
 hashes the crate locks. No crate depends on Bun or on those packages, so
 neither is in the diagrams. [Development](../development.md#what-you-need)
 says what the build needs from the machine.
-Its browser tests will need Node and Playwright, which no crate depends on
-and no release holds
-([web monitor acceptance criteria](../behaviour/web-monitor/README.md)).
+Its browser tests, in `crates/climon2-e2e/browser`, run on Node and
+Playwright, which no crate depends on and no release holds
+([page tests](../development.md#page-tests)).
 
 `climon2-web` may depend only on the third-party crates that
 [ADR 0024](../../adr/0024-web-monitor-links-a-closed-list-of-crates.md)

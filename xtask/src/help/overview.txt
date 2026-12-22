@@ -7,6 +7,8 @@ Gates and tests
   mutate [--native-only] [--mutate-all|--mutate-slice <0-9>]
                                       Coverage, crapper and mutation of shipped source
   test [--workspace]                  ShellCheck, fmt, clippy and the workspace tests
+  page-tests [<playwright argument>...]
+                                      Test the web monitor's page in real browsers
 
 Quality tools
   setup-quality                       Install the pinned quality tools
@@ -31,5 +33,5 @@ Housekeeping
   help [<command>]                    This overview, or one command's details
 
 Each command but clear-test-tmp runs, on Unix, in its own test directory in /tmp.
-Windows builds no check, tooling-probe or release-check.
+Windows builds no check, page-tests, tooling-probe or release-check.
 Run cargo xtask help <command> for a command's details.

@@ -26,7 +26,7 @@ Usage: cargo xtask <command> [<flag>...]
 
 const FOOTER: &str = "\n
 Each command but clear-test-tmp runs, on Unix, in its own test directory in /tmp.
-Windows builds no check, tooling-probe or release-check.
+Windows builds no check, page-tests, tooling-probe or release-check.
 Run cargo xtask help <command> for a command's details.";
 
 const PLATFORM_MUTANTS: &str = "\
@@ -122,6 +122,24 @@ interface's build test alone, against its plain binary.",
   tests, the dist's tests, and the smoke test and platform scenarios (on CLIMON2_E2E_ARCHIVE
   where set).
 - test --workspace runs the whole workspace's tests on every system, as main's full runs do.",
+                ],
+            },
+            Command {
+                name: "page-tests",
+                forms: &[(
+                    "page-tests [<playwright argument>...]",
+                    "Test the web monitor's page in real browsers",
+                )],
+                details: &[
+                    "\
+page-tests builds the programs with their test hooks and runs the Playwright tests of
+crates/climon2-e2e/browser against the page that c2 web serves, in Chromium, Firefox and
+WebKit. The first run downloads Node, Playwright and the browsers, pinned in
+pins/page-tests.txt, into target/page-tools.",
+                    "\
+Arguments go to `playwright test`: page-tests --project chromium runs one browser,
+page-tests -g clock the tests whose title matches.",
+                    "It runs on x86_64 GNU/Linux only. Windows builds no page-tests.",
                 ],
             },
         ],
