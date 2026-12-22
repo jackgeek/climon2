@@ -431,6 +431,9 @@ fn killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing() {
     let timers =
         (!archive).then(|| StillClock::stopped(package.isolation.home().join("timers-clock")));
     let mut terminal = owned_bash_timed(&package, true, timers.as_ref());
+    // The release-timing suite holds the cleanup to at least the five
+    // seconds' grace between these marks (#1820).
+    climon2_test_term::release_timing::mark("packaged client to be killed");
     let command: i32 = fs::read_to_string(package.isolation.home().join("command.pid"))
         .unwrap()
         .parse()
@@ -454,6 +457,7 @@ fn killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing() {
         timers.set(5_000);
     }
     package.assert_clean();
+    climon2_test_term::release_timing::mark("packaged cleaned up");
     assert!(package.list().is_empty());
 }
 
@@ -502,7 +506,7 @@ fn killed_installed_daemon_reports_logs_and_list_reclaims_stale_session() {
 /// Waits until a log of `package`'s says that a CLI's wait for its daemon
 /// to be ready was kept at `at` milliseconds of its startup clock.
 fn startup_kept(package: &Package, at: u64) {
-    let line = format!("test hook: daemon startup kept at {at} ms on a clock standing still");
+    let line = format!("test hook: daemon readiness kept at {at} ms on a clock standing still");
     give_up::wait_for(&line, || {
         let said = |path: &std::path::PathBuf| {
             fs::read_to_string(path).unwrap_or_default().contains(&line)
@@ -533,7 +537,8 @@ fn debug_hook_startup_panic_and_never_ready_report_and_clean_up() {
             // The product's own five seconds, which other tests lengthen, on
             // a clock that stands still until the scenario moves it.
             command.env_remove(give_up::daemon_startup().0);
-            command.env("CLIMON2_DAEMON_STARTUP_CLOCK", &startup);
+            // The CLI keeps its readiness deadline on its own clock (#1796).
+            command.env("CLIMON2_CLI_CLOCK", &startup);
         }
         let mut terminal = Terminal::spawn(command, 40, 240).unwrap();
         if let Some(clock) = &clock {

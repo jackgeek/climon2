@@ -129,6 +129,8 @@ fn adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot(
 
     let paused = daemon(&relay.package, &stopped);
     kill(paused, Signal::SIGSTOP).unwrap();
+    // Against an archive, the release-timing suite holds 6 s here (#1820).
+    climon2_test_term::release_timing::hold("adv-04 stopped");
     // The relay's discovery finds the stopped daemon unanswering, which a
     // test build's relay logs, and keeps it advertised. A release archive
     // logs no DEBUG: there the scenario holds only the listing, and how

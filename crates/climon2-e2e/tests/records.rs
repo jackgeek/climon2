@@ -261,7 +261,10 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     // waits for its fifth, at 1400 ms. A release archive has no hook: there
     // the scenario only waits for the relay to be linked again, and how many
     // dials real time allows belongs to the release-timing suite (#1820).
+    // When the release-timing suite runs it against an archive, it holds
+    // the scenario here for 1.4 s, by which four dials have failed.
     let clock = links.monitor_clock();
+    climon2_test_term::release_timing::hold("log-06 redials failing");
     if let Some(clock) = clock {
         let mut at = 0;
         for next in [200, 600, 1_000] {
@@ -284,7 +287,8 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     assert_eq!(at(" DEBUG ") == 0, archive(), "{log}");
     let linked = lines(&log, "relay linked")[0];
     let dials: u32 = linked.split("dials=").nth(1).unwrap().parse().unwrap();
-    assert!(dials >= 4 || archive(), "{linked}");
+    let counted = !archive() || climon2_test_term::release_timing::active();
+    assert!(dials >= 4 || !counted, "{linked}");
 
     // The row is listed before the hub monitor has opened the stream that
     // shows it, and the counters below count that stream.

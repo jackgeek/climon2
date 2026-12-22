@@ -46,6 +46,13 @@ pub fn hold(name: &str) {
     mark(name);
 }
 
+/// Whether the release-timing suite runs this scenario. A scenario that,
+/// against an archive, counts what happens over a [`hold`] counts only
+/// then: in every other run the hold returns at once.
+pub fn active() -> bool {
+    std::env::var_os(VARIABLE).is_some()
+}
+
 /// Marks `name` at the suite listening on `address`, and waits for its
 /// answer.
 fn mark_at(address: &str, name: &str) {
@@ -119,6 +126,7 @@ mod tests {
     #[test]
     fn without_the_suite_a_mark_does_nothing() {
         assert!(std::env::var_os(VARIABLE).is_none());
+        assert!(!active());
         mark("nothing listens");
         hold("nothing holds");
     }

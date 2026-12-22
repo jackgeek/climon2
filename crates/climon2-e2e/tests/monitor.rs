@@ -4482,6 +4482,7 @@ fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
     record(&mut terminal, "Keys", COLS);
     let monitor = monitor_process(&package).0;
     stop(daemon);
+    climon2_test_term::release_timing::mark("stuck exit asked");
     read_alone(&mut terminal, monitor, b"k\x1dx");
     if hooked.is_some() {
         let mut client = 0;
@@ -4494,8 +4495,10 @@ fn a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline() {
             None
         });
     } else {
-        // The real-time bound belongs to the release-timing suite (#1820).
+        // The release-timing suite holds the exit to under 17 s between
+        // these marks (#1820).
         terminal.wait_for_bytes(DONE).unwrap();
+        climon2_test_term::release_timing::mark("stuck exited");
     }
     kill(Pid::from_raw(daemon), Signal::SIGCONT).unwrap();
     // Whether the client sent its Leave before the operation deadline failed
@@ -8044,6 +8047,18 @@ fn rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respo
         assert!(painted <= 11, "{painted} frames in 2 s");
         from += 2_000;
     }
+    // Against an archive, only when the release-timing suite runs it: the
+    // suite holds the scenario 2 s and holds that the count took under
+    // 2.2 s, so at most a frame each fifth of a second and one already due,
+    // 11, are painted, and at least 2 (#1820).
+    if clock.is_none() && climon2_test_term::release_timing::active() {
+        let before = frames_painted(&terminal);
+        climon2_test_term::release_timing::hold("lim-06 counting");
+        let painted = frames_painted(&terminal) - before;
+        climon2_test_term::release_timing::mark("lim-06 counted");
+        assert!(painted <= 11, "{painted} frames in 2 s");
+        assert!(painted >= 2, "{painted} frames in 2 s");
+    }
     // The drawer slides on the interface's clock: in a test build the
     // scenario moves it on a tenth of a second at a time until the drawer
     // shows, and again until it has gone.
@@ -8247,6 +8262,7 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
 
     terminal.stop_reading();
     terminal.wait_for_output_blocked().unwrap();
+    climon2_test_term::release_timing::mark("stall began");
     terminal.send("typed while stalled").unwrap();
     let got = package.isolation.home().join("Flood.got");
     give_up::wait_for("the keys to reach Flood", || {
@@ -8283,7 +8299,12 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
             });
         }
     }
+    // Against an archive, the release-timing suite holds the stall to 4 s,
+    // twice the deadlines, before the exit, and the exit to under 10 s
+    // between the marks (#1820).
+    climon2_test_term::release_timing::hold("stall exit");
     terminal.send("\x1dx").unwrap();
+    climon2_test_term::release_timing::mark("stall exit asked");
     give_up::until(|gave_up| {
         let log = monitor_log(&package);
         let evidence =
@@ -8294,6 +8315,7 @@ fn a_host_that_stops_reading_stalls_only_its_own_output() {
         assert!(!gave_up, "{log}");
         None
     });
+    climon2_test_term::release_timing::mark("stall exited");
     let confirmed = |detached: bool| {
         format!(
             "leave=Some(Confirmed) detached=Some({detached}) closed=Some(true) \
@@ -10459,12 +10481,15 @@ fn a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated() {
     let hook = format!("CLIMON2_MONITOR_SHUTDOWN_CLOCK={}", quote(&file));
     let mut terminal = outer(&package, &format!("{hook} c2 monitor"));
     until_served(&ear, 1);
+    climon2_test_term::release_timing::mark("stalled leave exit asked");
     terminal.send("\x1dx").unwrap();
     if let Some(clock) = clock {
         repeated_to_the_deadline(&package, &mut terminal, &clock);
     } else {
-        // The real-time bound belongs to the release-timing suite (#1820).
+        // The release-timing suite holds that the fail-stop came no sooner
+        // than 4 s between these marks (#1820).
         terminal.wait_for_bytes(DONE).unwrap();
+        climon2_test_term::release_timing::mark("stalled leave exited");
     }
     assert_diagnosed_after_release(
         &mut terminal,

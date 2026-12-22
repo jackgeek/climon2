@@ -91,9 +91,13 @@ fn sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin() 
         assert_eq!(kept[field], before[field], "{field}");
     }
     let linked = linked_count(&relay);
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-03 quiet");
     links.record_waits(&hub);
     leave(monitor);
     let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-03 quiet");
     links.record_waits(&hub);
     assert_eq!(times(&hub, "monitor", NOT_PAIRED), ONE_DIAL, "redialled");
     assert_eq!(linked_count(&relay), linked);
@@ -137,6 +141,8 @@ fn sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial() {
     let monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
     says(&hub, "monitor", NOT_PAIRED, ONE_DIAL);
     assert_eq!(record(&hub)["forgotten_by_relay"], true);
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-03 offline quiet");
     links.record_waits(&hub);
     assert_eq!(times(&hub, "monitor", NOT_PAIRED), ONE_DIAL, "redialled");
     assert_eq!(linked_count(&relay), linked);
@@ -201,6 +207,8 @@ fn sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry() {
         let forgot = forget(&hub, &relay_print_prefix(&hub));
         assert_eq!(forgot.status.code(), Some(0), "{forgot:?}");
     });
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-04 unreachable quiet");
     // The monitor's links' clock stands still, so its redial wait after
     // the loss never runs out on its own. Once the monitor no longer lists
     // the relay's session it has dropped the relay and told its link's
@@ -226,6 +234,8 @@ fn sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry() {
     // A monitor reads its store before it draws, so this one holds no link
     // to the forgotten relay and has nothing to dial.
     let monitor = hub_monitor_in(&other, json!({}), &links.monitor());
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sto-04 other quiet");
     assert_eq!(
         linked_count(&relay),
         linked + 1,
@@ -277,6 +287,8 @@ fn sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing() {
     let linked = linked_count(&relay);
     let monitor = hub_monitor_in(&thief, json!({}), &links.monitor());
     says(&thief, "monitor", NOT_PAIRED, ONE_DIAL);
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("sec-09 quiet");
     links.record_waits(&thief);
     assert_eq!(linked_count(&relay), linked, "the forgotten key linked");
     assert!(hub_monitors(&relay).is_empty());

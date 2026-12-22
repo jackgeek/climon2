@@ -117,6 +117,8 @@ fn rev_02_an_incompatible_relays_rows_say_upgrade_in_the_hub_monitor() {
     }
     lists(&mut monitor, &[&["Upgrade", "alpha", "alpha-copy"]]);
     let refused_at = linked_at(&links_file(&hub, "relays.json").unwrap());
+    // Against an archive, the release-timing suite holds 3 s here (#1820).
+    climon2_test_term::release_timing::hold("rev-02 refused");
     if let Some(clock) = clock {
         says(&hub, "monitor", &redial_kept(1_000), 1);
         clock.set(60_999);

@@ -28,6 +28,51 @@ const fn millis(millis: u64) -> Option<Duration> {
     Some(Duration::from_millis(millis))
 }
 
+/// A scenario of the end-to-end suite `target`, against the archive.
+const fn e2e(target: &'static str, test: &'static str) -> Scenario {
+    Scenario {
+        package: "climon2-e2e",
+        target,
+        test,
+        systems: UNIX,
+        build: Build::Archive,
+    }
+}
+
+/// A hold of `time` at `mark` in `scenario`, counted from the hold.
+const fn hold(said: &'static str, scenario: Scenario, mark: &'static str, time: Duration) -> Hold {
+    Hold {
+        said,
+        scenario,
+        mark,
+        since: None,
+        time,
+    }
+}
+
+/// What a scenario holds of a quiet window #1835 dropped: nothing happens
+/// in the 2 s it waits at `mark` (was `thread::sleep(QUIET)` or
+/// `thread::sleep(2 s)`).
+const fn quiet(said: &'static str, scenario: Scenario, mark: &'static str) -> Hold {
+    hold(said, scenario, mark, Duration::from_secs(2))
+}
+
+/// What LOSS-01, LOSS-02 and LOSS-06 hold against a Unix archive: an end
+/// shows the loss no sooner than 15 s after it can have heard its last
+/// unit, the last chunk the proxy took on `from`'s way, up to `to`. Was
+/// `noticed >= 15 s` in loss.rs's `notices_silence_after` (#1835 dropped
+/// it).
+const fn silence(said: &'static str, scenario: Scenario, from: At, to: At) -> Bound {
+    Bound {
+        said,
+        scenario,
+        from,
+        to,
+        at_least: secs(15),
+        under: None,
+    }
+}
+
 /// A scenario of the CLI's Windows suite `target`, against the archive.
 const fn windows(target: &'static str, test: &'static str) -> Scenario {
     Scenario {
@@ -157,7 +202,43 @@ const EITHER_WAY_HEARD: &[At] = &[
     At::Last("loss took 0 to hub"),
 ];
 
-pub(crate) const BOUNDS: [Bound; 16] = [
+/// LOSS-01 on Unix (`climon2-e2e/tests/loss.rs`).
+const SILENCE: Scenario = e2e(
+    "loss",
+    "loss_01_a_link_silent_one_way_is_lost_within_15_seconds_by_either_end",
+);
+/// LOSS-02 on Unix.
+const SUCCESSION: Scenario = e2e(
+    "loss",
+    "loss_02_every_ending_leaves_each_session_to_its_succession",
+);
+/// LOSS-06 on Unix, two gaps.
+const TAKEN_BACK: Scenario = e2e(
+    "loss",
+    "loss_06_only_the_selected_session_nobody_took_is_taken_back",
+);
+/// LOSS-06 on Unix, one gap.
+const RECOVERS_PASSIVELY: Scenario = e2e(
+    "loss",
+    "loss_06_a_session_not_controlled_at_the_drop_recovers_passively",
+);
+/// The host-stall scenario (`climon2-e2e/tests/monitor.rs`).
+const HOST_STALL: Scenario = e2e(
+    "monitor",
+    "a_host_that_stops_reading_stalls_only_its_own_output",
+);
+/// LIM-06 (`climon2-e2e/tests/monitor.rs`).
+const FRAME_RATE: Scenario = e2e(
+    "monitor",
+    "rendering_keeps_to_its_frame_rate_while_input_the_large_drawer_and_exit_respond",
+);
+/// STO-04 (`climon2-e2e/tests/forget.rs`), two quiet windows.
+const FORGOTTEN_UNREACHABLE: Scenario = e2e(
+    "forget",
+    "sto_04_a_relay_forgotten_while_unreachable_keeps_a_stale_entry",
+);
+
+pub(crate) const BOUNDS: [Bound; 28] = [
     // Was `took >= 2 s` and `took < 5 s` in hostile.rs, from the exit key
     // to the monitor's exit (#1815 moved the test build's to the shutdown
     // hook clock).
@@ -288,11 +369,130 @@ pub(crate) const BOUNDS: [Bound; 16] = [
         at_least: millis(200),
         under: None,
     },
+    silence(
+        "LOSS-01: a hub monitor that hears nothing shows the loss no sooner than 15 s after \
+         it can have heard its last unit",
+        SILENCE,
+        At::Last("loss took 0 to hub"),
+        At::first("loss-01 hub lost"),
+    ),
+    silence(
+        "LOSS-01: a relay that hears nothing shows the loss no sooner than 15 s after it can \
+         have heard its last unit",
+        SILENCE,
+        At::Last("loss took 1 to relay"),
+        At::first("loss-01 relay lost"),
+    ),
+    // Either end may notice first, so from the earlier of the two ways'
+    // last chunks, as on Windows.
+    silence(
+        "LOSS-02: with the link cut both ways, the relay shows the loss no sooner than 15 s \
+         after either end can have heard its last unit",
+        SUCCESSION,
+        At::Earliest(EITHER_WAY_HEARD),
+        At::first("loss-02 relay lost"),
+    ),
+    silence(
+        "LOSS-06: in the first gap the hub monitor shows the loss no sooner than 15 s after \
+         it can have heard its last unit",
+        TAKEN_BACK,
+        At::Last("loss took 0 to hub"),
+        At::Nth("loss gap hub lost", 1),
+    ),
+    silence(
+        "LOSS-06: in the second gap the hub monitor shows the loss no sooner than 15 s after \
+         it can have heard its last unit",
+        TAKEN_BACK,
+        At::Last("loss took 1 to hub"),
+        At::Nth("loss gap hub lost", 2),
+    ),
+    silence(
+        "LOSS-06: a hub monitor that never had control shows the loss no sooner than 15 s \
+         after it can have heard its last unit",
+        RECOVERS_PASSIVELY,
+        At::Last("loss took 0 to hub"),
+        At::first("loss gap hub lost"),
+    ),
+    // Was `took < 17 s` in monitor.rs, from the exit keys to the exit
+    // (#1835 dropped it).
+    Bound {
+        said: "Exit: a stuck session cannot hold the monitor's exit 17 s",
+        scenario: e2e(
+            "monitor",
+            "a_stuck_session_cannot_hold_exit_beyond_the_operation_deadline",
+        ),
+        from: At::first("stuck exit asked"),
+        to: At::first("stuck exited"),
+        at_least: None,
+        under: secs(17),
+    },
+    // Was `took >= 4 s` in monitor.rs, from the exit key to the fail-stop
+    // (#1835 dropped it).
+    Bound {
+        said: "Exit: a stalled Leave fail-stops no sooner than its 4 s deadline",
+        scenario: e2e(
+            "monitor",
+            "a_stalled_leave_fail_stops_at_the_deadline_however_often_exit_is_repeated",
+        ),
+        from: At::first("stalled leave exit asked"),
+        to: At::first("stalled leave exited"),
+        at_least: secs(4),
+        under: None,
+    },
+    // Was `after - before <= floor(elapsed * 5) + 1` and `>= 2` over a 2 s
+    // sleep in monitor.rs (#1835 dropped it). The scenario counts over a
+    // 2 s hold and asserts at most 11 and at least 2: for any count taking
+    // 2 s to under 2.2 s, the old limit was 11 too.
+    Bound {
+        said: "LIM-06: at 5 frames a second, the frames are counted over 2 s to under 2.2 s, \
+               so 11 frames at most",
+        scenario: FRAME_RATE,
+        from: At::first("lim-06 counting"),
+        to: At::first("lim-06 counted"),
+        at_least: secs(2),
+        under: millis(2200),
+    },
+    // Was `exiting.elapsed() < 10 s` in monitor.rs (#1835 dropped it).
+    Bound {
+        said: "Host stall: a monitor whose host stopped reading exits in under 10 s",
+        scenario: HOST_STALL,
+        from: At::first("stall exit asked"),
+        to: At::first("stall exited"),
+        at_least: None,
+        under: secs(10),
+    },
+    // Was `started.elapsed() >= 5 s` in packaged.rs, from before the
+    // client was killed to the clean package (#1835 dropped it).
+    Bound {
+        said: "Leave policy: a killed installed client's session is cleaned up no sooner than \
+               the 5 s hang-up grace",
+        scenario: e2e(
+            "packaged",
+            "killed_installed_client_uses_daemon_leave_policy_and_leaves_nothing",
+        ),
+        from: At::first("packaged client to be killed"),
+        to: At::first("packaged cleaned up"),
+        at_least: secs(5),
+        under: None,
+    },
+    // Was `taken.elapsed() < 10 s` in streams.rs (#1835 dropped it).
+    Bound {
+        said: "STR-06: with the link silent, a local client takes a remote session back in \
+               under 10 s",
+        scenario: e2e(
+            "streams",
+            "str_06_a_local_client_always_takes_a_remote_session_back",
+        ),
+        from: At::first("str-06 take sent"),
+        to: At::first("str-06 taken"),
+        at_least: None,
+        under: secs(10),
+    },
 ];
 
 /// Waits in real time a test once slept through, to hold that something
 /// did not happen meanwhile.
-pub(crate) const HOLDS: [Hold; 2] = [
+pub(crate) const HOLDS: [Hold; 14] = [
     // Was `thread::sleep(8 s)` in records_windows.rs, before the relay
     // starts again: three refused dials take that long on Windows (#1826
     // dropped it).
@@ -301,6 +501,7 @@ pub(crate) const HOLDS: [Hold; 2] = [
                dials that fail over 8 s",
         scenario: DIALS_LOGGED_WINDOWS,
         mark: "log-06 dials failing",
+        since: None,
         time: Duration::from_secs(8),
     },
     // Was `thread::sleep(2 s)` in limits_windows.rs, before the relay's
@@ -310,6 +511,105 @@ pub(crate) const HOLDS: [Hold; 2] = [
                2 s after the hub monitor lists them all",
         scenario: NOT_SERVED_WINDOWS,
         mark: "adv-06 listed",
+        since: None,
         time: Duration::from_secs(2),
     },
+    // Was `thread::sleep(4 s)` then `accepted == 3` in loss.rs (#1835).
+    hold(
+        "LOSS-07: a relay that refused as busy is not redialled on the backoff within 4 s",
+        e2e(
+            "loss",
+            "loss_07_a_refusing_relay_is_redialled_every_60_seconds",
+        ),
+        "loss-07 refused",
+        Duration::from_secs(4),
+    ),
+    // Was `thread::sleep((2 * deadline) - stalled.elapsed())` in
+    // monitor.rs: 4 s from the stall to the exit key (#1835).
+    Hold {
+        said: "Host stall: the host stays stalled 4 s, twice the deadlines, before the exit",
+        scenario: HOST_STALL,
+        mark: "stall exit",
+        since: Some("stall began"),
+        time: Duration::from_secs(4),
+    },
+    // The 2 s LIM-06 counts frames over (#1835; its bound is above).
+    hold(
+        "LIM-06: frames are counted over 2 s",
+        FRAME_RATE,
+        "lim-06 counting",
+        Duration::from_secs(2),
+    ),
+    quiet(
+        "STO-03: a forgotten hub monitor does not redial within 2 s, before it exits",
+        e2e(
+            "forget",
+            "sto_03_a_forgotten_hub_monitor_stops_redialling_and_pairs_again_with_a_pin",
+        ),
+        "sto-03 quiet",
+    ),
+    quiet(
+        "STO-03: a hub monitor forgotten offline does not redial within 2 s",
+        e2e(
+            "forget",
+            "sto_03_a_hub_monitor_forgotten_offline_learns_it_on_its_next_dial",
+        ),
+        "sto-03 offline quiet",
+    ),
+    quiet(
+        "STO-04: a relay forgotten while unreachable is not dialled within 2 s",
+        FORGOTTEN_UNREACHABLE,
+        "sto-04 unreachable quiet",
+    ),
+    quiet(
+        "STO-04: a monitor started after its relay was forgotten does not dial it within 2 s",
+        FORGOTTEN_UNREACHABLE,
+        "sto-04 other quiet",
+    ),
+    quiet(
+        "SEC-09: a forgotten thief's monitor links nothing within 2 s",
+        e2e(
+            "forget",
+            "sec_09_a_stolen_invitation_pairs_once_and_a_forgotten_thief_links_nothing",
+        ),
+        "sec-09 quiet",
+    ),
+    quiet(
+        "AUTH-05: a disconnected relay is not redialled within 2 s of the monitor's start",
+        e2e(
+            "authority",
+            "auth_05_a_disconnected_relay_stays_disconnected_until_reconnected",
+        ),
+        "auth-05 quiet",
+    ),
+    // Was `thread::sleep(1.4 s)` and `dials >= 4` in records.rs (#1835).
+    hold(
+        "LOG-06: with a 200/400 ms backoff, four dials have failed within 1.4 s",
+        e2e(
+            "records",
+            "log_06_the_hub_monitor_records_link_changes_not_every_dial",
+        ),
+        "log-06 redials failing",
+        Duration::from_millis(1400),
+    ),
+    // Was `thread::sleep(3 s)` then `refused == 1` in revisions.rs (#1835).
+    hold(
+        "REV-02: an incompatible relay is not redialled within 3 s of its refusal",
+        e2e(
+            "revisions",
+            "rev_02_an_incompatible_relays_rows_say_upgrade_in_the_hub_monitor",
+        ),
+        "rev-02 refused",
+        Duration::from_secs(3),
+    ),
+    // Was `thread::sleep(6 s)` then the listing in remote.rs (#1835).
+    hold(
+        "ADV-04: a stopped daemon's session is still listed 6 s on",
+        e2e(
+            "remote",
+            "adv_04_only_proof_withdraws_a_session_and_a_reconnect_takes_a_fresh_snapshot",
+        ),
+        "adv-04 stopped",
+        Duration::from_secs(6),
+    ),
 ];

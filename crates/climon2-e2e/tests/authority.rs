@@ -250,6 +250,8 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
     says(&hub, "monitor", &why("disconnected"), 1);
     leave(monitor);
     let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("auth-05 quiet");
     links.record_waits(&hub);
     assert_eq!(times(&relay.package, "relay", "linked to "), 2, "redialled");
     assert!(relay.screen().contains(" Listening"));

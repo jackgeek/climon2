@@ -126,13 +126,15 @@ pub(crate) struct Bound {
     pub under: Option<Duration>,
 }
 
-/// A mark the suite answers only once `time` has passed since it came:
-/// what the spec says, the scenario that holds it and the mark's name.
+/// A mark the suite answers only once `time` has passed since it came, or
+/// since the first mark named `since` came when there is one: what the
+/// spec says, the scenario that holds it and the mark's name.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Hold {
     pub said: &'static str,
     pub scenario: Scenario,
     pub mark: &'static str,
+    pub since: Option<&'static str>,
     pub time: Duration,
 }
 
@@ -211,10 +213,16 @@ fn every_scenario() -> impl Iterator<Item = Scenario> {
     bounds.chain(bounds::HOLDS.iter().map(|hold| hold.scenario))
 }
 
-/// How long the suite holds the mark `name` before it answers it.
-fn held(holds: &[Hold], name: &str) -> Option<Duration> {
-    let hold = holds.iter().find(|hold| hold.mark == name);
-    hold.map(|hold| hold.time)
+/// How long the suite holds the mark `name`, which came `came` after
+/// `marks`, before it answers it.
+fn held(holds: &[Hold], name: &str, marks: &Marks, came: Duration) -> Duration {
+    let Some(hold) = holds.iter().find(|hold| hold.mark == name) else {
+        return Duration::ZERO;
+    };
+    let since = hold
+        .since
+        .and_then(|since| named(marks, since).first().copied());
+    (since.unwrap_or(came) + hold.time).saturating_sub(came)
 }
 
 /// Cargo running `scenario` alone against `archive`, or against the test
@@ -256,8 +264,10 @@ fn stamp(
         }
         let came = now();
         let name = name.trim_end().to_owned();
-        let time = held(holds, &name).unwrap_or_default();
-        marks.lock().unwrap().push((name, came));
+        let mut marked = marks.lock().unwrap();
+        let time = held(holds, &name, &marked, came);
+        marked.push((name, came));
+        drop(marked);
         thread::spawn(move || {
             thread::sleep(time);
             let _ = stream.write_all(b"+");
@@ -282,7 +292,8 @@ fn judged(scenario: Scenario, marked: &Marks) -> Vec<String> {
         .iter()
         .filter(|hold| hold.scenario == scenario);
     for hold in holds {
-        match named(marked, hold.mark).is_empty() {
+        let came = |mark| !named(marked, mark).is_empty();
+        match !(came(hold.mark) && hold.since.is_none_or(came)) {
             false => println!("release-timing: held {:?}: {}", hold.time, hold.said),
             true => failed.push(format!(
                 "{}: its hold {:?} never came",
@@ -556,14 +567,30 @@ mod tests {
     /// no other.
     #[test]
     fn the_suite_holds_only_the_marks_its_table_names() {
-        const HOLDS: &[Hold] = &[Hold {
-            said: "waits",
-            scenario: SCENARIO,
-            mark: "waited",
-            time: Duration::from_secs(8),
-        }];
-        assert_eq!(held(HOLDS, "waited"), Some(Duration::from_secs(8)));
-        assert_eq!(held(HOLDS, "asked"), None);
+        const HOLDS: &[Hold] = &[
+            Hold {
+                said: "waits",
+                scenario: SCENARIO,
+                mark: "waited",
+                since: None,
+                time: Duration::from_secs(8),
+            },
+            Hold {
+                said: "waits since",
+                scenario: SCENARIO,
+                mark: "exit",
+                since: Some("stalled"),
+                time: Duration::from_secs(4),
+            },
+        ];
+        let at = |millis| Duration::from_millis(millis);
+        let none = Marks::new();
+        assert_eq!(held(HOLDS, "waited", &none, at(500)), at(8000));
+        assert_eq!(held(HOLDS, "asked", &none, at(500)), Duration::ZERO);
+        let stalled = marks(&[("stalled", 1000)]);
+        assert_eq!(held(HOLDS, "exit", &stalled, at(2500)), at(2500));
+        assert_eq!(held(HOLDS, "exit", &stalled, at(6000)), Duration::ZERO);
+        assert_eq!(held(HOLDS, "exit", &none, at(2500)), at(4000));
     }
 
     /// A hold that never came fails its scenario; one that came holds.
@@ -617,7 +644,15 @@ mod tests {
             }
             assert!(!bound.scenario.systems.is_empty(), "{}", bound.said);
         }
-        for hold in &bounds::HOLDS {
+        for (at, hold) in bounds::HOLDS.iter().enumerate() {
+            let named = |other: &Hold| other.mark == hold.mark;
+            let first = bounds::HOLDS.iter().position(named);
+            assert_eq!(
+                first,
+                Some(at),
+                "a hold's mark names it alone: {}",
+                hold.said
+            );
             assert!(!hold.time.is_zero(), "{}", hold.said);
             assert!(!hold.scenario.systems.is_empty(), "{}", hold.said);
         }

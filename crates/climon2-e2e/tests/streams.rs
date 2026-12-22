@@ -301,8 +301,11 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
     silent.store(true, Ordering::Relaxed);
     attach.send(TAKE_CONTROL).unwrap();
     // Against a release archive, with no hooks, only the take is waited
-    // for: its real-time bound belongs to the release-timing suite (#1820).
+    // for: the release-timing suite holds it to under 10 s between these
+    // marks (#1820).
+    climon2_test_term::release_timing::mark("str-06 take sent");
     shows(&mut attach, "SIZE 24 80");
+    climon2_test_term::release_timing::mark("str-06 taken");
     past_restoration(&relay.package, &mut attach, "Alpha", "LIVE-attach");
     attach.send("from the relay's machine").unwrap();
     received_by(&relay.package, "Alpha", b"from the relay's machine");
