@@ -95,7 +95,7 @@ fn cleared(removed: io::Result<()>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::key_files;
 
     const RUNNING: Running = Running {
         pid: 41873,
@@ -132,8 +132,7 @@ mod tests {
             env!("CARGO_PKG_VERSION")
         );
         assert_eq!(text, expected);
-        let mode = fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o7777, 0o600);
+        key_files::assert_owner_only_file(&path);
         assert!(!folder.path().join("state.json.new").exists());
         drop(state);
         assert!(!path.exists());
@@ -146,14 +145,12 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         for left in ["state.json", "state.json.new"] {
             let path = folder.path().join(left);
-            fs::write(&path, "left behind").unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+            key_files::hand_made_file(&path, b"left behind");
         }
         let state = StateFile::write(folder.path(), &RUNNING).unwrap();
         let path = folder.path().join("state.json");
         assert_eq!(fs::read_to_string(&path).unwrap(), RUNNING.text());
-        let mode = fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o7777, 0o600);
+        key_files::assert_owner_only_file(&path);
         drop(state);
     }
 

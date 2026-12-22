@@ -95,6 +95,71 @@ pub(crate) enum Platform {
     WindowsX86_64,
 }
 
+/// The workspace runs of Windows's release qualification, where only part of the workspace
+/// builds so far: as the full Windows test job runs them. Release qualification keeps the
+/// full suite on every system after the Windows switch (owner decision on #1663,
+/// 2026-12-21: every release runs the full test suite on Linux, macOS and Windows); only
+/// the gate's suite became the Platform job's packages (`quality::PLATFORM_SUITE`).
+const WINDOWS_WORKSPACE: &[&[&str]] = &[
+    // First: it takes seconds, so a mutant of the installer dies before the long runs.
+    &["-p", "climon2-install"],
+    &[
+        "-p",
+        "climon2-core",
+        "-p",
+        "climon2-vt",
+        "-p",
+        "climon2-config",
+    ],
+    // The whole platform package, with no list of test files (#1630).
+    &["-p", "climon2-platform"],
+    // Builds the daemon binary, which the CLI's exec tests start.
+    &["-p", "climon2-daemon", "--test", "windows"],
+    // Builds the client binary and library, which the CLI's attach, kill and
+    // smoke tests start.
+    &["-p", "climon2-client", "--test", "library_windows"],
+    // Builds the monitor binary, which the CLI's monitor tests start; the
+    // monitor library's and client embedding's own tests run with it.
+    &[
+        "-p",
+        "climon2-monitor-tui",
+        "-p",
+        "climon2-monitor",
+        "-p",
+        "climon2-embed",
+    ],
+    // ONE-04: the Link layer and its protocol transcripts.
+    &["-p", "climon2-link"],
+    &["-p", "climon2-relay"],
+    // Until #1433 the web monitor only refuses on Windows.
+    &["-p", "climon2-web"],
+    &["-p", "climon2-launcher"],
+    // The CLI's tests but the end-to-end scenarios #328 ported
+    // (docs/for-humans/windows/qualification.md), which the Windows Test job
+    // runs: none is the only test covering a registered Windows file, so they
+    // stay out of each mutant's run (owner decision, 2026-11-22).
+    &[
+        "-p",
+        "climon2-cli",
+        "--lib",
+        "--bins",
+        "--test",
+        "attach_deadline_windows",
+        "--test",
+        "exec_windows",
+        "--test",
+        "host_models_windows",
+        "--test",
+        "list_windows",
+        "--test",
+        "monitor_windows",
+        "--test",
+        "packaged_windows",
+        "--test",
+        "relay_windows",
+    ],
+];
+
 impl Platform {
     pub(crate) const ALL: [Self; 4] = [
         Self::LinuxX86_64,
@@ -140,7 +205,7 @@ impl Platform {
                 &["-p", "climon2-launcher", "-p", "climon2-cli"],
                 &["-p", "climon2-install", "--test", "archive_windows"],
             ],
-            (Source::Workspace, true) => quality::WINDOWS_SUITE.to_vec(),
+            (Source::Workspace, true) => WINDOWS_WORKSPACE.to_vec(),
         };
         lists
             .into_iter()
@@ -1009,8 +1074,8 @@ mod tests {
             ]
         );
         let suite = windows.suites(Source::Workspace);
-        assert_eq!(suite.len(), quality::WINDOWS_SUITE.len());
-        for (run, packages) in suite.iter().zip(quality::WINDOWS_SUITE) {
+        assert_eq!(suite.len(), WINDOWS_WORKSPACE.len());
+        for (run, packages) in suite.iter().zip(WINDOWS_WORKSPACE) {
             assert_eq!(run[..3], ["test", "--locked", "--no-fail-fast"]);
             assert_eq!(&run[3..], *packages);
         }

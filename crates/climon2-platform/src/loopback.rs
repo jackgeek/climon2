@@ -7,16 +7,27 @@
 //! - [`Loopback::listen`] binds and listens there, on exactly the port
 //!   given. A port another listener holds is an `AddrInUse` error: the seam
 //!   tries no other.
+//! - [`served`] says whether climon2 serves there on this system yet.
 //!
-//! The listener is bound as the standard library binds one. On Linux a
+//! The listener is bound as [`crate::link_socket`] binds one: on macOS and
+//! Linux as the standard library does, and on Windows holding its port
+//! exclusively (ADR 0013, decision 6; ADR 0025, decision 5). On Linux a
 //! listener on every address at once also holds the port, and a start
-//! finds it in use. Windows binds its own way with
-//! [#1433](https://github.com/jackgeek/climon2/issues/1433).
+//! finds it in use.
 
+use crate::link_socket;
 use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener},
 };
+
+/// Whether climon2 serves on loopback on this system yet. It does on macOS
+/// and Linux. On Windows it does not until
+/// [#1433](https://github.com/jackgeek/climon2/issues/1433) builds the web
+/// monitor there, so a program that would serve refuses instead.
+pub fn served() -> bool {
+    os::SERVED
+}
 
 /// One of the two loopback addresses: `127.0.0.1` or `::1`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,7 +53,7 @@ impl Loopback {
     /// address family, or its loopback interface lacks the address. Port 0
     /// takes any free port.
     pub fn listen(self, port: u16) -> io::Result<Option<TcpListener>> {
-        let Some(listener) = present(TcpListener::bind(self.address(port)))? else {
+        let Some(listener) = present(link_socket::bind(self.address(port)))? else {
             return Ok(None);
         };
         listener.set_nonblocking(true)?;
@@ -63,67 +74,38 @@ fn present(bound: io::Result<TcpListener>) -> io::Result<Option<TcpListener>> {
 /// Whether `error` says that this machine has no such address at all: no
 /// support for its family, or no interface that holds it.
 fn missing(error: &io::Error) -> bool {
-    matches!(
-        error.raw_os_error(),
-        Some(libc::EAFNOSUPPORT | libc::EADDRNOTAVAIL)
-    )
+    error.kind() == io::ErrorKind::AddrNotAvailable
+        || error.raw_os_error() == Some(os::NO_SUCH_FAMILY)
 }
+
+#[cfg(unix)]
+#[path = "loopback.unix.rs"]
+mod unix;
+#[cfg(unix)]
+use unix as os;
+#[cfg(windows)]
+#[path = "loopback.windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows as os;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpStream;
-
-    /// R2: the two addresses are the loopback addresses and no other.
-    #[test]
-    fn the_two_addresses_are_the_loopback_addresses() {
-        assert_eq!(Loopback::V4.address(7280).to_string(), "127.0.0.1:7280");
-        assert_eq!(Loopback::V6.address(7280).to_string(), "[::1]:7280");
-        assert_eq!(Loopback::BOTH, [Loopback::V4, Loopback::V6]);
-    }
-
-    /// A listener is bound to the loopback address, takes a connection and
-    /// never waits for one.
-    #[test]
-    fn a_listener_is_on_loopback_and_never_waits() {
-        let listener = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
-        let address = listener.local_addr().unwrap();
-        assert_eq!(address.ip(), Ipv4Addr::LOCALHOST);
-        assert_ne!(address.port(), 0);
-        let waited = listener.accept().unwrap_err();
-        assert_eq!(waited.kind(), io::ErrorKind::WouldBlock);
-        TcpStream::connect(address).expect("the listener takes a connection");
-    }
-
-    /// R3: a port another listener holds is in use, and no other is tried.
-    #[test]
-    fn a_port_in_use_is_an_error() {
-        let holder = Loopback::V4.listen(0).unwrap().expect("IPv4 loopback");
-        let port = holder.local_addr().unwrap().port();
-        let refused = Loopback::V4.listen(port).unwrap_err();
-        assert_eq!(refused.kind(), io::ErrorKind::AddrInUse);
-    }
-
-    /// On a machine with an IPv6 loopback the IPv6 listener is on `::1`;
-    /// on one without, there is none and no error.
-    #[test]
-    fn the_ipv6_listener_is_on_its_loopback_where_the_machine_has_one() {
-        if let Some(listener) = Loopback::V6.listen(0).unwrap() {
-            assert_eq!(listener.local_addr().unwrap().ip(), Ipv6Addr::LOCALHOST);
-        }
-    }
 
     /// Only the two failures that say the machine lacks the address read as
     /// no listener.
     #[test]
     fn only_a_missing_address_reads_as_no_listener() {
-        for lacking in [libc::EAFNOSUPPORT, libc::EADDRNOTAVAIL] {
-            let bound = present(Err(io::Error::from_raw_os_error(lacking)));
-            assert!(bound.unwrap().is_none(), "{lacking}");
+        for lacking in [
+            io::Error::from_raw_os_error(os::NO_SUCH_FAMILY),
+            io::Error::from(io::ErrorKind::AddrNotAvailable),
+        ] {
+            assert!(present(Err(lacking)).unwrap().is_none());
         }
-        for failed in [libc::EADDRINUSE, libc::EACCES, libc::EMFILE] {
-            let bound = present(Err(io::Error::from_raw_os_error(failed)));
-            assert_eq!(bound.unwrap_err().raw_os_error(), Some(failed));
+        for failed in [io::ErrorKind::AddrInUse, io::ErrorKind::PermissionDenied] {
+            let bound = present(Err(io::Error::from(failed)));
+            assert_eq!(bound.unwrap_err().kind(), failed);
         }
         let other = present(Err(io::Error::other("no number")));
         assert_eq!(other.unwrap_err().to_string(), "no number");

@@ -18,7 +18,6 @@ use climon2_monitor::{
 };
 use common::{give_up, *};
 use std::collections::BTreeSet;
-use std::time::Instant;
 
 const DIRECT: KeyMode = KeyMode::Direct;
 const PREFIXED: KeyMode = KeyMode::Prefixed;
@@ -434,14 +433,14 @@ fn next_and_previous_session_select_the_neighbouring_row() {
     assert_eq!(monitor.command(previous, &context), select(1));
     monitor.act(
         Action::Choose(Choice::Select(rows[0].clone())),
-        Instant::now(),
+        now(),
         &Fake,
     );
     assert_eq!(monitor.command(next, &context), select(1));
     assert_eq!(monitor.command(previous, &context), None);
     monitor.act(
         Action::Choose(Choice::Select(rows[1].clone())),
-        Instant::now(),
+        now(),
         &Fake,
     );
     assert_eq!(monitor.command(next, &context), None);

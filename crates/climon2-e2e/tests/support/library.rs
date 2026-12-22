@@ -2,17 +2,15 @@
 //! `climon2-library-host` fixture through the shared validated loader and the
 //! frozen C ABI only.
 
-use super::{LIBRARY, Package, TIMEOUT};
+use super::{LIBRARY, Package, hooked, run_installer_with};
 use climon2_core::layout::ExecutableHome;
 use climon2_fixtures::second_release;
-use climon2_install::{Payload, install};
-use climon2_test_term::{bin_path, copy_executable, output_within, process_command};
+use climon2_test_term::{bin_path, copy_executable, output, process_command, release_timing};
 use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
 };
 
 /// `sizeof(cm1_record)` on every supported target.
@@ -44,7 +42,9 @@ pub fn library(home: &ExecutableHome, version: &str) -> PathBuf {
 }
 
 /// The host loading `version`'s library from `home`, with a cleared
-/// environment; instrumented builds keep their profile.
+/// environment; instrumented builds keep their profile, and a scenario the
+/// release-timing suite runs keeps its address, so the host marks the
+/// library's calls (#1820).
 pub fn host(home: &ExecutableHome, version: &str, directory: &Path) -> Command {
     host_at(&bin_path("climon2-library-host"), home, version, directory)
 }
@@ -62,22 +62,18 @@ pub fn host_at(
         .arg(version)
         .current_dir(directory)
         .env_clear();
-    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
-        command.env("LLVM_PROFILE_FILE", profile);
+    for kept in ["LLVM_PROFILE_FILE", release_timing::VARIABLE] {
+        if let Some(value) = std::env::var_os(kept) {
+            command.env(kept, value);
+        }
     }
     command
 }
 
 /// The host's one JSON report. It must exit successfully and nothing, neither
 /// the library nor the loader, may write to its standard error.
-pub fn observe(host: Command) -> Value {
-    observe_within(host, TIMEOUT)
-}
-
-/// [`observe`], within `bound`: for a host whose steps also wait on what
-/// the test does outside it (#102).
-pub fn observe_within(mut host: Command, bound: Duration) -> Value {
-    let output = output_within(&mut host, bound);
+pub fn observe(mut host: Command) -> Value {
+    let output = output(&mut host);
     assert!(output.status.success(), "{output:?}");
     assert!(
         output.stderr.is_empty(),
@@ -110,21 +106,28 @@ pub fn scenario_command(package: &Package, name: &str, input: &Value) -> Command
     command
 }
 
-/// What every test-hooks build contains, and the second-release fixture's
-/// library must not.
-const HOOK_MARKER: &[u8] = b"CLIMON2_TEST_HOOKS_ENABLED";
-
 /// Packages a release as a release archive lays it out, the launcher and a
 /// version folder of the installed release's executables with `daemon` and
 /// `library` instead of its own, and installs it as `version` with the real
 /// installer, which keeps the installed release and points `current` at the
 /// new one.
+///
+/// Nothing here writes an executable from the test's process, which another
+/// test thread may fork while it writes (#1594): [`copy_executable`] stages
+/// each file, and the second-release fixture's installer, a process of its
+/// own, installs them over the live executable home. A test runs this under
+/// a [`Forker`](super::forker::Forker) until the release has run, so a
+/// write that moves back into its process fails fast.
 pub fn install_release(package: &Package, version: &str, daemon: &Path, library: &Path) {
     let installed = package.executable_home();
     let staged = package.isolation.home().join(format!("release {version}"));
     let folder = staged.join(version);
     fs::create_dir_all(&folder).unwrap();
     copy_executable(&installed.join("c2"), &staged.join("c2"));
+    copy_executable(
+        &bin_path(second_release::INSTALLER),
+        &staged.join("install"),
+    );
     for name in climon2_install::version_files() {
         let source = match name.as_str() {
             LIBRARY => library.to_owned(),
@@ -133,8 +136,7 @@ pub fn install_release(package: &Package, version: &str, daemon: &Path, library:
         };
         copy_executable(&source, &folder.join(&name));
     }
-    let payload = Payload::from_directory(&staged, version).unwrap();
-    install(&payload, &installed).unwrap();
+    run_installer_with(&staged, &installed, &["--as", version]);
 }
 
 /// The second-release fixture's daemon and library, as Cargo built them.
@@ -153,9 +155,7 @@ pub fn install_second_release(package: &Package) {
     let (daemon, library) = second_release_artifacts();
     let bytes = fs::read(&library).unwrap();
     assert!(
-        !bytes
-            .windows(HOOK_MARKER.len())
-            .any(|window| window == HOOK_MARKER),
+        !hooked(&bytes),
         "{} carries the test-hook marker",
         library.display()
     );

@@ -20,6 +20,9 @@ climon2-install = { path = "../climon2-install" }
 climon2-link = { path = "../climon2-link" }
 # The on-path proxy and the link peer stand-in (#550).
 climon2-link-peers = { path = "../climon2-link-peers" }
+# Only so that the forker waits out libnotify before it forks, as product
+# forks do (#1802).
+climon2-platform = { path = "../climon2-platform" }
 # Only so that Cargo builds the second-release fixture's library (#97).
 climon2-second-release = { path = "../climon2-second-release" }
 climon2-test-term = { path = "../climon2-test-term" }

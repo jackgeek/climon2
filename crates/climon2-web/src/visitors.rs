@@ -14,7 +14,6 @@ use std::{
     collections::VecDeque,
     io::{self, Read, Write},
     net::{Shutdown, TcpStream},
-    os::fd::AsFd,
 };
 
 /// The most visitors at once (resolution #1134).
@@ -178,7 +177,7 @@ impl Visitors {
     pub(crate) fn watches(&self) -> impl Iterator<Item = Watch<'_>> {
         self.0
             .iter()
-            .map(|visitor| Watch::new(visitor.stream.as_fd(), Interest::Read))
+            .map(|visitor| Watch::new(&visitor.stream, Interest::Read))
     }
 
     /// Attends to each visitor whose slot of `ready`, in the order of

@@ -29,6 +29,14 @@ impl Door {
     }
 }
 
+#[cfg(test)]
+impl Door {
+    /// How many places are taken.
+    pub(crate) fn taken(&self) -> usize {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 /// One connection's place, held until it authenticates or ends.
 pub(crate) struct Place(Option<Door>);
 

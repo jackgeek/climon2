@@ -27,14 +27,17 @@ pub(crate) trait Clock {
     }
 }
 
-/// The system's clocks.
-struct System;
+/// The system's clocks, each read by a function of its own.
+struct System {
+    monotonic: fn() -> Duration,
+    wall: fn() -> Duration,
+}
 
 impl Clock for System {
     fn now(&mut self) -> Now {
         Now {
-            monotonic: clock::monotonic(),
-            wall: clock::wall(),
+            monotonic: (self.monotonic)(),
+            wall: (self.wall)(),
         }
     }
 }
@@ -46,7 +49,10 @@ pub(crate) fn web_clock() -> Box<dyn Clock> {
     if let Some(path) = std::env::var_os("CLIMON2_WEB_CLOCK") {
         return Box::new(hooked::Hooked::new(path.into(), clock::wall()));
     }
-    Box::new(System)
+    Box::new(System {
+        monotonic: clock::monotonic,
+        wall: clock::wall,
+    })
 }
 
 #[cfg(feature = "test-hooks")]
@@ -202,17 +208,27 @@ mod hooked {
 mod tests {
     use super::*;
 
-    /// No unit test sets `CLIMON2_WEB_CLOCK`, so the web monitor's clock is
-    /// the system's: its readings move with the system's clocks.
+    /// Each reading comes from its own clock.
     #[test]
-    fn without_the_hook_the_clock_is_the_systems() {
-        assert_eq!(std::env::var_os("CLIMON2_WEB_CLOCK"), None);
-        let mut clock = web_clock();
-        let before = (clock::monotonic(), clock::wall());
-        let now = clock.now();
-        let after = (clock::monotonic(), clock::wall());
-        assert!(before.0 <= now.monotonic && now.monotonic <= after.0);
-        assert!(before.1 <= now.wall && now.wall <= after.1);
+    fn each_reading_comes_from_its_own_clock() {
+        let mut clock = System {
+            monotonic: || Duration::from_secs(1),
+            wall: || Duration::from_secs(2),
+        };
+        let read = Now {
+            monotonic: Duration::from_secs(1),
+            wall: Duration::from_secs(2),
+        };
+        assert_eq!(clock.now(), read);
         clock.turn_ended().unwrap();
+    }
+
+    /// No unit test sets `CLIMON2_WEB_CLOCK`, so the web monitor's date is
+    /// the system's: past the start of 2025, where a hook clock that stood
+    /// at zero would not be.
+    #[test]
+    fn without_the_hook_the_date_is_the_systems() {
+        assert_eq!(std::env::var_os("CLIMON2_WEB_CLOCK"), None);
+        assert!(web_clock().now().wall > Duration::from_secs(1_735_689_600));
     }
 }

@@ -9,6 +9,10 @@
 //! response under the hub monitor's own request ID. Anything else the hub
 //! monitor asks is accepted with the plain answer its kind has, and changes
 //! nothing on the screen.
+//!
+//! A turn's records go out at once, so what one shows may pass before a
+//! slow test looks. [`Replay::held`] stops the replay in front of a chosen
+//! output until the test has seen what comes before it and lets it go on.
 
 use climon2_core::native;
 use climon2_link::{
@@ -18,7 +22,10 @@ use climon2_link::{
         Request, Response, Termination,
     },
 };
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// One record the capture sent, and the relay's records until the next.
 #[derive(Clone, Debug)]
@@ -33,6 +40,40 @@ struct Turn {
 pub struct Replay {
     advertised: Vec<RelayRecord>,
     turns: Vec<Turn>,
+    hold: Option<Hold>,
+}
+
+/// Where a replay stops until its test lets it go on.
+#[derive(Clone, Debug)]
+struct Hold {
+    /// What the first output held back prints.
+    before: Vec<u8>,
+    gone_on: GoOn,
+}
+
+/// Lets a held replay go on.
+#[derive(Clone, Debug, Default)]
+pub struct GoOn(Arc<AtomicBool>);
+
+impl GoOn {
+    pub fn go_on(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Hold {
+    /// Whether `record` is the output it holds back.
+    fn at(&self, record: &RelayStream) -> bool {
+        let RelayStream::Event(Event {
+            data: Data::Display(output),
+            ..
+        }) = record
+        else {
+            return false;
+        };
+        let mut windows = output.bytes.windows(self.before.len());
+        windows.any(|window| window == self.before)
+    }
 }
 
 impl Replay {
@@ -42,6 +83,7 @@ impl Replay {
         let mut replay = Self {
             advertised: Vec::new(),
             turns: Vec::new(),
+            hold: None,
         };
         for (hub, stream, bytes) in records {
             if hub {
@@ -66,6 +108,39 @@ impl Replay {
         }
         replay
     }
+
+    /// The replay, stopping in front of the first output that prints
+    /// `before`: that output and the rest of its turn go out only once the
+    /// test calls [`GoOn::go_on`]. Requests are still answered meanwhile, as
+    /// a relay answers them while its session waits.
+    pub fn held(mut self, before: &str) -> (Self, GoOn) {
+        let gone_on = GoOn::default();
+        let hold = Hold {
+            before: before.as_bytes().to_vec(),
+            gone_on: gone_on.clone(),
+        };
+        let mut answers = self.turns.iter().flat_map(|turn| &turn.answers);
+        assert!(
+            answers.any(|answer| hold.at(answer)),
+            "no output prints {before:?}"
+        );
+        self.hold = Some(hold);
+        (self, gone_on)
+    }
+
+    /// Whether the replay stops nowhere, or its test let it go on.
+    fn gone_on(&self) -> bool {
+        let hold = self.hold.as_ref();
+        hold.is_none_or(|hold| hold.gone_on.0.load(Ordering::Relaxed))
+    }
+
+    /// Takes from `answers` the output the replay stops in front of and all
+    /// after it, or nothing when it is not among them.
+    fn hold_back(&self, answers: &mut Vec<RelayStream>) -> Vec<RelayStream> {
+        let hold = self.hold.as_ref();
+        let at = hold.and_then(|hold| answers.iter().position(|answer| hold.at(answer)));
+        answers.split_off(at.unwrap_or(answers.len()))
+    }
 }
 
 /// What a replaying stand-in heard from the hub monitor, as `Debug` text,
@@ -81,6 +156,8 @@ pub fn script(replay: Replay, heard: Heard) -> super::stand_in::Script {
     // sends nothing after Stream ended: a request the hub monitor sent as it
     // ended crossed it, and is left unanswered.
     let mut ended = false;
+    // What the replay holds back, and the stream it goes out on.
+    let mut held: Vec<(u32, RelayStream)> = Vec::new();
     Box::new(move |end: &mut RelayEnd| {
         if !matches!(end.link(), Link::Established(_)) {
             return Next::Wait;
@@ -98,6 +175,12 @@ pub fn script(replay: Replay, heard: Heard) -> super::stand_in::Script {
             }
             sent = true;
         }
+        let gone_on = replay.gone_on();
+        let mut due = Vec::new();
+        if gone_on && !ended {
+            due.append(&mut held);
+            ended = ends(&due);
+        }
         for record in end.records() {
             if let HubStream::Open(open) = &record.record {
                 generation = open.generation;
@@ -107,19 +190,27 @@ pub fn script(replay: Replay, heard: Heard) -> super::stand_in::Script {
                 heard.lock().unwrap().push(crossed);
                 continue;
             }
-            let answers = answer(&replay.turns, &mut next, &record.record, &heard, generation);
-            for answer in answers {
-                ended |= matches!(answer, RelayStream::Ended(_));
-                let record = RelayRecord::Stream {
-                    stream: record.stream,
-                    record: answer,
-                };
-                end.send(&record).expect("the stream's records go out");
-                sent = true;
+            let mut answers = answer(&replay.turns, &mut next, &record.record, &heard, generation);
+            if !gone_on {
+                let back = replay.hold_back(&mut answers);
+                held.extend(back.into_iter().map(|answer| (record.stream, answer)));
             }
+            due.extend(answers.into_iter().map(|answer| (record.stream, answer)));
+            ended = ends(&due);
+        }
+        for (stream, record) in due {
+            end.send(&RelayRecord::Stream { stream, record })
+                .expect("the stream's records go out");
+            sent = true;
         }
         [Next::Wait, Next::Step][usize::from(sent)]
     })
+}
+
+/// Whether `records` end their stream.
+fn ends(records: &[(u32, RelayStream)]) -> bool {
+    let mut records = records.iter();
+    records.any(|(_, record)| matches!(record, RelayStream::Ended(_)))
 }
 
 /// What the stand-in sends for `heard`: the next turn's answers when it is
@@ -277,4 +368,70 @@ fn accepted(request: &Request, answer: Answer, generation: u64) -> RelayStream {
             answer,
         }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::{self, Entry};
+
+    /// The replay of the paths-and-titles recording made on Windows, whose
+    /// session sets its second title in the output that prints `second`.
+    fn titles() -> Replay {
+        let mut recorded = content::recorded().into_iter();
+        let fixture = recorded
+            .find(|fixture| fixture.name() == "windows/paths-and-titles")
+            .unwrap();
+        let entries = fixture.entries.into_iter();
+        Replay::of(entries.filter_map(|entry| match entry {
+            Entry::Hub(stream, bytes) => Some((true, stream, bytes)),
+            Entry::Relay(stream, bytes) => Some((false, stream, bytes)),
+            Entry::Event(..) => None,
+        }))
+    }
+
+    /// The answers of the turn in which the second title comes.
+    fn retitled(replay: &Replay) -> Vec<RelayStream> {
+        let second = |answer: &RelayStream| format!("{answer:?}").contains("data: Title(");
+        let mut turns = replay.turns.iter();
+        let turn = turns.find(|turn| turn.answers.iter().any(second));
+        turn.unwrap().answers.clone()
+    }
+
+    #[test]
+    fn a_held_replay_keeps_back_its_output_and_all_after_it_until_it_goes_on() {
+        let (replay, go_on) = titles().held("second");
+        assert!(!replay.gone_on());
+        let mut answers = retitled(&replay);
+        let whole = format!("{answers:?}");
+        let back = replay.hold_back(&mut answers);
+        // The answer to the request goes out; the output, the title and the
+        // status after it do not.
+        assert_eq!((answers.len(), back.len()), (1, 3), "{whole}");
+        assert!(matches!(
+            answers[0],
+            RelayStream::Event(Event {
+                data: Data::Response(_),
+                ..
+            })
+        ));
+        assert_eq!(format!("{:?}", [answers, back].concat()), whole);
+        go_on.go_on();
+        assert!(replay.gone_on());
+    }
+
+    #[test]
+    fn a_replay_not_held_keeps_nothing_back() {
+        let replay = titles();
+        let mut answers = retitled(&replay);
+        assert_eq!(replay.hold_back(&mut answers).len(), 0);
+        assert_eq!(answers.len(), 4);
+        assert!(replay.gone_on());
+    }
+
+    #[test]
+    #[should_panic(expected = "no output prints \"third\"")]
+    fn a_replay_is_not_held_before_an_output_it_lacks() {
+        titles().held("third");
+    }
 }

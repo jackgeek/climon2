@@ -29,14 +29,11 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
 };
-use support::{Home, Package, TIMEOUT, enter, pwsh_arguments, quoted, wait};
+use support::{Home, Package, enter, pwsh_arguments, quoted, wait};
 
 climon2_test_term::outside_relay!();
 
-/// How long one whole test may take outside every job.
-const OUTSIDE: Duration = Duration::from_secs(900);
 const ROWS: u16 = 30;
 const COLS: u16 = 120;
 /// The size the host is resized to while an app runs.
@@ -72,12 +69,12 @@ impl Driver for App {
             Self::Vim => {
                 terminal.type_text(&format!("Go{ADDED}")).unwrap();
                 terminal
-                    .wait_for_screen(TIMEOUT, |screen| screen.contains("-- INSERT --"))
+                    .wait_for_screen(|screen| screen.contains("-- INSERT --"))
                     .unwrap_or_else(|error| panic!("{error}"));
                 // A lone Escape, which the client passes on once no byte follows.
                 terminal.press(Key::Escape, Modifiers::NONE).unwrap();
                 terminal
-                    .wait_for_screen(TIMEOUT, |screen| !screen.contains("-- INSERT --"))
+                    .wait_for_screen(|screen| !screen.contains("-- INSERT --"))
                     .unwrap_or_else(|error| panic!("{error}"));
             }
             Self::Edit => {
@@ -101,10 +98,9 @@ impl Driver for App {
             // Edit draws its status bar on its last row.
             Self::Edit => {
                 let last = usize::from(rows) - 1;
-                let deadline = Instant::now() + TIMEOUT;
-                while terminal.row(last).trim().is_empty() && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(50));
-                }
+                climon2_test_term::give_up::poll_for(|| {
+                    (!(terminal.row(last).trim().is_empty())).then_some(())
+                });
                 assert!(
                     !terminal.row(last).trim().is_empty(),
                     "no status bar on row {last}: {}",
@@ -215,7 +211,7 @@ fn enter_edit_detach_reattach_resize_and_quit(app: App, model: HostModel) {
     app.save_and_quit(&mut terminal);
     wait(&mut terminal, &home, "before-42");
     terminal
-        .wait_for_screen(TIMEOUT, |screen| !screen.contains(ADDED))
+        .wait_for_screen(|screen| !screen.contains(ADDED))
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(!terminal.modes().alternate_screen, "{}", terminal.screen());
     let saved = fs::read_to_string(&document).unwrap();
@@ -236,7 +232,7 @@ fn enter_edit_detach_reattach_resize_and_quit(app: App, model: HostModel) {
 /// after `terminal::LONE_ESCAPE` with no byte after it.
 #[test]
 fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Vim, HostModel::WindowsTerminal);
@@ -244,7 +240,7 @@ fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal
 
 #[test]
 fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Vim, HostModel::VsCode);
@@ -252,7 +248,7 @@ fn vim_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
 
 #[test]
 fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_terminal() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Edit, HostModel::WindowsTerminal);
@@ -260,7 +256,7 @@ fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_windows_termina
 
 #[test]
 fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     enter_edit_detach_reattach_resize_and_quit(App::Edit, HostModel::VsCode);
@@ -272,7 +268,7 @@ fn edit_enters_edits_detaches_reattaches_resizes_and_quits_under_vs_code() {
 /// handler, which writes as it ends, and Edit's `0xC000013A`.
 #[test]
 fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
-    if rerun_outside(OUTSIDE) {
+    if rerun_outside() {
         return;
     }
     for (app, status) in [(App::Vim, 0x1), (App::Edit, 0xC000_013A_u32)] {
@@ -302,7 +298,7 @@ fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
                 .unwrap();
         assert_eq!(killed.status.code(), Some(0), "{app:?} {killed:?}");
         assert_eq!(
-            terminal.wait_exit(TIMEOUT).unwrap(),
+            terminal.wait_exit().unwrap(),
             status,
             "{app:?}: {}\nLOGS:\n{}",
             terminal.screen(),
@@ -314,15 +310,17 @@ fn kill_ends_an_apps_attached_client_with_the_apps_close_status() {
 
 /// Types a line that shows a number until the session's shell shows it.
 fn input_reaches_the_shell(terminal: &mut Terminal) {
-    for attempt in 1..=10 {
-        enter(terminal, &format!("4000000 + {attempt}"));
-        let shown = (4_000_000 + attempt).to_string();
-        if terminal
-            .wait_for_text(&shown, Duration::from_secs(2))
-            .is_ok()
-        {
-            return;
+    let mut shown = Vec::new();
+    climon2_test_term::give_up::retrying("typed input to reach the shell", |again| {
+        if again {
+            let attempt = shown.len() + 1;
+            enter(terminal, &format!("4000000 + {attempt}"));
+            shown.push((4_000_000 + attempt).to_string());
         }
-    }
-    panic!("typed input never reached the shell: {}", terminal.screen());
+        let screen = terminal.screen();
+        shown
+            .iter()
+            .any(|shown| screen.contains(shown))
+            .then_some(())
+    });
 }

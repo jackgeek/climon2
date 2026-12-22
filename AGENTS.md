@@ -30,6 +30,11 @@ a time.
     `crates/climon2-test-term/src/give_up.rs` is the shared one.
   - A test calls no function that uses real time but give-up code: a
     helper that reads the clock or sleeps counts at every call of it.
+  - A test whose subject is the operating system's clock itself, such as the
+    clock seam's contract or a process's start time, may read it: it is
+    listed by name, with its reason, in
+    `xtask/tests/support/timing_os_clock.rs`. A test that only waits is
+    never listed; it moves a clock of its own.
   - Shipped code reads the real clock only through its clock wrappers, the
     injectable clocks a test moves; `xtask/tests/test_timing.rs` names
     them. Product code a test times takes its time from one of them.
@@ -49,6 +54,11 @@ a time.
   coordinator claims it with `tools/agents/claim-id.sh` and names it in your
   brief; ask it when you need one more. Working with no coordinator, run the
   script yourself.
+
+Platform-specific code goes in a platform file in `climon2-platform`, behind
+a neutral interface, with its tests in that package:
+`docs/for-humans/architecture/platform-files.md` says how, and
+`cargo test -p xtask --test platform_files` checks it.
 
 When executable or dynamic-library artifacts, their consumption relationships,
 or their architecture decisions change, update `docs/for-humans/architecture/runtime-artifacts.md`.

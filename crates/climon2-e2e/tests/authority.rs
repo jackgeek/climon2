@@ -12,16 +12,13 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::Terminal;
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use climon2_test_term::{Terminal, give_up};
+use serde_json::json;
 use support::{
-    Package, TIMEOUT,
+    Package,
     pair::{
-        RelayHome, disconnect, fingerprint, host_name, hub_monitor, kept, leave, links_file, lists,
-        pair, pair_piped, rename, says, times,
+        RelayHome, StillLinks, disconnect, fingerprint, host_name, hub_monitor, hub_monitor_in,
+        kept, leave, links_file, lists, pair, pair_piped, rename, says, times,
     },
 };
 
@@ -39,15 +36,13 @@ fn hub_fingerprint(hub: &Package) -> String {
 /// Takes control of the session `monitor` shows, with the take-control
 /// key whenever it shows it is not controlling.
 fn take_control(monitor: &mut Terminal) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !monitor.screen().contains("Controlling") {
-        assert!(Instant::now() < deadline, "{}", monitor.screen());
-        if monitor.screen().contains("Not controlling") {
+    give_up::retrying("control taken", |again| {
+        let screen = monitor.screen();
+        if again && screen.contains("Not controlling") {
             monitor.send("t").unwrap();
         }
-        let controlling = |screen: &str| screen.contains("Controlling");
-        let _ = monitor.wait_for_screen(Duration::from_secs(2), controlling);
-    }
+        screen.contains("Controlling").then_some(())
+    });
 }
 
 /// Waits until the hub monitor's initial selection (#266) has taken
@@ -64,7 +59,7 @@ fn initially_controls_printf(monitor: &mut Terminal) -> bool {
         printf.set(top.contains("do printf 'SECRET"));
         support::names(top, RELAYED) && top.contains("   Controlling")
     };
-    if monitor.wait_for_screen(TIMEOUT, controlled).is_err() {
+    if monitor.wait_for_screen(controlled).is_err() {
         panic!("no initial selection:\n{}", monitor.screen());
     }
     printf.get()
@@ -136,9 +131,9 @@ fn auth_01_a_remembered_hub_monitor_links_with_no_prompt_and_is_shown() {
         let top = screen.lines().next().unwrap_or_default();
         top.contains("printf 'SECRET") && top.contains("ontrolling")
     };
-    monitor.wait_for_screen(TIMEOUT, chosen).unwrap();
+    monitor.wait_for_screen(chosen).unwrap();
     take_control(&mut monitor);
-    monitor.wait_for_text("SECRETCONTENT", TIMEOUT).unwrap();
+    monitor.wait_for_text("SECRETCONTENT").unwrap();
     relay.wait_for(&format!("│◆ {secret} /bin/bash"));
     // A session selected before keeps its control in the background.
     relay.wait_for(if printf_first {
@@ -242,9 +237,10 @@ fn auth_03_busy_cut_hold_accept_and_stop_each_close_with_their_reason() {
 #[test]
 fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
     pair(&hub, &mut relay);
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
     lists(&mut monitor, &[&[RELAYED]]);
     relay.wait_for(LINKED);
 
@@ -253,8 +249,10 @@ fn auth_05_a_disconnected_relay_stays_disconnected_until_reconnected() {
     relay.wait_for(" Listening");
     says(&hub, "monitor", &why("disconnected"), 1);
     leave(monitor);
-    let mut monitor = hub_monitor(&hub);
-    thread::sleep(Duration::from_secs(2));
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
+    // Against an archive, the release-timing suite holds 2 s here (#1820).
+    climon2_test_term::release_timing::hold("auth-05 quiet");
+    links.record_waits(&hub);
     assert_eq!(times(&relay.package, "relay", "linked to "), 2, "redialled");
     assert!(relay.screen().contains(" Listening"));
 

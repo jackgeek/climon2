@@ -4,17 +4,20 @@ Real session daemon library with a thin executable on macOS, Linux and
 Windows; no client implementation or descriptor passing. The daemon owns the
 VT engine, bounded scrollback, terminal restoration and live presentation.
 
-On Windows (#317) the PTY is `src/pty/windows.rs`, a registered native file
-over `climon2-platform`'s `pty` seam: the command runs in a pseudoconsole of
-the bundled ConPTY, `conpty.dll` loaded from the daemon's own folder beside
-`OpenConsole.exe` (either missing fails startup with 125), inside a session
-job. `TERM`, `COLORTERM`, `CLIMON2_SESSION_ID` and `CLIMON2_SESSION_TERMINAL`
-(`climon2-platform`'s `enclosing::terminal`, #681) are set in the daemon's
-environment first; on Unix the daemon adds only the last, to the command's. The command is resolved through the session's `PATH`
-and `PATHEXT` by `climon2-platform`'s `command` seam (#322): one not found is
-127, as on Unix, and one that cannot start, a refused batch argument or an
-unusable working directory, such as one over 260 characters, is 126; there
-is no exec helper or startup socket. The command's end comes from its leader's handle,
+The daemon's `src/pty.rs` is one neutral file on every platform (#1659): the
+PTY mechanism is `climon2-platform`'s `pty` seam (`pty::Hosted`), and the
+daemon keeps its policy there: the fault hooks, the pacing of job looks, the
+hang-up grace, the command's result as the wire carries it, and how a start
+failure (`pty::StartFailure`, a status and a fixed message) ends the session.
+The command inherits the daemon's environment, the session's that `exec`
+built, and the seam adds only `CLIMON2_SESSION_TERMINAL` (`climon2-platform`'s
+`enclosing::terminal`, #681). On Windows (#317) the command runs in a
+pseudoconsole of the bundled ConPTY, `conpty.dll` loaded from the daemon's
+own folder beside `OpenConsole.exe` (either missing fails startup with 125),
+inside a session job. The command is resolved through the session's `PATH`
+and `PATHEXT` (#322): one not found is 127, as on Unix, and one that cannot
+start, a refused batch argument or an unusable working directory, such as
+one over 260 characters, is 126; there is no exec helper or startup socket. The command's end comes from its leader's handle,
 its status is kept in full and logged as `command exited status=0x...`, and
 `--readiness-fd` is the inherited pipe's handle value. `tests/windows.rs`
 checks the binary's own answers; `climon2-cli`'s `tests/exec_windows.rs`
@@ -87,7 +90,9 @@ The panic hook intentionally omits panic payloads, which may contain secrets.
 ### Exact environment and launch confirmation
 
 portable-pty 0.9.0 unconditionally supplies `SHELL`, even after `env_clear`.
-The daemon spawns its own private `--exec-command` entry point on the PTY,
+The daemon spawns its own private `--exec-command` entry point on the PTY
+(the entry points and their arguments belong to `climon2-platform`'s
+`pty::helper`),
 passing the original OS strings, explicit cwd, and an exact copied environment.
 That entry point removes `SHELL` **only when originally absent** and directly
 execs the command. Empty and non-UTF8 inherited values remain unchanged.
@@ -587,6 +592,11 @@ tests, which speak no post-hello protocol:
   with `--home-owner forced` (from `exec --force`; `forced` is its only value) it
   starts anyway and leaves the record as it was.
 
+`tests/invocation.rs` holds the invocation test with no platform condition
+(#317, #1626): `an_invalid_invocation_is_the_daemons_own_failure_in_its_own_words`
+checks that an invalid invocation exits 125 with nothing on stdout and
+exactly `climon2: error: invalid daemon invocation` on stderr.
+
 Every other daemon test speaks daemon wire revision 1, in
 `tests/revision1/`. The private-protocol tests, and the
 `tests/revision1/coexistence.rs` tests of both protocols sharing one session
@@ -733,7 +743,7 @@ Each test's doc comment cites the acceptance-matrix IDs it covers.
 | INP-03 (Contract): bracketed-paste bytes reach the application exactly; an open application paste is closed when admission ends; a focus report never lands inside a paste that earlier Input requests carry | `bracketed_paste_is_exact_and_an_open_paste_is_closed_when_admission_ends`, `focus_reports_follow_the_input_accepted_before_them` |
 | TRM-02 (Contract): the daemon alone answers session queries; titles stay inert text and title-looking output stays text | `session_queries_are_answered_by_the_daemon_alone`, `titles_reach_an_attachment_as_inert_text` |
 | LIM-01 (Contract, queue bound): a monitor reading far slower than about 20 MB of titles arrive, though it makes progress throughout, is failed at its 16 MiB queue bound: its stream ends after a gap-free prefix, while another monitor receives every title, the fixture's output is read and a probe is answered; one behind by about 12 MB, within the bound, receives every title; unit cases: the queue holds exactly 16 MiB of frames and their per-frame overhead (524,288 empty frames) and refuses one byte more, and written or replaced frames release their charge | `a_monitor_falling_behind_beyond_its_queue_bound_is_failed_alone`, `a_monitor_behind_within_its_queue_bound_receives_every_title`, `connection::tests::the_output_queue_holds_sixteen_mebibytes_of_frames_and_their_overhead`, `connection::tests::written_and_replaced_frames_release_their_charge` (unit) |
-| LIM-01 (Contract, existing bounds on revision 1): 64 revision-1 connections are served and a 65th is closed unanswered; a stalled monitor frees its slot only once the controllable clock is five seconds past its last progress, not a millisecond sooner; a revision-1 controller withholding Ready is lost at the 30 s restoration deadline and promotes the registered monitor (the size-scaled part is the unit test `session::delivery::tests::the_deadline_allows_a_second_per_four_mebibytes_of_prefix`); a stalled restoration reader is lost after five seconds | `revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds`, `a_revision1_controller_withholding_ready_is_lost_at_the_restoration_deadline`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
+| LIM-01 (Contract, existing bounds on revision 1): 64 revision-1 connections are served and a 65th is closed unanswered; a stalled monitor frees its slot only once the controllable clock is five seconds past its last progress, not a millisecond sooner; a revision-1 controller withholding Ready is still the controller a millisecond before the controllable clock reaches the 30 s restoration deadline, and is lost at it and promotes the registered monitor (the size-scaled part is the unit test `session::delivery::tests::the_deadline_allows_a_second_per_four_mebibytes_of_prefix`); a stalled restoration reader is lost after five seconds | `revision1_connections_share_the_cap_and_a_stalled_monitor_is_lost_after_five_seconds`, `a_revision1_controller_withholding_ready_is_lost_at_the_restoration_deadline`, `a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost` |
 | LIM-01 (Contract and Fault, frame and text bounds): a request at 1,048,576 bytes is served and one byte more refused; a 1,048,576-byte server frame is queued and one byte more never sent; a title of 4,096 bytes arrives whole and one past it is ignored, never truncated; the most escaped title fits a 16,384-byte metadata record as Title changed and Initial metadata | `a_request_at_the_frame_limit_is_served_and_one_byte_more_is_fatal`, `connection::tests::a_server_frame_over_the_limit_is_never_queued` (unit), `an_oversized_title_is_ignored_never_truncated`, `the_most_escaped_title_fits_a_metadata_record` |
 | LIM-05 (Contract and Fault, `CLIMON2_DAEMON_ISSUED` hook): the last control period and restoration ID are issued, then an interactive Open (its stream ends) and an Acquire by a non-controlling attachment or a registration are refused with `resource_limit` without effects, while the controller's own Acquire is a no-op; its Leave hands back to nobody, so the other attachment's stream ends and the registration is not promoted; a monitor-mode Resize takes the last restoration ID and the next one needing a new ID is `resource_limit`, as is an interactive Open with periods left; the last request ID is served and nothing follows it, one past it is `invalid_request_id`; pure decisions for each refusal, hand-back and promotion | `the_last_control_period_is_issued_then_new_control_is_refused_without_effects`, `the_last_restoration_id_is_issued_then_a_resize_needing_another_is_refused`, `the_last_request_id_is_served_and_no_request_follows_it`, `control::authority::tests::the_last_counters_are_issued_then_an_attach_is_refused_without_effects` and the other exhaustion cases of `control::authority::tests` and `control::succession::tests` (unit) |
 | FOC-01 (Contract): Focus emits no duplicates, newly enabled reporting receives the current state, and new readiness synchronizes the latest intent without replay; a focus report follows the Input accepted before it, however the requests were read | `focus_reaches_the_application_once_per_change_and_resynchronizes_on_new_readiness`, `focus_reports_follow_the_input_accepted_before_them` |
@@ -764,26 +774,33 @@ across the exit
 run on both: the daemon has read all of the command's output before they
 stop it, so nothing is left to discard.
 
+On Unix `climon2-test-term` enables `test-hooks`; on Windows this package's
+dev-dependency on itself does, so `cargo test -p climon2-daemon --test windows`
+builds a hooked `climon2-daemon.exe` (#1827).
 With `test-hooks` only, `CLIMON2_DAEMON_FAULT=panic|never-ready` injects named
 pre-command startup faults. Their test checks capped panic capture, real
 five-second startup timeout and absence of spawned command/files.
-`CLIMON2_DAEMON_STARTUP_MS=N` in the daemon's environment gives it N
-milliseconds to become ready, in place of the launcher's five seconds, and its
-command N to start, in place of its own four (#1226).
-`CLIMON2_DAEMON_ATTACH_MS=N` there makes an ordinary session wait N
-milliseconds for its first client, in place of five seconds (#1247); it is a
-variable of its own, so a test of one limit keeps the other long. The harness's
-`give_up::session_limits` sets both to the give-up limit for every session the
-tests start but those that test the deadlines, so a slow start fails no
-test of something else.
+`CLIMON2_DAEMON_STARTUP_CLOCK=<file>` in the daemon's environment names the
+hook clock (`climon2_platform::hook_clock`) that its launcher's five seconds
+for it to become ready and its command's four to start run on (#1226).
+`CLIMON2_DAEMON_ATTACH_CLOCK=<file>` there names the one an ordinary session's
+five-second wait for its first client runs on (#1247); without it that wait
+runs on the session's own clock (`CLIMON2_DAEMON_CLOCK`). It is a variable of
+its own, so a test of one limit keeps the other standing still
+(`src/limits.rs`). While one stands still, the log says at each reading that
+its limit was checked and kept: "test hook: command start-up kept at 3999 ms
+on a clock standing still", or "first attach". The harness's
+`give_up::session_limits` names a clock standing still for both, for every
+session the tests start but those that test the limits, so a slow start
+fails no test of something else.
 `CLIMON2_DAEMON_FAULT=pty-write` makes every PTY write fail, an authoritative
 session failure: the controller receives the hung-up command's Command
 final, its release bytes, then Control revoked (`session_ending`).
 `CLIMON2_DAEMON_FAULT=pty-write-partial` makes every PTY write take at most one
 byte after a 5 ms pause, forcing the partial writes the ordering tests need.
 `CLIMON2_DAEMON_CLOCK=PATH` replaces the turn clock that the status detector,
-the initial attach window and the five-second no-progress loss read (every
-other daemon deadline stays real):
+the initial attach window, the five-second no-progress loss and the
+restoration deadline read (every other daemon deadline stays real):
 PATH holds
 milliseconds, read as both the monotonic reading and the UTC time since the
 Unix epoch, at the start of every turn, and once a turn that read a new
@@ -810,7 +827,8 @@ releases frames it wrote on several connections into one pass
 nothing: a request stays unanswered through two held passes, then is answered
 once the hold is removed). `CLIMON2_DAEMON_TICK_HOLD=<path>` makes every tick
 of the session loop last an hour while `<path>` exists, so only output from the
-command, or its end, starts the next turn: the saturation test's 8 MiB then
+command, or its end, is sure to start the next turn (a signal that comes just
+before the wait does not): the saturation test's 8 MiB then
 arrive only if the loop reads again as soon as output is waiting.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
@@ -830,8 +848,9 @@ Contract-layer cases of the [acceptance matrix](../../docs/for-humans/behaviour/
 through the real daemon binary and raw-socket revision-1 peers in `tests/revision1/`,
 supplemented by pure decisions in the control state machine and the session
 loop. Each test's doc comment cites its ID and case. A kept session's
-fixture ends itself after two minutes (`DAEMON_FIXTURE_LIFE`), so a test killed
-before it ends its session cannot leave that session running forever.
+fixture, like every fixture, ends itself once give-up code gives up, five
+minutes after it started, so a test killed before it ends its session cannot
+leave that session running forever.
 
 | Scenario | Named test |
 |---|---|

@@ -10,7 +10,6 @@ use climon2_platform::waiting::{self, Interest, Watch};
 use std::{
     io,
     net::{TcpListener, TcpStream},
-    os::fd::AsFd,
     time::Duration,
 };
 
@@ -58,7 +57,7 @@ fn turn(listeners: &[TcpListener], visitors: &mut Visitors) -> io::Result<()> {
 fn ready(listeners: &[TcpListener], visitors: &Visitors) -> io::Result<Vec<bool>> {
     let listening = listeners
         .iter()
-        .map(|listener| Watch::new(listener.as_fd(), Interest::Read));
+        .map(|listener| Watch::new(listener, Interest::Read));
     let mut watches: Vec<_> = listening.chain(visitors.watches()).collect();
     // An interrupted wait leaves every watch as it was made: not ready.
     if let Err(error) = waiting::wait(&mut watches, TICK)

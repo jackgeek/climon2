@@ -96,8 +96,8 @@ fn lock(folder: &Path, running: &Running) -> io::Result<Held> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::listen::tests::any_port;
-    use std::{fs, net::TcpStream, os::unix::fs::PermissionsExt};
+    use crate::{key_files, listen::tests::any_port};
+    use std::{fs, net::TcpStream};
 
     const NOW: Duration = Duration::from_secs(1_797_498_720);
 
@@ -136,10 +136,9 @@ mod tests {
         .unwrap();
         assert_eq!(asked.get(), 7280);
         let web = home.path().join("web");
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
-        assert_eq!(mode(&web), 0o700);
-        assert_eq!(mode(&web.join("web.lock")), 0o600);
-        assert_eq!(mode(&web.join("state.json")), 0o600);
+        key_files::assert_owner_only_folder(&web);
+        key_files::assert_owner_only_file(&web.join("web.lock"));
+        key_files::assert_owner_only_file(&web.join("state.json"));
         let pid = std::process::id();
         assert_eq!(
             fs::read_to_string(web.join("web.lock")).unwrap(),
@@ -300,8 +299,8 @@ mod tests {
         assert!(start(Path::new("relative"), &any_port, NOW).is_err());
         let home = home();
         let web = home.path().join("web");
-        fs::create_dir(&web).unwrap();
-        fs::set_permissions(&web, fs::Permissions::from_mode(0o777)).unwrap();
+        key_files::owner_only_folder(&web);
+        key_files::expose_folder(&web);
         let refused = refusal(start(home.path(), &any_port, NOW));
         assert!(refused.contains("unsafe"), "{refused}");
         assert!(!web.join("web.lock").exists());

@@ -1,6 +1,6 @@
 //! `web` (#1323; resolution #1142, item 17): the web monitor's own
 //! settings, read once at start. Each is handed to the web monitor alone.
-use super::{Artefact, Given, Kind, Setting, SettingDefault, Value};
+use super::{Artefact, Example, Given, Kind, Setting, SettingDefault, Value};
 use crate::config::web::{
     HOLD_SECONDS, MOST_ADDRESSES, PAIRING_DAYS, PORT, SHOW_BYTES, WIDE_FROM_PX,
 };
@@ -13,7 +13,7 @@ const fn items(path: &'static str, meaning: &'static str, description: &'static 
         kind: Kind::WebItems,
         default: SettingDefault::Unset {
             meaning,
-            example: r#"[{ item = "status" }, { item = "label", width = 240 }]"#,
+            example: Example::Toml(r#"[{ item = "status" }, { item = "label", width = 240 }]"#),
         },
         description,
         checked_by: &[],

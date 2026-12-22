@@ -12,14 +12,8 @@ mod support;
 
 use climon2_link_peers::{Advertisement, Session, stand_in::StandInRelay};
 use climon2_test_term::{HostModel, controlled_pwsh};
-use std::{
-    fs,
-    process::Command,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, process::Command};
 use support::{
-    TIMEOUT,
     hub::{Hub, lists},
     pair::{RELAYED, RelayHome, host_name, logged, outside},
     release::{SECOND, install_second_release},
@@ -140,15 +134,10 @@ while (-not (Test-Path "$Dir\finish")) {
 
 /// Waits until `hub`'s monitor log holds `text`.
 fn monitor_logged(hub: &Hub, text: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !logged(&hub.home, "monitor-").contains(text) {
-        assert!(
-            Instant::now() < deadline,
-            "{}",
-            logged(&hub.home, "monitor-")
-        );
-        thread::sleep(Duration::from_millis(50));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| {
+        (logged(&hub.home, "monitor-").contains(text)).then_some(())
+    });
+    assert!(reached.is_some(), "{}", logged(&hub.home, "monitor-"));
 }
 
 /// REV-06-W at the Pair layer (V11-13): the relay's machine runs a session of

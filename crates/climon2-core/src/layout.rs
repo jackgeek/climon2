@@ -9,16 +9,6 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-#[cfg(unix)]
-#[path = "layout/unix.rs"]
-mod native;
-#[cfg(windows)]
-#[path = "layout/windows.rs"]
-mod native;
-
-pub(crate) use native::EXAMPLE_DIRECTORY;
-pub use native::SOCKET_PATH_MAX;
-
 /// The monitor's preferences file's name in a climon2 home (#849).
 pub const MONITOR_PREFERENCES: &str = "monitor-preferences.toml";
 
@@ -271,10 +261,11 @@ pub fn home_hash8(canonical_home_bytes: &[u8]) -> String {
     hash[..4].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The most bytes a runtime directory's path may have: a separator, a session
-/// ID and `.sock` follow it in a session socket's path.
-pub const RUNTIME_DIRECTORY_MAX: usize =
-    SOCKET_PATH_MAX - "/00000000-0000-0000-0000-000000000000.sock".len();
+/// The most bytes a chosen runtime directory's path may have, on every
+/// platform: 103, the smallest system limit on a socket's path (Linux and
+/// macOS), less the separator, session ID and `.sock` that follow it in a
+/// session socket's path (ADR 0003).
+pub const RUNTIME_DIRECTORY_MAX: usize = 61;
 
 /// A runtime directory, by its path alone: whether what is there is safe to
 /// use is the platform's to check.
