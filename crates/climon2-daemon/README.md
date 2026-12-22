@@ -861,7 +861,10 @@ before the wait does not): the saturation test's 8 MiB then
 arrive only if the loop reads again as soon as output is waiting. With either
 hold hook set the loop waits only on the command's output, up to 2 ms a time
 (or the hour), so it sees the hook's file change, and it is not the wait a
-shipped daemon takes.
+shipped daemon takes. Once SIGTERM has closed the terminal, ticks are no longer
+held. On a timers clock standing still any wait is cut to 20 ms, so the log
+names the length the loop asked for, whenever it changes (`looks again after 2
+ms`): the SIGTERM tests read it to see that the hold has ended.
 `CLIMON2_DAEMON_ISSUED=<period>,<restoration>` starts the session as if
 these were the control period and restoration ID issued last, so a test
 reaches their exhaustion.

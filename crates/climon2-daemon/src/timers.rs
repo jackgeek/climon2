@@ -65,6 +65,9 @@ mod hooked {
         /// The reading the clock last gave this thread, and how far past
         /// its origin it stood then, if it stood still.
         static READ: Cell<Option<(Instant, Option<Duration>)>> = const { Cell::new(None) };
+        /// How long this thread last asked to wait before it looked again
+        /// while the clock stood still.
+        static LOOKED: Cell<Option<Duration>> = const { Cell::new(None) };
     }
 
     /// The variable that names the clock's file.
@@ -73,6 +76,16 @@ mod hooked {
     /// The longest a pause lasts, while the clock stands still, before it
     /// looks at the clock again.
     const LOOK: Duration = Duration::from_millis(20);
+
+    /// This thread waits `period` before it looks again, on a clock standing
+    /// still: the line that says so, unless its last such wait was as long.
+    fn looked_line(period: Duration) -> Option<String> {
+        let last = LOOKED.replace(Some(period));
+        (last != Some(period)).then(|| {
+            let millis = period.as_millis();
+            format!("test hook: looks again after {millis} ms on a clock standing still")
+        })
+    }
 
     /// The system's clock, as a hook file says.
     struct Moved {
@@ -110,9 +123,13 @@ mod hooked {
         }
 
         /// Waits `period` before a loop looks again: at most a [`LOOK`]
-        /// while the clock stands still.
+        /// while the clock stands still. That cap hides a `period` that is
+        /// too long, so the log says how long the loop asked for (#1874).
         fn look_again(&self, period: Duration) {
             if self.clock.read(self.made.elapsed()).still.is_some() {
+                if let Some(line) = looked_line(period) {
+                    tracing::info!("{line}");
+                }
                 std::thread::sleep(period.min(LOOK));
             } else {
                 std::thread::sleep(period);
@@ -215,6 +232,20 @@ mod hooked {
         /// No unit test names a file, so this is the system's clock.
         fn left_of_the_system() -> Duration {
             left(climon2_platform::clock::epoch())
+        }
+
+        /// A thread says how long it waits when that changes, not at every
+        /// look.
+        #[test]
+        fn a_look_on_a_standstill_says_how_long_it_asked_for() {
+            let says = |millis: u64| looked_line(Duration::from_millis(millis));
+            let line = |millis: u64| {
+                format!("test hook: looks again after {millis} ms on a clock standing still")
+            };
+            assert_eq!(says(2), Some(line(2)));
+            assert_eq!(says(2), None);
+            assert_eq!(says(3_600_000), Some(line(3_600_000)));
+            assert_eq!(says(2), Some(line(2)));
         }
 
         /// A look again on a clock that stands still lasts a [`LOOK`] at

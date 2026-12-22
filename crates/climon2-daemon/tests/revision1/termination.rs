@@ -751,6 +751,12 @@ fn holding_ticks() -> (Session, StillClock) {
 /// command hung up, one millisecond short of the grace, and gone, its
 /// command killed and everything cleaned up, once the grace has passed.
 ///
+/// Until then the loop looks again every 2 ms, its usual tick. A clock
+/// standing still cuts any longer look short, so a daemon that still held
+/// its ticks after the hang-up would end here all the same, though it would
+/// not on the system's clock: only the length its log says tells the two
+/// apart (#1874).
+///
 /// The signal alone is not sure to start the turn that sees it: one that
 /// comes after a turn looked for it and before the turn's wait begins
 /// interrupts nothing, and the held wait then lasts until the command's
@@ -773,6 +779,10 @@ fn ends_at_its_grace(mut session: Session, timers: &StillClock) {
     });
     timers.set(grace);
     session.finish();
+    // Checked once the daemon has ended, so its log is whole.
+    let log = crate::daemon_log(&session);
+    let ticked = "test hook: looks again after 2 ms on a clock standing still";
+    assert!(log.contains(ticked), "ticks held after the hang-up: {log}");
 }
 
 /// #1837: a daemon whose ticks the `CLIMON2_DAEMON_TICK_HOLD` hook holds
