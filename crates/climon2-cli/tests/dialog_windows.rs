@@ -18,7 +18,7 @@ use climon2_link_peers::{
     stand_in::{StandInRelay, archive},
 };
 use climon2_test_term::{HostModel, Terminal, give_up, shown};
-use std::{env, fs};
+use std::fs;
 use support::{
     drawer,
     hub::{self, Hub, LINKS, dialog_shown, escape, in_box},
@@ -217,11 +217,6 @@ fn pair_09_the_dialog_pairs_names_and_pairs_again() {
         taken.finish();
         relay.stop();
     });
-}
-
-/// Whether the product is a release archive, which has no test hooks.
-fn archive() -> bool {
-    env::var_os("CLIMON2_E2E_ARCHIVE").is_some()
 }
 
 /// #1853: VS Code answers the monitor's kitty keyboard query, so the monitor
