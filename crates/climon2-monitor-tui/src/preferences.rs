@@ -305,11 +305,18 @@ fn changed(text: &str, choice: Choice) -> Option<String> {
     })
 }
 
+#[cfg(all(test, unix))]
+#[path = "preferences.unix.tests.rs"]
+mod unix_tests;
+#[cfg(all(test, windows))]
+#[path = "preferences.windows.tests.rs"]
+mod windows_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use climon2_core::{layout::MONITOR_PREFERENCES, preferences::FieldDefault};
-    use std::{ffi::OsString, fs};
+    use std::{ffi::OsString, fs, path::Path};
 
     include!("../../climon2-platform/tests/support/unreadable.rs");
 
@@ -923,23 +930,17 @@ mod tests {
         assert_eq!((saved.bell, saved.chrome), (false, false));
     }
 
-    /// SET-07: the file is user-only and replaced by rename, leaving no
-    /// temporary file; a failed write keeps the choice for the run with its
-    /// notice.
-    #[test]
-    fn set07_files_are_private_and_a_failed_write_keeps_the_choice() {
+    /// SET-07: the file is user-only, as `user_only` checks the saved file
+    /// at its path, and replaced by rename, leaving no temporary file; a
+    /// failed write keeps the choice for the run with its notice. Each
+    /// platform's tests run it (`preferences.<os>.tests.rs`).
+    pub(super) fn set07_files_are_private_and_a_failed_write_keeps_the_choice(
+        user_only: impl FnOnce(&Path),
+    ) {
         let home = home();
         let mut preferences = home.read();
         preferences.choose(Choice::Switch(Switch::Bell, false));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(home.layout.monitor_preferences())
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
+        user_only(&home.layout.monitor_preferences());
         let names: Vec<_> = fs::read_dir(home.layout.root())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
@@ -982,20 +983,15 @@ mod tests {
 
     /// Leftovers of interrupted saves by ended processes, and this
     /// process's own, are removed; those of running processes, which may
-    /// still be saving, and other files stay.
-    #[test]
-    fn interrupted_saves_are_cleaned_up() {
+    /// still be saving, and other files stay. `running` is a process that
+    /// runs as long as the test does; each platform's tests name one
+    /// (`preferences.<os>.tests.rs`).
+    pub(super) fn interrupted_saves_are_cleaned_up(running: u32) {
         let home = home();
         let root = home.layout.root();
         let ended = root.join(format!("{MONITOR_PREFERENCES}.{}.tmp", i32::MAX));
         let own = root.join(format!("{MONITOR_PREFERENCES}.{}.tmp", std::process::id()));
         let other = root.join(format!("{MONITOR_PREFERENCES}.saved.tmp"));
-        // The test runner's parent, which runs as long as this test does;
-        // on Windows the System process, which always runs.
-        #[cfg(unix)]
-        let running = std::os::unix::process::parent_id();
-        #[cfg(not(unix))]
-        let running = 4;
         let saving = root.join(format!("{MONITOR_PREFERENCES}.{running}.tmp"));
         for path in [&ended, &own, &other, &saving] {
             fs::write(path, "x").unwrap();

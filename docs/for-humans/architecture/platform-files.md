@@ -95,9 +95,9 @@ since the gates measure only `src`.
   `<source>.<os>.tests.rs` beside its file. The neutral file includes it as
   `#[cfg(all(test, <condition>))]`, `#[path = "<source>.<os>.tests.rs"]`,
   `mod <os>_tests;`. Its helpers stay in the neutral `tests` module, marked
-  `pub(super)`. The mutation gate and the inline-test convention do not
-  read a `.tests.rs` file as test code yet, so until they do, such a test
-  stays inline and the baseline counts it.
+  `pub(super)`. The mutation gate, the CRAP check and the inline-test
+  convention read a `.tests.rs` file as test code, so none of them scores
+  or mutates it.
 - Under `crates/climon2-platform/tests/`, a file for one platform is
   `<seam>_<os>.rs`, with one file-level `#![cfg(<condition>)]` spelled as
   in the table. A contract suite that every platform runs is
