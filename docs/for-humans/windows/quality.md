@@ -104,10 +104,23 @@ two run only when the change affects Windows (see
 | Archive | When affected and packaging changed | The installer's archive tests and an `install.ps1` smoke test on that exact zip, under Windows PowerShell 5.1 and PowerShell 7 |
 | Quality | When affected | The native-only gate over Windows platform files; during development, only when its own switch is on (see [The Quality job during development](#the-quality-job-during-development)) |
 | Test | `main`, tags and releases | The full Windows tests: every workspace test that builds on Windows, the CLI's Windows suites and the harness's host-model scenarios among them, the smoke test against the zip ([#321](https://github.com/jackgeek/climon2/issues/321)) |
+| Test hooks | `main`, tags and releases | The CLI's Windows suites that check more in a test build than against the zip, run against a test build's programs ([#1827](https://github.com/jackgeek/climon2/issues/1827)) |
 
-A test that runs only in the Test job is not run on Windows for a pull
-request. A push to `main` runs it within the hour, so a difference that shows
-only on Windows is caught there; a failure on `main` gets its own ticket,
+The Test job runs the CLI's Windows suites against the release zip, whose
+programs have no **test hooks**: code, compiled only into test builds, that a
+test steers the program with. The main one is the **hook clock**, a clock the
+test moves by hand. A suite that checks a time limit exactly on a hook clock
+can show against the zip only that the effect comes. So the Test hooks job runs
+those suites again on programs built with their hooks, with
+`CLIMON2_E2E_ARCHIVE` (the variable that names a zip to test) unset. It needs no
+zip, so it runs beside the Test and Dist jobs
+([#1827](https://github.com/jackgeek/climon2/issues/1827)). The job lists its
+suites in `check.yml`, and `xtask/tests/workflows/windows.rs` fails when a suite
+that asks whether it runs against a zip is missing from that list.
+
+A test that runs only in the Test or Test hooks job is not run on Windows for a
+pull request. A push to `main` runs it within the hour, so a difference that
+shows only on Windows is caught there; a failure on `main` gets its own ticket,
 ahead of other work (owner decision on
 [#1663](https://github.com/jackgeek/climon2/issues/1663), 2026-12-21). The
 neutral job no longer has a Windows leg: the Test job runs `climon2-core`'s
@@ -381,7 +394,7 @@ or a mismatch fails the job. No mirror is kept.
 ([#330](https://github.com/jackgeek/climon2/issues/330)). A release needs all
 of these from Windows:
 
-1. Test, Archive, Smoke, Platform and Scenarios pass. The Release workflow
+1. Test, Test hooks, Archive, Smoke, Platform and Scenarios pass. The Release workflow
    calls the checks for its tag, which always run every Windows job: a tag
    and a release are no pull request, so Windows runs in full.
 2. The native-only gate passes over every registered Windows file, after the

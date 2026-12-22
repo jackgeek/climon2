@@ -223,8 +223,8 @@ fn a_change_that_affects_macos_requires_its_platform_and_scenarios_jobs() {
 }
 
 /// #1663: a pull request runs Windows's dist and Smoke jobs always, and they
-/// are required always; the full Windows tests run only on main and are never
-/// required, nor are the retired Windows scope and the neutral job's Windows
+/// are required always; the full Windows tests and the test hooks job beside
+/// them (#1827) run only on main and are never required, nor are the retired Windows scope and the neutral job's Windows
 /// leg.
 #[test]
 fn every_pull_request_requires_the_windows_dist_and_smoke_test() {
@@ -241,13 +241,14 @@ fn every_pull_request_requires_the_windows_dist_and_smoke_test() {
             assert_eq!(publish(data)["state"], "failure", "{name} {conclusion}");
         }
     }
-    let retired = [
+    let not_required = [
         "Windows test / windows-2025",
+        "Windows test hooks / windows-2025",
         "Windows scope",
         "Platform-neutral / windows-latest",
     ];
     let mut data = checked(path);
-    for job in jobs_of(&retired) {
+    for job in jobs_of(&not_required) {
         let mut job = job;
         job["conclusion"] = json!("skipped");
         data[jobs_path(2)]["jobs"].as_array_mut().unwrap().push(job);

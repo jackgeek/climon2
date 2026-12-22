@@ -599,7 +599,8 @@ fn count(haystack: &[u8], needle: &[u8]) -> usize {
 
 /// What the session's hello reply advertises now.
 fn advertised(session: &Session) -> HelloExtensions {
-    let mut probe = UnixStream::connect(&session.socket).unwrap();
+    let mut probe = UnixStream::connect(&session.socket)
+        .unwrap_or_else(|error| panic!("{error}; daemon log: {}", daemon_log(session)));
     give_up::limit_reads(&probe);
     send_hello(&mut probe);
     HelloExtensions::from_body(read_frame(&mut probe).unwrap().body())
@@ -1829,6 +1830,9 @@ fn fixture_child() {
     if mode == "lines" {
         record_lines();
     }
+    if mode == "ignore-hup" {
+        output_when_asked();
+    }
     if mode == "close-terminal" {
         close_terminal();
     }
@@ -1906,8 +1910,22 @@ fn fixture_child() {
     lives_on();
 }
 
-/// Keeps the fixture running until its session ends it, or its life does
-/// ([`fixture_child`]).
+/// Once the test asks for it with the file `output-asked`, prints at give-up
+/// code's sampling pace for as long as the terminal is open: each output
+/// starts a turn of a session loop whose ticks are held (#1872). The
+/// session's hang-up closes the terminal, and the fixture then lives on.
+fn output_when_asked() {
+    if give_up::poll_for(|| Path::new("output-asked").exists().then_some(())).is_none() {
+        return;
+    }
+    give_up::sample_for_ever(|| {
+        let mut out = io::stdout();
+        if out.write_all(b".").and_then(|()| out.flush()).is_err() {
+            lives_on();
+        }
+    });
+}
+
 /// Closes this process's every handle on the terminal, as macOS's revoke
 /// takes a descendant's when the session leader exits.
 fn release_terminal() {
@@ -1916,6 +1934,8 @@ fn release_terminal() {
     }
 }
 
+/// Keeps the fixture running until its session ends it, or its life does
+/// ([`fixture_child`]).
 fn lives_on() -> ! {
     loop {
         thread::park();
