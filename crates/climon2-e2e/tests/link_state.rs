@@ -29,8 +29,9 @@ use support::{
     Package, UNTIMED, kill_session,
     library::archive,
     pair::{
-        RelayHome, disconnect, framed_monitor, host_name, hub_monitor, hub_monitor_in, kept, leave,
-        links, links_file, lists, pair, pair_piped, rename, strip,
+        RelayHome, StillLinks, disconnect, framed_monitor, framed_monitor_in, host_name,
+        hub_monitor, hub_monitor_in, kept, leave, links, links_file, lists, pair, pair_piped,
+        rename, strip,
     },
     proxy::Proxy,
     remote::{RELAYED, logged, shows},
@@ -339,7 +340,12 @@ fn lnk_07_the_links_slot_shows_where_the_selected_session_comes_from() {
     let gone = StandInRelay::advertising(vec![advertised(3, "gone-cmd")]);
     paired(&hub, &gone);
     rename(&hub, &["held", "laptop", "gone"]);
-    let mut monitor = framed_monitor(&hub);
+    // The stand-ins' links stand still, so they send no keepalive: the
+    // hub monitor's must stand still too, or once 15 seconds have passed
+    // on it, as they do on a loaded machine, it finds each link silent
+    // and drops it, and the relay's mark turns the Link lost colour.
+    let still = StillLinks::new(&hub);
+    let mut monitor = framed_monitor_in(&hub, serde_json::json!({}), &still.monitor());
     lists(
         &mut monitor,
         &[
