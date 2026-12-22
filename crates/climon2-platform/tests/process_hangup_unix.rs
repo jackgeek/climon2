@@ -5,6 +5,10 @@
 //! binary, where nothing else forks.
 #![cfg(unix)]
 
+#[allow(dead_code, reason = "only `wait_for` is used here")]
+#[path = "../../climon2-test-term/src/give_up.rs"]
+mod give_up;
+
 use climon2_platform::process::unix as process;
 use std::{
     fs::File,
@@ -34,9 +38,26 @@ fn issue19_closing_real_controlling_pty_delivers_hangup() {
     let mut child = command.spawn().unwrap();
     drop(command); // The sleeper holds the only slave, so closing the master leaves no other end.
     let mut session = process::TerminalSession::new(child.id(), terminal).unwrap();
-    let status = process::hangup(&mut session, || drop(master)).unwrap();
+    let leader = child.id();
+    // The grace lasts until the hang-up has ended the leader, which no
+    // fallback kill can have done yet.
+    let status = process::hangup(&mut session, || drop(master), |_| ended(leader)).unwrap();
     let _ = child.wait();
     assert_eq!(status.code().unwrap(), 129);
+}
+
+/// Waits until the child `pid` has ended, leaving it to be reaped.
+fn ended(pid: u32) {
+    give_up::wait_for("the hung-up leader to end", || {
+        // SAFETY: an all-zero `siginfo_t` is valid, and the call writes one.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        // SAFETY: `info` is a live `siginfo_t` for the call.
+        let found = unsafe { libc::waitid(libc::P_PID, pid, &mut info, flags) };
+        assert_eq!(found, 0, "{}", std::io::Error::last_os_error());
+        // SAFETY: `waitid` filled `info`; a PID of 0 means nothing ended yet.
+        (unsafe { info.si_pid() } != 0).then_some(())
+    });
 }
 
 /// A PTY master and slave, both close-on-exec.

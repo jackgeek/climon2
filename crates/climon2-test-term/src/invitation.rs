@@ -118,8 +118,13 @@ fn found<T>(terminal: &mut Terminal, find: impl Fn(&str) -> Option<T>) -> io::Re
 /// invitation's PIN once the screen shows it whole. Each wait gives up only
 /// as give-up code does.
 pub fn mint(terminal: &mut Terminal) -> io::Result<String> {
+    mint_after(terminal, "")
+}
+
+/// [`mint`], with `typed` sent before the pair key in the same write.
+pub fn mint_after(terminal: &mut Terminal, typed: &str) -> io::Result<String> {
     let minting = found(terminal, Minting::after)?;
-    terminal.send("p")?;
+    terminal.send(format!("{typed}p"))?;
     found(terminal, |screen| minting.pin(screen))
 }
 

@@ -371,18 +371,47 @@ impl Unanswering {
             (fd, u16::from_be(address.sin_port))
         };
         let address = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        // Each connect while the accept queue has room completes, and is
+        // queued once the listener has taken its last step; once the queue
+        // holds more than the listener's backlog, a SYN is dropped.
         let mut queued = Vec::new();
-        while let Ok(stream) =
-            std::net::TcpStream::connect_timeout(&address, Duration::from_millis(300))
+        while let (length, backlog) = queue(fd)
+            && length <= backlog
         {
-            queued.push(stream);
-            assert!(queued.len() < 16, "the queue never filled");
+            queued.push(std::net::TcpStream::connect(address).unwrap());
+            let connections = queued.len();
+            give_up::wait_for("a connection queued", || {
+                (queue(fd).0 as usize >= connections).then_some(())
+            });
+            assert!(connections < 16, "the queue never filled");
         }
         Self {
             fd,
             address,
             _queued: queued,
         }
+    }
+}
+
+/// How many connections the listening socket `fd` has queued, and its
+/// backlog, as Linux's `TCP_INFO` tells them for a listener.
+#[cfg(target_os = "linux")]
+fn queue(fd: i32) -> (u32, u32) {
+    // SAFETY: a zeroed `tcp_info` of the length given, filled in by the
+    // kernel for a socket this test owns.
+    unsafe {
+        let mut info: libc::tcp_info = std::mem::zeroed();
+        let mut length = std::mem::size_of::<libc::tcp_info>() as libc::socklen_t;
+        let pointer = (&raw mut info).cast::<libc::c_void>();
+        let got = libc::getsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            libc::TCP_INFO,
+            pointer,
+            &raw mut length,
+        );
+        assert_eq!(got, 0);
+        (info.tcpi_unacked, info.tcpi_sacked)
     }
 }
 
@@ -395,7 +424,9 @@ impl Drop for Unanswering {
 }
 
 /// LOSS-07 (K9): a dial whose TCP connect has not completed in 10 seconds
-/// is a failed dial, after which the backoff's first delay is waited.
+/// is a failed dial, after which the backoff's first delay is waited. The
+/// 10 seconds pass on the links' clock, which the test moves: the dial is
+/// still under way a millisecond short of them, and given up at them.
 #[cfg(target_os = "linux")]
 #[test]
 fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
@@ -408,20 +439,23 @@ fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
     let clock = Manual::new();
     let mut monitor = started_on(&root, STEADY, Arc::new(clock.clone()));
     let key = relay.identity.public();
-    let started = std::time::Instant::now();
-    let next = climon2_monitor::Clock::now(&clock) + SECOND;
+    clock.waits("connect wait");
+    clock.advance(Duration::from_millis(9_999));
+    clock.waits("connect wait");
+    monitor.step(&climon2_monitor::System, &Fake);
+    assert_eq!(monitor.link_state(&key), Some(LinkState::Dialling));
+    clock.advance(Duration::from_millis(1));
     let failed = LinkState::Redialling {
         why: "link lost",
-        next,
+        next: climon2_monitor::Clock::now(&clock) + SECOND,
     };
-    while monitor.link_state(&key) != Some(failed) {
-        assert_eq!(monitor.link_state(&key), Some(LinkState::Dialling));
-        assert!(started.elapsed() < Duration::from_secs(13), "never gave up");
-        monitor.step(&climon2_monitor::System, &Fake);
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let waited = started.elapsed();
-    assert!(waited >= Duration::from_millis(9_900), "{waited:?}");
+    until_link_state(&mut monitor, &key, failed);
+    // The links' clock gave it up, not the system's connect timeout.
+    let logged = monitor_log(&root);
+    assert!(
+        logged.contains("error=\"not connected within 10 seconds\""),
+        "{logged}"
+    );
     leave(&mut monitor);
 }
 

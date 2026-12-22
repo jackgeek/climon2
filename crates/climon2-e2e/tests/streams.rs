@@ -20,13 +20,12 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
 };
 use support::{
     Package,
     pair::{
-        HUB_COLS, HUB_ROWS, RelayHome, hub_monitor, hub_monitor_with, hub_size, leave, lists, pair,
-        rename, rows,
+        HUB_COLS, HUB_ROWS, RelayHome, StillLinks, hub_monitor, hub_monitor_in, hub_monitor_with,
+        hub_size, leave, lists, pair, rename, rows,
     },
     proxy::{Direction, Proxy},
     remote::*,
@@ -241,10 +240,17 @@ fn client_library(package: &Package) -> PathBuf {
 /// monitor shows the placeholder, and a local client that loses control to
 /// the hub monitor sees the ordinary viewed-elsewhere screen, naming no
 /// remote controller. With the on-path proxy silently carrying nothing,
-/// the link not yet declared lost, a local client still takes it at once.
+/// the link not yet declared lost, a local client still takes it at once:
+/// both ends' links' clocks stand still in a test build, and the clients'
+/// too, so the link is never found silent and no client's deadline runs
+/// out, and the take comes without waiting for either.
 #[test]
 fn str_06_a_local_client_always_takes_a_remote_session_back() {
-    let (hub, relay) = linked(&["yak"]);
+    let hub = Package::new();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
+    pair(&hub, &mut relay);
+    rename(&hub, &["yak"]);
     let alpha = watched(&relay.package, "Alpha");
     let silent = Arc::new(AtomicBool::new(false));
     let cut = Arc::clone(&silent);
@@ -261,7 +267,7 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
         std::mem::take(waiting)
     });
     readdress(&hub, &proxy.address().to_string());
-    let mut monitor = hub_monitor(&hub);
+    let mut monitor = hub_monitor_in(&hub, json!({}), &links.monitor());
     lists(
         &mut monitor,
         &[&["Running", "yak", "Alpha"], &["yak", RELAYED]],
@@ -294,9 +300,12 @@ fn str_06_a_local_client_always_takes_a_remote_session_back() {
 
     silent.store(true, Ordering::Relaxed);
     attach.send(TAKE_CONTROL).unwrap();
-    let taken = Instant::now();
+    // Against a release archive, with no hooks, only the take is waited
+    // for: the release-timing suite holds it to under 10 s between these
+    // marks (#1820).
+    climon2_test_term::release_timing::mark("str-06 take sent");
     shows(&mut attach, "SIZE 24 80");
-    assert!(taken.elapsed() < Duration::from_secs(10), "taken at once");
+    climon2_test_term::release_timing::mark("str-06 taken");
     past_restoration(&relay.package, &mut attach, "Alpha", "LIVE-attach");
     attach.send("from the relay's machine").unwrap();
     received_by(&relay.package, "Alpha", b"from the relay's machine");

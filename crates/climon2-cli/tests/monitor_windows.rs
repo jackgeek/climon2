@@ -192,7 +192,13 @@ fn keys_flow(terminal: &mut Terminal, home: &Home, name: &str) {
         terminal.send(PROBE).unwrap();
         None
     });
-    assert!(reached.is_some(), "no key reached {name}\n{}", home.logs());
+    let codes = || fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        reached.is_some(),
+        "no key reached {name}: it read {:?}\nLOGS:\n{}",
+        codes(),
+        home.logs()
+    );
     // A probe typed last may still be on its way: the mark comes after it.
     terminal.send(MARK).unwrap();
     let marked = climon2_test_term::give_up::poll_for(|| {
@@ -201,7 +207,8 @@ fn keys_flow(terminal: &mut Terminal, home: &Home, name: &str) {
     });
     assert!(
         marked.is_some(),
-        "the mark never reached {name}\n{}",
+        "the mark never reached {name}: it read {:?}\nLOGS:\n{}",
+        codes(),
         home.logs()
     );
 }
@@ -209,7 +216,13 @@ fn keys_flow(terminal: &mut Terminal, home: &Home, name: &str) {
 /// Waits until `name`'s program has read exactly `codes` after the probes.
 fn got_exactly(home: &Home, name: &str, codes: &str) {
     climon2_test_term::give_up::poll_for(|| (got(home, name) == codes).then_some(()));
-    assert_eq!(got(home, name), codes, "{name}\n{}", home.logs());
+    let read = fs::read_to_string(work(home).join(format!("{name}.got"))).unwrap_or_default();
+    assert_eq!(
+        got(home, name),
+        codes,
+        "{name} read {read:?}\nLOGS:\n{}",
+        home.logs()
+    );
 }
 
 /// The outer `pwsh` under `model`, which marks where the monitor's output

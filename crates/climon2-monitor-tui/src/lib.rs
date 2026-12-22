@@ -191,7 +191,10 @@ fn owned(started: Started) -> io::Result<u32> {
         Err(error) => (Err(error), Verdict::Clean, Output::default()),
     };
     host.await_answers();
-    let watchdog = failstop::Watchdog::arm(final_host, dispatch);
+    // The allowance runs on the interface's clock, which a packaged
+    // scenario moves in a test build (#1797).
+    let clock = interface::interface_clock();
+    let watchdog = failstop::Watchdog::arm(final_host, clock, dispatch);
     let released = host.release(output);
     let cleared = cleared(reported);
     let status = served.and_then(|ending| released.and(cleared).map(|()| ending.status()));

@@ -21,6 +21,15 @@ jobs:
     uses: ./.github/workflows/measure.yml
     with:
       candidate_built: true
+  # The real-time bounds only a release archive shows (#1820), on the
+  # release's own archives on the owner's machines. Like Measure, it never
+  # gates publishing: a failed bound fails this job, and its fix gets its own
+  # ticket.
+  release-timing:
+    needs: verify
+    uses: ./.github/workflows/release-timing.yml
+    with:
+      candidate_built: true
   # A final tag takes the Windows manual checklist records of the latest
   # release candidate of its version (#330, docs/for-humans/windows/quality.md
   # "Manual checklist timing"): this names that candidate and its Windows

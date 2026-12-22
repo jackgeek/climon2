@@ -5,10 +5,6 @@ mod args;
 mod clipboard;
 mod connection;
 pub mod control;
-#[cfg(unix)]
-mod pty;
-#[cfg(windows)]
-#[path = "pty/windows.rs"]
 mod pty;
 mod session;
 mod startup;
@@ -26,10 +22,9 @@ pub use withheld::withhold;
 /// Run the private daemon invocation documented in this crate's README.
 pub fn run(arguments: impl IntoIterator<Item = OsString>) -> u8 {
     let arguments: Vec<_> = arguments.into_iter().collect();
-    match arguments.split_first() {
-        Some((helper, rest)) if helper == "--exec-command" => pty::exec_command(rest),
-        Some((helper, rest)) if helper == "--break-console" => pty::break_command(rest),
-        _ => run_session(arguments),
+    match climon2_platform::pty::helper(&arguments) {
+        Some(status) => status,
+        None => run_session(arguments),
     }
 }
 

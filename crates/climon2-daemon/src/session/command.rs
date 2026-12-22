@@ -16,9 +16,14 @@ pub(super) enum Read {
 }
 
 pub(super) fn classify(result: io::Result<usize>) -> Read {
+    classified(result, pty::output_ended)
+}
+
+/// `result` classified, `ended` telling which error is the end of output.
+fn classified(result: io::Result<usize>, ended: impl Fn(&io::Error) -> bool) -> Read {
     match result {
         Ok(count) => bytes(count),
-        Err(error) => failure(&error),
+        Err(error) => failure(&error, ended),
     }
 }
 
@@ -29,8 +34,8 @@ fn bytes(count: usize) -> Read {
     Read::Bytes(count)
 }
 
-fn failure(error: &io::Error) -> Read {
-    if pty::output_ended(error) {
+fn failure(error: &io::Error, ended: impl Fn(&io::Error) -> bool) -> Read {
+    if ended(error) {
         return Read::End;
     }
     if error.kind() == io::ErrorKind::WouldBlock {
@@ -149,23 +154,25 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use climon2_platform::clock::epoch;
     use std::time::Duration;
 
+    /// The platform says which error ends the output (`EIO` on Unix, a
+    /// broken pipe on Windows; `climon2_platform::pty::output_ended`).
     #[test]
     fn reads_are_classified_by_their_result() {
         assert_eq!(classify(Ok(3)), Read::Bytes(3));
         assert_eq!(classify(Ok(0)), Read::End);
-        assert_eq!(
-            classify(Err(io::Error::from_raw_os_error(libc::EIO))),
-            Read::End
-        );
+        let gone = || io::Error::other("the terminal is gone");
+        assert_eq!(classified(Err(gone()), |_| true), Read::End);
+        assert_eq!(classified(Err(gone()), |_| false), Read::Failed);
         assert_eq!(classify(Err(io::ErrorKind::WouldBlock.into())), Read::Idle);
         assert_eq!(classify(Err(io::Error::other("bad"))), Read::Failed);
     }
 
     #[test]
     fn a_drain_ends_at_end_of_output() {
-        let now = Instant::now();
+        let now = epoch();
         let mut drain = Drain::new(now);
         assert!(!drain.finished(now));
         drain.observe(&Read::End, now);
@@ -174,7 +181,7 @@ mod tests {
 
     #[test]
     fn a_drain_ends_after_an_idle_period_that_output_restarts() {
-        let now = Instant::now();
+        let now = epoch();
         let mut drain = Drain::new(now);
         drain.observe(&Read::Idle, now);
         drain.observe(&Read::Idle, now + PTY_DRAIN_IDLE / 2);
@@ -188,7 +195,7 @@ mod tests {
 
     #[test]
     fn a_drain_is_capped_even_while_output_continues() {
-        let now = Instant::now();
+        let now = epoch();
         let drain = Drain::new(now);
         assert!(!drain.finished(now + PTY_DRAIN_CAP - Duration::from_nanos(1)));
         assert!(drain.finished(now + PTY_DRAIN_CAP));
@@ -196,7 +203,7 @@ mod tests {
 
     #[test]
     fn the_command_reads_until_drained_and_reports_its_result_once_drained() {
-        let now = Instant::now();
+        let now = epoch();
         let mut command = Command::Running;
         assert!(command.reads(now));
         assert_eq!(command.drained(now), None);
@@ -215,7 +222,7 @@ mod tests {
 
     #[test]
     fn a_hang_up_waits_for_a_drain_and_only_for_one() {
-        let now = Instant::now();
+        let now = epoch();
         let result = CommandResult::Exit { code: 7 };
         let mut command = Command::draining(result.clone(), now);
         assert!(command.hang_up_when_drained());
@@ -231,7 +238,7 @@ mod tests {
 
     #[test]
     fn a_hang_up_neither_reads_nor_drains_and_ends_at_its_deadline() {
-        let now = Instant::now();
+        let now = epoch();
         let command = Command::HangingUp { until: now };
         assert!(!command.reads(now));
         assert_eq!(command.drained(now), None);

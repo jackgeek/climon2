@@ -491,6 +491,79 @@ A pass whose CRAP check fails stops before it mutates, as every gate does.
 CRAP scores every function in every gate, so a pull request that breaks it
 has already failed its own gates.
 
+## Release timing
+
+Tests read no real clock: a test that needs time to pass moves a clock it
+owns, a **hook clock**, which only a test build of climon2 reads. A release
+archive has no test hooks, so no test clock can drive it. Against an
+archive, the suites therefore check only that a thing happens, such as "the
+monitor exits", and never how long it took. Some of what the spec promises
+is a time in seconds, such as "the monitor exits 2 to 5 seconds after its
+exit starts". Checking that on an archive means reading the real clock, and
+on a loaded machine a real-clock check fails for no fault of the code.
+
+The **release-timing suite** holds those checks
+([#1820](https://github.com/jackgeek/climon2/issues/1820)).
+`cargo xtask release-timing --archive <archive>` runs each scenario of this
+system against the archive and checks its bounds on the suite's own clock.
+Each bound is one entry of `xtask/src/release_timing/bounds.rs`, which says
+what the spec promises, which test shows it, and the least and most time
+allowed. The test marks the two moments a bound runs between with
+`climon2_test_term::release_timing::mark`, which reads no clock and does
+nothing outside the suite. A failed scenario, a missing mark and a bound
+outside its limits each fail the suite. `xtask/tests/test_timing.rs` states
+that the suite's own files are outside the timing rules.
+
+The workflow `.github/workflows/release-timing.yml` runs the suite:
+
+- on every push to `main`, against archives it builds on hosted runners;
+- on every release, from `release.yml`, against the release's own archives.
+  It does not hold up publishing;
+- never on pull requests, for the reason in
+  [Why the jobs run on push](#why-the-jobs-run-on-push).
+
+Each system runs on its own machine while `CLIMON2_OWN_RUNNERS` lists it,
+and only while no gate loads that machine. Every gate job in `quality.yml`
+has a concurrency group of its own that queues and never cancels:
+`own-hardware-linux-gate`, `own-hardware-windows-gate` and
+`own-hardware-macos-gate`. A runner runs one job at a time, so a job on a
+gate's runner never runs beside that gate. The Linux and Windows gates share
+the PC but [start at once](#what-runs-where), so they cannot share one group.
+Instead each release-timing job takes one gate's runner and the other's
+group:
+
+| Job | Runner | Concurrency group |
+| --- | --- | --- |
+| Linux | Omarchy PC, Linux | `own-hardware-windows-gate` |
+| Windows, after the Linux job | Windows VM | `own-hardware-linux-gate` |
+| macOS | MacBook | `own-hardware-macos-gate` |
+
+The rolling full mutation pass has no such group, so a slice can still run
+beside a release-timing job of another system.
+
+A failed bound fails the job on `main`. Its fix gets its own ticket, which
+goes ahead of the queue as CI tickets do.
+
+To add a bound, mark its two moments in the scenario where the test read the
+clock, then add an entry to `bounds.rs` that names the scenario, the marks
+and the limits the test held. A mark made more than once is counted by
+number, as for the gaps between successive dials; as the last one before
+the bound's end, as for the last unit an end can have heard before it
+noticed silence; or pairwise with its end's marks, as for each call the
+library host makes. A program the scenario runs can mark too: the library
+host marks the library's calls, from `climon2_test_net::release_timing`.
+
+Two kinds of entry go further:
+
+- A scenario that cannot reach its moment without a test hook runs against
+  the workspace's own test build instead of the archive, when the bound
+  holds in real time there too. LIB-06's cleanup wait is one: the library
+  waits for its workers on the system's clock in every build.
+- A test that once slept to hold that something did not happen meanwhile
+  calls `release_timing::hold` instead. The suite answers that mark only
+  after the time `HOLDS` in `bounds.rs` gives it, so the scenario waits
+  that long only when the suite runs it.
+
 ## Why the jobs run on push
 
 The repository is public. A pull request from a fork runs the workflow file

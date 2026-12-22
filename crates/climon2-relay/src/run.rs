@@ -318,22 +318,30 @@ fn act(
     match event {
         Event::End(ending) => Ok(Some(ending)),
         Event::Resize(size) => screen.redraw(size, shown).map(|()| None),
-        Event::Input(input) => Ok(pressed(keys::action(input), relay)),
+        Event::Input(input) => Ok(typed(input, relay)),
         Event::Idle => Ok(None),
     }
+}
+
+/// Acts on every key in `input`, one read from the terminal, in turn, each
+/// against what the ones before it left, until one ends the relay (#1825).
+fn typed(input: &[u8], relay: &mut Relay) -> Option<Ending> {
+    keys::actions(input)
+        .into_iter()
+        .find_map(|key| pressed(key, relay))
 }
 
 /// What a key does on the dashboard, as [`dashboard::press`] decides it
 /// from the box open and what the screen shows: the links ignore a cut or
 /// an accept in a state that does not offer it. Stop ends the relay.
-fn pressed(key: Option<Key>, relay: &mut Relay) -> Option<Ending> {
+fn pressed(key: Key, relay: &mut Relay) -> Option<Ending> {
     let view = relay.view();
     let context = Context {
         pairing: view.invitation.is_some(),
         linked: matches!(view.links.state, authority::State::Linked(..)),
         remembered: &view.remembered,
     };
-    let (over, act) = dashboard::press(&relay.over, key?, &context);
+    let (over, act) = dashboard::press(&relay.over, key, &context);
     relay.over = over;
     relay.act(act)
 }
@@ -506,17 +514,35 @@ mod tests {
     fn rly_05_the_pair_key_mints_escape_cancels_and_stop_stops() {
         let links = Asked::default();
         let mut relay = relay(&links);
-        assert_eq!(pressed(None, &mut relay), None);
+        assert_eq!(typed(b"x", &mut relay), None);
         assert_eq!(relay.view().invitation, None);
-        assert_eq!(pressed(Some(Key::Pair), &mut relay), None);
+        assert_eq!(pressed(Key::Pair, &mut relay), None);
         assert!(relay.view().invitation.is_some());
         assert_eq!(links.asked(), ["minted"]);
-        assert_eq!(pressed(Some(Key::Cut), &mut relay), None, "the box is open");
-        assert_eq!(pressed(Some(Key::Escape), &mut relay), None);
+        assert_eq!(pressed(Key::Cut, &mut relay), None, "the box is open");
+        assert_eq!(pressed(Key::Escape, &mut relay), None);
         assert_eq!(relay.view().invitation, None);
         assert_eq!(links.asked(), ["minted", "invitation cancelled"]);
-        assert_eq!(pressed(Some(Key::Stop), &mut relay), Some(Ending::Stopped));
+        assert_eq!(pressed(Key::Stop, &mut relay), Some(Ending::Stopped));
         assert_eq!(links.asked(), ["minted", "invitation cancelled"]);
+    }
+
+    /// #1825: every key in one read acts in turn, each against what the
+    /// ones before it left, and none after the one that ends the relay.
+    #[test]
+    fn every_key_in_a_read_acts_until_one_ends_the_relay() {
+        let links = Asked::default();
+        let mut relay = relay(&links);
+        assert_eq!(typed(b"\x1bsp", &mut relay), None);
+        assert!(relay.view().invitation.is_some(), "the pair box opens");
+        assert_eq!(typed(b"\x1b\rca", &mut relay), None);
+        assert_eq!(relay.view().invitation, None);
+        assert_eq!(
+            links.asked(),
+            ["minted", "invitation cancelled", "cut", "accept"]
+        );
+        assert_eq!(typed(b"sp", &mut relay), Some(Ending::Stopped));
+        assert_eq!(relay.view().invitation, None, "nothing acts after stop");
     }
 
     /// RT10: how an invitation ended unused is told as an event line, once,
@@ -527,9 +553,9 @@ mod tests {
         let mut relay = relay(&links);
         relay.tell_ending();
         assert!(links.asked().is_empty());
-        pressed(Some(Key::Pair), &mut relay);
+        pressed(Key::Pair, &mut relay);
         relay.tell_ending();
-        pressed(Some(Key::Escape), &mut relay);
+        pressed(Key::Escape, &mut relay);
         relay.tell_ending();
         relay.tell_ending();
         assert_eq!(links.asked(), ["minted", "invitation cancelled"]);
@@ -542,10 +568,10 @@ mod tests {
         let links = Asked::default();
         let mut relay = relay(&links);
         for key in [Key::Cut, Key::Accept, Key::Forget, Key::Enter, Key::Left] {
-            assert_eq!(pressed(Some(key), &mut relay), None, "{key:?}");
+            assert_eq!(pressed(key, &mut relay), None, "{key:?}");
         }
         assert_eq!(links.asked(), ["cut", "accept"]);
-        assert_eq!(pressed(Some(Key::Enter), &mut relay), None);
+        assert_eq!(pressed(Key::Enter, &mut relay), None);
         let desk = PublicKey::from_bytes([5; 32]).fingerprint();
         assert_eq!(links.asked(), ["cut", "accept", &format!("forget {desk}")]);
         assert_eq!(relay.over, Over::Nothing);
@@ -560,14 +586,14 @@ mod tests {
             ..Asked::default()
         };
         let mut relay = relay(&links);
-        assert_eq!(pressed(Some(Key::Stop), &mut relay), None);
+        assert_eq!(pressed(Key::Stop, &mut relay), None);
         assert_eq!(relay.over, Over::Stop { stop: false });
-        assert_eq!(pressed(Some(Key::Enter), &mut relay), None);
+        assert_eq!(pressed(Key::Enter, &mut relay), None);
         assert_eq!(relay.over, Over::Nothing);
         for key in [Key::Stop, Key::Right] {
-            assert_eq!(pressed(Some(key), &mut relay), None);
+            assert_eq!(pressed(key, &mut relay), None);
         }
-        assert_eq!(pressed(Some(Key::Enter), &mut relay), Some(Ending::Stopped));
+        assert_eq!(pressed(Key::Enter, &mut relay), Some(Ending::Stopped));
     }
 
     /// An installation whose `current` names `version`.
@@ -592,7 +618,7 @@ mod tests {
         };
         assert_eq!(relay.due(), None);
         std::fs::write(home.current(), "1.1.0\n").unwrap();
-        assert_eq!(pressed(Some(Key::Pair), &mut relay), None);
+        assert_eq!(pressed(Key::Pair, &mut relay), None);
         let waiting = wait_for("the relay to notice the new version", || {
             assert_eq!(relay.due(), None, "a live invitation holds the restart");
             relay.view().upgrade

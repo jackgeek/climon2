@@ -177,6 +177,8 @@ impl Interface {
             dispatch,
             link_clock: link_clock(),
             look_clock: std::sync::Arc::new(System),
+            schedule_clock: schedule_clock(),
+            shutdown_clock: std::sync::Arc::new(library::Shutdown),
             toasts: timings,
         })?;
         let mut interface = Self {
@@ -198,7 +200,7 @@ impl Interface {
             queries: queries::Queries::default(),
             query_clock,
             asked,
-            clock: std::sync::Arc::new(System),
+            clock: interface_clock(),
             said: None,
             watch: links::Watch::default(),
             // Nothing to resize yet. Spelled without a literal, as `true`
@@ -431,9 +433,11 @@ impl Interface {
     /// decision on #420, option A). Every frame counts toward the cadence,
     /// so output alone never paints faster than it.
     fn frame(&mut self, read: bool) -> io::Result<()> {
-        if read || self.frames.due(self.clock.now()) {
+        let now = self.clock.now();
+        if read || self.frames.due(now) {
             return self.show();
         }
+        self.clock.kept("frame", now);
         Ok(())
     }
 
@@ -656,6 +660,24 @@ impl Interface {
 fn query_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
     #[cfg(feature = "test-hooks")]
     return library::hooks::query_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    std::sync::Arc::new(System)
+}
+
+/// The clock the interface paints, animates and acts by: the system's, or
+/// in a test build the one a packaged scenario moves on (#1797).
+pub(crate) fn interface_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::interface_clock();
+    #[cfg(not(feature = "test-hooks"))]
+    std::sync::Arc::new(System)
+}
+
+/// The clock the client supervisor schedules by: the system's, or in a
+/// test build the one `CLIMON2_MONITOR_SUPERVISOR_CLOCK` names (#1797).
+fn schedule_clock() -> std::sync::Arc<dyn library::Clock + Send + Sync> {
+    #[cfg(feature = "test-hooks")]
+    return library::hooks::supervisor_clock();
     #[cfg(not(feature = "test-hooks"))]
     std::sync::Arc::new(System)
 }

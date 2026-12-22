@@ -15,6 +15,7 @@ use climon2_monitor::{
     Toasting, Verdict,
 };
 use common::*;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// One round of a consumer: a step, then a painted frame.
@@ -430,7 +431,9 @@ fn str_04_a_refused_stream_is_a_failed_start_retried_as_its_cause_says() {
 /// LIM-09 through the library (LM7): a stream the relay refuses as out of
 /// resources leaves the row `Awaiting resources`, saying why, and is
 /// opened again at the monitor's admission rate (`retry.admission_ms`),
-/// not after a passive retry's backoff, which is an hour here.
+/// not after a passive retry's backoff, which is an hour here. The
+/// supervisor schedules on a clock the test moves: each refused stream
+/// waits out its whole interval, and is opened again once it has passed.
 #[test]
 fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     let (_directory, root) = home();
@@ -440,22 +443,39 @@ fn lim_09_a_relay_out_of_resources_is_awaited_at_the_admission_rate() {
     let served = relay.serve(own.public());
     let config =
         "monitor.limits.retry = { initial_ms = 3600000, cap_ms = 3600000, admission_ms = 200 }";
-    let mut monitor = started_with(&root, config);
-    let since = Instant::now();
+    let schedule = Manual::new();
+    let clocks = Clocks {
+        link: Arc::new(Clock),
+        look: Arc::new(Clock),
+        schedule: Arc::new(schedule.clone()),
+        shutdown: Arc::new(climon2_monitor::Shutdown),
+    };
+    let mut monitor = started_clocked(&root, config, clocks, "info");
     served.say(session(1, "vim"));
     until_rows(&mut monitor, &["Awaiting resources|buildbox|vim"]);
-    until(&mut monitor, |monitor| {
+    let available = |monitor: &Monitor| {
         let rows = monitor.rows();
         assert!(
             !rows.iter().any(|row| row.status == "Unavailable"),
             "{rows:?}"
         );
-        opened(&served.heard()).len() >= 4
-    });
-    // Counted from before the first of the four streams, so however slow
-    // the machine is, three admission waits have passed.
-    let took = since.elapsed();
-    assert!(took >= Duration::from_millis(600), "{took:?}");
+    };
+    for streams in 1..4 {
+        // The refused stream waits from where the clock stands...
+        schedule.waits("admission interval");
+        // ...and still waits a millisecond short of its interval.
+        schedule.advance(Duration::from_millis(199));
+        schedule.waits("admission interval");
+        round(&mut monitor);
+        available(&monitor);
+        assert_eq!(opened(&served.heard()).len(), streams);
+        schedule.advance(Duration::from_millis(1));
+        until(&mut monitor, |monitor| {
+            available(monitor);
+            opened(&served.heard()).len() > streams
+        });
+    }
+    assert_eq!(opened(&served.heard()).len(), 4);
     assert_eq!(leave(&mut monitor), Verdict::Clean);
 }
 
@@ -652,16 +672,30 @@ fn a_stream_its_relay_never_ends_is_given_up_at_the_shutdown_deadline() {
 retry.initial_ms = 200
 deadlines.shutdown_ms = 1500
 ";
-    let mut monitor = started_with(&root, config);
+    let deadlines = Manual::new();
+    let clocks = Clocks {
+        link: Arc::new(Clock),
+        look: Arc::new(Clock),
+        schedule: Arc::new(Clock),
+        shutdown: Arc::new(deadlines.clone()),
+    };
+    let mut monitor = started_clocked(&root, config, clocks, "info");
     served.say(session(1, "vim"));
     until(&mut monitor, running);
     let remote = SessionAt::remote(relay.identity.public(), id(1));
-    let started = Instant::now();
-    let verdict = leave(&mut monitor);
-    let took = started.elapsed();
+    monitor.shut_down();
+    // The stream is still held when its deadline comes...
+    deadlines.advance(Duration::from_millis(1500));
+    deadlines.waits("shutdown deadline");
+    // ...its Close stream long written, as it is on a deadline that takes
+    // real time: the link writes what is queued a tick later, and once the
+    // stream is given up the links stop, with whatever is still queued.
+    served.heard_until(|heard| heard.iter().any(|record| record.record == HubStream::Close));
+    // ...and given up once it has passed.
+    deadlines.advance(Duration::from_millis(1));
+    let verdict = left_on(&mut monitor, &deadlines);
     let why = format!("monitor shutdown unconfirmed: session {remote}: Leave unconfirmed");
     assert_eq!(verdict, Verdict::Failed(why));
-    assert!(took >= Duration::from_millis(1500), "{took:?}");
     let heard = served.heard();
     assert!(heard.iter().any(|record| record.record == HubStream::Close));
 }

@@ -448,17 +448,26 @@ fn an_open_synchronized_update_is_not_released_before_its_deadline() {
 /// the burst's last chunk waits until the probe is answered, so the daemon
 /// must answer it before the burst ends, with no real time involved
 /// (#1576).
+///
+/// The test reads the burst only once the probe is answered, so most of it
+/// is still queued when the command exits. Both of the daemon's clocks
+/// stand still: on its timers clock the drain's and the final flush's one
+/// second, and on its turn clock a reader's five seconds without progress,
+/// never pass, so a loaded machine that keeps the test from reading for a
+/// while costs no byte (#1833).
 #[test]
 fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
-    let mut session = Session::configured("flood", |command, home| {
+    let (session, _clock) = crate::timed_with("flood", |command, home| {
         command.env("CLIMON2_DAEMON_TICK_HOLD", home.join("tick-hold"));
+        super::stand_status_clock(command, home);
     });
-    let home = session.directory.path().to_path_buf();
-    let mut attached = ready_attachment(&session, &[]);
+    let mut flood = Flood(session);
+    let home = flood.0.directory.path().to_path_buf();
+    let mut attached = ready_attachment(&flood.0, &[]);
     let start = attached.display.len();
     attached.typed(b"go\n");
     fs::write(home.join("tick-hold"), b"").unwrap();
-    let mut probe = UnixStream::connect(&session.socket).unwrap();
+    let mut probe = UnixStream::connect(&flood.0.socket).unwrap();
     give_up::limit_reads(&probe);
     crate::send_hello(&mut probe);
     fs::write(home.join("flood-released"), b"").unwrap();
@@ -479,5 +488,27 @@ fn saturation_backpressures_the_pty_without_blocking_probes_or_losing_bytes() {
         &output[..output.len().min(160)],
         &output[output.len().saturating_sub(160)..]
     );
-    session.finish();
+    flood.0.finish();
+}
+
+/// A flood session whose failed test kills its daemon and command at once
+/// and reaps the daemon (#1833). The SIGTERM [`Session`]'s drop sends would
+/// hang the command up, and then the daemon would wait out the hang-up's
+/// grace on a timers clock standing still: it would outlive the test and
+/// hold its runner's pipe. Its held ticks no longer outlast the hang-up
+/// (#1837), but nothing moves that clock once the test has failed.
+struct Flood(Session);
+
+impl Drop for Flood {
+    fn drop(&mut self) {
+        if !std::thread::panicking() || self.0.pid == 0 {
+            return;
+        }
+        let fixture = fs::read_to_string(self.0.directory.path().join("fixture-pid"));
+        if let Some(pid) = fixture.ok().and_then(|pid| pid.parse::<i32>().ok()) {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        unsafe { libc::kill(self.0.pid as i32, libc::SIGKILL) };
+        exited(std::mem::take(&mut self.0.pid));
+    }
 }

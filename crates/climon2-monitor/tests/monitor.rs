@@ -76,6 +76,8 @@ fn started_with(root: &Path, config: &str) -> io::Result<Monitor> {
         dispatch: log.dispatch(Some("info")).unwrap(),
         link_clock: std::sync::Arc::new(climon2_monitor::System),
         look_clock: std::sync::Arc::new(climon2_monitor::System),
+        schedule_clock: std::sync::Arc::new(climon2_monitor::System),
+        shutdown_clock: std::sync::Arc::new(climon2_monitor::Shutdown),
         toasts: climon2_monitor::toast::Timings::default(),
     })
 }

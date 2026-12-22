@@ -329,7 +329,9 @@ fn generic_terminal_refuses_input_the_application_has_not_enabled() {
     ];
     for (modes, inject) in cases {
         let mut command = isolation.command(bin_path("climon2-fixture"));
-        command.args(["print", &format!("{modes}ready"), "sleep", "60000"]);
+        let never = isolation.home().join("never");
+        command.args(["print", &format!("{modes}ready"), "await-file"]);
+        command.arg(never);
         let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
         terminal.wait_for_text("ready").unwrap();
         let refused = inject(&mut terminal).unwrap_err();
@@ -437,9 +439,9 @@ fn timed_waits_dump_screen_signals_and_bytes_and_drop_cleans_ignored_sighup() {
         "HUP",
         "print",
         "\x07still-alive",
-        "sleep",
-        "60000",
+        "await-file",
     ]);
+    command.arg(isolation.home().join("never"));
     let mut terminal = Terminal::spawn(command, 24, 80).unwrap();
     terminal.wait_for_text("still-alive").unwrap();
     for result in [

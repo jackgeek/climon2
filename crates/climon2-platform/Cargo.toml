@@ -19,6 +19,11 @@ socket2 = "0.6.5"
 time = { workspace = true, features = ["formatting", "macros"] }
 tracing = "0.1.44"
 
+# The Unix terminal pair the `pty` seam hosts the session's command on;
+# Windows uses the bundled ConPTY.
+[target.'cfg(unix)'.dependencies]
+portable-pty = { version = "0.9.0", default-features = false }
+
 [lints]
 workspace = true
 

@@ -721,3 +721,34 @@ fn a_stalled_restoration_holds_command_final_only_until_its_reader_is_lost() {
     drop(stalled);
     session.finish();
 }
+
+/// #1837: a daemon whose ticks the `CLIMON2_DAEMON_TICK_HOLD` hook holds
+/// from its start still ends at its hang-up grace after SIGTERM. The hold
+/// lasts only while the terminal is open: once the hang-up closed it, no
+/// output can end a wait, so the loop turns at its usual pace and reaches
+/// its grace. The daemon's timers clock runs here, moved on by its hook
+/// file, as a held tick then lasts a real hour. Once the termination
+/// commits, with the command still running, the test moves the clock a
+/// whole grace on, and the daemon ends: the command, which ignores SIGHUP,
+/// killed and the session cleaned up.
+#[test]
+fn sigterm_ends_a_daemon_holding_its_ticks_at_its_grace() {
+    let mut timers = None;
+    let mut session = Session::configured("ignore-hup", |command, home| {
+        let clock = home.join("timers");
+        fs::write(&clock, "0").unwrap();
+        fs::write(home.join("tick-hold"), b"").unwrap();
+        command
+            .env("CLIMON2_DAEMON_TIMERS_CLOCK", &clock)
+            .env("CLIMON2_DAEMON_TICK_HOLD", home.join("tick-hold"));
+        timers = Some(clock);
+    });
+    fixture_pid(&session);
+    assert_eq!(unsafe { libc::kill(session.pid as i32, libc::SIGTERM) }, 0);
+    terminating(&session);
+    let timers = timers.unwrap();
+    let moved = timers.with_extension("new");
+    fs::write(&moved, HANGUP_GRACE.as_millis().to_string()).unwrap();
+    fs::rename(&moved, &timers).unwrap();
+    session.finish();
+}

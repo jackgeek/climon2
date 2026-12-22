@@ -42,9 +42,7 @@ matter most:
   `crates/climon2-platform/src/pty.windows.rs`, which hosts the
   session's command in the bundled ConPTY and its session job;
   `crates/climon2-platform/src/peer.windows.rs`, the daemon's
-  connections; and
-  `crates/climon2-daemon/src/pty/windows.rs`, the daemon's side of its
-  pseudoconsole ([#317](https://github.com/jackgeek/climon2/issues/317));
+  connections ([#317](https://github.com/jackgeek/climon2/issues/317));
   `crates/climon2-platform/src/handoff.windows.rs`, the CLI's spawn-and-wait
   hand-off to the client ([#321](https://github.com/jackgeek/climon2/issues/321),
   which also gave the Windows wait, now the platform file

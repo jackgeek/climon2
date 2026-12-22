@@ -11,13 +11,14 @@ use syn::{spanned::Spanned, visit::Visit};
 /// function, or the type whose `impl` blocks wrap the clock. Each is the
 /// real side of a clock a test replaces with one it moves, or the hook
 /// clock a test build moves.
-pub const CLOCKS: [(&str, &str); 21] = [
+pub const CLOCKS: [(&str, &str); 22] = [
     // `climon2_platform::clock::monotonic`, `wall` and `epoch`, the clock
     // seam (ADR 0003) the link code's callers read, and the fixed instant
     // tests count their own clocks from.
     ("crates/climon2-platform/src/clock.rs", "monotonic"),
     ("crates/climon2-platform/src/clock.rs", "wall"),
     ("crates/climon2-platform/src/clock.rs", "epoch"),
+    ("crates/climon2-platform/src/clock.rs", "rest"), // the pace of a loop's looks (#1800)
     // The daemon's `Clock`: `RealClock`, made by `daemon_clock`, which a
     // test build swaps for the `HookedClock` a test sets.
     ("crates/climon2-daemon/src/status/clock.rs", "RealClock"),

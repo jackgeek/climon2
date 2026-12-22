@@ -10,7 +10,6 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
-    time::Duration,
 };
 
 /// Set in the processes this test starts: what each one is.
@@ -60,7 +59,7 @@ fn hold(path: &Path) -> ! {
         child.id()
     );
     loop {
-        thread::sleep(Duration::from_secs(60));
+        thread::park();
     }
 }
 
@@ -72,7 +71,7 @@ fn child(path: &Path) -> ! {
     };
     println!("child busy: {}", found.replace(' ', "_"));
     loop {
-        thread::sleep(Duration::from_secs(60));
+        thread::park();
     }
 }
 

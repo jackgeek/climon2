@@ -340,7 +340,9 @@ unsafe extern "system" fn console_event(event: u32) -> BOOL {
     if let Some(signal) = signal(event) {
         TERMINATION.store(signal, Ordering::SeqCst);
         if signal == HANGUP {
-            thread::sleep(Duration::MAX);
+            loop {
+                thread::park();
+            }
         }
     }
     1

@@ -322,6 +322,10 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
         .unwrap()
         .socket_path(&id)
         .unwrap();
+    // The command runs until the test creates this file, then exits 7.
+    let release = isolation.home().join("release");
+    let release = release.to_str().unwrap();
+    let arguments = ["print", "list-live", "await-file", release, "exit", "7"];
     let mut command = std::process::Command::new(bin_path("climon2-daemon"));
     command
         .env_clear()
@@ -363,7 +367,7 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
             .arg(fd.to_string())
             .arg("--")
             .arg(bin_path("climon2-fixture"))
-            .args(["print", "list-live", "sleep", "2500", "exit", "7"]);
+            .args(arguments);
     })
     .unwrap();
     let pid = pending.id();
@@ -417,10 +421,7 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json[0]["session_id"], id.as_str());
     assert_eq!(json[0]["depth"], 1);
-    assert_eq!(
-        json[0]["args"],
-        serde_json::json!(["print", "list-live", "sleep", "2500", "exit", "7"])
-    );
+    assert_eq!(json[0]["args"], serde_json::json!(arguments));
     assert_eq!(
         json[0]["state"],
         serde_json::json!({"lifecycle":"attached","attachments":1,"controlled":true})
@@ -428,6 +429,7 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
     let annotations = ["name", "color", "note"].map(|key| json[0][key].as_str().unwrap());
     assert_eq!(annotations, ["api", "cyan", "Ask Sam."]);
     // The controller confirms its restoration and receives the exit.
+    std::fs::write(release, b"").unwrap();
     let mut request_id = 1;
     loop {
         let frame = wire::read_frame(&mut controller, limit).unwrap().unwrap();

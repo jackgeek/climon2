@@ -352,6 +352,8 @@ mod tests {
             dispatch: tracing::Dispatch::none(),
             link_clock: Arc::new(System),
             look_clock: Arc::new(System),
+            schedule_clock: Arc::new(System),
+            shutdown_clock: Arc::new(crate::Shutdown),
             toasts: Timings::default(),
         })
         .unwrap()

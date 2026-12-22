@@ -44,7 +44,16 @@ fn home_03_a_pairing_command_states_its_own_monitor_instance() {
         ("zebu", Greeting::starting(LARGEST_RECORD)),
     ] {
         let (mut relay, pin) = invited(name);
-        links::pair(&home, &relay.address.to_string(), None, pin, greeting).unwrap();
+        let address = relay.address.to_string();
+        links::pair(
+            &home,
+            &address,
+            None,
+            pin,
+            greeting,
+            &climon2_monitor::System,
+        )
+        .unwrap();
         seen.push(relay.seen().instance.expect("a first link"));
     }
     assert_eq!(seen[0], seen[1], "one process, one instance");

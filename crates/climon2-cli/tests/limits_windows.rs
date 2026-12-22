@@ -13,11 +13,10 @@ use climon2_link_peers::{
     EndReason, RelayStream, Session,
     reader::{self, Reading, STARVING},
 };
-use climon2_test_term::HostModel;
+use climon2_test_term::{HostModel, release_timing};
 use serde_json::{Value, json};
 use std::{env, time::Duration};
 use support::{
-    TIMEOUT,
     hub::{Hub, hub_size, lists, rows},
     pair::{RELAYED, RelayHome, host_name, links_file, logged, outside},
     remote::*,
@@ -116,7 +115,7 @@ fn lim_07_remote_sessions_count_against_the_hub_monitors_own_limits() {
         watched(&relay, "Beta");
         let reading = paired(&mut relay, json!({}));
         let (own, relay_key) = keys(&reading);
-        let advertised = reader::snapshot(relay.listen(), own, relay_key, TIMEOUT);
+        let advertised = reader::snapshot(relay.listen(), own, relay_key);
         assert_eq!(advertised.len(), 3);
         let listed: u64 = advertised.iter().map(listing).sum();
         let memory = json!({
@@ -303,14 +302,7 @@ fn lim_11_a_slow_reading_hub_monitor_hears_a_stream_fell_behind_promptly() {
             grants: true,
             rate: Some(65_536),
         };
-        let heard = reader::read(
-            relay.listen(),
-            own,
-            relay_key,
-            id(&flood),
-            slow,
-            TIMEOUT * 2,
-        );
+        let heard = reader::read(relay.listen(), own, relay_key, id(&flood), slow);
         // What the stand-in read in each second after the stream opened:
         // a slow end tells a relay that never felt the link's
         // backpressure from a session that wrote too little to cause it.
@@ -376,14 +368,7 @@ fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
         let flood = flooding(&relay);
         let hub = paired(&mut relay, json!({}));
         let (own, relay_key) = keys(&hub);
-        let heard = reader::read(
-            relay.listen(),
-            own,
-            relay_key,
-            id(&flood),
-            STARVING,
-            TIMEOUT,
-        );
+        let heard = reader::read(relay.listen(), own, relay_key, id(&flood), STARVING);
         assert!(
             heard.after >= Duration::from_millis(1500),
             "{:?}",
@@ -423,7 +408,8 @@ fn lim_11_a_stream_without_credit_is_left_and_its_session_runs_on() {
 /// (`CLIMON2_RELAY_SESSIONS_MOST`), the relay advertises 8 and says on its
 /// screen that 2 are not served, and the hub monitor lists the 8. A release
 /// archive has no test hook: there all 10 are listed, and the screen says
-/// nothing of sessions not served.
+/// nothing of sessions not served, which the release-timing suite holds
+/// for 2 seconds after the listing (#1820).
 #[test]
 fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
     outside(|| {
@@ -442,6 +428,7 @@ fn adv_06_a_relay_with_more_sessions_than_it_may_advertise_says_so() {
             panic!("{}", monitor.screen());
         }
         if archive() {
+            release_timing::hold("adv-06 listed");
             let screen = relay.screen();
             assert!(!screen.contains("not served"), "{screen}");
         } else {
@@ -466,7 +453,7 @@ fn adv_02_each_advertised_session_carries_what_it_ran_and_nothing_private() {
         };
         let hub = paired(&mut relay, json!({}));
         let (own, relay_key) = keys(&hub);
-        let advertised = reader::snapshot(relay.listen(), own, relay_key, TIMEOUT);
+        let advertised = reader::snapshot(relay.listen(), own, relay_key);
         let [session] = &advertised[..] else {
             panic!("{} sessions", advertised.len());
         };

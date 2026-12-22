@@ -530,12 +530,8 @@ fn hold(stream: &mut UnixStream, received: &Mutex<Vec<Value>>) -> bool {
 /// Waits, bounded, until bytes the library sent wait unread: whether they
 /// do.
 fn unread(stream: &UnixStream) -> bool {
-    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-    use std::os::fd::AsFd;
-    let mut ready = [PollFd::new(stream.as_fd(), PollFlags::POLLIN)];
-    // The ten seconds [`probe::deadline`] gives any wait of the host's.
-    let timeout = PollTimeout::from(10_000_u16);
-    poll(&mut ready, timeout).is_ok_and(|count| count == 1)
+    use std::os::fd::AsRawFd;
+    climon2_fixtures::readable(stream.as_raw_fd())
 }
 
 /// Waits, bounded, for `path` to exist: whether it does.

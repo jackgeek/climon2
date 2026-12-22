@@ -14,7 +14,7 @@
 //! that escaping refuses, one holding CR, LF or NUL, is refused here too,
 //! before anything starts.
 use super::Refusal;
-use crate::pty::{command_line, wide};
+use crate::windows::{command_line, wide};
 use std::{
     ffi::{OsStr, OsString},
     os::windows::ffi::{OsStrExt, OsStringExt},

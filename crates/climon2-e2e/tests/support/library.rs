@@ -5,7 +5,7 @@
 use super::{LIBRARY, Package, hooked, run_installer_with};
 use climon2_core::layout::ExecutableHome;
 use climon2_fixtures::second_release;
-use climon2_test_term::{bin_path, copy_executable, output, process_command};
+use climon2_test_term::{bin_path, copy_executable, output, process_command, release_timing};
 use serde_json::Value;
 use std::{
     fs,
@@ -42,7 +42,9 @@ pub fn library(home: &ExecutableHome, version: &str) -> PathBuf {
 }
 
 /// The host loading `version`'s library from `home`, with a cleared
-/// environment; instrumented builds keep their profile.
+/// environment; instrumented builds keep their profile, and a scenario the
+/// release-timing suite runs keeps its address, so the host marks the
+/// library's calls (#1820).
 pub fn host(home: &ExecutableHome, version: &str, directory: &Path) -> Command {
     host_at(&bin_path("climon2-library-host"), home, version, directory)
 }
@@ -60,8 +62,10 @@ pub fn host_at(
         .arg(version)
         .current_dir(directory)
         .env_clear();
-    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
-        command.env("LLVM_PROFILE_FILE", profile);
+    for kept in ["LLVM_PROFILE_FILE", release_timing::VARIABLE] {
+        if let Some(value) = std::env::var_os(kept) {
+            command.env(kept, value);
+        }
     }
     command
 }

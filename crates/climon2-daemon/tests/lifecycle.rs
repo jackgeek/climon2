@@ -84,10 +84,12 @@ struct Session {
 }
 
 impl Session {
-    /// Waits until the fixture has checked that it started at the session's 91x37.
-    /// Its start is not bounded: a client that changes the terminal's size before
-    /// this fails that check, and the fixture exits 101.
+    /// Lets a held fixture check its size, then waits until the fixture has
+    /// checked that it started at the session's 91x37. Its start is not
+    /// bounded: a client that changes the terminal's size before this fails
+    /// that check, and the fixture exits 101.
     fn size_checked(&self) {
+        fs::write(self.directory.path().join("size-check"), b"").unwrap();
         wait_file(&self.directory.path().join("size-checked"));
     }
 
@@ -1308,6 +1310,10 @@ fn job_fixture(job: &str) -> ! {
     lives_on();
 }
 
+/// A fixture with this variable checks its size only once the test lets it
+/// ([`Session::size_checked`]), as late as a loaded host may start it (#1842).
+const HELD: &str = "DAEMON_FIXTURE_HELD";
+
 static WINCHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// `COLSxROWS`, followed by any pixel size: clients send none, so none may be reported.
@@ -1585,6 +1591,9 @@ fn fixture_child() {
         lives_on();
     }
     write_pid("fixture-pid");
+    if std::env::var_os(HELD).is_some() {
+        wait_file(Path::new("size-check"));
+    }
     let size = terminal_size();
     if mode == "zero-size" {
         // Publish atomically: the test polls for the name, then reads the contents.

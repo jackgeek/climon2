@@ -229,6 +229,8 @@ link code uses none of them: its callers do, and pass time and randomness in.
   through the `getrandom` crate, with no fallback.
 - `clock::monotonic()` is the time since the process first asked, for
   deadlines; `clock::wall()` is the time since the Unix epoch, for dates.
+  `clock::rest(period)` is the pause of a loop before it looks again, a pace
+  and never a deadline.
 - `home_lock::take(&Path)` takes a lock one process at a time holds (`flock`),
   creating its owner-only file when missing and never opening it through a
   link. It returns `Taken::Held`, or `Taken::Busy` with the note the holder
@@ -381,9 +383,10 @@ link code uses none of them: its callers do, and pass time and randomness in.
   none remain; it works after the leader was reaped. Processes that started
   their own session (setsid/daemonize) left the terminal and are never
   candidates. Callers reap only their own children.
-- `process::unix::hangup(&mut session, close_master)` observes job groups, closes
-  every PTY-master handle through the caller's closure, waits the real five
-  seconds, reaps an exited leader, kills the session, then returns exact status.
+- `process::unix::hangup(&mut session, close_master, grace)` observes job groups,
+  closes every PTY-master handle through the caller's closure, asks `grace` to
+  let the five seconds pass, reaps an exited leader, kills the session, then
+  returns exact status.
 - `process::unix::validate_cwd(&Path)` must run immediately before portable-pty spawn,
   which otherwise silently falls back to HOME. As with ordinary `chdir`, a
   concurrent directory removal can still race validation.
@@ -1205,7 +1208,11 @@ and an interrupt, and a screen output writes all it is given.
 `a_prompt_reads_a_lost_terminal_as_gone`,
 `a_prompt_keeps_ignored_signals_and_puts_back_each_disposition`,
 `a_prompt_answers_with_a_recorded_signal_over_enter`,
-`a_hang_up_anywhere_in_a_prompt_answers_gone` (#139). `tests/terminal_windows.rs`
+`a_hang_up_anywhere_in_a_prompt_answers_gone` (#139). A panic on any thread
+hands a raw terminal back, so a test that panics on purpose holds the raw
+tests' lock, and the program runs no tests but its own
+(`a_panic_on_another_thread_hands_back_the_prompts_terminal`,
+`this_program_runs_only_this_files_tests`, #1818). `tests/terminal_windows.rs`
 adds `a_prompt_discards_type_ahead_takes_keys_singly_and_ends_restored_on_ctrl_break`,
 `a_hang_up_opening_a_prompt_answers_gone`
 (#139).
