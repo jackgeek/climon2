@@ -155,6 +155,7 @@ flowchart TB
         install["climon2-install"]
         tui["climon2-monitor-tui"]
         monitor["climon2-monitor"]
+        vt["climon2-vt"]
         embed["climon2-embed"]
         relay["climon2-relay"]
         link["climon2-link"]
@@ -191,6 +192,8 @@ flowchart TB
     e2e -.->|"dev"| install
     e2e -.->|"dev"| link
     e2e -.->|"dev"| test_term
+    e2e -.->|"dev: the library's restoration on demand"| monitor
+    e2e -.->|"dev"| vt
     fixtures --> core
     fixtures --> platform
     fixtures -.->|"dev"| test_term

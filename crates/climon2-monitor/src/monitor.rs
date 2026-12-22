@@ -165,6 +165,17 @@ pub enum Event {
     /// What a save of this session's annotations came to, or that another
     /// monitor changed them (#861).
     Annotations(SessionAt, Annotated),
+    /// Canonical presentation bytes this session's model took after a
+    /// restoration its consumer asked for ([`Monitor::restoration`]), in
+    /// order (#1317): a fresh terminal fed the restoration and then these
+    /// holds what the model holds, with nothing lost or repeated at the
+    /// join.
+    Presentation(SessionAt, Vec<u8>),
+    /// This session's model changed other than by taking bytes: a new
+    /// restoration from its daemon replaced it whole, or it refused output
+    /// part-way. The presentation since its last restoration stops, and a
+    /// consumer that keeps a copy asks for a new one (#1317).
+    Superseded(SessionAt),
 }
 
 /// What a link action came to, as the links dialog tells its user.
@@ -203,6 +214,7 @@ mod heard;
 mod input;
 mod leaving;
 mod linking;
+mod presenting;
 mod snapshotting;
 
 /// The monitor: the rows it tracks, each session's terminal, the selection
@@ -700,6 +712,7 @@ impl Monitor {
         if let Some(why) = terminal.take_rejection() {
             self.supervisor.drop_client(id.clone(), why);
         }
+        self.presented(id);
         self.request(id, ready);
         self.resize(consumer);
     }

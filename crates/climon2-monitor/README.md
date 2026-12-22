@@ -397,7 +397,7 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   background when another is selected. Enter on other rows is #110's
   (below), and on disconnected and final rows
   [#116's](#disconnection-read-only-history-and-passive-recovery-116).
-- **Terminals** (`terminal.rs`, pure): each session has one `climon2-vt`
+- **Terminals** (`terminal.rs` and `terminal/`, pure): each session has one `climon2-vt`
   model, kept by session ID for the whole run and bounded by
   `memory.client_bytes` and `history.max_rows`: the model holds what the
   library's share leaves of that budget, never a second allowance (#119,
@@ -431,6 +431,26 @@ Windows; the CLI's `tests/monitor_windows.rs` drives the packaged monitor.
   frame shows the restoration again. The control label ignores visibility
   (owner decision, 2026-11-14): `Controlling` once the restoration is applied
   and Ready accepted, even while the canvas is covered.
+- **A restoration on demand** (`terminal/presenting.rs`,
+  `monitor/presenting.rs`, #1317, ADR 0012): `Monitor::restoration(id,
+  budget)` serializes a restoration of the terminal content a session's
+  canvas shows (the live model, the view frozen at the command's end, or
+  the history kept once it is not connected), at the model's columns and
+  rows and within the budget (`Unrestored::TooLarge` when the screen alone
+  does not fit; `older_omitted` when history was left out). From then on
+  each Display the current model takes comes as `Event::Presentation`, in
+  order with every other event, so a fresh terminal fed the restoration
+  and then these bytes holds what the model holds, but for the
+  [state no restoration carries](../climon2-vt/README.md#monitor-models),
+  such as a scroll region the program set before it. A Display can end
+  inside an escape sequence or a character: the restoration then ends with
+  its beginning and the next bytes finish it. Bytes a staged restoration
+  takes never come. When the model changes other than by
+  taking bytes (a restoration from the daemon is applied, or output is
+  refused part-way) `Event::Superseded` comes once and the bytes stop until
+  a consumer asks again. Shortening history for memory relief does not
+  supersede: a copy may keep older history than the model. Nothing is kept
+  once delivered, and with no restoration asked for no event comes.
 - **Canvas.** The selected session's active screen is painted directly below
   the top row at the model's geometry, clipped to the host, with blank
   margins: each cell's character and combining marks, a wide character over

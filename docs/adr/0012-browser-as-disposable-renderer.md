@@ -2,7 +2,7 @@
 
 A [web view](../../GLOSSARY.md#web-monitor) draws session content with xterm.js, a terminal emulator that runs in the browser page. We decided that the [web monitor](../../GLOSSARY.md#web-monitor) forwards the [canonical presentation](../../GLOSSARY.md#restoration-and-presentation) as bytes for xterm.js to interpret, and keeps no terminal model of its own. The only model on the monitor's side is the one the [monitor library](../../GLOSSARY.md#sessions) already keeps for each session ([ADR 0011](0011-monitor-library-and-client-embedding.md)). xterm.js is a renderer whose state is never read back and can be thrown away at any moment. This keeps one authority for terminal state, keeps `climon2-web` free of `climon2-vt`, and lets every recovery case use one mechanism. It is decided in [#240](https://github.com/jackgeek/climon2/issues/240).
 
-This is a plan. Nothing here is built yet.
+This is a plan. Only the restoration on demand in the monitor library is built ([#1316](https://github.com/jackgeek/climon2/issues/1316), [#1317](https://github.com/jackgeek/climon2/issues/1317)).
 
 ## What follows from it
 

@@ -23,7 +23,7 @@ impl Monitor {
     }
 
     /// What `id`'s canvas paints of its terminal, if anything.
-    fn canvas_view(&self, id: &SessionAt) -> Option<vt::View<'_>> {
+    pub(super) fn canvas_view(&self, id: &SessionAt) -> Option<vt::View<'_>> {
         let shown = shown(&self.registry, id)?;
         let terminal = self.terminals.get(id);
         let retained = || retained(shown.kind, shown.finished, terminal);

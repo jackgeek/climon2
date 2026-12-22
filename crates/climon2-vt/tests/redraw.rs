@@ -223,6 +223,60 @@ fn the_largest_model_with_long_history_rebuilds_whole() {
     assert_round_trip(&mut fed(500, 200, &text), "end", "500x200");
 }
 
+/// Bytes whose every sequence and character a cut can fall inside: a
+/// session daemon and its client library cut the terminal bytes they carry
+/// at a record's limit, wherever that is.
+const CUT: &str = "one\r\n\x1b[31;1mtwo\x1b[0m e\u{301}\u{4e00}\r\nthree\r\n\x1b[2;3H\
+    \x1b\x07[32\r;44mpen\x1b]2;title\x1b\\in\x1b7\x1b[?1049h\x1b[1;4Halt\u{1f600}\x1b[?25l\
+    \x1b[?1049l\x1b8\x1b[?25hend\r\n\x1b=four\r\nfive";
+
+/// #1317: a restoration made after any byte, inside an escape sequence, a
+/// title or a character too, loses and repeats nothing at the join: the
+/// copy that takes the bytes after it paints what the model paints. The
+/// unfinished sequence paints nothing until its end comes.
+#[test]
+fn a_restoration_joins_the_bytes_after_it_wherever_they_were_cut() {
+    for at in 0..=CUT.len() {
+        let (before, after) = CUT.as_bytes().split_at(at);
+        let mut original = model(12, 3, HISTORY);
+        feed(&mut original, before).unwrap();
+        let mut copy = {
+            let redraw = whole(&mut original);
+            redrawn(&original, &redraw)
+        };
+        assert_eq!(painted(&copy.view()), painted(&original.view()), "at {at}");
+        feed(&mut original, after).unwrap();
+        feed(&mut copy, after).unwrap();
+        assert_eq!(
+            painted(&copy.view()),
+            painted(&original.view()),
+            "cut at {at}: {:?}",
+            String::from_utf8_lossy(before)
+        );
+    }
+}
+
+/// #1317: what an unfinished sequence holds counts in the budget with the
+/// screen, since the bytes after the restoration need it.
+#[test]
+fn an_unfinished_sequence_counts_with_the_screen() {
+    let screen = five_lines_with(&[]);
+    let mut cut = five_lines();
+    feed(&mut cut, b"\x1b[3").unwrap();
+    let needed = screen.len() + 3;
+    assert_eq!(
+        cut.restoration(needed),
+        kept([screen, b"\x1b[3".to_vec()].concat(), true)
+    );
+    assert_eq!(
+        cut.restoration(needed - 1),
+        Err(ScreenTooLarge {
+            needed,
+            budget: needed - 1,
+        })
+    );
+}
+
 const PROLOGUE: &str = "\x1b[?2026l\x1b[r\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h\x1b[0m";
 const MODES: &str = "\x1b[?1l\x1b>\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1005l\x1b[?1004l\x1b[?1007l\x1b[?25h\x1b[0 q";
 const DIRECT_MODES: &str = "\x1b[?6l\x1b[4l\x1b[20l\x1b[?7h";

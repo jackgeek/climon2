@@ -77,7 +77,7 @@ pub use shutdown::{Shutdown, Verdict, now as shutdown_now};
 pub use snapshot::{Line, Refused, Snapshot};
 pub use startup::{Startup, baseline, descriptors_needed, own_session};
 pub use state::SessionState;
-pub use terminal::{Authority, Control};
+pub use terminal::{Authority, Control, Restoration, Unrestored};
 
 /// The integration tests' give-up code, for the unit tests' waits: the one
 /// place they touch real time (`xtask/tests/test_timing.rs`).
