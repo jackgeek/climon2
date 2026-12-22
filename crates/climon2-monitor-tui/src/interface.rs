@@ -749,6 +749,19 @@ mod tests {
         super::Interface::start(size, started).unwrap()
     }
 
+    /// NOT-04 (pure supplement, #1504): an interface that started has
+    /// already told the host the attention state and titled it, so exactly
+    /// a host whose interface started has them to clear.
+    #[test]
+    fn not_04_a_started_interface_has_told_the_host_its_attention_and_title() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = directory.path().canonicalize().unwrap();
+        let runtime = Runtime::prepared(&home);
+        let stopping = Stopping(started(&home), runtime);
+        let told = [super::attention::WORKING, &super::title::set(0)].concat();
+        assert_eq!(stopping.0.output.pending(), told);
+    }
+
     /// The runtime directory prepared for a home, removed when dropped
     /// unless kept.
     pub(super) struct Runtime {

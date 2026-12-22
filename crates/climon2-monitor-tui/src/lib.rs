@@ -187,7 +187,7 @@ fn owned(started: Started) -> io::Result<u32> {
     let colours = queries::colours_wanted(started.startup.config.tui(), no_color.as_deref());
     let (mut host, size) = Host::enter(&queries::queries(colours))?;
     let interface = Interface::start(size, started);
-    let reported = interface.is_ok();
+    let farewell = farewell(&interface);
     let (served, verdict, output) = match interface {
         Ok(interface) => interface.serve(&mut host),
         Err(error) => (Err(error), Verdict::Clean, Output::default()),
@@ -198,20 +198,21 @@ fn owned(started: Started) -> io::Result<u32> {
     let clock = interface::interface_clock();
     let watchdog = failstop::Watchdog::arm(final_host, clock, dispatch);
     let released = host.release(output);
-    let cleared = host::write_host(&farewell(reported));
+    let cleared = host::write_host(&farewell);
     let status = served.and_then(|ending| released.and(cleared).map(|()| ending.status()));
     let status = judged(status, verdict, &log);
     watchdog.disarm();
     status
 }
 
-/// What the released host hears last: once it heard an attention report,
-/// the root clear and the title without a count, which a host without a
-/// title stack keeps; then its own title back.
-fn farewell(reported: bool) -> Vec<u8> {
-    let own = match reported {
-        true => [attention::CLEAR, &title::set(0)].concat(),
-        false => Vec::new(),
+/// What the released host hears last. An interface that `started` painted a
+/// first frame, so it told the host the attention state and its count: the
+/// root clear and the title without a count, which a host without a title
+/// stack keeps. Then, either way, the host's own title back.
+fn farewell<T, E>(started: &Result<T, E>) -> Vec<u8> {
+    let own = match started {
+        Ok(_) => [attention::CLEAR, &title::set(0)].concat(),
+        Err(_) => Vec::new(),
     };
     [&own, title::POP].concat()
 }
@@ -486,13 +487,14 @@ mod tests {
 
     /// NOT-04 (pure supplement, #1504): the released host hears the root
     /// clear, then the title without a count, then its own title back; one
-    /// that heard no report only gets its title back.
+    /// whose interface never started, so that heard no report, only gets its
+    /// title back.
     #[test]
     fn not_04_the_released_host_hears_the_clear_and_gets_its_title_back() {
         assert_eq!(
-            farewell(true),
+            farewell(&Ok::<_, ()>(())),
             b"\x1b]7501;state=clear\x1b\\\x1b]2;\xf0\x9f\x94\x97 climon2\x07\x1b[23;0t"
         );
-        assert_eq!(farewell(false), b"\x1b[23;0t");
+        assert_eq!(farewell(&Err::<(), _>(())), b"\x1b[23;0t");
     }
 }

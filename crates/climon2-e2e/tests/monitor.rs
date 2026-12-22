@@ -1163,6 +1163,9 @@ fn debug_hook_render_failure_restores_the_host_before_its_diagnostic() {
         "climon2: error: injected draw failure (logs: ",
     );
     assert_released(&package, &mut terminal, 125);
+    // Nothing was painted, so nothing was reported or titled (#1504).
+    let signals = monitor_signals(&terminal);
+    assert_eq!(signals, [title_pushed(), title_popped()]);
     package.assert_clean();
 }
 
@@ -3741,16 +3744,17 @@ fn the_initial_selection_is_acquired_and_painted_live() {
 
 /// TRM-02 (Monitor): the session daemon alone answers a session's queries;
 /// the monitor asks the host nothing but its own start-up queries, once
-/// (#854), never forwards a session's bytes (its queries and a title it
-/// sets) to the host, and shows the title only as an inert label, so the
-/// host title stays the outer shell's.
+/// (#854), never forwards a session's bytes (its queries, a title it sets,
+/// and its own push and pop of a title stack) to the host, and shows the
+/// title only as an inert label, so the host's title is only the monitor's
+/// own until exit brings back the outer shell's (#1504).
 #[test]
 fn only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host() {
     let package = Package::new();
     without_first_run_toast(&package);
     // Echo is off before the query: `read -s` turns it off only once it starts, so a quick
     // reply would otherwise be echoed onto the row first (as continuity.rs does).
-    let script = r#"stty -echo; printf '\033]2;Queries\007\033[6n'; IFS= read -r -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
+    let script = r#"stty -echo; printf '\033]2;Queries\007\033[22;0t\033[23;0t\033[6n'; IFS= read -r -t 10 -d R reply; printf 'GOT %s\r\n\033[c' "${reply#*[}""#;
     kept(&package, &working(script), "finish");
     let mut terminal = outer(&package, "c2 monitor");
     // Initial selection acquires Queries, the only session (#266).
@@ -3771,6 +3775,12 @@ fn only_the_daemon_answers_session_queries_and_no_session_byte_reaches_the_host(
             "{forwarded:?} reached the host"
         );
     }
+    // The monitor's own push, once, and no pop before it exits.
+    let stack: Vec<_> = monitor_signals(&terminal)
+        .into_iter()
+        .filter(|signal| matches!(signal, HostSignal::TitlePush(_) | HostSignal::TitlePop(_)))
+        .collect();
+    assert_eq!(stack, [title_pushed()]);
     // The monitor's own primary device attributes query, once.
     let asked = received
         .windows(3)

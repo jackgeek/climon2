@@ -95,7 +95,7 @@ below and a specification disagree, the specification holds.
 | Host queries and the kitty keyboard flag | term-12, key-15 | [Terminal queries](terminal-queries.md) and [keyboard](keyboard.md) |
 | Settings and the preference file | cfg | [`config.toml`'s `tui` section and `monitor-preferences.toml`](../for-humans/guide/configuration.md) (#849) |
 | The banners over retained history | view-13, notice-02 to notice-04 | [Lifecycle](../for-humans/behaviour/monitor/lifecycle.md#history-and-passive-recovery) and [chrome](../for-humans/behaviour/monitor/chrome.md#read-only-history): a read-only history tab in the session frame's top edge (#1455, agreed) |
-| The host's title, never changed | term-05 | [Chrome](../for-humans/behaviour/monitor/chrome.md#the-hosts-title): the monitor's own title, counting the sessions that need attention (#1504) |
+| The host's title, which the old interface never changed | term-05 | [Chrome](../for-humans/behaviour/monitor/chrome.md#the-hosts-title): the monitor's own title, counting the sessions that need attention (#1504) |
 
 The scenarios are in the [acceptance matrix](../for-humans/behaviour/monitor/acceptance.md).
 
@@ -582,7 +582,7 @@ A change of presence still calls `router.retarget()`.
 
 ### Rules a new design must not break
 
-**Terminal output (ADR 0007, "Live output policy and query authority", and `terminal-integration.md`).** The monitor writes to the host only its own painted frames, its host modes (term-03, term-13, term-14), the three OSC 7501 reports, its own title (#1504), one BEL per toast, and the release bytes. It never writes session bytes, a session's title, query replies, synchronized-update sequences, a session's BEL, or any in-band query; it never changes the host title (#1455 agreed that it will set its own, never a session's: [chrome](../for-humans/behaviour/monitor/chrome.md#the-hosts-title)). Painting uses the read-only views `Model::view()` lends for one frame: do not keep them across steps, and do not build or own `climon2_vt` models in shipped TUI code. Models are never reflowed: every change to a controlled session's size is followed by a staged restoration.
+**Terminal output (ADR 0007, "Live output policy and query authority", and `terminal-integration.md`).** The monitor writes to the host only its own painted frames, its host modes (term-03, term-13, term-14), the three OSC 7501 reports, its own title (#1504), one BEL per toast, and the release bytes. It never writes session bytes, a session's title, query replies, synchronized-update sequences, a session's BEL, or any in-band query. The title it sets is [its own](../for-humans/behaviour/monitor/chrome.md#the-hosts-title), never a session's. Painting uses the read-only views `Model::view()` lends for one frame: do not keep them across steps, and do not build or own `climon2_vt` models in shipped TUI code. Models are never reflowed: every change to a controlled session's size is followed by a staged restoration.
 
 **The memory ledgers in `monitor.limits`** (`operational-limits.md`, ADR 0007 "Monitor models: bounded by allocation"):
 

@@ -90,8 +90,8 @@ Each write is queued whole between frames, never inside one.
   proves nothing about what the user sees.
 - A monitor that fails after it saved the host's title but before its first
   attention report writes only the pop.
-- A crash, abort or uncatchable signal has no cleanup promise, so the pop may
-  not be written. Broken output makes the pop best-effort, as for the
+- A panic, crash, abort or uncatchable signal has no cleanup promise, so the
+  pop may not be written. Broken output makes the pop best-effort, as for the
   [root clear](report-clear.md).
 - No acknowledgement is expected, no session is acknowledged, and no daemon
   [FSM](../TERMS.md#fsm) changes.
