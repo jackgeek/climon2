@@ -22,10 +22,7 @@ use support::{
     hostile::{Answer, Heard, HostileRelay, Plan},
     kill_session,
     library::archive,
-    pair::{
-        RelayHome, framed_monitor_in, framed_monitor_with, kept, leave, lists, logged, pair,
-        pair_piped, rename,
-    },
+    pair::{StillLinks, framed_monitor_in, kept, leave, lists, logged, pair, pair_piped, rename},
     played::*,
     type_until,
 };
@@ -38,12 +35,14 @@ fn paired(hub: &Package, relay: &HostileRelay) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// The packaged hub monitor, redialling a lost link soon.
-fn framed_monitor(hub: &Package) -> Terminal {
-    framed_monitor_with(
-        hub,
-        serde_json::json!({"limits": {"retry": {"initial_ms": 200}}}),
-    )
+/// The packaged hub monitor, redialling a lost link soon, its links on
+/// `still`'s clock. A hostile relay's link clock stands still in a test
+/// build, so it sends no keepalive: the hub monitor's links stand still
+/// too, or once 15 seconds have passed on it, as they do on a loaded
+/// machine, it finds the relay's link silent and drops it.
+fn framed_monitor(hub: &Package, still: &StillLinks) -> Terminal {
+    let soon = serde_json::json!({"limits": {"retry": {"initial_ms": 200}}});
+    framed_monitor_in(hub, soon, &still.monitor())
 }
 
 /// Every general log `package` wrote, whole.
@@ -126,7 +125,8 @@ fn hos_01_a_hostile_relays_text_reaches_the_hub_monitor_as_inert_text() {
     );
     assert_eq!(controls(&reported), Vec::<char>::new(), "{reported:?}");
 
-    let mut monitor = framed_monitor(&hub);
+    let still = StillLinks::new(&hub);
+    let mut monitor = framed_monitor(&hub, &still);
     toasted(&hub, [first, second]);
     lists(
         &mut monitor,
@@ -248,13 +248,14 @@ fn broken(relay: &HostileRelay) -> Vec<Vec<u8>> {
 fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
     let hub = Package::new();
     let local = local_session(&hub);
-    let mut yak = RelayHome::start();
+    let still = StillLinks::new(&hub);
+    let mut yak = still.relay();
     pair(&hub, &mut yak);
     let relay = HostileRelay::start("evil", vec![Plan::Broken(vec![(0, vec![0x7f])])]);
     paired(&hub, &relay);
     rename(&hub, &["yak", "evil"]);
 
-    let mut monitor = framed_monitor(&hub);
+    let mut monitor = framed_monitor(&hub, &still);
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
     lists(
@@ -293,7 +294,8 @@ fn hos_02_a_relay_that_breaks_the_protocol_loses_only_its_own_link() {
 fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     let hub = Package::new();
     let local = local_session(&hub);
-    let mut yak = RelayHome::start();
+    let still = StillLinks::new(&hub);
+    let mut yak = still.relay();
     pair(&hub, &mut yak);
     let ids = [local.as_str(), yak.session()].map(|id| {
         let id: climon2_core::SessionId = id.parse().unwrap();
@@ -320,7 +322,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
     paired(&hub, &relay);
     rename(&hub, &["yak", "evil"]);
 
-    let mut monitor = framed_monitor(&hub);
+    let mut monitor = framed_monitor(&hub, &still);
     let all: [&[&str]; 4] = [
         &["Idle", "local", LOCAL_COMMAND],
         &["Idle", "yak", RELAYED],
@@ -332,6 +334,7 @@ fn hos_04_a_hostile_relay_reaches_no_session_but_its_own() {
 
     relay.move_on();
     assert!(matches!(relay.heard(), Heard::Held(_)));
+    still.redial(&hub);
     let units = broken(&relay);
     assert_eq!(units.last(), Some(&VIOLATION.to_vec()), "{units:?}");
     monitor.send("\x1dg").unwrap();
@@ -392,10 +395,13 @@ fn a_relay_that_never_ends_a_stream_fails_the_exit_naming_only_its_leave() {
     }});
     let file = hub.isolation.home().join("shutdown-clock");
     let clock = (!archive()).then(|| StillClock::stopped(file.clone()));
-    let hook: Vec<_> = clock
-        .iter()
-        .map(|_| ("CLIMON2_MONITOR_SHUTDOWN_CLOCK", file.to_str().unwrap()))
-        .collect();
+    let still = StillLinks::new(&hub);
+    let mut hook = still.monitor();
+    hook.extend(
+        clock
+            .iter()
+            .map(|_| ("CLIMON2_MONITOR_SHUTDOWN_CLOCK", file.to_str().unwrap())),
+    );
     let mut monitor = framed_monitor_in(&hub, limits, &hook);
     lists(&mut monitor, &[&["Needs attention", "evil", "withheld"]]);
 
@@ -539,7 +545,8 @@ fn hos_03_hostile_copies_reach_the_host_clipboard_only_through_the_consent_key()
         }],
     );
     paired(&hub, &relay);
-    let mut monitor = framed_monitor(&hub);
+    let still = StillLinks::new(&hub);
+    let mut monitor = framed_monitor(&hub, &still);
     lists(&mut monitor, &[&["evil", "copier"]]);
     monitor.send("\x1b").unwrap();
     shown(&hub, copier, COPY_TOASTS.len());
@@ -631,7 +638,8 @@ fn hos_06_bad_annotations_end_only_their_own_stream() {
         }],
     );
     paired(&hub, &relay);
-    let mut monitor = framed_monitor(&hub);
+    let still = StillLinks::new(&hub);
+    let mut monitor = framed_monitor(&hub, &still);
     let named = |screen: &str| screen.contains(ANNOTATED_NAME);
     if monitor.wait_for_screen(named).is_err() {
         panic!(
