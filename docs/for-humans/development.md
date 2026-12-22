@@ -125,9 +125,11 @@ runners and need no account or secret.
   `cargo install --locked cargo-deny` and run `cargo deny check`. An advisory
   that does not apply goes in `deny.toml`'s `ignore` list, with the reason.
 - **CodeQL** runs GitHub's code scanning on the Rust crates, the Python
-  scripts and the workflow files, on `main` and once a week. Its findings
-  appear in the repository's **Security** tab, under **Code scanning**. It
-  does not run on pull requests.
+  scripts and the workflow files, on `main` and once a week. It scans Rust
+  on Linux, Windows and macOS, because each scan reads only the code its
+  own platform compiles. Its findings appear in the repository's
+  **Security** tab, under **Code scanning**. It does not run on pull
+  requests.
 
 GitHub's Dependabot alerts are turned on in the repository's settings. They
 also show in the **Security** tab when an advisory names a crate in

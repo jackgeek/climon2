@@ -63,12 +63,23 @@ fn the_dependency_check_runs_daily_and_skips_drafts() {
 }
 
 /// Code scanning covers every language the repository's own source is in,
-/// on main and weekly, never on pull requests.
+/// on main and weekly, never on pull requests. Rust runs on each platform,
+/// because a scan without a build reads only its runner's cfg.
 #[test]
-fn code_scanning_covers_rust_python_and_the_workflows() {
+fn code_scanning_covers_rust_on_every_platform_python_and_the_workflows() {
     let text = workflow("codeql.yml");
     assert_eq!(triggers(&text), ["push", "schedule", "workflow_dispatch"]);
     let analyze = job(&text, "analyze");
-    assert!(analyze.contains(&"        language: [rust, python, actions]"));
+    for leg in [
+        "          - { language: rust, runner: ubuntu-24.04, platform: linux }",
+        "          - { language: rust, runner: windows-2025, platform: windows }",
+        "          - { language: rust, runner: macos-15, platform: macos }",
+        "          - { language: python, runner: ubuntu-24.04, platform: linux }",
+        "          - { language: actions, runner: ubuntu-24.04, platform: linux }",
+        "    runs-on: ${{ matrix.runner }}",
+        "          category: /language:${{ matrix.language }}/${{ matrix.platform }}",
+    ] {
+        assert!(analyze.contains(&leg), "{leg}");
+    }
     assert!(analyze.contains(&"      security-events: write"));
 }

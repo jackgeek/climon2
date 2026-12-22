@@ -4,6 +4,11 @@ name: CodeQL
 # Python under tools/ and docs/, and these workflow files. Findings appear in
 # the repository's Security tab, under Code scanning.
 #
+# Rust is scanned on Linux, Windows and macOS. With no build, CodeQL reads the
+# code its runner's platform compiles, so the cfg(windows) and macOS-only
+# source is scanned only on a runner of that platform. Each platform reports
+# under its own category.
+#
 # It runs on main and once a week, when CodeQL's queries may have grown, not on
 # pull requests: an analysis of the whole workspace takes long, and a finding
 # on main is still seen before a release.
@@ -23,8 +28,8 @@ concurrency:
 
 jobs:
   analyze:
-    name: Analyze ${{ matrix.language }}
-    runs-on: ubuntu-24.04
+    name: Analyze ${{ matrix.language }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     permissions:
       contents: read
@@ -32,7 +37,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [rust, python, actions]
+        include:
+          - { language: rust, runner: ubuntu-24.04, platform: linux }
+          - { language: rust, runner: windows-2025, platform: windows }
+          - { language: rust, runner: macos-15, platform: macos }
+          - { language: python, runner: ubuntu-24.04, platform: linux }
+          - { language: actions, runner: ubuntu-24.04, platform: linux }
     steps:
       - uses: actions/checkout@v4
       - uses: github/codeql-action/init@v4
@@ -41,4 +51,4 @@ jobs:
           build-mode: none
       - uses: github/codeql-action/analyze@v4
         with:
-          category: /language:${{ matrix.language }}
+          category: /language:${{ matrix.language }}/${{ matrix.platform }}
