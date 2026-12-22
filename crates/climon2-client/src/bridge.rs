@@ -138,19 +138,25 @@ impl InputFilter {
 
     /// Once held bytes have waited `release_after` with no byte after them,
     /// passes them on as the keys they are: a lone Escape, or a paste
-    /// marker's start that no marker followed.
+    /// marker's start that no marker followed. Until then a test build's log
+    /// says that the release was kept at `now` (`clock::kept`), so a test
+    /// that moves the client's clock knows the bytes were held by then.
     fn release_due(&mut self, now: Instant, controlling: bool) -> Vec<FilterAction> {
-        let due = self
+        let release = self
             .release_after
             .zip(self.held_since)
-            .is_some_and(|(after, since)| now >= since + after);
+            .map(|(after, since)| since + after);
         let mut actions = Vec::new();
-        if due {
-            self.held_since = None;
-            // A paste marker's start holds no `d`, so nothing here detaches.
-            for byte in std::mem::take(&mut self.marker) {
-                self.pass(byte, controlling, &mut actions);
+        match release {
+            Some(release) if now >= release => {
+                self.held_since = None;
+                // A paste marker's start holds no `d`, so nothing here detaches.
+                for byte in std::mem::take(&mut self.marker) {
+                    self.pass(byte, controlling, &mut actions);
+                }
             }
+            Some(_) => clock::kept("lone escape", now),
+            None => {}
         }
         actions
     }

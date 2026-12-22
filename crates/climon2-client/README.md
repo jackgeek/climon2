@@ -838,7 +838,10 @@ begin a paste marker, until the next byte arrives; with the platform's
 themselves once that long passes with no byte after them (#328). With
 `test-hooks`, `CLIMON2_CLIENT_LONE_ESCAPE=released` gives a Unix client
 Windows' delay on its own clock, so the Unix bridge tests cover the timed
-release too by moving that clock.
+release too by moving that clock. While that clock stands still and the bytes
+are held, the log says `test hook: lone escape kept at N ms on a clock
+standing still` once for each reading, so a test knows the bridge held them
+by that reading before it moves the clock on.
 
 The client executable's only fault injection, `CLIMON2_CLIENT_FAULT=panic`
 (with `test-hooks` only), panics after entering raw mode; the client library's

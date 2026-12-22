@@ -2793,7 +2793,13 @@ fn a_lone_escape_goes_on_after_the_release_delay_and_otherwise_waits() {
     pty.wait_raw();
     let clock = still_clock(home.path());
     pty.type_consumed(b"\x1b");
-    // Once the client's clock passes Windows' 50 ms, it goes by itself.
+    // The client reads a key before it reads its clock for it: its log
+    // says the Escape was held at 0 ms before the clock moves (#1811).
+    kept_at(home.path(), &clock, "lone escape", 0);
+    // Held still at the delay's last millisecond, then, once the client's
+    // clock reaches Windows' 50 ms, it goes by itself.
+    kept_at(home.path(), &clock, "lone escape", 49);
+    assert!(!peer.has_unread(), "the Escape went before the delay");
     clock.set(50);
     assert_eq!(peer.input(), b"\x1b");
     pty.master.write_all(b":").unwrap();
