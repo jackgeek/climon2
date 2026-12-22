@@ -6,14 +6,20 @@
 //! | Job | Tiers that run it |
 //! |---|---|
 //! | Release artifact / macos-universal | `smoke`, `platform`, `full` |
-//! | Smoke / macos-15 | `smoke`, `platform`, `full` |
-//! | Platform / macos-15 | `platform`, `full` |
-//! | Scenarios / macos-15 | `platform`, `full` |
+//! | Smoke / <machine> | `smoke`, `platform`, `full` |
+//! | Platform / <machine> | `platform`, `full` |
+//! | Scenarios / <machine> | `platform`, `full` |
 //!
 //! A pull request is `smoke`, or `platform` when its change affects macOS.
 //! Only a push to main, a tag or a release is `full`, which also runs the
 //! macOS leg of the full test job and the final archive's end-to-end run.
 //! `CLIMON2_MACOS_TESTS` is retired.
+//!
+//! #1914: the machine is the hosted runner the attempt asks for, `macos-15`
+//! first. The Platforms job's `macos_runners` output lists one for each
+//! attempt of a pull request's or of main's run
+//! (`xtask/tests/check_platforms.rs`); a tag and a release stay on
+//! `macos-15`.
 use super::{job, workflow};
 use std::{fs, path::Path};
 
@@ -37,13 +43,25 @@ const ALWAYS: &str = "needs.platforms.outputs.macos != 'off'";
 const AFFECTED: &str =
     "needs.platforms.outputs.macos == 'platform' || needs.platforms.outputs.macos == 'full'";
 const FULL: &str = "needs.platforms.outputs.macos == 'full'";
+/// The machine this attempt's macOS jobs ask for: the Platforms job's entry
+/// for the attempt, and `macos-15` where it lists none.
+const MACHINE: &str =
+    "fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || 'macos-15'";
+
+/// Whether the job asks for this attempt's machine.
+fn runs_on_the_attempts_machine(lines: &[&str]) -> bool {
+    lines.contains(&format!("    runs-on: ${{{{ {MACHINE} }}}}").as_str())
+}
 
 #[test]
 fn the_release_artifact_and_smoke_jobs_run_whenever_macos_runs_at_all() {
     let check = workflow("check.yml");
     for (name, title) in [
         ("macos-dist", "Release artifact / macos-universal"),
-        ("macos-smoke", "Smoke / macos-15"),
+        (
+            "macos-smoke",
+            format!("Smoke / ${{{{ {MACHINE} }}}}").as_str(),
+        ),
     ] {
         let lines = job(&check, name);
         assert!(
@@ -51,7 +69,7 @@ fn the_release_artifact_and_smoke_jobs_run_whenever_macos_runs_at_all() {
             "{lines:#?}"
         );
         assert_eq!(condition(&lines), ALWAYS, "{name}");
-        assert!(lines.contains(&"    runs-on: macos-15"), "{name}");
+        assert!(runs_on_the_attempts_machine(&lines), "{name}");
     }
     assert_eq!(
         needs(&job(&check, "macos-smoke")),
@@ -63,8 +81,14 @@ fn the_release_artifact_and_smoke_jobs_run_whenever_macos_runs_at_all() {
 fn the_platform_and_scenarios_jobs_run_only_when_the_change_affects_macos() {
     let check = workflow("check.yml");
     for (name, title) in [
-        ("macos-platform", "Platform / macos-15"),
-        ("macos-scenarios", "Scenarios / macos-15"),
+        (
+            "macos-platform",
+            format!("Platform / ${{{{ {MACHINE} }}}}").as_str(),
+        ),
+        (
+            "macos-scenarios",
+            format!("Scenarios / ${{{{ {MACHINE} }}}}").as_str(),
+        ),
     ] {
         let lines = job(&check, name);
         assert!(
@@ -72,7 +96,7 @@ fn the_platform_and_scenarios_jobs_run_only_when_the_change_affects_macos() {
             "{lines:#?}"
         );
         assert_eq!(condition(&lines), AFFECTED, "{name}");
-        assert!(lines.contains(&"    runs-on: macos-15"), "{name}");
+        assert!(runs_on_the_attempts_machine(&lines), "{name}");
     }
     assert_eq!(needs(&job(&check, "macos-platform")), "platforms");
     assert_eq!(
@@ -170,7 +194,10 @@ fn only_a_full_run_runs_the_full_macos_tests() {
     let tests = job(&check, "macos");
     assert!(
         tests.contains(
-            &"          ${{ fromJSON(needs.platforms.outputs.macos == 'full' && '[\"macos-15\", \"ubuntu-24.04\"]' || '[\"ubuntu-24.04\"]') }}"
+            &format!(
+                "          ${{{{ fromJSON(needs.platforms.outputs.macos == 'full' && format('[\"{{0}}\", \"ubuntu-24.04\"]', {MACHINE}) || '[\"ubuntu-24.04\"]') }}}}"
+            )
+            .as_str()
         ),
         "{tests:#?}"
     );
@@ -202,4 +229,145 @@ fn no_workflow_or_tool_reads_the_retired_macos_switch() {
             }
         }
     }
+}
+
+/// #1914: every macOS job of a pull request and of main asks for this
+/// attempt's machine, by the one expression, and tells
+/// `tools/runner-machine.sh` the label it asked for, which fails the job on
+/// another processor and writes the machine in the job's summary
+/// (`xtask/tests/runner_machine.rs`). The Platforms job tells the script the
+/// run's ref and whether a release called, which keep tags and releases on
+/// `macos-15`.
+#[test]
+fn every_macos_job_asks_for_the_attempts_machine_and_checks_it() {
+    let check = workflow("check.yml");
+    let platforms = job(&check, "platforms");
+    for line in [
+        "      macos_runners: ${{ steps.decide.outputs.macos_runners }}",
+        "          REF: ${{ github.ref }}",
+        "          RELEASE: ${{ inputs.mutate_all || false }}",
+    ] {
+        assert!(platforms.contains(&line), "{line}: {platforms:#?}");
+    }
+    let label = format!("      RUNNER_LABEL: ${{{{ {MACHINE} }}}}");
+    for name in [
+        "macos-dist",
+        "macos-smoke",
+        "macos-scenarios",
+        "macos-platform",
+        "macos-archive",
+    ] {
+        let lines = job(&check, name);
+        assert!(runs_on_the_attempts_machine(&lines), "{name}: {lines:#?}");
+        assert!(
+            lines.contains(&label.as_str()) || lines.contains(&"    env: *macos-artifact"),
+            "{name}: {lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("    needs:") && line.contains("platforms")),
+            "{name}: {lines:#?}"
+        );
+    }
+    // Each set of steps the macOS jobs share, and the Platform job's own,
+    // runs the check after its checkout.
+    for name in [
+        "macos",
+        "linux-dist",
+        "macos-smoke",
+        "macos-platform",
+        "linux-archive",
+    ] {
+        let lines = job(&check, name);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.trim_end().ends_with("bash tools/runner-machine.sh")),
+            "{name}: {lines:#?}"
+        );
+    }
+    for (name, steps) in [
+        ("macos-dist", "*unix-dist"),
+        ("macos-scenarios", "*macos-on-archive"),
+        ("macos-archive", "*unix-archive"),
+    ] {
+        let lines = job(&check, name);
+        assert!(
+            lines.contains(&format!("    steps: {steps}").as_str()),
+            "{name}: {lines:#?}"
+        );
+    }
+    // The full test job's macOS leg takes its label from its matrix.
+    assert!(job(&check, "macos").contains(&"          RUNNER_LABEL: ${{ matrix.runner }}"));
+}
+
+/// #1914: only the release's own mutation job names a macOS machine outright,
+/// `macos-15`, and it runs for a release alone. No job of check.yml, of the
+/// release or of Measure names a machine of the owner's, so no pull request,
+/// tag or release reaches one from them (`workflows.rs`,
+/// `own_hardware_gates_run_on_push_never_on_pull_requests`), and no workflow
+/// names a hosted macOS machine by an expression but check.yml.
+#[test]
+fn no_other_job_changes_its_macos_machine() {
+    let check = workflow("check.yml");
+    let literal: Vec<_> = check
+        .lines()
+        .filter(|line| line.trim_start().starts_with("runs-on: macos"))
+        .collect();
+    assert_eq!(literal, ["    runs-on: macos-15"]);
+    let quality = job(&check, "quality");
+    assert!(quality.contains(&"    runs-on: macos-15"));
+    assert!(quality.contains(&"      && inputs.mutate_all == true"));
+    assert!(quality.contains(&"        run: test \"$(uname -m)\" = arm64"));
+    // Every other use of the Platforms job's list is the one expression.
+    for line in check.lines().filter(|line| line.contains("macos_runners")) {
+        assert!(
+            line.contains(MACHINE) || line.contains("steps.decide.outputs.macos_runners"),
+            "{line}"
+        );
+    }
+    for name in [
+        "release.yml",
+        "measure.yml",
+        "release-timing.yml",
+        "quality.yml",
+    ] {
+        let text = workflow(name);
+        assert!(!text.contains("macos_runners"), "{name}");
+        assert!(!text.contains("run_attempt"), "{name}");
+    }
+}
+
+/// #1914: a release fails unless the Apple silicon half of its archive was
+/// tested. Its check.yml call sets `mutate_all`, which keeps every macOS job
+/// there on `macos-15`; its qualification runs the acceptance matrix on
+/// `macos-15` (`workflows.rs`,
+/// `qualification_always_runs_on_all_three_native_runners`). Publishing needs
+/// the call and the verdict, and the verdict blocks a release whose
+/// `macos-arm64` evidence is missing (`xtask/src/qualify/verdict.rs`), so a
+/// `macos-15` job GitHub had no runner for fails the release.
+#[test]
+fn a_release_is_tested_on_apple_silicon_or_fails() {
+    let release = workflow("release.yml");
+    let verify = job(&release, "verify");
+    assert!(verify.contains(&"    uses: ./.github/workflows/check.yml"));
+    assert!(verify.contains(&"      mutate_all: true"));
+    let qualify = job(&release, "qualify");
+    assert!(qualify.contains(&"          - runner: macos-15"));
+    assert!(qualify.contains(&"            platform: macos-arm64"));
+    assert!(qualify.contains(&"    runs-on: ${{ matrix.runner }}"));
+    assert!(
+        qualify.contains(
+            &"          if [[ \"$RUNNER_LABEL\" != macos-15 ]]; then expected=x86_64; fi"
+        )
+    );
+    assert_eq!(
+        needs(&job(&release, "verdict")),
+        "[verify, qualify, qualify-windows]"
+    );
+    assert_eq!(
+        needs(&job(&release, "publish")),
+        "[verify, candidate, verdict]"
+    );
 }

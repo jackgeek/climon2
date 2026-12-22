@@ -66,6 +66,18 @@ fn script(
     answer: Affects,
     status: i32,
 ) -> (Output, Vec<String>) {
+    script_of(event, base_ref, head, answer, status, &[])
+}
+
+/// `script`, with `more` variables set as well.
+fn script_of(
+    event: &str,
+    base_ref: &str,
+    head: &str,
+    answer: Affects,
+    status: i32,
+    more: &[(&str, &str)],
+) -> (Output, Vec<String>) {
     let fake = tempfile::tempdir().unwrap();
     let calls = fake.path().join("calls");
     let python = fake.path().join("python3");
@@ -85,6 +97,9 @@ fn script(
         .env("BASE_REF", base_ref)
         .env("HEAD_REF", head)
         .env("BASE", BASE)
+        .env_remove("REF")
+        .env_remove("RELEASE")
+        .envs(more.iter().copied())
         .output()
         .unwrap();
     let python = fs::read_to_string(&calls)
@@ -293,5 +308,72 @@ fn a_tui_look_ticket_pull_request_runs_its_macos_tier_but_no_windows_job() {
                 asked_once(&run);
             }
         }
+    }
+}
+
+/// The machine each attempt of the run's macOS jobs asks for, from attempt 1:
+/// the script's `macos_runners` list without its unused entry 0.
+fn macos_runners(event: &str, reference: Option<&str>, release: Option<&str>) -> Vec<String> {
+    let mut more = Vec::new();
+    more.extend(reference.map(|value| ("REF", value)));
+    more.extend(release.map(|value| ("RELEASE", value)));
+    let (output, _) = script_of(event, "main", "fix/other", NEITHER, 0, &more);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let list = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("macos_runners="))
+        .unwrap_or_else(|| panic!("no macos_runners in {stdout}"));
+    let list: Vec<Option<String>> = serde_json::from_str(list).expect(list);
+    assert_eq!(list[0], None, "no attempt is numbered 0");
+    list.into_iter().skip(1).map(Option::unwrap).collect()
+}
+
+/// #1914: GitHub ends a macOS job it has no runner for, and a job cannot
+/// change machine while it waits. Rerunning the failed jobs starts the next
+/// attempt, and each attempt of a pull request's or of main's macOS jobs asks
+/// for the next hosted machine in turn: `macos-15`, then `macos-26` (both
+/// Apple silicon), then `macos-15-intel`, and round again, for every attempt
+/// GitHub allows (50 reruns).
+#[test]
+fn each_attempt_of_a_pull_request_or_of_main_asks_for_the_next_hosted_macos_machine() {
+    for (event, reference) in [
+        ("pull_request", "refs/pull/7/merge"),
+        ("push", "refs/heads/main"),
+    ] {
+        for release in [None, Some("false")] {
+            let runners = macos_runners(event, Some(reference), release);
+            assert_eq!(runners.len(), 51, "{event}");
+            for (at, runner) in runners.iter().enumerate() {
+                let expected = ["macos-15", "macos-26", "macos-15-intel"][at % 3];
+                assert_eq!(runner, expected, "{event} attempt {}", at + 1);
+            }
+        }
+    }
+}
+
+/// #1914: a tag and a release are built and tested on `macos-15` alone,
+/// whichever attempt it is: the list is empty, and a job with no entry asks
+/// for `macos-15` (xtask/tests/workflows/macos.rs). So is any run the rule
+/// does not name, such as a push to another branch or one with no ref.
+#[test]
+fn a_tag_a_release_and_any_other_run_never_leave_macos_15() {
+    for (event, reference, release) in [
+        ("push", Some("refs/tags/v1.2.3"), Some("true")),
+        ("push", Some("refs/tags/v1.2.3"), Some("false")),
+        ("push", Some("refs/tags/v1.2.3"), None),
+        ("push", Some("refs/heads/main"), Some("true")),
+        ("pull_request", Some("refs/pull/7/merge"), Some("true")),
+        ("push", Some("refs/heads/mainline"), None),
+        ("push", Some("refs/tags/refs/heads/main"), None),
+        ("push", None, None),
+        ("workflow_dispatch", Some("refs/heads/main"), None),
+        ("workflow_call", Some("refs/heads/main"), None),
+    ] {
+        let runners = macos_runners(event, reference, release);
+        assert!(
+            runners.is_empty(),
+            "{event} {reference:?} {release:?}: {runners:?}"
+        );
     }
 }

@@ -233,7 +233,9 @@ and more:
 | `off` | Nothing on the system | A pull request into a feature branch whose change does not affect the system, and the cases in the feature sections below |
 
 `tools/check-platforms.sh` names each system's tier, and every macOS and
-Windows job asks for it. `merge-ready` requires each system's Release
+Windows job asks for it. The macOS jobs run on `macos-15`, or on another of
+GitHub's machines after a rerun
+([When GitHub has no macOS runner](#when-github-has-no-macos-runner)). `merge-ready` requires each system's Release
 artifact (Windows dist) and Smoke of every pull request into `main`, and
 Platform and Scenarios (and on Windows its archive job, when packaging
 changed) of one whose change affects that system.
@@ -245,6 +247,93 @@ decisions on [#1662](https://github.com/jackgeek/climon2/issues/1662) and
 [#1663](https://github.com/jackgeek/climon2/issues/1663), 2026-12-21). The
 repository variables `CLIMON2_MACOS_TESTS` and `CLIMON2_WINDOWS_TESTS`, which
 once turned each system's tests on and off, are retired.
+
+## When GitHub has no macOS runner
+
+GitHub's `macos-15` machines, which are Apple silicon, are sometimes all
+busy: on 2026-12-22 a pull request waited over an hour for its macOS release
+build ([#1914](https://github.com/jackgeek/climon2/issues/1914)). GitHub ends
+a job it has no machine for after about 15 minutes, with "The job was not
+acquired by Runner of type hosted", and a job cannot change machine while it
+waits.
+
+So each **attempt** of a run asks for the next hosted machine. A run's first
+attempt is the run itself, and each rerun of its failed jobs is one more. The
+macOS jobs of `check.yml` on a pull request and on a push to `main` ask for:
+
+| Attempt | Machine | Processor | macOS |
+| --- | --- | --- | --- |
+| 1, 4, 7, … | `macos-15` | Apple silicon | 15 |
+| 2, 5, 8, … | `macos-26` | Apple silicon | 26 |
+| 3, 6, 9, … | `macos-15-intel` | Intel | 15 |
+
+What starts the next attempt is a rerun of the run's failed jobs: **Re-run
+failed jobs** on the run's page, `gh run rerun <run> --failed`, or
+`tools/agents/ci-failure.sh`, which reruns a job that got no runner. Nothing
+reruns by itself, so no workflow needs permission to start runs. A rerun
+repeats only the failed jobs and those that waited for them: a job that
+passed in an earlier attempt keeps its result and its machine.
+
+A rerun asks for the next machine whatever failed the job. A test that fails
+on `macos-15` is rerun on `macos-26`, which is also Apple silicon; when it
+passes there, look at the first attempt's failure before taking the pass.
+
+**A check says where it ran.** A job's name ends with its machine, such as
+`Smoke / macos-26`, and the Release artifact job, whose name is the
+archive's, says it in its summary. Every macOS job runs
+`tools/runner-machine.sh` first, which fails the job unless the processor is
+the one its machine's label names, and writes a line like this in the job's
+summary:
+
+```text
+Ran on `macos-15-intel`: Intel (x86_64), attempt 3 of this run.
+```
+
+`merge-ready` takes a required macOS job that passed on any of the three
+machines, and on no other. When one ran elsewhere than `macos-15`, its
+status says so after the pass:
+
+```text
+PR #7 passed against main 0123…; macOS jobs on macos-15-intel (Intel)
+```
+
+**What each machine proves.** The macOS archive is universal: every binary
+holds an Apple silicon half and an Intel half, and a machine runs only its
+own half. Any of the three builds the same archive, checks both halves'
+signatures and exported symbols, and loads its own half of the client
+library. Smoke and Scenarios on `macos-26` test the Apple silicon half on a
+newer macOS; on `macos-15-intel` they test the Intel half alone. So a pull
+request that passed its third attempt has not run the Apple silicon half,
+and its status says so.
+
+**A release never moves.** A tag's and a release's jobs ask for `macos-15`
+on every attempt: `tools/check-platforms.sh` lists other machines only for a
+pull request and a push to `main`, and never for a release's call. A release
+therefore builds its archive on Apple silicon, runs the full tests there,
+and [qualifies](distribution.md#release-qualification) the archive on both
+`macos-15` and `macos-15-intel`. When GitHub has no `macos-15` runner, those
+jobs fail and nothing is published; the qualification verdict blocks a
+release with no Apple silicon evidence.
+
+**The owner's MacBook runs none of this.** The owner allowed it as a last
+resort (2026-12-22), and it is not used, for three reasons:
+
+- It is an Intel Mac, so it proves what `macos-15-intel` proves, on a
+  machine that is not thrown away after each job.
+- `check.yml` runs on `pull_request`, where a fork's pull request runs the
+  fork's copy of the workflow. No job of `check.yml` names a machine of the
+  owner's, which is the rule the gates keep
+  ([Why the jobs run on push](#why-the-jobs-run-on-push)).
+- The MacBook's mutation gate and [release timing](#release-timing) keep
+  the machine to themselves.
+
+GitHub keeps `macos-15-intel` until it retires the macOS 15 image, which it
+has announced for autumn 2027, and supports no Intel Mac after that
+([announcement](https://github.blog/changelog/2025-09-19-github-actions-macos-13-runner-image-is-closing-down/)).
+The third machine then has to change.
+
+The release timing workflow's own macOS release build
+([Release timing](#release-timing)) still asks for `macos-15` alone.
 
 ## Feature branches
 

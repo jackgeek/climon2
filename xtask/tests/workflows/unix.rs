@@ -88,6 +88,15 @@ fn each_unix_archive_needs_only_its_own_artifact() {
             "    needs: [platforms, archive-scope, macos-dist]"
         };
         assert!(archive.contains(&needs), "{archive:#?}");
+        // The macOS jobs ask for the machine of the run's attempt (#1914),
+        // which is `macos-15` unless the Platforms job lists another.
+        let runner = if os == "linux" {
+            runner.to_owned()
+        } else {
+            format!(
+                "${{{{ fromJSON(needs.platforms.outputs.macos_runners || '[]')[github.run_attempt] || '{runner}' }}}}"
+            )
+        };
         for lines in [&dist, &archive] {
             assert!(lines.contains(&format!("    runs-on: {runner}").as_str()));
         }
@@ -105,16 +114,26 @@ fn each_unix_archive_needs_only_its_own_artifact() {
     assert!(job(&check, "macos-dist").contains(&"    if: needs.platforms.outputs.macos != 'off'"));
 }
 
-/// Pull requests run on arm64 only. Release qualification still proves Intel (#1133).
+/// Pull requests ask for arm64 first, and release qualification proves Intel
+/// (#1133). check.yml itself names no machine but `macos-15`: the others a
+/// later attempt asks for are the Platforms job's to list (#1914,
+/// `xtask/tests/check_platforms.rs`).
 #[test]
-fn pull_request_checks_run_macos_on_arm64_only() {
+fn check_yml_names_no_macos_machine_but_macos_15() {
     let check = workflow("check.yml");
-    assert!(!check.contains("macos-15-intel"), "check.yml names Intel");
+    for line in check
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+    {
+        for other in ["macos-15-intel", "macos-26", "macos-14", "macos-latest"] {
+            assert!(!line.contains(other), "check.yml names {other}: {line}");
+        }
+    }
     let tests = job(&check, "macos");
     assert!(
         tests
             .iter()
-            .any(|line| line.contains(r#"'["macos-15", "ubuntu-24.04"]'"#)),
+            .any(|line| line.contains(r#"format('["{0}", "ubuntu-24.04"]', "#)),
         "{tests:#?}"
     );
 }

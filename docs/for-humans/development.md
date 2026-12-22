@@ -71,9 +71,14 @@ push to `main`, a tag and a release also run the full test suite on both
 systems, and the end-to-end tests against their final archives, so a
 difference that shows only on one of them is found on `main`.
 
-No pull request job runs on Intel macOS; only
+A pull request's macOS jobs ask for `macos-15` first. When GitHub has no
+such runner, rerunning the failed jobs asks for `macos-26`, and then for
+`macos-15-intel`
+([Quality runners](quality-runners.md#when-github-has-no-macos-runner)); each
+job's name or summary says where it ran. Apart from that, Intel macOS is
+tested only by
 [release qualification](distribution.md#release-qualification) and the
-Measure workflow do. Each platform tests the archive its own build uploaded,
+Measure workflow. Each platform tests the archive its own build uploaded,
 without waiting for another platform's build.
 
 Three documents describe Windows support:
@@ -152,7 +157,10 @@ tree check, the hosted jobs the changed files select,
 the dependency check when the pull request changes what it reads, and the
 [selected quality gates](quality-runners.md#what-runs-where). A successful
 workflow with a missing or skipped required job does not pass. The archive
-jobs may be skipped only when their scope job's log says it left them out. A different
+jobs may be skipped only when their scope job's log says it left them out. A macOS job
+that passed on another of GitHub's machines than `macos-15` counts, and the
+status then names the machine
+([Quality runners](quality-runners.md#when-github-has-no-macos-runner)). A different
 pull request's results cannot stand in for this one's. Code from forks
 needs review and a trusted branch in this repository before it can get
 the private runners' results.
