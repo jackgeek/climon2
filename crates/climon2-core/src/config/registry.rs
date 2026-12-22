@@ -130,12 +130,21 @@ pub enum Kind {
 pub enum SettingDefault {
     /// A constant, as written.
     Value(Value),
-    /// No single default: what leaving it unset does, and an example value
-    /// written as TOML.
+    /// No single default: what leaving it unset does, and an example value.
     Unset {
         meaning: &'static str,
-        example: &'static str,
+        example: Example,
     },
+}
+
+/// An example of a setting with no single default.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Example {
+    /// A value, written as TOML.
+    Toml(&'static str),
+    /// The platform's example runtime folder, which the caller of
+    /// [`view::render`](super::view::render) names in its request.
+    Folder,
 }
 
 /// A default value, in the shape the file writes it.
@@ -268,14 +277,14 @@ const SCROLLBACK: [Setting; 1] = [Setting::integer(
 )
 .to(&[Artefact::Cli, Artefact::SessionDaemon])];
 
-/// The example is a path of this platform's, so `c2 config` shows one the
+/// The example is the platform's folder, so `c2 config` shows one the
 /// loader accepts.
 const RUNTIME: [Setting; 1] = [Setting {
     path: "runtime.directory",
     kind: Kind::Directory,
     default: SettingDefault::Unset {
         meaning: "climon2 makes a folder for each climon2 home.",
-        example: crate::layout::EXAMPLE_DIRECTORY,
+        example: Example::Folder,
     },
     description: "The folder session sockets are made in, as an absolute path; only you may have access to it.",
     checked_by: &[],

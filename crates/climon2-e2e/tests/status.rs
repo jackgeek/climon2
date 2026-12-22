@@ -17,16 +17,11 @@ mod support;
 
 use climon2_test_term::Terminal;
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{fs, path::Path, thread};
 use support::{
-    Package, TIMEOUT,
+    Package,
     control::*,
-    library::{archive, observe_within, scenario_command},
+    library::{archive, observe, scenario_command},
     passive::*,
     status::*,
 };
@@ -288,7 +283,7 @@ fn installed_library_relays_status_to_every_role_and_keeps_its_identity_across_i
         assert_completed(&report, &steps, &label, generation, AT_DEADLINE);
     }
     assert_all_released(&report["ledger"]);
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
 
@@ -504,13 +499,9 @@ fn installed_library_sets_viewing_and_acknowledges_attention_through_a_real_daem
     assert_eq!(terminal["leave"], LEAVE_CONFIRMED, "{terminal:#}");
     assert_all_released(&report["ledger"]);
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
     package.assert_clean();
 }
-
-/// How long a host whose steps wait on the test's clients may run: each of
-/// its waits is bounded on its own, by 30 s at most.
-const HOST_BOUND: Duration = Duration::from_secs(120);
 
 /// A host step that waits until the test creates `path`.
 fn await_step(path: &Path) -> Value {
@@ -523,11 +514,8 @@ fn touch_step(path: &Path) -> Value {
 
 /// Waits, within [`TIMEOUT`], until the host creates `path`.
 fn await_host(path: &Path) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !path.exists() {
-        assert!(Instant::now() < deadline, "the host never made {path:?}");
-        thread::sleep(Duration::from_millis(5));
-    }
+    let reached = climon2_test_term::give_up::poll_for(|| (path.exists()).then_some(()));
+    assert!(reached.is_some(), "the host never made {path:?}");
 }
 
 /// An ordinary `c2 attach` client of session `id` at the session's own
@@ -582,22 +570,19 @@ fn ordinary_attach_and_takeover_acknowledge_pending_attention_once_ready() {
     let (report, mut second) = thread::scope(|scope| {
         let input = json!({ "root": root.to_str().unwrap(), "steps": steps });
         let command = scenario_command(&package, "script", &input);
-        let host = scope.spawn(|| observe_within(command, HOST_BOUND));
+        let host = scope.spawn(|| observe(command));
         await_host(&pending);
         let mut second = ordinary_attach(&package, &session.id);
-        second.wait_for_text("ECHO-READY", TIMEOUT).unwrap();
-        session
-            .terminal
-            .wait_for_text("take control", TIMEOUT)
-            .unwrap();
+        second.wait_for_text("ECHO-READY").unwrap();
+        session.terminal.wait_for_text("take control").unwrap();
         fs::write(&attached, b"").unwrap();
         fs::write(&work, b"").unwrap();
-        second.wait_for_text("MORE", TIMEOUT).unwrap();
+        second.wait_for_text("MORE").unwrap();
         fs::write(&worked, b"").unwrap();
         await_host(&again);
         session.terminal.send(b"t").unwrap();
-        session.terminal.wait_for_text("MORE", TIMEOUT).unwrap();
-        second.wait_for_text("take control", TIMEOUT).unwrap();
+        session.terminal.wait_for_text("MORE").unwrap();
+        second.wait_for_text("take control").unwrap();
         fs::write(&taken, b"").unwrap();
         (host.join().unwrap(), second)
     });
@@ -630,7 +615,7 @@ fn ordinary_attach_and_takeover_acknowledge_pending_attention_once_ready() {
     assert_left(terminal, 1);
     assert_all_released(&report["ledger"]);
     session.end();
-    assert_eq!(session.terminal.wait_exit(TIMEOUT).unwrap(), 0);
-    assert_eq!(second.wait_exit(TIMEOUT).unwrap(), 0);
+    assert_eq!(session.terminal.wait_exit().unwrap(), 0);
+    assert_eq!(second.wait_exit().unwrap(), 0);
     package.assert_clean();
 }

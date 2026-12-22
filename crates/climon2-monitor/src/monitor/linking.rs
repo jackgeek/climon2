@@ -70,12 +70,12 @@ impl Monitor {
 
     /// While a dial of `relay` is under way, as shown, its rows say
     /// `Dialling` and recover as it is retried (owner decision on #512,
-    /// 2026-11-29). Any link it had has ended, if nothing said so yet.
-    pub(super) fn dialling(&mut self, relay: &PublicKey) {
+    /// 2026-11-29), from `now`. Any link it had has ended, if nothing said
+    /// so yet.
+    pub(super) fn dialling(&mut self, relay: &PublicKey, now: SystemTime) {
         self.unlinked(*relay);
         let reason = format!("{}: {}", self.remote.name(relay), down::DIALLING);
         let recovery = Recovery::Retrying(reason);
-        let now = SystemTime::now();
         self.registry.down(*relay, &recovery, Label::Dialling, now);
     }
 

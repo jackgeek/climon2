@@ -777,5 +777,7 @@ reaches the command as on Unix.
 **Jobs around your shell.** The session daemon must leave any job object your
 shell runs in, or it would end with your terminal. `c2 exec` exits 125 when it
 cannot: inside a job that refuses this, and under PowerShell's
-`Start-Process -Wait`. Windows Terminal, VS Code terminals and VS Code tasks
+`Start-Process -Wait`. Windows PowerShell 5.1 adds `c2` to that job a moment
+after starting it, so there `exec` sometimes starts the session instead,
+outside every job. Windows Terminal, VS Code terminals and VS Code tasks
 put no job around their shells.

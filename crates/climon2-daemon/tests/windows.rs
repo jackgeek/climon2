@@ -49,19 +49,17 @@ fn break_helper(arguments: &[&str]) -> Option<i32> {
 fn the_break_helper_gives_the_named_console_ctrl_break() {
     use climon2_test_term::Terminal;
     use portable_pty::CommandBuilder;
-    use std::time::Duration;
-    const TIMEOUT: Duration = Duration::from_secs(300);
 
     let mut command = CommandBuilder::new("cmd");
     command.args(["/d", "/k", "ping -t 127.0.0.1"]);
     let mut terminal = Terminal::spawn(command, 30, 120).unwrap();
-    terminal.wait_for_text("Reply from", TIMEOUT).unwrap();
+    terminal.wait_for_text("Reply from").unwrap();
     let shell = terminal.pid().to_string();
     assert_eq!(break_helper(&[&shell]), Some(0));
-    terminal.wait_for_text("Control-Break", TIMEOUT).unwrap();
+    terminal.wait_for_text("Control-Break").unwrap();
     // ping goes on replying after Ctrl+Break.
     terminal
-        .wait_for_screen(TIMEOUT, |screen| {
+        .wait_for_screen(|screen| {
             screen
                 .split("Control-Break")
                 .nth(1)

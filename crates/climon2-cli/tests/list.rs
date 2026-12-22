@@ -1,14 +1,19 @@
 #![cfg(unix)]
 
-use climon2_cli::list::{LiveSession, discover, json, table};
+use climon2_cli::list::{Clock, LiveSession, discover, discover_on, json, table};
 use climon2_core::{
     SessionId,
     hello::HelloExtensions,
     metadata::{SessionMetadata, SessionOrigin},
 };
 use climon2_platform::{logging, process, runtime};
-use climon2_test_term::TempHome;
-use std::{fs, io::Write};
+use climon2_test_term::{TempHome, give_up};
+use std::{
+    fs,
+    io::Write,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 fn metadata(home: &std::path::Path, suffix: u8, created: &str) -> SessionMetadata {
     let id: SessionId = format!("12345678-1234-4234-8234-123456789a{suffix:02x}")
@@ -260,12 +265,7 @@ fn list_args_fit_the_real_stdout_terminal_width() {
     let mut command = isolation.command(bin_path("climon2-cli"));
     command.arg("list");
     let mut terminal = Terminal::spawn(command, 24, 120).unwrap();
-    assert_eq!(
-        terminal
-            .wait_exit(std::time::Duration::from_secs(3))
-            .unwrap(),
-        0
-    );
+    assert_eq!(terminal.wait_exit().unwrap(), 0);
     let screen = terminal.screen();
     let row = screen
         .lines()
@@ -322,6 +322,10 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
         .unwrap()
         .socket_path(&id)
         .unwrap();
+    // The command runs until the test creates this file, then exits 7.
+    let release = isolation.home().join("release");
+    let release = release.to_str().unwrap();
+    let arguments = ["print", "list-live", "await-file", release, "exit", "7"];
     let mut command = std::process::Command::new(bin_path("climon2-daemon"));
     command
         .env_clear()
@@ -363,15 +367,17 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
             .arg(fd.to_string())
             .arg("--")
             .arg(bin_path("climon2-fixture"))
-            .args(["print", "list-live", "sleep", "2500", "exit", "7"]);
+            .args(arguments);
     })
     .unwrap();
     let pid = pending.id();
     assert_eq!(pending.wait_ready(&[]).unwrap(), Readiness::Ready);
     let mut controller = runtime::SocketStream::connect(&socket).unwrap();
-    controller
-        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-        .unwrap();
+    // A daemon that never answers is ended, so its test fails as hung.
+    let _hung = give_up::watch(move || {
+        // SAFETY: a plain signal to the daemon this test started.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    });
     let hello = HelloRequest { protocol: 1 }.to_frame().unwrap();
     write_frame(&mut controller, &hello).unwrap();
     read_frame(&mut controller).unwrap();
@@ -415,10 +421,7 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(json[0]["session_id"], id.as_str());
     assert_eq!(json[0]["depth"], 1);
-    assert_eq!(
-        json[0]["args"],
-        serde_json::json!(["print", "list-live", "sleep", "2500", "exit", "7"])
-    );
+    assert_eq!(json[0]["args"], serde_json::json!(arguments));
     assert_eq!(
         json[0]["state"],
         serde_json::json!({"lifecycle":"attached","attachments":1,"controlled":true})
@@ -426,6 +429,7 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
     let annotations = ["name", "color", "note"].map(|key| json[0][key].as_str().unwrap());
     assert_eq!(annotations, ["api", "cyan", "Ask Sam."]);
     // The controller confirms its restoration and receives the exit.
+    std::fs::write(release, b"").unwrap();
     let mut request_id = 1;
     loop {
         let frame = wire::read_frame(&mut controller, limit).unwrap().unwrap();
@@ -449,19 +453,58 @@ fn live_daemon_list_preserves_the_controlling_session_and_json_arguments() {
         }
     }
     drop(controller);
-    process::wait(pid).unwrap();
+    process::unix::wait(pid).unwrap();
     isolation.assert_clean();
 }
 
-/// #37, DSC-06 (CLI part): partial hello replies never justify deletion.
+/// A clock the test moves, which a probe's hello deadline is set and checked on:
+/// it notes each reading at which a probe found its deadline not yet passed.
+#[derive(Default)]
+struct Stepped {
+    now: Mutex<Duration>,
+    kept: Mutex<Vec<Duration>>,
+}
+
+impl Clock for Stepped {
+    fn now(&self) -> Duration {
+        *self.now.lock().unwrap()
+    }
+
+    fn kept(&self, now: Duration) {
+        self.kept.lock().unwrap().push(now);
+    }
+
+    /// A probe reads the clock again soon, so it sees each move.
+    fn look(&self, left: Duration) -> Duration {
+        left.min(Duration::from_millis(10))
+    }
+}
+
+impl Stepped {
+    fn set(&self, millis: u64) {
+        *self.now.lock().unwrap() = Duration::from_millis(millis);
+    }
+
+    /// Sets the clock to `millis`, and waits until a probe has found its deadline
+    /// not passed at that reading.
+    fn reach(&self, millis: u64) {
+        self.set(millis);
+        let at = Duration::from_millis(millis);
+        give_up::wait_for(&format!("the hello deadline kept at {millis} ms"), || {
+            self.kept.lock().unwrap().contains(&at).then_some(())
+        });
+    }
+}
+
+/// #37, DSC-06 (CLI part): partial hello replies never justify deletion. A byte comes
+/// every 600 ms, yet the probe ends at two seconds from its start: one deadline for the
+/// whole exchange, not one for each read.
 #[test]
 fn failed_hello_retains_artifacts_under_a_single_two_second_deadline() {
-    assert_failed_hello_retains_artifacts(|socket| {
-        for byte in [0_u8, 0, 0, 10, 1, b'{'] {
-            std::thread::sleep(std::time::Duration::from_millis(600));
-            if socket.write_all(&[byte]).is_err() {
-                break;
-            }
+    assert_failed_hello_retains_artifacts(|socket, clock| {
+        for (at, byte) in [(600, 0_u8), (1200, 0), (1800, 0)] {
+            clock.reach(at);
+            socket.write_all(&[byte]).unwrap();
         }
     });
 }
@@ -470,36 +513,42 @@ fn failed_hello_retains_artifacts_under_a_single_two_second_deadline() {
 /// single two-second discovery deadline, and nothing is deleted.
 #[test]
 fn stalled_partial_hello_does_not_block_past_the_discovery_deadline() {
-    assert_failed_hello_retains_artifacts(|socket| {
-        socket.write_all(&[0]).unwrap();
-        socket
-            .set_read_timeout(Some(std::time::Duration::from_secs(4)))
-            .unwrap();
-        let mut byte = [0];
-        assert_eq!(std::io::Read::read(socket, &mut byte).unwrap(), 0);
-    });
+    assert_failed_hello_retains_artifacts(|socket, _| socket.write_all(&[0]).unwrap());
 }
 
+/// A session whose socket answers its probe's hello as `serve` does, on a clock the test
+/// moves: 1 ms short of two seconds the probe has checked its deadline and goes on, and
+/// at two seconds it ends, closing its connection, with no session discovered and the
+/// session's metadata and socket kept.
 fn assert_failed_hello_retains_artifacts(
-    serve: impl FnOnce(&mut runtime::SocketStream) + Send + 'static,
+    serve: impl FnOnce(&mut runtime::SocketStream, &Stepped) + Send + 'static,
 ) {
-    use std::time::{Duration, Instant};
     let home = TempHome::from(tempfile::tempdir().unwrap());
     let metadata = metadata(home.path(), 7, "2026-10-28T07:21:02.930Z");
     let path = save(home.path(), &metadata);
     let listener = runtime::bind(std::path::Path::new(metadata.socket_path.as_str())).unwrap();
+    let clock = Arc::new(Stepped::default());
+    let served = Arc::clone(&clock);
     let worker = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         climon2_core::protocol::read_frame(&mut socket).unwrap();
-        serve(&mut socket);
+        serve(&mut socket, &served);
+        socket
     });
-    let started = Instant::now();
-    assert!(discover(home.path()).unwrap().is_empty());
-    assert!(started.elapsed() >= Duration::from_secs(2));
-    assert!(started.elapsed() < Duration::from_secs(3));
+    let probing = Arc::clone(&clock);
+    let folder = home.path().to_owned();
+    let prober = std::thread::spawn(move || discover_on(&folder, &*probing).unwrap());
+    let mut socket = worker.join().unwrap();
+    clock.reach(1999);
+    assert!(!prober.is_finished(), "ended before the deadline");
+    clock.set(2000);
+    give_up::wait_for("the probe's end", || prober.is_finished().then_some(()));
+    assert!(prober.join().unwrap().is_empty());
+    let kept = clock.kept.lock().unwrap();
+    assert!(kept.iter().all(|kept| kept.as_millis() < 2000), "{kept:?}");
+    assert_eq!(std::io::Read::read(&mut socket, &mut [0]).unwrap(), 0);
     assert!(path.exists());
     assert!(std::path::Path::new(metadata.socket_path.as_str()).exists());
-    worker.join().unwrap();
     fs::remove_file(metadata.socket_path.as_str()).unwrap();
 }
 
@@ -882,7 +931,7 @@ fn list_args_that_exactly_fit_are_whole_and_one_cell_less_is_truncated() {
 /// metadata.
 #[test]
 fn every_probe_diagnostic_is_logged_once_with_its_errno() {
-    use climon2_test_term::{Isolation, bin_path, exit_within, hello_peer, process_command};
+    use climon2_test_term::{Isolation, bin_path, exited, hello_peer, process_command};
     use std::os::unix::fs::PermissionsExt;
     let isolation = Isolation::new();
     let home = runtime::canonical_home(&isolation.climon2_home()).unwrap();
@@ -938,7 +987,7 @@ fn every_probe_diagnostic_is_logged_once_with_its_errno() {
     if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
         command.env("LLVM_PROFILE_FILE", profile);
     }
-    let status = exit_within(command.spawn().unwrap(), std::time::Duration::from_secs(30));
+    let status = exited(command.spawn().unwrap());
     fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
 
     assert!(status.is_some_and(|status| status.success()), "{status:?}");

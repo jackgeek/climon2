@@ -6,7 +6,7 @@
 //! the one `CLIMON2_BUN` names if it is the pinned one.
 //!
 //! On Windows the web monitor serves nothing yet (#1433), and no page is
-//! built for it.
+//! built for it: the table is empty there.
 //!
 //! The modules are in `builder`, not `build`: the mutator leaves a folder
 //! named `build` out of the copy of the workspace that it tests a mutant
@@ -31,10 +31,11 @@ fn main() -> ExitCode {
     for variable in [bun::NAMED_VARIABLE, bun::CACHE_VARIABLE] {
         println!("cargo::rerun-if-env-changed={variable}");
     }
-    if env::var_os("CARGO_CFG_UNIX").is_none() {
-        return ExitCode::SUCCESS;
-    }
-    match built() {
+    let written = match env::var_os("CARGO_CFG_UNIX") {
+        Some(_) => built(),
+        None => unbuilt(),
+    };
+    match written {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("climon2-web: the page could not be built: {error}");
@@ -43,13 +44,20 @@ fn main() -> ExitCode {
     }
 }
 
+/// The folder that Cargo names in `variable`.
+fn folder(variable: &str) -> io::Result<PathBuf> {
+    env::var_os(variable)
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other(format!("Cargo set no {variable}")))
+}
+
+/// Writes the empty table of a target that no page is built for.
+fn unbuilt() -> io::Result<()> {
+    fs::write(folder("OUT_DIR")?.join("page.rs"), page::EMPTY_TABLE)
+}
+
 fn built() -> io::Result<()> {
-    let variable = |name: &str| env::var_os(name).map(PathBuf::from);
-    let (Some(out), Some(manifest)) = (variable("OUT_DIR"), variable("CARGO_MANIFEST_DIR")) else {
-        return Err(io::Error::other(
-            "Cargo set no OUT_DIR or CARGO_MANIFEST_DIR",
-        ));
-    };
+    let (out, manifest) = (folder("OUT_DIR")?, folder("CARGO_MANIFEST_DIR")?);
     let pin = fs::read_to_string(manifest.join(BUN_PIN))?;
     let bun = bun::pinned(&pin, |name| env::var_os(name), &out.join("bun"))?;
     let pins = manifest.join(XTERM_PIN);

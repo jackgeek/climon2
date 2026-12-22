@@ -33,7 +33,7 @@ Windows. Every expectation in #545 comes from reading documentation.
   facts are about sessions, not links.
 - **Existing Windows security.** ADR 0003, "Private files and folders",
   defines the private descriptor that ADR 0013 extends to `links/`. The code
-  is `crates/climon2-platform/src/private/windows.rs`.
+  is `crates/climon2-platform/src/private.windows.rs`.
 
 ## How to work
 

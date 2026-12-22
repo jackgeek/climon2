@@ -21,15 +21,12 @@ use common::*;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// No jitter, a first delay of 1 second.
 const STEADY: &str =
     "monitor.limits.retry = { initial_ms = 1000, cap_ms = 8000, jitter_percent = 0 }";
-/// How long a test waits to be sure no dial comes.
-const QUIET: Duration = Duration::from_millis(600);
 const HOUR: Duration = Duration::from_secs(3600);
 /// Why a relay that forgot this hub monitor is never dialled.
 const NOT_PAIRED: LinkState = LinkState::Over("the relay no longer remembers this monitor");
@@ -75,11 +72,11 @@ impl Remembering {
         steps_until(&mut self.monitor, &key, state);
     }
 
-    /// Leaves the monitor and starts another in the same home, a second
-    /// later, as each process's log is named by the second it starts in.
+    /// Leaves the monitor and starts another in the same home. A log named
+    /// by the same second and process as the last one's takes the next
+    /// free number (`LogFile::monitor`), so it may start at once.
     fn restart(&mut self) {
         leave(&mut self.monitor);
-        thread::sleep(Duration::from_millis(1100));
         self.monitor = started_on(&self.root, STEADY, Arc::new(self.clock.clone()));
     }
 
@@ -92,22 +89,26 @@ impl Remembering {
 /// store as `c2 monitor forget` forgets it, is no longer listed or marked
 /// (#513, ST14), as one the links dialog forgets is not.
 fn forgotten(monitor: &mut Monitor, relay: &PublicKey) {
-    let deadline = Instant::now() + WAIT;
-    while monitor.link_state(relay).is_some() || !monitor.relays().is_empty() {
-        assert!(Instant::now() < deadline, "{:?}", monitor.link_state(relay));
+    let gone = give_up::poll_for(|| {
+        if monitor.link_state(relay).is_none() && monitor.relays().is_empty() {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(gone.is_some(), "{:?}", monitor.link_state(relay));
 }
 
 /// Steps `monitor` until its link to `relay` is `state`.
 fn steps_until(monitor: &mut Monitor, relay: &PublicKey, state: LinkState) {
-    let deadline = Instant::now() + WAIT;
-    while monitor.link_state(relay) != Some(state) {
-        assert!(Instant::now() < deadline, "{:?}", monitor.link_state(relay));
+    let reached = give_up::poll_for(|| {
+        if monitor.link_state(relay) == Some(state) {
+            return Some(());
+        }
         monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    assert!(reached.is_some(), "{:?}", monitor.link_state(relay));
 }
 
 /// The one record `root` keeps.
@@ -147,12 +148,12 @@ fn sto_03_a_relay_that_forgot_the_monitor_offline_is_never_dialled_again() {
     remembering.until(NOT_PAIRED);
     unchanged_but_forgotten(&remembering.stored, &kept(&remembering.root));
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
 
     remembering.restart();
     remembering.until(NOT_PAIRED);
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "dialled at start");
+    assert!(!remembering.relay.dialled_yet(), "dialled at start");
     remembering.leave();
 }
 
@@ -168,7 +169,7 @@ fn sto_03_a_relay_that_forgets_the_linked_monitor_is_never_dialled_again() {
     remembering.until(NOT_PAIRED);
     unchanged_but_forgotten(&remembering.stored, &kept(&remembering.root));
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
     remembering.leave();
 }
 
@@ -206,14 +207,16 @@ fn a_relay_paired_again_shows_dialling_while_its_link_dials() {
 
     let (again, own) = record(&remembering.relay, "buildbox");
     remember(&remembering.root, std::slice::from_ref(&again));
-    let deadline = Instant::now() + GENEROUS;
     let rows = |monitor: &Monitor| monitor.rows().into_iter().map(shown).collect::<Vec<_>>();
-    while rows(&remembering.monitor) != ["Dialling|buildbox|vim"] {
-        let shown = rows(&remembering.monitor);
-        assert!(Instant::now() < deadline, "the rows stayed {shown:?}");
+    let reached = give_up::poll_for(|| {
+        if rows(&remembering.monitor) == ["Dialling|buildbox|vim"] {
+            return Some(());
+        }
         remembering.monitor.step(&climon2_monitor::System, &Fake);
-        thread::sleep(Duration::from_millis(5));
-    }
+        None
+    });
+    let shown = rows(&remembering.monitor);
+    assert!(reached.is_some(), "the rows stayed {shown:?}");
     let key = remembering.key();
     let state = remembering.monitor.link_state(&key);
     assert_eq!(state, Some(LinkState::Dialling));
@@ -240,7 +243,7 @@ fn sto_04_forgetting_a_linked_relay_closes_its_link_as_forgotten() {
     let key = remembering.key();
     forgotten(&mut remembering.monitor, &key);
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
     remembering.leave();
 }
 
@@ -257,7 +260,7 @@ fn sto_04_a_relay_forgotten_while_it_waits_is_never_dialled() {
     remember(&remembering.root, &[]);
     forgotten(&mut remembering.monitor, &key);
     remembering.clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
     remembering.leave();
 }
 
@@ -271,15 +274,21 @@ fn an_unreadable_store_closes_no_link() {
     remembering.until(LinkState::Linked);
     let file = remembering.root.join("links/relays.json");
     std::fs::write(&file, "damaged").unwrap();
-    let deadline = Instant::now() + QUIET;
-    while Instant::now() < deadline {
+    // The monitor's next look finds the store unreadable, and says so.
+    let told = give_up::poll_for(|| {
         remembering.monitor.step(&climon2_monitor::System, &Fake);
         assert_eq!(
             remembering.monitor.link_state(&key),
             Some(LinkState::Linked)
         );
-        thread::sleep(Duration::from_millis(5));
-    }
+        remembering.monitor.store_notice()
+    });
+    assert!(told.is_some(), "the unreadable store was never told");
+    remembering.monitor.step(&climon2_monitor::System, &Fake);
+    assert_eq!(
+        remembering.monitor.link_state(&key),
+        Some(LinkState::Linked)
+    );
     remember(&remembering.root, std::slice::from_ref(&remembering.stored));
     served.close(RelayClose::Stopping);
     remembering.leave();
@@ -325,7 +334,7 @@ fn a_dial_under_way_is_abandoned_on_a_forget_a_disconnect_and_a_mark() {
             None => forgotten(&mut remembering.monitor, &key),
         }
         remembering.clock.advance(HOUR);
-        assert!(!remembering.relay.dialled_within(QUIET), "{shown:?}");
+        assert!(!remembering.relay.dialled_yet(), "{shown:?}");
         // The dial is logged as abandoned, never as failed.
         let log = monitor_log(&remembering.root);
         assert!(log.contains("relay dial abandoned"), "{log}");
@@ -373,7 +382,7 @@ fn home_09_every_monitor_follows_the_mark_of_the_first_told_not_paired() {
     let mut later = started_on(&remembering.root, config, Arc::new(clock.clone()));
     steps_until(&mut later, &key, NOT_PAIRED);
     clock.advance(HOUR);
-    assert!(!remembering.relay.dialled_within(QUIET), "redialled");
+    assert!(!remembering.relay.dialled_yet(), "redialled");
 
     let (again, own) = record(&remembering.relay, "buildbox");
     remember(&remembering.root, std::slice::from_ref(&again));

@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 /// ADR 0001: reject any invocation outside the frozen three-argument contract
 /// `attach --metadata <absolute path>`, with no arguments, a relative path, or
 /// any other operation or flag, before reading anything.
@@ -20,7 +18,7 @@ fn invocations_outside_the_frozen_contract_are_one_line_usage_failures_without_s
             .env("HOME", home.path())
             .env_remove("CLIMON2_HOME")
             .env_remove("CLIMON2_CLIENT_STARTUP");
-        let output = climon2_test_term::output_within(&mut client, Duration::from_secs(20));
+        let output = climon2_test_term::output(&mut client);
         assert_eq!(output.status.code(), Some(125), "{arguments:?}");
         assert!(output.stdout.is_empty(), "{arguments:?}");
         assert_eq!(

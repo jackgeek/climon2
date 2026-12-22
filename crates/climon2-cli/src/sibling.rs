@@ -49,7 +49,7 @@ fn run(binary: VersionBinary, name: &str, arguments: Vec<OsString>) -> Result<u3
     let layout = crate::executable_layout()?;
     let mut sibling = Command::new(layout.binary(layout.version(), binary));
     sibling.args(arguments);
-    let error = crate::native::exec_client(sibling);
+    let error = crate::hand_off(sibling);
     Err(Error::new(
         125,
         format!(

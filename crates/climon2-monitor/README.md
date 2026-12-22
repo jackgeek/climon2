@@ -1108,7 +1108,15 @@ Prefix+x and the catchable SIGINT, SIGTERM and SIGHUP take one path
    handover grace for its report, since a loaded host can schedule its
    thread late (owner decision on #455). A supervisor that has not
    reported by then is `client supervisor unfinished`, and nothing is
-   claimed of the sessions it waited for.
+   claimed of the sessions it waited for. The deadline runs on
+   `Inputs::shutdown_clock` (the terminal interface gives `Shutdown`,
+   which reads `shutdown_now`), and the supervisor's scheduling, its
+   admission intervals, backoffs and start deadlines, on
+   `Inputs::schedule_clock` (the system's), so a test moves both. Each
+   reading at which the deadline still holds is told to the clock
+   (`Clock::kept`, `shutdown deadline`), as is each at which a
+   resource-blocked session still waits out its interval
+   (`admission interval`).
 3. Meanwhile the host is still read: input, repeated prefix+x and further
    signals are discarded and never restart the deadline or change the
    status. The screen reads `Exiting: waiting for N sessions` (`1 session`
@@ -1271,11 +1279,12 @@ here as they implement them; `<…>` marks a value filled in at run time.
 
 ## Pairing with a relay (#501)
 
-`links::pair(home, relay, name, pin, greeting)` is the hub monitor's side
+`links::pair(home, relay, name, pin, greeting, clock)` is the hub monitor's side
 of pairing, which `c2 monitor pair` runs ([ADR 0011](../../docs/adr/0011-monitor-library-and-client-embedding.md)
 puts the hub monitor's side of monitor links here, on `climon2-link`).
 `greeting` is what the pairer's Hello states
-([below](#the-monitor-instance-id-707)). Unix only, like the seams it uses.
+([below](#the-monitor-instance-id-707)), and `clock`'s date dates the
+record: the command gives the system's, a test one it sets. Unix only, like the seams it uses.
 In order:
 
 1. It reads `links/relays.json`; a damaged store fails before any dial.
@@ -1508,9 +1517,14 @@ silence threshold, both fixed by link revision 1, and redials by itself
   that a timer was evaluated before its bound, and counts the silence from
   H. The file's forms are `climon2-platform`'s
   `hook_clock.rs`. A contract test gives a clock it moves by hand.
-  A dial's opening waits on the same clock, for at most 10 seconds, so a
-  scenario moves it only while no dial is under way: moved a minute
-  during an opening, it ends that dial as lost, on the backoff.
+  A dial's TCP connect and its opening each wait on the same clock, for
+  at most 10 seconds (LOSS-07), so a scenario moves it only while no dial
+  is under way: moved a minute during a connect or an opening, it ends
+  that dial as lost, on the backoff; a connect given up so fails with
+  `not connected within 10 seconds`. On a clock that stands still the log
+  says `test hook: connect wait kept at N ms` once for each reading at
+  which a connect under way had not run out; the operating system's own
+  10-second connect timeout stays behind it.
 - **When to dial again** (`redial.rs`, pure). After link lost, relay
   stopping, relay restarting for an upgrade, superseded or any failed dial,
   the `monitor.limits.retry` backoff: the delay doubles from `initial_ms`
@@ -1690,7 +1704,9 @@ per home holds its links (the storage resolution of #407, items 13-15).
   is the one it could not have.
 - **One writer.** Every change to `relays.json`, from any thread of any
   process of the home, holds the lock on `links/relays.lock`
-  (`home_lock::wait`), so none loses another's change.
+  (`home_lock::wait`), so none loses another's change. A change that
+  finds the lock held logs `the pairing store is busy: waiting for its
+  lock` at DEBUG, then waits.
 - **No monitor holds the links** (`remote.rs`, `remote/watch.rs`; #709,
   spec #705, M6 to M8). Every monitor of a home holds every remembered
   relay's link itself, dialled with the home's pairing, and none knows of
@@ -2271,6 +2287,7 @@ library through its own interface.
 | SET-06 (Monitor supplement, #974): a file that counts as missing is kept as a new backup before a save replaces it; an older file takes newer fields' defaults; unknown and retired fields give no notice | `set06_a_file_that_counts_as_missing_is_kept_as_a_backup`, `set06_an_older_file_takes_the_defaults_of_newer_fields`, `set06_an_unknown_or_retired_field_is_ignored` (`../climon2-monitor-tui/src/preferences.rs`) |
 | SET-06, SET-08 (Library, Monitor supplement, #1259): a file that cannot be read gives the defaults with a notice and is never replaced by that run, even once it can be read again, while each choice holds for the run; one that only a save cannot read fails that save; the first-run toast having shown gives no further notice | `set06_a_file_that_cannot_be_read_is_never_replaced`, `set06_a_file_a_save_cannot_read_is_not_replaced`, `set06_a_folder_in_place_of_the_file_is_left_alone` (`../climon2-monitor-tui/src/preferences.rs`); `set06_a_run_that_cannot_read_its_files_says_so_and_saves_nothing` (`../climon2-monitor-tui/src/interface/notices.rs`); `set08_a_file_that_cannot_be_read_is_never_replaced`, `set08_a_file_a_save_cannot_read_is_not_replaced` (`tests/bindings.rs`) |
 | SET-06 (Library, Windows, #1259): a start and a save wait out a program that holds a saved file, a start for one second in all and a save for one, and then leave the file as it was | `tests/saved_windows.rs` |
+| SET-06 (Library, #1259, #1626): the neutral half of `tests/saved_windows.rs` on Unix, where a folder stands for a file that cannot be read: a start reads the file and does not mark it unread; files a start cannot read are unread and that run never replaces them, even once readable; a save reads the file again and keeps another program's change; a save that cannot read the file leaves it and writes nothing beside it | `a_start_reads_the_file`, `a_start_that_cannot_read_its_files_never_replaces_them`, `a_save_reads_the_file_again_and_replaces_it`, `a_save_that_cannot_read_the_file_leaves_it` (`tests/saved.rs`) |
 | SET-07 (Monitor supplement, #974): a later release's version, fields and value survive a write byte for byte; the reader and the writer take exactly the registry's fields, values and defaults | `set07_a_later_releases_file_survives_a_write_byte_for_byte`, `the_readers_fields_and_defaults_are_the_registrys`, `every_value_the_registry_allows_is_read_and_written` (`../climon2-monitor-tui/src/preferences.rs`) |
 | KEY-03 (Monitor, over the empty monitor): with Ctrl+[ as the prefix, Escape cannot close the key bindings screen and prefix+x still exits | `with_escape_as_the_prefix_escape_cannot_close_the_key_bindings_and_prefix_x_still_exits` (e2e) |
 | TST-01 to TST-06, TST-08, NOT-02 (Library and pure supplement, #859): kinds and sessions; every kind in one queue with the overflow toast; identical notices merged; a requeued toast shown again first without a second bell; only attention and final outcomes ring; the consumer's timings, zero immediate; the nine spots with their margin, odd cells right and down, 40% wide; the margin shrinking, then waiting; moving a row at a time clear of kept cells, centre down then up; a remote session's machine; border colours by kind, never bold or inverted; the text fading to the background with RGB values, otherwise in one step | `tst_06_every_kind_shares_the_queue_and_only_session_news_rings`, `tst_06_an_identical_notice_is_not_queued_twice`, `tst_04_a_requeued_toast_shows_again_first_without_a_second_bell`, `the_timings_are_the_consumers` (`src/toast.rs`); `tst_01_a_toast_sits_at_its_spot_with_its_margin`, `tst_02_the_margin_shrinks_then_the_toast_waits`, `tst_03_a_toast_moves_away_from_its_edge_until_clear`, `tst_05_a_remote_sessions_toast_names_its_machine`, `tst_08_the_border_colour_shows_the_kind`, `tst_08_with_rgb_values_the_text_fades_to_the_background`, `the_timings_come_from_the_settings_and_zero_is_immediate` (`../climon2-monitor-tui/src/toast.rs`); `attention_episodes_and_finals_learned_while_running_are_announced` (`src/registry.rs`) |

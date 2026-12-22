@@ -91,6 +91,14 @@ pub fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// [`table`]'s source for a target that no page is built for.
+#[allow(
+    dead_code,
+    reason = "the tests of the page's build write no such table"
+)]
+pub const EMPTY_TABLE: &str = "pub const BUILD: &str = \"\";\n\
+     pub(crate) static FILES: &[File] = &[];\n";
+
 /// The Rust source of the table of `built`'s files: the build, and each
 /// served path with its bytes and, where the build made them, its Brotli
 /// and gzip copies. `src/page.rs` includes it and defines `File`. Each file

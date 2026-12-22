@@ -131,7 +131,11 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   established, H being when the link last heard a unit (#807), and
   `test hook: long timers kept at N ms` once the relay has looked at the
   minute and the day at that reading and written what was due. The file's forms
-  are `climon2-platform`'s `hook_clock.rs`.
+  are `climon2-platform`'s `hook_clock.rs`. In a test build
+  `CLIMON2_RELAY_WALL`, a number of seconds since the Unix epoch, puts the
+  relay's wall clock there for good: the event lines, the log's UTC times
+  and the remembered hub monitors' days all read it, so a test knows the
+  date and time of day it will see.
 - **Boxes.** Pair, forget and stop open as boxes over the upper panes
   (`dashboard.rs` decides what each key does, `boxes.rs` draws them). The
   pair box shows the PIN, the listen address as a hint, the time and
@@ -313,14 +317,17 @@ events, and boxes to pair, forget and stop (#510). All of it runs within
   A link that ends while the relay goes on is still waited for without a
   limit, as admission counts what it holds.
 
-On Windows it refuses to start (`windows.rs`): monitor links are specified
-for macOS and Linux only.
+The relay keeps no platform file. What differs on Windows is the platform
+crate's: how the upgrade restart hands the listener and the lock over
+(`climon2_platform::handover`; on Windows the relay starts the new version
+and waits for it), and whether the screen warns that a firewall may block
+the listener (`link_socket::firewall_may_block`).
 
 ## Modules
 
 | Module | What it does |
 | --- | --- |
-| `unix` | `run`: parse, open the log, start, serve, record how the run ended. |
+| `run` | `run`: parse, open the log, start, serve, record how the run ended, and restart for an upgrade through the hand-over seam. |
 | `start` | Everything that can refuse the start, checked in order: the terminal, a nested session, the configuration, the home's lock, the pairing store and the listener. |
 | `links` | The listener's connections, each run over the link code on a thread, the remembered hub monitors with their one writer, each established link's advertisement and its session streams. |
 | `upgrade` | The watch on `current`: when a restart for an upgrade is due, and what the screen says of it. |
@@ -343,7 +350,6 @@ for macOS and Linux only.
 | `dashboard` | Pure: what each key does, given the box open and what the screen shows. |
 | `moments` | Spans of time, as the screen gives them, and days in UTC, as `climon2-core`'s `calendar` works them out; and event lines' local stamps. |
 | `keys` | The relay's keys: one letter per action, and Escape, Enter and the arrows. |
-| `windows` | The refusal on Windows. |
 
 ## Rules
 
@@ -361,7 +367,7 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   listed and forgotten by a stand-in hub monitor, and that nothing but its
   screen controls it.
 - Unit tests in `start.rs`, `host.rs`, `keys.rs`, `screen.rs`, `panes.rs`,
-  `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `unix.rs`,
+  `boxes.rs`, `dashboard.rs`, `moments.rs`, `desk.rs`, `run.rs`,
   `advertise.rs`, `discover.rs`, `records.rs`, `streams.rs`, `stop.rs`,
   `authority.rs`, `upgrade.rs` and `links.rs`. `links.rs` pairs and links real hub monitor ends of the link
   code with the relay over loopback, feeds each link's discovery to check
@@ -381,7 +387,6 @@ depends on the monitor library (ADR 0011, rule 2) or on `climon2-vt`
   `climon2-e2e/tests/upgrade.rs`, and its dashboard scenarios while
   linked in `climon2-e2e/tests/dashboard.rs`. `climon2-e2e/tests/relay_stop.rs`
   stops and restarts a relay whose library load never returns (Linux).
-- `tests/windows.rs` checks the refusal on Windows.
 - The CLI's hand-off is tested in `climon2-cli/tests/relay.rs`.
 
 ## Relay-layer scenarios of monitor links
@@ -424,4 +429,4 @@ Windows forms are `climon2-cli`'s `tests/relay_windows.rs`.
 | STO-02 Relay (#787): an unreadable store refuses the start with the operating system's error, naming the file, and is neither called damaged nor replaced | `start::tests::an_unreadable_store_refuses_the_start_and_is_not_damaged` (unit, every platform) |
 | STO-09 Relay (#787): a refused link-up write keeps the link, with one event line and one warning; a refused write while pairing fails the pairing | `links::tests::refused::sto_09_a_refused_link_up_write_keeps_the_link_and_is_logged`, `links::tests::refused::sto_09_a_refused_write_while_pairing_fails_the_pairing` (unit) |
 | STO-07 Relay: a paired hub monitor is listed, then forgotten once the user is sure | `sto_07_a_paired_hub_monitor_is_listed_then_forgotten_once_sure` |
-| WLNK-05 Relay: the screen warns of the firewall only for a listener off loopback | `screen::tests::wlnk_05_a_listener_the_firewall_may_block_is_warned_of`, `native::tests::wlnk_05_only_a_listener_off_loopback_may_be_blocked` (unit, Windows) |
+| WLNK-05 Relay: the screen warns of the firewall only for a listener off loopback | `screen::tests::wlnk_05_a_listener_the_firewall_may_block_is_warned_of`, `climon2-platform`'s `link_socket::windows::tests::wlnk_05_only_a_listener_off_loopback_may_be_blocked` (unit, Windows) |

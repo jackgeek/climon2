@@ -18,7 +18,6 @@ use std::{
     collections::VecDeque,
     io::{self, IoSlice, Read, Write},
     net::{Shutdown, TcpStream},
-    os::fd::AsFd,
 };
 
 /// The most visitors at once (resolution #1134).
@@ -284,7 +283,7 @@ impl Visitors {
     pub(crate) fn watches(&self) -> impl Iterator<Item = Watch<'_>> {
         self.0
             .iter()
-            .map(|visitor| Watch::new(visitor.stream.as_fd(), visitor.interest()))
+            .map(|visitor| Watch::new(&visitor.stream, visitor.interest()))
     }
 
     /// Attends to each visitor whose slot of `ready`, in the order of
@@ -306,7 +305,7 @@ impl Visitors {
 mod tests {
     use super::*;
     use climon2_test_term::give_up;
-    use nix::sys::socket::{setsockopt, sockopt};
+    use socket2::SockRef;
     use std::net::TcpListener;
 
     /// The refusal is a whole HTTP answer whose stated length is its
@@ -493,9 +492,13 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let visitor = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         give_up::limit_tcp_reads(&visitor);
-        setsockopt(&visitor, sockopt::RcvBuf, &READ_BYTES).unwrap();
+        SockRef::from(&visitor)
+            .set_recv_buffer_size(READ_BYTES)
+            .unwrap();
         let stream = listener.accept().unwrap().0;
-        setsockopt(&stream, sockopt::SndBuf, &READ_BYTES).unwrap();
+        SockRef::from(&stream)
+            .set_send_buffer_size(READ_BYTES)
+            .unwrap();
         let mut visitors = Visitors::default();
         visitors.admit(stream);
         (visitor, visitors)
@@ -548,8 +551,10 @@ mod tests {
         // hold more from here on, so that the rest is not moved a few
         // kilobytes at a time.
         let roomy = file.plain.len();
-        setsockopt(&visitors.0.front().unwrap().stream, sockopt::SndBuf, &roomy).unwrap();
-        setsockopt(&visitor, sockopt::RcvBuf, &roomy).unwrap();
+        SockRef::from(&visitors.0.front().unwrap().stream)
+            .set_send_buffer_size(roomy)
+            .unwrap();
+        SockRef::from(&visitor).set_recv_buffer_size(roomy).unwrap();
         let mut answer = Vec::new();
         visitor.set_nonblocking(true).unwrap();
         give_up::wait_for("the whole answer", || {
@@ -594,8 +599,10 @@ mod tests {
         });
         assert!(visitors.0.front().unwrap().answering());
         let roomy = file.plain.len();
-        setsockopt(&visitors.0.front().unwrap().stream, sockopt::SndBuf, &roomy).unwrap();
-        setsockopt(&visitor, sockopt::RcvBuf, &roomy).unwrap();
+        SockRef::from(&visitors.0.front().unwrap().stream)
+            .set_send_buffer_size(roomy)
+            .unwrap();
+        SockRef::from(&visitor).set_recv_buffer_size(roomy).unwrap();
         let mut answer = Vec::new();
         visitor.set_nonblocking(true).unwrap();
         give_up::wait_for("the whole answer", || {

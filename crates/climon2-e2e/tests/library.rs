@@ -14,11 +14,11 @@ use climon2_core::{
     native::{self, Requirements},
 };
 use climon2_embed::admission::{self, Amount, Capacity, Holder, Ledger};
-use climon2_test_term::{copy_executable, output_within};
+use climon2_test_term::{copy_executable, output};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 use support::{
-    LIBRARY, Package, TIMEOUT,
+    LIBRARY, Package,
     library::{VERSION, archive, home, host, library, observe},
 };
 
@@ -410,12 +410,11 @@ fn installed_library_loads_under_the_users_loader_environment() {
     )
     .unwrap();
     let audit = directory.join("libclimon2_audit.so");
-    let output = output_within(
+    let output = output(
         Command::new("cc")
             .args(["-shared", "-fPIC", "-o"])
             .arg(&audit)
             .arg(&source),
-        TIMEOUT,
     );
     assert!(output.status.success(), "{output:?}");
     let audit = audit.to_str().unwrap();
@@ -487,13 +486,12 @@ fn substitute_without_a_bootstrap_is_refused_naming_every_loaded_image_of_its_na
     let source = scratch.join("decoy.c");
     fs::write(&source, "int climon2_decoy_without_a_bootstrap;\n").unwrap();
     let decoy = search.join(LIBRARY);
-    let output = output_within(
+    let output = output(
         Command::new("cc")
             .arg("-dynamiclib")
             .arg("-o")
             .arg(&decoy)
             .arg(&source),
-        TIMEOUT,
     );
     assert!(output.status.success(), "{output:?}");
     let named_host = hosts.join(LIBRARY);

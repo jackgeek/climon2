@@ -30,16 +30,14 @@ mod faults;
 #[path = "shared_home_windows/reconnects.rs"]
 mod reconnects;
 
-use climon2_test_term::{HostModel, Terminal, hook_clock::StillClock};
+use climon2_test_term::{HostModel, Terminal, give_up, hook_clock::StillClock};
 use serde_json::{Value, json};
 use std::{
     io::{ErrorKind, Read},
     net::{TcpListener, TcpStream},
-    thread,
-    time::{Duration, Instant},
 };
 use support::{
-    TIMEOUT, drawer,
+    drawer,
     hub::{Hub, LINKS, dialog_shown, escape, hub_size, in_box, lists, names, rows},
     pair::{RELAYED, RelayHome, fingerprint, host_name, links_file, logged, outside, says, times},
     processes,
@@ -129,7 +127,7 @@ fn settled(hub: &Hub, listed: &[&[&str]]) -> (Terminal, u32) {
         let top = screen.lines().next().unwrap_or_default();
         top.contains("   Controlling")
     };
-    if monitor.wait_for_screen(TIMEOUT, chosen).is_err() {
+    if monitor.wait_for_screen(chosen).is_err() {
         panic!("nothing chosen:\n{}", monitor.screen());
     }
     (monitor, pid)
@@ -143,7 +141,7 @@ fn controls(relay: &RelayHome, monitor: &mut Terminal, title: &str, live: &str) 
         let top = screen.lines().next().unwrap_or_default();
         names(top, title) && top.contains("   Controlling")
     };
-    if monitor.wait_for_screen(TIMEOUT, controlling).is_err() {
+    if monitor.wait_for_screen(controlling).is_err() {
         panic!("{title} not controlled:\n{}", monitor.screen());
     }
     past_restoration(relay, monitor, title, live);
@@ -172,7 +170,7 @@ fn open_dialog(monitor: &mut Terminal) {
 fn close_dialog(monitor: &mut Terminal) {
     escape(monitor);
     let closed = |screen: &str| !dialog_shown(screen);
-    if monitor.wait_for_screen(TIMEOUT, closed).is_err() {
+    if monitor.wait_for_screen(closed).is_err() {
         panic!("the dialog stayed:\n{}", monitor.screen());
     }
 }
@@ -196,7 +194,7 @@ fn awaits(monitor: &mut Terminal, count: usize, awaiting: usize) {
             .filter(|row| row.starts_with("Awaiting resources"));
         rows.len() == count && waiting.count() == awaiting
     };
-    if monitor.wait_for_screen(TIMEOUT, settled).is_err() {
+    if monitor.wait_for_screen(settled).is_err() {
         panic!("{}", monitor.screen());
     }
 }
@@ -526,11 +524,10 @@ fn home_06_an_upgrade_restart_closes_every_link_and_every_monitor_links_again() 
         // The new version's relay holds the home's lock, and each
         // monitor links with it.
         let new = relay.package.folder.join(SECOND);
-        let deadline = Instant::now() + TIMEOUT;
-        while processes::named(&new, "climon2-relay.exe") != [relay.pid()] {
-            assert!(Instant::now() < deadline, "no relay of the new version");
-            thread::sleep(Duration::from_millis(50));
-        }
+        let reached = climon2_test_term::give_up::poll_for(|| {
+            (processes::named(&new, "climon2-relay.exe") == [relay.pid()]).then_some(())
+        });
+        assert!(reached.is_some(), "no relay of the new version");
         says(&relay.home, "relay", "relay link up", 5);
         relay.wait_for(LINKED);
         for monitor in [&mut first, &mut second] {
@@ -817,15 +814,8 @@ impl Silent {
     /// The next connection a hub monitor makes, once its first bytes
     /// have come: a dial under way.
     fn dialled(&self) -> TcpStream {
-        let deadline = Instant::now() + TIMEOUT;
-        let stream = loop {
-            match self.0.accept() {
-                Ok((stream, _)) => break stream,
-                Err(_) => assert!(Instant::now() < deadline, "no dial came"),
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-        stream.set_nonblocking(false).unwrap();
+        let (stream, _) = give_up::wait_for("a dial", || self.0.accept().ok());
+        stream.set_nonblocking(true).unwrap();
         assert!(sent(&stream) > 0, "the hub monitor sent nothing");
         stream
     }
@@ -836,23 +826,16 @@ impl Silent {
     }
 }
 
-/// How many bytes the hub monitor sends next on `stream`: none once it
-/// has left the connection.
+/// How many bytes the hub monitor sends next on `stream`, which does not
+/// block: none once it has left the connection.
 fn sent(mut stream: &TcpStream) -> usize {
-    let deadline = Instant::now() + TIMEOUT;
-    stream
-        .set_read_timeout(Some(Duration::from_millis(100)))
-        .unwrap();
     let mut buffer = [0; 4096];
-    loop {
-        match stream.read(&mut buffer) {
-            Ok(read) => return read,
-            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                assert!(Instant::now() < deadline, "the hub monitor went quiet");
-            }
-            Err(_) => return 0,
-        }
-    }
+    let next = give_up::poll_for(|| match stream.read(&mut buffer) {
+        Ok(read) => Some(read),
+        Err(error) if error.kind() == ErrorKind::WouldBlock => None,
+        Err(_) => Some(0),
+    });
+    next.expect("the hub monitor went quiet")
 }
 
 /// Waits until the hub monitor has left `stream`.
@@ -889,7 +872,7 @@ fn sto_05_a_dial_under_way_is_abandoned_on_a_disconnect_and_a_forget() {
         left(dial);
         open_dialog(&mut monitor);
         let none = |screen: &str| dialog_shown(screen) && !screen.contains("yak");
-        if monitor.wait_for_screen(TIMEOUT, none).is_err() {
+        if monitor.wait_for_screen(none).is_err() {
             panic!("still listed:\n{}", monitor.screen());
         }
         escape(&mut monitor);

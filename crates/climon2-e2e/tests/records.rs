@@ -14,17 +14,14 @@ mod support;
 
 use climon2_test_term::Terminal;
 use serde_json::json;
-use std::{
-    env, fs,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    thread,
-    time::{Duration, Instant},
-};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::Path};
 use support::{
-    Package, TIMEOUT,
-    pair::{RelayHome, fingerprint, hub_monitor, hub_monitor_with, leave, links_file, lists, pair},
-    remote::{enter, finish, logged, shows, watched},
+    Package,
+    pair::{
+        RelayHome, StillLinks, fingerprint, hub_monitor, hub_monitor_in, leave, links_file, lists,
+        pair,
+    },
+    remote::{T0, enter, finish, logged, shows, watched},
 };
 
 /// The kept session every relay home starts with.
@@ -40,15 +37,14 @@ fn archive() -> bool {
 /// Waits until `package`'s logs whose names start with `role` say `text`
 /// at least `count` times, and gives them.
 fn says(package: &Package, role: &str, text: &str, count: usize) -> String {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let log = logged(package, role);
         if log.matches(text).count() >= count {
-            return log;
+            return Some(log);
         }
-        assert!(Instant::now() < deadline, "{text:?} x{count}:\n{log}");
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "{text:?} x{count}:\n{log}");
+        None
+    })
 }
 
 /// The lines of `log` that say `text`.
@@ -236,6 +232,13 @@ fn log_03_refusals_are_recorded_once_and_cut_accept_and_forget_each_once() {
     second.assert_clean();
 }
 
+/// What a test build's hub monitor logs once its link's thread, with the
+/// links' clock standing still `at` milliseconds past its origin, has
+/// looked at its redial wait and kept it (`hook_clock::kept`).
+fn redial_kept(at: u64) -> String {
+    format!("test hook: redial wait kept at {at} ms on a clock standing still")
+}
+
 /// LOG-06 (R14-15): the hub monitor records changes of link state, not
 /// every dial. The first failed dial after a loss is an INFO record with
 /// its error, later ones DEBUG only; a link up says how many dials it
@@ -244,17 +247,38 @@ fn log_03_refusals_are_recorded_once_and_cut_accept_and_forget_each_once() {
 #[test]
 fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
     pair(&hub, &mut relay);
     relay.kill();
     let fast =
         json!({"limits": {"retry": {"initial_ms": 200, "cap_ms": 400, "jitter_percent": 0}}});
-    let mut monitor = hub_monitor_with(&hub, fast);
+    let mut monitor = hub_monitor_in(&hub, fast, &links.monitor());
     says(&hub, "monitor", "relay dial failed", 1);
-    // The redials go on 200 to 400 ms apart; four in all have failed by
-    // then, the INFO one and three at DEBUG in a test build.
-    thread::sleep(Duration::from_millis(1_400));
+    // In a test build the redials wait on the links' clock, which stands
+    // still: moved to each of them, 200 then 400 ms apart, four dials in
+    // all have failed, the INFO one and three at DEBUG, and the monitor
+    // waits for its fifth, at 1400 ms. A release archive has no hook: there
+    // the scenario only waits for the relay to be linked again, and how many
+    // dials real time allows belongs to the release-timing suite (#1820).
+    // When the release-timing suite runs it against an archive, it holds
+    // the scenario here for 1.4 s, by which four dials have failed.
+    let clock = links.monitor_clock();
+    climon2_test_term::release_timing::hold("log-06 redials failing");
+    if let Some(clock) = clock {
+        let mut at = 0;
+        for next in [200, 600, 1_000] {
+            says(&hub, "monitor", &redial_kept(at), 1);
+            clock.set(next);
+            at = next;
+        }
+        says(&hub, "monitor", "relay dial failed", 4);
+        says(&hub, "monitor", &redial_kept(at), 1);
+    }
     relay.start_again();
+    if let Some(clock) = clock {
+        clock.set(1_400);
+    }
     lists(&mut monitor, &[&[RELAYED]]);
     let log = says(&hub, "monitor", "relay linked", 1);
     let failed = lines(&log, "relay dial failed");
@@ -263,7 +287,8 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
     assert_eq!(at(" DEBUG ") == 0, archive(), "{log}");
     let linked = lines(&log, "relay linked")[0];
     let dials: u32 = linked.split("dials=").nth(1).unwrap().parse().unwrap();
-    assert!(dials >= 4, "{linked}");
+    let counted = !archive() || climon2_test_term::release_timing::active();
+    assert!(dials >= 4 || !counted, "{linked}");
 
     // The row is listed before the hub monitor has opened the stream that
     // shows it, and the counters below count that stream.
@@ -293,7 +318,13 @@ fn log_06_the_hub_monitor_records_link_changes_not_every_dial() {
         assert!(counters.contains(field), "{field}: {counters}");
     }
     // Once more the first failed dial after a loss is INFO; a dial that
-    // fails is logged after the link has ended, so this waits for it.
+    // fails is logged after the link has ended, so this waits for it. In a
+    // test build the links' clock moves past the redial wait the loss
+    // began, once the monitor waits.
+    if let Some(clock) = clock {
+        says(&hub, "monitor", &redial_kept(1_400), 1);
+        clock.set(2_000);
+    }
     let info = "INFO climon2_monitor::remote::hold: relay dial failed";
     says(&hub, "monitor", info, 2);
     leave(monitor);
@@ -310,41 +341,43 @@ const INSTANCE: &str = "monitor instance monitor=\"";
 /// them.
 fn of(package: &Package, role: &str, text: &str, monitor: &str, count: usize) -> Vec<String> {
     let named = format!("monitor=\"{monitor}\"");
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
+    climon2_test_term::give_up::until(|gave_up| {
         let log = logged(package, role);
         let said = lines(&log, text).into_iter();
         let about: Vec<_> = said.filter(|line| line.contains(&named)).collect();
         if about.len() >= count {
-            return about.into_iter().map(str::to_owned).collect();
+            return Some(about.into_iter().map(str::to_owned).collect());
         }
-        assert!(
-            Instant::now() < deadline,
-            "{text:?} {named} x{count}:\n{log}"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+        assert!(!gave_up, "{text:?} {named} x{count}:\n{log}");
+        None
+    })
 }
 
 /// Waits until `monitor`'s top row satisfies `done`, saying `what` if it
 /// never does.
 fn top(monitor: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) {
     let held = |screen: &str| done(screen.lines().next().unwrap_or_default());
-    if monitor.wait_for_screen(TIMEOUT, held).is_err() {
+    if monitor.wait_for_screen(held).is_err() {
         panic!("{what}:\n{}", monitor.screen());
     }
 }
 
-/// Starts another monitor of `hub`'s home, and takes control of the session
-/// titled Alpha from it: the monitor, and the 8 digits it logged of its
-/// monitor instance, which `known` gains.
+/// Starts another monitor of `hub`'s home, its links on `links`' clock, and
+/// takes control of the session titled Alpha from it: the monitor, and the
+/// 8 digits it logged of its monitor instance, which `known` gains.
 ///
 /// A monitor that starts takes control of the first row in its status
 /// order, which is whichever session's status changed last, so it is not
 /// always Alpha. Once that choice has settled, Alpha is selected by its
 /// title, which takes control of it from whichever monitor had it.
-fn started(hub: &Package, known: &mut Vec<String>) -> (Terminal, String) {
-    let mut monitor = hub_monitor(hub);
+///
+/// That choice is the new monitor's to keep only while every link stays
+/// up: after a lost link, a monitor that controlled Alpha takes it back
+/// once its relay finds Alpha with no controller, and the new monitor's
+/// own take can fall between the two (#1312 replaces that test by a
+/// Retake). So no link here runs on real time (#1715).
+fn started(hub: &Package, links: &StillLinks, known: &mut Vec<String>) -> (Terminal, String) {
+    let mut monitor = hub_monitor_in(hub, json!({}), &links.monitor());
     lists(&mut monitor, &[&["Alpha"], &[RELAYED]]);
     top(&mut monitor, "nothing chosen", |top| {
         top.contains("   Controlling")
@@ -372,24 +405,26 @@ fn started(hub: &Package, known: &mut Vec<String>) -> (Terminal, String) {
 /// linked now, its session records, its link ended, with why and how many
 /// are still linked, and its counters. A cut stays one record for the hub
 /// home, followed by one "link ended" for each connection it closed, and
-/// no link was lost, so "relay link lost" is not written.
+/// no link was lost, so "relay link lost" is not written. Every link's
+/// clock stands still, so none is lost on a loaded machine either.
 #[test]
 fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
     let hub = Package::new();
-    let mut relay = RelayHome::start();
+    let links = StillLinks::new(&hub);
+    let mut relay = links.relay();
     pair(&hub, &mut relay);
     let alpha = watched(&relay.package, "Alpha");
     let opened = format!("session stream opened session={alpha}");
     let gained = format!("hub monitor gained control of a session session={alpha}");
     let mut known = Vec::new();
 
-    let (first, a) = started(&hub, &mut known);
+    let (first, a) = started(&hub, &links, &mut known);
     let up = of(&relay.package, "relay", "relay link up", &a, 1);
     assert!(up[0].contains(" monitors=1 "), "{up:?}");
     of(&relay.package, "relay", &opened, &a, 1);
     of(&relay.package, "relay", &gained, &a, 1);
 
-    let (second, b) = started(&hub, &mut known);
+    let (second, b) = started(&hub, &links, &mut known);
     let up = of(&relay.package, "relay", "relay link up", &b, 1);
     assert!(up[0].contains(" monitors=2 "), "{up:?}");
     of(&relay.package, "relay", "· 2 monitors linked\"", &b, 1);
@@ -406,7 +441,7 @@ fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
     of(&relay.package, "relay", "session stream ended", &b, 1);
     of(&relay.package, "relay", "relay link counters", &b, 1);
 
-    let (third, c) = started(&hub, &mut known);
+    let (third, c) = started(&hub, &links, &mut known);
     let up = of(&relay.package, "relay", "relay link up", &c, 1);
     assert!(up[0].contains(" monitors=2 "), "{up:?}");
     relay.wait_for(LINKED);
@@ -460,9 +495,13 @@ fn home_11_both_logs_name_each_monitor_of_a_home_by_the_same_eight_digits() {
 
 /// A kept session on `package`'s machine running `script` in bash,
 /// started in a folder named `WORKDIR-MARK` with `SECRET_ENV` set to
-/// `ENVIRONMENT-MARK`.
+/// `ENVIRONMENT-MARK`. Its daemon reads a turn clock nothing advances
+/// ([`T0`]), as [`kept`](support::remote::kept)'s do, so no real-time
+/// deadline of the daemon runs out on a slow machine. A release archive's
+/// daemon has no clock hook.
 fn marked(package: &Package, script: &str) {
-    let folder = package.isolation.home().join("WORKDIR-MARK");
+    let home = package.isolation.home();
+    let folder = home.join("WORKDIR-MARK");
     fs::create_dir(&folder).unwrap();
     let isolated = package.command("c2");
     let mut command = climon2_test_term::process_command(package.executable_home().join("c2"));
@@ -472,7 +511,12 @@ fn marked(package: &Package, script: &str) {
         .envs(isolated.iter_full_env_as_str())
         .env("SECRET_ENV", "ENVIRONMENT-MARK")
         .current_dir(&folder);
-    let output = climon2_test_term::output_within(&mut command, TIMEOUT);
+    if !archive() {
+        let clock = home.join("marked-clock");
+        fs::write(&clock, T0.to_string()).unwrap();
+        command.env("CLIMON2_DAEMON_CLOCK", clock);
+    }
+    let output = climon2_test_term::output(&mut command);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
 }
 
@@ -484,7 +528,12 @@ fn log_07_no_session_argument_directory_environment_or_content_is_logged() {
     let hub = Package::new();
     let mut relay = RelayHome::start();
     pair(&hub, &mut relay);
-    let script = "printf '\\033]2;Marked\\007'; echo \"CONTENT-$SECRET_ENV-SHOWN\"; \
+    // The session reports its work (OSC 7501), which has no deadline, so
+    // `enter` finds it Running however long the machine takes to get
+    // there; work inferred from its output would ask for attention 10 s
+    // after the output stops (#1744).
+    let script = "printf '\\033]7501;state=working\\033\\\\'; \
+         printf '\\033]2;Marked\\007'; echo \"CONTENT-$SECRET_ENV-SHOWN\"; \
          : ARGUMENT-MARK; until [ -e \"$HOME/finish\" ]; \
          do sleep 0.1; done";
     marked(&relay.package, script);

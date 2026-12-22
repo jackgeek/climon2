@@ -19,7 +19,7 @@ use base64::Engine;
 use climon2_test_term::{Terminal, give_up};
 use std::{fs, path::Path};
 use support::{
-    Package, TIMEOUT,
+    Package,
     pair::{hub_monitor, leave, lists},
     remote::*,
 };
@@ -85,7 +85,7 @@ fn stores_are(terminal: &Terminal, expected: &[String]) {
 fn gone(terminal: &mut Terminal, text: &str) {
     let hidden = |screen: &str| !screen.contains(text);
     terminal
-        .wait_for_screen(TIMEOUT, hidden)
+        .wait_for_screen(hidden)
         .unwrap_or_else(|_| panic!("{text:?} stayed:\n{}", terminal.screen()));
 }
 

@@ -158,10 +158,13 @@ Two builds of the same sources give the same files, byte for byte.
 ## On Windows
 
 The crate compiles, and its executable only says that the web monitor is
-not yet available on Windows, with status 125
-(`src/windows.rs`, `tests/windows.rs`). It is not in the Windows release.
-No page is built for a Windows target, and `pins/bun.txt` pins no Bun for
-Windows.
+not yet available on Windows, with status 125 (`src/run.rs`,
+`tests/windows.rs`): `climon2_platform::loopback::served` says that climon2
+serves nothing there yet, and the check comes before anything else. It is not
+in the Windows release. The crate holds no platform code
+([ADR 0003](../../docs/adr/0003-platform-and-shell-seams.md)).
+No page is built for a Windows target: `pins/bun.txt` pins no Bun for
+Windows, and the table compiled in there is empty.
 [#1433](https://github.com/jackgeek/climon2/issues/1433) builds it there.
 
 ## Dependencies
