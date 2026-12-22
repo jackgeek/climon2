@@ -969,6 +969,29 @@ knows for each session, local or remote, and no copy.
   ending with the session, never the bytes; the bytes are never drawn or
   kept in history.
 
+## Plain-text snapshots (#1318)
+
+`Monitor::snapshot(id, limit)` gives a consumer's copy panel a session's
+screen and history as plain text (spec #1300, "A bounded plain-text
+snapshot"), from what its canvas paints: the live or frozen view, or its
+retained history read-only. A session with no row, or whose canvas shows
+the non-controller placeholder, nothing yet or no content, is refused
+(`Refused::NoContent`): a snapshot never shows what the canvas would not.
+Each `Line` is a row's text (`Row::text`) and whether it wraps
+(`Row::wraps`). The screen comes whole, then history from newest to
+oldest while the next whole row fits `limit`; the lines read top first.
+`Snapshot::left_out` says older history was left out, cut at the limit or
+already discarded by the model. On the alternate screen a snapshot is its
+rows alone. A line takes its text's bytes and the `Line` itself, and
+`limit` bounds their sum (`Snapshot::bytes`): a screen over it alone is
+refused (`Refused::TooLarge`), as a web view's `show` is. While a consumer
+holds a snapshot, its bytes count in `memory.total_bytes` beside the
+models, the parser, unapplied reports, admitted reservations and the room
+for one pulled copy, so the pressure policy counts them too; one over what is left of the total is
+refused whole (`Refused::NoRoom`), never cut to fit. `snapshot.rs` is
+pure; `monitor/snapshotting.rs` finds the view and the room. How many a
+consumer takes at once is the consumer's to bound.
+
 ## Toasts and bell (#115)
 
 `toast.rs` is pure; `lib.rs` feeds it what the registry announces.

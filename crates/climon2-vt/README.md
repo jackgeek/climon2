@@ -281,6 +281,11 @@ only, so items a macro generates are not checked.
   live. A step's count stops one row short of the engine's history limit
   (a chunk is 1000 rows), so a single step pushing that many rows can
   leave a view on the oldest row below the notice.
+- `Row::text()` is a row as plain text: each character with its combining
+  marks, a wide character once, trailing blanks trimmed. `Row::wraps()`
+  says the text printed on the row went on past its last column onto the
+  next row (#1318); a line ended by CR LF, or a filled row with nothing
+  printed after it, does not wrap.
 - `View::synchronizing()` says the application's synchronized update
   (`CSI ? 2026 h`) is open until its end (`CSI ? 2026 l`) or RIS, so the
   screen may be half drawn. The session daemon ends an update its
