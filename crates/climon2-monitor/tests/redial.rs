@@ -450,6 +450,12 @@ fn loss_07_a_connect_not_complete_in_10_seconds_is_a_failed_dial() {
         next: climon2_monitor::Clock::now(&clock) + SECOND,
     };
     until_link_state(&mut monitor, &key, failed);
+    // The links' clock gave it up, not the system's connect timeout.
+    let logged = monitor_log(&root);
+    assert!(
+        logged.contains("error=\"not connected within 10 seconds\""),
+        "{logged}"
+    );
     leave(&mut monitor);
 }
 

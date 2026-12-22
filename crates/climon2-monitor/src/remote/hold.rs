@@ -51,6 +51,9 @@ use wire::{System, Wire};
 
 /// How long a dial may take to connect (spec #488, Link lifecycle).
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
+/// Why a dial is given up once [`CONNECT_WAIT`] has passed on the links'
+/// clock, as the log says it.
+const NOT_CONNECTED: &str = "not connected within 10 seconds";
 /// The longest one wait lasts, so that a stopping monitor is noticed
 /// and what the client supervisor queued goes out within it.
 const TICK: Duration = Duration::from_millis(10);
@@ -332,7 +335,7 @@ impl Linking {
                 late.get()
             }
         })?;
-        let timed_out = || io::Error::new(io::ErrorKind::TimedOut, "connection timed out");
+        let timed_out = || io::Error::new(io::ErrorKind::TimedOut, NOT_CONNECTED);
         Ok(if late.get() {
             Some(Err(timed_out()))
         } else {

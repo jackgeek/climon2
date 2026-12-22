@@ -1520,7 +1520,8 @@ silence threshold, both fixed by link revision 1, and redials by itself
   A dial's TCP connect and its opening each wait on the same clock, for
   at most 10 seconds (LOSS-07), so a scenario moves it only while no dial
   is under way: moved a minute during a connect or an opening, it ends
-  that dial as lost, on the backoff. On a clock that stands still the log
+  that dial as lost, on the backoff; a connect given up so fails with
+  `not connected within 10 seconds`. On a clock that stands still the log
   says `test hook: connect wait kept at N ms` once for each reading at
   which a connect under way had not run out; the operating system's own
   10-second connect timeout stays behind it.
