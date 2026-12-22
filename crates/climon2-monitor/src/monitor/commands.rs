@@ -13,7 +13,7 @@ impl Monitor {
     /// The session a session command acts on (KEY-05): the highlighted row
     /// while the sessions drawer has focus, otherwise the selected session.
     pub fn acted_on(&self, context: &Context) -> Option<SessionAt> {
-        command::target(context, self.selected.as_ref()).cloned()
+        command::target(context, self.selected()).cloned()
     }
 
     /// Whether `command` can run now, and if not, why: under a modal
@@ -21,7 +21,7 @@ impl Monitor {
     /// element's commands only inside it, a session command only with a
     /// target, and take control only on the placeholder.
     pub fn available(&self, command: Command, context: &Context) -> Result<(), Unavailable> {
-        self.situated(command, context, self.selected.as_ref())
+        self.situated(command, context, self.selected())
     }
 
     /// [`Monitor::available`] for a consumer that keeps its own session
@@ -86,8 +86,7 @@ impl Monitor {
     fn neighbour(&self, step: isize) -> Option<Action> {
         let rows = self.rows();
         let at = self
-            .selected
-            .as_ref()
+            .selected()
             .and_then(|id| rows.iter().position(|row| &row.id == id));
         let row = rows.get(stepped(at, step, rows.len())?)?;
         Some(Action::Choose(Choice::Select(row.id.clone())))

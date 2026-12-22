@@ -106,7 +106,7 @@ impl Monitor {
     pub(super) fn unlinked(&mut self, relay: PublicKey) {
         let mut open = self.registry.held(relay);
         open.retain(|id| self.registry.connected(id));
-        self.reacquire.unlinked(open, self.selected.as_ref());
+        self.holder_mut().unlinked(open);
     }
 
     /// A new link connection to `relay`: its fresh snapshot starts what it
@@ -114,7 +114,7 @@ impl Monitor {
     /// has ended, if nothing said so yet.
     pub(super) fn relinked(&mut self, relay: PublicKey, now: SystemTime) {
         self.unlinked(relay);
-        self.reacquire.relinked(relay);
+        self.holder_mut().relinked(relay);
         for id in self.registry.relinked(relay, now) {
             self.supervisor.forget(id);
         }
@@ -178,7 +178,7 @@ impl Monitor {
         consumer: &dyn Consumer,
     ) {
         match event {
-            ClientEvent::Controlled(_) => self.reacquire.found(id),
+            ClientEvent::Controlled(_) => self.holder_mut().found(id),
             ClientEvent::Copy(copy) => self.copied(id, copy),
             ClientEvent::Annotations(annotating) => self.annotated(id, annotating),
             event => self.client(id, event, now, consumer),
@@ -215,7 +215,7 @@ impl Monitor {
     /// (`hooks::take_back`), so that a packaged scenario knows the monitor
     /// will take nothing more by itself.
     fn taken_back(&mut self, id: &SessionAt) -> bool {
-        let taken = self.reacquire.opened(id);
+        let taken = self.holder_mut().opened(id);
         #[cfg(feature = "test-hooks")]
         crate::hooks::take_back(&id.id, taken);
         taken
@@ -239,10 +239,9 @@ impl Monitor {
     /// for an update its model refused (#119), is not: its next one is
     /// retried passively.
     pub(super) fn lost(&mut self, id: &SessionAt, event: &ClientEvent) {
-        let selected = self.selected.as_ref() == Some(id);
         let held = self.terminals.get(id).is_some_and(Terminal::takes_back);
         if matches!(event, ClientEvent::Ended) {
-            self.reacquire.lost(id, selected, held);
+            self.holder_mut().lost(id, held);
             self.clipboard.lost(id);
             for saved in self.annotations.lost(id) {
                 self.events.push(Event::Annotations(id.clone(), saved));
@@ -263,7 +262,7 @@ impl Monitor {
         self.clipboard.forget(id);
         self.annotations.forget(id);
         let after = self.registry.rows();
-        if self.selected.as_ref() == Some(id) {
+        if self.selected() == Some(id) {
             self.fall(delete::fallback(id, &ids(&before), &ids(&after)));
         }
         self.events.push(Event::Removed {

@@ -14,26 +14,16 @@ impl Monitor {
         }
         let taking = self.taking(consumer);
         if part.starts {
-            self.pasting = taking.as_ref().map(|taking| Pasting {
-                target: taking.target.clone(),
-                bracketed: taking.modes.bracketed_paste,
-            });
+            let began = taking.as_ref();
+            let began = began.map(|taking| (taking.target.clone(), taking.modes.bracketed_paste));
+            self.holder_mut().paste(began);
         }
         let current = taking.map(|taking| taking.target);
         self.cut(current.as_ref());
-        let ends = part.ends;
-        if let Some(Pasting { target, bracketed }) = &self.pasting {
-            terminal(&mut self.terminals, self.model, &target.0).return_live();
-            let part = Paste {
-                bracketed: *bracketed,
-                starts: part.starts,
-                bytes: part.bytes,
-                ends,
-            };
-            self.supervisor
-                .request(&target.0, Request::Paste(target.1, part));
+        if let Some(((id, authority), paste)) = self.holder_mut().pasted(part) {
+            self.terminal(&id).return_live();
+            self.request(&id, Some(Request::Paste(authority, paste)));
         }
-        self.pasting = self.pasting.take().filter(|_| !ends);
     }
 
     /// A paste whose target no longer takes input as `current` (spec #73,
@@ -42,15 +32,7 @@ impl Monitor {
     /// application that had bracketed paste on is owed the end marker
     /// (owner decision on #111), which its terminal pays.
     pub(super) fn cut(&mut self, current: Option<&Target>) {
-        let cut = self
-            .pasting
-            .take_if(|pasting| Some(&pasting.target) != current);
-        if let Some(Pasting {
-            target: (id, authority),
-            bracketed,
-        }) = cut
-            && bracketed
-        {
+        if let Some((id, authority)) = self.holder_mut().cut(current) {
             self.terminal(&id).cut_paste(authority);
         }
     }

@@ -42,7 +42,12 @@ input, a paste, a resize) and `Look` (scroll, dismiss the toast,
 acknowledge). A `Consumer` reports only what the library cannot know: its
 presence for the selected session (Presence below: covered by a modal of its
 own, glanced at, or viewed), whether the user's window has focus, the size it can show, and whether a toast fits and where it would
-cover the canvas. The consumer reads rows, toasts, the selected `Session` and
+cover the canvas. The selection and what is under way for it (a paste, a
+deferred acknowledgement, the session taken back after a reconnect) are kept
+in one record of the view that shows it, its holder, looked up by the
+holder's identity (`monitor/holder.rs`, #1313); the terminal interface is one
+holder. The record asks the consumer for its reports each time they matter
+and keeps none. The consumer reads rows, toasts, the selected `Session` and
 its read-only views straight from the monitor. The library never reads or
 writes the process's terminal; its tests in `tests/monitor.rs` drive a whole
 monitor on a home of their own with no terminal.

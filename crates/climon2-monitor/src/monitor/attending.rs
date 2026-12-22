@@ -8,12 +8,10 @@ impl Monitor {
     /// session stays selected. Reselecting a session is an explicit action
     /// that defers one anyway.
     pub(super) fn reacknowledge(&mut self) {
-        let Some(id) = self.selected.clone() else {
-            return;
-        };
-        let owed = self.terminals.get_mut(&id);
+        let id = self.holders.get(HolderId::SOLE).and_then(Holder::selected);
+        let owed = id.and_then(|id| self.terminals.get_mut(id));
         if owed.is_some_and(Terminal::take_unacknowledged) {
-            self.acknowledging = Some(Deferred::new(id));
+            self.defer_acknowledgement();
         }
     }
 
@@ -26,8 +24,8 @@ impl Monitor {
         let (id, terminal, _) = self.target(consumer)?;
         let live = terminal.view().is_some_and(|view| view.scrolled() == 0);
         let covered = self.obscured(id, consumer);
-        let attended = consumer.presence().attended() && consumer.focused();
-        (live && attended && !covered).then_some(id)
+        let focused = self.holder()?.focused(consumer) == Some(id);
+        (live && focused && !covered).then_some(id)
     }
 
     /// Whether the shown toast covers `id`'s canvas, as its consumer
@@ -52,36 +50,18 @@ impl Monitor {
     /// this frame left it: submitted once `viewing`, kept while not, dropped
     /// once the target context changed.
     pub(super) fn acknowledge(&mut self, viewing: bool, consumer: &dyn Consumer) {
-        let Some(deferred) = self.acknowledging.take() else {
-            return;
-        };
-        match deferred.next(&self.attended(viewing, consumer)) {
-            Next::Wait(deferred) => self.acknowledging = Some(deferred),
-            Next::Submit(id, authority) => {
-                self.supervisor
-                    .request(&id, Request::Acknowledge(authority));
-            }
-            Next::Cancel => {}
-        }
-    }
-
-    /// The selected target as the frame just painted left it.
-    pub(super) fn attended(&self, viewing: bool, consumer: &dyn Consumer) -> attention::Target<'_> {
-        let id = self.selected.as_ref();
-        let terminal = id.and_then(|id| self.terminals.get(id));
-        attention::Target {
-            id,
-            covered: !consumer.presence().painted(),
-            control: control(terminal),
-            authority: terminal.and_then(Terminal::authority),
-            viewing,
+        let holder = self.holders.at(HolderId::SOLE);
+        let terminal = holder.selected().and_then(|id| self.terminals.get(id));
+        if let Some((id, authority)) = holder.acknowledge(terminal, viewing, consumer) {
+            self.supervisor
+                .request(&id, Request::Acknowledge(authority));
         }
     }
 
     /// An explicit action on the selected session acknowledges its pending
     /// attention once it is viewed (#114).
     pub(super) fn defer_acknowledgement(&mut self) {
-        self.acknowledging = self.selected.clone().map(Deferred::new);
+        self.holder_mut().defer();
     }
 
     /// The attention jump (spec #73, "Attention jump target"; #114): the

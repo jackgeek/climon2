@@ -114,7 +114,7 @@ impl Monitor {
         let before = self.registry.rows();
         let gone = self.registry.forget(relay);
         let after = self.registry.rows();
-        let selected = self.selected.clone().filter(|id| gone.contains(id));
+        let selected = self.selected().cloned().filter(|id| gone.contains(id));
         if let Some(id) = selected {
             self.fall(delete::fallback(&id, &ids(&before), &ids(&after)));
         }

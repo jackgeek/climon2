@@ -60,13 +60,9 @@ impl Monitor {
     /// back by itself after a reconnect (#505), and the session selected
     /// before is no longer shown, so it is yielded (ADR 0019).
     pub(super) fn select(&mut self, id: Option<SessionAt>) {
-        if self.selected != id {
-            self.reacquire.moved();
-            if let Some(left) = self.selected.take() {
-                self.leave(&left);
-            }
+        if let Some(left) = self.holder_mut().select(id) {
+            self.leave(&left);
         }
-        self.selected = id;
     }
 
     /// `id` is not shown (ADR 0019): its client yields it, if it owes a
@@ -85,7 +81,7 @@ impl Monitor {
     /// an existing selection. Any open modal stays open over it.
     pub(super) fn initialise(&mut self, now: Instant, consumer: &dyn Consumer) {
         if let Some(id) = self.initial.choose(&self.registry, now) {
-            self.selected = Some(id.clone());
+            self.select(Some(id.clone()));
             self.acquire(&id, consumer);
         }
     }
@@ -103,7 +99,7 @@ impl Monitor {
     /// non-controller placeholder; the monitor never takes control back by
     /// itself.
     pub(super) fn take_control(&mut self, consumer: &dyn Consumer) {
-        let revoked = self.selected.clone().filter(|id| {
+        let revoked = self.selected().cloned().filter(|id| {
             self.registry
                 .kind(id)
                 .is_some_and(|kind| placeholder(kind, self.control(id)))

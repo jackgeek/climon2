@@ -67,7 +67,7 @@ impl Monitor {
     /// The session the copy command copies from: the session list's
     /// highlighted row while it is open, else the selected session.
     fn active(&self, listing: Option<Option<SessionAt>>) -> Option<SessionAt> {
-        listing.unwrap_or_else(|| self.selected.clone())
+        listing.unwrap_or_else(|| self.selected().cloned())
     }
 
     /// The copy command at `now`: the active session's daemon is asked
