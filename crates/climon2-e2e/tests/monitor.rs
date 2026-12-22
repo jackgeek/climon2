@@ -10635,21 +10635,30 @@ fn debug_hook_unfinished_host_restoration_fails_after_the_final_host_allowance()
         &package,
         &format!("{hook} CLIMON2_MONITOR_FAULT=release c2 monitor"),
     );
+    // Frames come only as the clock moves: the first may be painted
+    // before discovery ends, so the clock moves a tenth of a second at a
+    // time until the empty roster shows.
+    let mut from = 0;
+    moving(Some(&clock), &mut from, &terminal, |screen| {
+        screen.contains(EMPTY)
+    });
     terminal.wait_for_text(EMPTY).unwrap();
     terminal.send("\x1dx").unwrap();
     let kept = |at: u64| format!("test hook: final host kept at {at} ms on a clock standing still");
     give_up::wait_for("the final host phase", || {
-        monitor_log(&package).contains(&kept(0)).then_some(())
+        monitor_log(&package).contains(&kept(from)).then_some(())
     });
-    clock.set(299);
+    clock.set(from + 299);
     give_up::wait_for("the final host phase at 299 ms", || {
-        monitor_log(&package).contains(&kept(299)).then_some(())
+        monitor_log(&package)
+            .contains(&kept(from + 299))
+            .then_some(())
     });
     assert!(
         !contains(&terminal.received(), b"OUTER-DONE="),
         "ended early"
     );
-    clock.set(300);
+    clock.set(from + 300);
     terminal.wait_for_bytes(b"OUTER-DONE=125").unwrap();
     assert!(terminal.modes().alternate_screen, "never restored");
     let home = package.isolation.home();
