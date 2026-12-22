@@ -569,10 +569,9 @@ fn drw_02_the_selected_small_row_is_framed_with_chrome_on_and_off() {
                     .send(["\x1b[1;3B", "\x1b[1;3A"][usize::from(up)])
                     .unwrap();
             }
-            let screen = shows(&terminal, &format!("{label} framed"), |screen| {
+            shows(&terminal, &format!("{label} framed"), |screen| {
                 framed(&terminal, screen, (label, colour), width)
             });
-            println!("chrome {chrome}, {label} selected:\n{screen}");
         }
         exited(terminal);
     }
@@ -630,15 +629,7 @@ fn framed(
     };
     rows.len() == 2
         && rows.iter().all(drawn)
-        && line(
-            9,
-            "─▀"
-                .chars()
-                .nth(rows[1].selected.into())
-                .unwrap()
-                .to_string()
-                .repeat(width),
-        )
+        && line(9, ["─", "▀"][usize::from(rows[1].selected)].repeat(width))
 }
 
 /// DRW-10 (Monitor, #1476): prefix+j with the focus in the small drawer

@@ -195,6 +195,7 @@ mod tests {
         assert_eq!(shared(9), (0, 9));
         assert_eq!(shared(10), (0, 10));
         assert_eq!(shared(70_000), (0, 10));
+        assert_eq!(shared(1), (8, 1));
         assert_eq!(shared(0), (10, 0));
     }
 }

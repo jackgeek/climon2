@@ -106,18 +106,24 @@ impl SessionsDrawer {
             buffer.set_style(slot.inside(), Style::new().reversed());
         }
         let selected = look.selected == Some(&row.id);
-        if let Some(line) = slot.text(0, selected) {
-            first(look.theme, row, line, buffer);
-        }
-        if let Some(line) = slot.text(2, selected) {
-            third(look.theme, row, (line, selected), buffer);
-        }
+        texts(look.theme, row, (slot, selected), buffer);
         if let Some(rule) = slot.rule() {
             ruled(look.theme, rule, buffer);
         }
         if selected {
             tab(look.frame(), slot, buffer);
         }
+    }
+}
+
+/// The first and third lines of a row in `slot`, as far as the list shows
+/// them, clear of its frame while `selected`.
+fn texts(theme: Theme, row: &View, (slot, selected): (Slot, bool), buffer: &mut Buffer) {
+    if let Some(line) = slot.text(0, selected) {
+        first(theme, row, line, buffer);
+    }
+    if let Some(line) = slot.text(2, selected) {
+        third(theme, row, (line, selected), buffer);
     }
 }
 

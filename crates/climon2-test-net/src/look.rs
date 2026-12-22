@@ -44,10 +44,15 @@ pub fn small_drawer(screen: &str) -> Option<usize> {
     let (heading, _) = band.split_once("⌕ ≪")?;
     let columns = heading.chars().count() + "⌕ ≪ ".chars().count();
     let below: Vec<char> = rows.next()?.chars().collect();
-    let over = below.get(..columns)?;
-    let line = over[0];
-    let edge = ['─', '▄'].contains(&line) && over.iter().all(|cell| *cell == line);
-    (edge && below.get(columns) == Some(&'▄')).then_some(columns)
+    let (over, beside) = below.split_at_checked(columns)?;
+    (one_line(over) && beside.first() == Some(&'▄')).then_some(columns)
+}
+
+/// Whether `cells` are all of the rule, or all of the top of a frame.
+fn one_line(cells: &[char]) -> bool {
+    ['─', '▄']
+        .iter()
+        .any(|line| cells.iter().all(|cell| cell == line))
 }
 
 /// A row of the small sessions drawer, as [`small_rows`] reads it.
