@@ -171,6 +171,16 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y clang libclang-dev shellcheck vim less
+      # What the page tests' WebKit needs and the runner lacks (#1334).
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: >-
+          bash tools/apt-install.sh --no-install-recommends
+          libavif16 libevent-2.1-7t64 libgles2 libgstreamer-gl1.0-0
+          libgstreamer-plugins-bad1.0-0 libgstreamer-plugins-base1.0-0
+          libgtk-4-1 libharfbuzz-icu0 libhyphen0 libmanette-0.2-0 libopus0
+          libsecret-1-0 libwayland-server0 libx264-164
       # macOS takes the pinned release binary: Homebrew has no Intel bottle
       # and builds GHC from source there (#1128).
       - name: Install pinned ShellCheck on macOS
@@ -193,6 +203,15 @@ jobs:
         run: |
           cargo xtask fixtures-check
           cargo xtask test --workspace
+      # The web monitor's page in Chromium, Firefox and WebKit (#1334), here
+      # because the tests above have just built the programs. Linux alone, as
+      # the acceptance document says (docs/for-humans/behaviour/web-monitor/
+      # acceptance.md, "What runs where").
+      - name: Test the web monitor's page in real browsers
+        if: runner.os == 'Linux'
+        env:
+          CLIMON2_TEST_EVIDENCE: ${{ runner.temp }}/test-evidence
+        run: cargo xtask page-tests
       # A daemon test whose readiness wait fails keeps its evidence there (#158).
       - name: Upload failed tests' evidence
         if: failure()

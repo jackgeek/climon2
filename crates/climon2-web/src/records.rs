@@ -5,8 +5,8 @@
 //! anything of a session but its ID, and text that a browser supplied goes
 //! through [`crate::supplied`] first.
 use crate::{
-    clock::Now, log::Log, running::StillRunning, settings, start::Serving, terminal::Lines,
-    visitors,
+    clock::Now, log::Log, request, running::StillRunning, settings, start::Serving,
+    terminal::Lines, visitors,
 };
 use std::io;
 
@@ -37,6 +37,8 @@ impl Records {
             settings = %settings::effective(serving.config())?,
             visitors_most = visitors::MOST,
             request_head_bytes_most = visitors::HEAD_MOST,
+            request_headers_most = visitors::HEADERS_MOST,
+            request_body_bytes_most = request::BODY_MOST,
             "web monitor started"
         );
         let line = format!("listening on {listening}. Press Ctrl+C to stop.");
@@ -151,7 +153,9 @@ pub(crate) mod tests {
         assert_eq!(settings["web.pairing_days"], json!(7));
         assert_eq!(settings["web.port"], json!(7280));
         assert_eq!(field(&log, "visitors_most"), "64");
-        assert_eq!(field(&log, "request_head_bytes_most").trim(), "32768");
+        assert_eq!(field(&log, "request_head_bytes_most"), "32768");
+        assert_eq!(field(&log, "request_headers_most"), "64");
+        assert_eq!(field(&log, "request_body_bytes_most").trim(), "16384");
         assert_eq!(
             printed,
             format!(

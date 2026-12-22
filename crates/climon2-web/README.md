@@ -13,9 +13,11 @@ of its start, its stop and each day it runs
 ([#1326](https://github.com/jackgeek/climon2/issues/1326)), and serves the
 files of its page, which are compiled into it
 ([#1329](https://github.com/jackgeek/climon2/issues/1329)). The page shows an
-empty terminal. Every other request gets one fixed refusal. The request
-checks and fixed headers, pairing, sessions, the rest of its records and its
-limits arrive with later tickets of the specification.
+empty terminal. It checks every request before it answers, and every answer
+carries the fixed headers
+([#1331](https://github.com/jackgeek/climon2/issues/1331)). Pairing,
+sessions, public addresses, the rest of its records and its limits arrive
+with later tickets of the specification.
 
 ## What it does
 
@@ -45,12 +47,12 @@ It then records the start, prints one line that names each address
 ([Records](#records)), and serves on one thread.
 Nothing in the loop waits on one connection. A connection is read only when
 it has bytes; once its request's first line and headers are whole
-(`httparse`), it gets a file of [the page](#the-page) or the fixed
-`404 Not Found`, and the web monitor ends its side when the answer is
-written. An answer is written only as fast as the connection takes it, and
+(`httparse`), the request is [checked](#the-request-checks) and gets a file
+of [the page](#the-page), the redirect to `localhost` or one fixed refusal,
+and the web monitor ends its side when the answer is written. An answer is written only as fast as the connection takes it, and
 its body is the compiled-in file itself, never a copy. A client that ends
 its side once it has asked still gets its whole answer. A request that is not
-HTTP, or whose first line and headers pass 32 KiB, gets no answer. At most
+HTTP gets no answer. At most
 64 connections are held at once: the newest takes the place of the oldest.
 One turn of the loop reads at most 64 KiB from a connection, writes at most
 64 KiB to it, and admits at most 64 new ones from a listener, so no
@@ -77,7 +79,7 @@ times of every climon2 log. So far it holds, at the normal level:
 
 | Record | Fields |
 |---|---|
-| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most` and `request_head_bytes_most` |
+| `web monitor started` | `version`; `listen`, the addresses; `settings`; and the release's own limits: `visitors_most`, `request_head_bytes_most`, `request_headers_most` and `request_body_bytes_most` |
 | `web monitor still running` | `hours` |
 | `web monitor stopped` | `status`, and `cause`: `Ctrl+C`, `a termination signal` or `its terminal closed` |
 
@@ -98,6 +100,41 @@ reaches a record or a line. Control characters are removed, and it is cut to
 64 bytes. It is shown in quotes, and a character that would not be seen is
 written as an escape. Nothing uses it yet: the first such text comes with
 pairing.
+
+## The request checks
+
+Every request passes these in order (`src/request.rs`). The first that fails
+gives it one fixed refusal, a status and one plain-text line that repeats
+nothing from the request, and nothing after that check is done. The
+[HTTP paths page](../../docs/for-humans/protocol/web-view/http.md) is the
+contract.
+
+| Order | Check | Refusal |
+|---|---|---|
+| 1 | The first line and headers are at most 32 KiB and 64 headers. | 431 |
+| 2 | There is exactly one `Host`, and it is `localhost`, alone or with a port. Each forwarded host header (`X-Forwarded-Host`, `X-Original-Host`, a `host` in `Forwarded`) says the same as `Host`. | 421, naming climon2 and `web.addresses` |
+| 3 | The method and path are on the closed list: `GET` or `HEAD` of a file of the page, `GET /socket`, or a `POST` of `/pair`, `/pair/status`, `/passkey/challenge` or `/passkey`. | 404 |
+| 4 | On `/socket` and on a `POST`, there is exactly one `Origin`, and it is `http://` followed by the value of `Host`. | 403 |
+| 5 | A `POST` declares at most 16 KiB of body, and any other request none. A repeated or malformed `Content-Length` and any `Transfer-Encoding` are refused too. | 413 |
+
+A `GET` or a `HEAD` whose `Host` is `127.0.0.1` or `[::1]` is redirected with
+307 to the root of `localhost` on the web monitor's own port, whatever it
+asked for. The port is the one the listeners are bound to; nothing of the
+redirect comes from the request.
+
+Every comparison is of the bytes as sent. The socket and the four `POST`
+paths are on the list and are not built yet: a request for one that passes
+every check gets the 404, until
+[#1332](https://github.com/jackgeek/climon2/issues/1332) and
+[#1333](https://github.com/jackgeek/climon2/issues/1333) build them.
+
+Every answer is made in one place (`src/answers.rs`), so each carries the
+same fixed headers: the content security policy, `X-Frame-Options: DENY`,
+`Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` of
+`same-origin`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`, a
+`Permissions-Policy` that denies every feature it names but the clipboard
+and passkeys, and `Connection: close`. The HTTP paths page gives each value.
 
 ## The page
 
@@ -161,15 +198,35 @@ Two builds of the same sources give the same files, byte for byte.
 ## What it promises, and what it does not
 
 - It listens on loopback only, and no setting names another address.
-- It answers with a file of its page or with one fixed refusal, and no
-  answer repeats anything the request held.
+- It answers with a file of its page, with the redirect to `localhost` or
+  with one fixed refusal, and no refusal or redirect repeats anything the
+  request held.
+- It serves only a request whose `Host` is `localhost`. It learns no address
+  from a request, and a forwarded host header can only refuse one.
+- Every answer carries the fixed headers. None carries a header that lets
+  another site read it, a `Server` header, `Strict-Transport-Security`, a
+  cookie or `Service-Worker-Allowed`.
+- The `Host` and `Origin` checks are one layer of several. A program on the
+  same machine can send any header it likes, so no check of a header says
+  who is asking: the credential will
+  ([#1333](https://github.com/jackgeek/climon2/issues/1333)).
+- The content security policy forbids the page's script to turn text into
+  markup or script, in browsers that support that rule. A page test
+  (`crates/climon2-e2e/browser/tests/policy.spec.ts`) loads the page in
+  Chromium, Firefox and WebKit, types into it and resizes it: the page
+  breaks none of its policy, and the browser refuses text turned into
+  markup.
+- The permissions policy names only features that a browser has on some
+  platform. Chromium on Linux has no Web Bluetooth and no Web Share, and
+  says in its console that it does not know those two names. They stay
+  denied, because Chromium has both on Windows and macOS.
+- A connection that never finishes its request holds one of the 64 places
+  until a newer one takes it: the 10-second limit comes with
+  [#1364](https://github.com/jackgeek/climon2/issues/1364).
 - The page it serves is the one compiled into it. No argument, setting,
   environment variable or file makes it read a page file from disk.
 - It serves no source map.
-- The page's answers do not yet carry the fixed security headers, and the
-  requests are not yet checked for their host or origin
-  ([#1331](https://github.com/jackgeek/climon2/issues/1331)). The document
-  does not yet state a hash of its script and stylesheet
+- The document does not yet state a hash of its script and stylesheet
   ([#1367](https://github.com/jackgeek/climon2/issues/1367)).
 - The pins say which Bun and which package files a build uses. They do not
   say that those files are free of faults: that rests on their publishers,
@@ -232,14 +289,24 @@ in `pins/THIRD-PARTY-NOTICES.txt`.
   [acceptance documents](../../docs/for-humans/behaviour/web-monitor/README.md)
   run it through `c2 web` in a package: `crates/climon2-e2e/tests/web.rs`
   (WREQ-01, WLIFE-01, WCMD-08 for `c2 web`, the "still running" record of
-  WLOG-01, and WLOG-06) and `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
+  WLOG-01, and WLOG-06), `crates/climon2-e2e/tests/web_page.rs` (WREQ-15, except
   the notification worker's script, which does not exist yet, and the Web
-  part of WREQ-18).
+  part of WREQ-18) and `crates/climon2-e2e/tests/web_requests.rs` (the
+  `localhost` cases of WREQ-02, and WREQ-03, WREQ-08, WREQ-09 and WLIM-05
+  for the paths that exist so far).
 
-Both use the Web harness, `climon2_test_term::web`: it starts the program,
+They use the Web harness, `climon2_test_term::web`: it starts the program,
 waits for its state file, asks the operating system what it listens on,
 sends it requests, moves its clock, reads its log and stops it. Every wait
 there is for an effect.
+
+The requests of `web_requests.rs` are sent by the
+[browser stand-in](../../GLOSSARY.md#testing), `climon2_test_term::browser`.
+So far it is a visitor: it sends one request on a connection, exactly as the
+test wrote it, and reads the answer. It checks every answer with its own
+code, written by hand from the resolutions and sharing nothing with this
+crate: each fixed header once with its exact value, an exact content type, a
+length that is the body's, and no header outside the agreed list.
 
 A test build of the executable carries the `test-hooks` marker, as every
 shipped executable's does, so the release checks can tell it from a release.
@@ -280,3 +347,8 @@ scenario say `supplement` there instead of a layer.
 | WCMD-08 Web, `c2 web`'s part: each end of each `web` setting's range is accepted; one past it, the wrong type and a wrong form stop it with the registry's message; a mistake in any table stops it; left out, `web.port` is 7280 | `wcmd_08_c2_web_takes_each_end_of_each_range_and_nothing_past_it`, `wcmd_08_c2_web_takes_each_end_of_the_port_range`, `wcmd_08_c2_web_checks_every_other_web_setting`, `wcmd_08_a_mistake_in_any_table_stops_c2_web`, `wcmd_08_with_no_config_file_c2_web_uses_port_7280` (`climon2-e2e/tests/web.rs`) |
 | WLOG-01 Web, the "still running" record: the run's log gets one when 24 hours have passed on the test's clock, and none before | `wlog_01_a_still_running_record_comes_at_24_hours_and_not_before` (`climon2-e2e/tests/web.rs`) |
 | WLOG-06 Web: with the log full and its file then taken away, and with a log that the operating system refuses to write, the terminal says so once and the web monitor keeps serving | `wlog_06_a_full_log_is_told_once_and_c2_web_keeps_serving`, `wlog_06_an_unwritable_log_is_told_once_and_c2_web_keeps_serving` (`climon2-e2e/tests/web.rs`) |
+| WREQ-02 Web, the `localhost` cases: `localhost` on any port is served; the two numeric addresses are redirected with 307 to the root of `localhost` on the web monitor's own port, whatever path was asked for; anything else, a missing or repeated `Host` included, gets 421 and the one fixed line; asked again afterwards, each address is answered as before | `wreq_02_localhost_is_served_the_numeric_addresses_redirected_and_the_rest_refused` (`climon2-e2e/tests/web_requests.rs`) |
+| WREQ-03 Web: on the socket and each `POST`, only an `Origin` that matches `Host` passes, and every other case is 403; a forwarded host header refuses a request and never admits one. The socket and the pairing requests are not built yet, so one that passes gets the 404 | `wreq_03_only_a_matching_origin_passes_and_a_forwarded_host_only_refuses` (`climon2-e2e/tests/web_requests.rs`) |
+| WREQ-08 Web, for the paths that exist so far: the page's files answer `GET` and `HEAD`; every other path and method, a cross-origin preflight request included, gets the one fixed 404 | `wreq_08_only_the_closed_list_answers_and_everything_else_gets_the_one_404` (`climon2-e2e/tests/web_requests.rs`) |
+| WREQ-09 Web, except the notification worker's answer, which does not exist yet: every answer of WREQ-02, 03 and 08, errors and redirects included, carries the exact policy and every fixed header with an exact content type, and none that must never be sent | `wreq_09_every_answer_carries_the_fixed_headers_and_none_that_must_never_be_sent` (`climon2-e2e/tests/web_requests.rs`) |
+| WLIM-05 Web: request headers of exactly 32 KiB are accepted and one byte over is refused; a pairing body of 16 KiB is not refused for its size and one byte over is; a body where none is allowed is refused; thousands of page loads in a row are each answered | `wlim_05_exactly_the_cap_is_accepted_one_over_is_refused_and_none_for_arriving_too_often` (`climon2-e2e/tests/web_requests.rs`) |

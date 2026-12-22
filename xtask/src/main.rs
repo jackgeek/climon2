@@ -26,6 +26,8 @@ mod measure;
 mod mutant_runs;
 mod mutation_plan;
 mod mutation_slice;
+#[cfg(unix)]
+mod page_tests;
 // Only the Windows dist reads PE files; the reader's tests run everywhere.
 #[cfg_attr(unix, allow(dead_code))]
 mod pe;
@@ -111,7 +113,7 @@ fn exit_code(result: io::Result<()>) -> ExitCode {
 }
 
 /// The commands that need the Unix release tooling: the gate, its tooling
-/// proofs and the per-package release check.
+/// proofs, the per-package release check and the web monitor's page tests.
 #[cfg(unix)]
 fn unix_command(args: &[OsString]) -> Option<io::Result<()>> {
     Some(if let Some(options) = CheckOptions::parse(args) {
@@ -120,6 +122,8 @@ fn unix_command(args: &[OsString]) -> Option<io::Result<()>> {
         quality::tooling_probe(workspace_root())
     } else if args == ["release-check"] {
         release::unix::check(workspace_root())
+    } else if args.first().is_some_and(|command| command == "page-tests") {
+        page_tests::run(workspace_root(), &args[1..])
     } else {
         return None;
     })
