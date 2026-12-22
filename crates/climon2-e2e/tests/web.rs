@@ -10,7 +10,10 @@
 #[allow(dead_code)]
 mod support;
 
-use climon2_test_term::web::{self, Answer, WebClock, WebMonitor};
+use climon2_test_term::{
+    browser::{Request, Visitor},
+    web::{self, WebClock, WebMonitor},
+};
 use nix::sys::signal::Signal;
 use std::{
     fs,
@@ -24,32 +27,14 @@ use support::{
     web::{c2, config, refusal, refused, started},
 };
 
-/// A request for a path that the web monitor has nothing at.
-const GET: &[u8] = b"GET /nothing HTTP/1.1\r\nHost: localhost\r\n\r\n";
-
-/// The one refusal of every request that is not for a file of the page
-/// (`web_page.rs`): a whole plain-HTTP answer that says nothing of the web
-/// monitor or of the request.
-fn assert_refused(address: SocketAddr, request: &[u8]) {
-    let bytes = web::ask(address, request);
-    let answer = Answer::parse(&bytes).unwrap_or_else(|| {
-        panic!(
-            "{address} did not answer in HTTP: {:?}",
-            bytes.escape_ascii().to_string()
-        )
-    });
-    assert_eq!(answer.status, "HTTP/1.1 404 Not Found", "{address}");
-    assert_eq!(
-        answer.headers,
-        [
-            ("Content-Type", "text/plain; charset=utf-8"),
-            ("Content-Length", "10"),
-            ("Connection", "close"),
-        ]
-        .map(|(name, value)| (name.to_owned(), value.to_owned())),
-        "{address}"
-    );
-    assert_eq!(answer.body, b"Not found\n", "{address}");
+/// The one refusal of a request for a path the web monitor has nothing
+/// at: a whole plain-HTTP answer, which the browser stand-in checks, that
+/// says nothing of the request (`web_requests.rs` holds the rest).
+fn assert_refused(address: SocketAddr) {
+    let nothing = Request::new("GET", "/nothing").host("localhost");
+    let answer = Visitor::at(address).ask(&nothing);
+    assert_eq!(answer.status, "404 Not Found", "{address}");
+    assert_eq!(answer.text(), "Not found\n", "{address}");
 }
 
 fn mode(path: &Path) -> u32 {
@@ -80,7 +65,7 @@ fn wreq_01_c2_web_listens_on_tcp_loopback_only_and_speaks_plain_http() {
         assert!(addresses.iter().all(|address| address.ip().is_loopback()));
         assert_eq!(addresses.len(), 1 + usize::from(web::has_ipv6_loopback()));
         for address in addresses {
-            assert_refused(address, GET);
+            assert_refused(address);
         }
         let stopped = web.stop(Signal::SIGTERM);
         assert_eq!(stopped.status.code(), Some(143), "c2 {launched}");
@@ -133,34 +118,6 @@ fn wreq_01_with_the_port_taken_c2_web_refuses_to_start_and_tries_no_other() {
         assert_eq!(address.is_ipv6(), held == 1, "{address}");
     }
     started(&package, "").stop(Signal::SIGTERM);
-    package.isolation.assert_clean();
-}
-
-/// #1325, #1329: every request that is not a `GET` or a `HEAD` of a file
-/// of the page gets the one fixed refusal, whatever its method, path or
-/// headers, and what is not HTTP gets no answer.
-#[test]
-fn every_other_request_gets_the_one_fixed_refusal() {
-    let package = Package::new();
-    let web = started(&package, "");
-    let address = web.addresses()[0];
-    for request in [
-        GET,
-        b"GET /socket HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n\
-          Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\r\n",
-        b"POST /pair HTTP/1.1\r\nHost: web.example.com\r\nContent-Length: 2\r\n\r\n{}",
-        b"OPTIONS * HTTP/1.1\r\nOrigin: https://other.example\r\n\r\n",
-        b"GET /app.js HTTP/1.0\r\n\r\n",
-        b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n",
-        b"DELETE /manifest.webmanifest HTTP/1.1\r\nHost: localhost\r\n\r\n",
-        b"OPTIONS / HTTP/1.1\r\nHost: localhost\r\n\r\n",
-        b"GET /index.html HTTP/1.1\r\nHost: localhost\r\n\r\n",
-    ] {
-        assert_refused(address, request);
-    }
-    assert_eq!(web::ask(address, b"\x16\x03\x01\x00\x05hello"), b"");
-    assert_refused(address, GET);
-    assert_eq!(web.stop(Signal::SIGINT).status.code(), Some(130));
     package.isolation.assert_clean();
 }
 
@@ -231,7 +188,7 @@ fn wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first() {
         assert_eq!(said, named, "port {port}");
         let after = (left("state.json"), left("web.lock"), first.listeners());
         assert_eq!(after, before, "port {port}");
-        assert_refused(first.addresses()[0], GET);
+        assert_refused(first.addresses()[0]);
     }
 
     // Another home runs its own, and stopping either leaves the other.
@@ -240,9 +197,9 @@ fn wlife_01_a_second_web_monitor_in_a_home_fails_naming_the_first() {
     assert_ne!(second.port(), first.port());
     assert_ne!(second.pid(), first.pid());
     assert_eq!(first.listeners(), before.2);
-    assert_refused(second.addresses()[0], GET);
+    assert_refused(second.addresses()[0]);
     assert_eq!(first.stop(Signal::SIGTERM).status.code(), Some(143));
-    assert_refused(second.addresses()[0], GET);
+    assert_refused(second.addresses()[0]);
     assert_eq!(second.stop(Signal::SIGTERM).status.code(), Some(143));
 
     // With the first gone, the home starts another.

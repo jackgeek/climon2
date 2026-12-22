@@ -2,10 +2,16 @@
 
 **Status: agreed in
 [#1143](https://github.com/jackgeek/climon2/issues/1143). Implemented so far
-([#1329](https://github.com/jackgeek/climon2/issues/1329)): `GET` and `HEAD`
+([#1329](https://github.com/jackgeek/climon2/issues/1329),
+[#1331](https://github.com/jackgeek/climon2/issues/1331)): `GET` and `HEAD`
 of the document, of the manifest and of the script, the stylesheet, the font
-and the two icons under `/assets/`, each cached as the table says, and the
-404 refusal for everything else. Nothing more of this page is implemented.**
+and the two icons under `/assets/`, each cached as the table says; the
+redirect from the two numeric addresses; the refusals 431, 421, 404, 403 and
+413; and the headers that every answer carries. A request for `/socket` or
+for a `POST` path that passes every check it has so far gets the 404 until
+that path is built. Only `localhost` is served: listed public addresses come
+with [#1351](https://github.com/jackgeek/climon2/issues/1351). Nothing more
+of this page is implemented.**
 Every HTTP request a [web monitor](../../../../GLOSSARY.md#web-monitor)
 answers. See the [shared rules](README.md), the
 [glossary](../../../../GLOSSARY.md) and the [technical terms](../TERMS.md).
@@ -34,20 +40,21 @@ and a `result` field, refusals of a code or a passkey included.
 
 Two requests are recognised before the path:
 
-- A `GET` whose `Host` is `127.0.0.1` or `[::1]` is redirected with status 307
-  to the root of `localhost` on the web monitor's own port.
+- A `GET` or a `HEAD` whose `Host` is `127.0.0.1` or `[::1]`, on any port, is
+  redirected with status 307 to the root of `localhost` on the web monitor's
+  own port, whatever path it asked for. Any other method there gets the 421.
 - A request a browser marks as fetching a worker script, for any path but
   `/notify/worker.js`, is answered with a worker that unregisters itself and
   reloads its pages. It removes what another program left at this address.
 
 ## Refusals
 
-Checked in this order. Each has one fixed body that repeats nothing from the
-request.
+Checked in this order. Each has one fixed plain-text line as its body, which
+repeats nothing from the request.
 
 | Status | When |
 |---|---|
-| 431 | The request headers are larger than 32 KiB. |
+| 431 | The request's first line and headers are larger than 32 KiB, or it has more than 64 headers. |
 | 421 | `Host`, or a forwarded host header, is neither `localhost` nor a listed [public address](../../../../GLOSSARY.md#web-monitor). The body names climon2 and the `web.addresses` setting. |
 | 404 | The path and method are not in the table above. This includes a cross-origin preflight request. |
 | 403 | `Origin` is missing or does not match `Host`, on `/socket` or a `POST`. |
@@ -55,8 +62,55 @@ request.
 | 409 | `build` is missing or is not this web monitor's, on a `POST`. On `/socket` this is close code 4000 instead. |
 | 400 | A `POST` body is not the object its path expects. |
 
-Every answer, these included, carries the headers fixed by
-[Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014).
+The web monitor compares what a request sent byte for byte. It folds no name
+to one case, and decodes, shortens or completes nothing.
+
+- **`Host`.** A request has exactly one `Host` header: `localhost`, in lower
+  case, alone or followed by `:` and a port from 1 to 65535 with no leading
+  zero. A request with no `Host`, with two, or with any other value gets the
+  421.
+- **Forwarded host headers.** These are `X-Forwarded-Host`,
+  `X-Original-Host` and a `host` parameter of `Forwarded`. Each one present
+  must hold exactly the value of `Host`, or the request gets the 421. A
+  forwarded header can refuse a request and never admits one.
+- **`Origin`.** On `/socket` and on a `POST`, a request has exactly one
+  `Origin` header. At `localhost` it is `http://` followed by the value of
+  `Host`. A missing one, `null`, a repeated one and any other value get the
+  403.
+- **Bodies.** A request declares its body with one `Content-Length` of
+  decimal digits. A repeated `Content-Length`, one that is not a number, and
+  any `Transfer-Encoding` get the 413, as a body over the cap does.
+- **The path.** A file's path is the whole request target: a query after it
+  gets the 404. `/socket` and the `POST` paths take a query.
+
+What is not an HTTP request gets no answer, and its connection is closed.
+
+## Headers of every answer
+
+Every answer, the refusals and the redirect included, carries the headers
+fixed by
+[Define how the web view's assets are served and hardened](https://github.com/jackgeek/climon2/issues/1014),
+each once:
+
+| Header | Value |
+|---|---|
+| `Content-Security-Policy` | `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types climon2-worker` |
+| `X-Frame-Options` | `DENY` |
+| `Cross-Origin-Opener-Policy` | `same-origin` |
+| `Cross-Origin-Resource-Policy` | `same-origin` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Referrer-Policy` | `no-referrer` |
+| `X-Robots-Tag` | `noindex, nofollow` |
+| `Permissions-Policy` | Every feature it names is denied (`camera=()` and so on), except `clipboard-read`, `clipboard-write`, `publickey-credentials-create` and `publickey-credentials-get`, which are allowed for the page's own address (`(self)`). |
+| `Connection` | `close` |
+
+Each answer also states an exact `Content-Type`, its `Content-Length` and a
+`Cache-Control`, which is `no-store` for every refusal and for the redirect.
+The web monitor answers one request on a connection and then ends its side.
+
+No answer carries a header that lets another site read it (no
+`Access-Control-` header), a `Server` header, `Strict-Transport-Security`, a
+cookie or `Service-Worker-Allowed`.
 
 ## Limits
 

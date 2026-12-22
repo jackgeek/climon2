@@ -3,7 +3,10 @@
 //! signal. One runs in a climon2 home at a time.
 //!
 //! So far it serves the files of its page, which are compiled into it
-//! (`page.rs`, ADR 0021), and gives every other request one fixed refusal.
+//! (`page.rs`, ADR 0021). Every request is checked first (`request.rs`):
+//! the address it names, its path and method against a closed list, its
+//! origin and its size. A request that fails a check gets one fixed
+//! refusal, and every answer carries the fixed headers (`answers.rs`).
 //! The page shows an empty terminal: pairing and sessions arrive with
 //! later tickets of the specification.
 //!
@@ -12,9 +15,11 @@
 //! (`climon2_platform::loopback::served`), until
 //! [#1433](https://github.com/jackgeek/climon2/issues/1433).
 
+mod answers;
 mod clock;
 mod listen;
 mod page;
+mod request;
 mod run;
 mod running;
 mod serve;

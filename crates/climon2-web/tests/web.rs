@@ -195,7 +195,10 @@ fn a_log_that_cannot_be_opened_leaves_it_serving() {
     let home = Isolation::new();
     fs::write(home.climon2_home().join("logs"), "not a folder").unwrap();
     let web = started(&home);
-    let answer = web::ask(web.addresses()[0], b"GET / HTTP/1.1\r\n\r\n");
+    let answer = web::ask(
+        web.addresses()[0],
+        b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    );
     assert!(Answer::parse(&answer).is_some(), "{answer:?}");
     assert_eq!(web.stop(Signal::SIGTERM).status.code(), Some(143));
     home.assert_clean();

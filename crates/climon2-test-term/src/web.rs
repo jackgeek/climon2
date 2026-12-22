@@ -407,11 +407,27 @@ pub fn listeners(pid: u32) -> Vec<SocketAddr> {
 /// When nothing listens at `address`, or the answer does not end within
 /// the give-up limit.
 pub fn ask(address: SocketAddr, request: &[u8]) -> Vec<u8> {
+    ask_in_pieces(address, request, request.len().max(1))
+}
+
+/// As [`ask`], with `request` written `piece` bytes at a time, each piece
+/// sent on its own, as a slow client's arrives. Nothing waits between
+/// the pieces.
+///
+/// # Panics
+///
+/// As [`ask`].
+pub fn ask_in_pieces(address: SocketAddr, request: &[u8], piece: usize) -> Vec<u8> {
     let mut stream =
         TcpStream::connect(address).unwrap_or_else(|error| panic!("connect to {address}: {error}"));
     give_up::limit_tcp_reads(&stream);
+    stream
+        .set_nodelay(true)
+        .unwrap_or_else(|error| panic!("send pieces to {address} at once: {error}"));
     // The other side may end the connection before it has read everything.
-    let _ = stream.write_all(request);
+    let _ = request
+        .chunks(piece)
+        .try_for_each(|piece| stream.write_all(piece));
     let mut answer = Vec::new();
     match stream.read_to_end(&mut answer) {
         Err(error) if error.kind() != io::ErrorKind::ConnectionReset => {

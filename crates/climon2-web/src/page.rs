@@ -3,9 +3,8 @@
 //! as a fixed table and answered from memory. Bun built them when the
 //! program was built (`build.rs`); nothing here reads a file.
 //!
-//! A request is answered only when its method is `GET` or `HEAD` and its
-//! path is, byte for byte, a path of the table. No path is decoded,
-//! shortened or completed, so no request names anything else. The build
+//! A file is served at one path, which a request must name byte for byte.
+//! The build
 //! wrote each file's exact content type into the table, and fails for a
 //! file of a kind it has none for, so nothing here guesses one.
 //!
@@ -14,6 +13,10 @@
 //! changed file has another name. A text file has Brotli and gzip copies,
 //! made when the program was built, and a request that accepts one gets
 //! it. Nothing is compressed while serving.
+//!
+//! Which request gets a file is decided before this (`request.rs`), and
+//! every answer's head is made in one place (`answers.rs`).
+use crate::answers::{self, Answer, NEVER_KEPT};
 
 /// One file of the page.
 #[derive(Debug)]
@@ -34,8 +37,6 @@ include!(concat!(env!("OUT_DIR"), "/page.rs"));
 /// How long a browser may keep a file whose name holds a hash of its
 /// content: a year, with no check in between.
 const KEPT: &str = "public, max-age=31536000, immutable";
-/// The document and the manifest are fetched afresh every time.
-const NEVER_KEPT: &str = "no-store";
 
 /// The compressed copies a request accepts.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -64,52 +65,21 @@ impl Accepts {
     }
 }
 
-/// A whole answer: its status line and headers, and the body that follows
-/// them, which is none for a `HEAD`.
-#[derive(Debug, Eq, PartialEq)]
-pub(crate) struct Answer {
-    pub(crate) head: Vec<u8>,
-    pub(crate) body: &'static [u8],
-}
-
-/// The answer to `method` on `path` from `files`, when the two name a
-/// file of the page: `path` is the request's target as it was sent.
-pub(crate) fn answer(
-    files: &'static [File],
-    method: &str,
-    path: &str,
-    accepts: Accepts,
-) -> Option<Answer> {
-    let whole = match method {
-        "GET" => true,
-        "HEAD" => false,
-        _ => return None,
-    };
-    let file = files.iter().find(|file| file.path == path)?;
-    Some(file.answer(accepts, whole))
-}
-
 impl File {
     /// The answer that sends this file to a request that accepts
     /// `accepts`: `whole` with the file, or its status line and headers
     /// alone.
-    fn answer(&self, accepts: Accepts, whole: bool) -> Answer {
+    pub(crate) fn answer(&self, accepts: Accepts, whole: bool) -> Answer {
         let (coding, body) = self.coded(accepts);
-        let mut head = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\n",
-            self.kind,
-            body.len(),
-            cache_control(self.path)
-        );
-        if let Some(coding) = coding {
-            head.push_str(&format!("Content-Encoding: {coding}\r\n"));
-        }
-        if self.brotli.or(self.gzip).is_some() {
-            head.push_str("Vary: Accept-Encoding\r\n");
-        }
-        head.push_str("Connection: close\r\n\r\n");
+        let coded = coding.map(|coding| ("Content-Encoding", coding));
+        let varies = self
+            .brotli
+            .or(self.gzip)
+            .map(|_| ("Vary", "Accept-Encoding"));
+        let own: Vec<_> = coded.into_iter().chain(varies).collect();
+        let cache = cache_control(self.path);
         Answer {
-            head: head.into_bytes(),
+            head: answers::head("200 OK", self.kind, body.len(), cache, &own),
             body: if whole { body } else { b"" },
         }
     }
@@ -177,24 +147,26 @@ mod tests {
         accepts
     }
 
-    /// The answer's lines before its blank line, and its body.
-    fn asked(method: &str, path: &str, accepts: Accepts) -> Option<(Vec<String>, &'static [u8])> {
-        let answer = answer(SAMPLE, method, path, accepts)?;
-        let head = String::from_utf8(answer.head).unwrap();
-        let lines = head
-            .strip_suffix("\r\n\r\n")
-            .expect("a blank line ends the head");
-        Some((
-            lines.split("\r\n").map(str::to_owned).collect(),
-            answer.body,
-        ))
+    /// The answer to `GET path` from the sample: its lines before its
+    /// blank line, without the fixed headers that every answer ends with,
+    /// and its body.
+    fn asked(path: &str, accepts: Accepts) -> (Vec<String>, &'static [u8]) {
+        let file = SAMPLE.iter().find(|file| file.path == path).unwrap();
+        let answer = file.answer(accepts, true);
+        let (status, headers, body) = answers::tests::parts(&answer);
+        let fixed = answers::tests::fixed();
+        let own = headers.len() - fixed.len();
+        assert_eq!(headers[own..], fixed[..], "{path}");
+        let own = headers[..own].iter();
+        let lines = own.map(|(name, value)| format!("{name}: {value}"));
+        (std::iter::once(status).chain(lines).collect(), body)
     }
 
     /// The document is never stored, states its exact type and length, and
     /// says that its bytes depend on what the request accepts.
     #[test]
     fn the_document_is_answered_whole_and_never_stored() {
-        let (head, body) = asked("GET", "/", Accepts::default()).unwrap();
+        let (head, body) = asked("/", Accepts::default());
         assert_eq!(
             head,
             [
@@ -203,7 +175,6 @@ mod tests {
                 "Content-Length: 15",
                 "Cache-Control: no-store",
                 "Vary: Accept-Encoding",
-                "Connection: close",
             ]
         );
         assert_eq!(body, b"<!doctype html>");
@@ -214,7 +185,7 @@ mod tests {
     #[test]
     fn a_hashed_file_is_kept_for_a_year() {
         let path = "/assets/font.0123456789abcdef.woff2";
-        let (head, body) = asked("GET", path, accepts("br, gzip")).unwrap();
+        let (head, body) = asked(path, accepts("br, gzip"));
         assert_eq!(
             head,
             [
@@ -222,7 +193,6 @@ mod tests {
                 "Content-Type: font/woff2",
                 "Content-Length: 6",
                 "Cache-Control: public, max-age=31536000, immutable",
-                "Connection: close",
             ]
         );
         assert_eq!(body, b"a font");
@@ -234,7 +204,7 @@ mod tests {
     #[test]
     fn a_request_gets_the_copy_it_accepts() {
         let sent = |value: &str, path: &str| {
-            let (head, body) = asked("GET", path, accepts(value)).unwrap();
+            let (head, body) = asked(path, accepts(value));
             let coding = head
                 .iter()
                 .find(|line| line.starts_with("Content-Encoding"));
@@ -305,51 +275,17 @@ mod tests {
         assert_eq!(accepted, brotli);
     }
 
-    /// `HEAD` gets the head that `GET` gets, and no body.
+    /// Without its body, an answer has the head that it has with it.
     #[test]
-    fn head_gets_the_same_head_and_no_body() {
-        for path in ["/", "/assets/font.0123456789abcdef.woff2"] {
+    fn an_answer_without_its_body_has_the_same_head() {
+        for file in SAMPLE {
             for accepted in [Accepts::default(), accepts("br")] {
-                let got = answer(SAMPLE, "GET", path, accepted).unwrap();
-                let head = answer(SAMPLE, "HEAD", path, accepted).unwrap();
-                assert_eq!(head.head, got.head, "{path}");
-                assert_eq!(head.body, b"", "{path}");
-                assert!(!got.body.is_empty(), "{path}");
+                let whole = file.answer(accepted, true);
+                let headed = file.answer(accepted, false);
+                assert_eq!(headed.head, whole.head, "{}", file.path);
+                assert_eq!(headed.body, b"", "{}", file.path);
+                assert!(!whole.body.is_empty(), "{}", file.path);
             }
-        }
-    }
-
-    /// Only `GET` and `HEAD`, and only a path of the table byte for byte,
-    /// are answered.
-    #[test]
-    fn nothing_else_is_answered() {
-        for method in [
-            "POST", "PUT", "DELETE", "OPTIONS", "get", "Get", "GETS", "", "HEAD ",
-        ] {
-            assert_eq!(asked(method, "/", Accepts::default()), None, "{method:?}");
-        }
-        for path in [
-            "",
-            "//",
-            "/?",
-            "/?build=1",
-            "/#",
-            "/index.html",
-            "/assets",
-            "/assets/",
-            "/assets/font.woff2",
-            "/assets/font.0123456789abcdef.woff2/",
-            "/assets/font.0123456789abcdef.woff2?",
-            "/assets/font.0123456789abcdef.woff2.br",
-            "/assets/../",
-            "/assets/%66ont.0123456789abcdef.woff2",
-            "/ASSETS/font.0123456789abcdef.woff2",
-            "assets/font.0123456789abcdef.woff2",
-            "http://localhost/",
-            "*",
-        ] {
-            assert_eq!(asked("GET", path, Accepts::default()), None, "{path:?}");
-            assert_eq!(asked("HEAD", path, Accepts::default()), None, "{path:?}");
         }
     }
 
@@ -415,13 +351,8 @@ mod tests {
             ]
         );
         for file in FILES {
-            let answer = answer(FILES, "GET", file.path, Accepts::default());
-            assert_eq!(
-                answer.map(|answer| answer.body),
-                Some(file.plain),
-                "{}",
-                file.path
-            );
+            let answer = file.answer(Accepts::default(), true);
+            assert_eq!(answer.body, file.plain, "{}", file.path);
         }
     }
 
