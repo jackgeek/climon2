@@ -1,15 +1,48 @@
-//! The results of Yield and Retake (`yield-v1`, ADR 0019). A Yield's
-//! success says whether the connection was an attachment until then; it
-//! ends the control period the role held, with no revocation. A Retake is
-//! granted, naming the authority now held, or declined with no effect.
+//! The requests that take or give up control, and the results of Yield and
+//! Retake (`yield-v1`, ADR 0019). A Yield's success says whether the
+//! connection was an attachment until then; it ends the control period the
+//! role held, with no revocation. A Retake is granted, naming the authority
+//! now held, or declined with no effect.
 
-use super::{Changed, Done};
+use super::{super::request::Switch, Changed, Done, Expects, acquired};
 use climon2_core::{
     native,
-    wire::{AuthorityIds, AuthorityResult, Success},
+    wire::{self, AuthorityIds, AuthorityResult, ControlRecord, Counter, Family, Frame, Success},
 };
 
-pub(super) fn yielded(success: Success) -> Option<Done> {
+impl Switch {
+    /// The result its success must carry.
+    pub(super) fn expects(&self) -> Expects {
+        let result = match self {
+            Self::Acquire => acquired,
+            Self::Yield => yielded,
+            Self::Retake(_) => retaken,
+        };
+        Expects {
+            result,
+            input: None,
+        }
+    }
+
+    /// The family it needs selected, if any.
+    pub(super) fn family(&self) -> Option<Family> {
+        match self {
+            Self::Acquire => None,
+            Self::Yield | Self::Retake(_) => Some(Family::YieldV1),
+        }
+    }
+
+    /// Its wire request, as `request_id`.
+    pub(super) fn frame(self, request_id: Counter) -> Frame {
+        match self {
+            Self::Acquire => wire::Acquire { request_id }.to_frame(),
+            Self::Yield => wire::Yield { request_id }.to_frame(),
+            Self::Retake(period) => wire::Retake { request_id, period }.to_frame(),
+        }
+    }
+}
+
+fn yielded(success: Success) -> Option<Done> {
     match success {
         Success::Yielded { changed } => Some(Done::Changed(Changed::Yielded(changed))),
         _ => None,
@@ -17,7 +50,7 @@ pub(super) fn yielded(success: Success) -> Option<Done> {
 }
 
 /// A granted Retake always changed control: the connection had none.
-pub(super) fn retaken(success: Success) -> Option<Done> {
+fn retaken(success: Success) -> Option<Done> {
     match success {
         Success::Retaken {
             period,
@@ -45,8 +78,8 @@ mod tests {
     };
     use super::*;
     use climon2_core::wire::{
-        self, Available, ControlGranted, ControlRecord, Counter, Families, Frame, FrameLimit,
-        Geometry, GrantReason, InitialMetadata, Mode, Request, Requested, RestorationBegin,
+        Available, ControlGranted, Families, FrameLimit, Geometry, GrantReason, InitialMetadata,
+        Mode, Request, Requested, RestorationBegin,
     };
     use std::num::NonZeroU32;
 
@@ -121,9 +154,10 @@ mod tests {
         opened(&["daemon-wire-v1", "monitor-v1", "yield-v1"])
     }
 
-    /// Sends `act` as public request [`ID`], with no deadline: the wire
+    /// Sends `switch` as public request [`ID`], with no deadline: the wire
     /// request it became.
-    fn send(stream: &mut Stream, act: Act) -> Request {
+    fn send(stream: &mut Stream, switch: Switch) -> Request {
+        let act = Act::Switch(switch);
         let sent = Sent::Command {
             id: ID,
             expects: act.expects(),
@@ -190,26 +224,32 @@ mod tests {
     fn yield_and_retake_need_the_family_selected() {
         let without = opened(&["daemon-wire-v1", "monitor-v1"]);
         let with = selecting();
-        for act in [Act::Yield, Act::Retake(counter(2))] {
+        assert!(without.supports(&Act::Switch(Switch::Acquire)));
+        for act in [Switch::Yield, Switch::Retake(counter(2))].map(Act::Switch) {
             assert!(!without.supports(&act), "{act:?}");
             assert!(with.supports(&act), "{act:?}");
         }
     }
 
-    /// ADR 0019 (library stream): Yield goes on the wire as Yield, and
-    /// Retake as Retake with the period it names.
+    /// ADR 0019 (library stream): each goes on the wire as the request of
+    /// its name, Retake with the period it names.
     #[test]
     fn each_request_is_its_wire_request() {
         let mut stream = selecting();
         let request_id = counter(stream.last + 1);
         assert_eq!(
-            send(&mut stream, Act::Yield),
+            send(&mut stream, Switch::Acquire),
+            Request::Acquire(wire::Acquire { request_id })
+        );
+        let request_id = counter(stream.last + 1);
+        assert_eq!(
+            send(&mut stream, Switch::Yield),
             Request::Yield(wire::Yield { request_id })
         );
         let request_id = counter(stream.last + 1);
         let period = counter(4);
         assert_eq!(
-            send(&mut stream, Act::Retake(period)),
+            send(&mut stream, Switch::Retake(period)),
             Request::Retake(wire::Retake { request_id, period })
         );
     }
@@ -224,7 +264,7 @@ mod tests {
         let held = ids(2, 3);
         granted(&mut stream, held, GrantReason::Acquire);
         begin(&mut stream, held);
-        send(&mut stream, Act::Yield);
+        send(&mut stream, Switch::Yield);
         assert!(display(&mut stream, held).is_ok());
         let effect = answer(&mut stream, Success::Yielded { changed: true }).unwrap();
         assert_eq!(done(effect), Done::Changed(Changed::Yielded(true)));
@@ -240,7 +280,7 @@ mod tests {
         let held = ids(2, 3);
         granted(&mut stream, held, GrantReason::Acquire);
         begin(&mut stream, held);
-        send(&mut stream, Act::Yield);
+        send(&mut stream, Switch::Yield);
         let response = serde_json::json!({
             "request_id": stream.last.to_string(),
             "outcome": "rejected",
@@ -258,7 +298,7 @@ mod tests {
     #[test]
     fn a_granted_retake_names_the_authority_now_held() {
         let mut stream = selecting();
-        send(&mut stream, Act::Retake(counter(2)));
+        send(&mut stream, Switch::Retake(counter(2)));
         let authority = ids(5, 9);
         let grant = granted(&mut stream, authority, GrantReason::Retake);
         assert!(matches!(
@@ -288,7 +328,7 @@ mod tests {
     #[test]
     fn a_declined_retake_is_its_own_success() {
         let mut stream = selecting();
-        send(&mut stream, Act::Retake(counter(2)));
+        send(&mut stream, Switch::Retake(counter(2)));
         let effect = answer(&mut stream, Success::RetakeDeclined {}).unwrap();
         assert_eq!(done(effect), Done::bare(native::RETAKE_DECLINED));
     }
@@ -297,17 +337,20 @@ mod tests {
     /// any other result is the daemon's fault.
     #[test]
     fn a_success_of_another_kind_is_a_fault() {
-        let wrong: [(Act, Success); 3] = [
-            (Act::Yield, Success::RetakeDeclined {}),
-            (Act::Retake(counter(2)), Success::Yielded { changed: false }),
+        let wrong: [(Switch, Success); 3] = [
+            (Switch::Yield, Success::RetakeDeclined {}),
             (
-                Act::Retake(counter(2)),
+                Switch::Retake(counter(2)),
+                Success::Yielded { changed: false },
+            ),
+            (
+                Switch::Retake(counter(2)),
                 Success::Annotations { changed: false },
             ),
         ];
-        for (act, success) in wrong {
+        for (switch, success) in wrong {
             let mut stream = selecting();
-            send(&mut stream, act);
+            send(&mut stream, switch);
             assert_eq!(answer(&mut stream, success).unwrap_err(), MISMATCHED);
         }
     }

@@ -214,21 +214,10 @@ impl Act {
                 result: pulled,
                 input: None,
             },
-            Self::Acquire => Expects {
-                result: acquired,
-                input: None,
-            },
+            Self::Switch(switch) => switch.expects(),
             Self::Held(_, held) => held.expects(),
             Self::Annotate(_) => Expects {
                 result: annotated,
-                input: None,
-            },
-            Self::Yield => Expects {
-                result: yielding::yielded,
-                input: None,
-            },
-            Self::Retake(_) => Expects {
-                result: yielding::retaken,
                 input: None,
             },
         }
@@ -237,23 +226,20 @@ impl Act {
     /// The family it needs selected, if any.
     fn family(&self) -> Option<Family> {
         match self {
-            Self::Acquire => None,
+            Self::Switch(switch) => switch.family(),
             Self::Held(_, held) => held.family(),
             Self::Annotate(_) => Some(Family::AnnotationsV1),
             Self::Pull => Some(Family::ClipboardV1),
-            Self::Yield | Self::Retake(_) => Some(Family::YieldV1),
         }
     }
 
     /// Its wire request, as `request_id`.
     fn frame(self, request_id: Counter) -> Frame {
         match self {
-            Self::Acquire => wire::Acquire { request_id }.to_frame(),
+            Self::Switch(switch) => switch.frame(request_id),
             Self::Held(authority, held) => held.frame(request_id, authority),
             Self::Annotate(change) => wire::SetAnnotations::new(request_id, &change).to_frame(),
             Self::Pull => wire::PullClipboard { request_id }.to_frame(),
-            Self::Yield => wire::Yield { request_id }.to_frame(),
-            Self::Retake(period) => wire::Retake { request_id, period }.to_frame(),
         }
     }
 }

@@ -79,21 +79,27 @@ pub(super) struct Command {
     pub(super) act: Act,
 }
 
-/// What a command asks of the daemon: control, or an act under the period
-/// and restoration it names.
+/// What a command asks of the daemon: to take or give up control, or an
+/// act under the period and restoration it names.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum Act {
-    Acquire,
+    Switch(Switch),
     Held(AuthorityIds, Held),
     /// Set annotations, which names no authority (#607).
     Annotate(Change),
     /// Pull clipboard, which names no authority either (ADR 0023).
     Pull,
-    /// Yield: the connection gives up control and its attachment, and stays
-    /// a passive monitor connection (ADR 0019).
+}
+
+/// An act that takes or gives up control, under no authority of its own.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum Switch {
+    Acquire,
+    /// The connection gives up control and its attachment, and stays a
+    /// passive monitor connection (ADR 0019).
     Yield,
-    /// Retake: control back, unless a control period started after the one
-    /// it names (ADR 0019).
+    /// Control back, unless a control period started after the one it
+    /// names (ADR 0019).
     Retake(Counter),
 }
 
@@ -242,7 +248,7 @@ fn pull_clipboard(_: &native::Request, _: Capacity) -> Result<(Operation, u64), 
 unsafe fn acquire(request: &native::Request, _: Capacity) -> Result<(Operation, u64), Failure> {
     // SAFETY: guaranteed by the caller.
     let generation = nonzero(unsafe { request.args.generation })?;
-    Ok(command(generation, Act::Acquire, REQUEST))
+    Ok(command(generation, Act::Switch(Switch::Acquire), REQUEST))
 }
 
 /// A nonzero generation, period and restoration ID, never substituted for

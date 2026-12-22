@@ -397,16 +397,11 @@ impl<E> Local<E> {
 /// bytes.
 fn native_request(request_id: u64, request: &Request, generation: u64) -> native::Request {
     let (tag, args) = match *request {
-        Request::Acquire | Request::Annotate(_) | Request::PullClipboard => {
-            unauthorized(request, generation)
-        }
-        Request::Yield => (native::YIELD, native::RequestArgs { generation }),
-        Request::Retake(period) => (
-            native::RETAKE,
-            native::RequestArgs {
-                retake: native::Retake { generation, period },
-            },
-        ),
+        Request::Acquire
+        | Request::Yield
+        | Request::Retake(_)
+        | Request::Annotate(_)
+        | Request::PullClipboard => unauthorized(request, generation),
         Request::Ready(held)
         | Request::Acknowledge(held)
         | Request::Focus(held, _)
@@ -444,9 +439,8 @@ fn native_request(request_id: u64, request: &Request, generation: u64) -> native
     }
 }
 
-/// A request that carries no authority: Acquire under the created
-/// `generation`, Set annotations, or Pull clipboard, which has no
-/// arguments at all.
+/// A request that carries no authority: Set annotations, Pull clipboard,
+/// which has no arguments at all, or one that takes or gives up control.
 fn unauthorized(request: &Request, generation: u64) -> (u32, native::RequestArgs) {
     match request {
         Request::Annotate(change) => annotate(change),
@@ -454,6 +448,19 @@ fn unauthorized(request: &Request, generation: u64) -> (u32, native::RequestArgs
             native::PULL_CLIPBOARD,
             native::RequestArgs { generation: 0 },
         ),
+        _ => switch(request, generation),
+    }
+}
+
+/// A request that takes or gives up control, under the created
+/// `generation`: Yield, Retake with its period (ADR 0019), or Acquire.
+fn switch(request: &Request, generation: u64) -> (u32, native::RequestArgs) {
+    match *request {
+        Request::Yield => (native::YIELD, native::RequestArgs { generation }),
+        Request::Retake(period) => {
+            let retake = native::Retake { generation, period };
+            (native::RETAKE, native::RequestArgs { retake })
+        }
         _ => (native::ACQUIRE, native::RequestArgs { generation }),
     }
 }

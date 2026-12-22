@@ -19,28 +19,29 @@ pub(crate) fn request(
 ) -> Option<Request> {
     use climon2_embed::request::{Paste, Request as Asked};
     let arguments = match request {
-        Asked::Acquire => Arguments::TakeControl(generation),
+        Asked::Acquire => Some(Arguments::TakeControl(generation)),
         Asked::Input(held, bytes) | Asked::Paste(held, Paste { bytes, .. }) => {
-            Arguments::Input(Input {
+            Some(Arguments::Input(Input {
                 authority: authority(held),
                 bytes: bytes.clone(),
-            })
+            }))
         }
-        Asked::Annotate(_) | Asked::PullClipboard => unauthorized(request),
-        Asked::Yield | Asked::Retake(_) => return None,
-        held => authorized(held),
+        Asked::Annotate(_) | Asked::PullClipboard | Asked::Yield | Asked::Retake(_) => {
+            unauthorized(request)
+        }
+        held => Some(authorized(held)),
     };
-    Some(Request { id, arguments })
+    arguments.map(|arguments| Request { id, arguments })
 }
 
 /// A request that carries no authority: Set annotations with its change,
-/// or else Pull clipboard, which carries nothing.
-fn unauthorized(request: &climon2_embed::request::Request) -> Arguments {
+/// or Pull clipboard, which carries nothing; None for Yield and Retake.
+fn unauthorized(request: &climon2_embed::request::Request) -> Option<Arguments> {
+    use climon2_embed::request::Request as Asked;
     match request {
-        climon2_embed::request::Request::Annotate(change) => {
-            Arguments::SetAnnotations(set_annotations(change))
-        }
-        _ => Arguments::PullClipboard,
+        Asked::Annotate(change) => Some(Arguments::SetAnnotations(set_annotations(change))),
+        Asked::PullClipboard => Some(Arguments::PullClipboard),
+        _ => None,
     }
 }
 

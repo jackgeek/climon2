@@ -3,7 +3,7 @@
 //! last held. Each goes to the opened generation it names, as Acquire does.
 
 use super::{
-    super::failure::Failure, Act, Capacity, Operation, REQUEST, command, invalid, nonzero,
+    super::failure::Failure, Act, Capacity, Operation, REQUEST, Switch, command, invalid, nonzero,
 };
 use climon2_core::{native, wire::Counter};
 
@@ -18,7 +18,7 @@ pub(super) unsafe fn yield_request(
 ) -> Result<(Operation, u64), Failure> {
     // SAFETY: guaranteed by the caller.
     let generation = nonzero(unsafe { request.args.generation })?;
-    Ok(command(generation, Act::Yield, REQUEST))
+    Ok(command(generation, Act::Switch(Switch::Yield), REQUEST))
 }
 
 /// `CM1_RETAKE` names the opened generation and the period last held in
@@ -35,7 +35,8 @@ pub(super) unsafe fn retake(
     let retake = unsafe { request.args.retake };
     let generation = nonzero(retake.generation)?;
     let period = Counter::new(retake.period).ok_or(invalid("period must be nonzero"))?;
-    Ok(command(generation, Act::Retake(period), REQUEST))
+    let act = Act::Switch(Switch::Retake(period));
+    Ok(command(generation, act, REQUEST))
 }
 
 #[cfg(test)]
@@ -62,7 +63,8 @@ mod tests {
         unsafe { parse(request, CAPACITY) }
     }
 
-    fn submitted(generation: u64, act: Act) -> Submitted {
+    fn submitted(generation: u64, switch: Switch) -> Submitted {
+        let act = Act::Switch(switch);
         let generation = Some(generation);
         Submitted {
             id: 9,
@@ -81,7 +83,7 @@ mod tests {
     #[test]
     fn a_yield_names_its_generation() {
         let yielding = |generation| request(native::YIELD, native::RequestArgs { generation });
-        assert_eq!(parsed(&yielding(7)), Ok(submitted(7, Act::Yield)));
+        assert_eq!(parsed(&yielding(7)), Ok(submitted(7, Switch::Yield)));
         assert_eq!(
             parsed(&yielding(0)),
             Err(invalid("generation must be nonzero"))
@@ -96,7 +98,7 @@ mod tests {
         let period = Counter::new(4).unwrap();
         assert_eq!(
             parsed(&retaking(7, 4)),
-            Ok(submitted(7, Act::Retake(period)))
+            Ok(submitted(7, Switch::Retake(period)))
         );
         assert_eq!(
             parsed(&retaking(0, 4)),

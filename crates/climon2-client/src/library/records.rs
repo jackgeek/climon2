@@ -867,8 +867,17 @@ fn granted(reason: GrantReason) -> u32 {
         GrantReason::Attach => native::ATTACH,
         GrantReason::Acquire => native::TAKE_CONTROL,
         GrantReason::Retake => native::RETAKE_CONTROL,
-        GrantReason::HandBack => native::HAND_BACK,
-        GrantReason::Successor => native::SUCCESSOR,
+        GrantReason::HandBack | GrantReason::Successor => passed(reason),
+    }
+}
+
+/// The native reason of a grant the connection did not ask for, another's
+/// departure passing control to it.
+fn passed(reason: GrantReason) -> u32 {
+    if reason == GrantReason::HandBack {
+        native::HAND_BACK
+    } else {
+        native::SUCCESSOR
     }
 }
 
