@@ -297,11 +297,11 @@ mod tests {
                 (b"\x1dg", Modal::SessionsList),
             ] {
                 shown(interface);
-                let spots = (1..=60).filter(|column| {
+                let mut spots = (1..=60).filter(|column| {
                     let spot = interface.device.screen.on_status((column - 1, 0));
                     spot.flatten().is_some()
                 });
-                let spot = spots.last().expect("the palette's hint");
+                let spot = spots.next_back().expect("the palette's hint");
                 for outside in [BACKDROP, (spot, 1)] {
                     interface.input(keys).unwrap();
                     assert_eq!(modal(interface), Some(open));
