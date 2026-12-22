@@ -9,6 +9,8 @@ use std::{fs, path::Path};
 
 #[path = "workflows/archives.rs"]
 mod archives;
+#[path = "workflows/dependencies.rs"]
+mod dependencies;
 #[path = "workflows/gate_order.rs"]
 mod gate_order;
 #[path = "workflows/macos.rs"]

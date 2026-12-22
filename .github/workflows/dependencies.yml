@@ -1,0 +1,50 @@
+name: Dependencies
+
+# cargo-deny (deny.toml) checks the workspace's third-party crates: RustSec
+# advisories (vulnerable, unmaintained, unsound or yanked), licences, banned
+# crates and where crates come from.
+#
+# A pull request runs it only when it changes what the check reads; that list
+# is tools/quality_paths.py's DEPENDENCY_FILES and any Cargo.toml, and
+# merge-ready then waits for it. A new advisory can name a crate already in
+# Cargo.lock without any change here, so main is checked every day as well; a
+# scheduled failure is sent to whoever last changed this file's schedule.
+#
+# A draft pull request runs nothing until it is marked ready (#1733).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - ".github/workflows/dependencies.yml"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - ".github/workflows/dependencies.yml"
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('dependencies-pr-{0}', github.event.pull_request.number) || format('dependencies-run-{0}', github.run_id) }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-deny:
+    name: cargo-deny
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
