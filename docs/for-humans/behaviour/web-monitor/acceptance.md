@@ -146,6 +146,12 @@ plain command for each mutant.
 Each goal of the [threat model](../../threat-model.md#security-goals) has
 these scenarios. A test reads this table and fails when a goal is missing, or
 has no scenario at the Web layer and is not marked as shown in a browser only.
+It also fails when a row names no scenario, or one that no scenario document
+lists, and when a goal marked as shown in a browser only has no scenario at the
+Page layer. The test is in
+[`xtask/src/qualify/web.rs`](../../../../xtask/src/qualify/web.rs), with the
+check that each crate README's list of executed scenarios names real
+scenarios, at layers they require, and real tests.
 
 | Goal | Scenarios | Browser only |
 |---|---|---|
@@ -310,7 +316,4 @@ Each of these must be built before the scenarios that need it can run:
 - the file of key and search cases generated from the monitor library;
 - a comparison of drawn cells in a browser with expected ones;
 - coverage, CRAP scores and mutation for TypeScript in the quality gate;
-- the test that reads the security goals table. The `xtask` check that
-  compares acceptance documents with crate READMEs must learn these four
-  files;
 - the axe-core rules engine, pinned, for tests only.

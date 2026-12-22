@@ -1,0 +1,11 @@
+# JetBrains Mono 2.304, the terminal font the web monitor's page ships (spec
+# #1300): the regular and bold web fonts of the official JetBrains/JetBrainsMono
+# release zip, and its licence. The two fonts are committed unchanged under
+# crates/climon2-web/page/src/fonts, and a test of climon2-web holds them to
+# the hashes below. Hashes are SHA-256 in lowercase hex; each `file` line is a
+# path inside the zip and its hash.
+url https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip
+package 6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf
+file fonts/webfonts/JetBrainsMono-Regular.woff2 a9cb1cd82332b23a47e3a1239d25d13c86d16c4220695e34b243effa999f45f2
+file fonts/webfonts/JetBrainsMono-Bold.woff2 c503cc5ec5f8b2c7666b7ecda1adf44bd45f2e6579b2eba0fc292150416588a2
+file OFL.txt 30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad

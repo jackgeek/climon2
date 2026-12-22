@@ -1,0 +1,29 @@
+/* The page's one stylesheet: xterm.js's own styles, the terminal's font and
+   the page's layout. A font is named by its plain name under /assets/, and
+   the build writes the name with its content hash in its place. */
+@import "@xterm/xterm/css/xterm.css";
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 400;
+  font-display: block;
+  src: url("/assets/JetBrainsMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 700;
+  font-display: block;
+  src: url("/assets/JetBrainsMono-Bold.woff2") format("woff2");
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #14161b;
+}
+
+#terminal {
+  height: 100%;
+}

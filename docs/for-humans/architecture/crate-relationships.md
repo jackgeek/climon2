@@ -83,7 +83,7 @@ flowchart TB
 | `climon2-monitor` | The [monitor library](../../../GLOSSARY.md#sessions): a whole monitor with no interface of its own, which tracks every live session and decides what each action does. One consumer thread steps it; the terminal interface is its one consumer today. |
 | `climon2-embed` | [Client embedding](../../../GLOSSARY.md#sessions): loading a release's client library and running one client instance for one session. The monitor uses it for local sessions, and the relay for each session stream. |
 | `climon2-relay` | The [relay](../../../GLOSSARY.md#monitor-links) that `c2 relay` runs on macOS, Linux and Windows (#548), with a terminal interface of its own. It binds its listener, mints link invitations, pairs with hub monitors, accepts their links and, while linked, advertises its home's sessions and runs a client for each session stream its hub monitor opens. It never depends on the monitor library. |
-| `climon2-web` | The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs on macOS and Linux. So far it checks `config.toml`, listens on the machine's loopback addresses, lets one run in a climon2 home at a time and answers every request with one fixed refusal; it shows no session yet. It checks the monitor's part of `config.toml` through `climon2-config`. On Windows its executable only says that the web monitor is not available there yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)). |
+| `climon2-web` | The [web monitor](../../../GLOSSARY.md#web-monitor) that `c2 web` runs on macOS and Linux. So far it checks `config.toml`, listens on the machine's loopback addresses, lets one run in a climon2 home at a time and serves its page, an empty terminal so far; every other request gets one fixed refusal, and it shows no session yet. The crate holds the page's sources, and its build script builds them with Bun and compiles the result in ([#1329](https://github.com/jackgeek/climon2/issues/1329)). It checks the monitor's part of `config.toml` through `climon2-config`. On Windows its executable only says that the web monitor is not available there yet ([#1433](https://github.com/jackgeek/climon2/issues/1433)). |
 | `climon2-link` | The link code of [monitor links](../../../GLOSSARY.md#monitor-links): what a hub monitor and a relay say to each other over a plain byte stream. It performs no input or output and takes the time and its randomness from its caller. It holds the opening exchange, the pinned-key handshake, framing and pairing, which the monitor library and the relay run over their TCP connections. |
 
 ## Planned dependencies
@@ -106,7 +106,7 @@ flowchart TB
 
 | Crate | Purpose |
 | --- | --- |
-| `climon2-web` | Exists today. It will be a consumer of the monitor library, as the monitor's terminal interface is: it will serve the web view to browsers over HTTP and WebSocket and invoke the same actions. It will also hold the page itself, written in TypeScript and compiled into the executable. |
+| `climon2-web` | Exists today. It will be a consumer of the monitor library, as the monitor's terminal interface is: it will serve the web view to browsers over HTTP and WebSocket and invoke the same actions. It holds the page itself, written in TypeScript and compiled into the executable. |
 | `climon2-monitor`, `climon2-link`, `climon2-core` | Exist today; described under the first diagram. |
 
 The plan keeps Ratatui in `climon2-monitor-tui` and `climon2-relay` only, and
@@ -117,8 +117,15 @@ and the architecture guard refuses each of those edges. It will forward
 terminal bytes for the browser to interpret and keep no model of its own
 ([ADR 0012](../../adr/0012-browser-as-disposable-renderer.md)).
 
-Building `climon2-web` will need Bun, which bundles the page
+Building `climon2-web` needs Bun: a JavaScript runtime, package manager and
+bundler in one program, which builds the page
 ([ADR 0021](../../adr/0021-web-view-runs-only-its-own-code-and-xterm-js.md)).
+The crate's build script fetches the one release that `pins/bun.txt` names
+and runs no Bun whose hash differs from the one pinned there. Bun installs
+the page's two packages, xterm.js and its fit addon, at the versions and
+hashes the crate locks. No crate depends on Bun or on those packages, so
+neither is in the diagrams. [Development](../development.md#what-you-need)
+says what the build needs from the machine.
 Its browser tests will need Node and Playwright, which no crate depends on
 and no release holds
 ([web monitor acceptance criteria](../behaviour/web-monitor/README.md)).
@@ -329,6 +336,15 @@ guard rejects any crate outside that list, Ratatui among them. On Unix its
 tests consume `climon2-test-term` for the Web harness, and the harness
 consumes it only to unify `test-hooks` into the test build, where the
 feature marks the executable as a test build and gates no hook yet.
+
+**Current (#1329):** `climon2-web` holds the page: its sources are in the
+crate's `page` folder, and the crate's build script builds them and writes
+the table of built files that the crate includes. Nothing built is in the
+repository. The build script uses `sha2`, from ADR 0024's list, to check the
+pinned Bun and nothing else; the guard counts a build dependency as it counts
+any other. The tests of the packaged page consume `brotli-decompressor` and
+`flate2` from `climon2-e2e`, to decode what the web monitor serves with
+decoders its build does not use.
 
 **Current (#492, #495):** `climon2-link` exists, and depends on no
 workspace crate. The workspace test that reads `cargo metadata` holds it

@@ -39,7 +39,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 /// Started, it says where it listens, answers on each loopback address
-/// and on no other, and stops on Ctrl+C, a termination or a hang-up with
+/// and on no other, with the page's document or the refusal, and stops on Ctrl+C, a termination or a hang-up with
 /// 128 + the signal, leaving no state file.
 #[test]
 fn it_serves_on_loopback_until_a_signal_stops_it() {
@@ -53,9 +53,12 @@ fn it_serves_on_loopback_until_a_signal_stops_it() {
         let addresses = web.addresses();
         assert_eq!(web.listeners(), addresses, "{signal}");
         for address in &addresses {
-            let answer = web::ask(*address, b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
-            let answer = Answer::parse(&answer).expect("an HTTP answer");
-            assert_eq!(answer.status, "HTTP/1.1 404 Not Found", "{address}");
+            for (path, status) in [("/", "HTTP/1.1 200 OK"), ("/x", "HTTP/1.1 404 Not Found")] {
+                let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+                let answer = web::ask(*address, request.as_bytes());
+                let answer = Answer::parse(&answer).expect("an HTTP answer");
+                assert_eq!(answer.status, status, "{address}{path}");
+            }
         }
         let state_file = web.state_file().to_owned();
         let listed: Vec<_> = addresses.iter().map(ToString::to_string).collect();
