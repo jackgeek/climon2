@@ -67,8 +67,6 @@ fn publish(replies: Value) -> Value {
             "21",
             "--own-runners",
             "linux,windows,macos",
-            "--macos-tests",
-            "on",
         ],
         Some(replies),
     );
@@ -100,25 +98,240 @@ fn checked(path: &str) -> Value {
     data[jobs_path(2)] = jobs(&[
         "Platforms",
         "ubuntu-24.04 / bash 5",
-        "macos-15 / bash 5",
         "Platform-neutral / ubuntu-24.04",
-        "Platform-neutral / windows-latest",
-        "Windows scope",
         "Archive scope",
         "Windows dist / windows-2025",
-        "Windows test / windows-2025",
-        "Windows archive / windows-2025",
+        "Smoke / windows-2025",
         "Release artifact / linux-x86_64-gnu",
         "Release artifact / macos-universal",
+        "Smoke / macos-15",
         "Final archive / ubuntu-24.04 / bash 5",
-        "Final archive / macos-15 / bash 5",
     ]);
     data
 }
 
+/// `checked(path)` for a change that affects Windows, with the Windows jobs
+/// such a change runs: Platform, Scenarios and, the archive jobs being in
+/// scope, the Windows archive.
+fn checked_windows(path: &str) -> Value {
+    with(checked(path), &WINDOWS_AFFECTED)
+}
+
+/// `data` with the Checks job `name` ending as `conclusion`.
+fn concluded(mut data: Value, name: &str, conclusion: &str) -> Value {
+    let job = data[jobs_path(2)]["jobs"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|job| job["name"] == name)
+        .unwrap_or_else(|| panic!("no job {name}"));
+    job["conclusion"] = json!(conclusion);
+    data
+}
+
+/// `data` without the Checks job `name`.
+fn without(mut data: Value, name: &str) -> Value {
+    data[jobs_path(2)]["jobs"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|job| job["name"] != name);
+    data
+}
+
+/// `data` with the Checks jobs `names` added, each a success.
+fn with(mut data: Value, names: &[&str]) -> Value {
+    let jobs = data[jobs_path(2)]["jobs"].as_array_mut().unwrap();
+    for job in jobs_of(names) {
+        jobs.push(job);
+    }
+    data
+}
+
+fn jobs_of(names: &[&str]) -> Vec<Value> {
+    jobs(names)["jobs"].as_array().unwrap().clone()
+}
+
+const MACOS_AFFECTED: [&str; 2] = ["Platform / macos-15", "Scenarios / macos-15"];
+const WINDOWS_AFFECTED: [&str; 3] = [
+    "Platform / windows-2025",
+    "Scenarios / windows-2025",
+    "Windows archive / windows-2025",
+];
+
+/// #1662: a pull request runs macOS's Release artifact and Smoke jobs
+/// always, and they are required always; the full macOS tests and the
+/// macOS final archive run only on main and are never required.
+#[test]
+fn every_pull_request_requires_the_macos_release_artifact_and_smoke_test() {
+    let path = "docs/for-humans/guide/commands.md";
+    assert_eq!(publish(checked(path))["state"], "success");
+    for name in ["Release artifact / macos-universal", "Smoke / macos-15"] {
+        assert_eq!(
+            publish(without(checked(path), name))["state"],
+            "failure",
+            "{name}"
+        );
+        for conclusion in ["skipped", "failure", "cancelled"] {
+            let data = concluded(checked(path), name, conclusion);
+            assert_eq!(publish(data)["state"], "failure", "{name} {conclusion}");
+        }
+    }
+}
+
+/// #1662: a change that affects macOS, as `tools/affected.py` decides, also
+/// requires the Platform and Scenarios jobs; one that does not, does not.
+#[test]
+fn a_change_that_affects_macos_requires_its_platform_and_scenarios_jobs() {
+    let path = "crates/climon2-platform/src/host_name.unix.rs";
+    let gated = |data: Value| {
+        let mut data = data;
+        data[runs_path()]["workflow_runs"]
+            .as_array_mut()
+            .unwrap()
+            .push(run("quality", 3));
+        data[jobs_path(3)] = jobs(&[
+            "Select the gates and the changed-source mutation base",
+            "Linux CRAP and mutation / own hardware",
+        ]);
+        data
+    };
+    assert_eq!(publish(gated(checked(path)))["state"], "failure");
+    let both = gated(with(checked(path), &MACOS_AFFECTED));
+    assert_eq!(publish(both.clone())["state"], "success");
+    for name in MACOS_AFFECTED {
+        assert_eq!(
+            publish(without(both.clone(), name))["state"],
+            "failure",
+            "{name}"
+        );
+        let skipped = concluded(both.clone(), name, "skipped");
+        assert_eq!(publish(skipped)["state"], "failure", "{name}");
+    }
+    // A Windows-only change leaves macOS's platform tier out.
+    let windows = "crates/climon2-platform/src/host_name.windows.rs";
+    let mut data = checked_windows(windows);
+    data[runs_path()]["workflow_runs"]
+        .as_array_mut()
+        .unwrap()
+        .push(run("quality", 3));
+    data[jobs_path(3)] = jobs(&[
+        "Select the gates and the changed-source mutation base",
+        "Linux CRAP and mutation / own hardware",
+        "Windows-only CRAP and mutation / own hardware",
+    ]);
+    assert_eq!(publish(data)["state"], "success");
+}
+
+/// #1663: a pull request runs Windows's dist and Smoke jobs always, and they
+/// are required always; the full Windows tests run only on main and are never
+/// required, nor are the retired Windows scope and the neutral job's Windows
+/// leg.
+#[test]
+fn every_pull_request_requires_the_windows_dist_and_smoke_test() {
+    let path = "docs/for-humans/guide/commands.md";
+    assert_eq!(publish(checked(path))["state"], "success");
+    for name in ["Windows dist / windows-2025", "Smoke / windows-2025"] {
+        assert_eq!(
+            publish(without(checked(path), name))["state"],
+            "failure",
+            "{name}"
+        );
+        for conclusion in ["skipped", "failure", "cancelled"] {
+            let data = concluded(checked(path), name, conclusion);
+            assert_eq!(publish(data)["state"], "failure", "{name} {conclusion}");
+        }
+    }
+    let retired = [
+        "Windows test / windows-2025",
+        "Windows scope",
+        "Platform-neutral / windows-latest",
+    ];
+    let mut data = checked(path);
+    for job in jobs_of(&retired) {
+        let mut job = job;
+        job["conclusion"] = json!("skipped");
+        data[jobs_path(2)]["jobs"].as_array_mut().unwrap().push(job);
+    }
+    assert_eq!(publish(data)["state"], "success");
+}
+
+/// #1663: a change that affects Windows, as `tools/affected.py` decides, also
+/// requires the Windows Platform and Scenarios jobs, and the Windows archive
+/// when the archive jobs are in scope; one that does not, does not.
+#[test]
+fn a_change_that_affects_windows_requires_its_platform_scenarios_and_archive_jobs() {
+    // A change to the launcher affects Windows and mutates on no own machine.
+    let path = "crates/climon2-launcher/src/main.rs";
+    let gated = |data: Value| {
+        let mut data = data;
+        data[runs_path()]["workflow_runs"]
+            .as_array_mut()
+            .unwrap()
+            .push(run("quality", 3));
+        data[jobs_path(3)] = jobs(&[
+            "Select the gates and the changed-source mutation base",
+            "Linux CRAP and mutation / own hardware",
+        ]);
+        with(data, &MACOS_AFFECTED)
+    };
+    assert_eq!(publish(gated(checked(path)))["state"], "failure");
+    let all = gated(checked_windows(path));
+    assert_eq!(publish(all.clone())["state"], "success");
+    for name in WINDOWS_AFFECTED {
+        assert_eq!(
+            publish(without(all.clone(), name))["state"],
+            "failure",
+            "{name}"
+        );
+        let skipped = concluded(all.clone(), name, "skipped");
+        assert_eq!(publish(skipped)["state"], "failure", "{name}");
+    }
+    // A macOS-only change leaves Windows's platform tier out.
+    let macos = "crates/climon2-platform/src/host_name.macos.rs";
+    let mut data = with(checked(macos), &MACOS_AFFECTED);
+    data[runs_path()]["workflow_runs"]
+        .as_array_mut()
+        .unwrap()
+        .push(run("quality", 3));
+    data[jobs_path(3)] = jobs(&[
+        "Select the gates and the changed-source mutation base",
+        "Linux CRAP and mutation / own hardware",
+        "macOS-only CRAP and mutation / own hardware",
+    ]);
+    assert_eq!(publish(data)["state"], "success");
+}
+
+/// #1794, #1663: a Windows change whose Archive scope opted out needs no
+/// Windows archive, but still its Platform and Scenarios jobs.
+#[test]
+fn a_windows_change_out_of_archive_scope_needs_no_windows_archive() {
+    let mut data = without_archives(Some("success"));
+    data[format!("repos/{REPO}/compare/main...{HEAD}?per_page=1")]["files"] =
+        json!([{"filename": "crates/climon2-cli/tests/smoke_windows.rs"}]);
+    data = with(data, &WINDOWS_AFFECTED[..2]);
+    data[runs_path()]["workflow_runs"]
+        .as_array_mut()
+        .unwrap()
+        .push(run("quality", 3));
+    data[jobs_path(3)] = jobs(&[
+        "Select the gates and the changed-source mutation base",
+        "Linux CRAP and mutation / own hardware",
+    ]);
+    for job in data[jobs_path(2)]["jobs"].as_array_mut().unwrap() {
+        if job["name"] == ARCHIVES[0] {
+            job["conclusion"] = json!("skipped");
+        }
+    }
+    assert_eq!(publish(data.clone())["state"], "success");
+    assert_eq!(
+        publish(without(data, WINDOWS_AFFECTED[0]))["state"],
+        "failure"
+    );
+}
+
 #[test]
 fn a_native_change_requires_its_archive_and_a_trusted_gate_for_the_same_head() {
-    let mut data = checked("crates/climon2-platform/src/pty.windows.rs");
+    let mut data = checked_windows("crates/climon2-platform/src/pty.windows.rs");
     assert_eq!(publish(data.clone())["state"], "pending");
     let runs = runs_path();
     data[&runs]["workflow_runs"]
@@ -137,7 +350,7 @@ fn a_native_change_requires_its_archive_and_a_trusted_gate_for_the_same_head() {
     let mut skipped = data.clone();
     skipped[jobs_path(3)]["jobs"][2]["conclusion"] = json!("skipped");
     assert_eq!(publish(skipped)["state"], "failure");
-    data[jobs_path(2)]["jobs"][12]["conclusion"] = json!("failure");
+    let data = concluded(data, "Final archive / ubuntu-24.04 / bash 5", "failure");
     assert_eq!(publish(data)["state"], "failure");
 }
 
@@ -148,7 +361,7 @@ fn a_native_change_requires_its_archive_and_a_trusted_gate_for_the_same_head() {
 fn a_skipped_windows_gate_is_never_a_pass() {
     for linux in ["failure", "cancelled"] {
         for run_result in [linux, "success"] {
-            let mut data = checked("crates/climon2-platform/src/pty.windows.rs");
+            let mut data = checked_windows("crates/climon2-platform/src/pty.windows.rs");
             let mut quality = run("quality", 3);
             quality["conclusion"] = json!(run_result);
             data[runs_path()]["workflow_runs"]
@@ -168,10 +381,9 @@ fn a_skipped_windows_gate_is_never_a_pass() {
     }
 }
 
-const ARCHIVES: [&str; 3] = [
+const ARCHIVES: [&str; 2] = [
     "Windows archive / windows-2025",
     "Final archive / ubuntu-24.04 / bash 5",
-    "Final archive / macos-15 / bash 5",
 ];
 
 /// A Checks run whose archive jobs were skipped, with the Archive scope job's
@@ -216,7 +428,7 @@ fn skipped_archive_jobs_pass_only_when_the_archive_scope_opted_out() {
     assert_eq!(publish(data)["state"], "failure");
 }
 
-/// An opt-out names only the archive jobs: the Windows test job is still
+/// An opt-out names only the archive jobs: the Windows smoke job is still
 /// required, and an archive job that ran and failed still fails.
 #[test]
 fn an_archive_opt_out_requires_every_other_job() {
@@ -224,7 +436,7 @@ fn an_archive_opt_out_requires_every_other_job() {
     data[jobs_path(2)]["jobs"]
         .as_array_mut()
         .unwrap()
-        .retain(|job| job["name"] != "Windows test / windows-2025");
+        .retain(|job| job["name"] != "Smoke / windows-2025");
     assert_eq!(publish(data)["state"], "failure");
     let mut data = checked("docs/for-humans/guide/commands.md");
     for job in data[jobs_path(2)]["jobs"].as_array_mut().unwrap() {

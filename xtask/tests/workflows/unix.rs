@@ -81,7 +81,13 @@ fn each_unix_archive_needs_only_its_own_artifact() {
     ] {
         let dist = job(&check, &format!("{os}-dist"));
         let archive = job(&check, &format!("{os}-archive"));
-        assert!(archive.contains(&format!("    needs: [archive-scope, {os}-dist]").as_str()));
+        let needs = if os == "linux" {
+            "    needs: [archive-scope, linux-dist]"
+        } else {
+            // macOS's final archive also asks for the macOS tier (#1662).
+            "    needs: [platforms, archive-scope, macos-dist]"
+        };
+        assert!(archive.contains(&needs), "{archive:#?}");
         for lines in [&dist, &archive] {
             assert!(lines.contains(&format!("    runs-on: {runner}").as_str()));
         }

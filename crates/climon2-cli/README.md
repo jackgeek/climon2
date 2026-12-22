@@ -165,13 +165,17 @@ command, passes a child's status, is interrupted by Ctrl+C, detaches,
 reattaches restored, and gives the outer shell 7 on `exit 7` and
 `0xC000013A` when killed. It too stays out of each mutant's run.
 `tests/smoke_windows.rs` and `tests/scenarios_windows.rs` with
-`tests/scenarios_windows_relays.rs` (#1661) are the two tiers that will stay
-on Windows once every other end-to-end test is Linux-only (ADR 0026,
-#1588): the smoke test, the same scenario as `packaged_windows.rs`'s, and
-the nine Windows platform scenarios, each cut down to its chain and named
-by its scenario ID. They run beside the files they were cut from until the
-Windows switch, against the zip `CLIMON2_E2E_ARCHIVE` names, and stay out
-of each mutant's run.
+`tests/scenarios_windows_relays.rs` (#1661) are the two tiers a pull
+request runs on Windows (ADR 0026, #1588, #1663): the smoke test, the same
+scenario as `packaged_windows.rs`'s, in the Smoke job of every pull request,
+and the nine Windows platform scenarios, each cut down to its chain and named
+by its scenario ID, in the Scenarios job of a pull request whose change
+affects Windows. Both run against the zip `CLIMON2_E2E_ARCHIVE` names. The
+files they were cut from, and the CLI's other Windows tests, run in the full
+Windows Test job on a push to `main`, a tag and a release (owner decision on
+#1663, 2026-12-21). The smoke test also judges a mutant of the launcher's or
+the installer's listed Windows file; the platform scenarios stay out of each
+mutant's run.
 
 The `test-hooks` feature adds `CLIMON2_CLI_HOLD` (the client hand-off waits
 for a file) and `CLIMON2_CLI_CWD` (it stands in for the working directory the

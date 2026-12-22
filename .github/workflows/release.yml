@@ -62,9 +62,8 @@ jobs:
           fi
   # Release qualification (#122) between build and publish: the complete
   # acceptance matrix on the exact candidate archives, natively on x86-64
-  # GNU/Linux and both macOS architectures, and on Windows below. It always runs the macOS jobs,
-  # whatever CLIMON2_MACOS_TESTS says (owner decision on #122); pull requests
-  # never qualify. Each job records every case's evidence, failures
+  # GNU/Linux and both macOS architectures, and on Windows below. It always
+  # runs the macOS jobs (owner decision on #122); pull requests never qualify. Each job records every case's evidence, failures
   # included, and uploads it.
   qualify:
     name: Qualify / ${{ matrix.runner }}
@@ -184,7 +183,8 @@ jobs:
           if-no-files-found: warn
   # The fourth platform (#330): the acceptance matrix, the Windows-only
   # scenarios and the manual checklist on the exact Windows zip, on
-  # windows-2025, whatever CLIMON2_WINDOWS_TESTS says. Every record names
+  # windows-2025, always (owner decision on #1663: every release runs the full
+  # suite on all three systems). Every record names
   # the runner image and the Windows build. A final tag's checklist cases take
   # the latest release candidate's records.
   qualify-windows:

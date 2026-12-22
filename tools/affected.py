@@ -1,8 +1,8 @@
 """When a change affects macOS or Windows (decision #1612, points 3, 4 and 14).
 
-This file is the one place both rules are written. The Platforms and Windows
-scope jobs of check.yml, the Quality scope (through quality_paths.py) and
-merge-ready read it.
+This file is the one place both rules are written. The Platforms job of
+check.yml, the Quality scope (through quality_paths.py) and merge-ready read
+it.
 
 A change **affects** a system when it touches any of:
 
@@ -78,6 +78,7 @@ TESTS = {
     "macos": (
         "crates/climon2-e2e/tests/smoke_macos.rs",
         "crates/climon2-e2e/tests/scenarios_macos.rs",
+        "crates/climon2-e2e/tests/support/",
     ),
     "windows": (
         "crates/climon2-cli/tests/smoke_windows.rs",
@@ -89,11 +90,8 @@ TESTS = {
         "crates/climon2-test-term/src/windows.rs",
         "crates/climon2-test-term/src/windows/",
         "crates/climon2-test-term/tests/windows_host.rs",
-        # Until Windows switches (#1663), the Windows test job still runs the
-        # CLI's Windows suites, and the relay and the link peers they drive.
-        "crates/climon2-cli/tests/*_windows.rs",
-        "crates/climon2-cli/tests/*_windows/*",
-        "crates/climon2-relay/tests/",
+        # The link peers whose stand-in hub monitor the relay scenarios pair
+        # with (WIN-14).
         "crates/climon2-link-peers/",
     ),
 }
