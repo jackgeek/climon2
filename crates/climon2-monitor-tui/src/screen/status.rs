@@ -9,12 +9,15 @@ pub(super) mod links_slot;
 mod row;
 
 pub(super) use links_slot::LinksSlot;
-use row::{Item, Width, cells, draw, fit, kept};
+use row::{CUE, Item, Width, cells, draw, fit, kept};
 
 /// Between two items of a row: three spaces.
 const GAP: u16 = 3;
 /// The key-mode slot's width.
 const MODE_SLOT: u16 = 8;
+/// What the pending-prefix cue adds to the key mode, and says alone where
+/// the row is too narrow.
+const WAITING: &str = "prefix…";
 /// The status drawer's border, rounded.
 const BORDER: ratatui::symbols::border::Set = ratatui::symbols::border::ROUNDED;
 
@@ -30,6 +33,9 @@ pub(super) struct Status<'a> {
     pub(super) control: &'a str,
     /// The key mode's name, always shown.
     pub(super) mode: &'a str,
+    /// Whether the prefix was pressed and the next key is awaited, which
+    /// the pending-prefix cue in the key mode's slot says.
+    pub(super) waiting: bool,
     pub(super) error: Option<&'a str>,
     /// The links slot, while a relay is remembered.
     pub(super) links: Option<LinksSlot>,
@@ -115,7 +121,7 @@ impl Status<'_> {
                 Some(self.status(theme, Width::Natural)),
             ),
             (StatusItemKind::Control, Some(natural(self.control))),
-            (StatusItemKind::KeyMode, Some(natural(self.mode))),
+            (StatusItemKind::KeyMode, Some(self.mode(Width::Natural))),
             (
                 StatusItemKind::Error,
                 Some(natural(self.error.unwrap_or_default())),
@@ -139,10 +145,11 @@ impl Status<'_> {
     fn listed(&self, listed: &[StatusItem], row: u16, theme: Theme) -> Vec<Item> {
         let shown = |entry: &StatusItem| {
             let item = self.item(entry.item, theme)?;
-            let width = entry
-                .width
-                .map_or(Width::Natural, |width| Width::Cells(reserved(width, row)));
-            Some(Item { width, ..item })
+            let Some(width) = entry.width else {
+                return Some(item);
+            };
+            let reserved = reserved(width, row);
+            Some(set(item, reserved))
         };
         listed.iter().filter_map(shown).collect()
     }
@@ -153,20 +160,43 @@ impl Status<'_> {
         let mut slots = vec![
             self.status_slot(theme),
             Item::new(self.control, Width::Cells(CONTROL_SLOT)),
-            Item::new(self.mode, Width::Cells(MODE_SLOT)),
+            self.mode_slot(),
             Item::new(self.error.unwrap_or_default(), Width::Rest),
         ];
         slots.extend(self.links(theme));
         slots
     }
 
-    /// The links slot at its content's width, while a relay is remembered.
+    /// The links slot at its content's width, while a relay is remembered:
+    /// its marks alone once it has to give way.
     fn links(&self, theme: Theme) -> Option<Item> {
         let slot = self.links.as_ref()?;
+        let (marks, text) = (slot.styles(theme), slot.text());
         Some(Item {
-            marks: slot.styles(theme),
-            ..Item::new(slot.text(), Width::Natural).spot(Spot::Links)
+            short: Some(text.chars().take(marks.len()).collect()),
+            marks,
+            ..Item::new(text, Width::Natural).spot(Spot::Links)
         })
+    }
+
+    /// The key mode's name, `width` wide, or while the prefix waits the
+    /// pending-prefix cue at its own width, which never goes (chrome.md,
+    /// "The pending-prefix cue").
+    fn mode(&self, width: Width) -> Item {
+        if !self.waiting {
+            return Item::new(self.mode, width);
+        }
+        Item {
+            style: CUE,
+            short: Some(WAITING.to_owned()),
+            stays: true,
+            ..Item::new(format!("{} · {WAITING}", self.mode), Width::Natural)
+        }
+    }
+
+    /// The key-mode slot: [`MODE_SLOT`] cells, or the cue's width.
+    fn mode_slot(&self) -> Item {
+        self.mode(Width::Cells(MODE_SLOT))
     }
 
     /// The status bar on the row `area`: the label, the slots and the
@@ -307,6 +337,20 @@ impl Status<'_> {
     }
 }
 
+/// `item` at the set width of `reserved` cells: its text cut to them, or
+/// the cue's short text where the whole does not fit.
+fn set(item: Item, reserved: u16) -> Item {
+    let short = item
+        .short
+        .filter(|_| item.stays && cells(&item.text) > reserved);
+    Item {
+        text: short.unwrap_or(item.text),
+        short: None,
+        width: Width::Cells(reserved),
+        ..item
+    }
+}
+
 /// The status bar's background: the drawer `tint`, or reverse video
 /// without one.
 pub(super) fn base(tint: Option<Color>) -> Style {
@@ -381,6 +425,7 @@ pub(super) mod tests {
             status: Some(("Running", SessionState::Running)),
             control: "Controlling",
             mode: "Direct",
+            waiting: false,
             error: None,
             links: None,
             hint: Some("Ctrl+P: Commands"),

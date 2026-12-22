@@ -397,6 +397,12 @@ impl Interface {
         self.context = context;
     }
 
+    /// Whether the prefix waits for its key, which the band says (KEY-15):
+    /// not once a target change has it discarded at the next read.
+    fn waiting(&self) -> bool {
+        self.router.waiting() && self.context() == self.context
+    }
+
     /// A drawer that stopped sliding by `now` resizes the session, once,
     /// to the room it leaves (#860).
     fn settle(&mut self, now: Instant) {
@@ -462,6 +468,7 @@ impl Interface {
         let relays = self.monitor.relays();
         let slot = self.slot(now, &rows);
         let edited = self.edited(&rows);
+        let waiting = self.waiting();
         let device = &mut self.device;
         device.links.notice(self.monitor.store_notice());
         // A hub monitor, which remembers a relay, has a status strip
@@ -501,6 +508,7 @@ impl Interface {
             session: self.monitor.session(&rows),
             theme: device.colours.theme(),
             mode: self.mode,
+            waiting,
             store_notice: self.monitor.store_notice().is_some(),
             tint: device.colours.tint(device.background),
             editing: device
@@ -1021,6 +1029,28 @@ mod tests {
         assert!(device.host_focused);
         let escape = Routed::Key(crate::router::Key::Escape);
         assert_eq!(device.reported(escape.clone()), Some(escape));
+    }
+
+    /// KEY-15 (Monitor supplement; keys.md, "The prefix"): the prefix waits
+    /// from its press until the next key; a target change, here the links
+    /// dialog covering the session, ends the wait at once, though the
+    /// router learns of it at the next read.
+    #[test]
+    fn key_15_a_target_change_ends_the_wait_for_the_prefixs_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(directory.path()).unwrap();
+        let runtime = Runtime::prepared(&home);
+        let mut stopping = Stopping(started(&home), runtime);
+        let interface = &mut stopping.0;
+        assert!(!interface.waiting());
+        interface.input(b"\x1d").unwrap();
+        assert!(interface.waiting());
+        interface.device.links.open();
+        assert!(!interface.waiting(), "what covers the session changed");
+        interface.device.links.close();
+        assert!(interface.waiting());
+        interface.input(b"\x1d").unwrap();
+        assert!(!interface.waiting(), "the prefix twice");
     }
 
     /// TRM-07 (Monitor supplement, #854): the monitor's log says the host

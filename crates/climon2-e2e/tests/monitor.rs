@@ -6513,7 +6513,8 @@ fn instances(package: &Package, id: &str, pid: i32) -> usize {
 }
 
 /// Waits until a whole frame's top row ends with the slots `status` and
-/// `control` (and the sessions hint) and its rows satisfy `rows`.
+/// `control` (and the sessions hint, which an error that leaves it no room
+/// takes the place of, #1482) and its rows satisfy `rows`.
 fn read_only_frame(
     terminal: &Terminal,
     (status, control): (&str, &str),
@@ -6524,7 +6525,10 @@ fn read_only_frame(
     whole_frame_shows(terminal, what, |screen| {
         let lines: Vec<_> = screen.lines().collect();
         let top = lines.first().copied().unwrap_or_default();
-        let shown = top.contains(&slots) && top.ends_with(SESSIONS_HINT);
+        let hinted = top.ends_with(SESSIONS_HINT);
+        let room = usize::from(COLS) - SESSIONS_HINT.len() - 3;
+        let crowded = !top.contains(SESSIONS_HINT) && top.trim_end().chars().count() > room;
+        let shown = top.contains(&slots) && (hinted || crowded);
         lines.len() == usize::from(ROWS) && shown && rows(&lines)
     });
 }
