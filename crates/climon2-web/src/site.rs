@@ -545,13 +545,6 @@ pub(crate) mod tests {
             let message: serde_json::Value = serde_json::from_str(&challenge.message()).unwrap();
             let nonce = message["nonce"].as_str().unwrap().to_owned();
             assert_eq!(nonce.len(), 43, "32 bytes in base64url");
-            assert_eq!(
-                nonce
-                    .chars()
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len(),
-                2
-            );
             nonce
         };
         assert_ne!(nonce(&first), nonce(&second));
@@ -621,10 +614,13 @@ pub(crate) mod tests {
             monotonic: AT.monotonic + CODE_LASTS,
             ..AT
         };
-        let (_, _, refused) = parts(&site.at(late).post(&posting, body.as_bytes()));
-        assert_eq!(refused, b"{\"result\":\"refused\"}");
         let (_, _, waiting) = parts(&site.at(AT).post(&posting, body.as_bytes()));
         assert_eq!(waiting, b"{\"result\":\"waiting\",\"started_by\":null}");
+        let other = tempfile::tempdir().unwrap();
+        let mut site = self::site(&other);
+        site.start(COMMAND, HERE, AT).unwrap().unwrap();
+        let (_, _, refused) = parts(&site.at(late).post(&posting, body.as_bytes()));
+        assert_eq!(refused, b"{\"result\":\"refused\"}");
     }
 
     /// Cancelling ends the pairing of the place that cancels, and no

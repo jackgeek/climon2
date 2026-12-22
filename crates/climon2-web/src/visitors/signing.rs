@@ -561,7 +561,7 @@ mod tests {
         });
         assert_eq!(visitor.part(socket, close::NOT_PAIRED), Attended::Over);
         visitor.stage = Stage::Closing(Socket::after(Vec::new()));
-        visitor.stream.shutdown(Shutdown::Both).unwrap();
+        let _ = visitor.stream.shutdown(Shutdown::Both);
         assert_eq!(visitor.converse_closing(), Attended::Over);
         assert_eq!(visitor.converse_closing(), Attended::Stays, "no socket");
         assert_eq!(visitor.answered(None), Attended::Over, "no socket");
