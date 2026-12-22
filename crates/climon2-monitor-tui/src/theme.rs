@@ -416,6 +416,37 @@ mod tests {
         palette
     }
 
+    /// SET-01 and DRW-02 (pure supplement, #1476): `drawer.selected` gives a
+    /// session without a colour its frame, bright black and bold by
+    /// default, and the selected row's title its style but never a colour;
+    /// monochrome drops the colour alone.
+    #[test]
+    fn set_01_the_selected_setting_colours_the_frame_and_styles_the_title() {
+        let drawn = |settings| {
+            let theme = Colours::with(settings).theme();
+            let own = theme.frame(Some(Color::Cyan)).fg;
+            (theme.frame(None).fg, own, theme.selected_title())
+        };
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let settings = Settings::new(None);
+        let (gray, cyan) = (Some(Color::DarkGray), Some(Color::Cyan));
+        assert_eq!(drawn(settings), (gray, cyan, bold));
+        let mut tui = TuiSettings::default();
+        let selected = &mut tui.theme.drawer.styles.selected;
+        *selected = Styled {
+            color: Setting::Ansi(1),
+            bold: false,
+            italic: true,
+            ..*selected
+        };
+        let italic = Style::new().add_modifier(Modifier::ITALIC);
+        let set = Settings::of(&tui, (None, None));
+        assert_eq!(drawn(set), (Some(Color::Red), cyan, italic));
+        let none = Some(Color::Reset);
+        let set = Settings::of(&tui, (Some(OsStr::new("1")), None));
+        assert_eq!(drawn(set), (none, none, italic));
+    }
+
     /// CHR-11 (pure supplement; chrome.md, "Dialogs"): a dialog's line is
     /// the default foreground moved 35% into the background on a host that
     /// reported both and takes 24-bit colour, bright black on any other,
