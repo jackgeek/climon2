@@ -25,10 +25,21 @@ pub(crate) fn until_stopped(
     listeners: &[TcpListener],
     clock: &mut dyn Clock,
     started: Now,
+    stopped: impl FnMut() -> Option<u32>,
+) -> io::Result<u32> {
+    let visitors = Visitors::of(port(listeners)?);
+    let running = StillRunning::since(started.monotonic);
+    turns(listeners, visitors, running, clock, stopped)
+}
+
+/// Takes turns until `stopped` names a signal, and returns it.
+fn turns(
+    listeners: &[TcpListener],
+    mut visitors: Visitors,
+    mut running: StillRunning,
+    clock: &mut dyn Clock,
     mut stopped: impl FnMut() -> Option<u32>,
 ) -> io::Result<u32> {
-    let mut visitors = Visitors::of(port(listeners)?);
-    let mut running = StillRunning::since(started.monotonic);
     loop {
         if let Some(signal) = stopped() {
             return Ok(signal);

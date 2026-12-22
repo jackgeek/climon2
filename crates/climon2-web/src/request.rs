@@ -80,6 +80,16 @@ impl Route {
         !matches!(self, Self::File(_))
     }
 
+    /// What a request for it that passed every check is answered with.
+    /// The socket and the pairing requests are on the list and not built
+    /// yet.
+    fn served(self) -> Result<Served, &'static Refusal> {
+        match self {
+            Self::File(file) => Ok(Served::File(file)),
+            Self::Socket | Self::Post => Err(&Refusal::PATH),
+        }
+    }
+
     /// The most bytes of body a request for it may declare.
     fn body_most(self) -> usize {
         match self {
@@ -186,17 +196,20 @@ impl<'a> Request<'a> {
             return self.redirected();
         }
         let route = self.route(files).ok_or(&Refusal::PATH)?;
+        self.admitted(route, host)?;
+        route.served()
+    }
+
+    /// The checks of a request for `route`, sent to `host`, that come
+    /// after its path: its origin, then its body.
+    fn admitted(&self, route: Route, host: Host<'_>) -> Result<(), &'static Refusal> {
         if route.origin_checked() && !self.sent_by_own_page(host) {
             return Err(&Refusal::ORIGIN);
         }
         if self.body().is_none_or(|length| length > route.body_most()) {
             return Err(&Refusal::BODY);
         }
-        match route {
-            Route::File(file) => Ok(Served::File(file)),
-            // On the list and not built yet.
-            Route::Socket | Route::Post => Err(&Refusal::PATH),
-        }
+        Ok(())
     }
 
     /// The address the request was sent to, when it is one this web
