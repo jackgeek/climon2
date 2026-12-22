@@ -338,7 +338,7 @@ fn presentation(record: &Record) -> Option<Value> {
                 "reserved": revoked.reserved,
             })
         }
-        native::RESTORATION_BEGIN => {
+        native::RESTORATION_BEGIN | native::LAST_SCREEN_BEGIN => {
             let begin = unsafe { record.data.restoration };
             json!({
                 "period": begin.period,

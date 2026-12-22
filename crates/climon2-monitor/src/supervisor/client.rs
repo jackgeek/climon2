@@ -30,7 +30,7 @@ type Reader = fn(&SessionId, &native::Record) -> Vec<ClientEvent>;
 /// What the supervisor reads from each record kind; every other kind is
 /// ignored until a later ticket needs it.
 // SAFETY (every reader): the tag names the active member.
-const READERS: [(u32, Reader); 14] = [
+const READERS: [(u32, Reader); 15] = [
     (native::RESPONSE, |_, record| {
         response(unsafe { &record.data.response })
     }),
@@ -65,6 +65,10 @@ const READERS: [(u32, Reader); 14] = [
         let begun = unsafe { record.data.restoration };
         let authority = authority(record, begun.period, begun.restoration_id);
         presented(geometry(begun.geometry).map(|at| Presentation::Begin(authority, at)))
+    }),
+    (native::LAST_SCREEN_BEGIN, |_, record| {
+        let begun = unsafe { record.data.restoration };
+        presented(geometry(begun.geometry).map(Presentation::Last))
     }),
     (native::DISPLAY, |_, record| {
         let display = unsafe { record.data.display };
@@ -436,6 +440,34 @@ mod tests {
 
     fn final_event(outcome: Outcome, changed: Option<SystemTime>) -> ClientEvent {
         ClientEvent::Report(Report::Final(Final { outcome, changed }))
+    }
+
+    /// #1913: the beginning of a session's last screen is its own event,
+    /// with its geometry and no authority, never a restoration's beginning.
+    #[test]
+    fn a_last_screens_beginning_is_not_a_restorations() {
+        let restoration = native::Restoration {
+            period: 2,
+            restoration_id: 4,
+            geometry: native::Geometry { cols: 91, rows: 37 },
+        };
+        let data = native::RecordData { restoration };
+        let at = Geometry::for_host(91, 37).unwrap();
+        assert_eq!(
+            read_one(&record(native::LAST_SCREEN_BEGIN, data)),
+            [ClientEvent::Presentation(Presentation::Last(at))]
+        );
+        let authority = Authority {
+            generation: 1,
+            period: 2,
+            restoration: 4,
+        };
+        assert_eq!(
+            read_one(&record(native::RESTORATION_BEGIN, data)),
+            [ClientEvent::Presentation(Presentation::Begin(
+                authority, at
+            ))]
+        );
     }
 
     /// STA-07 and COM-06 (Monitor, pure supplement): the Initial metadata

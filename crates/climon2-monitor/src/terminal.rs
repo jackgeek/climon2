@@ -15,11 +15,13 @@ mod acquiring;
 mod answers;
 mod content;
 mod held;
+mod last;
 mod presenting;
 mod report;
 mod yielding;
 use acquiring::Acquiring;
 use held::{Held, Phase, Readiness};
+use last::Last;
 pub(crate) use presenting::Live;
 use presenting::Presenting;
 pub use presenting::{Restoration, Unrestored};
@@ -46,6 +48,9 @@ pub(crate) enum Presentation {
     Granted(Authority, Geometry),
     Revoked(Revocation),
     Begin(Authority, Geometry),
+    /// The last screen of a session that is ending begins (#1913): it
+    /// comes with no control, to a client that yielded the session.
+    Last(Geometry),
     Display(Vec<u8>),
     Complete,
     /// The effective session geometry changed.
@@ -146,6 +151,8 @@ pub(crate) struct Terminal {
     /// A consumer's copy of the model, made from a restoration it asked
     /// for, and what that copy is to hear next (#1317).
     presenting: Presenting,
+    /// The session's last screen, received without control (#1913).
+    last: Last,
 }
 
 impl Terminal {
@@ -170,6 +177,7 @@ impl Terminal {
             taken: false,
             yielding: Yielding::default(),
             presenting: Presenting::default(),
+            last: Last::default(),
         }
     }
 
@@ -190,7 +198,7 @@ impl Terminal {
         presentation: Presentation,
     ) -> Option<Request> {
         match presentation {
-            Presentation::Complete => return self.complete(),
+            Presentation::Complete => return self.complete().or_else(|| self.last_completes()),
             Presentation::Answered(request, answer) => return self.answered(request, answer),
             Presentation::Display(bytes) => self.display(parser, &bytes),
             other => self.reported(other),
@@ -213,6 +221,7 @@ impl Terminal {
         match presentation {
             Presentation::Granted(authority, geometry) => self.granted(authority, geometry),
             Presentation::Begin(authority, geometry) => self.begin(authority, geometry),
+            Presentation::Last(geometry) => self.last_begins(geometry),
             Presentation::Geometry(geometry) => self.reshaped(geometry),
             other => self.ended(&other),
         }
@@ -258,7 +267,7 @@ impl Terminal {
     fn display(&mut self, parser: &mut Parser, bytes: &[u8]) {
         let held = self.held.as_mut().filter(|_| self.finished.is_none());
         let (Some(held), Some(model)) = (held, self.model.as_mut()) else {
-            return;
+            return self.last_fed(parser, bytes);
         };
         if held.phase != Phase::Restoring && model.geometry() != held.effective {
             held.phase = Phase::Stale;
@@ -312,9 +321,11 @@ impl Terminal {
     fn ended(&mut self, presentation: &Presentation) {
         if *presentation == Presentation::Final {
             let live = self.held.is_some_and(|held| held.live);
-            self.finished.get_or_insert(live);
+            self.finished
+                .get_or_insert(live || self.last == Last::Applied);
         } else {
             let open = *presentation != Presentation::Ended;
+            self.last.abandon();
             self.acquiring = self.acquiring.ended(open);
             self.held = None;
             self.taken = *presentation == Presentation::Revoked(Revocation::Takeover);
@@ -333,29 +344,6 @@ impl Terminal {
         if let Some(model) = self.model.as_mut() {
             model.discard();
         }
-    }
-
-    /// An update the model refused is shown as the error, and the
-    /// session's client is to be dropped for it.
-    fn rejected(&mut self, fed: Result<(), Rejected>) {
-        if let Err(rejected) = fed {
-            let why = format!(
-                "terminal model over its limit: {} bytes needed, {} allowed",
-                rejected.needed, rejected.limit
-            );
-            if !self.dropped {
-                self.rejection = Some(why.clone());
-            }
-            self.dropped = true;
-            self.error = Some(why);
-        }
-    }
-
-    /// Why the model refused an update since the last call, if it did: the
-    /// monitor drops the session's client, which is retried passively, and
-    /// keeps the model's last safe content read-only (#119).
-    pub(crate) fn take_rejection(&mut self) -> Option<String> {
-        self.rejection.take()
     }
 
     /// Whether the frame now painted on the host shows this terminal's

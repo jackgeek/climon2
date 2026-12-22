@@ -157,7 +157,6 @@ fn ctl_02_switching_away_yields_and_switching_back_retakes_unless_controlled_sin
     shows(&mut monitor, NOT_CONTROLLED_HERE);
     state_is(&package, &alpha, &free());
     state_is(&package, &beta, &free());
-    monitor.send("x").unwrap();
     monitor.send(TAKE_CONTROL).unwrap();
     ready(&package, &mut monitor, "Beta", "four");
     state_is(&package, &beta, &controlled());
@@ -323,22 +322,35 @@ fn ctl_08_a_session_left_with_no_attachment_runs_on_and_outlives_the_monitor() {
     finished(&package);
 }
 
-/// A kept session that shows `RUNS` and ends once `$HOME/<name>` exists.
+/// A kept session that shows `RUNS`, and once `$HOME/<name>` exists shows
+/// `LATER` on its next row and ends.
 fn ending(package: &Package, title: &str, name: &str) -> String {
     let script = format!(
         "printf '\\033]7501;state=working\\033\\\\'; printf '\\033]2;{title}\\007RUNS'; \
-         until [ -e \"$HOME/{name}\" ]; do sleep 0.05; done"
+         until [ -e \"$HOME/{name}\" ]; do sleep 0.05; done; printf '\\r\\nLATER'"
     );
     kept(package, &script)
 }
 
-/// CTL-09 (Monitor): a session whose command ends while the monitor has
-/// yielded it shows its outcome, and no terminal content: the monitor
-/// received none of its output since the yield, and shows nothing older.
+/// Finds the ended session `title` in the session finder and chooses it.
+fn chooses_ended(monitor: &mut Terminal, title: &str) {
+    monitor.send("\x1dg").unwrap();
+    monitor.send(title).unwrap();
+    lists(monitor, &[&["Succeeded", title]]);
+    monitor.send("\x1b[B").unwrap();
+    monitor.send("\r").unwrap();
+}
+
+/// CTL-09 (Monitor, #1913): a session whose command ends while the
+/// monitor has yielded it shows its outcome and its last screen, with what
+/// it printed after the yield, read-only as any ended session's. A session
+/// the monitor never controlled, which ends with it, shows its outcome and
+/// no terminal content.
 #[test]
-fn ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_no_content() {
+fn ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_last_screen() {
     let package = Package::new();
     let ends = ending(&package, "Ends", "end");
+    let never = ending(&package, "Never", "end");
     watched(&package, "Beta");
     let mut monitor = local_monitor(&package);
     enter(&mut monitor, "Ends");
@@ -346,16 +358,23 @@ fn ctl_09_a_session_that_ends_while_yielded_shows_its_outcome_and_no_content() {
     state_is(&package, &ends, &controlled());
     controls(&package, &mut monitor, "Beta", "two");
     state_is(&package, &ends, &free());
+    state_is(&package, &never, &free());
 
     fs::write(package.isolation.home().join("end"), b"").unwrap();
     sessions_until(&package, |sessions| sessions.len() == 1);
-    monitor.send("\x1dg").unwrap();
-    monitor.send("Ends").unwrap();
-    lists(&mut monitor, &[&["Succeeded", "Ends"]]);
-    monitor.send("\x1b[B").unwrap();
-    monitor.send("\r").unwrap();
+    chooses_ended(&mut monitor, "Ends");
+    shows(&mut monitor, "LATER");
+    let screen = monitor.screen();
+    assert!(screen.contains("RUNS"), "{screen}");
+    assert!(!screen.contains(NO_CONTENT), "{screen}");
+
+    chooses_ended(&mut monitor, "Never");
     shows(&mut monitor, NO_CONTENT);
-    assert!(!monitor.screen().contains("RUNS"), "{}", monitor.screen());
+    let screen = monitor.screen();
+    assert!(
+        !screen.contains("RUNS") && !screen.contains("LATER"),
+        "{screen}"
+    );
     leave(monitor);
     finished(&package);
 }

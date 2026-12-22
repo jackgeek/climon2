@@ -7,6 +7,7 @@ mod clipboard;
 mod ending;
 mod interactive;
 mod kept;
+mod last_screen;
 mod limits;
 mod notifications;
 mod passive;

@@ -746,6 +746,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
         let begin = RestorationBegin {
             authority: ids(authority),
             geometry: wire_geometry(geometry),
+            last_screen: false,
         };
         self.send_wire(id, &begin.to_frame());
     }
@@ -848,6 +849,7 @@ impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
             return;
         }
         self.command_result = Some(result.clone());
+        self.send_last_screen();
         let status = self.status.finish(&self.moment, result);
         self.send_final(result, status, |_| true);
     }

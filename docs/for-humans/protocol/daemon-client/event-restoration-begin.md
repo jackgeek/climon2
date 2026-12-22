@@ -13,10 +13,11 @@ See the [overview](../README.md), [glossary](../../../../GLOSSARY.md),
 ## Body
 
 One [JSON](../TERMS.md#json) [frame](../TERMS.md#frame), all fields required:
-`period: Counter`, `restoration_id: Counter`, `geometry: Geometry`.
+`period: Counter`, `restoration_id: Counter`, `geometry: Geometry`,
+`last_screen: boolean`.
 
 ```json
-{"period":"2","restoration_id":"3","geometry":{"cols":80,"rows":24}}
+{"period":"2","restoration_id":"3","geometry":{"cols":80,"rows":24},"last_screen":false}
 ```
 
 ## Order and guarantees

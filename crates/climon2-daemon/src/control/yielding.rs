@@ -2,7 +2,7 @@
 //! showing, and takes it back when it shows it again only if nobody has
 //! controlled the session since.
 use super::{
-    ConnectionId, Effect, Fresh, Grants, Issued, Period, Stage,
+    Authority, ConnectionId, Effect, Fresh, Grants, Issued, Period, Stage,
     attachments::Departure,
     open::{Open, convert},
     succession::Registrations,
@@ -28,6 +28,39 @@ pub(super) fn yield_control(
             (Stage::Open(open), Some(effects))
         }
         other => (Stage::Open(other), None),
+    }
+}
+
+/// The connection that yielded control of the session last, and the period
+/// it yielded (#1913): the one connection a session that ends with nobody
+/// in control since sends its last screen.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Yielder(Option<(ConnectionId, Period)>);
+
+impl Yielder {
+    /// `conn` yielded; `period` is the control period it held, if it was
+    /// the controller. An attachment that yields without control yielded
+    /// none, and leaves whoever yielded control before it as it was.
+    pub(super) fn yielded(&mut self, conn: ConnectionId, period: Option<Period>) {
+        if let Some(period) = period {
+            self.0 = Some((conn, period));
+        }
+    }
+
+    /// The session's last screen, for the connection it goes to, once:
+    /// the one that yielded control last, while no control period has
+    /// started since and it is still a passive monitor connection. It is
+    /// a new restoration of the period that connection yielded, and
+    /// brings no control. `None` when nobody is owed it, or no new
+    /// restoration can be issued.
+    pub(super) fn last_screen(
+        &mut self,
+        issued: &mut Issued,
+        registrations: &Registrations,
+    ) -> Option<(ConnectionId, Authority)> {
+        let (conn, period) = self.0.take()?;
+        let owed = period == issued.period && registrations.holds(conn) && issued.can_restore();
+        owed.then(|| (conn, issued.restore(period)))
     }
 }
 
@@ -207,6 +240,82 @@ mod tests {
             (Ok(true), [yielded(M), failed].concat())
         );
         assert_eq!(control.snapshot(), state(Detached, 0, false));
+    }
+
+    /// #1913 (pure decision): the session's last screen goes to the
+    /// connection that yielded control last, once, under a new restoration
+    /// of the period it yielded. It grants nothing: the connection stays a
+    /// passive monitor connection, with no control and no input, and the
+    /// session has no attachment.
+    #[test]
+    fn the_last_screen_goes_once_to_who_yielded_control_last_and_grants_nothing() {
+        let mut control = ordinary(host());
+        control.register(N);
+        assert_eq!(control.last_screen(), None, "nobody yielded");
+        acquiring(&mut control, M);
+        control.yield_control(M).0.unwrap();
+        assert_eq!(control.last_screen(), Some((M, authority(1, 2))));
+        assert_eq!(control.last_screen(), None, "it goes once");
+        assert_eq!(control.snapshot(), state(Detached, 0, false));
+        assert_eq!(control.controlling(M), Err(OperationalCode::NotAttached));
+        assert!(!control.admits_input(M));
+        let ready = control.ready(M, Restoration(2));
+        assert_eq!(ready, NONE, "its restoration admits nothing");
+        assert!(!control.admits_input(M));
+    }
+
+    /// #1913 (pure decision): nobody is owed the last screen once a control
+    /// period has started since the yield, whoever holds it and whether it
+    /// ended too, nor a connection that is gone, nor one that yielded an
+    /// attachment without control.
+    #[test]
+    fn the_last_screen_is_owed_only_while_nobody_controlled_since_the_yield() {
+        let mut taken = ordinary(host());
+        acquiring(&mut taken, M);
+        taken.yield_control(M).0.unwrap();
+        taken.register(N);
+        taken.acquire(N).0.unwrap();
+        assert_eq!(taken.last_screen(), None, "another client controls");
+
+        let mut retaken = ordinary(host());
+        acquiring(&mut retaken, M);
+        retaken.yield_control(M).0.unwrap();
+        retaken.retake(M, Period(1)).0.unwrap();
+        assert_eq!(retaken.last_screen(), None, "it controls again");
+
+        let mut later = ordinary(host());
+        acquiring(&mut later, M);
+        later.yield_control(M).0.unwrap();
+        acquiring(&mut later, N);
+        later.yield_control(N).0.unwrap();
+        assert_eq!(later.last_screen(), Some((N, authority(2, 3))));
+
+        for gone in [Control::lost, Control::leave] {
+            let mut control = ordinary(host());
+            acquiring(&mut control, M);
+            control.yield_control(M).0.unwrap();
+            gone(&mut control, M);
+            assert_eq!(control.last_screen(), None, "it is gone");
+        }
+
+        let mut revoked = session(&[A, B]);
+        acquiring(&mut revoked, M);
+        acquiring(&mut revoked, N);
+        revoked.yield_control(M).0.unwrap();
+        assert_eq!(revoked.last_screen(), None, "it yielded no control");
+    }
+
+    /// #1913 and LIM-05 (pure decision): with no restoration left to
+    /// issue, no last screen is sent; with one left, it is the last.
+    #[test]
+    fn the_last_screen_needs_a_restoration_left_to_issue() {
+        for (start, owed) in [(LAST - 1, None), (LAST - 2, Some(LAST))] {
+            let mut control = with_attachments(issued(start, start), &[]);
+            assert_eq!(acquiring(&mut control, M), authority(start + 1, start + 1));
+            control.yield_control(M).0.unwrap();
+            let owed = owed.map(|restoration| (M, authority(start + 1, restoration)));
+            assert_eq!(control.last_screen(), owed);
+        }
     }
 
     /// CTL-07 (pure decision): a Retake naming the period that was yielded

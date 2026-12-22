@@ -388,6 +388,7 @@ fn published_control_and_restoration_examples_round_trip_byte_identically() {
     let expected = RestorationBegin {
         authority: ids(2, 3),
         geometry: geometry(80, 24),
+        last_screen: false,
     };
     assert_eq!(begin, ServerMessage::RestorationBegin(expected));
     assert_eq!(expected.to_frame(), frame);

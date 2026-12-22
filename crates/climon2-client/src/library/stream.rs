@@ -29,6 +29,7 @@ use std::time::Instant;
 
 mod pull;
 mod yielding;
+use yielding::LastScreen;
 
 use pull::Pull;
 
@@ -504,6 +505,8 @@ pub(super) struct Stream {
     known: bool,
     /// What the role holds, from its grant until its revocation.
     held: Option<Holding>,
+    /// The session's last screen (#1913), which comes with no control.
+    last_screen: LastScreen,
     /// The pulled copy whose bytes are arriving, if one is (ADR 0023).
     pull: Pull,
 }
@@ -528,6 +531,7 @@ impl Stream {
             awaiting_annotations: false,
             known: false,
             held: None,
+            last_screen: LastScreen::None,
             pull: Pull::default(),
         }
     }
@@ -798,7 +802,7 @@ impl Stream {
     }
 
     fn grant(&mut self, granted: wire::ControlGranted) -> Result<Presentation, Fault> {
-        require(self.held.is_none(), UNHELD)?;
+        require(self.held.is_none() && !self.last_begun(), UNHELD)?;
         self.held = Some(Holding {
             authority: granted.authority,
             begun: false,
@@ -820,11 +824,10 @@ impl Stream {
     /// Display or a complete names the current restoration.
     fn screen(&mut self, message: ServerMessage) -> Result<Screen, Fault> {
         match message {
+            ServerMessage::RestorationBegin(begin) if begin.last_screen => self.begin_last(begin),
             ServerMessage::RestorationBegin(begin) => self.begin(begin),
             ServerMessage::Display(display) => self.display(display),
-            ServerMessage::RestorationComplete(complete) => self
-                .holds(complete.authority)
-                .map(|()| Screen::Complete(complete.authority)),
+            ServerMessage::RestorationComplete(complete) => self.complete(complete.authority),
             _ => Err(UNEXPECTED),
         }
     }
@@ -848,8 +851,12 @@ impl Stream {
         ))
     }
 
+    /// Whether a Display or a complete under `authority` is in place: it
+    /// names the restoration held, or the last screen begun.
     fn holds(&self, authority: AuthorityIds) -> Result<(), Fault> {
-        require(self.authority() == Some(authority), UNHELD)
+        let shown =
+            self.authority() == Some(authority) || self.last_screen == LastScreen::Begun(authority);
+        require(shown, UNHELD)
     }
 
     /// The period and restoration held, if any.
