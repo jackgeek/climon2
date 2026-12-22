@@ -82,12 +82,14 @@ impl Pty {
         self.hosted.write(bytes)
     }
 
-    /// Waits at most `timeout` for output (or hangup) without reading it;
-    /// after hang-up, with no terminal to wait on, on the daemon's clock.
-    pub fn wait_readable(&self, timeout: Duration) {
-        if !self.hosted.wait_readable(timeout) {
-            crate::timers::look_again(timeout);
+    /// Waits at most `open` for output (or hangup) without reading it;
+    /// after hang-up, with no terminal to wait on and so no output to end
+    /// the wait, `closed` on the daemon's clock.
+    pub fn wait_readable(&self, open: Duration, closed: Duration) {
+        if self.hosted.wait_readable(open) {
+            return;
         }
+        crate::timers::look_again(closed);
     }
 
     /// Only the session output pump calls this, while the terminal is open.

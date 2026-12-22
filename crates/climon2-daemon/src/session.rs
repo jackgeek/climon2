@@ -201,13 +201,20 @@ fn copy_bytes(options: &Options) -> usize {
     usize::try_from(options.clipboard.bytes()).expect("at most 64 MiB")
 }
 
-/// How long the loop waits for output before its next turn starts anyway.
-fn tick() -> Duration {
+/// How long the loop waits before its next turn starts anyway: for output
+/// while the terminal is open, and on the daemon's clock once it is closed.
+const TICK: Duration = Duration::from_millis(2);
+
+/// How long the loop waits for output, while the terminal is open, before
+/// its next turn starts anyway: a [`TICK`], or an hour while the test hook
+/// holds ticks. A closed terminal waits a [`TICK`] all the same, so a
+/// hang-up reaches its grace with ticks held (#1837).
+fn open_tick() -> Duration {
     #[cfg(feature = "test-hooks")]
     if crate::startup::ticks_held() {
         return Duration::from_secs(3_600);
     }
-    Duration::from_millis(2)
+    TICK
 }
 
 /// What a status sample reads: the active viewport's characters and size,
@@ -300,7 +307,7 @@ fn end_pty(pty: &mut Pty, result: io::Result<()>) -> io::Result<()> {
 impl<C: FnMut() -> io::Result<()>> Session<'_, C> {
     fn run(&mut self) -> io::Result<()> {
         while !self.tick(crate::timers::now())? {
-            self.pty.wait_readable(tick());
+            self.pty.wait_readable(open_tick(), TICK);
         }
         Ok(())
     }
