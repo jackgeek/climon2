@@ -77,8 +77,8 @@ permissions:
 #
 # Each macOS job asks for the hosted machine of the run's attempt (#1914;
 # docs/for-humans/quality-runners.md, "When GitHub has no macOS runner"):
-# macos-15 first, and after a rerun of the failed jobs macos-26, then
-# macos-15-intel, and round again. GitHub ends a job it has no runner for, and
+# macos-15 first, and after a rerun of the failed jobs macos-26, and round
+# again. GitHub ends a job it has no runner for, and
 # a job cannot change machine while it waits. The platforms job lists the
 # machines, for a pull request and a push to main only: a tag and a release
 # stay on macos-15. A job's name, or its summary, says where it ran. No job

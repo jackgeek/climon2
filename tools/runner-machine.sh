@@ -10,7 +10,6 @@ set -euo pipefail
 
 case "$RUNNER_LABEL" in
   macos-15 | macos-26) expected=arm64 processor="Apple silicon" ;;
-  macos-15-intel) expected=x86_64 processor=Intel ;;
   ubuntu-24.04) expected=x86_64 processor=x86-64 ;;
   *)
     echo "No rule says which processor $RUNNER_LABEL has." >&2

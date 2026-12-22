@@ -114,9 +114,9 @@ fn each_unix_archive_needs_only_its_own_artifact() {
     assert!(job(&check, "macos-dist").contains(&"    if: needs.platforms.outputs.macos != 'off'"));
 }
 
-/// Pull requests ask for arm64 first, and release qualification proves Intel
-/// (#1133). check.yml itself names no machine but `macos-15`: the others a
-/// later attempt asks for are the Platforms job's to list (#1914,
+/// Pull requests run on arm64 only, and release qualification proves Intel
+/// (#1133). check.yml itself names no machine but `macos-15`: the other a
+/// later attempt asks for is the Platforms job's to list (#1914,
 /// `xtask/tests/check_platforms.rs`).
 #[test]
 fn check_yml_names_no_macos_machine_but_macos_15() {
