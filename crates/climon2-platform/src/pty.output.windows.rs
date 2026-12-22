@@ -2,8 +2,17 @@
 //! pseudoconsole's output pipe, drops the pseudoconsole's own start-up
 //! negotiation (#325) and queues what the command wrote on a bounded channel,
 //! which the daemon's loop reads without blocking.
+//!
+//! No Windows wait covers a pipe and sockets, so the thread raises a
+//! [`Waker`], a socket, after each chunk it queued, the output's end among
+//! them, and the loop's wait watches that beside its own sockets (#1926).
+//! What waits for the command's end raises the same one.
 use super::{CHUNK, QUEUED};
-use crate::windows::check;
+use crate::{
+    notifier::Waker,
+    waiting::{Watch, wait},
+    windows::check,
+};
 use std::{
     cell::RefCell,
     io::{self, PipeReader},
@@ -25,20 +34,27 @@ pub(super) struct Output {
     pending: RefCell<Pending>,
     /// Set once nothing reads the output any more.
     discarding: Arc<AtomicBool>,
+    /// Raised after each chunk is queued.
+    waker: Arc<Waker>,
 }
 
 impl Output {
     /// Reads `source`, the pseudoconsole's output pipe, on a thread of its
-    /// own from now on.
-    pub(super) fn pumped(source: PipeReader) -> Self {
+    /// own from now on, which raises `waker` after each chunk.
+    pub(super) fn pumped(source: PipeReader, waker: Arc<Waker>) -> Self {
         let (sender, chunks) = mpsc::sync_channel(QUEUED);
         let discarding = Arc::new(AtomicBool::new(false));
-        let dropping = Arc::clone(&discarding);
-        std::thread::spawn(move || pump_output(&source, &sender, &dropping));
+        let queue = Queue {
+            chunks: sender,
+            discarding: Arc::clone(&discarding),
+            waker: Arc::clone(&waker),
+        };
+        std::thread::spawn(move || pump_output(&source, &queue));
         Self {
             chunks,
             pending: RefCell::default(),
             discarding,
+            waker,
         }
     }
 
@@ -50,19 +66,34 @@ impl Output {
         pending.read(bytes)
     }
 
-    pub(super) fn wait(&self, timeout: Duration) {
-        self.wait_on(timeout, &System);
+    /// Waits at most `timeout` for output, or its end, that no read has given
+    /// yet, for any of `others`, or for a raise of the waker. A failed wait
+    /// only ends early.
+    pub(super) fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        if !self.waiting() {
+            self.wait_on(others, timeout);
+        }
     }
 
-    /// Once discarding, only passes `timeout` on `clock`: no output will come.
-    fn wait_on(&self, timeout: Duration, clock: &impl Pause) {
+    /// Whether there is output, or its end, that no read has given yet. Once
+    /// the end was given there is none for ever, though each read repeats
+    /// it, so the output of a command that left its console and goes on ends
+    /// no wait (#1921). Nor is there any once discarding.
+    fn waiting(&self) -> bool {
         if self.discarding.load(Ordering::Relaxed) {
-            return clock.pause(timeout);
+            return false;
         }
         let mut pending = self.pending.borrow_mut();
-        if pending.bytes.is_empty() {
-            pending.receive(self.chunks.recv_timeout(timeout).ok());
-        }
+        !pending.bytes.is_empty() || pending.receive(self.chunks.try_recv().ok())
+    }
+
+    /// The wait itself. A raise since the last one, even one before this
+    /// began, ends it. The raises are cleared only here, before the caller
+    /// looks again at what they announce, so none is missed.
+    fn wait_on<'a>(&'a self, mut watches: Vec<Watch<'a>>, timeout: Duration) {
+        watches.push(self.waker.watch());
+        let _ = wait(&mut watches, timeout);
+        self.waker.clear();
     }
 
     /// Makes the output thread drop what it reads, and empties the queue so
@@ -73,21 +104,6 @@ impl Output {
     }
 }
 
-/// What a wait for output passes its time on once no output will come:
-/// [`System`], or a test's own.
-trait Pause {
-    fn pause(&self, timeout: Duration);
-}
-
-/// The system's clock.
-struct System;
-
-impl Pause for System {
-    fn pause(&self, timeout: Duration) {
-        std::thread::sleep(timeout);
-    }
-}
-
 #[derive(Default)]
 struct Pending {
     bytes: Vec<u8>,
@@ -95,12 +111,14 @@ struct Pending {
 }
 
 impl Pending {
-    fn receive(&mut self, chunk: Option<io::Result<Vec<u8>>>) {
+    /// Takes `chunk`, if there is one, and says whether there was.
+    fn receive(&mut self, chunk: Option<io::Result<Vec<u8>>>) -> bool {
         match chunk {
             Some(Ok(bytes)) => self.bytes = bytes,
             Some(Err(error)) => self.ended = error.raw_os_error(),
-            None => {}
+            None => return false,
         }
+        true
     }
 
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
@@ -117,22 +135,38 @@ impl Pending {
     }
 }
 
+/// The output thread's end of the queue.
+struct Queue {
+    chunks: SyncSender<io::Result<Vec<u8>>>,
+    /// As [`Output`]'s.
+    discarding: Arc<AtomicBool>,
+    waker: Arc<Waker>,
+}
+
+impl Queue {
+    /// Queues `chunk`, then raises the waker, or drops it once discarding;
+    /// `None` once nothing receives or the chunk was the error that ended
+    /// the output.
+    fn forward(&self, chunk: io::Result<Vec<u8>>) -> Option<()> {
+        if self.discarding.load(Ordering::Relaxed) {
+            return chunk.ok().map(drop);
+        }
+        let more = chunk.is_ok();
+        let queued = self.chunks.send(chunk).ok();
+        self.waker.raise();
+        queued.filter(|()| more)
+    }
+}
+
 /// The output thread: forwards each read, the last being the error that
 /// ended the output, until that or until nothing receives; once
-/// `discarding`, it drops each read until the output ends.
-fn pump_output(
-    source: &PipeReader,
-    chunks: &SyncSender<io::Result<Vec<u8>>>,
-    discarding: &AtomicBool,
-) {
+/// discarding, it drops each read until the output ends.
+fn pump_output(source: &PipeReader, queue: &Queue) {
     let mut buffer = vec![u8::default(); CHUNK];
     let mut start_up = StartUp::default();
-    while forward(
-        read(source, &mut buffer).map(|count| start_up.filter(&buffer[..count])),
-        chunks,
-        discarding,
-    )
-    .is_some()
+    while queue
+        .forward(read(source, &mut buffer).map(|count| start_up.filter(&buffer[..count])))
+        .is_some()
     {}
 }
 
@@ -179,20 +213,6 @@ fn after_negotiation(output: &[u8]) -> &[u8] {
         .map_or(output, after_negotiation)
 }
 
-/// Sends `chunk`, or drops it once `discarding`; `None` once nothing
-/// receives or the chunk was the error that ended the output.
-fn forward(
-    chunk: io::Result<Vec<u8>>,
-    chunks: &SyncSender<io::Result<Vec<u8>>>,
-    discarding: &AtomicBool,
-) -> Option<()> {
-    if discarding.load(Ordering::Relaxed) {
-        return chunk.ok().map(drop);
-    }
-    let more = chunk.is_ok();
-    chunks.send(chunk).ok().filter(|()| more)
-}
-
 /// Reads with `ReadFile` itself: std reports a broken pipe as end of file.
 fn read(source: &PipeReader, buffer: &mut [u8]) -> io::Result<usize> {
     let mut count = u32::default();
@@ -212,6 +232,8 @@ fn read(source: &PipeReader, buffer: &mut [u8]) -> io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::notifier::Notifier;
+    use windows_sys::Win32::Foundation::ERROR_BROKEN_PIPE;
 
     /// Each read through one filter, and what it passed of each.
     fn filtered(reads: &[&[u8]]) -> Vec<Vec<u8>> {
@@ -243,45 +265,94 @@ mod tests {
         );
     }
 
-    /// A clock that only records each pause it is asked for.
-    #[derive(Default)]
-    struct Recorded(RefCell<Vec<Duration>>);
-
-    impl Pause for Recorded {
-        fn pause(&self, timeout: Duration) {
-            self.0.borrow_mut().push(timeout);
-        }
-    }
-
-    /// An output side with nothing read yet, and the sender its thread would
-    /// hold.
-    fn output(discarding: bool) -> (SyncSender<io::Result<Vec<u8>>>, Output) {
+    /// An output side with nothing read yet, and the queue its thread would
+    /// hold. The waits below have no timeout: one that missed what should
+    /// end it would never end.
+    fn output() -> (Queue, Output) {
         let (sender, chunks) = mpsc::sync_channel(QUEUED);
+        let discarding = Arc::new(AtomicBool::new(false));
+        let waker = Arc::new(Notifier::waker().unwrap());
+        let queue = Queue {
+            chunks: sender,
+            discarding: Arc::clone(&discarding),
+            waker: Arc::clone(&waker),
+        };
         let output = Output {
             chunks,
             pending: RefCell::default(),
-            discarding: Arc::new(AtomicBool::new(discarding)),
+            discarding,
+            waker,
         };
-        (sender, output)
+        (queue, output)
     }
 
-    /// After a hang-up no output will come, so a wait passes its whole timeout
-    /// rather than return at once and let the daemon's loop spin.
-    #[test]
-    fn once_the_output_is_dropped_a_wait_passes_its_whole_timeout() {
-        let (_sender, output) = output(true);
-        let clock = Recorded::default();
-        output.wait_on(Duration::from_secs(7), &clock);
-        assert_eq!(*clock.0.borrow(), [Duration::from_secs(7)]);
+    /// Whether the output's waker is raised, looked at without waiting.
+    fn raised(output: &Output) -> bool {
+        wait(&mut [output.waker.watch()], Duration::ZERO).unwrap() == 1
     }
 
+    fn ended() -> io::Error {
+        io::Error::from_raw_os_error(ERROR_BROKEN_PIPE as i32)
+    }
+
+    /// What is queued after the wait looked and before it sleeps, the one
+    /// moment at which it interrupts nothing, still ends it, and the wait
+    /// leaves nothing raised for the next.
     #[test]
-    fn a_wait_for_output_already_there_takes_it_without_pausing() {
-        let (sender, output) = output(false);
-        sender.send(Ok(b"ab".to_vec())).unwrap();
-        let clock = Recorded::default();
-        output.wait_on(Duration::from_secs(7), &clock);
-        assert!(clock.0.borrow().is_empty());
+    fn output_queued_just_before_the_wait_sleeps_ends_it() {
+        let (queue, output) = output();
+        assert!(!output.waiting());
+        assert_eq!(queue.forward(Ok(b"ab".to_vec())), Some(()));
+        output.wait_on(Vec::new(), Duration::MAX);
         assert_eq!(output.read(&mut [0u8; 4]).unwrap(), 2);
+        assert!(!raised(&output));
+    }
+
+    /// A turn may read less than there is: the rest of a chunk, and the
+    /// chunks after it, end each wait until they are read.
+    #[test]
+    fn a_wait_ends_at_once_until_everything_queued_was_read() {
+        let (queue, output) = output();
+        queue.forward(Ok(b"abc".to_vec()));
+        queue.forward(Ok(b"d".to_vec()));
+        for left in [2, 1, 1] {
+            output.wait(Vec::new(), Duration::MAX);
+            output.waker.clear();
+            assert_eq!(output.read(&mut [0u8; 2]).unwrap(), left);
+        }
+        assert!(!output.waiting());
+    }
+
+    /// #1921: the output's end ends one wait, before any read gave it, and
+    /// no later one, though every read repeats it.
+    #[test]
+    fn the_outputs_end_ends_one_wait() {
+        let (queue, output) = output();
+        assert_eq!(queue.forward(Err(ended())), None);
+        drop(queue);
+        output.wait(Vec::new(), Duration::MAX);
+        for _ in 0..2 {
+            let error = output.read(&mut [0u8; 4]).unwrap_err();
+            assert_eq!(error.raw_os_error(), ended().raw_os_error());
+            assert!(!output.waiting());
+        }
+    }
+
+    /// After a hang-up nothing reads the output, so what is still there ends
+    /// no wait, and the thread drops what it reads without a raise.
+    #[test]
+    fn once_the_output_is_dropped_nothing_of_it_ends_a_wait() {
+        let (queue, output) = output();
+        queue.forward(Ok(b"abc".to_vec()));
+        assert_eq!(output.read(&mut [0u8; 1]).unwrap(), 1);
+        queue.forward(Ok(b"d".to_vec()));
+        output.waker.clear();
+        output.discard();
+        assert!(output.chunks.try_recv().is_err());
+        assert_eq!(queue.forward(Ok(b"e".to_vec())), Some(()));
+        assert!(!output.waiting());
+        assert!(!raised(&output));
+        assert_eq!(queue.forward(Err(ended())), None);
+        assert!(!raised(&output));
     }
 }

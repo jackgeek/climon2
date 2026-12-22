@@ -161,7 +161,9 @@ Each session has one job object with `JOB_OBJECT_LIMIT_BREAKAWAY_OK` and
 allowed so a nested `c2 exec` can start its own daemon outside the session.
 
 The daemon learns that the command ended by waiting on the leader's process
-handle. It never polls the job for emptiness.
+handle, on a thread of its own that wakes the daemon's loop. It never polls the
+job for emptiness. The end of the console's output is not the command's end: a
+command may leave its console and go on, and the session goes on with it.
 
 Hang-up, whether from the [leave policy](../../../GLOSSARY.md) or `c2 kill`:
 

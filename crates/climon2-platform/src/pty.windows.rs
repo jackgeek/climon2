@@ -15,7 +15,11 @@
 //!
 //! One thread per blocking handle: one reads the output pipe and one writes
 //! the input pipe, each through a bounded channel, so a full channel behaves
-//! as a full Unix PTY buffer does.
+//! as a full Unix PTY buffer does; and one waits for the leader's end. The
+//! first and the last raise a waker, which the daemon's one wait watches
+//! beside its sockets, so it sleeps until something happens (#1926;
+//! `pty.output.windows.rs`). None of them can hold the daemon back: each
+//! ends with what it waits for, and the process's end asks none of them.
 //!
 //! Ctrl+Break has no byte the pseudoconsole could turn into an event, so a
 //! short-lived helper with no console of its own attaches to the leader's
@@ -33,6 +37,7 @@
 //! daemon's plain values and its helpers, is `pty.start.windows.rs`.
 use crate::{
     command::Launch,
+    notifier::{Notifier, Waker},
     waiting::Watch,
     windows::{Attributes, check, started, wide},
 };
@@ -47,7 +52,10 @@ use std::{
     path::Path,
     process::{Command, Stdio},
     ptr,
-    sync::mpsc::{self, Receiver, SyncSender, TrySendError},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, SyncSender, TrySendError},
+    },
     time::Duration,
 };
 use windows_sys::{
@@ -83,9 +91,6 @@ use windows_sys::{
 
 /// The most output one read takes, and the most input one write queues.
 const CHUNK: usize = 32 * 1024;
-/// How long [`Hosted::wait`] waits for output before its caller looks at
-/// what the wait cannot watch.
-const LOOK: Duration = Duration::from_millis(2);
 /// Chunks a channel holds before its writer waits (output) or input is
 /// refused as `WouldBlock`.
 const QUEUED: usize = 4;
@@ -269,7 +274,7 @@ impl Opened {
         prepare(environment)?;
         let (leader, pid) = self.console.spawn(launch, cwd)?;
         self.console.release()?;
-        Ok(Hosted::new(self, leader, pid))
+        Hosted::new(self, leader, pid)
     }
 }
 
@@ -418,17 +423,19 @@ pub(super) struct Hosted {
 }
 
 impl Hosted {
-    fn new(opened: Opened, leader: OwnedHandle, pid: u32) -> Self {
+    fn new(opened: Opened, leader: OwnedHandle, pid: u32) -> io::Result<Self> {
+        let waker = Arc::new(Notifier::waker()?);
+        announce_end(leader.try_clone()?, Arc::clone(&waker));
         let (input, queued) = mpsc::sync_channel(QUEUED);
         let mut sink = opened.input;
         std::thread::spawn(move || pump_input(&mut sink, &queued));
-        Self {
+        Ok(Self {
             console: opened.console,
             leader,
             pid,
-            output: Output::pumped(opened.output),
+            output: Output::pumped(opened.output, waker),
             input,
-        }
+        })
     }
 
     /// The leader: the process started with the command.
@@ -456,17 +463,16 @@ impl Hosted {
         self.output.read(bytes)
     }
 
-    /// Waits at most `timeout` for output, or its end, without taking it;
-    /// once nothing reads the output, it passes `timeout` itself.
+    /// Waits at most `timeout` for output, or its end, without taking it, or
+    /// for the leader's end.
     pub(super) fn wait_readable(&self, timeout: Duration) -> bool {
-        self.output.wait(timeout);
+        self.wait(Vec::new(), timeout);
         true
     }
 
-    /// The console's output cannot be waited on together with sockets, so
-    /// this waits for it alone, briefly, and the caller looks at the rest.
-    pub(super) fn wait(&self, _others: Vec<Watch<'_>>, timeout: Duration) {
-        self.output.wait(timeout.min(LOOK));
+    /// As [`Self::wait_readable`], or for any of `others`, which are sockets.
+    pub(super) fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
+        self.output.wait(others, timeout);
     }
 
     pub(super) fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
@@ -511,8 +517,8 @@ impl Hosted {
     /// it stands.
     pub(super) fn end_hangup(&mut self) -> io::Result<ExitStatus> {
         self.finish()?;
-        // The handle is open with SYNCHRONIZE; the job has ended the leader.
-        unsafe { WaitForSingleObject(self.leader.as_raw_handle(), INFINITE) };
+        // The job has ended the leader.
+        await_end(&self.leader);
         exit_code(&self.leader).map(ExitStatus::Command)
     }
 
@@ -522,6 +528,22 @@ impl Hosted {
         self.close();
         self.console.terminate()
     }
+}
+
+/// Raises `waker` once `leader` has ended, from a thread of its own. The
+/// thread ends then, and the leader ends no later than the session job does,
+/// which closes with [`Hosted`].
+fn announce_end(leader: OwnedHandle, waker: Arc<Waker>) {
+    std::thread::spawn(move || {
+        await_end(&leader);
+        waker.raise();
+    });
+}
+
+/// Waits until `process` has ended.
+fn await_end(process: &OwnedHandle) {
+    // The handle is open with SYNCHRONIZE.
+    unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
 }
 
 /// The helper's work: attaches this process, which has no console, to

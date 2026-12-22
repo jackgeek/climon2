@@ -93,7 +93,7 @@ impl Pty {
     }
 
     /// Waits at most `timeout` for output (or hangup) without reading it,
-    /// or for any of `others`; on Windows briefly, and for output alone
+    /// or for any of `others`; on Windows also for the command's end
     /// ([`Hosted::wait`]).
     pub fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
         self.hosted.wait(others, timeout);

@@ -153,6 +153,10 @@ its job, and leaves a stale session `c2 list` reclaims; and with tracing on,
 no environment, argument or typed secret reaches a log, while every log,
 metadata file and managed folder carries the private descriptor. The Windows
 Test job runs it; the Windows gate leaves it out of each mutant's run.
+`tests/idle_windows.rs` (#1926, #1921) counts the turns of a session's daemon
+on clocks that stand still: one for each step of the clock, while its command
+prints nothing and after its command left the console. It needs the daemon's
+test hooks, so the Windows test hooks job runs it.
 `tests/fullscreen_windows.rs` (#328) runs the pinned vim and Microsoft Edit
 (`climon2-test-term`'s `App`) under both host models: from a session's `pwsh`
 each opens a document, adds a line, detaches, reattaches restored, follows a

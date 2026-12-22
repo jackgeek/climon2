@@ -170,10 +170,11 @@ impl Hosted {
         self.0.read(bytes)
     }
 
-    /// Waits at most `timeout` for output, or its end, without reading it.
-    /// False, at once, when there is nothing left to wait on, on Unix after
-    /// hang-up: the caller then waits on its own clock. On Windows the wait
-    /// passes `timeout` itself once nothing reads the output.
+    /// Waits at most `timeout` for output, or its end, without reading it; on
+    /// Windows also for the command's end. False, at once, when there is
+    /// nothing left to wait on, on Unix after hang-up: the caller then waits
+    /// on its own clock. On Windows, after hang-up, the wait passes `timeout`
+    /// itself, unless the command ends.
     pub fn wait_readable(&self, timeout: Duration) -> bool {
         self.0.wait_readable(timeout)
     }
@@ -181,9 +182,10 @@ impl Hosted {
     /// Waits at most `timeout` for output or its end, without reading it, or
     /// for any of `others`: everything the session loop's next turn may have
     /// work from (#1461). A failed or interrupted wait only ends early. After
-    /// hang-up on Unix only `others` are watched. Windows cannot wait on the
-    /// console's output and on sockets at once, so there it waits for output
-    /// alone, and never longer than 2 ms, for the caller to look at `others`.
+    /// hang-up only `others` are watched, and on Windows the command's end,
+    /// which there is announced here, as no signal tells of it (#1926). It
+    /// ends the next wait even when it came before that began. On Windows
+    /// `others` are sockets.
     pub fn wait<'a>(&'a self, others: Vec<Watch<'a>>, timeout: Duration) {
         self.0.wait(others, timeout);
     }
