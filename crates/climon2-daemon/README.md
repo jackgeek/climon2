@@ -140,10 +140,13 @@ look, the status detector's next sample or user-window end, or the end of the
 initial attach window. The loop empties the self-pipe before a turn looks for
 signals, so a signal that comes after that look, even just before the wait
 begins, ends the wait. A session whose command prints nothing so wakes its
-daemon about twice a second, not 500 times. Windows cannot wait on the
-console's output and the sockets at once, so its loop still waits up to 2 ms
-for output. The VT's terminal replies go to the PTY; its filtered live output
-goes to the controller only.
+daemon about twice a second, not 500 times. On Linux a running command whose
+terminal every process closed would end each wait at once; the platform then
+holds the command's side open until the command ends, so its daemon sleeps too,
+and what is printed once the terminal is opened again still arrives (#1909).
+Windows cannot wait on the console's output and the sockets at once, so its
+loop still waits up to 2 ms for output. The VT's terminal replies go to the
+PTY; its filtered live output goes to the controller only.
 
 Authenticated connections use core's typed protocol messages and connection
 states. Incremental nonblocking decoding enforces an absolute two-second hello
@@ -636,6 +639,7 @@ tests that prove it in `tests/revision1/` (`startup.rs`, `ending.rs`,
 | The initial-attachment deadline | `an_unattached_session_ends_after_the_initial_deadline` (no post-hello protocol), `watching_does_not_stop_the_initial_attach_rule`; its test hook: `the_attach_hook_replaces_the_five_seconds_of_the_initial_deadline` |
 | HUP, INT and PIPE ignored by the daemon | `the_daemon_ignores_hup_int_and_pipe_and_its_controller_goes_on` |
 | A quiet session's daemon sleeps between turns ([#1461](https://github.com/jackgeek/climon2/issues/1461)): watched by a monitor over a minute of 250 ms clock steps, each step costs exactly one turn, which ends in a sleep with nothing under way | `a_quiet_sessions_daemon_takes_one_turn_per_clock_step_and_none_between`; what comes between a turn's look and its wait still ends the wait: `sigterm_…`, `the_commands_end_…`, `a_client_…` and `a_clock_step_just_before_an_idle_wait_…` in `tests/revision1/idle.rs`; the unit tests `the_next_due_work_is_the_next_sample_or_the_user_windows_end` in `src/status.rs` and the job-look pacing tests in `src/pty.rs` |
+| A command that closed its terminal and goes on leaves its daemon asleep ([#1909](https://github.com/jackgeek/climon2/issues/1909)): one turn per clock step, its end noticed at once with its status, and its output once it opens the terminal again | `a_command_that_closed_its_terminal_leaves_its_daemon_asleep_until_something_happens`, `a_command_that_opens_its_closed_terminal_again_is_heard` |
 | Concurrent probes, the absolute two-second hello deadline and a second attach | `probes_and_an_unfinished_hello_never_hold_a_revision1_controller` |
 | Exact exit and signal delivery | `command_final_reports_each_exit_and_signal_once` |
 | An early exit, delivered after restoration, the held result's Command final as the later attachment's Ready ends the session | `an_early_exit_reaches_a_later_attachment_through_its_restoration` |

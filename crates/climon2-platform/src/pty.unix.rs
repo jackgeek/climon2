@@ -14,6 +14,7 @@ use crate::{
 use climon2_core::{enclosing::TERMINAL_VARIABLE, exit::ExitStatus};
 use portable_pty::{CommandBuilder, MasterPty, PtyPair, PtySize, SlavePty, native_pty_system};
 use std::{
+    cell::Cell,
     convert::Infallible,
     ffi::OsString,
     fs::{File, OpenOptions},
@@ -94,6 +95,13 @@ pub(super) fn output_ended(error: &io::Error) -> bool {
     error.raw_os_error() == Some(libc::EIO)
 }
 
+/// Whether `read` found the command's side of the terminal closed: the
+/// error above on Linux, no bytes on macOS.
+fn at_end(read: &io::Result<usize>) -> bool {
+    read.as_ref()
+        .map_or_else(output_ended, |count| *count == usize::MIN)
+}
+
 /// Windows' Ctrl+Break helper; nothing starts the daemon this way on Unix.
 pub(super) fn break_helper(_arguments: &[OsString]) -> u8 {
     125
@@ -121,6 +129,9 @@ pub(super) struct Hosted {
     session: process::TerminalSession,
     /// The leader's status once it was reaped.
     ended: Option<ExitStatus>,
+    /// The command's side of the terminal, held open for a leader that goes
+    /// on after every process closed it ([`Self::hold_open`]).
+    held: Cell<Option<File>>,
 }
 
 impl Hosted {
@@ -150,6 +161,7 @@ impl Hosted {
             pid,
             session,
             ended: None,
+            held: Cell::default(),
         };
         // The master stays open as long as `hosted` holds it, so the borrow is valid.
         let master = unsafe { BorrowedFd::borrow_raw(hosted.fd()) };
@@ -194,7 +206,28 @@ impl Hosted {
     /// hanging up would have to close.
     pub(super) fn read(&self, bytes: &mut [u8]) -> io::Result<usize> {
         let mut master_io = self.master_io.as_ref().expect("live PTY");
-        master_io.read(bytes)
+        let read = master_io.read(bytes);
+        if self.ended.is_none() && at_end(&read) && self.hold_open().is_ok() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        read
+    }
+
+    /// Opens the command's side of the terminal, until the leader is reaped.
+    /// With that side closed by every process, a Linux master stays ready
+    /// with nothing to read, so each wait would end at once for as long as
+    /// the leader runs (#1909); a macOS daemon was seen to sleep regardless.
+    /// Held open, the master is ready again only once a process opens the
+    /// terminal and prints. Only reading, and never as this process's
+    /// controlling terminal, it takes nothing from the command.
+    fn hold_open(&self) -> io::Result<()> {
+        let path = self.master().tty_name().ok_or(io::ErrorKind::NotFound)?;
+        let slave = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOCTTY)
+            .open(path)?;
+        self.held.set(Some(slave));
+        Ok(())
     }
 
     /// The command's output, or its end, while the terminal is open.
@@ -224,11 +257,15 @@ impl Hosted {
         if self.ended.is_none() {
             self.ended = process::try_wait(self.pid)?;
         }
+        if self.ended.is_some() {
+            self.held.take();
+        }
         Ok(self.ended)
     }
 
-    /// Closes every master handle, the input duplicate first, without writing to it.
+    /// Closes every handle on the terminal, the input duplicate first, without writing to it.
     fn close_master(&mut self) {
+        self.held.take();
         self.master_io.take();
         self.master.take();
     }

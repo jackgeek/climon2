@@ -257,6 +257,50 @@ fn a_wait_ends_on_output_or_on_another_handle() {
     hosted.end_hangup().unwrap();
 }
 
+/// A command that closed its terminal and goes on: nothing waits to be read,
+/// so a wait is not ended by it, only by what a process prints there again,
+/// be it a job that kept the terminal open or the command once it opened it
+/// anew. The output ends with the command (#1909).
+#[test]
+fn a_command_that_closed_its_terminal_has_output_again_until_it_ends() {
+    let script = "mkfifo job go
+        (read line < job; echo job; exec <&- >&- 2>&-; : > closed) &
+        exec <&- >&- 2>&-
+        read line < go; echo again > /dev/tty
+        read line < go; exit 7";
+    let folder = tempfile::tempdir().unwrap();
+    let mut hosted = started(&["sh", "-c", script], folder.path()).unwrap();
+    let tell = |pipe: &str| {
+        let pipe = folder.path().join(pipe);
+        give_up::wait_for("the command's pipe", || pipe.exists().then_some(()));
+        std::fs::write(pipe, "\n").unwrap();
+    };
+    tell("job");
+    read_until(&hosted, "job");
+    // Nothing has the terminal open any more, yet nothing ended.
+    let closed = folder.path().join("closed");
+    give_up::wait_for("the job to close the terminal", || {
+        closed.exists().then_some(())
+    });
+    let mut bytes = [0; 64];
+    let nothing = hosted.read(&mut bytes).unwrap_err();
+    assert_eq!(nothing.kind(), io::ErrorKind::WouldBlock);
+    tell("go");
+    // A wait may end early with nothing to read, as one did on macOS.
+    let count = loop {
+        hosted.wait(Vec::new(), Duration::MAX);
+        match hosted.read(&mut bytes) {
+            Ok(count) => break count,
+            Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock),
+        }
+    };
+    assert_eq!(&bytes[..count], b"again\r\n");
+    tell("go");
+    assert_eq!(ended(&mut hosted), ExitStatus::Command(7));
+    let end = output_end(&hosted);
+    assert!(is_output_end(&end), "{end:?}");
+}
+
 /// Hanging up closes the terminal: its command gets SIGHUP and ends, and its
 /// status is the one the hang-up's end reports. With no terminal left there
 /// is nothing to wait on or resize, and input is dropped.
